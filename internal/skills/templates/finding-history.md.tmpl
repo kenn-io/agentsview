@@ -36,8 +36,9 @@ why the code exists; the repository is the authority for what it contains now.
    name has a client-specific prefix supplied by MCP registration; do not guess
    or hard-code that prefix. To limit the search to a project, pass its
    absolute working directory to the registered tool whose leaf name is
-   `resolve_project`, and pass the returned `project_key` to `search_content`.
-   If that tool is not registered or fails, search without a project filter.
+   `resolve_project`, and pass the returned `project_key` to `search_content`
+   when `has_sessions` is true. If `has_sessions` is false, or that tool is not
+   registered or fails, search without a project filter.
    Never invent a project filter from a display name.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions{{if .DirectMCP}}, using

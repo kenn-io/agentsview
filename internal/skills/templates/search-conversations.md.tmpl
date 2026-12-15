@@ -20,8 +20,9 @@ decision.
    identity, pass it as `current_session_id`. To limit the search to a
    project, call `resolve_project` on the same server with the absolute working
    directory the parent supplies, and pass the returned `project_key` to
-   `search_content`. If `resolve_project` is not registered or fails, search
-   without a project filter. Never invent a project filter from a display name.
+   `search_content` when `has_sessions` is true. If `has_sessions` is false, or
+   `resolve_project` is not registered or fails, search without a project
+   filter. Never invent a project filter from a display name.
 2. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
    results once and use the matches without retry.{{if .ServerArgs}} For thin
    or empty results, try short `mode: substring` queries with key terms or

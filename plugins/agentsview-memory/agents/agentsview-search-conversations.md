@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.3 hash:fbffbccc1e1854cd2ffc5682c47f4d208480b6c14802efc8d2a6f69289ea21d7 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.3 hash:eff147d47c954013dd4ad7cc9267cb15263f8731cf19d790398d4593ea12ca2b — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -21,8 +21,9 @@ decision.
    identity, pass it as `current_session_id`. To limit the search to a
    project, call `resolve_project` on the same server with the absolute working
    directory the parent supplies, and pass the returned `project_key` to
-   `search_content`. If `resolve_project` is not registered or fails, search
-   without a project filter. Never invent a project filter from a display name.
+   `search_content` when `has_sessions` is true. If `has_sessions` is false, or
+   `resolve_project` is not registered or fails, search without a project
+   filter. Never invent a project filter from a display name.
 2. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
    results once and use the matches without retry. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
    relevance signals, never as truth probabilities.
