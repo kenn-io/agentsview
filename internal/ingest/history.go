@@ -333,7 +333,8 @@ func reconcileGrokAgentHostTranscript(
 		merged = make([]db.Message, 0, len(fresh))
 	}
 	next := 0
-	for i, old := range prefix {
+	for i := range stored {
+		old := prefix[i]
 		at, found := byID[old.SourceUUID]
 		if old.SourceUUID == "" {
 			if options.ArchiveContent.UsageOnly() && cut > 0 {
