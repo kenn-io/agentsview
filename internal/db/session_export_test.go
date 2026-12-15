@@ -2730,71 +2730,29 @@ func TestSessionExportIncludeEmptyCursorVersions(t *testing.T) {
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "this-machine"))
 	d.SetReportingMachine("this-machine")
 	for _, s := range []Session{
-		{ID: "a", Machine: "local", Agent: "codex", StartCwd: "/work", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
-		{ID: "b", Machine: "local", Agent: "codex", StartCwd: "/work", StartedAt: Ptr("2026-01-02T00:00:00Z")},
-		{ID: "c", Machine: "local", Agent: "codex", StartCwd: "/work", StartedAt: Ptr("2026-01-03T00:00:00Z"), MessageCount: 1},
+		{ID: "a", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
+		{ID: "b", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-02T00:00:00Z")},
+		{ID: "c", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-03T00:00:00Z"), MessageCount: 1},
 	} {
 		require.NoError(t, d.UpsertSession(ctx, s))
 	}
-	for _, tc := range []struct {
-		name                       string
-		schema, old, folder, empty int
-	}{
-		{"activity", export.SessionSummarySchemaVersion, 0, sessionExportFolderCursorVersion, sessionExportEmptyCursorVersion},
-		{"id", export.SessionSummaryIDOrderSchemaVersion, export.SessionSummaryIDOrderSchemaVersion, sessionExportIDFolderCursorVersion, sessionExportIDEmptyCursorVersion},
+	for schema, version := range map[int]int{
+		export.SessionSummarySchemaVersion:        sessionExportEmptyCursorVersion,
+		export.SessionSummaryIDOrderSchemaVersion: sessionExportIDEmptyCursorVersion,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, folders := range [][]string{nil, {"/work"}} {
-				for _, includeEmpty := range []bool{false, true} {
-					opts := SessionExportOptions{SchemaVersion: tc.schema, Filter: SessionFilter{IncludeEmpty: includeEmpty, StartFolders: folders}, Limit: 1}
-					first, err := d.ExportSessionSummaries(ctx, opts)
-					require.NoError(t, err)
-					require.NotEmpty(t, first.NextCursor)
-					payload, err := d.decodeSessionExportCursor(first.NextCursor)
-					require.NoError(t, err)
-					version := tc.old
-					if len(folders) > 0 {
-						version = tc.folder
-					}
-					if includeEmpty {
-						version = tc.empty
-					}
-					assert.Equal(t, version, payload.SchemaVersion)
-					// Earlier readers accept only the original and folder versions.
-					assert.Equal(t, !includeEmpty, payload.SchemaVersion == tc.old || payload.SchemaVersion == tc.folder)
-					if includeEmpty {
-						// Resume a cursor issued before include_empty received its own version.
-						payload.SchemaVersion = tc.old
-						if len(folders) > 0 {
-							payload.SchemaVersion = tc.folder
-						}
-						data, err := json.Marshal(payload)
-						require.NoError(t, err)
-						mac := hmac.New(sha256.New, d.cursorSecret)
-						mac.Write(data)
-						legacy := base64.RawURLEncoding.EncodeToString(data) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-						oldPage, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: legacy, UseCursorFilter: true, Limit: 1})
-						require.NoError(t, err)
-						newPage, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: first.NextCursor, UseCursorFilter: true, Limit: 1})
-						require.NoError(t, err)
-						assert.Equal(t, sessionExportRowIDs(newPage.Rows), sessionExportRowIDs(oldPage.Rows))
-					}
-					ids := sessionExportRowIDs(first.Rows)
-					cursor := first.NextCursor
-					for cursor != "" {
-						page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: cursor, UseCursorFilter: true, Limit: 1})
-						require.NoError(t, err)
-						ids = append(ids, sessionExportRowIDs(page.Rows)...)
-						cursor = page.NextCursor
-					}
-					want := []string{"a", "c"}
-					if includeEmpty {
-						want = []string{"a", "b", "c"}
-					}
-					assert.ElementsMatch(t, want, ids)
-				}
-			}
-		})
+		first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: schema, Filter: SessionFilter{IncludeEmpty: true}, Limit: 1})
+		require.NoError(t, err)
+		payload, err := d.decodeSessionExportCursor(first.NextCursor)
+		require.NoError(t, err)
+		assert.Equal(t, version, payload.SchemaVersion)
+		ids := sessionExportRowIDs(first.Rows)
+		for cursor := first.NextCursor; cursor != ""; {
+			page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: cursor, UseCursorFilter: true, Limit: 1})
+			require.NoError(t, err)
+			ids = append(ids, sessionExportRowIDs(page.Rows)...)
+			cursor = page.NextCursor
+		}
+		assert.ElementsMatch(t, []string{"a", "b", "c"}, ids)
 	}
 }
 

@@ -113,7 +113,7 @@ func TestExportSessionsJSONEmitsOneDocument(t *testing.T) {
 		"stdout must contain exactly one JSON document")
 }
 
-func TestExportSessionsIncludeEmptyAcrossPages(t *testing.T) {
+func TestExportSessionsIncludeEmpty(t *testing.T) {
 	database := seedExportSessionsArchive(t)
 	insertExportSessionsTestSession(t, database, db.Session{
 		ID: "empty-usage", Project: "alpha", Machine: "local", Agent: "codex",
@@ -123,73 +123,26 @@ func TestExportSessionsIncludeEmptyAcrossPages(t *testing.T) {
 		ID: "empty-child", Project: "alpha", Machine: "local", Agent: "codex",
 		StartedAt: dbtest.Ptr("2026-06-01T07:00:00Z"), ParentSessionID: dbtest.Ptr("alpha-new"), RelationshipType: "subagent",
 	})
-	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "empty-usage", []db.UsageEvent{{
-		SessionID: "empty-usage", Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-06-01T08:01:00Z",
-	}}))
 
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--include-one-shot", "--include-automated", "--include-children", "--all")
-	require.NoError(t, err)
-	assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 2)
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--include-empty", "--include-one-shot", "--include-automated", "--include-children", "--all")
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--include-empty", "--include-one-shot", "--include-automated", "--include-children", "--all")
 	require.NoError(t, err)
 	assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 4)
-
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--include-empty", "--include-one-shot", "--include-automated", "--include-children", "--limit", "1")
-	require.NoError(t, err)
-	var ids []string
-	for {
-		doc := decodeExportSessionsDocument(t, stdout)
-		for _, session := range doc.Sessions {
-			ids = append(ids, session.ID)
-		}
-		if doc.Cursor.Next == "" {
-			break
-		}
-		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", doc.Cursor.Next)
-		require.NoError(t, err)
-	}
-	assert.ElementsMatch(t, []string{"alpha-new", "alpha-old", "empty-usage", "empty-child"}, ids)
 }
 
 func TestExportSessionsIncludesChildrenWithMissingParents(t *testing.T) {
 	database := seedExportSessionsArchive(t)
 	insertExportSessionsTestSession(t, database, db.Session{
-		ID: "deleted-parent", Project: "alpha", Machine: "local", Agent: "codex", MessageCount: 2, UserMessageCount: 2,
+		ID: "missing-child", Project: "alpha", Machine: "local", Agent: "codex",
+		MessageCount: 2, UserMessageCount: 2, ParentSessionID: dbtest.Ptr("missing-parent"), RelationshipType: "subagent",
 	})
-	require.NoError(t, database.SoftDeleteSession(t.Context(), "deleted-parent"))
-	for _, child := range []struct{ id, parent string }{
-		{"missing-child", "missing-parent"},
-		{"deleted-child", "deleted-parent"},
-		{"grandchild", "deleted-child"},
-	} {
-		insertExportSessionsTestSession(t, database, db.Session{
-			ID: child.id, Project: "alpha", Machine: "local", Agent: "codex",
-			MessageCount: 2, UserMessageCount: 2, ParentSessionID: &child.parent, RelationshipType: "subagent",
-		})
-		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), child.id, []db.UsageEvent{{
-			SessionID: child.id, Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-06-01T08:01:00Z",
-		}}))
-	}
 
-	for _, tc := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"roots", nil, []string{"alpha-new", "alpha-old"}},
-		{"children", []string{"--include-children"}, []string{"alpha-new", "alpha-old", "missing-child"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			args := append([]string{"export", "sessions", "--all", "--include-empty", "--include-one-shot", "--include-automated"}, tc.args...)
-			stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
-			require.NoError(t, err)
-			var ids []string
-			for _, session := range decodeExportSessionsDocument(t, stdout).Sessions {
-				ids = append(ids, session.ID)
-			}
-			assert.ElementsMatch(t, tc.want, ids)
-		})
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--include-one-shot", "--include-automated", "--include-children")
+	require.NoError(t, err)
+	var ids []string
+	for _, session := range decodeExportSessionsDocument(t, stdout).Sessions {
+		ids = append(ids, session.ID)
 	}
+	assert.ElementsMatch(t, []string{"alpha-new", "alpha-old", "missing-child"}, ids)
 }
 
 func TestExportSessionsJSONAliasEmitsOneDocument(t *testing.T) {

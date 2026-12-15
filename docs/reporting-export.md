@@ -370,8 +370,6 @@ agentsview export sessions --all --include-empty --include-children --include-au
 agentsview export sessions --cursor '<cursor>' --fields id,project,agent,started_at,ended_at,parent_session_id,start_folder
 ```
 
-Schema 10 also accepts `--mark-start-folder` as described below.
-
 ## Joint bucket cells (version 5)
 
 Version 5 keeps version 3's accounting rules and adds a `joint` object to every
