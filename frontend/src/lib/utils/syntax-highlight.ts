@@ -19,6 +19,8 @@ const LANG_ALIASES: Record<string, string> = {
   golang: "go",
   md: "markdown",
   htm: "html",
+  patch: "diff",
+  udiff: "diff",
 };
 
 // Each entry must be a literal import() string so Vite can statically analyze

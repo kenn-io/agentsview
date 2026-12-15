@@ -18,10 +18,17 @@ describe("diffToHtml", () => {
     expect(root.querySelectorAll(".fence-diff-word-del")).toHaveLength(1);
   });
 
-  it("recognizes headers outside finished hunks", () => {
-    const root = render("--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n--- c\n+++ d");
-    expect(root.querySelectorAll(".fence-diff-meta")).toHaveLength(5);
+  it("recognizes file headers after a bare hunk", () => {
+    const root = render("--- a\n+++ b\n@@\n-old\n+new\n--- c\n+++ d\n@@\n-x\n+y");
+    expect(root.querySelectorAll(".fence-diff-meta")).toHaveLength(6);
+    expect(root.querySelectorAll(".fence-diff-del")).toHaveLength(2);
+  });
+
+  it("treats header-like changes without a following hunk as changes", () => {
+    const root = render("--- old\n+++ new");
+    expect(root.querySelectorAll(".fence-diff-meta")).toHaveLength(0);
     expect(root.querySelectorAll(".fence-diff-del")).toHaveLength(1);
+    expect(root.querySelector(".fence-diff-word-add")).not.toBeNull();
   });
 
   it.each(["@@ -1 +1 @@", "@@"])("treats header-like changes inside %s as changes", (hunk) => {

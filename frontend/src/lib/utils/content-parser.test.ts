@@ -105,6 +105,12 @@ describe("parseContent", () => {
     );
   });
 
+  it("preserves spaces inside a tab-indented fence", () => {
+    expect(parseContent("\t```python\n  print(1)\n\t```").find((s) => s.type === "code")?.content).toBe(
+      "  print(1)\n",
+    );
+  });
+
   it("keeps nested shorter fences inside longer code blocks", () => {
     const content =
       '````markdown\nSome context paragraph.\n\n```qmd\nauthor: "Jane Doe"\n```\n\nMore context here.\n````';

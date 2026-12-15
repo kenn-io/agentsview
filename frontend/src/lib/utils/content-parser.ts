@@ -377,7 +377,7 @@ function codeBlockMatches(text: string): Match[] {
 
     // Drop the fence's own indent, as under a list item, so line markers
     // such as a diff's "-" start the line.
-    const indent = start - (text.lastIndexOf("\n", start - 1) + 1);
+    const indent = /^ */.exec(text.slice(text.lastIndexOf("\n", start - 1) + 1, start))![0].length;
     const content = text
       .slice(contentStart, close.contentEnd)
       .replace(new RegExp(`^ {0,${indent}}`, "gm"), "");

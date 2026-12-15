@@ -161,9 +161,9 @@ describe("highlightToHtml", () => {
       expect(result).toBeNull();
     });
 
-    it("highlights diff and preserves CRLF", async () => {
+    it.each(["diff", "patch", "udiff"])("highlights %s and preserves CRLF", async (lang) => {
       const code = "-old\r\n+new\r\n";
-      const result = await highlightToHtml(code, "diff");
+      const result = await highlightToHtml(code, lang);
       const root = document.createElement("div");
       root.innerHTML = result!;
       expect(root.querySelector(".fence-diff-add")).not.toBeNull();
