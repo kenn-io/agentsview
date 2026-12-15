@@ -27,3 +27,6 @@ frontend/src/lib/api/generated/** linguist-generated=true
 
 # Paraglide runtime generated from frontend/messages/*.json.
 frontend/src/lib/paraglide/** linguist-generated=true
+
+# Go bindings generated from the Grok agent-host schema.
+internal/parser/grokpb/*.pb.go linguist-generated=true

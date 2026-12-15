@@ -3,7 +3,6 @@ package grokfixture
 import (
 	"crypto/sha256"
 	"database/sql"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json/v2"
 	"os"
@@ -12,6 +11,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 const blobPrefix = "agentKv:blob:"
@@ -196,25 +196,11 @@ func (s *Store) PutToolStep(callID string, startedMs, doneMs int64) [32]byte {
 	return s.PutBlob(PBBytes(2, inner))
 }
 
-// PBBytes encodes a length-delimited protobuf field.
-func PBBytes(fieldNum int, data []byte) []byte {
-	var out []byte
-	out = appendVarint(out, uint64(fieldNum<<3)|2)
-	out = appendVarint(out, uint64(len(data)))
-	out = append(out, data...)
-	return out
+// Use independent wire tags so a schema change cannot silently change the fixtures.
+func PBBytes(fieldNum protowire.Number, data []byte) []byte {
+	return protowire.AppendBytes(protowire.AppendTag(nil, fieldNum, protowire.BytesType), data)
 }
 
-// PBVarint encodes a varint protobuf field.
-func PBVarint(fieldNum int, val uint64) []byte {
-	var out []byte
-	out = appendVarint(out, uint64(fieldNum<<3))
-	out = appendVarint(out, val)
-	return out
-}
-
-func appendVarint(dst []byte, v uint64) []byte {
-	var buf [binary.MaxVarintLen64]byte
-	n := binary.PutUvarint(buf[:], v)
-	return append(dst, buf[:n]...)
+func PBVarint(fieldNum protowire.Number, val uint64) []byte {
+	return protowire.AppendVarint(protowire.AppendTag(nil, fieldNum, protowire.VarintType), val)
 }

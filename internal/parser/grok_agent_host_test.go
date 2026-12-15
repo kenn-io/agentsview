@@ -414,7 +414,7 @@ func TestGrokAgentHostEmptyAndCorruptRoot(t *testing.T) {
 		metaPath := filepath.Join(sessionDir, "meta.json")
 
 		store := grokfixture.Open(t, filepath.Join(sessionDir, "session.sqlite"), false)
-		// Truncated varint/length-delimited wire bytes fail agProtoParse.
+		// Truncated varint/length-delimited wire bytes must fail protobuf decoding.
 		badRoot := store.PutBlob([]byte{0x0a, 0xff, 0xff})
 		store.PutItem("sessionManifest", map[string]any{
 			"latestRootBlobIdHex": hex.EncodeToString(badRoot[:]),

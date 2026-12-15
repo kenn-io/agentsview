@@ -2724,6 +2724,17 @@ fixtures retain this field; missing identities remain source-local.
   AgentsView keeps the title and usage when SQLite is absent or the root is
   empty.
 
+- **Protobuf bindings (checked 2026-12-15):** The Linux Grok 2.0.15 and
+  2.0.21 binaries contain the generated Rust path
+  `xai-cursor-proto/.../out/agent.v1.rs` and message names including
+  `ConversationStateStructure` and `ConversationSummaryArchive`. No complete
+  descriptor was found. The read-only subset in
+  `internal/parser/grokpb/store.proto` uses matching field definitions from
+  the Cursor CLI `2026.09.18-9a7762b` bundle's `index.js`. We checked the
+  tags and wire types against Grok's own SQLite blobs, including prompt,
+  thought, tool and reply times. The schema includes the command to
+  regenerate the Go bindings. Unused fields are discarded on read.
+
 - **Unified compaction:** Running `/compact` in 2.0.15, continuing the
   session and compacting it again in 2.0.21 produced two ordered field-13
   references on the root. Each record lists the displaced message hashes

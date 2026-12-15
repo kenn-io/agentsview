@@ -17,16 +17,16 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"google.golang.org/protobuf/proto"
+
+	"go.kenn.io/agentsview/internal/parser/grokpb"
 )
 
 const (
-	grokAgentHostBlobPrefix           = "agentKv:blob:"
-	grokAgentHostEmptyBlobHex         = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	grokAgentHostCompactionPrefix     = "[Previous conversation summary]:"
-	grokAgentHostSQLiteChunkSize      = 500
-	grokAgentHostRootMessagesField    = 1
-	grokAgentHostRootTurnsField       = 8
-	grokAgentHostRootCompactionsField = 13
+	grokAgentHostBlobPrefix       = "agentKv:blob:"
+	grokAgentHostEmptyBlobHex     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	grokAgentHostCompactionPrefix = "[Previous conversation summary]:"
+	grokAgentHostSQLiteChunkSize  = 500
 )
 
 type grokAgentHostMeta struct {
@@ -376,19 +376,19 @@ func parseGrokAgentHostSQLite(
 		return nil, false, nil
 	}
 
-	rootFields, err := agProtoParse(rootBlob)
-	if err != nil {
+	var root grokpb.ConversationStateStructure
+	if err := grokProto.Unmarshal(rootBlob, &root); err != nil {
 		return nil, false, fmt.Errorf("decode root blob %s from %s: %w", rootHex, sqlitePath, err)
 	}
 
-	msgIDs := grokBlobIDs(rootFields, grokAgentHostRootMessagesField)
-	turnIDs := grokBlobIDs(rootFields, grokAgentHostRootTurnsField)
-	compactionIDs := grokBlobIDs(rootFields, grokAgentHostRootCompactionsField)
+	msgIDs := grokBlobIDs(root.RootPromptMessagesJson)
+	turnIDs := grokBlobIDs(root.Turns)
+	compactionIDs := grokBlobIDs(root.SummaryArchives)
 	if len(msgIDs) == 0 {
 		return nil, false, nil
 	}
 
-	// Each field-13 record holds the messages replaced by one compaction.
+	// Each summary archive holds the messages replaced by one compaction.
 	// The live message list already includes the most recent summary.
 	if len(compactionIDs) > 0 {
 		records, err := readGrokAgentHostBlobs(ctx, tx, compactionIDs)
@@ -397,17 +397,17 @@ func parseGrokAgentHostSQLite(
 		}
 		var prefix []string
 		for i, id := range compactionIDs {
-			fields, err := agProtoParse(records[id])
-			if err != nil {
+			var record grokpb.ConversationSummaryArchive
+			if err := grokProto.Unmarshal(records[id], &record); err != nil {
 				return nil, false, fmt.Errorf("decode compaction %s: %w", id, err)
 			}
-			prefix = append(prefix, grokBlobIDs(fields, 1)...)
-			summary := grokBlobIDs(fields, 4)
-			if len(summary) == 0 {
+			prefix = append(prefix, grokBlobIDs(record.SummarizedMessages)...)
+			summary := grokBlobID(record.SummaryMessage)
+			if summary == "" {
 				return nil, false, fmt.Errorf("missing Grok compaction summary in %s", id)
 			}
 			if i < len(compactionIDs)-1 {
-				prefix = append(prefix, summary[0])
+				prefix = append(prefix, summary)
 			}
 		}
 		msgIDs = append(prefix, msgIDs...)
@@ -449,11 +449,20 @@ func readGrokAgentHostItemJSON(
 	return gjson.ParseBytes(raw), nil
 }
 
-func grokBlobIDs(fields []agProtoField, number int) []string {
-	var ids []string
-	for _, f := range fields {
-		if f.Number == number && len(f.Bytes) == 32 {
-			ids = append(ids, hex.EncodeToString(f.Bytes))
+var grokProto = proto.UnmarshalOptions{DiscardUnknown: true}
+
+func grokBlobID(hash []byte) string {
+	if len(hash) != 32 {
+		return ""
+	}
+	return hex.EncodeToString(hash)
+}
+
+func grokBlobIDs(hashes [][]byte) []string {
+	ids := make([]string, 0, len(hashes))
+	for _, hash := range hashes {
+		if id := grokBlobID(hash); id != "" {
+			ids = append(ids, id)
 		}
 	}
 	return ids
@@ -534,17 +543,15 @@ func loadGrokAgentHostTiming(
 	var parts []grokAgentHostTurnPart
 	var innerIDs []string
 	for _, turnID := range turnIDs {
-		fields, err := agProtoParse(turnBlobs[turnID])
-		if err != nil {
+		var turn grokpb.ConversationTurnStructure
+		if err := grokProto.Unmarshal(turnBlobs[turnID], &turn); err != nil || turn.AgentConversationTurn == nil {
 			continue
 		}
-		turn, _ := agProtoFind(fields, 1)
+		agent := turn.AgentConversationTurn
 		part := grokAgentHostTurnPart{
-			requestID:   agProtoNestedString(turn, 3),
-			stepBlobIDs: grokBlobIDs(turn.Nested, 2),
-		}
-		if ids := grokBlobIDs(turn.Nested, 1); len(ids) > 0 {
-			part.promptBlobID = ids[0]
+			requestID:    agent.RequestId,
+			stepBlobIDs:  grokBlobIDs(agent.Steps),
+			promptBlobID: grokBlobID(agent.UserMessage),
 		}
 		parts = append(parts, part)
 		if part.promptBlobID != "" {
@@ -561,8 +568,9 @@ func loadGrokAgentHostTiming(
 	textCounts := make(map[string]int)
 	for _, part := range parts {
 		if part.promptBlobID != "" && part.requestID != "" {
-			if prompt, err := agProtoParse(innerBlobs[part.promptBlobID]); err == nil {
-				timing.Prompts[part.requestID] = grokProtoMillis(prompt, 25, 26)
+			var prompt grokpb.UserMessage
+			if err := grokProto.Unmarshal(innerBlobs[part.promptBlobID], &prompt); err == nil {
+				timing.Prompts[part.requestID] = grokProtoMillis(prompt.StartedAtMs, prompt.CompletedAtMs)
 			}
 		}
 
@@ -583,49 +591,52 @@ func applyGrokAgentHostStep(
 	textCounts map[string]int,
 	pending *[]grokAgentHostStepThought,
 ) {
-	if len(stepData) == 0 {
-		return
-	}
-	stepFields, err := agProtoParse(stepData)
-	if err != nil {
-		return
-	}
-
-	thought, _ := agProtoFind(stepFields, 3)
-	if text := strings.TrimSpace(agProtoNestedString(thought, 1)); text != "" {
-		*pending = append(*pending, grokAgentHostStepThought{Text: text, StartedMs: grokProtoMillis(thought.Nested, 3)})
+	var step grokpb.ConversationStep
+	if err := grokProto.Unmarshal(stepData, &step); err != nil {
 		return
 	}
 
 	stepKey := ""
-	if said, ts, ok := decodeCursorStoreAssistantMessage(stepFields); ok {
+	switch msg := step.GetMessage().(type) {
+	case *grokpb.ConversationStep_ThinkingMessage:
+		thought := msg.ThinkingMessage
+		if text := strings.TrimSpace(thought.Text); text != "" {
+			*pending = append(*pending, grokAgentHostStepThought{Text: text, StartedMs: grokProtoMillis(thought.StartedAtMs)})
+		}
+		return
+	case *grokpb.ConversationStep_AssistantMessage:
+		said := msg.AssistantMessage.Text
+		if strings.TrimSpace(said) == "" {
+			return
+		}
 		baseKey := requestID + "\n" + said
 		stepKey = fmt.Sprintf("text:%d:%s", textCounts[baseKey], said)
 		textCounts[baseKey]++
-		if !ts.IsZero() {
-			timing.Texts[requestID+"\n"+stepKey] = ts.UnixMilli()
+		timing.Texts[requestID+"\n"+stepKey] = grokProtoMillis(msg.AssistantMessage.StartedAtMs)
+	case *grokpb.ConversationStep_ToolCall:
+		tool := msg.ToolCall
+		if tool.ToolCallId == "" {
+			return
 		}
-	} else if tool, ok := agProtoFind(stepFields, 2); ok {
-		if callID := agProtoNestedString(tool, 57); callID != "" {
-			timing.Calls[callID] = grokAgentHostCallTiming{
-				StartedMs:   grokProtoMillis(tool.Nested, 59),
-				CompletedMs: grokProtoMillis(tool.Nested, 60),
-			}
-			stepKey = "call:" + callID
+		timing.Calls[tool.ToolCallId] = grokAgentHostCallTiming{
+			StartedMs:   grokProtoMillis(tool.StartedAtMs),
+			CompletedMs: grokProtoMillis(tool.CompletedAtMs),
 		}
+		stepKey = "call:" + tool.ToolCallId
+	default:
+		return
 	}
 
-	if stepKey != "" && len(*pending) > 0 {
+	if len(*pending) > 0 {
 		scoped := requestID + "\n" + stepKey
 		timing.Thinking[scoped] = append(timing.Thinking[scoped], *pending...)
 		*pending = nil
 	}
 }
 
-func grokProtoMillis(fields []agProtoField, numbers ...int) int64 {
-	for _, number := range numbers {
-		field, _ := agProtoFind(fields, number)
-		if ts, ok := cursorStoreTimeMS(field.Varint); ok {
+func grokProtoMillis(values ...uint64) int64 {
+	for _, ms := range values {
+		if ts, ok := cursorStoreTimeMS(ms); ok {
 			return ts.UnixMilli()
 		}
 	}
