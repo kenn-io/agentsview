@@ -3392,6 +3392,7 @@ func TestSyntheticStopUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(228))
 	ctx := t.Context()
 	root := t.TempDir()
 	const patched = "eeeeeeee-1111-4111-8111-111111111111"

@@ -3,6 +3,7 @@ package db
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,21 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 )
+
+func TestArtifactRepositoryTouchesWithholdExactPath(t *testing.T) {
+	refs := testTouch("app")
+	refs[0].PathExact = true
+	refs[0].Identity.RootKey = "local-root"
+	refs[0].LocalAncestorRootKeys = []string{"local-parent"}
+	raw, err := json.Marshal(refs)
+	require.NoError(t, err)
+	shared, err := decodeArtifactRepositoryTouches(string(raw))
+	require.NoError(t, err)
+	require.Len(t, shared, 1)
+	assert.False(t, shared[0].PathExact)
+	assert.Empty(t, shared[0].Identity.RootKey)
+	assert.Empty(t, shared[0].LocalAncestorRootKeys)
+}
 
 // testTouch returns a valid catalog-safe reference for a remote repository.
 func testTouch(name string) []export.ProjectReference {
