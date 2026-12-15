@@ -159,10 +159,7 @@ func ReconcileProviderHistory(
 		if candidate.Parsed.Session.TranscriptFidelity == parser.TranscriptFidelitySummary {
 			return reconcileGrokAgentHostSummaryArchive(ctx, candidate, *prior, options, result)
 		}
-		if slices.ContainsFunc(candidate.Messages, func(m db.Message) bool { return m.IsCompactBoundary }) {
-			return reconcileGrokAgentHostCompactionArchive(ctx, candidate, *prior, options, result)
-		}
-		return result, ctx.Err()
+		return reconcileGrokAgentHostTranscript(ctx, candidate, *prior, options, result)
 	case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
 		if len(candidate.Messages) != 0 {
 			return result, ctx.Err()
@@ -264,11 +261,9 @@ func reconcileGrokAgentHostSummaryArchive(
 	return result, ctx.Err()
 }
 
-// reconcileGrokAgentHostCompactionArchive stitches a compacted Grok CLI 2.x
-// snapshot onto retained pre-compaction messages and renumbers ordinals from 0
-// so ordinary sync imports the compaction boundary and post-compaction turns
-// without losing archived pre-compaction history.
-func reconcileGrokAgentHostCompactionArchive(
+// reconcileGrokAgentHostTranscript matches legacy pins on migration. Only
+// compacted snapshots need to retain unmatched pre-compaction messages.
+func reconcileGrokAgentHostTranscript(
 	ctx context.Context,
 	candidate Candidate,
 	prior PriorSession,
@@ -276,6 +271,10 @@ func reconcileGrokAgentHostCompactionArchive(
 	result HistoryResult,
 ) (HistoryResult, error) {
 	if prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary {
+		return result, ctx.Err()
+	}
+	compacted := slices.ContainsFunc(candidate.Messages, func(m db.Message) bool { return m.IsCompactBoundary })
+	if !compacted && prior.Session.SourceVersion != "grok-chat-v1" {
 		return result, ctx.Err()
 	}
 	if err := prior.loadMessages(ctx); err != nil {
@@ -322,7 +321,10 @@ func reconcileGrokAgentHostCompactionArchive(
 			byText[key] = append(byText[key], i)
 		}
 	}
-	merged := make([]db.Message, 0, len(fresh))
+	var merged []db.Message
+	if compacted {
+		merged = make([]db.Message, 0, len(fresh))
+	}
 	next := 0
 	for _, old := range prefix {
 		at, found := byID[old.SourceUUID]
@@ -342,14 +344,19 @@ func reconcileGrokAgentHostCompactionArchive(
 			}
 		}
 		if found && at >= next {
-			merged = append(merged, fresh[next:at+1]...)
 			if old.SourceUUID == "" && !old.IsSystem {
-				db.SetLegacyPinOrdinal(&merged[len(merged)-1], old.Ordinal)
+				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
+			}
+			if compacted {
+				merged = append(merged, fresh[next:at+1]...)
 			}
 			next = at + 1
-		} else {
+		} else if compacted {
 			merged = append(merged, old)
 		}
+	}
+	if !compacted {
+		return result, ctx.Err()
 	}
 	merged = append(merged, fresh[next:cut]...)
 

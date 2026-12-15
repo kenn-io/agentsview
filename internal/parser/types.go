@@ -1679,11 +1679,9 @@ type ParsedSession struct {
 	// ForkedFromSessionID is the session this one was forked from, set when
 	// ParentSessionID names the agent that launched it instead.
 	ForkedFromSessionID string
-	GroupKey            string `json:"group_key,omitempty"`
-	KeepStoredGroupKey  bool   `json:"keep_stored_group_key,omitempty"`
-	// When 1.x usage is missing after migration, add archived legacy turns
-	// to this 2.x count, excluding the title-only placeholder.
-	GrokTurnsWithoutLegacy *int `json:"grok_turns_without_legacy,omitempty"`
+	GroupKey            string            `json:"group_key,omitempty"`
+	KeepStoredGroupKey  bool              `json:"keep_stored_group_key,omitempty"`
+	GrokMissingUsage    *GrokMissingUsage `json:"grok_missing_usage,omitempty"`
 	// TranscriptFidelity classifies how complete a stored transcript is
 	// relative to the agent's full session data: "full" when the
 	// high-resolution source was used, "summary" for a degraded/fallback

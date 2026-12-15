@@ -13128,23 +13128,9 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
-	if turns := candidate.Parsed.Session.GrokTurnsWithoutLegacy; turns != nil {
-		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
-		if err != nil {
+	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
+		if err := e.keepGrokUsage(ctx, &prepared.PreparedSession, *missing); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
-		}
-		legacy := make(map[string]struct{})
-		for _, event := range events {
-			if strings.HasPrefix(event.DedupKey, "legacy:") {
-				legacy[strings.TrimSuffix(event.DedupKey, ":"+event.Model)] = struct{}{}
-				prepared.UsageEvents = append(prepared.UsageEvents, event)
-				prepared.Session.TotalOutputTokens += event.OutputTokens
-				prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
-			}
-		}
-		if len(legacy) > 0 && prepared.Session.TranscriptFidelity == parser.TranscriptFidelitySummary {
-			prepared.Session.UserMessageCount = max(prepared.Session.UserMessageCount, *turns+len(legacy))
-			prepared.Session.MessageCount = 2 * prepared.Session.UserMessageCount
 		}
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCodexCloud {
@@ -13210,6 +13196,48 @@ func (e *Engine) archivedUsageEvents(ctx context.Context, id string) ([]db.Usage
 		return nil, fmt.Errorf("keep token counts of %s: the archive cannot read usage events", id)
 	}
 	return reader.GetUsageEvents(ctx, id)
+}
+
+func (e *Engine) keepGrokUsage(
+	ctx context.Context, prepared *ingest.PreparedSession, missing parser.GrokMissingUsage,
+) error {
+	s := &prepared.Session
+	prior, err := e.historyStore().GetSessionFull(ctx, s.ID)
+	if err != nil || prior == nil {
+		return err
+	}
+	events, err := e.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	// Before migration the archive holds only unprefixed 1.x keys.
+	legacyOnly := prior.FilePath != nil && !parser.IsGrokAgentHostSourcePath(*prior.FilePath)
+	turns := make(map[string]struct{})
+	for _, event := range events {
+		if legacyOnly {
+			event.DedupKey = "legacy:" + event.DedupKey
+		}
+		legacy := strings.HasPrefix(event.DedupKey, "legacy:")
+		if (legacy && !missing.Legacy) || (!legacy && !missing.Unified) {
+			continue
+		}
+		turns[strings.TrimSuffix(event.DedupKey, ":"+event.Model)] = struct{}{}
+		prepared.UsageEvents = append(prepared.UsageEvents, event)
+		s.TotalOutputTokens += event.OutputTokens
+		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
+	}
+	if s.TranscriptFidelity == parser.TranscriptFidelitySummary {
+		// Unattributed turns have no billing rows to count.
+		if missing.Unified && prior.TranscriptFidelity == parser.TranscriptFidelitySummary {
+			s.UserMessageCount = max(s.UserMessageCount, prior.UserMessageCount)
+			s.MessageCount = max(s.MessageCount, prior.MessageCount)
+		}
+		if len(turns) > 0 {
+			s.UserMessageCount = max(s.UserMessageCount, missing.Turns+len(turns))
+			s.MessageCount = max(s.MessageCount, 2*s.UserMessageCount)
+		}
+	}
+	return nil
 }
 
 // keepCodexCloudUsage copies onto prepared the token counts and plan usage
@@ -13309,12 +13337,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
 		case parser.AgentGrok:
-			// A complete uncompressed 2.x snapshot replaces the whole transcript.
-			if parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) &&
-				candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary &&
-				!slices.ContainsFunc(candidate.Messages, func(m db.Message) bool { return m.IsCompactBoundary }) {
-				break
-			}
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {

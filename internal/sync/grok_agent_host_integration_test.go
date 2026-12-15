@@ -117,6 +117,21 @@ func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
 	assert.Equal(t, 6, events1[0].ReasoningTokens)
 	assert.Equal(t, 4, events1[1].ReasoningTokens)
 
+	// The middle turn has no billing row, but still counts toward the summary.
+	require.NoError(t, os.Remove(filepath.Join(dir1, "usage.json")))
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	sess1, err = database.GetSessionFull(t.Context(), "grok:"+idUsageOnly)
+	require.NoError(t, err)
+	require.NotNil(t, sess1)
+	assert.Equal(t, 3, sess1.UserMessageCount)
+	assert.Equal(t, 30, sess1.TotalOutputTokens)
+	assert.True(t, sess1.HasTotalOutputTokens)
+	after, err := database.GetUsageEvents(t.Context(), "grok:"+idUsageOnly)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	assert.Equal(t, events1[0].OccurredAt, after[0].OccurredAt)
+	assert.Equal(t, events1[1].OccurredAt, after[1].OccurredAt)
+
 	// Verify session 2 transcript messages, tool pairing, and FTS search.
 	sess2, err := database.GetSession(t.Context(), "grok:"+idFull)
 	require.NoError(t, err)
@@ -332,6 +347,8 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 	require.Len(t, events, 2)
 	assert.Equal(t, 7, events[0].OutputTokens)
 	assert.Equal(t, 45, events[1].OutputTokens)
+	// Restore the original 1.x usage while the 2.x file is unavailable.
+	require.NoError(t, os.Remove(filepath.Join(agentHostRoot, sharedID, "usage.json")))
 	require.NoError(t, os.WriteFile(legacyUsage, []byte(legacyUsageData), 0o644))
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{legacyUsage}))
 
@@ -489,10 +506,12 @@ func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	checkPreserved("SyncAll", "Updated via SyncAll")
 
+	require.NoError(t, os.WriteFile(usagePath, []byte(" \n"), 0o644))
 	writeMeta("Updated via SyncSingleSession")
 	require.NoError(t, engine.SyncSingleSessionContext(t.Context(), fullID))
 	checkPreserved("SyncSingleSessionContext", "Updated via SyncSingleSession")
 
+	engine.SetSoleArchiveWriter(true)
 	writeMeta("Updated via ForceParse")
 	require.Zero(t, engine.SyncAllForceParse(t.Context(), nil).Failed)
 	checkPreserved("SyncAllForceParse", "Updated via ForceParse")
@@ -519,6 +538,16 @@ func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
 	assert.Equal(t, "Restored reply 1", restoredMsgs[1].Content)
 	assert.Equal(t, "Restored turn 2", restoredMsgs[2].Content)
 	assert.Equal(t, "Restored reply 2", restoredMsgs[3].Content)
+	day, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-12-01", To: "2026-12-01", Agent: "grok"})
+	require.NoError(t, err)
+	assert.Equal(t, 65, day.Totals.OutputTokens)
+
+	// An available snapshot with no turns explicitly replaces archived usage.
+	require.NoError(t, os.WriteFile(usagePath, []byte(`{"turns":[]}`), 0o644))
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	events, err := database.GetUsageEvents(t.Context(), fullID)
+	require.NoError(t, err)
+	assert.Empty(t, events)
 }
 
 func TestGrokAgentHostCompactionMergesArchivedHistory(t *testing.T) {
@@ -658,6 +687,12 @@ func checkGrokCompaction(t *testing.T, policy config.ArchiveContent) {
 
 func TestGrokAgentHostMigratedPin(t *testing.T) {
 	t.Parallel()
+	t.Run("full", func(t *testing.T) { checkGrokMigratedPin(t, false) })
+	t.Run("compacted", func(t *testing.T) { checkGrokMigratedPin(t, true) })
+}
+
+func checkGrokMigratedPin(t *testing.T, compacted bool) {
+	t.Helper()
 	const id = "00000000-0000-4000-8000-000000001300"
 	const sid = "grok:" + id
 	root := t.TempDir()
@@ -666,6 +701,7 @@ func TestGrokAgentHostMigratedPin(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, "summary.json"), []byte(`{"summary":"Example","firstPrompt":"inspect","cwd":"/example"}`), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, "chat_history.jsonl"), []byte(`{"type":"user","content":"inspect"}
 {"type":"assistant","content":"okay","model_id":"old"}
+{"type":"user","content":"legacy only"}
 `), 0o644))
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -676,25 +712,35 @@ func TestGrokAgentHostMigratedPin(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	msgs, err := database.GetAllMessages(t.Context(), sid)
 	require.NoError(t, err)
-	require.Len(t, msgs, 2)
+	require.Len(t, msgs, 3)
 	_, err = database.PinMessage(t.Context(), sid, msgs[1].ID, new("original note"))
 	require.NoError(t, err)
 
 	dir := filepath.Join(root, id)
 	store := grokfixture.Open(t, filepath.Join(dir, "session.sqlite"), false)
-	store.WriteSnapshot("new", 1764590400000, []string{
+	snapshot := []string{
 		`{"role":"user","content":"<user_query>inspect</user_query>"}`,
 		`{"role":"assistant","content":"okay","id":"first"}`,
 		`{"role":"user","content":"[Previous conversation summary]: Earlier work"}`,
 		`{"role":"user","content":"<user_query>next</user_query>"}`,
 		`{"role":"assistant","content":"okay","id":"second"}`,
-	})
+	}
+	if !compacted {
+		snapshot = append(snapshot[:2], snapshot[3:]...)
+	}
+	store.WriteSnapshot("new", 1764590400000, snapshot)
 	store.Close()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"origin":"migrated-from-renderer-cas"}`), 0o644))
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	msgs, err = database.GetAllMessages(t.Context(), sid)
 	require.NoError(t, err)
-	require.Len(t, msgs, 5)
+	if compacted {
+		require.Len(t, msgs, 6)
+		assert.Equal(t, "legacy only", msgs[2].Content)
+	} else {
+		require.Len(t, msgs, 4)
+		assert.Equal(t, "next", msgs[2].Content)
+	}
 	require.NotEmpty(t, msgs[1].SourceUUID)
 	pins, err := database.ListPinnedMessages(t.Context(), sid, "")
 	require.NoError(t, err)

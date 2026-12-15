@@ -37,7 +37,15 @@ type grokAgentHostMeta struct {
 	WorkspacePaths []string `json:"workspacePaths"`
 }
 
+// GrokMissingUsage identifies which usage sources need archived events.
+// Turns counts the available sources only, excluding a title-only placeholder.
+type GrokMissingUsage struct {
+	Legacy, Unified bool
+	Turns           int
+}
+
 type grokAgentHostUsageMeta struct {
+	Available    bool
 	UpdatedAt    time.Time
 	LatestTurnAt time.Time
 	TurnCount    int
@@ -107,7 +115,6 @@ func ParseGrokAgentHostSession(
 		return ParseResult{}, err
 	}
 
-	unifiedTurns := usageMeta.TurnCount
 	keepLegacyUsage := meta.Origin == "migrated-from-renderer-cas"
 	if legacy := grokMigratedDir(ctx, roots, rawID, data); legacy != "" {
 		previous, oldMeta, err := parseGrokAgentHostUsageFile(
@@ -245,8 +252,10 @@ func ParseGrokAgentHostSession(
 		replacesStored: replacesStored,
 	}
 
-	if keepLegacyUsage {
-		result.Session.GrokTurnsWithoutLegacy = &unifiedTurns
+	if keepLegacyUsage || !usageMeta.Available {
+		result.Session.GrokMissingUsage = &GrokMissingUsage{
+			Legacy: keepLegacyUsage, Unified: !usageMeta.Available, Turns: usageMeta.TurnCount,
+		}
 	}
 	totalOutput, hasOutput, _, _ := UsageEventTokenAggregate(result.UsageEvents)
 	if hasOutput {
@@ -279,6 +288,7 @@ func parseGrokAgentHostUsageFile(
 
 	root := gjson.ParseBytes(data)
 	meta := grokAgentHostUsageMeta{
+		Available: true,
 		UpdatedAt: grokParseTime(root.Get("updatedAt").Str),
 		TurnCount: int(root.Get("session.turnCount").Int()),
 	}

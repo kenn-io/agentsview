@@ -2716,6 +2716,9 @@ fixtures retain this field; missing identities remain source-local.
   and `reasoningTokens` is not added on top of `outputTokens`. Turns with an
   empty `modelUsage` object (`{}`) carry no model attribution and are skipped.
   A manual `/compact` in 2.0.15 wrote a zero-token turn without `modelUsage`.
+  If `usage.json` is missing or blank, a refresh keeps archived billing
+  while updating the transcript and title. A valid snapshot replaces those
+  records even when its turn list is empty.
 
 - **Unified transcripts (verified 2026-12-13):** Local Linux captures from
   Grok CLI 2.0.15 and 2.0.21 confirm the `meta.json` fields `createdAtMs`,
@@ -2764,6 +2767,8 @@ fixtures retain this field; missing identities remain source-local.
   from unified turns. The fallback counts distinct prompts across models
   and uses the legacy summary model for unattributed usage. If the legacy
   files disappear, a refresh retains the archived 1.x usage events.
+  AgentsView matches 1.x messages in order to keep pins on the original
+  replies when a later reply has identical text, even before compaction.
   See `TestGrokAgentHostDeduplicatesMigratedLegacySession` and
   `TestGrokAgentHostMigratedUpdateCounts`.
 
