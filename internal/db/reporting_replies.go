@@ -298,18 +298,18 @@ func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, p
 		entry.DisplayLabel = export.LocalRepositoryLabel
 		projects[session.Project] = entry
 	}
-	return projects, references, labels, replies.partitionTouches(scope, projects, labels, references)
+	return projects, references, labels, replies.partitionTouches(scope, projects, labels, localKeys, references)
 }
 
 // partitionTouches gives observations the same group keys as session projects.
-func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, references map[string]export.ProjectReference) reportingReplies {
+func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, localKeys map[string]string, references map[string]export.ProjectReference) reportingReplies {
 	result := make(reportingReplies, len(r))
 	cache := map[partitionTouchKey]touchPartition{}
 	for _, id := range SortedKeys(r) {
 		local := map[string]export.ProjectMapEntry{}
 		ref := references[id]
 		sessionResolved := ref.Resolution == export.ProjectResolutionResolved && ref.Identity != nil || ref.PathWithheld
-		result[id] = partitionSessionTouches(r[id], sessionResolved, scope, local, labels, cache)
+		result[id] = partitionSessionTouches(r[id], sessionResolved, scope, local, labels, cache, localKeys)
 		for key, entry := range local {
 			projects[key] = mergeTouchEntry(projects[key], entry)
 		}
@@ -317,7 +317,7 @@ func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects 
 	return result
 }
 
-func partitionSessionTouches(replies []reportingReply, sessionResolved bool, scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, cache map[partitionTouchKey]touchPartition) []reportingReply {
+func partitionSessionTouches(replies []reportingReply, sessionResolved bool, scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, cache map[partitionTouchKey]touchPartition, localKeys map[string]string) []reportingReply {
 	result := make([]reportingReply, len(replies))
 	for i, reply := range replies {
 		result[i] = reply
@@ -328,7 +328,7 @@ func partitionSessionTouches(replies []reportingReply, sessionResolved bool, sco
 			key := newPartitionTouchKey(touch.reference)
 			part, ok := cache[key]
 			if !ok {
-				part = partitionTouch(scope, touch.reference)
+				part = partitionTouch(scope, touch.reference, localKeys)
 				cache[key] = part
 			}
 			part.register(projects, labels)
@@ -389,9 +389,15 @@ func (p touchPartition) register(projects map[string]export.ProjectMapEntry, lab
 }
 
 // partitionTouch computes the groups for one touch reference.
-func partitionTouch(scope export.IdentityScope, ref export.ProjectReference) touchPartition {
+func partitionTouch(scope export.IdentityScope, ref export.ProjectReference, localKeys map[string]string) touchPartition {
 	label := ref.DisplayLabel
 	base := export.BuildProjectsMapWithScope([]string{label}, nil, scope)
+	local := ref.Identity != nil && ref.Identity.Kind == export.ProjectKindMachineRoot
+	if local && localKeys[ref.Identity.Key] != "" {
+		entry := base[label]
+		entry.ProjectKey = localKeys[ref.Identity.Key]
+		base[label] = entry
+	}
 	ref.ProjectKey = base[label].ProjectKey
 	sessions := map[string]activity.SessionMeta{"touch": {SessionID: "touch", Project: label}}
 	groups, _, groupLabels := partitionReportingProjects(sessions, base, map[string]export.ProjectReference{"touch": ref})
@@ -404,7 +410,11 @@ func partitionTouch(scope export.IdentityScope, ref export.ProjectReference) tou
 		}
 		entry.ProjectKey = key
 		entry.DisplayLabel = value.DisplayLabel
-		part.groups = append(part.groups, touchPartitionGroup{key: key, entry: entry, label: groupLabels[key]})
+		groupLabel := groupLabels[key]
+		if local {
+			groupLabel = ref.Identity.Key
+		}
+		part.groups = append(part.groups, touchPartitionGroup{key: key, entry: entry, label: groupLabel})
 	}
 	return part
 }
@@ -644,6 +654,7 @@ func (c *hourlyTouchCatalog) write(hour *export.ReportingHour) {
 	}
 	for project, entry := range merged {
 		entry.ProjectKey = ""
+		entry.StartFolderOnly = hour.Joint.Projects[project].StartFolderOnly
 		hour.Joint.Projects[project] = entry
 	}
 }

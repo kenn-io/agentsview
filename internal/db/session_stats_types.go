@@ -151,6 +151,8 @@ type StatsAgentPortfolio struct {
 }
 
 type StatsCacheEconomics struct {
+	// ClaudeOnly is kept for schema compatibility and is always false:
+	// cache economics covers every agent's per-message token usage.
 	ClaudeOnly             bool                      `json:"claude_only"`
 	CacheHitRatio          CacheHitRatioDistribution `json:"cache_hit_ratio"`
 	DollarsSavedVsUncached money.Money               `json:"saved_vs_uncached"`
@@ -200,6 +202,8 @@ type StatsOutcomeSkippedRepo struct {
 }
 
 type StatsOutcomes struct {
+	// ClaudeOnly is kept for schema compatibility and is always false:
+	// outcomes cover every agent's sessions in the window.
 	ClaudeOnly            bool           `json:"claude_only"`
 	Success               int            `json:"success"`
 	Failure               int            `json:"failure"`

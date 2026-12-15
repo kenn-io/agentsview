@@ -13715,7 +13715,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				checkpoint, checkpointBlobs = nil, nil
 			}
 		}
-		identityObservation, hasIdentityObservation := e.projectIdentityObservationForFullParse(pw, s)
+		identityObservation, hasIdentityObservation := e.projectIdentityObservationForFullParse(ctx, pw, s)
 		claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
 		if err != nil {
 			return preparedBatchItem{
@@ -13970,7 +13970,7 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	pw pendingWrite,
 	s db.Session,
 ) (bool, error) {
-	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+	obs, ok := e.projectIdentityObservationForFullParse(ctx, pw, s)
 	if !ok {
 		return e.db.UpsertSessionPendingContent(ctx, s)
 	}

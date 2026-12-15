@@ -60,12 +60,12 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 		insertMessages(t, d, userMsg(id, 2, "handler"))
 	}
 
-	walk, err := walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"handler"`}, 2, math.MinInt64)
+	walk, _, err := walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"handler"`}, 2, math.MinInt64)
 	require.NoError(t, err)
 	require.NotNil(t, walk, "the walk must serve a page with distinct ranks")
 	assert.False(t, walk.complete)
 
-	walk, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, 1, math.MinInt64)
+	walk, _, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, 1, math.MinInt64)
 	require.NoError(t, err)
 	require.NotNil(t, walk, "the walk must finish the tie group for one session")
 	assert.True(t, walk.complete)
@@ -147,6 +147,32 @@ func TestSearchRankWalkTiers(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
 
+	t.Run("too few newest sessions", func(t *testing.T) {
+		d.readOnly = true // Bypass the search cache while changing the walk limit.
+		t.Cleanup(func() { d.readOnly = false })
+		origMaxSessions := searchRankWalkMaxSessions
+		t.Cleanup(func() { searchRankWalkMaxSessions = origMaxSessions })
+		for _, filter := range []SearchFilter{
+			{Query: "imageword", Limit: 4},
+			{Query: "tiers", Limit: 8},
+		} {
+			searchRankWalkMaxSessions = 0
+			want, err := d.Search(ctx, filter)
+			require.NoError(t, err)
+			searchRankWalkMaxSessions = 10
+			got, err := d.Search(ctx, filter)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			ids := searchResultIDs(got.Results)
+			if filter.Query == "imageword" {
+				assert.Contains(t, ids, "image")
+				assert.Contains(t, ids, "message-0")
+			} else {
+				assert.Contains(t, ids, "title")
+			}
+		}
+	})
+
 	t.Run("pages", func(t *testing.T) {
 		for _, limit := range []int{1, 2, 7} {
 			var results []SearchResult
@@ -187,7 +213,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		check := func(table, match string, expectedQueries int, expectedFloor int64) {
 			t.Helper()
 			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-			floor, err := searchTierFloor(ctx, q, table, match, `"boundaryword"`, match, []any{`"boundaryword"`})
+			floor, err := searchTierFloor(ctx, q, table, match, `"boundaryword"`, match, []any{`"boundaryword"`}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, expectedFloor, floor)
 			assert.Equal(t, expectedQueries, q.queries)
@@ -225,7 +251,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 			args := append([]any{`"eligibleword"`}, tc.filterArgs...)
 			where := tc.match + ` AND s2.deleted_at IS NULL AND m2.is_system = 0` + tc.filter
 			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-			floor, err := searchTierFloor(ctx, q, "messages_fts", tc.match, `"eligibleword"`, where, args)
+			floor, err := searchTierFloor(ctx, q, "messages_fts", tc.match, `"eligibleword"`, where, args, nil)
 			require.NoError(t, err)
 			assert.Equal(t, 2, q.queries)
 			if len(args) > 1 {
@@ -245,7 +271,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 	})
 	t.Run("small posting list excludes hidden and deleted matches", func(t *testing.T) {
 		q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"smallword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`, []any{`"smallword"`})
+		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"smallword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`, []any{`"smallword"`}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(math.MinInt64), floor)
 		assert.Equal(t, 1, q.queries)
@@ -275,7 +301,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 			('page-a', 1, 'user', 'pageword pageword pageword', 1)`)
 		require.NoError(t, err)
 		q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"pageword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.project = ? AND s2.started_at >= ?`, []any{`"pageword"`, "pages", "2026-06-01"})
+		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"pageword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.project = ? AND s2.started_at >= ?`, []any{`"pageword"`, "pages", "2026-06-01"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(math.MinInt64), floor)
 		assert.Equal(t, 1, q.queries)
@@ -311,4 +337,44 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		}
 		assert.Equal(t, []string{"message-1", "message-2", "image", "message-0"}, ids)
 	})
+}
+
+func TestSearchRankWalkTierOverflow(t *testing.T) {
+	oldTier, oldMax := searchTierMatches, searchRankWalkMaxSessions
+	searchTierMatches = 5
+	t.Cleanup(func() { searchTierMatches, searchRankWalkMaxSessions = oldTier, oldMax })
+	d := testDB(t)
+	ctx := t.Context()
+	for i := range 6 {
+		id := fmt.Sprintf("overflow-%02d", i)
+		insertSession(t, d, id, "proj", func(s *Session) {
+			s.StartedAt = new("2026-06-15T00:00:00Z")
+			s.EndedAt = new("2026-06-15T01:00:00Z")
+		})
+		insertMessages(t, d, userMsg(id, 0, "overflowword same text"))
+	}
+	d.readOnly = true // Bypass the search cache while changing the walk limit.
+	t.Cleanup(func() { d.readOnly = false })
+	for _, tc := range []struct {
+		name   string
+		filter SearchFilter
+		max    int
+	}{
+		{"first page", SearchFilter{Query: "overflowword", Limit: 1}, 2},
+		{"third page", SearchFilter{Query: "overflowword", Limit: 1, Cursor: 2}, 4},
+		{"project", SearchFilter{Query: "overflowword", Limit: 1, Project: "proj"}, 2},
+		{"date", SearchFilter{Query: "overflowword", Limit: 1, DateFrom: "2026-06-01", DateTo: "2026-06-30"}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			searchRankWalkMaxSessions = 0
+			want, err := d.Search(ctx, tc.filter)
+			require.NoError(t, err)
+			searchRankWalkMaxSessions = tc.max
+			got, err := d.Search(ctx, tc.filter)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			// FTS5's > constraint seeks to the lower rowid bound.
+			assert.Contains(t, strings.Join(searchPlan(t, d, tc.filter), "\n"), "SCAN messages_fts VIRTUAL TABLE INDEX 0:M1>")
+		})
+	}
 }

@@ -297,6 +297,22 @@ describe("FrictionPage", () => {
     expect(section("frustration").textContent).toContain("this is still broken");
   });
 
+  it("shows the skipped sessions instead of reporting an inactive day", async () => {
+    friction.digest = {
+      ...makeDigest([]),
+      p0_alerts: [],
+      sessions_scanned: 0,
+      sessions_skipped: ["s-a", "s-missing"],
+    };
+    await render();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Skipped (over review budget): 2");
+    expect(text).toContain("Release prep");
+    expect(text).toContain("s-missing");
+    expect(text).not.toContain("No sessions were active");
+    expect(text).not.toContain("No friction found");
+  });
+
   it("shows one empty state when nothing was flagged", async () => {
     friction.digest = { ...makeDigest([]), p0_alerts: [] };
     await render();

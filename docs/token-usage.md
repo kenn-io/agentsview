@@ -234,8 +234,8 @@ Since 0.23.0, the page also includes several workflow updates:
 
 - The page refreshes automatically when new sync data arrives in normal
   `agentsview serve` mode.
-- The `Project | Model | Agent` selector is shared between the cost chart and
-  the attribution panel.
+- The `Project | Model | Agent | Branch` selector is shared between the cost
+  chart and the attribution panel.
 - Active filters stay intact when you switch between the **Sessions** and
   **Usage** tabs.
 - The top-cost sessions table shows session names instead of only IDs or
@@ -245,26 +245,29 @@ Since 0.23.0, the page also includes several workflow updates:
 
 The toolbar at the top of the page scopes the entire dashboard. Pick a start
 and end date with the date inputs, or narrow the view with the **Project**,
-**Agent**, and **Model** dropdowns. Usage opens to a rolling 30-day range.
-Linking its date selection to other date-aware pages is optional; to turn it
-on, go to **Settings > General > Link date ranges across pages**. The URL
-preserves dates and shareable filters, while project exclusions by key and the
-opened attribution project stay on the current page because project keys belong
-to the current archive set. A **Clear filters** link appears next to the
-refresh button whenever any filter is active.
+**Branch**, **Agent**, and **Model** dropdowns. Usage opens to a rolling 30-day
+range. Linking its date selection to other date-aware pages is optional; to turn
+it on, go to **Settings > General > Link date ranges across pages**. The URL
+preserves dates and shareable filters (using `branch` for the toolbar branch
+picker and `git_branch` for the shared sidebar branch filter), while project
+exclusions by key and the opened attribution project stay on the current page
+because project keys belong to the current archive set. A **Clear filters** link
+appears next to the refresh button whenever any filter is active.
 
 To narrow the page's stats, click a tile or row in Usage attribution to select
-a project, model, or agent. Every tile and row stays visible in its own color,
-with your selection highlighted and the rest dimmed. Click the selection again
-or choose **Clear selection** in the panel header to clear that dimension while
-keeping your dates and other filters. The **Project** and **Model** pickers
-reflect the selected item. Selections combine across dimensions and stay active
-if you widen the date range; unchecking the selected item in a picker clears
-its selection and any opened project view. To inspect a project's groups and
-individual sessions for the selected date range, double-click the project or
-select it and click **Open** beside **Clear selection** (on touch screens, use
-**Open**). Usage outside the opened project's top 100 tiles appears under
-**Other**. You can also press Enter or Space to select any item.
+a project, model, agent, or project-scoped branch. Every tile and row stays
+visible in its own color, with your selection highlighted and the rest dimmed.
+Click the selection again or choose **Clear selection** in the panel header to
+clear that dimension while keeping your dates and other filters. The **Project**
+and **Model** pickers reflect the selected item, and selecting a branch row
+focuses that single `(project, branch)` pair. Selections combine across
+dimensions and stay active if you widen the date range; unchecking the selected
+item in a picker clears its selection and any opened project view. To inspect a
+project's groups and individual sessions for the selected date range,
+double-click the project or select it and click **Open** beside **Clear
+selection** (on touch screens, use **Open**). Usage outside the opened project's
+top 100 tiles appears under **Other**. You can also press Enter or Space to
+select any item.
 
 For Hermes and Augure Desktop, usage counts model calls recorded in
 `session_model_usage`, including background review and title generation.
@@ -326,10 +329,14 @@ are unchanged.
 ### Summary cards
 
 Ten baseline cards at the top summarize the selected window, and the **Total
-Cost** card shows its value in larger text. **Total Input** adds uncached
-input, cache writes, and cache reads to show the full prompt volume the models
-read. **Uncached Input** counts input not reported as a cache read or cache
-write, with cache reads noted beneath it. The remaining cards show output
+Cost** card shows its value in larger text. When the session list's automated or
+one-shot filters hide spend, a muted line such as `+$66.00 hidden` appears
+beneath **Total Cost**. Click it to include those hidden sessions in Usage and
+the session list, then click **Hide** to restore the previous filter settings.
+No line appears when hidden sessions have zero spend. **Total Input** adds
+uncached input, cache writes, and cache reads to show the full prompt volume the
+models read. **Uncached Input** counts input not reported as a cache read or
+cache write, with cache reads noted beneath it. The remaining cards show output
 tokens, daily burn, peak day, cache hit rate, project and model counts, and
 active days. When Copilot-family sessions have priced usage, an extra
 **Copilot AI Credits** card shows the same spend converted at 100 credits per
@@ -340,7 +347,8 @@ dollar.
 ### Cost over time
 
 A stacked chart plots cost per day across the range, grouped by project, model,
-or agent. Switch the grouping with the segment buttons in the panel header.
+agent, or branch. Switch the grouping with the segment buttons in the panel
+header.
 Each series uses the same color as the attribution panel below so you can
 cross-reference them. Attribution selections and sidebar session-filter changes
 preserve the range selected with the chart's brush.
@@ -358,11 +366,14 @@ only the series drawn on the chart. The same controls work in **Tokens** mode.
 ### Cost attribution
 
 The attribution panel breaks down total spend for the window into a treemap and
-a ranked side rail. Switch the grouping between **Project**, **Model**, and
-**Agent**, or switch from **Treemap** to **List** for a table view. Click a
-tile or row to select it while keeping every item visible. To view a project's
-groups and sessions, double-click it or select it and click **Open**. Use the
-**Projects** filter to hide projects.
+a ranked side rail. Switch the grouping between **Project**, **Model**,
+**Agent**, and **Branch**, or switch from **Treemap** to **List** for a table
+view. In **Branch** grouping, the treemap names the top 39 `(project, branch)`
+pairs plus **Other**, while the list and side rail name the top 199 plus
+**Other**; use the **Branch** picker to inspect any branch outside those limits.
+Click a tile or row to select it while keeping every item visible. To view a
+project's groups and sessions, double-click it or select it and click **Open**.
+Use the **Projects** filter to hide projects.
 
 ![Cost attribution treemap](/docs/assets/generated/screenshots/usage-attribution.png)
 

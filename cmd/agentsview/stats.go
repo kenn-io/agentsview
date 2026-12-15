@@ -428,7 +428,7 @@ func printAgentPortfolio(w io.Writer, s *service.SessionStats) {
 }
 
 func printCacheEconomics(w io.Writer, c *db.StatsCacheEconomics) {
-	fmt.Fprintln(w, "Cache economics (claude-only)")
+	fmt.Fprintln(w, "Cache economics")
 	fmt.Fprintf(w, "  Overall hit ratio:   %.2f\n",
 		c.CacheHitRatio.Overall)
 	fmt.Fprintf(w, "  $ spent:             %s\n", fmtCost(c.DollarsSpent))

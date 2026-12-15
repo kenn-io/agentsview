@@ -286,7 +286,7 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 				wantSnapshot = "example.com/team/replacement"
 			}
 			assert.Equal(t, wantSnapshot, snapshots[0].NormalizedRemote)
-			assert.Equal(t, !tc.nested, snapshots[0].PathExact)
+			assert.True(t, snapshots[0].PathExact, "a recorded subfolder verifies its repository")
 		})
 	}
 }

@@ -94,6 +94,7 @@ client sees these tools:
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `search_sessions`             | Full-text search across recorded sessions                                                                 |
 | `list_sessions`               | List recent or filtered sessions                                                                          |
+| `resolve_project`             | Resolve a working directory to its project and the `project_key` that scopes other tools                  |
 | `get_session_overview`        | Fetch metadata, a message preview, and whether the session may still be working                           |
 | `get_compaction_summaries`    | Read compaction summaries for one or more sessions                                                        |
 | `get_messages`                | Read paginated message bodies from one session                                                            |
@@ -165,8 +166,20 @@ the session's labels, pull request links, and parent session. For details, see
 so an empty `models` list there means unknown. Connection instructions use the
 `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and all optional tools, the full tool list is about 101.7 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 101.7 KB.
+`resolve_project` takes an absolute `cwd`, usually the agent's working
+directory, and returns `project`, `project_key`, `source`, and `has_sessions`. A
+linked Git worktree resolves to its repository's project, and a project mapping
+rule on this machine takes precedence. Pass `project_key` to `list_sessions`,
+`search_sessions`, or `search_content` instead of guessing a `project` name from
+a directory; the two cannot be combined. The path is read on the machine that
+owns the archive, so a daemon on another machine or a read-only mirror refuses
+the call. An HTTP listener that requires a bearer token, because it binds a
+non-loopback address or `require_auth` is set, does not offer the tool, since
+its callers may be on another machine. The tool is not part of the `memory`
+profile.
+
+With Docbank and all optional tools, the full tool list is about 102.8 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 102.9 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -200,8 +213,8 @@ on every successful `search_content` response, while older remote servers report
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
 
-The memory profile's tool list is about 25.8 KB, and the same test holds it
-under 25.9 KB.
+The memory profile's tool list is about 25.9 KB, and the same test holds it
+under 26 KB.
 
 ### Choose an installation route
 
@@ -223,12 +236,13 @@ then run:
 Restart Claude Code and open `/mcp` to confirm the server is connected. Pick one
 installation route per client. The startup diagnostic flags a standalone skill
 installed alongside the plugin, and running both the plugin's server and a
-standalone `agentsview` entry opens two separate connections. Without `--force`,
-`agentsview agent setup` refuses to replace an existing `agentsview` MCP entry
-that differs from its own and leaves other entries alone; passing `--force` also
-overwrites any skills you edited. To install or check skills without touching
-your MCP configuration, run `agent setup` with `--mcp=false`. `--print` requires
-MCP setup.
+standalone `agentsview` entry opens two separate connections. Pass `--replace`
+to replace a different `agentsview` MCP entry while preserving edited skills.
+Setup reports those skills and leaves them unchanged unless you pass `--force`.
+You can also use `--force` to replace a different MCP entry. Other MCP entries
+stay unchanged. To install or check skills without touching your MCP
+configuration, run `agent setup` with `--mcp=false`. `--print` requires MCP
+setup.
 
 ### Memory everywhere, full tools in some projects
 
@@ -450,16 +464,29 @@ Pass a match's revision as `expected_revision` to `get_messages`. If the
 transcript changed in the meantime, `get_messages` returns `source_changed`, so
 repeat the search and use the updated citation.
 
+`get_messages` returns archived message text by default (`text_mode: "stored"`).
+Set `text_mode: "visible"` to read conversation text without inline thinking or
+tool renderings. Messages with a known empty projection, such as tool-only
+turns, count toward `filtered`. If the visible text is unavailable, the message
+includes the archived text and `gap: "visible_text_unavailable"`. Skip messages
+with this gap if you need dialogue only. Visible text is available through the
+local daemon, `--server` with API version 72 or later, and `--pg`. Older servers
+return archived text with the gap on every message. If the byte limit cuts a
+visible `around` window before the anchor, continue with `next_from` as `from`
+and omit `around`, `before`, and `after`.
+
 `get_messages` also returns the revision observed for its page. If a message is
 longer than `max_chars_per_message`, the response includes a `body_cursor`; keep
 calling `get_messages` with that cursor until the message finishes before
-following `next_from`. That opaque cursor is bound to the archive instance,
-session, revision, message ordinal, and next content offset, so it cannot
-silently continue against replaced transcript content, and it stops working if
-the archive server restarts. If a continuation fails with `source_changed` or
-`invalid body_cursor`, start a fresh `get_messages` call. Because role and
-system filtering still happens after each scanned page, an empty or short page
-can still include a `next_from` cursor that you should follow.
+following `next_from`. The cursor retains the original text mode, so you can
+omit `text_mode` during body continuations. Use the same mode again when
+following `next_from`. The opaque body cursor binds the archive instance,
+session, revision, message ordinal, and next content offset. It stops working if
+the transcript is replaced or the archive server restarts. A change to the
+visible message body also returns `source_changed` on continuation. If a
+continuation fails with `source_changed` or `invalid body_cursor`, start a fresh
+`get_messages` call. Filtering can leave a page empty or short even when it
+includes a `next_from` cursor that you should follow.
 
 ### Session details, reports, and guides
 

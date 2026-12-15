@@ -2783,7 +2783,9 @@ build digests either way. When enabled:
 - A PostgreSQL push reviews every waiting session first so the mirror receives
   current findings, holding sync until that finishes.
 - Sessions over 2,000 message, tool-call, and result-event rows or 4 MiB of
-  stored text are marked skipped instead of reviewed.
+  stored text are marked skipped instead of reviewed. A new or rebuilt digest
+  lists these sessions separately. They do not count toward sessions scanned
+  or keep the date pending. Older digests have no skip list until rebuilt.
 - A daemon without automatic sync does not review in the background, including a
   daemon started with `--no-sync` and one serving a seeded or restored
   archive-only database. Its sessions are reviewed before a PostgreSQL push, and

@@ -161,14 +161,14 @@ func TestFrictionSubjectsForDate(t *testing.T) {
 			want: []string{},
 		},
 		{
-			name: "review excluded sessions excluded",
+			name: "over-budget sessions reach the digest runner",
 			loc:  time.UTC, date: "2026-09-15",
 			seed: func(t *testing.T, d *DB) {
 				t.Helper()
 				seedFrictionSession(t, d, "excluded", "", "2026-09-15T01:00:00Z", nil)
 				require.NoError(t, d.replaceSessionFriction(t.Context(), "excluded", nil, friction.SkippedRulesVersion, "h2"))
 			},
-			want: []string{},
+			want: []string{"excluded"},
 		},
 	}
 	for _, tt := range tests {
@@ -650,7 +650,7 @@ func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
 				}
 				assert.ElementsMatch(t, want, subjectIDs(subjects))
 				rows, err := d.getReader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+frictionSubjectsSQL,
-					friction.SkippedRulesVersion, "2026-09-14T00:00:00Z", "2026-09-17T00:00:00Z", boolInt(rebuild), "2026-09-15")
+					"2026-09-14T00:00:00Z", "2026-09-17T00:00:00Z", boolInt(rebuild), "2026-09-15")
 				require.NoError(t, err)
 				defer rows.Close()
 				plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")

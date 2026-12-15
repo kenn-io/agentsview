@@ -83,7 +83,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 	}
 }
 
-func TestReaderPoolRetainsConfiguredBurstConnections(t *testing.T) {
+func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -106,8 +106,8 @@ func TestReaderPoolRetainsConfiguredBurstConnections(t *testing.T) {
 		require.NoError(t, conn.Close())
 	}
 	stats := reader.Stats()
-	assert.Equal(t, readerMaxOpenConns, stats.Idle)
-	assert.Zero(t, stats.MaxIdleClosed)
+	assert.Equal(t, readerMaxOpenConns-readAheadSlots, stats.Idle)
+	assert.EqualValues(t, readAheadSlots, stats.MaxIdleClosed)
 }
 
 func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {

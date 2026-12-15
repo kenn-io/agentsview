@@ -713,17 +713,30 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false, err
 		}
 	}
+	warmed := false
+	warmPostings := func() {
+		if warmed {
+			return
+		}
+		warmed = true
+		query := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` ORDER BY rowid DESC LIMIT ?`, "messages_fts", ftsQuery.table)
+		db.readAhead(ctx, tx, query, f.Query, searchTierMatches+1)
+	}
 	var walk *searchRankWalk
+	var tierOnly bool
 	floor := int64(math.MinInt64)
 	if f.Sort != "recency" {
-		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs)
+		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs, warmPostings)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
-		walk, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, f.Cursor+f.Limit+1, floor)
+		walk, tierOnly, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, f.Cursor+f.Limit+1, floor)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
+	}
+	if walk == nil && !walked && len(recentIDs) == 0 && floor == math.MinInt64 {
+		warmPostings()
 	}
 	bestTier, rowTier, imageTier, nameTier := "0", "0", "0", "0"
 	if floor != math.MinInt64 {
@@ -760,9 +773,14 @@ func (db *DB) searchAttempt(
 			(SELECT min(id) FROM content_word_batch) AND (SELECT max(id) FROM content_word_batch)`
 	case len(recentIDs) > 0:
 		bestRowsWhere += ` AND m2.session_id IN (SELECT id FROM recent_page)`
+	case tierOnly:
+		bestRowsWhere += ` AND messages_fts.rowid >= ?`
 	}
 	args := recentPageArgs
 	args = append(args, ftsArgs...)
+	if tierOnly {
+		args = append(args, floor)
+	}
 	withSQL := `WITH ` + recentPageCTE + `best_rows AS MATERIALIZED (SELECT session_id, best_rowid, best_ordinal, best_rank
 				FROM (
 					SELECT m2.session_id,
@@ -782,7 +800,7 @@ func (db *DB) searchAttempt(
 	bestArgs := []any{plainQuery}
 	ftsSessionsSQL := "SELECT session_id FROM best_rows"
 	var ftsSessionsArgs []any
-	includeNames := true
+	includeNames := !tierOnly
 	if walk != nil {
 		withSQL, args = walk.bestRowsSQL()
 		// Name rows rank after every message and image match.
@@ -813,6 +831,10 @@ func (db *DB) searchAttempt(
 	imageArgs := append([]any{f.Query}, nameProjectArgs...)
 	imageBranchSQL := `
 			UNION ALL` + imageSelectSQL
+	if tierOnly {
+		imageBranchSQL = ""
+		imageArgs = nil
+	}
 	// Sessions whose title or opening message can match, when the title index
 	// narrows them enough; empty reads every one.
 	nameQuery := ""

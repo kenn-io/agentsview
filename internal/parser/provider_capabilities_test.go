@@ -480,3 +480,43 @@ func (p *watchRootCapabilityTestProvider) Parse(
 ) (ParseOutcome, error) {
 	return ParseOutcome{}, nil
 }
+
+func TestProviderSupportsGitBranch(t *testing.T) {
+	t.Parallel()
+
+	for _, agent := range []AgentType{
+		AgentClaude,
+		AgentCodex,
+		AgentVibe,
+		AgentGrok,
+		AgentCodebuff,
+		AgentFreebuff,
+		AgentFreebuffDesktop,
+		AgentPiebald,
+	} {
+		assert.True(t, ProviderSupportsGitBranch(agent), "expected %s to support GitBranch", agent)
+	}
+
+	for _, agent := range []AgentType{
+		AgentAntigravityCLI,
+		AgentOpenCode,
+		AgentPi,
+		AgentGemini,
+		AgentType("unknown-agent"),
+	} {
+		assert.False(t, ProviderSupportsGitBranch(agent), "expected %s not to support GitBranch", agent)
+	}
+
+	supportedSet := make(map[AgentType]bool)
+	for _, agent := range GitBranchSupportingAgents() {
+		supportedSet[agent] = true
+		assert.True(t, ProviderSupportsGitBranch(agent), "listed agent %s should support GitBranch", agent)
+	}
+	assert.True(t, supportedSet[AgentGrok])
+	assert.True(t, supportedSet[AgentCodebuff])
+	assert.True(t, supportedSet[AgentFreebuff])
+	for _, factory := range ProviderFactories() {
+		agent := factory.Definition().Type
+		assert.Equal(t, ProviderSupportsGitBranch(agent), supportedSet[agent], "mismatch for %s", agent)
+	}
+}
