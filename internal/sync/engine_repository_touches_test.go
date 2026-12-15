@@ -207,6 +207,23 @@ func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
 	require.FailNow(t, "missing tool summary")
 }
 
+func TestRepositoryTouchExactWithMissingPaths(t *testing.T) {
+	database := openTestDB(t)
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
+	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(e.Close)
+	msgs := []db.Message{{ToolCalls: []db.ToolCall{
+		{ToolName: "Edit", InputJSON: `{"path":"deleted-repo/file"}`},
+		{ToolName: "Edit", InputJSON: `{"path":"deleted-file"}`},
+	}}}
+	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: "codex", Machine: "local", Cwd: root}, msgs))
+	require.Len(t, msgs[0].ToolCalls[0].RepositoryTouches, 1)
+	assert.False(t, msgs[0].ToolCalls[0].RepositoryTouches[0].PathExact)
+	require.Len(t, msgs[0].ToolCalls[1].RepositoryTouches, 1)
+	assert.True(t, msgs[0].ToolCalls[1].RepositoryTouches[0].PathExact)
+}
+
 func TestObserveRepositoryTouches(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -220,7 +237,7 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}}}}
 	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: "codex", Machine: "local", Cwd: root}, msgs))
 	assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[0]))
-	assert.True(t, msgs[0].ToolCalls[0].RepositoryTouches[0].PathExact, "a touch read from disk keeps its folder's spelling")
+	assert.False(t, msgs[0].ToolCalls[0].RepositoryTouches[0].PathExact, "a missing folder could have been a nested checkout")
 	assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
 	assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
 	assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
