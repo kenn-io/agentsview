@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
   deleteSession: vi.fn(),
   batchDeleteSessions: vi.fn(),
   restoreSession: vi.fn(),
+  getVisibleStars: vi.fn().mockResolvedValue({ session_ids: [] }),
   renameSession: vi.fn(),
   getStats: vi.fn().mockResolvedValue({
     session_count: 0,
@@ -89,6 +90,7 @@ vi.mock("../api/generated/index", () => ({
     patchApiV1SessionsByIdRename: vi.fn(({ id }, body) => api.renameSession(id, body.display_name)),
     getApiV1SessionsByIdChildren: vi.fn().mockResolvedValue([]),
   },
+  StarredService: { getApiV1Starred: api.getVisibleStars },
   SettingsService: {
     putApiV1SettingsSessionProjectAssignmentsBySessionId: vi.fn(),
     deleteApiV1SettingsSessionProjectAssignmentsBySessionId: vi.fn(),
@@ -1738,17 +1740,71 @@ describe("SessionsStore", () => {
       expect(sessions.total).toBe(1);
     });
 
-    it("restore reloads the sidebar index", async () => {
-      mockSidebarIndex([makeSkinnyRow({ id: "before" })]);
-      vi.mocked((api as any).restoreSession).mockResolvedValue(undefined);
+    it("completes a restore before pending reads, then reloads the starred sidebar", async () => {
+      starred.filterOnly = true;
+      const kept = makeSkinnyRow({ id: "kept" });
+      const restored = makeSkinnyRow({ id: "restored" });
+      mockSidebarIndex([kept]);
       await sessions.load();
-      mockSidebarIndex([makeSkinnyRow({ id: "after" })]);
+      api.restoreSession.mockResolvedValueOnce(undefined);
+      let finishStars!: (value: { session_ids: string[] }) => void;
+      api.getVisibleStars.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishStars = resolve;
+        }),
+      );
+      let finishSidebar!: (value: { sessions: SkinnySessionRow[]; total: number }) => void;
+      api.getSidebarSessionIndex.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishSidebar = resolve;
+        }),
+      );
 
-      await sessions.restoreSession("before");
+      await sessions.restoreSession("restored");
 
-      expect((api as any).restoreSession).toHaveBeenCalledWith("before");
+      expect(api.restoreSession).toHaveBeenCalledWith("restored");
+      expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
       expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
-      expect(sessions.sessions.map((s) => s.id)).toEqual(["after"]);
+      expect(api.getSidebarSessionIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ starred: true }),
+      );
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["kept"]);
+      expect(starred.isStarred("restored")).toBe(false);
+
+      finishStars({ session_ids: ["kept", "restored"] });
+      finishSidebar({ sessions: [kept, restored], total: 2 });
+      await vi.waitFor(() => {
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["kept", "restored"]);
+        expect(starred.isStarred("restored")).toBe(true);
+      });
+    });
+
+    it("recovers a restored star after a transient refresh failure in an initialized store", async () => {
+      await starred.load();
+      mockSidebarIndex([]);
+      await sessions.load();
+      const restored = makeSkinnyRow({ id: "restored" });
+      mockSidebarIndex([restored]);
+      api.restoreSession.mockResolvedValueOnce(undefined);
+      api.getVisibleStars
+        .mockRejectedValueOnce(new Error("temporarily unavailable"))
+        .mockResolvedValueOnce({ session_ids: ["restored"] });
+      const reads = api.getVisibleStars.mock.calls.length;
+      vi.useFakeTimers();
+      try {
+        await sessions.restoreSession("restored");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(api.restoreSession).toHaveBeenCalledWith("restored");
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["restored"]);
+        expect(starred.isStarred("restored")).toBe(false);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(reads + 1);
+
+        await vi.advanceTimersByTimeAsync(250);
+        expect(starred.isStarred("restored")).toBe(true);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(reads + 2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("removes only one id from a recently deleted batch", () => {
@@ -1768,11 +1824,15 @@ describe("SessionsStore", () => {
       sessions.recentlyDeleted = [{ key: 1, ids: ["restore-a", "restore-b"], timer }];
       vi.mocked((api as any).restoreSession).mockResolvedValue(undefined);
       mockSidebarIndex([makeSkinnyRow({ id: "restore-a" }), makeSkinnyRow({ id: "restore-b" })]);
+      api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["restore-a"] });
 
       await sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!);
 
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(1, "restore-a");
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(2, "restore-b");
+      expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
+      expect(starred.isStarred("restore-a")).toBe(true);
+      expect(starred.isStarred("restore-b")).toBe(false);
       expect(sessions.recentlyDeleted).toEqual([]);
       expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
     });
@@ -1836,7 +1896,8 @@ describe("SessionsStore", () => {
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(new Error("restore failed"))
         .mockResolvedValueOnce(undefined);
-      mockSidebarIndex([makeSkinnyRow({ id: "restore-b" })]);
+      mockSidebarIndex([makeSkinnyRow({ id: "restore-a" }), makeSkinnyRow({ id: "restore-c" })]);
+      api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["restore-c"] });
 
       await expect(sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!)).rejects.toThrow(
         "Failed to restore 1 session",
@@ -1845,6 +1906,9 @@ describe("SessionsStore", () => {
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(1, "restore-a");
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(2, "restore-b");
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(3, "restore-c");
+      expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
+      expect(starred.isStarred("restore-c")).toBe(true);
+      expect(starred.isStarred("restore-b")).toBe(false);
       expect(sessions.recentlyDeleted).toHaveLength(1);
       expect(sessions.recentlyDeleted[0]!.ids).toEqual(["restore-b"]);
       expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
@@ -1868,6 +1932,7 @@ describe("SessionsStore", () => {
         await expect(sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!)).rejects.toThrow(
           "Failed to restore 1 session",
         );
+        expect(api.getVisibleStars).not.toHaveBeenCalled();
 
         expect(sessions.recentlyDeleted).toHaveLength(1);
         expect(sessions.recentlyDeleted[0]!.ids).toEqual(["restore-a"]);

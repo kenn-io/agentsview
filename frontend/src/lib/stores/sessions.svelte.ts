@@ -1422,8 +1422,11 @@ class SessionsStore {
   async restoreSession(id: string) {
     await SessionsService.postApiV1SessionsByIdRestore({ id });
     this.clearRecentlyDeleted(id);
-    this.invalidateFilterCaches();
-    await this.load();
+    // The restore is already committed. A slow refresh must not keep the
+    // Trash action pending or turn an already successful restore into a failure.
+    void this.reloadAfterRestore(true).catch((error: unknown) => {
+      if (!isAbortError(error)) this.sidebarLoadError = failureMessage(error);
+    });
   }
 
   async restoreRecentlyDeleted(deleted: RecentlyDeletedSessions) {
@@ -1436,12 +1439,19 @@ class SessionsStore {
     );
     const failed = ids.filter((_, i) => results[i]!.status === "rejected");
     this.updateRecentlyDeletedBatch(deleted, failed);
-    this.invalidateFilterCaches();
-    await this.load({ force: true });
+    await this.reloadAfterRestore(failed.length < ids.length);
     if (failed.length > 0) {
       const noun = failed.length === 1 ? "session" : "sessions";
       throw new Error(`Failed to restore ${failed.length} ${noun}`);
     }
+  }
+
+  private async reloadAfterRestore(restored: boolean) {
+    this.invalidateFilterCaches();
+    await Promise.all([
+      this.load({ force: true }),
+      restored ? starred.refreshAfterRestore() : undefined,
+    ]);
   }
 
   private get metadataParams(): MetadataParams {

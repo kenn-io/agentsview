@@ -6,13 +6,12 @@ import { setLocale } from "../../i18n/index.js";
 
 const mocks = vi.hoisted(() => ({
   getApiV1Trash: vi.fn(),
-  postApiV1SessionsByIdRestore: vi.fn(),
+  restoreSession: vi.fn(),
 }));
 
 vi.mock("../../api/generated/index", () => ({
   SessionsService: {
     getApiV1Trash: mocks.getApiV1Trash,
-    postApiV1SessionsByIdRestore: mocks.postApiV1SessionsByIdRestore,
     deleteApiV1SessionsByIdPermanent: vi.fn(),
     deleteApiV1Trash: vi.fn(),
   },
@@ -20,6 +19,7 @@ vi.mock("../../api/generated/index", () => ({
 
 vi.mock("../../stores/sessions.svelte.js", () => ({
   sessions: {
+    restoreSession: mocks.restoreSession,
     clearRecentlyDeleted: vi.fn(),
     invalidateFilterCaches: vi.fn(),
     load: vi.fn(),
@@ -80,9 +80,31 @@ describe("TrashPage", () => {
     expect(mocks.getApiV1Trash).toHaveBeenCalledTimes(2);
   });
 
+  it("blocks duplicate restores and removes the row at commit", async () => {
+    mocks.getApiV1Trash.mockResolvedValueOnce({ sessions: [trashed] });
+    let committed!: () => void;
+    mocks.restoreSession.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        committed = resolve;
+      }),
+    );
+
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".restore-btn")).not.toBeNull());
+    const button = document.querySelector<HTMLButtonElement>(".restore-btn")!;
+    button.click();
+    button.click();
+    expect(mocks.restoreSession).toHaveBeenCalledTimes(1);
+    expect(mocks.restoreSession).toHaveBeenCalledWith(trashed.id);
+    await vi.waitFor(() => expect(button.disabled).toBe(true));
+
+    committed();
+    await vi.waitFor(() => expect(document.querySelector(".restore-btn")).toBeNull());
+  });
+
   it("reports a failed restore and keeps the session listed", async () => {
     mocks.getApiV1Trash.mockResolvedValueOnce({ sessions: [trashed] });
-    mocks.postApiV1SessionsByIdRestore.mockRejectedValueOnce(new Error("session is locked"));
+    mocks.restoreSession.mockRejectedValueOnce(new Error("session is locked"));
 
     component = mount(TrashPage, { target: document.body });
     await vi.waitFor(() => expect(document.querySelector(".restore-btn")).not.toBeNull());

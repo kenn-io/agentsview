@@ -427,6 +427,34 @@ func TestStoreGetSessionHidesTrash(t *testing.T) {
 	assert.Equal(t, fixtureBetaID, trash[0].ID)
 }
 
+func TestStoreStarredSessionsHideTrashUntilRestorePush(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	for _, id := range []string{fixtureAlphaID, fixtureBetaID} {
+		ok, err := local.StarSession(ctx, id)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	checkAfterPush := func(want ...string) {
+		t.Helper()
+		result, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Zero(t, result.Errors)
+		ids, err := store.ListStarredSessionIDs(ctx)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, want, ids)
+	}
+
+	checkAfterPush(fixtureAlphaID, fixtureBetaID)
+	require.NoError(t, local.SoftDeleteSession(ctx, fixtureBetaID))
+	checkAfterPush(fixtureAlphaID)
+	restored, err := local.RestoreSession(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, restored)
+	checkAfterPush(fixtureAlphaID, fixtureBetaID)
+}
+
 func TestStoreGetSessionVersionChangesAfterPush(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

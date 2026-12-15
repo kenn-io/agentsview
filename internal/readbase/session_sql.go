@@ -18,7 +18,15 @@ const MessageColumns = `id, session_id, ordinal, role, content, thinking_text,
 type SessionQueries struct{}
 
 func (SessionQueries) StarredSessionIDsSQL() (string, []any) {
-	return `SELECT session_id FROM starred_sessions ORDER BY created_at DESC, session_id DESC`, nil
+	// Restrict the session lookup to starred IDs rather than build a join
+	// against the whole archive. Read deletion state from the visible version.
+	return `SELECT session_id FROM starred_sessions
+		WHERE session_id IN (
+			SELECT id FROM sessions
+			WHERE id IN (SELECT session_id FROM starred_sessions)
+				AND deleted_at IS NULL
+		)
+		ORDER BY created_at DESC, session_id DESC`, nil
 }
 
 func (SessionQueries) PinnedMessagesSQL(sessionID, project string) (string, []any) {
