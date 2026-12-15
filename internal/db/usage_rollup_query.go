@@ -74,18 +74,19 @@ func (cache *usageCache) usageRollupQuery(
 	return result, err
 }
 
-func (cache *usageCache) usageRollupQueryWithSnapshot(
+func (cache *usageCache) withVerifiedUsageRead(
 	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
-	resolver *export.PricingResolver, topSessionsLimit int,
-) (usageQuerySnapshot, usageFactsResult, bool, error) {
+	resolver *export.PricingResolver,
+	read func(conn *sql.Conn, timezoneID int64, snapshot *usageQuerySnapshot) error,
+) (usageQuerySnapshot, bool, error) {
 	snapshot := prepared.snapshot
 	conn, err := cache.db.Conn(ctx)
 	if err != nil {
-		return usageQuerySnapshot{}, usageFactsResult{}, false, err
+		return usageQuerySnapshot{}, false, err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, `BEGIN`); err != nil {
-		return usageQuerySnapshot{}, usageFactsResult{}, false, err
+		return usageQuerySnapshot{}, false, err
 	}
 	committed := false
 	defer func() {
@@ -95,71 +96,83 @@ func (cache *usageCache) usageRollupQueryWithSnapshot(
 		}
 	}()
 	if err := verifyUsageResetEpoch(ctx, conn, snapshot.resetEpoch); err != nil {
-		return usageQuerySnapshot{}, usageFactsResult{}, false, err
+		return usageQuerySnapshot{}, false, err
 	}
 	if !prepared.journaled && len(snapshot.Sessions) == 0 && snapshot.CursorHighWater == 0 {
-		return snapshot, usageFactsResult{MatchingSessions: make(map[string]UsageSessionInfo)}, false, nil
+		return snapshot, false, nil
 	}
 	identity := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
 	timezoneID, usedForward, err := verifyPreparedUsageRollupWithOptions(
 		ctx, conn, identity.Key, prepared, &snapshot, filter, resolver,
 	)
 	if err != nil {
-		return usageQuerySnapshot{}, usageFactsResult{}, false, err
+		return usageQuerySnapshot{}, false, err
 	}
 	if prepared.snapshot.catchingUp && usageCursorIncluded(filter) {
 		snapshot.CursorHighWater, _, err = readInstalledUsageCursor(ctx, conn, timezoneID)
 		if err != nil {
-			return usageQuerySnapshot{}, usageFactsResult{}, false, err
+			return usageQuerySnapshot{}, false, err
 		}
 	}
-	var result usageFactsResult
-	if prepared.journaled && prepared.kind == usageQueryKindDayTotals {
-		result, err = readUsageDayTotals(ctx, conn, timezoneID, &snapshot, filter)
-	} else if prepared.journaled && prepared.kind == usageQueryKindTopSessions {
-		result, err = readUsageTopSessionOwners(ctx, conn, timezoneID, &snapshot, filter)
-	} else {
-		result, err = readUsageDailyRollups(ctx, conn, timezoneID, snapshot, filter, "")
-	}
-	if err != nil {
-		return usageQuerySnapshot{}, usageFactsResult{}, false, err
-	}
-	if filter.PairwiseSides {
-		result.PairwiseEvidence = NewUsagePairwiseSides()
-	}
-	exceptions, err := readUsageRollupExceptions(
-		ctx, conn, timezoneID, snapshot, filter)
-	if err != nil {
-		return usageQuerySnapshot{}, usageFactsResult{}, false, err
-	}
-	accounts, err := readUsageAccountTotals(ctx, conn, timezoneID, snapshot, filter)
-	if err != nil {
-		return usageQuerySnapshot{}, usageFactsResult{}, false, err
-	}
-	exceptionGroups, err := aggregateUsageRollupExceptions(
-		exceptions, accounts, snapshot, filter, resolver, &result)
-	if err != nil {
-		return usageQuerySnapshot{}, usageFactsResult{}, false, err
-	}
-	result.Groups = append(result.Groups, exceptionGroups...)
-	slices.SortFunc(result.Groups, compareUsageFactsGroup)
-	for _, group := range exceptionGroups {
-		if group.SessionID != "" {
-			result.MatchingSessions[group.SessionID] = UsageSessionInfo{
-				Project: group.Project, Agent: group.Agent,
-			}
-		}
-	}
-	if prepared.journaled && prepared.kind == usageQueryKindTopSessions {
-		result.TopSessions, err = readUsageTopSessions(ctx, conn, timezoneID, snapshot, result, filter, topSessionsLimit)
-		if err != nil {
-			return usageQuerySnapshot{}, usageFactsResult{}, false, err
-		}
+	if err := read(conn, timezoneID, &snapshot); err != nil {
+		return usageQuerySnapshot{}, false, err
 	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return usageQuerySnapshot{}, usageFactsResult{}, false, err
+		return usageQuerySnapshot{}, false, err
 	}
 	committed = true
+	return snapshot, usedForward, nil
+}
+
+func (cache *usageCache) usageRollupQueryWithSnapshot(
+	ctx context.Context, prepared usagePreparedWindow, filter UsageFilter,
+	resolver *export.PricingResolver, topSessionsLimit int,
+) (usageQuerySnapshot, usageFactsResult, bool, error) {
+	result := usageFactsResult{MatchingSessions: make(map[string]UsageSessionInfo)}
+	snapshot, usedForward, err := cache.withVerifiedUsageRead(ctx, prepared, filter, resolver,
+		func(conn *sql.Conn, timezoneID int64, snapshot *usageQuerySnapshot) error {
+			var err error
+			if prepared.journaled && prepared.kind == usageQueryKindDayTotals {
+				result, err = readUsageDayTotals(ctx, conn, timezoneID, snapshot, filter)
+			} else if prepared.journaled && prepared.kind == usageQueryKindTopSessions {
+				result, err = readUsageTopSessionOwners(ctx, conn, timezoneID, snapshot, filter)
+			} else {
+				result, err = readUsageDailyRollups(ctx, conn, timezoneID, *snapshot, filter, "")
+			}
+			if err != nil {
+				return err
+			}
+			if filter.PairwiseSides {
+				result.PairwiseEvidence = NewUsagePairwiseSides()
+			}
+			exceptions, err := readUsageRollupExceptions(ctx, conn, timezoneID, *snapshot, filter)
+			if err != nil {
+				return err
+			}
+			accounts, err := readUsageAccountTotals(ctx, conn, timezoneID, *snapshot, filter)
+			if err != nil {
+				return err
+			}
+			exceptionGroups, err := aggregateUsageRollupExceptions(exceptions, accounts, *snapshot, filter, resolver, &result)
+			if err != nil {
+				return err
+			}
+			result.Groups = append(result.Groups, exceptionGroups...)
+			slices.SortFunc(result.Groups, compareUsageFactsGroup)
+			for _, group := range exceptionGroups {
+				if group.SessionID != "" {
+					result.MatchingSessions[group.SessionID] = UsageSessionInfo{Project: group.Project, Agent: group.Agent}
+				}
+			}
+			if prepared.journaled && prepared.kind == usageQueryKindTopSessions {
+				result.TopSessions, err = readUsageTopSessions(ctx, conn, timezoneID, *snapshot, result, filter, topSessionsLimit)
+			}
+			return err
+		},
+	)
+	if err != nil {
+		return usageQuerySnapshot{}, usageFactsResult{}, false, err
+	}
 	return snapshot, result, usedForward, nil
 }
 

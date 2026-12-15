@@ -131,16 +131,52 @@ func readUsageSessionCounts(ctx context.Context, conn *sql.Conn, timezoneID int6
 func readUsageOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snapshot *usageQuerySnapshot, filter UsageFilter) ([]int64, error) {
 	from, to := usageRollupDateBounds(*snapshot)
 	// Include every exception owner before ranking; filtering earlier can change
-	// snapshot attribution. Authoritative sessions keep per-session allocation
-	// and are queried first through the partial index usage_rollup_installs_authoritative
-	// so ordinary archives with no authoritative sessions never scan usage_daily_rollups.
+	// snapshot attribution. Authoritative sessions are queried first via the
+	// partial index usage_rollup_installs_authoritative so ordinary archives
+	// with no authoritative sessions never scan usage_daily_rollups.
 	snapshot.Sessions = nil
 	seen := make(map[int64]struct{})
 	var authoritativeIDs []int64
 
+	scanOwners := func(query string, args []any, authoritative bool) error {
+		rows, err := conn.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var installID int64
+			var session usageQuerySession
+			if authoritative {
+				session.PassesFilter = true
+				err = rows.Scan(&installID, &session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.GitBranch)
+			} else {
+				err = rows.Scan(&installID, &session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.GitBranch, &session.PassesFilter)
+			}
+			if err != nil {
+				return err
+			}
+			if _, exists := seen[installID]; exists {
+				continue
+			}
+			if millis, _, _ := usagefacts.ParseTimestamp(session.StartedAt); millis != nil {
+				session.StartedAtMillis = millis
+				session.StartedAtNanos = usagefacts.ParseTimestampNanos(session.StartedAt)
+			}
+			seen[installID] = struct{}{}
+			if authoritative {
+				authoritativeIDs = append(authoritativeIDs, installID)
+			}
+			snapshot.Sessions = append(snapshot.Sessions, session)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return rows.Close()
+	}
+
 	authBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	authWhere := `s.timezone_id=` + authBuilder.Add(timezoneID) + ` AND s.has_authoritative=1`
-	authWhere = AppendUsagePredicates(authWhere, BuildUsageSessionFilter(filter, authBuilder, ""), "")
+	authWhere := AppendUsagePredicates(`s.timezone_id=`+authBuilder.Add(timezoneID)+` AND s.has_authoritative=1`, BuildUsageSessionFilter(filter, authBuilder, ""), "")
 	authDates := `r.rollup_install_id=s.id`
 	if from != "" {
 		authDates += ` AND r.local_date>=` + authBuilder.Add(from)
@@ -148,32 +184,8 @@ func readUsageOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snap
 	if to != "" {
 		authDates += ` AND r.local_date<=` + authBuilder.Add(to)
 	}
-	authWhere += ` AND EXISTS (SELECT 1 FROM usage_daily_rollups r WHERE ` + authDates + `)`
-	authRows, err := conn.QueryContext(ctx, `SELECT s.id, s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch
-        FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s WHERE `+authWhere, authBuilder.Args()...)
-	if err != nil {
-		return nil, err
-	}
-	defer authRows.Close()
-	for authRows.Next() {
-		var installID int64
-		var session usageQuerySession
-		session.PassesFilter = true
-		if err := authRows.Scan(&installID, &session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.GitBranch); err != nil {
-			return nil, err
-		}
-		if millis, _, _ := usagefacts.ParseTimestamp(session.StartedAt); millis != nil {
-			session.StartedAtMillis = millis
-			session.StartedAtNanos = usagefacts.ParseTimestampNanos(session.StartedAt)
-		}
-		seen[installID] = struct{}{}
-		authoritativeIDs = append(authoritativeIDs, installID)
-		snapshot.Sessions = append(snapshot.Sessions, session)
-	}
-	if err := authRows.Err(); err != nil {
-		return nil, err
-	}
-	if err := authRows.Close(); err != nil {
+	if err := scanOwners(`SELECT s.id, s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch
+        FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s WHERE `+authWhere+` AND EXISTS (SELECT 1 FROM usage_daily_rollups r WHERE `+authDates+`)`, authBuilder.Args(), true); err != nil {
 		return nil, err
 	}
 
@@ -182,41 +194,10 @@ func readUsageOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snap
 	if passing == "" {
 		passing = "1=1"
 	}
-	excWhere := `s.timezone_id=` + excBuilder.Add(timezoneID)
-	excDates := "1=1"
-	if from != "" {
-		excDates += ` AND local_date>=` + excBuilder.Add(from)
-	}
-	if to != "" {
-		excDates += ` AND local_date<=` + excBuilder.Add(to)
-	}
-	excWhere += ` AND s.id IN (SELECT e.rollup_install_id FROM usage_rollup_exceptions e WHERE ` + excDates + `)`
-	excRows, err := conn.QueryContext(ctx, `SELECT s.id, s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch, (`+passing+`)
-        FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s WHERE `+excWhere, excBuilder.Args()...)
-	if err != nil {
-		return nil, err
-	}
-	defer excRows.Close()
-	for excRows.Next() {
-		var installID int64
-		var session usageQuerySession
-		if err := excRows.Scan(&installID, &session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.GitBranch, &session.PassesFilter); err != nil {
-			return nil, err
-		}
-		if _, exists := seen[installID]; exists {
-			continue
-		}
-		if millis, _, _ := usagefacts.ParseTimestamp(session.StartedAt); millis != nil {
-			session.StartedAtMillis = millis
-			session.StartedAtNanos = usagefacts.ParseTimestampNanos(session.StartedAt)
-		}
-		seen[installID] = struct{}{}
-		snapshot.Sessions = append(snapshot.Sessions, session)
-	}
-	if err := excRows.Err(); err != nil {
-		return nil, err
-	}
-	if err := excRows.Close(); err != nil {
+	tzArg := excBuilder.Add(timezoneID)
+	excDates := hourlyDatePred(excBuilder, from, to)
+	if err := scanOwners(`SELECT s.id, s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch, (`+passing+`)
+        FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s WHERE s.timezone_id=`+tzArg+` AND s.id IN (SELECT e.rollup_install_id FROM usage_rollup_exceptions e WHERE `+excDates+`)`, excBuilder.Args(), false); err != nil {
 		return nil, err
 	}
 	return authoritativeIDs, nil

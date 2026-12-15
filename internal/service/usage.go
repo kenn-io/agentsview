@@ -400,45 +400,29 @@ func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilte
 		return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
 	}
 	from, to := req.From, req.To
-	if from == "" && to == "" {
+	switch {
+	case from == "" && to == "":
 		today := time.Now().In(loc).Format(time.DateOnly)
 		from, to = today, today
-	} else if from == "" {
+	case from == "":
 		from = to
-	} else if to == "" {
+	case to == "":
 		to = from
 	}
-	if !timeutil.IsValidDate(from) || !timeutil.IsValidDate(to) {
-		return db.UsageFilter{}, &UsageInputError{
-			Msg: "invalid date format: use YYYY-MM-DD",
-		}
-	}
-	if from > to {
-		return db.UsageFilter{}, &UsageInputError{Msg: "from must not be after to"}
-	}
-	fromT, err := time.Parse(time.DateOnly, from)
-	if err != nil {
-		return db.UsageFilter{}, &UsageInputError{Msg: "invalid date format: use YYYY-MM-DD"}
-	}
-	toT, err := time.Parse(time.DateOnly, to)
-	if err != nil {
-		return db.UsageFilter{}, &UsageInputError{Msg: "invalid date format: use YYYY-MM-DD"}
-	}
-	days := int(toT.Sub(fromT).Hours()/24) + 1
-	if days > MaxHourlyUsageDays {
-		return db.UsageFilter{}, &UsageInputError{
-			Msg: fmt.Sprintf("hourly usage range cannot exceed %d days", MaxHourlyUsageDays),
-		}
-	}
 	normalized := req
-	normalized.From = from
-	normalized.To = to
-	normalized.Timezone = tz
+	normalized.From, normalized.To, normalized.Timezone = from, to, tz
 	normalized.NoDefaultRange = true
-	normalized.Breakdowns = new(true)
-	normalized.BranchBreakdowns = new(false)
-	normalized.SessionCounts = new(false)
-	return BuildUsageFilter(normalized, groups)
+	normalized.Breakdowns, normalized.BranchBreakdowns, normalized.SessionCounts = new(true), new(false), new(false)
+	f, err := BuildUsageFilter(normalized, groups)
+	if err != nil {
+		return db.UsageFilter{}, err
+	}
+	fromT, _ := time.Parse(time.DateOnly, f.From)
+	toT, _ := time.Parse(time.DateOnly, f.To)
+	if int(toT.Sub(fromT).Hours()/24)+1 > MaxHourlyUsageDays {
+		return db.UsageFilter{}, &UsageInputError{Msg: fmt.Sprintf("hourly usage range cannot exceed %d days", MaxHourlyUsageDays)}
+	}
+	return f, nil
 }
 
 // UsageHourlyResult is the transport-neutral hourly-usage response, the
@@ -454,60 +438,20 @@ type UsageHourlyResult struct {
 	AgentTotals   []AgentTotal          `json:"agentTotals"`
 }
 
-func buildUsageHourly(
-	f db.UsageFilter, result db.HourlyUsageResult,
-) (*UsageHourlyResult, error) {
+func buildUsageHourly(f db.UsageFilter, result db.HourlyUsageResult) (*UsageHourlyResult, error) {
 	hourly := result.Hourly
 	if hourly == nil {
 		hourly = []db.HourlyUsageEntry{}
 	}
-	agentTotals, err := foldHourlyAgentTotals(hourly)
+	agentTotals, err := foldAgentBreakdownTotals(len(hourly), func(i int) []db.AgentBreakdown { return hourly[i].AgentBreakdowns })
 	if err != nil {
 		return nil, err
 	}
 	return &UsageHourlyResult{
-		SchemaVersion: result.SchemaVersion,
-		Pricing:       result.Pricing,
-		From:          f.From,
-		To:            f.To,
-		Timezone:      f.Timezone,
-		Totals:        result.Totals,
-		Hourly:        hourly,
-		AgentTotals:   agentTotals,
+		SchemaVersion: result.SchemaVersion, Pricing: result.Pricing,
+		From: f.From, To: f.To, Timezone: f.Timezone,
+		Totals: result.Totals, Hourly: hourly, AgentTotals: agentTotals,
 	}, nil
-}
-
-func foldHourlyAgentTotals(hourly []db.HourlyUsageEntry) ([]AgentTotal, error) {
-	m := make(map[string]*AgentTotal)
-	for _, h := range hourly {
-		for _, ab := range h.AgentBreakdowns {
-			at, ok := m[ab.Agent]
-			if !ok {
-				at = &AgentTotal{Agent: ab.Agent}
-				m[ab.Agent] = at
-			}
-			at.InputTokens += ab.InputTokens
-			at.OutputTokens += ab.OutputTokens
-			at.CacheCreationTokens += ab.CacheCreationTokens
-			at.CacheReadTokens += ab.CacheReadTokens
-			var err error
-			at.Cost, err = money.Add(at.Cost, ab.Cost)
-			if err != nil {
-				return nil, fmt.Errorf("summing hourly agent totals: %w", err)
-			}
-		}
-	}
-	out := make([]AgentTotal, 0, len(m))
-	for _, at := range m {
-		out = append(out, *at)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Cost.Microdollars != out[j].Cost.Microdollars {
-			return out[i].Cost.Microdollars > out[j].Cost.Microdollars
-		}
-		return out[i].Agent < out[j].Agent
-	})
-	return out, nil
 }
 
 // UsageSummaryResult is the transport-neutral usage-summary response, the
@@ -778,21 +722,24 @@ func foldModelTotals(
 // foldAgentTotals sums daily agent breakdowns into range-wide totals
 // sorted by cost descending.
 func foldAgentTotals(daily []db.DailyUsageEntry) ([]AgentTotal, error) {
+	return foldAgentBreakdownTotals(len(daily), func(i int) []db.AgentBreakdown { return daily[i].AgentBreakdowns })
+}
+
+func foldAgentBreakdownTotals(n int, at func(int) []db.AgentBreakdown) ([]AgentTotal, error) {
 	m := make(map[string]*AgentTotal)
-	for _, d := range daily {
-		for _, ab := range d.AgentBreakdowns {
-			at, ok := m[ab.Agent]
+	for i := range n {
+		for _, ab := range at(i) {
+			entry, ok := m[ab.Agent]
 			if !ok {
-				at = &AgentTotal{Agent: ab.Agent}
-				m[ab.Agent] = at
+				entry = &AgentTotal{Agent: ab.Agent}
+				m[ab.Agent] = entry
 			}
-			at.InputTokens += ab.InputTokens
-			at.OutputTokens += ab.OutputTokens
-			at.CacheCreationTokens += ab.CacheCreationTokens
-			at.CacheReadTokens += ab.CacheReadTokens
+			entry.InputTokens += ab.InputTokens
+			entry.OutputTokens += ab.OutputTokens
+			entry.CacheCreationTokens += ab.CacheCreationTokens
+			entry.CacheReadTokens += ab.CacheReadTokens
 			var err error
-			at.Cost, err = money.Add(at.Cost, ab.Cost)
-			if err != nil {
+			if entry.Cost, err = money.Add(entry.Cost, ab.Cost); err != nil {
 				return nil, fmt.Errorf("summing usage agent cost: %w", err)
 			}
 		}

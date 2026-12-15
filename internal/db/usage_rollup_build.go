@@ -433,6 +433,63 @@ func populateUsageRollupBuildSessions(
 	return nil
 }
 
+const usageFactSelectCols = `f.cached_session_id, f.fact_index,
+		cs.session_id, f.source, f.message_ordinal, f.timestamp_ms, f.timestamp_ns,
+		f.raw_timestamp, f.uses_session_start, f.model, f.provider_id, f.input_tokens,
+		f.output_tokens, f.reasoning_tokens, f.cache_creation_tokens,
+		f.cache_creation_1h_tokens,
+		f.cache_read_tokens, f.web_search_requests, f.reported_cost_microdollars,
+		f.cost_source, f.cost_status, f.request_scoped, f.claude_message_id, f.claude_request_id,
+		f.source_uuid, f.usage_dedup_key, f.token_eligible, f.activity_eligible, f.ranking_output_tokens`
+
+func scanUsageRollupFactRow(rows *sql.Rows) (usageRollupFact, error) {
+	var item usageRollupFact
+	var ordinal, millis, nanos, reported sql.NullInt64
+	var usesStart, requestScoped, tokenEligible, activityEligible int
+	if err := rows.Scan(
+		&item.CachedSessionID, &item.FactIndex, &item.SourceSessionID,
+		&item.Fact.Source, &ordinal, &millis, &nanos, &item.Fact.RawTimestamp,
+		&usesStart, &item.Fact.Model, &item.Fact.ProviderID, &item.Fact.InputTokens,
+		&item.Fact.OutputTokens, &item.Fact.ReasoningTokens,
+		&item.Fact.CacheCreationTokens, &item.Fact.CacheCreation1hTokens,
+		&item.Fact.CacheReadTokens,
+		&item.Fact.WebSearchRequests, &reported, &item.Fact.CostSource,
+		&item.Fact.CostStatus,
+		&requestScoped, &item.Fact.ClaudeMessageID, &item.Fact.ClaudeRequestID,
+		&item.Fact.SourceUUID, &item.Fact.UsageDedupKey,
+		&tokenEligible, &activityEligible, &item.Fact.RankingOutputTokens); err != nil {
+		return usageRollupFact{}, err
+	}
+	if ordinal.Valid {
+		item.Fact.MessageOrdinal = new(int(ordinal.Int64))
+	}
+	if millis.Valid {
+		item.Fact.TimestampMillis = new(millis.Int64)
+	}
+	if nanos.Valid {
+		item.Fact.TimestampNanos = new(nanos.Int64)
+	}
+	if reported.Valid {
+		item.Fact.ReportedCostMicrodollars = new(reported.Int64)
+	}
+	item.Fact.UsesSessionStart = usesStart != 0
+	item.Fact.RequestScoped = requestScoped != 0
+	item.Fact.TokenEligible = tokenEligible != 0
+	item.Fact.ActivityEligible = activityEligible != 0
+	return item, nil
+}
+
+func bindUsageRollupFactSession(item *usageRollupFact, session usageQuerySession) {
+	item.AttributionSessionID = item.SourceSessionID
+	item.Agent, item.Model = session.Agent, item.Fact.Model
+	item.EffectiveMillis, item.EffectiveNanos = item.Fact.TimestampMillis, item.Fact.TimestampNanos
+	item.DedupTimestamp = item.Fact.RawTimestamp
+	if item.Fact.UsesSessionStart {
+		item.EffectiveMillis, item.EffectiveNanos = session.StartedAtMillis, session.StartedAtNanos
+		item.DedupTimestamp = session.StartedAt
+	}
+}
+
 func loadUsageRollupFacts(
 	ctx context.Context, conn *sql.Conn, sessions map[string]usageQuerySession,
 ) ([]usageRollupFact, error) {
@@ -444,14 +501,7 @@ func loadUsageRollupFacts(
 	if err := populateUsageRollupBuildSessions(ctx, conn, ids); err != nil {
 		return nil, err
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT f.cached_session_id, f.fact_index,
-		cs.session_id, f.source, f.message_ordinal, f.timestamp_ms, f.timestamp_ns,
-		f.raw_timestamp, f.uses_session_start, f.model, f.provider_id, f.input_tokens,
-		f.output_tokens, f.reasoning_tokens, f.cache_creation_tokens,
-		f.cache_creation_1h_tokens,
-		f.cache_read_tokens, f.web_search_requests, f.reported_cost_microdollars,
-		f.cost_source, f.cost_status, f.request_scoped, f.claude_message_id, f.claude_request_id,
-		f.source_uuid, f.usage_dedup_key, f.token_eligible, f.activity_eligible, f.ranking_output_tokens
+	rows, err := conn.QueryContext(ctx, `SELECT `+usageFactSelectCols+`
 		FROM usage_rollup_build_sessions selected
 		CROSS JOIN usage_cached_sessions cs ON cs.session_id = selected.session_id
 		CROSS JOIN usage_facts f ON f.cached_session_id = cs.id
@@ -462,55 +512,45 @@ func loadUsageRollupFacts(
 	defer rows.Close()
 	var facts []usageRollupFact
 	for rows.Next() {
-		var item usageRollupFact
-		var ordinal, millis, nanos, reported sql.NullInt64
-		var usesStart, requestScoped, tokenEligible, activityEligible int
-		if err := rows.Scan(
-			&item.CachedSessionID, &item.FactIndex, &item.SourceSessionID,
-			&item.Fact.Source, &ordinal, &millis, &nanos, &item.Fact.RawTimestamp,
-			&usesStart, &item.Fact.Model, &item.Fact.ProviderID, &item.Fact.InputTokens,
-			&item.Fact.OutputTokens, &item.Fact.ReasoningTokens,
-			&item.Fact.CacheCreationTokens, &item.Fact.CacheCreation1hTokens,
-			&item.Fact.CacheReadTokens,
-			&item.Fact.WebSearchRequests, &reported, &item.Fact.CostSource,
-			&item.Fact.CostStatus,
-			&requestScoped, &item.Fact.ClaudeMessageID, &item.Fact.ClaudeRequestID,
-			&item.Fact.SourceUUID, &item.Fact.UsageDedupKey,
-			&tokenEligible, &activityEligible, &item.Fact.RankingOutputTokens); err != nil {
+		item, err := scanUsageRollupFactRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		if ordinal.Valid {
-			value := int(ordinal.Int64)
-			item.Fact.MessageOrdinal = &value
-		}
-		if millis.Valid {
-			value := millis.Int64
-			item.Fact.TimestampMillis = &value
-		}
-		if nanos.Valid {
-			value := nanos.Int64
-			item.Fact.TimestampNanos = &value
-		}
-		if reported.Valid {
-			value := reported.Int64
-			item.Fact.ReportedCostMicrodollars = &value
-		}
-		item.Fact.UsesSessionStart = usesStart != 0
-		item.Fact.RequestScoped = requestScoped != 0
-		item.Fact.TokenEligible = tokenEligible != 0
-		item.Fact.ActivityEligible = activityEligible != 0
-		session := sessions[item.SourceSessionID]
-		item.AttributionSessionID = item.SourceSessionID
-		item.Agent, item.Model = session.Agent, item.Fact.Model
-		item.EffectiveMillis, item.EffectiveNanos = item.Fact.TimestampMillis, item.Fact.TimestampNanos
-		item.DedupTimestamp = item.Fact.RawTimestamp
-		if item.Fact.UsesSessionStart {
-			item.EffectiveMillis, item.EffectiveNanos = session.StartedAtMillis, session.StartedAtNanos
-			item.DedupTimestamp = session.StartedAt
-		}
+		bindUsageRollupFactSession(&item, sessions[item.SourceSessionID])
 		facts = append(facts, item)
 	}
 	return facts, rows.Err()
+}
+
+const cursorFactSelectCols = `source_id, agent, timestamp_ms,
+		raw_timestamp, model, input_tokens, output_tokens,
+		cache_creation_tokens, cache_read_tokens, charged_microdollars,
+		is_headless, dedup_key`
+
+func scanCursorUsageFactRow(rows *sql.Rows, loc *time.Location) (usageRollupFact, error) {
+	var fact usageRollupFact
+	var sourceID, charged int64
+	var millis sql.NullInt64
+	var isHeadless int
+	if err := rows.Scan(&sourceID, &fact.Agent, &millis, &fact.Fact.RawTimestamp,
+		&fact.Model, &fact.Fact.InputTokens, &fact.Fact.OutputTokens,
+		&fact.Fact.CacheCreationTokens, &fact.Fact.CacheReadTokens, &charged,
+		&isHeadless, &fact.Fact.UsageDedupKey); err != nil {
+		return usageRollupFact{}, err
+	}
+	fact.IsHeadless = isHeadless != 0
+	fact.FactIndex = int(sourceID)
+	fact.Fact.Source, fact.Fact.Model = fact.Agent, fact.Model
+	fact.Fact.CostSource = fact.Agent + "-reported"
+	fact.Fact.TokenEligible = true
+	fact.Fact.ReportedCostMicrodollars = &charged
+	if millis.Valid {
+		fact.Fact.TimestampMillis = new(millis.Int64)
+		fact.EffectiveMillis = fact.Fact.TimestampMillis
+	}
+	fact.DedupTimestamp = fact.Fact.RawTimestamp
+	fact.LocalDate = usageRollupLocalDate(fact, loc)
+	return fact, nil
 }
 
 func loadCursorUsageRollupBuild(
@@ -552,10 +592,7 @@ func loadCursorUsageRollupBuild(
 		}
 		accounts = newUsageAccountTotalsBuilder(collisions, pricing.resolver)
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT source_id, agent, timestamp_ms,
-		raw_timestamp, model, input_tokens, output_tokens,
-		cache_creation_tokens, cache_read_tokens, charged_microdollars,
-		is_headless, dedup_key
+	rows, err := conn.QueryContext(ctx, `SELECT `+cursorFactSelectCols+`
 		FROM cursor_usage_facts WHERE `+where+` ORDER BY source_id`, args...)
 	if err != nil {
 		return build, err
@@ -563,31 +600,10 @@ func loadCursorUsageRollupBuild(
 	defer rows.Close()
 	var facts []usageRollupFact
 	for rows.Next() {
-		var fact usageRollupFact
-		var sourceID int64
-		var millis sql.NullInt64
-		var charged int64
-		var isHeadless int
-		if err := rows.Scan(&sourceID, &fact.Agent, &millis, &fact.Fact.RawTimestamp,
-			&fact.Model, &fact.Fact.InputTokens, &fact.Fact.OutputTokens,
-			&fact.Fact.CacheCreationTokens, &fact.Fact.CacheReadTokens, &charged,
-			&isHeadless, &fact.Fact.UsageDedupKey); err != nil {
+		fact, err := scanCursorUsageFactRow(rows, snapshot.location)
+		if err != nil {
 			return build, err
 		}
-		fact.IsHeadless = isHeadless != 0
-		fact.FactIndex = int(sourceID)
-		fact.Fact.Source = fact.Agent
-		fact.Fact.Model = fact.Model
-		fact.Fact.CostSource = fact.Agent + "-reported"
-		// Account totals do not establish a single request's context size.
-		fact.Fact.TokenEligible = true
-		fact.Fact.ReportedCostMicrodollars = &charged
-		if millis.Valid {
-			value := millis.Int64
-			fact.Fact.TimestampMillis, fact.EffectiveMillis = &value, &value
-		}
-		fact.DedupTimestamp = fact.Fact.RawTimestamp
-		fact.LocalDate = usageRollupLocalDate(fact, snapshot.location)
 		if usageRollupGeneralKey(fact) == "" {
 			return build, fmt.Errorf(
 				"Cursor usage fact %d has no dedup identity", fact.FactIndex)

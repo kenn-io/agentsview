@@ -11,9 +11,7 @@ import (
 )
 
 // GetHourlyUsage returns token usage and cost aggregated by local hour.
-func (s *Store) GetHourlyUsage(
-	ctx context.Context, f db.UsageFilter,
-) (db.HourlyUsageResult, error) {
+func (s *Store) GetHourlyUsage(ctx context.Context, f db.UsageFilter) (db.HourlyUsageResult, error) {
 	if err := s.checkUsageCountersReady(); err != nil {
 		return db.HourlyUsageResult{}, err
 	}
@@ -31,25 +29,19 @@ func (s *Store) GetHourlyUsage(
 	return s.readDirectHourlyUsage(ctx, f)
 }
 
-func (s *Store) readDirectHourlyUsage(
-	ctx context.Context, f db.UsageFilter,
-) (db.HourlyUsageResult, error) {
+func (s *Store) readDirectHourlyUsage(ctx context.Context, f db.UsageFilter) (db.HourlyUsageResult, error) {
 	loc := f.Location()
 	pricing, err := s.loadPricingMap(ctx)
 	if err != nil {
 		return db.HourlyUsageResult{}, fmt.Errorf("loading pg pricing: %w", err)
 	}
 	rateResolver := export.NewPricingResolver(pricing)
-
-	queryFilter := f
-	queryFilter.Breakdowns = false
-	queryFilter.BranchBreakdowns = false
+	qf := f
+	qf.Breakdowns, qf.BranchBreakdowns = false, false
 
 	pb := &paramBuilder{}
-	query := pgDailyUsageRowQuery(pb, queryFilter, pgHasTable(ctx, s.pg, "cursor_usage_events"), s.sessionDialect())
-	query += ` ORDER BY u.ts ASC, u.session_id ASC,
-		COALESCE(u.message_ordinal, -1) ASC`
-
+	query := pgDailyUsageRowQuery(pb, qf, pgHasTable(ctx, s.pg, "cursor_usage_events"), s.sessionDialect()) +
+		` ORDER BY u.ts ASC, u.session_id ASC, COALESCE(u.message_ordinal, -1) ASC`
 	rows, err := s.pg.QueryContext(ctx, query, pb.args...)
 	if err != nil {
 		return db.HourlyUsageResult{}, fmt.Errorf("querying hourly usage: %w", err)
@@ -58,41 +50,32 @@ func (s *Store) readDirectHourlyUsage(
 
 	builder := db.NewHourlyUsageBuilder(loc, !f.HasModelFilter())
 	seen := make(map[activity.UsageDedupToken]struct{})
-
 	for rows.Next() {
-		r, scanErr := scanPGDailyUsageRowWithMachine(rows, false)
-		if scanErr != nil {
-			return db.HourlyUsageResult{}, fmt.Errorf("scanning hourly usage row: %w", scanErr)
+		r, err := scanPGDailyUsageRowWithMachine(rows, false)
+		if err != nil {
+			return db.HourlyUsageResult{}, fmt.Errorf("scanning hourly usage row: %w", err)
 		}
 		if !r.ts.Valid {
 			continue
 		}
-		date := usageDate(r.ts, loc)
-		if f.From != "" && date < f.From {
-			continue
-		}
-		if f.To != "" && date > f.To {
+		if date := usageDate(r.ts, loc); (f.From != "" && date < f.From) || (f.To != "" && date > f.To) {
 			continue
 		}
 		if token, ok := activity.SessionUsageDedupTokenForRow(r.UsageIdentity()); ok {
-			if _, duplicate := seen[token]; duplicate {
+			if _, dup := seen[token]; dup {
 				continue
 			}
 			seen[token] = struct{}{}
 		}
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, priceErr := pgDailyUsageAmounts(r, rateResolver)
-		if priceErr != nil {
-			return db.HourlyUsageResult{}, priceErr
+		in, out, cc, cr, cost, savings, err := pgDailyUsageAmounts(r, rateResolver)
+		if err != nil {
+			return db.HourlyUsageResult{}, err
 		}
 		var auth *money.Money
 		if !f.HasModelFilter() && r.costSource == db.CopilotReportedCostSource && r.cost.Valid {
 			auth = new(money.Money{Microdollars: r.cost.Int64})
 		}
-		if err := builder.Add(
-			r.sessionID, r.project, r.agent, r.machine, r.model, r.providerID, r.ts.Time,
-			inputTok, outputTok, cacheCrTok, cacheRdTok,
-			cost, savings, auth,
-		); err != nil {
+		if err := builder.Add(r.sessionID, r.project, r.agent, r.machine, r.model, r.providerID, r.ts.Time, in, out, cc, cr, cost, savings, auth); err != nil {
 			return db.HourlyUsageResult{}, err
 		}
 	}
