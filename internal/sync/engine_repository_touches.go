@@ -280,7 +280,8 @@ func (o repositoryTouchObserver) reference(session db.Session, path string) (exp
 	if runtime.GOOS != "windows" && isWindowsTouchPath(path) {
 		return export.ProjectReference{}, false
 	}
-	// A missing parent may have been a nested checkout of its own.
+	// The nearest existing ancestor locates the checkout of a file created or
+	// deleted later. A missing parent may have been a nested checkout of its own.
 	missing := 0
 	for {
 		if !o.e.mayDiscoverLocalProject(session.Machine, path) {
