@@ -13216,6 +13216,7 @@ func (e *Engine) keepGrokUsage(
 	// A 1.x signals.json total can survive without any billing rows. Remove
 	// all archived events first, including 2.x turns the new snapshot replaces.
 	signalOutput := prior.TotalOutputTokens
+	restoredLegacyOutput := false
 	for _, event := range events {
 		signalOutput -= event.OutputTokens
 		if legacyOnly {
@@ -13225,6 +13226,9 @@ func (e *Engine) keepGrokUsage(
 		if (legacy && !missing.Legacy) || (!legacy && !missing.Unified) {
 			continue
 		}
+		if legacy && event.OutputTokens > 0 {
+			restoredLegacyOutput = true
+		}
 		if legacyOnly {
 			legacyTurns[strings.TrimSuffix(event.DedupKey, ":"+event.Model)] = struct{}{}
 		}
@@ -13232,7 +13236,11 @@ func (e *Engine) keepGrokUsage(
 		s.TotalOutputTokens += event.OutputTokens
 		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
 	}
-	if missing.Legacy && signalOutput > 0 {
+	// Detailed rows replace the signal fallback. Otherwise prefer the live
+	// signals.json total over the archived one.
+	if restoredLegacyOutput {
+		s.TotalOutputTokens -= missing.SignalOutput
+	} else if missing.Legacy && missing.SignalOutput == 0 && signalOutput > 0 {
 		s.TotalOutputTokens += signalOutput
 		s.HasTotalOutputTokens = true
 	}

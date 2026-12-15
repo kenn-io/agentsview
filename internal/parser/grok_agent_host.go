@@ -43,6 +43,7 @@ type GrokMissingUsage struct {
 	Legacy, Unified bool
 	LegacyTurns     bool
 	UnifiedTurns    int
+	SignalOutput    int `json:",omitzero"` // 1.x fallback already included in the parsed total
 }
 
 type grokAgentHostUsageMeta struct {
@@ -175,22 +176,26 @@ func ParseGrokAgentHostSession(
 	firstPrompt = cmp.Or(firstPrompt, sessionName)
 	messageCount := len(messages)
 	countsAuthoritative := messageCount == 0
+	signalOutput := 0
+	if legacy != "" && (keepLegacyUsage || (countsAuthoritative && keepLegacyTurns)) {
+		signals, err := parseGrokSignals(filepath.Join(legacy, "signals.json"))
+		if err != nil {
+			return ParseResult{}, err
+		}
+		if keepLegacyUsage {
+			signalOutput = signals.TotalOutputTokens
+		}
+		if signals.HasUserMessages {
+			legacyTurns = signals.UserMessageCount
+			keepLegacyTurns = false
+		}
+	}
 	transcriptFidelity := TranscriptFidelityFull
 	sourceVersion := "grok-agent-host-v1"
 	replacesStored := messageCount > 0 && !hasCompaction
 	if countsAuthoritative {
 		transcriptFidelity = TranscriptFidelitySummary
 		sourceVersion = "grok-agent-host-summary-v1"
-		if keepLegacyTurns && legacy != "" {
-			signals, err := parseGrokSignals(filepath.Join(legacy, "signals.json"))
-			if err != nil {
-				return ParseResult{}, err
-			}
-			if signals.HasUserMessages {
-				legacyTurns = signals.UserMessageCount
-				keepLegacyTurns = false
-			}
-		}
 		userMessageCount = legacyTurns + usageMeta.TurnCount
 		messageCount = 2 * userMessageCount
 		if userMessageCount == 0 && firstPrompt != "" {
@@ -240,15 +245,13 @@ func ParseGrokAgentHostSession(
 	}
 	if keepLegacyUsage || !usageMeta.Available || (countsAuthoritative && keepLegacyTurns) {
 		result.Session.GrokMissingUsage = &GrokMissingUsage{
-			Legacy: keepLegacyUsage, LegacyTurns: keepLegacyTurns,
+			Legacy: keepLegacyUsage, LegacyTurns: keepLegacyTurns, SignalOutput: signalOutput,
 			Unified: !usageMeta.Available, UnifiedTurns: usageMeta.TurnCount,
 		}
 	}
-	totalOutput, hasOutput, _, _ := UsageEventTokenAggregate(result.UsageEvents)
-	if hasOutput {
-		result.Session.TotalOutputTokens = totalOutput
-		result.Session.HasTotalOutputTokens = true
-	}
+	totalOutput, _, _, _ := UsageEventTokenAggregate(result.UsageEvents)
+	result.Session.TotalOutputTokens = totalOutput + signalOutput
+	result.Session.HasTotalOutputTokens = result.Session.TotalOutputTokens > 0
 	result.Session.aggregateTokenPresenceKnown = result.Session.HasTotalOutputTokens
 	return result, nil
 }

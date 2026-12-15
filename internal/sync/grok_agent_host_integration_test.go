@@ -780,6 +780,12 @@ func checkGrokMigratedPin(t *testing.T, compacted bool, initial, policy config.A
 
 func TestGrokAgentHostMigratedSignalTokens(t *testing.T) {
 	t.Parallel()
+	t.Run("archived", func(t *testing.T) { checkGrokMigratedSignalTokens(t, true) })
+	t.Run("first import", func(t *testing.T) { checkGrokMigratedSignalTokens(t, false) })
+}
+
+func checkGrokMigratedSignalTokens(t *testing.T, archived bool) {
+	t.Helper()
 	const id = "00000000-0000-4000-8000-000000001302"
 	root := t.TempDir()
 	legacy, dir := filepath.Join(root, "example", id), filepath.Join(root, id)
@@ -802,8 +808,10 @@ func TestGrokAgentHostMigratedSignalTokens(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, "summary.json"), []byte(`{"summary":"Example"}`), 0o644))
 	signals := filepath.Join(legacy, "signals.json")
 	require.NoError(t, os.WriteFile(signals, []byte(`{"tokenUsage":{"totalOutputTokens":321}}`), 0o644))
-	check(321)
-	require.NoError(t, os.Remove(signals))
+	if archived {
+		check(321)
+		require.NoError(t, os.Remove(signals))
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"origin":"migrated-from-renderer-cas","title":"Example"}`), 0o644))
 	usage := filepath.Join(dir, "usage.json")
 	require.NoError(t, os.WriteFile(usage, []byte(`{"turns":[{"modelUsage":{"new":{"outputTokens":7}}}]}`), 0o644))
@@ -812,7 +820,16 @@ func TestGrokAgentHostMigratedSignalTokens(t *testing.T) {
 	check(328)
 	require.NoError(t, os.WriteFile(usage, []byte(`{"turns":[{"modelUsage":{"new":{"outputTokens":9}}}]}`), 0o644))
 	check(330)
-	require.NoError(t, os.WriteFile(filepath.Join(legacy, "usage.json"), []byte(`{"turns":[]}`), 0o644))
+	if !archived {
+		require.NoError(t, os.WriteFile(signals, []byte(`{"tokenUsage":{"totalOutputTokens":400}}`), 0o644))
+		check(409)
+	}
+	oldUsage := filepath.Join(legacy, "usage.json")
+	require.NoError(t, os.WriteFile(oldUsage, []byte(`{"turns":[{"modelUsage":{"old":{"outputTokens":10}}}]}`), 0o644))
+	check(19)
+	require.NoError(t, os.Remove(oldUsage))
+	check(19)
+	require.NoError(t, os.WriteFile(oldUsage, []byte(`{"turns":[]}`), 0o644))
 	check(9)
 }
 
