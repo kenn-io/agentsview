@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -110,6 +111,53 @@ func discoveredFileMTime(path string) (int64, bool) {
 // surfacing.
 const slowProviderDiscoveryThreshold = 100 * time.Millisecond
 
+// providerDiscoveryStallTimeout bounds one provider's Discover call. Discovery
+// lists directories with blocking syscalls that ignore context cancellation, so
+// a root on a wedged volume (an external drive that stopped answering, a dead
+// network mount) would otherwise hold the sync lock, and with it every later
+// pass, until the volume answers. It is a variable so tests can shorten it.
+var providerDiscoveryStallTimeout = 5 * time.Minute
+
+// discoverProviderBounded runs provider.Discover but stops waiting for it after
+// providerDiscoveryStallTimeout. Discover runs on its own goroutine because a
+// syscall stuck in the kernel cannot be interrupted: on timeout the goroutine
+// is abandoned (it exits when the volume answers; it writes only to its own
+// buffered channel and to the pass-scoped context state) and the pass records a
+// discovery failure for the agent, so healthy providers still sync and the
+// stalled agent's stored sessions are not treated as removed.
+func discoverProviderBounded(
+	ctx context.Context,
+	provider parser.Provider,
+	agent parser.AgentType,
+) ([]parser.SourceRef, error) {
+	type result struct {
+		sources []parser.SourceRef
+		err     error
+	}
+	dctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan result, 1)
+	go func() {
+		sources, err := provider.Discover(dctx)
+		done <- result{sources, err}
+	}()
+	timer := time.NewTimer(providerDiscoveryStallTimeout)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		return r.sources, r.err
+	case <-timer.C:
+		return nil, fmt.Errorf(
+			"%s discovery made no progress for %s; a source root is "+
+				"probably on an unresponsive volume, so it was skipped "+
+				"for this pass (set disabled_agents to stop scanning it)",
+			agent, providerDiscoveryStallTimeout,
+		)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // discoverProviderSources runs full-sync discovery through the provider facade
 // for every concrete provider that is authoritative. It is the sole on-disk
 // discovery path: every file-based agent owns discovery through its provider.
@@ -191,7 +239,7 @@ func (e *Engine) discoverProviderSources(
 			continue
 		}
 		tDiscover := time.Now()
-		sources, err := provider.Discover(ctx)
+		sources, err := discoverProviderBounded(ctx, provider, agentType)
 		// Log only providers whose discovery is slow enough to matter, so a
 		// single pathological provider (e.g. a per-source map rebuild) stands
 		// out instead of hiding inside the aggregate discovery timing.
