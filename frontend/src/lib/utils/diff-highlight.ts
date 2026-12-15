@@ -71,10 +71,12 @@ export function diffToHtml(code: string): string {
     }
     i = addedEnd - 1;
   }
+  // Each line is a block holding its own ending, which keeps the text intact.
+  // Inline-block lines made scrolling long diffs several times slower.
   return lines
     .map(
       (line) =>
-        `<span class="fence-diff-line${line.kind === "plain" ? "" : ` fence-diff-${line.kind}`}">${line.html ?? escapeHtml(line.text)}</span>${line.ending.replaceAll("\r", "&#13;")}`,
+        `<span class="fence-diff-line${line.kind === "plain" ? "" : ` fence-diff-${line.kind}`}">${line.html ?? escapeHtml(line.text)}${line.ending.replaceAll("\r", "&#13;")}</span>`,
     )
     .join("");
 }

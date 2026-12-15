@@ -424,3 +424,43 @@ mark {
     opacity: 0.55;
   }
 }
+
+/* Diff code fences. Global because fences inside rendered Markdown are
+   injected HTML. Colors mix with currentColor so text stays readable on both
+   the dark message fence and lighter tool-output blocks. */
+.fence-diff-line {
+  display: block;
+  /* The wash reaches past the text without moving it, and covers a space
+     left hanging where a long line wraps. */
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+
+/* Light theme keeps these fences dark, where its deeper accents need a
+   stronger wash to read as red and green. */
+:root:not(.dark) :is(.code-content, .markdown pre) {
+  --fence-diff-wash: 22%;
+  --fence-diff-word-wash: 26%;
+}
+
+.fence-diff-meta {
+  color: color-mix(in srgb, currentColor 60%, transparent);
+}
+
+.fence-diff-del {
+  color: color-mix(in srgb, var(--accent-red) 40%, currentColor);
+  background: color-mix(in srgb, var(--accent-red) var(--fence-diff-wash, 14%), transparent);
+}
+
+.fence-diff-add {
+  color: color-mix(in srgb, var(--accent-green) 40%, currentColor);
+  background: color-mix(in srgb, var(--accent-green) var(--fence-diff-wash, 14%), transparent);
+}
+
+.fence-diff-word-del {
+  background: color-mix(in srgb, var(--accent-red) var(--fence-diff-word-wash, 30%), transparent);
+}
+
+.fence-diff-word-add {
+  background: color-mix(in srgb, var(--accent-green) var(--fence-diff-word-wash, 30%), transparent);
+}

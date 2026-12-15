@@ -26,7 +26,7 @@ describe("diffToHtml", () => {
 
   it.each(["@@ -1 +1 @@", "@@"])("treats header-like changes inside %s as changes", (hunk) => {
     const root = render(`${hunk}\n--- old\n+++ new`);
-    expect(root.querySelector(".fence-diff-del")?.textContent).toBe("--- old");
+    expect(root.querySelector(".fence-diff-del")?.textContent).toBe("--- old\n");
     expect(root.querySelector(".fence-diff-add")?.textContent).toBe("+++ new");
   });
 
