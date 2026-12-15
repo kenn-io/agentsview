@@ -111,8 +111,8 @@ describe("parseContent", () => {
     ["tabs", "\t```diff\n\t-old\n\t+new\n\t```", "diff", "-old\n+new\n"],
     [
       "an info string",
-      "  ```diff config.yml\n  -old\n  +new\n  ```",
-      "diff config.yml",
+      "  ```DIFF config.yml\n  -old\n  +new\n  ```",
+      "DIFF config.yml",
       "-old\n+new\n",
     ],
     ["another language", "  ```python\n  print(1)\n  ```", "python", "  print(1)\n"],
