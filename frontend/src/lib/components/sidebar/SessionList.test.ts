@@ -1340,6 +1340,84 @@ describe("SessionList visible hydration", () => {
   });
 
   it.each([
+    { key: "]", stepDown: () => sessions.navigateSession(1) },
+    { key: "ArrowDown", stepDown: () => navigateRegisteredSessionList(1) },
+  ])(
+    "releases an appended deep-link reveal hold and resumes pagination on $key at the loaded tail",
+    async ({ stepDown }) => {
+      sessions.sidebarIndexVersion = 0;
+      sessions.loading = false;
+      vi.spyOn(events, "whenReady").mockResolvedValue(undefined);
+      vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+      const oldTarget = makeSession({
+        id: "old-target",
+        display_name: "Older target session",
+        started_at: "2023-12-01T00:00:00Z",
+        ended_at: "2023-12-01T00:00:00Z",
+        is_index_only: false,
+      });
+      const page1Rows = Array.from({ length: 20 }, (_, i) => ({
+        ...makeSession({
+          id: `p1-${i}`,
+          started_at: `2024-01-02T00:${String(20 - i).padStart(2, "0")}:00Z`,
+          ended_at: `2024-01-02T00:${String(20 - i).padStart(2, "0")}:00Z`,
+          is_index_only: true,
+        }),
+        is_teammate: false,
+      }));
+      const page2Rows = Array.from({ length: 20 }, (_, i) => ({
+        ...makeSession({
+          id: `p2-${i}`,
+          started_at: `2024-01-01T00:${String(20 - i).padStart(2, "0")}:00Z`,
+          ended_at: `2024-01-01T00:${String(20 - i).padStart(2, "0")}:00Z`,
+          is_index_only: true,
+        }),
+        is_teammate: false,
+      }));
+
+      vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue(oldTarget);
+      const getSidebarIndex = vi
+        .spyOn(SessionsService, "getApiV1SessionsSidebarIndex")
+        .mockImplementation(async (params) => {
+          if (params?.cursor === "page-2") {
+            return { sessions: page2Rows, total: 41 };
+          }
+          return { sessions: page1Rows, next_cursor: "page-2", total: 41 };
+        });
+
+      component = mount(SessionList, { target: document.body });
+      await tick();
+
+      await sessions.navigateToSession("old-target");
+      await tick();
+      await sessions.load({ force: true });
+      await tick();
+
+      const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+      scroller.dispatchEvent(new Event("scroll"));
+      await Promise.resolve();
+      await tick();
+
+      // Suppression holds before explicit user interaction.
+      expect(getSidebarIndex).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('[data-session-id="old-target"].active')).not.toBeNull();
+
+      // Explicit downward keyboard navigation at the tail releases the hold and loads page 2.
+      stepDown();
+      await tick();
+      await Promise.resolve();
+      await tick();
+
+      expect(getSidebarIndex).toHaveBeenCalledTimes(2);
+      expect(getSidebarIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cursor: "page-2" }),
+        expect.anything(),
+      );
+    },
+  );
+
+  it.each([
     { key: "ArrowDown", stepDown: () => navigateRegisteredSessionList(1) },
     { key: "]", stepDown: () => sessions.navigateSession(1) },
   ])(

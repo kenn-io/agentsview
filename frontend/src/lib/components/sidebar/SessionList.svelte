@@ -56,9 +56,10 @@
   // Track which continuation chains are expanded.
   let expandedGroups: Set<string> = $state(new Set());
   let detachSidebar: (() => void) | null = null;
+  let listNavigationEpoch = $state(0);
 
   function navigateVisibleSession(delta: number) {
-    clearRevealScrollHold();
+    listNavigationEpoch++;
     const id = adjacentVisibleSessionId(
       displayItems,
       sessions.activeSessionId,
@@ -356,6 +357,28 @@
     const landedTop = containerRef.scrollTop;
     revealScrollTop = holdRevealScroll ? landedTop : null;
     scrollTop = landedTop;
+  });
+
+  // Explicit keyboard navigation (ArrowDown/ArrowUp or ]/[) releases any
+  // appended-session reveal hold, including when already at the loaded tail.
+  let lastNavigationEpoch: number | null = null;
+  let lastListNavigationEpoch = 0;
+  $effect(() => {
+    const storeEpoch = sessions.navigationEpoch;
+    const listEpoch = listNavigationEpoch;
+    if (lastNavigationEpoch === null) {
+      lastNavigationEpoch = storeEpoch;
+      lastListNavigationEpoch = listEpoch;
+      return;
+    }
+    if (
+      storeEpoch !== lastNavigationEpoch ||
+      listEpoch !== lastListNavigationEpoch
+    ) {
+      lastNavigationEpoch = storeEpoch;
+      lastListNavigationEpoch = listEpoch;
+      clearRevealScrollHold();
+    }
   });
 
   $effect(() => {

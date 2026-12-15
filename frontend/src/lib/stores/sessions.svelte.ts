@@ -101,6 +101,7 @@ class SessionsStore {
   // without the id changing.
   activeSessionLoadVersion: number = $state(0);
   activeSessionUsageVersion: number = $state(0);
+  navigationEpoch: number = $state(0);
   childSessions: Map<string, Session> = $state(new Map<string, Session>());
   nextCursor: string | null = $state(null);
   total: number = $state(0);
@@ -1068,6 +1069,7 @@ class SessionsStore {
   }
 
   navigateSession(delta: number, filter?: (s: Session) => boolean) {
+    this.navigationEpoch++;
     const list = filter ? this.sessions.filter(filter) : this.sessions;
     if (list.length === 0) return;
     const idx = list.findIndex((s) => s.id === this.activeSessionId);
