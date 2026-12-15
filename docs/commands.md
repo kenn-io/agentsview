@@ -173,10 +173,9 @@ case, the hook treats lines starting with any of `#;@!$%^&|:` as possible
 comments, so a message made only of those lines gets no trailer, and commits
 that start from a commit template get none either.
 
-By default, the hooks find `agentsview` on `PATH` when a commit runs. To use a
-specific executable instead, install them with
-`agentsview git-hook install --binary /path/to/agentsview`. Existing hooks need
-manual integration if their contents differ from the requested hooks. If the
+The hooks use the executable that ran `git-hook install`. If it is already on
+`PATH`, they use `agentsview` from `PATH` when a commit runs. Otherwise, they
+use its installed path; reinstall the hooks if that executable moves. If the
 binary is missing or fails, or if the session is missing, invalid, or ambiguous,
 the hook leaves your commit message unchanged.
 
