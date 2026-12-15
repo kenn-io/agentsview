@@ -786,6 +786,7 @@ func TestGrokAgentHostMigratedSignalTokens(t *testing.T) {
 
 func checkGrokMigratedSignalTokens(t *testing.T, archived bool) {
 	t.Helper()
+	t.Parallel()
 	const id = "00000000-0000-4000-8000-000000001302"
 	root := t.TempDir()
 	legacy, dir := filepath.Join(root, "example", id), filepath.Join(root, id)
