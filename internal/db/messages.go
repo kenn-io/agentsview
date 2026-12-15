@@ -588,7 +588,6 @@ type Message struct {
 	ToolCalls         []ToolCall     `json:"tool_calls,omitempty"`
 	ToolResults       []ToolResult   `json:"-"`         // transient, for pairing
 	PriorContent      string         `json:"-"`         // transient: parser.ParsedMessage.PriorContent
-	LegacyPinOrdinal  *int           `json:"-"`         // ordered match for a row gaining its first source UUID
 	IsSystem          bool           `json:"is_system"` // persisted, filters search/analytics
 	SourceType        string         `json:"source_type,omitempty"`
 	SourceSubtype     string         `json:"source_subtype,omitempty"`
@@ -597,11 +596,19 @@ type Message struct {
 	SourceParentUUID  string         `json:"source_parent_uuid,omitempty"`
 	IsSidechain       bool           `json:"is_sidechain,omitempty"`
 	IsCompactBoundary bool           `json:"is_compact_boundary,omitempty"`
+
+	legacyPinOrdinal *int
 }
 
 type ModelCount struct {
 	Model string
 	Count int
+}
+
+// SetLegacyPinOrdinal links a newly identified message to its old pin during
+// replacement. The ordinal is local to this archive and excluded from content hashes.
+func (m *Message) SetLegacyPinOrdinal(ordinal int) {
+	m.legacyPinOrdinal = &ordinal
 }
 
 // TokenPresence reports whether context/output token fields were
@@ -2949,10 +2956,10 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	if len(legacy) > 0 {
 		for i := range incoming {
 			m := &incoming[i]
-			if m.LegacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
+			if m.legacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
 				continue
 			}
-			if pin := legacy[*m.LegacyPinOrdinal]; pin != nil && pin.role == m.Role && pin.content == m.Content {
+			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && pin.content == m.Content {
 				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
 			}
 		}

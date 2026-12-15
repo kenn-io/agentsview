@@ -336,15 +336,15 @@ func reconcileGrokAgentHostCompactionArchive(
 				positions = positions[1:]
 			}
 			byText[key] = positions
-			found = len(positions) > 0
-			if found {
-				at = positions[0]
+			found = false
+			if len(positions) > 0 {
+				at, found = positions[0], true
 			}
 		}
 		if found && at >= next {
 			merged = append(merged, fresh[next:at+1]...)
 			if old.SourceUUID == "" && !old.IsSystem {
-				merged[len(merged)-1].LegacyPinOrdinal = new(old.Ordinal)
+				merged[len(merged)-1].SetLegacyPinOrdinal(old.Ordinal)
 			}
 			next = at + 1
 		} else {

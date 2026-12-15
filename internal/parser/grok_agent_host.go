@@ -600,24 +600,22 @@ func applyGrokAgentHostStep(
 	}
 
 	var stepKey string
-	switch msg := step.GetMessage().(type) {
-	case *grokpb.ConversationStep_ThinkingMessage:
-		thought := msg.ThinkingMessage
+	if thought := step.GetThinkingMessage(); thought != nil {
 		if text := strings.TrimSpace(thought.Text); text != "" {
 			*pending = append(*pending, grokAgentHostStepThought{Text: text, StartedMs: grokProtoMillis(thought.StartedAtMs)})
 		}
 		return
-	case *grokpb.ConversationStep_AssistantMessage:
-		said := msg.AssistantMessage.Text
+	}
+	if reply := step.GetAssistantMessage(); reply != nil {
+		said := reply.Text
 		if strings.TrimSpace(said) == "" {
 			return
 		}
 		baseKey := requestID + "\n" + said
 		stepKey = fmt.Sprintf("text:%d:%s", textCounts[baseKey], said)
 		textCounts[baseKey]++
-		timing.Texts[requestID+"\n"+stepKey] = grokProtoMillis(msg.AssistantMessage.StartedAtMs)
-	case *grokpb.ConversationStep_ToolCall:
-		tool := msg.ToolCall
+		timing.Texts[requestID+"\n"+stepKey] = grokProtoMillis(reply.StartedAtMs)
+	} else if tool := step.GetToolCall(); tool != nil {
 		if tool.ToolCallId == "" {
 			return
 		}
@@ -626,7 +624,7 @@ func applyGrokAgentHostStep(
 			CompletedMs: grokProtoMillis(tool.CompletedAtMs),
 		}
 		stepKey = "call:" + tool.ToolCallId
-	default:
+	} else {
 		return
 	}
 
