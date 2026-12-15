@@ -2749,6 +2749,31 @@ maintenance and legacy entry points write no records of their own, but still
 appear as the lock owner to waiting operations. Detailed source counters cover reconciliation; other
 operation types can report `total_known=false` throughout.
 
+### OpenTelemetry traces
+
+On `main` (not yet released), any `agentsview` command can export
+OpenTelemetry traces to a collector you run, for diagnosing AgentsView's own
+performance. Export stays off unless you set `OTEL_TRACES_EXPORTER` or
+`OTEL_METRICS_EXPORTER`; the standard `OTEL_*` variables choose the exporter
+and endpoint. The service name is `agentsview` unless `OTEL_SERVICE_NAME` or
+`service.name` in `OTEL_RESOURCE_ATTRIBUTES` sets another. This is separate
+from [usage reporting](#usage-reporting): spans go only to the endpoint you
+configure.
+
+```bash
+OTEL_TRACES_EXPORTER=otlp \
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+  agentsview mcp --pg
+```
+
+Spans cover PostgreSQL terms-mode content search: `postgres.search_content_terms`
+with `probe` and `query` children. They record the number of terms, the page
+limit, cursor and scope, each term's message count (capped at 5,001), the
+number of messages in scope, which term anchored the search, whether it read
+the scope's messages directly, and the match count. They hold no search text,
+session IDs or message contents.
+
 ### Friction Log
 
 The Friction Log records moments where a session went wrong: corrections, failed

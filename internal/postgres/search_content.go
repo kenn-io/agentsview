@@ -133,36 +133,6 @@ func pgToolEventFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 	return sql
 }
 
-// searchContentTermsPG runs the shared terms-mode query
-// (db.BuildTermsSearchSQL) against PostgreSQL.
-func (s *Store) searchContentTermsPG(
-	ctx context.Context, f db.ContentSearchFilter,
-) (db.ContentSearchPage, error) {
-	if err := db.ValidateTermsFilter(f); err != nil {
-		return db.ContentSearchPage{}, err
-	}
-	terms := db.ParseContentSearchTerms(f.Pattern)
-	if len(terms) == 0 {
-		return db.ContentSearchPage{}, nil
-	}
-	query, args, err := db.BuildTermsSearchSQL(f, terms, s.sessionDialect())
-	if err != nil {
-		return db.ContentSearchPage{}, err
-	}
-	rows, err := s.pg.QueryContext(ctx, s.latin1SearchSQL(query), args...)
-	if err != nil {
-		return db.ContentSearchPage{}, fmt.Errorf("pg terms search: %w", err)
-	}
-	defer rows.Close()
-	var timestamp *time.Time
-	return db.ScanTermsMatches(rows, f, terms, &timestamp, func() string {
-		if timestamp == nil {
-			return ""
-		}
-		return FormatISO8601(*timestamp)
-	})
-}
-
 // appendExcludeSessionIDsPG adds `NOT (col = ANY($n))` using a Postgres text
 // array bind. Empty IDs are a no-op so callers can thread ContentSearchFilter
 // through without a nil check.

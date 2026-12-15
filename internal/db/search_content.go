@@ -784,8 +784,7 @@ func (db *DB) contentMatchPage(ctx context.Context, out []ContentMatch, limit, c
 	return page, nil
 }
 
-// searchContentTerms runs the shared terms-mode query (BuildTermsSearchSQL)
-// against the SQLite archive.
+// searchContentTerms runs the terms-mode query against the SQLite archive.
 func (db *DB) searchContentTerms(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
