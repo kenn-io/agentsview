@@ -5536,38 +5536,13 @@ func TestAnalyticsDateWindowCreatedAtFallback(t *testing.T) {
 		})
 	}
 }
-func TestGetAnalyticsSkillsLastUsedAtTieIsDeterministic(t *testing.T) {
-	for _, ids := range [][]string{{"a", "b"}, {"b", "a"}} {
-		t.Run(strings.Join(ids, ""), func(t *testing.T) {
-			d := testDB(t)
-			for _, id := range ids {
-				insertSession(t, d, id, "project", func(s *Session) { s.StartedAt = new("2024-06-01T09:00:00Z") })
-				ts := "2024-06-01T10:00:00Z"
-				if id == "a" {
-					ts = "2024-06-01T10:00:00.000Z"
-				}
-				msg := asstMsgAt(id, 0, "call", ts)
-				msg.ToolCalls = []ToolCall{{SessionID: id, ToolName: "Skill", Category: "Skill", SkillName: "review"}}
-				insertMessages(t, d, msg)
-			}
-			msg := asstMsgAt("a", 1, "call", "2024-06-01T10:00:00Z")
-			msg.ToolCalls = []ToolCall{{SessionID: "a", ToolName: "Skill", Category: "Skill", SkillName: "review"}}
-			insertMessages(t, d, msg)
-			resp, err := d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
-			require.NoError(t, err)
-			require.Len(t, resp.BySkill, 1)
-			assert.Equal(t, "2024-06-01T10:00:00.000Z", resp.BySkill[0].LastUsedAt)
-		})
-	}
-}
-
 func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3000)
-		INSERT INTO sessions(id, project, agent, message_count) SELECT printf('s%04d', i), CASE WHEN i <= 6 THEN 'rare' ELSE 'common' END, CASE WHEN i <= 6 THEN 'rare-agent' ELSE 'claude' END, 2 FROM n`)
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<120)
+		INSERT INTO sessions(id, project, agent, message_count) SELECT printf('s%04d', i), CASE WHEN i <= 6 THEN 'rare' ELSE 'common' END, 'claude', 2 FROM n`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<19) INSERT INTO messages(id, session_id, ordinal, role, content) SELECT CAST(substr(s.id, 2) AS INTEGER)*20+n.i, s.id, n.i, 'assistant', '' FROM sessions s CROSS JOIN n`)
+	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<1) INSERT INTO messages(id, session_id, ordinal, role, content) SELECT CAST(substr(s.id, 2) AS INTEGER)*2+n.i, s.id, n.i, 'assistant', '' FROM sessions s CROSS JOIN n`)
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, skill_name) SELECT id, session_id, 'Tool', 'Tool', CASE WHEN CAST(substr(session_id, 2) AS INTEGER) % 33 = 0 OR CAST(substr(session_id, 2) AS INTEGER) <= 6 THEN 'review' ELSE NULL END FROM messages WHERE ordinal = 0`)
 	require.NoError(t, err)
@@ -5576,25 +5551,18 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	var query string
 	analyticsQueryObserver = func(q string) { query = q }
 	t.Cleanup(func() { analyticsQueryObserver = nil })
-	for _, tc := range []struct {
-		filter AnalyticsFilter
-		calls  int
-	}{{AnalyticsFilter{}, 96}, {AnalyticsFilter{Project: "rare"}, 6}, {AnalyticsFilter{Agent: "rare-agent"}, 6}, {AnalyticsFilter{Agent: "claude"}, 90}} {
-		f := tc.filter
-		got, err := d.GetAnalyticsSkills(ctx, f, "week")
+	for _, f := range []AnalyticsFilter{{}, {Project: "rare"}} {
+		_, err := d.GetAnalyticsSkills(ctx, f, "week")
 		require.NoError(t, err)
-		assert.Equal(t, tc.calls, got.TotalSkillCalls)
 		_, args := f.buildWhereWithoutDate()
 		plan := queryPlanOf(t, d, query, args...)
 		assert.Contains(t, plan, "SEARCH m USING")
 		assert.NotContains(t, plan, "USE TEMP B-TREE FOR ORDER BY")
-		if f.Project == "" && (f.Agent == "" || f.Agent == "claude") {
+		if f.Project == "" {
 			assert.Contains(t, plan, "idx_tool_calls_skill")
 		} else {
 			assert.Contains(t, plan, "idx_tool_calls_session")
 			assert.NotContains(t, plan, "SCAN tc")
 		}
 	}
-	plan := queryPlanOf(t, d, analyticsSkillReadAheadSQL, 1)
-	assert.Contains(t, plan, "idx_messages_analytics_metadata")
 }

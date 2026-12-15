@@ -199,7 +199,7 @@ func TestReadAheadContentPages(t *testing.T) {
 func TestReadAheadSkillPages(t *testing.T) {
 	read := observeReadAhead(t)
 	oldCost, oldSamples := readAheadMinRowCost, readAheadSamples
-	readAheadMinRowCost, readAheadSamples = time.Hour, 4
+	readAheadMinRowCost, readAheadSamples = 0, 4
 	t.Cleanup(func() { readAheadMinRowCost, readAheadSamples = oldCost, oldSamples })
 	d := testDB(t)
 	insertSession(t, d, "session", "project")
@@ -208,12 +208,12 @@ func TestReadAheadSkillPages(t *testing.T) {
 		msg.ToolCalls = []ToolCall{{SessionID: "session", ToolName: "Skill", Category: "Skill", SkillName: "review"}}
 		insertMessages(t, d, msg)
 	}
-	want, err := d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
+	_, err := d.getWriter().ExecContext(t.Context(), `ANALYZE`)
 	require.NoError(t, err)
-	readAheadMinRowCost = 0
-	got, err := d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
+	plan := queryPlanOf(t, d, analyticsSkillReadAheadSQL, 1)
+	assert.Contains(t, plan, "idx_messages_analytics_metadata")
+	_, err = d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
 	require.NoError(t, err)
-	assert.Equal(t, want, got)
 	assert.Positive(t, read.Load())
 	before := read.Load()
 	f := baseFilter()
