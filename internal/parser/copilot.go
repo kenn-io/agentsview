@@ -31,6 +31,7 @@ const (
 	copilotEventUsageRecord     = "session.usage_record"
 	copilotEventSubagentStarted = "subagent.started"
 	copilotReportedCostSource   = "copilot-reported"
+	copilotUnownedStoreColumns  = "'', 0"
 )
 
 var copilotUsageBasedPricingStartedAt = time.Date(
@@ -39,8 +40,9 @@ var copilotUsageBasedPricingStartedAt = time.Date(
 
 type copilotRequest struct {
 	ParsedUsageEvent
-	agentID string
-	nanoAIU int64
+	agentID      string
+	nanoAIU      int64
+	unattributed bool
 }
 
 type copilotSessionBuilder struct {
@@ -445,7 +447,7 @@ func copilotCost(nanoAIU int64) money.Money {
 // Without a shared response ID, only the positive aggregate difference is
 // known to be absent. Keep it separate from per-request store facts rather than
 // attributing a missing call to an arbitrary transcript message.
-func (b *copilotSessionBuilder) retainStoreOutputRemainder() {
+func (b *copilotSessionBuilder) retainStoreOutputRemainder(cutoff *time.Time, shared bool) {
 	storeOutput := make(map[string]int)
 	type observedOutput struct {
 		tokens int
@@ -459,7 +461,7 @@ func (b *copilotSessionBuilder) retainStoreOutputRemainder() {
 		}
 		for _, message := range owner.messages {
 			if message.Role != RoleAssistant || !message.HasOutputTokens ||
-				(len(b.children) == 0 && !message.Timestamp.IsZero() && message.Timestamp.After(b.usageCoveredAt)) {
+				(cutoff != nil && !message.Timestamp.IsZero() && message.Timestamp.After(*cutoff)) {
 				continue
 			}
 			if message.Model == "" {
@@ -474,11 +476,13 @@ func (b *copilotSessionBuilder) retainStoreOutputRemainder() {
 			observed[message.Model] = value
 		}
 	}
-	// A receipt can precede the messages it pays for. Reconcile interleaved
-	// transcripts as a whole, including stores without ownership metadata.
 	observe(b)
 	for _, child := range b.children {
-		observe(child)
+		if shared {
+			observe(child)
+		} else {
+			child.retainStoreOutputRemainder(nil, false)
+		}
 	}
 	models := make([]string, 0, len(observed))
 	for model := range observed {
@@ -584,6 +588,7 @@ func loadCopilotStoreUsage(ctx context.Context,
 		}
 		events = append(events, copilotRequest{
 			agentID: agentID, nanoAIU: nanoAIU,
+			unattributed:             ownerColumn == copilotUnownedStoreColumns,
 			Source:                   "session-store",
 			Model:                    normalizeCopilotModel(model),
 			InputTokens:              max(int(input.Int64-cacheRead.Int64-cacheWrite.Int64), 0),
@@ -618,7 +623,7 @@ func copilotStoreUsageOwnerColumn(ctx context.Context, queryRow func(context.Con
 		return "", err
 	}
 	if owner == 0 {
-		return "'', 0", nil
+		return copilotUnownedStoreColumns, nil
 	}
 	if charge == 0 {
 		return "COALESCE(agent_id, ''), 0", nil
@@ -768,7 +773,10 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 	byCall := make(map[string]int, len(b.children))
 	for id, child := range b.children {
 		child.project = b.project
-		result := child.result(sessionID+":subagent:"+id, machine, file, len(requests) > 0)
+		// Shutdown-only usage stays on the parent. The child's fallback
+		// includes only messages after that shutdown, not the covered prefix.
+		useUsageTotals := len(requests) > 0 || child.shutdownCoveredMessages > 0
+		result := child.result(sessionID+":subagent:"+id, machine, file, useUsageTotals)
 		result.Session.ParentSessionID = sessionID
 		result.Session.RelationshipType = RelSubagent
 		byCall[child.launchCallID] = len(results)
@@ -794,9 +802,11 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 	shutdowns := b.usageEvents
 	b.usageEvents = nil
+	shared := len(b.uncoveredShutdownUsage) > 0
 	for _, request := range requests {
 		owner := b.children[request.agentID]
 		if owner == nil {
+			shared = shared || request.unattributed || request.agentID != ""
 			owner = b
 		}
 		owner.usageEvents = append(owner.usageEvents, request.ParsedUsageEvent)
@@ -811,18 +821,27 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 		if event.Cost == nil || event.CostSource != copilotReportedCostSource {
 			continue
 		}
+		if len(b.children) > 0 && b.usageCoveredAt.After(parseTimestamp(event.OccurredAt)) {
+			break
+		}
 		// The shutdown amount includes children. Move only their recorded
 		// charges, never a share inferred from model or agent type.
+		parentCost := *event.Cost
+		for _, child := range b.children {
+			parentCost.Microdollars -= copilotCost(child.nanoAIU).Microdollars
+		}
+		if parentCost.Microdollars < 0 {
+			break
+		}
 		report := ParsedUsageEvent{
 			Source: event.Source, Model: event.Model, OccurredAt: event.OccurredAt,
-			Cost: event.Cost, CostStatus: event.CostStatus, CostSource: event.CostSource,
+			Cost: &parentCost, CostStatus: event.CostStatus, CostSource: event.CostSource,
 		}
 		for _, child := range b.children {
 			if len(child.usageEvents) == 0 {
 				continue
 			}
 			cost := copilotCost(child.nanoAIU)
-			report.Cost.Microdollars -= cost.Microdollars
 			part := report
 			part.Model = child.usageEvents[0].Model
 			part.Cost = &cost
@@ -832,10 +851,15 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 		break
 	}
 	b.shutdownCoveredMessages = 0
-	b.retainStoreOutputRemainder()
+	// Interleaved receipts can precede the messages they cover.
+	var cutoff *time.Time
+	if len(b.children) == 0 {
+		cutoff = &b.usageCoveredAt
+	}
+	b.retainStoreOutputRemainder(cutoff, shared)
 }
 
-func (b *copilotSessionBuilder) result(sessionID, machine string, file FileInfo, usesRequestUsage bool) ParseResult {
+func (b *copilotSessionBuilder) result(sessionID, machine string, file FileInfo, useUsageTotals bool) ParseResult {
 	userCount := 0
 	for _, m := range b.messages {
 		if m.Role == RoleUser && m.Content != "" {
@@ -859,7 +883,7 @@ func (b *copilotSessionBuilder) result(sessionID, machine string, file FileInfo,
 	}
 
 	accumulateMessageTokenUsage(sess, b.messages)
-	if usesRequestUsage {
+	if useUsageTotals {
 		// Request output and uncovered message output replace the transcript total,
 		// including when the requests contain no positive output tokens.
 		contextEvents := slices.DeleteFunc(slices.Clone(b.usageEvents), func(event ParsedUsageEvent) bool {

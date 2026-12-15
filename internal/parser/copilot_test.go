@@ -138,6 +138,23 @@ func TestCopilotInterleavedSubagents(t *testing.T) {
 	assert.Equal(t, 1, b.Messages[1].Ordinal)
 }
 
+func TestCopilotInterruptedChildKeepsOutputWithoutReceipt(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","data":{"sessionId":"parent"}}`,
+		`{"type":"session.usage_record","data":{"usage":{"model":"gpt-5.4","outputTokens":12}}}`,
+		`{"type":"assistant.message","data":{"model":"gpt-5.4","outputTokens":7,"toolRequests":[{"name":"task","toolCallId":"call"}]}}`,
+		`{"type":"subagent.started","agentId":"worker","data":{"toolCallId":"call","model":"gpt-5.4"}}`,
+		`{"type":"assistant.message","agentId":"worker","data":{"content":"Partial","outputTokens":5}}`,
+	)
+	results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", "")
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, 12, results[0].Session.TotalOutputTokens)
+	assert.Equal(t, 5, results[1].Session.TotalOutputTokens)
+	require.Len(t, results[1].UsageEvents, 1)
+	assert.Equal(t, "transcript-output-remainder", results[1].UsageEvents[0].Source)
+}
+
 func TestParseCopilotSession_Basic(t *testing.T) {
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","data":{"sessionId":"abc-123","context":{"cwd":"/home/alice/code/myproject","branch":"main"}},"timestamp":"2025-01-15T10:00:00Z"}`,

@@ -220,6 +220,25 @@ func TestCopilotStoreUsageOwnership(t *testing.T) {
 	assert.Equal(t, "session-store:2", child.UsageEvents[0].DedupKey)
 	assert.Equal(t, "copilot:delegated:subagent:worker", child.UsageEvents[0].SessionID)
 	assert.Equal(t, &money.Money{Microdollars: 300}, child.UsageEvents[1].Cost)
+
+	// A resumed call can reach the store without a matching transcript receipt.
+	for _, tc := range []struct {
+		at     string
+		charge int64
+	}{
+		{"2026-12-01T11:00:00Z", 10000000},  // Later than the shutdown.
+		{"2026-12-01T10:00:09Z", 250000000}, // Exceeds the inclusive total.
+	} {
+		_, err = store.ExecContext(t.Context(), `UPDATE assistant_usage_events
+			SET created_at = ?, total_nano_aiu = ? WHERE id = 2`, tc.at, tc.charge)
+		require.NoError(t, err)
+		parent, child = parse()
+		assert.Equal(t, 9, child.Session.TotalOutputTokens)
+		require.Len(t, parent.UsageEvents, 1)
+		require.Len(t, child.UsageEvents, 1)
+		assert.Nil(t, parent.UsageEvents[0].Cost)
+		assert.Nil(t, child.UsageEvents[0].Cost)
+	}
 }
 
 func TestParseCopilotSession_StoreWithoutUsageSchema(t *testing.T) {

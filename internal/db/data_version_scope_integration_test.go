@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -1685,6 +1686,31 @@ func TestCopilotSubagentUpgradeReparsesInPlace(t *testing.T) {
 		assert.Equal(t, tc.cost, usage.Cost.Microdollars)
 	}
 	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+}
+
+func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "delegated.jsonl"))
+	require.NoError(t, err)
+	var transcript bytes.Buffer
+	for line := range bytes.Lines(body) {
+		if !bytes.Contains(line, []byte(`"session.usage_record"`)) {
+			transcript.Write(line)
+		}
+	}
+	dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "delegated.jsonl"), transcript.Bytes())
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}})
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	usage, err := service.SessionUsageWithSubagents(ctx, database, "copilot:delegated", true)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	assert.Equal(t, 1, usage.SubagentCount)
+	assert.Equal(t, 12, usage.TotalOutputTokens)
+	assert.True(t, usage.HasCost)
+	assert.Equal(t, int64(1000), usage.Cost.Microdollars)
 }
 
 func TestCopilotUsageRecordUpgradeReparsesInPlace(t *testing.T) {

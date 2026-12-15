@@ -2198,13 +2198,13 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Subagent usage:** Store rows identify the child by `agent_id`. Requests
   without a matching child and shutdown-only totals stay on the parent.
-  Receipts can precede their messages, so split sessions compare output by
-  model across the whole transcript rather than using the last request time as
-  a cutoff. Shutdown cost includes children. AgentsView subtracts the
-  children's recorded `total_nano_aiu` (store) or
+  Receipts can precede their messages, so AgentsView compares output by model
+  for each owner without a time cutoff. When ownership is ambiguous, it
+  compares the whole transcript instead. Shutdown cost includes children.
+  AgentsView subtracts the children's recorded `total_nano_aiu` (store) or
   `data.usage.copilotUsage.totalNanoAiu` (receipts) from the parent when
-  assigning those charges. A receipt after shutdown invalidates that
-  split-session cost even when the store supplies tokens.
+  assigning those charges. A later receipt or store request, or child charges
+  above the shutdown total, invalidates the split cost but not the tokens.
 
 - **Usage and cost:** Per-call store rows take precedence over
   `session.usage_record` receipts and replace all shutdown token rollups.
@@ -2216,8 +2216,8 @@ fixtures retain this field; missing identities remain source-local.
   tokens. Without per-call usage, shutdown metrics supply totals, then known
   per-message output is the fallback. Known-model tokens use catalog
   estimates. A usable receipt after the latest reported-cost shutdown clears
-  that stale cost when receipts supply the per-call usage or the session
-  has linked subagents.
+  that stale cost when receipts supply the per-call usage or the session has
+  linked subagents.
 
 - **Receipt schema:** Reverified 2026-10-31 against the published
   [Copilot CLI 1.0.105 Linux x64 package](https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.105.tgz)
