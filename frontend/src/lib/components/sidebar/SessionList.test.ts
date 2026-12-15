@@ -401,6 +401,7 @@ describe("SessionList visible hydration", () => {
     readProgress.reset();
     starred.filterOnly = false;
     starred.ids = new Set();
+    ui.sidebarOpen = true;
     setLocale("en");
     localStorage.clear();
   });
@@ -419,6 +420,7 @@ describe("SessionList visible hydration", () => {
     clientHeightSpy?.mockRestore();
     rafSpy?.mockRestore();
     readProgress.reset();
+    ui.sidebarOpen = true;
     vi.restoreAllMocks();
   });
 
@@ -1177,6 +1179,84 @@ describe("SessionList visible hydration", () => {
     sessions.details.set("row-b", makeSession({ id: "row-b", first_message: "Row B" }));
     await tick();
     expect(scroller.dataset.visibleHydrated).toBe("true");
+  });
+
+  it("defers active-session reveal while the sidebar is closed and reveals on reopen", async () => {
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    ui.sidebarOpen = false;
+    clientHeightSpy!.mockReturnValue(0);
+    sessions.sessions = fullList;
+    sessions.activeSessionId = "s25";
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.scrollTop).toBe(0);
+    expect(document.querySelector('[data-session-id="s25"]')).toBeNull();
+
+    // Reopen the sidebar: viewport becomes visible and reveals the active row.
+    clientHeightSpy!.mockReturnValue(ITEM_HEIGHT * 3);
+    ui.sidebarOpen = true;
+    await tick();
+
+    const expectedScrollTop = 25 * ITEM_HEIGHT - (ITEM_HEIGHT * 3) / 2 + ITEM_HEIGHT / 2;
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+    expect(document.querySelector('[data-session-id="s25"].active')).not.toBeNull();
+  });
+
+  it("defers active-session reveal while viewport height is zero until ResizeObserver reports height", async () => {
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    class CapturingResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(cb);
+      }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      configurable: true,
+      writable: true,
+      value: CapturingResizeObserver,
+    });
+
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    ui.sidebarOpen = true;
+    clientHeightSpy!.mockReturnValue(0);
+    sessions.sessions = fullList;
+    sessions.activeSessionId = "s25";
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.scrollTop).toBe(0);
+    expect(document.querySelector('[data-session-id="s25"]')).toBeNull();
+
+    clientHeightSpy!.mockReturnValue(ITEM_HEIGHT * 3);
+    for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
+    await tick();
+
+    const expectedScrollTop = 25 * ITEM_HEIGHT - (ITEM_HEIGHT * 3) / 2 + ITEM_HEIGHT / 2;
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+    expect(document.querySelector('[data-session-id="s25"].active')).not.toBeNull();
   });
 });
 

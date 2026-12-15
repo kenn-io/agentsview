@@ -237,6 +237,7 @@
 
   $effect(() => {
     if (!containerRef) return;
+    void ui.sidebarOpen;
     viewportHeight = containerRef.clientHeight;
     const ro = new ResizeObserver(() => {
       if (!containerRef) return;
@@ -268,7 +269,13 @@
       return;
     }
     if (sessions.loading) return;
-    if (!containerRef) return;
+    if (!containerRef || !ui.sidebarOpen) return;
+    // Track viewportHeight so reopening or resizing from 0px re-runs reveal,
+    // while checking the live DOM height so a hidden display:none container
+    // never latches prevRevealedId or desyncs virtual scrollTop.
+    void viewportHeight;
+    const clientHeight = containerRef.clientHeight;
+    if (clientHeight <= 0) return;
     // Read displayItems inside the effect so Svelte tracks
     // it — needed to re-run after a group expansion.
     const items = displayItems;
@@ -326,7 +333,6 @@
     // displayItems rebuilds don't re-trigger.
     prevRevealedId = activeId;
     prevRevealedIndexed = indexed;
-    const clientHeight = containerRef.clientHeight;
     const itemBottom = item.top + item.height;
     const viewTop = containerRef.scrollTop;
     const viewBottom = viewTop + clientHeight;
@@ -337,7 +343,7 @@
       Math.max(0, item.top - clientHeight / 2 + item.height / 2),
     );
     containerRef.scrollTop = nextTop;
-    scrollTop = nextTop;
+    scrollTop = containerRef.scrollTop;
   });
 
   $effect(() => {
