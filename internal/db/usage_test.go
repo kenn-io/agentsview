@@ -6077,15 +6077,22 @@ func TestGetDailyUsageAcrossMidnightRollback(t *testing.T) {
 		Message{SessionID: "rollback", Ordinal: 0, Role: "assistant", Timestamp: "2010-11-07T02:29:59Z", Model: "test", TokenUsage: []byte(`{"input_tokens":3}`)},
 		Message{SessionID: "rollback", Ordinal: 1, Role: "assistant", Timestamp: "2010-11-07T02:45:00Z", Model: "test", TokenUsage: []byte(`{"input_tokens":7}`)},
 	)
+	const zone = "America/St_Johns"
+	loc, err := time.LoadLocation(zone)
+	require.NoError(t, err)
+	assert.Equal(t, "2010-11-06", LocalDate("2010-11-07T02:45:00Z", loc))
 	for _, tc := range []struct {
 		date   string
 		tokens int
 	}{{"2010-11-07", 7}, {"2010-11-06", 3}} {
-		f := UsageFilter{From: tc.date, To: tc.date, Timezone: "America/St_Johns"}
+		f := UsageFilter{From: tc.date, To: tc.date, Timezone: zone}
 		got, err := d.GetDailyUsage(t.Context(), f)
 		require.NoError(t, err)
 		require.Len(t, got.Daily, 1)
 		assert.Equal(t, tc.date, got.Daily[0].Date)
 		assert.Equal(t, tc.tokens, got.Daily[0].InputTokens)
+		legacy, err := d.getDailyUsageLegacy(t.Context(), f)
+		require.NoError(t, err)
+		assert.Equal(t, got.Daily, legacy.Daily)
 	}
 }

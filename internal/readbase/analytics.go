@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 const topSessionsLimit = 10
@@ -1049,7 +1048,7 @@ func AnalyticsLocalDate(ts, tz string) string {
 	if !ok {
 		return ""
 	}
-	return timeutil.ReportDate(t, analyticsLocation(tz)).String()
+	return t.In(analyticsLocation(tz)).Format("2006-01-02")
 }
 
 func analyticsLocation(tz string) *time.Location {

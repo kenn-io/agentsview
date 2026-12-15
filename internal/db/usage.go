@@ -2397,6 +2397,18 @@ func AddUsageBucket[K comparable](m map[K]UsageBucket, key K, b UsageBucket) err
 	return nil
 }
 
+// usageReportDate keeps the raw date prefix for unparseable timestamps,
+// matching usageRollupLocalDate when a fact has no effective instant.
+func usageReportDate(ts string, loc *time.Location) string {
+	if at, ok := LocalTime(ts, loc); ok {
+		return timeutil.ReportDate(at, loc).String()
+	}
+	if len(ts) >= len(time.DateOnly) {
+		return ts[:len(time.DateOnly)]
+	}
+	return ""
+}
+
 // getDailyUsageLegacy is the wide-row test oracle for the facts-backed path.
 // Production callers enter through GetDailyUsage in usage_cache_daily.go.
 // It scans messages with non-empty token_usage JSON blobs,
@@ -2418,7 +2430,7 @@ func (db *DB) getDailyUsageLegacy(
 	// Filter on usage timestamp (not only session started_at) so
 	// long-lived sessions that span date boundaries are included.
 	// Pad by +/-14h to cover all timezone offsets; the actual
-	// date filtering happens post-query via LocalDate.
+	// date filtering happens post-query via usageReportDate.
 	bounds := usageBoundsForFilter(f)
 	query, rowsArgs := dailyUsageRowsSQLForBounds(
 		f, bounds, db.hasCursorUsageTable(ctx))
@@ -2468,7 +2480,7 @@ func (db *DB) getDailyUsageLegacy(
 				fmt.Errorf("scanning daily usage row: %w", scanErr)
 		}
 
-		date := LocalDate(r.ts, loc)
+		date := usageReportDate(r.ts, loc)
 		if f.From != "" && date < f.From {
 			continue
 		}
@@ -3204,7 +3216,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 		}
 
 		// Post-query date filter (same as GetDailyUsage).
-		date := LocalDate(r.ts, loc)
+		date := usageReportDate(r.ts, loc)
 		if f.From != "" && date < f.From {
 			continue
 		}
@@ -3848,7 +3860,7 @@ func (db *DB) getUsageSessionCountsLegacy(
 		}
 
 		// Post-query date filter (same as GetDailyUsage).
-		date := LocalDate(r.ts, loc)
+		date := usageReportDate(r.ts, loc)
 		if f.From != "" && date < f.From {
 			continue
 		}
@@ -3929,7 +3941,7 @@ func (db *DB) getUsageMatchingSessionCountLegacy(
 		if err != nil {
 			return 0, fmt.Errorf("scanning matching usage session: %w", err)
 		}
-		date := LocalDate(r.ts, loc)
+		date := usageReportDate(r.ts, loc)
 		if date == "" {
 			continue
 		}

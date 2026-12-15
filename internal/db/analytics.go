@@ -14,7 +14,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // maxSQLVars is the maximum bind variables per IN clause to stay
@@ -837,7 +836,7 @@ func LocalDate(ts string, loc *time.Location) string {
 		}
 		return ""
 	}
-	return timeutil.ReportDate(t, loc).String()
+	return t.Format("2006-01-02")
 }
 
 // PercentileFloat returns the value at the given percentile

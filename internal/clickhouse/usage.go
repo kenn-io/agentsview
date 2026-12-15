@@ -3227,6 +3227,14 @@ func appendChUsageMatchingActivityClauses(
 	return where, args
 }
 
+func chUsageReportDate(ts any, loc *time.Location) string {
+	at, ok := readbase.ParseAnalyticsTime(formatDBTime(ts))
+	if !ok {
+		return ""
+	}
+	return timeutil.ReportDate(at, loc).String()
+}
+
 func (s *Store) GetUsageMatchingSessionCount(
 	ctx context.Context, f db.UsageFilter,
 ) (int, error) {
@@ -3252,6 +3260,7 @@ func (s *Store) GetUsageMatchingSessionCount(
 	}
 	defer rows.Close()
 
+	loc := db.LoadLocationOr(f.Timezone, time.UTC)
 	seen := make(map[string]struct{})
 	for rows.Next() {
 		var (
@@ -3261,7 +3270,7 @@ func (s *Store) GetUsageMatchingSessionCount(
 		if err := rows.Scan(&id, &ts); err != nil {
 			return 0, fmt.Errorf("scanning matching usage session: %w", err)
 		}
-		date := readbase.AnalyticsLocalDate(formatDBTime(ts), f.Timezone)
+		date := chUsageReportDate(ts, loc)
 		if date == "" {
 			continue
 		}
