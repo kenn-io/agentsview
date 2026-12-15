@@ -220,6 +220,7 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}}}}
 	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: "codex", Machine: "local", Cwd: root}, msgs))
 	assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[0]))
+	assert.True(t, msgs[0].ToolCalls[0].RepositoryTouches[0].PathExact)
 	assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
 	assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
 	assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
