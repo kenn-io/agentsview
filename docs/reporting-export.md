@@ -67,8 +67,8 @@ project.
   use a generic key; a checkout that later gains a remote has a new identity.
 - Sync probes paths only on its own machine, with that machine's path rules. A
   Windows drive path recorded on another platform stays under the session's
-  project. Sessions imported through artifact folder sync keep the repository
-  identity their origin saved.
+  project. Sessions imported through artifact folder sync retain saved remote
+  identities, while edits to local repositories remain unidentified.
 
 When a command succeeds, it writes exactly one canonical JSON document followed
 by one newline to stdout, and sends diagnostics to stderr. A malformed or future
