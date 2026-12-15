@@ -25,6 +25,7 @@ interface RemoteSelection {
 // Keep the desktop choice together in memory. Mirroring it in per-port storage
 // could split the URL and token when the WebView runs out of space.
 let desktopSelection: RemoteSelection | null = null;
+let localTokenInMemory: string | undefined;
 
 function stored(key: string): string {
   try {
@@ -55,6 +56,7 @@ function authTokenKey(server = getServerUrl()): string {
 }
 
 export function getAuthToken(server = getServerUrl()): string {
+  if (!server && localTokenInMemory !== undefined) return localTokenInMemory;
   if (desktopSelection && server) {
     return desktopSelection.serverUrl === server ? desktopSelection.token : "";
   }
@@ -70,8 +72,17 @@ function writeToken(server: string, token: string): void {
   }
 }
 
-export function setAuthToken(token: string): void {
-  writeToken(getServerUrl(), token);
+export function setAuthToken(token: string, requireStorage = false): void {
+  const server = getServerUrl();
+  try {
+    writeToken(server, token);
+    if (!server) localTokenInMemory = undefined;
+  } catch (error) {
+    // A local settings response can supply a token even before auth is enabled.
+    // Keep that response usable, but never reload a manual login we couldn't save.
+    if (server || requireStorage) throw error;
+    localTokenInMemory = token;
+  }
   window.dispatchEvent(new Event(AUTH_TOKEN_CHANGE_EVENT));
 }
 
@@ -140,7 +151,7 @@ export async function commitRemoteSelection(selection: RemoteSelection): Promise
 export async function commitAuthToken(token: string): Promise<void> {
   const serverUrl = getServerUrl();
   if (serverUrl) return commitRemoteSelection({ serverUrl, token });
-  setAuthToken(token);
+  setAuthToken(token, true);
 }
 
 export async function resetAuthentication(): Promise<void> {

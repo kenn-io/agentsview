@@ -11,7 +11,7 @@ import { router } from "../../stores/router.svelte.js";
 import { remoteChange } from "../../stores/remoteChange.svelte.js";
 import { stubPendingDesktopSave } from "../../test-support/desktop-save.js";
 import { initI18n, LOCALE_STORAGE_KEY, setLocale } from "../../i18n/index.js";
-import { ApiError, getAuthToken } from "../../api/runtime.js";
+import { ApiError, getAuthToken, setAuthToken } from "../../api/runtime.js";
 
 vi.mock("../../api/generated/index", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/generated/index")>();
@@ -745,6 +745,27 @@ describe("SettingsPage in Spanish", () => {
 
     unmount(component);
   });
+});
+
+it("shows local settings after disconnect even when the WebView cannot cache the local token", async () => {
+  settingsService.getApiV1Settings.mockResolvedValue({
+    agent_dirs: {},
+    chart_palette: "agentsview",
+    terminal: { mode: "auto" },
+    auth_token: "example-local",
+  });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  try {
+    await settings.load();
+    expect(settings.error).toBeNull();
+    expect(getAuthToken()).toBe("example-local");
+    expect(localStorage.getItem("agentsview-auth-token")).toBeNull();
+  } finally {
+    write.mockRestore();
+    setAuthToken("");
+  }
 });
 
 it("clears the rejected local token before retrying Settings and leaves the next prompt empty", async () => {
