@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -137,7 +138,7 @@ func (cache *usageCache) usageRollupQueryWithSnapshot(
 			} else if prepared.journaled && prepared.kind == usageQueryKindTopSessions {
 				result, err = readUsageTopSessionOwners(ctx, conn, timezoneID, snapshot, filter)
 			} else {
-				result, err = readUsageDailyRollups(ctx, conn, timezoneID, *snapshot, filter, "")
+				result, err = readUsageDailyRollups(ctx, conn, timezoneID, *snapshot, filter, nil, "")
 			}
 			if err != nil {
 				return err
@@ -428,10 +429,21 @@ func verifyUsageRollupInstall(
 
 func readUsageDailyRollups(
 	ctx context.Context, conn *sql.Conn, timezoneID int64,
-	snapshot usageQuerySnapshot, filter UsageFilter, restriction string, ownerArgs ...any,
+	snapshot usageQuerySnapshot, filter UsageFilter,
+	installIDs []int64, restriction string, ownerArgs ...any,
 ) (usageFactsResult, error) {
 	from, to := usageRollupDateBounds(snapshot)
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	fromSQL := `FROM usage_daily_rollups r JOIN usage_rollup_installs i ON i.id = r.rollup_install_id`
+	if len(installIDs) > 0 {
+		raw, err := json.Marshal(installIDs)
+		if err != nil {
+			return usageFactsResult{}, err
+		}
+		fromSQL = `FROM json_each(` + b.Add(string(raw)) + `) ids
+			CROSS JOIN usage_rollup_installs i ON i.id = ids.value
+			CROSS JOIN usage_daily_rollups r ON r.rollup_install_id = i.id`
+	}
 	where := `i.timezone_id=` + b.Add(timezoneID)
 	if from != "" {
 		where += ` AND r.local_date>=` + b.Add(from)
@@ -448,8 +460,7 @@ func readUsageDailyRollups(
 		r.authoritative_cost_microdollars, r.computed_request_count,
 		r.computed_aggregate_count, r.reported_count, r.base_request_count,
 		r.band_threshold, r.discarded_snapshot_output_tokens
-		FROM usage_daily_rollups r
-		JOIN usage_rollup_installs i ON i.id = r.rollup_install_id
+		`+fromSQL+`
 		WHERE `+where+restriction+`
 		ORDER BY r.local_date, i.session_id, r.reported_model,
 			r.provider_id, r.band_threshold`,

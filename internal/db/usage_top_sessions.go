@@ -24,7 +24,7 @@ func readUsageTopSessionOwners(ctx context.Context, conn *sql.Conn, timezoneID i
 	if err != nil {
 		return usageFactsResult{}, err
 	}
-	return readUsageDailyRollups(ctx, conn, timezoneID, *snapshot, filter, " AND i.session_id IN (SELECT value FROM json_each(?))", string(raw))
+	return readUsageDailyRollups(ctx, conn, timezoneID, *snapshot, filter, nil, " AND i.session_id IN (SELECT value FROM json_each(?))", string(raw))
 }
 
 // readUsageTopSessions ranks ordinary and resolved owner contributions together.

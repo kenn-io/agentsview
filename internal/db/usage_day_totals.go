@@ -68,7 +68,7 @@ func readUsageDayTotals(ctx context.Context, conn *sql.Conn, timezoneID int64, s
 		return usageFactsResult{}, err
 	}
 	if len(authoritativeIDs) > 0 {
-		authoritative, err := readUsageAuthoritativeRollups(ctx, conn, timezoneID, *snapshot, filter, authoritativeIDs)
+		authoritative, err := readUsageDailyRollups(ctx, conn, timezoneID, *snapshot, filter, authoritativeIDs, "")
 		if err != nil {
 			return usageFactsResult{}, err
 		}
@@ -201,62 +201,6 @@ func readUsageOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snap
 		return nil, err
 	}
 	return authoritativeIDs, nil
-}
-
-func readUsageAuthoritativeRollups(
-	ctx context.Context, conn *sql.Conn, timezoneID int64,
-	snapshot usageQuerySnapshot, filter UsageFilter, installIDs []int64,
-) (usageFactsResult, error) {
-	from, to := usageRollupDateBounds(snapshot)
-	sessions := usageRollupSessionMap(snapshot)
-	result := usageFactsResult{
-		Groups:           make([]usageFactsGroup, 0, len(installIDs)),
-		MatchingSessions: make(map[string]UsageSessionInfo, len(installIDs)),
-	}
-	chunkSize := max(1, maxSQLVars-3)
-	for start := 0; start < len(installIDs); start += chunkSize {
-		end := min(start+chunkSize, len(installIDs))
-		chunk := installIDs[start:end]
-		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-		idArgs := make([]string, len(chunk))
-		for i, id := range chunk {
-			idArgs[i] = b.Add(id)
-		}
-		where := `i.id IN (` + strings.Join(idArgs, ",") + `) AND i.timezone_id=` + b.Add(timezoneID)
-		if from != "" {
-			where += ` AND r.local_date>=` + b.Add(from)
-		}
-		if to != "" {
-			where += ` AND r.local_date<=` + b.Add(to)
-		}
-		if err := func() error {
-			rows, err := conn.QueryContext(ctx, `SELECT i.session_id, r.local_date,
-				r.reported_model, r.provider_id, r.priced_model, r.matched_pattern, r.rate_ok,
-				r.pricing_timestamp,
-				r.input_tokens, r.output_tokens, r.reasoning_tokens,
-				r.cache_creation_tokens, r.cache_read_tokens,
-				r.estimated_cost_microdollars, r.savings_microdollars,
-				r.authoritative_cost_microdollars, r.computed_request_count,
-				r.computed_aggregate_count, r.reported_count, r.base_request_count,
-				r.band_threshold, r.discarded_snapshot_output_tokens
-				FROM usage_rollup_installs i
-				CROSS JOIN usage_daily_rollups r ON r.rollup_install_id = i.id
-				WHERE `+where+`
-				ORDER BY r.local_date, i.session_id, r.reported_model,
-					r.provider_id, r.band_threshold`, b.Args()...)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			if err := scanUsageDailyRollupRows(rows, sessions, filter, &result); err != nil {
-				return err
-			}
-			return rows.Close()
-		}(); err != nil {
-			return usageFactsResult{}, err
-		}
-	}
-	return result, nil
 }
 
 func usageOwnerPredicate(alias string, b *QueryBuilder, from, to, authoritativeScope string, includeAuthoritative bool) string {

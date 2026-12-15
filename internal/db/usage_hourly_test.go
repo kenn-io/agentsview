@@ -198,6 +198,17 @@ func assertHourlyMatchesDaily(t *testing.T, daily DailyUsageResult, hourly Hourl
 	assert.Equal(t, dailyByAgent, hourlyByAgent)
 }
 
+func requireHourlyMatchesDaily(t *testing.T, database *DB, f UsageFilter) HourlyUsageResult {
+	t.Helper()
+	daily, err := database.GetDailyUsage(t.Context(), f)
+	require.NoError(t, err)
+	hourly, err := database.GetHourlyUsage(t.Context(), f)
+	require.NoError(t, err)
+	require.NotNil(t, hourly.Hourly)
+	assertHourlyMatchesDaily(t, daily, hourly)
+	return hourly
+}
+
 func TestGetHourlyUsageMatchesDailyUsage(t *testing.T) {
 	database := testDB(t)
 	seedHourlyUsageArchive(t, database)
@@ -206,60 +217,21 @@ func TestGetHourlyUsageMatchesDailyUsage(t *testing.T) {
 		name   string
 		filter UsageFilter
 	}{
-		{
-			name:   "single day all agents",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true},
-		},
-		{
-			name:   "multi day all agents",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", Breakdowns: true},
-		},
-		{
-			name:   "exclude automated",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", ExcludeAutomated: true, Breakdowns: true},
-		},
-		{
-			name:   "automated only",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", AutomatedScope: "automated", Breakdowns: true},
-		},
-		{
-			name:   "exclude one shot",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", ExcludeOneShot: true, Breakdowns: true},
-		},
-		{
-			name:   "agent filter claude",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", Agent: "claude", Breakdowns: true},
-		},
-		{
-			name:   "agent filter cursor",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Agent: "cursor", Breakdowns: true},
-		},
-		{
-			name:   "project filter drops cursor",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Project: "proj-alpha", Breakdowns: true},
-		},
-		{
-			name:   "model filter disables authoritative override",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Model: "hourly-model-b", Breakdowns: true},
-		},
-		{
-			name:   "non-journaled active_since path",
-			filter: UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", ActiveSince: "2026-08-10T09:50:00Z", Breakdowns: true},
-		},
-		{
-			name:   "empty day",
-			filter: UsageFilter{From: "2026-08-15", To: "2026-08-15", Timezone: "UTC", Breakdowns: true},
-		},
+		{"single day all agents", UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}},
+		{"multi day all agents", UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", Breakdowns: true}},
+		{"exclude automated", UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", ExcludeAutomated: true, Breakdowns: true}},
+		{"automated only", UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", AutomatedScope: "automated", Breakdowns: true}},
+		{"exclude one shot", UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", ExcludeOneShot: true, Breakdowns: true}},
+		{"agent filter claude", UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", Agent: "claude", Breakdowns: true}},
+		{"agent filter cursor", UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Agent: "cursor", Breakdowns: true}},
+		{"project filter drops cursor", UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Project: "proj-alpha", Breakdowns: true}},
+		{"model filter disables authoritative override", UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Model: "hourly-model-b", Breakdowns: true}},
+		{"non-journaled active_since path", UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", ActiveSince: "2026-08-10T09:50:00Z", Breakdowns: true}},
+		{"empty day", UsageFilter{From: "2026-08-15", To: "2026-08-15", Timezone: "UTC", Breakdowns: true}},
 	}
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			daily, err := database.GetDailyUsage(t.Context(), tc.filter)
-			require.NoError(t, err)
-			hourly, err := database.GetHourlyUsage(t.Context(), tc.filter)
-			require.NoError(t, err)
-			require.NotNil(t, hourly.Hourly)
-			assertHourlyMatchesDaily(t, daily, hourly)
+			requireHourlyMatchesDaily(t, database, tc.filter)
 		})
 	}
 }
@@ -314,11 +286,7 @@ func TestGetHourlyUsageDSTAndHalfHourTimezones(t *testing.T) {
 	}))
 
 	t.Run("fall-back keeps both 01:00 hours distinct", func(t *testing.T) {
-		f := UsageFilter{From: "2026-11-01", To: "2026-11-01", Timezone: "America/New_York", Breakdowns: true}
-		daily, err := database.GetDailyUsage(t.Context(), f)
-		require.NoError(t, err)
-		hourly, err := database.GetHourlyUsage(t.Context(), f)
-		require.NoError(t, err)
+		hourly := requireHourlyMatchesDaily(t, database, UsageFilter{From: "2026-11-01", To: "2026-11-01", Timezone: "America/New_York", Breakdowns: true})
 		require.Len(t, hourly.Hourly, 2)
 		assert.Equal(t, "2026-11-01T01:00:00-04:00", hourly.Hourly[0].Start)
 		assert.Equal(t, "2026-11-01T01:00:00-05:00", hourly.Hourly[0].End)
@@ -328,34 +296,23 @@ func TestGetHourlyUsageDSTAndHalfHourTimezones(t *testing.T) {
 		assert.Equal(t, "2026-11-01T02:00:00-05:00", hourly.Hourly[1].End)
 		assert.Equal(t, "2026-11-01", hourly.Hourly[1].Date)
 		assert.Equal(t, 2000, hourly.Hourly[1].InputTokens)
-		assertHourlyMatchesDaily(t, daily, hourly)
 	})
 
 	t.Run("spring-forward skips nonexistent 02:00 hour", func(t *testing.T) {
-		f := UsageFilter{From: "2026-03-08", To: "2026-03-08", Timezone: "America/New_York", Breakdowns: true}
-		daily, err := database.GetDailyUsage(t.Context(), f)
-		require.NoError(t, err)
-		hourly, err := database.GetHourlyUsage(t.Context(), f)
-		require.NoError(t, err)
+		hourly := requireHourlyMatchesDaily(t, database, UsageFilter{From: "2026-03-08", To: "2026-03-08", Timezone: "America/New_York", Breakdowns: true})
 		require.Len(t, hourly.Hourly, 2)
 		assert.Equal(t, "2026-03-08T01:00:00-05:00", hourly.Hourly[0].Start)
 		assert.Equal(t, "2026-03-08T03:00:00-04:00", hourly.Hourly[0].End)
 		assert.Equal(t, "2026-03-08T03:00:00-04:00", hourly.Hourly[1].Start)
 		assert.Equal(t, "2026-03-08T04:00:00-04:00", hourly.Hourly[1].End)
-		assertHourlyMatchesDaily(t, daily, hourly)
 	})
 
 	t.Run("half-hour timezone aligns to local clock hour", func(t *testing.T) {
-		f := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "Asia/Kolkata", Breakdowns: true}
-		daily, err := database.GetDailyUsage(t.Context(), f)
-		require.NoError(t, err)
-		hourly, err := database.GetHourlyUsage(t.Context(), f)
-		require.NoError(t, err)
+		hourly := requireHourlyMatchesDaily(t, database, UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "Asia/Kolkata", Breakdowns: true})
 		require.Len(t, hourly.Hourly, 1)
 		assert.Equal(t, "2026-08-10T09:00:00+05:30", hourly.Hourly[0].Start)
 		assert.Equal(t, "2026-08-10T10:00:00+05:30", hourly.Hourly[0].End)
 		assert.Equal(t, "2026-08-10", hourly.Hourly[0].Date)
-		assertHourlyMatchesDaily(t, daily, hourly)
 	})
 
 	t.Run("30-minute DST fall-back clips at offset transition (Australia/Lord_Howe)", func(t *testing.T) {
@@ -363,28 +320,15 @@ func TestGetHourlyUsageDSTAndHalfHourTimezones(t *testing.T) {
 		// 2026-04-04T14:15:00Z = 2026-04-05T01:15:00+11:00
 		// 2026-04-04T15:15:00Z = 2026-04-05T01:45:00+10:30
 		require.NoError(t, database.InsertMessages(t.Context(), []Message{
-			{
-				SessionID: "dst-session", Ordinal: 5, Role: "assistant",
-				Timestamp: "2026-04-04T14:15:00Z", Model: "dst-model",
-				TokenUsage: []byte(`{"input_tokens":1100,"output_tokens":110}`),
-			},
-			{
-				SessionID: "dst-session", Ordinal: 6, Role: "assistant",
-				Timestamp: "2026-04-04T15:15:00Z", Model: "dst-model",
-				TokenUsage: []byte(`{"input_tokens":2200,"output_tokens":220}`),
-			},
+			{SessionID: "dst-session", Ordinal: 5, Role: "assistant", Timestamp: "2026-04-04T14:15:00Z", Model: "dst-model", TokenUsage: []byte(`{"input_tokens":1100,"output_tokens":110}`)},
+			{SessionID: "dst-session", Ordinal: 6, Role: "assistant", Timestamp: "2026-04-04T15:15:00Z", Model: "dst-model", TokenUsage: []byte(`{"input_tokens":2200,"output_tokens":220}`)},
 		}))
-		f := UsageFilter{From: "2026-04-05", To: "2026-04-05", Timezone: "Australia/Lord_Howe", Breakdowns: true}
-		daily, err := database.GetDailyUsage(t.Context(), f)
-		require.NoError(t, err)
-		hourly, err := database.GetHourlyUsage(t.Context(), f)
-		require.NoError(t, err)
+		hourly := requireHourlyMatchesDaily(t, database, UsageFilter{From: "2026-04-05", To: "2026-04-05", Timezone: "Australia/Lord_Howe", Breakdowns: true})
 		require.Len(t, hourly.Hourly, 2)
 		assert.Equal(t, "2026-04-05T01:00:00+11:00", hourly.Hourly[0].Start)
 		assert.Equal(t, "2026-04-05T01:30:00+10:30", hourly.Hourly[0].End)
 		assert.Equal(t, "2026-04-05T01:30:00+10:30", hourly.Hourly[1].Start)
 		assert.Equal(t, "2026-04-05T02:00:00+10:30", hourly.Hourly[1].End)
-		assertHourlyMatchesDaily(t, daily, hourly)
 	})
 
 	t.Run("30-minute DST spring-forward clips at offset transition (Australia/Lord_Howe)", func(t *testing.T) {
@@ -392,28 +336,15 @@ func TestGetHourlyUsageDSTAndHalfHourTimezones(t *testing.T) {
 		// 2026-10-03T15:15:00Z = 2026-10-04T01:45:00+10:30
 		// 2026-10-03T15:45:00Z = 2026-10-04T02:45:00+11:00
 		require.NoError(t, database.InsertMessages(t.Context(), []Message{
-			{
-				SessionID: "dst-session", Ordinal: 7, Role: "assistant",
-				Timestamp: "2026-10-03T15:15:00Z", Model: "dst-model",
-				TokenUsage: []byte(`{"input_tokens":3300,"output_tokens":330}`),
-			},
-			{
-				SessionID: "dst-session", Ordinal: 8, Role: "assistant",
-				Timestamp: "2026-10-03T15:45:00Z", Model: "dst-model",
-				TokenUsage: []byte(`{"input_tokens":4400,"output_tokens":440}`),
-			},
+			{SessionID: "dst-session", Ordinal: 7, Role: "assistant", Timestamp: "2026-10-03T15:15:00Z", Model: "dst-model", TokenUsage: []byte(`{"input_tokens":3300,"output_tokens":330}`)},
+			{SessionID: "dst-session", Ordinal: 8, Role: "assistant", Timestamp: "2026-10-03T15:45:00Z", Model: "dst-model", TokenUsage: []byte(`{"input_tokens":4400,"output_tokens":440}`)},
 		}))
-		f := UsageFilter{From: "2026-10-04", To: "2026-10-04", Timezone: "Australia/Lord_Howe", Breakdowns: true}
-		daily, err := database.GetDailyUsage(t.Context(), f)
-		require.NoError(t, err)
-		hourly, err := database.GetHourlyUsage(t.Context(), f)
-		require.NoError(t, err)
+		hourly := requireHourlyMatchesDaily(t, database, UsageFilter{From: "2026-10-04", To: "2026-10-04", Timezone: "Australia/Lord_Howe", Breakdowns: true})
 		require.Len(t, hourly.Hourly, 2)
 		assert.Equal(t, "2026-10-04T01:00:00+10:30", hourly.Hourly[0].Start)
 		assert.Equal(t, "2026-10-04T02:30:00+11:00", hourly.Hourly[0].End)
 		assert.Equal(t, "2026-10-04T02:30:00+11:00", hourly.Hourly[1].Start)
 		assert.Equal(t, "2026-10-04T03:00:00+11:00", hourly.Hourly[1].End)
-		assertHourlyMatchesDaily(t, daily, hourly)
 	})
 }
 
@@ -456,13 +387,8 @@ func TestGetHourlyUsageCrossMidnightClaudeSnapshotsMatchDaily(t *testing.T) {
 		{"two-day span deduplicates across midnight", "2026-08-10", "2026-08-11"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := UsageFilter{From: tc.from, To: tc.to, Timezone: "UTC", Breakdowns: true}
-			daily, err := database.GetDailyUsage(t.Context(), f)
-			require.NoError(t, err)
-			hourly, err := database.GetHourlyUsage(t.Context(), f)
-			require.NoError(t, err)
+			hourly := requireHourlyMatchesDaily(t, database, UsageFilter{From: tc.from, To: tc.to, Timezone: "UTC", Breakdowns: true})
 			assert.NotEmpty(t, hourly.Hourly)
-			assertHourlyMatchesDaily(t, daily, hourly)
 		})
 	}
 }
@@ -506,15 +432,10 @@ func TestGetHourlyUsageMultiDayAuthoritativeCostParity(t *testing.T) {
 		},
 	}))
 
-	f := UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", Breakdowns: true}
-	daily, err := database.GetDailyUsage(t.Context(), f)
-	require.NoError(t, err)
-	hourly, err := database.GetHourlyUsage(t.Context(), f)
-	require.NoError(t, err)
+	hourly := requireHourlyMatchesDaily(t, database, UsageFilter{From: "2026-08-10", To: "2026-08-11", Timezone: "UTC", Breakdowns: true})
 	require.Len(t, hourly.Hourly, 3)
 	assert.Equal(t, int64(57_578), hourly.Hourly[0].TotalCost.Microdollars+hourly.Hourly[1].TotalCost.Microdollars)
 	assert.Equal(t, int64(42_426), hourly.Hourly[2].TotalCost.Microdollars)
-	assertHourlyMatchesDaily(t, daily, hourly)
 }
 
 func TestHourlyCursorFactsQuerySeeksTimestampIndex(t *testing.T) {
@@ -553,7 +474,7 @@ func TestHourlyCursorFactsQuerySeeksTimestampIndex(t *testing.T) {
 	}
 }
 
-func TestVerifyHourlyCandidateFactRevisionsDetectsStaleFacts(t *testing.T) {
+func TestHourlyWindowSessionsDetectsStaleFactRevisions(t *testing.T) {
 	database := testDB(t)
 	seedHourlyUsageArchive(t, database)
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
@@ -563,17 +484,21 @@ func TestVerifyHourlyCandidateFactRevisionsDetectsStaleFacts(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 
-	var currentRev int64
+	var tzID int64
 	require.NoError(t, conn.QueryRowContext(t.Context(),
-		`SELECT install_revision FROM usage_cached_sessions WHERE session_id = 'claude-primary'`,
-	).Scan(&currentRev))
+		`SELECT timezone_id FROM usage_rollup_installs WHERE session_id = 'claude-primary'`,
+	).Scan(&tzID))
 
-	require.NoError(t, verifyHourlyCandidateFactRevisions(
-		t.Context(), conn, `["claude-primary"]`, map[string]int64{"claude-primary": currentRev},
-	))
-	err = verifyHourlyCandidateFactRevisions(
-		t.Context(), conn, `["claude-primary"]`, map[string]int64{"claude-primary": currentRev - 1},
+	_, ids, err := readHourlyWindowSessions(t.Context(), conn, tzID, "2026-08-10", "2026-08-10", filter, nil)
+	require.NoError(t, err)
+	require.Contains(t, ids, "claude-primary")
+
+	_, err = cache.writeDB().ExecContext(t.Context(),
+		`UPDATE usage_cached_sessions SET install_revision = install_revision + 1 WHERE session_id = 'claude-primary'`,
 	)
+	require.NoError(t, err)
+
+	_, _, err = readHourlyWindowSessions(t.Context(), conn, tzID, "2026-08-10", "2026-08-10", filter, nil)
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
 }
 
@@ -628,33 +553,23 @@ func TestGetHourlyUsageWarmCacheActiveSinceAndTerminationFilters(t *testing.T) {
 	})
 
 	t.Run("active_since excludes earlier session on warm cache", func(t *testing.T) {
-		f := UsageFilter{
+		hourly := requireHourlyMatchesDaily(t, database, UsageFilter{
 			From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 			ActiveSince: "2026-08-10T12:00:00Z", Breakdowns: true,
-		}
-		daily, err := database.GetDailyUsage(t.Context(), f)
-		require.NoError(t, err)
-		hourly, err := database.GetHourlyUsage(t.Context(), f)
-		require.NoError(t, err)
+		})
 		require.Len(t, hourly.Hourly, 1)
 		assert.Equal(t, "2026-08-10T14:00:00Z", hourly.Hourly[0].Start)
 		assert.Equal(t, 2000, hourly.Totals.InputTokens)
-		assertHourlyMatchesDaily(t, daily, hourly)
 	})
 
 	t.Run("termination=clean excludes open session on warm cache", func(t *testing.T) {
-		f := UsageFilter{
+		hourly := requireHourlyMatchesDaily(t, database, UsageFilter{
 			From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 			Termination: "clean", Breakdowns: true,
-		}
-		daily, err := database.GetDailyUsage(t.Context(), f)
-		require.NoError(t, err)
-		hourly, err := database.GetHourlyUsage(t.Context(), f)
-		require.NoError(t, err)
+		})
 		require.Len(t, hourly.Hourly, 1)
 		assert.Equal(t, "2026-08-10T09:00:00Z", hourly.Hourly[0].Start)
 		assert.Equal(t, 1000, hourly.Totals.InputTokens)
-		assertHourlyMatchesDaily(t, daily, hourly)
 	})
 }
 

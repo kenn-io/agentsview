@@ -319,14 +319,14 @@ func (cache *usageCache) readHourlyUsageFacts(
 			if !useCachedMeta {
 				sessions = usageRollupSessionMap(*snapshot)
 			}
-			sessions, candidateIDs, expectedFactRevs, err := readHourlyWindowSessions(ctx, conn, timezoneID, from, to, filter, sessions)
+			sessions, candidateIDs, err := readHourlyWindowSessions(ctx, conn, timezoneID, from, to, filter, sessions)
 			if err != nil {
 				return err
 			}
 			minPadMs, maxPadMs, hasPadBounds := hourlyPaddedMillisBounds(from, to, snapshot.location)
 			var facts []usageRollupFact
 			if len(candidateIDs) > 0 {
-				if facts, err = readHourlySessionFacts(ctx, conn, candidateIDs, expectedFactRevs, sessions, snapshot.location, minPadMs, maxPadMs, hasPadBounds); err != nil {
+				if facts, err = readHourlySessionFacts(ctx, conn, candidateIDs, sessions, snapshot.location, minPadMs, maxPadMs, hasPadBounds); err != nil {
 					return err
 				}
 			}
@@ -371,14 +371,26 @@ func hourlyDatePred(b *QueryBuilder, from, to string) string {
 	return cond
 }
 
-// readHourlyWindowSessions discovers candidate sessions in [from, to]. When
-// presetSessions is nil (journaled day-totals path), session metadata and
-// PassesFilter are read from usage_rollup_installs; otherwise presetSessions
-// supplies archive-evaluated metadata and filter results.
+func hourlyPadMillisPred(b *QueryBuilder, col string, minPadMs, maxPadMs int64) []string {
+	var conds []string
+	if minPadMs != 0 {
+		conds = append(conds, col+` >= `+b.Add(minPadMs))
+	}
+	if maxPadMs != 0 {
+		conds = append(conds, col+` < `+b.Add(maxPadMs))
+	}
+	return conds
+}
+
+// readHourlyWindowSessions discovers candidate sessions in [from, to] and
+// verifies each candidate's cached fact revision inside the active read
+// transaction. When presetSessions is nil (journaled day-totals path),
+// session metadata and PassesFilter are read from usage_rollup_installs;
+// otherwise presetSessions supplies archive-evaluated metadata and filters.
 func readHourlyWindowSessions(
 	ctx context.Context, conn *sql.Conn, timezoneID int64,
 	from, to string, filter UsageFilter, presetSessions map[string]*usageQuerySession,
-) (map[string]*usageQuerySession, []string, map[string]int64, error) {
+) (map[string]*usageQuerySession, []string, error) {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	fromCache := presetSessions == nil
 	var passing string
@@ -387,9 +399,9 @@ func readHourlyWindowSessions(
 			passing = "1=1"
 		}
 	}
-	selectCols := `s.session_id, s.fact_install_revision`
+	selectCols := `s.session_id, s.fact_install_revision, cs.install_revision`
 	if fromCache {
-		selectCols = `s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch, s.fact_install_revision, (` + passing + `)`
+		selectCols = `s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch, s.fact_install_revision, cs.install_revision, (` + passing + `)`
 	}
 	var query string
 	if from != "" || to != "" {
@@ -408,28 +420,32 @@ func readHourlyWindowSessions(
 				SELECT rollup_install_id, 1 AS is_exc FROM usage_rollup_exceptions WHERE ` + excCond + `
 			) w
 			JOIN (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s ON s.id = w.rollup_install_id
+			LEFT JOIN usage_cached_sessions cs ON cs.session_id = s.session_id
 			WHERE ` + where + ` GROUP BY s.id`
 	} else {
-		query = `SELECT ` + selectCols + ` FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s WHERE s.timezone_id = ` + b.Add(timezoneID)
+		query = `SELECT ` + selectCols + `
+			FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s
+			LEFT JOIN usage_cached_sessions cs ON cs.session_id = s.session_id
+			WHERE s.timezone_id = ` + b.Add(timezoneID)
 	}
 	rows, err := conn.QueryContext(ctx, query, b.Args()...)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	sessions := presetSessions
 	if fromCache {
 		sessions = make(map[string]*usageQuerySession)
 	}
-	expectedFactRevs := make(map[string]int64)
 	var candidateIDs []string
 	for rows.Next() {
 		var id string
 		var factRev int64
+		var cachedRev sql.NullInt64
 		if fromCache {
 			s := &usageQuerySession{}
-			if err := rows.Scan(&s.ID, &s.Project, &s.Agent, &s.Machine, &s.StartedAt, &s.GitBranch, &factRev, &s.PassesFilter); err != nil {
-				return nil, nil, nil, err
+			if err := rows.Scan(&s.ID, &s.Project, &s.Agent, &s.Machine, &s.StartedAt, &s.GitBranch, &factRev, &cachedRev, &s.PassesFilter); err != nil {
+				return nil, nil, err
 			}
 			if s.ID == usageRollupCursorSessionID {
 				continue
@@ -440,8 +456,8 @@ func readHourlyWindowSessions(
 			}
 			sessions[s.ID], id = s, s.ID
 		} else {
-			if err := rows.Scan(&id, &factRev); err != nil {
-				return nil, nil, nil, err
+			if err := rows.Scan(&id, &factRev, &cachedRev); err != nil {
+				return nil, nil, err
 			}
 			if id == usageRollupCursorSessionID {
 				continue
@@ -450,60 +466,28 @@ func readHourlyWindowSessions(
 				continue
 			}
 		}
-		expectedFactRevs[id] = factRev
+		if !cachedRev.Valid || cachedRev.Int64 != factRev {
+			return nil, nil, fmt.Errorf("%w: cached facts changed for session %s", errUsageCacheSourceChanged, id)
+		}
 		candidateIDs = append(candidateIDs, id)
 	}
-	return sessions, candidateIDs, expectedFactRevs, rows.Err()
-}
-
-func verifyHourlyCandidateFactRevisions(
-	ctx context.Context, conn *sql.Conn, encodedIDs string, expectedFactRevs map[string]int64,
-) error {
-	rows, err := conn.QueryContext(ctx, `SELECT ids.value, cs.install_revision
-		FROM json_each(?) ids
-		LEFT JOIN usage_cached_sessions cs ON cs.session_id = ids.value`, encodedIDs)
-	if err != nil {
-		return fmt.Errorf("verifying hourly usage fact revisions: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var sessionID string
-		var rev sql.NullInt64
-		if err := rows.Scan(&sessionID, &rev); err != nil {
-			return fmt.Errorf("scanning hourly usage fact revision: %w", err)
-		}
-		if expected, ok := expectedFactRevs[sessionID]; !ok || !rev.Valid || rev.Int64 != expected {
-			return fmt.Errorf("%w: cached facts changed for session %s", errUsageCacheSourceChanged, sessionID)
-		}
-	}
-	return rows.Err()
+	return sessions, candidateIDs, rows.Err()
 }
 
 func readHourlySessionFacts(
 	ctx context.Context, conn *sql.Conn,
-	candidateIDs []string, expectedFactRevs map[string]int64,
-	sessions map[string]*usageQuerySession,
+	candidateIDs []string, sessions map[string]*usageQuerySession,
 	loc *time.Location, minPadMs, maxPadMs int64, hasPadBounds bool,
 ) ([]usageRollupFact, error) {
 	encoded, err := json.Marshal(candidateIDs)
 	if err != nil {
 		return nil, fmt.Errorf("encoding hourly usage session IDs: %w", err)
 	}
-	if err := verifyHourlyCandidateFactRevisions(ctx, conn, string(encoded), expectedFactRevs); err != nil {
-		return nil, err
-	}
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	idsArg := b.Add(string(encoded))
 	where := `f.token_eligible = 1`
 	if hasPadBounds {
-		var timeConds []string
-		if minPadMs != 0 {
-			timeConds = append(timeConds, `f.timestamp_ms >= `+b.Add(minPadMs))
-		}
-		if maxPadMs != 0 {
-			timeConds = append(timeConds, `f.timestamp_ms < `+b.Add(maxPadMs))
-		}
-		if len(timeConds) > 0 {
+		if timeConds := hourlyPadMillisPred(b, "f.timestamp_ms", minPadMs, maxPadMs); len(timeConds) > 0 {
 			where += ` AND (f.uses_session_start = 1 OR f.timestamp_ms IS NULL OR (` + strings.Join(timeConds, " AND ") + `))`
 		}
 	}
@@ -550,13 +534,7 @@ func buildHourlyCursorFactsSQL(snapshot usageQuerySnapshot, minPadMs, maxPadMs i
 	}
 	// Separate the timestamp-ranged and NULL branches via UNION ALL so SQLite
 	// seeks cursor_usage_facts_timestamp on both instead of scanning all rows.
-	var rangeConds []string
-	if minPadMs != 0 {
-		rangeConds = append(rangeConds, `timestamp_ms >= `+b.Add(minPadMs))
-	}
-	if maxPadMs != 0 {
-		rangeConds = append(rangeConds, `timestamp_ms < `+b.Add(maxPadMs))
-	}
+	rangeConds := hourlyPadMillisPred(b, "timestamp_ms", minPadMs, maxPadMs)
 	if hw := hwPred(); hw != "" {
 		rangeConds = append(rangeConds, hw)
 	}

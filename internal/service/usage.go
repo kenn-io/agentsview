@@ -391,26 +391,24 @@ const MaxHourlyUsageDays = 31
 // maps it to a bounded db.UsageFilter. Omitted from/to default to today in the
 // requested timezone; ranges exceeding MaxHourlyUsageDays return UsageInputError.
 func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, error) {
-	tz := req.Timezone
-	if tz == "" {
-		tz = "UTC"
-	}
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
-	}
-	from, to := req.From, req.To
-	switch {
-	case from == "" && to == "":
-		today := time.Now().In(loc).Format(time.DateOnly)
-		from, to = today, today
-	case from == "":
-		from = to
-	case to == "":
-		to = from
-	}
 	normalized := req
-	normalized.From, normalized.To, normalized.Timezone = from, to, tz
+	switch {
+	case normalized.From == "" && normalized.To == "":
+		tz := normalized.Timezone
+		if tz == "" {
+			tz = "UTC"
+		}
+		loc, err := time.LoadLocation(tz)
+		if err != nil {
+			return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
+		}
+		today := time.Now().In(loc).Format(time.DateOnly)
+		normalized.From, normalized.To = today, today
+	case normalized.From == "":
+		normalized.From = normalized.To
+	case normalized.To == "":
+		normalized.To = normalized.From
+	}
 	normalized.NoDefaultRange = true
 	normalized.Breakdowns, normalized.BranchBreakdowns, normalized.SessionCounts = new(true), new(false), new(false)
 	f, err := BuildUsageFilter(normalized, groups)

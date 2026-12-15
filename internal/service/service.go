@@ -462,7 +462,7 @@ const SessionModelFilterAPIVersion = 59
 const UsageBranchBreakdownsAPIVersion = 68
 
 // UsageHourlyAPIVersion is the first daemon API that serves /api/v1/usage/hourly.
-const UsageHourlyAPIVersion = 74
+const UsageHourlyAPIVersion = 75
 
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46
