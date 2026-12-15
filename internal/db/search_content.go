@@ -898,109 +898,159 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if misplaced != 0 {
 		return full()
 	}
-	matches := make([]ContentMatch, 0)
-	scanned := 0
-	walkCapped := false
-	// Within each scope, session recency and ID match the exchange order once
-	// the created_at precondition holds.
-	batchLimit := termsWalkFirstBatchSessions
-	for _, dated := range []bool{true, false} {
-		var lastID string
-		var lastJD float64
-		first := true
-		for {
-			query := "SELECT id, message_count"
-			if dated {
-				query += ", julianday(COALESCE(ended_at, started_at))"
-			}
-			query += " FROM sessions WHERE " + walkWhere
-			args := append([]any(nil), scopeArgs...)
-			if dated {
-				query += " AND julianday(COALESCE(ended_at, started_at)) IS NOT NULL"
-				if !first {
-					query += " AND julianday(COALESCE(ended_at, started_at)) <= ? AND (julianday(COALESCE(ended_at, started_at)) < ? OR id > ?)"
-					args = append(args, lastJD, lastJD, lastID)
+	walk := func(walkWhereArg string, walkArgs []any) ([]ContentMatch, bool, error) {
+		matches := make([]ContentMatch, 0)
+		scanned := 0
+		walkCapped := false
+		// Within each scope, session recency and ID match the exchange order once
+		// the created_at precondition holds.
+		batchLimit := termsWalkFirstBatchSessions
+		for _, dated := range []bool{true, false} {
+			var lastID string
+			var lastJD float64
+			first := true
+			for {
+				query := "SELECT id, message_count"
+				if dated {
+					query += ", julianday(COALESCE(ended_at, started_at))"
 				}
-				query += " ORDER BY julianday(COALESCE(ended_at, started_at)) DESC, id ASC LIMIT ?"
-			} else {
-				query += " AND julianday(COALESCE(ended_at, started_at)) IS NULL"
-				if !first {
-					query += " AND id > ?"
-					args = append(args, lastID)
-				}
-				query += " ORDER BY id ASC LIMIT ?"
-			}
-			args = append(args, batchLimit)
-			var ids []string
-			err := func() error {
-				rows, err := tx.QueryContext(ctx, query, args...)
-				if err != nil {
-					return fmt.Errorf("listing terms sessions: %w", err)
-				}
-				defer rows.Close()
-				for rows.Next() {
-					var id string
-					var messages int
-					if dated {
-						err = rows.Scan(&id, &messages, &lastJD)
-					} else {
-						err = rows.Scan(&id, &messages)
+				query += " FROM sessions WHERE " + walkWhereArg
+				args := append([]any(nil), walkArgs...)
+				if dated {
+					query += " AND julianday(COALESCE(ended_at, started_at)) IS NOT NULL"
+					if !first {
+						query += " AND julianday(COALESCE(ended_at, started_at)) <= ? AND (julianday(COALESCE(ended_at, started_at)) < ? OR id > ?)"
+						args = append(args, lastJD, lastJD, lastID)
 					}
+					query += " ORDER BY julianday(COALESCE(ended_at, started_at)) DESC, id ASC LIMIT ?"
+				} else {
+					query += " AND julianday(COALESCE(ended_at, started_at)) IS NULL"
+					if !first {
+						query += " AND id > ?"
+						args = append(args, lastID)
+					}
+					query += " ORDER BY id ASC LIMIT ?"
+				}
+				args = append(args, batchLimit)
+				var ids []string
+				err := func() error {
+					rows, err := tx.QueryContext(ctx, query, args...)
 					if err != nil {
-						return fmt.Errorf("scanning terms session: %w", err)
+						return fmt.Errorf("listing terms sessions: %w", err)
 					}
-					ids = append(ids, id)
-					lastID = id
-					scanned += max(messages, 1)
-				}
-				if err := rows.Err(); err != nil {
-					return fmt.Errorf("listing terms sessions: %w", err)
-				}
-				return nil
-			}()
-			if err != nil {
-				return ContentSearchPage{}, err
-			}
-			if len(ids) == 0 {
-				break
-			}
-			scope, args, err := contentSessionScope(ids)
-			if err != nil {
-				return ContentSearchPage{}, err
-			}
-			batch := f
-			batch.Cursor, batch.Limit = 0, need-len(matches)-1
-			query, args = buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
-			found, err := func() ([]ContentMatch, error) {
-				rows, err := tx.QueryContext(ctx, query, args...)
+					defer rows.Close()
+					for rows.Next() {
+						var id string
+						var messages int
+						if dated {
+							err = rows.Scan(&id, &messages, &lastJD)
+						} else {
+							err = rows.Scan(&id, &messages)
+						}
+						if err != nil {
+							return fmt.Errorf("scanning terms session: %w", err)
+						}
+						ids = append(ids, id)
+						lastID = id
+						scanned += max(messages, 1)
+					}
+					if err := rows.Err(); err != nil {
+						return fmt.Errorf("listing terms sessions: %w", err)
+					}
+					return nil
+				}()
 				if err != nil {
-					return nil, fmt.Errorf("terms search: %w", err)
+					return nil, false, err
 				}
-				defer rows.Close()
-				var timestamp string
-				return scanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
-			}()
-			if err != nil {
-				return ContentSearchPage{}, err
+				if len(ids) == 0 {
+					break
+				}
+				scope, args, err := contentSessionScope(ids)
+				if err != nil {
+					return nil, false, err
+				}
+				batch := f
+				batch.Cursor, batch.Limit = 0, need-len(matches)-1
+				query, args = buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
+				found, err := func() ([]ContentMatch, error) {
+					rows, err := tx.QueryContext(ctx, query, args...)
+					if err != nil {
+						return nil, fmt.Errorf("terms search: %w", err)
+					}
+					defer rows.Close()
+					var timestamp string
+					return scanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
+				}()
+				if err != nil {
+					return nil, false, err
+				}
+				matches = append(matches, found...)
+				if len(matches) >= need {
+					break
+				}
+				if len(ids) < batchLimit {
+					break
+				}
+				if scanned >= termsWalkMaxMessages || len(matches)*termsWalkMaxMessages < need*scanned {
+					walkCapped = true
+					break
+				}
+				first = false
+				batchLimit *= 2
 			}
-			matches = append(matches, found...)
-			if len(matches) >= need {
+			if len(matches) >= need || walkCapped {
 				break
 			}
-			if scanned >= termsWalkMaxMessages || len(matches)*termsWalkMaxMessages < need*scanned {
-				walkCapped = true
-				break
-			}
-			if len(ids) < batchLimit {
-				break
-			}
-			first = false
-			batchLimit *= 2
 		}
-		if len(matches) >= need || walkCapped {
-			break
+		return matches, walkCapped, nil
+	}
+	matches, walkCapped, err := walk(walkWhere, scopeArgs)
+	if err != nil {
+		return ContentSearchPage{}, err
+	}
+	if walkCapped && len(terms) == 1 && len(matches) == 0 {
+		hits, err := substringIndexHits(ctx, tx, "message_trigram_fts", indexed[anchor].query, int(substringMaterializeLimit)+1)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		if int64(hits) > substringMaterializeLimit {
+			return full()
+		}
+		var ids []string
+		err = func() error {
+			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)`, indexed[anchor].query)
+			if err != nil {
+				return fmt.Errorf("listing terms candidate sessions: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return fmt.Errorf("scanning terms candidate session: %w", err)
+				}
+				ids = append(ids, id)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("listing terms candidate sessions: %w", err)
+			}
+			return nil
+		}()
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		scope, candidateArgs, err := contentSessionScope(ids)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		// Every matching exchange contains an indexed anchor message. Walking
+		// its candidate sessions in the same order preserves pages and cursors.
+		args := append(append([]any(nil), scopeArgs...), candidateArgs...)
+		matches, walkCapped, err = walk(walkWhere+" AND "+strings.Replace(scope, "session_id", "id", 1), args)
+		if err != nil {
+			return ContentSearchPage{}, err
 		}
 	}
+
 	if len(matches) < need {
 		if walkCapped {
 			return full()
