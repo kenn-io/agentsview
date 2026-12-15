@@ -10,6 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -120,6 +124,8 @@ func TestPGTermsSearchParity(t *testing.T) {
 		Subordinate, Sidechain       bool
 		Role, Location, Relationship string
 		Parent                       string
+		DisplayName                  *string
+		TranscriptRevision           string
 	}
 	page := func(p db.ContentSearchPage) ([]match, int) {
 		out := make([]match, len(p.Matches))
@@ -127,7 +133,7 @@ func TestPGTermsSearchParity(t *testing.T) {
 			out[i] = match{
 				m.SessionID, m.Project, m.Agent, m.Ordinal, m.OrdinalRange,
 				m.Timestamp, m.Snippet, m.Subordinate, m.Sidechain, m.Role, m.Location,
-				m.Relationship, m.ParentSessionID,
+				m.Relationship, m.ParentSessionID, m.DisplayName, m.TranscriptRevision,
 			}
 		}
 		return out, p.NextCursor
@@ -219,4 +225,72 @@ func TestPGTermsSearchLeavesBorrowedTransactionSettings(t *testing.T) {
 	var jit string
 	require.NoError(t, tx.QueryRowContext(t.Context(), "SHOW jit").Scan(&jit))
 	assert.Equal(t, "on", jit)
+}
+
+// TestPGTermsSearchProbesOnlyWithTrigramIndex checks that a terms search over
+// a large scope counts terms across the archive only when the trigram index
+// can serve the counts; without it each count would read every message.
+func TestPGTermsSearchProbesOnlyWithTrigramIndex(t *testing.T) {
+	store := setupContentSearch(t)
+	if store.cockroach {
+		t.Skip("CockroachDB skips the probe")
+	}
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(provider)
+	t.Cleanup(func() { otel.SetTracerProvider(previous) })
+
+	insertCSSession(t, store, "cs-terms-probe", "proj", "claude",
+		"2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+	insertCSMessage(t, store, "cs-terms-probe", 0, "user", "alpha", "2026-05-01T10:00:00Z", false)
+	insertCSMessage(t, store, "cs-terms-probe", 1, "assistant", "beta", "2026-05-01T10:01:00Z", false)
+	// The scope's size comes from message_count, so a large count stands
+	// in for a large archive.
+	_, err := store.DB().ExecContext(t.Context(),
+		`UPDATE sessions SET message_count = $1 WHERE id = 'cs-terms-probe'`, db.TermsRareHitsPG+1000)
+	require.NoError(t, err)
+	f := db.ContentSearchFilter{Pattern: "alpha beta", Mode: "terms", Limit: 50, IncludeOneShot: true}
+	probe := func() map[string]attribute.Value {
+		t.Helper()
+		recorder.Reset()
+		got, err := store.SearchContent(t.Context(), f)
+		require.NoError(t, err)
+		require.Len(t, got.Matches, 1)
+		for _, span := range recorder.Ended() {
+			if span.Name() == "postgres.search_content_terms.probe" {
+				attrs := map[string]attribute.Value{}
+				for _, kv := range span.Attributes() {
+					attrs[string(kv.Key)] = kv.Value
+				}
+				return attrs
+			}
+		}
+		require.Fail(t, "no probe span")
+		return nil
+	}
+
+	_, err = store.DB().ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_messages_dialogue_trgm`)
+	require.NoError(t, err)
+	without := probe()
+	assert.False(t, without["search.trigram_index"].AsBool())
+	assert.NotContains(t, without, "search.term_hits")
+
+	require.NoError(t, createContentSearchIndexesPG(t.Context(), store.DB()))
+	with := probe()
+	assert.True(t, with["search.trigram_index"].AsBool())
+	assert.Equal(t, []int64{1, 1}, with["search.term_hits"].AsInt64Slice())
+
+	// A term the probe finds nowhere ends the search with an empty page.
+	recorder.Reset()
+	missing, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: "alpha zzzabsent", Mode: "terms", Limit: 50, IncludeOneShot: true,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, missing.Matches)
+	assert.NotNil(t, missing.Matches)
+	for _, span := range recorder.Ended() {
+		assert.NotEqual(t, "postgres.search_content_terms.query", span.Name(),
+			"the search query does not run")
+	}
 }

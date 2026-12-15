@@ -19,6 +19,9 @@ import (
 
 var tracer = otel.Tracer("go.kenn.io/agentsview/internal/postgres")
 
+// jitResetTimeout bounds restoring a borrowed transaction's JIT setting.
+const jitResetTimeout = 5 * time.Second
+
 // searchContentTermsPG runs terms mode against PostgreSQL. A probe counts
 // the messages in scope and, for a large scope, each term's messages to plan
 // db.BuildTermsSearchSQLPG, and ends the search early when nothing can
@@ -47,7 +50,8 @@ func (s *Store) searchContentTermsPG(
 		span.SetAttributes(attribute.Int("search.matches", len(page.Matches)))
 		span.End()
 	}()
-	if s.readTx == nil {
+	borrowed := s.readTx != nil
+	if !borrowed {
 		tx, err := s.beginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return db.ContentSearchPage{}, err
@@ -60,7 +64,9 @@ func (s *Store) searchContentTermsPG(
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
-		defer restore()
+		if borrowed {
+			defer restore()
+		}
 	}
 	// CockroachDB has no trigram indexes, so the probe would scan messages
 	// once per term.
@@ -82,7 +88,12 @@ func (s *Store) searchContentTermsPG(
 	)
 	query, args := db.BuildTermsSearchSQLPG(f, terms, plan, s.sessionDialect())
 	ctx, querySpan := tracer.Start(ctx, "postgres.search_content_terms.query")
-	defer querySpan.End()
+	defer func() {
+		if err != nil {
+			recordSpanError(querySpan, err)
+		}
+		querySpan.End()
+	}()
 	rows, err := s.pg.QueryContext(ctx, s.latin1SearchSQL(query), args...)
 	if err != nil {
 		return db.ContentSearchPage{}, fmt.Errorf("pg terms search: %w", err)
@@ -100,7 +111,9 @@ func (s *Store) searchContentTermsPG(
 // termsProbe returns how many messages the scope holds and, when the scope
 // holds more than db.TermsRareHitsPG, each indexable term's capped hit count
 // (-1 for a term the trigram index cannot serve). It skips the archive-wide
-// counts for a small scope, which is cheaper to read than to probe.
+// counts for a small scope, which is cheaper to read than to probe, and when
+// the trigram index is missing, since each count would then read the
+// archive.
 func (s *Store) termsProbe(
 	ctx context.Context, f db.ContentSearchFilter, terms []string,
 ) (hits []int64, scopeMessages int64, err error) {
@@ -112,11 +125,15 @@ func (s *Store) termsProbe(
 		span.End()
 	}()
 	query, args := db.BuildTermsScopeSizeSQLPG(f, s.sessionDialect())
-	if err := s.pg.QueryRowContext(ctx, query, args...).Scan(&scopeMessages); err != nil {
+	var indexed bool
+	if err := s.pg.QueryRowContext(ctx, query, args...).Scan(&scopeMessages, &indexed); err != nil {
 		return nil, 0, fmt.Errorf("pg terms scope size: %w", err)
 	}
-	span.SetAttributes(attribute.Int64("search.scope_messages", scopeMessages))
-	if scopeMessages <= db.TermsRareHitsPG {
+	span.SetAttributes(
+		attribute.Int64("search.scope_messages", scopeMessages),
+		attribute.Bool("search.trigram_index", indexed),
+	)
+	if scopeMessages <= db.TermsRareHitsPG || !indexed {
 		return nil, scopeMessages, nil
 	}
 	hits = make([]int64, len(terms))
@@ -134,15 +151,20 @@ func (s *Store) termsProbe(
 	}
 	// Terms tied at the cap may differ by orders of magnitude, and the
 	// scope is too large to read directly, so count them again further.
+	// A term counted below the cap already anchors.
 	var capped []string
 	var cappedDest []any
+	settled := false
 	for i, term := range terms {
-		if hits[i] > db.TermsRareHitsPG {
+		switch {
+		case hits[i] > db.TermsRareHitsPG:
 			capped = append(capped, term)
 			cappedDest = append(cappedDest, &hits[i])
+		case hits[i] >= 0:
+			settled = true
 		}
 	}
-	if len(capped) > 1 && scopeMessages > db.TermsRecountCapPG {
+	if !settled && len(capped) > 1 && scopeMessages > db.TermsRecountCapPG {
 		if err := s.countTerms(ctx, capped, cappedDest, db.TermsRecountCapPG); err != nil {
 			return nil, 0, err
 		}
@@ -164,7 +186,7 @@ func (s *Store) countTerms(ctx context.Context, terms []string, dest []any, limi
 }
 
 // disableJIT turns off JIT compilation for the rest of the read transaction
-// and returns a function that restores the previous setting, for a
+// and returns a function that restores the previous setting, for a borrowed
 // transaction the caller shares with other reads. The terms query's cost
 // estimates rest on ILIKE row counts pg_trgm cannot estimate, and its message
 // eligibility expressions are large, so JIT compilation can cost more than
@@ -177,10 +199,12 @@ func (s *Store) disableJIT(ctx context.Context) (func(), error) {
 		return nil, fmt.Errorf("pg terms search: disable jit: %w", err)
 	}
 	return func() {
-		// The caller's context may have ended; the reset belongs to the
-		// transaction, which outlives this search when it is shared.
-		_, _ = s.pg.ExecContext(context.WithoutCancel(ctx),
-			"SELECT set_config('jit', $1, true)", previous)
+		// The reset belongs to the shared transaction, which outlives this
+		// search, so it runs even when the search's context has ended. The
+		// timeout keeps a stalled connection from holding the caller.
+		resetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jitResetTimeout)
+		defer cancel()
+		_, _ = s.pg.ExecContext(resetCtx, "SELECT set_config('jit', $1, true)", previous)
 	}, nil
 }
 

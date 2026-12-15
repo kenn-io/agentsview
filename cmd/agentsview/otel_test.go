@@ -51,14 +51,15 @@ func keepOTelGlobals(t *testing.T) {
 
 func TestStartOpenTelemetry(t *testing.T) {
 	for _, tc := range []struct {
-		name, enabled, exporter, serviceName string
-		wantExport                           bool
-		wantWarning                          string
+		name, enabled, exporter, metrics, serviceName string
+		wantExport                                    bool
+		wantWarning                                   string
 	}{
 		{name: "standard variables alone export nothing", exporter: "otlp"},
 		{name: "opt-in exports as agentsview", enabled: "1", exporter: "otlp", wantExport: true},
 		{name: "opt-in keeps a configured service name", enabled: "1", exporter: "otlp", serviceName: "agentsview-bench", wantExport: true},
 		{name: "console exporter is refused", enabled: "1", exporter: "console", wantWarning: "OTEL_TRACES_EXPORTER=console"},
+		{name: "console metrics exporter is refused", enabled: "1", exporter: "otlp", metrics: "console", wantWarning: "OTEL_METRICS_EXPORTER=console"},
 		{name: "unknown exporter is reported", enabled: "1", exporter: "bogus", wantWarning: "OpenTelemetry export disabled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,9 +67,18 @@ func TestStartOpenTelemetry(t *testing.T) {
 			endpoint, exported := otlpCollector(t)
 			t.Setenv(otelEnabledEnv, tc.enabled)
 			t.Setenv("OTEL_TRACES_EXPORTER", tc.exporter)
-			t.Setenv("OTEL_METRICS_EXPORTER", "none")
+			metrics := tc.metrics
+			if metrics == "" {
+				metrics = "none"
+			}
+			t.Setenv("OTEL_METRICS_EXPORTER", metrics)
 			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
 			t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+			// Pin what the caller's environment could override.
+			t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", endpoint+"/v1/traces")
+			t.Setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
+			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+			t.Setenv("OTEL_SDK_DISABLED", "false")
 			t.Setenv("OTEL_SERVICE_NAME", tc.serviceName)
 			t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 			var stderr bytes.Buffer

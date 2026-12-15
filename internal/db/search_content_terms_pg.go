@@ -19,25 +19,47 @@ const TermsRareHitsPG = 5000
 const termsScopeScanMaxPG = 50000
 
 // BuildTermsScopeSizeSQLPG renders a PostgreSQL query returning how many
-// messages the sessions in a terms search's scope hold.
+// messages the sessions in a terms search's scope hold, and whether the
+// trigram index on message text exists and is valid. Schema setup may fail
+// to build that index, and without it every term count reads the archive.
 func BuildTermsScopeSizeSQLPG(f ContentSearchFilter, dialect QueryDialect) (string, []any) {
 	where, args := termsScopeSQL(f, dialect)
-	return "SELECT COALESCE(SUM(message_count), 0) FROM sessions WHERE " + where, args
+	return `SELECT COALESCE(SUM(message_count), 0),
+		COALESCE((SELECT indisvalid FROM pg_index
+			WHERE indexrelid = to_regclass('idx_messages_dialogue_trgm')), FALSE)
+		FROM sessions WHERE ` + where, args
 }
 
 // TermsIndexablePG reports whether the pg_trgm index can find messages
-// containing term. pg_trgm extracts trigrams only from runs of at least three
-// letters or digits; for any other term, ILIKE reads every message.
+// containing term, which ILIKE matches anywhere in the text. pg_trgm splits
+// the term into words of letters and digits and pads a word with two spaces
+// before and one after where punctuation inside the term bounds it, but not
+// at the term's ends, where the pattern's wildcards are. A word yields
+// trigrams once it and its padding span three characters; with no such word,
+// ILIKE reads every message.
 func TermsIndexablePG(term string) bool {
-	run := 0
-	for _, r := range term {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			run = 0
+	runes := []rune(term)
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	for start := 0; start < len(runes); {
+		if !word(runes[start]) {
+			start++
 			continue
 		}
-		if run++; run >= 3 {
+		end := start
+		for end < len(runes) && word(runes[end]) {
+			end++
+		}
+		span := end - start
+		if start > 0 {
+			span += 2
+		}
+		if end < len(runes) {
+			span++
+		}
+		if span >= 3 {
 			return true
 		}
+		start = end
 	}
 	return false
 }
@@ -78,13 +100,14 @@ type TermsPlanPG struct {
 // longest term among ties, since a longer literal is usually rarer. hits
 // holds each term's BuildTermsProbeSQLPG count, or -1 for a term the probe
 // skipped; unprobed terms anchor only when no term was probed. With nil hits,
-// as for a small scope or on CockroachDB, which has no trigram indexes, it
-// anchors on the longest term and reads the scope.
+// as for a small scope, without a trigram index, or on CockroachDB, which has
+// no trigram indexes, it anchors on the longest term. scopeMessages is the
+// scope's message count, or 0 when unknown.
 //
-// It reads the scope when the anchor has no index to use, when the scope
-// holds no more messages than the anchor has hits, or when the anchor's hits
-// passed the probe's cap and the scope holds at most termsScopeScanMaxPG
-// messages.
+// It reads the scope directly when the scope holds no more messages than the
+// anchor has hits, or at most termsScopeScanMaxPG messages when the anchor's
+// count passed the probe's cap or is unknown. A larger scope with an unknown
+// count is read archive-wide in one scan, which beats a read per session.
 func PlanTermsPG(terms []string, hits []int64, scopeMessages int64) TermsPlanPG {
 	rank := func(i int) int64 {
 		if hits == nil || hits[i] < 0 {
@@ -105,7 +128,7 @@ func PlanTermsPG(terms []string, hits []int64, scopeMessages int64) TermsPlanPG 
 		}
 	}
 	anchorHits := rank(plan.Anchor)
-	plan.ScanScope = anchorHits == math.MaxInt64 || scopeMessages <= anchorHits ||
+	plan.ScanScope = scopeMessages <= anchorHits && anchorHits != math.MaxInt64 ||
 		(anchorHits > TermsRareHitsPG && scopeMessages <= termsScopeScanMaxPG)
 	return plan
 }
@@ -180,9 +203,15 @@ func BuildTermsSearchSQLPG(
 	// session's rows with the term's whole posting list.
 	var hit string
 	if !plan.ScanScope {
+		// A term the trigram index cannot serve is hidden from it, so a
+		// generic plan cannot choose to read the whole index.
+		text := termsTextPG("m")
+		if !TermsIndexablePG(terms[anchor]) {
+			text = "(" + text + " || '')"
+		}
 		hit = `SELECT m.session_id, m.is_sidechain, m.ordinal, m.role
 			FROM messages m
-			WHERE ` + b.ContainsPredicate(termsTextPG("m"), terms[anchor]) + `
+			WHERE ` + b.ContainsPredicate(text, terms[anchor]) + `
 			  AND ` + member("m")
 	} else {
 		// OFFSET 0 keeps the planner from turning the per-session reads
@@ -237,6 +266,9 @@ func BuildTermsSearchSQLPG(
 						ORDER BY u.ordinal DESC LIMIT 1
 					) END AS start_ordinal
 				FROM ordered o
+				-- OFFSET 0 keeps the lookup from running once for this
+				-- filter and again for the select list.
+				OFFSET 0
 			) found
 			WHERE start_ordinal IS NOT NULL
 		), candidates AS (

@@ -1650,24 +1650,31 @@ term scans swing by orders of magnitude between `ANALYZE` runs. The query
 therefore never lets those estimates choose an order that can repeat work per
 message:
 
-- A probe first sums `message_count` over the scope. A scope of at most 5,000
-  messages is read directly. Otherwise each term with a run of three letters or
-  digits gets a trigram-index count capped at 5,001, recounted up to 50,001
-  when several terms tie at the cap. The rarest term anchors; the scope is read
-  directly when it holds no more messages than the anchor has hits, or at most
-  50,000 when the anchor passed the cap.
-- Each step is `MATERIALIZED`. The archive-wide anchor scan stays out of the
-  scope join, the direct scope read keeps `OFFSET 0` in its per-session
-  `LATERAL`, and per-exchange term checks append `|| ''` to the text. Without
-  these, the planner intersects each session's or exchange's rows with a term's
-  whole posting list, or turns the per-session reads into one archive-wide scan.
+- A probe first sums `message_count` over the scope and checks that the
+  optional `idx_messages_dialogue_trgm` index exists and is valid. A scope of
+  at most 5,000 messages, or any scope without the index, skips the term
+  counts. Otherwise each term that pg_trgm can index (a word that, with the
+  padding pg_trgm adds at punctuation inside the term, spans three characters)
+  gets a count capped at 5,001, recounted up to 50,001 when every counted term
+  hit the cap. A zero count ends the search. The rarest term anchors; the scope
+  is read directly when it holds no more messages than the anchor has hits, or
+  at most 50,000 when the anchor's count passed the cap or is unknown. A larger
+  scope with an unknown count is read in one archive-wide scan.
+- The steps are fenced with `MATERIALIZED` or `OFFSET 0`. The archive-wide
+  anchor scan stays out of the scope join, the direct scope read keeps
+  `OFFSET 0` in its per-session `LATERAL`, the exchange start lookup keeps
+  `OFFSET 0` so it runs once per hit, and per-exchange term checks append
+  `|| ''` to the text, as does an archive-wide scan for a term the index cannot
+  serve. Without these, the planner intersects each session's or exchange's
+  rows with a term's whole posting list, turns the per-session reads into one
+  archive-wide scan, or reads the whole index.
 - A hit walks back to its exchange's start only as far as the previous hit on
   its branch, so a long assistant run full of hits is walked once. Exchange
   upper bounds use `COALESCE`, not `OR`, so they stay index conditions.
 - Candidates are sorted into page order and checked one at a time until the
   page fills; bodies are built only for the page.
-- PostgreSQL turns JIT off for the search, restoring the previous setting in a
-  borrowed transaction. CockroachDB has no trigram indexes, so it skips the
+- PostgreSQL turns JIT off for the search and restores the previous setting
+  when the transaction is borrowed, as hosted reads borrow it. CockroachDB has no trigram indexes, so it skips the
   probe and always reads the scope.
 
 ### PostgreSQL usage change journal
