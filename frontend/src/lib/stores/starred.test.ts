@@ -368,6 +368,111 @@ describe("StarredStore migration reconcile", () => {
   });
 });
 
+describe("StarredStore deferred migration reconcile", () => {
+  function resetMocks() {
+    starredService.getApiV1Starred.mockReset().mockResolvedValue({ session_ids: [] });
+    starredService.postApiV1StarredBulk.mockReset().mockResolvedValue(undefined);
+    starredService.deleteApiV1SessionsByIdStar.mockReset().mockResolvedValue(undefined);
+  }
+
+  beforeEach(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(["migrated"]));
+    resetMocks();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    resetMocks();
+    localStorage.removeItem(STORAGE_KEY);
+  });
+
+  it("retains migration retries if the timer fires during an optimistic write", async () => {
+    let finishUnstar!: () => void;
+    starredService.deleteApiV1SessionsByIdStar.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishUnstar = resolve;
+      }),
+    );
+    starredService.getApiV1Starred
+      .mockResolvedValueOnce({ session_ids: ["old"] })
+      .mockRejectedValueOnce(new Error("post-migration read failed"))
+      .mockRejectedValueOnce(new Error("post-mutation read failed"))
+      .mockResolvedValueOnce({ session_ids: ["migrated"] });
+
+    const store = createStarredStore();
+    await store.load();
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    store.unstar("old");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(2);
+
+    finishUnstar();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(3);
+    expect(store.count).toBe(0);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(4);
+    expect(store.isStarred("migrated")).toBe(true);
+    expect(store.isStarred("old")).toBe(false);
+  });
+
+  it("reconciles migration that completes while an optimistic write is queued", async () => {
+    let finishMigration!: () => void;
+    let finishUnstar!: () => void;
+    starredService.postApiV1StarredBulk.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishMigration = resolve;
+      }),
+    );
+    starredService.deleteApiV1SessionsByIdStar.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishUnstar = resolve;
+      }),
+    );
+    starredService.getApiV1Starred
+      .mockResolvedValueOnce({ session_ids: ["old"] })
+      .mockRejectedValueOnce(new Error("post-mutation read failed"))
+      .mockResolvedValueOnce({ session_ids: ["migrated"] });
+
+    const store = createStarredStore();
+    const loading = store.load();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(starredService.postApiV1StarredBulk).toHaveBeenCalledTimes(1);
+    store.unstar("old");
+    finishMigration();
+    await loading;
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(1);
+
+    finishUnstar();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(2);
+    expect(store.count).toBe(0);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(3);
+    expect(store.isStarred("migrated")).toBe(true);
+    expect(store.isStarred("old")).toBe(false);
+  });
+
+  it("keeps the migration retry budget bounded", async () => {
+    starredService.getApiV1Starred
+      .mockRejectedValue(new Error("network"))
+      .mockResolvedValueOnce({ session_ids: [] });
+
+    const store = createStarredStore();
+    await store.load();
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(5);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(5);
+    expect(store.isStarred("migrated")).toBe(false);
+  });
+});
+
 describe("StarredStore load retry", () => {
   beforeEach(() => {
     localStorage.removeItem(STORAGE_KEY);

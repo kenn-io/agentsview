@@ -29,6 +29,8 @@ class StarredStore {
   private queues: Map<string, Promise<void>> = new Map();
   private retryCount = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A successful bulk migration still needs a server snapshot taken after the write. */
+  private migrationReadAfterId: number | null = null;
   private reconcileTimer: ReturnType<typeof setTimeout> | null = null;
   private reconcileRetries = 0;
 
@@ -116,21 +118,10 @@ class StarredStore {
       // Server has the data — clear localStorage immediately so
       // stale IDs are never re-migrated on a later reload.
       clearLocalStorage();
-      if (this.queues.size > 0) return;
-      const mutVer = this.mutationVersion;
-      const rid = ++this.refreshId;
-      try {
-        const refreshed = await StarredService.getApiV1Starred();
-        this.applyRefresh(refreshed.session_ids, mutVer, rid);
-      } catch {
-        // Refresh failed — don't merge toMigrate IDs because
-        // the server silently skips stale session IDs during
-        // bulk star. Merging unverified IDs would introduce
-        // phantom stars. Schedule retried reconciliation so
-        // the correct server state is fetched once connectivity
-        // recovers.
-        this.scheduleReconcile();
-      }
+      // Do not merge unverified legacy IDs: the server can skip stale IDs.
+      // The next idle read owns reconciliation if a write is still pending.
+      this.migrationReadAfterId = this.refreshId;
+      await this.refresh();
     } else {
       clearLocalStorage();
     }
@@ -221,6 +212,7 @@ class StarredStore {
       this.applyRefresh(res.session_ids, mutVer, rid);
     } catch {
       this.retryRestoreRefresh(mutVer, rid);
+      this.scheduleReconcile(mutVer, rid);
     }
   }
 
@@ -258,37 +250,42 @@ class StarredStore {
     if (this.restoreRefresh && refreshId > this.restoreRefresh.afterReadId) {
       this.clearRestoreRefresh();
     }
+    if (this.migrationReadAfterId !== null && refreshId > this.migrationReadAfterId) {
+      this.clearMigrationReconcile();
+    }
   }
 
-  /**
-   * Retried reconciliation for post-migration refresh failures.
-   * Unlike refresh (a single read), this retries
-   * with backoff so migrated IDs eventually appear even if the
-   * server is still temporarily unavailable.
-   */
-  private scheduleReconcile() {
-    if (this.reconcileTimer !== null) return;
-    if (this.reconcileRetries >= 3) return;
+  /** Retry failed post-migration reads at most three times (2s, 4s, 8s). */
+  private scheduleReconcile(mutationVersion: number, readId: number) {
+    if (
+      this.migrationReadAfterId === null ||
+      readId <= this.migrationReadAfterId ||
+      this.mutationVersion !== mutationVersion ||
+      this.reconcileTimer !== null
+    ) {
+      return;
+    }
+    if (this.reconcileRetries >= 3) {
+      this.clearMigrationReconcile();
+      return;
+    }
     const delay = 2000 * 2 ** this.reconcileRetries;
-    this.reconcileRetries++;
     this.reconcileTimer = setTimeout(() => {
       this.reconcileTimer = null;
-      if (this.queues.size > 0) {
-        // The last queued mutation will refresh once it settles.
-        this.reconcileRetries = 0;
-        return;
-      }
-      const mutVer = this.mutationVersion;
-      const rid = ++this.refreshId;
-      StarredService.getApiV1Starred()
-        .then((res) => {
-          this.applyRefresh(res.session_ids, mutVer, rid);
-          this.reconcileRetries = 0;
-        })
-        .catch(() => {
-          this.scheduleReconcile();
-        });
+      // Queue completion will read and retry if needed; no retry was spent.
+      if (this.queues.size > 0) return;
+      this.reconcileRetries++;
+      void this.refresh();
     }, delay);
+  }
+
+  private clearMigrationReconcile() {
+    if (this.reconcileTimer !== null) {
+      clearTimeout(this.reconcileTimer);
+      this.reconcileTimer = null;
+    }
+    this.migrationReadAfterId = null;
+    this.reconcileRetries = 0;
   }
 
   get count(): number {
