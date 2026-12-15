@@ -476,6 +476,37 @@ func TestFrictionRunRouteDisabled(t *testing.T) {
 	}
 }
 
+type oldFrictionStore struct{ db.Store }
+
+func (oldFrictionStore) FrictionErrorGroups(context.Context, string, int) ([]db.FrictionErrorGroup, error) {
+	return nil, db.ErrFrictionGroupsUnavailable
+}
+
+func TestFrictionErrorGroupsRoute(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	for _, tt := range []struct {
+		name, query string
+		store       db.Store
+		wantStatus  int
+		wantBody    string
+	}{
+		{"empty", "", d, http.StatusOK, `"groups":[]`},
+		{"max_limit", "?limit=1000", d, http.StatusOK, `"groups":[]`},
+		{"invalid_limit", "?limit=1001", d, http.StatusBadRequest, "limit must be between 1 and 1000"},
+		{"unsupported_backend", "", readOnlyTestStore{d}, http.StatusNotImplemented, "friction error groups are not available from this backend"},
+		{"old_schema", "", oldFrictionStore{d}, http.StatusNotImplemented, db.ErrFrictionGroupsUnavailable.Error()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir()}
+			app := server.New(cfg, tt.store, nil)
+			te := testEnv{handler: wrapTestHandler(cfg, app.Handler())}
+			w := te.get(t, "/api/v1/friction/groups"+tt.query)
+			assertStatus(t, w, tt.wantStatus)
+			assertBodyContains(t, w, tt.wantBody)
+		})
+	}
+}
+
 func TestVersionReportsFrictionReadsOnArchive(t *testing.T) {
 	te := setup(t)
 	w := te.get(t, "/api/v1/version")

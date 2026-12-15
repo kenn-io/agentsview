@@ -1,15 +1,18 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json/v2"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -122,5 +125,83 @@ func TestFrictionTools(t *testing.T) {
 				assert.Equal(t, link.WebURL, p.Issue.WebURL)
 			}
 		})
+	}
+}
+
+type recordingGroupStore struct {
+	*db.DB
+	limit int
+}
+
+func (s *recordingGroupStore) FrictionErrorGroups(ctx context.Context, id string, limit int) ([]db.FrictionErrorGroup, error) {
+	s.limit = limit
+	return s.DB.FrictionErrorGroups(ctx, id, limit)
+}
+
+func TestListFrictionErrorGroups(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	const unique = "11111111-1111-4111-8111-111111111111"
+	const ambiguous = "22222222-2222-4222-8222-222222222222"
+	dbtest.SeedSession(t, d, "host~codex:"+ambiguous, "project")
+	for _, id := range []string{"codex:" + unique, "codex:" + ambiguous} {
+		msg := toolCallMsg(id, 4, db.ToolCall{ToolName: "Bash", Category: "Bash"})
+		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{msg})
+		require.NoError(t, d.UpdateSessionSignals(t.Context(), id, db.SessionSignalUpdate{
+			Friction: &db.SessionFrictionUpdate{
+				RulesVersion: friction.RulesVersion,
+				Findings: []db.FrictionFinding{{
+					Kind: "error", Detector: "error", ToolName: "Bash",
+					Title: "failed", MessageOrdinal: new(4), CallIndex: new(0),
+				}},
+			},
+		}))
+	}
+	store := &recordingGroupStore{DB: d}
+	svc := service.NewReadOnlyBackend(store)
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: svc}))
+	t.Cleanup(func() {
+		require.NoError(t, ct.Close())
+		require.NoError(t, st.Wait())
+	})
+	first := db.FrictionErrorGroup{
+		SessionID: "codex:" + unique, ToolName: "Bash",
+		Title: "failed", MessageOrdinal: 4, OccurrenceCount: 1, SessionCount: 1,
+	}
+	second := first
+	second.SessionID = "codex:" + ambiguous
+	for _, tt := range []struct {
+		name  string
+		args  map[string]any
+		limit int
+		want  []db.FrictionErrorGroup
+	}{
+		{"default", map[string]any{}, 20, []db.FrictionErrorGroup{first, second}},
+		{"scoped_at_max", map[string]any{"session_id": "codex:" + ambiguous, "limit": 100}, 100, []db.FrictionErrorGroup{second}},
+		{"out_of_range", map[string]any{"limit": 101}, 20, []db.FrictionErrorGroup{first, second}},
+		{"missing_session", map[string]any{"session_id": "missing"}, 20, []db.FrictionErrorGroup{}},
+		{"unique_uuid", map[string]any{"session_id": unique}, 20, []db.FrictionErrorGroup{first}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := ct.CallTool(t.Context(), callParams(ToolListFrictionErrorGroups, tt.args))
+			require.NoError(t, err)
+			groups := decodeStructured[listFrictionErrorGroupsOut](t, res).Groups
+			assert.Equal(t, tt.limit, store.limit)
+			assert.Equal(t, tt.want, groups)
+		})
+	}
+	res, err := ct.CallTool(t.Context(), callParams(ToolListFrictionErrorGroups, map[string]any{"session_id": ambiguous}))
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	require.Len(t, res.Content, 1)
+	text, ok := res.Content[0].(*mcp.TextContent)
+	require.True(t, ok)
+	assert.Contains(t, text.Text, "ambiguous session UUID")
+}
+
+func TestFrictionErrorGroupsRequiresSupport(t *testing.T) {
+	backend := service.NewDirectBackend(dbtest.OpenTestDB(t), nil)
+	tools := listCatalog(t, newServer(ServeOptions{Service: struct{ service.SessionService }{backend}}))
+	for _, tool := range tools.Tools {
+		assert.NotEqual(t, ToolListFrictionErrorGroups, tool.Name)
 	}
 }

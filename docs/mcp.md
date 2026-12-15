@@ -117,6 +117,7 @@ client sees these tools:
 | `search_docs`                 | Search the AgentsView guides bundled with this version                                                    |
 | `get_friction_digest`         | Read a dated Friction Log digest as Markdown or the summary object                                        |
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
+| `list_friction_error_groups`  | Rank groups of current tool failures by call count                                                        |
 
 Every session tool accepts a plain UUID. Ambiguous IDs list up to five matches.
 A trashed exact ID is reported missing. Remote raw ID lookup requires server API
@@ -144,12 +145,18 @@ Read those IDs individually with `session_id`. When you resume with `cursor`,
 keep the same `active_since` and filters, even if a page has no summaries.
 
 When your backend stores the Friction Log, the server also exposes
-`get_friction_digest` and `list_friction_patterns`. `get_friction_digest`
-returns the latest digest by default, or you can pass `date` (YYYY-MM-DD) and
-`format` (`markdown` or `summary`). `list_friction_patterns` accepts `kind`,
-`since`, and `limit` (default 20, max 100). Each returned pattern includes its
-linked [Kata](/docs/kata/) issue as `issue`, or explains why automatic filing
-has not linked it in `filing`. Both tools report
+`get_friction_digest`, `list_friction_patterns`, and
+`list_friction_error_groups`. These tools are outside the `memory` profile.
+`get_friction_digest` returns the latest digest by default, or you can pass
+`date` (YYYY-MM-DD) and `format` (`markdown` or `summary`).
+`list_friction_patterns` accepts `kind`, `since`, and `limit` (default 20, max
+100). Each returned pattern includes its linked [Kata](/docs/kata/) issue as
+`issue`, or explains why automatic filing has not linked it in `filing`.
+`list_friction_error_groups` returns current error groups with call and session
+counts and the most recent failed call's location. Set `session_id` to count
+only calls in that session. `limit` accepts 1–100 and defaults to 20 when
+omitted or out of range. Daemon-backed reads of error groups require API version
+74 or later. These tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
@@ -178,8 +185,8 @@ non-loopback address or `require_auth` is set, does not offer the tool, since
 its callers may be on another machine. The tool is not part of the `memory`
 profile.
 
-With Docbank and all optional tools, the full tool list is about 102.8 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 102.9 KB.
+With Docbank and all optional tools, the full tool list is about 104 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 104 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
