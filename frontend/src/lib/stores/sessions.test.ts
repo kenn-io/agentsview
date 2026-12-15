@@ -239,6 +239,7 @@ describe("SessionsStore", () => {
       expect(getFlashMessage()).toContain("archive is read-only; retry after maintenance");
       expect(store.selectedIds.has("saved")).toBe(true);
       expect(store.recentlyDeleted).toHaveLength(0);
+      expect(api.getVisibleStars).not.toHaveBeenCalled();
     } finally {
       dismissFlash();
     }
@@ -1572,6 +1573,39 @@ describe("SessionsStore", () => {
       });
     });
 
+    it.each(["single", "batch"])("refreshes the star count after a %s delete", async (kind) => {
+      const ids = kind === "single" ? ["remove-a"] : ["remove-a", "remove-b"];
+      starred.ids = new Set([...ids, "kept"]);
+      mockSidebarIndex([makeSkinnyRow({ id: "kept" })]);
+      api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["kept"] });
+
+      try {
+        if (kind === "single") await sessions.deleteSession("remove-a");
+        else await sessions.batchDeleteSessions(ids);
+
+        expect(starred.count).toBe(1);
+        expect(starred.isStarred("kept")).toBe(true);
+      } finally {
+        sessions.clearRecentlyDeleted();
+      }
+    });
+
+    it("defers the delete refresh until a pending unstar commits", async () => {
+      const unstar = Promise.withResolvers<void>();
+      api.unstarSession.mockReturnValueOnce(unstar.promise);
+      starred.ids = new Set(["removed", "unstarred"]);
+      starred.unstar("unstarred");
+      try {
+        await sessions.deleteSession("removed");
+        expect(api.getVisibleStars).not.toHaveBeenCalled();
+        expect(starred.isStarred("unstarred")).toBe(false);
+      } finally {
+        unstar.resolve();
+        sessions.clearRecentlyDeleted();
+      }
+      await vi.waitFor(() => expect(starred.count).toBe(0));
+    });
+
     it("reloads the canonical group total after deleting a child", async () => {
       vi.mocked(api.getSidebarSessionIndex)
         .mockResolvedValueOnce({
@@ -1887,7 +1921,7 @@ describe("SessionsStore", () => {
       expect(sessions.total).toBe(1);
     });
 
-    it("keeps only failed ids when batch undo partially fails", async () => {
+    it("makes failed Undo IDs retryable while the restored stars are still loading", async () => {
       const timer = setTimeout(() => {}, 10_000);
       sessions.recentlyDeleted = [
         {
@@ -1901,7 +1935,8 @@ describe("SessionsStore", () => {
         .mockRejectedValueOnce(new Error("restore failed"))
         .mockResolvedValueOnce(undefined);
       mockSidebarIndex([makeSkinnyRow({ id: "restore-a" }), makeSkinnyRow({ id: "restore-c" })]);
-      api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["restore-c"] });
+      const stars = Promise.withResolvers<{ session_ids: string[] }>();
+      api.getVisibleStars.mockReturnValueOnce(stars.promise);
 
       await expect(sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!)).rejects.toThrow(
         "Failed to restore 1 session",
@@ -1911,12 +1946,13 @@ describe("SessionsStore", () => {
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(2, "restore-b");
       expect((api as any).restoreSession).toHaveBeenNthCalledWith(3, "restore-c");
       expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
-      expect(starred.isStarred("restore-c")).toBe(true);
-      expect(starred.isStarred("restore-b")).toBe(false);
       expect(sessions.recentlyDeleted).toHaveLength(1);
       expect(sessions.recentlyDeleted[0]!.ids).toEqual(["restore-b"]);
       expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
 
+      stars.resolve({ session_ids: ["restore-c"] });
+      await vi.waitFor(() => expect(starred.isStarred("restore-c")).toBe(true));
+      expect(starred.isStarred("restore-b")).toBe(false);
       sessions.clearRecentlyDeleted();
     });
 

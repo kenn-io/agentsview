@@ -22,7 +22,6 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
     restoreSession: mocks.restoreSession,
     clearRecentlyDeleted: vi.fn(),
     invalidateFilterCaches: vi.fn(),
-    load: vi.fn(),
   },
 }));
 

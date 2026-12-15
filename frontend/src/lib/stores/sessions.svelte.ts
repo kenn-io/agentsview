@@ -1398,6 +1398,7 @@ class SessionsStore {
     }
     this.addRecentlyDeleted([id]);
     this.invalidateFilterCaches();
+    void starred.refresh();
     await this.load({ force: true });
   }
 
@@ -1417,6 +1418,7 @@ class SessionsStore {
     this.selectedIds = new Set();
     this.selectMode = false;
     this.invalidateFilterCaches();
+    void starred.refresh();
     await this.load({ force: true });
   }
 
@@ -1449,10 +1451,9 @@ class SessionsStore {
 
   private async reloadAfterRestore(restored: boolean) {
     this.invalidateFilterCaches();
-    await Promise.all([
-      this.load({ force: true }),
-      restored ? starred.refreshAfterRestore() : undefined,
-    ]);
+    // Failed IDs are already expiring. Keep Undo retryable during a slow star read.
+    if (restored) void starred.refreshAfterRestore();
+    await this.load({ force: true });
   }
 
   private get metadataParams(): MetadataParams {

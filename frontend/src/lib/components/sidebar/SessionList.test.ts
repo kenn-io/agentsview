@@ -6,12 +6,7 @@ import SessionList from "./SessionList.svelte";
 import { readProgress } from "../../stores/read-progress.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
 import type { Session } from "../../api/types.js";
-import {
-  MetadataService,
-  SessionsService,
-  StarredService,
-  type VersionInfo,
-} from "../../api/generated/index.js";
+import { SessionsService } from "../../api/generated/index.js";
 import { starred } from "../../stores/starred.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
@@ -417,6 +412,7 @@ describe("SessionList visible hydration", () => {
       unmount(component);
       component = undefined;
     }
+    vi.useRealTimers();
     document.body.innerHTML = "";
     Object.defineProperty(globalThis, "ResizeObserver", {
       configurable: true,
@@ -426,7 +422,6 @@ describe("SessionList visible hydration", () => {
     clientHeightSpy?.mockRestore();
     rafSpy?.mockRestore();
     readProgress.reset();
-    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -624,10 +619,11 @@ describe("SessionList visible hydration", () => {
   it.each(["safety-net poll", "header Refresh"])(
     "shows a restored star in an open read-only mirror after a %s",
     async (trigger) => {
+      const { MetadataService, StarredService } = await import("../../api/generated/index.js");
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
       vi.spyOn(MetadataService, "getApiV1Version").mockResolvedValue({
         read_only: true,
-      } as VersionInfo);
+      } as import("../../api/generated/index.js").VersionInfo);
       vi.spyOn(sync, "loadStatus").mockResolvedValue();
       vi.spyOn(sync, "loadStats").mockResolvedValue();
       vi.spyOn(sessions, "refreshFilterOptions").mockImplementation(() => {});
