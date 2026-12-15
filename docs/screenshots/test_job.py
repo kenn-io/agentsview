@@ -63,7 +63,7 @@ class ComparisonTest(unittest.TestCase):
             run(source, "git", "init", "--quiet", "--template=")
             static = root / "static"
             static.mkdir()
-            for name in ("architecture.svg", "og-image.png"):
+            for name in ("architecture.svg", "og-image.png", "og-image-square.png"):
                 (static / name).write_bytes(b"static asset")
             run(static, "git", "init", "--quiet", "--template=")
             run(static, "git", "add", ".")
