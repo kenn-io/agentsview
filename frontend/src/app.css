@@ -436,7 +436,7 @@ mark {
   initial-value: 0px;
 }
 
-:is(.code-content, .markdown pre) {
+:is(.code-content, .markdown pre):has(.fence-diff-line) {
   tab-size: 8ch;
   --fence-line-height: 1lh;
 }
@@ -453,11 +453,12 @@ mark {
   padding: 0 8px;
 }
 
-/* Light theme keeps these fences dark, where its deeper accents need a
-   stronger wash to read as red and green. */
+/* Light theme keeps these fences dark. Its deeper accents take less of the
+   text color, leaving room for changed words to stand out from their line. */
 :root:not(.dark) :is(.code-content, .markdown pre) {
-  --fence-diff-wash: 22%;
-  --fence-diff-word-wash: 26%;
+  --fence-diff-text: 30%;
+  --fence-diff-wash: 18%;
+  --fence-diff-word-wash: 36%;
 }
 
 .fence-diff-meta {
@@ -465,12 +466,12 @@ mark {
 }
 
 .fence-diff-del {
-  color: color-mix(in srgb, var(--accent-red) 40%, currentColor);
+  color: color-mix(in srgb, var(--accent-red) var(--fence-diff-text, 40%), currentColor);
   background: color-mix(in srgb, var(--accent-red) var(--fence-diff-wash, 14%), transparent);
 }
 
 .fence-diff-add {
-  color: color-mix(in srgb, var(--accent-green) 40%, currentColor);
+  color: color-mix(in srgb, var(--accent-green) var(--fence-diff-text, 40%), currentColor);
   background: color-mix(in srgb, var(--accent-green) var(--fence-diff-wash, 14%), transparent);
 }
 
