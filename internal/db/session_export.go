@@ -240,6 +240,7 @@ type sessionExportCursorFilters struct {
 	ExcludeAutomated     bool     `json:"exclude_automated,omitempty"`
 	AutomatedScope       string   `json:"automated_scope,omitempty"`
 	IncludeChildren      bool     `json:"include_children,omitempty"`
+	IncludeEmpty         bool     `json:"include_empty,omitempty"`
 	IncludeOrphans       bool     `json:"include_orphans,omitempty"`
 	Outcome              []string `json:"outcome,omitempty"`
 	HealthGrade          []string `json:"health_grade,omitempty"`
@@ -2930,6 +2931,7 @@ func sessionExportFilters(f SessionFilter) sessionExportCursorFilters {
 		ExcludeAutomated:     f.ExcludeAutomated,
 		AutomatedScope:       f.AutomatedScope,
 		IncludeChildren:      f.IncludeChildren,
+		IncludeEmpty:         f.IncludeEmpty,
 		IncludeOrphans:       f.IncludeOrphans,
 		Outcome:              append([]string(nil), f.Outcome...),
 		HealthGrade:          append([]string(nil), f.HealthGrade...),
@@ -2960,6 +2962,7 @@ func sessionExportFilterFromCursor(f sessionExportCursorFilters) SessionFilter {
 		ExcludeOneShot:       f.ExcludeOneShot,
 		AutomatedScope:       f.AutomatedScope,
 		IncludeChildren:      f.IncludeChildren,
+		IncludeEmpty:         f.IncludeEmpty,
 		IncludeOrphans:       f.IncludeOrphans,
 		Outcome:              append([]string(nil), f.Outcome...),
 		HealthGrade:          append([]string(nil), f.HealthGrade...),

@@ -113,6 +113,44 @@ func TestExportSessionsJSONEmitsOneDocument(t *testing.T) {
 		"stdout must contain exactly one JSON document")
 }
 
+func TestExportSessionsIncludeEmptyAcrossPages(t *testing.T) {
+	database := seedExportSessionsArchive(t)
+	insertExportSessionsTestSession(t, database, db.Session{
+		ID: "empty-usage", Project: "alpha", Machine: "local", Agent: "codex",
+		StartedAt: dbtest.Ptr("2026-06-01T08:00:00Z"),
+	})
+	insertExportSessionsTestSession(t, database, db.Session{
+		ID: "empty-child", Project: "alpha", Machine: "local", Agent: "codex",
+		StartedAt: dbtest.Ptr("2026-06-01T07:00:00Z"), ParentSessionID: dbtest.Ptr("alpha-new"), RelationshipType: "subagent",
+	})
+	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "empty-usage", []db.UsageEvent{{
+		SessionID: "empty-usage", Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-06-01T08:01:00Z",
+	}}))
+
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--include-one-shot", "--include-automated", "--include-children", "--all")
+	require.NoError(t, err)
+	assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 2)
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--include-empty", "--include-one-shot", "--include-automated", "--include-children", "--all")
+	require.NoError(t, err)
+	assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 4)
+
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--include-empty", "--include-one-shot", "--include-automated", "--include-children", "--limit", "1")
+	require.NoError(t, err)
+	var ids []string
+	for {
+		doc := decodeExportSessionsDocument(t, stdout)
+		for _, session := range doc.Sessions {
+			ids = append(ids, session.ID)
+		}
+		if doc.Cursor.Next == "" {
+			break
+		}
+		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", doc.Cursor.Next)
+		require.NoError(t, err)
+	}
+	assert.ElementsMatch(t, []string{"alpha-new", "alpha-old", "empty-usage", "empty-child"}, ids)
+}
+
 func TestExportSessionsJSONAliasEmitsOneDocument(t *testing.T) {
 	seedExportSessionsArchive(t)
 

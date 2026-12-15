@@ -827,10 +827,13 @@ func buildSessionFilterWithBuilder(
 		rootMatchParts = append(rootMatchParts,
 			BuildCanonicalRootWhere(b.dialect, "root_session", f.IncludeOrphans))
 		rootMatch := strings.Join(rootMatchParts, " AND ")
+		rootNonEmpty := ""
+		if !f.IncludeEmpty {
+			rootNonEmpty = b.dialect.nonEmptyPredicateSQL("root_session.message_count") + " AND "
+		}
 		return "WITH RECURSIVE tree(id) AS (" +
 			"SELECT root_session.id FROM sessions root_session" +
-			" WHERE " + b.dialect.nonEmptyPredicateSQL("root_session.message_count") +
-			" AND root_session.deleted_at IS NULL AND " +
+			" WHERE " + rootNonEmpty + "root_session.deleted_at IS NULL AND " +
 			rootMatch +
 			" " + b.dialect.RecursiveUnionSQL() + " " +
 			"SELECT s.id " + b.dialect.recursiveChildJoinSQL() + b.dialect.ParentRelation("s", "t") +
@@ -884,14 +887,16 @@ func sessionModelPredicate(
 }
 
 // SessionTreeMemberPredicate is the visibility every descendant in a session
-// tree view must pass: not trashed, not empty, and inside the automation
-// scope. The tree CTEs and the label and pull request ancestor walk share it
-// so both reach the same sessions.
+// tree view must pass: not trashed, inside the automation scope, and nonempty
+// unless IncludeEmpty is set. The tree CTEs and annotation walks share it.
 func SessionTreeMemberPredicate(
 	f SessionFilter, dialect QueryDialect, sessionAlias string,
 ) string {
 	f = f.withSelectionDefaults(f.HasAnnotationFilter())
-	pred := sessionAlias + ".message_count > 0 AND " + sessionAlias + ".deleted_at IS NULL"
+	pred := sessionAlias + ".deleted_at IS NULL"
+	if !f.IncludeEmpty {
+		pred = sessionAlias + ".message_count > 0 AND " + pred
+	}
 	if scope := dialect.AutomatedScopePredicate(NormalizeAutomatedScope(f.AutomatedScope, f.ExcludeAutomated), sessionAlias+".is_automated"); scope != "" {
 		if f.SidebarTree && f.ExcludeAutomated && !f.AutomatedFilterSet && f.AutomatedScope == "" && dialect.name != "clickhouse" {
 			linked := sessionAlias + ".relationship_type = 'subagent' AND "
