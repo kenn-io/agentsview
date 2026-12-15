@@ -2160,6 +2160,25 @@ func TestGetMessages_AscDefault(t *testing.T) {
 	}
 }
 
+func TestGetMessages_OptInDialogue(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "dialogue", "my-app", 3)
+	dbtest.SeedMessages(t, te.db,
+		db.Message{SessionID: "dialogue", Ordinal: 0, Role: "user", Content: "question", DialogueText: new("question")},
+		db.Message{SessionID: "dialogue", Ordinal: 1, Role: "assistant", Content: "[Bash] tool", DialogueText: new("")},
+		db.Message{SessionID: "dialogue", Ordinal: 2, Role: "assistant", Content: "unknown"},
+	)
+	const path = "/api/v1/sessions/dialogue/messages"
+	stored := te.get(t, path)
+	assertStatus(t, stored, http.StatusOK)
+	assert.NotContains(t, stored.Body.String(), `"dialogue_text"`)
+	withDialogue := te.get(t, path+"?include_dialogue=true")
+	assertStatus(t, withDialogue, http.StatusOK)
+	got := decode[service.MessageList](t, withDialogue)
+	assert.Equal(t, map[int]string{0: "question", 1: ""}, got.DialogueText)
+	assert.Equal(t, decode[service.MessageList](t, stored).Messages, got.Messages)
+}
+
 func TestGetMessages_DescDefault(t *testing.T) {
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 10)

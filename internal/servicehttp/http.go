@@ -556,10 +556,15 @@ func encodeSessionIDs(ids []string) (string, error) {
 	return strings.TrimSuffix(encoded.String(), "\n"), nil
 }
 
+const messageDialogueAPIVersion = 72
+
 func (b *httpBackend) Messages(
 	ctx context.Context, id string, f service.MessageFilter,
 ) (*service.MessageList, error) {
 	q := &apiclient.GetAPIV1SessionsIDMessagesQuery{}
+	if f.IncludeDialogue && (b.apiVersion == 0 || b.apiVersion >= messageDialogueAPIVersion) {
+		q.IncludeDialogue = new(true)
+	}
 	if f.CompactBoundaryOnly {
 		q.CompactBoundary = new(true)
 	}
@@ -609,6 +614,14 @@ func (b *httpBackend) Messages(
 			return nil, service.ErrRevisionBoundReadUnavailable
 		}
 		return nil, err
+	}
+	if out != nil && len(out.DialogueText) > 0 {
+		for i := range out.Messages {
+			m := &out.Messages[i]
+			if text, ok := out.DialogueText[m.Ordinal]; ok {
+				m.DialogueText = &text
+			}
+		}
 	}
 	return out, nil
 }

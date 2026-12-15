@@ -428,7 +428,7 @@ func TestEnsureSchemaBatchesColumnIntrospection(t *testing.T) {
 			"claude_request_id", "source_type",
 			"source_subtype", "source_uuid",
 			"source_parent_uuid", "is_sidechain",
-			"is_compact_boundary", "thinking_text", "dialogue_text",
+			"is_compact_boundary", "thinking_text", "dialogue_text", "dialogue_is_content",
 		},
 		"tool_calls": {
 			"call_index",
@@ -468,7 +468,7 @@ func TestEnsureSchemaMigratesSessionDeletionCause(t *testing.T) {
 			"has_context_tokens", "has_output_tokens", "claude_message_id",
 			"claude_request_id", "source_type", "source_subtype", "source_uuid",
 			"source_parent_uuid", "is_sidechain", "is_compact_boundary",
-			"thinking_text", "dialogue_text",
+			"thinking_text", "dialogue_text", "dialogue_is_content",
 		},
 		"tool_calls": {"call_index", "file_path"},
 	})
@@ -515,7 +515,7 @@ func TestEnsureSchemaBackfillsCurationBaselinesWhenAdded(t *testing.T) {
 			"claude_request_id", "source_type",
 			"source_subtype", "source_uuid",
 			"source_parent_uuid", "is_sidechain",
-			"is_compact_boundary", "thinking_text", "dialogue_text",
+			"is_compact_boundary", "thinking_text", "dialogue_text", "dialogue_is_content",
 		},
 		"tool_calls": {
 			"call_index", "file_path",
@@ -1219,12 +1219,14 @@ func TestEnsureSchemaGroupsMissingColumnMigrationsByTable(t *testing.T) {
 	// retained_commit_links: origin; source_worktree_project_mappings:
 	// pattern; sessions: termination_status; friction_findings: error_group_key;
 	// messages: source_parent_uuid, is_sidechain, is_compact_boundary,
-	// thinking_text; usage_events: provider_id; cursor_usage_events: agent;
+	// thinking_text, dialogue_text, dialogue_is_content; usage_events: provider_id;
+	// cursor_usage_events: agent;
 	// source_project_identity_observations: repository/worktree/checkout/remote
 	// context; excluded_sessions: include_codex_pages; tool_calls: the tool
 	// observation columns). Per-table batching means one ALTER each.
 	// Already-present raw job columns are probed without issuing a redundant ALTER.
 	assert.Equal(t, 11, state.alterTableExecCount(), "ALTER TABLE execs")
+	assert.Contains(t, state.alterTableSQL(), "ADD COLUMN IF NOT EXISTS dialogue_text TEXT, ADD COLUMN IF NOT EXISTS dialogue_is_content BOOLEAN NOT NULL DEFAULT FALSE")
 	assert.Contains(t, state.alterTableSQL(), "ADD COLUMN IF NOT EXISTS observed_outcome TEXT, ADD COLUMN IF NOT EXISTS observed_repeat TEXT, ADD COLUMN IF NOT EXISTS sequence_ending TEXT")
 }
 
