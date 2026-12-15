@@ -126,8 +126,7 @@ the standalone install directory first in `PATH` to select it.
 
 ### Build from source
 
-Building from source requires Go 1.27.5+ with CGO, Bun 1.4.5, and Node.js
-24.22.1 or a later 24.x release, or 26.12.1 or later:
+Building from source requires Go 1.27.5+ with CGO and Bun 1.4.5.
 
 ```bash
 git clone https://github.com/kenn-io/agentsview.git
@@ -145,7 +144,7 @@ make install  # installs to ~/.local/bin if it exists, otherwise Go's bin direct
 
 `make` is not available on Windows, and CGO needs a C compiler targeting
 `aarch64`. Install [Go for Windows/ARM64](https://go.dev/dl/),
-[Node.js](https://nodejs.org/), [Bun](https://bun.com/), and the aarch64
+[Bun](https://bun.com/), and the aarch64
 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) toolchain (a
 self-contained clang and runtime that needs no Visual Studio or Windows SDK),
 then build manually in PowerShell:

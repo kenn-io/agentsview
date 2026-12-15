@@ -35,10 +35,6 @@ runs:
         group: test-${{ runner.os }}-${{ runner.arch }}
         owner: ${{ (runner.os == 'Linux' && runner.arch == 'ARM64') || (runner.os == 'macOS' && runner.arch == 'X64') }}
 
-    - uses: actions/setup-node@v7.1.0
-      with:
-        node-version: "26.12.1"
-
     - uses: oven-sh/setup-bun@v2.2.0
       with:
         bun-version: "1.4.5"

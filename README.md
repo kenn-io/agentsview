@@ -782,7 +782,7 @@ ______________________________________________________________________
 
 ## Development
 
-Requires Go 1.27.5+ (CGO), Bun 1.4.5, and Node.js 24.22.1+.
+Requires Go 1.27.5+ (CGO) and Bun 1.4.5.
 
 ```bash
 make dev            # Go server (dev mode)

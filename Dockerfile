@@ -1,9 +1,7 @@
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.5 AS bun
-FROM --platform=$BUILDPLATFORM node:24.22.1-bookworm AS frontend-build
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5 AS frontend-build
 
 WORKDIR /src/frontend
 
-COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY frontend/package.json frontend/bun.lock frontend/bunfig.toml ./
 RUN bun install --frozen-lockfile
 

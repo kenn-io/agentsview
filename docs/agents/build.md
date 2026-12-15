@@ -31,11 +31,11 @@ records, and two `dataVersionScopes` entries for one version do not compile.
 
 Merge groups skip `test-extended` (Windows, macOS, the x86-64-v2 startup check,
 and the simulator), the isolated Windows suites, the race detector, the
-PostgreSQL, CockroachDB, and ClickHouse integration suites, WebKit e2e, Node 26
-frontend tests, desktop unit tests, and the released-command check. PostgreSQL
-and ClickHouse schema changes therefore rely on the integration suites that run
-on every PR and on `main`. A break that only a skipped suite catches surfaces in
-`main` CI after the merge.
+PostgreSQL, CockroachDB, and ClickHouse integration suites, WebKit e2e, desktop
+unit tests, and the released-command check. PostgreSQL and ClickHouse schema
+changes therefore rely on the integration suites that run on every PR and on
+`main`. A break that only a skipped suite catches surfaces in `main` CI after
+the merge.
 
 When you add a job, decide which group it belongs to. A job skips merge groups
 when its `if` includes `github.event_name != 'merge_group'`. A matrix cannot
@@ -61,14 +61,13 @@ approvals, token permissions, and secrets remain separate controls.
 
 Use the local `go-cache-restore` and `go-cache-save` actions for Go caches and
 disable the built-in cache in `actions/setup-go`. Use `oven-sh/setup-bun` for
-Bun and `actions/setup-node` for Node.js. Desktop jobs cache Rust dependencies
-through `Swatinem/rust-cache` with the GitHub cache backend. Pull-request
-workflow callers set `cache-mode: read` so jobs can restore caches without
-saving copies. Cache owners opt in with `owner: true` to keep build entries used
-during the run and outputs referenced by fresh action records when refreshing a
-daily cache. Module caches stay on their existing restore and save paths, with
-all modules retained. Playwright jobs run browsers in Microsoft's public MCR
-image through a remote server.
+Bun. Desktop jobs cache Rust dependencies through `Swatinem/rust-cache` with the
+GitHub cache backend. Pull-request workflow callers set `cache-mode: read` so
+jobs can restore caches without saving copies. Cache owners opt in with
+`owner: true` to keep build entries used during the run and outputs referenced
+by fresh action records when refreshing a daily cache. Module caches stay on
+their existing restore and save paths, with all modules retained. Playwright
+jobs run browsers in Microsoft's public MCR image through a remote server.
 
 `desktop-artifacts.yml` builds the frontend once on Linux and packages those
 assets in its Windows, Linux, and Linux ARM64 desktop builds.
@@ -160,9 +159,9 @@ run starts cold.
 
 ## Frontend
 
-- The embedded Svelte frontend uses Bun for installs and scripts. Node.js still
-  runs Vite+, Vitest, and Playwright by default. Read `frontend/AGENTS.md`
-  before working in that directory.
+- The embedded Svelte frontend runs Vite+ and Playwright under Bun. Use
+  `bun run test` so Vitest workers start in the time zone used by the daylight
+  saving tests. Read `frontend/AGENTS.md` before working in that directory.
 - `@kenn-io/kit-ui` is a public git dependency pinned to a commit in
   `frontend/package.json`.
 - Use `bun install --frozen-lockfile` in `frontend/` and `desktop/`. Both

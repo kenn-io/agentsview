@@ -7,9 +7,9 @@
     "dev": "vp dev",
     "build": "vp build",
     "i18n:compile": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy localStorage preferredLanguage baseLocale --emit-ts-declarations --silent",
-    "generate:api": "node scripts/generate-api-client.mjs",
-    "check:api": "node scripts/generate-api-client.mjs --check",
-    "check:api:if-available": "node scripts/generate-api-client.mjs --check-if-go-available",
+    "generate:api": "bun scripts/generate-api-client.mjs",
+    "check:api": "bun scripts/generate-api-client.mjs --check",
+    "check:api:if-available": "bun scripts/generate-api-client.mjs --check-if-go-available",
     "preview": "vp preview",
     "precheck": "bun run i18n:compile && bun run check:api:if-available",
     "check": "svelte-check --tsconfig ./tsconfig.json",
@@ -17,7 +17,7 @@
     "fmt": "vp fmt",
     "precheck:vp": "bun run i18n:compile",
     "check:vp": "vp check",
-    "test": "vp test run",
+    "test": "TZ=America/New_York vp test run",
     "e2e": "playwright test"
   },
   "dependencies": {
@@ -64,7 +64,7 @@
     "vitest": "$vitest"
   },
   "engines": {
-    "node": "^24.22.1 || >=26.12.1"
+    "bun": "1.4.5"
   },
   "packageManager": "bun@1.4.5"
 }

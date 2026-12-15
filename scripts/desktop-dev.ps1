@@ -62,14 +62,6 @@ function Restore-TauriVersion {
     }
 }
 
-# Ensure fnm-managed Node.js is on PATH. fnm requires an `fnm env`
-# eval in each new PowerShell session; without it, node is not
-# found even though fnm itself is on PATH via WinGet links.
-if ((Get-Command fnm -ErrorAction SilentlyContinue) -and -not (Get-Command node -ErrorAction SilentlyContinue)) {
-    Write-Host "Activating fnm environment..." -ForegroundColor Yellow
-    fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression
-}
-
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not (Test-Path "$RepoRoot\go.mod")) {
     # Script may live at repo/scripts/ directly

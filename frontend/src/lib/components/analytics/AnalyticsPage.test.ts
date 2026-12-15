@@ -369,7 +369,7 @@ describe("AnalyticsPage outcome window", () => {
   });
 
   it("uses local days for the range and follows selected days and activity ranges", async () => {
-    vi.stubEnv("TZ", "America/New_York");
+    // The test script sets New York time before Bun starts the worker threads.
     const load = await start();
     expect(load).toHaveBeenLastCalledWith(
       expect.objectContaining({

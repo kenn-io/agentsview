@@ -16,7 +16,7 @@ quitting.
 ## Requirements
 
 - Rust toolchain (`rustc`, `cargo`)
-- Node.js and Bun 1.4.5
+- Bun 1.4.5
 - Go (with CGO enabled; same requirements as the main project)
 
 ## Usage
