@@ -3351,17 +3351,25 @@ func (db *DB) GetAnalyticsSkills(
 		where += " AND " + pred
 		args = append(args, windowArgs...)
 	}
-	named := f.Project != "" || f.GitBranch != "" || f.Machine != "" || f.Agent != ""
-	if !named {
-		db.readAheadRows(ctx, db.getReader(), analyticsSkillReadAheadSQL, analyticsSkillRowIDsSQL)
+	narrow := false
+	if f.Project != "" || f.GitBranch != "" || f.Machine != "" || f.Agent != "" {
+		// Limit the probe so broad filters don't need to count the entire archive.
+		const narrowSessionLimit = 1000
+		var count int
+		err := db.getReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM sessions WHERE `+where+` LIMIT ?)`, append(args, narrowSessionLimit+1)...).Scan(&count)
+		if err != nil {
+			return SkillsAnalyticsResponse{}, fmt.Errorf("counting skill sessions: %w", err)
+		}
+		narrow = count <= narrowSessionLimit
 	}
-	join := " JOIN "
-	if named {
-		// SQLite statistics describe average filter sizes, not rare projects or agents.
-		join = " CROSS JOIN "
+	sessions := `(SELECT id, ` + dateCol + ` AS ts, agent, project FROM sessions WHERE ` + where + `) s`
+	from := sessions + ` CROSS JOIN tool_calls tc ON tc.session_id = s.id`
+	if !narrow {
+		db.readAheadRows(ctx, db.getReader(), analyticsSkillReadAheadSQL, analyticsSkillRowIDsSQL)
+		from = `tool_calls tc CROSS JOIN ` + sessions + ` ON tc.session_id = s.id`
 	}
 	q := `SELECT tc.session_id, TRIM(tc.skill_name), COUNT(*), COALESCE(m.timestamp, ''), s.ts, s.agent, s.project
-		FROM (SELECT id, ` + dateCol + ` AS ts, agent, project FROM sessions WHERE ` + where + `) s` + join + `tool_calls tc ON tc.session_id = s.id` + analyticsSkillMessageJoin + `
+		FROM ` + from + analyticsSkillMessageJoin + `
 		WHERE tc.skill_name IS NOT NULL AND TRIM(tc.skill_name) != ''`
 	modelPred, modelArgs := sqliteAnalyticsCSVPredicate("m.model", f.Model)
 	if modelPred != "" {

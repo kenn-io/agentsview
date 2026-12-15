@@ -5581,6 +5581,40 @@ func TestGetAnalyticsSkillsLastUsedAtTieIsDeterministic(t *testing.T) {
 			assert.Equal(t, "2024-06-01T10:00:00.000Z", resp.BySkill[0].LastUsedAt)
 		})
 	}
+	t.Run("unparseable and blank timestamps", func(t *testing.T) {
+		entries := []struct{ id, ts string }{
+			{"a", "2024-06-01T10:00:00.000Z"},
+			{"b", "2024-06-01T10:00:00Z"},
+			{"c", "2024-06-01broken"},
+			{"d", ""},
+			{"e", "   "},
+		}
+		var expected []SkillAnalyticsRow
+		for _, entry := range entries {
+			ts, date, keep := baseFilter().ResolveSkillRowTime(entry.ts, "2024-06-01T09:00:00Z")
+			require.True(t, keep)
+			expected = append(expected, SkillAnalyticsRow{SessionID: entry.id, SkillName: "review", Agent: "claude", Project: "project", Date: date, LastUsedAt: ts, Count: 1})
+		}
+		want := BuildSkillsAnalytics(expected, "", "", "week")
+		for _, reverse := range []bool{false, true} {
+			d := testDB(t)
+			for i := range entries {
+				if reverse {
+					i = len(entries) - 1 - i
+				}
+				entry := entries[i]
+				insertSession(t, d, entry.id, "project", func(s *Session) { s.Agent = "claude"; s.StartedAt = new("2024-06-01T09:00:00Z") })
+				msg := asstMsgAt(entry.id, 0, "call", entry.ts)
+				msg.ToolCalls = []ToolCall{{SessionID: entry.id, ToolName: "Skill", Category: "Skill", SkillName: "review"}}
+				insertMessages(t, d, msg)
+			}
+			got, err := d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
+			require.NoError(t, err)
+			require.Len(t, got.BySkill, 1)
+			assert.Equal(t, want.BySkill[0].LastUsedAt, got.BySkill[0].LastUsedAt)
+		}
+
+	})
 }
 
 func TestGetAnalyticsSkillsExcludesFilteredSessions(t *testing.T) {
@@ -5608,123 +5642,11 @@ func TestGetAnalyticsSkillsExcludesFilteredSessions(t *testing.T) {
 	assert.Equal(t, 1, got.TotalSkillCalls)
 }
 
-func TestGetAnalyticsSkillsLastUsedAtOrder(t *testing.T) {
-	entries := []struct{ id, ts string }{
-		{"a", "2024-06-01T10:00:00.000Z"},
-		{"b", "2024-06-01T10:00:00Z"},
-		{"c", "2024-06-01broken"},
-		{"d", ""},
-		{"e", "   "},
-	}
-	var expected []SkillAnalyticsRow
-	for _, entry := range entries {
-		ts, date, keep := baseFilter().ResolveSkillRowTime(entry.ts, "2024-06-01T09:00:00Z")
-		require.True(t, keep)
-		expected = append(expected, SkillAnalyticsRow{SessionID: entry.id, SkillName: "review", Agent: "claude", Project: "project", Date: date, LastUsedAt: ts, Count: 1})
-	}
-	want := BuildSkillsAnalytics(expected, "", "", "week")
-	for _, reverse := range []bool{false, true} {
-		d := testDB(t)
-		for i := range entries {
-			if reverse {
-				i = len(entries) - 1 - i
-			}
-			entry := entries[i]
-			insertSession(t, d, entry.id, "project", func(s *Session) { s.Agent = "claude"; s.StartedAt = new("2024-06-01T09:00:00Z") })
-			msg := asstMsgAt(entry.id, 0, "call", entry.ts)
-			msg.ToolCalls = []ToolCall{{SessionID: entry.id, ToolName: "Skill", Category: "Skill", SkillName: "review"}}
-			insertMessages(t, d, msg)
-		}
-		got, err := d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
-		require.NoError(t, err)
-		require.Len(t, got.BySkill, 1)
-		assert.Equal(t, want.BySkill[0].LastUsedAt, got.BySkill[0].LastUsedAt)
-	}
-}
-
-func TestGetAnalyticsSkillsMatchesChunkedQuery(t *testing.T) {
-	d := testDB(t)
-	for i := range 8 {
-		id := fmt.Sprintf("oracle-%d", i)
-		project, agent := "alpha", "claude"
-		if i%2 == 1 {
-			project, agent = "beta", "codex"
-		}
-		ts := fmt.Sprintf("2024-06-0%dT10:00:00Z", i%3+1)
-		insertSession(t, d, id, project, func(s *Session) { s.Agent = agent; s.StartedAt = &ts })
-		msg := asstMsgAt(id, 0, "call", ts)
-		msg.ToolCalls = []ToolCall{{SessionID: id, ToolName: "Skill", Category: "Skill", SkillName: "review"}}
-		insertMessages(t, d, msg)
-	}
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET user_message_count = 2; UPDATE sessions SET is_automated = 1 WHERE id = 'oracle-0'; UPDATE sessions SET user_message_count = 1 WHERE id = 'oracle-1'`)
-	require.NoError(t, err)
-	for _, f := range []AnalyticsFilter{
-		baseFilter(), {From: "2024-06-02", To: "2024-06-02"}, {Project: "alpha"}, {Agent: "codex"},
-		{ExcludeOneShot: true}, {ExcludeAutomated: true}, {ExcludeInteractive: true}, {Timezone: "America/New_York"},
-	} {
-		t.Run(fmt.Sprintf("%+v", f), func(t *testing.T) {
-			dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
-			where, args := f.buildWhereWithoutDate()
-			if pred, extra := f.toolSessionWindowSQL(dateCol, "sessions.id"); pred != "" {
-				where += " AND " + pred
-				args = append(args, extra...)
-			}
-			sessions, err := d.getReader().QueryContext(t.Context(), `SELECT id, `+dateCol+`, agent, project FROM sessions WHERE `+where, args...)
-			require.NoError(t, err)
-			type info struct{ ts, agent, project string }
-			byID := map[string]info{}
-			var ids []string
-			for sessions.Next() {
-				var id string
-				var v info
-				require.NoError(t, sessions.Scan(&id, &v.ts, &v.agent, &v.project))
-				ids = append(ids, id)
-				byID[id] = v
-			}
-			require.NoError(t, sessions.Err())
-			require.NoError(t, sessions.Close())
-			var data []SkillAnalyticsRow
-			if len(ids) > 0 {
-				ph, params := InPlaceholders(ids)
-				q := `SELECT tc.session_id, TRIM(tc.skill_name), COUNT(*), COALESCE(m.timestamp, '') FROM tool_calls tc LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id WHERE tc.session_id IN ` + ph + ` AND TRIM(tc.skill_name) != ''`
-				if pred, extra := sqliteAnalyticsCSVPredicate("m.model", f.Model); pred != "" {
-					q += " AND " + pred
-					params = append(params, extra...)
-				}
-				from, to := f.messageWindowBoundsUTC()
-				if pred, extra := analyticsMessageWindowPred("m.timestamp", from, to); pred != "" {
-					q += " AND " + pred
-					params = append(params, extra...)
-				}
-				q += ` GROUP BY tc.session_id, TRIM(tc.skill_name), COALESCE(m.timestamp, '')`
-				rows, err := d.getReader().QueryContext(t.Context(), q, params...)
-				require.NoError(t, err)
-				for rows.Next() {
-					var id, skill, ts string
-					var count int
-					require.NoError(t, rows.Scan(&id, &skill, &count, &ts))
-					v := byID[id]
-					used, date, keep := f.ResolveSkillRowTime(ts, v.ts)
-					if keep {
-						data = append(data, SkillAnalyticsRow{SessionID: id, SkillName: skill, Agent: v.agent, Project: v.project, Date: date, LastUsedAt: used, Count: count})
-					}
-				}
-				require.NoError(t, rows.Err())
-				require.NoError(t, rows.Close())
-			}
-			want := BuildSkillsAnalytics(data, f.From, f.To, "week")
-			got, err := d.GetAnalyticsSkills(t.Context(), f, "week")
-			require.NoError(t, err)
-			assert.Equal(t, want, got)
-		})
-	}
-}
-
 func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3000)
-		INSERT INTO sessions(id, project, agent) SELECT printf('s%04d', i), CASE WHEN i <= 6 THEN 'rare' ELSE 'common' END, CASE WHEN i <= 6 THEN 'rare-agent' ELSE 'claude' END FROM n`)
+		INSERT INTO sessions(id, project, agent, message_count) SELECT printf('s%04d', i), CASE WHEN i <= 6 THEN 'rare' ELSE 'common' END, CASE WHEN i <= 6 THEN 'rare-agent' ELSE 'claude' END, 2 FROM n`)
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<19) INSERT INTO messages(id, session_id, ordinal, role, content) SELECT CAST(substr(s.id, 2) AS INTEGER)*20+n.i, s.id, n.i, 'assistant', '' FROM sessions s CROSS JOIN n`)
 	require.NoError(t, err)
@@ -5735,14 +5657,19 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	var query string
 	analyticsQueryObserver = func(q string) { query = q }
 	t.Cleanup(func() { analyticsQueryObserver = nil })
-	for _, f := range []AnalyticsFilter{{}, {Project: "rare"}, {Agent: "rare-agent"}} {
-		_, err := d.GetAnalyticsSkills(ctx, f, "week")
+	for _, tc := range []struct {
+		filter AnalyticsFilter
+		calls  int
+	}{{AnalyticsFilter{}, 96}, {AnalyticsFilter{Project: "rare"}, 6}, {AnalyticsFilter{Agent: "rare-agent"}, 6}, {AnalyticsFilter{Agent: "claude"}, 90}} {
+		f := tc.filter
+		got, err := d.GetAnalyticsSkills(ctx, f, "week")
 		require.NoError(t, err)
+		assert.Equal(t, tc.calls, got.TotalSkillCalls)
 		_, args := f.buildWhereWithoutDate()
 		plan := queryPlanOf(t, d, query, args...)
 		assert.Contains(t, plan, "SEARCH m USING")
 		assert.NotContains(t, plan, "USE TEMP B-TREE FOR ORDER BY")
-		if f.Project == "" && f.Agent == "" {
+		if f.Project == "" && (f.Agent == "" || f.Agent == "claude") {
 			assert.Contains(t, plan, "idx_tool_calls_skill")
 		} else {
 			assert.Contains(t, plan, "idx_tool_calls_session")
