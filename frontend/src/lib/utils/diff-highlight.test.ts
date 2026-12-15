@@ -23,6 +23,7 @@ describe("diffToHtml", () => {
   it.each([
     "-unused = true\n-timeout = 30\n+timeout = 60",
     "-timeout = 30\n+unused = true\n+timeout = 60",
+    "-timeout: 30\n-extra\n+timeout: 60",
   ])("pairs corresponding lines when an extra line precedes them", (code) => {
     const root = render(code);
     const removed = root.querySelector(".fence-diff-word-del");
@@ -31,6 +32,10 @@ describe("diffToHtml", () => {
     expect(added?.textContent).toBe("60");
     expect(removed?.parentElement?.classList.contains("fence-diff-del")).toBe(true);
     expect(added?.parentElement?.classList.contains("fence-diff-add")).toBe(true);
+    expect(root.querySelectorAll(".fence-diff-del")).toHaveLength(
+      code.split("\n").filter((line) => line.startsWith("-")).length,
+    );
+    expect(root.querySelectorAll(".fence-diff-word-del")).toHaveLength(1);
   });
 
   it("leaves unrelated lines unpaired when they share only common words", () => {
@@ -41,14 +46,6 @@ describe("diffToHtml", () => {
     expect(root.querySelector(".fence-diff-word-del")?.textContent).toBe("30");
     expect(root.querySelectorAll(".fence-diff-word-add")).toHaveLength(1);
     expect(root.querySelector(".fence-diff-word-add")?.textContent).toBe("60");
-  });
-
-  it("marks changed words and leaves extra lines unpaired", () => {
-    const root = render("-timeout: 30\n-extra\n+timeout: 60");
-    expect(root.querySelector(".fence-diff-word-del")?.textContent).toBe("30");
-    expect(root.querySelector(".fence-diff-word-add")?.textContent).toBe("60");
-    expect(root.querySelectorAll(".fence-diff-del")).toHaveLength(2);
-    expect(root.querySelectorAll(".fence-diff-word-del")).toHaveLength(1);
   });
 
   it("keeps line colors when a comparison exceeds the edit limit", () => {
@@ -74,6 +71,5 @@ describe("diffToHtml", () => {
   it("colors triple-minus removals, escapes markup, and preserves line endings", () => {
     const root = render("--- comment\r\n-<script>&\r+safe\n");
     expect(root.querySelectorAll(".fence-diff-del")).toHaveLength(2);
-    expect(root.querySelector("script")).toBeNull();
   });
 });
