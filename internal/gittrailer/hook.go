@@ -31,7 +31,8 @@ func hookPath(repoDir, name string) (string, error) {
 
 // Install adds template tracking and session trailers without replacing hooks.
 // The hooks only work as a pair, so it writes nothing when either needs manual
-// integration and explains how to set up both.
+// integration and explains how to set up both. A failure between renames can
+// leave only one hook updated.
 func Install(repoDir, binary string) error {
 	binary = shellquote.POSIX(binary)
 	prepareHookLine := fmt.Sprintf(`if command -v %[1]s >/dev/null 2>&1; then %[1]s git-trailer-prepare "$@" || :; fi`, binary)
@@ -39,16 +40,18 @@ func Install(repoDir, binary string) error {
 	// Restore the existing hook's status, including under set -e.
 	mergedHookLine := `agentsview_status=$?; ` + hookLine + `; (exit "$agentsview_status") && :`
 	type hookSpec struct {
-		name, line, script, path, previous string
+		name, line, script, oldScript, path string
 		// placement says where line goes in an existing hook.
 		placement  string
 		state      hookState
 		executable bool
+		mode       os.FileMode
+		temp       string
 	}
 	hooks := []hookSpec{
 		// The prepare step must save the template before other hooks edit it.
-		{name: "prepare-commit-msg", line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", placement: "right after its first line, before any other commands"},
-		{name: "commit-msg", line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", placement: "as its last line, before any final exit"},
+		{name: "prepare-commit-msg", line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", oldScript: `#!/bin/sh` + "\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi` + "\n", placement: "right after its first line, before any other commands"},
+		{name: "commit-msg", line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", oldScript: `#!/bin/sh` + "\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi` + "\n", placement: "as its last line, before any final exit"},
 	}
 	conflict := false
 	for i := range hooks {
@@ -57,7 +60,7 @@ func Install(repoDir, binary string) error {
 			return err
 		}
 		hooks[i].path = path
-		if hooks[i].state, hooks[i].executable, hooks[i].previous, err = existingHook(path, hooks[i].script, hooks[i].line); err != nil {
+		if hooks[i].state, hooks[i].executable, hooks[i].mode, err = existingHook(path, hooks[i].script, hooks[i].oldScript); err != nil {
 			return err
 		}
 		conflict = conflict || hooks[i].state == hookOther
@@ -72,17 +75,9 @@ func Install(repoDir, binary string) error {
 			case hookMissing:
 				fmt.Fprintf(&b, "\ncreate executable %s containing:\n%s", hook.path, strings.TrimSuffix(hook.script, "\n"))
 				continue
+			case hookLegacy:
+				fmt.Fprintf(&b, "\nreplace the contents of %s with:\n%s", hook.path, strings.TrimSuffix(hook.script, "\n"))
 			case hookInstalled:
-				updated, _ := replaceHookLine(hook.previous, hook.script, hook.line)
-				if updated != hook.previous {
-					oldLines := strings.Split(hook.previous, "\n")
-					newLines := strings.Split(updated, "\n")
-					for i := range oldLines {
-						if oldLines[i] != newLines[i] {
-							fmt.Fprintf(&b, "\nreplace this line in %s:\n%s\nwith:\n%s", hook.path, oldLines[i], newLines[i])
-						}
-					}
-				}
 			}
 			if !hook.executable {
 				fmt.Fprintf(&b, "\nmake %s executable", hook.path)
@@ -90,8 +85,42 @@ func Install(repoDir, binary string) error {
 		}
 		return errors.New(b.String())
 	}
+	for i := range hooks {
+		hook := &hooks[i]
+		if hook.state == hookInstalled {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(hook.path), 0o755); err != nil {
+			return err
+		}
+		mode := os.FileMode(0o755)
+		if hook.state == hookLegacy {
+			mode = hook.mode
+		}
+		temp, err := writeHookTemp(hook.path, hook.script, mode)
+		if err != nil {
+			return err
+		}
+		hook.temp = temp
+		defer os.Remove(temp)
+	}
 	for _, hook := range hooks {
-		if err := installHook(hook.path, hook.script, hook.line, hook.previous); err != nil {
+		if hook.temp == "" {
+			if !hook.executable {
+				if err := os.Chmod(hook.path, hook.mode|0o100); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		state, _, _, err := existingHook(hook.path, hook.script, hook.oldScript)
+		if err != nil {
+			return err
+		}
+		if state != hook.state {
+			return fmt.Errorf("%s changed during installation", hook.path)
+		}
+		if err := os.Rename(hook.temp, hook.path); err != nil {
 			return err
 		}
 	}
@@ -103,88 +132,46 @@ type hookState int
 const (
 	hookMissing hookState = iota
 	hookInstalled
+	hookLegacy
 	hookOther
 )
 
-func installHook(path, script, line, previous string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
-	if errors.Is(err, os.ErrExist) {
-		state, _, current, err := existingHook(path, script, line)
-		if err != nil {
-			return err
-		}
-		if state != hookInstalled || current != previous {
-			return fmt.Errorf("%s changed during installation", path)
-		}
-		updated, _ := replaceHookLine(current, script, line)
-		if updated != current {
-			if err := os.WriteFile(path, []byte(updated), 0o755); err != nil {
-				return err
-			}
-		}
-		return os.Chmod(path, 0o755)
-	}
+func writeHookTemp(path, script string, mode os.FileMode) (string, error) {
+	file, err := os.CreateTemp(filepath.Dir(path), ".agentsview-hook-*")
 	if err != nil {
-		return err
+		return "", err
 	}
+	name := file.Name()
 	_, writeErr := file.WriteString(script)
-	return errors.Join(writeErr, file.Close())
+	if writeErr == nil {
+		writeErr = file.Chmod(mode)
+	}
+	err = errors.Join(writeErr, file.Close())
+	if err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
 
-// existingHook reports whether the hook matches script and whether Git can run it.
-func existingHook(path, script, line string) (hookState, bool, string, error) {
+// existingHook recognizes only complete scripts generated by this installer.
+func existingHook(path, script, oldScript string) (hookState, bool, os.FileMode, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return hookMissing, false, "", nil
+		return hookMissing, false, 0, nil
 	}
 	if err != nil {
-		return hookMissing, false, "", err
+		return hookMissing, false, 0, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return hookMissing, false, 0, err
 	}
 	state := hookOther
-	_, found := replaceHookLine(string(data), script, line)
-	if found {
+	if string(data) == script {
 		state = hookInstalled
+	} else if string(data) == oldScript {
+		state = hookLegacy
 	}
-	return state, executable(path), string(data), nil
-}
-
-// replaceHookLine recognizes only lines generated by this installer, including
-// the status-preserving line used when integrating an existing commit hook.
-func replaceHookLine(content, script, line string) (string, bool) {
-	plain := strings.TrimSuffix(strings.TrimPrefix(script, "#!/bin/sh\n"), "\n")
-	lines := strings.Split(content, "\n")
-	found := false
-	for i, old := range lines {
-		for _, target := range []string{plain, line} {
-			if target == plain && line != plain && content != "#!/bin/sh\n"+old+"\n" {
-				continue
-			}
-			prefix, rest, ok := strings.Cut(target, "if command -v ")
-			if !ok || !strings.HasPrefix(old, prefix+"if command -v ") {
-				continue
-			}
-			word, suffix, ok := strings.Cut(strings.TrimPrefix(old, prefix+"if command -v "), " >/dev/null 2>&1; then ")
-			if !ok || !generatedWord(word) {
-				continue
-			}
-			index := strings.LastIndex(rest, " git-trailer")
-			if index >= 0 && suffix == word+rest[index:] {
-				lines[i] = target
-				found = true
-				break
-			}
-		}
-	}
-	return strings.Join(lines, "\n"), found
-}
-
-func generatedWord(word string) bool {
-	value := word
-	if strings.HasPrefix(word, "'") && strings.HasSuffix(word, "'") && len(word) >= 2 {
-		value = strings.ReplaceAll(word[1:len(word)-1], `'\''`, `'`)
-	}
-	return shellquote.POSIX(value) == word
+	return state, executable(path), info.Mode().Perm(), nil
 }

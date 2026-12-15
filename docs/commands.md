@@ -173,9 +173,9 @@ case, the hook treats lines starting with any of `#;@!$%^&|:` as possible
 comments, so a message made only of those lines gets no trailer, and commits
 that start from a commit template get none either.
 
-The hooks use the executable that ran `git-hook install`. If it is already on
-`PATH`, they use `agentsview` from `PATH` when a commit runs. Otherwise, they
-use its installed path; reinstall the hooks if that executable moves. If the
+The hooks record the absolute path of the executable that ran `git-hook install`.
+When a `PATH` entry points to that same file, they record that entry instead.
+Update the hooks if the executable moves. If the
 binary is missing or fails, or if the session is missing, invalid, or ambiguous,
 the hook leaves your commit message unchanged.
 
@@ -210,11 +210,15 @@ set, including globally, installation applies to every repository sharing that
 path. The two hooks only work as a pair. When either file already exists with
 other content, installation writes nothing and prints the steps for both: the
 line to add to each existing hook, and the file to create for a missing one.
+If a hook already has an AgentsView line with a different path, replace that
+line with the one printed by the installer.
+Replace `/path/to/agentsview` in these examples with the chosen executable path,
+using the lines printed by the installer for paths that need shell quoting.
 Put the `prepare-commit-msg` line right after the hook's first line so it saves
 the template before your hook edits it:
 
 ```sh
-if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi
+if command -v /path/to/agentsview >/dev/null 2>&1; then /path/to/agentsview git-trailer-prepare "$@" || :; fi
 ```
 
 Put the `commit-msg` line last, before any final `exit`, so it stamps after your
@@ -222,7 +226,7 @@ hook's edits. It keeps the status of your hook's last command and doesn't exit,
 so a failing check still rejects the commit and a final `exit` still decides:
 
 ```sh
-agentsview_status=$?; if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi; (exit "$agentsview_status") && :
+agentsview_status=$?; if command -v /path/to/agentsview >/dev/null 2>&1; then /path/to/agentsview git-trailer "$1" || :; fi; (exit "$agentsview_status") && :
 ```
 
 To remove the hooks, delete the installed `prepare-commit-msg` and `commit-msg`
