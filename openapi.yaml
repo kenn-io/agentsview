@@ -10005,6 +10005,8 @@ components:
           type: integer
         provider:
           type: string
+        recall_auto_enabled:
+          type: boolean
         server:
           type: string
         total_bytes:
@@ -10013,6 +10015,7 @@ components:
       required:
         - enabled
         - provider
+        - recall_auto_enabled
         - action
         - missing_bytes
         - installing

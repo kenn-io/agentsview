@@ -36428,16 +36428,17 @@ type VectorRepairStats struct {
 }
 
 type VectorSetupStatus struct {
-	Action          string  `json:"action" validate:"required"`
-	Busy            bool    `json:"busy"`
-	DownloadedBytes int64   `json:"downloaded_bytes"`
-	Enabled         bool    `json:"enabled"`
-	ErrorData       *string `json:"error,omitempty"`
-	Installing      bool    `json:"installing"`
-	MissingBytes    int64   `json:"missing_bytes"`
-	Provider        string  `json:"provider" validate:"required"`
-	Server          *string `json:"server,omitempty"`
-	TotalBytes      int64   `json:"total_bytes"`
+	Action            string  `json:"action" validate:"required"`
+	Busy              bool    `json:"busy"`
+	DownloadedBytes   int64   `json:"downloaded_bytes"`
+	Enabled           bool    `json:"enabled"`
+	ErrorData         *string `json:"error,omitempty"`
+	Installing        bool    `json:"installing"`
+	MissingBytes      int64   `json:"missing_bytes"`
+	Provider          string  `json:"provider" validate:"required"`
+	RecallAutoEnabled bool    `json:"recall_auto_enabled"`
+	Server            *string `json:"server,omitempty"`
+	TotalBytes        int64   `json:"total_bytes"`
 }
 
 func (v VectorSetupStatus) Validate() error {

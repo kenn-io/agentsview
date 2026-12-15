@@ -430,6 +430,7 @@ func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsS
 	v.mu.Lock()
 	status, cfg, missingManager, startupPending, shared := v.setup, v.cfg, v.serving.manager == nil, v.startupPending, v.shared
 	v.mu.Unlock()
+	status.RecallAutoEnabled = cfg.Vector.Embed.Recall
 	if status.Busy || startupPending {
 		status.Enabled = cfg.Vector.Enabled
 		if startupPending && cfg.Vector.Enabled {
@@ -482,6 +483,7 @@ func (v *liveVectorServing) setupEmbeddings(cfg config.Config, shared sharedChoi
 
 func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupStatus, cfg config.Config) (server.EmbeddingsSetupStatus, error) {
 	status.Enabled = cfg.Vector.Enabled
+	status.RecallAutoEnabled = cfg.Vector.Embed.Recall
 	if cfg.DeploymentEmbeddings != nil {
 		status.Action = ""
 		status.Provider = "configured"
