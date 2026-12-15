@@ -437,7 +437,8 @@ func (t *toolset) listSessions(
 	// A project_key already selects one project, so the plain branch name
 	// narrows it to that branch.
 	gitBranch, err := in.GitBranch, error(nil)
-	if in.Project != "" || in.ProjectKey == "" {
+	// The service trims the key, so a blank key selects no project.
+	if in.Project != "" || strings.TrimSpace(in.ProjectKey) == "" {
 		gitBranch, err = mcpBranchToken(in.Project, in.GitBranch)
 	}
 	if err != nil {

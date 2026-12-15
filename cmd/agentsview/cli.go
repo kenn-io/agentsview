@@ -33,7 +33,8 @@ const (
 // --project-key already selects one project, so the plain branch name narrows
 // that project to the branch; otherwise --branch needs --project.
 func projectBranchFilter(project, projectKey, branch string) (string, error) {
-	if project == "" && projectKey != "" {
+	// The service trims the key, so a blank key selects no project.
+	if project == "" && strings.TrimSpace(projectKey) != "" {
 		return branch, nil
 	}
 	return branchFilterToken(project, branch)

@@ -164,7 +164,7 @@ func newSessionSearchCommand() *cobra.Command {
 	flags.StringVar(&projectKey, "project-key", "", "Filter by project key from 'agentsview project resolve' (cannot be combined with --project)")
 	flags.StringVar(&excludeProject, "exclude-project", "", "Exclude project")
 	flags.StringVar(&machine, "machine", "", machineFilterHelp)
-	flags.StringVar(&branch, "branch", "", "Filter by git branch name (requires --project)")
+	flags.StringVar(&branch, "branch", "", "Filter by git branch name (requires --project or --project-key)")
 	flags.StringVar(&agent, "agent", "", "Filter by agent")
 	flags.StringVar(&date, "date", "", "Sessions active on YYYY-MM-DD")
 	flags.StringVar(&dateFrom, "date-from", "", "Sessions active on or after YYYY-MM-DD")

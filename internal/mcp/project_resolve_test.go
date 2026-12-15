@@ -91,4 +91,12 @@ func TestListSessionsCombinesProjectKeyAndBranch(t *testing.T) {
 	list := decodeStructured[listSessionsOut](t, res)
 	require.Len(t, list.Sessions, 1)
 	assert.Equal(t, "widgets-main", list.Sessions[0].SessionID)
+
+	// A blank key selects no project, so the branch alone must be refused
+	// rather than matched in every project.
+	res, err = ct.CallTool(t.Context(), callParams(ToolListSessions, map[string]any{
+		"project_key": " ", "git_branch": "main", "include_one_shot": true,
+	}))
+	require.NoError(t, err)
+	assert.True(t, res.IsError, "a blank project_key must not scope git_branch")
 }

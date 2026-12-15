@@ -196,7 +196,7 @@ func newSessionListCommand() *cobra.Command {
 	flags.StringVar(&machine, "machine", "",
 		machineFilterHelp)
 	flags.StringVar(&branch, "branch", "",
-		"Filter by git branch name (requires --project)")
+		"Filter by git branch name (requires --project or --project-key)")
 	flags.StringVar(&agent, "agent", "",
 		"Filter by agent (claude, codex, cursor, ...)")
 	flags.StringVar(&date, "date", "",
