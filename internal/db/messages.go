@@ -575,6 +575,7 @@ type Message struct {
 	ToolCalls         []ToolCall     `json:"tool_calls,omitempty"`
 	ToolResults       []ToolResult   `json:"-"`         // transient, for pairing
 	PriorContent      string         `json:"-"`         // transient: parser.ParsedMessage.PriorContent
+	LegacyPinOrdinal  *int           `json:"-"`         // ordered match for a row gaining its first source UUID
 	IsSystem          bool           `json:"is_system"` // persisted, filters search/analytics
 	SourceType        string         `json:"source_type,omitempty"`
 	SourceSubtype     string         `json:"source_subtype,omitempty"`
@@ -2926,6 +2927,25 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	pins, err := savePinsFromTx(tx, sessionID, math.MinInt)
 	if err != nil {
 		return nil, err
+	}
+	// A Grok migration can introduce additional identical replies. Use the
+	// ordered matches from history reconciliation before falling back to rank.
+	legacy := make(map[int]*savedPin)
+	for i := range pins {
+		if pins[i].messageFound != 0 && pins[i].sourceUUID == "" {
+			legacy[pins[i].ordinal] = &pins[i]
+		}
+	}
+	if len(legacy) > 0 {
+		for i := range incoming {
+			m := &incoming[i]
+			if m.LegacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
+				continue
+			}
+			if pin := legacy[*m.LegacyPinOrdinal]; pin != nil && pin.role == m.Role && pin.content == m.Content {
+				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
+			}
+		}
 	}
 	if err := identifyLegacyVSCodePinsTx(tx, sessionID, pins, incoming); err != nil {
 		return nil, err

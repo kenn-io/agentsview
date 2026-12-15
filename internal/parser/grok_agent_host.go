@@ -107,6 +107,7 @@ func ParseGrokAgentHostSession(
 		return ParseResult{}, err
 	}
 
+	unifiedTurns := usageMeta.TurnCount
 	keepLegacyUsage := meta.Origin == "migrated-from-renderer-cas"
 	if legacy := grokMigratedDir(ctx, roots, rawID, data); legacy != "" {
 		previous, oldMeta, err := parseGrokAgentHostUsageFile(
@@ -233,7 +234,6 @@ func ParseGrokAgentHostSession(
 			MessageCount:        messageCount,
 			UserMessageCount:    userMessageCount,
 			CountsAuthoritative: countsAuthoritative,
-			KeepGrokLegacyUsage: keepLegacyUsage,
 			File: FileInfo{
 				Path:  metaPath,
 				Size:  info.Size(),
@@ -245,6 +245,9 @@ func ParseGrokAgentHostSession(
 		replacesStored: replacesStored,
 	}
 
+	if keepLegacyUsage {
+		result.Session.GrokTurnsWithoutLegacy = &unifiedTurns
+	}
 	totalOutput, hasOutput, _, _ := UsageEventTokenAggregate(result.UsageEvents)
 	if hasOutput {
 		result.Session.TotalOutputTokens = totalOutput
@@ -596,7 +599,7 @@ func applyGrokAgentHostStep(
 		return
 	}
 
-	stepKey := ""
+	var stepKey string
 	switch msg := step.GetMessage().(type) {
 	case *grokpb.ConversationStep_ThinkingMessage:
 		thought := msg.ThinkingMessage
@@ -636,8 +639,9 @@ func applyGrokAgentHostStep(
 
 func grokProtoMillis(values ...uint64) int64 {
 	for _, ms := range values {
-		if ts, ok := cursorStoreTimeMS(ms); ok {
-			return ts.UnixMilli()
+		// Grok records both millisecond and microsecond timestamps.
+		if ms >= 1_000_000_000_000 && ms <= 99_999_999_999_999 {
+			return int64(ms)
 		}
 	}
 	return 0

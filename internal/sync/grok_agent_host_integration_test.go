@@ -655,3 +655,88 @@ func checkGrokCompaction(t *testing.T, policy config.ArchiveContent) {
 		assert.Equal(t, "Turn 6 reply", afterSecond[13].Content)
 	}
 }
+
+func TestGrokAgentHostMigratedPin(t *testing.T) {
+	t.Parallel()
+	const id = "00000000-0000-4000-8000-000000001300"
+	const sid = "grok:" + id
+	root := t.TempDir()
+	legacy := filepath.Join(root, "example", id)
+	require.NoError(t, os.MkdirAll(legacy, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "summary.json"), []byte(`{"summary":"Example","firstPrompt":"inspect","cwd":"/example"}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "chat_history.jsonl"), []byte(`{"type":"user","content":"inspect"}
+{"type":"assistant","content":"okay","model_id":"old"}
+`), 0o644))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	engine.SetSoleArchiveWriter(true)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	msgs, err := database.GetAllMessages(t.Context(), sid)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	_, err = database.PinMessage(t.Context(), sid, msgs[1].ID, new("original note"))
+	require.NoError(t, err)
+
+	dir := filepath.Join(root, id)
+	store := grokfixture.Open(t, filepath.Join(dir, "session.sqlite"), false)
+	store.WriteSnapshot("new", 1764590400000, []string{
+		`{"role":"user","content":"<user_query>inspect</user_query>"}`,
+		`{"role":"assistant","content":"okay","id":"first"}`,
+		`{"role":"user","content":"[Previous conversation summary]: Earlier work"}`,
+		`{"role":"user","content":"<user_query>next</user_query>"}`,
+		`{"role":"assistant","content":"okay","id":"second"}`,
+	})
+	store.Close()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"origin":"migrated-from-renderer-cas"}`), 0o644))
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	msgs, err = database.GetAllMessages(t.Context(), sid)
+	require.NoError(t, err)
+	require.Len(t, msgs, 5)
+	require.NotEmpty(t, msgs[1].SourceUUID)
+	pins, err := database.ListPinnedMessages(t.Context(), sid, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 1, pins[0].Ordinal)
+	assert.Equal(t, new("original note"), pins[0].Note)
+	assert.False(t, pins[0].Unresolved)
+}
+
+func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
+	t.Parallel()
+	const id = "00000000-0000-4000-8000-000000001301"
+	root := t.TempDir()
+	legacy, dir := filepath.Join(root, "example", id), filepath.Join(root, id)
+	require.NoError(t, os.MkdirAll(legacy, 0o755))
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "summary.json"), []byte(`{"summary":"Example","cwd":"/example"}`), 0o644))
+	updates := filepath.Join(legacy, "updates.jsonl")
+	require.NoError(t, os.WriteFile(updates, []byte(`{"params":{"update":{"prompt_id":"a","usage":{"outputTokens":3}}}}
+{"params":{"update":{"prompt_id":"b","usage":{"modelUsage":{"one":{"outputTokens":1},"two":{"outputTokens":2}}}}}}
+`), 0o644))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	meta, usage := filepath.Join(dir, "meta.json"), filepath.Join(dir, "usage.json")
+	check := func(title string, prompts int) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(meta, []byte(`{"origin":"migrated-from-renderer-cas","title":"`+title+`"}`), 0o644))
+		require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+		session, err := database.GetSessionFull(t.Context(), "grok:"+id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, new(title), session.DisplayName)
+		assert.Equal(t, prompts, session.UserMessageCount)
+		assert.Equal(t, 2*prompts, session.MessageCount)
+	}
+	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":1}}`), 0o644))
+	check("Migrated", 3)
+	require.NoError(t, os.Remove(updates))
+	check("Renamed", 3)
+	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":2}}`), 0o644))
+	check("Continued", 4)
+}

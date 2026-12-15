@@ -12959,17 +12959,23 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
-	if candidate.Parsed.Session.KeepGrokLegacyUsage {
+	if turns := candidate.Parsed.Session.GrokTurnsWithoutLegacy; turns != nil {
 		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
+		legacy := make(map[string]struct{})
 		for _, event := range events {
 			if strings.HasPrefix(event.DedupKey, "legacy:") {
+				legacy[strings.TrimSuffix(event.DedupKey, ":"+event.Model)] = struct{}{}
 				prepared.UsageEvents = append(prepared.UsageEvents, event)
 				prepared.Session.TotalOutputTokens += event.OutputTokens
 				prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
 			}
+		}
+		if len(legacy) > 0 && prepared.Session.TranscriptFidelity == parser.TranscriptFidelitySummary {
+			prepared.Session.UserMessageCount = max(prepared.Session.UserMessageCount, *turns+len(legacy))
+			prepared.Session.MessageCount = 2 * prepared.Session.UserMessageCount
 		}
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCodexCloud {

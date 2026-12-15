@@ -2728,12 +2728,16 @@ fixtures retain this field; missing identities remain source-local.
   2.0.21 binaries contain the generated Rust path
   `xai-cursor-proto/.../out/agent.v1.rs` and message names including
   `ConversationStateStructure` and `ConversationSummaryArchive`. No complete
-  descriptor was found. The read-only subset in
-  `internal/parser/grokpb/store.proto` uses matching field definitions from
-  the Cursor CLI `2026.09.18-9a7762b` bundle's `index.js`. We checked the
-  tags and wire types against Grok's own SQLite blobs, including prompt,
-  thought, tool and reply times. The schema includes the command to
-  regenerate the Go bindings. Unused fields are discarded on read.
+  descriptor was found. All 21 fields in `internal/parser/grokpb/store.proto`
+  occur across seven Grok SQLite snapshots. We followed the SHA-256 references,
+  matched request IDs, replies and tool IDs against the JSON messages, and
+  checked 54 millisecond timestamps against Grok's microsecond fields.
+  Grok writes `providerOptions.cursor` in those messages, including
+  `requestId`, `modelName` and `highLevelToolCallResult`.
+  The Cursor CLI `2026.09.18-9a7762b` bundle's `index.js` supplied matching
+  names and type information that wire bytes alone cannot establish, such
+  as unsigned integer types. Regeneration uses only the checked-in schema,
+  `protoc` and `protoc-gen-go`. The decoder discards unused fields.
 
 - **Unified compaction:** Running `/compact` in 2.0.15, continuing the
   session and compacting it again in 2.0.21 produced two ordered field-13
