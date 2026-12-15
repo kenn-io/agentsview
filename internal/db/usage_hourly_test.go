@@ -152,7 +152,13 @@ func seedHourlyUsageArchive(t *testing.T, database *DB) {
 
 func assertHourlyMatchesDaily(t *testing.T, daily DailyUsageResult, hourly HourlyUsageResult) {
 	t.Helper()
-	assert.Equal(t, daily.Totals, hourly.Totals)
+	assert.Equal(t, daily.Totals.InputTokens, hourly.Totals.InputTokens)
+	assert.Equal(t, daily.Totals.OutputTokens, hourly.Totals.OutputTokens)
+	assert.Equal(t, daily.Totals.CacheCreationTokens, hourly.Totals.CacheCreationTokens)
+	assert.Equal(t, daily.Totals.CacheReadTokens, hourly.Totals.CacheReadTokens)
+	assert.Equal(t, daily.Totals.TotalCost, hourly.Totals.TotalCost)
+	assert.Equal(t, daily.Totals.CacheSavings, hourly.Totals.CacheSavings)
+	assert.InDelta(t, daily.Totals.CopilotAICredits, hourly.Totals.CopilotAICredits, 1e-12)
 
 	type dayAgentKey struct{ date, agent string }
 	dailyTotals := make(map[string]UsageTotals)
@@ -477,9 +483,10 @@ func TestGetHourlyUsageMultiDayAuthoritativeCostParity(t *testing.T) {
 		s.UserMessageCount = 3
 	})
 	// Non-divisible authoritative total spanning 2 days and 3 hours with
-	// different positive estimated weights so naive flat hour allocation
-	// would diverge from daily allocation remainders.
-	authCost := money.Money{Microdollars: 100_001}
+	// different positive estimated weights: daily-first allocation yields
+	// 57,578 / 42,426 microdollars across the two days whereas naive flat
+	// hourly allocation yields 57,577 / 42,427.
+	authCost := money.Money{Microdollars: 100_004}
 	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "copilot-multi-day", []UsageEvent{
 		{
 			Source: "turn", Model: "copilot-model",
@@ -505,6 +512,8 @@ func TestGetHourlyUsageMultiDayAuthoritativeCostParity(t *testing.T) {
 	hourly, err := database.GetHourlyUsage(t.Context(), f)
 	require.NoError(t, err)
 	require.Len(t, hourly.Hourly, 3)
+	assert.Equal(t, int64(57_578), hourly.Hourly[0].TotalCost.Microdollars+hourly.Hourly[1].TotalCost.Microdollars)
+	assert.Equal(t, int64(42_426), hourly.Hourly[2].TotalCost.Microdollars)
 	assertHourlyMatchesDaily(t, daily, hourly)
 }
 

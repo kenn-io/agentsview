@@ -297,7 +297,6 @@ func (b *HourlyUsageBuilder) Build(
 		if err != nil {
 			return HourlyUsageResult{}, err
 		}
-		totals.CopilotAICredits += AICreditsFromCost(key.agent, bucket.cost)
 	}
 
 	hourKeys := make([]int64, 0, len(byHour))
@@ -326,6 +325,7 @@ func (b *HourlyUsageBuilder) Build(
 			if err != nil {
 				return HourlyUsageResult{}, fmt.Errorf("summing hourly entry cost: %w", err)
 			}
+			totals.CopilotAICredits += AICreditsFromCost(ab.Agent, ab.Cost)
 		}
 		var err error
 		totals.TotalCost, err = money.Add(totals.TotalCost, entry.TotalCost)
