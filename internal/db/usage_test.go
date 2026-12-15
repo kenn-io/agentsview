@@ -6085,12 +6085,20 @@ func TestGetDailyUsageAcrossMidnightRollback(t *testing.T) {
 		date   string
 		tokens int
 	}{{"2010-11-07", 7}, {"2010-11-06", 3}} {
-		f := UsageFilter{From: tc.date, To: tc.date, Timezone: zone}
+		f := UsageFilter{From: tc.date, To: tc.date, Timezone: zone, Breakdowns: true}
 		got, err := d.GetDailyUsage(t.Context(), f)
 		require.NoError(t, err)
 		require.Len(t, got.Daily, 1)
 		assert.Equal(t, tc.date, got.Daily[0].Date)
 		assert.Equal(t, tc.tokens, got.Daily[0].InputTokens)
+		hourly, err := d.GetHourlyUsage(t.Context(), f)
+		require.NoError(t, err)
+		assertHourlyMatchesDaily(t, got, hourly)
+		require.Len(t, hourly.Hourly, 1)
+		if tc.date == "2010-11-07" {
+			assert.Equal(t, "2010-11-06T23:01:00-03:30", hourly.Hourly[0].Start)
+			assert.Equal(t, "2010-11-07T00:00:00-03:30", hourly.Hourly[0].End)
+		}
 		legacy, err := d.getDailyUsageLegacy(t.Context(), f)
 		require.NoError(t, err)
 		assert.Equal(t, got.Daily, legacy.Daily)

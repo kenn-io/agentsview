@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -130,7 +131,13 @@ func (b *HourlyUsageBuilder) Add(
 	hourKey := start.Unix()
 	meta, ok := b.hours[hourKey]
 	if !ok {
-		meta = hourlyWindowMeta{start.Format(time.RFC3339), end.Format(time.RFC3339), start.Format(time.DateOnly)}
+		// Keep the actual clock bounds, but allocate costs and label the
+		// bucket by the report day even when the clock repeats yesterday.
+		meta = hourlyWindowMeta{
+			start: start.Format(time.RFC3339),
+			end:   end.Format(time.RFC3339),
+			date:  timeutil.ReportDate(ts, b.loc).String(),
+		}
 		b.hours[hourKey] = meta
 	}
 	agents := b.byHour[hourKey]
