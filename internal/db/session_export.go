@@ -240,7 +240,7 @@ type sessionExportCursorFilters struct {
 	ExcludeAutomated     bool     `json:"exclude_automated,omitempty"`
 	AutomatedScope       string   `json:"automated_scope,omitempty"`
 	IncludeChildren      bool     `json:"include_children,omitempty"`
-	IncludeEmpty         bool     `json:"include_empty,omitempty"`
+	IncludeEmpty         bool     `json:"include_empty,omitzero"`
 	IncludeOrphans       bool     `json:"include_orphans,omitempty"`
 	Outcome              []string `json:"outcome,omitempty"`
 	HealthGrade          []string `json:"health_grade,omitempty"`
