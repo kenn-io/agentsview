@@ -1,4 +1,5 @@
 import type { HighlighterCore, LanguageRegistration } from "shiki/core";
+import { diffToHtml } from "./diff-highlight.js";
 
 /** Skip highlighting when code exceeds this byte count. */
 export const HIGHLIGHT_MAX_BYTES = 50_000;
@@ -80,6 +81,7 @@ function getHighlighter(): Promise<HighlighterCore> {
 function resolveLanguage(lang: string): string | null {
   const trimmed = lang.trim().toLowerCase();
   if (!trimmed) return null;
+  if (trimmed.split(/\s/, 1)[0] === "diff") return "diff";
   const resolved = LANG_ALIASES[trimmed] ?? trimmed;
   return PRELOADED_LANGS.includes(resolved) ? resolved : null;
 }
@@ -100,6 +102,7 @@ export async function highlightInline(
   lang: string,
   options: HighlightOptions = {},
 ): Promise<string | null> {
+  if (lang === "diff") return diffToHtml(code);
   const lineEndings = code.match(/\r\n|\r|\n/g) ?? [];
 
   try {
