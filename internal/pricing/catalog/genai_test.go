@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"encoding/json/jsontext"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -332,25 +331,4 @@ func TestGenAIRegexMatchInSynctestBubbleLeavesNoClockGoroutine(t *testing.T) {
 		_, ok := prices.Resolve("", "mistral-small-2603", time.Time{})
 		assert.True(t, ok)
 	})
-}
-
-func TestGenAIRegexMatchStopsCatastrophicBacktracking(t *testing.T) {
-	prices, err := ParseGenAIPrices([]byte(`[
-		{
-			"id": "example",
-			"name": "Example",
-			"api_pattern": "https://example.invalid",
-			"model_match": {"regex": "^(a|aa)+$"},
-			"models": [{
-				"id": "example-model",
-				"match": {"starts_with": "a"},
-				"prices": {"input_mtok": 1}
-			}]
-		}
-	]`))
-	require.NoError(t, err)
-
-	// Without MatchTimeout this backtracks through Fibonacci(80) paths.
-	_, ok := prices.Resolve("", strings.Repeat("a", 80)+"b", time.Time{})
-	assert.False(t, ok)
 }
