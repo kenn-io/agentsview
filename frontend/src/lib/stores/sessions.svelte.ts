@@ -1596,6 +1596,7 @@ class SessionsStore {
     this.safetyNetTimer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void this.load();
+      void starred.refresh();
       this.refreshActiveChildSessions();
       this.bumpActiveSessionUsageVersion();
     }, SAFETY_NET_REFRESH_MS);
@@ -1720,4 +1721,6 @@ export const sessions = createSessionsStore();
 sync.onSyncComplete(() => {
   sessions.invalidateFilterCaches();
   sessions.refreshSidebarIfAttached();
+  // A mirror's header Refresh completes here without a live sync event.
+  if (sync.readOnly) void starred.refresh();
 });
