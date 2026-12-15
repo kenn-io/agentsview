@@ -1317,7 +1317,6 @@ func RepositoryTouchReference(obs ProjectIdentityObservation, scope IdentityScop
 func WithholdLocalTouchEvidence(refs []ProjectReference) {
 	for i := range refs {
 		exact := refs[i].PathExact && refs[i].Resolution == ProjectResolutionResolved
-		refs[i].PathExact = false
 		if refs[i].Identity == nil || exact && refs[i].Identity.Kind == ProjectKindMachineRoot ||
 			refs[i].Identity.Kind != ProjectKindMachineRoot && refs[i].Resolution != ProjectResolutionUnknown {
 			continue
