@@ -240,6 +240,73 @@ func TestPrintHealthDetail(t *testing.T) {
 	}
 }
 
+func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
+	sessions := []db.Session{
+		{
+			ID:           "host~abc\x1bdef\x0012345",
+			Project:      "demo\x1b[31m-proj\r\x07",
+			Agent:        "clau\x1bde\x7f",
+			MessageCount: 5,
+			EndedAt:      new("2026-04-15T20:48:24Z"),
+		},
+	}
+
+	var buf bytes.Buffer
+	printHealthList(&buf, sessions)
+	out := buf.String()
+
+	for _, want := range []string{"claude", "demo[31m-proj", "abcdef12"} {
+		assert.Contains(t, out, want)
+	}
+	for _, forbidden := range []string{"\x1b", "\r", "\x07", "\x00", "\x7f"} {
+		assert.NotContains(t, out, forbidden)
+	}
+}
+
+func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
+	t.Run("strips control bytes from displayed fields", func(t *testing.T) {
+		sess := db.Session{
+			ID:        "sess\x1b-1234\x00",
+			Project:   "demo\x1b[31m-proj\r",
+			Agent:     "clau\x07de\x7f",
+			GitBranch: "feat/\x1b[2Jbranch\x1f1",
+			Cwd:       "/work/\x1b]8;;demo\x07repo",
+		}
+
+		var buf bytes.Buffer
+		printHealthDetail(&buf, sess)
+		out := buf.String()
+
+		for _, want := range []string{
+			"Session:  sess-1234\n",
+			"Project:  demo[31m-proj\n",
+			"Agent:    claude\n",
+			"Branch:   feat/[2Jbranch1\n",
+			"Cwd:      /work/]8;;demorepo\n",
+		} {
+			assert.Contains(t, out, want)
+		}
+		for _, forbidden := range []string{"\x1b", "\r", "\x07", "\x00", "\x1f", "\x7f"} {
+			assert.NotContains(t, out, forbidden)
+		}
+	})
+
+	t.Run("control-only project and agent use fallbacks", func(t *testing.T) {
+		sess := db.Session{
+			ID:      "sess-5678",
+			Project: "\x1b\x00",
+			Agent:   "\r\x07",
+		}
+
+		var buf bytes.Buffer
+		printHealthDetail(&buf, sess)
+		out := buf.String()
+
+		assert.Contains(t, out, "Project:  (none)\n")
+		assert.Contains(t, out, "Agent:    (unknown)\n")
+	})
+}
+
 func TestHealthListFilterIncludesAllSessions(t *testing.T) {
 	got := healthListFilter(7)
 
