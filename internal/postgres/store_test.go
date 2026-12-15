@@ -823,7 +823,7 @@ func TestStoreGetSidebarSessionIndexPaginatesOrphanRoots(t *testing.T) {
 	assert.Equal(t, []string{"continuation-orphan"}, sidebarIndexIDs(second.Sessions))
 }
 
-func TestStoreGetSidebarSessionIndexPromotesSoftDeletedParentChildren(t *testing.T) {
+func TestStoreGetSidebarSessionIndexDoesNotPromoteSoftDeletedParentChildren(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGStoreURL(t)
 	store := ensureSidebarIndexStoreSchema(t, pgURL)
@@ -848,7 +848,7 @@ func TestStoreGetSidebarSessionIndexPromotesSoftDeletedParentChildren(t *testing
 	)
 	require.NoError(t, err, "GetSidebarSessionIndex")
 	assert.ElementsMatch(t,
-		[]string{"other", "child-of-deleted-parent"},
+		[]string{"other"},
 		sidebarIndexIDs(index.Sessions),
 	)
 }

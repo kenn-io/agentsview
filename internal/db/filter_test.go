@@ -1522,7 +1522,7 @@ func TestSidebarSessionIndexPagedPromotesNestedOrphans(t *testing.T) {
 	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "orphan-sub", "orphan-fork"})
 }
 
-func TestSidebarSessionIndexPagedPromotesContinuationWithSoftDeletedParent(t *testing.T) {
+func TestSidebarSessionIndexPagedExcludesContinuationWithSoftDeletedParent(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1547,8 +1547,8 @@ func TestSidebarSessionIndexPagedPromotesContinuationWithSoftDeletedParent(t *te
 
 	index, err := d.GetSidebarSessionIndex(ctx, SessionFilter{Limit: 10})
 	requireNoError(t, err, "GetSidebarSessionIndex")
-	require.Equal(t, 2, index.Total)
-	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "continuation-child"})
+	require.Equal(t, 1, index.Total, "soft-deleted parent should not promote continuation root")
+	requireSidebarIndexIDs(t, index.Sessions, []string{"root"})
 }
 
 func TestSidebarSessionIndexPagedKeepsContinuationUnderLiveParent(t *testing.T) {

@@ -151,7 +151,7 @@ func TestExportSessionsIncludeEmptyAcrossPages(t *testing.T) {
 	assert.ElementsMatch(t, []string{"alpha-new", "alpha-old", "empty-usage", "empty-child"}, ids)
 }
 
-func TestExportSessionsIncludesChildrenWithoutLiveParents(t *testing.T) {
+func TestExportSessionsIncludesChildrenWithMissingParents(t *testing.T) {
 	database := seedExportSessionsArchive(t)
 	insertExportSessionsTestSession(t, database, db.Session{
 		ID: "deleted-parent", Project: "alpha", Machine: "local", Agent: "codex", MessageCount: 2, UserMessageCount: 2,
@@ -177,7 +177,7 @@ func TestExportSessionsIncludesChildrenWithoutLiveParents(t *testing.T) {
 		want []string
 	}{
 		{"roots", nil, []string{"alpha-new", "alpha-old"}},
-		{"children", []string{"--include-children"}, []string{"alpha-new", "alpha-old", "missing-child", "deleted-child", "grandchild"}},
+		{"children", []string{"--include-children"}, []string{"alpha-new", "alpha-old", "missing-child"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append([]string{"export", "sessions", "--all", "--include-empty", "--include-one-shot", "--include-automated"}, tc.args...)
