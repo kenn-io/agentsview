@@ -432,7 +432,8 @@ To list a session's messages in order, pass `session_id` without `pattern` or
 `concepts`. This call includes active, one-shot, and automated sessions and
 ignores `mode`, while any other filters you pass still apply. Results come back
 as search snippets, with `...` when shortened. For the full text, use
-`get_messages`.
+`get_messages`. With `failed` or `tool`, it lists the matching tool inputs and
+results in the session instead.
 
 In `terms` mode, each snippet shows about 60 characters of context around the
 first occurrence of each term. When terms sit far apart in a long exchange,
