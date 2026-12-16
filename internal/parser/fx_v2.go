@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -313,25 +314,75 @@ func fxV2UsageEvent(totals fxUsageModel, session *ParsedSession, messages []Pars
 
 func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error) {
 	dir := filepath.Join(filepath.Dir(path), "blobs")
-	unknown := false
+	var mapHash string
+	var inlineResults, blobResults, directSize int64
 	err := fxV2Scan(ctx, path, func(frame *fxV2Frame) {
 		if frame.Kind == "set" && frame.Key == "moved_files" {
-			unknown = true
+			mapHash = gjson.GetBytes(frame.Value, "map").Str
 		}
 		if frame.Kind != "item" && frame.Kind != "compacted" {
 			return
 		}
-		if gjson.GetBytes(frame.Data, "$blob").Exists() {
-			unknown = true
+		hash := gjson.GetBytes(frame.Data, "$blob").Str
+		if hash != "" {
+			size += fxV2BlobSize(dir, hash, maxLineSize)
+			if frame.Kind == "item" && frame.Type == "tool_result" {
+				blobResults++
+			}
 			return
 		}
-		size += fxV2BlobSize(dir, fxV2ArtifactHash(gjson.GetBytes(frame.Data, "artifact_ref").Str, nil), maxPersistedToolResultSize)
+		if frame.Kind == "item" && frame.Type == "tool_result" {
+			inlineResults++
+			directSize += fxV2BlobSize(dir, fxV2ArtifactHash(gjson.GetBytes(frame.Data, "artifact_ref").Str, nil), maxPersistedToolResultSize)
+		}
 	})
-	if unknown {
-		// Resolving blob-backed data or moved-file maps would read them before admission.
-		return -1, err
+	if err != nil {
+		return 0, err
+	}
+	size += fxV2BlobSize(dir, mapHash, maxPersistedToolResultSize)
+	if vibeUnifiedSHA256.MatchString(mapHash) {
+		blobResults += inlineResults
+	} else {
+		size += directSize
+	}
+	if blobResults > 0 {
+		// An unread message blob or moved-file map can point at any artifact.
+		largest, err := fxV2LargestBlob(ctx, dir)
+		if err != nil {
+			return 0, err
+		}
+		size += blobResults * largest
 	}
 	return size, err
+}
+
+func fxV2LargestBlob(ctx context.Context, dir string) (int64, error) {
+	f, err := os.Open(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	var largest int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		entries, err := f.ReadDir(128)
+		for _, entry := range entries {
+			if vibeUnifiedSHA256.MatchString(entry.Name()) {
+				largest = max(largest, fxV2BlobSize(dir, entry.Name(), maxPersistedToolResultSize))
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return largest, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 }
 
 func fxV2BlobSize(dir, hash string, limit int64) int64 {
