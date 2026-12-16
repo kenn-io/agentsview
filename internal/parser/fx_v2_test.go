@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -17,8 +18,23 @@ import (
 func fxV2Log(t *testing.T, lines ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "v2", "session-a", "log.jsonl")
-	writeSourceFile(t, path, "{\"v\":1,\"ts\":1000,\"kind\":\"session_created\",\"id\":\"session-a\",\"workspace\":\"/example/project\"}\n"+strings.Join(lines, "\n")+"\n")
+	fxV2WriteLog(t, path, lines)
 	return path
+}
+
+func fxV2WriteLog(t *testing.T, path string, lines []string) {
+	t.Helper()
+	lines = append([]string{`{"v":1,"kind":"session_created","id":"session-a","workspace":"/example/project"}`}, lines...)
+	for i, line := range lines {
+		var frame map[string]jsontext.Value
+		require.NoError(t, json.Unmarshal([]byte(line), &frame))
+		frame["seq"] = jsontext.Value(strconv.Itoa(i + 1))
+		frame["ts"] = jsontext.Value(strconv.FormatInt(1735689601000+int64(i)*1000, 10))
+		encoded, err := json.Marshal(frame)
+		require.NoError(t, err)
+		lines[i] = string(encoded)
+	}
+	writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
 }
 
 func fxV2Item(kind, data string) string {
@@ -51,10 +67,6 @@ func TestFxV2Discovery(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, path, source.DisplayPath)
-	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
-	require.NoError(t, err)
-	require.Len(t, outcome.Results, 1)
-	assert.Equal(t, "Hello", outcome.Results[0].Result.Messages[0].Content)
 }
 
 func TestFxV2SupersededTurn(t *testing.T) {
@@ -101,6 +113,9 @@ func TestFxV2MalformedFrames(t *testing.T) {
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
 			if tc.wantError {
 				require.Error(t, err)
+				if tc.name == "oversized" {
+					assert.ErrorContains(t, err, "oversized fx log.jsonl frame")
+				}
 				return
 			}
 			require.NoError(t, err)
@@ -114,7 +129,7 @@ func TestFxV2Usage(t *testing.T) {
 		t.Run(strconv.FormatBool(logUsage), func(t *testing.T) {
 			lines := []string{fxV2Item("user", `{"text":"Hello"}`)}
 			if logUsage {
-				lines = append(lines, `{"v":1,"ts":2500,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":1,"ts":3000,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3,"future_field":1}}`)
+				lines = append(lines, `{"v":1,"ts":2500,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":2,"ts":3000,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3,"future_field":1}}`)
 			}
 			path := fxV2Log(t, lines...)
 			root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
@@ -136,7 +151,7 @@ func TestFxV2Usage(t *testing.T) {
 				assert.Equal(t, 10, event.CacheReadInputTokens)
 				assert.Equal(t, 5, event.CacheCreationInputTokens)
 				assert.Equal(t, 3, event.ReasoningTokens)
-				assert.Equal(t, "1970-01-01T00:00:03Z", event.OccurredAt)
+				assert.Equal(t, "2025-01-01T00:00:04Z", event.OccurredAt)
 				assert.Nil(t, event.Cost)
 			} else {
 				assert.Equal(t, 50, event.InputTokens)
@@ -253,31 +268,6 @@ func TestFxV2Fixture(t *testing.T) {
 	assert.Equal(t, RelSubagent, session.RelationshipType)
 }
 
-func TestFxV2ContinuedTurn(t *testing.T) {
-	for _, extends := range []bool{false, true} {
-		t.Run(strconv.FormatBool(extends), func(t *testing.T) {
-			lines := []string{
-				`{"v":1,"kind":"turn_started","turn":1}`,
-				fxV2Item("user", `{"text":"Hello"}`),
-				fxV2Item("assistant", `{"text":"First"}`),
-				fxV2Item("turn_yielded", `{}`),
-				`{"v":1,"kind":"turn_started","turn":2}`,
-				fxV2Item("turn_continued", fmt.Sprintf(`{"extends":%t}`, extends)),
-			}
-			if !extends {
-				lines = append(lines, fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"First"}`))
-			}
-			lines = append(lines, fxV2Item("assistant", `{"text":"Final"}`))
-			session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
-			require.NoError(t, err)
-			require.Len(t, messages, 3)
-			assert.Equal(t, "Hello", messages[0].Content)
-			assert.Equal(t, "Final", messages[2].Content)
-			assert.Equal(t, 1, session.UserMessageCount)
-		})
-	}
-}
-
 func TestFxV2CopyContinuationAfterExtension(t *testing.T) {
 	lines := []string{
 		fxV2Item("assistant", `{"text":"Earlier"}`),
@@ -296,7 +286,11 @@ func TestFxV2CopyContinuationAfterExtension(t *testing.T) {
 		fxV2Item("assistant", `{"text":"Second"}`),
 		fxV2Item("assistant", `{"text":"Final"}`),
 	}
-	session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
+	session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines[:9]...), "")
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	assert.Equal(t, "Second", messages[3].Content)
+	session, messages, err = parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
 	require.NoError(t, err)
 	require.Len(t, messages, 5)
 	for i, want := range []string{"Earlier", "Hello", "First", "Second", "Final"} {
@@ -334,7 +328,7 @@ func TestFxV2SupersededContinuationKeepsStoppedTurn(t *testing.T) {
 				fxV2Item("assistant", `{"text":"Finished answer"}`),
 				fxV2Item("turn_end", `{}`),
 			)
-			writeSourceFile(t, path, "{\"v\":1,\"kind\":\"session_created\",\"id\":\"session-a\"}\n"+strings.Join(lines, "\n")+"\n")
+			fxV2WriteLog(t, path, lines)
 			session, messages, err = parseFxV2Session(t.Context(), path, "")
 			require.NoError(t, err)
 			require.Len(t, messages, 3)

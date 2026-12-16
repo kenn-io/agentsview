@@ -176,5 +176,9 @@ func TestFxParseSourceSize(t *testing.T) {
 		info, err := os.Stat(path)
 		require.NoError(t, err)
 		assert.Equal(t, info.Size()+int64(len(mapBody)+len(body)+len(textBody)), size)
+		writeSourceFile(t, filepath.Join(dir, hash), strings.Repeat("x", maxPersistedToolResultSize+1))
+		size, err = provider.(ParseSourceSizer).ParseSourceSize(t.Context(), sources[0])
+		require.NoError(t, err)
+		assert.Equal(t, info.Size()+int64(len(mapBody)+maxPersistedToolResultSize+len(textBody)), size)
 	})
 }

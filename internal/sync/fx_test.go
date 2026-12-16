@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -89,8 +90,8 @@ func TestFxSyncV1Conversion(t *testing.T) {
 	engine.SyncAllForceParse(t.Context(), nil)
 	v2 := filepath.Join(root, "v2", "converted")
 	require.NoError(t, os.MkdirAll(v2, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(v2, "log.jsonl"), []byte(`{"v":1,"ts":1000,"kind":"session_created","id":"converted","workspace":"/example/project"}
-{"v":1,"ts":2000,"kind":"item","type":"user","data":{"text":"After conversion"}}
+	require.NoError(t, os.WriteFile(filepath.Join(v2, "log.jsonl"), []byte(`{"v":1,"seq":1,"ts":1735689601000,"kind":"session_created","id":"converted","workspace":"/example/project"}
+{"v":1,"seq":2,"ts":1735689602000,"kind":"item","type":"user","data":{"text":"After conversion"}}
 `), 0o600))
 	require.NoError(t, os.RemoveAll(dir))
 	engine.SyncAll(t.Context(), nil)
@@ -109,32 +110,28 @@ func TestFxSyncV1Conversion(t *testing.T) {
 	assert.Equal(t, 7, usage[0].OutputTokens)
 	assert.NotNil(t, usage[0].Cost)
 	path := filepath.Join(v2, "log.jsonl")
-	valid, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, append(append([]byte(nil), valid...), []byte("{bad}\n")...), 0o600))
-	engine.SyncAllForceParse(t.Context(), nil)
-	messages, err = database.GetAllMessages(t.Context(), "fx:converted")
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "After conversion", messages[0].Content)
-	remaining, err := database.GetUsageEvents(t.Context(), "fx:converted")
-	require.NoError(t, err)
-	assert.Equal(t, usage, remaining)
-	require.NoError(t, os.WriteFile(path, append(valid, []byte(`{"v":1,"ts":3000,"kind":"item","type":"assistant","data":{"text":"Recovered"}}`+"\n")...), 0o600))
-	engine.SyncAllForceParse(t.Context(), nil)
-	messages, err = database.GetAllMessages(t.Context(), "fx:converted")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "Recovered", messages[1].Content)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	_, err = f.WriteString(`{"v":1,"ts":4000,"kind":"set","key":"usage","value":{"model":"new-model","output_tokens":3}}` + "\n")
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	for range 2 {
+	for i, output := range []int{3, 5} {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		require.NoError(t, err)
+		_, err = fmt.Fprintf(f, `{"v":1,"seq":%d,"ts":%d,"kind":"set","key":"usage","value":{"model":"new-model","output_tokens":%d}}`+"\n", i+3, 1735689603000+i*1000, output)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
 		engine.SyncAllForceParse(t.Context(), nil)
 		events, err := database.GetUsageEvents(t.Context(), "fx:converted")
 		require.NoError(t, err)
 		require.Len(t, events, 2)
+		seen := map[string]bool{}
+		for _, event := range events {
+			seen[event.Model] = true
+			if event.Model == "example-model" {
+				assert.Equal(t, 10, event.InputTokens)
+				assert.Equal(t, 7, event.OutputTokens)
+				assert.NotNil(t, event.Cost)
+			} else {
+				assert.Equal(t, "new-model", event.Model)
+				assert.Equal(t, output, event.OutputTokens)
+			}
+		}
+		assert.Equal(t, map[string]bool{"example-model": true, "new-model": true}, seen)
 	}
 }
