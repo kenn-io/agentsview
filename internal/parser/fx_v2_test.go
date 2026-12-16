@@ -307,14 +307,43 @@ func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
 		assert.NotEqual(t, previous.Hash, current.Hash)
 		previous = current
 		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
-		require.NoError(t, err)
-		require.Len(t, outcome.Results, 1)
 		if body == "" {
-			assert.Empty(t, outcome.Results[0].Result.Messages)
+			require.Error(t, err)
 		} else {
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
 			require.Len(t, outcome.Results[0].Result.Messages, 1)
 			assert.Equal(t, gjson.Get(body, "text").String(), outcome.Results[0].Result.Messages[0].Content)
 		}
+	}
+}
+
+func TestFxV2LegacyUsageRefresh(t *testing.T) {
+	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	usage := filepath.Join(root, "session-a", "usage-v2.json")
+	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	previous, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	for _, tokens := range []int{5, 9} {
+		writeSourceFile(t, usage, fmt.Sprintf(`{"snapshot":{"models":[{"model":"test","input_tokens":%d}]}}`, tokens))
+		changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: usage, EventKind: "write", WatchRoot: root})
+		require.NoError(t, err)
+		require.Len(t, changed, 1)
+		assert.Equal(t, path, changed[0].DisplayPath)
+		current, err := provider.Fingerprint(t.Context(), sources[0])
+		require.NoError(t, err)
+		assert.NotEqual(t, previous.Hash, current.Hash)
+		previous = current
+		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		require.Len(t, outcome.Results[0].Result.UsageEvents, 1)
+		assert.EqualValues(t, tokens, outcome.Results[0].Result.UsageEvents[0].InputTokens)
 	}
 }
 

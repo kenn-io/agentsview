@@ -160,7 +160,7 @@ func TestFxParseSourceSize(t *testing.T) {
 		hash, mapHash := strings.Repeat("a", 64), strings.Repeat("b", 64)
 		body := "Full tool output"
 		mapBody := fmt.Sprintf(`{"tool-results/old.txt":%q}`, hash)
-		path := fxV2Log(t, fxV2Item("tool_result", `{"call_id":"call","artifact_ref":"old.txt","stored_bytes":16}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash))
+		path := fxV2Log(t, fxV2Item("tool_result", `{"call_id":"call","artifact_ref":"old.txt","stored_bytes":16}`), fxV2Item("tool_result", `{"call_id":"two","artifact_ref":"old.txt","stored_bytes":16}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash))
 		dir := filepath.Join(filepath.Dir(path), "blobs")
 		writeSourceFile(t, filepath.Join(dir, hash), body)
 		writeSourceFile(t, filepath.Join(dir, mapHash), mapBody)
@@ -173,10 +173,26 @@ func TestFxParseSourceSize(t *testing.T) {
 		require.NoError(t, err)
 		info, err := os.Stat(path)
 		require.NoError(t, err)
-		assert.Equal(t, info.Size()+int64(len(mapBody)+len(body)), size)
+		assert.Equal(t, info.Size()+int64(len(mapBody)+2*len(body)), size)
 		writeSourceFile(t, filepath.Join(dir, hash), strings.Repeat("x", maxPersistedToolResultSize+1))
 		size, err = provider.(ParseSourceSizer).ParseSourceSize(t.Context(), sources[0])
 		require.NoError(t, err)
-		assert.Equal(t, info.Size()+int64(len(mapBody)+maxPersistedToolResultSize), size)
+		assert.Equal(t, info.Size()+int64(len(mapBody)+2*maxPersistedToolResultSize), size)
 	})
+}
+
+func TestFxV2MessageBlobSize(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	path := fxV2Log(t, fxV2Item("user", fmt.Sprintf(`{"$blob":%q}`, hash)))
+	blob := filepath.Join(filepath.Dir(path), "blobs", hash)
+	require.NoError(t, os.MkdirAll(filepath.Dir(blob), 0755))
+	f, err := os.Create(blob)
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate(maxPersistedToolResultSize+1))
+	require.NoError(t, f.Close())
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	size, err := fxV2SourceSize(t.Context(), path, info.Size())
+	require.NoError(t, err)
+	assert.Equal(t, info.Size()+maxPersistedToolResultSize+1, size)
 }

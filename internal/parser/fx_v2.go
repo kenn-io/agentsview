@@ -209,7 +209,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	var usage jsontext.Value
 	cert := newFxCertifier()
 	var turn fxV2Turn
-	created := false
+	created, parseErr := false, error(nil)
 	fullOutput := func(result *fxToolResult, previewLen int) (string, bool) {
 		hash := fxV2ArtifactHash(result.ArtifactRef, moved)
 		if hash == "" {
@@ -245,6 +245,12 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			turn.start(messages, cert)
 		case "item", "compacted":
 			kind, data := frame.Type, fxV2Data(dir, frame.Data)
+			if len(data) == 0 {
+				if gjson.GetBytes(frame.Data, "$blob").Exists() {
+					parseErr = errors.New("missing or invalid fx message blob")
+				}
+				return
+			}
 			if frame.Kind == "item" && turn.item(frame, data, &messages, cert) {
 				return
 			}
@@ -265,9 +271,6 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			default:
 				return
 			}
-			if len(data) == 0 {
-				return
-			}
 			raw, err := json.Marshal(map[string]jsontext.Value{kind: data})
 			if err != nil {
 				return
@@ -280,11 +283,8 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			cert.observe(&event)
 		}
 	})
-	if err != nil {
+	if err = errors.Join(err, parseErr); err != nil || !created {
 		return nil, nil, err
-	}
-	if !created {
-		return nil, nil, nil
 	}
 	session.Project = ExtractProjectFromCwdWithBranchContext(ctx, session.Cwd, "")
 	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
@@ -318,9 +318,6 @@ func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error)
 	}
 	dir := filepath.Join(filepath.Dir(path), "blobs")
 	var mapHash string
-	for _, hash := range moved {
-		size += fxV2BlobSize(dir, hash)
-	}
 	err = fxV2Scan(ctx, path, func(frame *fxV2Frame) {
 		if frame.Kind == "set" && frame.Key == "moved_files" {
 			mapHash = gjson.GetBytes(frame.Value, "map").Str
@@ -328,16 +325,16 @@ func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error)
 		if frame.Kind != "item" && frame.Kind != "compacted" {
 			return
 		}
-		size += fxV2BlobSize(dir, gjson.GetBytes(frame.Data, "$blob").Str)
-		size += fxV2BlobSize(dir, fxV2ArtifactHash(gjson.GetBytes(frame.Data, "artifact_ref").Str, nil))
+		size += fxV2BlobSize(dir, gjson.GetBytes(frame.Data, "$blob").Str, maxLineSize)
+		size += fxV2BlobSize(dir, fxV2ArtifactHash(gjson.GetBytes(fxV2Data(filepath.Dir(path), frame.Data), "artifact_ref").Str, moved), maxPersistedToolResultSize)
 	})
-	return size + fxV2BlobSize(dir, mapHash), err
+	return size + fxV2BlobSize(dir, mapHash, maxPersistedToolResultSize), err
 }
 
-func fxV2BlobSize(dir, hash string) int64 {
+func fxV2BlobSize(dir, hash string, limit int64) int64 {
 	if vibeUnifiedSHA256.MatchString(hash) {
 		if info, err := os.Lstat(filepath.Join(dir, hash)); err == nil && info.Mode().IsRegular() {
-			return min(info.Size(), int64(maxPersistedToolResultSize))
+			return min(info.Size(), limit)
 		}
 	}
 	return 0

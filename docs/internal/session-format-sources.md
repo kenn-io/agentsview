@@ -7447,8 +7447,8 @@ schemas keep their existing ordering behavior.
   `turn_end` and `interrupted` to `interruption`. Session creation and settings
   supply workspace, title, and parent links. `$blob` payloads and result
   artifact hashes name files in `blobs/`; converted handles resolve through
-  the `moved_files` map, which can follow the result lines. Missing bodies
-  retain previews; a deleted message blob removes its message on the next sync.
+  the `moved_files` map, which can follow the result lines. Missing tool bodies
+  retain previews; missing message blobs fail the parse and preserve the archive.
   v2 takes precedence over a legacy
   source with the same ID. Finished items in open turns remain visible, and
   superseded turns are rolled back. Running placeholders are ignored.
@@ -7459,7 +7459,7 @@ schemas keep their existing ordering behavior.
   cumulative `set usage` totals; the newest value becomes
   one usage event dated at session end, using the legacy token mapping.
   Previously archived v1 usage is retained alongside v2 usage; a v1 usage file
-  left beside a converted session is not imported.
+  left beside a converted session is imported and tracked for changes.
   Continuations retain the stopped turn once, including when a copy replaces
   it or an extending turn repeats its prompt. Blobs participate in fingerprints
   and change notifications. Reverified against tag v0.0.15 on 2026-12-16.
