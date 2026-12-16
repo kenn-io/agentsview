@@ -1176,6 +1176,31 @@ func (b *directBackend) UsageSummary(
 	return summary, nil
 }
 
+// UsageHourly validates the request, runs the hourly-usage query through the
+// store, and folds per-hour agent breakdowns into range-wide agent totals.
+func (b *directBackend) UsageHourly(
+	ctx context.Context, req UsageRequest,
+) (*UsageHourlyResult, error) {
+	var err error
+	req.Machine, err = db.ResolveMachineFilter(ctx, b.db, req.Machine)
+	if err != nil {
+		return nil, err
+	}
+	req, err = ResolveUsageProjectKeys(ctx, b.db, req)
+	if err != nil {
+		return nil, err
+	}
+	f, err := BuildHourlyUsageFilter(req, b.modelGroups)
+	if err != nil {
+		return nil, err
+	}
+	result, err := b.db.GetHourlyUsage(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return buildUsageHourly(f, result)
+}
+
 // SessionUsage reads one session's usage through LoadSessionUsage, the
 // path `session usage` uses for direct and PostgreSQL reads.
 func (b *directBackend) SessionUsage(

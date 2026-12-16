@@ -95,6 +95,7 @@ type SessionService interface {
 	Search(ctx context.Context, req SearchRequest) (*SessionSearchResult, error)
 	SearchContent(ctx context.Context, req ContentSearchRequest) (*ContentSearchResult, error)
 	UsageSummary(ctx context.Context, req UsageRequest) (*UsageSummaryResult, error)
+	UsageHourly(ctx context.Context, req UsageRequest) (*UsageHourlyResult, error)
 	// SessionUsage returns one session's token usage and cost with its
 	// full breakdown, or nil when the session does not exist. It reads the
 	// archive as stored and never refreshes source transcripts.
@@ -459,6 +460,9 @@ const SessionModelFilterAPIVersion = 59
 // UsageBranchBreakdownsAPIVersion is the first daemon API that returns usage
 // per branch; older daemons ignore the request and return no branch totals.
 const UsageBranchBreakdownsAPIVersion = 68
+
+// UsageHourlyAPIVersion is the first daemon API that serves /api/v1/usage/hourly.
+const UsageHourlyAPIVersion = 75
 
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46

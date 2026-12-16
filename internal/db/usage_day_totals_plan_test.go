@@ -18,9 +18,14 @@ import (
 type usagePlanConnector struct {
 	base           driver.Driver
 	dsn            string
-	query          string
-	args           []any
+	queries        []recordedPlanQuery
+	dailyRollupOps int
 	foreignQueries int
+}
+
+type recordedPlanQuery struct {
+	sql  string
+	args []any
 }
 
 func (c *usagePlanConnector) Driver() driver.Driver { return c.base }
@@ -42,12 +47,15 @@ func (c *usagePlanConn) QueryContext(ctx context.Context, query string, args []d
 	if strings.Contains(query, "source_pricing <>") {
 		c.recorder.foreignQueries++
 	}
-	if strings.HasPrefix(query, "SELECT s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at") {
-		c.recorder.query = query
-		c.recorder.args = nil
+	if strings.HasPrefix(query, "SELECT i.session_id, r.local_date") {
+		c.recorder.dailyRollupOps++
+	}
+	if strings.HasPrefix(query, "SELECT s.id, s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at") {
+		recorded := recordedPlanQuery{sql: query}
 		for _, arg := range args {
-			c.recorder.args = append(c.recorder.args, arg.Value)
+			recorded.args = append(recorded.args, arg.Value)
 		}
+		c.recorder.queries = append(c.recorder.queries, recorded)
 	}
 	return c.SQLiteConn.QueryContext(ctx, query, args)
 }
@@ -74,25 +82,33 @@ func TestUsageDayTotalsOwnerLookupSeeksDates(t *testing.T) {
 	} {
 		t.Run(bounds.from+"/"+bounds.to, func(t *testing.T) {
 			filter.From, filter.To = bounds.from, bounds.to
-			recorder.query, recorder.args = "", nil
+			recorder.queries = nil
+			recorder.dailyRollupOps = 0
 			got, err := database.GetDailyUsage(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, 100, got.Totals.InputTokens)
+			assert.Zero(t, recorder.dailyRollupOps, "Summary with no authoritative installs must skip reading usage_daily_rollups")
 			conn, err := cache.db.Conn(t.Context())
 			require.NoError(t, err)
 			defer conn.Close()
-			require.NotEmpty(t, recorder.query, "Summary must execute owner discovery")
-			rows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+recorder.query, recorder.args...)
-			require.NoError(t, err)
-			defer rows.Close()
-			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
+			require.Len(t, recorder.queries, 2, "Summary must execute authoritative and exception owner discovery")
+			var plans []string
+			for _, q := range recorder.queries {
+				func() {
+					rows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+q.sql, q.args...)
+					require.NoError(t, err)
+					defer rows.Close()
+					plans = append(plans, strings.Join(explainQueryPlanDetails(t, rows), "\n"))
+				}()
+			}
 			dateSearch := "local_date>"
 			if bounds.from == "" {
 				// End-only reads also bound the start to exclude undated usage.
 				dateSearch = "local_date>? AND local_date<?"
 			}
-			assert.Contains(t, plan, "SEARCH r USING COVERING INDEX usage_daily_rollups_window ("+dateSearch)
-			assert.Contains(t, plan, "SEARCH e USING COVERING INDEX usage_rollup_exceptions_window ("+dateSearch)
+			assert.Contains(t, plans[0], "usage_rollup_installs_authoritative")
+			assert.NotContains(t, plans[0], "usage_daily_rollups_window")
+			assert.Contains(t, plans[1], "SEARCH e USING COVERING INDEX usage_rollup_exceptions_window ("+dateSearch)
 		})
 	}
 }

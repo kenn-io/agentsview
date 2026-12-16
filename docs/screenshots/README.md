@@ -132,10 +132,10 @@ failure in one stops the other. Each run:
    dates and identities are fixed. Both asset refs exist locally; no hydrator
    fetch is required. Missing documentation tools fail the attempt.
 
-Preview publication and hydration use the pinned capture revision's tools and
-screenshot inventory. Documentation content and its dependencies come from the
-prepared application revision, so adding a capture does not require preparing
-the same application again.
+The capture revision supplies the screenshot publisher and inventory. The
+prepared application supplies the docs and the script that checks its static
+assets. That script reads the capture inventory, so adding a screenshot does not
+require preparing the same application again.
 
 `receipt.json` identifies the inputs and both results. Its `publication_assets`
 and `preview` fields locate the final images and assembled website. The receipt

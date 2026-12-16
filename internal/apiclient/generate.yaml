@@ -41,6 +41,7 @@ filter:
       - get-api-v1-search
       - get-api-v1-search-content
       - get-api-v1-usage-summary
+      - get-api-v1-usage-hourly
       - get-api-v1-usage-pairwise-comparison
       - get-api-v1-recall-entries
       - get-api-v1-recall-entries-id

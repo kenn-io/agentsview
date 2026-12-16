@@ -1181,7 +1181,10 @@ meaning** or the search palette enables semantic search, installs missing shared
 server files, and starts indexing. Replica servers have no local setup control.
 
 `GET /api/v1/embeddings/status` includes `setup` when browser setup is
-available. `POST /api/v1/embeddings/setup` accepts `approved_bytes`, the
+available. `setup.recall_auto_enabled` (API version 76 or later) reports the
+configured value of `[vector.embed] recall`; `setup.enabled` reports whether
+vector search is on.
+`POST /api/v1/embeddings/setup` accepts `approved_bytes`, the
 download size disclosed to the user. It returns `202` with `{"started":true}`
 when setup is accepted, or `409` if another setup is already running.
 
@@ -1521,6 +1524,6 @@ The recall text is adapted from `obra/episodic-memory` at pinned commit
 `7e06519357777badd7a115d2014a7ef845904310` under the MIT License; see the
 [adaptation record](https://github.com/kenn-io/agentsview/blob/main/docs/internal/episodic-memory-adaptation.md).
 The native AgentsView Memory package bundles these recall artifacts with the
-[focused MCP profile](/docs/mcp/#focused-memory-profile), a SessionStart
-lifecycle hook, and readiness diagnostics through `agentsview doctor memory`.
-Use one installation route per client to avoid duplicate skills.
+AgentsView MCP server, a SessionStart lifecycle hook, and readiness diagnostics
+through `agentsview doctor memory`. Use one installation route per client to
+avoid duplicate skills.

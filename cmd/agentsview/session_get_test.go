@@ -271,6 +271,10 @@ func (s *stubGetService) UsageSummary(context.Context, service.UsageRequest) (*s
 	panic("UsageSummary not expected")
 }
 
+func (s *stubGetService) UsageHourly(context.Context, service.UsageRequest) (*service.UsageHourlyResult, error) {
+	panic("UsageHourly not expected")
+}
+
 func (s *stubGetService) SessionUsage(context.Context, service.SessionUsageRequest) (*service.SessionUsageReport, error) {
 	panic("SessionUsage not expected")
 }

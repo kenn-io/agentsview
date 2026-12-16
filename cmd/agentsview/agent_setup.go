@@ -145,13 +145,13 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 		if err != nil || status.State != agentsetup.StateForeign {
 			return status, err
 		}
-		command, err := ownMCPEntry(agentmcp.Agent(agent))
+		own, err := ownMCPEntry(agentmcp.Agent(agent))
 		if err != nil {
 			return status, err
 		}
-		if command != "" {
+		if own.Command != "" {
 			status.State = agentsetup.StateOutdated
-			status.Reason = "MCP command needs updating"
+			status.Reason = "MCP entry needs updating"
 			status.NextStep = ""
 		} else {
 			// This app can replace the entry after an explicit --force.
@@ -165,13 +165,14 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 		if force {
 			return forceMCP(ctx, agentmcp.Agent(agent), installMCP)
 		}
-		command, err := ownMCPEntry(agentmcp.Agent(agent))
+		own, err := ownMCPEntry(agentmcp.Agent(agent))
 		if err != nil {
 			return err
 		}
-		if command != "" {
-			// Record the old registration before moving its executable path.
-			_, err := agentmcp.Install(agentmcp.Agent(agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning(command)})
+		if own.Command != "" {
+			// Record the old registration before moving its executable path
+			// or its arguments.
+			_, err := agentmcp.Install(agentmcp.Agent(agent), agentmcp.InstallOptions{Name: "agentsview", Server: own})
 			if err != nil {
 				return err
 			}
@@ -269,26 +270,30 @@ func sameFile(a, b string) bool {
 var setupHooks = agentsetup.Hooks
 
 func setupMCP(agent string) agentsetup.Item {
-	return agentsetup.MCP(agent, "agentsview", memoryMCPServer())
+	return agentsetup.MCP(agent, "agentsview", agentsviewMCPServer())
 }
 
-func memoryMCPServer() agentmcp.Server {
-	return memoryMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
+// setupMCPArgs lists the arguments of every MCP entry setup has written. The
+// first is what setup writes now: the full tool set, since Claude Code and
+// Codex load tool definitions on demand. The second is the memory profile that
+// earlier releases wrote. Setup treats an entry with either as its own and
+// moves it to the first.
+var setupMCPArgs = [][]string{{"mcp"}, {"mcp", "--profile", "memory"}}
+
+func agentsviewMCPServer() agentmcp.Server {
+	return agentsviewMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
 }
 
-func memoryMCPServerRunning(command string) agentmcp.Server {
-	return agentmcp.Server{
-		Command: command,
-		Args:    []string{"mcp", "--profile", "memory"},
-	}
+func agentsviewMCPServerRunning(command string) agentmcp.Server {
+	return agentmcp.Server{Command: command, Args: slices.Clone(setupMCPArgs[0])}
 }
 
-// forceMCP takes over a different agentsview entry. An entry that runs the
-// memory server is recorded as ours first, so the update keeps the settings the
+// forceMCP takes over a different agentsview entry. An entry with arguments
+// setup wrote is recorded as ours first, so the update keeps the settings the
 // user added to it. Any other entry is replaced.
 func forceMCP(ctx context.Context, agent agentmcp.Agent, install func(context.Context) error) error {
-	if command := memoryMCPCommand(agent); command != "" {
-		_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning(command)})
+	if own := setupMCPEntry(agent); own.Command != "" {
+		_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: own})
 		if err == nil {
 			return install(ctx)
 		}
@@ -296,20 +301,20 @@ func forceMCP(ctx context.Context, agent agentmcp.Agent, install func(context.Co
 			return err
 		}
 	}
-	_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServer(), ReplaceForeign: true})
+	_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: agentsviewMCPServer(), ReplaceForeign: true})
 	return err
 }
 
-// memoryMCPCommand returns the command of the agentsview MCP entry when it
-// runs the memory server, and an empty string otherwise.
-func memoryMCPCommand(agent agentmcp.Agent) string {
+// setupMCPEntry returns the agentsview MCP entry when its arguments are ones
+// setup wrote, whatever command runs it, and the zero Server otherwise.
+func setupMCPEntry(agent agentmcp.Agent) agentmcp.Server {
 	path, err := agentmcp.ConfigPath(agent)
 	if err != nil {
-		return ""
+		return agentmcp.Server{}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return ""
+		return agentmcp.Server{}
 	}
 	var config struct {
 		Servers map[string]struct {
@@ -323,17 +328,18 @@ func memoryMCPCommand(agent agentmcp.Agent) string {
 		err = toml.Unmarshal(data, &config)
 	}
 	entry := config.Servers["agentsview"]
-	if err != nil || !slices.Equal(entry.Args, memoryMCPServerRunning("").Args) {
-		return ""
+	if err != nil || !slices.ContainsFunc(setupMCPArgs, func(args []string) bool { return slices.Equal(entry.Args, args) }) {
+		return agentmcp.Server{}
 	}
-	return entry.Command
+	return agentmcp.Server{Command: entry.Command, Args: entry.Args}
 }
 
-// ownMCPEntry reports whether the existing agentsview MCP entry is one that
-// setup wrote: the memory server run by the bare name, as earlier releases
-// wrote it, or by this binary's path. Setup may move such an entry between
-// the two without --force.
-func ownMCPEntry(agent agentmcp.Agent) (string, error) {
+// ownMCPEntry returns the existing agentsview MCP entry when setup wrote it:
+// arguments setup writes now or wrote before, run by the bare name, as earlier
+// releases wrote it, or by this binary's path. Setup may move such an entry to
+// the current registration without --force. It returns the zero Server
+// otherwise.
+func ownMCPEntry(agent agentmcp.Agent) (agentmcp.Server, error) {
 	commands := []string{"agentsview"}
 	if self, err := os.Executable(); err == nil {
 		if self, err = filepath.Abs(self); err == nil {
@@ -341,18 +347,21 @@ func ownMCPEntry(agent agentmcp.Agent) (string, error) {
 		}
 	}
 	for _, command := range commands {
-		plan, err := agentmcp.PlanInstall(agent, agentmcp.InstallOptions{
-			Name: "agentsview", Server: memoryMCPServerRunning(command),
-		})
-		if errors.Is(err, agentmcp.ErrForeignServer) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		if !plan.Changed {
-			return command, nil
+		for _, args := range setupMCPArgs {
+			server := agentmcp.Server{Command: command, Args: slices.Clone(args)}
+			plan, err := agentmcp.PlanInstall(agent, agentmcp.InstallOptions{
+				Name: "agentsview", Server: server,
+			})
+			if errors.Is(err, agentmcp.ErrForeignServer) {
+				continue
+			}
+			if err != nil {
+				return agentmcp.Server{}, err
+			}
+			if !plan.Changed {
+				return server, nil
+			}
 		}
 	}
-	return "", nil
+	return agentmcp.Server{}, nil
 }

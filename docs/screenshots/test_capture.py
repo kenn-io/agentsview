@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sqlite3
 import sys
@@ -34,12 +35,26 @@ class CaptureTest(unittest.TestCase):
                     self.assertEqual(path.stat().st_mtime_ns, timestamp * 1_000_000_000)
 
     def test_missing_explicit_inputs_fail_without_running_docker(self):
-        result = subprocess.run(
-            ["bash", str(Path(__file__).with_name("run.sh"))],
-            capture_output=True, text=True,
-            env={"PATH": "/usr/bin:/bin", "SOURCE_DB": "/nonexistent/personal.db"},
-        )
+        bash = shutil.which("bash")
+        dirname = shutil.which("dirname")
+        self.assertIsNotNone(bash, "bash must be on PATH")
+        self.assertIsNotNone(dirname, "dirname must be on PATH")
+        with tempfile.TemporaryDirectory() as temp:
+            bin_dir = Path(temp) / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "dirname").symlink_to(dirname)
+            (bin_dir / "python3").symlink_to(sys.executable)
+            docker = bin_dir / "docker"
+            docker.write_text("#!/bin/sh\necho 'docker should not run' >&2\nexit 99\n")
+            docker.chmod(0o755)
+            result = subprocess.run(
+                [bash, str(Path(__file__).with_name("run.sh"))],
+                capture_output=True, text=True,
+                env={"PATH": str(bin_dir), "SOURCE_DB": "/nonexistent/personal.db"},
+            )
         self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(result.returncode, 99, result.stderr)
+        self.assertNotIn("docker should not run", result.stderr)
         self.assertIn("CORPUS_MANIFEST", result.stderr)
 
     def test_image_inventory_rejects_missing_extra_and_invalid_outputs(self):

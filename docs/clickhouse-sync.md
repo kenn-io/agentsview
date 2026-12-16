@@ -822,7 +822,8 @@ The mirror is designed for MergeTree rather than copied from PostgreSQL SQL.
   rebuild themselves. A rebuild rewrites the whole table, so a push rebuilds
   it, or starts the `prepare_usage` view's refresh, only when the table is
   empty, prices changed, or the rows reads compute themselves reach
-  one-fiftieth of the stored rows. Other pushes write nothing to the table.
+  one-fiftieth of the stored rows and the last rebuild or refresh is at least
+  an hour old. Other pushes write nothing to the table.
   Where the view exists, it also refreshes the table once a day, at midnight
   in the ClickHouse server's time zone, for a push that ended with errors or
   whose refresh request failed. Rows of deleted sessions stay in the table

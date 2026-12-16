@@ -1069,6 +1069,7 @@ func TestLoadFile_ReadsDirArrays(t *testing.T) {
 
 func TestAgentDirsExplicitEmptyArrayOverridesDefaults(t *testing.T) {
 	t.Setenv("GROK_DIR", "")
+	t.Setenv("GROK_HOME", "")
 	t.Setenv("COPILOT_DIR", "")
 	defaults, err := Default()
 	require.NoError(t, err)
@@ -1084,6 +1085,27 @@ func TestAgentDirsExplicitEmptyArrayOverridesDefaults(t *testing.T) {
 	assert.True(t, cfg.IsUserConfigured(parser.AgentGrok))
 	assert.Empty(t, cfg.ResolveDirs(parser.AgentCopilot))
 	assert.True(t, cfg.IsUserConfigured(parser.AgentCopilot))
+}
+
+func TestResolveDirs_GrokDefaultsAndHomeEnvVar(t *testing.T) {
+	t.Setenv("GROK_DIR", "")
+	t.Setenv("GROK_HOME", "")
+
+	defaults, err := Default()
+	require.NoError(t, err)
+	defaultDirs := defaults.ResolveDirs(parser.AgentGrok)
+	require.Len(t, defaultDirs, 2)
+	assert.True(t, strings.HasSuffix(filepath.ToSlash(defaultDirs[0]), "/.grok/agent-host/sessions"))
+	assert.True(t, strings.HasSuffix(filepath.ToSlash(defaultDirs[1]), "/.grok/sessions"))
+
+	customHome := absoluteTestPath(t, "/custom/grok-home")
+	t.Setenv("GROK_HOME", customHome)
+	rerooted, err := Default()
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		filepath.Join(customHome, "agent-host", "sessions"),
+		filepath.Join(customHome, "sessions"),
+	}, rerooted.ResolveDirs(parser.AgentGrok))
 }
 
 func TestDefaultWatchExcludesTransientLockFiles(t *testing.T) {

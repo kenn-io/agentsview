@@ -163,7 +163,7 @@
           <Table unsorted
             class="plan-usage-groups"
             stickyHeader={false}
-            ariaLabel={m.plan_usage_title()}
+            aria-label={m.plan_usage_title()}
           >
             {#snippet header()}
               <TableHeaderCell label={m.plan_usage_col_split()} />

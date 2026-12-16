@@ -109,7 +109,7 @@
     onRetry={() => analytics.fetchSkills()}
   />
   {#if skills.length > 0}
-    <Table bare unsorted class="skills-table" ariaLabel={m.analytics_top_skills_title()}>
+    <Table bare unsorted class="skills-table" aria-label={m.analytics_top_skills_title()}>
       <thead>
         <tr>
           <TableHeaderCell label={m.analytics_top_skills_col_skill()} class="col-skill" />
