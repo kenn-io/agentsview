@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	trailerID   = "12345678-1234-1234-1234-1234567890ab"
-	trailerLine = "Agent-Session: codex:" + trailerID
-	scissors    = "------------------------ >8 ------------------------"
+	trailerID         = "12345678-1234-1234-1234-1234567890ab"
+	trailerLine       = "Agent-Session: codex:" + trailerID
+	scissors          = "------------------------ >8 ------------------------"
+	legacyPrepareHook = `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi`
 	// rewriteSignoff is a prepare-commit-msg step standing in for another hook.
 	rewriteSignoff = `tmp="$1.tmp" && sed 's/^Signed-off-by: .*/Signed-off-by: Other <other@example.com>/' "$1" > "$tmp" && mv "$tmp" "$1"`
 )
@@ -209,11 +210,6 @@ func TestGitTrailerUnavailable(t *testing.T) {
 			switch state {
 			case "missing":
 				require.NoError(t, os.Remove(f.bin))
-				// Restrict PATH to the fixture and Git so an installed agentsview cannot run.
-				git, err := exec.LookPath("git")
-				require.NoError(t, err)
-				require.NoError(t, os.Symlink(git, filepath.Join(filepath.Dir(f.bin), "git")))
-				f.setenv("PATH", filepath.Dir(f.bin))
 			case "failure":
 				require.NoError(t, os.Remove(f.bin))
 				require.NoError(t, os.WriteFile(f.bin, []byte("#!/bin/sh\nexit 42\n"), 0o755))
@@ -259,58 +255,50 @@ func TestGitHookInstall(t *testing.T) {
 	}
 }
 
-func TestGitHookChosenBinary(t *testing.T) {
-	for _, manual := range []bool{false, true} {
-		t.Run(map[bool]string{false: "installed", true: "manual integration"}[manual], func(t *testing.T) {
-			f := newGitTrailerFixture(t)
-			chosen := filepath.Join(filepath.Dir(f.repo), "it's here", "agentsview")
-			require.NoError(t, os.Mkdir(filepath.Dir(chosen), 0o700))
-			binary, err := os.ReadFile(f.bin)
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(chosen, binary, 0o755))
-			f.bin = chosen
-			old := filepath.Join(filepath.Dir(f.repo), "old")
-			require.NoError(t, os.Mkdir(old, 0o700))
-			require.NoError(t, os.WriteFile(filepath.Join(old, "agentsview"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
-			f.setenv("PATH", old+string(os.PathListSeparator)+os.Getenv("PATH"))
-			if manual {
-				path := filepath.Join(f.repo, ".git", "hooks", "commit-msg")
-				require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n:\n"), 0o755))
-			}
-			out, err := f.run(t, f.bin, "git-hook", "install")
-			if manual {
-				require.Error(t, err, out)
-				assert.Contains(t, out, "If a hook already calls agentsview, replace that call instead of adding another.")
-				for _, step := range hookInstructions(t, out) {
-					switch step.action {
-					case "create":
-						require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
-					case "append":
-						file, err := os.OpenFile(step.path, os.O_APPEND|os.O_WRONLY, 0)
-						require.NoError(t, err)
-						_, err = file.WriteString(step.text + "\n")
-						require.NoError(t, err)
-						require.NoError(t, file.Close())
-					}
-				}
-			} else {
-				require.NoError(t, err, out)
-			}
-			f.git(t, "commit", "--allow-empty", "-m", "chosen binary")
-			assert.Equal(t, "chosen binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
-		})
+func linkTestBinary(t *testing.T, path string) {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	if err := os.Link(exe, path); err != nil {
+		data, err := os.ReadFile(exe)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, data, 0o755))
 	}
+}
+
+func TestGitHookChosenBinary(t *testing.T) {
+	f := newGitTrailerFixture(t)
+	root := filepath.Dir(f.repo)
+	old := filepath.Join(root, "old-binary")
+	linkTestBinary(t, old)
+	chosen := filepath.Join(root, "it's here", "agentsview")
+	require.NoError(t, os.Mkdir(filepath.Dir(chosen), 0o700))
+	require.NoError(t, os.Symlink(old, chosen))
+	shadow := filepath.Join(root, "shadow")
+	require.NoError(t, os.Mkdir(shadow, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(shadow, "agentsview"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	f.setenv("PATH", shadow+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := f.run(t, chosen, "git-hook", "install")
+	require.NoError(t, err, out)
+	f.git(t, "commit", "--allow-empty", "-m", "chosen binary")
+	assert.Equal(t, "chosen binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
+	newBinary := filepath.Join(root, "new-binary")
+	linkTestBinary(t, newBinary)
+	require.NoError(t, os.Remove(chosen))
+	require.NoError(t, os.Symlink(newBinary, chosen))
+	require.NoError(t, os.Remove(old))
+	f.git(t, "commit", "--allow-empty", "-m", "upgraded binary")
+	assert.Equal(t, "upgraded binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 }
 
 func TestGitHookUpgradeBinary(t *testing.T) {
 	f := newGitTrailerFixture(t)
 	hooks := filepath.Join(f.repo, ".git", "hooks")
 	for name, line := range map[string]string{
-		"prepare-commit-msg": `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi`,
+		"prepare-commit-msg": legacyPrepareHook,
 		"commit-msg":         `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi`,
 	} {
-		require.NoError(t, os.WriteFile(filepath.Join(hooks, name), []byte("#!/bin/sh\n"+line+"\n"), 0o700))
-		require.NoError(t, os.Chmod(filepath.Join(hooks, name), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(hooks, name), []byte("#!/bin/sh\n"+line+"\n"), 0o600))
 	}
 	f.hook(t, "install")
 	for _, name := range []string{"prepare-commit-msg", "commit-msg"} {
@@ -323,30 +311,9 @@ func TestGitHookUpgradeBinary(t *testing.T) {
 	assert.Equal(t, "upgraded hook\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 }
 
-func TestGitHookChosenSymlinkSurvivesUpgrade(t *testing.T) {
-	f := newGitTrailerFixture(t)
-	root := filepath.Dir(f.repo)
-	old := filepath.Join(root, "old-binary")
-	data, err := os.ReadFile(f.bin)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(old, data, 0o755))
-	link := filepath.Join(root, "chosen")
-	require.NoError(t, os.Symlink(old, link))
-	// Install through the chosen link outside PATH.
-	out, err := f.run(t, link, "git-hook", "install")
-	require.NoError(t, err, out)
-	newBinary := filepath.Join(root, "new-binary")
-	require.NoError(t, os.WriteFile(newBinary, data, 0o755))
-	require.NoError(t, os.Remove(link))
-	require.NoError(t, os.Symlink(newBinary, link))
-	require.NoError(t, os.Remove(old))
-	f.git(t, "commit", "--allow-empty", "-m", "upgraded binary")
-	assert.Equal(t, "upgraded binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
-}
-
 func TestGitHookDoesNotReplaceSymlink(t *testing.T) {
 	f := newGitTrailerFixture(t)
-	legacy := "#!/bin/sh\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi` + "\n"
+	legacy := "#!/bin/sh\n" + legacyPrepareHook + "\n"
 	target := filepath.Join(filepath.Dir(f.repo), "shared-hook")
 	require.NoError(t, os.WriteFile(target, []byte(legacy), 0o755))
 	path := filepath.Join(f.repo, ".git", "hooks", "prepare-commit-msg")
@@ -401,7 +368,6 @@ func TestGitHookReinstall(t *testing.T) {
 	require.Equal(t, "append", steps[0].action)
 	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nprintf 'later check\\n' >&2\nfalse\n"+steps[0].text+"\n"), 0o755))
 	require.NoError(t, os.Remove(f.bin))
-	f.setenv("PATH", filepath.Dir(f.bin))
 	out, err = f.run(t, "git", "commit", "--allow-empty", "-m", "rejected by later check")
 	require.Error(t, err, out)
 	assert.Contains(t, out, "later check")
@@ -425,6 +391,18 @@ func TestGitHookInstallInstructions(t *testing.T) {
 		{name: "custom prepare-commit-msg", steps: 2, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(custom), 0o755))
+		}},
+		{name: "chosen binary for manual integration", steps: 2, setup: func(t *testing.T, f *gitTrailerFixture, hooks string) {
+			t.Helper()
+			chosen := filepath.Join(filepath.Dir(f.repo), "it's here", "agentsview")
+			require.NoError(t, os.Mkdir(filepath.Dir(chosen), 0o700))
+			linkTestBinary(t, chosen)
+			f.bin = chosen
+			shadow := filepath.Join(filepath.Dir(f.repo), "shadow")
+			require.NoError(t, os.Mkdir(shadow, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(shadow, "agentsview"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+			f.setenv("PATH", shadow+string(os.PathListSeparator)+os.Getenv("PATH"))
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte(custom), 0o755))
 		}},
 		{name: "custom commit-msg", steps: 2, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
 			t.Helper()
@@ -460,7 +438,7 @@ func TestGitHookInstallInstructions(t *testing.T) {
 		}},
 		{name: "legacy non-executable prepare-commit-msg", steps: 3, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
 			t.Helper()
-			legacy := "#!/bin/sh\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi` + "\n"
+			legacy := "#!/bin/sh\n" + legacyPrepareHook + "\n"
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(legacy), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte(custom), 0o755))
 		}},
@@ -485,6 +463,7 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			before := hookFiles(t, hooks)
 			out, err := f.run(t, f.bin, "git-hook", "install")
 			require.Error(t, err)
+			assert.Contains(t, out, "If a hook already calls agentsview, replace that call instead of adding another.")
 			assert.Equal(t, before, hookFiles(t, hooks), "install must not write half of the pair")
 			steps := hookInstructions(t, out)
 			if tt.steps > 0 {
