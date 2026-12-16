@@ -236,6 +236,15 @@ func TestGitHookRejectsUnknownAction(t *testing.T) {
 	assert.ErrorContains(t, err, `unknown command "instal"`)
 }
 
+func TestGitHookInstallExecutableError(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agentsview"), []byte("old"), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	want := errors.New("executable unavailable")
+	err := installGitHooks(t.TempDir(), func() (string, error) { return "", want })
+	require.ErrorIs(t, err, want)
+}
+
 func TestGitHookInstall(t *testing.T) {
 	for _, tt := range []struct{ hooksDir, subdir string }{
 		{".git/hooks", ""}, {"custom-hooks", ""}, {"custom-hooks ", ""}, {"custom-hooks", "nested/dir"},
@@ -422,6 +431,11 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(legacy), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte(custom), 0o755))
 		}},
+		{name: "legacy commit-msg with custom prepare-commit-msg", steps: 2, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(custom), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/bin/sh\n"+legacyCommitHook+"\n"), 0o755))
+		}},
 		// Git checks execute access for the current user, so only the outcome is fixed.
 		{name: "prepare-commit-msg executable only by others", setup: func(t *testing.T, f *gitTrailerFixture, hooks string) {
 			t.Helper()
@@ -451,6 +465,8 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			for _, step := range steps {
 				switch step.action {
 				case "create":
+					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
+				case "replace":
 					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
 				case "add":
 					data, err := os.ReadFile(step.path)
@@ -536,6 +552,10 @@ func hookInstructions(t *testing.T, out string) []hookStep {
 	var steps []hookStep
 	lines := strings.Split(out, "\n")
 	for i, line := range lines {
+		if rest, ok := strings.CutPrefix(line, "replace the contents of "); ok {
+			require.Greater(t, len(lines), i+2, out)
+			steps = append(steps, hookStep{action: "replace", path: strings.TrimSuffix(rest, " with:"), text: lines[i+1] + "\n" + lines[i+2]})
+		}
 		if path, ok := strings.CutPrefix(line, "add this line to "); ok {
 			require.Greater(t, len(lines), i+1, out)
 			action := "add"

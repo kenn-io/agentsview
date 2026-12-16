@@ -72,7 +72,7 @@ func Install(repoDir, binary string) error {
 		for _, hook := range hooks {
 			switch hook.state {
 			case hookOther, hookLegacy:
-				fmt.Fprintf(&b, "\nadd this line to %s %s, replacing any existing agentsview call there:\n%s", hook.path, hook.placement, hook.line)
+				b.WriteString(integrationInstructions(hook.state, hook.path, hook.placement, hook.line, hook.script))
 			case hookMissing:
 				fmt.Fprintf(&b, "\ncreate executable %s containing:\n%s", hook.path, strings.TrimSuffix(hook.script, "\n"))
 				continue
@@ -87,7 +87,7 @@ func Install(repoDir, binary string) error {
 	for _, hook := range hooks {
 		var err error
 		if hook.state == hookLegacy {
-			err = writeHook(hook.path, hook.script)
+			err = upgradeHook(hook.path, hook.legacy, hook.script)
 		} else {
 			err = installHook(hook.path, hook.script)
 		}
@@ -96,6 +96,24 @@ func Install(repoDir, binary string) error {
 		}
 	}
 	return nil
+}
+
+func integrationInstructions(state hookState, path, placement, line, script string) string {
+	if state == hookLegacy {
+		return fmt.Sprintf("\nreplace the contents of %s with:\n%s", path, strings.TrimSuffix(script, "\n"))
+	}
+	return fmt.Sprintf("\nadd this line to %s %s, replacing any existing agentsview call there:\n%s", path, placement, line)
+}
+
+func upgradeHook(path, legacy, script string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if string(data) != legacy {
+		return fmt.Errorf("%s changed during installation", path)
+	}
+	return writeHook(path, script)
 }
 
 func writeHook(path, script string) error {
