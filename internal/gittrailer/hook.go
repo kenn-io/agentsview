@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/shellquote"
+	"go.kenn.io/kit/atomicfile"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
@@ -116,7 +117,7 @@ func upgradeHook(path, script, oldScript string) error {
 	if state != hookLegacy {
 		return fmt.Errorf("%s changed during installation", path)
 	}
-	return os.Rename(file.Name(), path)
+	return atomicfile.Replace(file.Name(), path)
 }
 
 type hookState int
