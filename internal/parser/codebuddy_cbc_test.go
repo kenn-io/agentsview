@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func writeCodeBuddyJSONL(t *testing.T, path string, lines ...string) {
+func writeCodeBuddyJSONL(t testing.TB, path string, lines ...string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	body := strings.Join(lines, "\n") + "\n"
@@ -465,6 +465,7 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 	assert.Equal(t, "cb:req-1:m1:2", res.Messages[2].SourceUUID)
 	assert.Equal(t, 0, res.Messages[2].ContextTokens)
 	assert.True(t, res.Messages[2].HasContextTokens)
+	assert.JSONEq(t, `{"input_tokens":0,"output_tokens":15,"cache_read_input_tokens":80}`, string(res.Messages[2].TokenUsage))
 	assert.Equal(t, 45, res.Session.TotalOutputTokens)
 	assert.Equal(t, 200, res.Session.PeakContextTokens)
 
@@ -477,6 +478,7 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 	assert.Equal(t, "cb:req-3:m3:1", res.Messages[4].SourceUUID)
 	assert.Equal(t, 0, res.Messages[4].ContextTokens)
 	assert.False(t, res.Messages[4].HasContextTokens)
+	assert.False(t, res.Messages[4].HasOutputTokens)
 	assert.JSONEq(t, `{"cache_read_input_tokens":120}`, string(res.Messages[4].TokenUsage))
 
 	// Empty assistant group with cache-write usage kept on flush without inferring context.
