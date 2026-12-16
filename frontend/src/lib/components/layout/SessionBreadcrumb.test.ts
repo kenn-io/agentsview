@@ -1199,8 +1199,17 @@ describe("SessionBreadcrumb", () => {
     document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
     await tick();
     expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
-    pending.resolve({ openers: [] });
+    // An empty result looks like the pending state, so observe its use by the menu.
+    const readEmptyOpeners = vi.fn();
+    const emptyOpeners = new Proxy<typeof desktop[]>([], {
+      get(target, property, receiver) {
+        if (property === "some") readEmptyOpeners();
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    pending.resolve({ openers: emptyOpeners });
     await flushPromises();
+    expect(readEmptyOpeners).toHaveBeenCalled();
     expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
     await unmount(component);
   });
