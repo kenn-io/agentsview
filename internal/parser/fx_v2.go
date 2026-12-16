@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -296,24 +295,13 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	if usage != nil {
 		var totals fxUsageModel
 		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {
-			session.UsageEvents = append(session.UsageEvents, fxV2UsageEvent(totals, session, messages))
+			event := fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))
+			event.DedupKey += "|v2"
+			session.UsageEvents = append(session.UsageEvents, event)
 		}
 	}
 	session.TotalOutputTokens, session.HasTotalOutputTokens, _, _ = UsageEventTokenAggregate(session.UsageEvents)
 	return session, messages, nil
-}
-
-// fxV2UsageEvent attributes the v2 usage totals to the model of the last reply that names one.
-func fxV2UsageEvent(totals fxUsageModel, session *ParsedSession, messages []ParsedMessage) ParsedUsageEvent {
-	for _, message := range slices.Backward(messages) {
-		if totals.Model != "" {
-			break
-		}
-		totals.Model = message.Model
-	}
-	event := fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))
-	event.DedupKey += "|v2"
-	return event
 }
 
 func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error) {

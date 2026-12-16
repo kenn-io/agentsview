@@ -168,11 +168,13 @@ func TestFxV2LargeMessageBlob(t *testing.T) {
 }
 
 func TestFxV2UsageModel(t *testing.T) {
-	path := fxV2Log(t, fxV2Item(1, "assistant", `{"text":"First","provider_replay":{"source":{"model":"first"}}}`), fxV2Item(1, "assistant", `{"text":"Last","provider_replay":{"source":{"model":"last"}}}`), `{"v":1,"kind":"set","key":"usage","value":{"output_tokens":3}}`)
+	path := fxV2Log(t, fxV2Item(1, "assistant", `{"text":"First","provider_replay":{"source":{"model":"first"}}}`), fxV2Item(1, "assistant", `{"text":"Last","provider_replay":{"source":{"model":"last"}}}`), `{"v":1,"kind":"set","key":"usage","value":{"input_tokens":10,"output_tokens":3}}`)
 	session, _, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
 	require.Len(t, session.UsageEvents, 1)
-	assert.Equal(t, "last", session.UsageEvents[0].Model)
+	assert.Empty(t, session.UsageEvents[0].Model)
+	assert.Equal(t, 10, session.UsageEvents[0].InputTokens)
+	assert.Equal(t, 3, session.UsageEvents[0].OutputTokens)
 }
 
 func TestFxV2BlobsAndMovedFiles(t *testing.T) {
