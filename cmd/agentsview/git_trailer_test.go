@@ -291,6 +291,17 @@ func TestGitHookChosenBinary(t *testing.T) {
 	assert.Equal(t, "upgraded binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 }
 
+func TestGitHookBinaryFromPath(t *testing.T) {
+	f := newGitTrailerFixture(t)
+	out, err := f.run(t, "sh", "-c", "exec agentsview git-hook install")
+	require.NoError(t, err, out)
+	for _, name := range []string{"prepare-commit-msg", "commit-msg"} {
+		data, err := os.ReadFile(filepath.Join(f.repo, ".git", "hooks", name))
+		require.NoError(t, err)
+		assert.Contains(t, string(data), f.bin)
+	}
+}
+
 func TestGitHookUpgradeBinary(t *testing.T) {
 	f := newGitTrailerFixture(t)
 	hooks := filepath.Join(f.repo, ".git", "hooks")
@@ -309,23 +320,6 @@ func TestGitHookUpgradeBinary(t *testing.T) {
 	}
 	f.git(t, "commit", "--allow-empty", "-m", "upgraded hook")
 	assert.Equal(t, "upgraded hook\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
-}
-
-func TestGitHookDoesNotReplaceSymlink(t *testing.T) {
-	f := newGitTrailerFixture(t)
-	legacy := "#!/bin/sh\n" + legacyPrepareHook + "\n"
-	target := filepath.Join(filepath.Dir(f.repo), "shared-hook")
-	require.NoError(t, os.WriteFile(target, []byte(legacy), 0o755))
-	path := filepath.Join(f.repo, ".git", "hooks", "prepare-commit-msg")
-	require.NoError(t, os.Symlink(target, path))
-	out, err := f.run(t, f.bin, "git-hook", "install")
-	require.Error(t, err, out)
-	data, err := os.ReadFile(target)
-	require.NoError(t, err)
-	assert.Equal(t, legacy, string(data))
-	info, err := os.Lstat(path)
-	require.NoError(t, err)
-	assert.NotZero(t, info.Mode()&os.ModeSymlink)
 }
 
 func TestGitHookReinstall(t *testing.T) {
@@ -463,7 +457,6 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			before := hookFiles(t, hooks)
 			out, err := f.run(t, f.bin, "git-hook", "install")
 			require.Error(t, err)
-			assert.Contains(t, out, "If a hook already calls agentsview, replace that call instead of adding another.")
 			assert.Equal(t, before, hookFiles(t, hooks), "install must not write half of the pair")
 			steps := hookInstructions(t, out)
 			if tt.steps > 0 {
@@ -478,6 +471,10 @@ func TestGitHookInstallInstructions(t *testing.T) {
 				case "add":
 					data, err := os.ReadFile(step.path)
 					require.NoError(t, err)
+					if strings.Contains(string(data), legacyPrepareHook) {
+						require.NoError(t, os.WriteFile(step.path, []byte(strings.Replace(string(data), legacyPrepareHook, step.text, 1)), 0o755))
+						continue
+					}
 					first, rest, _ := strings.Cut(string(data), "\n")
 					require.NoError(t, os.WriteFile(step.path, []byte(first+"\n"+step.text+"\n"+rest), 0o755))
 				case "append":
