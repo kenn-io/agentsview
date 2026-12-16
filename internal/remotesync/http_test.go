@@ -2075,6 +2075,9 @@ func TestHTTPPartialImportRecordsSuccess(t *testing.T) {
 	database, hs := newMirrorSync(t, remote, dataDir)
 	_, err := hs.Run(t.Context())
 	require.NoError(t, err)
+	oldSync := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, oldSync, ""))
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, oldSync, "previous failure"))
 
 	remote.writeSession(t, "new.jsonl", base.Add(time.Second), "new")
 	broken := filepath.Join(sessions, "broken.json")
@@ -2090,7 +2093,9 @@ func TestHTTPPartialImportRecordsSuccess(t *testing.T) {
 	assert.Contains(t, strings.Join(details, "\n"), "Synced 1 sessions from devbox (0 unchanged, 0 error-suppressed, 1 files skipped)")
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
-	assert.NotEmpty(t, statuses[hs.Host].LastSync)
+	lastSync, err := time.Parse(time.RFC3339, statuses[hs.Host].LastSync)
+	require.NoError(t, err)
+	assert.True(t, lastSync.After(oldSync))
 	assert.Empty(t, statuses[hs.Host].LastError)
 }
 
