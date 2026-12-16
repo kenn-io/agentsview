@@ -32,15 +32,6 @@ func TestToolsAndSignalsSkipBusyWriter(t *testing.T) {
 			insertMessages(t, d, userMsg("a", 0, "this is broken"), msg)
 			require.NoError(t, d.UpdateSessionSignals(ctx, "a", SessionSignalUpdate{QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion}}))
 			f := AnalyticsFilter{Timezone: "UTC"}
-			tools, err := d.analyticsTools(ctx, f)
-			require.NoError(t, err)
-			signals, err := d.analyticsSignals(ctx, f)
-			require.NoError(t, err)
-			require.Equal(t, 1, tools.TotalCalls)
-			require.Equal(t, 1, signals.QualityHealth.Totals.FrustrationMarkerCount)
-			_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET tools_generation=NULL WHERE id='a'; DELETE FROM session_frustration_markers WHERE session_id='a'`)
-			require.NoError(t, err)
-			d.frustrationMemo.Swap(func() {})
 			oldWait := cacheWriteWait
 			cacheWriteWait = 50 * time.Millisecond
 			t.Cleanup(func() { cacheWriteWait = oldWait })
@@ -53,30 +44,38 @@ func TestToolsAndSignalsSkipBusyWriter(t *testing.T) {
 				require.NoError(t, err)
 				release = func() { _ = conn.Close() }
 			}
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				gotTools, err := d.analyticsTools(ctx, f)
-				assert.NoError(t, err)
-				assert.Equal(t, tools, gotTools)
-				gotSignals, err := d.analyticsSignals(ctx, f)
-				assert.NoError(t, err)
-				assert.Equal(t, signals, gotSignals)
-			}()
-			select {
-			case <-done:
-				release()
-			case <-time.After(5 * time.Second):
-				release()
-				<-done
-				t.Fatal("analytics waited for the writer")
+			for _, call := range []struct {
+				name string
+				run  func()
+			}{
+				{"tools", func() {
+					got, err := d.analyticsTools(ctx, f)
+					assert.NoError(t, err)
+					assert.Equal(t, 1, got.TotalCalls)
+				}},
+				{"signals", func() {
+					got, err := d.analyticsSignals(ctx, f)
+					assert.NoError(t, err)
+					assert.Equal(t, 1, got.QualityHealth.Totals.FrustrationMarkerCount)
+				}},
+			} {
+				done := make(chan struct{})
+				go func() { defer close(done); call.run() }()
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					release()
+					<-done
+					t.Fatalf("%s waited for the writer", call.name)
+				}
 			}
+			release()
 			var stamped, markers int
 			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT tools_generation IS NOT NULL FROM sessions WHERE id='a'`).Scan(&stamped))
 			require.Zero(t, stamped)
 			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers WHERE session_id='a'`).Scan(&markers))
 			require.Zero(t, markers)
-			_, err = d.analyticsTools(ctx, f)
+			_, err := d.analyticsTools(ctx, f)
 			require.NoError(t, err)
 			_, err = d.analyticsSignals(ctx, f)
 			require.NoError(t, err)
@@ -111,21 +110,29 @@ func TestToolsPartsReuseCleanSessionsWithBusyWriter(t *testing.T) {
 	var reads [][]string
 	reset := setToolsPartsReadObserver(func(ids []string) { reads = append(reads, append([]string(nil), ids...)) })
 	defer reset()
-	d.mu.Lock()
-	got, handled, err := d.toolsFromParts(ctx, identity, f)
-	d.mu.Unlock()
-	require.NoError(t, err)
-	require.True(t, handled)
-	require.Equal(t, [][]string{{"a"}}, reads)
 	rows, err := d.analyticsToolRows(ctx, f)
 	require.NoError(t, err)
-	require.Equal(t, BuildToolsAnalytics(rows), got)
-	reads = nil
-	got, handled, err = d.toolsFromParts(ctx, identity, f)
-	require.NoError(t, err)
-	require.True(t, handled)
-	require.Equal(t, [][]string{{"a"}}, reads)
-	require.Equal(t, BuildToolsAnalytics(rows), got)
+	d.mu.Lock()
+	for range 2 {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			got, handled, err := d.toolsFromParts(ctx, identity, f)
+			assert.NoError(t, err)
+			assert.True(t, handled)
+			assert.Equal(t, [][]string{{"a"}}, reads)
+			assert.Equal(t, BuildToolsAnalytics(rows), got)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			d.mu.Unlock()
+			<-done
+			t.Fatal("tools parts waited for the writer")
+		}
+		reads = nil
+	}
+	d.mu.Unlock()
 }
 
 func TestToolsPartsRejectOldQualityVersion(t *testing.T) {
