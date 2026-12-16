@@ -5048,3 +5048,75 @@ func setHTTPSourceToken(t *testing.T, hs *RemoteSync, token string) {
 	source.Token = token
 	hs.Source = source
 }
+
+func TestHTTPDeltaTitleUpdateAndCorruptFileReturnsError(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	cliRoot := filepath.Join(remote.dir, "instance-a", "antigravity-acp")
+	conversations := filepath.Join(cliRoot, "conversations")
+	require.NoError(t, os.MkdirAll(conversations, 0o700))
+	conn, err := sql.Open("sqlite3", filepath.Join(conversations, dbtest.AntigravityTitleID+".db"))
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)")
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	dbtest.WriteAntigravityTitleTranscript(t, cliRoot, "hello")
+	dbtest.SetAntigravityTitle(t, cliRoot, "Original title")
+	qwenDir := filepath.Join(filepath.Dir(remote.dir), "qwen")
+	sessions := filepath.Join(qwenDir, "default", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0o755))
+	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentAntigravityCLI: {cliRoot}, parser.AgentQwenPaw: {qwenDir}}
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	_, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	lastSync := statuses[hs.Host].LastSync
+
+	dbtest.SetAntigravityTitle(t, cliRoot, "Renamed title")
+	require.NoError(t, os.WriteFile(filepath.Join(sessions, "broken.json"), []byte("{broken"), 0o600))
+	stats, err := hs.Run(t.Context())
+	require.Error(t, err)
+	assert.Equal(t, 1, stats.SessionsSynced)
+	assert.Equal(t, 1, stats.Failed)
+	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
+	session, err := database.GetSessionFull(t.Context(), "devbox~antigravity-cli:"+dbtest.AntigravityTitleID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, new("Renamed title"), session.SessionName)
+	statuses, err = database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, lastSync, statuses[hs.Host].LastSync)
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
+}
+
+func TestHTTPDeltaCacheCleanupFailureRecordsError(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	remote := newMirrorTestRemote(t)
+	hermesDir := filepath.Join(filepath.Dir(remote.dir), "hermes", "sessions")
+	require.NoError(t, os.MkdirAll(hermesDir, 0o755))
+	writeHermesImportStateDB(t, filepath.Join(filepath.Dir(hermesDir), "state.db"))
+	require.NoError(t, os.WriteFile(filepath.Join(hermesDir, "initial.jsonl"), []byte(`{"role":"user","content":"initial","timestamp":"2026-05-14T14:00:10Z"}`+"\n"), 0o600))
+	qwenDir := filepath.Join(filepath.Dir(remote.dir), "qwen")
+	sessions := filepath.Join(qwenDir, "default", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0o755))
+	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentHermes: {hermesDir}, parser.AgentQwenPaw: {qwenDir}}
+	remote.targets.ProviderExtraFiles = map[parser.AgentType][]string{parser.AgentHermes: {filepath.Join(filepath.Dir(hermesDir), "state.db")}}
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	_, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	lastSync := statuses[hs.Host].LastSync
+	require.NoError(t, os.WriteFile(filepath.Join(hermesDir, "standalone.jsonl"), []byte(`{"role":"user","content":"hello","timestamp":"2026-05-14T14:00:10Z"}`+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(sessions, "broken.json"), []byte("{broken"), 0o600))
+	sentinel := errors.New("cache cleanup failed")
+	stats, err := hs.Run(parser.WithDiscoveryDiskMapCleanupError(t.Context(), sentinel))
+	require.ErrorIs(t, err, sentinel)
+	assert.Positive(t, stats.SessionsSynced)
+	assert.Positive(t, stats.Failed)
+	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
+	statuses, err = database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, lastSync, statuses[hs.Host].LastSync)
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
+}
