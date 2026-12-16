@@ -159,9 +159,10 @@ run starts cold.
 
 ## Frontend
 
-- The embedded Svelte frontend runs Vite+ and Playwright under Bun. Use
-  `bun run test` so Vitest workers start in the time zone used by the daylight
-  saving tests. Read `frontend/AGENTS.md` before working in that directory.
+- Bun installs dependencies and builds the embedded Svelte frontend. Run
+  `make test-frontend` for Vitest through Vite+ and `make e2e` for Playwright.
+  Both test runners use Node.js (26.12.1 in CI). Read `frontend/AGENTS.md`
+  before working in that directory.
 - `@kenn-io/kit-ui` is a public git dependency pinned to a commit in
   `frontend/package.json`.
 - Use `bun install --frozen-lockfile` in `frontend/` and `desktop/`. Both

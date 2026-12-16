@@ -86,9 +86,9 @@ type SessionService interface {
 	CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error)
 	// ChildSessions lists the sub-agent and fork sessions whose parent is id.
 	ChildSessions(ctx context.Context, id string) ([]db.Session, error)
-	// RecentEdits pages edited files, newest edit first, with the sessions
-	// whose Edit/Write tool calls touched each file.
-	RecentEdits(ctx context.Context, f RecentEditsFilter) (*db.RecentEditsResult, error)
+	// RecentFileActivity pages paths by their latest matching tool call
+	// and includes the sessions that made those calls.
+	RecentFileActivity(ctx context.Context, f RecentFileActivityFilter) (*db.RecentFileActivityResult, error)
 	Sync(ctx context.Context, in SyncInput) (*SessionDetail, error)
 	Watch(ctx context.Context, id string) (<-chan Event, error)
 	Stats(ctx context.Context, f StatsFilter) (*SessionStats, error)
@@ -464,6 +464,9 @@ const UsageBranchBreakdownsAPIVersion = 68
 // UsageHourlyAPIVersion is the first daemon API that serves /api/v1/usage/hourly.
 const UsageHourlyAPIVersion = 75
 
+// FileActivityAPIVersion introduces the shared response fields for reads and edits.
+const FileActivityAPIVersion = 77
+
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46
 
@@ -611,17 +614,18 @@ type ToolCall struct {
 	ResultLength      int    `json:"result_length"`
 }
 
-// RecentEditsFilter parameterises RecentEdits. Search matches a
-// case-insensitive file path substring; Limit counts files, not edits.
-type RecentEditsFilter struct {
-	Project string
-	Search  string
-	Limit   int
-	Offset  int
+// RecentFileActivityFilter selects calls by project and category.
+// Search matches a case-insensitive path substring. Limit counts files.
+type RecentFileActivityFilter struct {
+	Project  string
+	Search   string
+	Category string // exact tool category; empty selects Edit and Write
+	Limit    int
+	Offset   int
 }
 
-// recentEditsPerFile matches the inline edit cap of GET /api/v1/recent-edits.
-const recentEditsPerFile = 20
+// recentCallsPerFile matches the inline call cap of GET /api/v1/recent-edits.
+const recentCallsPerFile = 20
 
 // ToolCallList mirrors {tool_calls, count}.
 type ToolCallList struct {

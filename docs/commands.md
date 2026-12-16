@@ -2445,7 +2445,9 @@ repositories that share a project name separate. Version 5 also accepts
 repeatable `--project-key` filters and a `--bucket` duration such as `1m`,
 `5m`, or `15m`, which must be a positive whole-minute divisor of one hour;
 version 3 rejects both options. Versions 1, 2, and 4 are no longer available.
-For schema 9 exports, repeat `--mark-start-folder PATH` with `--by-machine` to mark projects whose contributing work started in the specified local folders and was charged to its own project. Paths must match exactly, including case and trailing slashes. The folders change hour and day digests, so pass the same ones to `hour`, `day`, and `digest`.
+For schema 10, use `--by-machine` to attribute joint cells to sessions.
+
+For schema 9 or 10 exports, repeat `--mark-start-folder PATH` with `--by-machine` to mark projects whose contributing work started in the specified local folders and was charged to its own project. Paths must match exactly, including case and trailing slashes. The folders change hour and day digests, so pass the same ones to `hour`, `day`, and `digest`.
 Start-folder evidence currently comes from Claude Code and Codex sessions. Projects with contributions from other agents or sessions without stored start folders, including older sessions awaiting reparse, remain unmarked.
 Validate your chosen `schema_version` and content digest before accepting a
 document, and refresh saved digests whenever you change versions.

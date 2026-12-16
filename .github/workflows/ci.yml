@@ -127,7 +127,7 @@ jobs:
           owner: "true"
           extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -187,6 +187,10 @@ jobs:
         with:
           bun-version: "1.4.5"
 
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "26.12.1"
+
       - uses: actions/setup-go@v7.0.0
         with:
           go-version-file: go.mod
@@ -197,7 +201,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -247,7 +251,7 @@ jobs:
         working-directory: frontend
 
       - name: Run frontend tests
-        run: bun run test --retry=2 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-results/vitest/frontend.json
+        run: node --run test -- --retry=2 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-results/vitest/frontend.json
         working-directory: frontend
 
       - name: Upload Vitest frontend report
@@ -277,7 +281,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.3
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Install documentation dependencies
         run: kit-retry 3 5 uv sync --project docs --frozen
@@ -362,7 +366,7 @@ jobs:
           group: test-${{ runner.os }}-${{ runner.arch }}
           owner: &test-cache-owner ${{ (runner.os == 'Windows' && matrix.testSet != 'lint') || (runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'macOS' && matrix.testSet == 'cli') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -799,7 +803,7 @@ jobs:
           install: mingw-w64-x86_64-gcc
           path-type: inherit
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Restore pricing snapshot
         shell: bash
@@ -1004,7 +1008,7 @@ jobs:
           group: race-linux
           owner: &race-cache-owner ${{ matrix.testSet == 'other' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -1086,7 +1090,7 @@ jobs:
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
           New-Item -ItemType File -Force "desktop/src-tauri/binaries/agentsview-$hostTriple.exe" | Out-Null
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Fetch Windows desktop Rust dependencies
         shell: bash
@@ -1164,7 +1168,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
@@ -1334,7 +1338,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -1345,6 +1349,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: "1.4.5"
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "26.12.1"
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 bun install --frozen-lockfile
@@ -1410,17 +1418,16 @@ jobs:
         id: browser_server
         timeout-minutes: 10
         run: |
-          version=$(bun -p 'require("./node_modules/@playwright/test/package.json").version')
+          version=$(node -p 'require("./node_modules/@playwright/test/package.json").version')
           image="mcr.microsoft.com/playwright:v$version-noble"
           if ! kit-retry 3 5 docker pull "$image"; then
             echo "::error::Could not pull $image. Microsoft may not have published the image for this @playwright/test version yet."
             exit 1
           fi
           cid=$(docker run -d --name playwright-browser-server --init --ipc=host --network host \
-            -v "$(command -v bun):/usr/local/bin/bun:ro" \
             -v "$PWD:$PWD:ro" -w "$PWD" \
             "$image" \
-            bun node_modules/@playwright/test/cli.js run-server \
+            node node_modules/@playwright/test/cli.js run-server \
             --port 3000 --host 127.0.0.1 --unsafe)
           # workflowretry: allow Poll the local service for readiness.
           until curl -s http://127.0.0.1:3000/; do
@@ -1432,7 +1439,7 @@ jobs:
       # Upload each JSON report before the next Playwright run clears
       # test-results/.
       - name: Run E2E tests
-        run: bun run e2e --reporter=list,json --project=${{ matrix.browser }}
+        run: node --run e2e -- --reporter=list,json --project=${{ matrix.browser }}
         working-directory: frontend
         env:
           E2E_PREBUILT_FIXTURE: /tmp/testfixture

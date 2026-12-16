@@ -27,6 +27,50 @@ func TestWarmDaemonOpenSkipsSettledMaintenance(t *testing.T) {
 	require.NoError(t, daemon.Close())
 }
 
+func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	path := d.Path()
+	seedSessionWithMessage(t, d, "archive")
+	w := d.getWriter()
+	_, err := w.Exec(ctx, `INSERT INTO tool_calls
+		(message_id, session_id, tool_name, category, input_json, call_index)
+		SELECT id, session_id, 'list_directory', 'Read', '{"dir_path":"src"}', 0 FROM messages`)
+	require.NoError(t, err)
+	needed, err := d.deferredMaintenanceNeededLocked(ctx, w)
+	require.NoError(t, err)
+	require.False(t, needed)
+	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
+	require.True(t, daemon.DeferredMaintenancePending())
+	var oldMarkers int
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx,
+		`SELECT count(*) FROM stats WHERE key IN (?, ?) AND value = 1`,
+		deferredMaintenanceStatsKey, toolCallFieldBackfillStatsKey).Scan(&oldMarkers))
+	require.Equal(t, 2, oldMarkers)
+	const state = `SELECT t.file_path, s.sync_marker, (SELECT value FROM stats WHERE key = ?)
+		FROM tool_calls t JOIN sessions s ON s.id = t.session_id`
+	var file sql.NullString
+	var marker, after string
+	var done sql.NullInt64
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, state, toolCallReadFilePathBackfillStatsKey).Scan(&file, &marker, &done))
+	assert.False(t, file.Valid)
+	assert.False(t, done.Valid)
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	require.NoError(t, daemon.getReader().QueryRowContext(ctx, state, toolCallReadFilePathBackfillStatsKey).Scan(&file, &after, &done))
+	assert.Equal(t, "src", file.String)
+	assert.Greater(t, after, marker)
+	assert.Equal(t, int64(1), done.Int64)
+	needed, err = daemon.deferredMaintenanceNeededLocked(ctx, daemon.getWriter())
+	require.NoError(t, err)
+	assert.False(t, needed)
+}
+
 func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 	for _, signal := range []string{
 		conversationVisibleBackfillPendingKey,

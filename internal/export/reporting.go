@@ -31,6 +31,8 @@ const (
 	ReportingTouchSchemaVersion = 8
 	// ReportingStartFolderSchemaVersion adds optional start folder attribution.
 	ReportingStartFolderSchemaVersion = 9
+	// ReportingSessionSchemaVersion adds session attribution to joint cells.
+	ReportingSessionSchemaVersion = 10
 )
 
 // IsSupportedReportingSchemaVersion reports whether reporting exports can
@@ -56,7 +58,12 @@ func IsCursorReportingSchema(version int) bool {
 
 // IsTouchReportingSchema reports whether the schema attributes touched repositories.
 func IsTouchReportingSchema(version int) bool {
-	return version == ReportingTouchSchemaVersion || version == ReportingStartFolderSchemaVersion
+	return version == ReportingTouchSchemaVersion || version == ReportingStartFolderSchemaVersion || IsSessionReportingSchema(version)
+}
+
+// IsSessionReportingSchema reports whether joint cells identify sessions.
+func IsSessionReportingSchema(version int) bool {
+	return version == ReportingSessionSchemaVersion
 }
 
 // ReportingCursorEvent identifies one Cursor billing event across archives.
@@ -496,8 +503,8 @@ func validateReportingBuckets(
 
 // ValidateReportingStartFolders checks the start folder attribution options.
 func ValidateReportingStartFolders(schema int, byMachine bool, folders []string) error {
-	if len(folders) > 0 && (schema != ReportingStartFolderSchemaVersion || !byMachine) {
-		return errors.New("--mark-start-folder requires --schema-version 9 and --by-machine")
+	if len(folders) > 0 && (schema != ReportingStartFolderSchemaVersion && !IsSessionReportingSchema(schema) || !byMachine) {
+		return errors.New("--mark-start-folder requires --schema-version 9 or 10 and --by-machine")
 	}
 	for _, folder := range folders {
 		if folder == "" || !utf8.ValidString(folder) {

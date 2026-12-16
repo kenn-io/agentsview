@@ -645,15 +645,16 @@ func (b *directBackend) ChildSessions(
 	return children, nil
 }
 
-func (b *directBackend) RecentEdits(
-	ctx context.Context, f RecentEditsFilter,
-) (*db.RecentEditsResult, error) {
-	res, err := b.db.RecentEdits(ctx, db.RecentEditsParams{
+func (b *directBackend) RecentFileActivity(
+	ctx context.Context, f RecentFileActivityFilter,
+) (*db.RecentFileActivityResult, error) {
+	res, err := b.db.RecentFileActivity(ctx, db.RecentFileActivityParams{
 		Project:         f.Project,
 		Search:          f.Search,
+		Category:        f.Category,
 		Limit:           f.Limit,
 		Offset:          f.Offset,
-		MaxEditsPerFile: recentEditsPerFile,
+		MaxCallsPerFile: recentCallsPerFile,
 	})
 	if err != nil {
 		return nil, err

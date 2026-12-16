@@ -356,7 +356,7 @@ func perHourPairingReportingHoursFromSource(
 		}
 		if schemaVersion == export.ReportingJointSchemaVersion {
 			hour.BucketSeconds = int(bucket / time.Second)
-			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, usage, sessionByID, projects, references, projectKeys, nil)
+			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, usage, sessionByID, projects, references, projectKeys, nil, false)
 			if err != nil {
 				return nil, err
 			}

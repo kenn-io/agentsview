@@ -77,7 +77,7 @@ for project facts, setup, and commands.
 - **Lint, hooks, and docs**: `make lint` (`golangci-lint`, `kennlint`,
   `nilaway`), `make docs-check`, `prek run` (pre-commit: lint config/SQL
   checks and `mdformat`), and `prek run --stage pre-push`.
-- **Frontend**: `bun run --cwd frontend test`, `bun run --cwd frontend check`,
+- **Frontend**: `make test-frontend` (Node.js), `bun run --cwd frontend check`,
   and `bun run --cwd frontend check:vp`.
 - Run relevant checks before committing when practical; state in handoff any
   check that could not run. Preserve observable behavior and update

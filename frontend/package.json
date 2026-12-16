@@ -4,24 +4,24 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vp dev",
-    "build": "vp build",
-    "i18n:compile": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy localStorage preferredLanguage baseLocale --emit-ts-declarations --silent",
+    "dev": "bun --bun vp dev",
+    "build": "bun --bun vp build",
+    "i18n:compile": "bun --bun paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy localStorage preferredLanguage baseLocale --emit-ts-declarations --silent",
     "generate:api": "bun scripts/generate-api-client.mjs",
     "check:api": "bun scripts/generate-api-client.mjs --check",
     "check:api:if-available": "bun scripts/generate-api-client.mjs --check-if-go-available",
-    "preview": "vp preview",
+    "preview": "bun --bun vp preview",
     "precheck": "bun run i18n:compile && bun run check:api:if-available",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
-    "check:kit-ui": "kit-ui-check src",
-    "fmt": "vp fmt",
+    "check": "bun --bun svelte-check --tsconfig ./tsconfig.json",
+    "check:kit-ui": "bun --bun kit-ui-check src",
+    "fmt": "bun --bun vp fmt",
     "precheck:vp": "bun run i18n:compile",
-    "check:vp": "vp check",
-    "test": "TZ=America/New_York vp test run",
+    "check:vp": "bun --bun vp check",
+    "test": "vp test run",
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#5f7263676681bb6bb85eac0df67f85ee53430163",
+    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#1770e933f8e2facdcabe6fd0fd3f728487518239",
     "@lucide/svelte": "1.64.0",
     "@tanstack/virtual-core": "3.19.9",
     "d3-hierarchy": "3.1.2",
@@ -65,7 +65,8 @@
     "vitest": "$vitest"
   },
   "engines": {
-    "bun": "1.4.5"
+    "bun": "1.4.5",
+    "node": "^24.22.1 || >=26.12.1"
   },
   "packageManager": "bun@1.4.5"
 }

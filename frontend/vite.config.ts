@@ -314,7 +314,6 @@ export default defineConfig(({ command }) => {
       },
     },
     test: {
-      pool: "threads",
       environment: "jsdom",
       exclude: ["e2e/**", "node_modules/**"],
       setupFiles: ["./src/vitest-setup.ts"],

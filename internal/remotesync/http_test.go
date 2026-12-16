@@ -2063,6 +2063,95 @@ func TestHTTPExplicitFullReparsesUnchangedStreamingProvider(t *testing.T) {
 	assert.Zero(t, full.Failed)
 }
 
+func TestHTTPPartialImportRecordsSuccess(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	base := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
+	remote.writeSession(t, "initial.jsonl", base, "initial")
+	qwenDir := filepath.Join(filepath.Dir(remote.dir), "qwen")
+	sessions := filepath.Join(qwenDir, "default", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0o755))
+	remote.targets.Dirs[parser.AgentQwenPaw] = []string{qwenDir}
+	dataDir := t.TempDir()
+	database, hs := newMirrorSync(t, remote, dataDir)
+	_, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	oldSync := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, oldSync, ""))
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, oldSync, "previous failure"))
+
+	remote.writeSession(t, "new.jsonl", base.Add(time.Second), "new")
+	broken := filepath.Join(sessions, "broken.json")
+	require.NoError(t, os.WriteFile(broken, []byte("{not valid json"), 0o644))
+	var details []string
+	hs.Progress = func(p syncpkg.Progress) {
+		if p.Detail != "" {
+			details = append(details, p.Detail)
+		}
+	}
+	_, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(details, "\n"), "Synced 1 sessions from devbox (0 unchanged, 0 error-suppressed, 1 files skipped)")
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	lastSync, err := time.Parse(time.RFC3339, statuses[hs.Host].LastSync)
+	require.NoError(t, err)
+	assert.True(t, lastSync.After(oldSync))
+	assert.Empty(t, statuses[hs.Host].LastError)
+}
+
+func TestHTTPPartialImportAppliesOriginMetadata(t *testing.T) {
+	for _, mode := range []string{"mirror", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			remote := newMirrorTestRemote(t)
+			base := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
+			remote.writeSession(t, "initial.jsonl", base, "initial")
+			qwenDir := filepath.Join(filepath.Dir(remote.dir), "qwen")
+			sessions := filepath.Join(qwenDir, "default", "sessions")
+			require.NoError(t, os.MkdirAll(sessions, 0o755))
+			remote.targets.Dirs[parser.AgentQwenPaw] = []string{qwenDir}
+			dataDir := t.TempDir()
+			if mode == "legacy" {
+				dataDir = ""
+			}
+			database, hs := newMirrorSync(t, remote, dataDir)
+			_, err := hs.Run(t.Context())
+			require.NoError(t, err)
+			broken := filepath.Join(sessions, "broken.json")
+			require.NoError(t, os.WriteFile(broken, []byte("{broken"), 0o644))
+			metadata := &OriginMetadataResponse{
+				Available: true, DatabaseID: "source", Revision: 42,
+				Sessions: []db.RemoteOriginSessionIdentity{{SessionID: "initial", Project: "corrected", RepositoryPath: "/work/corrected"}},
+			}
+			for i := range 2 {
+				remote.writeSession(t, fmt.Sprintf("new-%d.jsonl", i), base.Add(time.Duration(i+1)*time.Second), "new")
+				prepared, err := hs.Prepare(t.Context())
+				require.NoError(t, err)
+				prepared.originMetadata = metadata
+				stats, err := prepared.ImportActive(t.Context())
+				require.NoError(t, err)
+				assert.Positive(t, stats.Failed)
+				require.NoError(t, prepared.Close())
+				session, err := database.GetSession(t.Context(), "devbox~initial")
+				require.NoError(t, err)
+				assert.Equal(t, "corrected", session.Project)
+				cursor, err := database.LoadRemoteOriginMetadataCursor(t.Context(), hs.Host)
+				require.NoError(t, err)
+				assert.Zero(t, cursor.Revision)
+			}
+			require.NoError(t, os.Remove(broken))
+			prepared, err := hs.Prepare(t.Context())
+			require.NoError(t, err)
+			prepared.originMetadata = metadata
+			_, err = prepared.ImportActive(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, prepared.Close())
+			cursor, err := database.LoadRemoteOriginMetadataCursor(t.Context(), hs.Host)
+			require.NoError(t, err)
+			assert.EqualValues(t, 42, cursor.Revision)
+		})
+	}
+}
+
 func TestHTTPFullImportFailureReturnsErrorAndRetainsJournal(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	warpDir := filepath.Join(filepath.Dir(remote.dir), "warp")
@@ -4981,4 +5070,43 @@ func setHTTPSourceToken(t *testing.T, hs *RemoteSync, token string) {
 	require.True(t, ok, "expected an HTTP source")
 	source.Token = token
 	hs.Source = source
+}
+
+func TestHTTPDeltaTitleUpdateAndCorruptFileReturnsError(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	cliRoot := filepath.Join(remote.dir, "instance-a", "antigravity-acp")
+	conversations := filepath.Join(cliRoot, "conversations")
+	require.NoError(t, os.MkdirAll(conversations, 0o700))
+	conn, err := sql.Open("sqlite3", filepath.Join(conversations, dbtest.AntigravityTitleID+".db"))
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)")
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	dbtest.WriteAntigravityTitleTranscript(t, cliRoot, "hello")
+	dbtest.SetAntigravityTitle(t, cliRoot, "Original title")
+	qwenDir := filepath.Join(filepath.Dir(remote.dir), "qwen")
+	sessions := filepath.Join(qwenDir, "default", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0o755))
+	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentAntigravityCLI: {cliRoot}, parser.AgentQwenPaw: {qwenDir}}
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	_, err = hs.Run(t.Context())
+	require.NoError(t, err)
+	oldSync := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, oldSync, ""))
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, oldSync, "previous failure"))
+
+	dbtest.SetAntigravityTitle(t, cliRoot, "Renamed title")
+	require.NoError(t, os.WriteFile(filepath.Join(sessions, "broken.json"), []byte("{broken"), 0o600))
+	stats, err := hs.Run(t.Context())
+	require.Error(t, err)
+	assert.Equal(t, 1, stats.Failed)
+	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
+	session, err := database.GetSessionFull(t.Context(), "devbox~antigravity-cli:"+dbtest.AntigravityTitleID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, new("Renamed title"), session.SessionName)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, oldSync.Format(time.RFC3339), statuses[hs.Host].LastSync)
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
 }

@@ -376,7 +376,7 @@ GO_TEST_P_FLAG := $(if $(GO_TEST_P),-p $(GO_TEST_P),)
 
 .PHONY: test-frontend
 test-frontend:
-	cd frontend && bun run test $(TEST_ARGS)
+	cd frontend && node --run test -- $(TEST_ARGS)
 
 # Run the cacheable unit/integration suite. The external-service lanes below
 # intentionally retain `-count=1` because they require fresh state.
@@ -406,7 +406,7 @@ test-tool-substring-upgrade: pricing-snapshot ensure-embed-dir
 .PHONY: test-scoped-upgrade-frontend
 test-scoped-upgrade-frontend:
 	cd frontend && bun run check
-	cd frontend && bun run test src/lib/components/layout/StatusBar.test.ts src/lib/stores/sync.test.ts
+	cd frontend && node --run test -- src/lib/components/layout/StatusBar.test.ts src/lib/stores/sync.test.ts
 
 .PHONY: test-cursor-account-reporting
 test-cursor-account-reporting: pricing-snapshot ensure-embed-dir
@@ -607,7 +607,7 @@ PROJECT_MAPPING_WORKSPACE_E2E_ENABLED ?= $(if $(E2E_PREBUILT_SERVER),,true)
 e2e: pricing-snapshot ensure-embed-dir
 	cd frontend && \
 		PROJECT_MAPPING_WORKSPACE_E2E_ENABLED="$(PROJECT_MAPPING_WORKSPACE_E2E_ENABLED)" \
-		bun run e2e $(E2E_ARGS)
+		node --run e2e -- $(E2E_ARGS)
 
 # Run the opt-in native-client conversation-memory release gate. This uses the
 # caller's authenticated Claude Code and Codex installations and writes traces

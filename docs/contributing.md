@@ -114,7 +114,8 @@ make docs-check
 ```
 
 For Go changes, run `go fmt ./...` and `make vet`. For frontend changes, run
-`bun run test`, `bun run check`, and `bun run check:vp` from `frontend/`.
+`node --run test`, `bun run check`, and `bun run check:vp` from `frontend/`.
+Bun installs dependencies. Vitest and Playwright run on Node.js (26.12.1 in CI).
 `bun run check:vp` checks formatting, lint, and TypeScript types; lint warnings
 do not fail it. `bun run fmt` fixes formatting. `bun run check` and
 `bun run check:vp` compile translations before they run, and the dev server,

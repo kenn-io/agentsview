@@ -11,7 +11,11 @@
   import { MediaQuery } from "svelte/reactivity";
   import { PencilIcon, RefreshCwIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
-  import { RecentEditsService } from "../../api/generated/index";
+  import {
+    RecentFileActivityService,
+    type DbFileActivity,
+    type DbFileToolCall,
+  } from "../../api/generated/index";
   import { isAbortError } from "../../api/runtime.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
@@ -26,28 +30,8 @@
   import { LatestRead } from "../../utils/latest-read.js";
   import { loadColumnWidths, saveColumnWidths } from "./columnWidths.js";
 
-  interface Edit {
-    session_id: string;
-    ordinal: number;
-    call_index: number;
-    tool_use_id?: string;
-    tool_name: string;
-    category: string;
-    timestamp?: string;
-  }
-
-  interface FileRow {
-    project: string;
-    file_path: string;
-    edit_count: number;
-    last_edited_at?: string;
-    last_session_id: string;
-    edits: Edit[];
-    edits_truncated: boolean;
-  }
-
   const PAGE = 50;
-  let files = $state<FileRow[]>([]);
+  let files = $state<DbFileActivity[]>([]);
   let hasMore = $state(false);
   let loadError: string | null = $state(null);
   let loading = $state(true);
@@ -104,8 +88,8 @@
   }
 
   type ListRow =
-    | { kind: "file"; file: FileRow }
-    | { kind: "edits"; file: FileRow };
+    | { kind: "file"; file: DbFileActivity }
+    | { kind: "edits"; file: DbFileActivity };
 
   // An expanded file's edits render as a full-width row right below it.
   const rows = $derived(
@@ -126,7 +110,7 @@
       : "";
   }
 
-  function key(f: FileRow) {
+  function key(f: DbFileActivity) {
     return JSON.stringify([f.project, f.file_path]);
   }
 
@@ -150,7 +134,7 @@
       files = [];
     }
     try {
-      const res = (await RecentEditsService.getApiV1RecentEdits({
+      const res = (await RecentFileActivityService.getApiV1RecentEdits({
           limit: PAGE,
           offset: requestOffset,
           project,
@@ -172,7 +156,7 @@
     }
   }
 
-  function toggle(f: FileRow) {
+  function toggle(f: DbFileActivity) {
     const k = key(f);
     const next = new Set(expanded);
     if (next.has(k)) {
@@ -183,7 +167,7 @@
     expanded = next;
   }
 
-  function jump(e: Edit) {
+  function jump(e: DbFileToolCall) {
     ui.scrollToOrdinal(e.ordinal, e.session_id);
     router.navigateToSession(e.session_id);
   }
@@ -345,10 +329,10 @@
                   aria-expanded={open}
                 >{shortPath(f.file_path)}</button>
               </td>
-              <td class="re-num"><span class="re-count">{formatCount(f.edit_count)}</span></td>
+              <td class="re-num"><span class="re-count">{formatCount(f.call_count)}</span></td>
               <td class="re-num">
-                {#if f.last_edited_at}
-                  <span class="re-time">{formatRelativeTime(f.last_edited_at)}</span>
+                {#if f.last_activity_at}
+                  <span class="re-time">{formatRelativeTime(f.last_activity_at)}</span>
                 {/if}
               </td>
             </tr>
@@ -356,7 +340,7 @@
             <tr class="re-edits-row">
               <td colspan={columns.length}>
                 <div class="re-edits">
-                  {#each f.edits as e}
+                  {#each f.calls as e}
                     <button class="re-edit" onclick={() => jump(e)}>
                       <span class="re-edit-tool">{e.tool_name}</span>
                       <span class="re-edit-session">{e.session_id}</span>
@@ -367,11 +351,11 @@
                       {/if}
                     </button>
                   {/each}
-                  {#if f.edits_truncated}
+                  {#if f.calls_truncated}
                     <div class="re-truncated">
                       {m.recent_edits_truncated({
-                        shown: f.edits.length,
-                        total: f.edit_count,
+                        shown: f.calls.length,
+                        total: f.call_count,
                       })}
                     </div>
                   {/if}
