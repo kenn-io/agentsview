@@ -174,7 +174,7 @@ conversation IDs separately. Mirrors apply the same reconciliation rule, and
 `key` remains the fingerprint for every conversation. A later fetch fills a
 missing conversation ID.
 
-Schemas 7 through 9 report Codex Cloud chats under `codex-cloud-account:<key>`.
+Schemas 7 through 10 report Codex Cloud chats under `codex-cloud-account:<key>`.
 These chats run on OpenAI's servers, and every computer that syncs the same
 ChatGPT login downloads the same chats. `<key>` is the 32-character hex account
 key that AgentsView derives from the login's workspace and user IDs, and it
@@ -352,12 +352,32 @@ ordered closed-hour documents, and a `digest` only when all 24 hours are
 present. `agentsview export hour H` uses the same day reader and outputs
 byte-for-byte the same canonical hour element you get inside `export day D`.
 
+## Session cells (version 10)
+
+Use `--schema-version 10 --by-machine` to split joint cells by `session_id`. A session that touches two repositories appears under the same ID in each repository's cell. A cell without `session_id` represents usage without a session. Standalone Cursor billing appears in the combined hour without a session ID, and `cursor_events` lists the same billing events. Machine parts omit Cursor billing; schema 10 has no Cursor account part, which exists only in schema 6.
+
+Archive-wide cells carry each cloud copy's own `session_id`; a `codex-cloud-account:` part uses the surviving copy's ID for both activity and usage, so join sessions within each view.
+
+`max_agents` is per session, so summing it across sessions overstates concurrency. When Claude records the same message snapshot in several sessions, usage is counted once under the earliest session; activity minutes remain with each session.
+
+Join `session_id` to `id` in a sessions export for the project, agent, times, parent, and start folder. There is no title field, and start folders are available only for local Claude Code and Codex sessions. Include child, automated, and one-shot sessions and all pages to retrieve available metadata. The sessions export omits deleted sessions and their descendants. Sessions with no messages or a missing parent may also be absent, so some reporting cells have no matching session:
+
+```sh
+agentsview export sessions --all --include-children --include-automated --include-one-shot --fields id,project,agent,started_at,ended_at,parent_session_id,start_folder
+```
+
+`--fields` accepts the listed field names. Without `--all`, use `--cursor` to fetch subsequent pages of at most 500 sessions, repeating `--fields` on each page:
+
+```sh
+agentsview export sessions --cursor '<cursor>' --fields id,project,agent,started_at,ended_at,parent_session_id,start_folder
+```
+
 ## Joint bucket cells (version 5)
 
 Version 5 keeps version 3's accounting rules and adds a `joint` object to every
 hour. Separate project, model, and agent breakdowns cannot answer a combined
 query like "model A on project B". Joint cells preserve those combinations
-without exporting session IDs, titles, messages, or tool content.
+without exporting session IDs in schemas 5 through 9, or titles, messages, or tool content.
 
 ```sh
 agentsview export day --schema-version 5 2026-07-28
@@ -430,7 +450,7 @@ same SQLite transaction as activity and usage, and includes it in the hour
 digest. It never contains session IDs or raw filesystem paths. Empty hours carry
 an empty catalog, and standalone usage has no project identity.
 
-For a schema 9 export with `--by-machine`, repeat `--mark-start-folder PATH`
+For a schema 9 or 10 export with `--by-machine`, repeat `--mark-start-folder PATH`
 to mark projects whose contributors all started in one of those exact local
 folders and were charged to their own project. Marked entries contain
 `start_folder_only: true` in the combined hour and local machine part. Remote
@@ -499,7 +519,7 @@ keep separate labels that consumers can group by verified repository identity.
 and `--project-key` filters across all three along with totals and concurrency.
 Usage deduplication and cost allocation still run before selection. Display
 labels stay labels and never establish identity, and standalone usage remains
-unattributed. Exports never include session IDs or raw checkout paths, never
+unattributed. Schemas through 9 omit session IDs. Exports omit raw checkout paths, never
 inspect live checkouts, and never modify the archive.
 
 Version 5 keys come from the archive's saved evidence. When a sync, resync, or

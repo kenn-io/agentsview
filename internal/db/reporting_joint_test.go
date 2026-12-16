@@ -368,3 +368,80 @@ func TestReportingJointStandaloneUsageDoesNotInheritEmptyLabelProject(t *testing
 	require.Len(t, scoped.Hours[9].Joint.Cells, 1)
 	assert.Equal(t, sessionProjectKey, scoped.Hours[9].Joint.Cells[0].ProjectKey)
 }
+
+func TestReportingSessionCells(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1")}}))
+	for _, id := range []string{"session-a", "session-b"} {
+		insertSession(t, d, id, "project-a", func(s *Session) {
+			s.Agent = "agent-a"
+			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+		})
+		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, Message{SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)})
+	}
+	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true}
+	old, err := d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	opts.SchemaVersion = export.ReportingSessionSchemaVersion
+	day, err := d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	before, after := old.Hours[12].Joint.Cells, day.Hours[12].Joint.Cells
+	require.Len(t, before, 1)
+	require.Len(t, after, 2)
+	assert.Equal(t, "session-a", after[0].SessionID)
+	assert.Equal(t, "session-b", after[1].SessionID)
+	assert.Equal(t, before[0].Usage.OutputTokens, after[0].Usage.OutputTokens+after[1].Usage.OutputTokens)
+	assert.Equal(t, before[0].Usage.Cost.Microdollars, after[0].Usage.Cost.Microdollars+after[1].Usage.Cost.Microdollars)
+	assert.Equal(t, before[0].Pricing.ComputedCost.Microdollars, after[0].Pricing.ComputedCost.Microdollars+after[1].Pricing.ComputedCost.Microdollars)
+	assert.InDelta(t, before[0].AgentMinutes, after[0].AgentMinutes+after[1].AgentMinutes, 1e-9)
+
+	app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+	lib := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "session-a", []Message{
+		{SessionID: "session-a", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "session-a", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
+		{SessionID: "session-a", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
+		{SessionID: "session-a", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}}},
+	}))
+	day, err = d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	projects := map[string]bool{}
+	for _, cell := range day.Hours[12].Joint.Cells {
+		if cell.Usage.OutputTokens > 0 && cell.SessionID != "session-b" {
+			assert.Equal(t, "session-a", cell.SessionID)
+			projects[cell.ProjectKey] = true
+		}
+	}
+	assert.Len(t, projects, 2)
+}
+
+func TestReportingSessionCellsClaudeSnapshots(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+	for _, id := range []string{"parent", "child"} {
+		insertSession(t, d, id, "project", func(s *Session) {
+			s.Agent = "claude"
+			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
+			if id == "child" {
+				s.ParentSessionID = new("parent")
+				s.RelationshipType = "subagent"
+			}
+		})
+	}
+	insertMessages(t, d,
+		Message{SessionID: "parent", Ordinal: 0, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ClaudeMessageID: "shared", ClaudeRequestID: "req"},
+		Message{SessionID: "child", Ordinal: 0, Role: "assistant", Timestamp: "2026-07-28T12:02:00Z", Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ClaudeMessageID: "shared", ClaudeRequestID: "req"},
+		Message{SessionID: "child", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":3}`), ClaudeMessageID: "unique", ClaudeRequestID: "req2"},
+	)
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	for _, cell := range day.Hours[12].Joint.Cells {
+		if cell.Usage.OutputTokens == 10 {
+			assert.Equal(t, "parent", cell.SessionID)
+			return
+		}
+	}
+	assert.Fail(t, "missing shared snapshot usage")
+}
