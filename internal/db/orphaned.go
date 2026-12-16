@@ -3031,13 +3031,15 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		toolCallCols = append(toolCallCols, "file_path")
 		toolCallSelect = append(toolCallSelect, "NULL")
 	}
+	// A rebuild can run before the old archive's call_index backfill.
+	// Match its zero-based insertion order within each message.
+	callIndex := `(SELECT COUNT(*) FROM old_db.tool_calls earlier
+		WHERE earlier.message_id = otc.message_id AND earlier.id < otc.id)`
 	if oldDBHasColumn(ctx, tx, "tool_calls", "call_index") {
-		toolCallCols = append(toolCallCols, "call_index")
-		toolCallSelect = append(toolCallSelect, "otc.call_index")
-	} else {
-		toolCallCols = append(toolCallCols, "call_index")
-		toolCallSelect = append(toolCallSelect, "NULL")
+		callIndex = "COALESCE(otc.call_index, " + callIndex + ")"
 	}
+	toolCallCols = append(toolCallCols, "call_index")
+	toolCallSelect = append(toolCallSelect, callIndex)
 	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches"} {
 		toolCallCols = append(toolCallCols, column)
 		if oldDBHasColumn(ctx, tx, "tool_calls", column) {

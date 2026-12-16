@@ -6399,6 +6399,11 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		SELECT id, session_id, 'Edit', 'Edit',
 			'tu_fp1', '{"file_path":"/repo/main.go"}', '/repo/main.go', 0
 		FROM messages
+		WHERE session_id = 'file-call' AND ordinal = 1
+		UNION ALL
+		SELECT id, session_id, 'list_directory', 'Read',
+			'tu_fp2', '{"dir_path":"src"}', NULL, NULL
+		FROM messages
 		WHERE session_id = 'file-call' AND ordinal = 1`)
 	require.NoError(t, err, "insert file path tool_call")
 	require.NoError(t, srcDB.Close(), "Close src")
@@ -6500,11 +6505,18 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		var ci int
 		require.NoError(t, dstDB.getReader().QueryRow(ctx, `
 			SELECT file_path, call_index FROM tool_calls
-			WHERE session_id = 'file-call'`,
+			WHERE session_id = 'file-call' AND tool_use_id = 'tu_fp1'`,
 		).Scan(&fp, &ci))
 		assert.True(t, fp.Valid, "file_path should be non-NULL after copy")
 		assert.Equal(t, "/repo/main.go", fp.String, "file_path value")
 		assert.Equal(t, 0, ci, "call_index value")
+
+		require.NoError(t, dstDB.getReader().QueryRow(ctx, `
+			SELECT file_path, call_index FROM tool_calls
+			WHERE session_id = 'file-call' AND tool_use_id = 'tu_fp2'`,
+		).Scan(&fp, &ci))
+		assert.Equal(t, "src", fp.String)
+		assert.Equal(t, 1, ci, "missing index follows the first call in the message")
 	})
 }
 
