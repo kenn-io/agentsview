@@ -31,9 +31,9 @@ const (
 	maxToolCallLimit           = 200
 	defaultToolInputChars      = 500
 	maxToolInputChars          = 10000
-	defaultRecentEditsLimit    = 10
-	maxRecentEditsLimit        = 50
-	maxRecentEditsPathLength   = 1024
+	defaultRecentFilesLimit    = 10
+	maxRecentFilesLimit        = 50
+	maxRecentPathLength        = 1024
 	// redactSlackChars is how far past max_input_chars a tool input is
 	// scanned for secrets, longer than any secret the scanner recognizes.
 	redactSlackChars = 8192
@@ -441,45 +441,57 @@ func redactToolInput(raw string, maxChars int) (string, bool) {
 	return out.String(), true
 }
 
-// --- get_recent_edits ---
+// --- get_recent_edits and get_recent_reads ---
 
-type recentEditsIn struct {
-	Path    string `json:"path,omitempty" jsonschema:"Case-insensitive file path substring, e.g. internal/mcp/server.go. Omit to list every recently edited file."`
+type recentFilesIn struct {
+	Path    string `json:"path,omitempty" jsonschema:"Case-insensitive file path substring, e.g. internal/mcp/server.go. Omit to match all paths."`
 	Project string `json:"project,omitempty" jsonschema:"Restrict to one project."`
 	Limit   int    `json:"limit,omitempty" jsonschema:"Max files, default 10, max 50."`
 	Cursor  int    `json:"cursor,omitempty" jsonschema:"Pagination cursor from a previous next_cursor."`
 }
 
-type recentEditsOut struct {
-	Files      []db.RecentEditFile `json:"files" jsonschema:"Edited files, most recent edit first. Each lists up to 20 of its newest edits with the session that made them."`
-	NextCursor *int                `json:"next_cursor,omitempty"`
+type recentFilesOut struct {
+	Files      []db.FileActivity `json:"files" jsonschema:"Paths ordered by latest activity. Each lists up to 20 matching calls, newest first, with the session that made each call."`
+	NextCursor *int              `json:"next_cursor,omitempty"`
 }
 
 func (t *toolset) recentEdits(
-	ctx context.Context, _ *mcp.CallToolRequest, in recentEditsIn,
-) (*mcp.CallToolResult, recentEditsOut, error) {
+	ctx context.Context, _ *mcp.CallToolRequest, in recentFilesIn,
+) (*mcp.CallToolResult, recentFilesOut, error) {
+	return t.recentFilePage(ctx, in, "")
+}
+
+func (t *toolset) recentReads(
+	ctx context.Context, _ *mcp.CallToolRequest, in recentFilesIn,
+) (*mcp.CallToolResult, recentFilesOut, error) {
+	return t.recentFilePage(ctx, in, "Read")
+}
+
+func (t *toolset) recentFilePage(
+	ctx context.Context, in recentFilesIn, category string,
+) (*mcp.CallToolResult, recentFilesOut, error) {
 	if in.Cursor < 0 {
-		return nil, recentEditsOut{}, errors.New("cursor must not be negative")
+		return nil, recentFilesOut{}, errors.New("cursor must not be negative")
 	}
-	if utf8.RuneCountInString(in.Path) > maxRecentEditsPathLength {
-		return nil, recentEditsOut{}, fmt.Errorf("path must be at most %d characters", maxRecentEditsPathLength)
+	if utf8.RuneCountInString(in.Path) > maxRecentPathLength {
+		return nil, recentFilesOut{}, fmt.Errorf("path must be at most %d characters", maxRecentPathLength)
 	}
-	res, err := t.svc.RecentEdits(ctx, service.RecentEditsFilter{
-		Project: in.Project,
-		Search:  in.Path,
-		Limit:   clampLimit(in.Limit, defaultRecentEditsLimit, maxRecentEditsLimit),
-		Offset:  in.Cursor,
+	res, err := t.svc.RecentFileActivity(ctx, service.RecentFileActivityFilter{
+		Project:  in.Project,
+		Search:   in.Path,
+		Category: category,
+		Limit:    clampLimit(in.Limit, defaultRecentFilesLimit, maxRecentFilesLimit),
+		Offset:   in.Cursor,
 	})
 	if err != nil {
-		return nil, recentEditsOut{}, err
+		return nil, recentFilesOut{}, err
 	}
-	out := recentEditsOut{Files: res.Files}
+	out := recentFilesOut{Files: res.Files}
 	if out.Files == nil {
-		out.Files = []db.RecentEditFile{}
+		out.Files = []db.FileActivity{}
 	}
 	if res.HasMore {
-		next := in.Cursor + len(res.Files)
-		out.NextCursor = &next
+		out.NextCursor = new(in.Cursor + len(out.Files))
 	}
 	return nil, out, nil
 }

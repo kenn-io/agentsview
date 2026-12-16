@@ -77,9 +77,10 @@ const syntheticPins = Array.from({ length: 30 }, (_, index) => ({
 }));
 
 const syntheticEditedFiles = Array.from({ length: 30 }, (_, index) => ({
-  edit_count: 1,
-  edits: [],
-  edits_truncated: false,
+  call_count: 1,
+  session_count: 1,
+  calls: [],
+  calls_truncated: false,
   file_path: `/synthetic/file-${index + 1}.ts`,
   last_session_id: "synthetic-session",
   project: "synthetic-project",

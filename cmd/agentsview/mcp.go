@@ -42,7 +42,7 @@ func newMCPCommand() *cobra.Command {
 StreamableHTTP, exposing tools for searching and reading
 recorded agent sessions: search_sessions, list_sessions,
 get_session_overview, get_messages, get_compaction_summaries, get_memory_status,
-search_content, get_usage_summary, get_tool_calls, get_recent_edits,
+search_content, get_usage_summary, get_tool_calls, get_recent_edits, get_recent_reads,
 get_child_sessions, compare_usage, get_activity_report, get_tool_usage,
 get_quality_signals, and search_docs, plus query_recall for distilled session
 knowledge and get_friction_digest/list_friction_patterns/list_friction_error_groups for the Friction Log.
@@ -526,11 +526,11 @@ func (s *mcpDaemonService) ChildSessions(
 	})
 }
 
-func (s *mcpDaemonService) RecentEdits(
-	ctx context.Context, f service.RecentEditsFilter,
-) (*db.RecentEditsResult, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecentEditsResult, error) {
-		return svc.RecentEdits(ctx, f)
+func (s *mcpDaemonService) RecentFileActivity(
+	ctx context.Context, f service.RecentFileActivityFilter,
+) (*db.RecentFileActivityResult, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecentFileActivityResult, error) {
+		return svc.RecentFileActivity(ctx, f)
 	})
 }
 

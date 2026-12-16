@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { RecentEditsService } from "../../api/generated/index";
+import { RecentFileActivityService } from "../../api/generated/index";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { setLocale } from "../../i18n/index.js";
@@ -14,11 +14,12 @@ const mocks = vi.hoisted(() => ({
       {
         project: "agentsview",
         file_path: "/a/b/config.go",
-        edit_count: 3,
-        last_edited_at: "2026-06-24T12:00:00Z",
+        call_count: 3,
+        session_count: 1,
+        last_activity_at: "2026-06-24T12:00:00Z",
         last_session_id: "s1",
-        edits_truncated: true,
-        edits: [
+        calls_truncated: true,
+        calls: [
           {
             session_id: "s1",
             ordinal: 12,
@@ -35,7 +36,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api/generated/index", () => ({
-  RecentEditsService: {
+  RecentFileActivityService: {
     getApiV1RecentEdits: mocks.getApiV1RecentEdits,
   },
 }));
@@ -73,11 +74,12 @@ function responseForPath(filePath: string) {
       {
         project: "agentsview",
         file_path: filePath,
-        edit_count: 3,
-        last_edited_at: "2026-06-24T12:00:00Z",
+        call_count: 3,
+        session_count: 1,
+        last_activity_at: "2026-06-24T12:00:00Z",
         last_session_id: "s1",
-        edits_truncated: true,
-        edits: [
+        calls_truncated: true,
+        calls: [
           {
             session_id: "s1",
             ordinal: 12,
@@ -105,7 +107,8 @@ describe("RecentEditsPage", () => {
     mocks.getApiV1RecentEdits.mockImplementationOnce(() => new Promise(() => {}));
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
-    const signal = vi.mocked(RecentEditsService.getApiV1RecentEdits).mock.calls[0]?.[1]?.signal;
+    const signal = vi.mocked(RecentFileActivityService.getApiV1RecentEdits).mock.calls[0]?.[1]
+      ?.signal;
 
     unmount(component);
     component = undefined;
@@ -178,7 +181,7 @@ describe("RecentEditsPage", () => {
     ]);
   });
 
-  it("shows truncation hint when edits_truncated is true", async () => {
+  it("shows truncation hint when calls_truncated is true", async () => {
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
     await tick();
@@ -213,11 +216,12 @@ describe("RecentEditsPage", () => {
     const fileAt = (path: string, ts: string, sid: string) => ({
       project: "p",
       file_path: path,
-      edit_count: 1,
-      last_edited_at: ts,
+      call_count: 1,
+      session_count: 1,
+      last_activity_at: ts,
       last_session_id: sid,
-      edits_truncated: false,
-      edits: [],
+      calls_truncated: false,
+      calls: [],
     });
     mocks.getApiV1RecentEdits
       .mockResolvedValueOnce({
@@ -273,11 +277,12 @@ describe("RecentEditsPage", () => {
     const fileAt = (path: string) => ({
       project: "p",
       file_path: path,
-      edit_count: 1,
-      last_edited_at: "2026-06-24T12:00:00Z",
+      call_count: 1,
+      session_count: 1,
+      last_activity_at: "2026-06-24T12:00:00Z",
       last_session_id: "s1",
-      edits_truncated: false,
-      edits: [],
+      calls_truncated: false,
+      calls: [],
     });
     mocks.getApiV1RecentEdits
       .mockResolvedValueOnce({ files: [fileAt("/x/a.go")], has_more: true })

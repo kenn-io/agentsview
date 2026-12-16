@@ -2,10 +2,13 @@ package mcp
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json/v2"
 	"net"
+	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,6 +22,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -115,25 +120,202 @@ func TestGetRecentEdits_PagesByFile(t *testing.T) {
 		toolCallMsg("s1", 2, db.ToolCall{ToolName: "Edit", Category: "Edit", FilePath: "docs/c.md"}),
 	)
 
-	_, out, err := ts.recentEdits(t.Context(), nil, recentEditsIn{Path: "INTERNAL/", Limit: 1})
+	_, out, err := ts.recentEdits(t.Context(), nil, recentFilesIn{Path: "INTERNAL/", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, out.Files, 1)
 	require.NotNil(t, out.NextCursor)
 	assert.Equal(t, 1, *out.NextCursor)
 
-	_, next, err := ts.recentEdits(t.Context(), nil, recentEditsIn{Path: "internal/", Limit: 1, Cursor: 1})
+	_, next, err := ts.recentEdits(t.Context(), nil, recentFilesIn{Path: "internal/", Limit: 1, Cursor: 1})
 	require.NoError(t, err)
 	require.Len(t, next.Files, 1)
 	assert.Nil(t, next.NextCursor)
 	assert.ElementsMatch(t, []string{"internal/a.go", "internal/b.go"},
 		[]string{out.Files[0].FilePath, next.Files[0].FilePath})
-	require.Len(t, next.Files[0].Edits, 1)
-	assert.Equal(t, "s1", next.Files[0].Edits[0].SessionID)
+	require.Len(t, next.Files[0].Calls, 1)
+	assert.Equal(t, "s1", next.Files[0].Calls[0].SessionID)
 
-	_, none, err := ts.recentEdits(t.Context(), nil, recentEditsIn{Path: "nothing-matches"})
+	_, none, err := ts.recentEdits(t.Context(), nil, recentFilesIn{Path: "nothing-matches"})
 	require.NoError(t, err)
 	assert.NotNil(t, none.Files)
 	assert.Empty(t, none.Files)
+}
+
+func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
+	const files = `[{"project":"proj","file_path":"a.go","last_session_id":"s1",
+		"last_activity_at":"2024-06-01T10:00:00Z","call_count":21,"session_count":2,
+		"calls":[{"session_id":"s1","ordinal":1,"call_index":0,"tool_name":"Edit","category":"Edit"}],
+		"calls_truncated":true}]`
+	const body = `{"files":` + files + `,"has_more":false}`
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/api/v1/recent-edits", r.URL.Path)
+		assert.False(t, r.URL.Query().Has("category"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(h.Close)
+	backend := servicehttp.NewHTTPBackendForServer(h.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 77})
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: backend}))
+	t.Cleanup(func() {
+		assert.NoError(t, ct.Close())
+		assert.NoError(t, st.Wait())
+	})
+	res, err := ct.CallTool(t.Context(), callParams(ToolGetRecentEdits, map[string]any{}))
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	got, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"files":`+files+`}`, string(got))
+}
+
+func TestGetRecentReads_GeminiDirectory(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	dir := filepath.Join(root, "tmp", "project", "chats")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	path := filepath.Join(dir, "session-directory.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"sessionId":"directory","messages":[
+		{"type":"user","timestamp":"2026-04-23T16:12:43Z","content":"List src"},
+		{"type":"gemini","timestamp":"2026-04-23T16:12:44Z","content":"Listing","toolCalls":[
+			{"id":"list-1","name":"list_directory","args":{"dir_path":"src"},"displayName":"ReadFolder"}]}
+	]}`), 0o600))
+	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	parsed, err := provider.Parse(ctx, parser.ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, parsed.Results, 1)
+	candidate, err := ingest.PrepareCandidate(ctx, parsed.Results[0].Result, ingest.ContentOptions{})
+	require.NoError(t, err)
+	prepared, err := ingest.Finalize(ctx, candidate, ingest.ContentOptions{})
+	require.NoError(t, err)
+	d := dbtest.OpenTestDB(t)
+	written, err := d.WriteSessionBatch([]db.SessionBatchWrite{{Session: prepared.Session, Messages: prepared.Messages}})
+	require.NoError(t, err)
+	require.Empty(t, written.Errors)
+	const sid = "gemini:directory"
+	checkReads := func(d *db.DB) {
+		t.Helper()
+		st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+		defer func() {
+			require.NoError(t, ct.Close())
+			require.NoError(t, st.Wait())
+		}()
+		res, err := ct.CallTool(ctx, callParams(ToolGetRecentReads, map[string]any{}))
+		require.NoError(t, err)
+		out := decodeStructured[recentFilesOut](t, res)
+		require.Len(t, out.Files, 1)
+		f := out.Files[0]
+		assert.Equal(t, "src", f.FilePath)
+		assert.Equal(t, 1, f.CallCount)
+		assert.Equal(t, 1, f.SessionCount)
+		assert.Equal(t, sid, f.LastSessionID)
+		require.Len(t, f.Calls, 1)
+		assert.Equal(t, sid, f.Calls[0].SessionID)
+	}
+	checkReads(d)
+
+	// Recreate a pre-fix archive after Gemini has removed the recording.
+	before, err := d.GetSession(ctx, sid)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	messages, err := d.GetMessages(ctx, sid, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	require.Len(t, messages[1].ToolCalls, 1)
+	require.Equal(t, "src", messages[1].ToolCalls[0].FilePath)
+	archive := d.Path()
+	require.NoError(t, d.Close())
+	require.NoError(t, os.Remove(path))
+	raw, err := sql.Open("sqlite3", archive)
+	require.NoError(t, err)
+	t.Cleanup(func() { raw.Close() })
+	_, err = raw.ExecContext(ctx, `UPDATE tool_calls SET file_path = NULL;
+		DELETE FROM stats WHERE key = 'tool_call_read_file_path_backfill_v1'`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	// A startup rebuild can copy the session before the old archive's
+	// deferred repair runs. The replacement already ran its own migrations.
+	replacement := dbtest.OpenTestDB(t)
+	copied, err := replacement.CopyOrphanedDataFrom(ctx, archive)
+	require.NoError(t, err)
+	require.Equal(t, 1, copied)
+	checkReads(replacement)
+
+	reopened := dbtest.OpenTestDBAt(t, archive)
+	after, err := reopened.GetSession(ctx, sid)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	restored, err := reopened.GetMessages(ctx, sid, 0, 10, true)
+	require.NoError(t, err)
+	assert.Equal(t, messages, restored)
+	checkReads(reopened)
+}
+
+func TestGetRecentReads_PagesByFile(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "old", "proj")
+	dbtest.SeedSession(t, d, "recent", "proj")
+	dbtest.SeedMessages(t, d,
+		toolCallMsg("old", 0, db.ToolCall{ToolName: "Read", Category: "Read", FilePath: "internal/a.go"}),
+		toolCallMsg("old", 1, db.ToolCall{ToolName: "Read", Category: "Read", FilePath: "internal/b.go"}),
+		toolCallMsg("recent", 0, db.ToolCall{ToolName: "Edit", Category: "Edit", FilePath: "internal/a.go"}),
+		toolCallMsg("recent", 1, db.ToolCall{ToolName: "Write", Category: "Write", FilePath: "internal/write-only.go"}),
+	)
+	for i := range 21 {
+		dbtest.SeedMessages(t, d, toolCallMsg("recent", i+2,
+			db.ToolCall{ToolName: "Read", Category: "Read", FilePath: "internal/a.go"}))
+	}
+	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)})
+	st, ct := newInMemoryPair(t, srv)
+	defer func() {
+		require.NoError(t, ct.Close())
+		require.NoError(t, st.Wait())
+	}()
+
+	res, err := ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{
+		"path": "INTERNAL/", "project": "proj", "limit": 1,
+	}))
+	require.NoError(t, err)
+	first := decodeStructured[recentFilesOut](t, res)
+	require.Len(t, first.Files, 1)
+	require.NotNil(t, first.NextCursor)
+	assert.Equal(t, 1, *first.NextCursor)
+	f := first.Files[0]
+	assert.Equal(t, "proj", f.Project)
+	assert.Equal(t, "internal/a.go", f.FilePath)
+	assert.Equal(t, 22, f.CallCount)
+	assert.Equal(t, 2, f.SessionCount, "includes the session outside the inline cap")
+	assert.Equal(t, "recent", f.LastSessionID)
+	assert.Equal(t, "2024-06-01T10:00:00Z", f.LastActivityAt)
+	assert.True(t, f.CallsTruncated)
+	require.Len(t, f.Calls, 20)
+	for _, read := range f.Calls {
+		assert.Equal(t, "Read", read.Category)
+		assert.Equal(t, "recent", read.SessionID)
+	}
+
+	res, err = ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{
+		"path": "internal/", "project": "proj", "limit": 1, "cursor": *first.NextCursor,
+	}))
+	require.NoError(t, err)
+	next := decodeStructured[recentFilesOut](t, res)
+	require.Len(t, next.Files, 1)
+	assert.Equal(t, "internal/b.go", next.Files[0].FilePath)
+	assert.Equal(t, 1, next.Files[0].CallCount)
+	assert.Equal(t, 1, next.Files[0].SessionCount)
+	assert.False(t, next.Files[0].CallsTruncated)
+	assert.Nil(t, next.NextCursor, "write-only paths do not create further pages")
+
+	res, err = ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{"path": "write-only"}))
+	require.NoError(t, err)
+	empty := decodeStructured[recentFilesOut](t, res)
+	assert.Equal(t, []db.FileActivity{}, empty.Files)
+	assert.Nil(t, empty.NextCursor)
 }
 
 func TestGetChildSessions_ListsChildrenWithRelationship(t *testing.T) {

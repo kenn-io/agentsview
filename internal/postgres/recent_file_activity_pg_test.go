@@ -69,11 +69,11 @@ func reInsertMessage(
 	require.NoError(t, err, "insert message %s/%d", sessionID, ordinal)
 }
 
-// reInsertToolCall inserts one Edit tool_call row.
+// reInsertToolCall inserts one tool_call row.
 func reInsertToolCall(
 	t *testing.T, pg *sql.DB,
 	sessionID string, msgOrdinal, callIndex int,
-	filePath, ts string,
+	filePath, category string,
 ) {
 	t.Helper()
 	var fp any
@@ -84,8 +84,8 @@ func reInsertToolCall(
 		INSERT INTO tool_calls
 			(session_id, tool_name, category, call_index,
 			 message_ordinal, file_path)
-		VALUES ($1, 'Edit', 'Edit', $2, $3, $4)
-	`, sessionID, callIndex, msgOrdinal, fp)
+		VALUES ($1, $5, $5, $2, $3, $4)
+	`, sessionID, callIndex, msgOrdinal, fp, category)
 	require.NoError(t, err,
 		"insert tool_call %s/%d ci=%d fp=%s", sessionID, msgOrdinal, callIndex, filePath)
 }
@@ -100,7 +100,7 @@ func reSeedEdit(
 	t.Helper()
 	reInsertSession(t, pg, sessionID, project, "")
 	reInsertMessage(t, pg, sessionID, ordinal, ts)
-	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, ts)
+	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, "Edit")
 }
 
 // reSeedEditTrashed seeds a trashed session.
@@ -114,7 +114,7 @@ func reSeedEditTrashed(
 	deletedAt := time.Now().UTC().Format(time.RFC3339)
 	reInsertSession(t, pg, sessionID, project, deletedAt)
 	reInsertMessage(t, pg, sessionID, ordinal, ts)
-	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, ts)
+	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, "Edit")
 }
 
 func reNewStore(t *testing.T, pgURL string) *Store {
@@ -147,11 +147,47 @@ func reAddEdit(
 ) {
 	t.Helper()
 	reInsertMessage(t, pg, sessionID, ordinal, ts)
-	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, ts)
+	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, "Edit")
 }
 
-// TestPGRecentEditsGroupingAndOrdering mirrors TestRecentEditsGroupingAndOrdering.
-func TestPGRecentEditsGroupingAndOrdering(t *testing.T) {
+func TestPGRecentFileActivityCategoryAndSessionCount(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, reTestSchema)
+	pg := reEnsureSchema(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+
+	const path = "config.go"
+	reSeedEdit(t, pg, "proj", "first", 1, 0, path, "2026-06-24T10:00:00Z")
+	reInsertToolCall(t, pg, "first", 1, 1, path, "Read")
+	reInsertToolCall(t, pg, "first", 1, 2, path, "Read")
+	reInsertSession(t, pg, "second", "proj", "")
+	reInsertMessage(t, pg, "second", 1, "2026-06-24T09:00:00Z")
+	reInsertToolCall(t, pg, "second", 1, 0, path, "Read")
+
+	store := reNewStore(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	reads, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{Category: "Read", MaxCallsPerFile: 1})
+	require.NoError(t, err)
+	require.Len(t, reads.Files, 1)
+	f := reads.Files[0]
+	assert.Equal(t, 3, f.CallCount)
+	assert.Equal(t, 2, f.SessionCount)
+	assert.True(t, f.CallsTruncated)
+	require.Len(t, f.Calls, 1)
+	assert.Equal(t, "Read", f.Calls[0].Category)
+	assert.Equal(t, "first", f.Calls[0].SessionID)
+	assert.Equal(t, 2, f.Calls[0].CallIndex)
+
+	edits, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, edits.Files, 1)
+	assert.Equal(t, 1, edits.Files[0].CallCount)
+	assert.Equal(t, 1, edits.Files[0].SessionCount)
+}
+
+// TestPGRecentFileActivityGroupingAndOrdering mirrors TestRecentFileActivityGroupingAndOrdering.
+func TestPGRecentFileActivityGroupingAndOrdering(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, reTestSchema)
 	pg := reEnsureSchema(t, pgURL)
@@ -173,20 +209,20 @@ func TestPGRecentEditsGroupingAndOrdering(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentEdits(ctx, db.RecentEditsParams{})
+	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2, "same relative path in two projects = 2 rows")
 	assert.Equal(t, "projA", res.Files[0].Project)
 	assert.Equal(t, "config.go", res.Files[0].FilePath)
-	assert.Equal(t, 2, res.Files[0].EditCount)
+	assert.Equal(t, 2, res.Files[0].CallCount)
 	assert.Equal(t, "projB", res.Files[1].Project)
 	assert.Equal(t, "config.go", res.Files[1].FilePath)
-	assert.Equal(t, 1, res.Files[1].EditCount)
+	assert.Equal(t, 1, res.Files[1].CallCount)
 	assert.False(t, res.HasMore)
 }
 
-// TestPGRecentEditsExcludesTrash mirrors TestRecentEditsExcludesTrash.
-func TestPGRecentEditsExcludesTrash(t *testing.T) {
+// TestPGRecentFileActivityExcludesTrash mirrors TestRecentFileActivityExcludesTrash.
+func TestPGRecentFileActivityExcludesTrash(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, reTestSchema)
 	pg := reEnsureSchema(t, pgURL)
@@ -204,14 +240,14 @@ func TestPGRecentEditsExcludesTrash(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentEdits(ctx, db.RecentEditsParams{})
+	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "trashed session's edits must be excluded")
 	assert.Equal(t, "main.go", res.Files[0].FilePath)
 }
 
-// TestPGRecentEditsProjectFilter mirrors TestRecentEditsProjectFilter.
-func TestPGRecentEditsProjectFilter(t *testing.T) {
+// TestPGRecentFileActivityProjectFilter mirrors TestRecentFileActivityProjectFilter.
+func TestPGRecentFileActivityProjectFilter(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, reTestSchema)
 	pg := reEnsureSchema(t, pgURL)
@@ -229,15 +265,15 @@ func TestPGRecentEditsProjectFilter(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentEdits(ctx, db.RecentEditsParams{Project: "alpha"})
+	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{Project: "alpha"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", res.Files[0].Project)
 	assert.Equal(t, "a.go", res.Files[0].FilePath)
 }
 
-// TestPGRecentEditsSearchFilter mirrors TestRecentEditsSearchFilter.
-func TestPGRecentEditsSearchFilter(t *testing.T) {
+// TestPGRecentFileActivitySearchFilter mirrors TestRecentFileActivitySearchFilter.
+func TestPGRecentFileActivitySearchFilter(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, reTestSchema)
 	pg := reEnsureSchema(t, pgURL)
@@ -259,31 +295,31 @@ func TestPGRecentEditsSearchFilter(t *testing.T) {
 	defer store.Close()
 
 	// Case-insensitive substring over the full path (ILIKE), across projects.
-	res, err := store.RecentEdits(ctx, db.RecentEditsParams{Search: "recent"})
+	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: "recent"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2, "matches Recent.go in both projects case-insensitively")
 
 	// Matches a directory segment, not just the basename.
-	res, err = store.RecentEdits(ctx, db.RecentEditsParams{Search: "server/"})
+	res, err = store.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: "server/"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
 	assert.Equal(t, "internal/server/handler.go", res.Files[0].FilePath)
 
 	// Underscores are literal, not wildcards (db.EscapeLikePattern + ESCAPE).
-	res, err = store.RecentEdits(ctx, db.RecentEditsParams{Search: "a_b"})
+	res, err = store.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: "a_b"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "escaped underscore matches literally, not as a wildcard")
 	assert.Equal(t, "x/a_b.go", res.Files[0].FilePath)
 
 	// Project and search compose.
-	res, err = store.RecentEdits(ctx, db.RecentEditsParams{Project: "proj", Search: "recent"})
+	res, err = store.RecentFileActivity(ctx, db.RecentFileActivityParams{Project: "proj", Search: "recent"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project and search both apply")
 	assert.Equal(t, "proj", res.Files[0].Project)
 }
 
-// TestPGRecentEditsTruncationAndHasMore mirrors TestRecentEditsTruncationAndHasMore.
-func TestPGRecentEditsTruncationAndHasMore(t *testing.T) {
+// TestPGRecentFileActivityTruncationAndHasMore mirrors TestRecentFileActivityTruncationAndHasMore.
+func TestPGRecentFileActivityTruncationAndHasMore(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, reTestSchema)
 	pg := reEnsureSchema(t, pgURL)
@@ -302,30 +338,30 @@ func TestPGRecentEditsTruncationAndHasMore(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentEdits(ctx, db.RecentEditsParams{Limit: 2})
+	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{Limit: 2})
 	require.NoError(t, err)
 	assert.Len(t, res.Files, 2, "only Limit files should be returned")
 	assert.True(t, res.HasMore, "HasMore should be true when more files exist")
 
-	// Second edit on a.go => EditsTruncated when MaxEditsPerFile=1.
+	// Second edit on a.go => CallsTruncated when MaxCallsPerFile=1.
 	reUpsertSession(t, pg, "s1", "proj")
 	reAddEdit(t, pg, "s1", 2, 0, "a.go", "2026-06-24T11:00:00Z")
 
-	res2, err := store.RecentEdits(ctx, db.RecentEditsParams{MaxEditsPerFile: 1})
+	res2, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{MaxCallsPerFile: 1})
 	require.NoError(t, err)
 	var found bool
 	for _, f := range res2.Files {
 		if f.FilePath == "a.go" {
-			assert.True(t, f.EditsTruncated, "a.go has 2 edits, MaxEditsPerFile=1 => truncated")
-			assert.Len(t, f.Edits, 1, "only 1 edit inlined")
+			assert.True(t, f.CallsTruncated, "a.go has 2 edits, MaxCallsPerFile=1 => truncated")
+			assert.Len(t, f.Calls, 1, "only 1 edit inlined")
 			found = true
 		}
 	}
 	assert.True(t, found, "a.go should appear in result")
 }
 
-// TestPGRecentEditsNullTimestampsSortLast mirrors TestRecentEditsNullTimestampsSortLast.
-func TestPGRecentEditsNullTimestampsSortLast(t *testing.T) {
+// TestPGRecentFileActivityNullTimestampsSortLast mirrors TestRecentFileActivityNullTimestampsSortLast.
+func TestPGRecentFileActivityNullTimestampsSortLast(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, reTestSchema)
 	pg := reEnsureSchema(t, pgURL)
@@ -344,15 +380,15 @@ func TestPGRecentEditsNullTimestampsSortLast(t *testing.T) {
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentEdits(ctx, db.RecentEditsParams{})
+	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2, "both files should appear")
 	assert.Equal(t, "real.go", res.Files[0].FilePath, "timestamped file first")
 	assert.Equal(t, "null.go", res.Files[1].FilePath, "null-timestamp file last")
 }
 
-// TestPGRecentEditsTieByCallIndex mirrors TestRecentEditsTieByCallIndex.
-func TestPGRecentEditsTieByCallIndex(t *testing.T) {
+// TestPGRecentFileActivityTieByCallIndex mirrors TestRecentFileActivityTieByCallIndex.
+func TestPGRecentFileActivityTieByCallIndex(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, reTestSchema)
 	pg := reEnsureSchema(t, pgURL)
@@ -369,17 +405,17 @@ func TestPGRecentEditsTieByCallIndex(t *testing.T) {
 	ts := "2026-06-24T10:00:00Z"
 	reInsertMessage(t, pg, "sTie", 1, ts)
 	// Two tool_calls at same ordinal with different call_index.
-	reInsertToolCall(t, pg, "sTie", 1, 0, "tie.go", ts)
-	reInsertToolCall(t, pg, "sTie", 1, 1, "tie.go", ts)
+	reInsertToolCall(t, pg, "sTie", 1, 0, "tie.go", "Edit")
+	reInsertToolCall(t, pg, "sTie", 1, 1, "tie.go", "Edit")
 
 	store := reNewStore(t, pgURL)
 	defer store.Close()
 
-	res, err := store.RecentEdits(ctx, db.RecentEditsParams{MaxEditsPerFile: 5})
+	res, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{MaxCallsPerFile: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
-	require.Len(t, res.Files[0].Edits, 2, "both edits inlined")
-	assert.Equal(t, 1, res.Files[0].Edits[0].CallIndex,
+	require.Len(t, res.Files[0].Calls, 2, "both edits inlined")
+	assert.Equal(t, 1, res.Files[0].Calls[0].CallIndex,
 		"higher call_index ranks first")
-	assert.Equal(t, 0, res.Files[0].Edits[1].CallIndex)
+	assert.Equal(t, 0, res.Files[0].Calls[1].CallIndex)
 }

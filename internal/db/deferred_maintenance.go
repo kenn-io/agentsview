@@ -396,6 +396,11 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return backfillToolCallReadFilePathsLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return db.backfillCommitLinksLocked(ctx, w)
 	}); err != nil {
 		return err

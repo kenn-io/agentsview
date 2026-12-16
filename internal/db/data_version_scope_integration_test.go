@@ -3522,12 +3522,12 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	assert.Equal(t, 3, stats.Synced)
 	assert.Equal(t, 1, stats.Skipped)
 
-	edits, err := database.RecentEdits(ctx, db.RecentEditsParams{})
+	edits, err := database.RecentFileActivity(ctx, db.RecentFileActivityParams{})
 	require.NoError(t, err)
 	files := make(map[string]string)
 	for _, file := range edits.Files {
-		require.NotEmpty(t, file.Edits)
-		files[file.FilePath] = file.Edits[0].SessionID
+		require.NotEmpty(t, file.Calls)
+		files[file.FilePath] = file.Calls[0].SessionID
 	}
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }

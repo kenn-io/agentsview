@@ -21,7 +21,7 @@ export * as PinsService from "./pins/pins.ts";
 export * as PushService from "./push/push.ts";
 export * as RawSyncService from "./raw-sync/raw-sync.ts";
 export * as RecallService from "./recall/recall.ts";
-export * as RecentEditsService from "./recent-edits/recent-edits.ts";
+export * as RecentFileActivityService from "./recent-file-activity/recent-file-activity.ts";
 export * as RemoteSyncService from "./remote-sync/remote-sync.ts";
 export * as SearchService from "./search/search.ts";
 export * as SecretsService from "./secrets/secrets.ts";
