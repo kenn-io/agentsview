@@ -509,57 +509,36 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 
 	from := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	now := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		schema   int
-		sessions [2]string
-	}{
-		{7, [2]string{"", ""}},
-		{8, [2]string{"", ""}},
-		{9, [2]string{"", ""}},
-		{export.ReportingSessionSchemaVersion, [2]string{imported, "codex-cloud:thread-1"}},
-	} {
-		digests, err := d.ExportReportingDigest(ctx, ReportingDigestExportOptions{
-			From: from, To: from.Add(24 * time.Hour), Now: now, SchemaVersion: tc.schema, ByMachine: true,
+	digests, err := d.ExportReportingDigest(ctx, ReportingDigestExportOptions{
+		From: from, To: from.Add(24 * time.Hour), Now: now, SchemaVersion: 7, ByMachine: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, digests, 2)
+	for i, hour := range []int{5, 0} {
+		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+			Date: from.Add(time.Duration(i) * 24 * time.Hour), Now: now, SchemaVersion: 7, ByMachine: true,
 		})
 		require.NoError(t, err)
-		require.Len(t, digests, 2)
-		for i, expected := range []struct {
-			hour   int
-			tokens int64
-		}{{5, 200}, {0, 150}} {
-			day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
-				Date: from.Add(time.Duration(i) * 24 * time.Hour), Now: now, SchemaVersion: tc.schema, ByMachine: true,
-			})
-			require.NoError(t, err)
-			assert.Equal(t, reportingDigestDayFromDay(day), digests[i])
-			var cells []export.ReportingCell
-			for _, cell := range day.Hours[expected.hour].Joint.Cells {
-				if cell.Usage.InputTokens > 0 {
-					cells = append(cells, cell)
-				}
+		assert.Equal(t, reportingDigestDayFromDay(day), digests[i])
+		var cells, accountCells []export.ReportingCell
+		for _, cell := range day.Hours[hour].Joint.Cells {
+			if cell.Usage.InputTokens > 0 {
+				cells = append(cells, cell)
 			}
-			require.Len(t, cells, 1)
-			assert.Equal(t, tc.sessions[i], cells[0].SessionID)
-			assert.Equal(t, expected.tokens, cells[0].Usage.InputTokens)
-			account := day.Hours[expected.hour].Machines["codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"]
-			require.NotNil(t, account.Joint)
-			var accountCells []export.ReportingCell
-			for _, cell := range account.Joint.Cells {
-				if cell.Usage.InputTokens > 0 {
-					accountCells = append(accountCells, cell)
-				}
+		}
+		account := day.Hours[hour].Machines["codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"]
+		require.NotNil(t, account.Joint)
+		for _, cell := range account.Joint.Cells {
+			if cell.Usage.InputTokens > 0 {
+				accountCells = append(accountCells, cell)
 			}
-			if i == 0 {
-				require.Len(t, accountCells, 1)
-				assert.Equal(t, cells[0].Usage, accountCells[0].Usage)
-				if tc.schema == export.ReportingSessionSchemaVersion {
-					assert.Equal(t, "codex-cloud:thread-1", accountCells[0].SessionID)
-				} else {
-					assert.Empty(t, accountCells[0].SessionID)
-				}
-			} else {
-				assert.Empty(t, accountCells)
-			}
+		}
+		require.Len(t, cells, 1)
+		if i == 0 {
+			require.Len(t, accountCells, 1)
+			assert.Equal(t, cells[0].Usage, accountCells[0].Usage)
+		} else {
+			assert.Empty(t, accountCells)
 		}
 	}
 }

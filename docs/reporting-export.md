@@ -202,15 +202,14 @@ archive, so a one-day export and a multi-day digest choose the same copies.
   archive's own copy wins.
 - Usage comes from the copy with the most captured tokens. Only a computer that
   watched the chat run captures its token usage, so this copy can differ from
-  the activity copy. Ties follow the activity rule. Through schema 9, the
-  account part reports that usage under the activity copy. Schema 10 retains
-  the usage copy's session ID, matching the archive-wide cells; activity and
-  usage for the same chat can therefore have different session IDs.
+  the activity copy. Ties follow the activity rule. The account part reports
+  that usage under the activity copy, so the `activity` and `usage` sections
+  agree.
 
-Other copies contribute no activity or usage to the `machines` parts. The hour's
-archive-wide totals still include every copy, so take Codex Cloud figures from
-the `machines` parts to count each chat once. The parts omit Cursor events; add
-those from `cursor_events` as described above.
+The other copies appear in no `machines` part. The hour's archive-wide totals
+still include every copy, so take Codex Cloud figures from the `machines` parts
+to count each chat once. The parts omit Cursor events; add those from
+`cursor_events` as described above.
 
 A `codex-cloud-account:<key>` part is not a machine identity. Computers that
 sync the same login can hold different chats for an hour, for example when one
