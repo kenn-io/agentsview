@@ -66,7 +66,7 @@ func seedEditTrashed(
 	require.NoError(t, err, "seedEditTrashed mark deleted %s", sessionID)
 }
 
-func TestRecentEditsGroupingAndOrdering(t *testing.T) {
+func TestRecentFileActivityGroupingAndOrdering(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -75,47 +75,47 @@ func TestRecentEditsGroupingAndOrdering(t *testing.T) {
 	seedEdit(t, d, "projA", "sA1", 2, 0, "config.go", "2026-06-24T12:00:00Z")
 	seedEdit(t, d, "projB", "sB1", 1, 0, "config.go", "2026-06-24T11:00:00Z")
 
-	res, err := d.RecentEdits(ctx, RecentEditsParams{})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2, "same relative path in two projects = 2 rows")
 	// Most recent group first: projA (12:00) before projB (11:00).
 	assert.Equal(t, "projA", res.Files[0].Project)
 	assert.Equal(t, "config.go", res.Files[0].FilePath)
-	assert.Equal(t, 2, res.Files[0].EditCount)
+	assert.Equal(t, 2, res.Files[0].CallCount)
 	assert.Equal(t, "projB", res.Files[1].Project)
 	assert.Equal(t, "config.go", res.Files[1].FilePath)
-	assert.Equal(t, 1, res.Files[1].EditCount)
+	assert.Equal(t, 1, res.Files[1].CallCount)
 	assert.False(t, res.HasMore)
 }
 
-func TestRecentEditsExcludesTrash(t *testing.T) {
+func TestRecentFileActivityExcludesTrash(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
 	seedEdit(t, d, "proj", "sLive", 1, 0, "main.go", "2026-06-24T10:00:00Z")
 	seedEditTrashed(t, d, "proj", "sDead", 1, 0, "deleted.go", "2026-06-24T11:00:00Z")
 
-	res, err := d.RecentEdits(ctx, RecentEditsParams{})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "trashed session's edits must be excluded")
 	assert.Equal(t, "main.go", res.Files[0].FilePath)
 }
 
-func TestRecentEditsProjectFilter(t *testing.T) {
+func TestRecentFileActivityProjectFilter(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
 	seedEdit(t, d, "alpha", "sAlpha", 1, 0, "a.go", "2026-06-24T10:00:00Z")
 	seedEdit(t, d, "beta", "sBeta", 1, 0, "b.go", "2026-06-24T10:00:00Z")
 
-	res, err := d.RecentEdits(ctx, RecentEditsParams{Project: "alpha"})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", res.Files[0].Project)
 	assert.Equal(t, "a.go", res.Files[0].FilePath)
 }
 
-func TestRecentEditsSearchFilter(t *testing.T) {
+func TestRecentFileActivitySearchFilter(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -123,13 +123,13 @@ func TestRecentEditsSearchFilter(t *testing.T) {
 	seedEdit(t, d, "proj", "s2", 1, 0, "internal/server/handler.go", "2026-06-24T09:00:00Z")
 
 	// Case-insensitive substring over the full path (matches "Recent").
-	res, err := d.RecentEdits(ctx, RecentEditsParams{Search: "recent"})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: "recent"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "search matches path substring case-insensitively")
 	assert.Equal(t, "internal/db/Recent.go", res.Files[0].FilePath)
 
 	// Matches a directory segment, not just the basename.
-	res, err = d.RecentEdits(ctx, RecentEditsParams{Search: "server/"})
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Search: "server/"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
 	assert.Equal(t, "internal/server/handler.go", res.Files[0].FilePath)
@@ -138,20 +138,20 @@ func TestRecentEditsSearchFilter(t *testing.T) {
 	// must match only a_b.go, never axb.go.
 	seedEdit(t, d, "proj", "s3", 1, 0, "x/a_b.go", "2026-06-24T08:00:00Z")
 	seedEdit(t, d, "proj", "s4", 1, 0, "x/axb.go", "2026-06-24T07:00:00Z")
-	res, err = d.RecentEdits(ctx, RecentEditsParams{Search: "a_b"})
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Search: "a_b"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "escaped underscore matches literally, not as a wildcard")
 	assert.Equal(t, "x/a_b.go", res.Files[0].FilePath)
 
 	// Project and search compose.
 	seedEdit(t, d, "other", "s5", 1, 0, "internal/db/Recent.go", "2026-06-24T06:00:00Z")
-	res, err = d.RecentEdits(ctx, RecentEditsParams{Project: "proj", Search: "recent"})
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "proj", Search: "recent"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project and search both apply")
 	assert.Equal(t, "proj", res.Files[0].Project)
 }
 
-func TestRecentEditsTruncationAndHasMore(t *testing.T) {
+func TestRecentFileActivityTruncationAndHasMore(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -161,27 +161,27 @@ func TestRecentEditsTruncationAndHasMore(t *testing.T) {
 	seedEdit(t, d, "proj", "s3", 1, 0, "c.go", "2026-06-24T08:00:00Z")
 
 	// Limit=2: HasMore should be true, only 2 files returned.
-	res, err := d.RecentEdits(ctx, RecentEditsParams{Limit: 2})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Limit: 2})
 	require.NoError(t, err)
 	assert.Len(t, res.Files, 2, "only Limit files should be returned")
 	assert.True(t, res.HasMore, "HasMore should be true when more files exist")
 
-	// MaxEditsPerFile=1 with a file that has 2 edits => EditsTruncated.
+	// MaxCallsPerFile=1 with a file that has 2 edits => CallsTruncated.
 	seedEdit(t, d, "proj", "s1", 2, 0, "a.go", "2026-06-24T11:00:00Z")
-	res2, err := d.RecentEdits(ctx, RecentEditsParams{MaxEditsPerFile: 1})
+	res2, err := d.RecentFileActivity(ctx, RecentFileActivityParams{MaxCallsPerFile: 1})
 	require.NoError(t, err)
 	var found bool
 	for _, f := range res2.Files {
 		if f.FilePath == "a.go" {
-			assert.True(t, f.EditsTruncated, "a.go has 2 edits, MaxEditsPerFile=1 => truncated")
-			assert.Len(t, f.Edits, 1, "only 1 edit inlined")
+			assert.True(t, f.CallsTruncated, "a.go has 2 edits, MaxCallsPerFile=1 => truncated")
+			assert.Len(t, f.Calls, 1, "only 1 edit inlined")
 			found = true
 		}
 	}
 	assert.True(t, found, "a.go should appear in result")
 }
 
-func TestRecentEditsNullTimestampsSortLast(t *testing.T) {
+func TestRecentFileActivityNullTimestampsSortLast(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -190,7 +190,7 @@ func TestRecentEditsNullTimestampsSortLast(t *testing.T) {
 	// File with a null timestamp (empty string maps to NULL in INSERT path).
 	seedEdit(t, d, "proj", "sNull", 1, 0, "null.go", "")
 
-	res, err := d.RecentEdits(ctx, RecentEditsParams{})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2, "both files should appear")
 	// real.go (has timestamp) should sort before null.go (NULL timestamp).
@@ -198,7 +198,7 @@ func TestRecentEditsNullTimestampsSortLast(t *testing.T) {
 	assert.Equal(t, "null.go", res.Files[1].FilePath, "null-timestamp file last")
 }
 
-func TestRecentEditsTieByCallIndex(t *testing.T) {
+func TestRecentFileActivityTieByCallIndex(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -226,16 +226,16 @@ func TestRecentEditsTieByCallIndex(t *testing.T) {
 	}
 	require.NoError(t, d.InsertMessages(ctx, []Message{msg}), "insert tie message")
 
-	res, err := d.RecentEdits(ctx, RecentEditsParams{MaxEditsPerFile: 5})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{MaxCallsPerFile: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
-	require.Len(t, res.Files[0].Edits, 2, "both edits inlined")
-	// rn=1 is the first in the Edits slice; it must be the higher call_index.
-	assert.Equal(t, 1, res.Files[0].Edits[0].CallIndex, "higher call_index ranks first")
-	assert.Equal(t, 0, res.Files[0].Edits[1].CallIndex)
+	require.Len(t, res.Files[0].Calls, 2, "both edits inlined")
+	// The first entry in Calls must have the higher call_index.
+	assert.Equal(t, 1, res.Files[0].Calls[0].CallIndex, "higher call_index ranks first")
+	assert.Equal(t, 0, res.Files[0].Calls[1].CallIndex)
 }
 
-func TestRecentEditsFileGroupTieByCallIndex(t *testing.T) {
+func TestRecentFileActivityFileGroupTieByCallIndex(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -264,7 +264,7 @@ func TestRecentEditsFileGroupTieByCallIndex(t *testing.T) {
 	}
 	require.NoError(t, d.InsertMessages(ctx, []Message{msg}), "insert group message")
 
-	res, err := d.RecentEdits(ctx, RecentEditsParams{})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 2)
 	assert.Equal(t, "aaa.go", res.Files[0].FilePath, "later call_index file first")

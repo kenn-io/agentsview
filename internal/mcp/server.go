@@ -38,6 +38,7 @@ const (
 	ToolGetSessionUsage      = "get_session_usage"
 	ToolGetToolCalls         = "get_tool_calls"
 	ToolGetRecentEdits       = "get_recent_edits"
+	ToolGetRecentReads       = "get_recent_reads"
 	ToolGetChildSessions     = "get_child_sessions"
 	ToolCompareUsage         = "compare_usage"
 	ToolGetActivityReport    = "get_activity_report"
@@ -331,6 +332,13 @@ func newServer(opts ServeOptions) *mcp.Server {
 				"edit first, each with its recent Edit and Write calls and the session that made each one.",
 			Annotations: readOnly,
 		}, t.recentEdits)
+
+		mcp.AddTool(s, &mcp.Tool{
+			Name: ToolGetRecentReads,
+			Description: "Find which sessions read a path, newest read first. Supply path to narrow the search: " +
+				"Read calls are common and include directory listings such as list_directory.",
+			Annotations: readOnly,
+		}, t.recentReads)
 
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        ToolGetChildSessions,

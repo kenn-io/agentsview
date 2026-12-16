@@ -93,37 +93,29 @@ func (p *copilotProvider) Parse(
 		return ParseOutcome{}, errors.New("copilot source path unavailable")
 	}
 	machine := firstNonEmptyJSONLString(req.Machine, p.Config.Machine)
-	sess, msgs, usage, err := p.parseSessionWithStore(ctx, path, machine, filepath.Join(copilotRootForEventsPath(path), "session-store.db"))
+	results, err := p.parseSessions(ctx, path, machine, filepath.Join(copilotRootForEventsPath(path), "session-store.db"))
 	if err != nil {
 		return ParseOutcome{}, err
 	}
-	if sess == nil {
+	if len(results) == 0 {
 		return ParseOutcome{
 			ResultSetComplete: true,
 			SkipReason:        SkipNoSession,
 		}, nil
 	}
-	if req.Fingerprint.Hash != "" {
-		sess.File.Hash = req.Fingerprint.Hash
+	out := ParseOutcome{ResultSetComplete: true}
+	for _, result := range results {
+		file := &result.Session.File
+		file.Hash = req.Fingerprint.Hash
+		if req.Fingerprint.Size > 0 {
+			file.Size = req.Fingerprint.Size
+		}
+		if req.Fingerprint.MTimeNS > 0 {
+			file.Mtime = req.Fingerprint.MTimeNS
+		}
+		out.Results = append(out.Results, ParseResultOutcome{Result: result, DataVersion: DataVersionCurrent})
 	}
-	if req.Fingerprint.Size > 0 {
-		sess.File.Size = req.Fingerprint.Size
-	}
-	if req.Fingerprint.MTimeNS > 0 {
-		sess.File.Mtime = req.Fingerprint.MTimeNS
-	}
-	sess.UsageEvents = usage
-	return ParseOutcome{
-		Results: []ParseResultOutcome{{
-			Result: ParseResult{
-				Session:     *sess,
-				Messages:    msgs,
-				UsageEvents: usage,
-			},
-			DataVersion: DataVersionCurrent,
-		}},
-		ResultSetComplete: true,
-	}, nil
+	return out, nil
 }
 
 type copilotSource struct {
@@ -322,6 +314,7 @@ func (s copilotSourceSet) FindSource(
 // (<uuid>.jsonl), so the richer directory form takes precedence. Returns "" for
 // invalid IDs or when no file resolves.
 func (s copilotSourceSet) findSourceFile(root, rawID string) string {
+	rawID, _, _ = strings.Cut(rawID, ":subagent:")
 	if root == "" || !IsValidSessionID(rawID) {
 		return ""
 	}
@@ -545,7 +538,7 @@ func copilotProviderCapabilities() Capabilities {
 			FindSource:           CapabilitySupported,
 			CompositeFingerprint: CapabilitySupported,
 			IncrementalAppend:    CapabilityNotApplicable,
-			MultiSessionSource:   CapabilityNotApplicable,
+			MultiSessionSource:   CapabilitySupported,
 			PerSessionErrors:     CapabilityNotApplicable,
 			ExcludedSessions:     CapabilityNotApplicable,
 			ForceReplaceOnParse:  CapabilityNotApplicable,
@@ -553,6 +546,8 @@ func copilotProviderCapabilities() Capabilities {
 		Content: ContentCapabilities{
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
+			Relationships:        CapabilitySupported,
+			Subagents:            CapabilitySupported,
 			Cwd:                  CapabilitySupported,
 			Thinking:             CapabilitySupported,
 			ToolCalls:            CapabilitySupported,

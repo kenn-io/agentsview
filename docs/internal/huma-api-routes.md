@@ -23,17 +23,17 @@ When changing route registration or generated client contracts:
   types unless the change is intentional and covered by tests.
 - Add or update parity tests for JSON bodies, raw downloads, multipart imports,
   SSE terminal events, and error responses touched by the change.
-- Run `npm run generate:api` from `frontend/` and verify generated output only
+- Run `bun run generate:api` from `frontend/` and verify generated output only
   changes when the OpenAPI contract intentionally changed.
 - Keep generated frontend code under `frontend/src/lib/api/generated/`; it is
   marked as generated in `.gitattributes` and should not be hand-edited.
 
 ## Generated contract and clients
 
-Run `npm run generate:api` in `frontend/` to regenerate the committed
+Run `bun run generate:api` in `frontend/` to regenerate the committed
 [`openapi.yaml`](../../openapi.yaml), the Orval TypeScript client, and the
 DoorDash Go client in `internal/apiclient`. The Go client covers CLI, service,
-raw-sync, and remote transfer operations. `npm run check:api` checks all three
+raw-sync, and remote transfer operations. `bun run check:api` checks all three
 outputs for drift. The standalone `agentsview openapi --yaml` command prints the
 same schema without opening an archive or starting a server.
 

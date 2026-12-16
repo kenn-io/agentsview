@@ -1704,7 +1704,9 @@ func (e *Engine) processProviderFile(
 		cacheKey:             cacheKey,
 		noCacheSkip:          !cleanCache || truncationVerifyFailed,
 		forceReplace:         outcome.ForceReplace || incForceReplace,
-		ordinalDrift:         incRes.ordinalDrift,
+		// Splitting a previously flat Copilot transcript can move a pinned
+		// message out of the parent. Use the existing pin-loss recovery path.
+		ordinalDrift: incRes.ordinalDrift || (file.Agent == parser.AgentCopilot && len(parsedResults) > 1),
 		suppressPresenceSweep: skipSuppressesPresenceSweep(outcome.SkipReason) ||
 			!outcome.ResultSetComplete,
 		providerFailureCount:     providerFailureCount,

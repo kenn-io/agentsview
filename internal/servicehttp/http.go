@@ -675,14 +675,20 @@ func (b *httpBackend) ChildSessions(
 	return children, nil
 }
 
-func (b *httpBackend) RecentEdits(
-	ctx context.Context, f service.RecentEditsFilter,
-) (*db.RecentEditsResult, error) {
+func (b *httpBackend) RecentFileActivity(
+	ctx context.Context, f service.RecentFileActivityFilter,
+) (*db.RecentFileActivityResult, error) {
+	if err := b.requireAPIVersion(ctx, service.FileActivityAPIVersion, "recent file activity"); err != nil {
+		return nil, err
+	}
 	// Clamp like the direct backend so out-of-range paging is not rejected.
-	p := db.NormalizeRecentEditsParams(db.RecentEditsParams{
-		Project: f.Project, Search: f.Search, Limit: f.Limit, Offset: f.Offset,
+	p := db.NormalizeRecentFileActivityParams(db.RecentFileActivityParams{
+		Project: f.Project, Search: f.Search, Category: f.Category, Limit: f.Limit, Offset: f.Offset,
 	})
 	q := &apiclient.GetAPIV1RecentEditsQuery{Limit: new(int64(p.Limit))}
+	if p.Category != "" {
+		q.Category = new(p.Category)
+	}
 	if p.Project != "" {
 		q.Project = new(p.Project)
 	}

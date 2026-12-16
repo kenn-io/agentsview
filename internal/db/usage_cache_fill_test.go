@@ -151,8 +151,8 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			}
 			return err
 		}, nil, false},
-		{"recent edits", func(ctx context.Context) error {
-			_, err := database.RecentEdits(ctx, RecentEditsParams{})
+		{"recent file activity", func(ctx context.Context) error {
+			_, err := database.RecentFileActivity(ctx, RecentFileActivityParams{})
 			return err
 		}, nil, false},
 		{"trends", func(ctx context.Context) error {

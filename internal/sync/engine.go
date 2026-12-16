@@ -10051,11 +10051,8 @@ func (e *Engine) collectAndBatchWithOptions(
 					unresolvedForkEpoch:     r.unresolvedForkEpoch,
 				}
 				if i == 0 && (atomicDAG || r.providerStatHash != nil) {
-					// Claude-compatible providers can emit several DAG branches
-					// from one transcript.
-					// Carry their contiguous write count so the flush can make
-					// one source-level completion decision. Other digest-backed
-					// providers currently emit one result per source.
+					// Claude branches and Copilot subagents share a transcript.
+					// Only mark it current once all its writes succeed.
 					pw.sourceWriteCount = 1
 					if atomicDAG {
 						pw.sourceWriteCount = len(allowed)
@@ -15308,7 +15305,7 @@ func (e *Engine) processAndWriteSessionFile(
 		); err != nil {
 			e.clearProviderSourceFreshness(ctx, res.providerStatHash)
 			return false, sessionsChanged, fmt.Errorf(
-				"stage Claude source data versions: %w", err,
+				"stage DAG source data versions: %w", err,
 			)
 		}
 	}
@@ -15589,7 +15586,7 @@ func sourceRequiresAtomicDAGCompletion(
 	if resultCount <= 1 {
 		return false
 	}
-	return isClaudeFormatAgent(agent)
+	return isClaudeFormatAgent(agent) || agent == parser.AgentCopilot
 }
 
 func (e *Engine) applyWorktreeMappingToSingleSession(

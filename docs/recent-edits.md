@@ -50,7 +50,11 @@ list** to pull in the latest edits.
 
 ## API
 
-The `GET /api/v1/recent-edits` endpoint backs this page. It accepts `limit`,
-`offset`, and `project` query parameters and returns the grouped files with
-their inlined edits. The local SQLite store and the PostgreSQL and ClickHouse
-read backends serve it identically.
+The page uses `GET /api/v1/recent-edits` with `limit`, `offset`, `project`, and
+`search`. The endpoint defaults to Edit and Write calls. Pass `category=Read`
+to list reads instead.
+
+In API version 77, each file reports `call_count`, `session_count`, and
+`last_activity_at` when a timestamp is available. The `calls` list includes
+up to 20 matching calls. When `calls_truncated` is true, both counts still
+cover all matching calls for that project and path.

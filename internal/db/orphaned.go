@@ -355,6 +355,9 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 		); err != nil {
 			return nil, fmt.Errorf("sanitizing orphaned data: %w", err)
 		}
+		if err := repairReadPathsTx(ctx, tx, "_orphaned_ids"); err != nil {
+			return nil, fmt.Errorf("repairing orphaned read paths: %w", err)
+		}
 		if !oldDBHasColumn(ctx, tx, "sessions", "structured_pr_links") {
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET structured_pr_links=pr_links WHERE id IN (SELECT id FROM _orphaned_ids)`); err != nil {
 				return nil, err
@@ -526,6 +529,9 @@ func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]stri
 		ctx, tx, "_trashed_ids", sourceVersion,
 	); err != nil {
 		return nil, fmt.Errorf("sanitizing trashed data: %w", err)
+	}
+	if err := repairReadPathsTx(ctx, tx, "_trashed_ids"); err != nil {
+		return nil, fmt.Errorf("repairing trashed read paths: %w", err)
 	}
 	if !oldDBHasColumn(ctx, tx, "sessions", "structured_pr_links") {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET structured_pr_links=pr_links WHERE id IN (SELECT id FROM _trashed_ids)`); err != nil {
@@ -3025,13 +3031,15 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		toolCallCols = append(toolCallCols, "file_path")
 		toolCallSelect = append(toolCallSelect, "NULL")
 	}
+	// A rebuild can run before the old archive's call_index backfill.
+	// Match its zero-based insertion order within each message.
+	callIndex := `(SELECT COUNT(*) FROM old_db.tool_calls earlier
+		WHERE earlier.message_id = otc.message_id AND earlier.id < otc.id)`
 	if oldDBHasColumn(ctx, tx, "tool_calls", "call_index") {
-		toolCallCols = append(toolCallCols, "call_index")
-		toolCallSelect = append(toolCallSelect, "otc.call_index")
-	} else {
-		toolCallCols = append(toolCallCols, "call_index")
-		toolCallSelect = append(toolCallSelect, "NULL")
+		callIndex = "COALESCE(otc.call_index, " + callIndex + ")"
 	}
+	toolCallCols = append(toolCallCols, "call_index")
+	toolCallSelect = append(toolCallSelect, callIndex)
 	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches"} {
 		toolCallCols = append(toolCallCols, column)
 		if oldDBHasColumn(ctx, tx, "tool_calls", column) {

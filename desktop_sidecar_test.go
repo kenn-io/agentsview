@@ -27,7 +27,7 @@ func TestPrepareSidecarRestoresPricingSnapshotBeforeBuild(t *testing.T) {
 	require.NoError(t, err, "%s", out)
 
 	assertEventOrder(t, stubs.events(t),
-		"npm run build",
+		"bun run build",
 		"go run ./internal/pricing/cmd/litellm-snapshot -restore",
 		"go build -tags fts5",
 	)

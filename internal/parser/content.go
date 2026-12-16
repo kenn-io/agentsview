@@ -516,9 +516,7 @@ func formatTask(input gjson.Result) string {
 	return fmt.Sprintf("[Task: %s (%s)]", desc, agentType)
 }
 
-// resolveFilePath extracts a file path from tool input, trying
-// file_path, path, filePath, and file in order. Covers Claude Code,
-// Amp, Pi, and Kiro IDE payload shapes.
+// resolveFilePath prefers file paths over Gemini list_directory's dir_path.
 func resolveFilePath(input gjson.Result) string {
 	if p := input.Get("file_path").Str; p != "" {
 		return p
@@ -529,12 +527,14 @@ func resolveFilePath(input gjson.Result) string {
 	if p := input.Get("filePath").Str; p != "" {
 		return p
 	}
-	return input.Get("file").Str
+	if p := input.Get("file").Str; p != "" {
+		return p
+	}
+	return input.Get("dir_path").Str
 }
 
-// ResolveFilePathFromJSON extracts a file path from a tool call's raw input
-// JSON, checking file_path, path, filePath, then file. It returns "" when the
-// input is not valid JSON (e.g. a raw diff string) or carries no path key.
+// ResolveFilePathFromJSON returns the first nonempty string in file_path,
+// path, filePath, file, then dir_path. Invalid JSON or no path returns "".
 func ResolveFilePathFromJSON(inputJSON string) string {
 	if inputJSON == "" || !gjson.Valid(inputJSON) {
 		return ""

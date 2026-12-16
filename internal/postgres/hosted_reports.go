@@ -210,15 +210,17 @@ func (h *HostedStore) GetAnalyticsSignalSessions(ctx context.Context, f db.Analy
 	})
 }
 
-func (h *HostedStore) RecentEdits(ctx context.Context, f db.RecentEditsParams) (db.RecentEditsResult, error) {
-	return hostedMapped(ctx, h, func(h *HostedStore) (db.RecentEditsResult, error) { return h.physical.RecentEdits(ctx, f) }, func(p *db.RecentEditsResult, r *hostedRefs) {
+func (h *HostedStore) RecentFileActivity(ctx context.Context, f db.RecentFileActivityParams) (db.RecentFileActivityResult, error) {
+	return hostedMapped(ctx, h, func(h *HostedStore) (db.RecentFileActivityResult, error) {
+		return h.physical.RecentFileActivity(ctx, f)
+	}, func(p *db.RecentFileActivityResult, r *hostedRefs) {
 		p.Files = slices.Clone(p.Files)
 		for i := range p.Files {
 			f := &p.Files[i]
 			r.add(&f.LastSessionID)
-			f.Edits = slices.Clone(f.Edits)
-			for j := range f.Edits {
-				r.add(&f.Edits[j].SessionID)
+			f.Calls = slices.Clone(f.Calls)
+			for j := range f.Calls {
+				r.add(&f.Calls[j].SessionID)
 			}
 		}
 	})
