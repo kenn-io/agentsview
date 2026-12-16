@@ -150,24 +150,15 @@ var (
 
 func detectOpeners() []Opener {
 	openerCacheMu.Lock()
+	defer openerCacheMu.Unlock()
+
 	if time.Since(openerCacheAt) < openerCacheTTL && openerCache != nil {
-		result := openerCache
-		openerCacheMu.Unlock()
-		return result
+		return openerCache
 	}
-	openerCacheMu.Unlock()
 
-	started := time.Now()
 	result := findOpeners(openerCandidatesFor(runtime.GOOS))
-
-	openerCacheMu.Lock()
-	if !openerCacheAt.After(started) {
-		openerCache = result
-		openerCacheAt = time.Now()
-	} else {
-		result = openerCache
-	}
-	openerCacheMu.Unlock()
+	openerCache = result
+	openerCacheAt = time.Now()
 	return result
 }
 
