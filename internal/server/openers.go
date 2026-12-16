@@ -79,7 +79,7 @@ var darwinOpenerCandidates = []openerCandidate{
 		"/Applications/Visual Studio Code.app",
 	}, ""},
 	{"zed", "Zed", "editor", []string{"zed", "/Applications/Zed.app"}, ""},
-	{"xcode", "Xcode", "editor", []string{"xed"}, ""},
+	{"xcode", "Xcode", "editor", nil, ""},
 	{"sublime", "Sublime Text", "editor", []string{
 		"subl",
 		"/Applications/Sublime Text.app",
@@ -163,6 +163,24 @@ func detectOpeners() []Opener {
 	return result
 }
 
+// macOS ships xed even when Xcode is not installed.
+var openerAppIDs = map[string]string{"xcode": "com.apple.dt.Xcode"}
+
+var resolveAppID = func(id string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	const script = `ObjC.import('AppKit');
+function run(argv) {
+  var url = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier($(argv[0]));
+  return url.isNil() ? '' : ObjC.unwrap(url.path);
+}`
+	out, err := consolewindow.CommandContext(ctx, "osascript", "-l", "JavaScript", "-e", script, id).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func findOpeners(candidates []openerCandidate) []Opener {
 	var result []Opener
 	for _, c := range candidates {
@@ -177,6 +195,13 @@ func findOpeners(candidates []openerCandidate) []Opener {
 				})
 				continue
 			}
+		}
+		if id := openerAppIDs[c.id]; id != "" {
+			path := resolveAppID(id)
+			if _, err := os.Stat(path); err == nil && isAppBundle(path) {
+				result = append(result, Opener{ID: c.id, Name: c.name, Kind: c.kind, Bin: path})
+			}
+			continue
 		}
 		// Fall back to PATH-based binary detection, or an .app bundle
 		// listed among the binaries.

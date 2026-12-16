@@ -1,0 +1,86 @@
+// Run by hand on macOS: menu contents depend on the installed applications.
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
+
+const require = createRequire(new URL('../frontend/package.json', import.meta.url));
+const { chromium, expect } = require('@playwright/test');
+const [binary, ...args] = process.argv.slice(2);
+const option = (name, fallback) => {
+  const index = args.indexOf(name);
+  return index < 0 ? fallback : args[index + 1];
+};
+const expected = option('--expect');
+const screenshots = option('--screenshots');
+const scheme = option('--scheme', 'dark');
+const viewport = option('--viewport', 'desktop');
+if (!binary || !['absent', 'present'].includes(expected) || !screenshots || !['dark', 'light'].includes(scheme) || !['desktop', 'phone'].includes(viewport)) {
+  throw new Error('Usage: node regress/xcode-open-in.mjs BINARY --expect absent|present --screenshots DIR [--scheme dark|light] [--viewport desktop|phone] [--click]');
+}
+const dir = await mkdtemp(path.join(os.tmpdir(), 'agentsview-xcode-'));
+let server;
+let browser;
+try {
+  const project = path.join(dir, 'project');
+  await mkdir(project);
+  const sessionID = '12345678-1234-4123-8123-123456789abc';
+  const sessions = path.join(dir, '.claude', 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'));
+  await mkdir(sessions, { recursive: true });
+  await writeFile(path.join(sessions, `${sessionID}.jsonl`), JSON.stringify({
+    type: 'user', uuid: 'user-1', sessionId: sessionID, cwd: project,
+    timestamp: new Date().toISOString(), message: { role: 'user', content: 'Open this project' },
+  }) + '\n');
+  const port = await new Promise((resolve, reject) => {
+    const listener = net.createServer();
+    listener.once('error', reject);
+    listener.listen(0, '127.0.0.1', () => {
+      const port = listener.address().port;
+      listener.close(() => resolve(port));
+    });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  server = spawn(path.resolve(binary), ['serve', '--host=127.0.0.1', `--port=${port}`, '--no-browser', '--no-update-check', '--require-auth=false'], {
+    env: { ...process.env, HOME: dir, XDG_CONFIG_HOME: path.join(dir, 'config'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_STATE_HOME: path.join(dir, 'state'), AGENTSVIEW_DATA_DIR: path.join(dir, 'data'), AGENTSVIEW_TELEMETRY_ENABLED: '0' },
+    stdio: 'inherit',
+  });
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ colorScheme: scheme, deviceScaleFactor: 2, viewport: viewport === 'phone' ? { width: 390, height: 844 } : { width: 1280, height: 900 }, isMobile: viewport === 'phone', hasTouch: viewport === 'phone' });
+  await expect.poll(async () => {
+    try {
+      const response = await page.request.get(`${base}/api/v1/sessions`);
+      return response.ok() && JSON.stringify(await response.json()).includes(sessionID);
+    } catch { return false; }
+  }, { timeout: 30000 }).toBe(true);
+  await page.goto(`${base}/sessions/${sessionID}`);
+  await page.locator('.resume-btn').click();
+  const menu = page.locator('.open-menu');
+  await expect(menu.getByRole('button', { name: 'Finder', exact: true })).toBeVisible();
+  const xcode = menu.getByRole('button', { name: 'Xcode', exact: true });
+  const found = await xcode.count();
+  await mkdir(screenshots, { recursive: true });
+  await menu.screenshot({ path: path.join(screenshots, `xcode-${scheme}-${viewport}.png`) });
+  if (found && (expected === 'present' || args.includes('--click'))) {
+    await xcode.click();
+    if (expected === 'present') {
+      await expect(page.locator('.resume-btn.has-feedback-success')).toBeVisible();
+      if (process.stdin.isTTY) {
+        const input = createInterface({ input: process.stdin, output: process.stdout });
+        try { await input.question(`Confirm ${project} opened in Xcode, then press Enter. `); } finally { input.close(); }
+      }
+    }
+  }
+  expect(found).toBe(expected === 'present' ? 1 : 0);
+} finally {
+  await browser?.close();
+  if (server && server.exitCode === null && server.signalCode === null) {
+    const exited = new Promise(resolve => server.once('exit', resolve));
+    server.kill('SIGTERM');
+    const timer = setTimeout(() => server.kill('SIGKILL'), 10000);
+    try { await exited; } finally { clearTimeout(timer); }
+  }
+  await rm(dir, { recursive: true, force: true });
+}
