@@ -106,7 +106,6 @@ export class SessionOpeners {
 
   private readOpeners() {
     const signal = this.openersRead.begin();
-    this.openers = [];
     OpenersService.getApiV1Openers({ signal })
       .then((res) => {
         if (!this.openersRead.isCurrent(signal)) return;
@@ -116,11 +115,6 @@ export class SessionOpeners {
         if (!isAbortError(e)) this.openers = [];
       })
       .finally(() => this.openersRead.finish(signal));
-  }
-
-  toggleMenu() {
-    this.menuOpen = !this.menuOpen;
-    if (this.menuOpen) this.readOpeners();
   }
 
   private readDirectory() {

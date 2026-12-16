@@ -29,7 +29,7 @@
       class="resume-btn"
       class:has-feedback-success={openers.feedback !== "" && openers.feedbackKind === "success"}
       class:has-feedback-error={openers.feedback !== "" && openers.feedbackKind === "error"}
-      onclick={(e) => { e.stopPropagation(); openers.toggleMenu(); }}
+      onclick={(e) => { e.stopPropagation(); openers.menuOpen = !openers.menuOpen; }}
       title={openers.feedback ||
         (openers.canLaunch
           ? m.session_breadcrumb_resume_session_in_terminal()

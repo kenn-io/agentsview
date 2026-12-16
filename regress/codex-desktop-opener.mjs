@@ -8,11 +8,11 @@ if (!baseURL || !shots) throw new Error("Usage: node regress/codex-desktop-opene
 await mkdir(shots, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 try {
-  for (const state of ["missing", "installed", "failed"]) {
+  for (const state of ["missing", "installed"]) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, colorScheme: "dark" });
     const id = "codex:019a0000-0000-7000-8000-000000000001";
     const session = { id, project: "project", machine: "local", agent: "codex", first_message: "Example session", started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T00:00:00Z", created_at: "2026-01-01T00:00:00Z", message_count: 1, user_message_count: 1, file_path: "/tmp/session.json" };
-    await page.route("**/api/v1/openers", (route) => state === "failed" ? route.abort() : route.fulfill({ json: { openers: [
+    await page.route("**/api/v1/openers", (route) => route.fulfill({ json: { openers: [
       { id: "finder", name: "Finder", kind: "files", bin: "open" },
       { id: "vscode", name: "VS Code", kind: "editor", bin: "code" },
       { id: "terminal", name: "Terminal", kind: "terminal", bin: "open" },
@@ -33,7 +33,7 @@ try {
     await expect(menu).toBeVisible();
     const link = menu.getByTestId("codex-desktop-link");
     if (state !== "installed") {
-      if (state === "missing") await page.screenshot({ path: `${shots}/menu.png` });
+      await page.screenshot({ path: `${shots}/menu.png` });
       await expect(link).toHaveCount(0);
       await expect(menu.getByRole("button", { name: "Copy command", exact: true })).toBeVisible();
     } else {

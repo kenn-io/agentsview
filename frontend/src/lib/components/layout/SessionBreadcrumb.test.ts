@@ -1175,9 +1175,8 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
-  it("refreshes desktop availability when the menu opens", async () => {
-    const desktop = { id: "codex-desktop", name: "Codex Desktop", kind: "action", bin: "" };
-    openersService.getApiV1Openers.mockRejectedValueOnce(new Error("offline"));
+  it("hides the Codex Desktop link when the opener is unavailable", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({ openers: [] });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1186,30 +1185,8 @@ describe("SessionBreadcrumb", () => {
       },
     });
     await flushPromises();
-    expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
-
-    openersService.getApiV1Openers.mockResolvedValue({ openers: [desktop] });
-    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
-    await flushPromises();
-    expect(document.querySelector('[data-testid="codex-desktop-link"]')).not.toBeNull();
-
-    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
-    const pending = deferred<{ openers: (typeof desktop)[] }>();
-    openersService.getApiV1Openers.mockReturnValueOnce(pending.promise);
     document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
     await tick();
-    expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
-    // An empty result looks like the pending state, so observe its use by the menu.
-    const readEmptyOpeners = vi.fn();
-    const emptyOpeners = new Proxy<(typeof desktop)[]>([], {
-      get(target, property, receiver) {
-        if (property === "some") readEmptyOpeners();
-        return Reflect.get(target, property, receiver);
-      },
-    });
-    pending.resolve({ openers: emptyOpeners });
-    await flushPromises();
-    expect(readEmptyOpeners).toHaveBeenCalled();
     expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
     await unmount(component);
   });

@@ -1249,9 +1249,9 @@ Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
 stored thread. On macOS, it appears when Launch Services finds Codex Desktop
 by its application identifier. On other platforms, it appears without checking
 whether Codex Desktop is installed.
-Local Claude sessions add **Open in Claude Code**, which opens a new Code session
-for the stored working directory; when the native Claude Desktop opener is
-detected, it stays available as a separate resume target.
+Local Claude sessions add **Open in Claude Code**, which opens a
+new Code session for the stored working directory; when the native Claude
+Desktop opener is detected, it stays available as a separate resume target.
 
 On macOS, detected terminals include [Rex](#resuming-in-rex), which focuses an
 already-open session pane when it finds one or starts the session in a new tab.
