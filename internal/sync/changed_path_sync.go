@@ -14,6 +14,7 @@ import (
 // remote changed-path plan. Cache attribution remains process-local.
 type ChangedPathSyncResult struct {
 	Stats                   SyncStats
+	IncompleteOnly          bool // The returned error reports only incomplete processing.
 	FilesDiscovered         int
 	FilesProcessed          int
 	FallbackSources         int
@@ -156,7 +157,12 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		result.Stats = SyncStats{Aborted: true}
 		return result, err
 	}
-	defer func() { retErr = errors.Join(retErr, closeProviderCache()) }()
+	defer func() {
+		if err := closeProviderCache(); err != nil {
+			result.IncompleteOnly = false
+			retErr = errors.Join(retErr, err)
+		}
+	}()
 	preContainerStates := e.captureSQLiteContainerStates(physicalPaths)
 	if err := e.prepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
 		result.Stats = SyncStats{Aborted: true}
@@ -252,6 +258,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		return result, err
 	}
 	if !processingComplete {
+		result.IncompleteOnly = processErr == nil
 		return result, errors.Join(processErr, fmt.Errorf(
 			"changed-path plan sync incomplete: %d source or archive failures",
 			stats.Failed,

@@ -580,7 +580,7 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 		filepath.Join(qwenPawDir, "broken.json"), []byte("{not valid json"), 0o644,
 	))
 
-	stats, err := Importer{Host: "devbox", DB: database}.ImportExtracted(
+	stats, err := Importer{Host: "devbox", DB: database, RequireComplete: true}.ImportExtracted(
 		t.Context(), TargetSet{Dirs: map[parser.AgentType][]string{
 			parser.AgentClaude:  {claudeRoot},
 			parser.AgentQwenPaw: {qwenPawRoot},
@@ -589,10 +589,17 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced)
-	assert.Positive(t, stats.Failed)
+	assert.Equal(t, 1, stats.Failed)
 	session, err := database.GetSession(t.Context(), "devbox~healthy")
 	require.NoError(t, err)
 	assert.NotNil(t, session)
+
+	stats, err = Importer{Host: "devbox", DB: database, RequireComplete: true}.ImportExtracted(
+		t.Context(), TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {qwenPawRoot}}}, extracted,
+	)
+	require.Error(t, err)
+	assert.Zero(t, stats.SessionsSynced)
+	assert.Equal(t, 1, stats.Failed)
 }
 
 func TestImporterImportsEveryRemoteProviderTarget(t *testing.T) {
