@@ -1371,9 +1371,12 @@ review the auth module`
 	oldUser.Ordinal = 0
 	oldUser.Content = expansion
 	oldUser.ContentLength = len(expansion)
+	oldUser.SourceUUID = "entry-1"
 	oldUser.SourceParentUUID = ""
 	oldAssistant := msgs[2]
 	oldAssistant.Ordinal = 1
+	oldAssistant.SourceUUID = "entry-2"
+	oldAssistant.SourceParentUUID = oldUser.SourceUUID
 	require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{oldUser, oldAssistant}))
 
 	// Pin the archived user prompt so the upgrade has a pin to carry over.
@@ -1422,14 +1425,14 @@ review the auth module`
 	assert.Equal(t, "system", skillRow.SourceType)
 	assert.Equal(t, "skill_invocation", skillRow.SourceSubtype)
 	assert.Equal(t, "[Skill: review]\nCheck the diff.\n[/Skill]", skillRow.Content)
-	assert.Equal(t, "entry-1:skill", skillRow.SourceUUID)
+	assert.Equal(t, "entry-1:skill@2026-11-01T10:00:01Z", skillRow.SourceUUID)
 	assert.Empty(t, skillRow.SourceParentUUID)
 	userRow := msgs[1]
 	assert.Equal(t, "user", userRow.Role)
 	assert.False(t, userRow.IsSystem)
 	assert.Equal(t, "review the auth module", userRow.Content)
-	assert.Equal(t, "entry-1", userRow.SourceUUID)
-	assert.Equal(t, "entry-1:skill", userRow.SourceParentUUID)
+	assert.Equal(t, "entry-1@2026-11-01T10:00:01Z", userRow.SourceUUID)
+	assert.Equal(t, skillRow.SourceUUID, userRow.SourceParentUUID)
 	assert.Equal(t, "ok", msgs[2].Content)
 
 	// The pin on the original user message survives on the user row.
@@ -3421,7 +3424,7 @@ func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 	// Put the archive back in the state the version 229 parser left: no row
 	// for the usage entry.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid = 'cw-4'`, warmID)
+		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid = 'cw-4@2026-12-14T10:04:32Z'`, warmID)
 		if err != nil {
 			return err
 		}

@@ -18,6 +18,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 var errNotPiSession = errors.New("not a pi session")
@@ -306,6 +307,23 @@ func parsePiLikeSessionContext(
 
 	if err := lr.Err(); err != nil {
 		return nil, nil, fmt.Errorf("reading pi %s: %w", path, err)
+	}
+
+	// Pi checks entry IDs only within a session. A fork copies the ID and
+	// timestamp together. Scope the visible tree after resolving metadata
+	// and child usage, both of which refer to the original entry IDs.
+	if agent == AgentPi {
+		clear(visibleAncestorByID)
+		for i := range messages {
+			m := &messages[i]
+			if parent, ok := visibleAncestorByID[m.SourceParentUUID]; ok {
+				m.SourceParentUUID = parent
+			}
+			if id := m.SourceUUID; id != "" {
+				m.SourceUUID = id + "@" + timeutil.Format(m.Timestamp)
+				visibleAncestorByID[id] = m.SourceUUID
+			}
+		}
 	}
 
 	// Session name precedence: the OMP title slot is rewritten in place

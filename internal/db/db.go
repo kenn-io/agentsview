@@ -810,9 +810,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (230: count Pi usage entries, such as cache warms, as hidden usage rows.
 // Re-parse Pi-family sources whose transcripts hold a usage entry in place;
 // source and session identities are unchanged.)
+// (231: scope Pi message IDs by entry timestamp. Reparse Pi in place.
+// V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 230
+	dataVersion                         = 231
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4246,6 +4248,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
+		return err
+	}
+	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
 

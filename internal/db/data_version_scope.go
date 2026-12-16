@@ -126,6 +126,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	228:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	229:                    {parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI},                                                     // Mark local repository touches and subfolder sessions.
 	230:                    {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent}, // Count usage entries.
+	231:                    {parser.AgentPi},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
