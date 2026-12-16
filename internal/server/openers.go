@@ -165,6 +165,9 @@ func detectOpeners() []Opener {
 // macOS ships xed even when Xcode is not installed.
 var openerAppIDs = map[string]string{"xcode": "com.apple.dt.Xcode"}
 
+var macOSScript = "/usr/bin/osascript"
+var macOSOpen = "/usr/bin/open"
+
 func resolveAppID(id string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -173,7 +176,7 @@ function run(argv) {
   var url = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier($(argv[0]));
   return url.isNil() ? '' : ObjC.unwrap(url.path);
 }`
-	out, err := consolewindow.CommandContext(ctx, "osascript", "-l", "JavaScript", "-e", script, id).Output()
+	out, err := consolewindow.CommandContext(ctx, macOSScript, "-l", "JavaScript", "-e", script, id).Output()
 	if err != nil {
 		return ""
 	}
@@ -256,7 +259,7 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 		if isAppBundle(o.Bin) {
 			// `open -a` returns once the app has the folder, so wait to
 			// report an app that has gone missing since detection.
-			return consolewindow.CommandContext(ctx, "open", "-a", o.Bin, dir).Run()
+			return consolewindow.CommandContext(ctx, macOSOpen, "-a", o.Bin, dir).Run()
 		}
 		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
 	case "terminal":

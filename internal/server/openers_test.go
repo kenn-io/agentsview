@@ -236,7 +236,10 @@ func TestFindOpenersXcode(t *testing.T) {
 	}
 	require.NotEmpty(t, candidate.id)
 	binDir := t.TempDir()
-	t.Setenv("PATH", binDir)
+	t.Setenv("PATH", t.TempDir())
+	oldScript := macOSScript
+	macOSScript = filepath.Join(binDir, "osascript")
+	t.Cleanup(func() { macOSScript = oldScript })
 	require.NoError(t, os.WriteFile(filepath.Join(binDir, "xed"), []byte("fixture"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(binDir, "osascript"), []byte("#!/bin/sh\n[ \"$5\" = com.apple.dt.Xcode ] || exit 1\n[ \"$FAIL_LOOKUP\" != 1 ] || exit 1\nprintf '%s\\n' \"$APP_PATH\"\n"), 0o755))
 	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
@@ -252,6 +255,21 @@ func TestFindOpenersXcode(t *testing.T) {
 	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
 }
 
+func TestXcodeDoesNotUsePathForSystemTools(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("uses Linux to check that fake macOS tools are ignored")
+	}
+	binDir := t.TempDir()
+	app := filepath.Join(t.TempDir(), "Xcode.app")
+	require.NoError(t, os.Mkdir(app, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "osascript"), []byte("#!/bin/sh\nprintf '%s\\n' \"$APP_PATH\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "open"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	t.Setenv("APP_PATH", app)
+	t.Setenv("PATH", binDir)
+	assert.Empty(t, findOpeners([]openerCandidate{{id: "xcode"}}))
+	assert.Error(t, launchOpener(t.Context(), Opener{ID: "xcode", Kind: "editor", Bin: app}, t.TempDir()))
+}
+
 func TestLaunchOpenerEditorBundle(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test fixture uses a POSIX executable script")
@@ -260,7 +278,10 @@ func TestLaunchOpenerEditorBundle(t *testing.T) {
 		t.Helper()
 		bindir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(bindir, "open"), []byte(script), 0o755))
-		t.Setenv("PATH", bindir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		oldOpen := macOSOpen
+		macOSOpen = filepath.Join(bindir, "open")
+		t.Cleanup(func() { macOSOpen = oldOpen })
+		t.Setenv("PATH", t.TempDir())
 	}
 
 	t.Run("uses open -a", func(t *testing.T) {
