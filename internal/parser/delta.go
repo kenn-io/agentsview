@@ -39,8 +39,11 @@ type deltaConversation struct {
 // deltaAssistantGroup accumulates the consecutive assistant-side items of one
 // turn into a single normalized assistant message, matching how other
 // providers represent a turn: thinking, prose, and tool calls on one message.
+// Delta stamps every item of one assistant turn with the same turn ID and
+// author, so either changing starts a new message.
 type deltaAssistantGroup struct {
 	author    string
+	turnID    string
 	timestamp time.Time
 	model     string
 	texts     []string
@@ -120,7 +123,9 @@ func deltaConversationFromItems(items []deltaWatchItem) deltaConversation {
 			if conversation.StartedAt.IsZero() {
 				conversation.StartedAt = timestamp
 			}
-			conversation.EndedAt = timestamp
+			if timestamp.After(conversation.EndedAt) {
+				conversation.EndedAt = timestamp
+			}
 		}
 		switch item.Kind {
 		case "user_message":
@@ -143,11 +148,13 @@ func deltaConversationFromItems(items []deltaWatchItem) deltaConversation {
 			}
 		case "agent_message", "agent_thought", "tool_call":
 			author := strings.TrimSpace(item.Author.Name)
-			if group != nil && group.author != author {
+			turnID := strings.TrimSpace(item.TurnID)
+			if group != nil && (group.author != author ||
+				(group.turnID != "" && turnID != "" && group.turnID != turnID)) {
 				flush()
 			}
 			if group == nil {
-				group = &deltaAssistantGroup{author: author}
+				group = &deltaAssistantGroup{author: author, turnID: turnID}
 			}
 			group.add(item)
 		case "cross_agent_message":

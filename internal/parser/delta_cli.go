@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -61,6 +62,12 @@ var (
 // callers can distinguish a hung thread from a cancelled sync pass.
 var errDeltaCLITimeout = errors.New("delta CLI request timed out")
 
+// deltaDataDir returns the Delta data directory that owns a conversation
+// store. Stores always live at <data dir>/<account>/data.sqlite.
+func deltaDataDir(storePath string) string {
+	return filepath.Dir(filepath.Dir(storePath))
+}
+
 // deltaCLIPath resolves the executable used to read Delta threads.
 func deltaCLIPath() string {
 	if path := strings.TrimSpace(os.Getenv(deltaCLIEnvOverride)); path != "" {
@@ -102,10 +109,13 @@ func (b *deltaCappedBuffer) Write(p []byte) (int, error) {
 
 func (b *deltaCappedBuffer) Bytes() []byte { return b.buf }
 
-// runDeltaCLI runs one Delta CLI command and returns its stdout. Delta reports
-// errors on stderr as plain text with a non-zero exit code.
+// runDeltaCLI runs one Delta CLI command against the Delta data directory that
+// owns the store this provider keyed on, and returns its stdout. Passing the
+// data directory is what keeps the CLI's answer and the provider's virtual
+// paths tied to the same account store when more than one root is configured.
+// Delta reports errors on stderr as plain text with a non-zero exit code.
 func runDeltaCLI(
-	ctx context.Context, timeout time.Duration, args ...string,
+	ctx context.Context, timeout time.Duration, dataDir string, args ...string,
 ) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -113,7 +123,11 @@ func runDeltaCLI(
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, deltaCLIPath(), args...)
+	fullArgs := args
+	if dataDir != "" {
+		fullArgs = append([]string{"--database-dir", dataDir}, args...)
+	}
+	cmd := exec.CommandContext(runCtx, deltaCLIPath(), fullArgs...)
 	cmd.Env = deltaCLIEnv()
 	stdout := &deltaCappedBuffer{limit: deltaCLIMaxOutputBytes}
 	stderr := &deltaCappedBuffer{limit: 64 << 10}
@@ -252,10 +266,9 @@ type deltaWatchToolLocation struct {
 	Path string `json:"path"`
 }
 
-// deltaListThreads returns every persisted thread in the active Delta data
-// directory.
-func deltaListThreads(ctx context.Context) ([]deltaThreadMeta, error) {
-	out, err := runDeltaCLI(ctx, deltaCLIRequestTimeout, "thread", "list", "--json")
+// deltaListThreads returns every persisted thread in the data directory.
+func deltaListThreads(ctx context.Context, dataDir string) ([]deltaThreadMeta, error) {
+	out, err := runDeltaCLI(ctx, deltaCLIRequestTimeout, dataDir, "thread", "list", "--json")
 	if err != nil {
 		return nil, err
 	}
@@ -269,9 +282,10 @@ func deltaListThreads(ctx context.Context) ([]deltaThreadMeta, error) {
 // deltaSearchRepositories maps each local thread ID to its first repository
 // name. It is best-effort: a store with no indexed metadata still parses, it
 // just has no project attribution.
-func deltaSearchRepositories(ctx context.Context) (map[string]string, error) {
+func deltaSearchRepositories(ctx context.Context, dataDir string) (map[string]string, error) {
 	out, err := runDeltaCLI(
-		ctx, deltaCLIRequestTimeout, "thread", "search", "--local", "-n", "all", "--json",
+		ctx, deltaCLIRequestTimeout, dataDir,
+		"thread", "search", "--local", "-n", "all", "--json",
 	)
 	if err != nil {
 		return nil, err
@@ -292,18 +306,23 @@ func deltaSearchRepositories(ctx context.Context) (map[string]string, error) {
 
 // deltaThreadTree reads the whole tree containing threadID, following the CLI
 // cursor until every descendant row is collected.
-func deltaThreadTree(ctx context.Context, threadID string) (string, []deltaTreeRow, error) {
+func deltaThreadTree(
+	ctx context.Context, dataDir, threadID string,
+) (string, []deltaTreeRow, error) {
 	var (
 		rootID string
 		rows   []deltaTreeRow
 		cursor int
 	)
 	for page := 0; page < 1000; page++ {
-		args := []string{"thread", "tree", threadID, "--json"}
+		args := []string{"thread", "tree", "--json"}
 		if cursor > 0 {
 			args = append(args, "--cursor", fmt.Sprintf("%d", cursor))
 		}
-		out, err := runDeltaCLI(ctx, deltaCLIRequestTimeout, args...)
+		// The thread ID is positional: terminate flags so an ID starting with a
+		// dash cannot be read as an option.
+		args = append(args, "--", threadID)
+		out, err := runDeltaCLI(ctx, deltaCLIRequestTimeout, dataDir, args...)
 		if err != nil {
 			return "", nil, err
 		}
@@ -326,9 +345,12 @@ func deltaThreadTree(ctx context.Context, threadID string) (string, []deltaTreeR
 // deltaThreadTranscriptFull reads the message boundaries of one thread. It asks
 // for the full projection because it returns every message boundary in one
 // request, unlike the messages projection which is capped at twenty messages.
-func deltaThreadTranscriptFull(ctx context.Context, threadID string) (*deltaThreadTranscript, error) {
+func deltaThreadTranscriptFull(
+	ctx context.Context, dataDir, threadID string,
+) (*deltaThreadTranscript, error) {
 	out, err := runDeltaCLI(
-		ctx, deltaCLIRequestTimeout, "thread", "show", threadID, "--json", "--format", "full",
+		ctx, deltaCLIRequestTimeout, dataDir,
+		"thread", "show", "--json", "--format", "full", "--", threadID,
 	)
 	if err != nil {
 		return nil, err
@@ -346,14 +368,20 @@ func deltaThreadTranscriptFull(ctx context.Context, threadID string) (*deltaThre
 // deltaWatchThread replays a thread's persisted transcript and returns its
 // items. Delta streams persisted items first and then emits a live frame; the
 // subscription is closed as soon as that frame arrives.
-func deltaWatchThread(ctx context.Context, threadID string) ([]deltaWatchItem, error) {
+func deltaWatchThread(
+	ctx context.Context, dataDir, threadID string,
+) ([]deltaWatchItem, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	runCtx, cancel := context.WithTimeout(ctx, deltaCLIWatchTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, deltaCLIPath(), "thread", "watch", threadID)
+	watchArgs := []string{"thread", "watch", "--", threadID}
+	if dataDir != "" {
+		watchArgs = append([]string{"--database-dir", dataDir}, watchArgs...)
+	}
+	cmd := exec.CommandContext(runCtx, deltaCLIPath(), watchArgs...)
 	cmd.Env = deltaCLIEnv()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

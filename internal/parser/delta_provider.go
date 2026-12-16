@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,7 +14,7 @@ import (
 
 // Delta keeps every conversation (root threads, agent-spawned subagents, and
 // forked threads) as its own thread inside one replicated store per account
-// (<data dir>/user_<id>/data.sqlite). The store is a versioned CRDT database,
+// (<data dir>/<account>/data.sqlite). The store is a versioned CRDT database,
 // so this provider reads threads through the `delta` CLI and exposes them as a
 // multi-session container: each thread is a virtual source
 // ("<store>#<threadID>") of the store it lives in, matching how Zed and
@@ -30,6 +31,7 @@ func newDeltaProviderFactory(def AgentDef) ProviderFactory {
 				WithStreamingSourceDiscovery(deltaDiscoverEach),
 				WithWatchRoots(deltaWatchRoots),
 				WithChangedPathClassifier(deltaClassifyPath),
+				WithChangedPathTombstonesOnly(),
 				WithMemberLookup(deltaFindMember),
 				WithContextFingerprint(deltaFingerprintSource),
 				WithContainerParseOutcome(deltaParseContainer),
@@ -85,20 +87,16 @@ func deltaCurrentUser(root string) string {
 // deltaStoreUnderRoot reports whether path is the conversation store of an
 // account directory directly under root.
 func deltaStoreUnderRoot(root, path string) bool {
-	root = filepath.Clean(root)
-	path = filepath.Clean(path)
-	if filepath.Base(path) != deltaStoreDBName {
+	rel, ok := relUnder(filepath.Clean(root), filepath.Clean(path))
+	if !ok {
 		return false
 	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) != 2 || parts[1] != deltaStoreDBName ||
+		!strings.HasPrefix(parts[0], "user_") {
 		return false
 	}
-	account := filepath.Dir(rel)
-	if account == "." || strings.ContainsRune(account, filepath.Separator) {
-		return false
-	}
-	if user := deltaCurrentUser(root); user != "" && account != user {
+	if user := deltaCurrentUser(root); user != "" && parts[0] != user {
 		return false
 	}
 	return true
@@ -112,8 +110,8 @@ func deltaDiscoverContainers(root string) []string {
 }
 
 // deltaDiscoverEach lists every persisted thread in the root's store as one
-// virtual member source. A root with no Delta store yields nothing, so a
-// machine without Delta is a no-op rather than a failure.
+// virtual member source. A root with no Delta store, or a machine without the
+// Delta CLI, yields nothing: a missing tool is a no-op rather than a failure.
 func deltaDiscoverEach(
 	ctx context.Context, root string, yield func(multiSessionMatch) error,
 ) error {
@@ -123,6 +121,9 @@ func deltaDiscoverEach(
 	}
 	snapshot, err := deltaSnapshot(ctx, store)
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return nil
+		}
 		return err
 	}
 	for _, rawID := range snapshot.order {
@@ -142,36 +143,20 @@ func deltaDiscoverEach(
 	return nil
 }
 
-// deltaWatchRoots watches the account store that the Delta app writes. Delta
-// keeps working in a WAL database beside the store, so the journal siblings
-// are watched as well, exactly as for the other SQLite container providers.
+// deltaWatchRoots returns no watch roots. Delta's store is written
+// continuously while an agent streams, and one conversation read already costs
+// a CLI call, so reacting to store writes would rescan every thread of the
+// account. Delta is refreshed by the scheduled reconciliation pass instead
+// (AgentDef.PeriodicReconcile), which fingerprints each thread through the CLI.
 func deltaWatchRoots(roots []string) []WatchRoot {
-	out := make([]WatchRoot, 0, len(roots))
-	for _, root := range roots {
-		store := deltaStorePath(root)
-		if store == "" {
-			out = append(out, WatchRoot{
-				Path:         root,
-				Recursive:    false,
-				IncludeGlobs: []string{deltaCurrentUserFile},
-				DebounceKey:  string(AgentDelta) + ":account:" + root,
-			})
-			continue
-		}
-		storeDir := filepath.Dir(store)
-		out = append(out, WatchRoot{
-			Path:         storeDir,
-			Recursive:    false,
-			IncludeGlobs: []string{deltaStoreDBName, deltaStoreDBName + "-*"},
-			DebounceKey:  string(AgentDelta) + ":store:" + storeDir,
-		})
-	}
-	return out
+	return nil
 }
 
 // deltaClassifyPath maps a stored or changed path to its account store and
 // thread. allowMissing relaxes the regular-file check so a store delete and its
-// WAL/SHM sibling events still classify for tombstones.
+// WAL/SHM sibling events still classify for tombstones. A store change is
+// classified with WithChangedPathTombstonesOnly: it yields deleted-thread
+// tombstones without fanning out every surviving thread.
 func deltaClassifyPath(root, path string, allowMissing bool) (multiSessionMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -184,19 +169,22 @@ func deltaClassifyPath(root, path string, allowMissing bool) (multiSessionMatch,
 		}
 		return multiSessionMatch{Path: path, Container: store, MemberID: memberID}, true
 	}
-	if deltaStoreUnderRoot(root, path) {
-		if allowMissing || IsRegularFile(path) {
-			return multiSessionMatch{Path: path, Container: path}, true
+	store := path
+	if strings.HasPrefix(filepath.Base(path), deltaStoreDBName+"-") {
+		// Only changed-path classification resolves a WAL/SHM sibling; strict
+		// lookups accept the store itself.
+		if !allowMissing {
+			return multiSessionMatch{}, false
 		}
+		store = filepath.Join(filepath.Dir(path), deltaStoreDBName)
+	}
+	if !deltaStoreUnderRoot(root, store) {
 		return multiSessionMatch{}, false
 	}
-	if allowMissing && strings.HasPrefix(filepath.Base(path), deltaStoreDBName+"-") {
-		store := filepath.Join(filepath.Dir(path), deltaStoreDBName)
-		if deltaStoreUnderRoot(root, store) {
-			return multiSessionMatch{Path: store, Container: store}, true
-		}
+	if !allowMissing && !IsRegularFile(store) {
+		return multiSessionMatch{}, false
 	}
-	return multiSessionMatch{}, false
+	return multiSessionMatch{Path: store, Container: store}, true
 }
 
 // deltaFindMember resolves a raw Delta thread ID to its virtual source inside
@@ -299,7 +287,7 @@ func deltaParseMember(
 	if known && !present {
 		return nil, nil
 	}
-	items, err := deltaWatchThread(ctx, src.MemberID)
+	items, err := deltaWatchThread(ctx, deltaDataDir(src.Container), src.MemberID)
 	if err != nil {
 		return nil, err
 	}
@@ -335,28 +323,27 @@ func deltaParseContainer(
 	if err != nil {
 		return ParseOutcome{}, err
 	}
+	dataDir := deltaDataDir(src.Container)
 	outcome := ParseOutcome{ResultSetComplete: true, ForceReplace: true}
+	sourceError := func(rawID string, err error) {
+		path := VirtualSourcePath(src.Container, rawID)
+		outcome.SourceErrors = append(outcome.SourceErrors, SourceError{
+			SourceKey:   path,
+			DisplayPath: path,
+			SessionID:   deltaSessionID(rawID),
+			Err:         err,
+			Retryable:   errors.Is(err, errDeltaCLITimeout),
+		})
+	}
 	for _, rawID := range snapshot.order {
-		items, err := deltaWatchThread(ctx, rawID)
+		items, err := deltaWatchThread(ctx, dataDir, rawID)
 		if err != nil {
-			outcome.SourceErrors = append(outcome.SourceErrors, SourceError{
-				SourceKey:   VirtualSourcePath(src.Container, rawID),
-				DisplayPath: VirtualSourcePath(src.Container, rawID),
-				SessionID:   deltaSessionID(rawID),
-				Err:         err,
-				Retryable:   errors.Is(err, errDeltaCLITimeout),
-			})
+			sourceError(rawID, err)
 			continue
 		}
 		details, err := deltaThreadDetailsFor(ctx, src.Container, rawID)
 		if err != nil {
-			outcome.SourceErrors = append(outcome.SourceErrors, SourceError{
-				SourceKey:   VirtualSourcePath(src.Container, rawID),
-				DisplayPath: VirtualSourcePath(src.Container, rawID),
-				SessionID:   deltaSessionID(rawID),
-				Err:         err,
-				Retryable:   errors.Is(err, errDeltaCLITimeout),
-			})
+			sourceError(rawID, err)
 			continue
 		}
 		result := deltaBuildParseResult(
@@ -386,6 +373,7 @@ func deltaProviderCapabilities() Capabilities {
 		CapabilitySupported,
 	)
 	source.PersistentArchive = CapabilitySupported
+	source.PerSessionErrors = CapabilitySupported
 	return Capabilities{
 		Source: source,
 		Content: ContentCapabilities{
@@ -398,11 +386,18 @@ func deltaProviderCapabilities() Capabilities {
 			ToolResults:   CapabilitySupported,
 			Model:         CapabilitySupported,
 		},
+		// A container fan-out stamps every session with the per-thread message
+		// watermark its fingerprint already carries, so the engine can skip
+		// rewriting unchanged sessions.
+		Sync: ProviderSyncSemantics{
+			UnchangedResults: UnchangedResultMTime,
+		},
 	}
 }
 
 // deltaThreadDetails is the per-thread metadata a parse needs: the listed
-// thread metadata, its lineage row, and its project attribution.
+// thread metadata, its lineage row, its project attribution, and the message
+// watermark that matches the thread's fingerprint.
 type deltaThreadDetails struct {
 	meta    deltaThreadMeta
 	lineage deltaLineageRow
@@ -427,12 +422,15 @@ type deltaThreadStamp struct {
 // store's composite mtime, so any write the Delta app makes to the store
 // invalidates the listing and lineage it produced.
 type deltaContainerSnapshot struct {
+	store    string
 	version  int64
 	threads  map[string]deltaThreadMeta
 	order    []string
 	projects map[string]string
-	lineage  map[string]deltaLineageRow
-	stamps   map[string]deltaThreadStamp
+
+	mu      sync.Mutex
+	lineage map[string]deltaLineageRow
+	stamps  map[string]deltaThreadStamp
 }
 
 var deltaStoreCache = struct {
@@ -441,28 +439,27 @@ var deltaStoreCache = struct {
 }{containers: map[string]*deltaContainerSnapshot{}}
 
 // deltaSnapshot returns the store's cached listing, refreshing it when the
-// store has changed since it was built.
+// store has changed since it was built. The cache lock never covers a CLI
+// call, so one slow read cannot block the provider's other lookups.
 func deltaSnapshot(
 	ctx context.Context, store string,
 ) (*deltaContainerSnapshot, error) {
-	deltaStoreCache.mu.Lock()
-	defer deltaStoreCache.mu.Unlock()
-	return deltaSnapshotLocked(ctx, store)
-}
-
-func deltaSnapshotLocked(
-	ctx context.Context, store string,
-) (*deltaContainerSnapshot, error) {
 	version := deltaStoreVersion(store)
+	deltaStoreCache.mu.Lock()
 	if snapshot := deltaStoreCache.containers[store]; snapshot != nil &&
 		snapshot.version == version {
+		deltaStoreCache.mu.Unlock()
 		return snapshot, nil
 	}
-	threads, err := deltaListThreads(ctx)
+	deltaStoreCache.mu.Unlock()
+
+	dataDir := deltaDataDir(store)
+	threads, err := deltaListThreads(ctx, dataDir)
 	if err != nil {
 		return nil, err
 	}
 	snapshot := &deltaContainerSnapshot{
+		store:    store,
 		version:  version,
 		threads:  make(map[string]deltaThreadMeta, len(threads)),
 		order:    make([]string, 0, len(threads)),
@@ -480,10 +477,13 @@ func deltaSnapshotLocked(
 		snapshot.threads[thread.ID] = thread
 		snapshot.order = append(snapshot.order, thread.ID)
 	}
-	if projects, err := deltaSearchRepositories(ctx); err == nil {
+	if projects, err := deltaSearchRepositories(ctx, dataDir); err == nil {
 		snapshot.projects = projects
 	}
+
+	deltaStoreCache.mu.Lock()
 	deltaStoreCache.containers[store] = snapshot
+	deltaStoreCache.mu.Unlock()
 	return snapshot, nil
 }
 
@@ -509,22 +509,20 @@ func deltaMemberPresence(
 	return present, true
 }
 
-// deltaThreadDetails collects one thread's listing metadata, lineage, and
-// project attribution.
+// deltaThreadDetailsFor collects one thread's listing metadata, lineage,
+// project attribution, and message watermark.
 func deltaThreadDetailsFor(
 	ctx context.Context, store, threadID string,
 ) (deltaThreadDetails, error) {
-	deltaStoreCache.mu.Lock()
-	defer deltaStoreCache.mu.Unlock()
-	snapshot, err := deltaSnapshotLocked(ctx, store)
+	snapshot, err := deltaSnapshot(ctx, store)
 	if err != nil {
 		return deltaThreadDetails{}, err
 	}
-	lineage, err := deltaLineageLocked(ctx, snapshot, threadID)
+	lineage, err := deltaLineageFor(ctx, snapshot, threadID)
 	if err != nil {
 		return deltaThreadDetails{}, err
 	}
-	stamp, err := deltaThreadStampLocked(ctx, snapshot, threadID)
+	stamp, err := deltaThreadStampFor(ctx, store, threadID)
 	if err != nil {
 		return deltaThreadDetails{}, err
 	}
@@ -536,19 +534,36 @@ func deltaThreadDetailsFor(
 	}, nil
 }
 
-// deltaLineageLocked resolves one thread's parent row, fetching the thread tree
-// that contains it once per store version. Delta's tree projection lists
-// descendants only, so the tree's root is recorded as its own parentless row.
-func deltaLineageLocked(
+// deltaLineageFor resolves one thread's parent row, fetching the thread tree
+// that contains it once per store version. Delta's tree projection lists a
+// tree's descendants and names its root, so the root is recorded as its own
+// parentless row. A lineage read that fails degrades to "no parent": losing a
+// parent link is better than losing the conversation, and a timed-out read
+// stays an error so it is retried.
+func deltaLineageFor(
 	ctx context.Context, snapshot *deltaContainerSnapshot, threadID string,
 ) (deltaLineageRow, error) {
+	snapshot.mu.Lock()
 	if row, ok := snapshot.lineage[threadID]; ok {
+		snapshot.mu.Unlock()
 		return row, nil
 	}
-	rootID, rows, err := deltaThreadTree(ctx, threadID)
+	snapshot.mu.Unlock()
+
+	rootID, rows, err := deltaThreadTree(
+		ctx, deltaDataDir(snapshot.store), threadID,
+	)
 	if err != nil {
-		return deltaLineageRow{}, err
+		if errors.Is(err, errDeltaCLITimeout) || ctx.Err() != nil {
+			return deltaLineageRow{}, err
+		}
+		snapshot.mu.Lock()
+		snapshot.lineage[threadID] = deltaLineageRow{}
+		snapshot.mu.Unlock()
+		return deltaLineageRow{}, nil
 	}
+	snapshot.mu.Lock()
+	defer snapshot.mu.Unlock()
 	if rootID != "" {
 		snapshot.lineage[rootID] = deltaLineageRow{}
 	}
@@ -561,57 +576,67 @@ func deltaLineageLocked(
 			AgentSpawned: row.AgentSpawned,
 		}
 	}
+	if _, ok := snapshot.lineage[threadID]; !ok {
+		snapshot.lineage[threadID] = deltaLineageRow{}
+	}
 	return snapshot.lineage[threadID], nil
 }
 
-// deltaThreadStamp resolves one thread's freshness watermark, caching it per
-// store version so a sync pass reads each thread once.
+// deltaThreadStampFor resolves one thread's freshness watermark, caching it
+// per store version so a sync pass reads each thread once.
 func deltaThreadStampFor(
 	ctx context.Context, store, threadID string,
 ) (deltaThreadStamp, error) {
-	deltaStoreCache.mu.Lock()
-	defer deltaStoreCache.mu.Unlock()
-	snapshot, err := deltaSnapshotLocked(ctx, store)
+	snapshot, err := deltaSnapshot(ctx, store)
 	if err != nil {
 		return deltaThreadStamp{}, err
 	}
-	return deltaThreadStampLocked(ctx, snapshot, threadID)
+	return deltaThreadStampCached(ctx, snapshot, threadID)
 }
 
-// deltaThreadStampLocked resolves one thread's watermark against an already
-// loaded store snapshot. A thread the store no longer lists has no transcript
-// to read, so it reports itself absent instead of asking the CLI.
-func deltaThreadStampLocked(
+// deltaThreadStampCached resolves one thread's watermark against a store
+// snapshot. A thread the store no longer lists has no transcript to read, so it
+// reports itself absent instead of asking the CLI.
+func deltaThreadStampCached(
 	ctx context.Context, snapshot *deltaContainerSnapshot, threadID string,
 ) (deltaThreadStamp, error) {
+	snapshot.mu.Lock()
 	if stamp, ok := snapshot.stamps[threadID]; ok {
+		snapshot.mu.Unlock()
 		return stamp, nil
 	}
 	meta, listed := snapshot.threads[threadID]
+	snapshot.mu.Unlock()
 	if !listed {
-		stamp := deltaThreadStamp{absent: true}
-		snapshot.stamps[threadID] = stamp
-		return stamp, nil
+		return deltaThreadStamp{absent: true}, nil
 	}
-	transcript, err := deltaThreadTranscriptFull(ctx, threadID)
+	transcript, err := deltaThreadTranscriptFull(
+		ctx, deltaDataDir(snapshot.store), threadID,
+	)
 	if err != nil {
 		return deltaThreadStamp{}, err
 	}
 	stamp := deltaStampFromTranscript(transcript, meta)
+	snapshot.mu.Lock()
 	snapshot.stamps[threadID] = stamp
+	snapshot.mu.Unlock()
 	return stamp, nil
 }
 
 // deltaStampFromTranscript derives a thread's watermark from its message
 // boundaries: the last persisted message time, falling back to the thread's
-// creation time for a thread with no messages yet.
+// creation time for a thread with no messages yet. A thread with neither has no
+// watermark, which keeps the zero time's sentinel out of the fingerprint.
 func deltaStampFromTranscript(
 	transcript *deltaThreadTranscript, meta deltaThreadMeta,
 ) deltaThreadStamp {
 	if transcript == nil {
 		return deltaThreadStamp{absent: true}
 	}
-	mtimeNS := deltaParseThreadTime(meta.CreatedAtUTC).UnixNano()
+	var mtimeNS int64
+	if created := deltaParseThreadTime(meta.CreatedAtUTC); !created.IsZero() {
+		mtimeNS = created.UnixNano()
+	}
 	for i := len(transcript.Messages) - 1; i >= 0; i-- {
 		if ts := deltaParseThreadTime(transcript.Messages[i].CreatedAtUTC); !ts.IsZero() {
 			mtimeNS = ts.UnixNano()
@@ -656,7 +681,7 @@ func deltaBuildParseResult(
 		endedAt = startedAt
 	}
 	threadMtimeNS := details.mtimeNS
-	if threadMtimeNS == 0 {
+	if threadMtimeNS == 0 && !endedAt.IsZero() {
 		threadMtimeNS = endedAt.UnixNano()
 	}
 	if stampTime := time.Unix(0, details.mtimeNS).UTC(); details.mtimeNS != 0 &&

@@ -213,6 +213,12 @@ type multiSessionConfig struct {
 	// out container result (used when all members share the container's content
 	// hash). Member parses are always stamped.
 	stampContainerHash bool
+	// changedPathTombstonesOnly suppresses the whole-container source for a
+	// classified container change whose container still exists, so changed-path
+	// classification emits only deleted-member tombstones. Providers whose
+	// container fan-out costs a read per member set this and refresh surviving
+	// members on their scheduled pass instead of on every container write.
+	changedPathTombstonesOnly bool
 }
 
 type MultiSessionOption func(*multiSessionConfig)
@@ -358,6 +364,10 @@ func WithFreshStoredMember(
 	fn func(src multiSessionSource, rawID string) bool,
 ) MultiSessionOption {
 	return func(c *multiSessionConfig) { c.freshStoredMember = fn }
+}
+
+func WithChangedPathTombstonesOnly() MultiSessionOption {
+	return func(c *multiSessionConfig) { c.changedPathTombstonesOnly = true }
 }
 
 func WithContainerHashStamping() MultiSessionOption {
@@ -549,10 +559,17 @@ func (s multiSessionContainerSourceSet) SourcesForChangedPath(
 		if listed {
 			return append(members, tombstones...), nil
 		}
+		containerPresent := IsRegularFile(match.Container)
+		// A tombstones-only container keeps its surviving members out of the
+		// changed-path result: they refresh on the scheduled pass, and a fan-out
+		// here would read the whole container once per write.
+		skipContainer := s.cfg.changedPathTombstonesOnly &&
+			match.MemberID == "" && containerPresent
 		sources := make([]SourceRef, 0, 1+len(tombstones))
-		if req.EventKind != "remove" ||
-			len(tombstones) == 0 ||
-			IsRegularFile(match.Container) {
+		if !skipContainer &&
+			(req.EventKind != "remove" ||
+				len(tombstones) == 0 ||
+				containerPresent) {
 			sources = append(sources, s.sourceRef(root, match))
 		}
 		sources = append(sources, tombstones...)

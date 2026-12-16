@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,19 +45,33 @@ func newDeltaTestStore(t *testing.T) *deltaTestStore {
 	const body = `#!/bin/sh
 set -e
 dir="$DELTA_FAKE_DIR"
-case "$1 $2" in
-"thread list") cat "$dir/list.json" ;;
-"thread search") cat "$dir/search.json" ;;
-"thread tree")
-  if [ -f "$dir/tree.json" ]; then cat "$dir/tree.json"; else echo 'delta: thread not found' >&2; exit 1; fi ;;
-"thread show") cat "$dir/show-$3.json" ;;
-"thread watch") cat "$dir/watch-$3.jsonl" ;;
+if [ "$1" = "--database-dir" ]; then
+  if [ "$2" != "$DELTA_FAKE_ROOT" ]; then
+    echo "delta: unexpected database dir: $2" >&2
+    exit 64
+  fi
+  shift 2
+fi
+id=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--" ]; then id="$arg"; fi
+  prev="$arg"
+done
+case "$2" in
+list) cat "$dir/list.json" ;;
+search) cat "$dir/search.json" ;;
+tree)
+  if [ -f "$dir/tree-$id.json" ]; then cat "$dir/tree-$id.json"; else cat "$dir/tree.json"; fi ;;
+show) cat "$dir/show-$id.json" ;;
+watch) cat "$dir/watch-$id.jsonl" ;;
 *)
   echo "delta: unsupported fake call: $*" >&2; exit 2 ;;
 esac
 `
 	require.NoError(t, os.WriteFile(script, []byte(body), 0o755))
 	t.Setenv("DELTA_FAKE_DIR", fixtures)
+	t.Setenv("DELTA_FAKE_ROOT", root)
 	t.Setenv("AGENTSVIEW_DELTA_CLI", script)
 	return &deltaTestStore{root: root, store: store, fixtures: fixtures}
 }
@@ -66,6 +81,14 @@ func (s *deltaTestStore) write(t *testing.T, name string, payload any) {
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(s.fixtures, name), body, 0o644))
+}
+
+// touch advances the store's mtime so the provider rebuilds the thread listing
+// it cached for the previous store version, mirroring a Delta app write.
+func (s *deltaTestStore) touch(t *testing.T) {
+	t.Helper()
+	later := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(s.store, later, later))
 }
 
 func TestSyncDeltaThreadsLinkSubagentsAndForks(t *testing.T) {
@@ -186,4 +209,72 @@ func TestSyncDeltaThreadsLinkSubagentsAndForks(t *testing.T) {
 	require.NotNil(t, fork.ParentSessionID)
 	assert.Equal(t, "delta:parent", *fork.ParentSessionID)
 	assert.Equal(t, "continuation", fork.RelationshipType)
+}
+
+func TestSyncDeltaThreadRemovalRetiresSession(t *testing.T) {
+	store := newDeltaTestStore(t)
+	list := func(ids ...string) []map[string]any {
+		threads := make([]map[string]any, 0, len(ids))
+		for _, id := range ids {
+			threads = append(threads, map[string]any{
+				"id": id, "name": id, "created_at_utc": "2026-12-16 10:00:00 UTC",
+			})
+		}
+		return threads
+	}
+	store.write(t, "list.json", list("kept", "removed"))
+	store.write(t, "search.json", map[string]any{"hits": []map[string]any{}})
+	store.write(t, "tree.json", map[string]any{
+		"root_id": "kept", "root_name": "kept", "threads": []map[string]any{},
+	})
+	for _, id := range []string{"kept", "removed"} {
+		store.write(t, "show-"+id+".json", []map[string]any{{
+			"id": id,
+			"messages": []map[string]any{
+				{"number": 1, "role": "user", "created_at_utc": "2026-12-16T10:00:01.000Z"},
+			},
+		}})
+		body := "{\"type\":\"item\",\"item\":{\"id\":\"item-1\",\"kind\":\"user_message\"," +
+			"\"author\":{\"name\":\"owner\"},\"created_at\":1797390001000," +
+			"\"content\":{\"text\":\"hello\"}}}\n{\"type\":\"live\"}\n"
+		require.NoError(t, os.WriteFile(
+			filepath.Join(store.fixtures, "watch-"+id+".jsonl"), []byte(body), 0o644,
+		))
+	}
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentDelta: {store.root},
+		},
+		Machine: "local",
+	})
+
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Synced)
+
+	beforeDelete, err := database.GetSessionFull(t.Context(), "delta:removed")
+	require.NoError(t, err)
+	require.NotNil(t, beforeDelete)
+
+	// Delta no longer lists the removed thread, and a store write classifies to
+	// the deleted member only.
+	store.write(t, "list.json", list("kept"))
+	store.touch(t)
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{store.store}))
+
+	kept, err := database.GetSession(t.Context(), "delta:kept")
+	require.NoError(t, err)
+	assert.NotNil(t, kept)
+
+	removed, err := database.GetSession(t.Context(), "delta:removed")
+	require.NoError(t, err)
+	assert.NotNil(t, removed,
+		"a missing source must leave the archived session browsable")
+	archived, err := database.GetSessionFull(t.Context(), "delta:removed")
+	require.NoError(t, err)
+	assertSourceMissingState(t, archived)
+	assert.Equal(t, beforeDelete.MessageCount, archived.MessageCount,
+		"source loss must retain the archived transcript")
 }

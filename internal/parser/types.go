@@ -1051,6 +1051,10 @@ var Registry = []AgentDef{
 		DefaultDirs: deltaDefaultDirs(),
 		IDPrefix:    "delta:",
 		FileBased:   false,
+		// Delta's store is written continuously and one conversation read costs
+		// a CLI call, so its watch coverage is deliberately non-authoritative:
+		// the scheduled reconciliation pass fingerprints each thread instead.
+		PeriodicReconcile: true,
 	},
 	{
 		Type:         AgentZed,

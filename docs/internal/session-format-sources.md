@@ -6137,15 +6137,19 @@ schemas keep their existing ordering behavior.
   `<data dir>/user_<id>/data.sqlite`; the `current-user` marker names the active
   account directory. The store is a versioned node/root database, not a
   row-per-conversation schema, so Agentsview reads conversations through the
-  `delta` CLI rather than querying the file: `delta thread list --json`
-  enumerates threads, `delta thread tree <id> --json` returns a thread's
-  descendants with `parent_id`, `kind`, and `agent_spawned`, and
-  `delta thread watch <id>` replays the persisted transcript as JSONL items
-  (`user_message`, `agent_message`, `agent_thought`, `tool_call`,
-  `cross_agent_message`) carrying epoch-millisecond timestamps and a per-item
-  `author.name` of the form `<provider>/<model>`. The replay streams history and
-  then emits a `live` frame; `delta thread show <id> --json --format full`
-  supplies the stored message boundaries used for freshness.
+  `delta` CLI rather than querying the file. Every invocation passes
+  `--database-dir <data dir>` so the CLI answers for the same account store the
+  provider keyed on. `delta thread list --json` enumerates threads,
+  `delta thread search --local --json` supplies each thread's `repositories`
+  (used as the session project), `delta thread tree <id> --json` returns the
+  tree containing `<id>` — its root ID and every descendant row with
+  `parent_id`, `kind`, and `agent_spawned` — and `delta thread watch <id>`
+  replays the persisted transcript as JSONL items (`user_message`,
+  `agent_message`, `agent_thought`, `tool_call`, `cross_agent_message`)
+  carrying epoch-millisecond timestamps and a per-item `author.name` of the
+  form `<provider>/<model>`. The replay streams history and then emits a `live`
+  frame; `delta thread show <id> --json --format full` supplies the stored
+  message boundaries used for freshness.
 - **Compatibility:** Root threads have no parent; agent-spawned subagents
   (`agent_spawned: true`) become `subagent` sessions, while forked subthreads
   and landing threads (`kind: "land"`) stay `continuation` sessions. A parent's
@@ -6153,11 +6157,14 @@ schemas keep their existing ordering behavior.
   records as that tool call's subagent edge. A top-level fork (`delta thread
   fork` without `--subthread`) is created as its own root thread and exposes no
   lineage through the CLI. `harness_notice`, `external_edits`, `compaction`,
-  and `shell` items are not agent conversation content and are skipped. The CLI
+  and `shell` items are not agent conversation content and are skipped; one
+  assistant turn becomes one message, split on its turn ID or model. The CLI
   refuses transcript inspection of the thread that launched AgentsView when
   `DELTA_CURRENT_THREAD_ID` is set, so the provider drops that variable from the
-  child environment; a transcript request that times out is reported as a
-  retryable per-session error.
+  child environment. A transcript request that times out fails that thread
+  alone: a single-thread parse returns the error, and a store fan-out records a
+  retryable per-session source error. A `thread tree` read that fails degrades
+  to "no parent" rather than losing the conversation.
 - **Evidence:** `documentation`.
 - **Upstream:** The `delta` CLI's own help (`delta thread show --help`,
   `delta thread watch --help`, `delta db --help`) and its JSON output on a local
@@ -6174,11 +6181,15 @@ schemas keep their existing ordering behavior.
   message; it emits no aggregate usage event.
 - **Agentsview:** `internal/parser/delta.go`, `internal/parser/delta_cli.go`,
   and `internal/parser/delta_provider.go`. Conversations are read through the
-  `delta` executable (override with `AGENTSVIEW_DELTA_CLI`); the account store
-  is watched for change notifications (`data.sqlite` and its journal siblings).
-  Delta exposes no per-thread update time, so thread freshness is the last
-  stored message boundary from `delta thread show`: a store change costs one
-  CLI read per thread before unchanged threads are skipped.
+  `delta` executable (override with `AGENTSVIEW_DELTA_CLI`). Delta exposes no
+  per-thread update time, so thread freshness is the last stored message
+  boundary from `delta thread show`, one CLI read per thread; the provider
+  therefore declares no watch roots and opts into `PeriodicReconcile`, whose
+  scheduled pass fingerprints each thread and re-reads only changed ones. A
+  store write classifies to deleted-thread tombstones only
+  (`WithChangedPathTombstonesOnly`), because fanning out a store rewrite would
+  re-read every thread of the account; a thread Delta no longer lists is
+  retired as source-missing, and a vanished store preserves the archive.
 
 ## Zed (`zed`)
 

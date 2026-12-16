@@ -46,18 +46,35 @@ func newDeltaFakeCLI(t *testing.T) *deltaFakeCLI {
 	const body = `#!/bin/sh
 set -e
 dir="$DELTA_FAKE_DIR"
-case "$1 $2" in
-"thread list") cat "$dir/list.json" ;;
-"thread search")
+if [ "$1" = "--database-dir" ]; then
+  if [ "$2" != "$DELTA_FAKE_ROOT" ]; then
+    echo "delta: unexpected database dir: $2" >&2
+    exit 64
+  fi
+  shift 2
+fi
+if [ "$1" != "thread" ]; then
+  echo "delta: unsupported fake call: $*" >&2
+  exit 2
+fi
+id=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--" ]; then id="$arg"; fi
+  prev="$arg"
+done
+case "$2" in
+list) cat "$dir/list.json" ;;
+search)
   if [ -f "$dir/search.json" ]; then cat "$dir/search.json"; else printf '{"hits":[]}'; fi ;;
-"thread tree")
-  if [ -f "$dir/tree.json" ]; then cat "$dir/tree.json"; else echo 'delta: thread not found' >&2; exit 1; fi ;;
-"thread show")
-  id="$3"
+tree)
+  if [ -f "$dir/tree-$id.json" ]; then cat "$dir/tree-$id.json"
+  elif [ -f "$dir/tree.json" ]; then cat "$dir/tree.json"
+  else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;
+show)
   if [ -f "$dir/hang-show-$id" ]; then sleep 3; fi
   if [ -f "$dir/show-$id.json" ]; then cat "$dir/show-$id.json"; else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;
-"thread watch")
-  id="$3"
+watch)
   if [ -f "$dir/hang-watch-$id" ]; then sleep 3; fi
   if [ -f "$dir/watch-$id.jsonl" ]; then cat "$dir/watch-$id.jsonl"; else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;
 *)
@@ -66,6 +83,7 @@ esac
 `
 	require.NoError(t, os.WriteFile(script, []byte(body), 0o755))
 	t.Setenv("DELTA_FAKE_DIR", fixtures)
+	t.Setenv("DELTA_FAKE_ROOT", root)
 	t.Setenv(deltaCLIEnvOverride, script)
 
 	fake := &deltaFakeCLI{t: t, root: root, store: store, fixtures: fixtures}
@@ -95,6 +113,12 @@ func (f *deltaFakeCLI) setSearch(hits ...deltaSearchHit) {
 
 func (f *deltaFakeCLI) setTree(page deltaTreePage) {
 	f.writeJSON("tree.json", page)
+}
+
+// setTreeFor serves a tree only for the named thread, pinning that Delta's tree
+// projection answers with the whole tree containing the requested thread.
+func (f *deltaFakeCLI) setTreeFor(threadID string, page deltaTreePage) {
+	f.writeJSON("tree-"+threadID+".json", page)
 }
 
 func (f *deltaFakeCLI) setTranscript(threadID string, messages ...deltaFullMsg) {
@@ -205,6 +229,21 @@ func TestDeltaAssistantGroupSplitsOnModelChange(t *testing.T) {
 	assert.Equal(t, "one", conversation.Messages[0].Content)
 	assert.Equal(t, "provider/second", conversation.Messages[1].Model)
 	assert.Equal(t, "two", conversation.Messages[1].Content)
+}
+
+func TestDeltaAssistantGroupSplitsOnTurnChange(t *testing.T) {
+	items := []deltaWatchItem{
+		deltaTestItem("agent_message", "turn-1", "provider/model", 1000, `{"text":"first turn"}`),
+		deltaTestItem("tool_call", "turn-1", "provider/model", 1000,
+			`{"toolCallId":"call_1","name":"read_file","rawOutput":"one"}`),
+		deltaTestItem("agent_message", "turn-2", "provider/model", 2000, `{"text":"second turn"}`),
+	}
+	conversation := deltaConversationFromItems(items)
+	require.Len(t, conversation.Messages, 2,
+		"a new turn ID starts a new assistant message even with the same model")
+	assert.Equal(t, "first turn", conversation.Messages[0].Content)
+	require.Len(t, conversation.Messages[0].ToolCalls, 1)
+	assert.Equal(t, "second turn", conversation.Messages[1].Content)
 }
 
 func TestDeltaSpawnSubthreadRecordsSubagentSession(t *testing.T) {
@@ -340,6 +379,17 @@ func TestDeltaClassifyPath(t *testing.T) {
 
 	_, ok = deltaClassifyPath(fake.root, filepath.Join(fake.root, "unrelated.txt"), true)
 	assert.False(t, ok)
+
+	// A store that vanished classifies so archived sessions can be reconciled
+	// against the gone container.
+	require.NoError(t, os.Remove(fake.store))
+	match, ok = deltaClassifyPath(fake.root, fake.store, true)
+	require.True(t, ok)
+	assert.Equal(t, fake.store, match.Container)
+	assert.Empty(t, match.MemberID)
+	match, ok = deltaClassifyPath(fake.root, fake.store+"-wal", true)
+	require.True(t, ok)
+	assert.Equal(t, fake.store, match.Container)
 }
 
 func TestDeltaCLIErrorsAndTimeouts(t *testing.T) {
@@ -348,7 +398,8 @@ func TestDeltaCLIErrorsAndTimeouts(t *testing.T) {
 	fake.setWatch("thread-1")
 
 	ctx := context.Background()
-	_, err := deltaThreadTranscriptFull(ctx, "missing")
+	dataDir := deltaDataDir(fake.store)
+	_, err := deltaThreadTranscriptFull(ctx, dataDir, "missing")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found",
 		"the CLI's stderr text reaches the error")
@@ -360,7 +411,7 @@ func TestDeltaCLIErrorsAndTimeouts(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		filepath.Join(fake.fixtures, "hang-show-thread-1"), nil, 0o644,
 	))
-	_, err = deltaThreadTranscriptFull(ctx, "thread-1")
+	_, err = deltaThreadTranscriptFull(ctx, dataDir, "thread-1")
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, errDeltaCLITimeout),
 		"timeout must be recognizable: %v", err)
@@ -374,7 +425,7 @@ func TestDeltaWatchStreamRequiresLiveFrame(t *testing.T) {
 			`"content":{"text":"partial"}}}`+"\n",
 	))
 
-	_, err := deltaWatchThread(context.Background(), "truncated")
+	_, err := deltaWatchThread(context.Background(), deltaDataDir(fake.store), "truncated")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "live frame")
 }

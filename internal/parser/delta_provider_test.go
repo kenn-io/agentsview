@@ -45,11 +45,12 @@ func TestDeltaProviderCapabilities(t *testing.T) {
 	assert.Equal(t, CapabilitySupported, caps.Content.Thinking)
 	assert.Equal(t, CapabilitySupported, caps.Content.Model)
 	assert.Equal(t, CapabilitySupported, caps.Source.PersistentArchive)
+	assert.Equal(t, CapabilitySupported, caps.Source.PerSessionErrors)
+	assert.Equal(t, UnchangedResultMTime, caps.Sync.UnchangedResults)
 	assert.Equal(t, CapabilityUnsupported, caps.Content.AggregateUsageEvents,
 		"Delta's token totals are only reachable through a debug CRDT dump")
 	assert.Equal(t, CapabilityUnsupported, caps.Content.Cwd)
 	assert.Equal(t, CapabilityUnsupported, caps.Content.PerMessageTokenUsage)
-	assert.Equal(t, ProviderSyncSemantics{}, caps.Sync)
 }
 
 func TestDeltaProviderSourceMethods(t *testing.T) {
@@ -65,10 +66,8 @@ func TestDeltaProviderSourceMethods(t *testing.T) {
 
 	plan, err := provider.WatchPlan(ctx)
 	require.NoError(t, err)
-	require.Len(t, plan.Roots, 1)
-	assert.Equal(t, filepath.Dir(fake.store), plan.Roots[0].Path)
-	assert.False(t, plan.Roots[0].Recursive)
-	assert.Equal(t, []string{deltaStoreDBName, deltaStoreDBName + "-*"}, plan.Roots[0].IncludeGlobs)
+	assert.Empty(t, plan.Roots,
+		"store writes must not fan out a full thread scan; Delta refreshes on the scheduled pass")
 
 	sources, err := provider.Discover(ctx)
 	require.NoError(t, err)
@@ -93,8 +92,7 @@ func TestDeltaProviderSourceMethods(t *testing.T) {
 		Path: fake.store + "-wal", EventKind: "write", WatchRoot: filepath.Dir(fake.store),
 	})
 	require.NoError(t, err)
-	require.Len(t, changed, 1)
-	assert.Equal(t, fake.store, changed[0].DisplayPath)
+	assert.Empty(t, changed)
 }
 
 func TestDeltaProviderFingerprintTracksLastMessageTime(t *testing.T) {
@@ -347,24 +345,54 @@ func TestDeltaProviderDeletedMemberTombstone(t *testing.T) {
 		StoredSourcePaths: []string{survivingPath, deletedPath},
 	})
 	require.NoError(t, err)
-	require.NotEmpty(t, changed)
-	var tombstone *SourceRef
-	for i := range changed {
-		if changed[i].DisplayPath == deletedPath {
-			tombstone = &changed[i]
-		}
-		assert.NotEqual(t, survivingPath, changed[i].DisplayPath,
-			"a surviving thread is left to the store fan-out")
-	}
-	require.NotNil(t, tombstone, "the deleted thread needs a tombstone source")
+	// The surviving thread refreshes on the scheduled pass; only the deleted
+	// thread is emitted here, and the store is not fanned out as a source.
+	require.Len(t, changed, 1)
+	assert.Equal(t, deletedPath, changed[0].DisplayPath)
 
-	fingerprint, err := provider.Fingerprint(ctx, *tombstone)
+	fingerprint, err := provider.Fingerprint(ctx, changed[0])
 	require.NoError(t, err)
 	assert.Zero(t, fingerprint.Size, "a deleted thread fingerprint carries no store size")
 	assert.Zero(t, fingerprint.MTimeNS, "a deleted thread fingerprint carries no store mtime")
 	assert.Empty(t, fingerprint.Hash)
 
-	outcome, err := provider.Parse(ctx, ParseRequest{Source: *tombstone, Fingerprint: fingerprint})
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: changed[0], Fingerprint: fingerprint})
+	require.NoError(t, err)
+	assert.True(t, outcome.ResultSetComplete)
+	assert.True(t, outcome.ForceReplace,
+		"a thread deleted from a present store is force-replaced out of the archive")
+	assert.Equal(t, SkipNoSession, outcome.SkipReason)
+	assert.Empty(t, outcome.Results)
+}
+
+func TestDeltaProviderDeletedMemberRetiresSession(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(
+		deltaThreadMeta{ID: "surviving", Name: "Surviving", CreatedAtUTC: "2026-12-16 10:00:00 UTC"},
+	)
+	fake.setWatch("surviving",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"kept"}`),
+	)
+	deletedPath := VirtualSourcePath(fake.store, "deleted")
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+
+	// A thread the store no longer lists is a member source the engine still
+	// holds from an earlier pass.
+	deleted := SourceRef{
+		Provider:       AgentDelta,
+		Key:            deletedPath,
+		DisplayPath:    deletedPath,
+		FingerprintKey: deletedPath,
+	}
+	fingerprint, err := provider.Fingerprint(ctx, deleted)
+	require.NoError(t, err)
+	assert.Zero(t, fingerprint.Size, "a deleted thread fingerprint carries no store size")
+	assert.Zero(t, fingerprint.MTimeNS, "a deleted thread fingerprint carries no store mtime")
+	assert.Empty(t, fingerprint.Hash)
+
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: deleted, Fingerprint: fingerprint})
 	require.NoError(t, err)
 	assert.True(t, outcome.ResultSetComplete)
 	assert.True(t, outcome.ForceReplace,
@@ -416,6 +444,68 @@ func TestDeltaProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 		require.NoError(t, err)
 		assert.Falsef(t, ok, "path %q must not resolve", path)
 	}
+}
+
+func TestDeltaProviderLineageFromChildTreeCall(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(
+		deltaThreadMeta{ID: "root", Name: "Root", CreatedAtUTC: "2026-12-16 10:00:00 UTC"},
+		deltaThreadMeta{ID: "child", Name: "Child", CreatedAtUTC: "2026-12-16 10:05:00 UTC"},
+	)
+	// Delta's tree projection answers with the whole tree containing the
+	// requested thread, keyed here by the child so the contract is pinned.
+	fake.setTreeFor("child", deltaTreePage{
+		RootID: "root",
+		Threads: []deltaTreeRow{
+			{ID: "child", ParentID: "root", AgentSpawned: true},
+		},
+	})
+	fake.setTranscript("child",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:05:01.000Z"},
+	)
+	fake.setWatch("child",
+		deltaTestItem("user_message", "", "owner", 1797390301000, `{"text":"child work"}`),
+	)
+
+	provider := newDeltaProvider(t, fake.root)
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 2)
+	var child SourceRef
+	for _, source := range members {
+		if source.DisplayPath == VirtualSourcePath(fake.store, "child") {
+			child = source
+		}
+	}
+	require.NotEmpty(t, child.DisplayPath)
+	outcome, err := provider.Parse(context.Background(), ParseRequest{Source: child, Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	session := outcome.Results[0].Result.Session
+	assert.Equal(t, "delta:root", session.ParentSessionID)
+	assert.Equal(t, RelSubagent, session.RelationshipType)
+}
+
+func TestDeltaProviderLineageErrorDegradesToRoot(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{ID: "orphan", Name: "Orphan", CreatedAtUTC: "2026-12-16 10:00:00 UTC"})
+	fake.setTranscript("orphan",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	fake.setWatch("orphan",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"still readable"}`),
+	)
+	// No tree fixture at all: the fake CLI exits 1 for `thread tree`.
+
+	provider := newDeltaProvider(t, fake.root)
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	outcome, err := provider.Parse(context.Background(), ParseRequest{Source: members[0], Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	session := outcome.Results[0].Result.Session
+	assert.Equal(t, "delta:orphan", session.ID)
+	assert.Empty(t, session.ParentSessionID, "losing lineage must not lose the conversation")
+	assert.Equal(t, RelNone, session.RelationshipType)
 }
 
 func TestDeltaProviderMemberParseSurfacesTimeout(t *testing.T) {
