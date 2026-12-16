@@ -6134,17 +6134,37 @@ schemas keep their existing ordering behavior.
 ## Zed (`zed`)
 
 - **Format:** `threads/threads.db`, whose thread payload is JSON or zstd-
-  compressed JSON depending on generation.
+  compressed JSON depending on generation. Zed stores every conversation —
+  root threads and subagent runs alike — as a row in the single `threads`
+  table; subagent rows carry a `parent_id` column value and embed
+  `subagent_context: {"parent_thread_id": <parent id>, "depth": 1}` in the
+  payload (`null` for root threads). The parent thread's `spawn_agent` tool
+  result carries the subagent session id as JSON text; the runtime
+  `subagent_session_info` meta is not persisted in the payload.
 - **Compatibility:** Agentsview accepts the legacy five-column `threads` table
-  (`id`, `summary`, `updated_at`, `data_type`, and `data`). Modern lineage and
-  metadata columns are optional; a present `parent_id` continues to exclude
-  child threads.
+  (`id`, `summary`, `updated_at`, `data_type`, and `data`); modern lineage and
+  metadata columns are optional. Every thread row is parsed: rows with a
+  `parent_id` become child sessions, classified as `subagent` when the payload
+  `subagent_context` names that parent as `parent_thread_id`, otherwise as
+  `continuation`. Legacy databases without `parent_id` keep all rows
+  parentless. Zed subagent token usage is counted only in the subagent row
+  (Zed never merges it into the parent).
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/zed-industries/zed.git` at
   `f14fea9bf3c93797d5161f7440ed418655bc6c57`; see
   [thread_store.rs](https://github.com/zed-industries/zed/blob/f14fea9bf3c93797d5161f7440ed418655bc6c57/crates/agent/src/thread_store.rs)
   and
   [thread.rs](https://github.com/zed-industries/zed/blob/f14fea9bf3c93797d5161f7440ed418655bc6c57/crates/agent/src/thread.rs).
+  Subagent semantics were reverified 2026-08-29 against `main` at
+  `e3adf43f37d7a2a9c165a78b255d293b0848d2d0`:
+  [db.rs](https://github.com/zed-industries/zed/blob/e3adf43f37d7a2a9c165a78b255d293b0848d2d0/crates/agent/src/db.rs)
+  (threads schema, `DbThread` payload with `subagent_context`),
+  [thread.rs](https://github.com/zed-industries/zed/blob/e3adf43f37d7a2a9c165a78b255d293b0848d2d0/crates/agent/src/thread.rs)
+  (`SubagentContext`, `MAX_SUBAGENT_DEPTH` of 1),
+  [spawn_agent_tool.rs](https://github.com/zed-industries/zed/blob/e3adf43f37d7a2a9c165a78b255d293b0848d2d0/crates/agent/src/tools/spawn_agent_tool.rs)
+  (persisted tool-result `session_id`), and
+  [acp_thread.rs](https://github.com/zed-industries/zed/blob/e3adf43f37d7a2a9c165a78b255d293b0848d2d0/crates/acp_thread/src/acp_thread.rs)
+  (runtime-only `subagent_session_info` meta).
 - **Usage and cost:** Thread metadata can persist aggregate input and output
   token usage with model identity. It does not provide per-message cache or
   reasoning splits in the consumed shape. Agentsview emits one aggregate usage

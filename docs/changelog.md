@@ -9,6 +9,12 @@ The latest release is
 
 ## Unreleased
 
+**New features**
+
+- Surface Zed subagent runs as first-class sessions linked to their parent
+  thread, classified from the `subagent_context` payload so forked threads
+  remain continuations.
+
 **Bug fixes**
 
 - AgentsView Desktop remembers your remote server or your choice to disconnect

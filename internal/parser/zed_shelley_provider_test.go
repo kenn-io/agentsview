@@ -12,6 +12,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestZedProviderCapabilities(t *testing.T) {
+	factory, ok := ProviderFactoryByType(AgentZed)
+	require.True(t, ok)
+	require.NotNil(t, factory)
+	caps := factory.Capabilities()
+	assert.Equal(t, CapabilitySupported, caps.Content.Relationships)
+	assert.Equal(t, CapabilitySupported, caps.Content.Subagents)
+	assert.Equal(t, CapabilitySupported, caps.Content.AggregateUsageEvents)
+
+	provider, ok := NewProvider(AgentZed, ProviderConfig{
+		Roots:   []string{t.TempDir()},
+		Machine: "devbox",
+	})
+	require.True(t, ok)
+	require.NotNil(t, provider)
+}
+
 func TestZedProviderSourceMethods(t *testing.T) {
 	fixture := zedProviderReadFixture(t)
 	root := fixture.Root
@@ -140,6 +157,57 @@ func TestZedProviderLegacySchemaPhysicalAndVirtual(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, parsed.Results, 1)
 	assert.Equal(t, "zed:legacy", parsed.Results[0].Result.Session.ID)
+}
+
+func TestZedProviderParseIncludesSubagentSessions(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, zedThreadsDBRelPath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
+	createZedThreadsDBAt(t, dbPath, []zedTestThread{
+		{
+			id: "parent", summary: "Parent", updatedAt: "2026-06-08T09:14:10Z",
+			dataType: "json",
+			data:     []byte(`{"messages":[{"User":{"content":[{"Text":"root"}]}}]}`),
+		},
+		{
+			id: "subagent-1", summary: "Subagent", parentID: "parent",
+			updatedAt: "2026-06-08T09:15:10Z",
+			dataType:  "json",
+			data: []byte(`{
+				"subagent_context": {"parent_thread_id": "parent", "depth": 1},
+				"messages": [{"User": {"content": [{"Text": "sub"}]}}]
+			}`),
+		},
+	})
+
+	provider, ok := NewProvider(AgentZed, ProviderConfig{
+		Roots:   []string{root},
+		Machine: "local",
+	})
+	require.True(t, ok)
+
+	sources, err := provider.Discover(context.Background())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+
+	outcome, err := provider.Parse(context.Background(), ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 2)
+	var subagent *ParseResult
+	for i := range outcome.Results {
+		if outcome.Results[i].Result.Session.ID == "zed:subagent-1" {
+			subagent = &outcome.Results[i].Result
+		}
+	}
+	require.NotNil(t, subagent)
+	assert.Equal(t, "zed:parent", subagent.Session.ParentSessionID)
+	assert.Equal(t, RelSubagent, subagent.Session.RelationshipType)
+	assert.Equal(t, AgentZed, subagent.Session.Agent)
+
+	virtual, ok, err := provider.FindSource(context.Background(), FindSourceRequest{RawSessionID: "subagent-1"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, ZedSQLiteVirtualPath(dbPath, "subagent-1"), virtual.DisplayPath)
 }
 
 func TestZedProviderMalformedSchemaReturnsError(t *testing.T) {

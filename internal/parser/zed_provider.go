@@ -49,11 +49,10 @@ func zedDiscoverEach(
 		return err
 	}
 	defer conn.Close()
-	shape, err := inspectZedSchema(ctx, conn)
-	if err != nil {
+	if _, err := inspectZedSchema(ctx, conn); err != nil {
 		return wrapZedListingError(err)
 	}
-	return forEachZedThreadMeta(ctx, conn, dbPath, shape, func(meta ZedThreadMeta) error {
+	return forEachZedThreadMeta(ctx, conn, dbPath, func(meta ZedThreadMeta) error {
 		return yield(multiSessionMatch{
 			Path: meta.VirtualPath, Container: dbPath, MemberID: meta.RawID,
 		})
@@ -213,7 +212,7 @@ func zedParseContainer(
 		return nil, wrapZedListingError(err)
 	}
 	var metas []ZedThreadMeta
-	err = forEachZedThreadMeta(ctx, conn, src.Container, shape, func(meta ZedThreadMeta) error {
+	err = forEachZedThreadMeta(ctx, conn, src.Container, func(meta ZedThreadMeta) error {
 		metas = append(metas, meta)
 		return nil
 	})
@@ -267,6 +266,8 @@ func zedProviderCapabilities() Capabilities {
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
 			Cwd:                  CapabilitySupported,
+			Relationships:        CapabilitySupported,
+			Subagents:            CapabilitySupported,
 			Thinking:             CapabilitySupported,
 			ToolCalls:            CapabilitySupported,
 			ToolResults:          CapabilitySupported,

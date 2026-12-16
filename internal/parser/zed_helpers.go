@@ -15,6 +15,21 @@ type zedDocMeta struct {
 	hasTokenUsage     bool
 }
 
+// zedSubagentParentThreadID returns the parent thread id from the payload's
+// subagent_context of a subagent run: a first-level subagent thread carries
+// {"subagent_context": {"parent_thread_id": <parent id>, "depth": 1}} while
+// root and forked threads carry null or omit it. The column parent_id alone
+// is shared by forked threads, so the payload context is what separates a
+// spawned subagent from a fork.
+func zedSubagentParentThreadID(doc map[string]any) string {
+	raw, ok := doc["subagent_context"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	parentID, _ := raw["parent_thread_id"].(string)
+	return parentID
+}
+
 func extractZedDocMeta(doc map[string]any) zedDocMeta {
 	var meta zedDocMeta
 	if modelObj, ok := doc["model"].(map[string]any); ok {
@@ -85,14 +100,63 @@ func zedExtractToolCalls(v any) []ParsedToolCall {
 		inputJSON := zedMarshalRaw(input)
 		name, _ := tool["name"].(string)
 		id, _ := tool["id"].(string)
-		calls = append(calls, ParsedToolCall{
+		call := ParsedToolCall{
 			ToolUseID: id,
 			ToolName:  name,
 			Category:  NormalizeToolCategory(name),
 			InputJSON: inputJSON,
-		})
+		}
+		if name == "spawn_agent" {
+			// The parent thread's tool result carries the subagent's
+			// session id as a JSON string; recording it makes the
+			// archive's spawn-edge linker re-derive the parent link
+			// authoritatively instead of trusting the child row alone.
+			call.SubagentSessionID = zedSpawnAgentSessionID(v, id)
+		}
+		calls = append(calls, call)
 	})
 	return calls
+}
+
+// zedSpawnAgentSessionID recovers the subagent session id from the tool
+// result matching a spawn_agent call. Zed strips the runtime subagent
+// metadata before persisting (the blob only keeps the result payload), so
+// the id is read from the result's output or content JSON object.
+func zedSpawnAgentSessionID(agent any, toolUseID string) string {
+	obj, ok := agent.(map[string]any)
+	if !ok || toolUseID == "" {
+		return ""
+	}
+	results, ok := obj["tool_results"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	entry, ok := results[toolUseID]
+	if !ok {
+		return ""
+	}
+	for _, text := range zedToolResultTexts(entry) {
+		if sessionID := zedSubagentSessionIDFromText(text); sessionID != "" {
+			return sessionID
+		}
+	}
+	return ""
+}
+
+func zedSubagentSessionIDFromText(text string) string {
+	if text == "" {
+		return ""
+	}
+	var info struct {
+		SessionID string `json:"session_id"`
+	}
+	if json.Unmarshal([]byte(text), &info) != nil || info.SessionID == "" {
+		return ""
+	}
+	if !IsValidSessionID(info.SessionID) {
+		return ""
+	}
+	return zedIDPrefix + info.SessionID
 }
 
 func zedExtractToolResults(v any) []ParsedToolResult {
@@ -141,6 +205,27 @@ func zedToolResultText(v any) string {
 		}
 	}
 	return ""
+}
+
+// zedToolResultTexts returns the candidate text payloads of a tool result:
+// the "output" string when present, then the joined "content" text blocks.
+// Spawn-agent results put the JSON session payload in one of the two, so
+// both are probed when recovering a subagent session id.
+func zedToolResultTexts(v any) []string {
+	entry, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var texts []string
+	if out, ok := entry["output"].(string); ok && out != "" {
+		texts = append(texts, out)
+	}
+	if content, ok := entry["content"]; ok {
+		if text := strings.TrimSpace(zedExtractText(content)); text != "" {
+			texts = append(texts, text)
+		}
+	}
+	return texts
 }
 
 func zedWalk(v any, visit func(map[string]any)) {
@@ -197,9 +282,12 @@ func zedParentSessionID(parentID string) string {
 	return zedIDPrefix + parentID
 }
 
-func zedRelationshipType(parentID string) RelationshipType {
+func zedRelationshipType(parentID, subagentParentID string) RelationshipType {
 	if parentID == "" {
 		return RelNone
+	}
+	if subagentParentID == parentID {
+		return RelSubagent
 	}
 	return RelContinuation
 }

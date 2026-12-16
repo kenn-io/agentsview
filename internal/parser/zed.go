@@ -19,8 +19,9 @@ const (
 	zedThreadsDBRelPath = ZedThreadsDBRelPath
 )
 
-// ZedSQLiteSessionExists reports whether a top-level Zed thread row
-// with the given ID exists in threads.db.
+// ZedSQLiteSessionExists reports whether a Zed thread row with the given ID
+// exists in threads.db. Subagent threads are first-class rows, so this matches
+// any thread regardless of parent.
 func ZedSQLiteSessionExists(ctx context.Context, dbPath, sessionID string) bool {
 	if dbPath == "" || sessionID == "" {
 		return false
@@ -33,12 +34,11 @@ func ZedSQLiteSessionExists(ctx context.Context, dbPath, sessionID string) bool 
 		return false
 	}
 	defer db.Close()
-	shape, err := inspectZedSchema(ctx, db)
-	if err != nil {
+	if _, err := inspectZedSchema(ctx, db); err != nil {
 		return false
 	}
 	var found int
-	err = db.QueryRowContext(ctx, fmt.Sprintf(`SELECT 1 FROM threads WHERE id = ? %s LIMIT 1`, shape.parentFilter()), sessionID).Scan(&found)
+	err = db.QueryRowContext(ctx, `SELECT 1 FROM threads WHERE id = ? LIMIT 1`, sessionID).Scan(&found)
 	return err == nil
 }
 
@@ -54,12 +54,11 @@ func ZedSQLiteSourceMtimeContext(ctx context.Context, path string) (int64, error
 		return 0, err
 	}
 	defer db.Close()
-	shape, err := inspectZedSchema(ctx, db)
-	if err != nil {
+	if _, err := inspectZedSchema(ctx, db); err != nil {
 		return 0, err
 	}
 	var updatedAt string
-	err = db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COALESCE(updated_at, '') FROM threads WHERE id = ? %s LIMIT 1`, shape.parentFilter()), sessionID).Scan(&updatedAt)
+	err = db.QueryRowContext(ctx, `SELECT COALESCE(updated_at, '') FROM threads WHERE id = ? LIMIT 1`, sessionID).Scan(&updatedAt)
 	if err != nil {
 		return 0, fmt.Errorf("loading zed thread mtime %s: %w", sessionID, err)
 	}
@@ -91,11 +90,10 @@ func ForEachZedThreadMeta(
 	ctx context.Context, conn *sql.DB, dbPath string,
 	yield func(ZedThreadMeta) error,
 ) error {
-	shape, err := inspectZedSchema(ctx, conn)
-	if err != nil {
+	if _, err := inspectZedSchema(ctx, conn); err != nil {
 		return wrapZedListingError(err)
 	}
-	return forEachZedThreadMeta(ctx, conn, dbPath, shape, yield)
+	return forEachZedThreadMeta(ctx, conn, dbPath, yield)
 }
 
 type zedSchema struct {
@@ -161,13 +159,6 @@ func inspectZedSchema(ctx context.Context, conn *sql.DB) (zedSchema, error) {
 	return shape, nil
 }
 
-func (s zedSchema) parentFilter() string {
-	if s.hasParent {
-		return ` AND COALESCE(parent_id, '') = ''`
-	}
-	return ""
-}
-
 func (s zedSchema) parentExpr() string {
 	if s.hasParent {
 		return `COALESCE(parent_id, '')`
@@ -189,8 +180,12 @@ func (s zedSchema) createdExpr() string {
 	return `''`
 }
 
-func forEachZedThreadMeta(ctx context.Context, conn *sql.DB, dbPath string, shape zedSchema, yield func(ZedThreadMeta) error) error {
-	rows, err := conn.QueryContext(ctx, fmt.Sprintf(`SELECT id, COALESCE(updated_at, '') FROM threads WHERE 1=1%s ORDER BY updated_at, id`, shape.parentFilter()))
+// forEachZedThreadMeta yields every thread row in the database, including
+// subagent and forked threads: Zed stores subagent runs as their own rows with
+// a parent_id, and AgentsView surfaces them as first-class sessions (classified
+// via the thread payload's subagent_context).
+func forEachZedThreadMeta(ctx context.Context, conn *sql.DB, dbPath string, yield func(ZedThreadMeta) error) error {
+	rows, err := conn.QueryContext(ctx, `SELECT id, COALESCE(updated_at, '') FROM threads ORDER BY updated_at, id`)
 	if err != nil {
 		return wrapZedListingError(err)
 	}
@@ -235,8 +230,8 @@ func parseZedThreadFromDBWithSchema(
 	var row zedThreadRow
 	row.id = rawID
 	err := conn.QueryRowContext(ctx, fmt.Sprintf(
-		`SELECT COALESCE(summary, ''), COALESCE(updated_at, ''), COALESCE(data_type, ''), data, %s, %s, %s FROM threads WHERE id = ?%s`,
-		shape.parentExpr(), shape.folderExpr(), shape.createdExpr(), shape.parentFilter()),
+		`SELECT COALESCE(summary, ''), COALESCE(updated_at, ''), COALESCE(data_type, ''), data, %s, %s, %s FROM threads WHERE id = ?`,
+		shape.parentExpr(), shape.folderExpr(), shape.createdExpr()),
 		rawID,
 	).Scan(
 		&row.summary, &row.updatedAt, &row.dataType, &row.data,
@@ -301,6 +296,7 @@ func buildZedParseResult(
 	}
 
 	meta := extractZedDocMeta(doc)
+	subagentParentID := zedSubagentParentThreadID(doc)
 	messages := parseZedMessagesFromDoc(doc)
 	for i := range messages {
 		messages[i].Ordinal = i
@@ -341,7 +337,7 @@ func buildZedParseResult(
 		Machine:              machine,
 		Agent:                AgentZed,
 		ParentSessionID:      zedParentSessionID(row.parentID),
-		RelationshipType:     zedRelationshipType(row.parentID),
+		RelationshipType:     zedRelationshipType(row.parentID, subagentParentID),
 		Cwd:                  zedFirstFolderPath(row.folderPaths),
 		FirstMessage:         firstMessage,
 		SessionName:          row.summary,

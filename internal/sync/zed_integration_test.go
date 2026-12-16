@@ -286,12 +286,61 @@ func TestSyncSingleSessionZedMissingThreadReturnsNotFound(t *testing.T) {
 	assert.Contains(t, err.Error(), "not found")
 }
 
+func TestSyncZedSubagentSessionsLinkParent(t *testing.T) {
+	zedDir := t.TempDir()
+	dbPath := filepath.Join(zedDir, "threads", "threads.db")
+	createZedThreadsDB(t, dbPath, []zedThreadFixture{
+		{
+			id: "parent", summary: "Parent", updatedAt: "2026-06-09T02:30:00Z",
+			dataType: "json",
+			data:     []byte(`{"messages":[{"User":{"content":[{"Text":"root"}]}}]}`),
+		},
+		{
+			id: "subagent-1", summary: "Subagent", parentID: "parent",
+			updatedAt: "2026-06-09T02:31:00Z",
+			dataType:  "json",
+			data: []byte(`{
+				"subagent_context": {"parent_thread_id": "parent", "depth": 1},
+				"messages": [{"User": {"content": [{"Text": "sub"}]}}]
+			}`),
+		},
+	})
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentZed: {zedDir},
+		},
+		Machine: "local",
+	})
+
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Synced)
+
+	parent, err := database.GetSession(t.Context(), "zed:parent")
+	require.NoError(t, err)
+	require.NotNil(t, parent)
+	assert.Nil(t, parent.ParentSessionID)
+	require.NotNil(t, parent.FirstMessage)
+	assert.Equal(t, "root", *parent.FirstMessage)
+
+	sub, err := database.GetSession(t.Context(), "zed:subagent-1")
+	require.NoError(t, err)
+	require.NotNil(t, sub)
+	require.NotNil(t, sub.ParentSessionID)
+	assert.Equal(t, "zed:parent", *sub.ParentSessionID)
+	assert.Equal(t, "subagent", sub.RelationshipType)
+	assert.Equal(t, dbPath+"#subagent-1", database.GetSessionFilePath(t.Context(), "zed:subagent-1"))
+}
+
 type zedThreadFixture struct {
 	id        string
 	summary   string
 	updatedAt string
 	dataType  string
 	data      []byte
+	parentID  string
 }
 
 const zedThreadsTestSchema = `CREATE TABLE threads (
@@ -325,15 +374,20 @@ func createZedThreadsDB(
 	defer db.Close()
 
 	for _, thread := range threads {
+		var parentID any
+		if thread.parentID != "" {
+			parentID = thread.parentID
+		}
 		_, err = db.ExecContext(t.Context(), `INSERT INTO threads (
 			id, summary, updated_at, data_type, data,
 			parent_id, folder_paths, created_at
-		) VALUES (?, ?, ?, ?, ?, NULL, '', '')`,
+		) VALUES (?, ?, ?, ?, ?, ?, '', '')`,
 			thread.id,
 			thread.summary,
 			thread.updatedAt,
 			thread.dataType,
 			thread.data,
+			parentID,
 		)
 		require.NoError(t, err)
 	}

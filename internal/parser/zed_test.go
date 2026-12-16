@@ -207,7 +207,7 @@ func TestExtractZedDocMeta(t *testing.T) {
 	}
 }
 
-func TestParseZedSessions_ZstdAndFiltersChildren(t *testing.T) {
+func TestParseZedSessions_ZstdIncludesChildren(t *testing.T) {
 	encoder, err := zstd.NewWriter(nil)
 	if err != nil {
 		require.FailNow(t, fmt.Sprint(err))
@@ -236,15 +236,138 @@ func TestParseZedSessions_ZstdAndFiltersChildren(t *testing.T) {
 	})
 
 	results, err := parseZedAll(dbPath, "local")
-	if err != nil {
-		require.FailNowf(t, "test failed", "ParseZedSessions: %v", err)
-	}
-	if len(results) != 1 || results[0].Session.ID != "zed:parent" {
-		require.FailNowf(t, "test failed", "results = %+v", results)
-	}
-	if results[0].Messages[0].Content != "Hello" {
-		require.FailNowf(t, "test failed", "message = %+v", results[0].Messages[0])
-	}
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, "zed:parent", results[0].Session.ID)
+	assert.Equal(t, "zed:child", results[1].Session.ID)
+	assert.Empty(t, results[0].Session.ParentSessionID)
+	assert.Equal(t, RelNone, results[0].Session.RelationshipType)
+	assert.Equal(t, "zed:parent", results[1].Session.ParentSessionID)
+	assert.Equal(t, RelContinuation, results[1].Session.RelationshipType)
+	assert.Equal(t, "Hello", results[0].Messages[0].Content)
+}
+
+func TestParseZedSessions_ClassifiesSubagentThreads(t *testing.T) {
+	dbPath := createZedThreadsDB(t, []zedTestThread{
+		{
+			id:        "parent",
+			summary:   "Parent",
+			updatedAt: "2026-06-08T09:14:10Z",
+			dataType:  "json",
+			data:      []byte(`{"messages":[{"User":{"content":[{"Text":"root"}]}}]}`),
+		},
+		{
+			id:        "subagent",
+			summary:   "Subagent work",
+			parentID:  "parent",
+			updatedAt: "2026-06-08T09:15:10Z",
+			dataType:  "json",
+			data: []byte(`{
+				"subagent_context": {"parent_thread_id": "parent", "depth": 1},
+				"messages": [{"User": {"content": [{"Text": "sub task"}]}}]
+			}`),
+		},
+	})
+
+	results, err := parseZedAll(dbPath, "local")
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+
+	parent := results[0].Session
+	assert.Equal(t, "zed:parent", parent.ID)
+	assert.Equal(t, RelNone, parent.RelationshipType)
+	assert.Empty(t, parent.ParentSessionID)
+
+	sub := results[1].Session
+	assert.Equal(t, "zed:subagent", sub.ID)
+	assert.Equal(t, AgentZed, sub.Agent)
+	assert.Equal(t, "zed:parent", sub.ParentSessionID)
+	assert.Equal(t, RelSubagent, sub.RelationshipType)
+	assert.Equal(t, "Subagent work", sub.SessionName)
+}
+
+func TestParseZedSessions_SubagentContextRequiresMatchingParent(t *testing.T) {
+	dbPath := createZedThreadsDB(t, []zedTestThread{
+		{
+			id:        "parent",
+			summary:   "Parent",
+			updatedAt: "2026-06-08T09:14:10Z",
+			dataType:  "json",
+			data:      []byte(`{"messages":[{"User":{"content":[{"Text":"root"}]}}]}`),
+		},
+		{
+			id:        "mismatch",
+			summary:   "Mismatch",
+			parentID:  "parent",
+			updatedAt: "2026-06-08T09:15:10Z",
+			dataType:  "json",
+			data: []byte(`{
+				"subagent_context": {"parent_thread_id": "other", "depth": 1},
+				"messages": [{"User": {"content": [{"Text": "sub"}]}}]
+			}`),
+		},
+	})
+
+	results, err := parseZedAll(dbPath, "local")
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.Equal(t, RelContinuation, results[1].Session.RelationshipType)
+}
+
+func TestParseZedSessions_SpawnAgentToolEdge(t *testing.T) {
+	dbPath := createZedThreadsDB(t, []zedTestThread{{
+		id:        "parent",
+		summary:   "Parent",
+		updatedAt: "2026-06-08T09:14:10Z",
+		dataType:  "json",
+		data: []byte(`{
+			"messages": [
+				{"User": {"content": [{"Text": "delegate"}]}},
+				{"Agent": {"content": [
+					{"ToolUse": {"id": "spawn_1", "name": "spawn_agent",
+						"input": {"type": "json", "value": {"label": "helper", "message": "do it", "session_id": null}},
+						"raw_input": "{\"label\":\"helper\",\"message\":\"do it\",\"session_id\":null}"}},
+					{"Text": "delegated"}
+				], "tool_results": {
+					"spawn_1": {"tool_use_id": "spawn_1", "tool_name": "spawn_agent",
+						"is_error": false,
+						"content": [{"Text": "{\"session_id\":\"subagent-1\",\"output\":\"ok\"}"}]}
+				}}}
+			]
+		}`),
+	}})
+
+	results, err := parseZedAll(dbPath, "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Len(t, results[0].Messages, 2)
+	assistant := results[0].Messages[1]
+	require.Len(t, assistant.ToolCalls, 1)
+	assert.Equal(t, "spawn_agent", assistant.ToolCalls[0].ToolName)
+	assert.Equal(t, "zed:subagent-1", assistant.ToolCalls[0].SubagentSessionID)
+}
+
+func TestZedSQLiteSessionExistsAndMtimeIncludeSubagentThreads(t *testing.T) {
+	dbPath := createZedThreadsDB(t, []zedTestThread{
+		{
+			id: "parent", summary: "Parent", updatedAt: "2026-06-08T09:14:10Z",
+			dataType: "json", data: []byte(`{"messages":[]}`),
+		},
+		{
+			id: "subagent-1", summary: "Subagent", parentID: "parent",
+			updatedAt: "2026-06-08T09:15:10Z",
+			dataType:  "json", data: []byte(`{"messages":[]}`),
+		},
+	})
+
+	ctx := t.Context()
+	assert.True(t, ZedSQLiteSessionExists(ctx, dbPath, "subagent-1"))
+	assert.False(t, ZedSQLiteSessionExists(ctx, dbPath, "missing"))
+	require.False(t, ZedSQLiteSessionExists(ctx, "", "subagent-1"))
+
+	mtime, err := ZedSQLiteSourceMtimeContext(ctx, ZedSQLiteVirtualPath(dbPath, "subagent-1"))
+	require.NoError(t, err)
+	assert.Equal(t, parseTimestamp("2026-06-08T09:15:10Z").UnixNano(), mtime)
 }
 
 func TestParseZedSessions_LegacyFiveColumnSchema(t *testing.T) {
