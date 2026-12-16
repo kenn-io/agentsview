@@ -1157,6 +1157,7 @@ describe("SessionBreadcrumb", () => {
       },
     });
 
+    await flushPromises();
     await tick();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
@@ -1176,7 +1177,6 @@ describe("SessionBreadcrumb", () => {
   });
 
   it("hides the Codex Desktop link when the opener is unavailable", async () => {
-    openersService.getApiV1Openers.mockResolvedValue({ openers: [] });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
