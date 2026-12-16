@@ -99,13 +99,7 @@ func Install(repoDir, binary string) error {
 }
 
 func writeHook(path, script string) error {
-	if err := atomicfile.WriteFile(path, []byte(script), atomicfile.WithPerm(0o755), atomicfile.WithFollowLink()); err != nil {
-		if errors.Is(err, atomicfile.ErrPublished) {
-			return fmt.Errorf("hook %s was updated, but publication did not finish: %w", path, err)
-		}
-		return err
-	}
-	return nil
+	return atomicfile.WriteFile(path, []byte(script), atomicfile.WithPerm(0o755), atomicfile.WithFollowLink())
 }
 
 type hookState int
