@@ -75,7 +75,7 @@ func (im Importer) ImportExtracted(
 }
 
 func tolerableFileFailures(stats syncpkg.SyncStats) bool {
-	return !stats.Aborted && stats.Deferred == 0 && stats.OnlyFileFailures() &&
+	return stats.Deferred == 0 && stats.OnlyFileFailures() &&
 		stats.AuthoritativeDiscoveryComplete() && stats.Synced > 0
 }
 

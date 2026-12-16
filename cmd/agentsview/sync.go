@@ -733,7 +733,8 @@ func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.Remot
 			func(host config.RemoteHost, _ bool) error {
 				attemptCtx, cancel := context.WithTimeout(ctx, scheduledRemoteSyncTimeout)
 				defer cancel()
-				_, hostErr := fullPulls.run(runRemoteHostSync)(attemptCtx, cfg, database, host, false)
+				hostStats, hostErr := fullPulls.run(runRemoteHostSync)(attemptCtx, cfg, database, host, false)
+				reportScheduledRemoteSkipped(host.Host, hostStats)
 				if _, ok := errors.AsType[interface {
 					error
 					RetryCleanup() error

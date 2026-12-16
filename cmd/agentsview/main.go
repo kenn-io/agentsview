@@ -4180,7 +4180,14 @@ func remoteHostSyncFunc(
 			defer cancel()
 			return runRemote(sync.WithWriteTurn(attemptCtx, runner.HoldExclusiveCtx), cfg, database, rh, false)
 		})
+		reportScheduledRemoteSkipped(rh.Host, stats)
 		return stats.ChangedArchive(), err
+	}
+}
+
+func reportScheduledRemoteSkipped(host string, stats remotesync.SyncStats) {
+	if stats.Failed > 0 {
+		log.Printf("scheduled remote sync %s: %d files skipped", host, stats.Failed)
 	}
 }
 

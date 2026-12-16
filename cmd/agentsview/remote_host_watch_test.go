@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -26,6 +28,56 @@ import (
 )
 
 type collectionTestPusher struct{ push func(context.Context) }
+
+func TestScheduledRemoteReportsSkippedFiles(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	database := dbtest.OpenTestDB(t)
+	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	failure := errors.New("incomplete import")
+	for _, tc := range []struct {
+		name    string
+		stats   remotesync.SyncStats
+		err     error
+		changed bool
+	}{
+		{name: "partial success", stats: remotesync.SyncStats{SessionsSynced: 1, ArchiveChanged: true, Failed: 2}, changed: true},
+		{name: "zero imports", stats: remotesync.SyncStats{Failed: 3}, err: failure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output.Reset()
+			attempt := remoteHostSyncFunc(t.Context(), config.Config{}, database, engine, config.RemoteHost{Host: "fixture"},
+				func(context.Context, config.Config, *db.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+					return tc.stats, tc.err
+				})
+			changed, err := attempt()
+			assert.Equal(t, tc.changed, changed)
+			assert.ErrorIs(t, err, tc.err)
+			assert.Contains(t, output.String(), fmt.Sprintf("scheduled remote sync fixture: %d files skipped", tc.stats.Failed))
+		})
+	}
+}
+
+func TestWatchStartupReportsSkippedFiles(t *testing.T) {
+	var output bytes.Buffer
+	previousLog := log.Writer()
+	log.SetOutput(&output)
+	previousSync := runRemoteHostSync
+	t.Cleanup(func() { log.SetOutput(previousLog); runRemoteHostSync = previousSync })
+	runRemoteHostSync = func(context.Context, config.Config, *db.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+		return remotesync.SyncStats{SessionsSynced: 1, Failed: 2}, nil
+	}
+	database := dbtest.OpenTestDB(t)
+	cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
+	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+	_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{{Host: "fixture"}}, new(remoteFullPulls))(t.Context(), engine, false)
+	require.NoError(t, err)
+	assert.Contains(t, output.String(), "scheduled remote sync fixture: 2 files skipped")
+}
 
 func (collectionTestPusher) EnsureSchema(context.Context) error { return nil }
 func (p collectionTestPusher) PushWithOptions(ctx context.Context, _ storage.PushOptions, _ func(storage.PushProgress)) (storage.PushResult, error) {
