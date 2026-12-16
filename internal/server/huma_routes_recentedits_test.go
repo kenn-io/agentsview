@@ -61,12 +61,12 @@ func TestRecentEditsReturnsFiles(t *testing.T) {
 	w := serveGet(t, s, "/api/v1/recent-edits")
 	assertRecorderStatus(t, w, http.StatusOK)
 
-	var result db.RecentEditsResult
+	var result db.RecentFileActivityResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Len(t, result.Files, 1)
 	assert.Equal(t, "proj", result.Files[0].Project)
 	assert.Equal(t, "main.go", result.Files[0].FilePath)
-	assert.Equal(t, 1, result.Files[0].EditCount)
+	assert.Equal(t, 1, result.Files[0].CallCount)
 	assert.Equal(t, 1, result.Files[0].SessionCount)
 	assert.False(t, result.HasMore)
 }
@@ -107,19 +107,19 @@ func TestRecentEditsCategory(t *testing.T) {
 			w := serveGet(t, s, "/api/v1/recent-edits"+tc.query)
 			assertRecorderStatus(t, w, http.StatusOK)
 
-			var res db.RecentEditsResult
+			var res db.RecentFileActivityResult
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
 			if len(tc.categories) == 0 {
-				assert.Equal(t, []db.RecentEditFile{}, res.Files)
+				assert.Equal(t, []db.FileActivity{}, res.Files)
 				return
 			}
 			require.Len(t, res.Files, 1)
 			f := res.Files[0]
 			assert.Equal(t, "main.go", f.FilePath)
-			assert.Equal(t, len(tc.categories), f.EditCount)
+			assert.Equal(t, len(tc.categories), f.CallCount)
 			assert.Equal(t, tc.sessions, f.SessionCount)
-			got := make([]string, 0, len(f.Edits))
-			for _, call := range f.Edits {
+			got := make([]string, 0, len(f.Calls))
+			for _, call := range f.Calls {
 				got = append(got, call.Category)
 			}
 			assert.ElementsMatch(t, tc.categories, got)
@@ -141,7 +141,7 @@ func TestRecentEditsHasMoreTrue(t *testing.T) {
 	w := serveGet(t, s, "/api/v1/recent-edits?limit=2")
 	assertRecorderStatus(t, w, http.StatusOK)
 
-	var result db.RecentEditsResult
+	var result db.RecentFileActivityResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	assert.Len(t, result.Files, 2, "limit=2 should return 2 files")
 	assert.True(t, result.HasMore, "has_more must be true when a third file exists")
@@ -159,7 +159,7 @@ func TestRecentEditsProjectFilter(t *testing.T) {
 	w := serveGet(t, s, "/api/v1/recent-edits?project=alpha")
 	assertRecorderStatus(t, w, http.StatusOK)
 
-	var result db.RecentEditsResult
+	var result db.RecentFileActivityResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Len(t, result.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", result.Files[0].Project)
@@ -179,7 +179,7 @@ func TestRecentEditsOffset(t *testing.T) {
 	w := serveGet(t, s, "/api/v1/recent-edits?offset=1")
 	assertRecorderStatus(t, w, http.StatusOK)
 
-	var result db.RecentEditsResult
+	var result db.RecentFileActivityResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Len(t, result.Files, 1, "offset=1 should skip first file")
 	assert.Equal(t, "b.go", result.Files[0].FilePath)

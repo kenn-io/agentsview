@@ -55,7 +55,7 @@ type QueryDialect struct {
 	terminationKind             timestampKind
 	messageMembership           func(string, string) string
 	signedWindowCounts          bool
-	recentEditTimestamp         func(string) string
+	fileActivityTimestamp       func(string) string
 	caseInsensitiveLike         string
 	caseInsensitiveLikeEsc      string
 	regexPredicate              func(string, string) string
@@ -304,8 +304,8 @@ func ClickHouseQueryDialect() QueryDialect {
 		messageMembership: func(sessionID, pred string) string {
 			return sessionID + " IN (SELECT m.session_id FROM messages m WHERE " + pred + ")"
 		},
-		signedWindowCounts:  true,
-		recentEditTimestamp: recentEditsRFC3339Expr,
+		signedWindowCounts:    true,
+		fileActivityTimestamp: fileActivityRFC3339Expr,
 		dateStartExpr: func(q func(string) string) string {
 			return "COALESCE(" + q("started_at") + ", " + q("created_at") + ")"
 		},

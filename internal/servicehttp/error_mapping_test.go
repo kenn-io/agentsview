@@ -384,7 +384,7 @@ func TestFindSessionIDsByRawSuffixVersionGate(t *testing.T) {
 	}
 }
 
-func TestRecentEditsCategoryVersionGate(t *testing.T) {
+func TestRecentFileActivityCategoryVersionGate(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -396,12 +396,12 @@ func TestRecentEditsCategoryVersionGate(t *testing.T) {
 	t.Cleanup(srv.Close)
 	svc := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 76})
 
-	reads, err := svc.RecentEdits(t.Context(), service.RecentEditsFilter{Category: "Read"})
+	reads, err := svc.RecentFileActivity(t.Context(), service.RecentFileActivityFilter{Category: "Read"})
 	require.ErrorContains(t, err, "server API version 76 does not support recent file activity category filtering")
 	assert.Nil(t, reads)
 	assert.Zero(t, requests.Load())
 
-	edits, err := svc.RecentEdits(t.Context(), service.RecentEditsFilter{})
+	edits, err := svc.RecentFileActivity(t.Context(), service.RecentFileActivityFilter{})
 	require.NoError(t, err)
 	require.Len(t, edits.Files, 1)
 	assert.Equal(t, "edited.go", edits.Files[0].FilePath)

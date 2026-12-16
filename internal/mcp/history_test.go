@@ -134,8 +134,8 @@ func TestGetRecentEdits_PagesByFile(t *testing.T) {
 	assert.Nil(t, next.NextCursor)
 	assert.ElementsMatch(t, []string{"internal/a.go", "internal/b.go"},
 		[]string{out.Files[0].FilePath, next.Files[0].FilePath})
-	require.Len(t, next.Files[0].Edits, 1)
-	assert.Equal(t, "s1", next.Files[0].Edits[0].SessionID)
+	require.Len(t, next.Files[0].Calls, 1)
+	assert.Equal(t, "s1", next.Files[0].Calls[0].SessionID)
 
 	_, none, err := ts.recentEdits(t.Context(), nil, recentFilesIn{Path: "nothing-matches"})
 	require.NoError(t, err)
@@ -162,9 +162,9 @@ func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
 		{name: "modern truncated", apiVersion: 77, editCount: 21, sessionIDs: cappedSessions, truncated: true, serverCount: 2, wantCount: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			edits := make([]db.RecentEdit, len(tc.sessionIDs))
+			edits := make([]db.FileToolCall, len(tc.sessionIDs))
 			for i, id := range tc.sessionIDs {
-				edits[i] = db.RecentEdit{SessionID: id, Ordinal: len(edits) - i, ToolName: "Edit", Category: "Edit"}
+				edits[i] = db.FileToolCall{SessionID: id, Ordinal: len(edits) - i, ToolName: "Edit", Category: "Edit"}
 			}
 			file := map[string]any{
 				"project": "proj", "file_path": "a.go", "last_session_id": "s1",
@@ -194,11 +194,11 @@ func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
 			require.NoError(t, err)
 			out := decodeStructured[struct {
 				Files []struct {
-					FilePath       string          `json:"file_path"`
-					EditCount      int             `json:"edit_count"`
-					Edits          []db.RecentEdit `json:"edits"`
-					EditsTruncated bool            `json:"edits_truncated"`
-					SessionCount   jsontext.Value  `json:"session_count"`
+					FilePath       string            `json:"file_path"`
+					EditCount      int               `json:"edit_count"`
+					Edits          []db.FileToolCall `json:"edits"`
+					EditsTruncated bool              `json:"edits_truncated"`
+					SessionCount   jsontext.Value    `json:"session_count"`
 				} `json:"files"`
 			}](t, res)
 			require.Len(t, out.Files, 1)

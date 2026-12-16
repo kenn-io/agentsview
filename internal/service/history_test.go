@@ -87,26 +87,26 @@ func TestChildSessionsBothBackends(t *testing.T) {
 	}
 }
 
-func TestRecentEditsBothBackends(t *testing.T) {
+func TestRecentFileActivityBothBackends(t *testing.T) {
 	t.Parallel()
 	for name, svc := range historyBackends(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			res, err := svc.RecentEdits(t.Context(), service.RecentEditsFilter{Search: "MAIN.go"})
+			res, err := svc.RecentFileActivity(t.Context(), service.RecentFileActivityFilter{Search: "MAIN.go"})
 			require.NoError(t, err)
 			require.Len(t, res.Files, 2, "one group per project")
 			assert.Equal(t, "proj-b", res.Files[0].Project)
 			assert.Equal(t, "other", res.Files[0].LastSessionID)
 			assert.Equal(t, "proj", res.Files[1].Project)
-			require.Len(t, res.Files[1].Edits, 1)
-			assert.Equal(t, "parent", res.Files[1].Edits[0].SessionID)
+			require.Len(t, res.Files[1].Calls, 1)
+			assert.Equal(t, "parent", res.Files[1].Calls[0].SessionID)
 			assert.False(t, res.HasMore)
 
-			oversized, err := svc.RecentEdits(t.Context(), service.RecentEditsFilter{Limit: 201})
+			oversized, err := svc.RecentFileActivity(t.Context(), service.RecentFileActivityFilter{Limit: 201})
 			require.NoError(t, err, "out-of-range limits fall back to the default")
 			assert.Len(t, oversized.Files, 3)
 
-			page, err := svc.RecentEdits(t.Context(), service.RecentEditsFilter{
+			page, err := svc.RecentFileActivity(t.Context(), service.RecentFileActivityFilter{
 				Project: "proj", Limit: 1, Offset: 1,
 			})
 			require.NoError(t, err)
@@ -114,13 +114,13 @@ func TestRecentEditsBothBackends(t *testing.T) {
 			assert.Equal(t, "internal/app/main.go", page.Files[0].FilePath)
 			assert.False(t, page.HasMore)
 
-			reads, err := svc.RecentEdits(t.Context(), service.RecentEditsFilter{Search: "MAIN.go", Category: "Read"})
+			reads, err := svc.RecentFileActivity(t.Context(), service.RecentFileActivityFilter{Search: "MAIN.go", Category: "Read"})
 			require.NoError(t, err)
 			require.Len(t, reads.Files, 1)
 			assert.Equal(t, "proj", reads.Files[0].Project)
 			assert.Equal(t, 1, reads.Files[0].SessionCount)
-			require.Len(t, reads.Files[0].Edits, 1)
-			assert.Equal(t, "Read", reads.Files[0].Edits[0].Category)
+			require.Len(t, reads.Files[0].Calls, 1)
+			assert.Equal(t, "Read", reads.Files[0].Calls[0].Category)
 		})
 	}
 }

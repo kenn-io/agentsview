@@ -24,17 +24,17 @@ func (s *Server) registerRecentEditsRoutes() {
 
 func (s *Server) humaRecentEdits(
 	ctx context.Context, in *recentEditsInput,
-) (*jsonOutput[db.RecentEditsResult], error) {
-	res, err := s.db.RecentEdits(ctx, db.RecentEditsParams{
+) (*jsonOutput[db.RecentFileActivityResult], error) {
+	res, err := s.db.RecentFileActivity(ctx, db.RecentFileActivityParams{
 		Project:         in.Project,
 		Search:          in.Search,
 		Category:        in.Category,
 		Limit:           in.Limit,
 		Offset:          in.Offset,
-		MaxEditsPerFile: 20,
+		MaxCallsPerFile: 20,
 	})
 	if err != nil {
 		return nil, serverError(err)
 	}
-	return &jsonOutput[db.RecentEditsResult]{Body: res}, nil
+	return &jsonOutput[db.RecentFileActivityResult]{Body: res}, nil
 }

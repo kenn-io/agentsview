@@ -50,7 +50,7 @@ actions:
         name: db
   - target: $.components.schemas.DbRecentEditsResult
     update:
-      x-go-type: db.RecentEditsResult
+      x-go-type: db.RecentFileActivityResult
       x-go-type-import:
         path: go.kenn.io/agentsview/internal/db
         name: db

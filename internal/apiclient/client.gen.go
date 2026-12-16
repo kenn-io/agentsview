@@ -29147,7 +29147,7 @@ type PostAPIV1RecallQueryErrorResponseJSON503 = APIErrorResponse
 
 type PostAPIV1RecallQueryErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1RecentEditsResponse = db.RecentEditsResult
+type GetAPIV1RecentEditsResponse = db.RecentFileActivityResult
 
 type GetAPIV1RecentEditsErrorResponse = APIErrorResponse
 
@@ -32828,7 +32828,7 @@ func (d DBRecentEditFile) Validate() error {
 	return errors
 }
 
-type DBRecentEditsResult = db.RecentEditsResult
+type DBRecentEditsResult = db.RecentFileActivityResult
 
 type DBRemoteOriginSessionIdentity struct {
 	CheckoutState        *string `json:"checkout_state,omitempty"`

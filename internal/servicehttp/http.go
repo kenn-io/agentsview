@@ -675,16 +675,16 @@ func (b *httpBackend) ChildSessions(
 	return children, nil
 }
 
-func (b *httpBackend) RecentEdits(
-	ctx context.Context, f service.RecentEditsFilter,
-) (*db.RecentEditsResult, error) {
+func (b *httpBackend) RecentFileActivity(
+	ctx context.Context, f service.RecentFileActivityFilter,
+) (*db.RecentFileActivityResult, error) {
 	// Clamp like the direct backend so out-of-range paging is not rejected.
-	p := db.NormalizeRecentEditsParams(db.RecentEditsParams{
+	p := db.NormalizeRecentFileActivityParams(db.RecentFileActivityParams{
 		Project: f.Project, Search: f.Search, Category: f.Category, Limit: f.Limit, Offset: f.Offset,
 	})
 	q := &apiclient.GetAPIV1RecentEditsQuery{Limit: new(int64(p.Limit))}
 	if p.Category != "" {
-		if err := b.requireAPIVersion(ctx, service.RecentEditsCategoryAPIVersion, "recent file activity category filtering"); err != nil {
+		if err := b.requireAPIVersion(ctx, service.FileActivityCategoryAPIVersion, "recent file activity category filtering"); err != nil {
 			return nil, err
 		}
 		q.Category = new(p.Category)
@@ -723,12 +723,12 @@ func (b *httpBackend) RecentEdits(
 	return response.JSON200, nil
 }
 
-func countRecentEditSessions(file *db.RecentEditFile) int {
-	if file.EditsTruncated || len(file.Edits) != file.EditCount {
+func countRecentEditSessions(file *db.FileActivity) int {
+	if file.CallsTruncated || len(file.Calls) != file.CallCount {
 		return 0
 	}
-	sessions := make(map[string]struct{}, len(file.Edits))
-	for _, edit := range file.Edits {
+	sessions := make(map[string]struct{}, len(file.Calls))
+	for _, edit := range file.Calls {
 		if edit.SessionID == "" {
 			return 0
 		}

@@ -526,11 +526,11 @@ func (s *mcpDaemonService) ChildSessions(
 	})
 }
 
-func (s *mcpDaemonService) RecentEdits(
-	ctx context.Context, f service.RecentEditsFilter,
-) (*db.RecentEditsResult, error) {
-	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecentEditsResult, error) {
-		return svc.RecentEdits(ctx, f)
+func (s *mcpDaemonService) RecentFileActivity(
+	ctx context.Context, f service.RecentFileActivityFilter,
+) (*db.RecentFileActivityResult, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.RecentFileActivityResult, error) {
+		return svc.RecentFileActivity(ctx, f)
 	})
 }
 

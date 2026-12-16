@@ -31,9 +31,9 @@ const (
 	maxToolCallLimit           = 200
 	defaultToolInputChars      = 500
 	maxToolInputChars          = 10000
-	defaultRecentEditsLimit    = 10
-	maxRecentEditsLimit        = 50
-	maxRecentEditsPathLength   = 1024
+	defaultRecentFilesLimit    = 10
+	maxRecentFilesLimit        = 50
+	maxRecentPathLength        = 1024
 	// redactSlackChars is how far past max_input_chars a tool input is
 	// scanned for secrets, longer than any secret the scanner recognizes.
 	redactSlackChars = 8192
@@ -450,8 +450,8 @@ type recentFilesIn struct {
 }
 
 type recentEditsOut struct {
-	Files      []db.RecentEditFile `json:"files" jsonschema:"Edited files, most recent edit first. Each lists up to 20 of its newest edits with the session that made them."`
-	NextCursor *int                `json:"next_cursor,omitempty"`
+	Files      []db.FileActivity `json:"files" jsonschema:"Edited files, most recent edit first. Each lists up to 20 of its newest edits with the session that made them."`
+	NextCursor *int              `json:"next_cursor,omitempty"`
 }
 
 func (t *toolset) recentEdits(
@@ -465,14 +465,14 @@ func (t *toolset) recentEdits(
 }
 
 type recentReadFile struct {
-	Project        string          `json:"project"`
-	FilePath       string          `json:"file_path"`
-	ReadCount      int             `json:"read_count"`
-	SessionCount   int             `json:"session_count"`
-	LastReadAt     string          `json:"last_read_at,omitempty"`
-	LastSessionID  string          `json:"last_session_id"`
-	Reads          []db.RecentEdit `json:"reads"`
-	ReadsTruncated bool            `json:"reads_truncated"`
+	Project        string            `json:"project"`
+	FilePath       string            `json:"file_path"`
+	ReadCount      int               `json:"read_count"`
+	SessionCount   int               `json:"session_count"`
+	LastReadAt     string            `json:"last_read_at,omitempty"`
+	LastSessionID  string            `json:"last_session_id"`
+	Reads          []db.FileToolCall `json:"reads"`
+	ReadsTruncated bool              `json:"reads_truncated"`
 }
 
 type recentReadsOut struct {
@@ -491,9 +491,9 @@ func (t *toolset) recentReads(
 	for _, f := range files {
 		out.Files = append(out.Files, recentReadFile{
 			Project: f.Project, FilePath: f.FilePath,
-			ReadCount: f.EditCount, SessionCount: f.SessionCount,
-			LastReadAt: f.LastEditedAt, LastSessionID: f.LastSessionID,
-			Reads: f.Edits, ReadsTruncated: f.EditsTruncated,
+			ReadCount: f.CallCount, SessionCount: f.SessionCount,
+			LastReadAt: f.LastActivityAt, LastSessionID: f.LastSessionID,
+			Reads: f.Calls, ReadsTruncated: f.CallsTruncated,
 		})
 	}
 	return nil, out, nil
@@ -501,18 +501,18 @@ func (t *toolset) recentReads(
 
 func (t *toolset) recentFilePage(
 	ctx context.Context, in recentFilesIn, category string,
-) ([]db.RecentEditFile, *int, error) {
+) ([]db.FileActivity, *int, error) {
 	if in.Cursor < 0 {
 		return nil, nil, errors.New("cursor must not be negative")
 	}
-	if utf8.RuneCountInString(in.Path) > maxRecentEditsPathLength {
-		return nil, nil, fmt.Errorf("path must be at most %d characters", maxRecentEditsPathLength)
+	if utf8.RuneCountInString(in.Path) > maxRecentPathLength {
+		return nil, nil, fmt.Errorf("path must be at most %d characters", maxRecentPathLength)
 	}
-	res, err := t.svc.RecentEdits(ctx, service.RecentEditsFilter{
+	res, err := t.svc.RecentFileActivity(ctx, service.RecentFileActivityFilter{
 		Project:  in.Project,
 		Search:   in.Path,
 		Category: category,
-		Limit:    clampLimit(in.Limit, defaultRecentEditsLimit, maxRecentEditsLimit),
+		Limit:    clampLimit(in.Limit, defaultRecentFilesLimit, maxRecentFilesLimit),
 		Offset:   in.Cursor,
 	})
 	if err != nil {
@@ -520,7 +520,7 @@ func (t *toolset) recentFilePage(
 	}
 	files := res.Files
 	if files == nil {
-		files = []db.RecentEditFile{}
+		files = []db.FileActivity{}
 	}
 	var next *int
 	if res.HasMore {

@@ -30,9 +30,9 @@ func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 	assert.Equal(t, []any{"p", "2026-07-01T00:00:00Z"}, args)
 }
 
-func TestClickHouseRecentEditsCategoryAndSessionCounts(t *testing.T) {
+func TestClickHouseRecentFileActivityCategoryAndSessionCounts(t *testing.T) {
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
-	query := BuildRecentEditsQuery(NormalizeRecentEditsParams(RecentEditsParams{
+	query := BuildRecentFileActivityQuery(NormalizeRecentFileActivityParams(RecentFileActivityParams{
 		Category: "Read", Project: "proj", Search: "src/", Limit: 1, Offset: 2,
 	}), b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal")
 
