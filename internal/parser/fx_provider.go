@@ -56,6 +56,7 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 				return os.IsNotExist(err)
 			}),
 			WithLookupIDValid(fxSessionIDValid),
+			WithRawSessionIDSourceFiles(fxSourceFiles),
 			WithSessionIDFromPath(func(_, path string) string { return filepath.Base(filepath.Dir(path)) }),
 			WithProjectHint(func(_, _ string) string { return "" }),
 			WithCompanionFiles(fxCompanionFiles),
@@ -68,6 +69,16 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 			WithContentHashing(),
 		)
 	})}
+}
+
+// fxSourceFiles lists the two files an ID can name, v2 first, so lookup never
+// walks other sessions.
+func fxSourceFiles(roots []string, id string) []string {
+	var paths []string
+	for _, root := range roots {
+		paths = append(paths, filepath.Join(root, "v2", id, "log.jsonl"), filepath.Join(root, id, "events.jsonl"))
+	}
+	return paths
 }
 
 type fxProviderFactory struct {

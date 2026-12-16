@@ -477,15 +477,31 @@ type fxCertifier struct {
 	fileCalls      map[string]string
 	resultsPerCall map[string]int
 	log            []fxCertChange
+	track          bool
 }
 
 func newFxCertifier() *fxCertifier {
 	return &fxCertifier{fileCalls: make(map[string]string), resultsPerCall: make(map[string]int)}
 }
 
+// newFxRollbackCertifier returns a certifier that logs changes for rollback.
+func newFxRollbackCertifier() *fxCertifier {
+	c := newFxCertifier()
+	c.track = true
+	return c
+}
+
 func (c *fxCertifier) record(id string) {
+	c.log = c.logged(id)
+}
+
+// logged returns the log with id's current state added, when rollback is on.
+func (c *fxCertifier) logged(id string) []fxCertChange {
 	call, had := c.fileCalls[id]
-	c.log = append(c.log, fxCertChange{id: id, call: call, hadCall: had, results: c.resultsPerCall[id]})
+	if !c.track {
+		return c.log
+	}
+	return append(c.log, fxCertChange{id: id, call: call, hadCall: had, results: c.resultsPerCall[id]})
 }
 
 func (c *fxCertifier) observe(event *fxEvent) {
@@ -511,7 +527,7 @@ func (c *fxCertifier) observe(event *fxEvent) {
 }
 
 func (c *fxCertifier) clone() *fxCertifier {
-	return &fxCertifier{fileCalls: maps.Clone(c.fileCalls), resultsPerCall: maps.Clone(c.resultsPerCall), log: slices.Clone(c.log)}
+	return &fxCertifier{fileCalls: maps.Clone(c.fileCalls), resultsPerCall: maps.Clone(c.resultsPerCall), log: slices.Clone(c.log), track: c.track}
 }
 
 // mark returns a point rollback can return to.

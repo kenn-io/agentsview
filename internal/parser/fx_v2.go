@@ -156,7 +156,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	session := &ParsedSession{ID: "fx:" + filepath.Base(dir), Agent: AgentFx, Machine: machine, File: FileInfo{Path: path, Size: info.Size(), Mtime: info.ModTime().UnixNano()}}
 	var messages []ParsedMessage
 	var usage jsontext.Value
-	cert := newFxCertifier()
+	cert := newFxRollbackCertifier()
 	mark, certMark := 0, 0
 	var last, previousLast ParsedMessage
 	previousMark, previousCertMark := 0, 0
