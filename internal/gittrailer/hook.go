@@ -117,7 +117,20 @@ func upgradeHook(path, legacy, script string) error {
 }
 
 func writeHook(path, script string) error {
-	return atomicfile.WriteFile(path, []byte(script), atomicfile.WithPerm(0o755), atomicfile.WithFollowLink())
+	perm, err := hookPerm(path)
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(path, []byte(script), atomicfile.WithPerm(perm), atomicfile.WithFollowLink())
+}
+
+// hookPerm keeps the hook's mode bits and ensures its owner can run it.
+func hookPerm(path string) (os.FileMode, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	return info.Mode().Perm() | 0o100, nil
 }
 
 type hookState int
@@ -142,7 +155,11 @@ func installHook(path, script string) error {
 		if state != hookInstalled {
 			return fmt.Errorf("%s changed during installation", path)
 		}
-		return os.Chmod(path, 0o755)
+		perm, err := hookPerm(path)
+		if err != nil {
+			return err
+		}
+		return os.Chmod(path, perm)
 	}
 	if err != nil {
 		return err
