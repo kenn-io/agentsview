@@ -1246,8 +1246,9 @@ command, such as
 `Set-Location -LiteralPath 'C:\work\app' -ErrorAction Stop; claude --resume <id>`.
 
 Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
-stored thread. Local Claude sessions add **Open in Claude Code**, which opens a
-new Code session for the stored working directory; when the native Claude
+stored thread. On macOS, it appears when Codex Desktop is detected. Local
+Claude sessions add **Open in Claude Code**, which opens a new Code session for
+the stored working directory; when the native Claude
 Desktop opener is detected, it stays available as a separate resume target.
 
 On macOS, detected terminals include [Rex](#resuming-in-rex), which focuses an

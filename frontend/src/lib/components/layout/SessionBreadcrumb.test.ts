@@ -1144,6 +1144,9 @@ describe("SessionBreadcrumb", () => {
   });
 
   it("offers a Codex Desktop deep link for a local terminal-created session", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [{ id: "codex-desktop", name: "Codex Desktop", kind: "action", bin: "" }],
+    });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1171,6 +1174,31 @@ describe("SessionBreadcrumb", () => {
 
     await unmount(component);
   });
+
+  it.each(["missing", "pending", "failed"])(
+    "handles Codex Desktop when openers are %s",
+    async (state) => {
+      if (state === "pending")
+        openersService.getApiV1Openers.mockReturnValue(new Promise(() => {}));
+      if (state === "failed")
+        openersService.getApiV1Openers.mockRejectedValue(new Error("offline"));
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("codex", { id: "codex:terminal-session-123" }),
+          onBack: () => {},
+        },
+      });
+      await flushPromises();
+      document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+      await tick();
+      const link = document.querySelector<HTMLAnchorElement>('[data-testid="codex-desktop-link"]');
+      if (state === "missing") expect(link).toBeNull();
+      else expect(link?.getAttribute("href")).toBe("codex://threads/terminal-session-123");
+      expect(document.querySelector(".open-menu")?.textContent).toContain("Copy command");
+      await unmount(component);
+    },
+  );
 
   it("keeps the transcript controls when the session details are missing", async () => {
     ui.isMobileViewport = false;

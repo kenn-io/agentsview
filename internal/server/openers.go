@@ -89,6 +89,8 @@ var darwinOpenerCandidates = []openerCandidate{
 	// Claude Desktop — detected via app bundle. Uses claude:// URL
 	// scheme for session handoff rather than terminal launch.
 	{"claude-desktop", "Claude Desktop", "action", nil, "/Applications/Claude.app"},
+	// The session menu opens Codex Desktop via its codex:// link.
+	{"codex-desktop", "Codex Desktop", "action", []string{"/Applications/Codex.app"}, ""},
 
 	// Terminals — Ghostty, iTerm2, kitty, and Terminal.app are macOS
 	// GUI apps; detect via app bundle first, fall back to PATH binary
@@ -157,7 +159,7 @@ func detectOpeners() []Opener {
 		return openerCache
 	}
 
-	result := findOpeners(openerCandidatesFor(runtime.GOOS))
+	result := withStaticCodexDesktop(runtime.GOOS, findOpeners(openerCandidatesFor(runtime.GOOS)))
 
 	openerCache = result
 	openerCacheAt = time.Now()
@@ -186,6 +188,14 @@ function run(argv) {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func withStaticCodexDesktop(goos string, found []Opener) []Opener {
+	// The menu uses a codex:// link; the app isn't detected outside macOS.
+	if goos != "darwin" {
+		found = append(found, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
+	}
+	return found
 }
 
 func findOpeners(candidates []openerCandidate) []Opener {
