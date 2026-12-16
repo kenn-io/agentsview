@@ -71,11 +71,6 @@ func newGitHookCommand() *cobra.Command {
 			Example: "  agentsview git-hook install",
 			RunE: func(_ *cobra.Command, _ []string) error {
 				binary := hookCommand(os.Executable, exec.LookPath)
-				if invoked, err := exec.LookPath(os.Args[0]); err == nil && sameFile(invoked, binary) {
-					if absolute, err := filepath.Abs(invoked); err == nil {
-						binary = absolute
-					}
-				}
 				return gittrailer.Install(".", filepath.ToSlash(binary))
 			},
 		},

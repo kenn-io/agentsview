@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/shellquote"
+	"go.kenn.io/kit/atomicfile"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
@@ -43,6 +44,11 @@ func Install(repoDir, binary string) error {
 	hookLine := fmt.Sprintf(`if command -v %[1]s >/dev/null 2>&1; then %[1]s git-trailer "$1" || :; fi`, binary)
 	// Restore the existing hook's status, including under set -e.
 	mergedHookLine := `agentsview_status=$?; ` + hookLine + `; (exit "$agentsview_status") && :`
+	type hookSpec struct {
+		name, line, script, legacy, path, placement string
+		state                                       hookState
+		executable                                  bool
+	}
 	hooks := []hookSpec{
 		// The prepare step must save the template before other hooks edit it.
 		{name: "prepare-commit-msg", legacy: legacyPrepareScript, line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", placement: "right after its first line, before any other commands"},
@@ -78,31 +84,14 @@ func Install(repoDir, binary string) error {
 		}
 		return errors.New(b.String())
 	}
-	return installHooks(hooks)
-}
-
-type hookSpec struct {
-	name, line, script, legacy, path, placement string
-	state                                       hookState
-	executable                                  bool
-}
-
-// installHooks restores upgraded legacy hooks when a later hook fails.
-func installHooks(hooks []hookSpec) error {
-	var upgraded []hookSpec
 	for _, hook := range hooks {
 		var err error
 		if hook.state == hookLegacy {
-			if err = writeHook(hook.path, hook.script); err == nil {
-				upgraded = append(upgraded, hook)
-			}
+			err = writeHook(hook.path, hook.script)
 		} else {
 			err = installHook(hook.path, hook.script)
 		}
 		if err != nil {
-			for _, old := range upgraded {
-				err = errors.Join(err, writeHook(old.path, old.legacy))
-			}
 			return err
 		}
 	}
@@ -110,10 +99,13 @@ func installHooks(hooks []hookSpec) error {
 }
 
 func writeHook(path, script string) error {
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	if err := atomicfile.WriteFile(path, []byte(script), atomicfile.WithPerm(0o755), atomicfile.WithFollowLink()); err != nil {
+		if errors.Is(err, atomicfile.ErrPublished) {
+			return fmt.Errorf("hook %s was updated, but publication did not finish: %w", path, err)
+		}
 		return err
 	}
-	return os.Chmod(path, 0o755)
+	return nil
 }
 
 type hookState int

@@ -269,11 +269,9 @@ func linkTestBinary(t *testing.T, path string) {
 func TestGitHookChosenBinary(t *testing.T) {
 	f := newGitTrailerFixture(t)
 	root := filepath.Dir(f.repo)
-	old := filepath.Join(root, "old-binary")
-	linkTestBinary(t, old)
 	chosen := filepath.Join(root, "it's here", "agentsview")
 	require.NoError(t, os.Mkdir(filepath.Dir(chosen), 0o700))
-	require.NoError(t, os.Symlink(old, chosen))
+	linkTestBinary(t, chosen)
 	shadow := filepath.Join(root, "shadow")
 	require.NoError(t, os.Mkdir(shadow, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(shadow, "agentsview"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
@@ -282,13 +280,6 @@ func TestGitHookChosenBinary(t *testing.T) {
 	require.NoError(t, err, out)
 	f.git(t, "commit", "--allow-empty", "-m", "chosen binary")
 	assert.Equal(t, "chosen binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
-	newBinary := filepath.Join(root, "new-binary")
-	linkTestBinary(t, newBinary)
-	require.NoError(t, os.Remove(chosen))
-	require.NoError(t, os.Symlink(newBinary, chosen))
-	require.NoError(t, os.Remove(old))
-	f.git(t, "commit", "--allow-empty", "-m", "upgraded binary")
-	assert.Equal(t, "upgraded binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 }
 
 func TestGitHookUpgradeBinary(t *testing.T) {
