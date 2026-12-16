@@ -65,24 +65,12 @@ func fxV2Scan(ctx context.Context, path string, visit func(*fxV2Frame)) error {
 	return reader.Err()
 }
 
-func fxV2HashValid(hash string) bool {
-	if len(hash) != 64 {
-		return false
-	}
-	for _, c := range hash {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
-
 func fxV2Data(dir string, data jsontext.Value) jsontext.Value {
 	hash := gjson.GetBytes(data, "$blob").Str
 	if hash == "" {
 		return data
 	}
-	if !fxV2HashValid(hash) {
+	if !vibeUnifiedSHA256.MatchString(hash) {
 		return nil
 	}
 	body, ok := fxReadRegularFile(filepath.Join(dir, "blobs"), hash)
@@ -102,7 +90,7 @@ func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, string
 	if err != nil {
 		return nil, "", err
 	}
-	if !fxV2HashValid(hash) {
+	if !vibeUnifiedSHA256.MatchString(hash) {
 		return nil, "", nil
 	}
 	body, ok := fxReadRegularFile(filepath.Join(filepath.Dir(path), "blobs"), hash)
@@ -113,7 +101,7 @@ func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, string
 		}
 	}
 	for handle, value := range moved {
-		if !fxV2HashValid(value) {
+		if !vibeUnifiedSHA256.MatchString(value) {
 			delete(moved, handle)
 		}
 	}
@@ -121,12 +109,12 @@ func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, string
 }
 
 func fxV2ArtifactHash(ref string, moved map[string]string) string {
-	if hash := moved["tool-results/"+ref]; fxV2HashValid(hash) {
+	if hash, ok := moved["tool-results/"+ref]; ok {
 		return hash
 	}
 	if i := strings.LastIndexByte(ref, '-'); i >= 0 && len(ref)-i-1 >= 64 {
 		hash := ref[i+1 : i+65]
-		if fxV2HashValid(hash) {
+		if vibeUnifiedSHA256.MatchString(hash) {
 			return hash
 		}
 	}
@@ -291,7 +279,7 @@ func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error)
 	}
 	dir := filepath.Join(filepath.Dir(path), "blobs")
 	add := func(hash string) {
-		if !fxV2HashValid(hash) {
+		if !vibeUnifiedSHA256.MatchString(hash) {
 			return
 		}
 		if info, err := os.Lstat(filepath.Join(dir, hash)); err == nil && info.Mode().IsRegular() {

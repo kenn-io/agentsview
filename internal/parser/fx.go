@@ -491,17 +491,13 @@ func newFxRollbackCertifier() *fxCertifier {
 	return c
 }
 
+// record logs id's current state, when rollback is on.
 func (c *fxCertifier) record(id string) {
-	c.log = c.logged(id)
-}
-
-// logged returns the log with id's current state added, when rollback is on.
-func (c *fxCertifier) logged(id string) []fxCertChange {
-	call, had := c.fileCalls[id]
 	if !c.track {
-		return c.log
+		return
 	}
-	return append(c.log, fxCertChange{id: id, call: call, hadCall: had, results: c.resultsPerCall[id]})
+	call, had := c.fileCalls[id]
+	c.log = append(c.log, fxCertChange{id: id, call: call, hadCall: had, results: c.resultsPerCall[id]})
 }
 
 func (c *fxCertifier) observe(event *fxEvent) {
