@@ -4532,18 +4532,15 @@ func (db *DB) populateFrustrationMarkers(
 }
 
 func (db *DB) storeFrustrationMarkers(ctx context.Context, generation uint64, ids []string, idx map[string]int, rows []SignalRow) error {
-	if err := db.lockWriterCtx(ctx); err != nil {
-		return err
-	}
-	defer db.mu.Unlock()
-	if db.frustrationMemo.Generation() != generation {
-		return nil
-	}
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, release, err := db.beginCacheWrite(ctx)
 	if err != nil {
 		return err
 	}
+	defer release()
 	defer func() { _ = tx.Rollback() }()
+	if db.frustrationMemo.Generation() != generation {
+		return nil
+	}
 	for _, id := range ids {
 		r := rows[idx[id]]
 		_, err := tx.ExecContext(ctx, `INSERT INTO session_frustration_markers
