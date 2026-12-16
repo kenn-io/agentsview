@@ -241,11 +241,13 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
 	}
-	session.FxMissingLegacyUsage = usage == nil
+	session.FxMissingLegacyUsage = true
 	if usage != nil {
 		var totals fxUsageModel
 		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {
-			session.UsageEvents = append(session.UsageEvents, fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt)))
+			event := fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))
+			event.DedupKey += "|v2"
+			session.UsageEvents = append(session.UsageEvents, event)
 		}
 	}
 	session.TotalOutputTokens, session.HasTotalOutputTokens, _, _ = UsageEventTokenAggregate(session.UsageEvents)

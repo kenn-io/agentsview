@@ -117,8 +117,15 @@ func TestFxSyncV1Conversion(t *testing.T) {
 		engine.SyncAllForceParse(t.Context(), nil)
 		events, err := database.GetUsageEvents(t.Context(), "fx:converted")
 		require.NoError(t, err)
-		require.Len(t, events, 1)
-		assert.Equal(t, "new-model", events[0].Model)
-		assert.Equal(t, output, events[0].OutputTokens)
+		require.Len(t, events, 2)
+		byModel := make(map[string]int)
+		for _, event := range events {
+			byModel[event.Model] = event.OutputTokens
+		}
+		assert.Equal(t, 7, byModel["example-model"])
+		assert.Equal(t, output, byModel["new-model"])
+		session, err := database.GetSessionFull(t.Context(), "fx:converted")
+		require.NoError(t, err)
+		assert.Equal(t, 7+output, session.TotalOutputTokens)
 	}
 }

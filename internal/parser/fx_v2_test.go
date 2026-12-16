@@ -135,7 +135,7 @@ func TestFxV2Usage(t *testing.T) {
 	assert.Equal(t, 10, event.CacheReadInputTokens)
 	assert.Equal(t, 5, event.CacheCreationInputTokens)
 	assert.Equal(t, 3, event.ReasoningTokens)
-	assert.False(t, session.FxMissingLegacyUsage)
+	assert.True(t, session.FxMissingLegacyUsage)
 	for _, value := range []string{`null`, `{}`, `[]`} {
 		t.Run(value, func(t *testing.T) {
 			path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"usage","value":%s}`, value))
