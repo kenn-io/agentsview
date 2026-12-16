@@ -504,9 +504,9 @@ calling `get_messages` with that cursor until the message finishes before
 following `next_from`. The cursor retains the original text mode, so you can
 omit `text_mode` during body continuations. Use the same mode again when
 following `next_from`. The opaque body cursor binds the archive instance,
-session, revision, message ordinal, and next content offset. It stops working if
-the transcript is replaced or the archive server restarts. A change to the
-visible message body also returns `source_changed` on continuation. If a
+session, message ordinal, the message's text, and next content offset. It stops
+working if that message's text changes or the archive server restarts; messages
+added to the session after it, as in a running session, leave it valid. If a
 continuation fails with `source_changed` or `invalid body_cursor`, start a fresh
 `get_messages` call. Filtering can leave a page empty or short even when it
 includes a `next_from` cursor that you should follow.
