@@ -2099,6 +2099,59 @@ func TestHTTPPartialImportRecordsSuccess(t *testing.T) {
 	assert.Empty(t, statuses[hs.Host].LastError)
 }
 
+func TestHTTPPartialImportAppliesOriginMetadata(t *testing.T) {
+	for _, mode := range []string{"mirror", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			remote := newMirrorTestRemote(t)
+			base := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
+			remote.writeSession(t, "initial.jsonl", base, "initial")
+			qwenDir := filepath.Join(filepath.Dir(remote.dir), "qwen")
+			sessions := filepath.Join(qwenDir, "default", "sessions")
+			require.NoError(t, os.MkdirAll(sessions, 0o755))
+			remote.targets.Dirs[parser.AgentQwenPaw] = []string{qwenDir}
+			dataDir := t.TempDir()
+			if mode == "legacy" {
+				dataDir = ""
+			}
+			database, hs := newMirrorSync(t, remote, dataDir)
+			_, err := hs.Run(t.Context())
+			require.NoError(t, err)
+			broken := filepath.Join(sessions, "broken.json")
+			require.NoError(t, os.WriteFile(broken, []byte("{broken"), 0o644))
+			metadata := &OriginMetadataResponse{
+				Available: true, DatabaseID: "source", Revision: 42,
+				Sessions: []db.RemoteOriginSessionIdentity{{SessionID: "initial", Project: "corrected", RepositoryPath: "/work/corrected"}},
+			}
+			for i := range 2 {
+				remote.writeSession(t, fmt.Sprintf("new-%d.jsonl", i), base.Add(time.Duration(i+1)*time.Second), "new")
+				prepared, err := hs.Prepare(t.Context())
+				require.NoError(t, err)
+				prepared.originMetadata = metadata
+				stats, err := prepared.ImportActive(t.Context())
+				require.NoError(t, err)
+				assert.Positive(t, stats.Failed)
+				require.NoError(t, prepared.Close())
+				session, err := database.GetSession(t.Context(), "devbox~initial")
+				require.NoError(t, err)
+				assert.Equal(t, "corrected", session.Project)
+				cursor, err := database.LoadRemoteOriginMetadataCursor(t.Context(), hs.Host)
+				require.NoError(t, err)
+				assert.Zero(t, cursor.Revision)
+			}
+			require.NoError(t, os.Remove(broken))
+			prepared, err := hs.Prepare(t.Context())
+			require.NoError(t, err)
+			prepared.originMetadata = metadata
+			_, err = prepared.ImportActive(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, prepared.Close())
+			cursor, err := database.LoadRemoteOriginMetadataCursor(t.Context(), hs.Host)
+			require.NoError(t, err)
+			assert.EqualValues(t, 42, cursor.Revision)
+		})
+	}
+}
+
 func TestHTTPFullImportFailureReturnsErrorAndRetainsJournal(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	warpDir := filepath.Join(filepath.Dir(remote.dir), "warp")

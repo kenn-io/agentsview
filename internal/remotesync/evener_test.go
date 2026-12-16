@@ -176,6 +176,7 @@ func TestEvenerRemoteDeltaRefreshesForkWhenParentArrives(t *testing.T) {
 			if tc.wantFailure {
 				require.NoError(t, err)
 				assert.Positive(t, stats.Failed)
+				assert.Positive(t, stats.SessionsSynced)
 			} else {
 				require.NoError(t, err)
 				require.Zero(t, stats.Failed)

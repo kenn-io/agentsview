@@ -638,6 +638,9 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 	stats, err := p.mirrorImport.pending.Execute(ctx)
 	p.mirrorImport.outcome = stats.JournalOutcome
 	if err != nil || !stats.ProcessingComplete() {
+		if err == nil {
+			p.applyActiveOriginMetadata(ctx, &stats, false)
+		}
 		p.reportDeltaImport(stats)
 		return stats, err
 	}
