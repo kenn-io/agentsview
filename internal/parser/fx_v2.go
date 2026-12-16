@@ -149,6 +149,10 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	mark, certMark := 0, 0
 	var last, previousLast ParsedMessage
 	previousMark, previousCertMark := 0, 0
+	// A continued turn may span several turn_started frames; its replay starts
+	// at the first one, while mark still tracks the current frame for rollback.
+	chainMark, chainCertMark := 0, 0
+	var chainLast ParsedMessage
 	var stopped []ParsedMessage
 	var stoppedCert *fxCertifier
 	var stoppedLast ParsedMessage
@@ -185,7 +189,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 				usage = append(usage[:0], frame.Value...)
 			}
 		case "turn_started":
-			previousMark, previousCertMark, previousLast = mark, certMark, last
+			previousMark, previousCertMark, previousLast = chainMark, chainCertMark, chainLast
 			mark, certMark, stale, stopped = len(messages), cert.mark(), false, nil
 			stoppedCert = nil
 			// Tool calls can attach to an assistant from the previous turn. Save its
@@ -194,8 +198,10 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 				last = messages[mark-1]
 				last.ToolCalls = append([]ParsedToolCall(nil), last.ToolCalls...)
 			}
+			chainMark, chainCertMark, chainLast = mark, certMark, last
 		case "item", "compacted":
 			if frame.Kind == "item" && frame.Type == "turn_continued" {
+				chainMark, chainCertMark, chainLast = previousMark, previousCertMark, previousLast
 				if gjson.GetBytes(fxV2Data(dir, frame.Data), "extends").Bool() {
 					return
 				}

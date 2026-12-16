@@ -278,6 +278,33 @@ func TestFxV2ContinuedTurn(t *testing.T) {
 	}
 }
 
+func TestFxV2CopyContinuationAfterExtension(t *testing.T) {
+	lines := []string{
+		fxV2Item("assistant", `{"text":"Earlier"}`),
+		`{"v":1,"kind":"turn_started","turn":1}`,
+		fxV2Item("user", `{"text":"Hello"}`),
+		fxV2Item("assistant", `{"text":"First"}`),
+		fxV2Item("turn_yielded", `{}`),
+		`{"v":1,"kind":"turn_started","turn":2}`,
+		fxV2Item("turn_continued", `{"extends":true}`),
+		fxV2Item("assistant", `{"text":"Second"}`),
+		fxV2Item("turn_yielded", `{}`),
+		`{"v":1,"kind":"turn_started","turn":3}`,
+		fxV2Item("turn_continued", `{"extends":false}`),
+		fxV2Item("user", `{"text":"Hello"}`),
+		fxV2Item("assistant", `{"text":"First"}`),
+		fxV2Item("assistant", `{"text":"Second"}`),
+		fxV2Item("assistant", `{"text":"Final"}`),
+	}
+	session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
+	require.NoError(t, err)
+	require.Len(t, messages, 5)
+	for i, want := range []string{"Earlier", "Hello", "First", "Second", "Final"} {
+		assert.Equal(t, want, messages[i].Content)
+	}
+	assert.Equal(t, 1, session.UserMessageCount)
+}
+
 func TestFxV2SupersededContinuationKeepsStoppedTurn(t *testing.T) {
 	for _, extends := range []bool{false, true} {
 		t.Run(strconv.FormatBool(extends), func(t *testing.T) {
