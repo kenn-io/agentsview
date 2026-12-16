@@ -18,10 +18,10 @@ type openersResponse struct {
 }
 
 func (s *Server) humaListOpeners(
-	ctx context.Context,
+	_ context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[openersResponse], error) {
-	openers := detectOpeners(ctx)
+	openers := detectOpeners()
 	if openers == nil {
 		openers = []Opener{}
 	}

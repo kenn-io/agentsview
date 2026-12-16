@@ -159,7 +159,7 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	})
 
 	var explorer *Opener
-	for _, o := range detectOpeners(t.Context()) {
+	for _, o := range detectOpeners() {
 		if o.ID == "explorer" {
 			explorer = &o
 			break
@@ -320,9 +320,9 @@ func TestCodexDesktopApp(t *testing.T) {
 	app := filepath.Join(root, "Utilities", "Codex Beta.app")
 	script := "#!/bin/sh\n[ \"$1\" = '-e' ] && [ \"$2\" = 'POSIX path of (path to application id \"com.openai.codex\")' ] || exit 1\nprintf '%s\\n' '" + app + "'\n"
 	require.NoError(t, os.WriteFile(osascriptPath, []byte(script), 0o755))
-	assert.Empty(t, codexDesktopApp(t.Context()))
+	assert.Empty(t, codexDesktopApp())
 	require.NoError(t, os.MkdirAll(app, 0o755))
-	assert.Equal(t, app, codexDesktopApp(t.Context()))
+	assert.Equal(t, app, codexDesktopApp())
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {
