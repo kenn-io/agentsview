@@ -237,6 +237,15 @@ func TestGetRecentReads_GeminiDirectory(t *testing.T) {
 		DELETE FROM stats WHERE key = 'tool_call_read_file_path_backfill_v1'`)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
+
+	// A startup rebuild can copy the session before the old archive's
+	// deferred repair runs. The replacement already ran its own migrations.
+	replacement := dbtest.OpenTestDB(t)
+	copied, err := replacement.CopyOrphanedDataFrom(ctx, archive)
+	require.NoError(t, err)
+	require.Equal(t, 1, copied)
+	checkReads(replacement)
+
 	reopened := dbtest.OpenTestDBAt(t, archive)
 	after, err := reopened.GetSession(ctx, sid)
 	require.NoError(t, err)

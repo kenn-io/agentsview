@@ -5193,6 +5193,27 @@ func backfillToolCallReadFilePathsLocked(ctx context.Context, w *writerHandle) e
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := repairReadPathsTx(ctx, tx, ""); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, toolCallReadFilePathBackfillStatsKey); err != nil {
+		return fmt.Errorf("marking read path backfill: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing read path backfill: %w", err)
+	}
+	return nil
+}
+
+// A replacement archive runs migrations before it has any sessions. Repair
+// each batch of preserved sessions in its copy transaction, independently
+// of the archive-wide completion marker.
+func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
+	var scope string
+	if tempIDsTable != "" {
+		scope = " AND session_id IN (SELECT id FROM " + tempIDsTable + ")"
+	}
 	// Match parser.ResolveFilePathFromJSON. Keep the exact repair set for
 	// both updates, excluding calls without a usable path.
 	if _, err := tx.ExecContext(ctx, `
@@ -5209,7 +5230,7 @@ func backfillToolCallReadFilePathsLocked(ctx context.Context, w *writerHandle) e
 			FROM tool_calls
 			WHERE category = 'Read' AND (file_path IS NULL OR file_path = '')
 			  AND input_json IS NOT NULL
-			  AND CASE WHEN json_valid(input_json) THEN json_type(input_json) = 'object' END
+			  AND CASE WHEN json_valid(input_json) THEN json_type(input_json) = 'object' END`+scope+`
 		)
 		SELECT id, session_id, path FROM paths WHERE path IS NOT NULL;
 		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
@@ -5225,13 +5246,6 @@ func backfillToolCallReadFilePathsLocked(ctx context.Context, w *writerHandle) e
 		) WHERE id IN (SELECT DISTINCT session_id FROM read_path_repairs);
 		DROP TABLE temp.read_path_repairs`); err != nil {
 		return fmt.Errorf("marking sessions with repaired read paths: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, toolCallReadFilePathBackfillStatsKey); err != nil {
-		return fmt.Errorf("marking read path backfill: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing read path backfill: %w", err)
 	}
 	return nil
 }

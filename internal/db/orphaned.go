@@ -355,6 +355,9 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 		); err != nil {
 			return nil, fmt.Errorf("sanitizing orphaned data: %w", err)
 		}
+		if err := repairReadPathsTx(ctx, tx, "_orphaned_ids"); err != nil {
+			return nil, fmt.Errorf("repairing orphaned read paths: %w", err)
+		}
 		if !oldDBHasColumn(ctx, tx, "sessions", "structured_pr_links") {
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET structured_pr_links=pr_links WHERE id IN (SELECT id FROM _orphaned_ids)`); err != nil {
 				return nil, err
@@ -526,6 +529,9 @@ func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]stri
 		ctx, tx, "_trashed_ids", sourceVersion,
 	); err != nil {
 		return nil, fmt.Errorf("sanitizing trashed data: %w", err)
+	}
+	if err := repairReadPathsTx(ctx, tx, "_trashed_ids"); err != nil {
+		return nil, fmt.Errorf("repairing trashed read paths: %w", err)
 	}
 	if !oldDBHasColumn(ctx, tx, "sessions", "structured_pr_links") {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET structured_pr_links=pr_links WHERE id IN (SELECT id FROM _trashed_ids)`); err != nil {
