@@ -214,6 +214,29 @@ func TestFxV2MetadataAndInterruption(t *testing.T) {
 	assert.Empty(t, session.UsageEvents)
 }
 
+func TestFxV2CompactionSummary(t *testing.T) {
+	for name, summary := range map[string]string{
+		"string": `"Summary with \"quotes\"\nNext line"`,
+		"object": `{"text":"Summary with \"quotes\"\nNext line"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := fxV2Log(t,
+				fxV2Item("user", `{"text":"Before"}`),
+				fmt.Sprintf(`{"v":1,"kind":"compacted","data":{"summary":%s}}`, summary),
+				fxV2Item("user", `{"text":"After"}`),
+			)
+			_, messages, err := parseFxV2Session(t.Context(), path, "")
+			require.NoError(t, err)
+			require.Len(t, messages, 3)
+			assert.Equal(t, "Before", messages[0].Content)
+			assert.Equal(t, RoleSystem, messages[1].Role)
+			assert.True(t, messages[1].IsCompactBoundary)
+			assert.Equal(t, "Summary with \"quotes\"\nNext line", messages[1].Content)
+			assert.Equal(t, "After", messages[2].Content)
+		})
+	}
+}
+
 func TestFxV2Fixture(t *testing.T) {
 	for _, id := range []string{"parent-v2", "child-v2"} {
 		t.Run(id, func(t *testing.T) {

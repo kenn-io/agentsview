@@ -220,6 +220,11 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			kind, data := frame.Type, fxV2Data(dir, frame.Data)
 			if frame.Kind == "compacted" {
 				kind = "context_checkpoint"
+				summary := gjson.GetBytes(data, "summary.text")
+				if !summary.Exists() {
+					summary = gjson.GetBytes(data, "summary")
+				}
+				data, _ = json.Marshal(map[string]string{"summary": summary.String()})
 			}
 			switch kind {
 			case "turn_end":
