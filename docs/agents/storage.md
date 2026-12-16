@@ -1667,59 +1667,28 @@ compare the same fields so incremental and resync paths agree. A no-op message
 replacement preserves existing secret findings; changed transcript content
 clears them for a fresh scan.
 
-### PostgreSQL terms search
+### PostgreSQL content search
 
-PostgreSQL and CockroachDB build their own terms query
-(`db.BuildTermsSearchSQLPG`) on SQLite's exchange definition;
-`TestPGTermsSearchParity` holds every anchor and both ways of reading it to
-SQLite's rows. pg_trgm keeps no statistics for `ILIKE`, so row estimates for
-term scans swing by orders of magnitude between `ANALYZE` runs. The query
-therefore never lets those estimates choose an order that can repeat work per
-message:
+PostgreSQL uses a GIN index on the dialogue text for natural keyword searches.
+The query combines word forms in a single `tsquery`. The shared word and phrase
+checks still determine the matches and ranking. PostgreSQL limits a `tsvector`
+to 1 MiB. The index assigns messages over 256 KiB a marker that every query
+includes, so those messages reach the word checks in full. Queries that need
+Unicode word boundaries, mirrors without a valid index and roles subject to row
+security keep the existing word search.
 
-- A probe first sums `message_count` over the scope and checks that the optional
-  `idx_messages_dialogue_trgm` index on `messages` exists and is valid and
-  that no row security policy applies to `messages`, as on hosted mirrors
-  (`ILIKE` is not leakproof, so a policy keeps it out of the index). A scope
-  of at most 5,000 messages, or any scope where the index cannot serve
-  `ILIKE`, skips the term counts. Otherwise each term that pg_trgm can index
-  in every locale gets a count capped at 5,001: it needs a word of at least
-  two characters that, with the padding pg_trgm adds at punctuation inside the
-  term, spans three characters, whether non-ASCII characters count as letters
-  or not. When at least two terms were counted, all hit the cap, and the scope
-  holds more than 50,000 messages, those terms are recounted up to 50,001. A
-  zero count ends the search.
-- The rarest term anchors. The scope is read directly when it holds no more
-  messages than the anchor has hits. When the anchor's count passed the cap or
-  is unknown, the scope is read directly when it holds at most 50,000 messages
-  or at most an eighth of the archive's estimated messages
-  (`pg_class.reltuples`); reading session by session costs about eight times
-  as much per message as a parallel scan. A larger scope is read through the
-  archive-wide anchor scan.
-- A term without trigrams that anchors an archive-wide scan is scanned with only
-  the cheap eligibility tests, which run in parallel; only its user rows are
-  looked up again for the system-message test, whose subplan would keep the
-  scan serial.
-- The steps are fenced with `MATERIALIZED` or `OFFSET 0`. The archive-wide
-  anchor scan stays out of the scope join, the direct scope read keeps
-  `OFFSET 0` in its per-session `LATERAL`, the exchange start lookup keeps
-  `OFFSET 0` so it runs once per hit, and the direct scope read and the
-  per-exchange term checks wrap the text as
-  `COALESCE(dialogue_text, content, '')`, which no trigram index matches.
-  Without these, the planner intersects each session's or exchange's rows with
-  a term's whole posting list, or turns the per-session reads into one
-  archive-wide scan.
-- Every statement runs with `pgx.QueryExecModeDescribeExec`, so PostgreSQL plans
-  it for its actual arguments. A cached generic plan cannot see that a term
-  has no trigrams and may read the whole trigram index for it.
-- A hit walks back to its exchange's start only as far as the previous hit on
-  its branch, so a long assistant run full of hits is walked once. Exchange
-  upper bounds use `COALESCE`, not `OR`, so they stay index conditions.
-- Candidates are sorted into page order and checked one at a time until the page
-  fills; bodies are built only for the page.
-- PostgreSQL turns JIT off for the search and restores the previous setting when
-  the transaction is borrowed, as hosted reads borrow it. CockroachDB has no
-  trigram indexes, so it skips the probe and always reads the scope.
+With `AGENTSVIEW_PG_CJK=1`, schema setup also builds an index for Chinese,
+Japanese and Korean when PGroonga is installed. Readers check for a valid index
+and use the extension schema's `&@` operator for CJK operands. The index
+expression differs from the literal search expression because a default PGroonga
+index can hide partial Latin matches from `ILIKE`.
+
+For explicit `terms` searches, PostgreSQL and CockroachDB visit sessions in page
+order, with top-level exchanges first. A window inside each session assigns
+messages to the preceding eligible user turn on the same branch. Each exchange
+must contain every literal. Only the requested page needs assembled dialogue. A
+search with too few hits can visit the full scope. `TestPGTermsSearchParity`
+compares exchange boundaries, scope and paging with SQLite.
 
 ### PostgreSQL usage change journal
 
