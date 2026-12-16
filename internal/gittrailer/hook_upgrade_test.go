@@ -14,8 +14,8 @@ func TestInstallHooksRestoresLegacyAfterFailure(t *testing.T) {
 	path := filepath.Join(dir, "prepare-commit-msg")
 	require.NoError(t, os.WriteFile(path, []byte(legacyPrepareScript), 0o755))
 	hooks := []hookSpec{
-		{path: path, legacy: legacyPrepareScript, script: "new prepare", state: hookLegacy, executable: true},
-		{path: filepath.Join(dir, "missing", "commit-msg"), legacy: legacyHookScript, script: "new commit", state: hookLegacy},
+		{path: path, legacy: legacyPrepareScript, script: "new prepare", state: hookLegacy},
+		{path: filepath.Join(dir, "missing", "commit-msg"), script: "new commit", state: hookLegacy},
 	}
 
 	require.Error(t, installHooks(hooks))

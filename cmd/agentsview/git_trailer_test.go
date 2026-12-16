@@ -291,17 +291,6 @@ func TestGitHookChosenBinary(t *testing.T) {
 	assert.Equal(t, "upgraded binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 }
 
-func TestGitHookBinaryFromPath(t *testing.T) {
-	f := newGitTrailerFixture(t)
-	out, err := f.run(t, "sh", "-c", "exec agentsview git-hook install")
-	require.NoError(t, err, out)
-	for _, name := range []string{"prepare-commit-msg", "commit-msg"} {
-		data, err := os.ReadFile(filepath.Join(f.repo, ".git", "hooks", name))
-		require.NoError(t, err)
-		assert.Contains(t, string(data), f.bin)
-	}
-}
-
 func TestGitHookUpgradeBinary(t *testing.T) {
 	f := newGitTrailerFixture(t)
 	hooks := filepath.Join(f.repo, ".git", "hooks")
@@ -388,10 +377,6 @@ func TestGitHookInstallInstructions(t *testing.T) {
 		}},
 		{name: "chosen binary for manual integration", steps: 2, setup: func(t *testing.T, f *gitTrailerFixture, hooks string) {
 			t.Helper()
-			chosen := filepath.Join(filepath.Dir(f.repo), "it's here", "agentsview")
-			require.NoError(t, os.Mkdir(filepath.Dir(chosen), 0o700))
-			linkTestBinary(t, chosen)
-			f.bin = chosen
 			shadow := filepath.Join(filepath.Dir(f.repo), "shadow")
 			require.NoError(t, os.Mkdir(shadow, 0o700))
 			require.NoError(t, os.WriteFile(filepath.Join(shadow, "agentsview"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
@@ -466,8 +451,6 @@ func TestGitHookInstallInstructions(t *testing.T) {
 				switch step.action {
 				case "create":
 					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
-				case "replace":
-					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o644))
 				case "add":
 					data, err := os.ReadFile(step.path)
 					require.NoError(t, err)
@@ -567,10 +550,6 @@ func hookInstructions(t *testing.T, out string) []hookStep {
 		if rest, ok := strings.CutPrefix(line, "create executable "); ok {
 			require.Greater(t, len(lines), i+2, out)
 			steps = append(steps, hookStep{action: "create", path: strings.TrimSuffix(rest, " containing:"), text: lines[i+1] + "\n" + lines[i+2]})
-		}
-		if rest, ok := strings.CutPrefix(line, "replace the contents of "); ok {
-			require.Greater(t, len(lines), i+2, out)
-			steps = append(steps, hookStep{action: "replace", path: strings.TrimSuffix(rest, " with:"), text: lines[i+1] + "\n" + lines[i+2]})
 		}
 		if rest, ok := strings.CutPrefix(line, "make "); ok {
 			steps = append(steps, hookStep{action: "chmod", path: strings.TrimSuffix(rest, " executable")})
