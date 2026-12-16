@@ -5014,7 +5014,7 @@ func setHTTPSourceToken(t *testing.T, hs *RemoteSync, token string) {
 	hs.Source = source
 }
 
-func TestHTTPDeltaTitleUpdateAndCorruptFileRecordsSuccess(t *testing.T) {
+func TestHTTPDeltaTitleUpdateAndCorruptFileReturnsError(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	cliRoot := filepath.Join(remote.dir, "instance-a", "antigravity-acp")
 	conversations := filepath.Join(cliRoot, "conversations")
@@ -5039,14 +5039,16 @@ func TestHTTPDeltaTitleUpdateAndCorruptFileRecordsSuccess(t *testing.T) {
 
 	dbtest.SetAntigravityTitle(t, cliRoot, "Renamed title")
 	require.NoError(t, os.WriteFile(filepath.Join(sessions, "broken.json"), []byte("{broken"), 0o600))
-	_, err = hs.Run(t.Context())
-	require.NoError(t, err)
+	stats, err := hs.Run(t.Context())
+	require.Error(t, err)
+	assert.Equal(t, 1, stats.Failed)
+	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
 	session, err := database.GetSessionFull(t.Context(), "devbox~antigravity-cli:"+dbtest.AntigravityTitleID)
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Equal(t, new("Renamed title"), session.SessionName)
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
-	assert.Greater(t, statuses[hs.Host].LastSync, oldSync.Format(time.RFC3339))
-	assert.Empty(t, statuses[hs.Host].LastError)
+	assert.Equal(t, oldSync.Format(time.RFC3339), statuses[hs.Host].LastSync)
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
 }
