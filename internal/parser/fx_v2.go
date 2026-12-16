@@ -16,6 +16,7 @@ import (
 
 type fxV2Frame struct {
 	Version   int            `json:"v"`
+	Seq       int64          `json:"seq"`
 	Timestamp int64          `json:"ts"`
 	Kind      string         `json:"kind"`
 	ID        string         `json:"id"`
@@ -210,6 +211,69 @@ func (t *fxV2Turn) item(frame *fxV2Frame, dir string, messages *[]ParsedMessage,
 	return t.stale
 }
 
+func (t *fxV2Turn) finish(ctx context.Context, session *ParsedSession, messages *[]ParsedMessage, cert **fxCertifier) error {
+	if t.stoppedCert != nil {
+		old := append([]ParsedMessage(nil), t.stopped...)
+		current := (*messages)[t.mark:]
+		incomplete := len(current) < len(old)
+		if t.mark > 0 && len((*messages)[t.mark-1].ToolCalls) < len(t.stoppedLast.ToolCalls) {
+			incomplete = true
+		}
+		for i := 0; i < min(len(current), len(old)); i++ {
+			if len(current[i].ToolCalls) < len(old[i].ToolCalls) || len(current[i].ToolResults) < len(old[i].ToolResults) {
+				incomplete = true
+			}
+		}
+		if incomplete {
+			*messages = fxV2Rewind(*messages, t.mark, t.stoppedLast)
+			*messages, *cert = append(*messages, old...), t.stoppedCert
+		}
+	}
+	return fxV2FinishMessages(ctx, session, messages, *cert)
+}
+
+const fxMissingBlob = "fx_missing_blob"
+
+func fxV2FinishMessages(ctx context.Context, session *ParsedSession, messages *[]ParsedMessage, cert *fxCertifier) error {
+	kept := (*messages)[:0]
+	for _, message := range *messages {
+		if message.SourceSubtype == fxMissingBlob {
+			message.Ordinal = len(kept)
+			session.FxMissingMessages = append(session.FxMissingMessages, message)
+			if len(message.ToolCalls) > 0 {
+				kept = append(kept, ParsedMessage{Role: RoleAssistant, Timestamp: message.Timestamp, HasToolUse: true, ToolCalls: message.ToolCalls})
+			}
+		} else {
+			kept = append(kept, message)
+		}
+	}
+	*messages = kept
+	session.FxNameFromFirst = session.SessionName == ""
+	return fxFinishSession(ctx, session, kept, cert)
+}
+
+func fxV2MissingData(messages *[]ParsedMessage, frame *fxV2Frame, data jsontext.Value, timestamp time.Time) bool {
+	if len(data) != 0 {
+		return false
+	}
+	hash := gjson.GetBytes(frame.Data, "$blob").Str
+	if vibeUnifiedSHA256.MatchString(hash) && (frame.Type == "user" || frame.Type == "assistant") {
+		*messages = append(*messages, ParsedMessage{Role: RoleType(frame.Type), Timestamp: timestamp, SourceUUID: fmt.Sprintf("fxblob:%d:%s", frame.Seq, hash), SourceSubtype: fxMissingBlob})
+	}
+	return true
+}
+
+func fxV2AppendEvent(messages *[]ParsedMessage, event *fxEvent, frame *fxV2Frame, timestamp time.Time, fullOutput func(*fxToolResult, int) (string, bool), cert *fxCertifier) {
+	before := len(*messages)
+	fxAppendEvent(messages, event, timestamp, fullOutput)
+	if len(*messages) > before {
+		if hash := gjson.GetBytes(frame.Data, "$blob").Str; vibeUnifiedSHA256.MatchString(hash) {
+			(*messages)[len(*messages)-1].SourceUUID = fmt.Sprintf("fxblob:%d:%s", frame.Seq, hash)
+		}
+	}
+	cert.observe(event)
+}
+
 func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession, []ParsedMessage, error) {
 	moved, _, err := fxV2MovedFiles(ctx, path)
 	if err != nil {
@@ -281,7 +345,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			default:
 				return
 			}
-			if len(data) == 0 {
+			if fxV2MissingData(&messages, frame, data, timestamp) {
 				return
 			}
 			raw, err := json.Marshal(map[string]jsontext.Value{kind: data})
@@ -292,8 +356,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			if json.Unmarshal(raw, &event) != nil {
 				return
 			}
-			fxAppendEvent(&messages, &event, timestamp, fullOutput)
-			cert.observe(&event)
+			fxV2AppendEvent(&messages, &event, frame, timestamp, fullOutput, cert)
 		}
 	})
 	if err != nil {
@@ -303,7 +366,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 		return nil, nil, nil
 	}
 	session.Project = ExtractProjectFromCwdWithBranchContext(ctx, session.Cwd, "")
-	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
+	if err := turn.finish(ctx, session, &messages, &cert); err != nil {
 		return nil, nil, err
 	}
 	session.FxMissingLegacyUsage, session.UsageEvents = true, fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)), filepath.Base(dir), session.ID, session.EndedAt, session.StartedAt)
@@ -320,22 +383,28 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 }
 
 func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error) {
-	dir := filepath.Join(filepath.Dir(path), "blobs")
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return size, nil
-	}
+	moved, mapHash, err := fxV2MovedFiles(ctx, path)
 	if err != nil {
 		return 0, err
 	}
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return 0, err
+	dir := filepath.Join(filepath.Dir(path), "blobs")
+	size += fxV2BlobSize(dir, mapHash)
+	err = fxV2Scan(ctx, path, func(frame *fxV2Frame) {
+		if frame.Kind != "item" && frame.Kind != "compacted" {
+			return
 		}
-		info, err := os.Lstat(filepath.Join(dir, entry.Name()))
-		if err == nil && info.Mode().IsRegular() {
-			size += min(info.Size(), int64(maxPersistedToolResultSize))
+		size += fxV2BlobSize(dir, gjson.GetBytes(frame.Data, "$blob").Str)
+		data := fxV2Data(filepath.Dir(path), frame.Data)
+		size += fxV2BlobSize(dir, fxV2ArtifactHash(gjson.GetBytes(data, "artifact_ref").Str, moved))
+	})
+	return size, err
+}
+
+func fxV2BlobSize(dir, hash string) int64 {
+	if vibeUnifiedSHA256.MatchString(hash) {
+		if info, err := os.Lstat(filepath.Join(dir, hash)); err == nil && info.Mode().IsRegular() {
+			return min(info.Size(), int64(maxPersistedToolResultSize))
 		}
 	}
-	return size, nil
+	return 0
 }

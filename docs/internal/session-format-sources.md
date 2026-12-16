@@ -7448,7 +7448,8 @@ schemas keep their existing ordering behavior.
   supply workspace, title, and parent links. `$blob` payloads and result
   artifact hashes name files in `blobs/`; converted handles resolve through
   the `moved_files` map, which can follow the result lines. Missing bodies
-  retain previews or skip blob-only items. V2 takes precedence over a legacy
+  retain previews; previously archived prompts and replies survive missing blobs.
+  V2 takes precedence over a legacy
   source with the same ID. Finished items in open turns remain visible, and
   superseded turns are rolled back. Running placeholders are ignored.
   Complete invalid or oversized lines and unsupported versions reject the parse.

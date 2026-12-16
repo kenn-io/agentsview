@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -181,4 +182,54 @@ func TestFxParseSourceSize(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, info.Size()+int64(len(mapBody)+maxPersistedToolResultSize+len(textBody)), size)
 	})
+}
+
+func TestFxV2LegacyUsageCompanion(t *testing.T) {
+	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	legacy := filepath.Join(root, "session-a", "usage-v2.json")
+	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	before, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	writeSourceFile(t, legacy, `{"snapshot":{"models":[{"model":"example","output_tokens":7}]}}`)
+	after, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	assert.NotEqual(t, before.Hash, after.Hash)
+	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: legacy, EventKind: "write", WatchRoot: root})
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, path, changed[0].DisplayPath)
+}
+
+func TestFxV2RepeatedBlobSize(t *testing.T) {
+	for _, converted := range []bool{false, true} {
+		t.Run(strconv.FormatBool(converted), func(t *testing.T) {
+			hash, mapHash := strings.Repeat("a", 64), strings.Repeat("b", 64)
+			ref := "result-" + hash + ".txt"
+			if converted {
+				ref = "old.txt"
+			}
+			item := func(id string) string {
+				return fxV2Item("tool_result", fmt.Sprintf(`{"call_id":%q,"artifact_ref":%q,"stored_bytes":16}`, id, ref))
+			}
+			path := fxV2Log(t, item("a"), item("b"), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash))
+			dir := filepath.Join(filepath.Dir(path), "blobs")
+			writeSourceFile(t, filepath.Join(dir, hash), "Full tool output")
+			writeSourceFile(t, filepath.Join(dir, mapHash), fmt.Sprintf(`{"tool-results/old.txt":%q}`, hash))
+			provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{filepath.Dir(filepath.Dir(filepath.Dir(path)))}})
+			require.True(t, ok)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			size, err := provider.(ParseSourceSizer).ParseSourceSize(t.Context(), sources[0])
+			require.NoError(t, err)
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			assert.GreaterOrEqual(t, size, info.Size()+32)
+		})
+	}
 }
