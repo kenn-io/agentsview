@@ -315,26 +315,14 @@ func TestCodexDesktopApp(t *testing.T) {
 		t.Skip("test fixture uses a POSIX executable script")
 	}
 	root := t.TempDir()
-	plutilPath = filepath.Join(root, "plutil")
-	t.Cleanup(func() { plutilPath = "/usr/bin/plutil" })
-	require.NoError(t, os.WriteFile(plutilPath, []byte("#!/bin/sh\ncat \"$6\"\n"), 0o755))
-	dirs := []string{filepath.Join(root, "system"), filepath.Join(root, "user")}
-	writeApp := func(dir, name, id string) string {
-		app := filepath.Join(dir, name)
-		require.NoError(t, os.MkdirAll(filepath.Join(app, "Contents"), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(app, "Contents", "Info.plist"), []byte(id), 0o600))
-		return app
-	}
-	bindir := t.TempDir()
-	t.Setenv("PATH", bindir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	require.NoError(t, os.WriteFile(filepath.Join(bindir, "codex"), []byte("#!/bin/sh\n"), 0o755))
-	assert.Empty(t, codexDesktopApp(t.Context(), dirs))
-	user := writeApp(dirs[1], "ChatGPT.app", "com.openai.chat")
-	assert.Empty(t, codexDesktopApp(t.Context(), dirs))
-	writeApp(dirs[1], "ChatGPT.app", "com.openai.codex")
-	assert.Equal(t, user, codexDesktopApp(t.Context(), dirs))
-	system := writeApp(dirs[0], "Codex.app", "com.openai.codex")
-	assert.Equal(t, system, codexDesktopApp(t.Context(), dirs))
+	osascriptPath = filepath.Join(root, "osascript")
+	t.Cleanup(func() { osascriptPath = "/usr/bin/osascript" })
+	app := filepath.Join(root, "Utilities", "Codex Beta.app")
+	script := "#!/bin/sh\n[ \"$1\" = '-e' ] && [ \"$2\" = 'POSIX path of (path to application id \"com.openai.codex\")' ] || exit 1\nprintf '%s\\n' '" + app + "'\n"
+	require.NoError(t, os.WriteFile(osascriptPath, []byte(script), 0o755))
+	assert.Empty(t, codexDesktopApp(t.Context()))
+	require.NoError(t, os.MkdirAll(app, 0o755))
+	assert.Equal(t, app, codexDesktopApp(t.Context()))
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {

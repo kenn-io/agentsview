@@ -117,6 +117,11 @@ export class SessionOpeners {
       .finally(() => this.openersRead.finish(signal));
   }
 
+  toggleMenu() {
+    this.menuOpen = !this.menuOpen;
+    if (this.menuOpen) this.readOpeners();
+  }
+
   private readDirectory() {
     const session = this.getSession();
     if (!session) {
