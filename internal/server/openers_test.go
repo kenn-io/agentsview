@@ -252,7 +252,7 @@ func TestFindOpenersXcode(t *testing.T) {
 	require.NoError(t, os.Mkdir(path, 0o755))
 	got := findOpeners([]openerCandidate{candidate})
 	require.Len(t, got, 1)
-	assert.Equal(t, macOSXed, got[0].Bin)
+	assert.Equal(t, path, got[0].Bin)
 	t.Setenv("FAIL_LOOKUP", "1")
 	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
 }
@@ -283,6 +283,31 @@ func TestLaunchXcodeWorkspace(t *testing.T) {
 		data, err := os.ReadFile(out)
 		return err == nil && string(data) == dir+"\n"
 	}, 5*time.Second, 5*time.Millisecond)
+}
+
+func TestLaunchXcodeUsesDetectedDeveloperDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	bundle := filepath.Join(root, "Xcode-beta.app")
+	require.NoError(t, os.Mkdir(bundle, 0o755))
+	script := filepath.Join(root, "osascript")
+	xed := filepath.Join(root, "xed")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$APP_PATH\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(xed, []byte("#!/bin/sh\n[ \"$DEVELOPER_DIR\" = \"$APP_PATH/Contents/Developer\" ] || exit 1\n[ \"$1\" = \"$PROJECT_DIR\" ] || exit 2\n[ \"$FAIL_XED\" != 1 ] || exit 3\n"), 0o755))
+	oldScript, oldXed := macOSScript, macOSXed
+	macOSScript, macOSXed = script, xed
+	t.Cleanup(func() { macOSScript, macOSXed = oldScript, oldXed })
+	t.Setenv("APP_PATH", bundle)
+	t.Setenv("DEVELOPER_DIR", "/Library/Developer/CommandLineTools")
+	t.Setenv("PROJECT_DIR", filepath.Join(root, "my project"))
+	t.Setenv("FAIL_XED", "")
+	openers := findOpeners([]openerCandidate{{id: "xcode", name: "Xcode", kind: "editor"}})
+	require.Len(t, openers, 1)
+	require.NoError(t, launchOpener(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
+	t.Setenv("FAIL_XED", "1")
+	assert.Error(t, launchOpener(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {

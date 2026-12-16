@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -205,7 +206,7 @@ func findOpeners(candidates []openerCandidate) []Opener {
 		if id := openerAppIDs[c.id]; id != "" {
 			path := resolveAppID(id)
 			if _, err := os.Stat(path); err == nil {
-				result = append(result, Opener{ID: c.id, Name: c.name, Kind: c.kind, Bin: macOSXed})
+				result = append(result, Opener{ID: c.id, Name: c.name, Kind: c.kind, Bin: path})
 			}
 			continue
 		}
@@ -261,9 +262,7 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 			break
 		}
 		if isAppBundle(o.Bin) {
-			// `open -a` returns once the app has the folder, so wait to
-			// report an app that has gone missing since detection.
-			return consolewindow.CommandContext(ctx, macOSOpen, "-a", o.Bin, dir).Run()
+			return launchEditorBundle(ctx, o, dir)
 		}
 		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
 	case "terminal":
@@ -285,6 +284,15 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func launchEditorBundle(ctx context.Context, o Opener, dir string) error {
+	if o.ID == "xcode" {
+		cmd := consolewindow.CommandContext(ctx, macOSXed, dir)
+		cmd.Env = append(os.Environ(), "DEVELOPER_DIR="+filepath.Join(o.Bin, "Contents", "Developer"))
+		return cmd.Run()
+	}
+	return consolewindow.CommandContext(ctx, macOSOpen, "-a", o.Bin, dir).Run()
 }
 
 // isAppBundle returns true if the path looks like a macOS .app bundle.
