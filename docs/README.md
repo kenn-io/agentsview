@@ -67,8 +67,8 @@ not download screenshots and other large media.
   from the published site.
 - `zensical.toml`: Zensical site configuration and navigation.
 - `pyproject.toml` and `uv.lock`: pinned docs toolchain.
-- `vercel.json` and `vercel-build.sh`: Vercel project configuration, including
-  the legacy-URL redirect table.
+- `vercel.json`: runtime Vercel serving configuration, including `trailingSlash`
+  and the legacy-URL redirect table.
 - `zensical-docs.sh`: builds from a temporary public-docs copy so maintainer
   files are excluded, then assembles the website tier, Markdown twins,
   `llms.txt`, and root sitemap into `site/`. It then runs
@@ -172,19 +172,9 @@ bash docs/assets/update-static-assets-branch.sh --push
 
 ## Publishing
 
-Production deploys of <https://agentsview.io> run only through the shared docs
-deploy workflow, titled `Deploy docs`, which maintainers with deploy access run
-by hand. Set its `repository` input to `kenn-io/agentsview` and its `ref` input
-to the full 40-character commit SHA to publish. It installs the docs toolchain, hydrates assets from the
-tips of the `docs-assets` and `docs-generated-assets` branches, runs
-`make docs-build` and `make docs-check`, and deploys `docs/` to the
-`agentsview.io` Vercel project. Push accepted screenshots and static assets to
-their branches before you run it.
-
-Vercel then builds `docs/` with the settings in `vercel.json`:
-
-| Setting          | Value                                    |
-| ---------------- | ---------------------------------------- |
-| Install command  | `uv sync --frozen --no-dev`              |
-| Build command    | `uv run --frozen bash ./vercel-build.sh` |
-| Output directory | `site`                                   |
+Production deploys of <https://agentsview.io> run through the external
+publishing pipeline, which installs the docs toolchain, hydrates assets from the
+tips of `docs-assets` and `docs-generated-assets`, runs `make docs-check`, and
+publishes the prebuilt `docs/site/` output with `docs/vercel.json`. There is no
+local deploy command in this repository. Push accepted screenshots and static
+assets to their branches before publishing.
