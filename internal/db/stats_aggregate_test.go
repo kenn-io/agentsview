@@ -26,8 +26,9 @@ func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
 		{"automated", "project-b", "machine-b", "2026-01-02T00:00:00Z", "", nil, 4, 1, true, nil},
 		{"automated-multi", "project-b", "machine-c", "2026-01-01T00:00:00Z", "", nil, 6, 3, true, nil},
 		{"empty", "excluded", "excluded", "2025-01-01T00:00:00Z", "", nil, 0, 0, false, nil},
-		{"fork", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "fork", nil, 100, 50, false, nil},
+		{"fork", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "fork", new("missing-parent"), 100, 50, false, nil},
 		{"orphan", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "subagent", new("missing-parent"), 100, 50, false, nil},
+		{"orphan-one-shot", "orphan-one-shot-project", "orphan-one-shot-machine", "2026-01-01T00:00:00Z", "subagent", new("missing-parent"), 3, 1, false, nil},
 		{"parented-child", "excluded", "excluded", "2025-01-01T00:00:00Z", "subagent", new("human"), 100, 50, false, nil},
 		{"continuation", "project-a", "machine-a", "2026-01-05T00:00:00Z", "continuation", new("human"), 2, 2, false, nil},
 		{"deleted", "excluded", "excluded", "2025-01-01T00:00:00Z", "", nil, 100, 50, false, new("2026-02-01T00:00:00Z")},
@@ -45,8 +46,8 @@ func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
 		want               Stats
 	}{
 		{"all", false, false, Stats{
-			SessionCount: 6, MessageCount: 225,
-			ProjectCount: 3, MachineCount: 4,
+			SessionCount: 7, MessageCount: 228,
+			ProjectCount: 4, MachineCount: 5,
 			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
 		{"exclude one-shot", true, false, Stats{
@@ -55,8 +56,8 @@ func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
 			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
 		{"exclude automated", false, true, Stats{
-			SessionCount: 4, MessageCount: 215,
-			ProjectCount: 2, MachineCount: 3,
+			SessionCount: 5, MessageCount: 218,
+			ProjectCount: 3, MachineCount: 4,
 			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
 		{"exclude both", true, true, Stats{
@@ -74,19 +75,4 @@ func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
 			assert.Equal(t, index.Total, got.SessionCount)
 		})
 	}
-}
-
-func TestStatsIncludesOrphanMessagesAndProject(t *testing.T) {
-	d := testDB(t)
-	for _, id := range []string{"one", "two", "three"} {
-		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO sessions
-   (id, project, machine, agent, relationship_type, parent_session_id, message_count, user_message_count)
-   VALUES (?, 'project', 'machine', 'claude', 'subagent', 'missing', 3, 2)`, id)
-		require.NoError(t, err)
-	}
-	stats, err := d.GetStats(t.Context(), false, false)
-	require.NoError(t, err)
-	assert.Equal(t, 3, stats.SessionCount)
-	assert.Equal(t, 9, stats.MessageCount)
-	assert.Equal(t, 1, stats.ProjectCount)
 }
