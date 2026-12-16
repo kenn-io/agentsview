@@ -111,7 +111,7 @@ func TestFxSyncV1Conversion(t *testing.T) {
 	for i, output := range []int{3, 5} {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 		require.NoError(t, err)
-		_, err = fmt.Fprintf(f, `{"v":1,"seq":%d,"ts":%d,"kind":"set","key":"usage","value":{"model":"new-model","output_tokens":%d}}`+"\n", i+3, 1735689603000+i*1000, output)
+		_, err = fmt.Fprintf(f, `{"v":1,"seq":%d,"ts":%d,"kind":"set","key":"usage","value":{"output_tokens":%d}}`+"\n", i+3, 1735689603000+i*1000, output)
 		require.NoError(t, err)
 		require.NoError(t, f.Close())
 		engine.SyncAllForceParse(t.Context(), nil)
@@ -123,154 +123,9 @@ func TestFxSyncV1Conversion(t *testing.T) {
 			byModel[event.Model] = event.OutputTokens
 		}
 		assert.Equal(t, 7, byModel["example-model"])
-		assert.Equal(t, output, byModel["new-model"])
+		assert.Equal(t, output, byModel[""])
 		session, err := database.GetSessionFull(t.Context(), "fx:converted")
 		require.NoError(t, err)
 		assert.Equal(t, 7+output, session.TotalOutputTokens)
 	}
-}
-
-func TestFxSyncFirstImportRetainsLegacyUsage(t *testing.T) {
-	root := t.TempDir()
-	legacy := filepath.Join(root, "converted")
-	v2 := filepath.Join(root, "v2", "converted")
-	require.NoError(t, os.MkdirAll(legacy, 0o755))
-	require.NoError(t, os.MkdirAll(v2, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(legacy, "events.jsonl"), []byte(`{"schema_version":3,"event":{"user":{"text":"Before"}}}`), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(legacy, "usage-v2.json"), []byte(`{"snapshot":{"billing":"complete","models":[{"model":"example-model","input_tokens":10,"output_tokens":7,"total_cost":0.25}]}}`), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(v2, "log.jsonl"), []byte(`{"v":1,"seq":1,"ts":1735689601000,"kind":"session_created","id":"converted","workspace":"/example/project"}
-{"v":1,"seq":2,"ts":1735689602000,"kind":"item","type":"user","data":{"text":"After conversion"}}
-`), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
-	t.Cleanup(engine.Close)
-	for range 2 {
-		engine.SyncAllForceParse(t.Context(), nil)
-		usage, err := database.GetUsageEvents(t.Context(), "fx:converted")
-		require.NoError(t, err)
-		require.Len(t, usage, 1)
-		assert.Equal(t, 7, usage[0].OutputTokens)
-		session, err := database.GetSessionFull(t.Context(), "fx:converted")
-		require.NoError(t, err)
-		require.NotNil(t, session)
-		assert.Equal(t, 7, session.TotalOutputTokens)
-	}
-}
-
-func TestFxSyncMissingV2BlobRetainsHistoryAndImportsNewMessages(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "v2", "session-a")
-	blob := filepath.Join(dir, "blobs", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	require.NoError(t, os.MkdirAll(filepath.Dir(blob), 0o755))
-	require.NoError(t, os.WriteFile(blob, []byte(`{"text":"Saved answer"}`), 0o600))
-	path := filepath.Join(dir, "log.jsonl")
-	log := `{"v":1,"seq":1,"ts":1735689601000,"kind":"session_created","id":"session-a"}
-{"v":1,"seq":2,"ts":1735689602000,"kind":"item","type":"user","data":{"text":"Question"}}
-{"v":1,"seq":3,"ts":1735689603000,"kind":"item","type":"assistant","data":{"$blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
-`
-	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
-	t.Cleanup(engine.Close)
-	engine.SyncAllForceParse(t.Context(), nil)
-	messages, err := database.GetAllMessages(t.Context(), "fx:session-a")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "Saved answer", messages[1].Content)
-	require.NoError(t, os.Remove(blob))
-	log += `{"v":1,"seq":4,"ts":1735689604000,"kind":"item","type":"tool_call","data":{"call_id":"new-call","tool_name":"read_file","arguments_json":"{}"}}
-{"v":1,"seq":5,"ts":1735689605000,"kind":"item","type":"tool_result","data":{"call_id":"new-call","preview":"New output"}}
-{"v":1,"seq":6,"ts":1735689606000,"kind":"item","type":"user","data":{"text":"Next question"}}` + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	engine.SyncAllForceParse(t.Context(), nil)
-	messages, err = database.GetAllMessages(t.Context(), "fx:session-a")
-	require.NoError(t, err)
-	require.Len(t, messages, 3)
-	assert.Equal(t, "Saved answer", messages[1].Content)
-	require.Len(t, messages[1].ToolCalls, 1)
-	assert.Equal(t, "New output", messages[1].ToolCalls[0].ResultContent)
-	assert.Equal(t, "Next question", messages[2].Content)
-	log += `{"v":1,"seq":7,"ts":1735689607000,"kind":"item","type":"superseded","data":{}}
-{"v":1,"seq":8,"ts":1735689608000,"kind":"turn_started","turn":2}
-{"v":1,"seq":9,"ts":1735689609000,"kind":"item","type":"user","data":{"text":"Replacement"}}` + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	engine.SyncAllForceParse(t.Context(), nil)
-	messages, err = database.GetAllMessages(t.Context(), "fx:session-a")
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "Replacement", messages[0].Content)
-}
-
-func TestFxSyncV2RefreshesLegacyUsage(t *testing.T) {
-	root := t.TempDir()
-	legacy := filepath.Join(root, "converted", "usage-v2.json")
-	v2 := filepath.Join(root, "v2", "converted", "log.jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Dir(v2), 0o755))
-	require.NoError(t, os.WriteFile(v2, []byte(`{"v":1,"seq":1,"ts":1735689601000,"kind":"session_created","id":"converted"}`+"\n"), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
-	t.Cleanup(engine.Close)
-	engine.SyncAllForceParse(t.Context(), nil)
-	for _, output := range []int{7, 13} {
-		body := fmt.Sprintf(`{"snapshot":{"models":[{"model":"example-model","output_tokens":%d}]}}`, output)
-		require.NoError(t, os.WriteFile(legacy, []byte(body), 0o600))
-		engine.SyncPaths([]string{legacy})
-		usage, err := database.GetUsageEvents(t.Context(), "fx:converted")
-		require.NoError(t, err)
-		require.Len(t, usage, 1)
-		assert.Equal(t, output, usage[0].OutputTokens)
-	}
-}
-
-func TestFxSyncMissingFirstPromptKeepsSessionPreview(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "v2", "session-a")
-	blob := filepath.Join(dir, "blobs", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	require.NoError(t, os.MkdirAll(filepath.Dir(blob), 0o755))
-	require.NoError(t, os.WriteFile(blob, []byte(`{"text":"First prompt"}`), 0o600))
-	path := filepath.Join(dir, "log.jsonl")
-	log := `{"v":1,"seq":1,"ts":1735689601000,"kind":"session_created","id":"session-a"}
-{"v":1,"seq":2,"ts":1735689602000,"kind":"item","type":"user","data":{"$blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
-{"v":1,"seq":3,"ts":1735689603000,"kind":"item","type":"assistant","data":{"text":"Answer"}}
-{"v":1,"seq":4,"ts":1735689604000,"kind":"item","type":"user","data":{"text":"Next prompt"}}
-`
-	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
-	t.Cleanup(engine.Close)
-	engine.SyncAllForceParse(t.Context(), nil)
-	require.NoError(t, os.Remove(blob))
-	engine.SyncAllForceParse(t.Context(), nil)
-	session, err := database.GetSessionFull(t.Context(), "fx:session-a")
-	require.NoError(t, err)
-	require.NotNil(t, session.FirstMessage)
-	assert.Equal(t, "First prompt", *session.FirstMessage)
-	require.NotNil(t, session.SessionName)
-	assert.Equal(t, "First prompt", *session.SessionName)
-}
-
-func TestFxSyncConversionRetainsMissingBlob(t *testing.T) {
-	root := t.TempDir()
-	legacy := filepath.Join(root, "session-a")
-	v2 := filepath.Join(root, "v2", "session-a")
-	require.NoError(t, os.MkdirAll(legacy, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(legacy, "session.json"), []byte(`{"schema_version":4}`), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(legacy, "events.jsonl"), []byte(`{"schema_version":3,"timestamp_ms":1735689603000,"event":{"assistant":{"text":"Saved answer"}}}`+"\n"), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
-	t.Cleanup(engine.Close)
-	engine.SyncAllForceParse(t.Context(), nil)
-	require.NoError(t, os.MkdirAll(v2, 0o755))
-	log := `{"v":1,"seq":1,"ts":1735689601000,"kind":"session_created","id":"session-a"}
-{"v":1,"seq":2,"ts":1735689603000,"kind":"item","type":"assistant","data":{"$blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
-{"v":1,"seq":3,"ts":1735689604000,"kind":"item","type":"user","data":{"text":"New question"}}
-`
-	require.NoError(t, os.WriteFile(filepath.Join(v2, "log.jsonl"), []byte(log), 0o600))
-	engine.SyncAllForceParse(t.Context(), nil)
-	messages, err := database.GetAllMessages(t.Context(), "fx:session-a")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "Saved answer", messages[0].Content)
-	assert.Equal(t, "New question", messages[1].Content)
 }

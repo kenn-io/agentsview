@@ -82,7 +82,7 @@ func fxV2Data(dir string, data jsontext.Value) jsontext.Value {
 	return body
 }
 
-func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, string, error) {
+func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, error) {
 	var hash string
 	err := fxV2Scan(ctx, path, func(frame *fxV2Frame) {
 		if frame.Kind == "set" && frame.Key == "moved_files" {
@@ -90,10 +90,10 @@ func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, string
 		}
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if !vibeUnifiedSHA256.MatchString(hash) {
-		return nil, "", nil
+		return nil, nil
 	}
 	body, ok := fxReadRegularFile(filepath.Join(filepath.Dir(path), "blobs"), hash)
 	var moved map[string]string
@@ -107,7 +107,7 @@ func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, string
 			delete(moved, handle)
 		}
 	}
-	return moved, hash, nil
+	return moved, nil
 }
 
 func fxV2ArtifactHash(ref string, moved map[string]string) string {
@@ -123,159 +123,69 @@ func fxV2ArtifactHash(ref string, moved map[string]string) string {
 	return ""
 }
 
-// fxV2Rewind cuts messages back to mark and restores the assistant message
-// before it, which later turns can attach tool calls to.
-func fxV2Rewind(messages []ParsedMessage, mark int, last ParsedMessage) []ParsedMessage {
-	messages = messages[:mark]
-	if mark > 0 {
-		messages[mark-1] = last
-	}
-	return messages
-}
-
-// fxV2Turn tracks the start of a continued turn and the state it replaces.
+// fxV2Turn skips the leading pieces copied from the preceding stopped turn.
 type fxV2Turn struct {
-	mark, certMark                 int
-	last                           ParsedMessage
-	chainMark, chainCertMark       int
-	chainLast                      ParsedMessage
-	previousMark, previousCertMark int
-	previousLast                   ParsedMessage
-	prompt                         string
-	previousPrompt                 string
-	continued, extends, stale      bool
-	stopped                        []ParsedMessage
-	stoppedLast                    ParsedMessage
-	stoppedCert                    *fxCertifier
-}
-
-func fxV2Last(messages []ParsedMessage) ParsedMessage {
-	if len(messages) == 0 {
-		return ParsedMessage{}
-	}
-	last := messages[len(messages)-1]
-	last.ToolCalls = append([]ParsedToolCall(nil), last.ToolCalls...)
-	return last
+	mark, certMark    int
+	last              ParsedMessage
+	keys, saved       []string
+	skip              int
+	continuing, stale bool
 }
 
 func (t *fxV2Turn) start(messages []ParsedMessage, cert *fxCertifier) {
-	if !t.stale {
-		t.previousMark, t.previousCertMark, t.previousLast, t.previousPrompt = t.chainMark, t.chainCertMark, t.chainLast, t.prompt
+	t.mark, t.certMark = len(messages), cert.mark()
+	if t.mark > 0 {
+		t.last = messages[t.mark-1]
+		t.last.ToolCalls = append([]ParsedToolCall(nil), t.last.ToolCalls...)
 	}
-	t.mark, t.certMark, t.last = len(messages), cert.mark(), fxV2Last(messages)
-	t.chainMark, t.chainCertMark, t.chainLast = t.mark, t.certMark, t.last
-	t.prompt, t.continued, t.stale, t.stoppedCert = "", false, false, nil
+	t.saved = append(t.saved[:0], t.keys...)
+	t.keys = nil
+	t.skip, t.continuing, t.stale = 0, false, false
 }
 
-func (t *fxV2Turn) item(frame *fxV2Frame, dir string, messages *[]ParsedMessage, cert **fxCertifier) bool {
+func (t *fxV2Turn) item(frame *fxV2Frame, data jsontext.Value, messages *[]ParsedMessage, cert *fxCertifier) bool {
 	if t.stale {
 		return true
 	}
 	switch frame.Type {
 	case "turn_continued":
-		t.continued = true
-		t.extends = gjson.GetBytes(fxV2Data(dir, frame.Data), "extends").Bool()
+		t.keys = append(t.keys[:0], t.saved...)
+		t.continuing = true
 		return true
 	case "superseded":
-		*messages = fxV2Rewind(*messages, t.mark, t.last)
-		(*cert).rollback(t.certMark)
-		if t.stoppedCert != nil {
-			if t.mark > 0 {
-				(*messages)[t.mark-1] = t.stoppedLast
-			}
-			*messages, *cert = append(*messages, t.stopped...), t.stoppedCert
+		*messages = (*messages)[:t.mark]
+		if t.mark > 0 {
+			(*messages)[t.mark-1] = t.last
 		}
+		cert.rollback(t.certMark)
+		t.keys = append(t.keys[:0], t.saved...)
 		t.stale = true
 		return true
-	case "user":
-		text := gjson.GetBytes(fxV2Data(dir, frame.Data), "text").String()
-		if t.continued && text == t.previousPrompt {
-			t.continued = false
-			t.chainMark, t.chainCertMark, t.chainLast, t.prompt = t.previousMark, t.previousCertMark, t.previousLast, t.previousPrompt
-			if t.extends {
-				return true
-			}
-			t.stopped = append([]ParsedMessage(nil), (*messages)[t.previousMark:]...)
-			if t.previousMark > 0 {
-				t.stoppedLast = (*messages)[t.previousMark-1]
-				t.stoppedLast.ToolCalls = append([]ParsedToolCall(nil), t.stoppedLast.ToolCalls...)
-			}
-			t.stoppedCert = (*cert).clone()
-			t.mark, t.certMark, t.last = t.previousMark, t.previousCertMark, t.previousLast
-			*messages = fxV2Rewind(*messages, t.mark, t.last)
-			(*cert).rollback(t.certMark)
-		} else if t.prompt == "" {
-			t.prompt = text
-		}
 	}
-	return t.stale
-}
-
-func (t *fxV2Turn) finish(ctx context.Context, session *ParsedSession, messages *[]ParsedMessage, cert **fxCertifier) error {
-	if t.stoppedCert != nil {
-		old := append([]ParsedMessage(nil), t.stopped...)
-		current := (*messages)[t.mark:]
-		incomplete := len(current) < len(old)
-		if t.mark > 0 && len((*messages)[t.mark-1].ToolCalls) < len(t.stoppedLast.ToolCalls) {
-			incomplete = true
-		}
-		for i := 0; i < min(len(current), len(old)); i++ {
-			if len(current[i].ToolCalls) < len(old[i].ToolCalls) || len(current[i].ToolResults) < len(old[i].ToolResults) {
-				incomplete = true
-			}
-		}
-		if incomplete {
-			*messages = fxV2Rewind(*messages, t.mark, t.stoppedLast)
-			*messages, *cert = append(*messages, old...), t.stoppedCert
-		}
+	if len(data) == 0 {
+		return true
 	}
-	return fxV2FinishMessages(ctx, session, messages, *cert)
-}
-
-const fxMissingBlob = "fx_missing_blob"
-
-func fxV2FinishMessages(ctx context.Context, session *ParsedSession, messages *[]ParsedMessage, cert *fxCertifier) error {
-	kept := (*messages)[:0]
-	for _, message := range *messages {
-		if message.SourceSubtype == fxMissingBlob {
-			message.Ordinal = len(kept)
-			session.FxMissingMessages = append(session.FxMissingMessages, message)
-			if len(message.ToolCalls) > 0 {
-				kept = append(kept, ParsedMessage{Role: RoleAssistant, Timestamp: message.Timestamp, HasToolUse: true, ToolCalls: message.ToolCalls})
-			}
-		} else {
-			kept = append(kept, message)
-		}
-	}
-	*messages = kept
-	session.FxNameFromFirst = session.SessionName == ""
-	return fxFinishSession(ctx, session, kept, cert)
-}
-
-func fxV2MissingData(messages *[]ParsedMessage, frame *fxV2Frame, data jsontext.Value, timestamp time.Time) bool {
-	if len(data) != 0 {
+	var value string
+	switch frame.Type {
+	case "user", "assistant", "steering":
+		value = gjson.GetBytes(data, "text").String()
+	case "tool_call", "tool_result":
+		value = gjson.GetBytes(data, "call_id").String()
+	default:
 		return false
 	}
-	hash := gjson.GetBytes(frame.Data, "$blob").Str
-	if vibeUnifiedSHA256.MatchString(hash) && (frame.Type == "user" || frame.Type == "assistant") {
-		*messages = append(*messages, ParsedMessage{Role: RoleType(frame.Type), Timestamp: timestamp, SourceUUID: fmt.Sprintf("fxblob:%d:%s", frame.Seq, hash), SourceSubtype: fxMissingBlob})
+	key := frame.Type + "\x00" + value
+	if t.continuing && t.skip < len(t.saved) && key == t.saved[t.skip] {
+		t.skip++
+		return true
 	}
-	return true
-}
-
-func fxV2AppendEvent(messages *[]ParsedMessage, event *fxEvent, frame *fxV2Frame, timestamp time.Time, fullOutput func(*fxToolResult, int) (string, bool), cert *fxCertifier) {
-	before := len(*messages)
-	fxAppendEvent(messages, event, timestamp, fullOutput)
-	if len(*messages) > before {
-		if hash := gjson.GetBytes(frame.Data, "$blob").Str; vibeUnifiedSHA256.MatchString(hash) {
-			(*messages)[len(*messages)-1].SourceUUID = fmt.Sprintf("fxblob:%d:%s", frame.Seq, hash)
-		}
-	}
-	cert.observe(event)
+	t.continuing = false
+	t.keys = append(t.keys, key)
+	return false
 }
 
 func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession, []ParsedMessage, error) {
-	moved, _, err := fxV2MovedFiles(ctx, path)
+	moved, err := fxV2MovedFiles(ctx, path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -324,10 +234,10 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 		case "turn_started":
 			turn.start(messages, cert)
 		case "item", "compacted":
-			if frame.Kind == "item" && turn.item(frame, dir, &messages, &cert) {
+			kind, data := frame.Type, fxV2Data(dir, frame.Data)
+			if frame.Kind == "item" && turn.item(frame, data, &messages, cert) {
 				return
 			}
-			kind, data := frame.Type, fxV2Data(dir, frame.Data)
 			if frame.Kind == "compacted" {
 				kind = "context_checkpoint"
 				summary := gjson.GetBytes(data, "summary.text")
@@ -345,7 +255,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			default:
 				return
 			}
-			if fxV2MissingData(&messages, frame, data, timestamp) {
+			if len(data) == 0 {
 				return
 			}
 			raw, err := json.Marshal(map[string]jsontext.Value{kind: data})
@@ -356,7 +266,8 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			if json.Unmarshal(raw, &event) != nil {
 				return
 			}
-			fxV2AppendEvent(&messages, &event, frame, timestamp, fullOutput, cert)
+			fxAppendEvent(&messages, &event, timestamp, fullOutput)
+			cert.observe(&event)
 		}
 	})
 	if err != nil {
@@ -366,10 +277,10 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 		return nil, nil, nil
 	}
 	session.Project = ExtractProjectFromCwdWithBranchContext(ctx, session.Cwd, "")
-	if err := turn.finish(ctx, session, &messages, &cert); err != nil {
+	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
 	}
-	session.FxMissingLegacyUsage, session.UsageEvents = true, fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)), filepath.Base(dir), session.ID, session.EndedAt, session.StartedAt)
+	session.FxMissingLegacyUsage = true
 	if usage != nil {
 		var totals fxUsageModel
 		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {
@@ -383,21 +294,26 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 }
 
 func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error) {
-	moved, mapHash, err := fxV2MovedFiles(ctx, path)
+	moved, err := fxV2MovedFiles(ctx, path)
 	if err != nil {
 		return 0, err
 	}
 	dir := filepath.Join(filepath.Dir(path), "blobs")
-	size += fxV2BlobSize(dir, mapHash)
+	var mapHash string
+	for _, hash := range moved {
+		size += fxV2BlobSize(dir, hash)
+	}
 	err = fxV2Scan(ctx, path, func(frame *fxV2Frame) {
+		if frame.Kind == "set" && frame.Key == "moved_files" {
+			mapHash = gjson.GetBytes(frame.Value, "map").Str
+		}
 		if frame.Kind != "item" && frame.Kind != "compacted" {
 			return
 		}
 		size += fxV2BlobSize(dir, gjson.GetBytes(frame.Data, "$blob").Str)
-		data := fxV2Data(filepath.Dir(path), frame.Data)
-		size += fxV2BlobSize(dir, fxV2ArtifactHash(gjson.GetBytes(data, "artifact_ref").Str, moved))
+		size += fxV2BlobSize(dir, fxV2ArtifactHash(gjson.GetBytes(frame.Data, "artifact_ref").Str, nil))
 	})
-	return size, err
+	return size + fxV2BlobSize(dir, mapHash), err
 }
 
 func fxV2BlobSize(dir, hash string) int64 {

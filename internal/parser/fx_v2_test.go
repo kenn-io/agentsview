@@ -363,3 +363,17 @@ func TestFxV2IncompleteCopyRetainsStoppedTurn(t *testing.T) {
 	require.Len(t, messages, 3)
 	assert.Equal(t, "Second", messages[2].Content)
 }
+
+func TestFxV2ContinuationMismatchKeepsStoppedTurn(t *testing.T) {
+	lines := []string{
+		`{"v":1,"kind":"turn_started","turn":1}`,
+		fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"First"}`), fxV2Item("turn_yielded", `{}`),
+		`{"v":1,"kind":"turn_started","turn":2}`,
+		fxV2Item("turn_continued", `{}`), fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"Different"}`),
+	}
+	_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	assert.Equal(t, "First", messages[1].Content)
+	assert.Equal(t, "Different", messages[2].Content)
+}

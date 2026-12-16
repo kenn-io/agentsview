@@ -7441,23 +7441,25 @@ schemas keep their existing ordering behavior.
   allows 1 to 255 ASCII letters, digits, dots, underscores, or hyphens in
   session and parent IDs, excluding `.` and `..` and the reserved `v2` name in
   any case.
-- **V2:** fx 0.0.15 writes `v2/<id>/log.jsonl` with version 1 or 2 line
+- **v2:** fx 0.0.15 writes `v2/<id>/log.jsonl` with version 1 or 2 line
   envelopes. The [adapter](https://github.com/vercel-labs/fx/blob/7f2383af70984197ac29f6f5ab3240efc25f8e1c/src/core/session/session_adapter.zig)
   maps items to the legacy event payloads, renaming `turn_completed` to
   `turn_end` and `interrupted` to `interruption`. Session creation and settings
   supply workspace, title, and parent links. `$blob` payloads and result
   artifact hashes name files in `blobs/`; converted handles resolve through
   the `moved_files` map, which can follow the result lines. Missing bodies
-  retain previews; previously archived prompts and replies survive missing blobs.
-  V2 takes precedence over a legacy
+  retain previews; a deleted message blob removes its message on the next sync.
+  v2 takes precedence over a legacy
   source with the same ID. Finished items in open turns remain visible, and
   superseded turns are rolled back. Running placeholders are ignored.
   Complete invalid or oversized lines and unsupported versions reject the parse.
   An unterminated invalid final line is ignored as a torn write. Unlike
   fx replay, AgentsView does not validate CRC32C or sequence numbers, so
-  valid hand-edited lines and sequence gaps are imported. fx 0.0.20 writes cumulative `set usage` totals; the newest value becomes
+  valid hand-edited lines and sequence gaps are imported. fx 0.0.20 writes
+  cumulative `set usage` totals; the newest value becomes
   one usage event dated at session end, using the legacy token mapping.
-  Previously archived v1 usage is retained alongside v2 usage.
+  Previously archived v1 usage is retained alongside v2 usage; a v1 usage file
+  left beside a converted session is not imported.
   Continuations retain the stopped turn once, including when a copy replaces
   it or an extending turn repeats its prompt. Blobs participate in fingerprints
   and change notifications. Reverified against tag v0.0.15 on 2026-12-16.
