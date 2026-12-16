@@ -159,7 +159,7 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	})
 
 	var explorer *Opener
-	for _, o := range detectOpeners() {
+	for _, o := range detectOpeners(context.Background()) {
 		if o.ID == "explorer" {
 			explorer = &o
 			break
@@ -167,7 +167,7 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	}
 	require.NotNil(t, explorer, "Explorer should be found under SystemRoot")
 	assert.Equal(t, "files", explorer.Kind)
-	assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
+	assert.Contains(t, detectOpeners(context.Background()), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
 }
 
 func TestFindOpenersMacEditorBundles(t *testing.T) {
@@ -330,21 +330,24 @@ func TestCodexDesktopApp(t *testing.T) {
 	app := filepath.Join(root, "Utilities", "Codex Beta.app")
 	script := "#!/bin/sh\n[ \"$1\" = '-e' ] && [ \"$2\" = 'POSIX path of (path to application id \"com.openai.codex\")' ] || exit 1\nprintf '%s\\n' '" + app + "'\n"
 	require.NoError(t, os.WriteFile(osascriptPath, []byte(script), 0o755))
-	assert.Empty(t, codexDesktopApp())
+	assert.Empty(t, codexDesktopApp(context.Background()))
 	if runtime.GOOS == "darwin" {
-		for _, opener := range detectOpeners() {
+		for _, opener := range detectOpeners(context.Background()) {
 			assert.NotEqual(t, "codex-desktop", opener.ID)
 		}
 		openerCacheMu.Lock()
 		openerCache, openerCacheAt = nil, time.Time{}
 		openerCacheMu.Unlock()
 	} else {
-		assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
+		assert.Contains(t, detectOpeners(context.Background()), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
 	}
 	require.NoError(t, os.MkdirAll(app, 0o755))
-	assert.Equal(t, app, codexDesktopApp())
+	assert.Equal(t, app, codexDesktopApp(context.Background()))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.Empty(t, codexDesktopApp(ctx))
 	if runtime.GOOS == "darwin" {
-		assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action", Bin: app})
+		assert.Contains(t, detectOpeners(context.Background()), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action", Bin: app})
 	}
 }
 

@@ -150,8 +150,8 @@ var (
 
 var osascriptPath = "/usr/bin/osascript"
 
-func codexDesktopApp() string {
-	out, err := exec.Command(osascriptPath, "-e", `POSIX path of (path to application id "com.openai.codex")`).Output()
+func codexDesktopApp(ctx context.Context) string {
+	out, err := exec.CommandContext(ctx, osascriptPath, "-e", `POSIX path of (path to application id "com.openai.codex")`).Output()
 	if err != nil {
 		return ""
 	}
@@ -162,7 +162,7 @@ func codexDesktopApp() string {
 	return app
 }
 
-func detectOpeners() []Opener {
+func detectOpeners(ctx context.Context) []Opener {
 	openerCacheMu.Lock()
 	defer openerCacheMu.Unlock()
 
@@ -173,15 +173,17 @@ func detectOpeners() []Opener {
 	result := findOpeners(openerCandidatesFor(runtime.GOOS))
 	// Like Claude Desktop, the session menu opens Codex through a URL link.
 	if runtime.GOOS == "darwin" {
-		if app := codexDesktopApp(); app != "" {
+		if app := codexDesktopApp(ctx); app != "" {
 			result = append(result, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action", Bin: app})
 		}
 	} else {
 		result = append(result, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
 	}
 
-	openerCache = result
-	openerCacheAt = time.Now()
+	if ctx.Err() == nil {
+		openerCache = result
+		openerCacheAt = time.Now()
+	}
 	return result
 }
 

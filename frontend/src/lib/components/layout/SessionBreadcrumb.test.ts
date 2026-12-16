@@ -1194,14 +1194,14 @@ describe("SessionBreadcrumb", () => {
     expect(document.querySelector('[data-testid="codex-desktop-link"]')).not.toBeNull();
 
     document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
-    const pending = deferred<{ openers: typeof desktop[] }>();
+    const pending = deferred<{ openers: (typeof desktop)[] }>();
     openersService.getApiV1Openers.mockReturnValueOnce(pending.promise);
     document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
     await tick();
     expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
     // An empty result looks like the pending state, so observe its use by the menu.
     const readEmptyOpeners = vi.fn();
-    const emptyOpeners = new Proxy<typeof desktop[]>([], {
+    const emptyOpeners = new Proxy<(typeof desktop)[]>([], {
       get(target, property, receiver) {
         if (property === "some") readEmptyOpeners();
         return Reflect.get(target, property, receiver);
