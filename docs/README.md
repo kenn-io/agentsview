@@ -172,8 +172,9 @@ bash docs/assets/update-static-assets-branch.sh --push
 
 ## Publishing
 
-<https://agentsview.io> serves static output built into `docs/site/` paired
-with the runtime routing configuration in `docs/vercel.json`. Builds install
-the docs toolchain, hydrate assets from the tips of `docs-assets` and
-`docs-generated-assets`, and run `make docs-check`. Push accepted screenshots
-and static assets to their branches before publishing.
+Production deploys of <https://agentsview.io> run through the external
+publishing pipeline, which installs the docs toolchain, hydrates assets from the
+tips of `docs-assets` and `docs-generated-assets`, runs `make docs-check`, and
+publishes the prebuilt `docs/site/` output with `docs/vercel.json`. There is no
+local deploy command in this repository. Push accepted screenshots and static
+assets to their branches before publishing.

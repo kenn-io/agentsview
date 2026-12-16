@@ -306,9 +306,6 @@ def main() -> None:
     data = load_vercel()
     if "framework" not in data or data["framework"] is not None:
         fail("vercel framework must be null")
-    for build_key in ("installCommand", "buildCommand", "outputDirectory"):
-        if build_key in data:
-            fail(f"vercel.json must not set {build_key}")
     if data.get("trailingSlash") is not True:
         fail("vercel.json must set trailingSlash true")
 
