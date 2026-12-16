@@ -59,25 +59,26 @@ func newGitHookCommand() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	install := &cobra.Command{
-		Use: "install", Short: "Install in the current repository", Args: cobra.NoArgs,
-		Long: "Write prepare-commit-msg and commit-msg hooks into the hooks directory Git uses " +
-			"for the current repository. A core.hooksPath setting makes them apply to every " +
-			"repository sharing that path. If either hook needs manual integration, " +
-			"nothing is installed and the command prints the steps for both hooks. " +
-			"A missing agentsview binary or session " +
-			"leaves commit messages unchanged.",
-		Example: "  agentsview git-hook install",
-		RunE: func(_ *cobra.Command, _ []string) error {
-			binary := hookCommand(os.Executable, exec.LookPath)
-			if invoked, err := exec.LookPath(os.Args[0]); err == nil && sameFile(invoked, binary) {
-				if absolute, err := filepath.Abs(invoked); err == nil {
-					binary = absolute
+	cmd.AddCommand(
+		&cobra.Command{
+			Use: "install", Short: "Install in the current repository", Args: cobra.NoArgs,
+			Long: "Write prepare-commit-msg and commit-msg hooks into the hooks directory Git uses " +
+				"for the current repository. A core.hooksPath setting makes them apply to every " +
+				"repository sharing that path. If either hook needs manual integration, " +
+				"nothing is installed and the command prints the steps for both hooks. " +
+				"A missing agentsview binary or session " +
+				"leaves commit messages unchanged.",
+			Example: "  agentsview git-hook install",
+			RunE: func(_ *cobra.Command, _ []string) error {
+				binary := hookCommand(os.Executable, exec.LookPath)
+				if invoked, err := exec.LookPath(os.Args[0]); err == nil && sameFile(invoked, binary) {
+					if absolute, err := filepath.Abs(invoked); err == nil {
+						binary = absolute
+					}
 				}
-			}
-			return gittrailer.Install(".", filepath.ToSlash(binary))
+				return gittrailer.Install(".", filepath.ToSlash(binary))
+			},
 		},
-	}
-	cmd.AddCommand(install)
+	)
 	return cmd
 }

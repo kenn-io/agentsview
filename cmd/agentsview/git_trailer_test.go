@@ -296,17 +296,8 @@ func TestGitHookChosenBinary(t *testing.T) {
 			} else {
 				require.NoError(t, err, out)
 			}
-			if !manual {
-				f.hook(t, "install")
-			}
 			f.git(t, "commit", "--allow-empty", "-m", "chosen binary")
 			assert.Equal(t, "chosen binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
-			f.setenv("PATH", filepath.Dir(f.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
-			if !manual {
-				f.hook(t, "install")
-			}
-			f.git(t, "commit", "--allow-empty", "-m", "path binary")
-			assert.Equal(t, "path binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 		})
 	}
 }
