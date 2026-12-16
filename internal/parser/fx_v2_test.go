@@ -228,6 +228,23 @@ func TestFxV2CompactionSummary(t *testing.T) {
 	}
 }
 
+func TestFxV2CompactionSurvivesSupersededTurn(t *testing.T) {
+	path := fxV2Log(t,
+		`{"v":1,"kind":"turn_started","turn":1}`,
+		fxV2Item("user", `{"text":"Discarded"}`),
+		`{"v":1,"kind":"compacted","data":{"summary":"Kept summary"}}`,
+		fxV2Item("superseded", `{}`),
+		`{"v":1,"kind":"turn_started","turn":2}`,
+		fxV2Item("user", `{"text":"Replacement"}`),
+	)
+	_, messages, err := parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.True(t, messages[0].IsCompactBoundary)
+	assert.Equal(t, "Kept summary", messages[0].Content)
+	assert.Equal(t, "Replacement", messages[1].Content)
+}
+
 func TestFxV2Fixture(t *testing.T) {
 	session, messages, err := parseFxV2Session(t.Context(), filepath.Join("testdata", "fx", "v2", "child-v2", "log.jsonl"), "local")
 	require.NoError(t, err)
@@ -316,6 +333,26 @@ func TestFxV2ContinuedTurns(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestFxV2ExtendedIdenticalReply(t *testing.T) {
+	path := fxV2Log(t,
+		`{"v":1,"kind":"turn_started","turn":1}`,
+		fxV2Item("user", `{"text":"Hello"}`),
+		fxV2Item("assistant", `{"text":"Same"}`),
+		fxV2Item("turn_yielded", `{}`),
+		`{"v":1,"kind":"turn_started","turn":2}`,
+		fxV2Item("turn_continued", `{"extends":true}`),
+		fxV2Item("user", `{"text":"Hello"}`),
+		fxV2Item("assistant", `{"text":"Same"}`),
+		fxV2Item("user", `{"text":"Next"}`),
+	)
+	_, messages, err := parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	assert.Equal(t, "Same", messages[1].Content)
+	assert.Equal(t, "Same", messages[2].Content)
+	assert.Equal(t, "Next", messages[3].Content)
 }
 
 func TestFxV2CopyAfterExtendedTurn(t *testing.T) {

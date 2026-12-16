@@ -128,7 +128,7 @@ type fxV2Turn struct {
 	mark, certMark    int
 	last              ParsedMessage
 	keys, saved       []string
-	skip              int
+	skip, limit       int
 	continuing, stale bool
 }
 
@@ -150,10 +150,20 @@ func (t *fxV2Turn) item(frame *fxV2Frame, data jsontext.Value, messages *[]Parse
 	switch frame.Type {
 	case "turn_continued":
 		t.keys = append(t.keys[:0], t.saved...)
+		t.limit = len(t.saved)
+		if gjson.GetBytes(data, "extends").Bool() {
+			t.limit = min(t.limit, 1)
+		}
 		t.continuing = true
 		return true
 	case "superseded":
-		*messages = (*messages)[:t.mark]
+		kept := (*messages)[:t.mark]
+		for _, message := range (*messages)[t.mark:] {
+			if message.IsCompactBoundary {
+				kept = append(kept, message)
+			}
+		}
+		*messages = kept
 		if t.mark > 0 {
 			(*messages)[t.mark-1] = t.last
 		}
@@ -175,7 +185,7 @@ func (t *fxV2Turn) item(frame *fxV2Frame, data jsontext.Value, messages *[]Parse
 		return false
 	}
 	key := frame.Type + "\x00" + value
-	if t.continuing && t.skip < len(t.saved) && key == t.saved[t.skip] {
+	if t.continuing && t.skip < t.limit && key == t.saved[t.skip] {
 		t.skip++
 		return true
 	}
