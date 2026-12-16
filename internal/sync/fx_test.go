@@ -180,4 +180,20 @@ func TestFxSyncV1Conversion(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 7+output, session.TotalOutputTokens)
 	}
+	// A surviving older transcript must not replace the converted archive.
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "session.json"), []byte(`{"schema_version":4}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(`{"schema_version":3,"event":{"user":{"text":"Before"}}}`), 0o600))
+	require.NoError(t, os.Remove(path))
+	engine.SyncAllForceParse(t.Context(), nil)
+	messages, err = database.GetAllMessages(t.Context(), "fx:converted")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "After conversion", messages[0].Content)
+	usage, err = database.GetUsageEvents(t.Context(), "fx:converted")
+	require.NoError(t, err)
+	require.Len(t, usage, 2)
+	session, err = database.GetSessionFull(t.Context(), "fx:converted")
+	require.NoError(t, err)
+	assert.Equal(t, 12, session.TotalOutputTokens)
 }

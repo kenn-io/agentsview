@@ -13360,6 +13360,17 @@ func (e *Engine) reconcileProviderHistoryContext(
 		}
 	} else {
 		switch agent {
+		case parser.AgentFx:
+			if filepath.Base(candidate.Parsed.Session.File.Path) != "events.jsonl" {
+				break
+			}
+			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil && stored.FilePath != nil && filepath.Base(*stored.FilePath) == "log.jsonl" && filepath.Base(filepath.Dir(filepath.Dir(*stored.FilePath))) == "v2" {
+				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
 		case parser.AgentCodeBuddy:
 			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {

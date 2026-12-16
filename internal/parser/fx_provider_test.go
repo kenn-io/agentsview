@@ -41,6 +41,16 @@ func TestFxProviderSessionIDs(t *testing.T) {
 				assert.Equal(t, test.valid, found)
 				if test.valid {
 					require.Len(t, sources, 1)
+					v2 := filepath.Join(root, "v2", test.id, "log.jsonl")
+					writeSourceFile(t, v2, `{}`)
+					sources, err = provider.Discover(t.Context())
+					require.NoError(t, err)
+					require.Len(t, sources, 1)
+					assert.Equal(t, v2, sources[0].DisplayPath)
+					located, found, err := provider.FindSource(t.Context(), FindSourceRequest{FullSessionID: "fx:" + test.id})
+					require.NoError(t, err)
+					require.True(t, found)
+					assert.Equal(t, v2, located.DisplayPath)
 				} else {
 					assert.Empty(t, sources)
 				}
@@ -181,7 +191,7 @@ func TestFxV2MessageBlobSize(t *testing.T) {
 	hash := strings.Repeat("a", 64)
 	path := fxV2Log(t, fxV2Item("user", fmt.Sprintf(`{"$blob":%q}`, hash)))
 	blob := filepath.Join(filepath.Dir(path), "blobs", hash)
-	require.NoError(t, os.MkdirAll(filepath.Dir(blob), 0755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(blob), 0o755))
 	f, err := os.Create(blob)
 	require.NoError(t, err)
 	require.NoError(t, f.Truncate(maxPersistedToolResultSize+1))

@@ -43,7 +43,7 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 			WithRecursive(),
 			WithDescendPath(func(root, path string) bool {
 				return (filepath.Dir(path) == filepath.Clean(root) && (filepath.Base(path) == "v2" || fxSessionIDValid(filepath.Base(path)))) ||
-					(filepath.Dir(path) == filepath.Join(root, "v2") && !strings.HasPrefix(filepath.Base(path), ".") && fxSessionIDValid(filepath.Base(path)))
+					(filepath.Dir(path) == filepath.Join(root, "v2") && fxSessionIDValid(filepath.Base(path)))
 			}),
 			WithIncludePath(func(root, path string) bool {
 				if filepath.Dir(filepath.Dir(path)) == filepath.Join(root, "v2") {

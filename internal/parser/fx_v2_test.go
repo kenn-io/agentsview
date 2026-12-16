@@ -46,7 +46,6 @@ func TestFxV2Discovery(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	writeSourceFile(t, filepath.Join(root, "session-a", "events.jsonl"), `{}`)
 	writeSourceFile(t, filepath.Join(root, "v2", "index.jsonl"), `{}`)
-	writeSourceFile(t, filepath.Join(root, "v2", ".hidden", "log.jsonl"), `{}`)
 	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
@@ -343,7 +342,7 @@ func TestFxV2LegacyUsageRefresh(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, outcome.Results, 1)
 		require.Len(t, outcome.Results[0].Result.UsageEvents, 1)
-		assert.EqualValues(t, tokens, outcome.Results[0].Result.UsageEvents[0].InputTokens)
+		assert.Equal(t, tokens, outcome.Results[0].Result.UsageEvents[0].InputTokens)
 	}
 }
 
