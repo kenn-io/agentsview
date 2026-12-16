@@ -294,13 +294,21 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	if usage != nil {
 		var totals fxUsageModel
 		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {
-			event := fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))
-			event.DedupKey += "|v2"
-			session.UsageEvents = append(session.UsageEvents, event)
+			session.UsageEvents = append(session.UsageEvents, fxV2UsageEvent(totals, session, messages))
 		}
 	}
 	session.TotalOutputTokens, session.HasTotalOutputTokens, _, _ = UsageEventTokenAggregate(session.UsageEvents)
 	return session, messages, nil
+}
+
+// fxV2UsageEvent attributes the v2 usage totals to the model of the last reply that names one.
+func fxV2UsageEvent(totals fxUsageModel, session *ParsedSession, messages []ParsedMessage) ParsedUsageEvent {
+	for i := len(messages) - 1; i >= 0 && totals.Model == ""; i-- {
+		totals.Model = messages[i].Model
+	}
+	event := fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))
+	event.DedupKey += "|v2"
+	return event
 }
 
 func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error) {
