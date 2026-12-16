@@ -133,6 +133,16 @@ func fxV2ArtifactHash(ref string, moved map[string]string) string {
 	return ""
 }
 
+// fxV2Rewind cuts messages back to mark and restores the assistant message
+// before it, which later turns can attach tool calls to.
+func fxV2Rewind(messages []ParsedMessage, mark int, last ParsedMessage) []ParsedMessage {
+	messages = messages[:mark]
+	if mark > 0 {
+		messages[mark-1] = last
+	}
+	return messages
+}
+
 func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession, []ParsedMessage, error) {
 	moved, _, err := fxV2MovedFiles(ctx, path)
 	if err != nil {
@@ -150,6 +160,8 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	mark, certMark := 0, 0
 	var last, previousLast ParsedMessage
 	previousMark, previousCertMark := 0, 0
+	var stopped []ParsedMessage
+	var stoppedCert *fxCertifier
 	stale, created := false, false
 	fullOutput := func(result *fxToolResult, previewLen int) (string, bool) {
 		hash := fxV2ArtifactHash(result.ArtifactRef, moved)
@@ -184,7 +196,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			}
 		case "turn_started":
 			previousMark, previousCertMark, previousLast = mark, certMark, last
-			mark, certMark, stale = len(messages), cert.mark(), false
+			mark, certMark, stale, stopped = len(messages), cert.mark(), false, nil
 			// Tool calls can attach to an assistant from the previous turn. Save its
 			// slices as well as its fields so appends cannot overwrite the snapshot.
 			if mark > 0 {
@@ -197,20 +209,18 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 					return
 				}
 				// Copy-format continuations replay the previous turn in full.
+				stopped, stoppedCert = append([]ParsedMessage(nil), messages[previousMark:]...), cert.clone()
 				mark, certMark, last = previousMark, previousCertMark, previousLast
-				messages = messages[:mark]
-				if mark > 0 {
-					messages[mark-1] = last
-				}
+				messages = fxV2Rewind(messages, mark, last)
 				cert.rollback(certMark)
 				return
 			}
 			if frame.Kind == "item" && frame.Type == "superseded" {
-				messages = messages[:mark]
-				if mark > 0 {
-					messages[mark-1] = last
-				}
+				messages = fxV2Rewind(messages, mark, last)
 				cert.rollback(certMark)
+				if stopped != nil {
+					messages, cert = append(messages, stopped...), stoppedCert
+				}
 				stale = true
 				return
 			}

@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -506,6 +508,10 @@ func (c *fxCertifier) observe(event *fxEvent) {
 			c.fileCalls[result.ID] = ""
 		}
 	}
+}
+
+func (c *fxCertifier) clone() *fxCertifier {
+	return &fxCertifier{fileCalls: maps.Clone(c.fileCalls), resultsPerCall: maps.Clone(c.resultsPerCall), log: slices.Clone(c.log)}
 }
 
 // mark returns a point rollback can return to.
