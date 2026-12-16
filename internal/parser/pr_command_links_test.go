@@ -32,6 +32,10 @@ func TestCommandPRLinks(t *testing.T) {
 		{`gh pr comment --body "$BODY" 42 -R example/repo`, "https://github.com/example/repo/pull/42"},
 		{`gh pr comment 42 -R example/repo --body "$BODY"`, "https://github.com/example/repo/pull/42"},
 		{`gh pr comment --body="$BODY" 42 -R example/repo`, "https://github.com/example/repo/pull/42"},
+		{`gh pr edit 42 -R example/old -b "$BODY" --title="$TITLE" -R example/repo --future`, "https://github.com/example/repo/pull/42"},
+		{`gh pr review -c 42 -R example/repo`, "https://github.com/example/repo/pull/42"},
+		{`gh pr close -c 42 -R example/repo`, ""},
+		{`gh pr close -c 42 43 -R example/repo`, "https://github.com/example/repo/pull/43"},
 		{`gh pr view 42 -R example/repo --future value`, "https://github.com/example/repo/pull/42"},
 		{`gh pr view 42 --future -R example/repo`, ""},
 		{`gh pr comment --body 42 -R example/repo`, ""},
@@ -102,6 +106,7 @@ func TestCommandPRLinks(t *testing.T) {
 		{`gh pr view -- 42 -R example/repo`, ""},
 		{`gh pr view 42 -- -R example/repo`, ""},
 		{`gh pr view 42 -R example/repo --`, "https://github.com/example/repo/pull/42"},
+		{`gh pr comment 42 -R example/repo -- --body="$BODY"`, ""},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			links, err := AnalyzePRCommand(t.Context(), tc.command)
