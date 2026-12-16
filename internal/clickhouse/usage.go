@@ -530,17 +530,24 @@ func chPreparedUsageRawSelect() string {
 // snapshots. The session lists travel as external tables; see
 // withUsageDeltaTables.
 func chPreparedUsageSourceSQL(state preparedUsageState, where string, whereArgs []any) (string, []any) {
-	query := "SELECT " + chPreparedUsageRowColumns + " FROM prepared_usage WHERE " + where
+	return chPreparedUsageSourceColumnsSQL(state, chPreparedUsageRowColumns, where, whereArgs)
+}
+
+// chPreparedUsageSourceColumnsSQL renders the specified columns of the prepared
+// rows a read may use under where. Callers that do not read stored price
+// columns pass chPreparedUsageColumns to avoid projecting them.
+func chPreparedUsageSourceColumnsSQL(state preparedUsageState, columns, where string, whereArgs []any) (string, []any) {
+	query := "SELECT " + columns + " FROM prepared_usage WHERE " + where
 	args := slices.Clone(whereArgs)
 	if len(state.replaced()) > 0 {
 		query += " AND session_id NOT IN (SELECT id FROM usage_replaced_sessions)"
 	}
 	if len(state.changed) > 0 {
-		query += "\n\t\tUNION ALL\n\t\tSELECT " + chPreparedUsageRowColumns + " FROM usage_delta_rows WHERE " + where
+		query += "\n\t\tUNION ALL\n\t\tSELECT " + columns + " FROM usage_delta_rows WHERE " + where
 		args = append(args, whereArgs...)
 	}
 	if len(state.raw) > 0 {
-		query += "\n\t\tUNION ALL\n\t\tSELECT " + chPreparedUsageRowColumns + " FROM (" + chRawHostUsageRowsSQL() + ") WHERE " + where
+		query += "\n\t\tUNION ALL\n\t\tSELECT " + columns + " FROM (" + chRawHostUsageRowsSQL() + ") WHERE " + where
 		args = append(args, state.pricingDigest)
 		args = append(args, whereArgs...)
 	}

@@ -36,8 +36,8 @@ var sqlUsageTestStart = time.Date(2026, 7, 17, 0, 0, 0, 0, time.UTC)
 // billing time (night-model, kimi-for-coding), carry request bands, scale
 // for a provider billing policy (positai), switch to a priority tier
 // (openai-priority), or fail to scale (huge-model under positai).
-func sqlUsageTestResolver(t *testing.T) *export.PricingResolver {
-	t.Helper()
+func sqlUsageTestResolver(tb testing.TB) *export.PricingResolver {
+	tb.Helper()
 	genAI, err := pricingpkg.ParseGenAIPrices([]byte(`[
 		{
 			"id": "offpeak",
@@ -56,7 +56,7 @@ func sqlUsageTestResolver(t *testing.T) *export.PricingResolver {
 			}]
 		}
 	]`))
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	bands := []export.PricingBand{
 		{AboveInputTokens: 200_000, InputPerMTok: money.MustParseDollars("6"), OutputPerMTok: money.MustParseDollars("22"),
 			CacheReadPerMTok: money.MustParseDollars("0.6"), CacheWritePerMTok: money.MustParseDollars("7.5")},
@@ -430,6 +430,345 @@ func usageTestReport(t *testing.T, g *usageTestRange, usage []activity.UsageRow,
 	block, err := pricing.BuildBlock()
 	require.NoError(t, err)
 	return artifacts, block
+}
+
+// TestSQLActivityUsageBranchGatingAndTies verifies every presence-gated SQL
+// branch combination (each token kind alone and combined, with and without
+// colon pairs, with and without Copilot session costs, empty range) as well as
+// exact ties, identical duplicate rows, singleton colon collisions, and
+// non-candidate message vs event peers against the Go reference selection.
+func TestSQLActivityUsageBranchGatingAndTies(t *testing.T) {
+	t.Parallel()
+	u := newSQLUsageTestTable(t)
+	end := sqlUsageTestStart.Add(24 * time.Hour)
+	q := activity.Query{
+		Loc: time.UTC, RangeStart: sqlUsageTestStart, RangeEnd: end, EffectiveEnd: end,
+		Bucket: activity.BucketSpec{Unit: activity.BucketDay, NominalSeconds: 86400},
+	}
+
+	makeRow := func(sessionID string, offset time.Duration, ord int64, fn func(*clickActivityReportUsageRow)) clickSessionUsageOrderedRow {
+		ts := sqlUsageTestStart.Add(offset)
+		r := clickActivityReportUsageRow{
+			sessionID:      sessionID,
+			source:         "message",
+			model:          "model-a",
+			providerID:     "anthropic",
+			ts:             ts.Format(time.RFC3339Nano),
+			pricingTS:      ts.Format(time.RFC3339Nano),
+			agent:          "claude",
+			messageOrdinal: sql.NullInt64{Int64: ord, Valid: ord >= 0},
+			inputTok:       1000,
+			outputTok:      200,
+		}
+		if fn != nil {
+			fn(&r)
+		}
+		return clickSessionUsageOrderedRow{
+			scan: r, ts: ts, validTS: true, ordinal: db.UsageRowMessageOrdinal(r.messageOrdinal),
+		}
+	}
+
+	cases := []struct {
+		name         string
+		wantPresence activityUsagePresence
+		candidates   []string
+		rows         []clickSessionUsageOrderedRow
+	}{
+		{
+			name:         "empty_in_range_with_future_row",
+			wantPresence: activityUsagePresence{},
+			candidates:   []string{"s1"},
+			rows: []clickSessionUsageOrderedRow{
+				makeRow("s1", 25*time.Hour, 0, nil),
+			},
+		},
+		{
+			name:         "kind0_only",
+			wantPresence: activityUsagePresence{kind0: true},
+			candidates:   []string{"s1", "s2"},
+			rows: []clickSessionUsageOrderedRow{
+				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) { r.inputTok = 5000 }),
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) { r.inputTok = 6000; r.webSearchRequests = 2 }),
+				makeRow("s2", 3*time.Hour, -1, func(r *clickActivityReportUsageRow) { r.source = "event"; r.inputTok = 7000 }),
+				makeRow("other", time.Hour, 0, func(r *clickActivityReportUsageRow) { r.inputTok = 9999 }),
+			},
+		},
+		{
+			name:         "kind1_plain_exact_ties_and_identical_dups",
+			wantPresence: activityUsagePresence{kind1Plain: true},
+			candidates:   []string{"s1", "s2"},
+			rows: []clickSessionUsageOrderedRow{
+				// Singleton pair (pass-through branch).
+				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-single", "r-single"
+					r.inputTok = 2000
+				}),
+				// Exact identical duplicate pair: must produce 1 survivor, not 2.
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-ident", "r-ident"
+					r.inputTok, r.outputTok = 3000, 150
+				}),
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-ident", "r-ident"
+					r.inputTok, r.outputTok = 3000, 150
+				}),
+				// Tie on (output, ts, session, ord), differing on input -> broken by -tie.
+				makeRow("s1", 3*time.Hour, 2, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-tie", "r-tie"
+					r.inputTok, r.outputTok = 4000, 250
+				}),
+				makeRow("s1", 3*time.Hour, 2, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-tie", "r-tie"
+					r.inputTok, r.outputTok = 9000, 250
+				}),
+				// Tie on (output, ts, session), differing on ord -> smaller ord wins.
+				makeRow("s2", 4*time.Hour, 5, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-ord", "r-ord"
+					r.inputTok, r.outputTok, r.webSearchRequests = 1100, 300, 1
+				}),
+				makeRow("s2", 4*time.Hour, 2, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-ord", "r-ord"
+					r.inputTok, r.outputTok, r.webSearchRequests = 8800, 300, 3
+				}),
+				// Non-candidate event peer must NOT suppress or affect candidate row.
+				makeRow("s1", 5*time.Hour, 3, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-evtpeer", "r-evtpeer"
+					r.inputTok, r.outputTok = 1500, 100
+				}),
+				makeRow("other", 4*time.Hour, -1, func(r *clickActivityReportUsageRow) {
+					r.source = "event"
+					r.claudeMessageID, r.claudeRequestID = "m-evtpeer", "r-evtpeer"
+					r.inputTok, r.outputTok, r.webSearchRequests = 9999, 500, 4
+				}),
+				// Non-candidate earlier message peer MUST drop the pair.
+				makeRow("other", 5*time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-drop", "r-drop"
+					r.inputTok, r.outputTok = 100, 50
+				}),
+				makeRow("s1", 6*time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-drop", "r-drop"
+					r.inputTok, r.outputTok = 5000, 500
+				}),
+				// Non-candidate later message peer contributes fuller snapshot + web searches to candidate.
+				makeRow("s1", 7*time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-peerwin", "r-peerwin"
+					r.inputTok, r.outputTok, r.webSearchRequests = 1000, 100, 1
+				}),
+				makeRow("other", 8*time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-peerwin", "r-peerwin"
+					r.inputTok, r.outputTok, r.webSearchRequests = 7000, 600, 5
+				}),
+			},
+		},
+		{
+			name:         "kind1_colon_only_singleton_collision",
+			wantPresence: activityUsagePresence{kind1Colon: true},
+			candidates:   []string{"s1", "s2"},
+			rows: []clickSessionUsageOrderedRow{
+				// Two distinct singleton pairs whose joined colon token "msg:x:y" collides.
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "msg:x", "y"
+					r.inputTok, r.outputTok = 4000, 400
+				}),
+				makeRow("s2", time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "msg", "x:y"
+					r.inputTok, r.outputTok = 1500, 100
+				}),
+			},
+		},
+		{
+			name:         "kind2_only_ties_and_identical_dups",
+			wantPresence: activityUsagePresence{kind2: true},
+			candidates:   []string{"s1", "s2"},
+			rows: []clickSessionUsageOrderedRow{
+				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-single", 1200
+				}),
+				// Exact identical duplicate.
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-ident", 2400
+				}),
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-ident", 2400
+				}),
+				// Tie on (ts, session, ord), broken by tie hash.
+				makeRow("s1", 3*time.Hour, 2, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-tie", 3100
+				}),
+				makeRow("s1", 3*time.Hour, 2, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-tie", 7900
+				}),
+				// Non-candidate row sharing source_uuid must not suppress candidate row.
+				makeRow("other", 30*time.Minute, 0, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-noncand", 9999
+				}),
+				makeRow("s2", 4*time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-noncand", 4200
+				}),
+			},
+		},
+		{
+			name:         "kind3_only",
+			wantPresence: activityUsagePresence{kind3: true},
+			candidates:   []string{"s1"},
+			rows: []clickSessionUsageOrderedRow{
+				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.usageDedupKey, r.inputTok = "k-single", 1100
+				}),
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.usageDedupKey, r.inputTok = "k-dup", 2200
+				}),
+				makeRow("s1", 3*time.Hour, 2, func(r *clickActivityReportUsageRow) {
+					r.usageDedupKey, r.inputTok = "k-dup", 5500
+				}),
+			},
+		},
+		{
+			name:         "typical_mix_no_colon_no_copilot",
+			wantPresence: activityUsagePresence{kind0: true, kind1Plain: true, kind2: true, kind3: true},
+			candidates:   []string{"s1", "s2"},
+			rows: []clickSessionUsageOrderedRow{
+				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) { r.inputTok = 1000 }),
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m1", "r1"
+					r.inputTok, r.outputTok = 2000, 100
+				}),
+				makeRow("s2", 3*time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m1", "r1"
+					r.inputTok, r.outputTok, r.webSearchRequests = 4000, 300, 2
+				}),
+				makeRow("s1", 4*time.Hour, 2, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID = "codex", "u1"
+					r.inputTok = 3000
+				}),
+				makeRow("s2", 5*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID = "codex", "u1"
+					r.inputTok = 6000
+				}),
+				makeRow("s1", 6*time.Hour, 3, func(r *clickActivityReportUsageRow) {
+					r.usageDedupKey = "dk1"
+					r.inputTok = 4500
+				}),
+				makeRow("s2", 7*time.Hour, 2, func(r *clickActivityReportUsageRow) {
+					r.usageDedupKey = "dk1"
+					r.inputTok = 8500
+				}),
+			},
+		},
+		{
+			name:         "copilot_without_claude_session_cost",
+			wantPresence: activityUsagePresence{kind0: true, kind1Plain: true, sessionCost: true},
+			candidates:   []string{"s1", "s2"},
+			rows: []clickSessionUsageOrderedRow{
+				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.agent = "copilot"
+					r.cost = sql.NullInt64{Int64: 50_000, Valid: true}
+					r.costSource = db.CopilotReportedCostSource
+					r.inputTok = 2000
+				}),
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.agent = "copilot"
+					r.inputTok = 4000
+				}),
+				makeRow("s2", 3*time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-cl", "r-cl"
+					r.inputTok = 3000
+				}),
+			},
+		},
+		{
+			name:         "kind2_and_kind3_without_kind1",
+			wantPresence: activityUsagePresence{kind2: true, kind3: true},
+			candidates:   []string{"s1", "s2"},
+			rows: []clickSessionUsageOrderedRow{
+				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-only", 1300
+				}),
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-dup", 2500
+				}),
+				makeRow("s2", 3*time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.agent, r.sourceUUID, r.inputTok = "codex", "u-dup", 6000
+				}),
+				makeRow("s1", 4*time.Hour, 2, func(r *clickActivityReportUsageRow) {
+					r.usageDedupKey, r.inputTok = "dk-dup", 1900
+				}),
+				makeRow("s2", 5*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.usageDedupKey, r.inputTok = "dk-dup", 4100
+				}),
+			},
+		},
+		{
+			name:         "kind1_plain_and_colon_with_copilot_no_kind0",
+			wantPresence: activityUsagePresence{kind1Plain: true, kind1Colon: true, sessionCost: true, claudeSessionCost: true},
+			candidates:   []string{"s1", "s2"},
+			rows: []clickSessionUsageOrderedRow{
+				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-plain", "r-plain"
+					r.inputTok, r.outputTok = 1500, 120
+					r.cost = sql.NullInt64{Int64: 60_000, Valid: true}
+					r.costSource = db.CopilotReportedCostSource
+				}),
+				makeRow("s1", 2*time.Hour, 1, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m:c", "r"
+					r.inputTok, r.outputTok = 2000, 200
+				}),
+				makeRow("s2", 90*time.Minute, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m", "c:r"
+					r.inputTok, r.outputTok = 3000, 250
+				}),
+			},
+		},
+		{
+			name:         "copilot_on_claude_peer_row",
+			wantPresence: activityUsagePresence{kind1Plain: true, sessionCost: true, claudeSessionCost: true},
+			candidates:   []string{"s1"},
+			rows: []clickSessionUsageOrderedRow{
+				makeRow("s1", time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-cop", "r-cop"
+					r.inputTok, r.outputTok = 1000, 100
+				}),
+				makeRow("other", 2*time.Hour, 0, func(r *clickActivityReportUsageRow) {
+					r.claudeMessageID, r.claudeRequestID = "m-cop", "r-cop"
+					r.inputTok, r.outputTok = 2000, 300
+					r.cost = sql.NullInt64{Int64: 75_000, Valid: true}
+					r.costSource = db.CopilotReportedCostSource
+				}),
+			},
+		},
+	}
+
+	startUS, endUS := readbase.ActivityUsageSpan(q)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &usageTestRange{
+				rows:       map[string][]clickSessionUsageOrderedRow{},
+				candidates: map[string]bool{},
+				q:          q,
+			}
+			for _, id := range tc.candidates {
+				g.candidates[id] = true
+			}
+			for _, row := range tc.rows {
+				g.rows[row.scan.sessionID] = append(g.rows[row.scan.sessionID], row)
+			}
+			got, gotPricing, gotErr, want, wantPricing, wantErr := u.sumAndSelect(t, g)
+			require.NoError(t, wantErr)
+			require.NoError(t, gotErr)
+
+			_, nextUS, presence, err := u.store.activityUsageRateKeys(t.Context(), u.source(), chSessionSetFromIDs(g.ids()), startUS, endUS)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantPresence, presence)
+			if tc.name == "empty_in_range_with_future_row" {
+				require.Equal(t, sqlUsageTestStart.Add(25*time.Hour).UnixMicro(), nextUS)
+			}
+
+			wantReport, wantBlock := usageTestReport(t, g, want, wantPricing)
+			gotReport, gotBlock := usageTestReport(t, g, got, gotPricing)
+			require.Equal(t, wantReport, gotReport)
+			require.Equal(t, wantBlock, gotBlock)
+		})
+	}
 }
 
 // sumActivityUsage is the usage readActivityUsageSums gives a report, with
