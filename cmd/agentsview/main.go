@@ -100,7 +100,10 @@ func main() {
 	secrets.EnableFixtureDeny()
 	ensureUsableTempDir(os.Stderr)
 
-	if err := executeCLI(); err != nil {
+	stopOpenTelemetry := startOpenTelemetry(context.Background(), os.Stderr)
+	err := executeCLI()
+	stopOpenTelemetry()
+	if err != nil {
 		os.Exit(reportCLIError(err, os.Stderr))
 	}
 }

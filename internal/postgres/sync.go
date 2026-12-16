@@ -553,7 +553,7 @@ func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
 	if pushSchemaCurrent(ctx, s.pg) {
 		// Optional setup that fails, such as for a missing privilege, leaves
 		// the schema unrecorded so a later Sync tries it again.
-		optional := true
+		optional := ensureKeywordIndexes(ctx, s.pg, s.schema)
 		if err := createMissingPreparationIndexesPG(ctx, s.pg); err != nil {
 			if !isInsufficientPrivilege(err) {
 				return err

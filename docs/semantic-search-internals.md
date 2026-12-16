@@ -697,7 +697,7 @@ covers the invariants.
   `SET LOCAL hnsw.ef_search = clamp(k, 40, 1000)` in the query transaction.
   For k past pgvector's 1000 ceiling, `hnsw.iterative_scan = 'relaxed_order'`
   lets the scan continue. Semantic search requires pgvector 0.8.0 or newer.
-- The hybrid keyword leg selects ILIKE candidates in recency order over the
+- The hybrid keyword leg ranks word matches by count and recency over the
   embedded-universe predicates, resolves them to units through
   `ResolveMessageUnits` point lookups against `vector_documents`, and feeds
   the shared RRF merge — everything after candidate selection matches the

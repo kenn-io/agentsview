@@ -2754,6 +2754,39 @@ maintenance and legacy entry points write no records of their own, but still
 appear as the lock owner to waiting operations. Detailed source counters cover reconciliation; other
 operation types can report `total_known=false` throughout.
 
+### OpenTelemetry traces
+
+On `main` (not yet released), any `agentsview` command can export
+OpenTelemetry traces to a collector you run, for diagnosing AgentsView's own
+performance. Set `AGENTSVIEW_OTEL=1` to turn it on; the standard `OTEL_*`
+variables then choose the exporter and endpoint. Without `AGENTSVIEW_OTEL=1`,
+AgentsView ignores `OTEL_*` variables, so it does not export into the
+telemetry of an agent that starts it. The `console` exporter is refused,
+because it would write to standard output, which carries command output and
+the MCP protocol. The service name is `agentsview` unless `OTEL_SERVICE_NAME`
+or `service.name` in `OTEL_RESOURCE_ATTRIBUTES` sets another. This is separate
+from [usage reporting](#usage-reporting): spans go only to the endpoint you
+configure.
+
+```bash
+AGENTSVIEW_OTEL=1 \
+OTEL_TRACES_EXPORTER=otlp \
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+  agentsview mcp --pg
+```
+
+PostgreSQL content search emits `postgres.search_content_terms`,
+`postgres.search_content_fts` and `postgres.search_content_hybrid` spans.
+They record the page limit, cursor, database engine and match count. The
+`search.index` attribute reports when the query requests GIN or PGroonga.
+A failed search records the error's
+type and PostgreSQL error code, not its message. These spans hold no search
+text, session IDs or message contents. Libraries AgentsView uses can add their
+own spans to the same export, such as HTTP calls to a Google embedding
+endpoint, which carry the request URL. A command that exits on a fatal error can
+exit before its spans are sent.
+
 ### Friction Log
 
 The Friction Log records moments where a session went wrong: corrections, failed

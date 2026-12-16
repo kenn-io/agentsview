@@ -1390,11 +1390,31 @@ Both backends fuse the same two legs with the same reciprocal-rank merge, but
 their keyword legs rank differently. For natural-language queries, both backends
 rank keyword matches by how many query words a message matches first. SQLite
 then orders by BM25 through FTS5, while PostgreSQL orders by recency (newest
-first). Explicit FTS expressions on PostgreSQL, and all queries on CockroachDB,
-use an `ILIKE` scan ordered by recency. The vector leg, RRF fusion,
-subordinate-unit penalty, scope filtering, and hit anchoring are identical, so
-top results usually agree, though the keyword-leg input order and fusion ties
-broken by keyword rank can differ between the backends.
+first). PostgreSQL uses a GIN word index for natural queries when available.
+CockroachDB and explicit PostgreSQL expressions use literal matching, with
+optional PGroonga support for Chinese, Japanese and Korean on PostgreSQL. The
+vector leg, RRF fusion, subordinate-unit penalty, scope filtering, and hit
+anchoring are identical, so top results usually agree, though the keyword-leg
+input order and fusion ties broken by keyword rank can differ between the
+backends.
+
+### Chinese, Japanese and Korean keyword search on PostgreSQL
+
+On `main` (not yet released), ask the database owner to enable the
+[PGroonga extension](https://pgroonga.github.io/) in the target database. Set
+`AGENTSVIEW_PG_CJK=1` on the process that prepares the mirror, for example:
+
+```bash
+AGENTSVIEW_PG_CJK=1 agentsview replica pg push
+```
+
+The same setting works during `pg serve` background maintenance. Creating the
+additional index takes time and disk space. AgentsView checks for an installed
+extension and leaves installation to the database owner. Readers automatically
+use the index once it is valid, including readers started before the build.
+Without it, CJK searches still use literal matching. Leaving the variable unset
+skips creation and retains any existing index. Explicit `terms` and substring
+searches keep their literal matching rules.
 
 ## ClickHouse
 
