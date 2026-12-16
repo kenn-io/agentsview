@@ -178,6 +178,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 				onProgress(progress)
 			}
 		}, syncWriteDefault, collectAndBatchOptions{
+			skipVanishedSources: true,
 			observeResult: func(job syncJob) {
 				result.FilesProcessed++
 				affectedSessionIDs.observe(job, e.idPrefix)
