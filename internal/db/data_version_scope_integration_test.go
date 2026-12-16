@@ -1701,17 +1701,19 @@ func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
 	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}})
 	t.Cleanup(engine.Close)
 	const childReceipt = `"session.usage_record","agentId":"worker"`
+	const resumed = `{"type":"assistant.message","timestamp":"2026-12-01T11:00:00Z","data":{"model":"test-delegated","content":"Resumed","outputTokens":3}}`
 	const later = `{"type":"subagent.started","agentId":"later","timestamp":"2026-12-01T11:00:00Z","data":{"toolCallId":"next","model":"test-delegated"}}
 {"type":"assistant.message","agentId":"later","timestamp":"2026-12-01T11:00:01Z","data":{"content":"Later","outputTokens":5}}
 `
 	for _, tc := range []struct {
-		remove, extra    string
-		children, output int
-		cost             int64
+		remove, extra                  string
+		children, parentOutput, output int
+		cost                           int64
 	}{
-		{`"session.usage_record"`, "", 1, 12, 1000},
-		{childReceipt, "", 1, 12, 1000},
-		{childReceipt, later, 2, 17, 1010},
+		{`"session.usage_record"`, "", 1, 12, 12, 1000},
+		{`"session.usage_record"`, resumed, 1, 15, 15, 1000},
+		{childReceipt, "", 1, 7, 12, 1000},
+		{childReceipt, later, 2, 7, 17, 1010},
 	} {
 		var transcript bytes.Buffer
 		for line := range bytes.Lines(body) {
@@ -1722,6 +1724,14 @@ func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
 		transcript.WriteString(tc.extra)
 		dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "delegated.jsonl"), transcript.Bytes())
 		require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+		parent, err := database.GetSession(ctx, "copilot:delegated")
+		require.NoError(t, err)
+		require.NotNil(t, parent)
+		assert.Equal(t, tc.parentOutput, parent.TotalOutputTokens)
+		own, err := database.GetSessionUsage(ctx, "copilot:delegated", true)
+		require.NoError(t, err)
+		require.NotNil(t, own)
+		assert.Equal(t, tc.parentOutput, own.TotalOutputTokens)
 		usage, err := service.SessionUsageWithSubagents(ctx, database, "copilot:delegated", true)
 		require.NoError(t, err)
 		require.NotNil(t, usage)

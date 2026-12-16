@@ -765,7 +765,10 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 	sessionID := "copilot:" + rawSessionID
 	file := FileInfo{Path: path, Size: info.Size(), Mtime: info.ModTime().UnixNano()}
 	b.name = readCopilotWorkspaceName(path)
-	results := []ParseResult{b.result(sessionID, machine, file, len(requests) > 0)}
+	// In split sessions the parent owns the inclusive shutdown totals.
+	// Each session adds only its own uncovered message output.
+	useUsageTotals := len(requests) > 0 || (len(b.children) > 0 && len(b.uncoveredShutdownUsage) > 0)
+	results := []ParseResult{b.result(sessionID, machine, file, useUsageTotals)}
 	results[0].Session.MalformedLines = lr.SkippedLines()
 	if len(b.children) == 0 {
 		return results, nil
@@ -773,9 +776,6 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 	byCall := make(map[string]int, len(b.children))
 	for id, child := range b.children {
 		child.project = b.project
-		// Shutdown-only usage stays on the parent. The child's fallback
-		// includes only messages after that shutdown, not the covered prefix.
-		useUsageTotals := len(requests) > 0 || child.shutdownCoveredMessages > 0
 		result := child.result(sessionID+":subagent:"+id, machine, file, useUsageTotals)
 		result.Session.ParentSessionID = sessionID
 		result.Session.RelationshipType = RelSubagent
