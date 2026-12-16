@@ -105,7 +105,10 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 	assert.Contains(t, skill, "limit: 10")
 	assert.Contains(t, skill, "include_active: true")
 	assert.Contains(t, skill, "include_one_shot: true")
-	assert.Contains(t, skill, "include_automated: true")
+	assert.Contains(t, skill, "include_automated: false")
+	assert.Contains(t, skill, "`include_automated: true` only when")
+	assert.NotRegexp(t, `(?m)^agentsview session search .*--include-automated`, skill)
+	assert.Contains(t, skill, "Add `--include-automated`")
 	assert.Contains(t, skill, "current_session_id")
 	assert.Contains(t, skill, "Never invent a project filter")
 	assert.Contains(t, skill, "top 2-5")
@@ -131,7 +134,7 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 			// Compare sentences independent of their Markdown line wrapping.
 			text := strings.Join(strings.Fields(guide), " ")
 			for _, want := range []string{
-				"hit ordinal as `around`", "`mode: substring`", "`pattern`", "body_cursor",
+				"include_automated: false", "hit ordinal as `around`", "`mode: substring`", "`pattern`", "body_cursor",
 				"include the hit role in the get_messages roles array when it is eligible (for example, tool)",
 				"Verify that the returned ordinal contains the match before citing it",
 				"If the matching message cannot be read, disclose the gap",
@@ -215,7 +218,8 @@ func TestRenderClaudeSearchAgentContract(t *testing.T) {
 	assert.Contains(t, agent, "ordinal range")
 	assert.Contains(t, agent, "include_active: true")
 	assert.Contains(t, agent, "include_one_shot: true")
-	assert.Contains(t, agent, "include_automated: true")
+	assert.Contains(t, agent, "include_automated: false")
+	assert.Contains(t, agent, "`include_automated: true` only when")
 	assert.Contains(t, agent, "current_session_id")
 	assert.Contains(t, agent, "Never invent a project filter")
 	assert.NotContains(t, agent, "% match")
