@@ -193,11 +193,11 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			}
 		case "item", "compacted":
 			if frame.Kind == "item" && frame.Type == "turn_continued" {
-				// Copy-format continuations replay the previous turn in full.
-				mark, certMark, last = previousMark, previousCertMark, previousLast
 				if gjson.GetBytes(fxV2Data(dir, frame.Data), "extends").Bool() {
 					return
 				}
+				// Copy-format continuations replay the previous turn in full.
+				mark, certMark, last = previousMark, previousCertMark, previousLast
 				messages = messages[:mark]
 				if mark > 0 {
 					messages[mark-1] = last

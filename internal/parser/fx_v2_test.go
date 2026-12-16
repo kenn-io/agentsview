@@ -260,6 +260,41 @@ func TestFxV2ContinuedTurn(t *testing.T) {
 	}
 }
 
+func TestFxV2SupersededExtendsKeepsStoppedTurn(t *testing.T) {
+	lines := []string{
+		`{"v":1,"kind":"turn_started","turn":1}`,
+		fxV2Item("user", `{"text":"Hello"}`),
+		fxV2Item("assistant", `{"text":"Partial answer"}`),
+		fxV2Item("turn_yielded", `{}`),
+		`{"v":1,"kind":"turn_started","turn":2}`,
+		fxV2Item("turn_continued", `{"extends":true}`),
+		fxV2Item("assistant", `{"text":"Abandoned continuation"}`),
+		fxV2Item("superseded", `{}`),
+	}
+	path := fxV2Log(t, lines...)
+	session, messages, err := parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Hello", messages[0].Content)
+	assert.Equal(t, "Partial answer", messages[1].Content)
+	assert.Equal(t, 1, session.UserMessageCount)
+
+	lines = append(lines,
+		`{"v":1,"kind":"turn_started","turn":3}`,
+		fxV2Item("turn_continued", `{"extends":true}`),
+		fxV2Item("assistant", `{"text":"Finished answer"}`),
+		fxV2Item("turn_end", `{}`),
+	)
+	writeSourceFile(t, path, "{\"v\":1,\"kind\":\"session_created\",\"id\":\"session-a\"}\n"+strings.Join(lines, "\n")+"\n")
+	session, messages, err = parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	assert.Equal(t, "Hello", messages[0].Content)
+	assert.Equal(t, "Partial answer", messages[1].Content)
+	assert.Equal(t, "Finished answer", messages[2].Content)
+	assert.Equal(t, 1, session.UserMessageCount)
+}
+
 func TestFxV2LegacyUsageFreshness(t *testing.T) {
 	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`))
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
