@@ -128,7 +128,7 @@ restore_pricing_snapshot() {
 }
 
 install_frontend_deps() {
-  ${DOWNLOAD_RETRY:-} npm ci
+  ${DOWNLOAD_RETRY:-} bun install --frozen-lockfile
 }
 
 prepare_frontend() {
@@ -137,7 +137,7 @@ prepare_frontend() {
     (
       cd "$REPO_ROOT/frontend"
       install_frontend_deps
-      npm run build
+      bun run build
     )
   fi
 

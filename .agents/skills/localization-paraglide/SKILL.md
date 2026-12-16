@@ -33,7 +33,7 @@ description: Use when adding, reviewing, or fixing localized UI copy in agentsvi
 1. Keep technical identifiers untranslated: agent names, model names, file
    paths, CLI commands, IDs, and raw API values.
 
-1. Run `npm run i18n:compile` and `npm run check` from `frontend/` after message
+1. Run `bun run i18n:compile` and `bun run check` from `frontend/` after message
    or component changes.
 
 ## Message Rules

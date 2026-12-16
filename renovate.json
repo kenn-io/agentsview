@@ -3,7 +3,12 @@
   "addLabels": ["dependencies"],
   "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
   "timezone": "America/New_York",
-  "enabledManagers": ["dockerfile", "github-actions", "gomod", "npm"],
+  "enabledManagers": ["dockerfile", "github-actions", "gomod", "bun"],
+  "bun": {
+    "lockFileMaintenance": {
+      "enabled": true
+    }
+  },
   "osvVulnerabilityAlerts": true,
   "prCreation": "not-pending",
   "constraints": {
@@ -31,15 +36,15 @@
       "postUpdateOptions": ["gomodUpdateImportPaths", "gomodTidy"]
     },
     {
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "groupName": "JavaScript dependencies",
       "groupSlug": "javascript-dependencies"
     },
     {
       "description": [
-        "Update Vite+, its Vite alias, and Vitest together so npm can regenerate the lockfile."
+        "Update Vite+, its Vite alias, and Vitest together so Bun can regenerate the lockfile."
       ],
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "matchPackageNames": [
         "vite-plus",
         "@voidzero-dev/vite-plus-core",
@@ -53,7 +58,7 @@
       "description": [
         "Vite+ selects these bundled versions. Update direct pins to match Vite+ toolchain upgrades, never independently."
       ],
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "matchPackageNames": [
         "vite",
         "rolldown",
@@ -65,7 +70,7 @@
       "enabled": false
     },
     {
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7"
     },

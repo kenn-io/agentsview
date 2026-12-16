@@ -34,8 +34,8 @@ cleanup() {
   done
 }
 trap cleanup EXIT
-cmp /capture/package-lock.json /opt/playwright/package-lock.json
-node -e 'const p = require("playwright"); const c = require("child_process"); console.log(JSON.stringify({node: process.version, playwright: require("playwright/package.json").version, browser: c.execFileSync(p.chromium.executablePath(), ["--version"], {encoding:"utf8"}).trim()}));' > /result/runtime.json
+cmp /capture/bun.lock /opt/playwright/bun.lock
+bun -e 'const p = require("playwright"); const c = require("child_process"); console.log(JSON.stringify({bun: Bun.version, playwright: require("playwright/package.json").version, browser: c.execFileSync(p.chromium.executablePath(), ["--version"], {encoding:"utf8"}).trim()}));' > /result/runtime.json
 chown "$CAPTURE_UID:$CAPTURE_GID" /result/runtime.json
 
 wait_ready() {
@@ -142,7 +142,7 @@ status=0
 PG_BASE_URL="http://127.0.0.1:$PG_PORT" PG_SETUP_FAILED="$PG_FAILED" \
   PLAYWRIGHT_JSON_OUTPUT_NAME=/result/playwright.json \
   setpriv --reuid="$CAPTURE_UID" --regid="$CAPTURE_GID" --clear-groups \
-    env HOME=/work/home node /opt/playwright/node_modules/@playwright/test/cli.js test \
+    env HOME=/work/home bun /opt/playwright/node_modules/@playwright/test/cli.js test \
     --reporter=list,json || status=$?
 span playwright "$t" "{\"status\": \"$([[ $status == 0 ]] && echo ok || echo failed)\", \"exit_code\": $status}"
 exit "$status"

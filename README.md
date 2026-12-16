@@ -779,7 +779,8 @@ ______________________________________________________________________
 
 ## Development
 
-Requires Go 1.27.5+ (CGO), Node.js 24.22.1+.
+Building requires Go 1.27.5+ (CGO) and Bun 1.4.5. Frontend unit and
+end-to-end tests also require Node.js (26.12.1 in CI).
 
 ```bash
 make dev            # Go server (dev mode)
@@ -791,6 +792,7 @@ make install        # install to ~/.local/bin
 
 ```bash
 make test           # Go tests (CGO_ENABLED=1 -tags "fts5")
+make test-frontend  # Vitest through Vite+ on Node.js
 make bench-backends # compare SQLite and PostgreSQL store reads
 make lint           # golangci-lint + NilAway
 make nilaway        # NilAway through custom golangci-lint
