@@ -588,10 +588,10 @@ func hookInstructions(t *testing.T, out string) []hookStep {
 		if path, ok := strings.CutPrefix(line, "add this line to "); ok {
 			require.Greater(t, len(lines), i+1, out)
 			action := "add"
-			if first, ok := strings.CutSuffix(path, " right after its first line, before any other commands:"); ok {
+			if first, ok := strings.CutSuffix(path, " right after its first line, before any other commands, replacing any existing agentsview call there:"); ok {
 				path = first
 			} else {
-				last, ok := strings.CutSuffix(path, " as its last line, before any final exit:")
+				last, ok := strings.CutSuffix(path, " as its last line, before any final exit, replacing any existing agentsview call there:")
 				require.True(t, ok, out)
 				path, action = last, "append"
 			}

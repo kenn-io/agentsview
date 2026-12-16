@@ -68,7 +68,7 @@ func Install(repoDir, binary string) error {
 		for _, hook := range hooks {
 			switch hook.state {
 			case hookOther:
-				fmt.Fprintf(&b, "\nadd this line to %s %s:\n%s", hook.path, hook.placement, hook.line)
+				fmt.Fprintf(&b, "\nadd this line to %s %s, replacing any existing agentsview call there:\n%s", hook.path, hook.placement, hook.line)
 			case hookMissing:
 				fmt.Fprintf(&b, "\ncreate executable %s containing:\n%s", hook.path, strings.TrimSuffix(hook.script, "\n"))
 				continue
