@@ -4223,9 +4223,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := backfillToolCallReadFilePathsLocked(ctx, w); err != nil {
-		return err
-	}
 	if !deferWork {
 		progress.report("Backfilling database metadata")
 		if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
@@ -4235,6 +4232,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			return err
 		}
 		if err := db.backfillToolCallFieldsLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := backfillToolCallReadFilePathsLocked(ctx, w); err != nil {
 			return err
 		}
 		if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
@@ -5187,11 +5187,18 @@ func backfillToolCallReadFilePathsLocked(ctx context.Context, w *writerHandle) e
 	if done {
 		return nil
 	}
-	// Match parser.ResolveFilePathFromJSON. Materialize before updating so
-	// rows with no usable path are not written, even when file_path is ''.
-	if _, err := w.Exec(ctx, `
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning read path backfill: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Match parser.ResolveFilePathFromJSON. Keep the exact repair set for
+	// both updates, excluding calls without a usable path.
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TEMP TABLE read_path_repairs AS
 		WITH paths AS MATERIALIZED (
-			SELECT id, (
+			SELECT id, session_id, (
 				SELECT value FROM json_each(input_json)
 				WHERE type = 'text' AND value <> ''
 				  AND key IN ('file_path','path','filePath','file','dir_path')
@@ -5204,13 +5211,27 @@ func backfillToolCallReadFilePathsLocked(ctx context.Context, w *writerHandle) e
 			  AND input_json IS NOT NULL
 			  AND CASE WHEN json_valid(input_json) THEN json_type(input_json) = 'object' END
 		)
-		UPDATE tool_calls SET file_path = paths.path FROM paths
-		WHERE tool_calls.id = paths.id AND paths.path IS NOT NULL`); err != nil {
+		SELECT id, session_id, path FROM paths WHERE path IS NOT NULL;
+		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
+		WHERE tool_calls.id = r.id`); err != nil {
 		return fmt.Errorf("backfilling read paths: %w", err)
 	}
-	if _, err := w.Exec(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
+	// Advance the mirror cursor even for same-millisecond or future markers.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions SET local_modified_at = MAX(
+			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+			COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', sync_marker, '+0.001 seconds'), ''),
+			COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', local_modified_at, '+0.001 seconds'), '')
+		) WHERE id IN (SELECT DISTINCT session_id FROM read_path_repairs);
+		DROP TABLE temp.read_path_repairs`); err != nil {
+		return fmt.Errorf("marking sessions with repaired read paths: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, toolCallReadFilePathBackfillStatsKey); err != nil {
 		return fmt.Errorf("marking read path backfill: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing read path backfill: %w", err)
 	}
 	return nil
 }
@@ -5499,13 +5520,15 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 	if err := w.QueryRow(ctx, `SELECT
 		NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
 		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
 		OR EXISTS (SELECT 1 FROM stats WHERE key = ?)
 		OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?))
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
 		OR NOT `+reportingHourIndexesPresent,
-		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
+		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
+		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
 	if needed {

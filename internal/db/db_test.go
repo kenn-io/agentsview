@@ -10045,6 +10045,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	d := testDB(t)
 	path := d.Path()
 	seedSessionWithMessage(t, d, "archive")
+	seedSessionWithMessage(t, d, "unchanged")
 	cases := []struct {
 		category             string
 		input, initial, want any
@@ -10068,13 +10069,23 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	w := d.getWriter()
 	for i, tc := range cases {
+		session := "archive"
+		if tc.initial == tc.want {
+			session = "unchanged"
+		}
 		_, err := w.Exec(ctx, `INSERT INTO tool_calls
 			(message_id, session_id, tool_name, category, input_json, file_path, call_index)
-			SELECT id, session_id, 'list_directory', ?, ?, ?, ? FROM messages WHERE session_id = 'archive'`,
-			tc.category, tc.input, tc.initial, i)
+			SELECT id, session_id, 'list_directory', ?, ?, ?, ? FROM messages WHERE session_id = ?`,
+			tc.category, tc.input, tc.initial, i, session)
 		require.NoError(t, err)
 	}
-	_, err := w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
+	const modified = "2099-01-01T00:00:00.000Z"
+	const watermark = "2099-01-01T00:00:00.999Z"
+	_, err := w.Exec(ctx, `UPDATE sessions SET local_modified_at = ?`, modified)
+	require.NoError(t, err)
+	_, err = w.Exec(ctx, `UPDATE sessions SET sync_marker = ?`, watermark)
+	require.NoError(t, err)
+	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
 	require.NoError(t, err)
 	checkMarker := func(d *DB, key string) {
 		t.Helper()
@@ -10093,6 +10104,22 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	d = reopen(d)
 	checkMarker(d, toolCallReadFilePathBackfillStatsKey)
+	for _, id := range []string{"archive", "unchanged"} {
+		var local, marker string
+		require.NoError(t, d.getReader().QueryRowContext(ctx,
+			`SELECT local_modified_at, sync_marker FROM sessions WHERE id = ?`, id).Scan(&local, &marker))
+		if id == "archive" {
+			assert.Greater(t, local, modified)
+			assert.Greater(t, marker, watermark)
+		} else {
+			assert.Equal(t, modified, local)
+			assert.Equal(t, watermark, marker)
+		}
+	}
+	selected, err := d.ListSessionsForMirrorWindow(ctx, "2099-01-01T00:00:01.000Z", nil, nil)
+	require.NoError(t, err)
+	require.Len(t, selected, 1)
+	assert.Equal(t, "archive", selected[0].ID)
 	for i, tc := range cases {
 		var got any
 		require.NoError(t, d.getReader().QueryRowContext(ctx,
