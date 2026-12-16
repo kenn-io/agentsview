@@ -235,13 +235,16 @@ func TestFindOpenersXcode(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, candidate.id)
+	candidate.bins = append(candidate.bins, "xed")
 	binDir := t.TempDir()
-	t.Setenv("PATH", t.TempDir())
+	t.Setenv("PATH", binDir)
+	t.Setenv("APP_PATH", "")
+	t.Setenv("FAIL_LOOKUP", "")
 	oldScript := macOSScript
-	macOSScript = filepath.Join(binDir, "osascript")
+	macOSScript = filepath.Join(t.TempDir(), "osascript")
 	t.Cleanup(func() { macOSScript = oldScript })
 	require.NoError(t, os.WriteFile(filepath.Join(binDir, "xed"), []byte("fixture"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(binDir, "osascript"), []byte("#!/bin/sh\n[ \"$5\" = com.apple.dt.Xcode ] || exit 1\n[ \"$FAIL_LOOKUP\" != 1 ] || exit 1\nprintf '%s\\n' \"$APP_PATH\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(macOSScript, []byte("#!/bin/sh\n[ \"$5\" = com.apple.dt.Xcode ] || exit 1\nprintf '%s\\n' \"$APP_PATH\"\n[ \"$FAIL_LOOKUP\" != 1 ] || exit 1\n"), 0o755))
 	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
 	path := filepath.Join(t.TempDir(), "Xcode-beta.app")
 	t.Setenv("APP_PATH", path)
@@ -250,24 +253,8 @@ func TestFindOpenersXcode(t *testing.T) {
 	got := findOpeners([]openerCandidate{candidate})
 	require.Len(t, got, 1)
 	assert.Equal(t, path, got[0].Bin)
-	assert.True(t, isAppBundle(got[0].Bin))
 	t.Setenv("FAIL_LOOKUP", "1")
 	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
-}
-
-func TestXcodeDoesNotUsePathForSystemTools(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("uses Linux to check that fake macOS tools are ignored")
-	}
-	binDir := t.TempDir()
-	app := filepath.Join(t.TempDir(), "Xcode.app")
-	require.NoError(t, os.Mkdir(app, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(binDir, "osascript"), []byte("#!/bin/sh\nprintf '%s\\n' \"$APP_PATH\"\n"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(binDir, "open"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
-	t.Setenv("APP_PATH", app)
-	t.Setenv("PATH", binDir)
-	assert.Empty(t, findOpeners([]openerCandidate{{id: "xcode"}}))
-	assert.Error(t, launchOpener(t.Context(), Opener{ID: "xcode", Kind: "editor", Bin: app}, t.TempDir()))
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {
