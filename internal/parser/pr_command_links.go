@@ -305,24 +305,28 @@ func analyzePRCommand(ctx context.Context, command string, hostUnknown bool, dep
 			continue
 		}
 		selector, repo := "", ""
-		specified, invalid := false, false
+		specified, invalid, afterDoubleDash := false, false, false
 		for i := 3; i < len(words); i++ {
 			if !literal[i] {
 				// An attached, quoted value cannot add shell arguments.
-				if len(args[i].Parts) > 1 && quotedValue(args[i]) {
-					if prefix, ok := args[i].Parts[0].(*syntax.Lit); ok {
-						flag, _, attached := strings.Cut(prefix.Value, "=")
-						takesValue, known := prCommandFlag(words[2], flag)
-						if attached && known && takesValue {
-							continue
-						}
+				if !afterDoubleDash && len(args[i].Parts) > 1 && quotedValue(args[i]) {
+					if prefix, ok := args[i].Parts[0].(*syntax.Lit); ok && attachedValueFlag(words[2], prefix.Value) {
+						continue
 					}
 				}
 				invalid = true
 				continue
 			}
 			word := words[i]
+			if afterDoubleDash {
+				if selector == "" {
+					selector = word
+				}
+				continue
+			}
 			switch {
+			case word == "--":
+				afterDoubleDash = true
 			case word == "-R" || word == "--repo":
 				specified = true
 				if i+1 >= len(words) || !literal[i+1] {
@@ -334,30 +338,73 @@ func analyzePRCommand(ctx context.Context, command string, hostUnknown bool, dep
 			case strings.HasPrefix(word, "--repo="):
 				specified = true
 				repo = strings.TrimPrefix(word, "--repo=")
-			case strings.HasPrefix(word, "-R") && len(word) > 2:
-				specified = true
-				repo = strings.TrimPrefix(word[2:], "=")
-			case strings.HasPrefix(word, "-"):
-				flag, _, attached := strings.Cut(word, "=")
-				if !strings.HasPrefix(flag, "--") && len(flag) > 2 {
-					flag, attached = flag[:2], true
-				}
+			case strings.HasPrefix(word, "--"):
+				flag, val, attached := strings.Cut(word, "=")
 				takesValue, ok := prCommandFlag(words[2], flag)
 				if !ok && selector != "" {
 					// An unknown option may consume a later repository flag.
-					for j := i + 1; j < len(words); j++ {
-						if !literal[j] || words[j] == "--repo" || strings.HasPrefix(words[j], "--repo=") || strings.HasPrefix(words[j], "-R") {
+					if hasTrailingRepoOrDynamic(words[i+1:], literal[i+1:]) {
+						invalid = true
+					}
+					i = len(words)
+				} else if !ok {
+					invalid = true
+				} else if !takesValue {
+					if attached {
+						if _, err := strconv.ParseBool(val); err != nil {
 							invalid = true
 						}
 					}
-					i = len(words)
-				} else if !ok || (attached && !takesValue) {
-					invalid = true
-				} else if takesValue && !attached {
+				} else if !attached {
 					if i+1 >= len(words) || (!literal[i+1] && !quotedValue(args[i+1])) {
 						invalid = true
 					} else {
 						i++
+					}
+				}
+			case strings.HasPrefix(word, "-") && len(word) > 1:
+				for k := 1; k < len(word); k++ {
+					short := "-" + word[k:k+1]
+					rest := word[k+1:]
+					if short == "-R" {
+						specified = true
+						if rest != "" {
+							repo = strings.TrimPrefix(rest, "=")
+						} else if i+1 >= len(words) || !literal[i+1] {
+							invalid = true
+						} else {
+							i++
+							repo = words[i]
+						}
+						break
+					}
+					takesValue, ok := prCommandFlag(words[2], short)
+					if !ok {
+						if selector != "" {
+							if strings.ContainsRune(rest, 'R') || hasTrailingRepoOrDynamic(words[i+1:], literal[i+1:]) {
+								invalid = true
+							}
+							i = len(words)
+						} else {
+							invalid = true
+						}
+						break
+					}
+					if takesValue {
+						if rest == "" {
+							if i+1 >= len(words) || (!literal[i+1] && !quotedValue(args[i+1])) {
+								invalid = true
+							} else {
+								i++
+							}
+						}
+						break
+					}
+					if val, ok := strings.CutPrefix(rest, "="); ok {
+						if _, err := strconv.ParseBool(val); err != nil {
+							invalid = true
+						}
+						break
 					}
 				}
 			case selector == "":
@@ -398,6 +445,45 @@ func analyzePRCommand(ctx context.Context, command string, hostUnknown bool, dep
 		}
 	}
 	return CombinePRLinks(links...), nil
+}
+
+// attachedValueFlag reports whether prefix begins a known value-taking flag
+// (long "--flag=" or short/clustered "-f"/"-af") whose value is attached in
+// the same shell word.
+func attachedValueFlag(command, prefix string) bool {
+	if strings.HasPrefix(prefix, "--") {
+		flag, _, attached := strings.Cut(prefix, "=")
+		takesValue, known := prCommandFlag(command, flag)
+		return attached && known && takesValue
+	}
+	if !strings.HasPrefix(prefix, "-") || len(prefix) < 2 {
+		return false
+	}
+	for k := 1; k < len(prefix); k++ {
+		takesValue, known := prCommandFlag(command, "-"+prefix[k:k+1])
+		if !known {
+			return false
+		}
+		if takesValue {
+			return true
+		}
+		if k+1 < len(prefix) && prefix[k+1] == '=' {
+			return false
+		}
+	}
+	return false
+}
+
+// hasTrailingRepoOrDynamic reports whether any remaining word is non-literal
+// or could supply a repository flag.
+func hasTrailingRepoOrDynamic(words []string, literal []bool) bool {
+	for j, word := range words {
+		if !literal[j] || word == "--repo" || strings.HasPrefix(word, "--repo=") ||
+			(strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--") && strings.ContainsRune(word[1:], 'R')) {
+			return true
+		}
+	}
+	return false
 }
 
 // splitPRRepository separates an explicit host from a -R repository and
