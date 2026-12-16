@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func fxV2Log(t *testing.T, lines ...string) string {
@@ -361,5 +362,43 @@ func TestFxV2LegacyUsageFreshness(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEqual(t, previous.Hash, current.Hash)
 		previous = current
+	}
+}
+
+func TestFxV2BlobChangesRefreshSource(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	path := fxV2Log(t, fxV2Item("assistant", fmt.Sprintf(`{"$blob":%q}`, hash)))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	blob := filepath.Join(filepath.Dir(path), "blobs", hash)
+	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	previous, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	for _, body := range []string{`{"text":"First"}`, `{"text":"Changed answer"}`, ""} {
+		if body == "" {
+			require.NoError(t, os.Remove(blob))
+		} else {
+			writeSourceFile(t, blob, body)
+		}
+		changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: blob, EventKind: "write", WatchRoot: root})
+		require.NoError(t, err)
+		require.Len(t, changed, 1)
+		assert.Equal(t, path, changed[0].DisplayPath)
+		current, err := provider.Fingerprint(t.Context(), sources[0])
+		require.NoError(t, err)
+		assert.NotEqual(t, previous.Hash, current.Hash)
+		previous = current
+		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		if body == "" {
+			assert.Empty(t, outcome.Results[0].Result.Messages)
+		} else {
+			require.Len(t, outcome.Results[0].Result.Messages, 1)
+			assert.Equal(t, gjson.Get(body, "text").String(), outcome.Results[0].Result.Messages[0].Content)
+		}
 	}
 }

@@ -61,8 +61,8 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 			WithProjectHint(func(_, _ string) string { return "" }),
 			WithCompanionFiles(fxCompanionFiles),
 			WithOptionalCompanion(func(path string) bool {
-				return filepath.Base(path) == "usage-v2.json" || filepath.Base(path) == "tool-results"
-			}, "tool-results"),
+				return filepath.Base(path) == "usage-v2.json" || filepath.Base(path) == "tool-results" || filepath.Base(path) == "blobs"
+			}, "tool-results", "blobs"),
 			WithCompanionTranscript(fxCompanionTranscript),
 			WithParseFile(fxParseFile),
 			WithForceReplace(),
@@ -158,7 +158,7 @@ func (p *fxSessionProvider) ParseSourceSize(ctx context.Context, source SourceRe
 func fxCompanionFiles(path string) []string {
 	if filepath.Base(path) == "log.jsonl" {
 		dir := filepath.Dir(path)
-		return []string{filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir), "usage-v2.json")}
+		return []string{filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir), "usage-v2.json"), filepath.Join(dir, "blobs")}
 	}
 	dir := filepath.Dir(path)
 	return []string{filepath.Join(dir, "session.json"), filepath.Join(dir, "usage-v2.json"), filepath.Join(dir, "subagent", "owner.json"), filepath.Join(dir, "tool-results")}
@@ -166,6 +166,12 @@ func fxCompanionFiles(path string) []string {
 
 func fxCompanionTranscript(path string) (string, bool) {
 	dir := filepath.Dir(path)
+	if filepath.Base(dir) == "blobs" {
+		return filepath.Join(filepath.Dir(dir), "log.jsonl"), true
+	}
+	if filepath.Base(path) == "blobs" {
+		return filepath.Join(dir, "log.jsonl"), true
+	}
 	if filepath.Base(dir) == "tool-results" {
 		return filepath.Join(filepath.Dir(dir), "events.jsonl"), true
 	}
