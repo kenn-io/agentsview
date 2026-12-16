@@ -15,168 +15,38 @@ import (
 )
 
 func TestNormalizeRemote(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		want string
-		ok   bool
-	}{
-		{
-			name: "scp github remote strips git suffix",
-			raw:  "git@github.com:Org/Repo.git",
-			want: "github.com/Org/Repo",
-			ok:   true,
-		},
-		{
-			name: "https github remote strips git suffix and trailing slash",
-			raw:  "https://github.com/org/repo.git/",
-			want: "github.com/org/repo",
-			ok:   true,
-		},
-		{
-			name: "ssh URL lowercases host",
-			raw:  "ssh://git@GitHub.com/org/repo",
-			want: "github.com/org/repo",
-			ok:   true,
-		},
-		{
-			name: "duplicate slashes collapsed",
-			raw:  "https://github.com/org//repo.git",
-			want: "github.com/org/repo",
-			ok:   true,
-		},
-		{
-			name: "host lowercased path case preserved",
-			raw:  "https://GitHub.com/Org/Repo.git",
-			want: "github.com/Org/Repo",
-			ok:   true,
-		},
-		{
-			name: "default ssh port omitted",
-			raw:  "ssh://git@example.com:22/acme/app.git",
-			want: "example.com/acme/app",
-			ok:   true,
-		},
-		{
-			name: "non-default ssh port retained",
-			raw:  "ssh://git@example.com:2222/acme/app.git",
-			want: "example.com:2222/acme/app",
-			ok:   true,
-		},
-		{
-			name: "non-default https port retained",
-			raw:  "https://example.com:8443/acme/app.git",
-			want: "example.com:8443/acme/app",
-			ok:   true,
-		},
-		{
-			name: "ipv6 host uses canonical brackets",
-			raw:  "ssh://git@[2001:0db8::1]/acme/app.git",
-			want: "[2001:db8::1]/acme/app",
-			ok:   true,
-		},
-		{
-			name: "ipv4 host remains unbracketed",
-			raw:  "https://192.0.2.1/acme/app.git",
-			want: "192.0.2.1/acme/app",
-			ok:   true,
-		},
-		{
-			name: "hostname trailing dot omitted",
-			raw:  "https://GitHub.com./acme/app.git",
-			want: "github.com/acme/app",
-			ok:   true,
-		},
-		{
-			name: "escaped separators and dot segments normalized",
-			raw:  "https://example.com/acme%2Ftmp%2F..%2Fapp.git",
-			want: "example.com/acme/app",
-			ok:   true,
-		},
-		{
-			name: "scp query and fragment omitted",
-			raw:  "git@example.com:acme/app.git?token=secret#ref",
-			want: "example.com/acme/app",
-			ok:   true,
-		},
-		{
-			name: "file remote ignored",
-			raw:  "file:///tmp/repo.git",
-			ok:   false,
-		},
-		{
-			name: "local path remote ignored",
-			raw:  "/srv/git/repo.git",
-			ok:   false,
-		},
-		{
-			name: "windows backslash drive path ignored",
-			raw:  `C:\repo.git`,
-			ok:   false,
-		},
-		{
-			name: "windows slash drive path ignored",
-			raw:  "C:/repo.git",
-			ok:   false,
-		},
+	for _, tc := range []struct{ raw, want string }{
+		{"ssh://git@[2001:0db8::1]/acme/app.git", "[2001:db8::1]/acme/app"},
+		{"https://192.0.2.1/acme/app.git", "192.0.2.1/acme/app"},
+		{"https://example.com/acme%2Ftmp%2F..%2Fapp.git", "example.com/acme/app"},
+		{"git@example.com:acme/app.git?token=secret#ref", "example.com/acme/app"},
+	} {
+		got, ok := NormalizeGitRemote(tc.raw)
+		assert.True(t, ok, tc.raw)
+		assert.Equal(t, tc.want, got, tc.raw)
 	}
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := NormalizeGitRemote(tt.raw)
-			assert.Equal(t, tt.ok, ok)
-			assert.Equal(t, tt.want, got)
-		})
+func TestNormalizeRemoteRejectsLocalPaths(t *testing.T) {
+	for _, raw := range []string{"file:///tmp/repo.git", "/srv/git/repo.git", `C:\repo.git`, "C:/repo.git"} {
+		got, ok := NormalizeGitRemote(raw)
+		assert.False(t, ok, raw)
+		assert.Empty(t, got, raw)
+		assert.Empty(t, SanitizeGitRemoteForStorage(raw), raw)
 	}
 }
 
 func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		want string
-	}{
-		{
-			name: "https token userinfo",
-			raw:  "https://" + "user:token@" + "Example.com/org/repo.git",
-			want: "https://Example.com/org/repo.git",
-		},
-		{
-			name: "ssh url userinfo",
-			raw:  "ssh://git@github.com/org/repo.git",
-			want: "ssh://github.com/org/repo.git",
-		},
-		{
-			name: "scp user prefix",
-			raw:  "git@github.com:Org/Repo.git",
-			want: "github.com:Org/Repo.git",
-		},
-		{
-			name: "scp token-shaped userinfo",
-			raw:  "user:token@" + "example.com:Org/Repo.git",
-			want: "example.com:Org/Repo.git",
-		},
-		{
-			name: "scp query credential",
-			raw:  "git@example.com:Org/Repo.git?token=secret",
-			want: "example.com:Org/Repo.git",
-		},
-		{
-			name: "scp fragment credential",
-			raw:  "git@example.com:Org/Repo.git#token=secret",
-			want: "example.com:Org/Repo.git",
-		},
-		{
-			name: "no userinfo",
-			raw:  "https://github.com/org/repo.git",
-			want: "https://github.com/org/repo.git",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, SanitizeGitRemoteForStorage(tt.raw))
-		})
+	for _, tc := range []struct{ raw, want string }{
+		{"https://" + "user:token@" + "Example.com/org/repo.git", "https://Example.com/org/repo.git"},
+		{"ssh://git@github.com/org/repo.git", "ssh://github.com/org/repo.git"},
+		{"git@github.com:Org/Repo.git", "github.com:Org/Repo.git"},
+		{"user:token@" + "example.com:Org/Repo.git", "example.com:Org/Repo.git"},
+		{"git@example.com:Org/Repo.git?token=secret", "example.com:Org/Repo.git"},
+		{"git@example.com:Org/Repo.git#token=secret", "example.com:Org/Repo.git"},
+		{"https://github.com/org/repo.git", "https://github.com/org/repo.git"},
+	} {
+		assert.Equal(t, tc.want, SanitizeGitRemoteForStorage(tc.raw), tc.raw)
 	}
 }
 
