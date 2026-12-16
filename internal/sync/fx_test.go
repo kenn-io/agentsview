@@ -129,3 +129,30 @@ func TestFxSyncV1Conversion(t *testing.T) {
 		assert.Equal(t, 7+output, session.TotalOutputTokens)
 	}
 }
+
+func TestFxSyncFirstImportRetainsLegacyUsage(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "converted")
+	v2 := filepath.Join(root, "v2", "converted")
+	require.NoError(t, os.MkdirAll(legacy, 0o755))
+	require.NoError(t, os.MkdirAll(v2, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "events.jsonl"), []byte(`{"schema_version":3,"event":{"user":{"text":"Before"}}}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "usage-v2.json"), []byte(`{"snapshot":{"billing":"complete","models":[{"model":"example-model","input_tokens":10,"output_tokens":7,"total_cost":0.25}]}}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(v2, "log.jsonl"), []byte(`{"v":1,"seq":1,"ts":1735689601000,"kind":"session_created","id":"converted","workspace":"/example/project"}
+{"v":1,"seq":2,"ts":1735689602000,"kind":"item","type":"user","data":{"text":"After conversion"}}
+`), 0o600))
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
+	t.Cleanup(engine.Close)
+	for range 2 {
+		engine.SyncAllForceParse(t.Context(), nil)
+		usage, err := database.GetUsageEvents(t.Context(), "fx:converted")
+		require.NoError(t, err)
+		require.Len(t, usage, 1)
+		assert.Equal(t, 7, usage[0].OutputTokens)
+		session, err := database.GetSessionFull(t.Context(), "fx:converted")
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, 7, session.TotalOutputTokens)
+	}
+}

@@ -13131,7 +13131,7 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 		for _, event := range events {
-			if strings.HasSuffix(event.DedupKey, "|v2") {
+			if strings.HasSuffix(event.DedupKey, "|v2") || slices.ContainsFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }) {
 				continue
 			}
 			prepared.UsageEvents = append(prepared.UsageEvents, event)
