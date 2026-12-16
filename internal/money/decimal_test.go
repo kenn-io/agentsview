@@ -11,40 +11,26 @@ import (
 )
 
 func TestParseScaledDecimal(t *testing.T) {
-	tests := []struct {
-		name  string
+	for _, tt := range []struct {
 		input string
-		scale uint
 		want  int64
 	}{
-		{name: "zero", input: "0", scale: 6, want: 0},
-		{name: "whole dollars", input: "42", scale: 6, want: 42_000_000},
-		{name: "one microdollar", input: "0.000001", scale: 6, want: 1},
-		{name: "below half rounds down", input: "0.0000004", scale: 6, want: 0},
-		{name: "positive half rounds away", input: "0.0000005", scale: 6, want: 1},
-		{name: "negative half rounds away", input: "-0.0000005", scale: 6, want: -1},
-		{name: "fraction below half", input: "1.2345674", scale: 6, want: 1_234_567},
-		{name: "fraction at half", input: "1.2345675", scale: 6, want: 1_234_568},
-		{name: "positive exponent", input: "1.25e2", scale: 6, want: 125_000_000},
-		{name: "negative exponent", input: "1e-6", scale: 6, want: 1},
-		{name: "exponent half", input: "5e-7", scale: 6, want: 1},
-		{
-			name:  "maximum int64",
-			input: "9223372036854.775807",
-			scale: 6,
-			want:  math.MaxInt64,
-		},
-		{
-			name:  "minimum int64",
-			input: "-9223372036854.775808",
-			scale: 6,
-			want:  math.MinInt64,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := money.ParseScaledDecimal(tt.input, tt.scale)
+		{"0", 0},
+		{"42", 42_000_000},
+		{"0.000001", 1},
+		{"0.0000004", 0},
+		{"0.0000005", 1},
+		{"-0.0000005", -1},
+		{"1.2345674", 1_234_567},
+		{"1.2345675", 1_234_568},
+		{"1.25e2", 125_000_000},
+		{"1e-6", 1},
+		{"5e-7", 1},
+		{"9223372036854.775807", math.MaxInt64},
+		{"-9223372036854.775808", math.MinInt64},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			got, err := money.ParseScaledDecimal(tt.input, 6)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
