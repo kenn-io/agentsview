@@ -85,6 +85,7 @@ describe("highlighting worker", () => {
 
     const first = highlightToHtml("first", "ts");
     const second = highlightToHtml("second", "typescript");
+    expect(document.documentElement.dataset.highlightPending).toBe("2");
     expect(requests).toEqual([
       { id: expect.any(Number), code: "first", lang: "typescript", options: {} },
       { id: expect.any(Number), code: "second", lang: "typescript", options: {} },
@@ -94,6 +95,7 @@ describe("highlighting worker", () => {
     }
     await expect(first).resolves.toBe("first");
     await expect(second).resolves.toBe("second");
+    expect(document.documentElement.dataset.highlightPending).toBe("0");
   });
 });
 

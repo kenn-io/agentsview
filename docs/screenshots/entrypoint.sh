@@ -5,6 +5,7 @@ umask 077
 export AGENTSVIEW_TELEMETRY_ENABLED=0
 export AGENTSVIEW_NO_DAEMON=1
 export AGENTSVIEW_DATA_DIR=/state/sqlite
+export AGENTSVIEW_FIXED_NOW="$SCREENSHOT_NOW"
 export TZ=UTC
 APP=/application/agentsview
 PORT=8090
@@ -19,7 +20,11 @@ span() {
 # across workers: CPUs, memory, and disk flush latency where state lives.
 t=$(date +%s%N)
 span environment "$t" "$(python3 /capture/probe.py /state /var/lib/postgresql)"
-printf '%s\n' '11111111111141118111111111111111' > /state/sqlite/telemetry-install-id
+INSTALL_ID='11111111111141118111111111111111'
+printf '%s\n' "$INSTALL_ID" > /state/sqlite/telemetry-install-id
+printf '%s %s\n' "$INSTALL_ID" "$SCREENSHOT_NOW" > /state/sqlite/telemetry-install-created
+printf '%s\n' "$INSTALL_ID" > /state/pg/telemetry-install-id
+printf '%s %s\n' "$INSTALL_ID" "$SCREENSHOT_NOW" > /state/pg/telemetry-install-created
 printf '%s\n' 'local_machine_name = "dev-laptop"' > /state/sqlite/config.toml
 cp /capture/playwright.config.ts /capture/global-setup.ts /work/
 cp /capture/tests/*.ts /work/tests/
@@ -65,6 +70,7 @@ SERVER_PID=""
 span "discover providers" "$t"
 python3 /capture/fixture.py configure /corpus/manifest.json /state/sqlite/config.toml \
   --settings /state/providers.json
+python3 /capture/fixture.py pin-metadata /corpus/manifest.json /state/sqlite/sessions.db
 t=$(date +%s%N)
 # CPU time against wall time shows whether sync computes or waits. The worker
 # owns the file from the start, so it stays readable if sync fails.
@@ -85,6 +91,7 @@ allow_insecure = true
 TOML
 cat > /state/pg/config.toml <<TOML
 local_machine_name = "dev-laptop"
+cursor_secret = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE="
 [pg]
 url = "$PG_URL"
 machine_name = "dev-laptop"
@@ -110,13 +117,14 @@ PG_FAILED=/work/pg-setup-failed
   t=$(date +%s%N)
   AGENTSVIEW_DATA_DIR=/state/pg-source "$APP" pg push
   span "pg push" "$t"
-  psql -U agentsview -h 127.0.0.1 -d agentsview -q -v ON_ERROR_STOP=1 <<'SQL'
+  psql -U agentsview -h 127.0.0.1 -d agentsview -q -v ON_ERROR_STOP=1 -v ref_now="$SCREENSHOT_NOW" <<'SQL'
 SET search_path TO agentsview;
 UPDATE sessions SET machine = 'work-desktop'
 WHERE id IN (
   SELECT id FROM sessions ORDER BY created_at DESC, id ASC
   LIMIT GREATEST(1, (SELECT COUNT(*) / 3 FROM sessions))
 );
+UPDATE sessions SET updated_at = :'ref_now'::timestamptz;
 SQL
   AGENTSVIEW_DATA_DIR=/state/pg "$APP" pg serve --port "$PG_PORT" --no-browser
 ) &
@@ -131,7 +139,7 @@ if curl -fsS -D - "http://127.0.0.1:$PORT/api/v1/stats" -o /dev/null \
   echo 'Screenshot archive still needs a rebuild' >&2
   exit 1
 fi
-"$APP" usage daily --no-sync > /dev/null
+"$APP" usage daily --no-sync --timezone "$SCREENSHOT_TIMEZONE" --since 90d > /dev/null
 span "start servers" "$t"
 
 # Write browser artifacts as the worker, including when a container is killed.

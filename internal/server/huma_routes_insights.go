@@ -591,7 +591,7 @@ func (s *Server) activityRangeSummary(
 		From:     from.UTC().Format(time.RFC3339),
 		To:       to.UTC().Format(time.RFC3339),
 		Timezone: tz,
-	}, time.Now())
+	}, timeutil.Now())
 	if err != nil {
 		return nil, fmt.Errorf("resolving activity range: %w", err)
 	}

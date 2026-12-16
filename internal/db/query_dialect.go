@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type placeholderStyle int
@@ -1467,7 +1469,7 @@ func renderTerminationPredicate(status, activityExpr, statusExpr string, param f
 	if status == "" || status == "all" {
 		return ""
 	}
-	now := time.Now().UTC()
+	now := timeutil.Now().UTC()
 	activeCutoff := now.Add(-activeWindow)
 	staleCutoff := now.Add(-staleWindow)
 	flagged := statusExpr +

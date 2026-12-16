@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // PrewarmWindowDays lists the usual dashboard windows; 0 means all time.
@@ -76,7 +78,7 @@ func (db *DB) PrewarmDayKey(fallbackTimezone string) string {
 	var key strings.Builder
 	for _, tz := range db.prewarmTimezones(fallbackTimezone) {
 		if loc, err := time.LoadLocation(tz); err == nil {
-			key.WriteString(tz + "=" + time.Now().In(loc).Format("2006-01-02") + ";")
+			key.WriteString(tz + "=" + timeutil.Now().In(loc).Format("2006-01-02") + ";")
 		}
 	}
 	return key.String()
@@ -99,7 +101,7 @@ func (db *DB) PrewarmAnalyticsWindows(ctx context.Context, fallbackTimezone stri
 		if err != nil {
 			return err
 		}
-		for _, f := range prewarmFilters(time.Now().In(loc), tz, earliest) {
+		for _, f := range prewarmFilters(timeutil.Now().In(loc), tz, earliest) {
 			if _, err := db.GetAnalyticsActivity(ctx, f, "day"); err != nil {
 				return err
 			}

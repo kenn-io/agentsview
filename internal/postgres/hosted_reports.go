@@ -3,10 +3,10 @@ package postgres
 import (
 	"context"
 	"slices"
-	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 func hostedMapped[T any](ctx context.Context, h *HostedStore, read func(*HostedStore) (T, error), collect func(*T, *hostedRefs)) (T, error) {
@@ -105,7 +105,7 @@ func (h *HostedStore) GetSessionTiming(ctx context.Context, id string) (*db.Sess
 		if err != nil {
 			return nil, err
 		}
-		return db.AssembleTiming(session, turns, calls, time.Now().UTC()), nil
+		return db.AssembleTiming(session, turns, calls, timeutil.Now().UTC()), nil
 	}, func(p **db.SessionTiming, r *hostedRefs) {
 		if *p == nil {
 			return

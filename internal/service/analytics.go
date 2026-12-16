@@ -167,7 +167,7 @@ func validateActivityFilterSize(req ActivityReportRequest) error {
 func (b *directBackend) analyticsFilter(
 	ctx context.Context, req AnalyticsRequest,
 ) (db.AnalyticsFilter, error) {
-	f, err := BuildAnalyticsFilter(req, time.Now())
+	f, err := BuildAnalyticsFilter(req, timeutil.Now())
 	if err != nil {
 		return db.AnalyticsFilter{}, err
 	}
@@ -223,7 +223,7 @@ func (b *directBackend) SignalSessions(
 func (b *directBackend) ActivityReport(
 	ctx context.Context, req ActivityReportRequest,
 ) (*activity.Report, error) {
-	q, f, err := BuildActivityReportSelection(req, time.Now())
+	q, f, err := BuildActivityReportSelection(req, timeutil.Now())
 	if err != nil {
 		return nil, err
 	}

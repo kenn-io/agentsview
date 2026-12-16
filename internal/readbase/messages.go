@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 func (s Sessions) GetMessages(ctx context.Context, sessionID string, from, limit int, asc bool) ([]db.Message, error) {
@@ -249,7 +250,7 @@ func (s Sessions) GetSessionTiming(ctx context.Context, sessionID string) (*db.S
 	if err != nil {
 		return nil, err
 	}
-	return db.AssembleTiming(sess, turnRows, callRows, time.Now().UTC()), nil
+	return db.AssembleTiming(sess, turnRows, callRows, timeutil.Now().UTC()), nil
 }
 
 // MessageWindowSQL builds ordinal windows while preserving each driver's revision projection.

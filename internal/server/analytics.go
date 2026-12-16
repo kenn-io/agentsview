@@ -1,13 +1,17 @@
 package server
 
-import "time"
+import (
+	"time"
+
+	"go.kenn.io/agentsview/internal/timeutil"
+)
 
 // defaultDateRange returns (from, to) defaulting to the last
 // 30 days if not provided.
 func defaultDateRange(
 	from, to string,
 ) (string, string) {
-	now := time.Now().UTC()
+	now := timeutil.Now().UTC()
 	if to == "" {
 		to = now.Format("2006-01-02")
 	}
