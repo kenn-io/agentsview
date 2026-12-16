@@ -315,12 +315,6 @@ func scanPGSessionRowsWithSource(
 	return sessions, rows.Err()
 }
 
-// pgRootSessionFilter is the base WHERE clause for root
-// sessions.
-const pgRootSessionFilter = `message_count > 0
-	AND relationship_type NOT IN ('subagent', 'fork')
-	AND deleted_at IS NULL`
-
 func buildPGSessionBaseFilter(
 	f db.SessionFilter, dialect db.QueryDialect,
 ) (string, []any) {
@@ -998,12 +992,12 @@ func (s *Store) GetChildSessions(
 }
 
 // GetStats counts sessions with the sidebar's canonical root rule.
-// Other totals exclude subagents and forks, and include continuations.
+// Other totals include the same roots and continuation segments.
 func (s *Store) GetStats(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
 ) (db.Stats, error) {
-	filter := pgRootSessionFilter
+	filter := "message_count > 0 AND deleted_at IS NULL AND " + db.StatsTotalsRootWhere(s.sessionDialect())
 	if excludeOneShot {
 		if !excludeAutomated {
 			filter += " AND (user_message_count > 1 OR is_automated = TRUE)"

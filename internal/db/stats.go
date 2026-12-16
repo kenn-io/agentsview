@@ -213,7 +213,7 @@ func (db *DB) fileBackedSessionCount(
 }
 
 // GetStats counts sessions with the sidebar's canonical root rule.
-// Other totals exclude subagents and forks, and include continuations.
+// Other totals include the same roots and continuation segments.
 func (db *DB) GetStats(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
@@ -240,7 +240,7 @@ func (db *DB) GetStats(
 }
 
 func statsSQL(excludeOneShot, excludeAutomated bool, billingStart string) (string, []any) {
-	filter := rootSessionFilter
+	filter := "message_count > 0 AND deleted_at IS NULL AND " + StatsTotalsRootWhere(SQLiteQueryDialect())
 	if excludeOneShot {
 		if !excludeAutomated {
 			filter += " AND (user_message_count > 1 OR is_automated = 1)"

@@ -78,11 +78,11 @@ func TestStoreSessionsMessagesAndSearch(t *testing.T) {
 		}})
 		require.NoError(t, err)
 
-		for _, row := range []struct{ id, relationship, parent string }{
-			{"ch-missing-parent", "subagent", "missing-parent"},
-			{"ch-continuation", "continuation", fixtureAlphaID},
+		for _, row := range []struct{ id, relationship, parent, project string }{
+			{"ch-missing-parent", "subagent", "missing-parent", "gamma"},
+			{"ch-continuation", "continuation", fixtureAlphaID, "alpha"},
 		} {
-			session := fixtureSession(row.id, "alpha", "child first", "2026-01-10T00:07:00.000Z", 1)
+			session := fixtureSession(row.id, row.project, "child first", "2026-01-10T00:07:00.000Z", 1)
 			session.RelationshipType = row.relationship
 			session.ParentSessionID = &row.parent
 			_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
@@ -97,8 +97,8 @@ func TestStoreSessionsMessagesAndSearch(t *testing.T) {
 		stats, err := store.GetStats(ctx, false, false)
 		require.NoError(t, err)
 		assert.Equal(t, 4, stats.SessionCount)
-		assert.Equal(t, 4, stats.MessageCount)
-		assert.Equal(t, 2, stats.ProjectCount)
+		assert.Equal(t, 6, stats.MessageCount)
+		assert.Equal(t, 3, stats.ProjectCount)
 		index, err := store.GetSidebarSessionIndex(ctx, db.SessionFilter{})
 		require.NoError(t, err)
 		assert.Equal(t, index.Total, stats.SessionCount)
