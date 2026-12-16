@@ -46,27 +46,31 @@ func TestToolsAndSignalsSkipBusyWriter(t *testing.T) {
 			}
 			for _, call := range []struct {
 				name string
-				run  func()
+				run  func() error
 			}{
-				{"tools", func() {
+				{"tools", func() error {
 					got, err := d.analyticsTools(ctx, f)
-					assert.NoError(t, err)
 					assert.Equal(t, 1, got.TotalCalls)
+					return err
 				}},
-				{"signals", func() {
+				{"signals", func() error {
 					got, err := d.analyticsSignals(ctx, f)
-					assert.NoError(t, err)
 					assert.Equal(t, 1, got.QualityHealth.Totals.FrustrationMarkerCount)
+					return err
 				}},
 			} {
-				done := make(chan struct{})
-				go func() { defer close(done); call.run() }()
+				done := make(chan error, 1)
+				go func() { done <- call.run() }()
 				select {
-				case <-done:
+				case err := <-done:
+					if err != nil {
+						release()
+						require.NoError(t, err)
+					}
 				case <-time.After(5 * time.Second):
 					release()
 					<-done
-					t.Fatalf("%s waited for the writer", call.name)
+					require.FailNowf(t, "waited for the writer", "%s waited for the writer", call.name)
 				}
 			}
 			release()
@@ -114,21 +118,24 @@ func TestToolsPartsReuseCleanSessionsWithBusyWriter(t *testing.T) {
 	require.NoError(t, err)
 	d.mu.Lock()
 	for range 2 {
-		done := make(chan struct{})
+		done := make(chan error, 1)
 		go func() {
-			defer close(done)
 			got, handled, err := d.toolsFromParts(ctx, identity, f)
-			assert.NoError(t, err)
 			assert.True(t, handled)
 			assert.Equal(t, [][]string{{"a"}}, reads)
 			assert.Equal(t, BuildToolsAnalytics(rows), got)
+			done <- err
 		}()
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				d.mu.Unlock()
+				require.NoError(t, err)
+			}
 		case <-time.After(5 * time.Second):
 			d.mu.Unlock()
 			<-done
-			t.Fatal("tools parts waited for the writer")
+			require.FailNow(t, "tools parts waited for the writer")
 		}
 		reads = nil
 	}

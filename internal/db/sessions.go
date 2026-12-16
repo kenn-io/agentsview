@@ -7740,8 +7740,10 @@ func (db *DB) lockWriterCtx(ctx context.Context) error {
 	return nil
 }
 
-var cacheWriteWait = time.Second
-var errCacheWriteBusy = errors.New("cache write skipped: archive writer busy")
+var (
+	cacheWriteWait    = time.Second
+	errCacheWriteBusy = errors.New("cache write skipped: archive writer busy")
+)
 
 // beginCacheWrite bounds writer acquisition but leaves the transaction on the request context.
 func (db *DB) beginCacheWrite(ctx context.Context) (*sql.Tx, func(), error) {
