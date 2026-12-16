@@ -819,6 +819,69 @@ func TestPRLinksBackfillUsageOnly(t *testing.T) {
 	assert.Empty(t, got.PRLinks)
 }
 
+func TestPRLinksBackfillRecomputesCombinedShortFlagCommands(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "v1.db")
+	missing := filepath.Join(t.TempDir(), "missing.jsonl")
+	d, err := OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if d != nil {
+			require.NoError(t, d.Close())
+		}
+	})
+
+	const id = "short-flags-backfill"
+	require.NoError(t, d.UpsertSession(ctx, Session{
+		ID: id, Project: "project", Machine: "local", Agent: "claude", FilePath: &missing,
+		MessageCount: 2, UserMessageCount: 1,
+	}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{
+		userMsg(id, 0, "merge it"),
+		{SessionID: id, Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{
+			{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"gh pr merge 12 -R owner/repo -sd"}`},
+			{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"gh pr view -R owner/repo -- 13"}`},
+		}},
+	}))
+
+	// Simulate an archive that already finished derivation version 1 without
+	// extracting combined-flag or post-terminator gh pr commands.
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET pr_links='' WHERE id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO stats(key, value) VALUES (?, 1)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			prLinksDerivationVersionKey,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, prLinksBackfillStateKey); err != nil {
+			return err
+		}
+		return writeUserVersion(ctx, tx, dataVersion)
+	}))
+
+	require.NoError(t, d.Close())
+	d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	assert.True(t, d.prLinksBackfillPending.Load())
+	require.NoError(t, d.BackfillPRLinks(ctx))
+	assert.False(t, d.prLinksBackfillPending.Load())
+
+	stored, err := d.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		"https://github.com/owner/repo/pull/12",
+		"https://github.com/owner/repo/pull/13",
+	}, prLinkURLs(stored.PRLinks))
+
+	filter, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{id}, listSortedIDs(t, d, SessionFilter{PR: filter}))
+}
+
 func prLinkURLs(links []PRLink) []string {
 	urls := make([]string, len(links))
 	for i, link := range links {
