@@ -285,8 +285,13 @@ func parseFxSession(ctx context.Context, filePath, machine string) (*ParsedSessi
 	}
 	var messages []ParsedMessage
 	var latestEventTime time.Time
-	fileCalls := make(map[string]string)
-	resultsPerCall := make(map[string]int)
+	cert := newFxCertifier()
+	fullOutput := func(result *fxToolResult, previewLen int) (string, bool) {
+		if !fxArtifactRefValid(result.ArtifactRef) {
+			return "", false
+		}
+		return fxFullToolOutput(filepath.Join(dir, "tool-results"), result.ArtifactRef, result.StoredBytes, previewLen)
+	}
 	reader := newLineReaderContext(ctx, f, maxLineSize)
 	defer releaseLineReader(reader)
 	for {
@@ -331,24 +336,8 @@ func parseFxSession(ctx context.Context, filePath, machine string) (*ParsedSessi
 			session.EndedAt = timestamp
 		}
 		event := frame.Event
-		fxAppendEvent(&messages, event, timestamp, dir)
-		if call := event.ToolCall; call != nil {
-			name := ""
-			if _, seen := fileCalls[call.ID]; !seen && resultsPerCall[call.ID] == 0 &&
-				call.ID != "" && stringutil.SanitizeUTF8(call.ID) == call.ID &&
-				call.ArgumentIntegrity == "valid" && call.FinalIdentity == "valid" &&
-				strings.HasPrefix(strings.TrimSpace(call.Arguments), "{") && jsontext.Value(call.Arguments).IsValid() &&
-				stringutil.SanitizeUTF8(call.Arguments) == call.Arguments {
-				name = call.Name
-			}
-			fileCalls[call.ID] = name
-		}
-		if result := event.ToolResult; result != nil {
-			resultsPerCall[result.ID]++
-			if fileCalls[result.ID] != result.Name {
-				fileCalls[result.ID] = ""
-			}
-		}
+		fxAppendEvent(&messages, event, timestamp, fullOutput)
+		cert.observe(event)
 	}
 	if err := reader.Err(); err != nil {
 		return nil, nil, fmt.Errorf("read fx events: %w", err)
@@ -359,24 +348,8 @@ func parseFxSession(ctx context.Context, filePath, machine string) (*ParsedSessi
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	for i := range messages {
-		messages[i].Ordinal, messages[i].ContentLength = i, len(messages[i].Content)
-		for j := range messages[i].ToolResults {
-			result := &messages[i].ToolResults[j]
-			if strings.HasPrefix(result.Source, FXCompleteFileResultSourcePrefix) &&
-				(resultsPerCall[result.ToolUseID] != 1 || fileCalls[result.ToolUseID] == "") {
-				result.Source = "tool_result"
-			}
-		}
-	}
-	firstMessage, userCount, err := firstMessageAndUserCountContext(ctx, messages)
-	if err != nil {
+	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
-	}
-	session.FirstMessage, session.UserMessageCount = firstMessage, userCount
-	session.MessageCount = len(messages)
-	if session.SessionName == "" {
-		session.SessionName = session.FirstMessage
 	}
 	session.UsageEvents = fxUsageEvents(dir, rawID, session.ID, latestEventTime, session.StartedAt)
 	// Cumulative session usage cannot establish a per-request context peak.
@@ -444,42 +417,140 @@ func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) []Pa
 	return events
 }
 
-// fxFullToolOutput reads a .txt result file larger than the preview; any failure keeps the preview.
-func fxFullToolOutput(dir, ref string, storedBytes int64, previewLen int) (string, bool) {
-	if !fxArtifactRefValid(ref) || storedBytes <= int64(previewLen) {
-		return "", false
-	}
-	resultsDir := filepath.Join(dir, "tool-results")
-	info, err := os.Lstat(resultsDir)
+// fxReadRegularFile reads the regular file name inside the real directory dir
+// without following links, up to one byte past the persisted-result cap.
+func fxReadRegularFile(dir, name string) ([]byte, bool) {
+	info, err := os.Lstat(dir)
 	if err != nil || info.Mode().Type() != os.ModeDir {
-		return "", false
+		return nil, false
 	}
-	resultPath := filepath.Join(resultsDir, ref)
-	info, err = os.Lstat(resultPath)
+	path := filepath.Join(dir, name)
+	info, err = os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", false
+		return nil, false
 	}
-	f, err := openNoFollow(resultPath)
+	f, err := openNoFollow(path)
 	if err != nil {
-		return "", false
+		return nil, false
 	}
 	defer f.Close()
 	openedInfo, err := f.Stat()
 	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
-		return "", false
+		return nil, false
 	}
 	b, err := readPersistedToolResultBytes(f)
-	if err != nil || !utf8.Valid(stringutil.SafeTruncate(b, maxPersistedToolResultSize)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
+	return b, err == nil
+}
+
+// fxFullToolOutput reads a result file larger than the preview from dir;
+// the caller validates name. Any failure keeps the preview.
+func fxFullToolOutput(dir, name string, storedBytes int64, previewLen int) (string, bool) {
+	if storedBytes <= int64(previewLen) {
+		return "", false
+	}
+	b, ok := fxReadRegularFile(dir, name)
+	if !ok || !utf8.Valid(stringutil.SafeTruncate(b, maxPersistedToolResultSize)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
 		return "", false
 	}
 	return markTruncatedPersistedToolResult(string(b)), true
+}
+
+// fxCertChange is one id's certification state before an event changed it.
+type fxCertChange struct {
+	id      string
+	call    string
+	hadCall bool
+	results int
+}
+
+// fxCertifier decides which file-tool results are the only answer to a call
+// fx made locally, so only those keep their certified source. It logs each
+// change so a stale turn's can be undone.
+type fxCertifier struct {
+	fileCalls      map[string]string
+	resultsPerCall map[string]int
+	log            []fxCertChange
+}
+
+func newFxCertifier() *fxCertifier {
+	return &fxCertifier{fileCalls: make(map[string]string), resultsPerCall: make(map[string]int)}
+}
+
+func (c *fxCertifier) record(id string) {
+	call, had := c.fileCalls[id]
+	c.log = append(c.log, fxCertChange{id: id, call: call, hadCall: had, results: c.resultsPerCall[id]})
+}
+
+func (c *fxCertifier) observe(event *fxEvent) {
+	if call := event.ToolCall; call != nil {
+		c.record(call.ID)
+		name := ""
+		if _, seen := c.fileCalls[call.ID]; !seen && c.resultsPerCall[call.ID] == 0 &&
+			call.ID != "" && stringutil.SanitizeUTF8(call.ID) == call.ID &&
+			call.ArgumentIntegrity == "valid" && call.FinalIdentity == "valid" &&
+			strings.HasPrefix(strings.TrimSpace(call.Arguments), "{") && jsontext.Value(call.Arguments).IsValid() &&
+			stringutil.SanitizeUTF8(call.Arguments) == call.Arguments {
+			name = call.Name
+		}
+		c.fileCalls[call.ID] = name
+	}
+	if result := event.ToolResult; result != nil {
+		c.record(result.ID)
+		c.resultsPerCall[result.ID]++
+		if c.fileCalls[result.ID] != result.Name {
+			c.fileCalls[result.ID] = ""
+		}
+	}
+}
+
+// mark returns a point rollback can return to.
+func (c *fxCertifier) mark() int { return len(c.log) }
+
+func (c *fxCertifier) rollback(mark int) {
+	for len(c.log) > mark {
+		change := c.log[len(c.log)-1]
+		c.log = c.log[:len(c.log)-1]
+		if change.hadCall {
+			c.fileCalls[change.id] = change.call
+		} else {
+			delete(c.fileCalls, change.id)
+		}
+		c.resultsPerCall[change.id] = change.results
+	}
+}
+
+// fxFinishSession numbers the messages, downgrades certified results that
+// aren't a call's only answer, and fills the fields derived from them.
+func fxFinishSession(ctx context.Context, session *ParsedSession, messages []ParsedMessage, cert *fxCertifier) error {
+	for i := range messages {
+		messages[i].Ordinal, messages[i].ContentLength = i, len(messages[i].Content)
+		for j := range messages[i].ToolResults {
+			result := &messages[i].ToolResults[j]
+			if strings.HasPrefix(result.Source, FXCompleteFileResultSourcePrefix) &&
+				(cert.resultsPerCall[result.ToolUseID] != 1 || cert.fileCalls[result.ToolUseID] == "") {
+				result.Source = "tool_result"
+			}
+		}
+	}
+	firstMessage, userCount, err := firstMessageAndUserCountContext(ctx, messages)
+	if err != nil {
+		return err
+	}
+	session.FirstMessage, session.UserMessageCount = firstMessage, userCount
+	session.MessageCount = len(messages)
+	if session.SessionName == "" {
+		session.SessionName = session.FirstMessage
+	}
+	return nil
 }
 
 func fxArtifactRefValid(ref string) bool {
 	return strings.HasSuffix(ref, ".txt") && filepath.Base(ref) == ref && !strings.ContainsAny(ref, `/\`)
 }
 
-func fxAppendEvent(messages *[]ParsedMessage, event *fxEvent, timestamp time.Time, dir string) {
+// fxAppendEvent adds one event to messages. fullOutput returns a result's
+// complete body when it is stored outside the log.
+func fxAppendEvent(messages *[]ParsedMessage, event *fxEvent, timestamp time.Time, fullOutput func(*fxToolResult, int) (string, bool)) {
 	message := ParsedMessage{Timestamp: timestamp}
 	switch {
 	case event.User != nil:
@@ -530,7 +601,7 @@ func fxAppendEvent(messages *[]ParsedMessage, event *fxEvent, timestamp time.Tim
 		if preview.Type != gjson.Null {
 			toolResult.ContentRaw = preview.Raw
 		}
-		if full, ok := fxFullToolOutput(dir, result.ArtifactRef, result.StoredBytes, len(preview.Str)); ok {
+		if full, ok := fullOutput(result, len(preview.Str)); ok {
 			if raw, err := json.Marshal(full); err == nil {
 				toolResult.ContentLength, toolResult.ContentRaw = len(full), string(raw)
 			}

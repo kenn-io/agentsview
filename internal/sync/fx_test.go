@@ -75,3 +75,30 @@ func TestFxSyncCompanionChangesAndCompaction(t *testing.T) {
 	assert.Equal(t, "Compacted work", messages[2].Content)
 	assert.True(t, messages[2].IsCompactBoundary)
 }
+
+func TestFxSyncV1Conversion(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "converted")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "session.json"), []byte(`{"schema_version":4}`), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(`{"schema_version":3,"event":{"user":{"text":"Before"}}}`), 0600))
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
+	t.Cleanup(engine.Close)
+	engine.SyncAllForceParse(t.Context(), nil)
+	require.NoError(t, os.RemoveAll(dir))
+	v2 := filepath.Join(root, "v2", "converted")
+	require.NoError(t, os.MkdirAll(v2, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(v2, "log.jsonl"), []byte(`{"v":1,"ts":1000,"kind":"session_created","id":"converted","workspace":"/example/project"}
+{"v":1,"ts":2000,"kind":"item","type":"user","data":{"text":"After conversion"}}
+`), 0600))
+	engine.SyncAll(t.Context(), nil)
+	session, err := database.GetSessionFull(t.Context(), "fx:converted")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 1, session.MessageCount)
+	messages, err := database.GetAllMessages(t.Context(), "fx:converted")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "After conversion", messages[0].Content)
+}

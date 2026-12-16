@@ -1,0 +1,184 @@
+package parser
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func fxV2Log(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "v2", "session-a", "log.jsonl")
+	writeSourceFile(t, path, "{\"v\":1,\"ts\":1000,\"kind\":\"session_created\",\"id\":\"session-a\",\"workspace\":\"/example/project\"}\n"+strings.Join(lines, "\n")+"\n")
+	return path
+}
+
+func fxV2Item(kind, data string) string {
+	return fmt.Sprintf(`{"v":1,"ts":2000,"kind":"item","turn":1,"type":%q,"data":%s}`, kind, data)
+}
+
+func TestFxV2Discovery(t *testing.T) {
+	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	writeSourceFile(t, filepath.Join(root, "session-a", "events.jsonl"), `{}`)
+	writeSourceFile(t, filepath.Join(root, "v2", "index.jsonl"), `{}`)
+	writeSourceFile(t, filepath.Join(root, "v2", ".hidden", "log.jsonl"), `{}`)
+	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, path, sources[0].DisplayPath)
+	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{FullSessionID: "fx:session-a", StoredFilePath: filepath.Join(root, "session-a", "events.jsonl"), RequireFreshSource: true})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, path, source.DisplayPath)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, "Hello", outcome.Results[0].Result.Messages[0].Content)
+}
+
+func TestFxV2SupersededTurn(t *testing.T) {
+	call := fxV2Item("tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
+	result := fxV2Item("tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
+	for _, repeated := range []bool{false, true} {
+		t.Run(fmt.Sprint(repeated), func(t *testing.T) {
+			lines := []string{fxV2Item("assistant", `{"text":"Kept"}`), `{"v":1,"kind":"turn_started","turn":1}`, call, result, fxV2Item("superseded", `{}`), fxV2Item("assistant", `{"text":"Stale"}`), `{"v":1,"kind":"turn_started","turn":2}`, call, result}
+			if repeated {
+				lines = append(lines, call, result)
+			}
+			path := fxV2Log(t, lines...)
+			_, messages, err := parseFxV2Session(t.Context(), path, "local")
+			require.NoError(t, err)
+			require.Len(t, messages, 2+2*fxV2BoolInt(repeated))
+			assert.Equal(t, "Kept", messages[0].Content)
+			require.Len(t, messages[0].ToolCalls, 1)
+			if repeated {
+				assert.Equal(t, "tool_result", messages[1].ToolResults[0].Source)
+			} else {
+				assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[1].ToolResults[0].Source)
+			}
+		})
+	}
+}
+
+func fxV2BoolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func TestFxV2StopAtBadLine(t *testing.T) {
+	for _, bad := range []string{`{"v":`, "{bad}\n", `{"v":3,"kind":"item"}`} {
+		t.Run(bad, func(t *testing.T) {
+			path := fxV2Log(t, fxV2Item("user", `{"text":"Before"}`))
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+			require.NoError(t, err)
+			_, err = f.WriteString(bad + "\n" + fxV2Item("user", `{"text":"After"}`))
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+			_, messages, err := parseFxV2Session(t.Context(), path, "")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+		})
+	}
+}
+
+func TestFxV2BlobsAndMovedFiles(t *testing.T) {
+	hash, mapHash, textHash := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	for _, mode := range []string{"native", "converted", "missing-map", "invalid-map", "symlink", "oversize", "missing-blob"} {
+		t.Run(mode, func(t *testing.T) {
+			ref := "result-" + hash + ".txt"
+			if mode == "converted" || mode == "missing-map" || mode == "invalid-map" {
+				ref = "old.txt"
+			}
+			body := "Full tool output"
+			path := fxV2Log(t, `{"v":1,"kind":"turn_started","turn":1}`, fxV2Item("assistant", fmt.Sprintf(`{"$blob":%q}`, textHash)), fxV2Item("tool_result", fmt.Sprintf(`{"call_id":"call","preview":"Full","stored_bytes":%d,"artifact_ref":%q}`, len(body), ref)), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash), fxV2Item("assistant", `{"text":"Later"}`))
+			dir := filepath.Join(filepath.Dir(path), "blobs")
+			writeSourceFile(t, filepath.Join(dir, textHash), `{"text":"Blob answer"}`)
+			if mode != "missing-blob" {
+				writeSourceFile(t, filepath.Join(dir, hash), body)
+			}
+			mapBody := fmt.Sprintf(`{"tool-results/old.txt":%q}`, hash)
+			if mode == "invalid-map" {
+				mapBody = `{"tool-results/old.txt":"../bad"}`
+			}
+			if mode != "missing-map" {
+				writeSourceFile(t, filepath.Join(dir, mapHash), mapBody)
+			}
+			if mode == "symlink" {
+				require.NoError(t, os.Remove(filepath.Join(dir, hash)))
+				require.NoError(t, os.Symlink(filepath.Join(dir, textHash), filepath.Join(dir, hash)))
+			}
+			if mode == "oversize" {
+				writeSourceFile(t, filepath.Join(dir, textHash), strings.Repeat(" ", maxPersistedToolResultSize+1))
+			}
+			_, messages, err := parseFxV2Session(t.Context(), path, "")
+			require.NoError(t, err)
+			if mode == "oversize" {
+				require.Len(t, messages, 2)
+			} else {
+				require.Len(t, messages, 3)
+				assert.Equal(t, "Blob answer", messages[0].Content)
+			}
+			result := messages[len(messages)-2].ToolResults[0]
+			var output string
+			require.NoError(t, json.Unmarshal([]byte(result.ContentRaw), &output))
+			if mode == "native" || mode == "converted" || mode == "oversize" {
+				assert.Equal(t, body, output)
+			} else {
+				assert.Equal(t, "Full", output)
+			}
+			assert.Equal(t, "Later", messages[len(messages)-1].Content)
+			if mode == "converted" {
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				size, err := fxV2SourceSize(t.Context(), path, info.Size())
+				require.NoError(t, err)
+				assert.Equal(t, info.Size()+int64(len(mapBody)+len(body)+len(`{"text":"Blob answer"}`)), size)
+			}
+		})
+	}
+}
+
+func TestFxV2MetadataAndInterruption(t *testing.T) {
+	path := fxV2Log(t, `{"v":1,"kind":"set","key":"title","value":"New title"}`, `{"v":1,"kind":"set","key":"workspace","value":"/example/new"}`, `{"v":1,"kind":"session_created","role":"child","parent":"parent"}`, fxV2Item("tool_running", `{}`), fxV2Item("interruption", `{"partial_text":"Partial"}`), fxV2Item("turn_end", `{}`), `{"v":1,"kind":"compacted","data":{"summary":"Summary"}}`)
+	session, messages, err := parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Partial", messages[0].Content)
+	assert.True(t, messages[1].IsCompactBoundary)
+	assert.Equal(t, "New title", session.SessionName)
+	assert.Equal(t, "fx:parent", session.ParentSessionID)
+	assert.Equal(t, RelSubagent, session.RelationshipType)
+	assert.Empty(t, session.UsageEvents)
+}
+
+func TestFxV2Fixture(t *testing.T) {
+	for _, id := range []string{"parent-v2", "child-v2"} {
+		t.Run(id, func(t *testing.T) {
+			session, messages, err := parseFxV2Session(t.Context(), filepath.Join("testdata", "fx", "v2", id, "log.jsonl"), "local")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			require.Len(t, messages, 3)
+			assert.Equal(t, "Project summary", session.SessionName)
+			assert.Equal(t, "/example/project", session.Cwd)
+			assert.Equal(t, "Summarize this project", messages[0].Content)
+			require.Len(t, messages[1].ToolCalls, 1)
+			require.Len(t, messages[2].ToolResults, 1)
+			assert.Equal(t, `"Project documentation"`, messages[2].ToolResults[0].ContentRaw)
+			assert.Empty(t, session.UsageEvents)
+			if id == "child-v2" {
+				assert.Equal(t, "fx:parent-v2", session.ParentSessionID)
+			}
+		})
+	}
+}

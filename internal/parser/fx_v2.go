@@ -1,0 +1,257 @@
+package parser
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tidwall/gjson"
+)
+
+type fxV2Frame struct {
+	Version   int            `json:"v"`
+	Timestamp int64          `json:"ts"`
+	Kind      string         `json:"kind"`
+	ID        string         `json:"id"`
+	Workspace string         `json:"workspace"`
+	Role      string         `json:"role"`
+	Parent    string         `json:"parent"`
+	Type      string         `json:"type"`
+	Key       string         `json:"key"`
+	Data      jsontext.Value `json:"data"`
+	Value     jsontext.Value `json:"value"`
+}
+
+// fxV2Scan shares replay's stop rule with the map pre-scan and admission sizing.
+func fxV2Scan(ctx context.Context, path string, visit func(*fxV2Frame)) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	reader := newLineReaderContext(ctx, f, maxLineSize)
+	defer releaseLineReader(reader)
+	for {
+		line, ok := reader.nextBytes()
+		if !ok || reader.SkippedLines() > 0 {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var frame fxV2Frame
+		if json.Unmarshal(line, &frame) != nil || frame.Version < 1 || frame.Version > 2 {
+			break
+		}
+		visit(&frame)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return reader.Err()
+}
+
+func fxV2HashValid(hash string) bool {
+	if len(hash) != 64 {
+		return false
+	}
+	for _, c := range hash {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func fxV2Data(dir string, data jsontext.Value) jsontext.Value {
+	hash := gjson.GetBytes(data, "$blob").Str
+	if hash == "" {
+		return data
+	}
+	if !fxV2HashValid(hash) {
+		return nil
+	}
+	body, ok := fxReadRegularFile(filepath.Join(dir, "blobs"), hash)
+	if !ok || len(body) > maxPersistedToolResultSize || !jsontext.Value(body).IsValid() {
+		return nil
+	}
+	return body
+}
+
+func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, string, error) {
+	var hash string
+	err := fxV2Scan(ctx, path, func(frame *fxV2Frame) {
+		if frame.Kind == "set" && frame.Key == "moved_files" {
+			hash = gjson.GetBytes(frame.Value, "map").Str
+		}
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if !fxV2HashValid(hash) {
+		return nil, "", nil
+	}
+	body, ok := fxReadRegularFile(filepath.Join(filepath.Dir(path), "blobs"), hash)
+	var moved map[string]string
+	if ok && len(body) <= maxPersistedToolResultSize {
+		if json.Unmarshal(body, &moved) != nil {
+			moved = nil
+		}
+	}
+	for handle, value := range moved {
+		if !fxV2HashValid(value) {
+			delete(moved, handle)
+		}
+	}
+	return moved, hash, nil
+}
+
+func fxV2ArtifactHash(ref string, moved map[string]string) string {
+	if hash := moved["tool-results/"+ref]; fxV2HashValid(hash) {
+		return hash
+	}
+	if i := strings.LastIndexByte(ref, '-'); i >= 0 && len(ref)-i-1 >= 64 {
+		hash := ref[i+1 : i+65]
+		if fxV2HashValid(hash) {
+			return hash
+		}
+	}
+	return ""
+}
+
+func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession, []ParsedMessage, error) {
+	moved, _, err := fxV2MovedFiles(ctx, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir := filepath.Dir(path)
+	session := &ParsedSession{ID: "fx:" + filepath.Base(dir), Agent: AgentFx, Machine: machine, File: FileInfo{Path: path, Size: info.Size(), Mtime: info.ModTime().UnixNano()}}
+	var messages []ParsedMessage
+	cert := newFxCertifier()
+	mark, certMark := 0, 0
+	var last ParsedMessage
+	stale, created := false, false
+	fullOutput := func(result *fxToolResult, previewLen int) (string, bool) {
+		hash := fxV2ArtifactHash(result.ArtifactRef, moved)
+		if hash == "" {
+			return "", false
+		}
+		return fxFullToolOutput(filepath.Join(dir, "blobs"), hash, result.StoredBytes, previewLen)
+	}
+	err = fxV2Scan(ctx, path, func(frame *fxV2Frame) {
+		timestamp := time.UnixMilli(frame.Timestamp).UTC()
+		if session.StartedAt.IsZero() {
+			session.StartedAt = timestamp
+		}
+		if timestamp.After(session.EndedAt) {
+			session.EndedAt = timestamp
+		}
+		switch frame.Kind {
+		case "session_created":
+			created = true
+			session.Cwd = frame.Workspace
+			if frame.Role == "child" && fxSessionIDValid(frame.Parent) {
+				session.ParentSessionID, session.RelationshipType = "fx:"+frame.Parent, RelSubagent
+			}
+		case "set":
+			switch frame.Key {
+			case "title":
+				_ = json.Unmarshal(frame.Value, &session.SessionName)
+			case "workspace":
+				_ = json.Unmarshal(frame.Value, &session.Cwd)
+			}
+		case "turn_started":
+			mark, certMark, stale = len(messages), cert.mark(), false
+			// Tool calls can attach to an assistant from the previous turn. Save its
+			// slices as well as its fields so appends cannot overwrite the snapshot.
+			if mark > 0 {
+				last = messages[mark-1]
+				last.ToolCalls = append([]ParsedToolCall(nil), last.ToolCalls...)
+			}
+		case "item", "compacted":
+			if frame.Kind == "item" && frame.Type == "superseded" {
+				messages = messages[:mark]
+				if mark > 0 {
+					messages[mark-1] = last
+				}
+				cert.rollback(certMark)
+				stale = true
+				return
+			}
+			if stale && frame.Kind == "item" {
+				return
+			}
+			kind, data := frame.Type, fxV2Data(dir, frame.Data)
+			if frame.Kind == "compacted" {
+				kind = "context_checkpoint"
+			}
+			switch kind {
+			case "turn_end":
+				kind = "turn_completed"
+			case "interruption":
+				kind = "interrupted"
+			case "user", "steering", "assistant", "tool_call", "tool_result", "context_checkpoint":
+			default:
+				return
+			}
+			if len(data) == 0 {
+				return
+			}
+			raw, err := json.Marshal(map[string]jsontext.Value{kind: data})
+			if err != nil {
+				return
+			}
+			var event fxEvent
+			if json.Unmarshal(raw, &event) != nil {
+				return
+			}
+			fxAppendEvent(&messages, &event, timestamp, fullOutput)
+			cert.observe(&event)
+		}
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if !created {
+		return nil, nil, nil
+	}
+	session.Project = ExtractProjectFromCwdWithBranchContext(ctx, session.Cwd, "")
+	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
+		return nil, nil, err
+	}
+	return session, messages, nil
+}
+
+func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error) {
+	moved, mapHash, err := fxV2MovedFiles(ctx, path)
+	if err != nil {
+		return 0, err
+	}
+	dir := filepath.Join(filepath.Dir(path), "blobs")
+	add := func(hash string) {
+		if !fxV2HashValid(hash) {
+			return
+		}
+		if info, err := os.Lstat(filepath.Join(dir, hash)); err == nil && info.Mode().IsRegular() {
+			size += min(info.Size(), int64(maxPersistedToolResultSize))
+		}
+	}
+	add(mapHash)
+	err = fxV2Scan(ctx, path, func(frame *fxV2Frame) {
+		if frame.Kind != "item" && frame.Kind != "compacted" {
+			return
+		}
+		add(gjson.GetBytes(frame.Data, "$blob").Str)
+		data := fxV2Data(filepath.Dir(path), frame.Data)
+		add(fxV2ArtifactHash(gjson.GetBytes(data, "artifact_ref").Str, moved))
+	})
+	return size, err
+}

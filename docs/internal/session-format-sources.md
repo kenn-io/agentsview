@@ -7416,6 +7416,24 @@ schemas keep their existing ordering behavior.
   allows 1 to 255 ASCII letters, digits, dots, underscores, or hyphens in
   session and parent IDs, excluding `.` and `..` and the reserved `v2` name in
   any case.
+- **V2:** fx 0.0.15 writes `v2/<id>/log.jsonl` with version 1 or 2 line
+  envelopes. The [adapter](https://github.com/vercel-labs/fx/blob/7f2383af70984197ac29f6f5ab3240efc25f8e1c/src/core/session/session_adapter.zig)
+  maps items to the legacy event payloads, renaming `turn_completed` to
+  `turn_end` and `interrupted` to `interruption`. Session creation and settings
+  supply workspace, title, and parent links. `$blob` payloads and result
+  artifact hashes name files in `blobs/`; converted handles resolve through
+  the `moved_files` map, which can follow the result lines. Readers use the
+  same regular-file checks and size cap as legacy results. Missing bodies
+  retain previews or skip blob-only items. V2 takes precedence over a legacy
+  source with the same ID. Finished items in open turns remain visible, and
+  superseded turns are rolled back. Running placeholders are ignored.
+  Parsing stops at the first invalid line or unsupported version. Unlike
+  fx replay, AgentsView does not validate CRC32C or sequence numbers, so
+  valid hand-edited lines and sequence gaps are imported. The tagged adapter
+  writes no usage settings; v2 token totals remain unknown. Blobs precede
+  their referring lines, so log fingerprints cover changes. Reverified
+  against tag v0.0.15 on 2026-12-16.
+
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/vercel-labs/fx.git` at
   `b9ca60d0102cf84cea061456c41206f66149b311`. Reverified 2026-10-13. Fixtures
