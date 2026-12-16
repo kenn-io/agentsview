@@ -99,25 +99,33 @@ function forgetLegacySelection(): void {
   }
 }
 
-/** Run before importing stores that capture the current server at startup. */
+/** Use the local archive for this page only, ignoring even a stale origin. */
+export function useLocalArchiveOnce(): void {
+  desktopSelection = { serverUrl: "", token: "" };
+}
+
+/** A failed read must stop startup. Only a missing file permits migration. */
 export async function restoreDesktopRemoteSelection(): Promise<void> {
   desktopSelection = null;
   const host = desktopSettings();
   if (!host) return;
+  desktopSelection = await host.invoke<RemoteSelection | null>("read_remote_selection");
+  if (desktopSelection) {
+    forgetLegacySelection();
+    return;
+  }
+
+  // If migration cannot be saved, keep using this origin's existing choice.
   try {
-    desktopSelection = await host.invoke<RemoteSelection | null>("read_remote_selection");
-    if (!desktopSelection) {
-      // Migrate only this origin, and only if both legacy keys can be read.
-      const serverUrl = localStorage.getItem(SERVER_URL_KEY);
-      if (!serverUrl) return;
-      const token = localStorage.getItem(authTokenKey(serverUrl)) ?? "";
-      const selection = { serverUrl, token };
-      await host.invoke("persist_remote_selection", { selection });
-      desktopSelection = selection;
-    }
+    const serverUrl = localStorage.getItem(SERVER_URL_KEY);
+    if (!serverUrl) return;
+    const token = localStorage.getItem(authTokenKey(serverUrl)) ?? "";
+    const selection = { serverUrl, token };
+    await host.invoke("persist_remote_selection", { selection });
+    desktopSelection = selection;
     forgetLegacySelection();
   } catch (error) {
-    console.warn("Could not restore the desktop remote server:", error);
+    console.warn("Could not migrate the desktop remote server:", error);
   }
 }
 

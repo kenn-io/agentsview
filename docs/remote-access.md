@@ -906,6 +906,11 @@ current address and port. If the port has changed, connect once more. Browsers
 and older desktop builds keep the choice per site. The CLI's default remote
 target is independent of this setting.
 
+If Desktop can't read the saved connection, it waits before opening an archive.
+Choose **Retry** to read the settings again or **Use local archive this time**
+to open the local archive without changing the saved connection. The next page
+load tries the saved connection again.
+
 ![Settings remote access](/docs/assets/generated/screenshots/settings-remote.png)
 
 Auth changes take effect as soon as you flip the toggle.

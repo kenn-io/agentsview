@@ -114,7 +114,7 @@ it("does not overwrite an unreadable record or forget a failed migration", async
   localStorage.setItem(SERVER_URL_KEY, remote.serverUrl);
   localStorage.setItem(remoteKey, remote.token);
   invoke.mockRejectedValueOnce(new Error("invalid JSON"));
-  await restore();
+  await expect(restore()).rejects.toThrow("invalid JSON");
   expect(invoke).toHaveBeenCalledOnce();
   invoke.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("disk full"));
   await restore();

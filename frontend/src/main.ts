@@ -1,4 +1,4 @@
-import { mount } from "svelte";
+import { mount, unmount } from "svelte";
 import "./fonts.css";
 import "@kenn-io/kit-ui/theme.css";
 // kit-ui's named themes. Inert until <html> carries data-kit-theme, which
@@ -19,12 +19,32 @@ if (!target) {
   throw new Error("Root element 'app' not found. Cannot mount application.");
 }
 
-// Some stores capture their initial server when the module loads.
-await Promise.all([restoreDesktopRemoteSelection(), restoreDesktopPreferences()]);
+async function chooseArchive(target: HTMLElement): Promise<void> {
+  try {
+    await restoreDesktopRemoteSelection();
+  } catch {
+    const { default: Recovery } = await import("./RemoteRecovery.svelte");
+    await new Promise<void>((resolve) => {
+      const recovery = mount(Recovery, {
+        target,
+        props: {
+          onready: () => {
+            void unmount(recovery);
+            resolve();
+          },
+        },
+      });
+    });
+  }
+}
+
+// Some stores capture their initial server when the module loads. Don't even
+// import them until the saved choice is known or the user chooses local.
+initI18n();
+await Promise.all([chooseArchive(target), restoreDesktopPreferences()]);
 const { default: App } = await import("./App.svelte");
 
 installPerfFetchInstrumentation();
-initI18n();
 
 const hostThemeChoice = (
   globalThis as typeof globalThis & {
