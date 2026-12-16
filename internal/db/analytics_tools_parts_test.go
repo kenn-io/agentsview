@@ -88,6 +88,52 @@ func TestToolsAndSignalsSkipBusyWriter(t *testing.T) {
 	}
 }
 
+func TestToolsPartsReuseCleanSessionsWithBusyWriter(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		insertSession(t, d, id, "project")
+		msg := asstMsgAt(id, 0, "call", "2025-03-10T12:00:00Z")
+		msg.ToolCalls = []ToolCall{{SessionID: id, ToolName: "Read", Category: "Read"}}
+		insertMessages(t, d, msg)
+	}
+	f := AnalyticsFilter{Timezone: "UTC"}
+	_, err := d.analyticsTools(ctx, f)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET tool_name='Write' WHERE session_id='a'`)
+	require.NoError(t, err)
+	identity, err := d.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	oldWait := cacheWriteWait
+	cacheWriteWait = 50 * time.Millisecond
+	t.Cleanup(func() { cacheWriteWait = oldWait })
+	var reads [][]string
+	reset := setToolsPartsReadObserver(func(ids []string) { reads = append(reads, append([]string(nil), ids...)) })
+	defer reset()
+	d.mu.Lock()
+	got, handled, err := d.toolsFromParts(ctx, identity, f)
+	d.mu.Unlock()
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Equal(t, [][]string{{"a"}}, reads)
+	rows, err := d.analyticsToolRows(ctx, f)
+	require.NoError(t, err)
+	require.Equal(t, BuildToolsAnalytics(rows), got)
+	key, err := json.Marshal(f, json.Deterministic(true))
+	require.NoError(t, err)
+	slot := "tools-parts|" + TrendsTimezoneKey(f) + "|" + string(key)
+	parts := kept.LoadParts[[]ToolAnalyticsRow](&d.trendsDisk, slot, fmt.Sprintf("%s|%d|%d", identity, toolsPartsVersion, CurrentQualitySignalVersion))
+	require.NotContains(t, parts, "a")
+	require.Contains(t, parts, "b")
+	reads = nil
+	got, handled, err = d.toolsFromParts(ctx, identity, f)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Equal(t, [][]string{{"a"}}, reads)
+	require.Equal(t, BuildToolsAnalytics(rows), got)
+}
+
 func TestToolsPartsRejectOldQualityVersion(t *testing.T) {
 	for _, version := range []string{"2", fmt.Sprintf("%d|%d", toolsPartsVersion, CurrentQualitySignalVersion-1)} {
 		t.Run(version, func(t *testing.T) {
