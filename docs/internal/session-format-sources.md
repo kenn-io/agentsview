@@ -7427,13 +7427,18 @@ schemas keep their existing ordering behavior.
   retain previews or skip blob-only items. V2 takes precedence over a legacy
   source with the same ID. Finished items in open turns remain visible, and
   superseded turns are rolled back. Running placeholders are ignored.
-  Parsing stops at the first invalid line or unsupported version. Unlike
+  Complete invalid or oversized lines and unsupported versions reject the parse.
+  An unterminated invalid final line is ignored as a torn write. Unlike
   fx replay, AgentsView does not validate CRC32C or sequence numbers, so
-  valid hand-edited lines and sequence gaps are imported. The tagged adapter
-  writes no usage settings; v2 token totals remain unknown. Blobs precede
+  valid hand-edited lines and sequence gaps are imported. fx 0.0.20 writes cumulative `set usage` totals; the newest value becomes
+  one usage event dated at session end, using the legacy token mapping.
+  Without a usage setting, the reader uses the legacy sibling folder's
+  `usage-v2.json` when present. fx 0.0.15 writes no usage settings.
+  `turn_yielded` and `turn_continued` are unhandled; upgrade restarts can
+  duplicate messages when a continued turn repeats a yielded prompt. Blobs precede
   their referring lines, so log fingerprints cover changes. Reverified
-  against tag v0.0.15 on 2026-12-16.
-
+  against tag v0.0.15 on 2026-12-16. Usage and continuation markers verified
+  against [v0.0.20](https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/session/session_adapter.zig).
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/vercel-labs/fx.git` at
   `b9ca60d0102cf84cea061456c41206f66149b311`. Reverified 2026-10-13. Fixtures

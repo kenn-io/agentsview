@@ -397,12 +397,7 @@ func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) []Pa
 			return skip("duplicate model entry")
 		}
 		seen[model.Model] = true
-		event := ParsedUsageEvent{
-			SessionID: sessionID, Source: "session", Model: model.Model,
-			DedupKey: "session:" + sessionID + "|" + model.Model, OccurredAt: occurredAt,
-			InputTokens: max(0, int(model.Input)-int(model.CacheRead)-int(model.CacheWrite)), OutputTokens: int(model.Output),
-			CacheReadInputTokens: int(model.CacheRead), CacheCreationInputTokens: int(model.CacheWrite), ReasoningTokens: int(model.Reasoning),
-		}
+		event := fxUsageEvent(model, sessionID, occurredAt)
 		// fx reports a cost only once every billable request has its gateway
 		// record ("complete"); earlier totals can be missing charges.
 		if usage.Snapshot.Billing == "complete" && model.TotalCost != nil && *model.TotalCost >= 0 {
@@ -415,6 +410,16 @@ func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) []Pa
 		events = append(events, event)
 	}
 	return events
+}
+
+// fxUsageEvent maps fx cumulative totals to the shared usage fields.
+func fxUsageEvent(model *fxUsageModel, sessionID, occurredAt string) ParsedUsageEvent {
+	return ParsedUsageEvent{
+		SessionID: sessionID, Source: "session", Model: model.Model,
+		DedupKey: "session:" + sessionID + "|" + model.Model, OccurredAt: occurredAt,
+		InputTokens: max(0, int(model.Input)-int(model.CacheRead)-int(model.CacheWrite)), OutputTokens: int(model.Output),
+		CacheReadInputTokens: int(model.CacheRead), CacheCreationInputTokens: int(model.CacheWrite), ReasoningTokens: int(model.Reasoning),
+	}
 }
 
 // fxReadRegularFile reads the regular file name inside the real directory dir

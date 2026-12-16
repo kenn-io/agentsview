@@ -876,7 +876,7 @@ keeps the default directories.
 | OpenHands CLI         | `~/.openhands/conversations/`                                                                                                                                    | Per-conversation `base_state.json` + `events/*.json`                                                                                                          |
 | Omnigent              | `~/.omnigent/`                                                                                                                                                   | SQLite `chat.db`, one session per conversation                                                                                                                |
 | Pi                    | `~/.pi/agent/sessions/`                                                                                                                                          | JSONL per session                                                                                                                                             |
-| fx                    | `~/.fx/sessions/`                                                                                                                                                | `v2/<id>/log.jsonl`, or schema 4 folders with `events.jsonl`, `session.json`, and optional `usage-v2.json`                                                                           |
+| fx                    | `~/.fx/sessions/`                                                                                                                                                | `v2/<id>/log.jsonl`, or schema 4 folders with `events.jsonl`, `session.json`, and optional `usage-v2.json`                                                    |
 | Tau                   | `~/.tau/sessions/`                                                                                                                                               | JSONL transcripts under `<project>/`, with metadata `index.jsonl` excluded                                                                                    |
 | Prime Agent           | `~/.prime/agent/sessions/`                                                                                                                                       | Flat Pi-family JSONL sessions                                                                                                                                 |
 | StepCode              | `~/.stepcode/agent/sessions/`                                                                                                                                    | JSONL per session                                                                                                                                             |
@@ -992,10 +992,10 @@ legacy archive with AgentsView.
 folders under `~/.fx/sessions/`. Subagent runs appear as children of their parent
 session. A converted session keeps its identity, with v2 taking precedence.
 Finished steps of an open turn appear as fx writes them; superseded turns are
-removed. V2 reads full results from content-addressed blobs and has no token
-totals because fx 0.0.15 does not write usage to its log. Legacy usage
-comes from `usage-v2.json` when present (older fx only) as cumulative totals per
-model, dated at the earlier of the session's last event and the usage file's
+removed. V2 reads full results from content-addressed blobs and uses the newest
+`set usage` totals when present. Otherwise, it reads usage from the legacy sibling
+folder. fx 0.0.15 writes no usage settings; fx 0.0.20 does. Legacy usage comes
+from `usage-v2.json` when present as cumulative totals per model, dated at the earlier of the session's last event and the usage file's
 modification time. Tool results use larger `.txt` files from `tool-results/`
 only when they are regular files with valid UTF-8 and match the saved byte count
 or reach the 16 MiB cap; other files keep the stored preview. Restoring a

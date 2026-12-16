@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +27,7 @@ type fxV2Frame struct {
 	Value     jsontext.Value `json:"value"`
 }
 
-// fxV2Scan shares replay's stop rule with the map pre-scan and admission sizing.
+// fxV2Scan rejects damaged records and tolerates a torn final write.
 func fxV2Scan(ctx context.Context, path string, visit func(*fxV2Frame)) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -37,15 +38,24 @@ func fxV2Scan(ctx context.Context, path string, visit func(*fxV2Frame)) error {
 	defer releaseLineReader(reader)
 	for {
 		line, ok := reader.nextBytes()
-		if !ok || reader.SkippedLines() > 0 {
+		if reader.SkippedLines() > 0 {
+			return fmt.Errorf("oversized fx log.jsonl frame")
+		}
+		if !ok {
 			break
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		var frame fxV2Frame
-		if json.Unmarshal(line, &frame) != nil || frame.Version < 1 || frame.Version > 2 {
-			break
+		if err := json.Unmarshal(line, &frame); err != nil {
+			if !reader.terminated && !jsontext.Value(line).IsValid(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) {
+				break
+			}
+			return fmt.Errorf("invalid fx log.jsonl frame: %w", err)
+		}
+		if frame.Version < 1 || frame.Version > 2 {
+			return fmt.Errorf("unsupported fx log.jsonl version: %d", frame.Version)
 		}
 		visit(&frame)
 	}
@@ -135,6 +145,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	dir := filepath.Dir(path)
 	session := &ParsedSession{ID: "fx:" + filepath.Base(dir), Agent: AgentFx, Machine: machine, File: FileInfo{Path: path, Size: info.Size(), Mtime: info.ModTime().UnixNano()}}
 	var messages []ParsedMessage
+	var usage jsontext.Value
 	cert := newFxCertifier()
 	mark, certMark := 0, 0
 	var last ParsedMessage
@@ -167,6 +178,8 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 				_ = json.Unmarshal(frame.Value, &session.SessionName)
 			case "workspace":
 				_ = json.Unmarshal(frame.Value, &session.Cwd)
+			case "usage":
+				usage = append(usage[:0], frame.Value...)
 			}
 		case "turn_started":
 			mark, certMark, stale = len(messages), cert.mark(), false
@@ -227,6 +240,16 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
 	}
+	if usage != nil {
+		var totals fxUsageModel
+		if json.Unmarshal(usage, &totals) == nil {
+			session.UsageEvents = []ParsedUsageEvent{fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))}
+		}
+	} else {
+		rawID := filepath.Base(dir)
+		session.UsageEvents = fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), rawID), rawID, session.ID, session.EndedAt, session.StartedAt)
+	}
+	session.TotalOutputTokens, session.HasTotalOutputTokens, _, _ = UsageEventTokenAggregate(session.UsageEvents)
 	return session, messages, nil
 }
 

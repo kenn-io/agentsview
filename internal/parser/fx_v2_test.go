@@ -77,17 +77,63 @@ func fxV2BoolInt(b bool) int {
 }
 
 func TestFxV2StopAtBadLine(t *testing.T) {
-	for _, bad := range []string{`{"v":`, "{bad}\n", `{"v":3,"kind":"item"}`} {
-		t.Run(bad, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, tail string
+		wantError  bool
+	}{
+		{"torn tail", `{"v":`, false},
+		{"complete invalid tail", "{bad}\n", true},
+		{"invalid middle", "{bad}\n" + fxV2Item("user", `{"text":"After"}`), true},
+		{"future version", `{"v":3,"kind":"item"}`, true},
+		{"zero version", `{"v":0,"kind":"item"}`, true},
+		{"oversized", strings.Repeat("x", maxLineSize+1) + "\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			path := fxV2Log(t, fxV2Item("user", `{"text":"Before"}`))
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 			require.NoError(t, err)
-			_, err = f.WriteString(bad + "\n" + fxV2Item("user", `{"text":"After"}`))
+			_, err = f.WriteString(tc.tail)
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
+			if tc.wantError {
+				require.Error(t, err)
+				return
+			}
 			require.NoError(t, err)
 			require.Len(t, messages, 1)
+		})
+	}
+}
+
+func TestFxV2Usage(t *testing.T) {
+	for _, logUsage := range []bool{false, true} {
+		t.Run(fmt.Sprint(logUsage), func(t *testing.T) {
+			lines := []string{fxV2Item("user", `{"text":"Hello"}`)}
+			if logUsage {
+				lines = append(lines, `{"v":1,"ts":2500,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":1,"ts":3000,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3,"future_field":1}}`)
+			}
+			path := fxV2Log(t, lines...)
+			root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+			writeSourceFile(t, filepath.Join(root, "session-a", "usage-v2.json"), `{"session_id":"session-a","snapshot":{"billing":"complete","models":[{"model":"example-model","input_tokens":50,"output_tokens":7,"total_cost":0.25}]}}`)
+			session, _, err := parseFxV2Session(t.Context(), path, "")
+			require.NoError(t, err)
+			require.Len(t, session.UsageEvents, 1)
+			event := session.UsageEvents[0]
+			assert.True(t, session.HasTotalOutputTokens)
+			if logUsage {
+				assert.Equal(t, 85, event.InputTokens)
+				assert.Equal(t, 20, session.TotalOutputTokens)
+				assert.Equal(t, 10, event.CacheReadInputTokens)
+				assert.Equal(t, 5, event.CacheCreationInputTokens)
+				assert.Equal(t, 3, event.ReasoningTokens)
+				assert.Equal(t, "1970-01-01T00:00:03Z", event.OccurredAt)
+				assert.Nil(t, event.Cost)
+			} else {
+				assert.Equal(t, 50, event.InputTokens)
+				assert.Equal(t, 7, session.TotalOutputTokens)
+				require.NotNil(t, event.Cost)
+			}
 		})
 	}
 }
