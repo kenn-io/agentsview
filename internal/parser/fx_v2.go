@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func fxV2Scan(ctx context.Context, path string, visit func(*fxV2Frame)) error {
 	for {
 		line, ok := reader.nextBytes()
 		if reader.SkippedLines() > 0 {
-			return fmt.Errorf("oversized fx log.jsonl frame")
+			return errors.New("oversized fx log.jsonl frame")
 		}
 		if !ok {
 			break
@@ -150,6 +151,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	previousMark, previousCertMark := 0, 0
 	var stopped []ParsedMessage
 	var stoppedCert *fxCertifier
+	var stoppedLast ParsedMessage
 	stale, created := false, false
 	fullOutput := func(result *fxToolResult, previewLen int) (string, bool) {
 		hash := fxV2ArtifactHash(result.ArtifactRef, moved)
@@ -185,6 +187,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 		case "turn_started":
 			previousMark, previousCertMark, previousLast = mark, certMark, last
 			mark, certMark, stale, stopped = len(messages), cert.mark(), false, nil
+			stoppedCert = nil
 			// Tool calls can attach to an assistant from the previous turn. Save its
 			// slices as well as its fields so appends cannot overwrite the snapshot.
 			if mark > 0 {
@@ -198,6 +201,10 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 				}
 				// Copy-format continuations replay the previous turn in full.
 				stopped, stoppedCert = append([]ParsedMessage(nil), messages[previousMark:]...), cert.clone()
+				if previousMark > 0 {
+					stoppedLast = messages[previousMark-1]
+					stoppedLast.ToolCalls = append([]ParsedToolCall(nil), stoppedLast.ToolCalls...)
+				}
 				mark, certMark, last = previousMark, previousCertMark, previousLast
 				messages = fxV2Rewind(messages, mark, last)
 				cert.rollback(certMark)
@@ -206,7 +213,10 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 			if frame.Kind == "item" && frame.Type == "superseded" {
 				messages = fxV2Rewind(messages, mark, last)
 				cert.rollback(certMark)
-				if stopped != nil {
+				if stoppedCert != nil {
+					if mark > 0 {
+						messages[mark-1] = stoppedLast
+					}
 					messages, cert = append(messages, stopped...), stoppedCert
 				}
 				stale = true
@@ -259,6 +269,8 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 		return nil, nil, err
 	}
 	rawID := filepath.Base(dir)
+	_, legacyErr := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(dir)), rawID, "usage-v2.json"))
+	session.FxMissingLegacyUsage = os.IsNotExist(legacyErr)
 	session.UsageEvents = fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), rawID), rawID, session.ID, session.EndedAt, session.StartedAt)
 	if usage != nil {
 		var totals fxUsageModel

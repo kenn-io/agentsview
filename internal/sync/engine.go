@@ -13128,6 +13128,20 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
+	if candidate.Parsed.Session.FxMissingLegacyUsage {
+		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		for _, event := range events {
+			if strings.HasSuffix(event.DedupKey, "|v2") {
+				continue
+			}
+			prepared.UsageEvents = append(prepared.UsageEvents, event)
+			prepared.Session.TotalOutputTokens += event.OutputTokens
+			prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
+		}
+	}
 	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
 		if err := e.keepGrokUsage(ctx, &prepared.PreparedSession, *missing); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -59,7 +60,7 @@ func TestFxV2SupersededTurn(t *testing.T) {
 	call := fxV2Item("tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
 	result := fxV2Item("tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
 	for _, repeated := range []bool{false, true} {
-		t.Run(fmt.Sprint(repeated), func(t *testing.T) {
+		t.Run(strconv.FormatBool(repeated), func(t *testing.T) {
 			lines := []string{fxV2Item("assistant", `{"text":"Kept"}`), `{"v":1,"kind":"turn_started","turn":1}`, call, result, fxV2Item("superseded", `{}`), fxV2Item("assistant", `{"text":"Stale"}`), `{"v":1,"kind":"turn_started","turn":2}`, call, result}
 			wantCount := 2
 			wantSource := FXCompleteFileResultSourcePrefix + "read_file"
@@ -91,7 +92,7 @@ func TestFxV2MalformedFrames(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := fxV2Log(t, fxV2Item("user", `{"text":"Before"}`))
-			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 			require.NoError(t, err)
 			_, err = f.WriteString(tc.tail)
 			require.NoError(t, err)
@@ -109,7 +110,7 @@ func TestFxV2MalformedFrames(t *testing.T) {
 
 func TestFxV2Usage(t *testing.T) {
 	for _, logUsage := range []bool{false, true} {
-		t.Run(fmt.Sprint(logUsage), func(t *testing.T) {
+		t.Run(strconv.FormatBool(logUsage), func(t *testing.T) {
 			lines := []string{fxV2Item("user", `{"text":"Hello"}`)}
 			if logUsage {
 				lines = append(lines, `{"v":1,"ts":2500,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":1,"ts":3000,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3,"future_field":1}}`)
@@ -253,7 +254,7 @@ func TestFxV2Fixture(t *testing.T) {
 
 func TestFxV2ContinuedTurn(t *testing.T) {
 	for _, extends := range []bool{false, true} {
-		t.Run(fmt.Sprint(extends), func(t *testing.T) {
+		t.Run(strconv.FormatBool(extends), func(t *testing.T) {
 			lines := []string{
 				`{"v":1,"kind":"turn_started","turn":1}`,
 				fxV2Item("user", `{"text":"Hello"}`),
@@ -278,7 +279,7 @@ func TestFxV2ContinuedTurn(t *testing.T) {
 
 func TestFxV2SupersededContinuationKeepsStoppedTurn(t *testing.T) {
 	for _, extends := range []bool{false, true} {
-		t.Run(fmt.Sprint(extends), func(t *testing.T) {
+		t.Run(strconv.FormatBool(extends), func(t *testing.T) {
 			lines := []string{
 				`{"v":1,"kind":"turn_started","turn":1}`,
 				fxV2Item("user", `{"text":"Hello"}`),
@@ -315,6 +316,24 @@ func TestFxV2SupersededContinuationKeepsStoppedTurn(t *testing.T) {
 			assert.Equal(t, 1, session.UserMessageCount)
 		})
 	}
+}
+
+func TestFxV2SupersededContinuationRestoresEarlierAssistantCalls(t *testing.T) {
+	call := fxV2Item("tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
+	result := fxV2Item("tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
+	_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t,
+		fxV2Item("assistant", `{"text":"Earlier"}`),
+		`{"v":1,"kind":"turn_started","turn":1}`, call, result,
+		`{"v":1,"kind":"turn_started","turn":2}`,
+		fxV2Item("turn_continued", `{"extends":false}`),
+		fxV2Item("superseded", `{}`),
+	), "")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	require.Len(t, messages[0].ToolCalls, 1)
+	assert.Equal(t, "read", messages[0].ToolCalls[0].ToolUseID)
+	require.Len(t, messages[1].ToolResults, 1)
+	assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[1].ToolResults[0].Source)
 }
 
 func TestFxV2LegacyUsageFreshness(t *testing.T) {
