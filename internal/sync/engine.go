@@ -13125,7 +13125,7 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
-	if candidate.Parsed.Session.FxMissingLegacyUsage {
+	if candidate.Parsed.Session.Agent == parser.AgentFx && filepath.Base(candidate.Parsed.Session.File.Path) == "log.jsonl" {
 		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err

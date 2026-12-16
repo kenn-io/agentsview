@@ -292,7 +292,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
 	}
-	session.FxMissingLegacyUsage, session.UsageEvents = true, fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)), filepath.Base(dir), session.ID, session.EndedAt, session.StartedAt)
+	session.UsageEvents = fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)), filepath.Base(dir), session.ID, session.EndedAt, session.StartedAt)
 	if usage != nil {
 		var totals fxUsageModel
 		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {

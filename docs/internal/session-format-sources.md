@@ -7453,16 +7453,14 @@ schemas keep their existing ordering behavior.
   source with the same ID. Finished items in open turns remain visible, and
   superseded turns are rolled back. Running placeholders are ignored.
   Complete invalid or oversized lines and unsupported versions reject the parse.
-  An unterminated invalid final line is ignored as a torn write. Unlike
-  fx replay, AgentsView does not validate CRC32C or sequence numbers, so
-  valid hand-edited lines and sequence gaps are imported. fx 0.0.20 writes
+  An unterminated invalid final line is ignored as a torn write. fx 0.0.20 writes
   cumulative `set usage` totals; the newest value becomes
   one usage event dated at session end, using the legacy token mapping.
   Previously archived v1 usage is retained alongside v2 usage; a v1 usage file
   left beside a converted session is imported and tracked for changes.
   Continuations retain the stopped turn once, including when a copy replaces
   it or an extending turn repeats its prompt. Blobs participate in fingerprints
-  and change notifications. Reverified against tag v0.0.15 on 2026-12-16.
+  and change notifications.
   Usage and continuation markers verified
   against [v0.0.20](https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/session/session_adapter.zig).
 - **Evidence:** `source`.

@@ -180,11 +180,15 @@ func fxCompanionTranscript(path string) (string, bool) {
 		if _, err := os.Stat(v2); err == nil {
 			return v2, true
 		}
-		fallthrough
-	case "tool-results", "session.json":
+		return filepath.Join(dir, "events.jsonl"), true
+	case "tool-results":
+		return filepath.Join(dir, "events.jsonl"), true
+	case "session.json":
 		return filepath.Join(dir, "events.jsonl"), true
 	case "owner.json":
-		return filepath.Join(filepath.Dir(dir), "events.jsonl"), filepath.Base(dir) == "subagent"
+		if filepath.Base(dir) == "subagent" {
+			return filepath.Join(filepath.Dir(dir), "events.jsonl"), true
+		}
 	}
 	return "", false
 }

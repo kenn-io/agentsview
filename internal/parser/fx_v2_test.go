@@ -37,12 +37,12 @@ func fxV2WriteLog(t *testing.T, path string, lines []string) {
 	writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
 }
 
-func fxV2Item(kind, data string) string {
-	return fmt.Sprintf(`{"v":1,"kind":"item","type":%q,"data":%s}`, kind, data)
+func fxV2Item(turn int, kind, data string) string {
+	return fmt.Sprintf(`{"v":1,"kind":"item","turn":%d,"type":%q,"data":%s}`, turn, kind, data)
 }
 
 func TestFxV2Discovery(t *testing.T) {
-	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`))
+	path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`))
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	writeSourceFile(t, filepath.Join(root, "session-a", "events.jsonl"), `{}`)
 	writeSourceFile(t, filepath.Join(root, "v2", "index.jsonl"), `{}`)
@@ -69,11 +69,11 @@ func TestFxV2Discovery(t *testing.T) {
 }
 
 func TestFxV2SupersededTurn(t *testing.T) {
-	call := fxV2Item("tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
-	result := fxV2Item("tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
+	call := fxV2Item(1, "tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
+	result := fxV2Item(1, "tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
 	for _, repeated := range []bool{false, true} {
 		t.Run(strconv.FormatBool(repeated), func(t *testing.T) {
-			lines := []string{fxV2Item("assistant", `{"text":"Kept"}`), `{"v":1,"kind":"turn_started","turn":1}`, call, result, fxV2Item("superseded", `{}`), fxV2Item("assistant", `{"text":"Stale"}`), `{"v":1,"kind":"turn_started","turn":2}`, call, result}
+			lines := []string{fxV2Item(1, "assistant", `{"text":"Kept"}`), `{"v":1,"kind":"turn_started","turn":1}`, call, result, fxV2Item(1, "superseded", `{}`), fxV2Item(1, "assistant", `{"text":"Stale"}`), `{"v":1,"kind":"turn_started","turn":2}`, call, result}
 			wantCount := 2
 			wantSource := FXCompleteFileResultSourcePrefix + "read_file"
 			if repeated {
@@ -103,7 +103,7 @@ func TestFxV2MalformedFrames(t *testing.T) {
 		{"oversized", strings.Repeat("x", maxLineSize+1) + "\n", "oversized fx log.jsonl frame", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := fxV2Log(t, fxV2Item("user", `{"text":"Before"}`))
+			path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Before"}`))
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 			require.NoError(t, err)
 			_, err = f.WriteString(tc.tail)
@@ -124,7 +124,7 @@ func TestFxV2MalformedFrames(t *testing.T) {
 }
 
 func TestFxV2Usage(t *testing.T) {
-	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":2,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3}}`)
+	path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":2,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3}}`)
 	session, _, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
 	require.Len(t, session.UsageEvents, 1)
@@ -134,16 +134,15 @@ func TestFxV2Usage(t *testing.T) {
 	assert.Equal(t, 10, event.CacheReadInputTokens)
 	assert.Equal(t, 5, event.CacheCreationInputTokens)
 	assert.Equal(t, 3, event.ReasoningTokens)
-	assert.True(t, session.FxMissingLegacyUsage)
 
-	path = fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"output_tokens":3}}`, `{"v":1,"kind":"set","key":"usage","value":null}`)
+	path = fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"output_tokens":3}}`, `{"v":1,"kind":"set","key":"usage","value":null}`)
 	session, _, err = parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
 	assert.Empty(t, session.UsageEvents)
 	assert.False(t, session.HasTotalOutputTokens)
 	for _, value := range []string{`null`, `{}`, `[]`} {
 		t.Run(value, func(t *testing.T) {
-			path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"usage","value":%s}`, value))
+			path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"usage","value":%s}`, value))
 			session, messages, err := parseFxV2Session(t.Context(), path, "local")
 			require.NoError(t, err)
 			assert.Len(t, messages, 1)
@@ -157,7 +156,7 @@ func TestFxV2LargeMessageBlob(t *testing.T) {
 	for _, role := range []string{"user", "assistant"} {
 		t.Run(role, func(t *testing.T) {
 			hash := strings.Repeat("a", 64)
-			path := fxV2Log(t, fxV2Item(role, fmt.Sprintf(`{"$blob":%q}`, hash)), fxV2Item("assistant", `{"text":"Reply"}`))
+			path := fxV2Log(t, fxV2Item(1, role, fmt.Sprintf(`{"$blob":%q}`, hash)), fxV2Item(1, "assistant", `{"text":"Reply"}`))
 			body := strings.Repeat("x", maxPersistedToolResultSize+1)
 			writeSourceFile(t, filepath.Join(filepath.Dir(path), "blobs", hash), `{"text":"`+body+`"}`)
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
@@ -169,7 +168,7 @@ func TestFxV2LargeMessageBlob(t *testing.T) {
 }
 
 func TestFxV2UsageModel(t *testing.T) {
-	path := fxV2Log(t, fxV2Item("assistant", `{"text":"First","provider_replay":{"source":{"model":"first"}}}`), fxV2Item("assistant", `{"text":"Last","provider_replay":{"source":{"model":"last"}}}`), `{"v":1,"kind":"set","key":"usage","value":{"output_tokens":3}}`)
+	path := fxV2Log(t, fxV2Item(1, "assistant", `{"text":"First","provider_replay":{"source":{"model":"first"}}}`), fxV2Item(1, "assistant", `{"text":"Last","provider_replay":{"source":{"model":"last"}}}`), `{"v":1,"kind":"set","key":"usage","value":{"output_tokens":3}}`)
 	session, _, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
 	require.Len(t, session.UsageEvents, 1)
@@ -185,7 +184,7 @@ func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 				ref = "old.txt"
 			}
 			body := "Full tool output"
-			path := fxV2Log(t, `{"v":1,"kind":"turn_started","turn":1}`, fxV2Item("tool_result", fmt.Sprintf(`{"call_id":"call","preview":"Full","stored_bytes":%d,"artifact_ref":%q}`, len(body), ref)), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash), fxV2Item("assistant", `{"text":"Later"}`))
+			path := fxV2Log(t, `{"v":1,"kind":"turn_started","turn":1}`, fxV2Item(1, "tool_result", fmt.Sprintf(`{"call_id":"call","preview":"Full","stored_bytes":%d,"artifact_ref":%q}`, len(body), ref)), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash), fxV2Item(1, "assistant", `{"text":"Later"}`))
 			dir := filepath.Join(filepath.Dir(path), "blobs")
 			if mode != "missing-blob" {
 				writeSourceFile(t, filepath.Join(dir, hash), body)
@@ -214,7 +213,7 @@ func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 }
 
 func TestFxV2MetadataAndInterruption(t *testing.T) {
-	path := fxV2Log(t, `{"v":1,"kind":"set","key":"title","value":"New title"}`, `{"v":1,"kind":"set","key":"workspace","value":"/example/new"}`, fxV2Item("interruption", `{"partial_text":"Partial"}`))
+	path := fxV2Log(t, `{"v":1,"kind":"set","key":"title","value":"New title"}`, `{"v":1,"kind":"set","key":"workspace","value":"/example/new"}`, fxV2Item(1, "interruption", `{"partial_text":"Partial"}`))
 	session, messages, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
@@ -230,9 +229,9 @@ func TestFxV2CompactionSummary(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := fxV2Log(t,
-				fxV2Item("user", `{"text":"Before"}`),
+				fxV2Item(1, "user", `{"text":"Before"}`),
 				fmt.Sprintf(`{"v":1,"kind":"compacted","data":{"summary":%s}}`, summary),
-				fxV2Item("user", `{"text":"After"}`),
+				fxV2Item(1, "user", `{"text":"After"}`),
 			)
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
 			require.NoError(t, err)
@@ -249,11 +248,11 @@ func TestFxV2CompactionSummary(t *testing.T) {
 func TestFxV2CompactionSurvivesSupersededTurn(t *testing.T) {
 	path := fxV2Log(t,
 		`{"v":1,"kind":"turn_started","turn":1}`,
-		fxV2Item("user", `{"text":"Discarded"}`),
+		fxV2Item(1, "user", `{"text":"Discarded"}`),
 		`{"v":1,"kind":"compacted","data":{"summary":"Kept summary"}}`,
-		fxV2Item("superseded", `{}`),
+		fxV2Item(1, "superseded", `{}`),
 		`{"v":1,"kind":"turn_started","turn":2}`,
-		fxV2Item("user", `{"text":"Replacement"}`),
+		fxV2Item(2, "user", `{"text":"Replacement"}`),
 	)
 	_, messages, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
@@ -281,7 +280,7 @@ func TestFxV2Fixture(t *testing.T) {
 
 func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
 	hash := strings.Repeat("a", 64)
-	path := fxV2Log(t, fxV2Item("assistant", fmt.Sprintf(`{"$blob":%q}`, hash)))
+	path := fxV2Log(t, fxV2Item(1, "assistant", fmt.Sprintf(`{"$blob":%q}`, hash)))
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	companion := filepath.Join(filepath.Dir(path), "blobs", hash)
 	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
@@ -318,7 +317,7 @@ func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
 }
 
 func TestFxV2LegacyUsageRefresh(t *testing.T) {
-	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`))
+	path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`))
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	usage := filepath.Join(root, "session-a", "usage-v2.json")
 	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
@@ -347,16 +346,16 @@ func TestFxV2LegacyUsageRefresh(t *testing.T) {
 }
 
 func TestFxV2ContinuedTurns(t *testing.T) {
-	call := fxV2Item("tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
-	result := fxV2Item("tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
-	user := fxV2Item("user", `{"text":"Hello"}`)
-	first := fxV2Item("assistant", `{"text":"First"}`)
-	second := fxV2Item("assistant", `{"text":"Second"}`)
-	yielded := fxV2Item("turn_yielded", `{}`)
+	call := fxV2Item(1, "tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
+	result := fxV2Item(1, "tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
+	user := fxV2Item(1, "user", `{"text":"Hello"}`)
+	first := fxV2Item(1, "assistant", `{"text":"First"}`)
+	second := fxV2Item(1, "assistant", `{"text":"Second"}`)
+	yielded := fxV2Item(1, "turn_yielded", `{}`)
 	start1, start2, start3 := `{"v":1,"kind":"turn_started","turn":1}`, `{"v":1,"kind":"turn_started","turn":2}`, `{"v":1,"kind":"turn_started","turn":3}`
-	copyTurn := fxV2Item("turn_continued", `{}`)
-	extend := fxV2Item("turn_continued", `{"extends":true}`)
-	same := fxV2Item("assistant", `{"text":"Same"}`)
+	copyTurn := fxV2Item(1, "turn_continued", `{}`)
+	extend := fxV2Item(1, "turn_continued", `{"extends":true}`)
+	same := fxV2Item(1, "assistant", `{"text":"Same"}`)
 	for _, tc := range []struct {
 		name  string
 		lines []string
@@ -364,12 +363,20 @@ func TestFxV2ContinuedTurns(t *testing.T) {
 		tools bool
 	}{
 		{"copy", []string{start1, user, first, yielded, start2, copyTurn, user, first, second}, []string{"Hello", "First", "Second"}, false},
-		{"extended identical reply", []string{start1, user, same, yielded, start2, extend, user, same, fxV2Item("user", `{"text":"Next"}`)}, []string{"Hello", "Same", "Same", "Next"}, false},
+		{"extended identical reply", []string{start1, user, same, yielded, start2, extend, user, same, fxV2Item(1, "user", `{"text":"Next"}`)}, []string{"Hello", "Same", "Same", "Next"}, false},
 		{"incomplete copy", []string{start1, user, first, second, yielded, start2, copyTurn, user, first}, []string{"Hello", "First", "Second"}, false},
-		{"mismatch", []string{start1, user, first, yielded, start2, copyTurn, user, fxV2Item("assistant", `{"text":"Different"}`)}, []string{"Hello", "First", "Different"}, false},
+		{"mismatch", []string{start1, user, first, yielded, start2, copyTurn, user, fxV2Item(1, "assistant", `{"text":"Different"}`)}, []string{"Hello", "First", "Different"}, false},
 		{"copy after extended turn", []string{start1, user, call, result, yielded, start2, extend, user, first, yielded, start3, copyTurn, user, call, result, first, second}, []string{"Hello", "", "", "First", "Second"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			turn := 1
+			for i, line := range tc.lines {
+				if strings.Contains(line, `"kind":"turn_started"`) {
+					turn = int(gjson.Get(line, "turn").Int())
+				} else {
+					tc.lines[i] = strings.Replace(line, `"turn":1,`, fmt.Sprintf(`"turn":%d,`, turn), 1)
+				}
+			}
 			session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, tc.lines...), "")
 			require.NoError(t, err)
 			require.Len(t, messages, len(tc.want))
