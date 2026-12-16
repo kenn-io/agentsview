@@ -1,11 +1,40 @@
 package mcp
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func FuzzFitText(f *testing.F) {
+	f.Add("")
+	f.Add("aé界\U0001d11ee\u0301")
+	f.Add("<&>\"\\\n\t\x00\u2028\u2029")
+	f.Fuzz(func(t *testing.T, text string) {
+		if len(text) > 64 || !utf8.ValidString(text) {
+			t.Skip()
+		}
+		encode := func(s string) any {
+			return messageOut{Role: "assistant", Content: s, HasToolUse: true,
+				Truncated: true, FullLength: 100, BodyCursor: "cursor"}
+		}
+		// Measure every prefix with encoding/json's wire escaping. One byte
+		// below each exact fit, the previous rune boundary must win.
+		previous := ""
+		for end := range text + "\x00" {
+			prefix := text[:end]
+			wire, err := json.Marshal(encode(prefix))
+			require.NoError(t, err)
+			assert.Equal(t, prefix, fitText(text, len(wire), encode))
+			assert.Equal(t, previous, fitText(text, len(wire)-1, encode))
+			previous = prefix
+		}
+	})
+}
 
 func TestTruncate(t *testing.T) {
 	t.Parallel()
