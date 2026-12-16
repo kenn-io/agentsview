@@ -166,9 +166,11 @@ func detectOpeners() []Opener {
 // macOS ships xed even when Xcode is not installed.
 var openerAppIDs = map[string]string{"xcode": "com.apple.dt.Xcode"}
 
-var macOSScript = "/usr/bin/osascript"
-var macOSOpen = "/usr/bin/open"
-var macOSXed = "/usr/bin/xed"
+var (
+	macOSScript = "/usr/bin/osascript"
+	macOSOpen   = "/usr/bin/open"
+	macOSXed    = "/usr/bin/xed"
+)
 
 func resolveAppID(id string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
