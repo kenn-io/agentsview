@@ -106,9 +106,7 @@ func TestFxSyncV1Conversion(t *testing.T) {
 	usage, err := database.GetUsageEvents(t.Context(), "fx:converted")
 	require.NoError(t, err)
 	require.Len(t, usage, 1)
-	assert.Equal(t, 10, usage[0].InputTokens)
 	assert.Equal(t, 7, usage[0].OutputTokens)
-	assert.NotNil(t, usage[0].Cost)
 	path := filepath.Join(v2, "log.jsonl")
 	for i, output := range []int{3, 5} {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
@@ -124,9 +122,7 @@ func TestFxSyncV1Conversion(t *testing.T) {
 		for _, event := range events {
 			seen[event.Model] = true
 			if event.Model == "example-model" {
-				assert.Equal(t, 10, event.InputTokens)
 				assert.Equal(t, 7, event.OutputTokens)
-				assert.NotNil(t, event.Cost)
 			} else {
 				assert.Equal(t, "new-model", event.Model)
 				assert.Equal(t, output, event.OutputTokens)

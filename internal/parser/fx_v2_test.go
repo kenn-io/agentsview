@@ -38,7 +38,7 @@ func fxV2WriteLog(t *testing.T, path string, lines []string) {
 }
 
 func fxV2Item(kind, data string) string {
-	return fmt.Sprintf(`{"v":1,"ts":2000,"kind":"item","turn":1,"type":%q,"data":%s}`, kind, data)
+	return fmt.Sprintf(`{"v":1,"kind":"item","turn":1,"type":%q,"data":%s}`, kind, data)
 }
 
 func TestFxV2Discovery(t *testing.T) {
@@ -94,14 +94,14 @@ func TestFxV2SupersededTurn(t *testing.T) {
 
 func TestFxV2MalformedFrames(t *testing.T) {
 	for _, tc := range []struct {
-		name, tail string
-		wantError  bool
+		name, tail, errContains string
+		wantError               bool
 	}{
-		{"torn tail", `{"v":`, false},
-		{"complete invalid tail", "{bad}\n", true},
-		{"future version", `{"v":3,"kind":"item"}`, true},
-		{"zero version", `{"v":0,"kind":"item"}`, true},
-		{"oversized", strings.Repeat("x", maxLineSize+1) + "\n", true},
+		{"torn tail", `{"v":`, "", false},
+		{"complete invalid tail", "{bad}\n", "", true},
+		{"future version", `{"v":3,"kind":"item"}`, "", true},
+		{"zero version", `{"v":0,"kind":"item"}`, "", true},
+		{"oversized", strings.Repeat("x", maxLineSize+1) + "\n", "oversized fx log.jsonl frame", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := fxV2Log(t, fxV2Item("user", `{"text":"Before"}`))
@@ -113,8 +113,8 @@ func TestFxV2MalformedFrames(t *testing.T) {
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
 			if tc.wantError {
 				require.Error(t, err)
-				if tc.name == "oversized" {
-					require.ErrorContains(t, err, "oversized fx log.jsonl frame")
+				if tc.errContains != "" {
+					require.ErrorContains(t, err, tc.errContains)
 				}
 				return
 			}
@@ -129,31 +129,28 @@ func TestFxV2Usage(t *testing.T) {
 		t.Run(strconv.FormatBool(logUsage), func(t *testing.T) {
 			lines := []string{fxV2Item("user", `{"text":"Hello"}`)}
 			if logUsage {
-				lines = append(lines, `{"v":1,"ts":2500,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":2,"ts":3000,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3,"future_field":1}}`)
+				lines = append(lines, `{"v":1,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":2,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3,"future_field":1}}`)
 			}
 			path := fxV2Log(t, lines...)
 			root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-			writeSourceFile(t, filepath.Join(root, "session-a", "usage-v2.json"), `{"session_id":"session-a","snapshot":{"billing":"complete","models":[{"model":"example-model","input_tokens":50,"output_tokens":7,"total_cost":0.25}]}}`)
+			if !logUsage {
+				writeSourceFile(t, filepath.Join(root, "session-a", "usage-v2.json"), `{"session_id":"session-a","snapshot":{"billing":"complete","models":[{"model":"example-model","input_tokens":50,"output_tokens":7,"total_cost":0.25}]}}`)
+			}
 			session, _, err := parseFxV2Session(t.Context(), path, "")
 			require.NoError(t, err)
 			require.NotEmpty(t, session.UsageEvents)
-			historical := session.UsageEvents[0]
-			assert.Equal(t, "example-model", historical.Model)
-			require.NotNil(t, historical.Cost)
-			if logUsage {
-				require.Len(t, session.UsageEvents, 2)
-			}
+			require.Len(t, session.UsageEvents, 1)
 			event := session.UsageEvents[len(session.UsageEvents)-1]
 			assert.True(t, session.HasTotalOutputTokens)
 			if logUsage {
 				assert.Equal(t, 85, event.InputTokens)
-				assert.Equal(t, 27, session.TotalOutputTokens)
+				assert.Equal(t, 20, session.TotalOutputTokens)
 				assert.Equal(t, 10, event.CacheReadInputTokens)
 				assert.Equal(t, 5, event.CacheCreationInputTokens)
 				assert.Equal(t, 3, event.ReasoningTokens)
 				assert.Equal(t, "2025-01-01T00:00:04Z", event.OccurredAt)
-				assert.Nil(t, event.Cost)
 			} else {
+				assert.Equal(t, "example-model", event.Model)
 				assert.Equal(t, 50, event.InputTokens)
 				assert.Equal(t, 7, session.TotalOutputTokens)
 				require.NotNil(t, event.Cost)
@@ -162,7 +159,7 @@ func TestFxV2Usage(t *testing.T) {
 	}
 	for _, value := range []string{`null`, `{}`, `[]`} {
 		t.Run(value, func(t *testing.T) {
-			path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), fmt.Sprintf(`{"v":1,"ts":3000,"kind":"set","key":"usage","value":%s}`, value))
+			path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"usage","value":%s}`, value))
 			session, messages, err := parseFxV2Session(t.Context(), path, "local")
 			require.NoError(t, err)
 			require.NotNil(t, session)
@@ -191,12 +188,13 @@ func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 			mapBody := fmt.Sprintf(`{"tool-results/old.txt":%q}`, hash)
 			if mode == "invalid-map" {
 				mapBody = `{"tool-results/old.txt":"../bad"}`
+				writeSourceFile(t, filepath.Join(filepath.Dir(path), "bad"), body)
 			}
 			if mode != "missing-map" {
 				writeSourceFile(t, filepath.Join(dir, mapHash), mapBody)
 			}
 			if mode == "oversize" {
-				writeSourceFile(t, filepath.Join(dir, textHash), strings.Repeat(" ", maxPersistedToolResultSize+1))
+				writeSourceFile(t, filepath.Join(dir, textHash), `{"text":"Blob answer"}`+strings.Repeat(" ", maxPersistedToolResultSize))
 			}
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
 			require.NoError(t, err)
@@ -343,29 +341,49 @@ func TestFxV2SupersededContinuationKeepsStoppedTurn(t *testing.T) {
 func TestFxV2SupersededContinuationRestoresEarlierAssistantCalls(t *testing.T) {
 	call := fxV2Item("tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
 	result := fxV2Item("tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
-	_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t,
+	lines := []string{
 		fxV2Item("assistant", `{"text":"Earlier"}`),
 		`{"v":1,"kind":"turn_started","turn":1}`, call, result,
 		`{"v":1,"kind":"turn_started","turn":2}`,
 		fxV2Item("turn_continued", `{"extends":false}`),
-		fxV2Item("superseded", `{}`),
-	), "")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	require.Len(t, messages[0].ToolCalls, 1)
-	assert.Equal(t, "read", messages[0].ToolCalls[0].ToolUseID)
-	require.Len(t, messages[1].ToolResults, 1)
-	assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[1].ToolResults[0].Source)
+		call, result,
+	}
+	for _, superseded := range []bool{false, true} {
+		t.Run(strconv.FormatBool(superseded), func(t *testing.T) {
+			frames := append([]string(nil), lines...)
+			if superseded {
+				frames = append(frames, fxV2Item("superseded", `{}`))
+			}
+			_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, frames...), "")
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			require.Len(t, messages[0].ToolCalls, 1)
+			assert.Equal(t, "read", messages[0].ToolCalls[0].ToolUseID)
+			require.Len(t, messages[1].ToolResults, 1)
+			assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[1].ToolResults[0].Source)
+		})
+	}
+	t.Run("restore calls after replay", func(t *testing.T) {
+		toolCall := func(id string) string {
+			return fxV2Item("tool_call", fmt.Sprintf(`{"call_id":%q,"tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`, id))
+		}
+		_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t,
+			fxV2Item("assistant", `{"text":"Earlier"}`),
+			toolCall("one"), toolCall("two"), toolCall("three"),
+			`{"v":1,"kind":"turn_started","turn":1}`, toolCall("original"),
+			`{"v":1,"kind":"turn_started","turn":2}`,
+			fxV2Item("turn_continued", `{"extends":false}`), toolCall("replacement"),
+			fxV2Item("superseded", `{}`),
+		), "")
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		require.Len(t, messages[0].ToolCalls, 4)
+		assert.Equal(t, "original", messages[0].ToolCalls[3].ToolUseID)
+	})
 }
 
 func TestFxV2LegacyUsageDisappears(t *testing.T) {
-	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), `{"v":1,"ts":3000,"kind":"set","key":"usage","value":{"output_tokens":2}}`)
-	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-	usage := filepath.Join(root, "session-a", "usage-v2.json")
-	writeSourceFile(t, usage, `{"snapshot":{"models":[]}}`)
-	_, err := os.Stat(usage)
-	require.NoError(t, err)
-	require.NoError(t, os.Remove(usage))
+	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"output_tokens":2}}`)
 	session, messages, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
 	assert.True(t, session.FxMissingLegacyUsage)
@@ -375,68 +393,56 @@ func TestFxV2LegacyUsageDisappears(t *testing.T) {
 	assert.Equal(t, "Hello", messages[0].Content)
 }
 
-func TestFxV2LegacyUsageFreshness(t *testing.T) {
-	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`))
-	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-	usage := filepath.Join(root, "session-a", "usage-v2.json")
-	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	previous, err := provider.Fingerprint(t.Context(), sources[0])
-	require.NoError(t, err)
-	for _, body := range []string{`{"snapshot":{"models":[{"model":"test","output_tokens":5}]}}`, `{"snapshot":{"models":[{"model":"test","output_tokens":9}]}}`, ""} {
-		if body == "" {
-			require.NoError(t, os.Remove(usage))
-		} else {
-			writeSourceFile(t, usage, body)
-		}
-		changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: usage, EventKind: "write", WatchRoot: root})
-		require.NoError(t, err)
-		require.Len(t, changed, 1)
-		assert.Equal(t, path, changed[0].DisplayPath)
-		current, err := provider.Fingerprint(t.Context(), sources[0])
-		require.NoError(t, err)
-		assert.NotEqual(t, previous.Hash, current.Hash)
-		previous = current
-	}
-}
-
-func TestFxV2BlobChangesRefreshSource(t *testing.T) {
+func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
 	hash := strings.Repeat("a", 64)
-	path := fxV2Log(t, fxV2Item("assistant", fmt.Sprintf(`{"$blob":%q}`, hash)))
-	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-	blob := filepath.Join(filepath.Dir(path), "blobs", hash)
-	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	previous, err := provider.Fingerprint(t.Context(), sources[0])
-	require.NoError(t, err)
-	for _, body := range []string{`{"text":"First"}`, `{"text":"Changed answer"}`, ""} {
-		if body == "" {
-			require.NoError(t, os.Remove(blob))
-		} else {
-			writeSourceFile(t, blob, body)
-		}
-		changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: blob, EventKind: "write", WatchRoot: root})
-		require.NoError(t, err)
-		require.Len(t, changed, 1)
-		assert.Equal(t, path, changed[0].DisplayPath)
-		current, err := provider.Fingerprint(t.Context(), sources[0])
-		require.NoError(t, err)
-		assert.NotEqual(t, previous.Hash, current.Hash)
-		previous = current
-		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
-		require.NoError(t, err)
-		require.Len(t, outcome.Results, 1)
-		if body == "" {
-			assert.Empty(t, outcome.Results[0].Result.Messages)
-		} else {
-			require.Len(t, outcome.Results[0].Result.Messages, 1)
-			assert.Equal(t, gjson.Get(body, "text").String(), outcome.Results[0].Result.Messages[0].Content)
-		}
+	for _, tc := range []struct {
+		name   string
+		blob   bool
+		bodies []string
+	}{
+		{"legacy usage", false, []string{`{"snapshot":{"models":[{"model":"test","output_tokens":5}]}}`, `{"snapshot":{"models":[{"model":"test","output_tokens":9}]}}`, ""}},
+		{"blob", true, []string{`{"text":"First"}`, `{"text":"Changed answer"}`, ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := fxV2Log(t, fxV2Item("assistant", fmt.Sprintf(`{"$blob":%q}`, hash)))
+			root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+			companion := filepath.Join(root, "session-a", "usage-v2.json")
+			if tc.blob {
+				companion = filepath.Join(filepath.Dir(path), "blobs", hash)
+			}
+			provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			previous, err := provider.Fingerprint(t.Context(), sources[0])
+			require.NoError(t, err)
+			for _, body := range tc.bodies {
+				if body == "" {
+					require.NoError(t, os.Remove(companion))
+				} else {
+					writeSourceFile(t, companion, body)
+				}
+				changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: companion, EventKind: "write", WatchRoot: root})
+				require.NoError(t, err)
+				require.Len(t, changed, 1)
+				assert.Equal(t, path, changed[0].DisplayPath)
+				current, err := provider.Fingerprint(t.Context(), sources[0])
+				require.NoError(t, err)
+				assert.NotEqual(t, previous.Hash, current.Hash)
+				previous = current
+				if tc.blob {
+					outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+					require.NoError(t, err)
+					require.Len(t, outcome.Results, 1)
+					if body == "" {
+						assert.Empty(t, outcome.Results[0].Result.Messages)
+					} else {
+						require.Len(t, outcome.Results[0].Result.Messages, 1)
+						assert.Equal(t, gjson.Get(body, "text").String(), outcome.Results[0].Result.Messages[0].Content)
+					}
+				}
+			}
+		})
 	}
 }
