@@ -19,6 +19,7 @@ const (
 	trailerLine       = "Agent-Session: codex:" + trailerID
 	scissors          = "------------------------ >8 ------------------------"
 	legacyPrepareHook = `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi`
+	legacyCommitHook  = `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi`
 	// rewriteSignoff is a prepare-commit-msg step standing in for another hook.
 	rewriteSignoff = `tmp="$1.tmp" && sed 's/^Signed-off-by: .*/Signed-off-by: Other <other@example.com>/' "$1" > "$tmp" && mv "$tmp" "$1"`
 )
@@ -287,16 +288,25 @@ func TestGitHookUpgradeBinary(t *testing.T) {
 	hooks := filepath.Join(f.repo, ".git", "hooks")
 	for name, line := range map[string]string{
 		"prepare-commit-msg": legacyPrepareHook,
-		"commit-msg":         `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi`,
+		"commit-msg":         legacyCommitHook,
 	} {
 		require.NoError(t, os.WriteFile(filepath.Join(hooks, name), []byte("#!/bin/sh\n"+line+"\n"), 0o600))
 	}
+	target := filepath.Join(hooks, "commit-msg-target")
+	require.NoError(t, os.Rename(filepath.Join(hooks, "commit-msg"), target))
+	require.NoError(t, os.Symlink("commit-msg-target", filepath.Join(hooks, "commit-msg")))
 	f.hook(t, "install")
+	info, err := os.Lstat(filepath.Join(hooks, "commit-msg"))
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink)
 	for _, name := range []string{"prepare-commit-msg", "commit-msg"} {
 		path := filepath.Join(hooks, name)
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Contains(t, string(data), f.bin)
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
 	}
 	f.git(t, "commit", "--allow-empty", "-m", "upgraded hook")
 	assert.Equal(t, "upgraded hook\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))

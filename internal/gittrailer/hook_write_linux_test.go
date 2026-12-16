@@ -26,21 +26,3 @@ func TestUpgradeHookFailedWritePreservesLegacy(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, legacyHookScript, string(data))
 }
-
-func TestUpgradeHookFollowsSymlink(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "target")
-	path := filepath.Join(dir, "commit-msg")
-	require.NoError(t, os.WriteFile(target, []byte(legacyHookScript), 0o600))
-	require.NoError(t, os.Symlink("target", path))
-	require.NoError(t, writeHook(path, "replacement"))
-	info, err := os.Lstat(path)
-	require.NoError(t, err)
-	require.NotZero(t, info.Mode()&os.ModeSymlink)
-	info, err = os.Stat(target)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o755), info.Mode().Perm())
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, "replacement", string(data))
-}
