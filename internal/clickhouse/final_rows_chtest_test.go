@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func newFinalRowsStore(t testing.TB) *Store {
@@ -72,11 +73,11 @@ func TestFinalRowsFollowSessions(t *testing.T) {
 		var count uint64
 		var sum string
 		require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT count(),
-			reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(*)))))
+			reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(id, push_version, machine)))))
 			FROM sessions FINAL`).Scan(&count, &sum))
 		hash, err := parseRowHash(sum)
 		require.NoError(t, err)
-		rows, err := store.DB().QueryContext(ctx, `SELECT id, push_version, machine, sipHash128Reference(tuple(*))
+		rows, err := store.DB().QueryContext(ctx, `SELECT id, push_version, machine, sipHash128Reference(tuple(id, push_version, machine))
 			FROM sessions FINAL`)
 		require.NoError(t, err)
 		defer rows.Close()
@@ -92,28 +93,28 @@ func TestFinalRowsFollowSessions(t *testing.T) {
 		require.NoError(t, rows.Err())
 		return (&finalRows{count: count, sum: hash}).identity(), fields
 	}
-	insert := func(ids string, version int, name string) string {
+	insert := func(ids string, version int, machine, name string) string {
 		return fmt.Sprintf(`INSERT INTO sessions (id, machine, display_name, push_version)
-			SELECT arrayJoin([%s]), 'host-a', '%s', %d`, ids, name, version)
+			SELECT arrayJoin([%s]), '%s', '%s', %d`, ids, machine, name, version)
 	}
 	f := &finalRows{spec: sessionsFinalTable}
 	requireTrackerFollows(t, store, f, want, []finalRowsStep{
-		{name: "first rows", sql: []string{"SYSTEM STOP MERGES sessions", insert("'a','b','c'", 1, "one")}},
-		{name: "new session", sql: []string{insert("'d'", 1, "one")}},
-		{name: "rename without a message change", sql: []string{insert("'b'", 2, "renamed")}},
-		{name: "older version stays hidden", sql: []string{insert("'c'", 0, "stale")}},
-		{name: "equal version replaces", sql: []string{insert("'d'", 1, "tie")}},
-		{name: "two pushes between checks", sql: []string{insert("'a'", 2, "two"), insert("'e'", 1, "one")}},
+		{name: "first rows", sql: []string{"SYSTEM STOP MERGES sessions", insert("'a','b','c'", 1, "host-a", "one")}},
+		{name: "new session", sql: []string{insert("'d'", 1, "host-a", "one")}},
+		{name: "rename without a message change", sql: []string{insert("'b'", 2, "host-a", "renamed")}},
+		{name: "older version stays hidden", sql: []string{insert("'c'", 0, "host-b", "stale")}},
+		{name: "equal version replaces", sql: []string{insert("'d'", 1, "host-b", "tie")}},
+		{name: "two pushes between checks", sql: []string{insert("'a'", 2, "host-a", "two"), insert("'e'", 1, "host-a", "one")}},
 		{
 			name: "merge folding a new row into kept parts",
-			sql:  []string{insert("'a'", 3, "folded"), "SYSTEM START MERGES sessions", "OPTIMIZE TABLE sessions FINAL", "SYSTEM STOP MERGES sessions"},
+			sql:  []string{insert("'a'", 3, "host-a", "folded"), "SYSTEM START MERGES sessions", "OPTIMIZE TABLE sessions FINAL", "SYSTEM STOP MERGES sessions"},
 		},
 		{
 			name: "lightweight delete",
 			sql:  []string{"SYSTEM START MERGES sessions", "DELETE FROM sessions WHERE id = 'c'", "SYSTEM STOP MERGES sessions"},
 			full: true,
 		},
-		{name: "push after the delete", sql: []string{insert("'e'", 4, "one")}},
+		{name: "push after the delete", sql: []string{insert("'e'", 4, "host-a", "one")}},
 		{
 			// More keys than a query parameter once carried still read only
 			// the pushed keys.
@@ -340,7 +341,7 @@ func TestUsageCoverageRetryReadsOnlyMovedParts(t *testing.T) {
 		// IN subquery; a full read does neither.
 		execPreparedUsage(t, store, "SYSTEM FLUSH LOGS query_log")
 		require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT
-			countIf(query LIKE '%sipHash128Reference(tuple(*))%FROM sessions%'),
+			countIf(query LIKE '%sipHash128Reference(tuple(id, push_version, machine))%FROM sessions%'),
 			countIf(query LIKE '%sipHash128Reference(tuple(id, revision, push_version))%FROM usage_session_snapshots%')
 			FROM system.query_log
 			WHERE current_database = currentDatabase() AND type = 'QueryFinish'
@@ -436,7 +437,7 @@ func TestFinalRowsSettleAfterMerge(t *testing.T) {
 			var count uint64
 			var sum string
 			require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT count(),
-				reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(*)))))
+				reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(id, push_version, machine)))))
 				FROM sessions FINAL`).Scan(&count, &sum))
 			require.EqualValues(t, 3, count)
 			hash, err := parseRowHash(sum)
@@ -456,7 +457,7 @@ func TestFinalRowsFollowSwappedTable(t *testing.T) {
 		var count uint64
 		var sum string
 		require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT count(),
-			reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(*)))))
+			reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(id, push_version, machine)))))
 			FROM sessions FINAL`).Scan(&count, &sum))
 		hash, err := parseRowHash(sum)
 		require.NoError(t, err)
@@ -530,4 +531,205 @@ func TestFinalRowsIncrementalReadKeepsToSnapshotParts(t *testing.T) {
 	f.apply(change)
 	assert.Equal(t, map[string]uint64{"a": 3, "b": 1, "c": 2}, versions())
 	assert.EqualValues(t, 3, f.count)
+}
+
+// Merging tiny inserts into a 12,000-row active tail part of usage_event_prices
+// (above both the old 8,192 part limit and the 2,000 key limit) must stay
+// incremental by diffing the merged part against its cached source, and a pure
+// merge of cached parts must run zero ClickHouse tracker queries.
+func TestFinalRowsPricesActiveTailMergeStaysIncremental(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := newFinalRowsStore(t)
+	want := func() string {
+		t.Helper()
+		var count uint64
+		var sum string
+		require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT count(),
+			reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(*)))))
+			FROM usage_event_prices FINAL WHERE pricing_digest = 'current'`).Scan(&count, &sum))
+		hash, err := parseRowHash(sum)
+		require.NoError(t, err)
+		return (&finalRows{count: count, sum: hash}).identity()
+	}
+	f := &finalRows{spec: pricesFinalTable, digest: "current"}
+	sync := func() *finalRowsChange {
+		t.Helper()
+		snapshot, err := store.readPartsSnapshot(ctx)
+		require.NoError(t, err)
+		change, err := store.prepareFinalRows(ctx, f, snapshot[chUsagePriceTable])
+		require.NoError(t, err)
+		if change != nil {
+			f.apply(change)
+		}
+		return change
+	}
+
+	execPreparedUsage(t, store,
+		"SYSTEM STOP MERGES usage_event_prices",
+		`INSERT INTO usage_event_prices (pricing_digest, price_key, token_cost_microdollars, priced, push_version)
+			SELECT 'current', concat('tail-', toString(number)), number, 1, 1 FROM numbers(12000)`,
+	)
+	initial := sync()
+	require.NotNil(t, initial)
+	require.True(t, initial.full)
+	require.Equal(t, want(), f.identity())
+
+	// Fold 2 new keys, 2 repriced keys, and 1 older-version (losing) key into
+	// the 12,000-row active tail part via a merge before the next check.
+	execPreparedUsage(t, store,
+		`INSERT INTO usage_event_prices (pricing_digest, price_key, token_cost_microdollars, priced, push_version) VALUES
+			('current', 'tail-new-1', 50, 1, 2),
+			('current', 'tail-new-2', 60, 1, 2),
+			('current', 'tail-0', 999, 1, 2),
+			('current', 'tail-1', 888, 1, 2),
+			('current', 'tail-2', 777, 1, 0)`,
+		"SYSTEM START MERGES usage_event_prices",
+		"OPTIMIZE TABLE usage_event_prices FINAL",
+		"SYSTEM STOP MERGES usage_event_prices",
+	)
+	change := sync()
+	require.NotNil(t, change)
+	require.False(t, change.full, "merging tiny inserts into a 12k active tail part must stay incremental")
+	require.Equal(t, want(), f.identity())
+	require.EqualValues(t, 12002, f.count)
+
+	// A second insert followed by a sync and then a pure merge must combine
+	// cached parts in memory with zero tracker queries on the pure merge.
+	execPreparedUsage(t, store,
+		`INSERT INTO usage_event_prices (pricing_digest, price_key, token_cost_microdollars, priced, push_version)
+			VALUES ('current', 'tail-new-3', 70, 1, 3)`,
+	)
+	change = sync()
+	require.NotNil(t, change)
+	require.False(t, change.full)
+	require.Equal(t, want(), f.identity())
+
+	probesBefore, _ := identityQueryCounts(t, store)
+	execPreparedUsage(t, store,
+		"SYSTEM START MERGES usage_event_prices",
+		"OPTIMIZE TABLE usage_event_prices FINAL",
+		"SYSTEM STOP MERGES usage_event_prices",
+	)
+	change = sync()
+	require.NotNil(t, change)
+	require.False(t, change.full)
+	require.Equal(t, want(), f.identity())
+	probesAfter, _ := identityQueryCounts(t, store)
+	assert.Equal(t, probesBefore, probesAfter, "pure merge of cached parts must run zero tracker queries")
+
+	// Lightweight delete must fall back to a full read and stay exact.
+	execPreparedUsage(t, store,
+		"SYSTEM START MERGES usage_event_prices",
+		"DELETE FROM usage_event_prices WHERE pricing_digest = 'current' AND price_key = 'tail-0'",
+		"SYSTEM STOP MERGES usage_event_prices",
+	)
+	change = sync()
+	require.NotNil(t, change)
+	require.True(t, change.full, "lightweight delete must reread the partition")
+	require.Equal(t, want(), f.identity())
+	require.EqualValues(t, 12002, f.count)
+}
+
+// A sessions active tail part larger than 8,192 rows must stay incremental on
+// a larger table, and must never hash all 95 columns via tuple(*).
+func TestFinalRowsSessionsLargeTailPartStaysIncremental(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := newFinalRowsStore(t)
+	execPreparedUsage(t, store,
+		"SYSTEM STOP MERGES sessions",
+		`INSERT INTO sessions (id, machine, display_name, push_version)
+			SELECT concat('base-', toString(number)), 'host-a', 'base', 1 FROM numbers(30000)`,
+	)
+	f := &finalRows{spec: sessionsFinalTable}
+	sync := func() *finalRowsChange {
+		t.Helper()
+		snapshot, err := store.readPartsSnapshot(ctx)
+		require.NoError(t, err)
+		change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"])
+		require.NoError(t, err)
+		if change != nil {
+			f.apply(change)
+		}
+		return change
+	}
+	initial := sync()
+	require.NotNil(t, initial)
+	require.True(t, initial.full)
+	require.EqualValues(t, 30000, f.count)
+
+	// Insert 10,000 rows (above the old 8,192 cap, below half of 30,000),
+	// rewriting 100 existing sessions and adding 9,900 new ones.
+	execPreparedUsage(t, store,
+		`INSERT INTO sessions (id, machine, display_name, push_version)
+			SELECT if(number < 100, concat('base-', toString(number)), concat('tail-', toString(number))),
+				if(number < 50, 'host-b', 'host-a'), 'updated', 2
+			FROM numbers(10000)`,
+	)
+	change := sync()
+	require.NotNil(t, change)
+	require.False(t, change.full, "10,000-row part on 30,000-row table must stay incremental")
+	require.EqualValues(t, 39900, f.count)
+
+	var count uint64
+	var sum string
+	require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT count(),
+		reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(id, push_version, machine)))))
+		FROM sessions FINAL`).Scan(&count, &sum))
+	hash, err := parseRowHash(sum)
+	require.NoError(t, err)
+	assert.Equal(t, (&finalRows{count: count, sum: hash}).identity(), f.identity())
+
+	// Confirm no sessions tracker query hashed tuple(*).
+	execPreparedUsage(t, store, "SYSTEM FLUSH LOGS query_log")
+	var wildcardQueries uint64
+	require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT count()
+		FROM system.query_log
+		WHERE current_database = currentDatabase() AND type = 'QueryFinish'
+			AND query LIKE '%sipHash128Reference(tuple(*))%FROM sessions%'
+			AND query NOT LIKE '%system.query_log%'`).Scan(&wildcardQueries))
+	assert.Zero(t, wildcardQueries, "sessions tracker must never hash tuple(*)")
+}
+
+// Pushing session metadata edits (display_name, project, soft-delete) without
+// changing messages must advance push_version and invalidate usageRowsVersion
+// and kept Search results under the narrowed sessions hash.
+func TestSessionsNarrowHashInvalidatesCachesOnPush(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+
+	version := func() string {
+		t.Helper()
+		v, ok, err := store.usageRowsVersion(ctx, []string{"sessions", "messages"}, "")
+		require.NoError(t, err)
+		require.True(t, ok)
+		return v
+	}
+	prev := version()
+
+	// 1. Rename a session without changing its messages.
+	require.NoError(t, local.RenameSession(ctx, fixtureAlphaID, new("Renamed Alpha")))
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	afterRename := version()
+	require.NotEqual(t, prev, afterRename, "session rename must invalidate sessions identity")
+
+	page, err := store.Search(ctx, db.SearchFilter{Query: "Renamed Alpha"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, fixtureAlphaID, page.Results[0].SessionID)
+	prev = afterRename
+
+	// 2. Soft-delete a session without changing its messages.
+	require.NoError(t, local.SoftDeleteSession(ctx, fixtureAlphaID))
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	afterDelete := version()
+	require.NotEqual(t, prev, afterDelete, "soft-delete must invalidate sessions identity")
+
+	page, err = store.Search(ctx, db.SearchFilter{Query: "Renamed Alpha"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Results, "soft-deleted session must disappear from cached search")
 }
