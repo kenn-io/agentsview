@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/shellquote"
+	"go.kenn.io/kit/atomicfile"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
@@ -43,17 +44,10 @@ func Install(repoDir, binary string) error {
 	hookLine := fmt.Sprintf(`if command -v %[1]s >/dev/null 2>&1; then %[1]s git-trailer "$1" || :; fi`, binary)
 	// Restore the existing hook's status, including under set -e.
 	mergedHookLine := `agentsview_status=$?; ` + hookLine + `; (exit "$agentsview_status") && :`
-	type hookSpec struct {
-		name, line, script, path string
-		// placement says where line goes in an existing hook.
-		placement  string
-		state      hookState
-		executable bool
-	}
 	hooks := []hookSpec{
 		// The prepare step must save the template before other hooks edit it.
-		{name: "prepare-commit-msg", line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", placement: "right after its first line, before any other commands"},
-		{name: "commit-msg", line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", placement: "as its last line, before any final exit"},
+		{name: "prepare-commit-msg", legacy: legacyPrepareScript, line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", placement: "right after its first line, before any other commands"},
+		{name: "commit-msg", legacy: legacyHookScript, line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", placement: "as its last line, before any final exit"},
 	}
 	conflict := false
 	for i := range hooks {
@@ -85,21 +79,74 @@ func Install(repoDir, binary string) error {
 		}
 		return errors.New(b.String())
 	}
+	return installHooks(hooks)
+}
+
+type hookSpec struct {
+	name, line, script, legacy, path, placement string
+	state                                       hookState
+	executable                                  bool
+	mode                                        os.FileMode
+}
+
+func installHooks(hooks []hookSpec) error {
+	var upgraded []hookSpec
 	for _, hook := range hooks {
+		var err error
 		if hook.state == hookLegacy {
-			if err := os.WriteFile(hook.path, []byte(hook.script), 0o755); err != nil {
-				return err
+			var info os.FileInfo
+			info, err = os.Lstat(hook.path)
+			if err == nil {
+				hook.mode = info.Mode().Perm()
+				err = replaceHook(hook.path, hook.legacy, hook.script, 0o755)
 			}
-			if err := os.Chmod(hook.path, 0o755); err != nil {
-				return err
+			if err == nil {
+				upgraded = append(upgraded, hook)
 			}
-			continue
+		} else {
+			err = installHook(hook.path, hook.script)
 		}
-		if err := installHook(hook.path, hook.script); err != nil {
+		if err != nil {
+			for i := len(upgraded) - 1; i >= 0; i-- {
+				old := upgraded[i]
+				if restoreErr := replaceHook(old.path, old.script, old.legacy, old.mode); restoreErr != nil {
+					err = errors.Join(err, fmt.Errorf("restore %s: %w", old.path, restoreErr))
+				}
+			}
 			return err
 		}
 	}
 	return nil
+}
+
+func replaceHook(path, expected, script string, mode os.FileMode) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".agentsview-hook-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.WriteString(script)
+	if writeErr == nil {
+		writeErr = file.Chmod(mode)
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s changed during installation", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if string(data) != expected {
+		return fmt.Errorf("%s changed during installation", path)
+	}
+	return atomicfile.Replace(file.Name(), path)
 }
 
 type hookState int
