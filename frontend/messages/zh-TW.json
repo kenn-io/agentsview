@@ -1268,6 +1268,7 @@
   "recent_edits_truncated": "顯示最新 {shown}（共 {total} 條）",
   "recent_edits_load_more": "載入更多",
   "recent_edits_refresh": "重新載入清單",
+  "recent_edits_changed": "這筆編輯已變更。",
   "recent_edits_search_placeholder": "按檔案路徑篩選",
   "recent_edits_clear_search": "清除檔案路徑搜尋",
   "recent_edits_col_project": "專案",

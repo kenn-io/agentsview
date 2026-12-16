@@ -3,6 +3,7 @@
     Card,
     EmptyState,
     MEDIA,
+    Notice,
     SearchInput,
     TableHeaderCell,
     VirtualTable,
@@ -12,7 +13,7 @@
   import { PencilIcon, RefreshCwIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import { RecentEditsService } from "../../api/generated/index";
-  import { isAbortError } from "../../api/runtime.js";
+  import { getServerUrl, isAbortError } from "../../api/runtime.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -60,6 +61,10 @@
   // Debounce timer for the file-path search box; plain, gates control flow.
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   const pageRead = new LatestRead();
+  const jumpRead = new LatestRead();
+  // Another tab can change the server while this list stays open.
+  let listServer = "";
+  let jumpFailure = $state.raw<{ edit: Edit; error?: string } | null>(null);
 
   // Phones (kit-ui's compact breakpoint) stack the project above the path
   // in one File column, so the file name keeps the row's width.
@@ -135,11 +140,23 @@
     return p.split(sep).slice(-3).join("");
   }
 
-  async function load(reset = false) {
+  function readPage(offset: number, signal: AbortSignal) {
+    return RecentEditsService.getApiV1RecentEdits(
+      {
+        limit: PAGE,
+        offset,
+        project: sessions.filters.project || undefined,
+        search: search.trim() || undefined,
+      },
+      { signal },
+    );
+  }
+
+  async function load(restart = false) {
+    const server = getServerUrl();
+    const reset = restart || server !== listServer;
     const seq = ++requestSeq;
     const signal = pageRead.begin();
-    const project = sessions.filters.project || undefined;
-    const searchTerm = search.trim() || undefined;
     // Derive the page offset from what is already loaded so a failed page
     // never advances past unfetched groups; each page returns exactly PAGE
     // groups while has_more holds.
@@ -147,15 +164,12 @@
     loading = true;
     loadError = null;
     if (reset) {
+      cancelJump();
+      listServer = server;
       files = [];
     }
     try {
-      const res = (await RecentEditsService.getApiV1RecentEdits({
-          limit: PAGE,
-          offset: requestOffset,
-          project,
-          search: searchTerm,
-        }, { signal }));
+      const res = await readPage(requestOffset, signal);
       // A newer project change, refresh, or load-more supersedes this one.
       if (seq !== requestSeq || !pageRead.isCurrent(signal)) return;
       files = reset
@@ -176,6 +190,7 @@
     const k = key(f);
     const next = new Set(expanded);
     if (next.has(k)) {
+      cancelJump();
       next.delete(k);
     } else {
       next.add(k);
@@ -183,9 +198,54 @@
     expanded = next;
   }
 
-  function jump(e: Edit) {
-    ui.scrollToOrdinal(e.ordinal, e.session_id);
-    router.navigateToSession(e.session_id);
+  function cancelJump() {
+    jumpRead.cancel();
+    jumpFailure = null;
+  }
+
+  // Check the same page without replacing the list or putting a file path
+  // in the query. If the edit moved out of the page, offer a reload too.
+  async function jump(file: FileRow, edit: Edit) {
+    const position = files.indexOf(file);
+    if (position < 0) return;
+    const signal = jumpRead.begin();
+    jumpFailure = null;
+    try {
+      if (getServerUrl() !== listServer) {
+        jumpFailure = { edit };
+        return;
+      }
+      const offset = Math.floor(position / PAGE) * PAGE;
+      const page = await readPage(offset, signal);
+      if (!jumpRead.isCurrent(signal)) return;
+      const current = page.files?.find((row) => key(row) === key(file));
+      const matches = current?.edits.some(
+        (e) =>
+          e.session_id === edit.session_id &&
+          e.ordinal === edit.ordinal &&
+          e.call_index === edit.call_index &&
+          (e.tool_use_id ?? "") === (edit.tool_use_id ?? "") &&
+          e.tool_name === edit.tool_name &&
+          e.category === edit.category &&
+          e.timestamp === edit.timestamp,
+      );
+      if (!matches || getServerUrl() !== listServer) {
+        jumpFailure = { edit };
+        return;
+      }
+      // A second rescan can land while the transcript opens.
+      ui.scrollToOrdinal(edit.ordinal, edit.session_id, {
+        index: edit.call_index,
+        toolUseId: edit.tool_use_id ?? "",
+      });
+      router.navigateToSession(edit.session_id);
+    } catch (e) {
+      if (!isAbortError(e) && jumpRead.isCurrent(signal)) {
+        jumpFailure = getServerUrl() === listServer ? { edit, error: failureMessage(e) } : { edit };
+      }
+    } finally {
+      jumpRead.finish(signal);
+    }
   }
 
   function loadMore() {
@@ -199,6 +259,7 @@
   // Debounce the file-path search box: collapse rapid keystrokes into one
   // reset load so paging restarts from the top of the filtered results.
   function scheduleSearch() {
+    cancelJump();
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => load(true), 250);
   }
@@ -207,6 +268,7 @@
   $effect(() => () => {
     clearTimeout(searchTimer);
     pageRead.cancel();
+    jumpRead.cancel();
   });
 
   // Initial load, and reload when the header's project filter changes.
@@ -357,7 +419,7 @@
               <td colspan={columns.length}>
                 <div class="re-edits">
                   {#each f.edits as e}
-                    <button class="re-edit" onclick={() => jump(e)}>
+                    <button class="re-edit" onclick={() => jump(f, e)}>
                       <span class="re-edit-tool">{e.tool_name}</span>
                       <span class="re-edit-session">{e.session_id}</span>
                       {#if e.timestamp}
@@ -366,6 +428,18 @@
                         >
                       {/if}
                     </button>
+                    {#if jumpFailure?.edit === e}
+                      {#if jumpFailure.error !== undefined}
+                        <LoadError message={jumpFailure.error} onRetry={() => jump(f, e)} />
+                      {:else}
+                        <Notice
+                          tone="warning"
+                          toneLabel={m.recent_edits_changed()}
+                          actionLabel={m.recent_edits_refresh()}
+                          onaction={refresh}
+                        />
+                      {/if}
+                    {/if}
                   {/each}
                   {#if f.edits_truncated}
                     <div class="re-truncated">
