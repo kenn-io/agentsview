@@ -363,6 +363,25 @@ func TestServer_NegotiatesProtocolPerTransport(t *testing.T) {
 	}
 }
 
+// A JSON file written by a tool keeps its own escapes after the input is
+// decoded once. An ASCII-only encoder writes quotes around a key as “,
+// whose final letter touches the key, so masking must decode the inner JSON
+// too, as get_tool_calls already does for results.
+func TestGetToolCalls_MasksSecretsInJSONStringInput(t *testing.T) {
+	ts, d := newTestToolset(t)
+	input := `{"file_path":"notes.json","content":"{\"note\": \"\\u201cAKIA7QHWN2DKR4FYPLJM\\u201d\"}"}`
+	dbtest.SeedSession(t, d, "nested", "proj")
+	dbtest.SeedMessages(t, d, toolCallMsg("nested", 0,
+		db.ToolCall{ToolName: "Write", Category: "Write", InputJSON: input}))
+
+	_, out, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "nested", MaxInputChars: 10000})
+	require.NoError(t, err)
+	require.Len(t, out.ToolCalls, 1)
+	require.NotNil(t, out.ToolCalls[0].Input)
+	assert.NotContains(t, *out.ToolCalls[0].Input, "AKIA7QHWN2DKR4FYPLJM")
+	assert.Contains(t, *out.ToolCalls[0].Input, `"file_path":"notes.json"`)
+}
+
 // A multiline key stored inside JSON has its newlines escaped; masking must
 // still see the decoded key.
 func TestRedactToolInput_MasksEscapedPrivateKey(t *testing.T) {
