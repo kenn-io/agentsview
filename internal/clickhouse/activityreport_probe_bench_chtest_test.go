@@ -143,10 +143,12 @@ func (pb *probeBench) report(b *testing.B, comment string) {
 	_, err := pb.conn.ExecContext(ctx, "SYSTEM FLUSH LOGS")
 	require.NoError(b, err)
 	var clickhouseMS, queries, fullReads uint64
-	// A full tracker read selects every row's hash with no key list; the
-	// log shows a key lookup's keys inline, in has(...).
+	// A full tracker read selects every row's hash with no key filter; an
+	// incremental check names its keys in has(...) or selects them in an IN
+	// subquery.
 	require.NoError(b, pb.conn.QueryRowContext(ctx, `SELECT sum(query_duration_ms), count(),
-		countIf(query LIKE '%sipHash128Reference(tuple(%' AND query NOT LIKE '%has(%' AND query NOT LIKE '%sumWithOverflow%'
+		countIf(query LIKE '%sipHash128Reference(tuple(%' AND query NOT LIKE '%has(%' AND query NOT LIKE '% IN (SELECT %'
+			AND query NOT LIKE '%sumWithOverflow%'
 			AND (query LIKE '%FROM sessions%' OR query LIKE '%FROM usage_session_snapshots%'))
 		FROM system.query_log
 		WHERE current_database = currentDatabase() AND type = 'QueryFinish' AND log_comment = ?`, comment,

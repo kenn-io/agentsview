@@ -29,23 +29,44 @@ import (
 // part holds rows the tracker has not seen. Each key such a part holds is
 // read again: its rows in the parts the tracker had already seen give the
 // row FINAL returned
-// before, and a FINAL read of the key gives the row it returns now. The
-// tracker keeps the rows of small parts, so the row before is still
-// available after a merge folds a small part into a new one. Anything else,
-// such as a mutation, a lightweight delete's patch part, a dropped part, or
-// a merge of a large part with rows not seen yet, rereads the whole table.
+// before, and a FINAL read of the key gives the row it returns now. A
+// tracker that keeps no per-key rows keeps the rows of small parts (up to
+// smallFinalPartRows per part and maxCachedFinalRows total), so a merge
+// that folds a small part with unseen inserts diffs the new part against
+// its cached sources and queries only the keys that changed. A tracker that
+// keeps per-key rows stays incremental across tail merges until changed
+// parts hold at least half the table above minKeptIncrementalRows. Anything
+// else, such as a mutation, a lightweight delete's patch part, a dropped
+// part, or a merge of an uncached large part with unseen rows, rereads the
+// whole table.
 
 // finalRowsQueryMark starts the queries a tracker runs, so tests can find
 // them in the query log. The log drops it from queries with parameters.
 const finalRowsQueryMark = "/* final rows */ "
 
-// smallFinalPartRows is the most rows a part may hold for a tracker to keep
-// them. Inserts and the merges of recent inserts stay below it.
-const smallFinalPartRows = 8192
+// smallFinalPartRows is the most rows a part may hold for a non-row-keeping
+// tracker to keep its rows in memory, so merges that fold unseen inserts
+// into an active tail part stay incremental. A pricing pass writes 20,000-row
+// blocks (usagePriceInsertBatch) and background merges fold tiny inserts
+// into the active tail part.
+const smallFinalPartRows = 131_072
 
-// maxFinalKeys is the most keys an incremental check of a tracker that keeps
-// no rows reads, which travel in one query parameter; more reread the table.
-// A tracker that keeps rows selects its keys on the server and has no limit.
+// maxCachedFinalRows caps the total rows a non-row-keeping tracker keeps
+// across its cached parts, prioritizing the newest parts (highest maxBlock),
+// where ClickHouse merges new inserts.
+const maxCachedFinalRows = 262_144
+
+// minKeptIncrementalRows is the floor below which a row-keeping tracker
+// always stays incremental even when changed parts cover most of a small
+// table. Above it, changed parts holding at least half the tracked rows
+// fall back to a full read instead of building an IN set over most of the
+// table.
+const minKeptIncrementalRows = 8_192
+
+// maxFinalKeys is the most changed keys an incremental check of a tracker
+// that keeps no rows reads, which travel in one query parameter; more
+// reread the table. A tracker that keeps rows selects its keys on the
+// server and has no limit.
 const maxFinalKeys = 2_000
 
 // partInfo is one active part of a table, as system.parts lists it.
@@ -128,8 +149,11 @@ type finalFields struct {
 }
 
 var (
+	// Every push stamps a new push_version on each session row it writes,
+	// and machine is already selected for usage coverage, so the hash skips
+	// the other session columns.
 	sessionsFinalTable = finalTable{
-		table: "sessions", key: "id", version: "push_version", hash: "*",
+		table: "sessions", key: "id", version: "push_version", hash: "id, push_version, machine",
 		fields: "push_version, machine, false",
 	}
 	// The snapshot's revision names its usage arrays and push_version its
@@ -246,7 +270,13 @@ func (f *finalRows) apply(c *finalRowsChange) {
 		return
 	}
 	maps.DeleteFunc(f.cached, func(name string, _ []finalRow) bool { _, ok := c.parts[name]; return !ok })
-	maps.Copy(f.cached, c.cached)
+	if len(c.cached) > 0 {
+		if f.cached == nil {
+			f.cached = make(map[string][]finalRow, len(c.cached))
+		}
+		maps.Copy(f.cached, c.cached)
+	}
+	evictCachedParts(f.cached, c.parts, maxCachedFinalRows)
 	if f.rows != nil {
 		maps.Copy(f.rows, c.set)
 	}
@@ -335,13 +365,27 @@ func (s *Store) finalRowsParts(ctx context.Context, f *finalRows, tp tableParts)
 	return cur, nil
 }
 
-// finalRowsPlan is an incremental check: the new parts holding rows the
-// state has not seen, the kept parts they replaced, and the small new parts
-// whose rows to keep.
-type finalRowsPlan struct {
-	changed  []partInfo
+// finalChangedPart pairs a new part holding rows the state has not seen
+// with the vanished cached parts it replaced.
+type finalChangedPart struct {
+	part     partInfo
 	replaced []string
-	keep     []partInfo
+}
+
+// finalMergedPart pairs a pure-merge part with the vanished cached parts
+// whose rows combine into it without querying ClickHouse.
+type finalMergedPart struct {
+	part    partInfo
+	sources []string
+}
+
+// finalRowsPlan is an incremental check: the new parts holding rows the
+// state has not seen, the pure-merge parts that can be combined from kept
+// rows in memory, and the new parts whose rows to read and keep.
+type finalRowsPlan struct {
+	changed []finalChangedPart
+	merged  []finalMergedPart
+	keep    []partInfo
 }
 
 // plan relates cur to the state's parts. It reports false when only a
@@ -363,6 +407,7 @@ func (f *finalRows) plan(cur map[string]partInfo) (finalRowsPlan, bool) {
 		}
 	}
 	consumed := map[string]bool{}
+	var changedRows uint64
 	for _, p := range appeared {
 		var sources []partInfo
 		for _, q := range vanished {
@@ -388,10 +433,15 @@ func (f *finalRows) plan(cur map[string]partInfo) (finalRowsPlan, bool) {
 		}) {
 			return plan, false
 		}
-		if p.rows <= smallFinalPartRows && !f.keepsRows() {
-			plan.keep = append(plan.keep, p)
-		}
 		if coversBlocks(sources, p) {
+			if !f.keepsRows() && p.rows <= smallFinalPartRows && allCached(f.cached, sources) {
+				plan.merged = append(plan.merged, finalMergedPart{part: p, sources: partNames(sources)})
+			}
+			continue
+		}
+		if f.keepsRows() {
+			changedRows += p.rows
+			plan.changed = append(plan.changed, finalChangedPart{part: p})
 			continue
 		}
 		if p.rows > smallFinalPartRows {
@@ -399,23 +449,82 @@ func (f *finalRows) plan(cur map[string]partInfo) (finalRowsPlan, bool) {
 		}
 		// A merge drops no key FINAL returns, so the part holds every key
 		// its sources did; only the rows they returned before are needed.
-		for _, q := range sources {
-			if f.keepsRows() {
-				break
-			}
+		replaced := make([]string, len(sources))
+		for i, q := range sources {
 			if _, ok := f.cached[q.name]; !ok {
 				return plan, false
 			}
-			plan.replaced = append(plan.replaced, q.name)
+			replaced[i] = q.name
 		}
-		plan.changed = append(plan.changed, p)
+		plan.keep = append(plan.keep, p)
+		plan.changed = append(plan.changed, finalChangedPart{part: p, replaced: replaced})
 	}
 	for _, q := range vanished {
 		if !consumed[q.name] {
 			return plan, false
 		}
 	}
+	if f.keepsRows() && changedRows > minKeptIncrementalRows && changedRows >= f.count/2 {
+		return plan, false
+	}
 	return plan, true
+}
+
+func allCached(cached map[string][]finalRow, parts []partInfo) bool {
+	for _, p := range parts {
+		if _, ok := cached[p.name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func partNames(parts []partInfo) []string {
+	names := make([]string, len(parts))
+	for i, p := range parts {
+		names[i] = p.name
+	}
+	return names
+}
+
+// comparePartsNewest orders parts with higher block numbers first so the
+// active tail parts ClickHouse merges new inserts into stay cached.
+func comparePartsNewest(a, b partInfo) int {
+	return cmp.Or(cmp.Compare(b.maxBlock, a.maxBlock), cmp.Compare(b.minBlock, a.minBlock), cmp.Compare(b.name, a.name))
+}
+
+func selectCachedParts(parts []partInfo, budget uint64) []partInfo {
+	slices.SortFunc(parts, comparePartsNewest)
+	var kept []partInfo
+	var total uint64
+	for _, p := range parts {
+		if total+p.rows > budget {
+			continue
+		}
+		total += p.rows
+		kept = append(kept, p)
+	}
+	return kept
+}
+
+func evictCachedParts(cached map[string][]finalRow, parts map[string]partInfo, budget uint64) {
+	var total uint64
+	for _, rows := range cached {
+		total += uint64(len(rows))
+	}
+	if total <= budget {
+		return
+	}
+	names := slices.SortedFunc(maps.Keys(cached), func(a, b string) int {
+		return comparePartsNewest(parts[b], parts[a])
+	})
+	for _, name := range names {
+		if total <= budget {
+			break
+		}
+		total -= uint64(len(cached[name]))
+		delete(cached, name)
+	}
 }
 
 // coversBlocks reports whether the parts cover p's block range exactly,
@@ -447,16 +556,40 @@ func (s *Store) readFinalRowsPlan(
 	if err != nil {
 		return nil, err
 	}
-	change.cached = kept
-	keySet := map[string]bool{}
-	for _, p := range plan.changed {
-		for _, r := range kept[p.name] {
-			keySet[r.key] = true
+	for _, mp := range plan.merged {
+		winners := finalWinners(cachedPartRows(f.cached, mp.sources))
+		mergedRows := make([]finalRow, 0, len(winners))
+		for _, r := range winners {
+			r.block = mp.part.minBlock
+			r.offset = 0
+			mergedRows = append(mergedRows, r)
 		}
+		kept[mp.part.name] = mergedRows
 	}
-	for _, name := range plan.replaced {
-		for _, r := range f.cached[name] {
-			keySet[r.key] = true
+	change.cached = kept
+	// Diff each changed part against the vanished cached sources it replaced:
+	// no kept part overlaps [p.minBlock, p.maxBlock], so a key with the same
+	// winning version and hash keeps the same relative order against every
+	// other part in cur and cannot change what FINAL returns.
+	keySet := map[string]bool{}
+	for _, cp := range plan.changed {
+		afterPart := finalWinners(kept[cp.part.name])
+		if len(cp.replaced) == 0 {
+			for key := range afterPart {
+				keySet[key] = true
+			}
+			continue
+		}
+		beforePart := finalWinners(cachedPartRows(f.cached, cp.replaced))
+		for key, a := range afterPart {
+			if b, ok := beforePart[key]; !ok || a.version != b.version || a.hash != b.hash {
+				keySet[key] = true
+			}
+		}
+		for key := range beforePart {
+			if _, ok := afterPart[key]; !ok {
+				keySet[key] = true
+			}
 		}
 	}
 	if len(keySet) > maxFinalKeys {
@@ -466,9 +599,9 @@ func (s *Store) readFinalRowsPlan(
 		return change, nil
 	}
 	keys := slices.Sorted(maps.Keys(keySet))
-	changed := map[string]bool{}
-	for _, p := range plan.changed {
-		changed[p.name] = true
+	changed := make(map[string]bool, len(plan.changed))
+	for _, cp := range plan.changed {
+		changed[cp.part.name] = true
 	}
 	var seen []string
 	for name := range cur {
@@ -480,10 +613,12 @@ func (s *Store) readFinalRowsPlan(
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range plan.replaced {
-		for _, r := range f.cached[name] {
-			if keySet[r.key] {
-				before = append(before, r)
+	for _, cp := range plan.changed {
+		for _, name := range cp.replaced {
+			for _, r := range f.cached[name] {
+				if keySet[r.key] {
+					before = append(before, r)
+				}
 			}
 		}
 	}
@@ -511,8 +646,8 @@ func (s *Store) readKeptFinalRowsPlan(
 		return change, nil
 	}
 	names := make([]string, len(plan.changed))
-	for i, p := range plan.changed {
-		names[i] = p.name
+	for i, cp := range plan.changed {
+		names[i] = cp.part.name
 	}
 	// The keys of the changed parts stay on the server: a subquery selects
 	// them, so the query text does not grow with their number. The _part
@@ -541,10 +676,27 @@ func (s *Store) readKeptFinalRowsPlan(
 	return change, nil
 }
 
+// cachedPartRows returns the cached rows across names without copying when
+// only one part is named.
+func cachedPartRows(cached map[string][]finalRow, names []string) []finalRow {
+	if len(names) == 1 {
+		return cached[names[0]]
+	}
+	var total int
+	for _, name := range names {
+		total += len(cached[name])
+	}
+	rows := make([]finalRow, 0, total)
+	for _, name := range names {
+		rows = append(rows, cached[name]...)
+	}
+	return rows
+}
+
 // finalWinners returns, per key, the row FINAL keeps: the highest version,
 // then the last inserted.
 func finalWinners(rows []finalRow) map[string]finalRow {
-	winners := map[string]finalRow{}
+	winners := make(map[string]finalRow, len(rows))
 	for _, r := range rows {
 		w, ok := winners[r.key]
 		if !ok || cmp.Or(r.version.compare(w.version), cmp.Compare(r.block, w.block), cmp.Compare(r.offset, w.offset)) > 0 {
@@ -570,12 +722,29 @@ func (s *Store) readFinalPartRows(ctx context.Context, f *finalRows, parts []par
 	names := make([]string, len(parts))
 	for i, p := range parts {
 		known[p.name], names[i] = p, p.name
-		out[p.name] = nil
+		if p.rows > 0 {
+			out[p.name] = make([]finalRow, 0, p.rows)
+		} else {
+			out[p.name] = nil
+		}
 	}
 	err := s.scanFinalRows(f.queryContext(ctx, nil), finalRowsQueryMark+`SELECT `+f.rowColumns()+`, _part FROM `+
 		f.spec.table+` WHERE `+f.filter()+` AND `+partsClause(names)+` SETTINGS final=0`, known,
 		func(part string, r finalRow) { out[part] = append(out[part], r) })
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	// Keep only the per-key winner within each cached part; a losing row in
+	// the same part can never win FINAL against other parts.
+	for name, rows := range out {
+		if len(rows) > 1 {
+			winners := finalWinners(rows)
+			if len(winners) < len(rows) {
+				out[name] = slices.Collect(maps.Values(winners))
+			}
+		}
+	}
+	return out, nil
 }
 
 // lookupFinalRows reads the stored rows of the keys in the named parts.
@@ -736,7 +905,7 @@ func (s *Store) readFinalRows(ctx context.Context, f *finalRows, cur map[string]
 			small = append(small, p)
 		}
 	}
-	kept, err := s.readFinalPartRows(ctx, f, small)
+	kept, err := s.readFinalPartRows(ctx, f, selectCachedParts(small, maxCachedFinalRows))
 	if err != nil {
 		return nil, err
 	}
