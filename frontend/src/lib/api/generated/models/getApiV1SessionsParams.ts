@@ -133,6 +133,10 @@ export type GetApiV1SessionsParams = {
    */
   descending?: boolean;
   /**
+   * Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+   */
+  project_key?: string;
+  /**
    * Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index
    */
   model?: string;

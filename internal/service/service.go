@@ -95,6 +95,7 @@ type SessionService interface {
 	Search(ctx context.Context, req SearchRequest) (*SessionSearchResult, error)
 	SearchContent(ctx context.Context, req ContentSearchRequest) (*ContentSearchResult, error)
 	UsageSummary(ctx context.Context, req UsageRequest) (*UsageSummaryResult, error)
+	UsageHourly(ctx context.Context, req UsageRequest) (*UsageHourlyResult, error)
 	// SessionUsage returns one session's token usage and cost with its
 	// full breakdown, or nil when the session does not exist. It reads the
 	// archive as stored and never refreshes source transcripts.
@@ -174,9 +175,11 @@ type SearchRequest struct {
 	DateTo   string `json:"date_to,omitempty"`
 	Query    string `json:"query"`
 	Project  string `json:"project,omitempty"`
-	Sort     string `json:"sort,omitempty"` // "relevance" (default) or "recency"
-	Cursor   int    `json:"cursor,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey string `json:"project_key,omitempty"`
+	Sort       string `json:"sort,omitempty"` // "relevance" (default) or "recency"
+	Cursor     int    `json:"cursor,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
 }
 
 // SessionSearchResult mirrors db.SearchPage for transport: ranked
@@ -205,7 +208,9 @@ type ContentSearchRequest struct {
 	FailedOnly bool   `json:"failed_only,omitempty"`
 	Tool       string `json:"tool,omitempty"`
 
-	Project, ExcludeProject, Machine, Agent           string
+	Project, ExcludeProject, Machine, Agent string
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey                                        string
 	SessionID, GitBranchExact                         string
 	Date, DateFrom, DateTo, Timezone, ActiveSince     string
 	ExcludeActiveSince                                string
@@ -456,6 +461,9 @@ const SessionModelFilterAPIVersion = 59
 // per branch; older daemons ignore the request and return no branch totals.
 const UsageBranchBreakdownsAPIVersion = 68
 
+// UsageHourlyAPIVersion is the first daemon API that serves /api/v1/usage/hourly.
+const UsageHourlyAPIVersion = 75
+
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46
 
@@ -484,7 +492,9 @@ type ListFilter struct {
 	// Flat matches child sessions individually when IncludeChildren is set.
 	Flat bool `json:"flat,omitempty"`
 
-	Project            string `json:"project,omitempty"`
+	Project string `json:"project,omitempty"`
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey         string `json:"project_key,omitempty"`
 	ExcludeProject     string `json:"exclude_project,omitempty"`
 	Machine            string `json:"machine,omitempty"`
 	GitBranch          string `json:"git_branch,omitempty"`

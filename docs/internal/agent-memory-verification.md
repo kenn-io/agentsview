@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-09-21
+last_edited: 2026-12-15
 ---
 
 # Conversation-memory verification
@@ -15,7 +15,7 @@ The final layer is an opt-in live gate. It creates an isolated project and
 AgentsView data directory for each client, asks that client to record synthetic
 decisions in one session, syncs only that transcript, and starts a no-sync
 AgentsView server over loopback. Fresh client sessions then use the native skill
-and focused MCP profile to retrieve the evidence. The harness never scans the
+and the full MCP tool list to retrieve the evidence. The harness never scans the
 operator's AgentsView archive and never copies authentication files.
 
 Run the complete release gate with authenticated Claude Code and Codex CLIs:

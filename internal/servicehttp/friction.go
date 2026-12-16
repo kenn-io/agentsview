@@ -178,6 +178,36 @@ func (b *httpBackend) FrictionFindings(
 	return &page, nil
 }
 
+func (b *httpBackend) FrictionErrorGroups(
+	ctx context.Context, sessionID string, limit int,
+) ([]db.FrictionErrorGroup, error) {
+	if err := b.requireAPIVersion(ctx, service.FrictionErrorGroupsAPIVersion, "friction error groups"); err != nil {
+		return nil, err
+	}
+	api, err := b.apiClient(b.client)
+	if err != nil {
+		return nil, err
+	}
+	q := &apiclient.GetAPIV1FrictionGroupsQuery{SessionID: optionalString(sessionID)}
+	if limit != 0 {
+		q.Limit = new(int64(limit))
+	}
+	resp, err := api.GetAPIV1FrictionGroupsWithResponse(ctx, &apiclient.GetAPIV1FrictionGroupsRequestOptions{Query: q})
+	if resp == nil {
+		return nil, err
+	}
+	if err := serviceResponseError(resp.HTTPResponse, resp.Body, err); err != nil {
+		if unavailable, ok := errors.AsType[*notImplementedBodyError](err); ok && unavailable.message != "" {
+			return nil, errors.New(unavailable.message)
+		}
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, errors.New("missing friction error groups response")
+	}
+	return resp.JSON200.Groups, nil
+}
+
 func (b *httpBackend) FrictionPatterns(
 	ctx context.Context, f service.FrictionPatternFilter,
 ) (*service.FrictionPatternPage, error) {

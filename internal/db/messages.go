@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -596,11 +597,19 @@ type Message struct {
 	SourceParentUUID  string         `json:"source_parent_uuid,omitempty"`
 	IsSidechain       bool           `json:"is_sidechain,omitempty"`
 	IsCompactBoundary bool           `json:"is_compact_boundary,omitempty"`
+
+	legacyPinOrdinal *int
 }
 
 type ModelCount struct {
 	Model string
 	Count int
+}
+
+// SetLegacyPinOrdinal links a newly identified message to its old pin during
+// replacement. The ordinal is local to this archive and excluded from content hashes.
+func SetLegacyPinOrdinal(m *Message, ordinal int) {
+	m.legacyPinOrdinal = &ordinal
 }
 
 // TokenPresence reports whether context/output token fields were
@@ -2283,7 +2292,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	}
 	rawMessages := msgs
 	if sess != nil && db.usageOnlyStorage() {
-		msgs = usageOnlyMessages(msgs, usageBoundaryAgent(sess.Agent), codexUsageAgent(sess.Agent))
+		msgs = usageOnlyMessages(msgs, sess.Agent, false)
 	} else {
 		msgs = db.messagesForStorage(ctx, msgs)
 	}
@@ -2936,6 +2945,25 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	pins, err := savePinsFromTx(tx, sessionID, math.MinInt)
 	if err != nil {
 		return nil, err
+	}
+	// A Grok migration can introduce additional identical replies. Use the
+	// ordered matches from history reconciliation before falling back to rank.
+	legacy := make(map[int]*savedPin)
+	for i := range pins {
+		if pins[i].messageFound != 0 && pins[i].sourceUUID == "" {
+			legacy[pins[i].ordinal] = &pins[i]
+		}
+	}
+	if len(legacy) > 0 {
+		for i := range incoming {
+			m := &incoming[i]
+			if m.legacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
+				continue
+			}
+			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && pin.content == cmp.Or(m.PriorContent, m.Content) {
+				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
+			}
+		}
 	}
 	if err := identifyLegacyVSCodePinsTx(tx, sessionID, pins, incoming); err != nil {
 		return nil, err

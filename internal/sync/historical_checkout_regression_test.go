@@ -26,7 +26,7 @@ func TestFullParseKeepsFoundCheckout(t *testing.T) {
 		pathExact                           bool
 		setup                               func(t *testing.T) string
 	}{
-		{"nested checkout", "codex", "https://example.com/new/repo.git", "", false, func(t *testing.T) string {
+		{"nested checkout", "codex", "https://example.com/new/repo.git", "", true, func(t *testing.T) string {
 			t.Helper()
 			repo := filepath.Join(t.TempDir(), "old-repo")
 			nested := filepath.Join(repo, "subdir")

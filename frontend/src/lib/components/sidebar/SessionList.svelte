@@ -41,6 +41,10 @@
   let containerRef: HTMLDivElement | undefined = $state(undefined);
   let listFrameRef: HTMLDivElement | undefined = $state(undefined);
   let scrollTop = $state(0);
+  // Suppress infinite-scroll loadMore() at the offset landed by programmatic
+  // reveal of an appended deep-linked session so pagination does not insert
+  // newer rows above it and push it off screen before the user scrolls.
+  let revealScrollTop: number | null = $state(null);
   let viewportHeight = $state(0);
   let scrollRaf: number | null = $state(null);
 
@@ -52,8 +56,10 @@
   // Track which continuation chains are expanded.
   let expandedGroups: Set<string> = $state(new Set());
   let detachSidebar: (() => void) | null = null;
+  let listNavigationEpoch = $state(0);
 
   function navigateVisibleSession(delta: number) {
+    listNavigationEpoch++;
     const id = adjacentVisibleSessionId(
       displayItems,
       sessions.activeSessionId,
@@ -222,6 +228,14 @@
     return ids;
   }
 
+  let pendingHydrationIds = $derived(hydrationIdsForItems(visibleItems));
+  let sidebarLoaded = $derived(
+    sessions.sidebarIndexVersion > 0 && !sessions.loading,
+  );
+  let visibleHydrated = $derived(
+    sidebarLoaded && pendingHydrationIds.length === 0,
+  );
+
   function requestHydration(ids: string[], version: number) {
     if (ids.length === 0) return;
     void sessions.hydrateVisibleSessions(ids, version);
@@ -229,6 +243,7 @@
 
   $effect(() => {
     if (!containerRef) return;
+    void ui.sidebarOpen;
     viewportHeight = containerRef.clientHeight;
     const ro = new ResizeObserver(() => {
       if (!containerRef) return;
@@ -238,109 +253,36 @@
     return () => ro.disconnect();
   });
 
-  $effect(() => {
-    const version = sessions.sidebarIndexVersion;
-    requestHydration(hydrationIdsForItems(visibleItems), version);
-  });
-
-  $effect(() => {
-    if (
-      !containerRef ||
-      !sessions.nextCursor ||
-      sessions.loading ||
-      scrollTop <= 0 ||
-      viewportHeight <= 0 ||
-      totalSize <= viewportHeight
-    ) {
-      return;
-    }
-    const distanceToBottom = totalSize - (scrollTop + viewportHeight);
-    if (distanceToBottom < ITEM_HEIGHT * 30) {
-      void sessions.loadMore();
-    }
-  });
-
-  // Clamp stale scrollTop when count shrinks.
-  $effect(() => {
-    if (!containerRef) return;
-    const maxTop = Math.max(
-      0,
-      totalSize - containerRef.clientHeight,
-    );
-    if (scrollTop > maxTop) {
-      scrollTop = maxTop;
-      containerRef.scrollTop = maxTop;
-    }
-  });
-
-  let batchDeleting = $state(false);
-
-  let allVisibleSessionIds = $derived.by(() => {
-    const ids: string[] = [];
-    const seen = new Set<string>();
-    for (const item of displayItems) {
-      const session = sessionForItem(item);
-      if (!session || seen.has(session.id)) continue;
-      seen.add(session.id);
-      ids.push(session.id);
-    }
-    return ids;
-  });
-
-  let allSelected = $derived(
-    allVisibleSessionIds.length > 0 &&
-    allVisibleSessionIds.every((id) => sessions.selectedIds.has(id)),
-  );
-  let visibleSelectedSessionIds = $derived(
-    allVisibleSessionIds.filter((id) => sessions.selectedIds.has(id)),
-  );
-
-  async function handleBatchDelete() {
-    if (batchDeleting) return;
-    const ids = visibleSelectedSessionIds;
-    if (ids.length === 0) return;
-    batchDeleting = true;
-    try {
-      await sessions.batchDeleteSessions(ids);
-    } catch {
-      // silently fail
-    } finally {
-      batchDeleting = false;
-    }
-  }
-
-  function handleSelectAllVisible() {
-    if (allSelected) {
-      sessions.clearSelection();
-    } else {
-      sessions.selectAll(allVisibleSessionIds);
-    }
-  }
-
-  function handleScroll() {
-    if (!containerRef) return;
-    if (scrollRaf !== null) return;
-    scrollRaf = requestAnimationFrame(() => {
-      scrollRaf = null;
-      if (!containerRef) return;
-      scrollTop = containerRef.scrollTop;
-    });
-  }
-
   // Scroll to the active session when it changes (e.g. from
-  // the command palette). Expands collapsed agent groups and
-  // scrolls the item into view. Only fires on selection
-  // changes, not on displayItems rebuilds, so collapsing a
-  // group containing the active session stays collapsed.
+  // the command palette or a direct deep link). Expands
+  // collapsed groups and scrolls the item into view. Waits
+  // for an in-flight sidebar load and re-runs once the first
+  // sidebar index lands so a single-row deep-link fetch does
+  // not latch scrollTop = 0 before the full list arrives.
+  // Ignores later displayItems rebuilds so collapsing a group
+  // containing the active session stays collapsed.
   let prevRevealedId: string | null = null;
+  let prevRevealedIndexed = false;
   $effect(() => {
     const activeId = sessions.activeSessionId;
     if (!activeId) {
       prevRevealedId = null;
+      prevRevealedIndexed = false;
+      revealScrollTop = null;
       return;
     }
-    if (activeId === prevRevealedId) return;
-    if (!containerRef) return;
+    const indexed = sessions.sidebarIndexVersion > 0;
+    if (activeId === prevRevealedId && (prevRevealedIndexed || !indexed)) {
+      return;
+    }
+    if (sessions.loading) return;
+    if (!containerRef || !ui.sidebarOpen) return;
+    // Track viewportHeight so reopening or resizing from 0px re-runs reveal,
+    // while checking the live DOM height so a hidden display:none container
+    // never latches prevRevealedId or desyncs virtual scrollTop.
+    void viewportHeight;
+    const clientHeight = containerRef.clientHeight;
+    if (clientHeight <= 0) return;
     // Read displayItems inside the effect so Svelte tracks
     // it — needed to re-run after a group expansion.
     const items = displayItems;
@@ -397,15 +339,159 @@
     // Item found — mark as revealed so subsequent
     // displayItems rebuilds don't re-trigger.
     prevRevealedId = activeId;
+    prevRevealedIndexed = indexed;
+    const holdRevealScroll = sessions.isAppendedSession(activeId);
     const itemBottom = item.top + item.height;
     const viewTop = containerRef.scrollTop;
-    const viewBottom = viewTop + containerRef.clientHeight;
-    if (item.top >= viewTop && itemBottom <= viewBottom) return;
-    containerRef.scrollTop = Math.max(
-      0,
-      item.top - containerRef.clientHeight / 2 + item.height / 2,
+    const viewBottom = viewTop + clientHeight;
+    if (item.top >= viewTop && itemBottom <= viewBottom) {
+      if (!holdRevealScroll) revealScrollTop = null;
+      return;
+    }
+    const maxTop = Math.max(0, totalSize - clientHeight);
+    const nextTop = Math.min(
+      maxTop,
+      Math.max(0, item.top - clientHeight / 2 + item.height / 2),
     );
+    containerRef.scrollTop = nextTop;
+    const landedTop = containerRef.scrollTop;
+    revealScrollTop = holdRevealScroll ? landedTop : null;
+    scrollTop = landedTop;
   });
+
+  // Explicit keyboard navigation (ArrowDown/ArrowUp or ]/[) releases any
+  // appended-session reveal hold, including when already at the loaded tail.
+  let lastNavigationEpoch: number | null = null;
+  let lastListNavigationEpoch = 0;
+  $effect(() => {
+    const storeEpoch = sessions.navigationEpoch;
+    const listEpoch = listNavigationEpoch;
+    if (lastNavigationEpoch === null) {
+      lastNavigationEpoch = storeEpoch;
+      lastListNavigationEpoch = listEpoch;
+      return;
+    }
+    if (
+      storeEpoch !== lastNavigationEpoch ||
+      listEpoch !== lastListNavigationEpoch
+    ) {
+      lastNavigationEpoch = storeEpoch;
+      lastListNavigationEpoch = listEpoch;
+      clearRevealScrollHold();
+    }
+  });
+
+  $effect(() => {
+    const version = sessions.sidebarIndexVersion;
+    requestHydration(pendingHydrationIds, version);
+  });
+
+  $effect(() => {
+    if (
+      !containerRef ||
+      !sessions.nextCursor ||
+      sessions.loading ||
+      scrollTop <= 0 ||
+      viewportHeight <= 0 ||
+      totalSize <= viewportHeight ||
+      (revealScrollTop !== null && Math.abs(scrollTop - revealScrollTop) <= 1)
+    ) {
+      return;
+    }
+    const distanceToBottom = totalSize - (scrollTop + viewportHeight);
+    if (distanceToBottom < ITEM_HEIGHT * 30) {
+      void sessions.loadMore();
+    }
+  });
+
+  // Clamp stale scrollTop when count shrinks.
+  $effect(() => {
+    if (!containerRef) return;
+    const maxTop = Math.max(
+      0,
+      totalSize - containerRef.clientHeight,
+    );
+    if (scrollTop > maxTop) {
+      scrollTop = maxTop;
+      containerRef.scrollTop = maxTop;
+      if (revealScrollTop !== null) revealScrollTop = maxTop;
+    }
+  });
+
+  let batchDeleting = $state(false);
+
+  let allVisibleSessionIds = $derived.by(() => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const item of displayItems) {
+      const session = sessionForItem(item);
+      if (!session || seen.has(session.id)) continue;
+      seen.add(session.id);
+      ids.push(session.id);
+    }
+    return ids;
+  });
+
+  let allSelected = $derived(
+    allVisibleSessionIds.length > 0 &&
+    allVisibleSessionIds.every((id) => sessions.selectedIds.has(id)),
+  );
+  let visibleSelectedSessionIds = $derived(
+    allVisibleSessionIds.filter((id) => sessions.selectedIds.has(id)),
+  );
+
+  async function handleBatchDelete() {
+    if (batchDeleting) return;
+    const ids = visibleSelectedSessionIds;
+    if (ids.length === 0) return;
+    batchDeleting = true;
+    try {
+      await sessions.batchDeleteSessions(ids);
+    } catch {
+      // silently fail
+    } finally {
+      batchDeleting = false;
+    }
+  }
+
+  function handleSelectAllVisible() {
+    if (allSelected) {
+      sessions.clearSelection();
+    } else {
+      sessions.selectAll(allVisibleSessionIds);
+    }
+  }
+
+  function clearRevealScrollHold() {
+    if (revealScrollTop !== null) revealScrollTop = null;
+  }
+
+  $effect(() => {
+    const el = containerRef;
+    if (!el) return;
+    el.addEventListener("wheel", clearRevealScrollHold, { passive: true });
+    el.addEventListener("pointerdown", clearRevealScrollHold, { passive: true });
+    el.addEventListener("touchmove", clearRevealScrollHold, { passive: true });
+    return () => {
+      el.removeEventListener("wheel", clearRevealScrollHold);
+      el.removeEventListener("pointerdown", clearRevealScrollHold);
+      el.removeEventListener("touchmove", clearRevealScrollHold);
+    };
+  });
+
+  function handleScroll() {
+    if (!containerRef) return;
+    if (scrollRaf !== null) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = null;
+      if (!containerRef) return;
+      const next = containerRef.scrollTop;
+      if (revealScrollTop !== null && Math.abs(next - revealScrollTop) > 1) {
+        revealScrollTop = null;
+      }
+      scrollTop = next;
+    });
+  }
 
   onDestroy(() => {
     detachSidebar?.();
@@ -533,6 +619,8 @@
 <div
   class="session-list-scroll"
   bind:this={containerRef}
+  data-sidebar-loaded={sidebarLoaded}
+  data-visible-hydrated={visibleHydrated}
   onscroll={handleScroll}
   {@attach overlayScrollbars({ axis: "y", host: listFrameRef })}
 >

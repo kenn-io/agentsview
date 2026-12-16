@@ -18,6 +18,109 @@ type sqlContextExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
+// reconcileRebuiltGitBranchesTx preserves historical checkout_state/git_branch
+// across live-remote-rename snapshot skips, keeps parser-supplied branches on
+// rebuilt snapshots for branch-emitting providers, and aligns
+// main.sessions.git_branch with restored snapshots for branchless providers.
+func reconcileRebuiltGitBranchesTx(ctx context.Context, tx *sql.Tx) error {
+	type branchFix struct {
+		sessionID string
+		state     export.CheckoutState
+		branch    string
+	}
+
+	querySnapFixes := func() ([]branchFix, error) {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT m.session_id, s.agent, s.git_branch,
+			       m.checkout_state, m.git_branch,
+			       o.checkout_state, o.git_branch
+			FROM main.session_project_identity_snapshots m
+			JOIN main.sessions s ON s.id = m.session_id
+			JOIN old_db.session_project_identity_snapshots o
+				ON o.session_id = COALESCE((SELECT source_id FROM _codex_page_metadata WHERE target_id = m.session_id LIMIT 1), m.session_id)
+			WHERE (o.checkout_state NOT IN ('', 'unknown')
+				   AND (m.checkout_state != o.checkout_state OR m.git_branch != o.git_branch))
+			   OR (s.git_branch != ''
+				   AND (m.checkout_state != 'branch' OR m.git_branch != s.git_branch))`)
+		if err != nil {
+			return nil, fmt.Errorf("querying rebuilt snapshot checkout branches: %w", err)
+		}
+		defer rows.Close()
+		var fixes []branchFix
+		for rows.Next() {
+			var sessionID, agent, curBranch, mainBranch, oldBranch string
+			var mainState, oldState export.CheckoutState
+			if err := rows.Scan(&sessionID, &agent, &curBranch, &mainState, &mainBranch, &oldState, &oldBranch); err != nil {
+				return nil, fmt.Errorf("scanning rebuilt snapshot checkout branches: %w", err)
+			}
+			var wantState export.CheckoutState
+			var wantBranch string
+			switch {
+			case parser.ProviderSupportsGitBranch(parser.AgentType(agent)) && curBranch != "":
+				wantState, wantBranch = export.CheckoutBranch, curBranch
+			case oldState != "" && oldState != export.CheckoutUnknown:
+				wantState, wantBranch = oldState, oldBranch
+			default:
+				continue
+			}
+			if mainState != wantState || mainBranch != wantBranch {
+				fixes = append(fixes, branchFix{sessionID: sessionID, state: wantState, branch: wantBranch})
+			}
+		}
+		return fixes, rows.Err()
+	}
+
+	snapFixes, err := querySnapFixes()
+	if err != nil {
+		return err
+	}
+	for _, fix := range snapFixes {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE main.session_project_identity_snapshots SET checkout_state = ?, git_branch = ? WHERE session_id = ?`,
+			fix.state, fix.branch, fix.sessionID); err != nil {
+			return fmt.Errorf("restoring historical snapshot checkout branch %s: %w", fix.sessionID, err)
+		}
+	}
+
+	querySessFixes := func() ([]branchFix, error) {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT s.id, s.agent, snap.git_branch
+			FROM main.sessions s
+			JOIN main.session_project_identity_snapshots snap ON snap.session_id = s.id
+			WHERE s.git_branch != snap.git_branch
+			  AND snap.checkout_state NOT IN ('', 'unknown')`)
+		if err != nil {
+			return nil, fmt.Errorf("querying rebuilt session git branches: %w", err)
+		}
+		defer rows.Close()
+		var fixes []branchFix
+		for rows.Next() {
+			var sessionID, agent, targetBranch string
+			if err := rows.Scan(&sessionID, &agent, &targetBranch); err != nil {
+				return nil, fmt.Errorf("scanning rebuilt session git branches: %w", err)
+			}
+			if parser.ProviderSupportsGitBranch(parser.AgentType(agent)) {
+				continue
+			}
+			fixes = append(fixes, branchFix{sessionID: sessionID, branch: targetBranch})
+		}
+		return fixes, rows.Err()
+	}
+
+	sessFixes, err := querySessFixes()
+	if err != nil {
+		return err
+	}
+	for _, fix := range sessFixes {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE main.sessions SET git_branch = ?, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
+			fix.branch, fix.sessionID); err != nil {
+			return fmt.Errorf("syncing rebuilt session git_branch %s: %w", fix.sessionID, err)
+		}
+	}
+	return nil
+}
+
 // execWithoutCancel runs cleanup SQL even if the operation context was canceled.
 func execWithoutCancel(
 	ctx context.Context,
@@ -1963,8 +2066,16 @@ func (d *DB) CopySessionMetadataFrom(
 				worktree_name = excluded.worktree_name,
 				worktree_root_path = excluded.worktree_root_path,
 				worktree_relationship = excluded.worktree_relationship,
-				checkout_state = excluded.checkout_state,
-				git_branch = excluded.git_branch,
+				checkout_state = CASE
+					WHEN excluded.checkout_state IN ('', 'unknown')
+						AND session_project_identity_snapshots.checkout_state NOT IN ('', 'unknown')
+					THEN session_project_identity_snapshots.checkout_state
+					ELSE excluded.checkout_state END,
+				git_branch = CASE
+					WHEN excluded.checkout_state IN ('', 'unknown')
+						AND session_project_identity_snapshots.checkout_state NOT IN ('', 'unknown')
+					THEN session_project_identity_snapshots.git_branch
+					ELSE excluded.git_branch END,
 				remote_resolution = excluded.remote_resolution,
 				remote_candidate_count = excluded.remote_candidate_count,
 					observed_at = excluded.observed_at,
@@ -2031,6 +2142,9 @@ func (d *DB) CopySessionMetadataFrom(
 					OR trim(session_project_identity_snapshots.worktree_root_path) != '')
 			)`); err != nil {
 			return fmt.Errorf("copying session project identity snapshots: %w", err)
+		}
+		if err := reconcileRebuiltGitBranchesTx(ctx, tx); err != nil {
+			return err
 		}
 	}
 
@@ -2497,7 +2611,7 @@ func orphanSessionCols(ctx context.Context, tx *sql.Tx) string {
 		"cwd", "start_cwd", "git_branch", "pr_links", "structured_pr_links", "source_session_id",
 		"forked_from_session_id",
 		"source_version", "group_key", "transcript_fidelity", "parser_malformed_lines",
-		"is_truncated", "last_write_incremental",
+		"is_truncated", "last_write_incremental", "grok_legacy_turns",
 		"termination_status", "transcript_revision",
 		"secret_leak_count", "secrets_rules_version",
 		"friction_count", "friction_rules_version", "friction_hash",

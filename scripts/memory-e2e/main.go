@@ -665,9 +665,7 @@ func runBehaviorSession(
 			"mcpServers": map[string]any{
 				"agentsview": map[string]any{
 					"command": agentsviewBin,
-					"args": []string{
-						"mcp", "--profile", "memory", "--server", serverURL,
-					},
+					"args":    []string{"mcp", "--server", serverURL},
 				},
 			},
 		})
@@ -680,7 +678,7 @@ func runBehaviorSession(
 			"--no-session-persistence", "--setting-sources", "project",
 			"--strict-mcp-config", "--mcp-config", string(mcpConfig),
 			"--permission-mode", "dontAsk", "--allowedTools",
-			"Agent,mcp__agentsview__search_content,mcp__agentsview__get_messages",
+			"Agent,mcp__agentsview__search_content,mcp__agentsview__get_messages,mcp__agentsview__resolve_project",
 			"--plugin-dir", pluginRoot, prompt,
 		}
 	} else {
@@ -691,7 +689,7 @@ func runBehaviorSession(
 			"--model", model, "-c", fmt.Sprintf("model_reasoning_effort=%q", cfg.effort),
 			"-c", fmt.Sprintf(`mcp_servers.agentsview.command=%q`, agentsviewBin),
 			"-c", fmt.Sprintf(
-				`mcp_servers.agentsview.args=["mcp","--profile","memory","--server",%q]`,
+				`mcp_servers.agentsview.args=["mcp","--server",%q]`,
 				serverURL,
 			),
 			"--sandbox", "danger-full-access", "--skip-git-repo-check", prompt,

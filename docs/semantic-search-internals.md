@@ -51,8 +51,9 @@ The index does not embed every message individually. The embeddable universe —
   `is_sidechain` transitions, and a size cap of `4 × max_input_chars` runes. A
   run closes after the message that reaches the cap; the next message starts a
   new run keyed by its own first member. Sidechain blocks form separate runs.
-  Member texts are joined in ordinal order with a single blank line (`"\n\n"`);
-  no role labels, markers, or metadata are injected into the embedded text.
+  Member texts are joined in ordinal order with a single blank line
+  (`"\n\n"`); no role labels, markers, or metadata are injected into the
+  embedded text.
 
 The boundary term is deliberately "embeddable user row", not "human turn": user
 rows the system-prefix filter excludes (interruptions, task notifications,
@@ -325,21 +326,21 @@ config change creates a generation with a new fingerprint.
 
 Whether automated sessions are in the embeddable universe is stored in
 `vector_meta` (`scope_include_automated`). The `[vector] agents` list is stored
-as `scope_agents`, sorted, deduplicated, and comma-joined. A missing key reads as
-an empty list, so an upgrade forces no rescan. A `[vector] roles` list that
+as `scope_agents`, sorted, deduplicated, and comma-joined. A missing key reads
+as an empty list, so an upgrade forces no rescan. A `[vector] roles` list that
 names one role appends `;roles=<role>` to the `scope_agents` value; with both
 roles or none, the value has no suffix and matches what older versions store.
 Before downgrading to a version without `roles`, remove the key from the config
 so that version can start. Its next build reconciles the index to include both
 roles. Only the local message store applies either list; Recall and hosted
-PostgreSQL embeddings ignore them.
-The scan reads both roles before filtering, even when only one is embedded.
+PostgreSQL embeddings ignore them. The scan reads both roles before filtering,
+even when only one is embedded.
 
-Changing any of these values forces a full mirror *reconciliation*, not a re-embed:
-it inserts or removes rows to match the new scope, but documents that stay in
-scope and are unchanged keep their existing stamps. `include_automated` can
-change in config or via the one-off `--include-automated` flag; `agents` and `roles` come
-only from config.
+Changing any of these values forces a full mirror *reconciliation*, not a
+re-embed: it inserts or removes rows to match the new scope, but documents that
+stay in scope and are unchanged keep their existing stamps. `include_automated`
+can change in config or via the one-off `--include-automated` flag; `agents` and
+`roles` come only from config.
 
 The run cap is stored as `run_max_runes` in the store's metadata. A missing or
 changed cap forces one full reconciliation, including idle sessions older than
@@ -512,9 +513,9 @@ with `is_sidechain` false; session lineage still applies.
 Automation gating is deliberately ignored: derivation is structural, so matches
 inside automated sessions still get real ranges. The invariant, pinned by the
 reducer-equivalence test in `internal/db/unit_range_test.go`: derivation at any
-member ordinal of any unit produced by
-an uncapped `ScanEmbeddableUnits(include_automated = true)` scan returns
-exactly that unit's `[Ordinal, OrdinalEnd]`.
+member ordinal of any unit produced by an uncapped
+`ScanEmbeddableUnits(include_automated = true)` scan returns exactly that unit's
+`[Ordinal, OrdinalEnd]`.
 
 `subordinate` for derived rows uses the reducer's formula: session-subordinate
 (`relationship_type IN ('subagent','fork')`, or parent-linked with
@@ -590,7 +591,9 @@ covers the invariants.
   content duplicated into PG so snippets and anchoring reuse the exact local
   mirror semantics (rebuilding content from `messages` at query time would
   need duplicate extraction logic that can drift).
-- Kit attaches to each application-owned chunk table for replacement and raw nearest-chunk search. AgentsView owns generations, document metadata, and result hydration.
+- Kit attaches to each application-owned chunk table for replacement and raw
+  nearest-chunk search. AgentsView owns generations, document metadata, and
+  result hydration.
 - `vector_chunks_g<id>` is one table per generation with a `halfvec(N)` column
   and an HNSW cosine index. Per-generation tables are required because a
   pgvector column has a fixed typed dimension; `halfvec` stays under HNSW's
@@ -694,7 +697,7 @@ covers the invariants.
   `SET LOCAL hnsw.ef_search = clamp(k, 40, 1000)` in the query transaction.
   For k past pgvector's 1000 ceiling, `hnsw.iterative_scan = 'relaxed_order'`
   lets the scan continue. Semantic search requires pgvector 0.8.0 or newer.
-- The hybrid keyword leg selects ILIKE candidates in recency order over the
+- The hybrid keyword leg ranks word matches by count and recency over the
   embedded-universe predicates, resolves them to units through
   `ResolveMessageUnits` point lookups against `vector_documents`, and feeds
   the shared RRF merge — everything after candidate selection matches the
@@ -704,9 +707,10 @@ covers the invariants.
 ## Error taxonomy
 
 CLI and MCP hybrid requests opt into one keyword-only retry after
-`ErrSemanticUnavailable`. A successful retry returns `effective_mode: hybrid_keyword`
-and a reason in `note`. Semantic-only requests and HTTP callers that leave
-`allow_keyword_fallback` off still receive the errors below.
+`ErrSemanticUnavailable`. A successful retry returns
+`effective_mode: hybrid_keyword` and a reason in `note`. Semantic-only requests
+and HTTP callers that leave `allow_keyword_fallback` off still receive the
+errors below.
 
 Two sentinel errors classify semantic/hybrid failures:
 
@@ -722,8 +726,9 @@ stale-fingerprint case.
 
 The distinction matters for callers: 501 means the feature will not work until
 something is configured or built; 503 means it should work and is worth
-retrying. Calls that return an error surface the cause-specific remediation
-text described in the [user-facing error taxonomy](/docs/semantic-search/#error-taxonomy).
+retrying. Calls that return an error surface the cause-specific remediation text
+described in the
+[user-facing error taxonomy](/docs/semantic-search/#error-taxonomy).
 
 ## Skill generation
 
@@ -760,4 +765,5 @@ MIT; the
 [adaptation record](https://github.com/kenn-io/agentsview/blob/main/docs/internal/episodic-memory-adaptation.md)
 documents the source and deviations. The `agentsview` binary installs standalone
 artifacts. The native `plugins/agentsview-memory` package bundles the same
-recall artifacts with the focused MCP profile and a SessionStart lifecycle hook.
+recall artifacts with the AgentsView MCP server and a SessionStart lifecycle
+hook.

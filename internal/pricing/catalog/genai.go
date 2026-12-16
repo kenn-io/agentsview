@@ -555,6 +555,51 @@ func parseRequiredGenAIMatch(raw jsontext.Value) (genAIMatch, error) {
 	return match, nil
 }
 
+// genAIRegexes runs every GenAI regex match on one goroutine that package
+// initialization starts. Upstream patterns use lookaheads, so they need
+// regexp2, and its MatchTimeout bounds backtracking. A timed regexp2 match
+// starts the library's shared clock goroutine from the calling goroutine when
+// the clock is idle. Called from a testing/synctest bubble, that clock joins
+// the bubble, is still sleeping when the bubble's test returns, and panics the
+// test as deadlocked. Starting the clock from this goroutine keeps it outside
+// every bubble.
+var genAIRegexes = startGenAIRegexMatcher()
+
+type genAIRegexMatcher struct {
+	// mu admits one caller at a time, so each result reaches the caller
+	// whose request produced it.
+	mu       sync.Mutex
+	requests chan genAIRegexRequest
+	results  chan bool
+}
+
+type genAIRegexRequest struct {
+	regex *regexp2.Regexp
+	text  string
+}
+
+func startGenAIRegexMatcher() *genAIRegexMatcher {
+	m := &genAIRegexMatcher{
+		requests: make(chan genAIRegexRequest),
+		results:  make(chan bool),
+	}
+	go func() {
+		for request := range m.requests {
+			// A match that times out counts as a miss.
+			matched, err := request.regex.MatchString(request.text)
+			m.results <- err == nil && matched
+		}
+	}()
+	return m
+}
+
+func (m *genAIRegexMatcher) match(regex *regexp2.Regexp, text string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.requests <- genAIRegexRequest{regex: regex, text: text}
+	return <-m.results
+}
+
 // matches reports whether text satisfies the rule. lowerText must be
 // strings.ToLower(text); callers compute it once per lookup.
 func (m genAIMatch) matches(text, lowerText string) bool {
@@ -568,8 +613,7 @@ func (m genAIMatch) matches(text, lowerText string) bool {
 	case genAIMatchContains:
 		return strings.Contains(lowerText, m.value)
 	case genAIMatchRegex:
-		matched, err := m.regex.MatchString(text)
-		return err == nil && matched
+		return genAIRegexes.match(m.regex, text)
 	case genAIMatchOr:
 		return slices.ContainsFunc(m.clauses, func(clause genAIMatch) bool {
 			return clause.matches(text, lowerText)

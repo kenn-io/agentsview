@@ -24,6 +24,10 @@ const readAheadRowSQL = `SELECT m.role, s.deleted_at FROM messages m JOIN sessio
 
 // readAhead warms message and session pages without affecting search results.
 func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string, args ...any) {
+	db.readAheadRows(ctx, q, readAheadRowSQL, idsSQL, args...)
+}
+
+func (db *DB) readAheadRows(ctx context.Context, q messageRowsQuerier, rowSQL, idsSQL string, args ...any) {
 	firstRelease, ok := db.readAheads.tryAcquire(readAheadSlots)
 	if !ok {
 		return
@@ -52,7 +56,7 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 	durations := make([]time.Duration, samples)
 	for i := range samples {
 		start := time.Now()
-		err := scanReadAheadRow(q.QueryContext(ctx, readAheadRowSQL, ids[i*len(ids)/samples]))
+		err := scanReadAheadRow(q.QueryContext(ctx, rowSQL, ids[i*len(ids)/samples]))
 		durations[i] = time.Since(start)
 		if err != nil {
 			return
@@ -99,7 +103,7 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 					readAheadFinished(read)
 				}
 			}()
-			stmt, err := w.conn.PrepareContext(ctx, readAheadRowSQL)
+			stmt, err := w.conn.PrepareContext(ctx, rowSQL)
 			if err != nil {
 				return
 			}
@@ -127,11 +131,6 @@ func scanReadAheadRow(rows *sql.Rows, err error) error {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var role string
-		var deleted sql.NullString
-		if err := rows.Scan(&role, &deleted); err != nil {
-			return err
-		}
 	}
 	return rows.Err()
 }

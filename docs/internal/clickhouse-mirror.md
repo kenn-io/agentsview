@@ -38,9 +38,9 @@ substring and regex modes. Hybrid keyword hits use dialogue for matching and
 snippets; vector-only hits use rendered messages. A per-archive dialogue marker
 forces a full push after upgrading. That push rewrites every session in the
 configured mirror scope, including sessions without dialogue, because rows
-written before dialogue existed have matching fingerprints. Session
-fingerprints include nullable dialogue values so later dialogue-only changes
-trigger another write. The marker is set after a clean full push.
+written before dialogue existed have matching fingerprints. Session fingerprints
+include nullable dialogue values so later dialogue-only changes trigger another
+write. The marker is set after a clean full push.
 
 ## Boundaries
 
@@ -58,8 +58,8 @@ trigger another write. The marker is set after a clean full push.
 
 Account usage positions include the archive's database ID. A rebuild creates a
 new ID, so the next unfiltered push resends account usage with its new row IDs.
-Upgrading also resends it once to recover events missed by earlier releases.
-The mirror retains copies whose row IDs changed; usage reads count them once.
+Upgrading also resends it once to recover events missed by earlier releases. The
+mirror retains copies whose row IDs changed; usage reads count them once.
 
 **Whole-session writes, operator model from PostgreSQL.** Each push replaces
 whole sessions, gated by a fingerprint on the session row, and keeps its cursor
@@ -68,14 +68,14 @@ for ClickHouse. A missing row reads back as an empty fingerprint, so a reset
 mirror repairs on the next push.
 
 **Driver `github.com/ClickHouse/clickhouse-go/v2` through `database/sql`.**
-Stores stay in the same `Query`/`Scan` shape as PostgreSQL. Every
-connection sets `final=1` so `ReplacingMergeTree` collapses duplicates without
-`FINAL` in SQL. Activity reads that return many rows are the exception: serve
-reads the pairing inputs and the Activity usage sums on a second pool that uses
-the driver's native API with the same settings. `database/sql` boxes every
-value and round-trips integers through text; on one production mirror, reading
-1.5 million usage rows that way left ClickHouse waiting 3.8 of 4.2 seconds for
-serve to take them.
+Stores stay in the same `Query`/`Scan` shape as PostgreSQL. Every connection
+sets `final=1` so `ReplacingMergeTree` collapses duplicates without `FINAL` in
+SQL. Activity reads that return many rows are the exception: serve reads the
+pairing inputs and the Activity usage sums on a second pool that uses the
+driver's native API with the same settings. `database/sql` boxes every value and
+round-trips integers through text; on one production mirror, reading 1.5 million
+usage rows that way left ClickHouse waiting 3.8 of 4.2 seconds for serve to take
+them.
 
 **Vectors are pushed and searched, keyed by fingerprint and archive.**
 `clickhouse push` runs the vector phase after the session phase when the local
@@ -99,10 +99,10 @@ keeps its older row until `ReplacingMergeTree` collapses it, which every
 `final=1` read already does. Deleting those rows too would write a patch row for
 each one, and every later read of the table pays to apply patch rows until
 merges fold them in. The batch sends its rewritten keys as query parameters.
-Over HTTP each parameter is a URL field, which the server limits to 128 KiB after
-URL encoding, so a batch whose keys pass 96 KiB splits them into sorted key
-ranges and runs one pair of deletes per range. One long session can need several
-ranges. Evictions run in batches of 500 sessions as well, so the
+Over HTTP each parameter is a URL field, which the server limits to 128 KiB
+after URL encoding, so a batch whose keys pass 96 KiB splits them into sorted
+key ranges and runs one pair of deletes per range. One long session can need
+several ranges. Evictions run in batches of 500 sessions as well, so the
 statement count grows with the number of batches, not sessions. A crash before
 the state rows land leaves every session in the batch stale, so the next push
 repeats them.
@@ -112,9 +112,9 @@ of four prefixes that name its session (`vector.DocKeySessionPrefixes`). In a
 batch of up to 100 sessions, the flush and eviction statements add those
 prefixes to their `session_id` filter, so the primary key skips other sessions'
 rows. Each row a statement reads pays to evaluate the prefix terms, and in a
-larger batch the sessions are scattered across most of the table. A larger
-batch therefore reads the whole table without them. This depends on the push
-writing only keys that `vector.DocKey` builds.
+larger batch the sessions are scattered across most of the table. A larger batch
+therefore reads the whole table without them. This depends on the push writing
+only keys that `vector.DocKey` builds.
 
 **Tables are `ReplacingMergeTree(push_version)`.** `push_version` is the push
 start time in Unix nanoseconds. Same-key rows from a retry collapse on merge and
@@ -145,9 +145,9 @@ from a shorter session or a tool call dropped from a kept message. A key the
 push rewrote keeps its older row until `ReplacingMergeTree` collapses it, which
 every `final=1` read already does, as the vector push does for rewritten
 documents. On a server that runs deletes as patch parts
-(`lightweight_delete_mode = lightweight_update`), deleting those rows too
-wrote one patch row per row of every re-pushed session, and every later read of
-the table paid to apply them until a merge or `APPLY PATCHES` folded them in.
+(`lightweight_delete_mode = lightweight_update`), deleting those rows too wrote
+one patch row per row of every re-pushed session, and every later read of the
+table paid to apply them until a merge or `APPLY PATCHES` folded them in.
 Re-pushed sessions usually keep all their keys, so most of these deletes now
 match no rows and write nothing.
 
@@ -162,14 +162,13 @@ on retry.
 `agentsview_full_push_run:<archive>` in `sync_metadata` before its first batch
 and clears it with the cursor. The record holds the run's starting push version,
 the archive database ID, the scope, the schema and data versions, and whether
-the run rewrites every session. A later push that finds the record with
-matching values resumes the run. A run that rewrites every session treats a
-session as done when this archive's mirror session row has the local
-fingerprint and a push version at or after the run's. Any other run compares
-each session with the mirror as it did when it started, so the sessions the
-earlier process wrote now match and are skipped. A push that must rewrite every
-session does not resume a run that skips unchanged ones. The vector phase
-skips a session whose
+the run rewrites every session. A later push that finds the record with matching
+values resumes the run. A run that rewrites every session treats a session as
+done when this archive's mirror session row has the local fingerprint and a push
+version at or after the run's. Any other run compares each session with the
+mirror as it did when it started, so the sessions the earlier process wrote now
+match and are skipped. A push that must rewrite every session does not resume a
+run that skips unchanged ones. The vector phase skips a session whose
 `vector_push_state` row has a matching hash and a version at or after the run's.
 Any mismatch starts a new full push, and so does `--full`. A run that ends with
 session errors stays recorded with an `errored` flag. A matching record resumes
@@ -214,16 +213,16 @@ A push plans each session against its mirror row:
 | Fingerprint matches, another archive owns it (full)   | Session row and usage snapshot               |
 | Fingerprint matches                                   | Nothing                                      |
 
-A session row that rewrites only itself keeps the `content_version` of the
-rows it kept. If the archive changes between planning and writing, the batch
-compares the content fingerprint it loaded with the one it planned on and
-rewrites the whole session instead. A row in an older format lacks a stored
-message count, current dashboard facts, or a content fingerprint. Without a
-content fingerprint, any session-field change would rewrite the whole session,
-so the first push after upgrading republishes every session row of its archive
-once, with its content fingerprint, and keeps the messages. The same row-only
-refresh records launcher-link provenance for Activity reports. Upgrade serve
-and every pushing client together so later pushes retain that provenance.
+A session row that rewrites only itself keeps the `content_version` of the rows
+it kept. If the archive changes between planning and writing, the batch compares
+the content fingerprint it loaded with the one it planned on and rewrites the
+whole session instead. A row in an older format lacks a stored message count,
+current dashboard facts, or a content fingerprint. Without a content
+fingerprint, any session-field change would rewrite the whole session, so the
+first push after upgrading republishes every session row of its archive once,
+with its content fingerprint, and keeps the messages. The same row-only refresh
+records launcher-link provenance for Activity reports. Upgrade serve and every
+pushing client together so later pushes retain that provenance.
 
 **A session that only grew gets its new messages appended.** Most changed
 sessions are agent sessions that gained messages since the last push. On one
@@ -235,14 +234,14 @@ left superseded copies for merges to collapse.
 When the content fingerprint differs, the local session has at least
 `stored_message_count` messages, and the mirror row has a message rows
 fingerprint, the plan asks to keep the stored rows. The batch then hashes the
-rows it would write, one message at a time, and records the hash after that
-many leading local messages, and after one fewer, on its way to the new
-fingerprints. A match proves the mirror already holds those rows. When only the
-shorter hash matches, the push keeps one message fewer and writes the last
-stored message again. That is the usual case for an active session: a push
-often runs while the last message waits on a tool result, and the result fills
-in that message's tool call row when it arrives. In a test on a real archive,
-three of five sessions that grew between two pushes had changed only that row.
+rows it would write, one message at a time, and records the hash after that many
+leading local messages, and after one fewer, on its way to the new fingerprints.
+A match proves the mirror already holds those rows. When only the shorter hash
+matches, the push keeps one message fewer and writes the last stored message
+again. That is the usual case for an active session: a push often runs while the
+last message waits on a tool result, and the result fills in that message's tool
+call row when it arrives. In a test on a real archive, three of five sessions
+that grew between two pushes had changed only that row.
 
 The hash covers the rows the session row published, which can differ from the
 rows a read sees. Another archive's push of the same session can stop after
@@ -259,13 +258,19 @@ local session's, makes the push rewrite the whole session. Push versions follow
 start time, so the check misses only a push of the same session that runs at the
 same time. Then the push:
 
-1. Inserts the rows of the later messages, and the image text anchored after
-   the last kept message, at the new version.
+1. Inserts the rows of the later messages, and the image text anchored after the
+   last kept message, at the new version.
 1. Rewrites the tables not keyed by message ordinal (usage events, plan usage,
    the usage total, secret findings, pins, and commit links), which are small.
 1. Deletes rows older pushes left in the ordinal-keyed tables after the last
-   kept ordinal under keys this push did not write, such as rows an interrupted
-   push wrote before it stopped. Rows at or below that ordinal stay.
+   kept ordinal under keys this push did not write, such as rows an
+   interrupted push wrote before it stopped. Rows at or below that ordinal
+   stay. A lightweight `DELETE` writes a new version of every part of its
+   table even when it matches no row, so a read first checks each table for
+   such rows, and only a table that holds some gets a `DELETE`. An append
+   usually leaves none. Each table gets its own read, no larger than its
+   `DELETE`, because one read across every table of a full batch would pass
+   ClickHouse's `max_query_size`.
 1. Publishes the session row with the old `content_version`, the new message
    rows fingerprints, and the push's version as both `rows_version` and
    `push_version`.
@@ -284,61 +289,61 @@ first push that changes such a session rewrites it in full and records them.
 Because an append keeps `content_version`, a session's dependent rows can carry
 several versions from `content_version` through `rows_version`. Reads accept
 that range: usage and image text reads keep rows at or above `content_version`,
-the terminal event snapshot takes the latest event in the range, and the
-session source binding and the Usage carry check accept rows from
-`content_version` through `rows_version` while the counts match. A rename moves
-`push_version` past rows another archive's interrupted push left, so these
-checks use `rows_version` as the upper bound. A
-routine push that only appends writes too few messages to trigger
-[compaction](#compaction-after-a-large-rewrite).
+the terminal event snapshot takes the latest event in the range, and the session
+source binding and the Usage carry check accept rows from `content_version`
+through `rows_version` while the counts match. A rename moves `push_version`
+past rows another archive's interrupted push left, so these checks use
+`rows_version` as the upper bound. A routine push that only appends writes too
+few messages to trigger [compaction](#compaction-after-a-large-rewrite).
 
-**A kept message's usage stays in the mirror's snapshot.** Each push writes
-one `usage_session_snapshots` row per published session, and that row holds the
+**A kept message's usage stays in the mirror's snapshot.** Each push writes one
+`usage_session_snapshots` row per published session, and that row holds the
 usage of every message the session has. Sending it whole made the snapshot most
 of what a push uploaded after appends: on a copy of a real archive, it was
 nearly 90% of the bytes a push of a few changed sessions sent. When a push keeps
 a session's stored message rows, or all of its content in a row-only write, it
 sends the snapshot's session fields, its usage events, and the usage of the
-messages after the last kept ordinal in an external table. One `INSERT ...
-SELECT` per batch builds each complete row on the server from the session's
-current snapshot, under `FINAL`, keeping that snapshot's usage messages at or
-below the last kept ordinal.
+messages after the last kept ordinal in an external table. One
+`INSERT ... SELECT` per batch builds each complete row on the server from the
+session's current snapshot, under `FINAL`, keeping that snapshot's usage
+messages at or below the last kept ordinal.
 
 The server uses a stored snapshot only when it records the message rows
 fingerprint the plan kept. A snapshot copies the session row it was written
-with, and the push builds both from one payload, so that fingerprint vouches
-for the snapshot's usage messages as it does for the message rows: every field
-of a usage message is also a field of the message row it hashes. A change to
-the usage message tuple must keep it within `messageRow`. The push then reads
-which carried sessions got a row at its version and sends the whole row for
-the rest, such as a session whose current snapshot came from an interrupted
-push. Readers still see one complete snapshot per session, so nothing reads
-the table differently.
+with, and the push builds both from one payload, so that fingerprint vouches for
+the snapshot's usage messages as it does for the message rows: every field of a
+usage message is also a field of the message row it hashes. A change to the
+usage message tuple must keep it within `messageRow`. The push then reads which
+carried sessions got a row at its version and sends the whole row for the rest,
+such as a session whose current snapshot came from an interrupted push. Readers
+still see one complete snapshot per session, so nothing reads the table
+differently.
 
-Four pushes of successive copies of a real archive (47,517 sessions), each
-sent to a mirror with and without this change, uploaded:
+Four pushes of successive copies of a real archive (47,517 sessions), each sent
+to a mirror with and without this change, uploaded:
 
-| Push | Sessions written | Without | With | Reduction |
-| --- | --- | --- | --- | --- |
-| 1 | 118: 18 appended, 33 row-only, 67 whole | 11.05 MB | 7.18 MB | 1.5x |
-| 2 | 4 appended | 904 KB | 140 KB | 6.5x |
-| 3 | none | 36.8 KB | 36.7 KB | 1.0x |
-| 4 | 15: 2 appended, 13 row-only | 1.61 MB | 172 KB | 9.3x |
-| Total | | 13.60 MB | 7.53 MB | 1.8x |
+| Push  | Sessions written                        | Without  | With    | Reduction |
+| ----- | --------------------------------------- | -------- | ------- | --------- |
+| 1     | 118: 18 appended, 33 row-only, 67 whole | 11.05 MB | 7.18 MB | 1.5x      |
+| 2     | 4 appended                              | 904 KB   | 140 KB  | 6.5x      |
+| 3     | none                                    | 36.8 KB  | 36.7 KB | 1.0x      |
+| 4     | 15: 2 appended, 13 row-only             | 1.61 MB  | 172 KB  | 9.3x      |
+| Total |                                         | 13.60 MB | 7.53 MB | 1.8x      |
 
-The first push followed half an hour of archive changes, so new sessions,
-which go whole either way, dominate it. Both mirrors ended up identical row for
-row, including every usage table, and returned the same Usage page results.
+The first push followed half an hour of archive changes, so new sessions, which
+go whole either way, dominate it. Both mirrors ended up identical row for row,
+including every usage table, and returned the same Usage page results.
 
 Each full-push reason gets its own scope:
 
-- Rebuilt archive, local deletion journal reset, push scope change, and a
-  resync before a push: rewrite only sessions that differ, then remove mirror
+- Rebuilt archive, local deletion journal reset, push scope change, and a resync
+  before a push: rewrite only sessions that differ, then remove mirror
   sessions missing locally. A data-version resync usually changes only
   `data_version`, so most sessions rewrite only their session row.
 - Missing commit links marker: rewrite only `commit_links` for every session.
-- Session rows in an older format (`republishing session rows from an older
-  format`): rewrite only those session rows.
+- Session rows in an older format
+  (`republishing session rows from an older format`): rewrite only those
+  session rows.
 - Missing message dialogue or usage snapshot marker: rewrite every session,
   because rows written before those formats lack data their fingerprints
   cannot see.
@@ -348,17 +353,16 @@ Each full-push reason gets its own scope:
   own after that rewrites only what changed.
 
 A full push no longer repairs mirror rows that differ from what their
-fingerprints claim. A change to how a push renders content that its
-fingerprints do not cover needs a new marker that rewrites every session, or
-a fingerprint change. A serve binary from before `content_version` reads
-dependent rows against `push_version`, so on a mirror where a newer client
-rewrote only some session rows it hides those sessions' image text and
-Activity usage until it upgrades. A serve binary from before appends requires
-every evidence row at exactly `content_version`, so it refuses the source
-binding of an appended session and fails its tool-sequence and file-reference
-reads, and a pushing client from before appends
-restores the terminal event view that matches events at exactly
-`content_version`. Upgrade serve and every pushing client together.
+fingerprints claim. A change to how a push renders content that its fingerprints
+do not cover needs a new marker that rewrites every session, or a fingerprint
+change. A serve binary from before `content_version` reads dependent rows
+against `push_version`, so on a mirror where a newer client rewrote only some
+session rows it hides those sessions' image text and Activity usage until it
+upgrades. A serve binary from before appends requires every evidence row at
+exactly `content_version`, so it refuses the source binding of an appended
+session and fails its tool-sequence and file-reference reads, and a pushing
+client from before appends restores the terminal event view that matches events
+at exactly `content_version`. Upgrade serve and every pushing client together.
 
 **Shared filter builder, ClickHouse dialect.** Existing SQLite and PostgreSQL
 SQL stay byte-identical. ClickHouse uses `UNION ALL` in recursive CTEs,
@@ -385,13 +389,13 @@ kind changes the unit label, command, and log file so it can sit beside the
 PostgreSQL watcher.
 
 **A watch push for files that changed nothing writes nothing.** A watch wakes
-for every file event under a watched root, including files that hold no
-session data, such as an agent's own SQLite logs or lock files. Before this
-rule each such event ran a whole push: about 56 statements, three
-`sync_metadata` inserts, and several scans of `sessions` and the price tables,
-about once a minute on an idle machine. A push a watcher change triggers now
-sets `PushOptions.SkipIfUnchanged`: the local watch for its change pushes, and
-the daemon for a push request that carries a watch batch. Such a push reads this
+for every file event under a watched root, including files that hold no session
+data, such as an agent's own SQLite logs or lock files. Before this rule each
+such event ran a whole push: about 56 statements, three `sync_metadata` inserts,
+and several scans of `sessions` and the price tables, about once a minute on an
+idle machine. A push a watcher change triggers now sets
+`PushOptions.SkipIfUnchanged`: the local watch for its change pushes, and the
+daemon for a push request that carries a watch batch. Such a push reads this
 archive's `sync_metadata` keys and the local archive, and when nothing requires
 a full push and no session, deletion, project identity, worktree mapping, star,
 pin, or Cursor usage row changed since the last clean push, it runs only the
@@ -403,9 +407,9 @@ that a newer AgentsView has not written the mirror, as a push with changes does.
 The skipped push would also refresh machine labels, model and usage prices, and
 retained commit links, prune rows the archive no longer owns, check for session
 rows in an older format, refresh prepared usage and the usage rollup, and clear
-a usage-only archive's vectors. None of these depends on this archive's
-sessions changing. They run on the next push without the option, such as the
-watch's startup and interval pushes, so they lag by at most the watch interval.
+a usage-only archive's vectors. None of these depends on this archive's sessions
+changing. They run on the next push without the option, such as the watch's
+startup and interval pushes, so they lag by at most the watch interval.
 
 **The schema step runs once per process for each mirror.** The daemon builds a
 new pusher for every push request, so the pusher's own memo of the schema step
@@ -432,8 +436,8 @@ old.
 
 ## Rejected alternatives
 
-- Pasting PostgreSQL SQL. Correlated `EXISTS`, `date_trunc`, and
-  `UNION` without ALL fail or return wrong rows on 25.8.
+- Pasting PostgreSQL SQL. Correlated `EXISTS`, `date_trunc`, and `UNION` without
+  ALL fail or return wrong rows on 25.8.
 - Plain `MergeTree` with delete-then-insert. A crash between the two leaves a
   session with no content and a matching fingerprint, so the next push skips
   it.
@@ -445,8 +449,8 @@ old.
 ## Compaction after a large rewrite
 
 A push that rewrites a session writes a new version of each of its rows. The
-older version stays on disk until a merge puts both into one part, and the
-merge selector rarely merges a multi-gigabyte part with smaller ones. After full
+older version stays on disk until a merge puts both into one part, and the merge
+selector rarely merges a multi-gigabyte part with smaller ones. After full
 pushes, one production mirror stored 3.7 readable copies of every `messages`
 row, and every `final=1` read paid to collapse them. The evidence is in
 [ClickHouse read performance](clickhouse-performance.md).
@@ -463,9 +467,9 @@ The push then runs `OPTIMIZE TABLE <table> FINAL` on each table a session push
 rewrites (`compactionTables`), largest on disk first, and waits for each merge:
 
 - It sets `optimize_throw_if_noop = 1`. Without it, the server returns success
-  when it declines the merge and says why only in its own log. It declines when
-  the disk lacks free space for twice the table's size, or when a background
-  merge on the table is still running after 120 s.
+  when it declines the merge and says why only in its own log. It declines
+  when the disk lacks free space for twice the table's size, or when a
+  background merge on the table is still running after 120 s.
 - It runs on its own one-connection pool with a one-hour read timeout. The
   server sends nothing while it merges, and the driver's default five-minute
   read timeout would end the wait on a large table while the merge keeps
@@ -477,15 +481,14 @@ rewrites (`compactionTables`), largest on disk first, and waits for each merge:
 Reads keep working during a merge: queries read the old parts until the merged
 part replaces them. A merge does compete with reads for CPU and disk.
 
-On a copy of production's tables with their stored copies (merges stopped
-while copying, then started on every table as on the server), compaction took
-233 s on a machine that runs production queries 2.4x to 3x faster:
-`tool_result_events` 79 s (13.1 GiB to 2.0 GiB), `usage_session_snapshots`
-133 s (1.11 GiB to 217 MiB, with the one-row granules described below),
-`messages` 13 s (6.88 GiB to 797 MiB, after background merges had started on
-it), and under 5 s for each other table. Expect about 10 minutes on the
-production server. Cold pages, the first request after
-a serve restart and the median of three:
+On a copy of production's tables with their stored copies (merges stopped while
+copying, then started on every table as on the server), compaction took 233 s on
+a machine that runs production queries 2.4x to 3x faster: `tool_result_events`
+79 s (13.1 GiB to 2.0 GiB), `usage_session_snapshots` 133 s (1.11 GiB to 217
+MiB, with the one-row granules described below), `messages` 13 s (6.88 GiB to
+797 MiB, after background merges had started on it), and under 5 s for each
+other table. Expect about 10 minutes on the production server. Cold pages, the
+first request after a serve restart and the median of three:
 
 | Page                        | Copies (s) | Compacted (s) | Speed-up |
 | --------------------------- | ---------- | ------------- | -------- |
@@ -503,8 +506,8 @@ one-year Activity report spends most of its time in Go, so neither changes much.
 
 Releases before this change created `usage_session_snapshots` with
 `index_granularity = 1`, one row per granule. A merge reads a part one granule
-at a time, so every merge of that table processed one-row blocks through each
-of its columns and array substreams. The merge was CPU-bound and far slower per
+at a time, so every merge of that table processed one-row blocks through each of
+its columns and array substreams. The merge was CPU-bound and far slower per
 byte than any other table: production's compaction merge of about 505,000 rows
 took 437 s, 407 s of it CPU, and loaded 19.2 million marks.
 
@@ -533,33 +536,32 @@ Only reads of a few sessions slow down, because each reads a whole granule. A
 granularity of 64 kept those reads as they were, but merged half as fast and did
 not speed up full scans.
 
-ClickHouse cannot change `index_granularity` on an existing table, so the
-schema step rebuilds a table it finds with one-row granules
-(`rebuildUsageSnapshots`):
+ClickHouse cannot change `index_granularity` on an existing table, so the schema
+step rebuilds a table it finds with one-row granules (`rebuildUsageSnapshots`):
 
-1. It takes a rebuild number N above every number it saw and no lower than
-   the server clock in nanoseconds, and creates
+1. It takes a rebuild number N above every number it saw and no lower than the
+   server clock in nanoseconds, and creates
    `usage_session_snapshots_rebuild_N` with the old table's columns, including
    the `MATERIALIZED` expressions that table was created with, and the default
    granularity. `CREATE TABLE` fails when the name exists, so one process owns
    each number, and numbers only grow, so a dropped number is never taken
    again.
-2. It copies every row, older versions included, with the stored values of the
+1. It copies every row, older versions included, with the stored values of the
    `MATERIALIZED` columns (`insert_allow_materialized_columns`), so nothing is
    recomputed.
-3. It deletes the copied rows the old table no longer holds and copies the rows
-   it gained, which covers pushes from other processes during the copy. Then it
-   records the copy's `(id, revision)` pairs in
+1. It deletes the copied rows the old table no longer holds and copies the rows
+   it gained, which covers pushes from other processes during the copy. Then
+   it records the copy's `(id, revision)` pairs in
    `usage_session_snapshots_baseline_N`.
-4. It swaps the tables with `EXCHANGE TABLES`, so reads and pushes always find
-   a complete table.
-5. Measured against the baseline, it applies what pushes changed in the old
+1. It swaps the tables with `EXCHANGE TABLES`, so reads and pushes always find a
+   complete table.
+1. Measured against the baseline, it applies what pushes changed in the old
    table between step 3 and the swap: it copies the rows the old table gained,
    deletes them from the old table, and deletes the rows the old table lost. A
    session in the baseline and deleted after the swap is in both the baseline
    and the old table, so it stays deleted. A session copied by step 5 and
-   deleted afterwards stays deleted too, because a resumed step 5 finds nothing
-   left to copy. Then it drops the baseline and the old table.
+   deleted afterwards stays deleted too, because a resumed step 5 finds
+   nothing left to copy. Then it drops the baseline and the old table.
 
 On 140,912 production rows the copy took 1.4 s and the checks in steps 3 and 5
 under 0.5 s on the faster test machine. Two cases are missed, and the next full
@@ -573,12 +575,11 @@ push repairs both:
   copy, so step 5 brings the session back.
 
 If `EXCHANGE TABLES` returns an error, the swap may still have run on the
-server. The rebuild then reads the rebuild table's granularity. One-row
-granules show the swap ran, so it keeps the tables, and a start after they are
-an hour old finishes step 5. If the check fails, it also keeps them; a later
-start finishes step 5 if the swap ran, or drops them and rebuilds if it did
-not. Otherwise the swap did not run, and it drops them as after any other
-failure.
+server. The rebuild then reads the rebuild table's granularity. One-row granules
+show the swap ran, so it keeps the tables, and a start after they are an hour
+old finishes step 5. If the check fails, it also keeps them; a later start
+finishes step 5 if the swap ran, or drops them and rebuilds if it did not.
+Otherwise the swap did not run, and it drops them as after any other failure.
 
 Rebuild tables under an hour old belong to another process, and the schema step
 leaves them alone. Older ones belong to a process that stopped:
@@ -594,15 +595,15 @@ leaves them alone. Older ones belong to a process that stopped:
   that check and the drop loses the rows pushed since its step 3; the next
   full push repairs them.
 
-Processes that start together take different numbers, so before its claim
-counts and again before its swap, a rebuild stops when it finds another
-rebuild's tables under an hour old. Both may stop, and a later start rebuilds;
-this keeps two rebuilds from both swapping and running step 5 against the
-wrong table.
-- After the swap, with the baseline still there, the process stopped during
-  step 5, so the schema step finishes step 5. Without the baseline, step 5
-  already ran, and the schema step only drops the old table: copying its rows
-  again could bring back sessions deleted since.
+Processes that start together take different numbers, so before its claim counts
+and again before its swap, a rebuild stops when it finds another rebuild's
+tables under an hour old. Both may stop, and a later start rebuilds; this keeps
+two rebuilds from both swapping and running step 5 against the wrong table.
+
+- After the swap, with the baseline still there, the process stopped during step
+  5, so the schema step finishes step 5. Without the baseline, step 5 already
+  ran, and the schema step only drops the old table: copying its rows again
+  could bring back sessions deleted since.
 
 `EXCHANGE TABLES` keeps each table's metadata time, so the rebuild rewrites the
 old table's comment just before the swap to make the swapped-out table look as
@@ -610,10 +611,10 @@ new as the swap. A database that cannot swap tables keeps one-row granules: two
 renames would leave a moment with no snapshot table.
 
 The rebuild only makes merges faster, so a failed rebuild, such as one that
-lacks a privilege or times out, logs a warning and the schema step continues.
-A failure before the swap leaves the slow table, and the next start tries
-again. A failure after the swap leaves the fast table and step 5 unfinished,
-and a start after the rebuild tables are an hour old finishes it.
+lacks a privilege or times out, logs a warning and the schema step continues. A
+failure before the swap leaves the slow table, and the next start tries again. A
+failure after the swap leaves the fast table and step 5 unfinished, and a start
+after the rebuild tables are an hour old finishes it.
 
 ## Stored usage prices
 
@@ -633,11 +634,11 @@ catalog repriced the whole mirror each time, about nine times a day on a mirror
 fed by three machines, and kept every generation.
 
 A pricing pass reads message usage from `usage_messages`, the narrow copy of the
-usage columns that every usage reader also reads, and gets the same price keys
-a read of the token JSON in `messages` would. `usage_messages`
-indexes every 64 rows. For a batch of 100 sessions, a pass over `messages` read
-whole index granules of the wide table: about 1.5 million rows on a production
-mirror, for under 3,000 usage rows.
+usage columns that every usage reader also reads, and gets the same price keys a
+read of the token JSON in `messages` would. `usage_messages` indexes every 64
+rows. For a batch of 100 sessions, a pass over `messages` read whole index
+granules of the wide table: about 1.5 million rows on a production mirror, for
+under 3,000 usage rows.
 
 A push prices the whole mirror when the digest changed, on a full push, and on a
 mirror no pass has covered. Otherwise it prices new session batches under the
@@ -645,21 +646,21 @@ current digest, and passes over the Cursor rows only when one could find
 something:
 
 - `cursor_usage_events` has rows, and
-- the mark in `sync_metadata` key `usage_prices_cursor` differs from the
-  current one. The mark covers the digest, the active parts of
-  `cursor_usage_events` with their file hashes, the lowest block number of the
-  digest's `usage_event_prices` parts, and the query that derives Cursor price
-  keys. A push reads the parts before pricing and records the mark after the
-  pass, or the whole pass, finishes.
+- the mark in `sync_metadata` key `usage_prices_cursor` differs from the current
+  one. The mark covers the digest, the active parts of `cursor_usage_events`
+  with their file hashes, the lowest block number of the digest's
+  `usage_event_prices` parts, and the query that derives Cursor price keys. A
+  push reads the parts before pricing and records the mark after the pass, or
+  the whole pass, finishes.
 
 New Cursor rows, merges, and mutations change the parts. Dropping the digest's
 partition raises its lowest block number. A build that changes how price keys
 are derived changes the query. Each forces the next pass. An unchanged mark
-means the rows a finished pass priced are still the only rows, and their
-records are still there. Reading the parts takes about 2 ms, against about
-315 ms and 1.68 million rows for a pass on a production mirror with no Cursor
-rows. The first pass under a new digest records a mark from before the
-digest's first records, so the next push passes once more.
+means the rows a finished pass priced are still the only rows, and their records
+are still there. Reading the parts takes about 2 ms, against about 315 ms and
+1.68 million rows for a pass on a production mirror with no Cursor rows. The
+first pass under a new digest records a mark from before the digest's first
+records, so the next push passes once more.
 
 A usage row whose model the digest does not cover is not priced under it,
 because a catalog that resolves that model differently would map to the same
@@ -739,10 +740,10 @@ core.
 
 **Each session keeps its runs.** After pairing a session over all time, serve
 caps each interval at the gap, trims it against the session's earlier activity,
-and joins touching pieces with the same model into runs. It keeps those runs
-and the times of the session's counted user and assistant messages in memory,
-keyed by session, push version, and gap cap, within a 256 MiB budget. A refresh
-reads and pairs only the sessions whose push version changed, clips every kept
+and joins touching pieces with the same model into runs. It keeps those runs and
+the times of the session's counted user and assistant messages in memory, keyed
+by session, push version, and gap cap, within a 256 MiB budget. A refresh reads
+and pairs only the sessions whose push version changed, clips every kept
 session's runs to the range, and sweeps the runs in start order through
 `activity.BuildRunArtifactsWithSurvivorUsage`. A long range has about twenty
 times fewer runs than interval candidates. A run's pieces do not depend on the
@@ -795,13 +796,13 @@ capable push completes it.
 **Freshness is checked from part metadata.** Every report request first asks
 whether the mirror changed. The store hashes the active `system.parts` rows of
 `sessions`, `messages`, `usage_events`, both pricing tables, `sync_metadata`,
-`usage_session_snapshots`, and `prepared_usage`, which is metadata and reads
-no data, and reuses the last probe result while the hash is unchanged. A merge
+`usage_session_snapshots`, and `prepared_usage`, which is metadata and reads no
+data, and reuses the last probe result while the hash is unchanged. A merge
 changes the parts without changing the data, so the hash is never the report
 token: on a hash miss the store recomputes the original probe and caches it
 under the new hash, and only a real data change moves the token or resets
-pagination. The mutex protects only the cached pair, never a query, and an
-error is not cached.
+pagination. The mutex protects only the cached pair, never a query, and an error
+is not cached.
 
 A hash miss reads what changed, not whole tables. The highest message and usage
 event ids come from the 16 highest ids of each part, which the store keeps per
@@ -810,8 +811,8 @@ makes a new part, so a FINAL read of the sessions above the highest kept
 threshold finds the maximum unless all those rows were replaced, and only then
 does the probe read every id. Usage coverage comes from the row trackers
 described in [Kept reads](#kept-reads). Reading `system.parts` needs its own
-grant, described in [ClickHouse
-sync](../clickhouse-sync.md#3-serve-the-dashboard).
+grant, described in
+[ClickHouse sync](../clickhouse-sync.md#3-serve-the-dashboard).
 
 ## Prepared usage
 
@@ -878,16 +879,16 @@ schema step recreates it, never rebuilds.
 
 Each push in rebuild mode rebuilds the table itself before it returns, once a
 rebuild is due. It runs the view's query into a new `prepared_usage_build_<n>`
-table and moves that table's parts into `prepared_usage` with `REPLACE
-PARTITION`, which replaces all the parts at once. Readers see the previous rows
-or the new ones, never a mix, and read them as they read rows the view prepared.
-A push checks that a rebuild is due both before and after it takes the lock.
-After publishing, the holder rebuilds once more if the snapshots that changed
-meanwhile make one due. If they make one due again, it logs that and leaves the
-rest to the next push that writes usage; see "What the check reads" below.
-Without the view, nothing refreshes on a schedule, and a failed rebuild waits
-for that push. Because `prepared_usage` is then not a
-refreshable view's target, native backups include its rows without
+table and moves that table's parts into `prepared_usage` with
+`REPLACE PARTITION`, which replaces all the parts at once. Readers see the
+previous rows or the new ones, never a mix, and read them as they read rows the
+view prepared. A push checks that a rebuild is due both before and after it
+takes the lock. After publishing, the holder rebuilds once more if the snapshots
+that changed meanwhile make one due. If they make one due again, it logs that
+and leaves the rest to the next push that writes usage; see "What the check
+reads" below. Without the view, nothing refreshes on a schedule, and a failed
+rebuild waits for that push. Because `prepared_usage` is then not a refreshable
+view's target, native backups include its rows without
 `backup_data_from_refreshable_materialized_view_targets`.
 
 Rebuilds take turns, as the view's refreshes do. A read checks freshness and
@@ -968,17 +969,32 @@ refresh, only when one of these holds:
 - The pricing digest changed, or the price record count fell below the stored
   one, so the stored price copies no longer serve reads.
 - The rows reads prepare themselves reach one `chPreparedUsageBehindShare`
-  (one-fiftieth) of the stored rows.
+  (one-fiftieth) of the stored rows, and at least
+  `chPreparedUsageRefreshSpacing` (an hour) has passed since the last refresh
+  or rebuild.
 
 The push counts those rows over the snapshots that no stored row was derived
 from, with the delta query's message and event eligibility, so a snapshot that
 prepares no rows counts nothing. The count reads only the usage array fields
 that eligibility checks, and a test holds it equal to the rows the delta query
-returns. A rebuild then rewrites at most fifty times the rows that
-changed, and reads prepare at most a fiftieth of what they read. On a
-300,000-row test table, a 5,000-row delta added about 0.13 seconds to the first
-read after a push. Deleted sessions' rows stay until the next
-rebuild, and reads skip them.
+returns. A rebuild then rewrites at most fifty times the rows that changed, and
+reads prepare at most a fiftieth of what they read. On a 300,000-row test table,
+a 5,000-row delta added about 0.13 seconds to the first read after a push.
+Deleted sessions' rows stay until the next rebuild, and reads skip them.
+
+The count covers every usage row of each session pushed since the refresh, so a
+session in active use counts in full however few rows it gained. On a mirror of
+1.7 million prepared rows, a few long sessions in use passed the limit again
+within a push or two of each refresh, and pushes 35 seconds apart started about
+250 refreshes a day. Each rewrote the whole table, and none lowered the count
+for long. The spacing caps those refreshes at one an hour. It counts from the
+newest active part of `prepared_usage`, which dates a refresh or rebuild that
+finished, or from the server time a push last started the view's refresh,
+recorded under `agentsview_prepared_usage_refresh_requested` in `sync_metadata`,
+whichever is later. A refresh still running therefore counts from its start, and
+pushes during it queue no other. Reading `system.view_refreshes` instead would
+need a grant the push role does not otherwise have. An empty table or changed
+prices skip the spacing.
 
 **What the check reads.** A push compares the stamp stored on the rows with the
 stamp a refresh would store now, and counts rows only when the two differ. It
@@ -992,19 +1008,19 @@ On a copy of the production layout, the check read 323,000 rows (17 MiB) in 22
 ms, against 2.56 million rows (234 MiB) in 188 ms with FINAL: 8.5x faster.
 
 A push that wrote no snapshots, deletions, price records, or pricing digest
-checks only that the table is not empty. A push that changed those inputs
-checks after its own writes. When that push ends with session errors, which
-skip the check, or a rebuild leaves the next push to rebuild, the rebuild
-waits for the next push that writes, or for the view's daily refresh. Reads
-stay exact meanwhile, only slower.
+checks only that the table is not empty. A push that changed those inputs checks
+after its own writes. When that push ends with session errors, which skip the
+check, or a rebuild leaves the next push to rebuild, the rebuild waits for the
+next push that writes, or for the view's daily refresh. Reads stay exact
+meanwhile, only slower.
 
 **The view's schedule.** The view refreshes on its own once a day
 (`chPreparedUsageRefresh`, `EVERY 1 DAY`), at midnight in the ClickHouse
 server's time zone. Every refresh rewrites the whole table, and a push already
 starts a refresh whenever one is due, so the schedule only covers a due refresh
 that no push started: a push that ended with session errors, or a refresh
-request that failed. The next push that writes checks again and catches both,
-so the schedule matters only when no push writes for a day. The table comment
+request that failed. The next push that writes checks again and catches both, so
+the schedule matters only when no push writes for a day. The table comment
 hashes the schedule, so changing it drops and rebuilds `prepared_usage` once on
 the next schema step.
 
@@ -1014,26 +1030,26 @@ wrote every row, and took about 6 seconds. The schedule ran it 96 times a day
 whether or not anything changed, and the build table took about 16 GiB of new
 parts a day.
 
-A simulated day on a scratch server with 1.5 million prepared rows ran 27
-pushes every 15 minutes, each republishing 3 sessions, and one full push of
-22,000 sessions in 10 pushes. The view's clock was faked with
+A simulated day on a scratch server with 1.5 million prepared rows ran 27 pushes
+every 15 minutes, each republishing 3 sessions, and one full push of 22,000
+sessions in 10 pushes. The view's clock was faked with
 `SYSTEM TEST VIEW ... SET FAKE TIME`:
 
-| Schedule | Refreshes | Started by pushes | Rows written | Bytes written |
-| --- | --- | --- | --- | --- |
-| `EVERY 15 MINUTE` | 106 | 10 | 159 million | 53.2 GiB |
-| `EVERY 1 DAY` | 14 | 13 | 21 million | 7.0 GiB |
+| Schedule          | Refreshes | Started by pushes | Rows written | Bytes written |
+| ----------------- | --------- | ----------------- | ------------ | ------------- |
+| `EVERY 15 MINUTE` | 106       | 10                | 159 million  | 53.2 GiB      |
+| `EVERY 1 DAY`     | 14        | 13                | 21 million   | 7.0 GiB       |
 
 The daily schedule wrote 7.6x less. Without the 15-minute reset, the steady
-pushes reached the one-fiftieth limit three times, so pushes started three
-more refreshes.
+pushes reached the one-fiftieth limit three times, so pushes started three more
+refreshes.
 
-Bursts of push-started refreshes follow a full push from another host. After
-a deploy, a second host's full push republishes every session with a new
-revision, about 4,000 sessions a minute. Each push from a host that is already
-done finds the table one-fiftieth behind again and starts a refresh, about
-every 33 seconds until the full push ends. Each refresh in those bursts was
-due by the rule above, and none was requested while another was running.
+Bursts of push-started refreshes follow a full push from another host. After a
+deploy, a second host's full push republishes every session with a new revision,
+about 4,000 sessions a minute. Each push from a host that is already done finds
+the table one-fiftieth behind again and starts a refresh, about every 33 seconds
+until the full push ends. Each refresh in those bursts was due by the rule
+above, and none was requested while another was running.
 
 ## Usage rollup
 
@@ -1052,10 +1068,10 @@ price record count. A partition holds three kinds of rows:
   their per-row values.
 - `exception`: prepared rows copied unchanged, for every (session, bucket) unit
   that holds a deduplication group the rollup cannot sum. A group cannot be
-  summed when its rows span units, when its rows disagree on a null time or, for
-  non-Claude rows, on the model, or when a Cursor usage event names it. The rule
-  works on whole units because Claude deduplication joins rows by session, time,
-  and ordinal across groups.
+  summed when its rows span units, when its rows disagree on a null time or,
+  for non-Claude rows, on the model, or when a Cursor usage event names it.
+  The rule works on whole units because Claude deduplication joins rows by
+  session, time, and ordinal across groups.
 - `identity`: the hash of each summed group's identity and its unit, for groups
   whose identity is not a single row.
 
@@ -1064,13 +1080,13 @@ Buckets are Unix seconds computed from the microsecond time, so times before
 every zone: each bucket falls on one local date wherever the offset is a
 multiple of 15 minutes and does not change inside the bucket.
 
-**Building.** After a push requests a prepared refresh, it waits for the
-refresh to finish. It then reads the stamp, and builds the partition if that
-stamp has none. Three inserts fill a `usage_rollup_build_<n>` table, the push
-checks that the stamp did not change meanwhile, and `REPLACE PARTITION` moves
-the partition in whole. A push also drops build tables a killed push left an
-hour ago, and partitions of other stamps that no push has written for an hour.
-A failed build is logged, and reads stay exact without it.
+**Building.** After a push requests a prepared refresh, it waits for the refresh
+to finish. It then reads the stamp, and builds the partition if that stamp has
+none. Three inserts fill a `usage_rollup_build_<n>` table, the push checks that
+the stamp did not change meanwhile, and `REPLACE PARTITION` moves the partition
+in whole. A push also drops build tables a killed push left an hour ago, and
+partitions of other stamps that no push has written for an hour. A failed build
+is logged, and reads stay exact without it.
 
 **Reading.** A read uses the partition only when the result stays identical:
 
@@ -1078,8 +1094,8 @@ A failed build is logged, and reads stay exact without it.
   current stamp exists.
 - For priced reads, the prepared rows' pricing digest matches the catalog, and
   no custom rate names a model and price model the rollup summed.
-- The zone keeps every summed bucket on one date. Reads without a zone check
-  the fixed offset; reads with one check the partition's buckets in ClickHouse
+- The zone keeps every summed bucket on one date. Reads without a zone check the
+  fixed offset; reads with one check the partition's buckets in ClickHouse
   once per zone.
 
 The read ranks the exception rows, the delta rows, and, from `prepared_usage`,
@@ -1101,11 +1117,11 @@ refresh only check that the partition exists.
 First Usage requests after a serve start, in `America/New_York`, median of five
 starts:
 
-| Request | Before (s) | Rollup (s) | Speed-up |
-| --- | --- | --- | --- |
-| One-year summary | 1.477 | 0.826 | 1.8x |
-| 30-day summary | 0.602 | 0.428 | 1.4x |
-| 30-day top sessions | 0.519 | 0.359 | 1.4x |
+| Request             | Before (s) | Rollup (s) | Speed-up |
+| ------------------- | ---------- | ---------- | -------- |
+| One-year summary    | 1.477      | 0.826      | 1.8x     |
+| 30-day summary      | 0.602      | 0.428      | 1.4x     |
+| 30-day top sessions | 0.519      | 0.359      | 1.4x     |
 
 Repeat requests reuse the grouped rows they read before, so the rollup does not
 change them.
@@ -1122,14 +1138,14 @@ serve restart, a 22 s scan of every user prompt's text for Signals.
 Push already holds each session's messages and tool calls, so it computes these
 numbers once and stores them on the session row (`dashboard_facts.go`):
 
-| Column | Counts | Replaces the scan in |
-| --- | --- | --- |
-| `fact_user_messages` | user rows that are not system rows or tool results | Activity, Session Shape autonomy |
-| `fact_assistant_messages`, `fact_thinking_messages` | assistant rows, rows with thinking | Activity |
-| `fact_tool_use_messages` | assistant rows with tool use | Session Shape autonomy |
-| `fact_tool_calls` | tool calls | Activity, Velocity |
-| `fact_frustration_markers` | prompts `signals.IsFrustrationMarker` flags | Signals |
-| `fact_velocity_*` | the session's `db.SessionVelocity` over messages without Claude hooks | Velocity |
+| Column                                              | Counts                                                                | Replaces the scan in             |
+| --------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------- |
+| `fact_user_messages`                                | user rows that are not system rows or tool results                    | Activity, Session Shape autonomy |
+| `fact_assistant_messages`, `fact_thinking_messages` | assistant rows, rows with thinking                                    | Activity                         |
+| `fact_tool_use_messages`                            | assistant rows with tool use                                          | Session Shape autonomy           |
+| `fact_tool_calls`                                   | tool calls                                                            | Activity, Velocity               |
+| `fact_frustration_markers`                          | prompts `signals.IsFrustrationMarker` flags                           | Signals                          |
+| `fact_velocity_*`                                   | the session's `db.SessionVelocity` over messages without Claude hooks | Velocity                         |
 
 `stored_message_count` already gives the message total. Each tool call row also
 carries its message's `message_timestamp` and `message_model`, so Tools and
@@ -1138,9 +1154,9 @@ Skills group calls without joining `messages`.
 **Reads fall back per row.** A sessions row whose `dashboard_facts_version` is
 not `dashboardFactsVersion`, or a tool call row whose `message_facts` is false,
 came from an older writer. Reads split each panel into a part that reads facts
-and a part that scans messages for exactly those sessions or calls, then
-combine them. The scan part prunes by session ID, so it reads nothing once
-every row carries facts. Results never depend on the backfill finishing.
+and a part that scans messages for exactly those sessions or calls, then combine
+them. The scan part prunes by session ID, so it reads nothing once every row
+carries facts. Results never depend on the backfill finishing.
 
 **Facts match the scan they replace.** Each fact uses the scan's predicate and
 the same Go function the scan feeds (`IsFrustrationMarker`,
@@ -1149,19 +1165,20 @@ microseconds, as `DateTime64(6)` stores them, so turn cycles match a scan of the
 stored rows exactly. `TestDashboardFactsMatchMessageScans` compares every
 affected panel with facts, with some sessions scanned, and with all scanned.
 While a push is between its inserts and its session row, the facts describe the
-published session version and a scan would read the newer messages; both
-settle when the session row lands.
+published session version and a scan would read the newer messages; both settle
+when the session row lands.
 
 **Backfill is one full push.** A push that finds rows of its archive below the
 current facts version, or without `stored_message_count` or a content
-fingerprint, runs one full push (`republishing session rows from an older
-format`) and repeats it until one finishes without errors. The facts come from the local archive, so the push rewrites only the
-stale session rows and keeps their messages. Bump `dashboardFactsVersion` when
-a fact's definition changes.
+fingerprint, runs one full push
+(`republishing session rows from an older format`) and repeats it until one
+finishes without errors. The facts come from the local archive, so the push
+rewrites only the stale session rows and keeps their messages. Bump
+`dashboardFactsVersion` when a fact's definition changes.
 
 **FINAL stays on.** The panels that used facts now read `sessions` with FINAL
-instead of `messages` and `tool_calls`, which removes most of FINAL's cost
-from them.
+instead of `messages` and `tool_calls`, which removes most of FINAL's cost from
+them.
 
 **The Signals scan judges most prompts in ClickHouse.** For sessions without a
 current `fact_frustration_markers`, Signals runs one query
@@ -1174,18 +1191,18 @@ when it is a marker, without its text. Over such text ClickHouse's RE2 and Go's
 `internal/signals` exports. Any other prompt, including invalid UTF-8, comes
 back with its text and Go judges it. The set is `signals.PlainPromptSymbols`,
 which PostgreSQL shares, and a unit test checks every symbol in it against Go's
-Unicode tables. ClickHouse tests compare the counts with
-`IsFrustrationMarker` on edge cases and on a random corpus, and require that
-only prompts outside the set come back with text.
+Unicode tables. ClickHouse tests compare the counts with `IsFrustrationMarker`
+on edge cases and on a random corpus, and require that only prompts outside the
+set come back with text.
 
 The query reads without FINAL, because FINAL would merge the text of every
-message in the sessions, assistant replies included. A subquery with
-`final = 1` finds the newest version of each prompt from key and filter
-columns, and the outer read takes text for those versions only. On the
-production mirror, for the 6,811 sessions of one Signals load, the old chunked
-scan ran 8 queries that read 10.6 GiB, sent 1.13 GiB to Go, and peaked at
-1.21 GiB of memory per query. The new query reads 3.3 GiB, sends 1.6 MiB, and
-peaks near 290 MiB, with the same per-session counts.
+message in the sessions, assistant replies included. A subquery with `final = 1`
+finds the newest version of each prompt from key and filter columns, and the
+outer read takes text for those versions only. On the production mirror, for the
+6,811 sessions of one Signals load, the old chunked scan ran 8 queries that read
+10.6 GiB, sent 1.13 GiB to Go, and peaked at 1.21 GiB of memory per query. The
+new query reads 3.3 GiB, sends 1.6 MiB, and peaks near 290 MiB, with the same
+per-session counts.
 
 **Rejected alternatives.**
 
@@ -1198,12 +1215,12 @@ peaks near 290 MiB, with the same per-session counts.
   replica for a count ClickHouse can compute on demand. SQLite instead saves
   counts lazily on read, keyed by transcript revision and marker version.
 - Porting all of `IsFrustrationMarker` to ClickHouse SQL. Unicode letters,
-  spaces, and case folding differ between Go and ClickHouse, so only prompts in
-  the shared alphabet above are judged in SQL.
-- Filtering prompts in SQL with a looser test that keeps every possible
-  marker, such as matching the phrase words alone. Long pasted prompts contain
-  those words, so on the production mirror such a filter dropped almost none of
-  the 4.25 GiB of prompt text.
+  spaces, and case folding differ between Go and ClickHouse, so only prompts
+  in the shared alphabet above are judged in SQL.
+- Filtering prompts in SQL with a looser test that keeps every possible marker,
+  such as matching the phrase words alone. Long pasted prompts contain those
+  words, so on the production mirror such a filter dropped almost none of the
+  4.25 GiB of prompt text.
 
 SQLite keeps its scan in Go, which skips system rows in SQL. PostgreSQL judges
 plain prompts in SQL as well; see
@@ -1211,32 +1228,32 @@ plain prompts in SQL as well; see
 
 **Go judges each prompt in a few passes.** SQLite sends prompts from sessions
 without a current stored count to `IsFrustrationMarker`. PostgreSQL and
-ClickHouse send the prompts they cannot judge in SQL. SQLite stores each
-count with its transcript key, so later visits after a restart reuse unchanged
-counts. The first visit after upgrading counts each session once. Full resync
-keeps matching counts for unchanged reparsed sessions and copied sessions
-whose prompt rows remain unchanged. Changed or transformed prompts are
-recounted on the next read. The function strips code fences once. One pass
-builds the normalized prompt and counts capitalized words, and another finds
-the first phrase literal. The regular expression starts one byte before that
-literal, because no match can begin earlier. Tests compare the function with
-its original step-by-step form on edge cases, a random corpus, and a fuzz target.
+ClickHouse send the prompts they cannot judge in SQL. SQLite stores each count
+with its transcript key, so later visits after a restart reuse unchanged counts.
+The first visit after upgrading counts each session once. Full resync keeps
+matching counts for unchanged reparsed sessions and copied sessions whose prompt
+rows remain unchanged. Changed or transformed prompts are recounted on the next
+read. The function strips code fences once. One pass builds the normalized
+prompt and counts capitalized words, and another finds the first phrase literal.
+The regular expression starts one byte before that literal, because no match can
+begin earlier. Tests compare the function with its original step-by-step form on
+edge cases, a random corpus, and a fuzz target.
 
 Before SQLite stored these counts, a scratch archive of 7,000 sessions with
 140,000 prompts (594 MiB of prompt text) saw its first Signals load after a
-restart fall from 9.2 s to 2.2 s with the file in the page cache, and from
-10.4 s to 3.3-3.6 s with it evicted. Allocation fell from 12.4 GiB to 3.2 GiB,
-and the count stayed the same. SQLite returned the prompt text in 0.42 s; the
-judge took 8.3 s before and 2.0 s after. A load the memo answered took 15 ms
-either way.
+restart fall from 9.2 s to 2.2 s with the file in the page cache, and from 10.4
+s to 3.3-3.6 s with it evicted. Allocation fell from 12.4 GiB to 3.2 GiB, and
+the count stayed the same. SQLite returned the prompt text in 0.42 s; the judge
+took 8.3 s before and 2.0 s after. A load the memo answered took 15 ms either
+way.
 
 Rejected for SQLite:
 
 - Storing a marker flag per message, or a count per session, when messages are
   written. The first load would then read stored numbers. But every path that
   writes or replaces messages would have to keep them current, and existing
-  archives would need a backfill that judges every prompt once anyway. With the
-  faster judge, the cost it removes was about 2 s once per restart.
+  archives would need a backfill that judges every prompt once anyway. With
+  the faster judge, the cost it removes was about 2 s once per restart.
 - Judging prompts in SQL. SQLite has no `REGEXP`, and a function registered from
   Go would run the same Go check behind SQL.
 
@@ -1259,39 +1276,42 @@ new part whose range the vanished parts cover exactly at the same mutation is a
 merge, and costs nothing. Any other new part holds new rows: the tracker reads
 the keys it holds and a FINAL read of those keys for the row each returns now.
 The sessions and snapshot trackers keep each key's row, which is the row FINAL
-returned before. The price tracker keeps no per-key rows, since one digest holds
-millions of records; it reads the keys' rows in the parts it had already seen,
-and keeps the rows of parts up to 8,192 rows, so the earlier row is still at
-hand after a merge folds a small part into a new one. A mutation, a patch part,
-a dropped part, a new part over 8,192 rows, or a price merge of a large part
-with unread rows rereads the whole table. Every read names the parts it was
-planned against, and the parts are read again afterwards; when they moved,
-nothing is kept. The price record table keeps the records of every pricing
-digest, so its tracker covers only the partition of the digest a read joins;
-hashing the whole table took two minutes on a mirror holding 534 digests. A
-failed probe or parts moving during it serves that read uncached. Raw, mixed,
-and single-session Usage reads keep parts versions. A push that changes those
-versions replaces the slot; a push that does not leaves it in place. Usage reads
-filtered by `active`, `stale`, or `unclean` termination compare session times
-with the current time, so their rows are never kept. Kept reads include usage
-rows, analytics session listings, Activity runs per session version, Activity
-usage sums, candidate listings, project label maps, and the whole report of an
-ended range.
+returned before, and stay incremental across active tail merges until changed
+parts hold at least half the table above 8,192 rows; sessions hashes
+`(id, push_version, machine)` rather than all session columns because every push
+stamps a fresh `push_version`. The price tracker keeps no per-key rows, since
+one digest holds millions of records; it keeps the rows of the newest parts up
+to 131,072 rows per part (262,144 rows total), diffs a merged active tail part
+against its cached sources so only the keys that actually changed are looked up,
+and combines pure merges of cached parts in memory. A mutation, a patch part, a
+dropped part, or a price merge of an uncached or oversized part with unread rows
+rereads the whole table. Every read names the parts it was planned against, and
+the parts are read again afterwards; when they moved, nothing is kept. The price
+record table keeps the records of every pricing digest, so its tracker covers
+only the partition of the digest a read joins; hashing the whole table took two
+minutes on a mirror holding 534 digests. A failed probe or parts moving during
+it serves that read uncached. Raw, mixed, and single-session Usage reads keep
+parts versions. A push that changes those versions replaces the slot; a push
+that does not leaves it in place. Usage reads filtered by `active`, `stale`, or
+`unclean` termination compare session times with the current time, so their rows
+are never kept. Kept reads include usage rows, analytics session listings,
+Activity runs per session version, Activity usage sums, candidate listings,
+project label maps, and the whole report of an ended range.
 
 **Activity usage sums.** An Activity report's usage survivors are selected,
 priced at billing time, and summed per session, model, and bucket window in one
 ClickHouse query, so serve receives sums instead of every usage row. Go builds
-the rate schedule the query prices with; see [Backend
-Parity](../agents/storage.md#backend-parity). Serve keeps each query's sums in
-memory per candidate set, range, bucket, and pricing digest until a push changes
-the mirror's parts. A range in progress moves its effective end with every
-request; its sums still answer while no source row lies between the end they
-were read to and the new end. On a one-year mirror of about 1.5 million usage
-rows, the cold report of a year in progress took 1.9 s against 4.3 s for the Go
-selection over every row, 2.2x faster, and an ended year 1.9 s against 5.4 s,
-2.9x faster. A cold week took 0.53 s against 0.45 s, 0.86x: ClickHouse runs the
-query's row scan once per reference, which costs more than reading a week's rows
-into Go. Reopening a report without a push costs the same as before.
+the rate schedule the query prices with; see
+[Backend Parity](../agents/storage.md#backend-parity). Serve keeps each query's
+sums in memory per candidate set, range, bucket, and pricing digest until a push
+changes the mirror's parts. A range in progress moves its effective end with
+every request; its sums still answer while no source row lies between the end
+they were read to and the new end. On a one-year mirror of about 1.5 million
+usage rows, the cold report of a year in progress took 1.9 s against 4.3 s for
+the Go selection over every row, 2.2x faster, and an ended year 1.9 s against
+5.4 s, 2.9x faster. A cold week took 0.53 s against 0.45 s, 0.86x: ClickHouse
+runs the query's row scan once per reference, which costs more than reading a
+week's rows into Go. Reopening a report without a push costs the same as before.
 
 Ungrouped Top sessions are the exception. Each request reloads display metadata
 for its ranked winners. Grouped Top sessions keep member metadata with their

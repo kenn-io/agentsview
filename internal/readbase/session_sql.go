@@ -52,10 +52,15 @@ func (SessionQueries) TrashedSessionsSQL(columns string) string {
 	return "SELECT " + columns + " FROM sessions WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 500"
 }
 
-func (SessionQueries) ChildSessionsSQL(columns string) string {
+func (SessionQueries) ChildSessionsSQL(columns, parentID string) (string, []any) {
 	return "SELECT " + columns + ` FROM sessions
 		WHERE parent_session_id = ? AND deleted_at IS NULL
-		ORDER BY COALESCE(started_at, created_at) ASC`
+		ORDER BY COALESCE(started_at, created_at) ASC`, []any{parentID}
+}
+
+func (SessionQueries) SessionTreeMarkerSQL(versionCols, id string) (string, []any) {
+	return "SELECT id, " + versionCols + ` FROM sessions
+		WHERE id = ? OR (parent_session_id = ? AND deleted_at IS NULL)`, []any{id, id}
 }
 
 func (SessionQueries) AllMessagesSQL() string {

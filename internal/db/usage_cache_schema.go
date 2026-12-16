@@ -68,10 +68,13 @@ const (
 	// price a row only when the catalog cannot.
 	// Version 24 separates snapshot ranking from billed output and stores priced
 	// totals for external account rows that cannot deduplicate against other usage.
-	usageCacheFormatVersion = 24
-	// Formats 21 through 23 are audited sources for format 24.
+	// Version 25 adds partial and timestamp indexes on authoritative rollup
+	// installs and Cursor usage facts so daily-total and hourly reads avoid
+	// full-table scans.
+	usageCacheFormatVersion = 25
+	// Formats 21 through 24 are audited sources for format 25.
 	usageCacheUpgradeFrom               = 21
-	usageCacheUpgradeTo                 = 24
+	usageCacheUpgradeTo                 = 25
 	usageCacheApplicationID             = 0x41565543
 	usageCacheKind                      = "agentsview-usage-facts"
 	usageCacheRetirementProtocolVersion = 1
@@ -244,6 +247,7 @@ CREATE TABLE cursor_usage_facts (
 );
 CREATE INDEX cursor_usage_facts_dedup_key
     ON cursor_usage_facts (dedup_key);
+` + usageCacheCursorTimestampIndexSQL + `
 CREATE TABLE usage_rollup_timezones (
     id INTEGER PRIMARY KEY,
     timezone_key TEXT NOT NULL UNIQUE,
@@ -291,6 +295,7 @@ CREATE TABLE usage_rollup_installs (
 );
 CREATE INDEX usage_rollup_installs_changes
     ON usage_rollup_installs (timezone_id, install_revision, source_change_revision);
+` + usageCacheAuthoritativeInstallsIndexSQL + `
 CREATE TABLE usage_rollup_invalidations (
     timezone_id INTEGER NOT NULL REFERENCES usage_rollup_timezones(id) ON DELETE CASCADE,
     session_id TEXT NOT NULL REFERENCES usage_cached_sessions(session_id) ON DELETE CASCADE,
@@ -398,6 +403,13 @@ CREATE INDEX usage_rollup_exceptions_window
 const usageCacheClaudeIdentityIndexSQL = `CREATE INDEX usage_facts_claude_identity
     ON usage_facts (claude_message_id, claude_request_id)
     WHERE claude_message_id != '';`
+
+const usageCacheAuthoritativeInstallsIndexSQL = `CREATE INDEX usage_rollup_installs_authoritative
+    ON usage_rollup_installs (timezone_id, id)
+    WHERE has_authoritative = 1;`
+
+const usageCacheCursorTimestampIndexSQL = `CREATE INDEX cursor_usage_facts_timestamp
+    ON cursor_usage_facts (timestamp_ms, source_id);`
 
 const usageCacheAccountTotalsSQL = `CREATE TABLE usage_rollup_account_totals (
     rollup_install_id INTEGER NOT NULL REFERENCES usage_rollup_installs(id)
@@ -1191,9 +1203,11 @@ func usageCacheSchemaComplete(ctx context.Context, database *sql.DB) (bool, erro
 		}
 	}
 	for _, index := range []string{
-		"usage_rollup_installs_changes", "usage_daily_rollups_window", "usage_rollup_exceptions_window",
+		"usage_rollup_installs_changes", "usage_rollup_installs_authoritative",
+		"usage_daily_rollups_window", "usage_rollup_exceptions_window",
 		"usage_facts_claude_identity", "usage_facts_source_uuid",
 		"usage_facts_usage_dedup_key", "cursor_usage_facts_dedup_key",
+		"cursor_usage_facts_timestamp",
 	} {
 		var exists bool
 		if err := database.QueryRowContext(ctx,

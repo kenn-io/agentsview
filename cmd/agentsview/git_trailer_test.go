@@ -12,30 +12,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/shellquote"
 )
 
 const (
-	trailerID   = "12345678-1234-1234-1234-1234567890ab"
-	trailerLine = "Agent-Session: codex:" + trailerID
-	scissors    = "------------------------ >8 ------------------------"
+	trailerID         = "12345678-1234-1234-1234-1234567890ab"
+	trailerLine       = "Agent-Session: codex:" + trailerID
+	scissors          = "------------------------ >8 ------------------------"
+	legacyPrepareHook = `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi`
+	legacyCommitHook  = `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi`
 	// rewriteSignoff is a prepare-commit-msg step standing in for another hook.
 	rewriteSignoff = `tmp="$1.tmp" && sed 's/^Signed-off-by: .*/Signed-off-by: Other <other@example.com>/' "$1" > "$tmp" && mv "$tmp" "$1"`
 )
-
-// Reuse the test executable, as main_test.go does, rather than building in tests.
-func TestGitTrailerCLIProcess(t *testing.T) {
-	if os.Getenv("AGENTSVIEW_GIT_TEST_CHILD") != "1" {
-		return
-	}
-	index := slices.Index(os.Args, "--")
-	if index < 0 {
-		os.Exit(2)
-	}
-	os.Args = append([]string{"agentsview"}, os.Args[index+1:]...)
-	main()
-	os.Exit(0)
-}
 
 type gitTrailerFixture struct {
 	repo, bin string
@@ -45,7 +32,7 @@ type gitTrailerFixture struct {
 func newGitTrailerFixture(t *testing.T) *gitTrailerFixture {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("test executable shell wrapper requires Unix")
+		t.Skip("Git hook tests require Unix")
 	}
 	root := t.TempDir()
 	f := &gitTrailerFixture{repo: filepath.Join(root, "repo"), bin: filepath.Join(root, "bin", "agentsview")}
@@ -53,7 +40,7 @@ func newGitTrailerFixture(t *testing.T) *gitTrailerFixture {
 	require.NoError(t, os.Mkdir(filepath.Dir(f.bin), 0o700))
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(f.bin, []byte("#!/bin/sh\nexec "+shellquote.POSIX(exe)+" -test.run=^TestGitTrailerCLIProcess$ -- \"$@\"\n"), 0o755))
+	require.NoError(t, os.Symlink(exe, f.bin))
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(key, "GIT_") || strings.HasPrefix(key, "AGENTSVIEW_") || slices.Contains(sessionEnvKeys, key) {
@@ -64,7 +51,7 @@ func newGitTrailerFixture(t *testing.T) *gitTrailerFixture {
 	for key, value := range map[string]string{
 		"PATH":                filepath.Dir(f.bin) + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": filepath.Join(root, "gitconfig"),
-		"AGENTSVIEW_DATA_DIR": filepath.Join(root, "data"), "AGENTSVIEW_GIT_TEST_CHILD": "1",
+		"AGENTSVIEW_DATA_DIR": filepath.Join(root, "data"), "AGENTSVIEW_TEST_REAL_CLI": "1",
 		"CODEX_THREAD_ID": trailerID,
 	} {
 		f.setenv(key, value)
@@ -224,12 +211,8 @@ func TestGitTrailerUnavailable(t *testing.T) {
 			switch state {
 			case "missing":
 				require.NoError(t, os.Remove(f.bin))
-				// Restrict PATH to the fixture and Git so an installed agentsview cannot run.
-				git, err := exec.LookPath("git")
-				require.NoError(t, err)
-				require.NoError(t, os.Symlink(git, filepath.Join(filepath.Dir(f.bin), "git")))
-				f.setenv("PATH", filepath.Dir(f.bin))
 			case "failure":
+				require.NoError(t, os.Remove(f.bin))
 				require.NoError(t, os.WriteFile(f.bin, []byte("#!/bin/sh\nexit 42\n"), 0o755))
 			case "no session":
 				f.setenv("CODEX_THREAD_ID", "")
@@ -253,6 +236,12 @@ func TestGitHookRejectsUnknownAction(t *testing.T) {
 	assert.ErrorContains(t, err, `unknown command "instal"`)
 }
 
+func TestGitHookInstallExecutableError(t *testing.T) {
+	want := errors.New("executable unavailable")
+	err := installGitHooks(t.TempDir(), func() (string, error) { return "", want })
+	require.ErrorIs(t, err, want)
+}
+
 func TestGitHookInstall(t *testing.T) {
 	for _, tt := range []struct{ hooksDir, subdir string }{
 		{".git/hooks", ""}, {"custom-hooks", ""}, {"custom-hooks ", ""}, {"custom-hooks", "nested/dir"},
@@ -273,6 +262,59 @@ func TestGitHookInstall(t *testing.T) {
 	}
 }
 
+func linkTestBinary(t *testing.T, path string) {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	if err := os.Link(exe, path); err != nil {
+		data, err := os.ReadFile(exe)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, data, 0o755))
+	}
+}
+
+func TestGitHookChosenBinary(t *testing.T) {
+	f := newGitTrailerFixture(t)
+	root := filepath.Dir(f.repo)
+	chosen := filepath.Join(root, "it's here", "agentsview")
+	require.NoError(t, os.Mkdir(filepath.Dir(chosen), 0o700))
+	linkTestBinary(t, chosen)
+	shadow := filepath.Join(root, "shadow")
+	require.NoError(t, os.Mkdir(shadow, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(shadow, "agentsview"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	f.setenv("PATH", shadow+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := f.run(t, chosen, "git-hook", "install")
+	require.NoError(t, err, out)
+	f.git(t, "commit", "--allow-empty", "-m", "chosen binary")
+	assert.Equal(t, "chosen binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
+}
+
+func TestGitHookUpgradeBinary(t *testing.T) {
+	f := newGitTrailerFixture(t)
+	hooks := filepath.Join(f.repo, ".git", "hooks")
+	for name, line := range map[string]string{
+		"prepare-commit-msg": legacyPrepareHook,
+		"commit-msg":         legacyCommitHook,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(hooks, name), []byte("#!/bin/sh\n"+line+"\n"), 0o755))
+	}
+	target := filepath.Join(hooks, "commit-msg-target")
+	require.NoError(t, os.Rename(filepath.Join(hooks, "commit-msg"), target))
+	require.NoError(t, os.Symlink("commit-msg-target", filepath.Join(hooks, "commit-msg")))
+	f.hook(t, "install")
+	info, err := os.Lstat(filepath.Join(hooks, "commit-msg"))
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink)
+	for _, name := range []string{"prepare-commit-msg", "commit-msg"} {
+		path := filepath.Join(hooks, name)
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Contains(t, string(data), f.bin)
+	}
+	f.git(t, "commit", "--allow-empty", "-m", "upgraded hook")
+	assert.Equal(t, "upgraded hook\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
+}
+
 func TestGitHookReinstall(t *testing.T) {
 	f := newGitTrailerFixture(t)
 	f.hook(t, "install")
@@ -283,7 +325,6 @@ func TestGitHookReinstall(t *testing.T) {
 	assert.FileExists(t, preparePath)
 	original, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.NoError(t, os.Chmod(path, 0o644))
 	before, err := os.Stat(path)
 	require.NoError(t, err)
 	f.hook(t, "install")
@@ -293,7 +334,6 @@ func TestGitHookReinstall(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, original, data)
 	assert.Equal(t, before.ModTime(), after.ModTime())
-	assert.Equal(t, os.FileMode(0o755), after.Mode().Perm())
 	f.git(t, "commit", "--allow-empty", "-m", "reinstalled hook")
 	assert.Equal(t, "reinstalled hook\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n# existing hook\n"), 0o755))
@@ -313,7 +353,6 @@ func TestGitHookReinstall(t *testing.T) {
 	require.Equal(t, "append", steps[0].action)
 	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nprintf 'later check\\n' >&2\nfalse\n"+steps[0].text+"\n"), 0o755))
 	require.NoError(t, os.Remove(f.bin))
-	f.setenv("PATH", filepath.Dir(f.bin))
 	out, err = f.run(t, "git", "commit", "--allow-empty", "-m", "rejected by later check")
 	require.Error(t, err, out)
 	assert.Contains(t, out, "later check")
@@ -337,6 +376,14 @@ func TestGitHookInstallInstructions(t *testing.T) {
 		{name: "custom prepare-commit-msg", steps: 2, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(custom), 0o755))
+		}},
+		{name: "chosen binary for manual integration", steps: 2, setup: func(t *testing.T, f *gitTrailerFixture, hooks string) {
+			t.Helper()
+			shadow := filepath.Join(filepath.Dir(f.repo), "shadow")
+			require.NoError(t, os.Mkdir(shadow, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(shadow, "agentsview"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+			f.setenv("PATH", shadow+string(os.PathListSeparator)+os.Getenv("PATH"))
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte(custom), 0o755))
 		}},
 		{name: "custom commit-msg", steps: 2, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
 			t.Helper()
@@ -370,6 +417,17 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(custom), 0o644))
 		}},
+		{name: "legacy non-executable prepare-commit-msg", steps: 3, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			legacy := "#!/bin/sh\n" + legacyPrepareHook + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(legacy), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte(custom), 0o755))
+		}},
+		{name: "legacy commit-msg with custom prepare-commit-msg", steps: 2, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(custom), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/bin/sh\n"+legacyCommitHook+"\n"), 0o755))
+		}},
 		// Git checks execute access for the current user, so only the outcome is fixed.
 		{name: "prepare-commit-msg executable only by others", setup: func(t *testing.T, f *gitTrailerFixture, hooks string) {
 			t.Helper()
@@ -399,6 +457,8 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			for _, step := range steps {
 				switch step.action {
 				case "create":
+					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
+				case "replace":
 					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
 				case "add":
 					data, err := os.ReadFile(step.path)
@@ -480,13 +540,17 @@ func hookInstructions(t *testing.T, out string) []hookStep {
 	var steps []hookStep
 	lines := strings.Split(out, "\n")
 	for i, line := range lines {
+		if rest, ok := strings.CutPrefix(line, "replace the contents of "); ok {
+			require.Greater(t, len(lines), i+2, out)
+			steps = append(steps, hookStep{action: "replace", path: strings.TrimSuffix(rest, " with:"), text: lines[i+1] + "\n" + lines[i+2]})
+		}
 		if path, ok := strings.CutPrefix(line, "add this line to "); ok {
 			require.Greater(t, len(lines), i+1, out)
 			action := "add"
-			if first, ok := strings.CutSuffix(path, " right after its first line, before any other commands:"); ok {
+			if first, ok := strings.CutSuffix(path, " right after its first line, before any other commands, replacing any existing agentsview call there:"); ok {
 				path = first
 			} else {
-				last, ok := strings.CutSuffix(path, " as its last line, before any final exit:")
+				last, ok := strings.CutSuffix(path, " as its last line, before any final exit, replacing any existing agentsview call there:")
 				require.True(t, ok, out)
 				path, action = last, "append"
 			}

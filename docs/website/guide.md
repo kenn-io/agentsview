@@ -4,10 +4,11 @@ Your agents already write the raw session data. AgentsView turns it into a
 searchable archive, and turns that archive into answers your agents can use on
 their next run. Nine stops, five minutes.
 
-Updated for [v0.51.0](/docs/changelog/#0510) with Privacy & storage controls in
-Settings, `session materialize` for Claude Code and Pi, Codex `session retries`,
-Freebuff Desktop and ChatGPT Project sync, `--failed` and `--tool` content
-search, `friction groups`, and faster search, usage, and exports.
+Updated for [v0.52.0](/docs/changelog/#0520) with Git branch filtering and
+grouping across sessions, Activity, and Usage, Granite 30M built-in semantic
+search, daemon-managed hosted raw sync, saved remote hub routing, Codex
+`session materialize`, in-app Recall and Chrome Sync setup, and major search
+and sidebar speedups.
 
 ## 01. Capture every session
 
@@ -24,10 +25,11 @@ servers. Muse Code, Muse Personal, Direct API, and fx sessions sync as well.
 ## 02. Browse the full conversation
 
 Read the prompts, responses, reasoning, and tool calls each agent recorded.
-Filter sessions by project, agent, date, and message count, press `Ctrl/Cmd+G`
-to open a session by ID, or press `t` inside a session to search typed prompts
-and jump straight to one. From the Resume menu, supported agents, including Pi,
-can pick up where they left off. [Usage guide](/docs/usage/).
+Filter sessions by project, branch, agent, date, and message count, press
+`Ctrl/Cmd+G` to open a session by ID or T3 Code thread, or press `t` inside a
+session to search typed prompts and jump straight to one. From the Resume menu,
+supported agents, including Pi, can pick up where they left off.
+[Usage guide](/docs/usage/).
 
 To fix project names, turn on the opt-in
 [project workspace](/docs/data/#enable-the-project-workspace) for folder
@@ -61,9 +63,9 @@ for a single Claude or Codex CI run. Total Input includes prompt-cache reads and
 writes, while Uncached Input keeps those tokens separate. For the cost chart,
 choose Smooth, Lines, or Bars. [Token usage and costs](/docs/token-usage/).
 
-Select a project, model, or agent in the cost breakdown to narrow the page. Open
-hermes-cron to compare individual jobs. Model aliases combine variants after
-each variant has been priced.
+Select a project, model, agent, or branch in the cost breakdown to narrow the
+page. Open hermes-cron to compare individual jobs. Model aliases combine
+variants after each variant has been priced.
 
 ## 05. Search by words or by meaning
 

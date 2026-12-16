@@ -199,6 +199,11 @@ var (
 	// wordRareProbeLimit is the maximum global FTS hit count for a term,
 	// quoted phrase, or AND-expression to be materialized up front.
 	wordRareProbeLimit = 1024
+	// wordStreamMaxPostings bounds the random message reads for a scoped stream.
+	wordStreamMaxPostings = 12_000
+	// wordStreamVerifyBatch is the fewest ranked candidates a stream verifies
+	// per query, extended to the end of a score tie.
+	wordStreamVerifyBatch = 512
 	// wordWalkFirstBatch bounds the initial session-batch message count during
 	// newest-first word ranking in substring mode.
 	wordWalkFirstBatch = 1024
@@ -765,22 +770,40 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	}
 	ranked := f.Mode == "fts" || f.Mode == "hybrid"
 	eligible := ranked && q.match == "" && len(q.phrases) == 0 && f.SessionID == "" && len(q.terms) >= 1 && len(q.terms) <= 2
+	where, whereArgs := filter.fullWhere(q)
+	scopedProbe := eligible && f.Mode == "fts" && len(q.terms) == 1 && (ContentSearchHasSessionScope(f, SQLiteQueryDialect()) || len(NormalizeExcludeSessionIDs(f.ExcludeSessionIDs)) > 0)
 	var capMessages int64
 	if eligible {
 		capMessages = wordScopedIndexMaxMessages
+	}
+	if scopedProbe {
+		capMessages = int64(wordStreamMaxPostings)
 	}
 	sessions, scopeMessages, complete, err := listWordScopeSessions(ctx, tx, filter, f.SessionID, capMessages)
 	if err != nil {
 		return nil, err
 	}
+	smallScope := scopedProbe && complete && capMessages > 0
+	if scopedProbe && !complete {
+		_, postingsComplete, err := ftsProbeMatch(ctx, tx, "content", q.terms[0], wordStreamMaxPostings)
+		if err != nil {
+			return nil, err
+		}
+		if postingsComplete {
+			return streamRankedWordPage(ctx, tx, f, q, filter, where, whereArgs, offset, need)
+		}
+		sessions, scopeMessages, complete, err = listWordScopeSessions(ctx, tx, filter, f.SessionID, wordScopedIndexMaxMessages)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if len(sessions) == 0 {
 		return nil, nil
 	}
-	where, whereArgs := filter.fullWhere(q)
 	if eligible {
 		var totalArchiveMessages int64
 		_ = tx.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM stats WHERE key = 'message_count'`).Scan(&totalArchiveMessages)
-		if !complete || (totalArchiveMessages != 0 && scopeMessages*2 > totalArchiveMessages) {
+		if !complete || (!smallScope && totalArchiveMessages != 0 && scopeMessages*2 > totalArchiveMessages) {
 			return streamRankedWordPage(ctx, tx, f, q, filter, where, whereArgs, offset, need)
 		}
 	}
@@ -859,6 +882,9 @@ func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where 
 		}
 		if mode != "hybrid" {
 			slices.SortFunc(verified, func(a, b wordCandidate) int {
+				if n := cmp.Compare(a.rank, b.rank); n != 0 {
+					return n
+				}
 				if n := cmp.Compare(a.ordinal, b.ordinal); n != 0 {
 					return n
 				}
@@ -877,7 +903,7 @@ func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where 
 			continue
 		}
 		c.n = n
-		if mode != "hybrid" && len(group) > 0 && c.rank != group[0].rank {
+		if mode != "hybrid" && len(group) >= wordStreamVerifyBatch && c.rank != group[len(group)-1].rank {
 			if err := consume(); err != nil {
 				return nil, err
 			}

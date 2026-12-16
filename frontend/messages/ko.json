@@ -622,7 +622,7 @@
   "shared_no_sessions_in_range": "범위 내 세션 없음",
   "shared_none": "없음",
   "shared_other": "기타",
-  "shared_no_branch": "(브랜치 없음)",
+  "shared_no_branch": "(알 수 없는 브랜치)",
   "shared_unknown": "알 수 없음",
   "analytics_refresh": "분석 새로고침",
   "analytics_export_csv": "CSV 내보내기",

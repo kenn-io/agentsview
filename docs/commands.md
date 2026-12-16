@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-28
+last_edited: 2026-12-15
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -173,7 +173,8 @@ case, the hook treats lines starting with any of `#;@!$%^&|:` as possible
 comments, so a message made only of those lines gets no trailer, and commits
 that start from a commit template get none either.
 
-Make sure `agentsview` is on your `PATH`. If the binary is missing or fails, or
+The hooks record the absolute path of the executable that ran `git-hook install`.
+Update the hooks if the executable moves. If the binary is missing or fails, or
 if the session is missing, invalid, or ambiguous, the hook leaves your commit
 message unchanged.
 
@@ -208,11 +209,13 @@ set, including globally, installation applies to every repository sharing that
 path. The two hooks only work as a pair. When either file already exists with
 other content, installation writes nothing and prints the steps for both: the
 line to add to each existing hook, and the file to create for a missing one.
+If a hook already has an AgentsView line with a different path, replace that
+line with the one printed by the installer.
 Put the `prepare-commit-msg` line right after the hook's first line so it saves
 the template before your hook edits it:
 
 ```sh
-if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi
+if command -v /path/to/agentsview >/dev/null 2>&1; then /path/to/agentsview git-trailer-prepare "$@" || :; fi
 ```
 
 Put the `commit-msg` line last, before any final `exit`, so it stamps after your
@@ -220,7 +223,7 @@ hook's edits. It keeps the status of your hook's last command and doesn't exit,
 so a failing check still rejects the commit and a final `exit` still decides:
 
 ```sh
-agentsview_status=$?; if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi; (exit "$agentsview_status") && :
+agentsview_status=$?; if command -v /path/to/agentsview >/dev/null 2>&1; then /path/to/agentsview git-trailer "$1" || :; fi; (exit "$agentsview_status") && :
 ```
 
 To remove the hooks, delete the installed `prepare-commit-msg` and `commit-msg`
@@ -1650,6 +1653,7 @@ agentsview report activity [flags]
 | `--timezone`          | system    | IANA timezone for range bucketing                             |
 | `--bucket`            | automatic | Bucket size: `5m`, `15m`, `1h`, `1d`, or `1w`                 |
 | `--project`           |           | Filter by project                                             |
+| `--branch`            |           | Filter by Git branch name (requires `--project`)              |
 | `--agent`             |           | Filter by agent name                                          |
 | `--machine`           |           | ID, alias, ID/alias list, or unique display name              |
 | `--format`            | `human`   | Output format: `human` or `json`                              |
@@ -1671,9 +1675,9 @@ agentsview report activity --preset custom \
   --bucket 15m
 ```
 
-Human output prints totals, peak concurrency, top project, model, and agent
-breakdowns, and top sessions. JSON output includes the dense bucket timeline
-and session rows used by the web UI.
+Human output prints totals, peak concurrency, top project, model, agent, and
+branch breakdowns, and top sessions. JSON output includes the dense bucket
+timeline and session rows used by the web UI.
 
 ______________________________________________________________________
 
@@ -2009,6 +2013,42 @@ agentsview project identities --out FILE
 | Flag    | Default | Description                      |
 | ------- | ------- | -------------------------------- |
 | `--out` |         | File to write; required          |
+
+______________________________________________________________________
+
+<a id="agentsview-project-resolve"></a>
+
+### `agentsview project resolve`
+
+Print the project that sessions started in a directory are recorded under,
+along with its project key. Without a path, the command resolves the current
+directory. A linked Git worktree resolves to its repository's project, and a
+project mapping rule on this machine takes precedence over the repository. Pass
+the key to `session list` or `session search` with `--project-key`. Like those
+commands, it follows the configured default remote unless you pass `--local`,
+so the key matches the archive they read. The command fails when the selected
+archive is a read-only mirror, or when the selected daemon runs on another
+machine, because the path belongs to this machine.
+
+```bash
+agentsview project resolve [path] [flags]
+```
+
+| Flag                  | Default | Description                                                   |
+| --------------------- | ------- | ------------------------------------------------------------- |
+| `--format`            | `human` | Output format: `human` or `json`                              |
+| `--json`              | `false` | Alias for `--format json`                                     |
+| `--local`             | `false` | Read the local archive instead of the saved remote            |
+| `--server`            |         | Remote daemon URL                                             |
+| `--server-token-file` |         | File containing bearer token for explicit `--server` requests |
+
+**Examples:**
+
+```bash
+agentsview project resolve
+key=$(agentsview project resolve --json | jq -r .project_key)
+agentsview session search "flaky test" --project-key "$key" --json
+```
 
 ______________________________________________________________________
 
@@ -2438,7 +2478,7 @@ agentsview session retries --since 1h --error capacity --group-by-error
 agentsview session commits <id>          # commits and their prompts
 agentsview session tool-calls <id>       # flat tool-call list
 agentsview session export <id>           # stream raw source, secrets masked
-agentsview session materialize <id> --cwd <path>  # install Claude source into a checkout
+agentsview session materialize <id> --cwd <path>  # install Claude, Codex, or Pi source into a checkout
 agentsview session sync <path-or-id>     # parse + insert
 agentsview session watch <id>            # NDJSON event stream
 agentsview session search <pattern>      # content search across sessions
@@ -2534,10 +2574,15 @@ already-running thread, a path from its own index, or a newer rollout of the
 thread before the installed files; materialization does not update its index.
 
 In `session compactions`, `--limit` counts sessions per page rather than
-response bytes, and `--limit 0` uses the default of 20. Keep the same
-`--active-since` when resuming with `--cursor`, even if a page has no
-summaries. Ambiguous older Evener labels appear separately with their session
-ID and ordinal.
+response bytes, and `--limit 0` uses the default of 20. With `--active-since`,
+you can also filter by session class (`--include-automated=false`,
+`--include-one-shot=false`, `--include-children=false`), exclude exact labels
+(repeatable `--exclude-label`), keep only the newest summary per session
+(`--latest-only`), or cap response size by whole sessions (`--max-bytes`,
+reporting dropped IDs in `omitted_sessions`). Keep the same `--active-since`
+and filters when resuming with `--cursor`, even if a page has no summaries.
+Ambiguous older Evener labels appear separately with their session ID and
+ordinal.
 
 `session retries` reads Codex reconnect reasons from the local SQLite archive
 without starting a daemon. The daemon reads retry warnings from
@@ -2583,9 +2628,11 @@ retention and lookup limits, see
 Archives that retain full or transcript content keep trailer links, while
 usage-only archives have no links. Hosted PostgreSQL returns HTTP 501.
 
-Pass `session list --label k=v` and `--pr owner/repo#123` to filter by
-[labels](/docs/session-api/#agentsview-session-label) and
-[pull request links](/docs/session-api/#pull-request-links).
+Pass `session list --label k=v`, `--pr owner/repo#123`, `--model <name>`, and
+`--branch <name>` (with `--project`) to filter by
+[labels](/docs/session-api/#agentsview-session-label),
+[pull request links](/docs/session-api/#pull-request-links), exact model name,
+and Git branch (`session search` also accepts `--branch` with `--project`).
 
 `session usage` includes archived subagent spend in the parent total. With
 `--wait`, the 30-second deadline extends while a scoped upgrade reports
@@ -2835,10 +2882,12 @@ links nothing, a resumed run (`codex exec resume`, `claude --resume` or
 
 A ClickHouse sidebar hides automated launched runs.
 
-Setup registers `agentsview mcp --profile memory` without server flags. The
-MCP entry runs the bare `agentsview` when `PATH` finds the binary that ran
-setup, and that binary's full path otherwise. Setup switches its own memory
-entry between those two commands without `--force`. The hook always runs an
+Setup registers `agentsview mcp` with the full tool list and no server flags.
+The MCP entry runs the bare `agentsview` when `PATH` finds the binary that ran
+setup, and that binary's full path otherwise. Setup switches its own entry
+between those two commands without `--force`, and moves an
+`agentsview mcp --profile memory` entry that an earlier release wrote to the
+full tool list, keeping any options you added to it. The hook always runs an
 absolute path: the `PATH` link to this binary when `PATH` finds it, else the
 binary itself. Rerunning setup from a different binary repoints the hook, and
 Codex then asks you to trust hooks again. To use a remote
@@ -2869,8 +2918,8 @@ archive.
 
 By default, the client section checks installed Claude Code and Codex
 integrations. When `--plugin-root`, `PLUGIN_ROOT`, or `CLAUDE_PLUGIN_ROOT`
-identifies a native package, it checks that package's recall skill, focused
-MCP configuration, and SessionStart hook. It also detects standalone
+identifies a native package, it checks that package's recall skill, MCP
+configuration, and SessionStart hook. It also detects standalone
 AgentsView skills and warns when their baked target differs from the selected
 archive. Both human and JSON output omit plugin paths, server URLs, and token
 values.
@@ -2882,7 +2931,7 @@ can create its own runtime state. The diagnostic does not probe an embedding
 provider or modify client configuration. `--server`, `--pg`, and the
 `AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
 `AGENTSVIEW_MEMORY_PG` environment variables select the same read target used
-by `agentsview mcp --profile memory`.
+by `agentsview mcp`.
 
 ______________________________________________________________________
 
@@ -2988,7 +3037,7 @@ first:
 agentsview friction run [--date YYYY-MM-DD] [--rebuild] [--dry-run] [--format human|json | --json]
 agentsview friction digest [--date D | --from D --to D] [--format md|json | --json]
 agentsview friction findings [--date D] [--kind K] [--session ID] [--limit N] [--cursor C] [--format table|json | --json]
-agentsview friction groups [--session ID] [--limit N] [--format table|json | --json] [--pg]
+agentsview friction groups [--session ID] [--limit N] [--format table|json | --json] [--pg | --server URL]
 agentsview friction patterns [--kind K] [--since D] [--limit N] [--cursor C] [--format table|json | --json]
 agentsview friction file <fingerprint> [--dry-run] [--format human|json | --json]
 agentsview friction link <fingerprint> <issue>
@@ -3037,11 +3086,12 @@ agentsview friction unlink <fingerprint>
   Kata already holds for it, and `friction link` and `friction unlink` set or
   remove a pattern's issue by hand. Only the AgentsView hub files.
 
-`friction groups` reads the local SQLite archive or the configured ordinary
-PostgreSQL replica (`--pg`) directly. It does not start a daemon, run a review,
-or use `--server`. After an upgrade, the writable archive backfills from saved
-transcripts with Friction Log enabled. Run a push to publish the new findings to
-your replica.
+`friction groups` reads stored findings without running a review. It supports
+the local archive, an ordinary PostgreSQL replica (`--pg`), or an AgentsView
+server (`--server URL`, API version 74 or later). Hosted PostgreSQL tenants and
+restricted ingress do not serve error groups. After an upgrade, the writable
+archive backfills from saved transcripts with Friction Log enabled. Run a push
+to publish the new findings to your replica.
 
 Groups keep tool names exact. They ignore source coordinates in recognized
 leading TypeScript diagnostics and measured wall time in Codex's `apply_patch`
@@ -3050,7 +3100,7 @@ Other error text matches byte for byte. Failures without readable full text or a
 known tool appear separately. The group keys are independent of the pattern
 fingerprints used by Kata.
 
-The other read commands use the running daemon, starting one when needed, or an
+The read commands use the running daemon, starting one when needed, or an
 explicit `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a
 `--server` token with `AGENTSVIEW_SERVER_TOKEN` or `--server-token-file <path>`.
 `friction run`, `friction file`, `friction link`, and `friction unlink` use the
@@ -3096,13 +3146,18 @@ reuses the connection across tool calls without opening the local SQLite
 archive directly. See [daemon-backed reads](/docs/mcp/#daemon-backed-reads)
 for when it rediscovers the daemon.
 
-Pass `--profile memory` when you want the client to see only the
-`agentsview_skills`, `get_memory_status`, `search_content`, `get_messages`, and
+The default `full` profile advertises the complete MCP tool set. Pass
+`--profile memory` only for a client that loads every tool definition into the
+model's context up front; it then sees only the `agentsview_skills`,
+`get_memory_status`, `search_content`, `get_messages`, and
 `get_compaction_summaries` conversation-memory tools. `get_memory_status`
 reports archive, lexical, semantic, vector coverage, and source-telemetry
-readiness without running a search probe. The default `full` profile keeps the
-complete MCP tool set. Profile selection works with both stdio and
-StreamableHTTP and does not change backend selection.
+readiness without running a search probe. Profile selection works with both
+stdio and StreamableHTTP and does not change backend selection.
+
+Without a `--server`, `--server-token-file`, `--pg`, or `--local` flag,
+`AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
+`AGENTSVIEW_MEMORY_PG` select the archive under either profile.
 
 To point at an explicit running daemon, pass `--server <url>`, and provide
 `AGENTSVIEW_SERVER_TOKEN` or `--server-token-file <path>` when that daemon
@@ -3117,7 +3172,7 @@ its URL with `--server`.
 | `--server <url>`             |         | Explicit daemon URL for MCP tool calls              |
 | `--server-token-file <path>` |         | Bearer token file for an explicit daemon URL        |
 | `--pg`                       | `false` | Read from configured PostgreSQL                     |
-| `--profile <name>`           | `full`  | Advertise the `full` or focused `memory` tool set    |
+| `--profile <name>`           | `full`  | Advertise the `full` or reduced `memory` tool set    |
 
 ______________________________________________________________________
 
@@ -3309,7 +3364,8 @@ agentsview help
 | `GEMINI_DIR`                          | `~/.gemini`                                                                     | Gemini CLI directory                                                                                            |
 | `GOOSE_PATH_ROOT`                     | (platform-specific)                                                             | Goose path root; sessions are read from `<root>/data/sessions/sessions.db`                                      |
 | `GPTME_DIR`                           | `~/.local/share/gptme/logs`                                                     | gptme logs directory                                                                                            |
-| `GROK_DIR`                            | `~/.grok/sessions`                                                              | Grok sessions directory                                                                                         |
+| `GROK_DIR`                            | `~/.grok/agent-host/sessions` and `~/.grok/sessions`                            | Grok sessions directory (2.x `agent-host/sessions` or legacy 1.x `sessions`; use `GROK_HOME` for a Grok home)   |
+| `GROK_HOME`                           | `~/.grok`                                                                       | Grok home that re-roots the default `agent-host/sessions/` and `sessions/` discovery paths                      |
 | `HERMES_SESSIONS_DIR`                 | `~/.hermes/sessions` (macOS/Linux), `~/AppData/Local/hermes/sessions` (Windows) | Hermes Agent sessions root; sibling SQLite `state.db` is discovered even when `sessions/` is absent             |
 | `IFLOW_DIR`                           | `~/.iflow/projects`                                                             | iFlow projects directory                                                                                        |
 | `FX_SESSIONS_DIR`                     | `~/.fx/sessions`                                                                | fx sessions directory                                                                                           |

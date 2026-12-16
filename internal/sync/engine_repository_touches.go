@@ -325,6 +325,7 @@ func (o repositoryTouchObserver) reference(session db.Session, path string) (exp
 				break
 			}
 		}
+		ref.PathExact = true
 	}
 	return ref, ok
 }

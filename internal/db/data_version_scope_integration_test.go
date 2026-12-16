@@ -3391,7 +3391,84 @@ func TestSyntheticStopUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, "awaiting_user", *stopped.TerminationStatus)
 }
 
+func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
+	ctx := t.Context()
+	assert.ElementsMatch(t, []parser.AgentType{
+		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode,
+		parser.AgentDirectAPI, parser.AgentPrimeAgent,
+	}, db.ScopedDataVersionProviders(229, 230))
+
+	root := t.TempDir()
+	corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", "session-cache-warm.jsonl"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T10-00-00-000Z_warm.jsonl"), corpus)
+	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T11-00-00-000Z_plain.jsonl"), []byte(
+		`{"type":"session","version":3,"id":"pi-plain-session","timestamp":"2026-12-14T11:00:00.000Z","cwd":"/work/project"}`+"\n"+
+			`{"type":"message","id":"p1","parentId":null,"timestamp":"2026-12-14T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`+"\n"+
+			`{"type":"message","id":"p2","parentId":"p1","timestamp":"2026-12-14T11:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"model":"gpt-5.4","usage":{"input":5,"output":2,"cacheRead":0,"cacheWrite":0}}}`+"\n"))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentPi: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	const warmID, plainID = "pi:pi-cache-warm-session", "pi:pi-plain-session"
+	// Put the archive back in the state the version 229 parser left: no row
+	// for the usage entry.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid = 'cw-4'`, warmID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return fmt.Errorf("deleted %d usage rows: %w", n, err)
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET data_version = 229; PRAGMA user_version = 229`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	// Later versions may reparse every Pi session; empty them so this test
+	// sees only version 230's narrowing to transcripts with a usage entry.
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(230))
+	reopened, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, plainID))
+	assert.Equal(t, 229, reopened.GetSessionDataVersion(ctx, warmID))
+
+	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(reopenedEngine.Close)
+	stats := reopenedEngine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+
+	fresh := dbtest.OpenTestDB(t)
+	freshEngine := sync.NewEngine(ctx, fresh, cfg)
+	require.Equal(t, 2, freshEngine.SyncAll(ctx, nil).Synced)
+	freshEngine.Close()
+	for _, id := range []string{warmID, plainID} {
+		assertParsedSessionEqual(t, reopened, fresh, id)
+	}
+
+	var cacheRead, output int
+	require.NoError(t, reopened.Reader().QueryRow(ctx, `
+		SELECT COALESCE(SUM(json_extract(token_usage, '$.cache_read_input_tokens')), 0),
+		       COALESCE(SUM(output_tokens), 0)
+		FROM messages WHERE session_id = ? AND token_usage != ''`, warmID).Scan(&cacheRead, &output))
+	assert.Equal(t, 15997+16030, cacheRead, "the cache warm's tokens count toward usage")
+	assert.Equal(t, 30+1+8, output)
+}
+
 func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(228))
 	ctx := t.Context()
 	root := t.TempDir()
 	const patched = "eeeeeeee-1111-4111-8111-111111111111"

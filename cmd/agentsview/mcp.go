@@ -45,11 +45,16 @@ get_session_overview, get_messages, get_compaction_summaries, get_memory_status,
 search_content, get_usage_summary, get_tool_calls, get_recent_edits,
 get_child_sessions, compare_usage, get_activity_report, get_tool_usage,
 get_quality_signals, and search_docs, plus query_recall for distilled session
-knowledge and get_friction_digest/list_friction_patterns for the Friction Log.
+knowledge and get_friction_digest/list_friction_patterns/list_friction_error_groups for the Friction Log.
 The agentsview_skills tool lists and reads the bundled history guide.
-Use --profile memory to advertise agentsview_skills, get_memory_status,
-search_content, get_messages, and get_compaction_summaries for focused
-conversation-memory clients. The full profile is the default.
+The full profile is the default. For clients that load every tool definition
+into the model's context up front, --profile memory advertises only these
+tools: agentsview_skills, get_memory_status, search_content, get_messages, and
+get_compaction_summaries.
+
+AGENTSVIEW_MEMORY_SERVER, AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE, and
+AGENTSVIEW_MEMORY_PG select the archive when no target flag is given, with
+either profile.
 
 The server talks to the local agentsview daemon, starting it when needed, and
 reuses the connection until the daemon restarts or a call fails. A failed call
@@ -71,7 +76,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := applyMemoryTargetEnv(cmd, profileName); err != nil {
+			if err := applyMemoryTargetEnv(cmd); err != nil {
 				return err
 			}
 			profile, err := mcpserver.ParseProfile(profileName)
@@ -179,10 +184,12 @@ Add to your MCP client config (e.g. Claude Desktop):
 	return cmd
 }
 
-func applyMemoryTargetEnv(cmd *cobra.Command, profileName string) error {
-	if strings.TrimSpace(profileName) != string(mcpserver.ProfileMemory) {
-		return nil
-	}
+// applyMemoryTargetEnv selects the archive named by the conversation-memory
+// environment variables when no target flag is given. It applies to every
+// tool profile: the variables choose which archive to read, and the profile
+// only chooses which tools to advertise, so a memory package that runs the
+// full profile still reads its hosted archive rather than the local one.
+func applyMemoryTargetEnv(cmd *cobra.Command) error {
 	explicit := false
 	for _, name := range []string{"server", "server-token-file", "pg", "local"} {
 		if cmd.Flags().Changed(name) {
@@ -350,6 +357,14 @@ func (s *mcpDaemonService) FrictionFindings(
 ) (*service.FrictionFindingPage, error) {
 	return mcpFrictionCall(ctx, s, func(fs service.FrictionService) (*service.FrictionFindingPage, error) {
 		return fs.FrictionFindings(ctx, f)
+	})
+}
+
+func (s *mcpDaemonService) FrictionErrorGroups(
+	ctx context.Context, sessionID string, limit int,
+) ([]db.FrictionErrorGroup, error) {
+	return mcpFrictionCall(ctx, s, func(fs service.FrictionService) ([]db.FrictionErrorGroup, error) {
+		return fs.FrictionErrorGroups(ctx, sessionID, limit)
 	})
 }
 
@@ -615,6 +630,14 @@ func (s *mcpDaemonService) UsageSummary(
 	})
 }
 
+func (s *mcpDaemonService) UsageHourly(
+	ctx context.Context, req service.UsageRequest,
+) (*service.UsageHourlyResult, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*service.UsageHourlyResult, error) {
+		return svc.UsageHourly(ctx, req)
+	})
+}
+
 func (s *mcpDaemonService) SessionUsage(
 	ctx context.Context, req service.SessionUsageRequest,
 ) (*service.SessionUsageReport, error) {
@@ -771,5 +794,11 @@ func (s *mcpDaemonService) CommitSessions(ctx context.Context, shas []string, or
 func (s *mcpDaemonService) FileReferences(ctx context.Context, id string) (service.FileReferencesResult, error) {
 	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (service.FileReferencesResult, error) {
 		return service.FileReferences(ctx, svc, id)
+	})
+}
+
+func (s *mcpDaemonService) ResolveProject(ctx context.Context, cwd string) (service.ProjectResolution, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (service.ProjectResolution, error) {
+		return service.ResolveProject(ctx, svc, cwd)
 	})
 }

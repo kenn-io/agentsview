@@ -1667,6 +1667,29 @@ compare the same fields so incremental and resync paths agree. A no-op message
 replacement preserves existing secret findings; changed transcript content
 clears them for a fresh scan.
 
+### PostgreSQL content search
+
+PostgreSQL uses a GIN index on the dialogue text for natural keyword searches.
+The query combines word forms in a single `tsquery`. The shared word and phrase
+checks still determine the matches and ranking. PostgreSQL limits a `tsvector`
+to 1 MiB. The index assigns messages over 256 KiB a marker that every query
+includes, so those messages reach the word checks in full. Queries that need
+Unicode word boundaries, mirrors without a valid index and roles subject to row
+security keep the existing word search.
+
+With `AGENTSVIEW_PG_CJK=1`, schema setup also builds an index for Chinese,
+Japanese and Korean when PGroonga is installed. Readers check for a valid index
+and use the extension schema's `&@` operator for CJK operands. The index
+expression differs from the literal search expression because a default PGroonga
+index can hide partial Latin matches from `ILIKE`.
+
+For explicit `terms` searches, PostgreSQL and CockroachDB visit sessions in page
+order, with top-level exchanges first. A window inside each session assigns
+messages to the preceding eligible user turn on the same branch. Each exchange
+must contain every literal. Only the requested page needs assembled dialogue. A
+search with too few hits can visit the full scope. `TestPGTermsSearchParity`
+compares exchange boundaries, scope and paging with SQLite.
+
 ### PostgreSQL usage change journal
 
 PostgreSQL's usage change journal tracks session, usage, pricing, Cursor usage,
@@ -1846,8 +1869,10 @@ own metadata, which is why the docs below call the database a mirror.
   write `FINAL` in query text. One exception: a lookup may collect sort keys
   in an `IN` subquery with `SETTINGS final = 0` and let the outer read apply
   FINAL, because a skipping index loses most of its effect under FINAL (see
-  [Raw session ID lookups](#raw-session-id-lookups)). `clickhouse serve` keeps
-  a separate 4-connection pool for the session list, sidebar filters, and
+  [Raw session ID lookups](#raw-session-id-lookups); `sessions` uses the same
+  two-stage pattern with its `parent_session_id` bloom filter skipping index
+  for child-session and tree-marker lookups). `clickhouse serve` keeps a
+  separate 4-connection pool for the session list, sidebar filters, and
   one-session reads (`pageQueryContext`); dashboard, Usage, report, and search
   scans use the main pool (`queryContext`), sized by the URL's
   `max_open_conns` (default 12). `OpenForAdmin` bootstraps through the server

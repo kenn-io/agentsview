@@ -40,9 +40,10 @@ func ValidateTermsFilter(f ContentSearchFilter) error {
 	return ValidateContentSearchScope(f.Scope)
 }
 
-// termsSQLFragments holds the SQL that differs between the backends that
-// implement terms mode. Everything else in the query is shared so the
-// exchange definition cannot drift between them.
+// termsSQLFragments holds the dialect-specific SQL of the SQLite terms
+// queries. PostgreSQL builds its own query (BuildTermsSearchSQLPG) on the
+// same exchange definition; the backend parity tests hold the two to the
+// same rows.
 type termsSQLFragments struct {
 	systemPrefix               func(contentCol, roleCol string) string
 	messageText, prefilterText string
@@ -63,18 +64,26 @@ var termsSQLByDialect = map[string]termsSQLFragments{
 		sessionSort:   "COALESCE(s.ended_at, s.started_at, s.created_at)",
 		orderBySort:   "julianday(sort_ts) DESC",
 	},
-	"postgres": {
-		systemPrefix:  PostgresSystemPrefixSQL,
-		messageText:   "COALESCE(m.dialogue_text, m.content)",
-		prefilterText: "content",
-		bodyAgg:       `STRING_AGG(content, E'\n' ORDER BY ordinal)`,
-		timestamp:     "m.timestamp",
-		sessionSort:   "COALESCE(s.ended_at, s.started_at, s.created_at)",
-		orderBySort:   "sort_ts DESC NULLS LAST",
-	},
 }
 
-// BuildTermsSearchSQL renders the terms-mode query for a dialect. It groups
+// termsScopeSQL renders the sessions WHERE clause that scopes a terms search,
+// with its bind arguments.
+func termsScopeSQL(f ContentSearchFilter, dialect QueryDialect) (string, []any) {
+	sf := ContentSessionFilter(f)
+	sf.ChildExemptOneShot = true
+	where, scopeArgs := BuildSessionBaseFilterSQL(sf, dialect)
+	b := NewQueryBuilder(dialect, len(scopeArgs))
+	if ids := NormalizeExcludeSessionIDs(f.ExcludeSessionIDs); len(ids) > 0 {
+		phs := make([]string, len(ids))
+		for i, id := range ids {
+			phs[i] = b.Add(id)
+		}
+		where += " AND id NOT IN (" + strings.Join(phs, ",") + ")"
+	}
+	return where, append(scopeArgs, b.Args()...)
+}
+
+// buildTermsSearchSQL renders the SQLite terms-mode query. It groups
 // embeddable user/assistant rows into a transient exchange: one user message
 // and the following assistant run on the same sidechain branch. Every term
 // must occur literally somewhere in that exchange. Tool and system content
@@ -95,30 +104,6 @@ var termsSQLByDialect = map[string]termsSQLFragments{
 // start_ordinal, timestamp, body, end_ordinal, relationship_type,
 // parent_session_id, is_sidechain, subordinate, machine, display_name.
 // ScanTermsMatches reads them.
-func BuildTermsSearchSQL(
-	f ContentSearchFilter, terms []string, dialect QueryDialect,
-) (string, []any, error) {
-	return buildTermsSearchSQL(f, terms, dialect)
-}
-
-// termsScopeSQL renders the sessions WHERE clause that scopes a terms search,
-// with its bind arguments.
-func termsScopeSQL(f ContentSearchFilter, dialect QueryDialect) (string, []any) {
-	sf := ContentSessionFilter(f)
-	sf.ChildExemptOneShot = true
-	where, scopeArgs := BuildSessionBaseFilterSQL(sf, dialect)
-	b := NewQueryBuilder(dialect, len(scopeArgs))
-	if ids := NormalizeExcludeSessionIDs(f.ExcludeSessionIDs); len(ids) > 0 {
-		phs := make([]string, len(ids))
-		for i, id := range ids {
-			phs[i] = b.Add(id)
-		}
-		where += " AND id NOT IN (" + strings.Join(phs, ",") + ")"
-	}
-	return where, append(scopeArgs, b.Args()...)
-}
-
-// buildTermsSearchSQL renders the terms query.
 func buildTermsSearchSQL(
 	f ContentSearchFilter, terms []string, dialect QueryDialect,
 ) (string, []any, error) {
@@ -228,7 +213,7 @@ func buildTermsSearchSQL(
 	return query, append(scopeArgs, b.Args()...), nil
 }
 
-// ScanTermsMatches reads BuildTermsSearchSQL rows into a page. The timestamp
+// ScanTermsMatches reads terms query rows into a page. The timestamp
 // column's Go type differs per backend, so the caller supplies its scan
 // destination and a formatter that reads the value scanned for the current
 // row.

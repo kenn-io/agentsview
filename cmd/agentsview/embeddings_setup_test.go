@@ -1151,6 +1151,20 @@ func TestLiveEmbeddingsSetupFailures(t *testing.T) {
 	}
 }
 
+func TestEmbeddingsSetupStatusReportsRecallAutoSetting(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		for _, pending := range []bool{false, true} {
+			cfg := config.Config{}
+			cfg.Vector.Embed.Recall = enabled
+			cfg.DeploymentEmbeddings = &config.VectorEmbeddingsServerConfig{}
+			owner := &liveVectorServing{cfg: cfg, startupPending: pending}
+			status, err := owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, enabled, status.RecallAutoEnabled)
+		}
+	}
+}
+
 func TestEmbeddingsSetupStatusIdentifiesProviders(t *testing.T) {
 	oldInspect := inspectLocalEmbeddings
 	t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })

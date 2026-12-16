@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -321,7 +322,7 @@ func TestRRFMergeBothLegsOutrankSingleLeg(t *testing.T) {
 	merged := RRFMerge([][]RankedUnit{
 		{{Key: "a"}, {Key: "b"}},
 		{{Key: "a"}},
-	}, 0)
+	})
 	require.Equal(t, []string{"a", "b"}, mergedKeys(merged))
 	assert.InDelta(t, 2.0/61.0, merged[0].Score, 1e-12, "double-leg score")
 	assert.InDelta(t, 1.0/62.0, merged[1].Score, 1e-12, "single-leg score")
@@ -334,7 +335,7 @@ func TestRRFMergeSubordinatePenaltyAcrossLegs(t *testing.T) {
 	merged := RRFMerge([][]RankedUnit{
 		{{Key: "sub", Subordinate: true}},
 		{{Key: "top"}},
-	}, 0)
+	})
 	require.Equal(t, []string{"top", "sub"}, mergedKeys(merged))
 	assert.InDelta(t, 1.0/61.0, merged[0].Score, 1e-12)
 	assert.InDelta(t, 1.0/66.0, merged[1].Score, 1e-12, "subordinate uses rank+5")
@@ -347,7 +348,7 @@ func TestRRFMergeOneLegSubordinatePenaltyReorders(t *testing.T) {
 	merged := RRFMerge([][]RankedUnit{{
 		{Key: "sub", Subordinate: true},
 		{Key: "top"},
-	}}, 0)
+	}})
 	assert.Equal(t, []string{"top", "sub"}, mergedKeys(merged))
 }
 
@@ -364,19 +365,87 @@ func TestRRFMergeDeterministicTieBreak(t *testing.T) {
 		{Key: "aaa"},
 	}
 	for range 20 {
-		merged := RRFMerge([][]RankedUnit{leg}, 0)
+		merged := RRFMerge([][]RankedUnit{leg})
 		require.Equal(t,
 			[]string{"m2", "m3", "m4", "m5", "aaa", "zzz"}, mergedKeys(merged))
 	}
 }
 
-// TestRRFMergeLimitHonored pins truncation: limit > 0 caps the merged list
-// at the top-scored units.
-func TestRRFMergeLimitHonored(t *testing.T) {
-	merged := RRFMerge([][]RankedUnit{
-		{{Key: "a"}, {Key: "b"}, {Key: "c"}},
-	}, 2)
-	assert.Equal(t, []string{"a", "b"}, mergedKeys(merged))
+// TestFillFusedMatches pins how a hybrid page fills: units whose message is
+// gone give their places to later units, and each window holds only as many
+// units as there are open places, so a page that loses none is enriched once.
+func TestFillFusedMatches(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		keys, gone  []string
+		limit       int
+		wantMatches []string
+		wantWindows [][]string
+	}{
+		{
+			name: "nothing gone", keys: []string{"a", "b", "c", "d"}, limit: 3,
+			wantMatches: []string{"a", "b", "c"},
+			wantWindows: [][]string{{"a", "b", "c"}},
+		},
+		{
+			name: "later units take open places", keys: []string{"a", "b", "c", "d", "e", "f"},
+			gone: []string{"a", "c"}, limit: 3,
+			wantMatches: []string{"b", "d", "e"},
+			wantWindows: [][]string{{"a", "b", "c"}, {"d", "e"}},
+		},
+		{
+			name: "fewer live units than places", keys: []string{"a", "b"},
+			gone: []string{"b"}, limit: 3,
+			wantMatches: []string{"a"},
+			wantWindows: [][]string{{"a", "b"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merged := make([]FusedUnit, len(tc.keys))
+			for i, key := range tc.keys {
+				merged[i] = FusedUnit{Unit: RankedUnit{Key: key}}
+			}
+			var windows [][]string
+			matches, err := FillFusedMatches(t.Context(), merged, tc.limit,
+				func(_ context.Context, units []FusedUnit) ([]ContentMatch, error) {
+					windows = append(windows, mergedKeys(units))
+					var out []ContentMatch
+					for _, u := range units {
+						if !slices.Contains(tc.gone, u.Unit.Key) {
+							out = append(out, ContentMatch{SessionID: u.Unit.Key})
+						}
+					}
+					return out, nil
+				})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantMatches, matchSessionIDs(ContentSearchPage{Matches: matches}))
+			assert.Equal(t, tc.wantWindows, windows)
+		})
+	}
+}
+
+// TestSearchContentHybridFillsPastDeletedMessages pins that a vector hit on a
+// message the archive no longer holds, as when the index trails a sync that
+// shortened the session, gives its place to the next unit, as it does in
+// semantic mode, instead of leaving the page short.
+func TestSearchContentHybridFillsPastDeletedMessages(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	for _, id := range []string{"a", "b", "c", "d"} {
+		seedSearchSession(t, d, id, "proj", [][2]string{{"user", "notes for " + id}})
+	}
+	d.SetVectorSearcher(&fakeVectorSearcher{hits: []VectorHit{
+		{SessionID: "a", Ordinal: 7, OrdinalStart: 7, OrdinalEnd: 7, Score: 0.9, Snippet: "deleted message"},
+		{SessionID: "b", Ordinal: 0, Score: 0.8, Snippet: "notes for b"},
+		{SessionID: "c", Ordinal: 0, Score: 0.7, Snippet: "notes for c"},
+		{SessionID: "d", Ordinal: 0, Score: 0.6, Snippet: "notes for d"},
+	}})
+
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+		Pattern: "absentword", Mode: "hybrid", Limit: 2,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b", "c"}, matchSessionIDs(page))
 }
 
 // TestSearchContentHybridFTSHitInsideRunFusesWithFTSAnchor is the

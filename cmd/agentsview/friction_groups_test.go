@@ -2,11 +2,15 @@ package main
 
 import (
 	"encoding/json/v2"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,7 +59,8 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 	var report string
 	for _, order := range []string{"forward", "reverse"} {
 		t.Run(order, func(t *testing.T) {
-			archive := dbtest.OpenTestDBAt(t, filepath.Join(testDataDir(t), "sessions.db"))
+			dataDir := testDataDir(t)
+			archive := dbtest.OpenTestDB(t)
 			calls := slices.Clone(fixture.Calls)
 			if order == "reverse" {
 				slices.Reverse(calls)
@@ -90,6 +95,8 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 			}
 			require.Len(t, bucketOf, len(fixture.Calls)-len(fixture.Excluded))
 
+			ts := localServerProxy(t, archive, dataDir)
+			registerSyncRouteTestRuntime(t, dataDir, ts.URL)
 			out := runFrictionGroupsJSON(t)
 			var got []db.FrictionErrorGroup
 			require.NoError(t, json.Unmarshal([]byte(out), &got))
@@ -116,7 +123,8 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 }
 
 func TestFrictionGroupsCommandLimitAndScope(t *testing.T) {
-	archive := dbtest.OpenTestDBAt(t, filepath.Join(testDataDir(t), "sessions.db"))
+	dataDir := testDataDir(t)
+	archive := dbtest.OpenTestDB(t)
 	const body = "linker rejected the object file"
 	calls := []groupedCallFixture{
 		{Session: "second", Ordinal: 1, Tool: "Bash", Status: "errored", Text: body, Timestamp: "2026-01-01T00:00:00Z"},
@@ -130,19 +138,68 @@ func TestFrictionGroupsCommandLimitAndScope(t *testing.T) {
 	seedGroupedCalls(t, archive, calls)
 	require.NoError(t, archive.SoftDeleteSession(t.Context(), "trash"))
 
+	ts := localServerProxy(t, archive, dataDir)
 	var got []db.FrictionErrorGroup
-	require.NoError(t, json.Unmarshal([]byte(runFrictionGroupsJSON(t, "--limit", "1")), &got))
+	require.NoError(t, json.Unmarshal([]byte(runFrictionGroupsJSON(t, "--server", ts.URL, "--limit", "1")), &got))
 	require.Len(t, got, 1)
 	assert.Equal(t, 5, got[0].OccurrenceCount)
 	assert.Equal(t, 2, got[0].SessionCount)
 	assert.Equal(t, "second", got[0].SessionID)
 	assert.Equal(t, 2, got[0].MessageOrdinal, "fractional time sorts after the whole second")
 
+	assert.Equal(t, "Bash", got[0].ToolName)
+	assert.NotEmpty(t, got[0].GroupKey)
+	require.NotNil(t, got[0].OccurredAt)
+	assert.Equal(t, "2026-01-01T00:00:00.5Z", got[0].OccurredAt.Format(time.RFC3339Nano))
+
 	got = nil
-	require.NoError(t, json.Unmarshal([]byte(runFrictionGroupsJSON(t, "--session", "first", "--limit", "1")), &got))
+	require.NoError(t, json.Unmarshal([]byte(runFrictionGroupsJSON(t, "--server", ts.URL, "--session", "first", "--limit", "1")), &got))
 	require.Len(t, got, 1)
 	assert.Equal(t, 3, got[0].OccurrenceCount)
 	assert.Equal(t, 1, got[0].SessionCount)
+	assert.Equal(t, "[]", strings.TrimSpace(runFrictionGroupsJSON(t, "--server", ts.URL, "--session", "missing")))
+}
+
+func TestFrictionGroupsCommandOldServer(t *testing.T) {
+	testDataDir(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !assert.Equal(t, "/api/v1/version", r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"api_version":73,"data_version":1,"friction_readable":true}`)
+	}))
+	t.Cleanup(ts.Close)
+	_, _, err := runInsightCommand(t, "friction", "groups", "--server", ts.URL)
+	require.ErrorContains(t, err, "server API version 73 does not support friction error groups")
+}
+
+func TestFrictionGroupsCommandPostgresTargets(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		name := "replica"
+		if hosted {
+			name = "hosted"
+		}
+		t.Run(name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			p := "[pg.primary]\nurl = 'postgres://localhost/test'\n"
+			if hosted {
+				p += "raw_tenant = 'test-tenant'\n"
+			}
+			writeTestConfig(t, dataDir, p)
+			stub := stubPGReadStore(t, dbtest.OpenTestDB(t))
+			out, _, err := runInsightCommand(t, "friction", "groups", "--pg", "--json")
+			if hosted {
+				require.ErrorContains(t, err, "friction groups does not support hosted PostgreSQL tenants")
+				assert.False(t, stub.Opened)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, stub.CleanupCalled)
+			assert.Equal(t, "[]", strings.TrimSpace(out))
+		})
+	}
 }
 
 func runFrictionGroupsJSON(t *testing.T, args ...string) string {

@@ -127,3 +127,89 @@ func BenchmarkFinalRowsIncrementalSessions(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkFinalRowsPricesActiveTailMerge measures a usage_event_prices check
+// after a 25,000-row active tail part merges 20 new/updated price rows beside
+// a 1,500,000-row base partition.
+func BenchmarkFinalRowsPricesActiveTailMerge(b *testing.B) {
+	store := newFinalRowsStore(b)
+	ctx := b.Context()
+	exec := func(stmts ...string) {
+		b.Helper()
+		for _, stmt := range stmts {
+			_, err := store.DB().ExecContext(ctx, stmt)
+			require.NoError(b, err, stmt)
+		}
+	}
+	const (
+		digest    = "bench-digest"
+		baseRows  = 1_500_000
+		tailRows  = 25_000
+		deltaRows = 20
+	)
+	exec("SYSTEM STOP MERGES usage_event_prices")
+	exec(fmt.Sprintf(`INSERT INTO usage_event_prices (pricing_digest, price_key, token_cost_microdollars, priced, push_version)
+		SELECT '%s', hex(sipHash128(number)), number %% 10000, 1, 1 FROM numbers(%d)`, digest, baseRows))
+	exec(fmt.Sprintf(`INSERT INTO usage_event_prices (pricing_digest, price_key, token_cost_microdollars, priced, push_version)
+		SELECT '%s', hex(sipHash128(%d + number)), number %% 10000, 1, 2 FROM numbers(%d)`, digest, baseRows, tailRows))
+
+	f := &finalRows{spec: pricesFinalTable, digest: digest}
+	snapshot, err := store.readPartsSnapshot(ctx)
+	require.NoError(b, err)
+	change, err := store.prepareFinalRows(ctx, f, snapshot[chUsagePriceTable])
+	require.NoError(b, err)
+	f.apply(change)
+
+	// Simulate an active tail merge: replace the 25k tail part in a separate
+	// partition-like merge by inserting a 25,020-row merged part whose block
+	// range covers the old tail part plus an unseen insert block.
+	snapshotBefore := snapshot[chUsagePriceTable]
+	var tailPart partInfo
+	for _, p := range snapshotBefore.parts {
+		if p.rows == tailRows {
+			tailPart = p
+		}
+	}
+	require.NotEmpty(b, tailPart.name)
+
+	// Insert the merged tail part with 20 new rows, leaving the 1.5M base part intact.
+	exec(fmt.Sprintf(`INSERT INTO usage_event_prices (pricing_digest, price_key, token_cost_microdollars, priced, push_version)
+		SELECT '%s', hex(sipHash128(%d + number)), if(number < 5, 99999, number %% 10000), 1, if(number < 5 OR number >= %d, 3, 2)
+		FROM numbers(%d)`, digest, baseRows, tailRows, tailRows+deltaRows))
+	snapshotAfter, err := store.readPartsSnapshot(ctx)
+	require.NoError(b, err)
+	// Construct the post-merge part snapshot: base part unchanged, old tail part
+	// replaced by the new part spanning [tailPart.minBlock, newPart.maxBlock].
+	mergedTP := tableParts{uuid: snapshotAfter[chUsagePriceTable].uuid}
+	for _, p := range snapshotAfter[chUsagePriceTable].parts {
+		switch {
+		case p.name == tailPart.name:
+			continue
+		case p.rows == tailRows+deltaRows:
+			p.minBlock = tailPart.minBlock
+		}
+		mergedTP.parts = append(mergedTP.parts, p)
+	}
+
+	comment := fmt.Sprintf("bench-final-prices-tail-%d", time.Now().UnixNano())
+	loopCtx := chdriver.Context(ctx, chdriver.WithSettings(chdriver.Settings{"log_comment": comment}))
+	checks := 0
+	for b.Loop() {
+		next, err := store.prepareFinalRows(loopCtx, f, mergedTP)
+		require.NoError(b, err)
+		require.NotNil(b, next)
+		require.False(b, next.full, "active tail merge of 25k price part must stay incremental")
+		checks++
+	}
+	b.StopTimer()
+	exec("SYSTEM FLUSH LOGS query_log")
+	var statements, durationMS, readRows, readBytes uint64
+	require.NoError(b, store.DB().QueryRowContext(ctx, `SELECT count(), sum(query_duration_ms), sum(read_rows), sum(read_bytes)
+		FROM system.query_log
+		WHERE type = 'QueryFinish' AND log_comment = ?`, comment).Scan(&statements, &durationMS, &readRows, &readBytes))
+	n := float64(checks)
+	b.ReportMetric(float64(statements)/n, "queries/op")
+	b.ReportMetric(float64(durationMS)/n, "server-ms/op")
+	b.ReportMetric(float64(readRows)/n, "read-rows/op")
+	b.ReportMetric(float64(readBytes)/n, "read-B/op")
+}

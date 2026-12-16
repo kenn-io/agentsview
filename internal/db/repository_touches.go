@@ -83,6 +83,9 @@ func decodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 // and withholds the rest of their local evidence.
 func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	refs, err := decodeRepositoryTouches(raw)
+	for i := range refs {
+		refs[i].PathExact = false
+	}
 	export.WithholdLocalTouchEvidence(refs)
 	for i := range refs {
 		refs[i].Identity = export.ProjectCatalogIdentity(refs[i].Identity)

@@ -150,7 +150,19 @@ func TestDoctorMemoryFindsDuplicateStandaloneSkillWithoutPaths(t *testing.T) {
 	assert.NotContains(t, string(encoded), home)
 }
 
-func TestDoctorMemoryPluginMCPRequiresFocusedProfileInClaudeManifest(t *testing.T) {
+// A package from before the full-profile default still serves memory.
+func TestDoctorMemoryPluginMCPAcceptsEitherProfile(t *testing.T) {
+	for _, args := range []string{`["mcp"]`, `["mcp","--profile","memory"]`} {
+		root := writeDoctorMemoryPlugin(t)
+		for _, relative := range []string{".mcp.json", ".claude-plugin/plugin.json"} {
+			body := `{"name":"agentsview-memory","mcpServers":{"agentsview":{"command":"agentsview","args":` + args + `}}}`
+			require.NoError(t, os.WriteFile(filepath.Join(root, relative), []byte(body), 0o644))
+		}
+		assert.Equal(t, service.MemoryReady, inspectDoctorMemoryPluginMCP(root).Status, args)
+	}
+}
+
+func TestDoctorMemoryPluginMCPRequiresServerInClaudeManifest(t *testing.T) {
 	root := writeDoctorMemoryPlugin(t)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, ".claude-plugin", "plugin.json"),
@@ -159,7 +171,7 @@ func TestDoctorMemoryPluginMCPRequiresFocusedProfileInClaudeManifest(t *testing.
 
 	status := inspectDoctorMemoryPluginMCP(root)
 	assert.Equal(t, service.MemoryPartial, status.Status)
-	assert.Equal(t, "wrong_profile", status.Reason)
+	assert.Equal(t, "invalid", status.Reason)
 }
 
 func TestDoctorMemoryReportsStandaloneTargetMismatch(t *testing.T) {
@@ -325,8 +337,8 @@ func writeDoctorMemoryPlugin(t *testing.T) string {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, []byte(body), mode))
 	}
-	write(".mcp.json", `{"mcpServers":{"agentsview":{"command":"agentsview","args":["mcp","--profile","memory"]}}}`, 0o644)
-	write(".claude-plugin/plugin.json", `{"name":"agentsview-memory","mcpServers":{"agentsview":{"command":"agentsview","args":["mcp","--profile","memory"]}}}`, 0o644)
+	write(".mcp.json", `{"mcpServers":{"agentsview":{"command":"agentsview","args":["mcp"]}}}`, 0o644)
+	write(".claude-plugin/plugin.json", `{"name":"agentsview-memory","mcpServers":{"agentsview":{"command":"agentsview","args":["mcp"]}}}`, 0o644)
 	write(".codex-plugin/plugin.json", `{"name":"agentsview-memory","skills":"./skills/","mcpServers":"./.mcp.json"}`, 0o644)
 	write("hooks/hooks.json", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"scripts/session-start.sh"}]}]}}`, 0o644)
 	write("scripts/session-start.sh", "#!/bin/sh\nexec agentsview memory session-start --hook\n", 0o755)
@@ -388,7 +400,7 @@ func TestDoctorMemoryRedactsMCPFailure(t *testing.T) {
 			setDoctorMemoryTestEnvironment(t, home)
 			fakeAgent(t, "claude", tc.response)
 			putSelfOnPath(t)
-			require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"agentsview":{"type":"stdio","command":"agentsview","args":["mcp","--profile","memory"]}}}`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"agentsview":{"type":"stdio","command":"agentsview","args":["mcp"]}}}`), 0o600))
 			selection := doctorMemoryTargetSelection{Kind: "local"}
 			client := inspectDoctorAgentSetup(t.Context(), inspectDoctorMemoryClient("", selection))
 			mcp := slices.IndexFunc(client.Rows, func(row agentsetup.Row) bool { return row.Piece == "mcp agentsview" })

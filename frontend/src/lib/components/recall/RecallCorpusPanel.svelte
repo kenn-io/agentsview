@@ -729,7 +729,7 @@
           {:else}
             <div class="progress-table-shell">
               <Table unsorted
-                ariaLabel={m.recall_page_progress_table_label()}
+                aria-label={m.recall_page_progress_table_label()}
                 stickyHeader={false}
                 zebra={false}
                 class="progress-table"
@@ -944,7 +944,7 @@
   {:else}
     <div class="recall-table-shell">
       <Table unsorted
-        ariaLabel={m.recall_page_table_label()}
+        aria-label={m.recall_page_table_label()}
         stickyHeader={false}
         zebra={false}
         class="recall-table"

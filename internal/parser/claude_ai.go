@@ -280,11 +280,14 @@ func selectedClaudeAIPath(conv claudeAIConversation) ([]claudeAIMessage, error) 
 			return nil, fmt.Errorf("cycle at message %s", id)
 		}
 		seen[id] = true
+		path = append(path, m)
+		if len(m.Parent) == 0 || m.Parent.Kind() == jsontext.KindNull {
+			break
+		}
 		var parent string
 		if m.Parent.Kind() != jsontext.KindString || json.Unmarshal(m.Parent, &parent) != nil {
 			return nil, fmt.Errorf("message %s's parent must be a string", m.UUID)
 		}
-		path = append(path, m)
 		id = parent
 	}
 	slices.Reverse(path)

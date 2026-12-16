@@ -104,6 +104,7 @@ type Store interface {
 
 	// Usage (token cost).
 	GetDailyUsage(ctx context.Context, f UsageFilter) (DailyUsageResult, error)
+	GetHourlyUsage(ctx context.Context, f UsageFilter) (HourlyUsageResult, error)
 	GetTopSessionsByCost(ctx context.Context, f UsageFilter, limit int) ([]TopSessionEntry, error)
 	GetUsageSessionCounts(ctx context.Context, f UsageFilter) (UsageSessionCounts, error)
 	GetUsageMatchingSessionCount(ctx context.Context, f UsageFilter) (int, error)
@@ -170,6 +171,28 @@ type Store interface {
 	ReadOnly() bool
 }
 
+// UsageDescendant holds the session fields needed to traverse delegated
+// descendants and combine their usage without loading full session rows.
+type UsageDescendant struct {
+	ID                   string
+	ParentSessionID      string
+	RelationshipType     string
+	Agent                string
+	UserMessageCount     int
+	TotalOutputTokens    int
+	PeakContextTokens    int
+	HasTotalOutputTokens bool
+	HasPeakContextTokens bool
+}
+
+// BatchChildUsageStore loads direct children for multiple parent session IDs
+// in one batched read using only the columns needed for usage rollups.
+type BatchChildUsageStore interface {
+	GetChildSessionsForUsage(
+		ctx context.Context, parentIDs []string,
+	) (map[string][]UsageDescendant, error)
+}
+
 // ActivityReportArtifactStore is the scalable Activity report extension used
 // by the server and direct CLI. Keeping it separate lets narrow test stores
 // continue implementing Store while all production stores provide artifacts.
@@ -191,5 +214,8 @@ type ActivityReportTokenStore interface {
 	DecodeActivityReportToken(token string) ([]byte, error)
 }
 
-// Compile-time check: *DB satisfies Store.
-var _ Store = (*DB)(nil)
+// Compile-time checks: *DB satisfies Store and BatchChildUsageStore.
+var (
+	_ Store                = (*DB)(nil)
+	_ BatchChildUsageStore = (*DB)(nil)
+)

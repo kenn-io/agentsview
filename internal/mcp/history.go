@@ -398,10 +398,11 @@ func decodeToolResultCursor(raw string) (toolResultCursor, error) {
 
 // redactToolInput masks secrets in each decoded JSON string of a tool input,
 // so JSON escapes inside a multiline private key cannot hide it from the
-// scanner. Everything between strings is copied as stored. It stops once the
-// output passes maxChars plus some slack, and when decoding fails partway it
-// keeps only the checked prefix; both report partial. Input that is not JSON
-// at all is masked as plain text.
+// scanner. A string that itself holds a JSON object or array, such as a JSON
+// file passed to Write, is masked as JSON too. Everything between strings is
+// copied as stored. It stops once the output passes maxChars plus some slack,
+// and when decoding fails partway it keeps only the checked prefix; both
+// report partial. Input that is not JSON at all is masked as plain text.
 func redactToolInput(raw string, maxChars int) (string, bool) {
 	bound := utf8.UTFMax*maxChars + redactSlackChars
 	dec := jsontext.NewDecoder(strings.NewReader(raw),
@@ -424,7 +425,7 @@ func redactToolInput(raw string, maxChars int) (string, bool) {
 		end := int(dec.InputOffset())
 		if tok.Kind() == '"' {
 			value := tok.String()
-			if masked := secrets.Redact(value); masked != value {
+			if masked := secrets.RedactJSONString(value); masked != value {
 				// Delimiters and whitespace hold no quote, so the token's
 				// own opening quote is the first one after checked.
 				start := checked + strings.IndexByte(raw[checked:end], '"')

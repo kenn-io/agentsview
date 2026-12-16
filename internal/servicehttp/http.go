@@ -382,6 +382,9 @@ func (b *httpBackend) List(
 			return nil, err
 		}
 	}
+	if err := b.requireProjectKey(ctx, f.ProjectKey); err != nil {
+		return nil, err
+	}
 	q, err := filterToQuery(f)
 	if err != nil {
 		return nil, err
@@ -425,6 +428,9 @@ func filterToQuery(f service.ListFilter) (*apiclient.GetAPIV1SessionsQuery, erro
 	}
 	if f.Project != "" {
 		q.Project = new(f.Project)
+	}
+	if f.ProjectKey != "" {
+		q.ProjectKey = new(f.ProjectKey)
 	}
 	if f.ExcludeProject != "" {
 		q.ExcludeProject = new(f.ExcludeProject)
@@ -851,10 +857,16 @@ func (b *httpBackend) Stats(
 func (b *httpBackend) Search(
 	ctx context.Context, req service.SearchRequest,
 ) (*service.SessionSearchResult, error) {
+	if err := b.requireProjectKey(ctx, req.ProjectKey); err != nil {
+		return nil, err
+	}
 	q := &apiclient.GetAPIV1SearchQuery{}
 	q.Q = req.Query
 	if req.Project != "" {
 		q.Project = new(req.Project)
+	}
+	if req.ProjectKey != "" {
+		q.ProjectKey = new(req.ProjectKey)
 	}
 	if req.DateFrom != "" {
 		parsedDateFrom, err := time.Parse(time.DateOnly, req.DateFrom)
@@ -943,6 +955,12 @@ func (b *httpBackend) SearchContent(
 	}
 	if req.Project != "" {
 		q.Project = new(req.Project)
+	}
+	if req.ProjectKey != "" {
+		if err := b.requireProjectKey(ctx, req.ProjectKey); err != nil {
+			return nil, err
+		}
+		q.ProjectKey = new(req.ProjectKey)
 	}
 	if req.ExcludeProject != "" {
 		q.ExcludeProject = new(req.ExcludeProject)
@@ -1109,72 +1127,25 @@ func (b *httpBackend) UsageSummary(
 			return nil, err
 		}
 	}
-	q := &apiclient.GetAPIV1UsageSummaryQuery{}
+	from, to, activeSince, err := parseUsageRequestBounds(req)
+	if err != nil {
+		return nil, err
+	}
+	q := &apiclient.GetAPIV1UsageSummaryQuery{
+		From: from, To: to, Timezone: optString(req.Timezone),
+		Agent: optString(req.Agent), Project: optString(req.Project),
+		Machine: optString(req.Machine), GitBranch: optString(req.GitBranch),
+		SelectedGitBranch: optString(req.SelectedGitBranch),
+		ExcludeProject:    optString(req.ExcludeProject), ProjectKey: optString(req.ProjectKey),
+		ExcludeProjectKey: optString(req.ExcludeProjectKey), ExcludeAgent: optString(req.ExcludeAgent),
+		ExcludeModel: optString(req.ExcludeModel), Model: optString(req.Model),
+		ActiveSince: activeSince, Termination: optString(req.Termination),
+		MinUserMessages: optPositiveInt64(req.MinUserMessages),
+		// include_one_shot defaults to true on the server, so send both explicitly.
+		IncludeOneShot: new(req.IncludeOneShot), IncludeAutomated: new(req.IncludeAutomated),
+	}
 	if req.GroupModels {
 		q.GroupModels = new(true)
-	}
-	if req.From != "" {
-		parsedFrom, err := time.Parse(time.DateOnly, req.From)
-		if err != nil {
-			return nil, err
-		}
-		q.From = &runtime.Date{Time: parsedFrom}
-	}
-	if req.To != "" {
-		parsedTo, err := time.Parse(time.DateOnly, req.To)
-		if err != nil {
-			return nil, err
-		}
-		q.To = &runtime.Date{Time: parsedTo}
-	}
-	if req.Timezone != "" {
-		q.Timezone = new(req.Timezone)
-	}
-	if req.Agent != "" {
-		q.Agent = new(req.Agent)
-	}
-	if req.Project != "" {
-		q.Project = new(req.Project)
-	}
-	if req.Machine != "" {
-		q.Machine = new(req.Machine)
-	}
-	if req.GitBranch != "" {
-		q.GitBranch = new(req.GitBranch)
-	}
-	if req.SelectedGitBranch != "" {
-		q.SelectedGitBranch = new(req.SelectedGitBranch)
-	}
-	if req.ExcludeProject != "" {
-		q.ExcludeProject = new(req.ExcludeProject)
-	}
-	if req.ProjectKey != "" {
-		q.ProjectKey = new(req.ProjectKey)
-	}
-	if req.ExcludeProjectKey != "" {
-		q.ExcludeProjectKey = new(req.ExcludeProjectKey)
-	}
-	if req.ExcludeAgent != "" {
-		q.ExcludeAgent = new(req.ExcludeAgent)
-	}
-	if req.ExcludeModel != "" {
-		q.ExcludeModel = new(req.ExcludeModel)
-	}
-	if req.Model != "" {
-		q.Model = new(req.Model)
-	}
-	if req.ActiveSince != "" {
-		parsedActiveSince, err := time.Parse(time.RFC3339, req.ActiveSince)
-		if err != nil {
-			return nil, err
-		}
-		q.ActiveSince = &parsedActiveSince
-	}
-	if req.Termination != "" {
-		q.Termination = new(req.Termination)
-	}
-	if req.MinUserMessages > 0 {
-		q.MinUserMessages = new(int64(req.MinUserMessages))
 	}
 	if req.NoDefaultRange {
 		q.NoDefaultRange = new(true)
@@ -1188,12 +1159,6 @@ func (b *httpBackend) UsageSummary(
 	if req.SessionCounts != nil {
 		q.SessionCounts = new(*req.SessionCounts)
 	}
-	// include_one_shot defaults to true on the server, so it must be sent
-	// explicitly to transmit a false value; include_automated defaults to
-	// false. Send both explicitly so the round-trip matches the direct
-	// backend regardless of the daemon's defaults.
-	q.IncludeOneShot = new(req.IncludeOneShot)
-	q.IncludeAutomated = new(req.IncludeAutomated)
 
 	api, err := b.apiClient(b.longRunningClient)
 	if err != nil {
@@ -1229,6 +1194,93 @@ func (b *httpBackend) UsageSummary(
 	}
 	if wire.PartlyCapturedSessions != nil {
 		out.PartlyCapturedSessions = int(*wire.PartlyCapturedSessions)
+	}
+	if wire.SchemaVersion != nil {
+		out.SchemaVersion = int(*wire.SchemaVersion)
+	}
+	return out, nil
+}
+
+func optString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return new(s)
+}
+
+func optPositiveInt64(n int) *int64 {
+	if n <= 0 {
+		return nil
+	}
+	return new(int64(n))
+}
+
+func parseUsageRequestBounds(req service.UsageRequest) (from, to *runtime.Date, activeSince *time.Time, err error) {
+	if req.From != "" {
+		t, err := time.Parse(time.DateOnly, req.From)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		from = &runtime.Date{Time: t}
+	}
+	if req.To != "" {
+		t, err := time.Parse(time.DateOnly, req.To)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		to = &runtime.Date{Time: t}
+	}
+	if req.ActiveSince != "" {
+		t, err := time.Parse(time.RFC3339, req.ActiveSince)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		activeSince = &t
+	}
+	return from, to, activeSince, nil
+}
+
+func (b *httpBackend) UsageHourly(
+	ctx context.Context, req service.UsageRequest,
+) (*service.UsageHourlyResult, error) {
+	if err := b.requireAPIVersion(ctx, service.UsageHourlyAPIVersion, "hourly usage"); err != nil {
+		return nil, err
+	}
+	from, to, activeSince, err := parseUsageRequestBounds(req)
+	if err != nil {
+		return nil, err
+	}
+	q := &apiclient.GetAPIV1UsageHourlyQuery{
+		From: from, To: to, Timezone: optString(req.Timezone),
+		Agent: optString(req.Agent), Project: optString(req.Project),
+		Machine: optString(req.Machine), GitBranch: optString(req.GitBranch),
+		SelectedGitBranch: optString(req.SelectedGitBranch),
+		ExcludeProject:    optString(req.ExcludeProject), ProjectKey: optString(req.ProjectKey),
+		ExcludeProjectKey: optString(req.ExcludeProjectKey), ExcludeAgent: optString(req.ExcludeAgent),
+		ExcludeModel: optString(req.ExcludeModel), Model: optString(req.Model),
+		ActiveSince: activeSince, Termination: optString(req.Termination),
+		MinUserMessages: optPositiveInt64(req.MinUserMessages),
+		IncludeOneShot:  new(req.IncludeOneShot), IncludeAutomated: new(req.IncludeAutomated),
+	}
+	api, err := b.apiClient(b.longRunningClient)
+	if err != nil {
+		return nil, err
+	}
+	response, err := api.GetAPIV1UsageHourlyWithResponse(ctx, &apiclient.GetAPIV1UsageHourlyRequestOptions{Query: q})
+	if response == nil {
+		return nil, err
+	}
+	err = serviceResponseError(response.HTTPResponse, response.Body, err)
+	if errors.Is(err, errHTTPNotImplemented) {
+		return nil, fmt.Errorf("usage hourly: daemon at %s: %w", b.baseURL, db.ErrReadOnly)
+	}
+	if err != nil {
+		return nil, err
+	}
+	wire := response.JSON200
+	out := &service.UsageHourlyResult{
+		Pricing: wire.Pricing, From: wire.From, To: wire.To, Timezone: wire.Timezone,
+		Totals: wire.Totals, Hourly: wire.Hourly, AgentTotals: wire.AgentTotals,
 	}
 	if wire.SchemaVersion != nil {
 		out.SchemaVersion = int(*wire.SchemaVersion)
