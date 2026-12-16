@@ -168,6 +168,7 @@ var openerAppIDs = map[string]string{"xcode": "com.apple.dt.Xcode"}
 
 var macOSScript = "/usr/bin/osascript"
 var macOSOpen = "/usr/bin/open"
+var macOSXed = "/usr/bin/xed"
 
 func resolveAppID(id string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -202,7 +203,7 @@ func findOpeners(candidates []openerCandidate) []Opener {
 		if id := openerAppIDs[c.id]; id != "" {
 			path := resolveAppID(id)
 			if _, err := os.Stat(path); err == nil {
-				result = append(result, Opener{ID: c.id, Name: c.name, Kind: c.kind, Bin: path})
+				result = append(result, Opener{ID: c.id, Name: c.name, Kind: c.kind, Bin: macOSXed})
 			}
 			continue
 		}
