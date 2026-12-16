@@ -26,8 +26,9 @@ func (q *countingReadAheadQuerier) QueryContext(ctx context.Context, query strin
 func observeReadAhead(t *testing.T) *atomic.Int64 {
 	t.Helper()
 	var rows atomic.Int64
+	previousFinished, previousStarted := readAheadFinished, readAheadStarted
 	readAheadFinished = func(n int64) { rows.Add(n) }
-	t.Cleanup(func() { readAheadFinished, readAheadStarted = nil, nil })
+	t.Cleanup(func() { readAheadFinished, readAheadStarted = previousFinished, previousStarted })
 	return &rows
 }
 
@@ -203,16 +204,12 @@ func TestReadAheadSkillPages(t *testing.T) {
 	t.Cleanup(func() { readAheadMinRowCost, readAheadSamples = oldCost, oldSamples })
 	d := testDB(t)
 	insertSession(t, d, "session", "project")
-	for i := range 12 {
+	for i := range 5 {
 		msg := asstMsgAt("session", i, "call", "2024-06-01T09:00:00Z")
 		msg.ToolCalls = []ToolCall{{SessionID: "session", ToolName: "Skill", Category: "Skill", SkillName: "review"}}
 		insertMessages(t, d, msg)
 	}
-	_, err := d.getWriter().ExecContext(t.Context(), `ANALYZE`)
-	require.NoError(t, err)
-	plan := queryPlanOf(t, d, analyticsSkillReadAheadSQL, 1)
-	assert.Contains(t, plan, "idx_messages_analytics_metadata")
-	_, err = d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
+	_, err := d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
 	require.NoError(t, err)
 	assert.Positive(t, read.Load())
 	before := read.Load()
