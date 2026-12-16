@@ -39,7 +39,7 @@ import (
 func SessionUsageWithSubagents(
 	ctx context.Context, store db.Store, rootID string, includeBreakdown bool,
 ) (*db.SessionUsage, error) {
-	descendants, err := delegatedDescendants(ctx, store, rootID)
+	descendants, err := delegatedUsageDescendants(ctx, store, rootID)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func SessionUsageWithRequiredSubagents(
 		}
 	}
 	usage, err := sessionUsageWithDescendants(
-		ctx, store, rootID, descendants, includeBreakdown, true,
+		ctx, store, rootID, usageDescendantsFromSessions(descendants), includeBreakdown, true,
 	)
 	return usage, descendants, err
 }
@@ -116,7 +116,7 @@ func sessionUsageWithDescendants(
 	ctx context.Context,
 	store db.Store,
 	rootID string,
-	descendants []db.Session,
+	descendants []db.UsageDescendant,
 	includeBreakdown bool,
 	requireComplete bool,
 ) (*db.SessionUsage, error) {
@@ -162,7 +162,7 @@ func sessionUsageWithDescendants(
 	tokenExpectations := make(map[string]sessionTokenExpectation, len(descendants)+1)
 	tokenExpectations[rootID] = sessionTokenExpectationFromUsage(root)
 	for _, descendant := range descendants {
-		tokenExpectations[descendant.ID] = sessionTokenExpectationFromSession(descendant)
+		tokenExpectations[descendant.ID] = sessionTokenExpectationFromDescendant(descendant)
 		if !requireComplete {
 			continue
 		}
@@ -195,7 +195,7 @@ func sessionUsageWithDescendants(
 // no token records and no coverage row; once the result has coverage, each
 // such chat counts its user messages as uncaptured turns, one per turn.
 func withDescendantCoverage(
-	ctx context.Context, store db.Store, out *db.SessionUsage, descendants []db.Session,
+	ctx context.Context, store db.Store, out *db.SessionUsage, descendants []db.UsageDescendant,
 ) (*db.SessionUsage, error) {
 	var merged db.SessionPlanUsage
 	if out.PlanUsage != nil {
@@ -260,7 +260,7 @@ func laterCaptureTime(a, b string) (string, error) {
 }
 
 func sessionUsageIDsContext(
-	ctx context.Context, rootID string, descendants []db.Session,
+	ctx context.Context, rootID string, descendants []db.UsageDescendant,
 ) ([]string, error) {
 	ids := make([]string, 0, len(descendants)+1)
 	ids = append(ids, rootID)
@@ -321,7 +321,7 @@ func combineSubagentUsageFromRows(
 	rootID string,
 	root *db.SessionUsage,
 	rootStoredOutputTokens int,
-	descendants []db.Session,
+	descendants []db.UsageDescendant,
 	rows []activity.UsageRow,
 	rawOutputTokensBySession map[string]int,
 	discardedContributingSessions map[string]struct{},
@@ -390,7 +390,7 @@ func combinedSessionCoverage(
 	rootHasTokenData bool,
 	rootHasCost bool,
 	rootHasPositiveTokens bool,
-	descendants []db.Session,
+	descendants []db.UsageDescendant,
 	usageRowsBySession map[string]struct{},
 	discardedSessions map[string]struct{},
 	canonicalTokenCoverageBySession map[string]activity.SessionTokenCoverage,
@@ -465,8 +465,8 @@ func sessionTokenExpectationFromUsage(
 	}
 }
 
-func sessionTokenExpectationFromSession(
-	session db.Session,
+func sessionTokenExpectationFromDescendant(
+	session db.UsageDescendant,
 ) sessionTokenExpectation {
 	return sessionTokenExpectation{
 		outputTokens:      session.TotalOutputTokens,
@@ -556,7 +556,7 @@ func combinedOutputTokens(
 	ctx context.Context,
 	rootID string,
 	rootStoredOutputTokens int,
-	descendants []db.Session,
+	descendants []db.UsageDescendant,
 	outputBySession map[string]int,
 	rawOutputTokensBySession map[string]int,
 ) (total int, costCovered bool, err error) {
@@ -600,7 +600,7 @@ func combineSubagentUsageFromSessions(
 	ctx context.Context,
 	store db.Store,
 	root *db.SessionUsage,
-	descendants []db.Session,
+	descendants []db.UsageDescendant,
 	includeBreakdown bool,
 	requireComplete bool,
 ) (*db.SessionUsage, error) {
@@ -751,7 +751,7 @@ func (combined *sessionUsageAccumulator) add(
 // row-less fallback path can do; combineSubagentUsageFromRows overwrites it
 // with a deduplicated total from the rows themselves.
 func newCombinedSessionUsage(
-	ctx context.Context, root *db.SessionUsage, descendants []db.Session,
+	ctx context.Context, root *db.SessionUsage, descendants []db.UsageDescendant,
 ) (*db.SessionUsage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

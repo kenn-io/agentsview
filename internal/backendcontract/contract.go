@@ -14,12 +14,17 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-// Every backend serves the HTTP read-and-curation surface.
+// Every backend serves the HTTP read-and-curation surface and batched
+// lightweight child lookups for usage rollups.
 var (
-	_ db.Store = (*db.DB)(nil)
-	_ db.Store = (*postgresstore.Store)(nil)
-	_ db.Store = (*postgresstore.HostedStore)(nil)
-	_ db.Store = (*clickhousestore.Store)(nil)
+	_ db.Store                = (*db.DB)(nil)
+	_ db.Store                = (*postgresstore.Store)(nil)
+	_ db.Store                = (*postgresstore.HostedStore)(nil)
+	_ db.Store                = (*clickhousestore.Store)(nil)
+	_ db.BatchChildUsageStore = (*db.DB)(nil)
+	_ db.BatchChildUsageStore = (*postgresstore.Store)(nil)
+	_ db.BatchChildUsageStore = (*postgresstore.HostedStore)(nil)
+	_ db.BatchChildUsageStore = (*clickhousestore.Store)(nil)
 )
 
 // Remote replicas: push target and read-only serve.

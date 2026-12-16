@@ -2369,6 +2369,14 @@ func (db *DB) insertSessionIfAbsent(ctx context.Context, s Session) error {
 	return nil
 }
 
+// childUsageBatchSize bounds parent_session_id IN (...) chunks for SQLite.
+// Overridable in tests to exercise multi-chunk boundaries with small fixtures.
+var childUsageBatchSize = maxSQLVars
+
+const childUsageCols = `id, parent_session_id, relationship_type, agent,
+	user_message_count, total_output_tokens, peak_context_tokens,
+	has_total_output_tokens, has_peak_context_tokens`
+
 // GetChildSessions returns sessions whose parent_session_id
 // matches the given parentID, ordered by started_at ascending.
 func (db *DB) GetChildSessions(
@@ -2387,6 +2395,76 @@ func (db *DB) GetChildSessions(
 	defer rows.Close()
 
 	return scanSessionRows(rows)
+}
+
+// GetChildSessionsForUsage returns the lightweight usage fields of direct
+// non-deleted children for every supplied parent session ID, grouped by
+// parent_session_id and ordered by COALESCE(started_at, created_at) ASC, id ASC.
+func (db *DB) GetChildSessionsForUsage(
+	ctx context.Context, parentIDs []string,
+) (map[string][]UsageDescendant, error) {
+	unique := UniqueNonEmptyStrings(parentIDs)
+	out := make(map[string][]UsageDescendant, len(unique))
+	if len(unique) == 0 {
+		return out, ctx.Err()
+	}
+	err := QueryChunkedSize(unique, childUsageBatchSize, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		query := "SELECT " + childUsageCols +
+			" FROM sessions" +
+			" WHERE parent_session_id IS NOT NULL" +
+			" AND parent_session_id IN " + ph +
+			" AND deleted_at IS NULL" +
+			" ORDER BY COALESCE(started_at, created_at) ASC, id ASC"
+		rows, err := db.getReader().QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("querying child sessions for usage: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var child UsageDescendant
+			if err := rows.Scan(
+				&child.ID,
+				&child.ParentSessionID,
+				&child.RelationshipType,
+				&child.Agent,
+				&child.UserMessageCount,
+				&child.TotalOutputTokens,
+				&child.PeakContextTokens,
+				&child.HasTotalOutputTokens,
+				&child.HasPeakContextTokens,
+			); err != nil {
+				return fmt.Errorf("scanning child session for usage: %w", err)
+			}
+			out[child.ParentSessionID] = append(out[child.ParentSessionID], child)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UniqueNonEmptyStrings returns the unique non-empty strings from values in
+// first-seen order.
+func UniqueNonEmptyStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
 }
 
 // subagentSpawnerExpr resolves the parent of the session aliased `s`

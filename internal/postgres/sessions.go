@@ -969,6 +969,14 @@ func (s *Store) GetSessionFull(
 	return &sess, nil
 }
 
+// pgChildUsageBatchSize bounds parent_session_id batches for PostgreSQL.
+// Overridable in tests to exercise multi-chunk boundaries with small fixtures.
+var pgChildUsageBatchSize = readbase.MaxSQLVars
+
+const pgChildUsageCols = `id, parent_session_id, relationship_type, agent,
+	user_message_count, total_output_tokens, peak_context_tokens,
+	has_total_output_tokens, has_peak_context_tokens`
+
 // GetChildSessions returns sessions whose
 // parent_session_id matches the given parentID.
 func (s *Store) GetChildSessions(
@@ -989,6 +997,54 @@ func (s *Store) GetChildSessions(
 	defer rows.Close()
 
 	return scanPGSessionRows(rows)
+}
+
+// GetChildSessionsForUsage returns the lightweight usage fields of direct
+// non-deleted children for every supplied parent session ID, grouped by
+// parent_session_id and ordered by COALESCE(started_at, created_at) ASC, id ASC.
+func (s *Store) GetChildSessionsForUsage(
+	ctx context.Context, parentIDs []string,
+) (map[string][]db.UsageDescendant, error) {
+	unique := db.UniqueNonEmptyStrings(parentIDs)
+	out := make(map[string][]db.UsageDescendant, len(unique))
+	if len(unique) == 0 {
+		return out, ctx.Err()
+	}
+	err := db.QueryChunkedSize(unique, pgChildUsageBatchSize, func(chunk []string) error {
+		query := "SELECT " + pgChildUsageCols +
+			" FROM sessions" +
+			" WHERE parent_session_id IS NOT NULL" +
+			" AND parent_session_id = ANY($1)" +
+			" AND deleted_at IS NULL" +
+			" ORDER BY COALESCE(started_at, created_at) ASC, id ASC"
+		rows, err := s.pg.QueryContext(ctx, query, chunk)
+		if err != nil {
+			return fmt.Errorf("querying child sessions for usage: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var child db.UsageDescendant
+			if err := rows.Scan(
+				&child.ID,
+				&child.ParentSessionID,
+				&child.RelationshipType,
+				&child.Agent,
+				&child.UserMessageCount,
+				&child.TotalOutputTokens,
+				&child.PeakContextTokens,
+				&child.HasTotalOutputTokens,
+				&child.HasPeakContextTokens,
+			); err != nil {
+				return fmt.Errorf("scanning child session for usage: %w", err)
+			}
+			out[child.ParentSessionID] = append(out[child.ParentSessionID], child)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // GetStats counts sessions with the sidebar's canonical root rule.

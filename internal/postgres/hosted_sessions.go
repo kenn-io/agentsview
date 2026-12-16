@@ -139,6 +139,119 @@ func (h *HostedStore) GetChildSessions(ctx context.Context, id string) ([]db.Ses
 	})
 }
 
+func (h *HostedStore) GetChildSessionsForUsage(
+	ctx context.Context, parentIDs []string,
+) (map[string][]db.UsageDescendant, error) {
+	unique := db.UniqueNonEmptyStrings(parentIDs)
+	if len(unique) == 0 {
+		return map[string][]db.UsageDescendant{}, ctx.Err()
+	}
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) (map[string][]db.UsageDescendant, error) {
+		type parentBinding struct {
+			requested string
+			publicID  string
+		}
+		legacyBindings := make(map[string][]parentBinding)
+		rawBindings := make(map[string][]parentBinding)
+		var legacyIDs, rawIDs []string
+		for _, alias := range unique {
+			target, err := h.resolve(ctx, alias)
+			if err != nil {
+				return nil, err
+			}
+			if target.SessionID == "" {
+				continue
+			}
+			binding := parentBinding{requested: alias, publicID: target.PublicID}
+			if target.Legacy {
+				if _, ok := legacyBindings[target.SessionID]; !ok {
+					legacyIDs = append(legacyIDs, target.SessionID)
+				}
+				legacyBindings[target.SessionID] = append(legacyBindings[target.SessionID], binding)
+			} else {
+				if _, ok := rawBindings[target.SessionID]; !ok {
+					rawIDs = append(rawIDs, target.SessionID)
+				}
+				rawBindings[target.SessionID] = append(rawBindings[target.SessionID], binding)
+			}
+		}
+		out := make(map[string][]db.UsageDescendant, len(unique))
+		if len(legacyIDs) > 0 {
+			byPhysical, err := h.physical.GetChildSessionsForUsage(ctx, legacyIDs)
+			if err != nil {
+				return nil, err
+			}
+			for physicalParent, children := range byPhysical {
+				for _, binding := range legacyBindings[physicalParent] {
+					cloned := slices.Clone(children)
+					for i := range cloned {
+						cloned[i].ParentSessionID = binding.publicID
+					}
+					out[binding.requested] = append(out[binding.requested], cloned...)
+				}
+			}
+		}
+		if len(rawIDs) > 0 {
+			err := db.QueryChunkedSize(rawIDs, pgChildUsageBatchSize, func(chunk []string) error {
+				rows, err := h.physical.pg.QueryContext(ctx,
+					`SELECT DISTINCT target.session_id, own_session.id, own_session.relationship_type, own_session.agent,
+						own_session.user_message_count, own_session.total_output_tokens, own_session.peak_context_tokens,
+						own_session.has_total_output_tokens, own_session.has_peak_context_tokens,
+						COALESCE(own_session.started_at, own_session.created_at) AS sort_at
+					`+hostedLinkFromSQL+`
+					  AND e.kind = 'parent'
+					  AND target.session_id = ANY($1)
+					  AND own_session.deleted_at IS NULL
+					ORDER BY sort_at ASC, own_session.id ASC`, chunk)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var physicalParent string
+					var sortAt any
+					var child db.UsageDescendant
+					if err := rows.Scan(
+						&physicalParent,
+						&child.ID,
+						&child.RelationshipType,
+						&child.Agent,
+						&child.UserMessageCount,
+						&child.TotalOutputTokens,
+						&child.PeakContextTokens,
+						&child.HasTotalOutputTokens,
+						&child.HasPeakContextTokens,
+						&sortAt,
+					); err != nil {
+						return err
+					}
+					for _, binding := range rawBindings[physicalParent] {
+						entry := child
+						entry.ParentSessionID = binding.publicID
+						out[binding.requested] = append(out[binding.requested], entry)
+					}
+				}
+				return rows.Err()
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+		refs := hostedRefs{}
+		for parent := range out {
+			children := out[parent]
+			for i := range children {
+				refs.add(&children[i].ID)
+			}
+			out[parent] = children
+		}
+		if err := refs.mapIDs(ctx, h); err != nil {
+			return nil, err
+		}
+		return out, nil
+	})
+}
+
 func (h *HostedStore) FindSessionIDsByPartial(ctx context.Context, partial string, limit int) ([]string, error) {
 	return h.findAliases(ctx, partial, limit, false)
 }

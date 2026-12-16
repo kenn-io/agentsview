@@ -1869,8 +1869,10 @@ own metadata, which is why the docs below call the database a mirror.
   write `FINAL` in query text. One exception: a lookup may collect sort keys
   in an `IN` subquery with `SETTINGS final = 0` and let the outer read apply
   FINAL, because a skipping index loses most of its effect under FINAL (see
-  [Raw session ID lookups](#raw-session-id-lookups)). `clickhouse serve` keeps
-  a separate 4-connection pool for the session list, sidebar filters, and
+  [Raw session ID lookups](#raw-session-id-lookups); `sessions` uses the same
+  two-stage pattern with its `parent_session_id` bloom filter skipping index
+  for child-session and tree-marker lookups). `clickhouse serve` keeps a
+  separate 4-connection pool for the session list, sidebar filters, and
   one-session reads (`pageQueryContext`); dashboard, Usage, report, and search
   scans use the main pool (`queryContext`), sized by the URL's
   `max_open_conns` (default 12). `OpenForAdmin` bootstraps through the server

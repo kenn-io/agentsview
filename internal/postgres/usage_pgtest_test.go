@@ -777,6 +777,16 @@ func TestStoreSessionUsageRollupParity(t *testing.T) {
 	require.Equal(t, 1, rollup.SubagentCount)
 	require.True(t, rollup.HasCost)
 	assert.Equal(t, money.MustParseDollars("0.021"), rollup.Cost)
+
+	byParent, err := store.GetChildSessionsForUsage(ctx, []string{"pg-rollup-root", "pg-rollup-continuation", "pg-rollup-missing", "pg-rollup-root"})
+	require.NoError(t, err)
+	require.Len(t, byParent["pg-rollup-root"], 1)
+	assert.Equal(t, "pg-rollup-continuation", byParent["pg-rollup-root"][0].ID)
+	assert.Equal(t, "continuation", byParent["pg-rollup-root"][0].RelationshipType)
+	require.Len(t, byParent["pg-rollup-continuation"], 1)
+	assert.Equal(t, "pg-rollup-child", byParent["pg-rollup-continuation"][0].ID)
+	assert.Equal(t, "subagent", byParent["pg-rollup-continuation"][0].RelationshipType)
+	assert.Empty(t, byParent["pg-rollup-missing"])
 }
 
 func TestStoreSessionUsageRollupUsesCopilotReportedSessionCost(t *testing.T) {

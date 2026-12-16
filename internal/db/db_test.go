@@ -1494,6 +1494,96 @@ func TestGetChildSessions(t *testing.T) {
 	})
 }
 
+func TestGetChildSessionsForUsage(t *testing.T) {
+	d := testDB(t)
+
+	for _, id := range []string{"p1", "p2", "p3", "leaf"} {
+		insertSession(t, d, id, "proj", func(s *Session) {
+			s.StartedAt = new("2024-06-01T10:00:00Z")
+		})
+	}
+	insertSession(t, d, "p1-b", "proj", func(s *Session) {
+		s.ParentSessionID = new("p1")
+		s.RelationshipType = "subagent"
+		s.Agent = "codex"
+		s.UserMessageCount = 4
+		s.TotalOutputTokens = 320
+		s.PeakContextTokens = 1200
+		s.HasTotalOutputTokens = true
+		s.HasPeakContextTokens = true
+		s.StartedAt = new("2024-06-01T10:10:00Z")
+	})
+	insertSession(t, d, "p1-a", "proj", func(s *Session) {
+		s.ParentSessionID = new("p1")
+		s.RelationshipType = "fork"
+		s.Agent = "claude"
+		s.UserMessageCount = 2
+		s.StartedAt = new("2024-06-01T10:05:00Z")
+	})
+	insertSession(t, d, "p1-deleted", "proj", func(s *Session) {
+		s.ParentSessionID = new("p1")
+		s.RelationshipType = "subagent"
+		s.StartedAt = new("2024-06-01T10:06:00Z")
+	})
+	requireNoError(t, d.SoftDeleteSession(t.Context(), "p1-deleted"), "SoftDeleteSession")
+
+	// Tie-break same timestamp by id ASC and handle NULL started_at via created_at.
+	insertSession(t, d, "p2-z", "proj", func(s *Session) {
+		s.ParentSessionID = new("p2")
+		s.RelationshipType = "subagent"
+		s.StartedAt = new("2024-06-01T10:05:00Z")
+	})
+	insertSession(t, d, "p2-a", "proj", func(s *Session) {
+		s.ParentSessionID = new("p2")
+		s.RelationshipType = "subagent"
+		s.StartedAt = new("2024-06-01T10:05:00Z")
+	})
+	insertSession(t, d, "p3-only", "proj", func(s *Session) {
+		s.ParentSessionID = new("p3")
+		s.RelationshipType = "continuation"
+		s.StartedAt = new("2024-06-01T10:01:00Z")
+	})
+
+	// Force multi-chunk execution with a small batch size.
+	prevBatch := childUsageBatchSize
+	childUsageBatchSize = 2
+	t.Cleanup(func() { childUsageBatchSize = prevBatch })
+
+	got, err := d.GetChildSessionsForUsage(
+		t.Context(), []string{"p1", "p2", "p1", "leaf", "p3", "missing", ""},
+	)
+	requireNoError(t, err, "GetChildSessionsForUsage")
+
+	require.Len(t, got["p1"], 2)
+	assert.Equal(t, "p1-a", got["p1"][0].ID)
+	assert.Equal(t, "fork", got["p1"][0].RelationshipType)
+	assert.Equal(t, UsageDescendant{
+		ID:                   "p1-b",
+		ParentSessionID:      "p1",
+		RelationshipType:     "subagent",
+		Agent:                "codex",
+		UserMessageCount:     4,
+		TotalOutputTokens:    320,
+		PeakContextTokens:    1200,
+		HasTotalOutputTokens: true,
+		HasPeakContextTokens: true,
+	}, got["p1"][1])
+
+	require.Len(t, got["p2"], 2)
+	assert.Equal(t, []string{"p2-a", "p2-z"}, []string{got["p2"][0].ID, got["p2"][1].ID})
+	require.Len(t, got["p3"], 1)
+	assert.Equal(t, "p3-only", got["p3"][0].ID)
+	assert.Empty(t, got["leaf"])
+	assert.Empty(t, got["missing"])
+
+	empty, err := d.GetChildSessionsForUsage(t.Context(), nil)
+	requireNoError(t, err, "GetChildSessionsForUsage empty")
+	assert.Empty(t, empty)
+
+	_, err = d.GetChildSessionsForUsage(canceledCtx(), []string{"p1"})
+	requireCanceledErr(t, err)
+}
+
 func TestListSessions(t *testing.T) {
 	d := testDB(t)
 
