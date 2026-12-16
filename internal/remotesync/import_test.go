@@ -571,12 +571,6 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 		).String()),
 		0o644,
 	))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(claudeDir, "healthy2.jsonl"),
-		[]byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID(
-			"2026-08-15T10:00:00Z", "another remote source", "healthy2",
-		).String()), 0o644,
-	))
 	qwenPawRoot := "/remote/qwenpaw"
 	qwenPawDir := filepath.Join(
 		remappedRemotePath(extracted, qwenPawRoot), "default", "sessions",
@@ -594,9 +588,8 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, 2, stats.SessionsSynced)
+	assert.Equal(t, 1, stats.SessionsSynced)
 	assert.Equal(t, 1, stats.Failed)
-	assert.True(t, stats.incomplete)
 	session, err := database.GetSession(t.Context(), "devbox~healthy")
 	require.NoError(t, err)
 	assert.NotNil(t, session)

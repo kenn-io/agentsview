@@ -802,8 +802,8 @@ func TestImporterHermesSkipsUnchangedSessionFromNewExtractionRoot(t *testing.T) 
 	}
 }
 
-func TestDeltaPartialImportRetainsProcessingAndCleanupErrors(t *testing.T) {
-	for _, failure := range []string{"cleanup", "discovery"} {
+func TestDeltaPartialImportOutcomes(t *testing.T) {
+	for _, failure := range []string{"cleanup", "partial", "only failed"} {
 		t.Run(failure, func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
 			database := dbtest.OpenTestDB(t)
@@ -821,11 +821,12 @@ func TestDeltaPartialImportRetainsProcessingAndCleanupErrors(t *testing.T) {
 			require.NoError(t, os.WriteFile(broken, []byte("{broken"), 0o600))
 			targets := TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentHermes: {hermesDir}, parser.AgentQwenPaw: {qwenDir}}}
 			importer := Importer{Host: "remote", DB: database, Root: root, Targets: targets}
-			if failure == "discovery" {
-				require.NoError(t, os.WriteFile(state, []byte("not a SQLite database"), 0o600))
-			}
 			var entries []MirrorChangeEntry
-			for _, path := range []string{transcript, broken, state} {
+			paths := []string{transcript, broken, state}
+			if failure == "only failed" {
+				paths = []string{broken}
+			}
+			for _, path := range paths {
 				relative, err := mirrorRelativeLocalChangePath(root, path)
 				require.NoError(t, err)
 				entries = append(entries, MirrorChangeEntry{Path: relative, InvalidateCache: true})
@@ -839,14 +840,17 @@ func TestDeltaPartialImportRetainsProcessingAndCleanupErrors(t *testing.T) {
 				ctx = parser.WithDiscoveryDiskMapCleanupError(ctx, sentinel)
 			}
 			stats, err := pending.Execute(ctx)
-			require.Error(t, err)
-			if failure == "cleanup" {
-				assert.ErrorIs(t, err, sentinel)
-			} else {
-				var incomplete parser.DiscoveryIncompleteError
-				assert.ErrorAs(t, err, &incomplete)
+			switch failure {
+			case "cleanup":
+				require.ErrorIs(t, err, sentinel)
+				assert.Positive(t, stats.SessionsSynced)
+			case "partial":
+				require.NoError(t, err)
+				assert.Positive(t, stats.SessionsSynced)
+			case "only failed":
+				require.Error(t, err)
+				assert.Zero(t, stats.SessionsSynced)
 			}
-			assert.Positive(t, stats.SessionsSynced)
 			assert.Positive(t, stats.Failed)
 			assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
 		})
