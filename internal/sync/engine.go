@@ -14103,6 +14103,11 @@ func shouldReplaceFullParseMessages(
 		// only add the new ordinals and leave the existing tool call's
 		// result_content empty, so force a full replace.
 		pw.sess.Agent == parser.AgentVibe ||
+		// WorkBuddy pairs a later function_call_result record back to an
+		// earlier function_call. An append would only add new ordinals and
+		// leave the existing call's result_content empty, so force a full
+		// replace.
+		pw.sess.Agent == parser.AgentWorkBuddy ||
 		// RooCode pairs later command_output, MCP response, subtask
 		// result, and error records back to earlier tool-call
 		// messages, and strips embedded read results into them. An
