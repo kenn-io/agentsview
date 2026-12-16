@@ -172,7 +172,7 @@ func TestFxV2UsageModel(t *testing.T) {
 	session, _, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
 	require.Len(t, session.UsageEvents, 1)
-	assert.Empty(t, session.UsageEvents[0].Model)
+	assert.Equal(t, "<unknown>", session.UsageEvents[0].Model)
 	assert.Equal(t, 10, session.UsageEvents[0].InputTokens)
 	assert.Equal(t, 3, session.UsageEvents[0].OutputTokens)
 }

@@ -296,6 +296,9 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 		var totals fxUsageModel
 		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {
 			event := fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))
+			if event.Model == "" {
+				event.Model = "<unknown>"
+			}
 			event.DedupKey += "|v2"
 			session.UsageEvents = append(session.UsageEvents, event)
 		}

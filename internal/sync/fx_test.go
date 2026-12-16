@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -104,7 +105,7 @@ func TestFxSyncFirstImportRetainsLegacyUsage(t *testing.T) {
 			byModel[event.Model] = event.OutputTokens
 		}
 		assert.Equal(t, 7, byModel["example-model"])
-		assert.Equal(t, 3, byModel["new-model"])
+		assert.Equal(t, 3, byModel["<unknown>"])
 		daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2025-01-01", To: "2025-01-01", Timezone: "UTC"})
 		require.NoError(t, err)
 		assert.Equal(t, 10, daily.Totals.OutputTokens)
@@ -122,7 +123,7 @@ func TestFxSyncFirstImportRetainsLegacyUsage(t *testing.T) {
 	usage, err := database.GetUsageEvents(t.Context(), "fx:converted")
 	require.NoError(t, err)
 	require.Len(t, usage, 2)
-	assert.Contains(t, []string{usage[0].Model, usage[1].Model}, "changed-model")
+	assert.Contains(t, []string{usage[0].Model, usage[1].Model}, "<unknown>")
 	session, err := database.GetSessionFull(t.Context(), "fx:converted")
 	require.NoError(t, err)
 	assert.Equal(t, 10, session.TotalOutputTokens)
@@ -154,6 +155,28 @@ func TestFxSyncFirstImportRetainsLegacyUsage(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 11, session.TotalOutputTokens)
 	}
+}
+
+func TestFxV2MixedModelDailyUsage(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "v2", "mixed")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "log.jsonl"), []byte(`{"v":1,"seq":1,"ts":1735689601000,"kind":"session_created","id":"mixed","workspace":"/example/project"}
+{"v":1,"seq":2,"ts":1735689602000,"kind":"item","type":"assistant","data":{"text":"First","provider_replay":{"source":{"model":"first-model"}}}}
+{"v":1,"seq":3,"ts":1735689603000,"kind":"item","type":"assistant","data":{"text":"Second","provider_replay":{"source":{"model":"second-model"}}}}
+{"v":1,"seq":4,"ts":1735689604000,"kind":"set","key":"usage","value":{"input_tokens":10,"output_tokens":3}}
+`), 0o600))
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
+	t.Cleanup(engine.Close)
+	engine.SyncAllForceParse(t.Context(), nil)
+	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2025-01-01", To: "2025-01-01", Timezone: "UTC", Breakdowns: true})
+	require.NoError(t, err)
+	require.Len(t, daily.Daily, 1)
+	assert.Equal(t, 10, daily.Totals.InputTokens)
+	assert.Equal(t, 3, daily.Totals.OutputTokens)
+	assert.Equal(t, money.Money{}, daily.Totals.TotalCost)
+	assert.Equal(t, []string{"<unknown>"}, daily.Daily[0].ModelsUsed)
 }
 
 func TestFxSyncV1Conversion(t *testing.T) {
@@ -206,7 +229,7 @@ func TestFxSyncV1Conversion(t *testing.T) {
 					byModel[event.Model] = event.OutputTokens
 				}
 				assert.Equal(t, 7, byModel["example-model"])
-				assert.Equal(t, output, byModel[""])
+				assert.Equal(t, output, byModel["<unknown>"])
 				session, err := database.GetSessionFull(t.Context(), "fx:converted")
 				require.NoError(t, err)
 				assert.Equal(t, 7+output, session.TotalOutputTokens)
