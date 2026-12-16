@@ -424,5 +424,5 @@ func TestReportingSessionCellsClaudeSnapshots(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("missing shared snapshot usage")
+	assert.Fail(t, "missing shared snapshot usage")
 }

@@ -562,7 +562,6 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 			}
 		}
 	}
-
 }
 
 // An archive restored on another computer keeps its installation identity,
