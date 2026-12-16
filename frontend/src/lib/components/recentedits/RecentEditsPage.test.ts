@@ -5,6 +5,7 @@ import { mount, tick, unmount } from "svelte";
 import { setLocale } from "../../i18n/index.js";
 
 const mocks = vi.hoisted(() => ({
+  getServerUrl: vi.fn(() => ""),
   scrollToOrdinal: vi.fn(),
   navigateToSession: vi.fn(),
   navigate: vi.fn(),
@@ -41,6 +42,7 @@ vi.mock("../../api/generated/index", () => ({
 }));
 
 vi.mock("../../api/runtime.js", () => ({
+  getServerUrl: mocks.getServerUrl,
   isAbortError: vi.fn(() => false),
 }));
 
@@ -98,6 +100,7 @@ describe("RecentEditsPage", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getServerUrl.mockReturnValue("");
     setLocale("en");
   });
 
@@ -191,7 +194,7 @@ describe("RecentEditsPage", () => {
     expect(truncated).not.toBeNull();
   });
 
-  it("calls scrollToOrdinal and navigateToSession on edit click", async () => {
+  async function openEdit() {
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
     await tick();
@@ -202,11 +205,98 @@ describe("RecentEditsPage", () => {
 
     const editBtn = document.querySelector<HTMLButtonElement>(".re-edit");
     expect(editBtn).not.toBeNull();
-    editBtn!.click();
-    await tick();
+    return editBtn!;
+  }
 
-    expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(12, "s1");
-    expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+  it("guards even an edit without a tool ID by its call index", async () => {
+    const edit = await openEdit();
+    edit.click();
+    await vi.waitFor(() => expect(mocks.navigateToSession).toHaveBeenCalledWith("s1"));
+    expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(12, "s1", { index: 0, toolUseId: "" });
+  });
+
+  it("keeps the list open when a rescan moved the edit, then jumps after reload", async () => {
+    const page = (ordinal: number) => {
+      const response = responseForPath("/a/b/config.go");
+      const file = response.files[0]!;
+      file.edits = ["first", "second", "third"].map((id, index) => ({
+        ...file.edits[0]!,
+        ordinal,
+        call_index: index,
+        tool_use_id: id,
+      }));
+      return response;
+    };
+    mocks.getApiV1RecentEdits
+      .mockResolvedValueOnce(page(1))
+      .mockResolvedValueOnce(page(3))
+      .mockResolvedValueOnce(page(3))
+      .mockResolvedValueOnce(page(3));
+    await openEdit();
+    document.querySelectorAll<HTMLButtonElement>(".re-edit")[2]!.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("This edit has changed."));
+    expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+    expect(mocks.navigateToSession).not.toHaveBeenCalled();
+
+    const reload = document.querySelector<HTMLButtonElement>(".re-edits [role=status] button");
+    reload!.click();
+    await tick();
+    await vi.waitFor(() => expect(document.querySelectorAll(".re-edit")).toHaveLength(3));
+    document.querySelectorAll<HTMLButtonElement>(".re-edit")[2]!.click();
+    await vi.waitFor(() => expect(mocks.navigateToSession).toHaveBeenCalledWith("s1"));
+    expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(3, "s1", { index: 2, toolUseId: "third" });
+  });
+
+  it("offers another check instead of jumping when the read fails", async () => {
+    const edit = await openEdit();
+    mocks.getApiV1RecentEdits.mockRejectedValueOnce(new Error("connection reset"));
+    edit.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("connection reset"));
+    expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+    expect(mocks.navigateToSession).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>(".re-edits [role=alert] button")!.click();
+    await vi.waitFor(() => expect(mocks.navigateToSession).toHaveBeenCalledWith("s1"));
+  });
+
+  it("does not recheck a saved edit against another server", async () => {
+    const edit = await openEdit();
+    mocks.getServerUrl.mockReturnValue("https://other.invalid");
+    edit.click();
+    await tick();
+    expect(mocks.getApiV1RecentEdits).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("This edit has changed.");
+    expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+    expect(mocks.navigateToSession).not.toHaveBeenCalled();
+  });
+
+  it("does not jump if the server changed during the check", async () => {
+    const edit = await openEdit();
+    const page = responseForPath("/a/b/config.go");
+    const pending = Promise.withResolvers<typeof page>();
+    mocks.getApiV1RecentEdits.mockReturnValueOnce(pending.promise);
+    edit.click();
+    mocks.getServerUrl.mockReturnValue("https://other.invalid");
+    pending.resolve(page);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("This edit has changed."));
+    expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+    expect(mocks.navigateToSession).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late check after the user reloads the list", async () => {
+    const edit = await openEdit();
+    const page = responseForPath("/a/b/config.go");
+    const pending = Promise.withResolvers<typeof page>();
+    mocks.getApiV1RecentEdits.mockReturnValueOnce(pending.promise);
+    edit.click();
+    const calls = vi.mocked(RecentEditsService.getApiV1RecentEdits).mock.calls;
+    const signal = calls[1]?.[1]?.signal;
+    document.querySelector<HTMLButtonElement>(".re-refresh")!.click();
+    expect(signal?.aborted).toBe(true);
+    pending.resolve(page);
+    await tick();
+    expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+    expect(mocks.navigateToSession).not.toHaveBeenCalled();
   });
 
   it("derives the load-more offset from the loaded file count", async () => {

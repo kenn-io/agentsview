@@ -36,6 +36,10 @@ for that file. Older edits appear as a "showing latest N of M" summary. Each
 edit shows the tool, the session it ran in, and when it happened. Select an edit
 to open that session and scroll to the message that made the change.
 
+Before opening the session, AgentsView checks the edit against the current
+page of results. If a rescan moved the edit or the file left that page,
+select **Reload list** and choose the edit again.
+
 ## Filter and page
 
 The feed honors the header's **project filter**. Pick a project to limit the
