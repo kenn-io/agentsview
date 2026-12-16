@@ -20,6 +20,74 @@ func setToolsPartsReadObserver(observe func([]string)) func() {
 	return func() { toolsPartsReadObserver = nil }
 }
 
+func TestToolsAndSignalsSkipBusyWriter(t *testing.T) {
+	for _, hold := range []string{"mutex", "connection"} {
+		t.Run(hold, func(t *testing.T) {
+			t.Setenv("CACHE_DIRECTORY", t.TempDir())
+			d := testDB(t)
+			ctx := t.Context()
+			insertSession(t, d, "a", "project")
+			msg := asstMsgAt("a", 1, "call", "2025-03-10T12:00:00Z")
+			msg.ToolCalls = []ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
+			insertMessages(t, d, userMsg("a", 0, "this is broken"), msg)
+			require.NoError(t, d.UpdateSessionSignals(ctx, "a", SessionSignalUpdate{QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion}}))
+			f := AnalyticsFilter{Timezone: "UTC"}
+			tools, err := d.analyticsTools(ctx, f)
+			require.NoError(t, err)
+			signals, err := d.analyticsSignals(ctx, f)
+			require.NoError(t, err)
+			require.Equal(t, 1, tools.TotalCalls)
+			require.Equal(t, 1, signals.QualityHealth.Totals.FrustrationMarkerCount)
+			_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET tools_generation=NULL WHERE id='a'; DELETE FROM session_frustration_markers WHERE session_id='a'`)
+			require.NoError(t, err)
+			d.frustrationMemo.Swap(func() {})
+			oldWait := cacheWriteWait
+			cacheWriteWait = 50 * time.Millisecond
+			t.Cleanup(func() { cacheWriteWait = oldWait })
+			var release func()
+			if hold == "mutex" {
+				d.mu.Lock()
+				release = d.mu.Unlock
+			} else {
+				conn, err := d.rawWriter().Conn(ctx)
+				require.NoError(t, err)
+				release = func() { _ = conn.Close() }
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				gotTools, err := d.analyticsTools(ctx, f)
+				assert.NoError(t, err)
+				assert.Equal(t, tools, gotTools)
+				gotSignals, err := d.analyticsSignals(ctx, f)
+				assert.NoError(t, err)
+				assert.Equal(t, signals, gotSignals)
+			}()
+			select {
+			case <-done:
+				release()
+			case <-time.After(5 * time.Second):
+				release()
+				<-done
+				t.Fatal("analytics waited for the writer")
+			}
+			var stamped, markers int
+			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT tools_generation IS NOT NULL FROM sessions WHERE id='a'`).Scan(&stamped))
+			require.Zero(t, stamped)
+			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers WHERE session_id='a'`).Scan(&markers))
+			require.Zero(t, markers)
+			_, err = d.analyticsTools(ctx, f)
+			require.NoError(t, err)
+			_, err = d.analyticsSignals(ctx, f)
+			require.NoError(t, err)
+			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT tools_generation IS NOT NULL FROM sessions WHERE id='a'`).Scan(&stamped))
+			require.Equal(t, 1, stamped)
+			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers WHERE session_id='a'`).Scan(&markers))
+			require.Equal(t, 1, markers)
+		})
+	}
+}
+
 func TestToolsPartsRejectOldQualityVersion(t *testing.T) {
 	for _, version := range []string{"2", fmt.Sprintf("%d|%d", toolsPartsVersion, CurrentQualitySignalVersion-1)} {
 		t.Run(version, func(t *testing.T) {

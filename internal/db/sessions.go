@@ -7740,6 +7740,39 @@ func (db *DB) lockWriterCtx(ctx context.Context) error {
 	return nil
 }
 
+var cacheWriteWait = time.Second
+var errCacheWriteBusy = errors.New("cache write skipped: archive writer busy")
+
+// beginCacheWrite bounds writer acquisition but leaves the transaction on the request context.
+func (db *DB) beginCacheWrite(ctx context.Context) (*sql.Tx, func(), error) {
+	waitCtx, cancel := context.WithTimeout(ctx, cacheWriteWait)
+	defer cancel()
+	busy := func(err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if waitCtx.Err() != nil {
+			return errCacheWriteBusy
+		}
+		return err
+	}
+	if err := db.lockWriterCtx(waitCtx); err != nil {
+		return nil, nil, busy(err)
+	}
+	conn, err := db.getWriter().Conn(waitCtx)
+	if err != nil {
+		db.mu.Unlock()
+		return nil, nil, busy(err)
+	}
+	release := func() { _ = conn.Close(); db.mu.Unlock() }
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return tx, release, nil
+}
+
 // WaitForWriter blocks while the writer is closed for a worker handoff. It
 // returns ctx.Err() if ctx ends first. A write can still fail if a new
 // handoff starts after it returns. A wait that lasts writerHandoffNoticeAfter
