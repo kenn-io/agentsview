@@ -24,7 +24,9 @@ import (
 // a StepFun step-5-preview row, which the pinned snapshot lacks. Version 6
 // removes the temporary Bedrock Astra row now supplied by the snapshot.
 // Version 7 adds a Muse Wonder row, which the pinned snapshot lacks.
-const supplementalVersion = "7"
+// Version 8 adds an Amazon Bedrock Ergo 1.0 row under the model id OpenCode
+// reports, which the pinned snapshot lacks.
+const supplementalVersion = "8"
 
 // Canonical pricing models runtime aliases resolve to.
 // KimiK26Canonical exists in the embedded LiteLLM snapshot;
@@ -333,6 +335,20 @@ var supplementalPricing = []ModelPricing{
 		OutputPerMTok:        money.MustParseDollars("20.00"),
 		CacheCreationPerMTok: money.MustParseDollars("4.00"),
 		CacheReadPerMTok:     money.MustParseDollars("0.20"),
+	},
+	{
+		// Amazon Bedrock publishes Ergo 1.0 Global cross-Region Standard
+		// rates at input 1.00, output 3.00, cache read 0.03, and cache
+		// write 1.25 USD per MTok; read 2026-12-16 from
+		// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html.
+		// Vercel AI Gateway exposes the same Bedrock default under the
+		// model id OpenCode reports, amazon/ergo-1.0, whose provider
+		// spelling the pinned LiteLLM snapshot lacks.
+		ModelPattern:         "amazon/ergo-1.0",
+		InputPerMTok:         money.MustParseDollars("1.00"),
+		OutputPerMTok:        money.MustParseDollars("3.00"),
+		CacheCreationPerMTok: money.MustParseDollars("1.25"),
+		CacheReadPerMTok:     money.MustParseDollars("0.03"),
 	},
 }
 

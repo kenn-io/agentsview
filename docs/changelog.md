@@ -15,6 +15,9 @@ The latest release is
   Ollama, such as LM Studio or llama-swap, for Ollama's model status every four
   minutes. The first reply that is not Ollama's stops the checks until the
   endpoint or model changes.
+- OpenCode sessions that report `amazon/ergo-1.0` now show estimated cost at
+  Amazon Bedrock Global cross-Region list rates instead of `$0`. Existing
+  databases pick up the new rate on startup.
 
 ## 0.52.0
 
