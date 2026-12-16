@@ -258,6 +258,7 @@ func TestReportingStartFolderValidation(t *testing.T) {
 		{"empty", 9, true, []string{""}, "non-empty UTF-8 path"},
 		{"invalid", 9, true, []string{string([]byte{0xff})}, "non-empty UTF-8 path"},
 		{"valid", 9, true, []string{"/home/example"}, ""},
+		{"session", 10, true, []string{"/home/example"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := ValidateReportingStartFolders(tc.schema, tc.machine, tc.folders)

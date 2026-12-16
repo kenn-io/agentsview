@@ -91,8 +91,12 @@ func TestJointActivityCanonicalProjectAliasesSharePeak(t *testing.T) {
 func TestJointActivityBySession(t *testing.T) {
 	start := mustStart(t, "2026-07-28T12:00:00Z")
 	p := Params{RangeStart: start, RangeEnd: start.Add(5 * time.Minute), EffectiveEnd: start.Add(5 * time.Minute), Loc: time.UTC, GapCapSeconds: 300, Bucket: BucketSpec{Unit: BucketMinute, NominalSeconds: 300}}
-	sessions := []SessionMeta{{SessionID: "b", Project: "p", Agent: "a"}, {SessionID: "a", Project: "p", Agent: "a"}}
-	candidates := []IntervalCandidate{{SessionID: "a", Start: start, End: start.Add(time.Minute)}, {SessionID: "b", Start: start, End: start.Add(time.Minute)}}
+	var sessions []SessionMeta
+	var candidates []IntervalCandidate
+	for id := 'z'; id >= 'a'; id-- {
+		sessions = append(sessions, SessionMeta{SessionID: string(id), Project: "p", Agent: "a"})
+		candidates = append(candidates, IntervalCandidate{SessionID: string(id), Start: start, End: start.Add(time.Minute)})
+	}
 	report, err := AggregateCandidatesWithJointActivity(t.Context(), p, sessions, candidates, nil)
 	require.NoError(t, err)
 	require.Len(t, report.JointActivity, 1)
@@ -100,8 +104,9 @@ func TestJointActivityBySession(t *testing.T) {
 	p.JointBySession = true
 	report, err = AggregateCandidatesWithJointActivity(t.Context(), p, sessions, candidates, nil)
 	require.NoError(t, err)
-	require.Len(t, report.JointActivity, 2)
-	assert.Equal(t, "a", report.JointActivity[0].SessionID)
-	assert.Equal(t, "b", report.JointActivity[1].SessionID)
+	require.Len(t, report.JointActivity, 26)
+	for i, cell := range report.JointActivity {
+		assert.Equal(t, string(rune('a'+i)), cell.SessionID)
+	}
 	assert.Equal(t, 1, report.JointActivity[0].MaxAgents)
 }

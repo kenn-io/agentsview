@@ -395,6 +395,25 @@ func TestReportingSessionCells(t *testing.T) {
 	assert.Equal(t, before[0].Usage.Cost.Microdollars, after[0].Usage.Cost.Microdollars+after[1].Usage.Cost.Microdollars)
 	assert.Equal(t, before[0].Pricing.ComputedCost.Microdollars, after[0].Pricing.ComputedCost.Microdollars+after[1].Pricing.ComputedCost.Microdollars)
 	assert.InDelta(t, before[0].AgentMinutes, after[0].AgentMinutes+after[1].AgentMinutes, 1e-9)
+
+	app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+	lib := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "session-a", []Message{
+		{SessionID: "session-a", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "session-a", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
+		{SessionID: "session-a", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z"},
+		{SessionID: "session-a", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}}},
+	}))
+	day, err = d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	projects := map[string]bool{}
+	for _, cell := range day.Hours[12].Joint.Cells {
+		if cell.Usage.OutputTokens > 0 && cell.SessionID != "session-b" {
+			assert.Equal(t, "session-a", cell.SessionID)
+			projects[cell.ProjectKey] = true
+		}
+	}
+	assert.Len(t, projects, 2)
 }
 
 func TestReportingSessionCellsClaudeSnapshots(t *testing.T) {

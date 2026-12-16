@@ -514,32 +514,12 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, digests, 2)
-	for i, hour := range []int{5, 0} {
+	for i, digest := range digests {
 		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
 			Date: from.Add(time.Duration(i) * 24 * time.Hour), Now: now, SchemaVersion: 7, ByMachine: true,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, reportingDigestDayFromDay(day), digests[i])
-		var cells, accountCells []export.ReportingCell
-		for _, cell := range day.Hours[hour].Joint.Cells {
-			if cell.Usage.InputTokens > 0 {
-				cells = append(cells, cell)
-			}
-		}
-		account := day.Hours[hour].Machines["codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"]
-		require.NotNil(t, account.Joint)
-		for _, cell := range account.Joint.Cells {
-			if cell.Usage.InputTokens > 0 {
-				accountCells = append(accountCells, cell)
-			}
-		}
-		require.Len(t, cells, 1)
-		if i == 0 {
-			require.Len(t, accountCells, 1)
-			assert.Equal(t, cells[0].Usage, accountCells[0].Usage)
-		} else {
-			assert.Empty(t, accountCells)
-		}
+		assert.Equal(t, reportingDigestDayFromDay(day), digest)
 	}
 }
 

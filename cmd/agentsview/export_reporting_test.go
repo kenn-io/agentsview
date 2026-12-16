@@ -90,7 +90,7 @@ func TestExportMarkedDayRefresh(t *testing.T) {
 	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "folder-session", []db.UsageEvent{{SessionID: "folder-session", Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-07-28T12:01:00Z"}}))
 	require.NoError(t, database.Close())
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
-	args := []string{"--schema-version", "10", "--by-machine", "--mark-start-folder", "/home/example", "--mark-start-folder", "/other/example"}
+	args := []string{"--schema-version", "9", "--by-machine", "--mark-start-folder", "/home/example", "--mark-start-folder", "/other/example"}
 	run := func(t *testing.T, command ...string) string {
 		t.Helper()
 		stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), append(command, args...)...)
