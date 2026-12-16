@@ -8,12 +8,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"maps"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -353,23 +351,23 @@ func parseFxSession(ctx context.Context, filePath, machine string) (*ParsedSessi
 	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
 	}
-	session.UsageEvents, _ = fxUsageEvents(dir, rawID, session.ID, latestEventTime, session.StartedAt)
+	session.UsageEvents = fxUsageEvents(dir, rawID, session.ID, latestEventTime, session.StartedAt)
 	// Cumulative session usage cannot establish a per-request context peak.
 	session.TotalOutputTokens, session.HasTotalOutputTokens, _, _ = UsageEventTokenAggregate(session.UsageEvents)
 	return session, messages, nil
 }
 
 // fxUsageEvents reads the legacy usage-v2.json. Bad content drops all usage and keeps the transcript.
-func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) ([]ParsedUsageEvent, bool) {
+func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) []ParsedUsageEvent {
 	usagePath := filepath.Join(dir, "usage-v2.json")
 	usage, err := readFxMetadata[fxUsage](usagePath)
 	if err != nil {
 		// Unreadable or malformed usage must not block the transcript.
 		log.Printf("skipping fx usage for session %s: %v", rawID, err)
-		return nil, false
+		return nil
 	}
 	if usage == nil {
-		return nil, true
+		return nil
 	}
 	// Resuming an old session adds events without touching usage-v2.json, so cap the date at its mtime.
 	occurredAt := timeString(latest, started)
@@ -381,22 +379,22 @@ func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) ([]P
 		return nil
 	}
 	if usage.Snapshot == nil || usage.Snapshot.Models == nil {
-		return skip("expected snapshot object and models array"), false
+		return skip("expected snapshot object and models array")
 	}
 	if usage.SessionID != nil && *usage.SessionID != rawID {
-		return skip("session_id does not match session folder"), false
+		return skip("session_id does not match session folder")
 	}
 	if usage.Version < 0 || usage.Version > 1 || usage.Snapshot.Version < 0 || usage.Snapshot.Version > 3 {
-		return skip(fmt.Sprintf("unsupported schema_version %d (snapshot %d)", usage.Version, usage.Snapshot.Version)), false
+		return skip(fmt.Sprintf("unsupported schema_version %d (snapshot %d)", usage.Version, usage.Snapshot.Version))
 	}
 	var events []ParsedUsageEvent
 	seen := make(map[string]bool)
 	for _, model := range usage.Snapshot.Models {
 		if model == nil || model.Model == "" {
-			return skip("invalid model entry"), false
+			return skip("invalid model entry")
 		}
 		if seen[model.Model] {
-			return skip("duplicate model entry"), false
+			return skip("duplicate model entry")
 		}
 		seen[model.Model] = true
 		event := fxUsageEvent(model, sessionID, occurredAt)
@@ -411,7 +409,7 @@ func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) ([]P
 		}
 		events = append(events, event)
 	}
-	return events, false
+	return events
 }
 
 // fxUsageEvent maps fx cumulative totals to the shared usage fields.
@@ -477,25 +475,14 @@ type fxCertifier struct {
 	fileCalls      map[string]string
 	resultsPerCall map[string]int
 	log            []fxCertChange
-	track          bool
 }
 
 func newFxCertifier() *fxCertifier {
 	return &fxCertifier{fileCalls: make(map[string]string), resultsPerCall: make(map[string]int)}
 }
 
-// newFxRollbackCertifier returns a certifier that logs changes for rollback.
-func newFxRollbackCertifier() *fxCertifier {
-	c := newFxCertifier()
-	c.track = true
-	return c
-}
-
-// record logs id's current state, when rollback is on.
+// record logs id's current state for rollback.
 func (c *fxCertifier) record(id string) {
-	if !c.track {
-		return
-	}
 	call, had := c.fileCalls[id]
 	c.log = append(c.log, fxCertChange{id: id, call: call, hadCall: had, results: c.resultsPerCall[id]})
 }
@@ -520,10 +507,6 @@ func (c *fxCertifier) observe(event *fxEvent) {
 			c.fileCalls[result.ID] = ""
 		}
 	}
-}
-
-func (c *fxCertifier) clone() *fxCertifier {
-	return &fxCertifier{fileCalls: maps.Clone(c.fileCalls), resultsPerCall: maps.Clone(c.resultsPerCall), log: slices.Clone(c.log), track: c.track}
 }
 
 // mark returns a point rollback can return to.

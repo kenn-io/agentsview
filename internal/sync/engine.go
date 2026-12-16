@@ -13131,9 +13131,6 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 		for _, event := range events {
-			if strings.HasSuffix(event.DedupKey, "|v2") {
-				continue
-			}
 			prepared.UsageEvents = append(prepared.UsageEvents, event)
 			prepared.Session.TotalOutputTokens += event.OutputTokens
 			prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0

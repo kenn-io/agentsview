@@ -993,8 +993,7 @@ folders under `~/.fx/sessions/`. Subagent runs appear as children of their paren
 session. A converted session keeps its identity, with v2 taking precedence.
 Finished steps of an open turn appear as fx writes them; superseded turns are
 removed. V2 reads full results from content-addressed blobs and uses the newest
-`set usage` totals when present. Otherwise, it reads usage from the legacy sibling
-folder. fx 0.0.15 writes no usage settings; fx 0.0.20 does. Legacy usage comes
+`set usage` totals when present. When the log has no usage setting, previously archived usage is retained. fx 0.0.15 writes no usage settings; fx 0.0.20 does. Legacy usage comes
 from `usage-v2.json` when present as cumulative totals per model, dated at the earlier of the session's last event and the usage file's
 modification time. Tool results use larger `.txt` files from `tool-results/`
 only when they are regular files with valid UTF-8 and match the saved byte count

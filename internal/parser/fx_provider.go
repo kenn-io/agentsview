@@ -158,7 +158,7 @@ func (p *fxSessionProvider) ParseSourceSize(ctx context.Context, source SourceRe
 func fxCompanionFiles(path string) []string {
 	if filepath.Base(path) == "log.jsonl" {
 		dir := filepath.Dir(path)
-		return []string{filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir), "usage-v2.json"), filepath.Join(dir, "blobs")}
+		return []string{filepath.Join(dir, "blobs")}
 	}
 	dir := filepath.Dir(path)
 	return []string{filepath.Join(dir, "session.json"), filepath.Join(dir, "usage-v2.json"), filepath.Join(dir, "subagent", "owner.json"), filepath.Join(dir, "tool-results")}
@@ -179,10 +179,6 @@ func fxCompanionTranscript(path string) (string, bool) {
 	case "tool-results":
 		return filepath.Join(dir, "events.jsonl"), true
 	case "usage-v2.json":
-		v2 := filepath.Join(filepath.Dir(dir), "v2", filepath.Base(dir), "log.jsonl")
-		if _, err := os.Stat(v2); err == nil {
-			return v2, true
-		}
 		return filepath.Join(dir, "events.jsonl"), true
 	case "session.json":
 		return filepath.Join(dir, "events.jsonl"), true

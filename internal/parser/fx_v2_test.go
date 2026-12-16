@@ -125,44 +125,22 @@ func TestFxV2MalformedFrames(t *testing.T) {
 }
 
 func TestFxV2Usage(t *testing.T) {
-	for _, logUsage := range []bool{false, true} {
-		t.Run(strconv.FormatBool(logUsage), func(t *testing.T) {
-			lines := []string{fxV2Item("user", `{"text":"Hello"}`)}
-			if logUsage {
-				lines = append(lines, `{"v":1,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":2,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3,"future_field":1}}`)
-			}
-			path := fxV2Log(t, lines...)
-			root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-			if !logUsage {
-				writeSourceFile(t, filepath.Join(root, "session-a", "usage-v2.json"), `{"session_id":"session-a","snapshot":{"billing":"complete","models":[{"model":"example-model","input_tokens":50,"output_tokens":7,"total_cost":0.25}]}}`)
-			}
-			session, _, err := parseFxV2Session(t.Context(), path, "")
-			require.NoError(t, err)
-			require.NotEmpty(t, session.UsageEvents)
-			require.Len(t, session.UsageEvents, 1)
-			event := session.UsageEvents[len(session.UsageEvents)-1]
-			assert.True(t, session.HasTotalOutputTokens)
-			if logUsage {
-				assert.Equal(t, 85, event.InputTokens)
-				assert.Equal(t, 20, session.TotalOutputTokens)
-				assert.Equal(t, 10, event.CacheReadInputTokens)
-				assert.Equal(t, 5, event.CacheCreationInputTokens)
-				assert.Equal(t, 3, event.ReasoningTokens)
-				assert.Equal(t, "2025-01-01T00:00:04Z", event.OccurredAt)
-			} else {
-				assert.Equal(t, "example-model", event.Model)
-				assert.Equal(t, 50, event.InputTokens)
-				assert.Equal(t, 7, session.TotalOutputTokens)
-				require.NotNil(t, event.Cost)
-			}
-		})
-	}
+	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":2,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3}}`)
+	session, _, err := parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, session.UsageEvents, 1)
+	event := session.UsageEvents[0]
+	assert.Equal(t, 85, event.InputTokens)
+	assert.Equal(t, 20, session.TotalOutputTokens)
+	assert.Equal(t, 10, event.CacheReadInputTokens)
+	assert.Equal(t, 5, event.CacheCreationInputTokens)
+	assert.Equal(t, 3, event.ReasoningTokens)
+	assert.False(t, session.FxMissingLegacyUsage)
 	for _, value := range []string{`null`, `{}`, `[]`} {
 		t.Run(value, func(t *testing.T) {
 			path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"usage","value":%s}`, value))
 			session, messages, err := parseFxV2Session(t.Context(), path, "local")
 			require.NoError(t, err)
-			require.NotNil(t, session)
 			assert.Len(t, messages, 1)
 			assert.Empty(t, session.UsageEvents)
 			assert.False(t, session.HasTotalOutputTokens)
@@ -266,183 +244,40 @@ func TestFxV2Fixture(t *testing.T) {
 	assert.Equal(t, RelSubagent, session.RelationshipType)
 }
 
-func TestFxV2CopyContinuationAfterExtension(t *testing.T) {
-	lines := []string{
-		fxV2Item("assistant", `{"text":"Earlier"}`),
-		`{"v":1,"kind":"turn_started","turn":1}`,
-		fxV2Item("user", `{"text":"Hello"}`),
-		fxV2Item("assistant", `{"text":"First"}`),
-		fxV2Item("turn_yielded", `{}`),
-		`{"v":1,"kind":"turn_started","turn":2}`,
-		fxV2Item("turn_continued", `{"extends":true}`),
-		fxV2Item("assistant", `{"text":"Second"}`),
-		fxV2Item("turn_yielded", `{}`),
-		`{"v":1,"kind":"turn_started","turn":3}`,
-		fxV2Item("turn_continued", `{"extends":false}`),
-		fxV2Item("user", `{"text":"Hello"}`),
-		fxV2Item("assistant", `{"text":"First"}`),
-		fxV2Item("assistant", `{"text":"Second"}`),
-		fxV2Item("assistant", `{"text":"Final"}`),
-	}
-	_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines[:9]...), "")
-	require.NoError(t, err)
-	require.Len(t, messages, 4)
-	assert.Equal(t, "Second", messages[3].Content)
-	session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
-	require.NoError(t, err)
-	require.Len(t, messages, 5)
-	for i, want := range []string{"Earlier", "Hello", "First", "Second", "Final"} {
-		assert.Equal(t, want, messages[i].Content)
-	}
-	assert.Equal(t, 1, session.UserMessageCount)
-}
-
-func TestFxV2SupersededContinuationKeepsStoppedTurn(t *testing.T) {
-	for _, extends := range []bool{false, true} {
-		t.Run(strconv.FormatBool(extends), func(t *testing.T) {
-			lines := []string{
-				`{"v":1,"kind":"turn_started","turn":1}`,
-				fxV2Item("user", `{"text":"Hello"}`),
-				fxV2Item("assistant", `{"text":"Partial answer"}`),
-				fxV2Item("turn_yielded", `{}`),
-				`{"v":1,"kind":"turn_started","turn":2}`,
-				fxV2Item("turn_continued", fmt.Sprintf(`{"extends":%t}`, extends)),
-			}
-			if !extends {
-				lines = append(lines, fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"Partial answer"}`))
-			}
-			lines = append(lines, fxV2Item("assistant", `{"text":"Abandoned continuation"}`), fxV2Item("superseded", `{}`))
-			path := fxV2Log(t, lines...)
-			session, messages, err := parseFxV2Session(t.Context(), path, "")
-			require.NoError(t, err)
-			require.Len(t, messages, 2)
-			assert.Equal(t, "Hello", messages[0].Content)
-			assert.Equal(t, "Partial answer", messages[1].Content)
-			assert.Equal(t, 1, session.UserMessageCount)
-
-			lines = append(lines,
-				`{"v":1,"kind":"turn_started","turn":3}`,
-				fxV2Item("turn_continued", `{"extends":true}`),
-				fxV2Item("assistant", `{"text":"Finished answer"}`),
-				fxV2Item("turn_end", `{}`),
-			)
-			fxV2WriteLog(t, path, lines)
-			session, messages, err = parseFxV2Session(t.Context(), path, "")
-			require.NoError(t, err)
-			require.Len(t, messages, 3)
-			assert.Equal(t, "Hello", messages[0].Content)
-			assert.Equal(t, "Partial answer", messages[1].Content)
-			assert.Equal(t, "Finished answer", messages[2].Content)
-			assert.Equal(t, 1, session.UserMessageCount)
-		})
-	}
-}
-
-func TestFxV2SupersededContinuationRestoresEarlierAssistantCalls(t *testing.T) {
-	call := fxV2Item("tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
-	result := fxV2Item("tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
-	lines := []string{
-		fxV2Item("assistant", `{"text":"Earlier"}`),
-		`{"v":1,"kind":"turn_started","turn":1}`, call, result,
-		`{"v":1,"kind":"turn_started","turn":2}`,
-		fxV2Item("turn_continued", `{"extends":false}`),
-		call, result,
-	}
-	for _, superseded := range []bool{false, true} {
-		t.Run(strconv.FormatBool(superseded), func(t *testing.T) {
-			frames := append([]string(nil), lines...)
-			if superseded {
-				frames = append(frames, fxV2Item("superseded", `{}`))
-			}
-			_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, frames...), "")
-			require.NoError(t, err)
-			require.Len(t, messages, 2)
-			require.Len(t, messages[0].ToolCalls, 1)
-			assert.Equal(t, "read", messages[0].ToolCalls[0].ToolUseID)
-			require.Len(t, messages[1].ToolResults, 1)
-			assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[1].ToolResults[0].Source)
-		})
-	}
-	t.Run("restore calls after replay", func(t *testing.T) {
-		toolCall := func(id string) string {
-			return fxV2Item("tool_call", fmt.Sprintf(`{"call_id":%q,"tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`, id))
-		}
-		_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t,
-			fxV2Item("assistant", `{"text":"Earlier"}`),
-			toolCall("one"), toolCall("two"), toolCall("three"),
-			`{"v":1,"kind":"turn_started","turn":1}`, toolCall("original"),
-			`{"v":1,"kind":"turn_started","turn":2}`,
-			fxV2Item("turn_continued", `{"extends":false}`), toolCall("replacement"),
-			fxV2Item("superseded", `{}`),
-		), "")
-		require.NoError(t, err)
-		require.Len(t, messages, 1)
-		require.Len(t, messages[0].ToolCalls, 4)
-		assert.Equal(t, "original", messages[0].ToolCalls[3].ToolUseID)
-	})
-}
-
-func TestFxV2LegacyUsageDisappears(t *testing.T) {
-	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"output_tokens":2}}`)
-	session, messages, err := parseFxV2Session(t.Context(), path, "")
-	require.NoError(t, err)
-	assert.True(t, session.FxMissingLegacyUsage)
-	require.Len(t, session.UsageEvents, 1)
-	assert.Equal(t, 2, session.UsageEvents[0].OutputTokens)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "Hello", messages[0].Content)
-}
-
 func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
 	hash := strings.Repeat("a", 64)
-	for _, tc := range []struct {
-		name   string
-		blob   bool
-		bodies []string
-	}{
-		{"legacy usage", false, []string{`{"snapshot":{"models":[{"model":"test","output_tokens":5}]}}`, `{"snapshot":{"models":[{"model":"test","output_tokens":9}]}}`, ""}},
-		{"blob", true, []string{`{"text":"First"}`, `{"text":"Changed answer"}`, ""}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := fxV2Log(t, fxV2Item("assistant", fmt.Sprintf(`{"$blob":%q}`, hash)))
-			root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-			companion := filepath.Join(root, "session-a", "usage-v2.json")
-			if tc.blob {
-				companion = filepath.Join(filepath.Dir(path), "blobs", hash)
-			}
-			provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
-			require.True(t, ok)
-			sources, err := provider.Discover(t.Context())
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			previous, err := provider.Fingerprint(t.Context(), sources[0])
-			require.NoError(t, err)
-			for _, body := range tc.bodies {
-				if body == "" {
-					require.NoError(t, os.Remove(companion))
-				} else {
-					writeSourceFile(t, companion, body)
-				}
-				changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: companion, EventKind: "write", WatchRoot: root})
-				require.NoError(t, err)
-				require.Len(t, changed, 1)
-				assert.Equal(t, path, changed[0].DisplayPath)
-				current, err := provider.Fingerprint(t.Context(), sources[0])
-				require.NoError(t, err)
-				assert.NotEqual(t, previous.Hash, current.Hash)
-				previous = current
-				if tc.blob {
-					outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
-					require.NoError(t, err)
-					require.Len(t, outcome.Results, 1)
-					if body == "" {
-						assert.Empty(t, outcome.Results[0].Result.Messages)
-					} else {
-						require.Len(t, outcome.Results[0].Result.Messages, 1)
-						assert.Equal(t, gjson.Get(body, "text").String(), outcome.Results[0].Result.Messages[0].Content)
-					}
-				}
-			}
-		})
+	path := fxV2Log(t, fxV2Item("assistant", fmt.Sprintf(`{"$blob":%q}`, hash)))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	companion := filepath.Join(filepath.Dir(path), "blobs", hash)
+	provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	previous, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	for _, body := range []string{`{"text":"First"}`, `{"text":"Changed answer"}`, ""} {
+		if body == "" {
+			require.NoError(t, os.Remove(companion))
+		} else {
+			writeSourceFile(t, companion, body)
+		}
+		changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: companion, EventKind: "write", WatchRoot: root})
+		require.NoError(t, err)
+		require.Len(t, changed, 1)
+		assert.Equal(t, path, changed[0].DisplayPath)
+		current, err := provider.Fingerprint(t.Context(), sources[0])
+		require.NoError(t, err)
+		assert.NotEqual(t, previous.Hash, current.Hash)
+		previous = current
+		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		if body == "" {
+			assert.Empty(t, outcome.Results[0].Result.Messages)
+		} else {
+			require.Len(t, outcome.Results[0].Result.Messages, 1)
+			assert.Equal(t, gjson.Get(body, "text").String(), outcome.Results[0].Result.Messages[0].Content)
+		}
 	}
 }

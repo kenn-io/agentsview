@@ -145,17 +145,9 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	session := &ParsedSession{ID: "fx:" + filepath.Base(dir), Agent: AgentFx, Machine: machine, File: FileInfo{Path: path, Size: info.Size(), Mtime: info.ModTime().UnixNano()}}
 	var messages []ParsedMessage
 	var usage jsontext.Value
-	cert := newFxRollbackCertifier()
+	cert := newFxCertifier()
 	mark, certMark := 0, 0
-	var last, previousLast ParsedMessage
-	previousMark, previousCertMark := 0, 0
-	// A continued turn may span several turn_started frames; its replay starts
-	// at the first one, while mark still tracks the current frame for rollback.
-	chainMark, chainCertMark := 0, 0
-	var chainLast ParsedMessage
-	var stopped []ParsedMessage
-	var stoppedCert *fxCertifier
-	var stoppedLast ParsedMessage
+	var last ParsedMessage
 	stale, created := false, false
 	fullOutput := func(result *fxToolResult, previewLen int) (string, bool) {
 		hash := fxV2ArtifactHash(result.ArtifactRef, moved)
@@ -189,42 +181,17 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 				usage = append(usage[:0], frame.Value...)
 			}
 		case "turn_started":
-			previousMark, previousCertMark, previousLast = chainMark, chainCertMark, chainLast
-			mark, certMark, stale, stopped = len(messages), cert.mark(), false, nil
-			stoppedCert = nil
+			mark, certMark, stale = len(messages), cert.mark(), false
 			// Tool calls can attach to an assistant from the previous turn. Save its
 			// slices as well as its fields so appends cannot overwrite the snapshot.
 			if mark > 0 {
 				last = messages[mark-1]
 				last.ToolCalls = append([]ParsedToolCall(nil), last.ToolCalls...)
 			}
-			chainMark, chainCertMark, chainLast = mark, certMark, last
 		case "item", "compacted":
-			if frame.Kind == "item" && frame.Type == "turn_continued" {
-				chainMark, chainCertMark, chainLast = previousMark, previousCertMark, previousLast
-				if gjson.GetBytes(fxV2Data(dir, frame.Data), "extends").Bool() {
-					return
-				}
-				// Copy-format continuations replay the previous turn in full.
-				stopped, stoppedCert = append([]ParsedMessage(nil), messages[previousMark:]...), cert.clone()
-				if previousMark > 0 {
-					stoppedLast = messages[previousMark-1]
-					stoppedLast.ToolCalls = append([]ParsedToolCall(nil), stoppedLast.ToolCalls...)
-				}
-				mark, certMark, last = previousMark, previousCertMark, previousLast
-				messages = fxV2Rewind(messages, mark, last)
-				cert.rollback(certMark)
-				return
-			}
 			if frame.Kind == "item" && frame.Type == "superseded" {
 				messages = fxV2Rewind(messages, mark, last)
 				cert.rollback(certMark)
-				if stoppedCert != nil {
-					if mark > 0 {
-						messages[mark-1] = stoppedLast
-					}
-					messages, cert = append(messages, stopped...), stoppedCert
-				}
 				stale = true
 				return
 			}
@@ -274,14 +241,11 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
 	}
-	rawID := filepath.Base(dir)
-	session.UsageEvents, session.FxMissingLegacyUsage = fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), rawID), rawID, session.ID, session.EndedAt, session.StartedAt)
+	session.FxMissingLegacyUsage = usage == nil
 	if usage != nil {
 		var totals fxUsageModel
 		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {
-			event := fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))
-			event.DedupKey += "|v2"
-			session.UsageEvents = append(session.UsageEvents, event)
+			session.UsageEvents = append(session.UsageEvents, fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt)))
 		}
 	}
 	session.TotalOutputTokens, session.HasTotalOutputTokens, _, _ = UsageEventTokenAggregate(session.UsageEvents)
@@ -289,27 +253,22 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 }
 
 func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error) {
-	moved, mapHash, err := fxV2MovedFiles(ctx, path)
+	dir := filepath.Join(filepath.Dir(path), "blobs")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return size, nil
+	}
 	if err != nil {
 		return 0, err
 	}
-	dir := filepath.Join(filepath.Dir(path), "blobs")
-	add := func(hash string) {
-		if !vibeUnifiedSHA256.MatchString(hash) {
-			return
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return 0, err
 		}
-		if info, err := os.Lstat(filepath.Join(dir, hash)); err == nil && info.Mode().IsRegular() {
+		info, err := os.Lstat(filepath.Join(dir, entry.Name()))
+		if err == nil && info.Mode().IsRegular() {
 			size += min(info.Size(), int64(maxPersistedToolResultSize))
 		}
 	}
-	add(mapHash)
-	err = fxV2Scan(ctx, path, func(frame *fxV2Frame) {
-		if frame.Kind != "item" && frame.Kind != "compacted" {
-			return
-		}
-		add(gjson.GetBytes(frame.Data, "$blob").Str)
-		data := fxV2Data(filepath.Dir(path), frame.Data)
-		add(fxV2ArtifactHash(gjson.GetBytes(data, "artifact_ref").Str, moved))
-	})
-	return size, err
+	return size, nil
 }
