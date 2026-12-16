@@ -144,6 +144,20 @@ func TestFxV2Usage(t *testing.T) {
 	}
 }
 
+func TestFxV2EmptyUsage(t *testing.T) {
+	for _, value := range []string{`null`, `{}`, `[]`, `""`, `0`} {
+		t.Run(value, func(t *testing.T) {
+			path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), fmt.Sprintf(`{"v":1,"ts":3000,"kind":"set","key":"usage","value":%s}`, value))
+			session, messages, err := parseFxV2Session(t.Context(), path, "local")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Len(t, messages, 1)
+			assert.Empty(t, session.UsageEvents)
+			assert.False(t, session.HasTotalOutputTokens)
+		})
+	}
+}
+
 func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 	hash, mapHash, textHash := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
 	for _, mode := range []string{"native", "converted", "missing-map", "invalid-map", "symlink", "oversize", "missing-blob"} {

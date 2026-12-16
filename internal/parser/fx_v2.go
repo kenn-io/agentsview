@@ -274,7 +274,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	session.UsageEvents = fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), rawID), rawID, session.ID, session.EndedAt, session.StartedAt)
 	if usage != nil {
 		var totals fxUsageModel
-		if json.Unmarshal(usage, &totals) == nil {
+		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {
 			event := fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))
 			event.DedupKey += "|v2"
 			session.UsageEvents = append(session.UsageEvents, event)
