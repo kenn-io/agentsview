@@ -158,9 +158,9 @@ func (s reportingDaySource) usageOrigin(session activity.SessionMeta, schema int
 }
 
 // codexCloudUsage keeps the usage of one copy of each repeated Codex cloud
-// chat. Older schemas report it under the activity copy when loaded; session
-// schemas retain its original ID to match the archive-wide usage cells.
-func (s reportingDaySource) codexCloudUsage(rows []activity.UsageRow, sessions map[string]activity.SessionMeta, bySession bool) []activity.UsageRow {
+// chat and reports it under the copy chosen for activity, when this range
+// loaded that copy, so the activity and usage sections agree.
+func (s reportingDaySource) codexCloudUsage(rows []activity.UsageRow, sessions map[string]activity.SessionMeta) []activity.UsageRow {
 	if len(s.codexCloudRepeats.usageOwner) == 0 {
 		return rows
 	}
@@ -170,7 +170,7 @@ func (s reportingDaySource) codexCloudUsage(rows []activity.UsageRow, sessions m
 		if repeated && owner == "" {
 			continue
 		}
-		if _, loaded := sessions[owner]; repeated && loaded && !bySession {
+		if _, loaded := sessions[owner]; repeated && loaded {
 			row.SessionID = owner
 		}
 		out = append(out, row)

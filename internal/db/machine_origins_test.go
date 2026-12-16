@@ -399,6 +399,73 @@ func TestCodexCloudAccountPrefixReservedForAccounts(t *testing.T) {
 	assert.InDelta(t, 2, hour.Machines[hashed].Activity.Totals.AgentMinutes, 0.001)
 }
 
+func TestCodexCloudSessionCellsUseAccountSurvivor(t *testing.T) {
+	const local = "codex-cloud:thread-1"
+	const imported = testRemoteInstallation + "~" + local
+	const account = "codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	_, err := d.rawWriter().ExecContext(ctx, `
+		INSERT INTO sessions(id,project,machine,agent,message_count,started_at,ended_at,file_path) VALUES
+		(?,'project','local','codex-cloud',3,'2026-07-28T05:00:00Z','2026-07-28T05:06:00Z',
+			'/data/sources/codex-cloud/0f1e2d3c4b5a69788796a5b4c3d2e1f0/thread-1.jsonl.zstd'),
+		(?,'project',?,'codex-cloud',2,'2026-07-28T05:00:00Z','2026-07-28T05:05:00Z',NULL);
+		INSERT INTO codex_cloud_accounts(session_id,account_key) VALUES (?, '0f1e2d3c4b5a69788796a5b4c3d2e1f0')`,
+		local, imported, testRemoteInstallation, imported)
+	require.NoError(t, err)
+	insertMessages(t, d,
+		Message{SessionID: local, Ordinal: 0, Role: "user", Content: "start", Timestamp: "2026-07-28T05:00:00Z"},
+		Message{SessionID: local, Ordinal: 1, Role: "assistant", Content: "first", Timestamp: "2026-07-28T05:05:00Z", Model: "gpt-5-codex"},
+		Message{SessionID: local, Ordinal: 2, Role: "assistant", Content: "next", Timestamp: "2026-07-28T05:06:00Z", Model: "gpt-5-codex"},
+		Message{SessionID: imported, Ordinal: 0, Role: "user", Content: "start", Timestamp: "2026-07-28T05:00:00Z"},
+		Message{SessionID: imported, Ordinal: 1, Role: "assistant", Content: "first", Timestamp: "2026-07-28T05:05:00Z", Model: "gpt-5-codex"},
+	)
+	for _, tc := range []struct {
+		id     string
+		tokens int
+	}{{local, 50}, {imported, 200}} {
+		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, tc.id, []UsageEvent{{
+			SessionID: tc.id, Source: "codex-cloud", Model: "gpt-5-codex", InputTokens: tc.tokens,
+			OccurredAt: "2026-07-28T05:01:00Z", DedupKey: tc.id,
+		}}))
+	}
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+		Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
+		Now:           time.Date(2026, 7, 30, 0, 0, 0, 0, time.UTC),
+		SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true,
+	})
+	require.NoError(t, err)
+	hour := day.Hours[5]
+	type totals struct {
+		minutes float64
+		tokens  int64
+	}
+	collect := func(cells []export.ReportingCell) map[string]totals {
+		result := make(map[string]totals)
+		for _, cell := range cells {
+			v := result[cell.SessionID]
+			v.minutes += cell.AgentMinutes
+			v.tokens += cell.Usage.InputTokens
+			result[cell.SessionID] = v
+		}
+		return result
+	}
+	combined := collect(hour.Joint.Cells)
+	require.Len(t, combined, 2)
+	assert.InDelta(t, 6, combined[local].minutes, 0.001)
+	assert.Equal(t, int64(50), combined[local].tokens)
+	assert.InDelta(t, 5, combined[imported].minutes, 0.001)
+	assert.Equal(t, int64(200), combined[imported].tokens)
+	part := hour.Machines[account]
+	require.NotNil(t, part.Joint)
+	accountCells := collect(part.Joint.Cells)
+	require.Len(t, accountCells, 1)
+	assert.InDelta(t, 6, accountCells[local].minutes, 0.001)
+	assert.Equal(t, int64(200), accountCells[local].tokens)
+	assert.NotContains(t, accountCells, imported)
+}
+
 func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 	const imported = testRemoteInstallation + "~codex-cloud:thread-1"
 	d := testDB(t)
@@ -447,6 +514,8 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 		sessions [2]string
 	}{
 		{7, [2]string{"", ""}},
+		{8, [2]string{"", ""}},
+		{9, [2]string{"", ""}},
 		{export.ReportingSessionSchemaVersion, [2]string{imported, "codex-cloud:thread-1"}},
 	} {
 		digests, err := d.ExportReportingDigest(ctx, ReportingDigestExportOptions{
@@ -484,7 +553,7 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 				require.Len(t, accountCells, 1)
 				assert.Equal(t, cells[0].Usage, accountCells[0].Usage)
 				if tc.schema == export.ReportingSessionSchemaVersion {
-					assert.Equal(t, cells[0].SessionID, accountCells[0].SessionID)
+					assert.Equal(t, "codex-cloud:thread-1", accountCells[0].SessionID)
 				} else {
 					assert.Empty(t, accountCells[0].SessionID)
 				}
