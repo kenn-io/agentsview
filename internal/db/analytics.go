@@ -3109,9 +3109,11 @@ func ToolsDatePeriods(f AnalyticsFilter) []ToolsDatePeriod {
 	return periods
 }
 
-const analyticsSkillMessageJoin = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id`
-const analyticsSkillRowIDsSQL = `SELECT rowid FROM tool_calls WHERE skill_name IS NOT NULL`
-const analyticsSkillReadAheadSQL = `SELECT tc.session_id, COALESCE(NULLIF(s.started_at, ''), s.created_at), s.agent, s.project, m.timestamp, m.model FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id` + analyticsSkillMessageJoin + ` WHERE tc.id = ?`
+const (
+	analyticsSkillMessageJoin  = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id`
+	analyticsSkillRowIDsSQL    = `SELECT rowid FROM tool_calls WHERE skill_name IS NOT NULL`
+	analyticsSkillReadAheadSQL = `SELECT tc.session_id, COALESCE(NULLIF(s.started_at, ''), s.created_at), s.agent, s.project, m.timestamp, m.model FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id` + analyticsSkillMessageJoin + ` WHERE tc.id = ?`
+)
 
 // GetAnalyticsTools returns tool usage analytics aggregated
 // from the tool_calls table.
