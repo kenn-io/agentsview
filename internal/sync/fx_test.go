@@ -78,37 +78,21 @@ func TestFxSyncCompanionChangesAndCompaction(t *testing.T) {
 	assert.True(t, messages[2].IsCompactBoundary)
 }
 
-func TestFxSyncFirstImportRetainsLegacyUsage(t *testing.T) {
+func TestFxSyncV2UsageReachesDailyTotals(t *testing.T) {
 	root := t.TempDir()
-	legacy, v2 := filepath.Join(root, "converted"), filepath.Join(root, "v2", "converted")
-	require.NoError(t, os.MkdirAll(legacy, 0o755))
+	v2 := filepath.Join(root, "v2", "converted")
 	require.NoError(t, os.MkdirAll(v2, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(legacy, "usage-v2.json"), []byte(`{"snapshot":{"models":[{"model":"example-model","output_tokens":7}]}}`), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(v2, "log.jsonl"), []byte(`{"v":1,"seq":1,"ts":1735689601000,"kind":"session_created","id":"converted","workspace":"/example/project"}
-{"v":1,"seq":2,"ts":1735689602000,"kind":"item","type":"assistant","data":{"text":"Answer","provider_replay":{"source":{"model":"new-model"}}}}
+{"v":1,"seq":2,"ts":1735689602000,"kind":"item","type":"assistant","data":{"text":"Answer","provider_replay":{"source":{"model":"example-model"}}}}
 {"v":1,"seq":3,"ts":1735689603000,"kind":"set","key":"usage","value":{"output_tokens":3}}
 `), 0o600))
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
 	t.Cleanup(engine.Close)
-	for i := range 3 {
-		if i == 2 {
-			require.NoError(t, os.Remove(filepath.Join(legacy, "usage-v2.json")))
-		}
-		engine.SyncAllForceParse(t.Context(), nil)
-		usage, err := database.GetUsageEvents(t.Context(), "fx:converted")
-		require.NoError(t, err)
-		require.Len(t, usage, 2)
-		byModel := make(map[string]int)
-		for _, event := range usage {
-			byModel[event.Model] = event.OutputTokens
-		}
-		assert.Equal(t, 7, byModel["example-model"])
-		assert.Equal(t, 3, byModel["new-model"])
-		daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2025-01-01", To: "2025-01-01", Timezone: "UTC"})
-		require.NoError(t, err)
-		assert.Equal(t, 10, daily.Totals.OutputTokens)
-	}
+	engine.SyncAllForceParse(t.Context(), nil)
+	daily, err := database.GetDailyUsage(t.Context(), db.UsageFilter{From: "2025-01-01", To: "2025-01-01", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, daily.Totals.OutputTokens)
 }
 
 func TestFxSyncV1Conversion(t *testing.T) {

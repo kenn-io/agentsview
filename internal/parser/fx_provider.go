@@ -178,9 +178,7 @@ func fxCompanionTranscript(path string) (string, bool) {
 	switch filepath.Base(path) {
 	case "tool-results":
 		return filepath.Join(dir, "events.jsonl"), true
-	case "usage-v2.json":
-		return filepath.Join(dir, "events.jsonl"), true
-	case "session.json":
+	case "session.json", "usage-v2.json":
 		return filepath.Join(dir, "events.jsonl"), true
 	case "owner.json":
 		if filepath.Base(dir) == "subagent" {
