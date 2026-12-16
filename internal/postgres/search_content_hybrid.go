@@ -197,7 +197,7 @@ func (s *Store) fetchHybridKeywordBatchPG(
 	if err != nil {
 		return nil, err
 	}
-	source, contentPred := keywordSource(op, contentPred)
+	source, contentPred := keywordSource(ctx, f, op, contentPred)
 	limitP := pb.add(k)
 	offsetP := pb.add(offset)
 

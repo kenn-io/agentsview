@@ -103,7 +103,6 @@ func (s *Store) cjkOperator(ctx context.Context, pattern string) (string, error)
 	if err != nil || !ready {
 		return "", err
 	}
-	trace.SpanFromContext(ctx).SetAttributes(attribute.String("search.index", "pgroonga"))
 	return " OPERATOR(" + ext + ".&@) ", nil
 }
 
@@ -157,8 +156,13 @@ func keywordCandidates(b *db.QueryBuilder, column string, words db.ContentWords,
 
 // Keep the PGroonga lookup outside the session loop. Otherwise a BitmapAnd
 // can repeat the same full-text scan for every session in scope.
-func keywordSource(op, predicate string) (string, string) {
-	if op == "" {
+func keywordSource(ctx context.Context, f db.ContentSearchFilter, op, predicate string) (string, string) {
+	if op == "" || !strings.Contains(predicate, op) {
+		return "messages", predicate
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("search.index", "pgroonga"))
+	// Leave scoped queries and Boolean expressions free to use other indexes.
+	if !cjkOperand.MatchString(strings.Trim(f.Pattern, `"`)) || db.ContentSearchHasSessionScope(f, db.PostgresQueryDialect()) {
 		return "messages", predicate
 	}
 	return "(SELECT * FROM messages m WHERE " + predicate + " OFFSET 0)", "TRUE"

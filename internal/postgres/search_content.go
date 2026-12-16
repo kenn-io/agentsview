@@ -206,7 +206,7 @@ func (s *Store) searchContentSubstringPG(
 				return db.ContentSearchPage{}, err
 			}
 		}
-		branch, err := pgMessagesBranch(f, escapedPat, pb, op)
+		branch, err := pgMessagesBranch(ctx, f, escapedPat, pb, op)
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
@@ -288,7 +288,7 @@ func (s *Store) searchContentSubstringPG(
 // pgMessagesBranch builds the messages source branch SQL.
 // Placeholders continue from pb's current position.
 func pgMessagesBranch(
-	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder, op string,
+	ctx context.Context, f db.ContentSearchFilter, escapedPat string, pb *paramBuilder, op string,
 ) (string, error) {
 	contentPred, err := pgContentSearchPredicate(
 		dialogueColumn, f, escapedPat, pb, op,
@@ -297,7 +297,7 @@ func pgMessagesBranch(
 		return "", err
 	}
 
-	source, contentPred := keywordSource(op, contentPred)
+	source, contentPred := keywordSource(ctx, f, op, contentPred)
 	sysPred := "TRUE"
 	if f.ExcludeSystem {
 		sysPred = "m.is_system = FALSE AND " +

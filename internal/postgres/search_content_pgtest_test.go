@@ -1510,7 +1510,7 @@ func TestPGKeywordIndexes(t *testing.T) {
 	ctx := t.Context()
 	pg := store.DB()
 	insertCSSession(t, store, "keywords", "project", "claude", "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
-	for i, body := range []string{"color correction", "discoloration", "数据库搜索 foo.bar", "東京都", "한국어검색 हिन्दीinvoice"} {
+	for i, body := range []string{"color correction", "discoloration", "数据库搜索 foo.bar xa検索by", "東京都", "한국어검색 हिन्दीinvoice"} {
 		insertCSMessage(t, store, "keywords", i, "user", body, "2026-05-01T10:00:00Z", false)
 	}
 	check := func(pattern string, ordinal int) {
@@ -1553,6 +1553,7 @@ func TestPGKeywordIndexes(t *testing.T) {
 		check("搜索", 2)
 		check("索", 2)
 		check(`"搜索" AND "o.b"`, 2)
+		check(`"a検索b"`, 2)
 		hits, err := store.fetchHybridKeywordBatchPG(ctx, db.ContentSearchFilter{
 			Mode: "hybrid", Pattern: `"搜索" NOT "absent"`,
 		}, db.ContentWords{}, false, 10, 0)
