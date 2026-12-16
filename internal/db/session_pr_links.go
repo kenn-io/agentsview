@@ -419,6 +419,11 @@ const (
 	prLinksBackfillScopeAll   = "all"
 	prLinksBackfillScopeTools = "tools"
 	prLinksBackfillBatchSize  = 256
+
+	// This versions derived links independently of provider parser output.
+	// Increment it to queue a refresh from retained prompts and tool calls.
+	prLinksDerivationVersionKey = "pr_links_derivation_version"
+	prLinksDerivationVersion    = 1
 )
 
 func formatPRLinksBackfillState(scope, cursor string) string {
@@ -457,6 +462,11 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 	version, _, err := readUserVersion(ctx, tx)
 	if err != nil {
 		return err
+	}
+	if !db.usageOnlyStorage() {
+		if err := queueRetainedPRLinkBackfillTx(ctx, tx); err != nil {
+			return err
+		}
 	}
 	needPushLinks := version < 195 && !db.ArchiveContent().OmitsToolContent()
 	needToolPRLinks := version < toolPRLinksDataVersion
@@ -522,6 +532,38 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 	}
 	if err != nil {
 		return fmt.Errorf("queueing PR link backfill: %w", err)
+	}
+	return nil
+}
+
+// Queue the new derivation and record its version in the same transaction.
+// Restart the old cursor, whose earlier batches used the old derivation, but
+// leave the new cursor alone on subsequent opens.
+func queueRetainedPRLinkBackfillTx(ctx context.Context, tx *sql.Tx) error {
+	result, err := tx.ExecContext(ctx,
+		`INSERT INTO stats(key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value
+		 WHERE stats.value < excluded.value`,
+		prLinksDerivationVersionKey, prLinksDerivationVersion,
+	)
+	if err != nil {
+		return fmt.Errorf("recording PR link derivation version: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("checking PR link derivation version: %w", err)
+	}
+	if changed == 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO stats(key, value)
+		 SELECT ?, ? WHERE EXISTS(SELECT 1 FROM sessions)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		prLinksBackfillStateKey, formatPRLinksBackfillState(prLinksBackfillScopeAll, ""),
+	)
+	if err != nil {
+		return fmt.Errorf("queueing retained PR link backfill: %w", err)
 	}
 	return nil
 }
