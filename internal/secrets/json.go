@@ -43,7 +43,7 @@ func RedactJSON(text string) string {
 			continue
 		}
 		value := tok.String()
-		masked := redactJSONString(value)
+		masked := RedactJSONString(value)
 		if masked == value {
 			continue
 		}
@@ -64,7 +64,10 @@ func RedactJSON(text string) string {
 	return string(append(out, text[copied:]...))
 }
 
-func redactJSONString(value string) string {
+// RedactJSONString masks one decoded JSON string value. A value that itself
+// holds a JSON object or array is masked as JSON, so escapes left after the
+// first decode cannot hide a key.
+func RedactJSONString(value string) string {
 	trimmed := strings.TrimSpace(value)
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 		return RedactJSON(value)
