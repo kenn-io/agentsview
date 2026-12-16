@@ -157,14 +157,15 @@ evidence; they do not establish whether a tool helped the task.
 
 A harness can store its own text as a user message. The Claude and Codex
 parsers, and the providers that share them, mark a message `harness_message`
-when its first line opens a Codex stop-hook reply (`<hook_prompt
-hook_run_id="stop:`), a T3 Code sender note (`[T3 Code: ... not the user.]`), a
-T3 delegated-task report (`Delegated task node:delegated-task:`), or a T3 Code
-pull-request watch notice. Only the opening line counts, read unchanged: a
-leading space, BOM, or `Context handoff` prefix keeps a message typed, as does a
-quoted marker later in a prompt. Only the Activity chart skips marked messages;
-transcripts, search, and session counts keep them. Commands and skills an agent
-sends through T3 Code carry no header and count as typed.
+when its first line opens a Codex stop-hook reply
+(`<hook_prompt hook_run_id="stop:`), a T3 Code sender note
+(`[T3 Code: ... not the user.]`), a T3 delegated-task report
+(`Delegated task node:delegated-task:`), or a T3 Code pull-request watch notice.
+Only the opening line counts, read unchanged: a leading space, BOM, or
+`Context handoff` prefix keeps a message typed, as does a quoted marker later in
+a prompt. Only the Activity chart skips marked messages; transcripts, search,
+and session counts keep them. Commands and skills an agent sends through T3 Code
+carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
@@ -702,14 +703,13 @@ fixtures retain this field; missing identities remain source-local.
   Claude Code 2.1.341 and 2.1.345 write `planContent` when a user accepts a
   plan and clears context (local transcripts, `no-public-source`). The parser
   records `source_subtype` `accepted_plan`; built-in automation patterns are
-  skipped, and user rules apply.
-  Reverified 2026-07-31 against the transcript shape reported in
-  [#1265](https://github.com/kenn-io/agentsview/pull/1265): the extension can
-  also prepend one `ide_opened_file`/`ide_selection` wrapper directly onto a
-  real operator prompt inside a single `user` record (envelope first, prompt
-  text after the closing tag, one shared `uuid` for the whole record); the
-  parser splits these into a hidden system-metadata message plus the visible
-  prompt. Reverified 2026-08-09 against controlled
+  skipped, and user rules apply. Reverified 2026-07-31 against the transcript
+  shape reported in [#1265](https://github.com/kenn-io/agentsview/pull/1265):
+  the extension can also prepend one `ide_opened_file`/`ide_selection` wrapper
+  directly onto a real operator prompt inside a single `user` record (envelope
+  first, prompt text after the closing tag, one shared `uuid` for the whole
+  record); the parser splits these into a hidden system-metadata message plus
+  the visible prompt. Reverified 2026-08-09 against controlled
   `--resume <session> --fork-session` reproductions and inspection of the
   Claude Code 2.1.226 bundle
   ([#1370](https://github.com/kenn-io/agentsview/issues/1370)): the background
@@ -746,38 +746,37 @@ fixtures retain this field; missing identities remain source-local.
   attachment: only uuid-bearing chain entries are replayed into the fork;
   uuid-less records (queued commands, queue-operations, ai-title, mode) never
   appear in the replay region, so every uuid-less line in a fork transcript is
-  the fork's own. Reverified
-  2026-08-09 by forking a fully bg-marked transcript with a plain non-bg
-  `--fork-session` process: every replayed line in the new transcript carries
-  no `sessionKind` — the writer re-stamps the current process's kind on each
-  persisted line, overwriting the copied value, so the bg marker reflects the
-  forking process and cannot be inherited through replayed entries. Evidence
-  remains `no-public-source`. Reverified 2026-09-10 against local parser
-  fixtures: equal-length replay candidates with the same background flag leave
-  lineage unresolved when their complete UUID sets differ. Identical sets
-  elect the smallest stem, retaining one copy across three background
-  transcripts. An interactive original still wins a tie with a background
-  sibling. Reverified 2026-09-11 against the local lineage fixtures: replacing
-  the background marker or root UUID in a same-size transcript updates the
-  parsed lineage after its file-change timestamp advances, even when its
-  modification time is restored. Also reverified 2026-09-11 with same-size
-  sibling rewrites that restore mtime: filesystem ctime can also remain
-  unchanged. Cached head metadata therefore requires a bounded leading-byte
-  digest check before reusing the root UUID or background stamp. Full parsing
-  retains the verified parent and trims only the replayed prefix; no provider
-  format changed. Reverified 2026-08-16 with Claude Code 2.1.233 using a
-  controlled `claude -p --session-id <uuid>` probe under an isolated
-  `CLAUDE_CONFIG_DIR`. Before the deliberately bounded probe was terminated
-  during its API retry, Claude had created the exact UUID transcript under
-  `projects/<sanitized-cwd>/`. A working directory containing spaces, `.`, `_`,
-  `@`, and separators confirmed that the producer preserves ASCII letters,
-  digits, and `-` and replaces every other character with `-`. The transcript
-  existed before process exit, so an interrupted wrapper can retain exact
-  recovery evidence. One-shot capture copies the exact root and bounded
-  subagent tree after an unchanged-file interval, requires every persisted
-  child reference to have a captured transcript, and includes every captured
-  subagent file even when interruption prevented its link record from being
-  flushed. Parser termination remains separate assurance; an interrupted
+  the fork's own. Reverified 2026-08-09 by forking a fully bg-marked transcript
+  with a plain non-bg `--fork-session` process: every replayed line in the new
+  transcript carries no `sessionKind` — the writer re-stamps the current
+  process's kind on each persisted line, overwriting the copied value, so the
+  bg marker reflects the forking process and cannot be inherited through
+  replayed entries. Evidence remains `no-public-source`. Reverified 2026-09-10
+  against local parser fixtures: equal-length replay candidates with the same
+  background flag leave lineage unresolved when their complete UUID sets
+  differ. Identical sets elect the smallest stem, retaining one copy across
+  three background transcripts. An interactive original still wins a tie with
+  a background sibling. Reverified 2026-09-11 against the local lineage
+  fixtures: replacing the background marker or root UUID in a same-size
+  transcript updates the parsed lineage after its file-change timestamp
+  advances, even when its modification time is restored. Also reverified
+  2026-09-11 with same-size sibling rewrites that restore mtime: filesystem
+  ctime can also remain unchanged. Cached head metadata therefore requires a
+  bounded leading-byte digest check before reusing the root UUID or background
+  stamp. Full parsing retains the verified parent and trims only the replayed
+  prefix; no provider format changed. Reverified 2026-08-16 with Claude Code
+  2.1.233 using a controlled `claude -p --session-id <uuid>` probe under an
+  isolated `CLAUDE_CONFIG_DIR`. Before the deliberately bounded probe was
+  terminated during its API retry, Claude had created the exact UUID
+  transcript under `projects/<sanitized-cwd>/`. A working directory containing
+  spaces, `.`, `_`, `@`, and separators confirmed that the producer preserves
+  ASCII letters, digits, and `-` and replaces every other character with `-`.
+  The transcript existed before process exit, so an interrupted wrapper can
+  retain exact recovery evidence. One-shot capture copies the exact root and
+  bounded subagent tree after an unchanged-file interval, requires every
+  persisted child reference to have a captured transcript, and includes every
+  captured subagent file even when interruption prevented its link record from
+  being flushed. Parser termination remains separate assurance; an interrupted
   transcript can still contain usable token records. Because an unparseable
   middle record may hide usage, one-shot capture marks assurance partial when
   any included session reports parser-malformed lines. One-shot correlation
@@ -820,11 +819,11 @@ fixtures retain this field; missing identities remain source-local.
   recognizes the anchored layout and attributes it to `REPO`. Evidence remains
   `no-public-source`.
 
-  The launcher replaces the fork source as the parent, so a launched fork keeps
-  its source in `forked_from_session_id`. Reverified 2026-12-10 with Claude
-  Code 2.1.345: a launched fork records its `fork` entry before its
-  `subprocess` entry, and a fresh process that the fork launches records only
-  its own `subprocess` entry.
+    The launcher replaces the fork source as the parent, so a launched fork keeps
+    its source in `forked_from_session_id`. Reverified 2026-12-10 with Claude
+    Code 2.1.345: a launched fork records its `fork` entry before its
+    `subprocess` entry, and a fresh process that the fork launches records only
+    its own `subprocess` entry.
 
 ## OpenClaude (`openclaude`)
 
@@ -1326,19 +1325,22 @@ fixtures retain this field; missing identities remain source-local.
   configured roots: dated layouts before flat archives, then plain files, then
   the lexically smaller path. A compressed-only local event checks the known
   rollout filename in the dated and flat layouts across roots, without
-  scanning directories by UUID. Reconciliation checks its selected path and
-  plain sibling directly. Quick sync prefers the newest modification time
-  before applying that ranking. Cross-root ranking is AgentsView's import
-  policy; a file suffix alone does not establish recency between independently
-  imported stores. Full parses and replay-parent reads stream decoded bytes
-  through an `io.Reader` without a temporary decompressed copy. Compressed
-  rollouts are parsed in full, without resumable checkpoints or decoded-byte
-  offsets. Local scheduling and S3 imports after download read the frame's
-  declared decoded size without a decoding pass. Frames without a declared
-  size use scratch staging and reserve the full parse memory budget. Stored
-  fingerprints retain the original compressed file's size, modification time,
-  identity and hash. A decoding error prevents partial results from replacing
-  the archive.
+  scanning directories by UUID. Because compression removes the plain file
+  after AgentsView may have recorded it, reconciliation, watcher events,
+  stored-source lookups, fingerprinting and parsing check the selected path's
+  other form directly: a plain path follows its `.zst` sibling when only that
+  exists, and a compressed path follows a restored plain file. Quick sync
+  prefers the newest modification time before applying that ranking.
+  Cross-root ranking is AgentsView's import policy; a file suffix alone does
+  not establish recency between independently imported stores. Full parses and
+  replay-parent reads stream decoded bytes through an `io.Reader` without a
+  temporary decompressed copy. Compressed rollouts are parsed in full, without
+  resumable checkpoints or decoded-byte offsets. Local scheduling and S3
+  imports after download read the frame's declared decoded size without a
+  decoding pass. Frames without a declared size use scratch staging and
+  reserve the full parse memory budget. Stored fingerprints retain the
+  original compressed file's size, modification time, identity and hash. A
+  decoding error prevents partial results from replacing the archive.
 
 - **Revert rollouts (checked 2026-09-29 at rust-v0.154.0):** Only
   `thread/revert` writes a rollout named
@@ -6417,9 +6419,9 @@ schemas keep their existing ordering behavior.
   (`nativeThreadRef.driver` and `nativeId`). Observed drivers on disk are
   `claudeAgent`, `codex`, and `antigravity`. The 0.1.14 binary also names
   `kiro`, `cursor`, `grok`, `muse`, `opencode`, `pi`, `acpRegistry`,
-  `openaiCompatible`, `fx`, and `remote` drivers;
-  `parser.T3SessionID` maps every driver that has an AgentsView agent and
-  leaves `acpRegistry`, `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
+  `openaiCompatible`, `fx`, and `remote` drivers; `parser.T3SessionID` maps
+  every driver that has an AgentsView agent and leaves `acpRegistry`,
+  `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
   of the `kiro`, `cursor`, `grok`, `muse`, `opencode`, and `pi` drivers is
   unverified against recorded data. Evidence remains `no-public-source`.
 
@@ -7444,12 +7446,12 @@ schemas keep their existing ordering behavior.
   `b9ca60d0102cf84cea061456c41206f66149b311`. Reverified 2026-10-13. Fixtures
   were captured with fx v0.0.13. Shell result `output_delta` reverified
   2026-11-02 against
-  `internal/parser/testdata/fx/parent-session/events.jsonl`. File-tool
-  outcomes and completeness reverified against that capture: the frame
-  records `status`, `completeness`, `provider_native`, `stored_bytes`, and
+  `internal/parser/testdata/fx/parent-session/events.jsonl`. File-tool outcomes
+  and completeness reverified against that capture: the frame records
+  `status`, `completeness`, `provider_native`, `stored_bytes`, and
   `output_bytes` independently of the preview text. The retry fixture in
-  `internal/parser/testdata/fx-retry` pairs those captured result shapes
-  with controlled missing, failed, and clipped outcomes.
+  `internal/parser/testdata/fx-retry` pairs those captured result shapes with
+  controlled missing, failed, and clipped outcomes.
 - **Usage and cost:**
   [Session usage](https://github.com/vercel-labs/fx/blob/b9ca60d0102cf84cea061456c41206f66149b311/src/core/session/session_usage.zig)
   stores cumulative per-model totals in `usage-v2.json` under
@@ -7489,13 +7491,13 @@ schemas keep their existing ordering behavior.
   mismatched, duplicate-model, unsupported-version, or unreadable usage is
   skipped with a log while the transcript imports. Unreadable usage contributes
   a stable fingerprint marker so restoring access triggers a reparse. Tool
-  results and status attach to calls without separate transcript rows.
-  For Friction Log retry links, data version 222 marks the result source
-  only for local `read_file` and `edit_file` calls with a unique valid call
-  identity, valid JSON arguments, and a single matching explicit success or
-  failure. The complete nonempty text must fit in the recorded preview and
-  match both byte counts. Sidecar-only text, ambiguous events, and existing
-  unmarked results stay ineligible until a source reparse supplies evidence.
+  results and status attach to calls without separate transcript rows. For
+  Friction Log retry links, data version 222 marks the result source only for
+  local `read_file` and `edit_file` calls with a unique valid call identity,
+  valid JSON arguments, and a single matching explicit success or failure. The
+  complete nonempty text must fit in the recorded preview and match both byte
+  counts. Sidecar-only text, ambiguous events, and existing unmarked results
+  stay ineligible until a source reparse supplies evidence.
 
 ## Muse Code (`muse`)
 

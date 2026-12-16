@@ -451,3 +451,54 @@ func TestCodexCompressedChangedPathFindsDatedPlainByFilename(t *testing.T) {
 	require.Len(t, sources, 1)
 	assert.Equal(t, plain, sources[0].DisplayPath)
 }
+
+func TestCodexPlainPathAfterCompression(t *testing.T) {
+	root := t.TempDir()
+	name := compressedDayPrefix + compressedThreadA + ".jsonl"
+	content := codexRolloutContent(compressedThreadA, "rollover")
+	plain := writeFileIn(t, codexDayDir(root), name, []byte(content))
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	request := ChangedPathRequest{Path: plain, EventKind: "remove"}
+	before, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: plain, EventKind: "write"})
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+
+	compressed := writeFileIn(t, codexDayDir(root), name+".zst", zstdCompress(t, []byte(content)))
+	require.NoError(t, os.Remove(plain))
+	resolver := provider.(ReconciliationSourceResolver)
+	source, found, err := resolver.SourceForReconciliation(t.Context(), plain, "codex:"+compressedThreadA)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, compressed, source.DisplayPath)
+	changed, err := provider.SourcesForChangedPath(t.Context(), request)
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, compressed, changed[0].DisplayPath)
+	raw, err := RawCaptureSourcesForChangedPath(t.Context(), provider, request)
+	require.NoError(t, err)
+	require.Len(t, raw, 1)
+	assert.Equal(t, compressed, raw[0].DisplayPath)
+	stored, found, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: plain, PreferStoredSource: true})
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, compressed, stored.DisplayPath)
+
+	fingerprint, err := provider.Fingerprint(t.Context(), before[0])
+	require.NoError(t, err)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: before[0], Fingerprint: fingerprint})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	result := outcome.Results[0].Result
+	assert.Equal(t, compressed, result.Session.File.Path)
+	assert.Equal(t, 2, result.Session.MessageCount)
+
+	require.NoError(t, os.Remove(compressed))
+	_, found, err = resolver.SourceForReconciliation(t.Context(), plain, "codex:"+compressedThreadA)
+	require.NoError(t, err)
+	assert.False(t, found)
+	changed, err = provider.SourcesForChangedPath(t.Context(), request)
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, plain, changed[0].DisplayPath)
+}
