@@ -1175,54 +1175,8 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
-  it.each(["missing", "pending", "failed"])(
-    "handles Codex Desktop when openers are %s",
-    async (state) => {
-      if (state === "pending")
-        openersService.getApiV1Openers.mockReturnValue(new Promise(() => {}));
-      if (state === "failed")
-        openersService.getApiV1Openers.mockRejectedValue(new Error("offline"));
-      const component = mount(SessionBreadcrumb, {
-        target: document.body,
-        props: {
-          session: makeSession("codex", { id: "codex:terminal-session-123" }),
-          onBack: () => {},
-        },
-      });
-      await flushPromises();
-      document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
-      await tick();
-      const link = document.querySelector<HTMLAnchorElement>('[data-testid="codex-desktop-link"]');
-      expect(link).toBeNull();
-      expect(document.querySelector(".open-menu")?.textContent).toContain("Copy command");
-      await unmount(component);
-    },
-  );
-
-  it("hides the previous desktop result while a new availability read is pending", async () => {
-    const desktop = { id: "codex-desktop", name: "Codex Desktop", kind: "action", bin: "" };
-    openersService.getApiV1Openers.mockResolvedValue({ openers: [desktop] });
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: { session: makeSession("codex", { id: "codex:terminal-session-123" }), onBack: () => {} },
-    });
-    await flushPromises();
-    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
-    await flushPromises();
-    expect(document.querySelector('[data-testid="codex-desktop-link"]')).not.toBeNull();
-    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
-    const pending = deferred<{ openers: typeof desktop[] }>();
-    openersService.getApiV1Openers.mockReturnValueOnce(pending.promise);
-    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
-    await tick();
-    expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
-    pending.resolve({ openers: [desktop] });
-    await flushPromises();
-    expect(document.querySelector('[data-testid="codex-desktop-link"]')).not.toBeNull();
-    await unmount(component);
-  });
-
   it("refreshes desktop availability when the menu opens", async () => {
+    const desktop = { id: "codex-desktop", name: "Codex Desktop", kind: "action", bin: "" };
     openersService.getApiV1Openers.mockRejectedValueOnce(new Error("offline"));
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -1232,17 +1186,20 @@ describe("SessionBreadcrumb", () => {
       },
     });
     await flushPromises();
+    expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
 
-    openersService.getApiV1Openers.mockResolvedValue({
-      openers: [{ id: "codex-desktop", name: "Codex Desktop", kind: "action", bin: "" }],
-    });
-    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    openersService.getApiV1Openers.mockResolvedValue({ openers: [desktop] });
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
     await flushPromises();
     expect(document.querySelector('[data-testid="codex-desktop-link"]')).not.toBeNull();
 
-    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
-    openersService.getApiV1Openers.mockResolvedValue({ openers: [] });
-    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+    const pending = deferred<{ openers: typeof desktop[] }>();
+    openersService.getApiV1Openers.mockReturnValueOnce(pending.promise);
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+    await tick();
+    expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
+    pending.resolve({ openers: [] });
     await flushPromises();
     expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
     await unmount(component);

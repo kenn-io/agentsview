@@ -167,6 +167,7 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	}
 	require.NotNil(t, explorer, "Explorer should be found under SystemRoot")
 	assert.Equal(t, "files", explorer.Kind)
+	assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
 }
 
 func TestFindOpenersMacEditorBundles(t *testing.T) {
@@ -314,6 +315,15 @@ func TestCodexDesktopApp(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test fixture uses a POSIX executable script")
 	}
+	openerCacheMu.Lock()
+	previous, previousTime := openerCache, openerCacheAt
+	openerCache, openerCacheAt = nil, time.Time{}
+	openerCacheMu.Unlock()
+	t.Cleanup(func() {
+		openerCacheMu.Lock()
+		openerCache, openerCacheAt = previous, previousTime
+		openerCacheMu.Unlock()
+	})
 	root := t.TempDir()
 	osascriptPath = filepath.Join(root, "osascript")
 	t.Cleanup(func() { osascriptPath = "/usr/bin/osascript" })
@@ -321,8 +331,21 @@ func TestCodexDesktopApp(t *testing.T) {
 	script := "#!/bin/sh\n[ \"$1\" = '-e' ] && [ \"$2\" = 'POSIX path of (path to application id \"com.openai.codex\")' ] || exit 1\nprintf '%s\\n' '" + app + "'\n"
 	require.NoError(t, os.WriteFile(osascriptPath, []byte(script), 0o755))
 	assert.Empty(t, codexDesktopApp())
+	if runtime.GOOS == "darwin" {
+		for _, opener := range detectOpeners() {
+			assert.NotEqual(t, "codex-desktop", opener.ID)
+		}
+		openerCacheMu.Lock()
+		openerCache, openerCacheAt = nil, time.Time{}
+		openerCacheMu.Unlock()
+	} else {
+		assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
+	}
 	require.NoError(t, os.MkdirAll(app, 0o755))
 	assert.Equal(t, app, codexDesktopApp())
+	if runtime.GOOS == "darwin" {
+		assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action", Bin: app})
+	}
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {

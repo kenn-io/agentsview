@@ -1960,14 +1960,6 @@ func TestListOpeners(t *testing.T) {
 	// The response should always be an array (possibly empty),
 	// never null.
 	assert.NotNil(t, resp.Openers, "openers should be [] not null")
-	if runtime.GOOS != "darwin" {
-		assert.Contains(t, resp.Openers, struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-			Kind string `json:"kind"`
-			Bin  string `json:"bin"`
-		}{"codex-desktop", "Codex Desktop", "action", ""})
-	}
 }
 
 func TestGetTerminalConfig(t *testing.T) {
