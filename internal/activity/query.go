@@ -205,19 +205,19 @@ func parseCustomRange(input QueryInput) (time.Time, time.Time, error) {
 // expandPreset expands a day/week/month preset anchored at Date into UTC
 // bounds, walking calendar units in loc so DST shifts are reflected.
 func expandPreset(preset, date string, loc *time.Location) (time.Time, time.Time, error) {
-	d, err := time.ParseInLocation("2006-01-02", date, loc)
+	cal, err := time.Parse("2006-01-02", date)
 	if err != nil {
 		return time.Time{}, time.Time{}, fmt.Errorf("invalid date: %s", date)
 	}
 	switch preset {
 	case "day":
-		return d.UTC(), d.AddDate(0, 0, 1).UTC(), nil
+		return localDayStart(cal, loc).UTC(), localDayStart(cal.AddDate(0, 0, 1), loc).UTC(), nil
 	case "week":
-		monday := d.AddDate(0, 0, -isoMondayOffset(d.Weekday()))
-		return monday.UTC(), monday.AddDate(0, 0, 7).UTC(), nil
+		monday := cal.AddDate(0, 0, -isoMondayOffset(cal.Weekday()))
+		return localDayStart(monday, loc).UTC(), localDayStart(monday.AddDate(0, 0, 7), loc).UTC(), nil
 	case "month":
-		first := time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, loc)
-		return first.UTC(), first.AddDate(0, 1, 0).UTC(), nil
+		first := time.Date(cal.Year(), cal.Month(), 1, 0, 0, 0, 0, time.UTC)
+		return localDayStart(first, loc).UTC(), localDayStart(first.AddDate(0, 1, 0), loc).UTC(), nil
 	default:
 		return time.Time{}, time.Time{}, fmt.Errorf("invalid preset: %s", preset)
 	}
@@ -302,29 +302,52 @@ func calendarBuckets(start, end time.Time, loc *time.Location, stepDays int) []B
 	if !start.Before(end) {
 		return nil
 	}
-	local := localMidnight(start, loc)
+	l := start.In(loc)
+	day := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, time.UTC)
 	if stepDays == 7 {
-		local = local.AddDate(0, 0, -isoMondayOffset(local.Weekday()))
+		day = day.AddDate(0, 0, -isoMondayOffset(day.Weekday()))
 	}
+	cur := localDayStart(day, loc).UTC()
 	var out []BucketWindow
 	for {
-		next := local.AddDate(0, 0, stepDays)
-		bStart := maxTime(local.UTC(), start)
-		bEnd := minTime(next.UTC(), end)
+		nextDay := day.AddDate(0, 0, stepDays)
+		next := localDayStart(nextDay, loc).UTC()
+		bStart := maxTime(cur, start)
+		bEnd := minTime(next, end)
 		if bEnd.After(bStart) {
 			out = append(out, BucketWindow{Start: bStart, End: bEnd})
 		}
-		if !next.UTC().Before(end) {
+		if !next.Before(end) {
 			break
 		}
-		local = next
+		day = nextDay
+		cur = next
 	}
 	return out
 }
 
-// localMidnight returns the local 00:00 wall time on the calendar day that
-// contains t in loc.
-func localMidnight(t time.Time, loc *time.Location) time.Time {
-	l := t.In(loc)
-	return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
+// localDayStart returns the earliest instant whose local calendar date in loc
+// is at or after the UTC calendar date day. A skipped midnight resolves to the
+// transition instant where day begins; a repeated midnight resolves to its
+// first occurrence; a skipped calendar date resolves to the start of the
+// following date.
+func localDayStart(day time.Time, loc *time.Location) time.Time {
+	if loc == time.UTC {
+		return day
+	}
+	// Walk offset intervals in chronological order so gaps and repeated
+	// midnights resolve to the earliest valid instant. Two days cover all IANA
+	// UTC offsets.
+	for cursor := day.Add(-48 * time.Hour).In(loc); ; {
+		_, offset := cursor.Zone()
+		_, end := cursor.ZoneBounds()
+		candidate := day.Add(-time.Duration(offset) * time.Second).In(loc)
+		if candidate.Before(cursor) {
+			candidate = cursor
+		}
+		if end.IsZero() || candidate.Before(end) || !end.After(cursor) {
+			return candidate
+		}
+		cursor = end
+	}
 }
