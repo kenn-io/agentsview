@@ -7447,8 +7447,7 @@ schemas keep their existing ordering behavior.
   `turn_end` and `interrupted` to `interruption`. Session creation and settings
   supply workspace, title, and parent links. `$blob` payloads and result
   artifact hashes name files in `blobs/`; converted handles resolve through
-  the `moved_files` map, which can follow the result lines. Readers use the
-  same regular-file checks and size cap as legacy results. Missing bodies
+  the `moved_files` map, which can follow the result lines. Missing bodies
   retain previews or skip blob-only items. V2 takes precedence over a legacy
   source with the same ID. Finished items in open turns remain visible, and
   superseded turns are rolled back. Running placeholders are ignored.
@@ -7460,9 +7459,8 @@ schemas keep their existing ordering behavior.
   The reader also preserves the legacy sibling folder's
   `usage-v2.json` as separate historical usage when present, including its model and cost. fx 0.0.15 writes no usage settings.
   Copy-format `turn_continued` markers replace the previous turn; `extends`
-  continuations append only new contents. Legacy usage files participate in
-  fingerprints and change notifications. Blobs precede
-  their referring lines, so log fingerprints cover changes. Reverified
+  continuations append only new contents. Legacy usage files and blobs
+  participate in fingerprints and change notifications. Reverified
   against tag v0.0.15 on 2026-12-16. Usage and continuation markers verified
   against [v0.0.20](https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/session/session_adapter.zig).
 - **Evidence:** `source`.
