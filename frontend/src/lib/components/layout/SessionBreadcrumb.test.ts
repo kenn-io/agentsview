@@ -1193,8 +1193,7 @@ describe("SessionBreadcrumb", () => {
       document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
       await tick();
       const link = document.querySelector<HTMLAnchorElement>('[data-testid="codex-desktop-link"]');
-      if (state === "missing") expect(link).toBeNull();
-      else expect(link?.getAttribute("href")).toBe("codex://threads/terminal-session-123");
+      expect(link).toBeNull();
       expect(document.querySelector(".open-menu")?.textContent).toContain("Copy command");
       await unmount(component);
     },

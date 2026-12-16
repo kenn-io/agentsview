@@ -1112,6 +1112,9 @@ func (s *Server) humaOpenSession(
 		return nil, apiError(http.StatusBadRequest,
 			fmt.Sprintf("opener %q not found", in.Body.OpenerID))
 	}
+	if opener.Kind == "action" {
+		return nil, apiError(http.StatusBadRequest, "opener does not open a directory")
+	}
 	if err := launchOpener(ctx, *opener, projectDir); err != nil {
 		return nil, apiError(http.StatusInternalServerError, "failed to launch")
 	}

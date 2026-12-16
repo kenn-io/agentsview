@@ -1960,6 +1960,29 @@ func TestListOpeners(t *testing.T) {
 	// The response should always be an array (possibly empty),
 	// never null.
 	assert.NotNil(t, resp.Openers, "openers should be [] not null")
+	if runtime.GOOS != "darwin" {
+		assert.Contains(t, resp.Openers, struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+			Bin  string `json:"bin"`
+		}{"codex-desktop", "Codex Desktop", "action", ""})
+	}
+}
+
+func TestOpenSessionRejectsActionOpener(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("Codex Desktop availability depends on the installed app")
+	}
+	te := setup(t)
+	dir := t.TempDir()
+	te.seedSession(t, "codex-action", "project", 1, func(s *db.Session) {
+		s.Agent = "codex"
+		s.Cwd = dir
+	})
+	w := te.post(t, "/api/v1/sessions/codex-action/open", `{"opener_id":"codex-desktop"}`)
+	assertStatus(t, w, http.StatusBadRequest)
+	assert.Contains(t, w.Body.String(), "opener does not open a directory")
 }
 
 func TestGetTerminalConfig(t *testing.T) {

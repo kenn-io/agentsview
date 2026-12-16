@@ -32,8 +32,8 @@ try {
     const menu = page.locator(".open-menu");
     await expect(menu).toBeVisible();
     const link = menu.getByTestId("codex-desktop-link");
-    if (state === "missing") {
-      await page.screenshot({ path: `${shots}/menu.png` });
+    if (state !== "installed") {
+      if (state === "missing") await page.screenshot({ path: `${shots}/menu.png` });
       await expect(link).toHaveCount(0);
       await expect(menu.getByRole("button", { name: "Copy command", exact: true })).toBeVisible();
     } else {

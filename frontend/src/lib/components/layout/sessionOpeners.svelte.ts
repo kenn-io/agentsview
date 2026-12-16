@@ -40,7 +40,6 @@ function resumeFallbackFailure(agent: string): string {
 export class SessionOpeners {
   menuOpen = $state(false);
   openers: Opener[] = $state([]);
-  openersLoaded = $state(false);
   feedback = $state("");
   feedbackKind = $state<"success" | "error">("success");
   sessionDir = $state<string | null>(null);
@@ -72,7 +71,7 @@ export class SessionOpeners {
   );
 
   readonly codexLink = $derived(
-    this.session && (!this.openersLoaded || this.openers.some((o) => o.id === "codex-desktop"))
+    this.session && this.openers.some((o) => o.id === "codex-desktop")
       ? codexDesktopLink(this.session.agent, this.session.id)
       : null,
   );
@@ -111,7 +110,6 @@ export class SessionOpeners {
       .then((res) => {
         if (!this.openersRead.isCurrent(signal)) return;
         this.openers = res.openers;
-        this.openersLoaded = true;
       })
       .catch((e) => {
         if (!isAbortError(e)) this.openers = [];
