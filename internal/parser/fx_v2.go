@@ -148,7 +148,8 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	var usage jsontext.Value
 	cert := newFxCertifier()
 	mark, certMark := 0, 0
-	var last ParsedMessage
+	var last, previousLast ParsedMessage
+	previousMark, previousCertMark := 0, 0
 	stale, created := false, false
 	fullOutput := func(result *fxToolResult, previewLen int) (string, bool) {
 		hash := fxV2ArtifactHash(result.ArtifactRef, moved)
@@ -182,6 +183,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 				usage = append(usage[:0], frame.Value...)
 			}
 		case "turn_started":
+			previousMark, previousCertMark, previousLast = mark, certMark, last
 			mark, certMark, stale = len(messages), cert.mark(), false
 			// Tool calls can attach to an assistant from the previous turn. Save its
 			// slices as well as its fields so appends cannot overwrite the snapshot.
@@ -190,6 +192,19 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 				last.ToolCalls = append([]ParsedToolCall(nil), last.ToolCalls...)
 			}
 		case "item", "compacted":
+			if frame.Kind == "item" && frame.Type == "turn_continued" {
+				// Copy-format continuations replay the previous turn in full.
+				mark, certMark, last = previousMark, previousCertMark, previousLast
+				if gjson.GetBytes(fxV2Data(dir, frame.Data), "extends").Bool() {
+					return
+				}
+				messages = messages[:mark]
+				if mark > 0 {
+					messages[mark-1] = last
+				}
+				cert.rollback(certMark)
+				return
+			}
 			if frame.Kind == "item" && frame.Type == "superseded" {
 				messages = messages[:mark]
 				if mark > 0 {
@@ -240,14 +255,15 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
 	}
+	rawID := filepath.Base(dir)
+	session.UsageEvents = fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), rawID), rawID, session.ID, session.EndedAt, session.StartedAt)
 	if usage != nil {
 		var totals fxUsageModel
 		if json.Unmarshal(usage, &totals) == nil {
-			session.UsageEvents = []ParsedUsageEvent{fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))}
+			event := fxUsageEvent(&totals, session.ID, timeString(session.EndedAt, session.StartedAt))
+			event.DedupKey += "|v2"
+			session.UsageEvents = append(session.UsageEvents, event)
 		}
-	} else {
-		rawID := filepath.Base(dir)
-		session.UsageEvents = fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), rawID), rawID, session.ID, session.EndedAt, session.StartedAt)
 	}
 	session.TotalOutputTokens, session.HasTotalOutputTokens, _, _ = UsageEventTokenAggregate(session.UsageEvents)
 	return session, messages, nil

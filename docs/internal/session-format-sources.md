@@ -7432,10 +7432,11 @@ schemas keep their existing ordering behavior.
   fx replay, AgentsView does not validate CRC32C or sequence numbers, so
   valid hand-edited lines and sequence gaps are imported. fx 0.0.20 writes cumulative `set usage` totals; the newest value becomes
   one usage event dated at session end, using the legacy token mapping.
-  Without a usage setting, the reader uses the legacy sibling folder's
-  `usage-v2.json` when present. fx 0.0.15 writes no usage settings.
-  `turn_yielded` and `turn_continued` are unhandled; upgrade restarts can
-  duplicate messages when a continued turn repeats a yielded prompt. Blobs precede
+  The reader also preserves the legacy sibling folder's
+  `usage-v2.json` as separate historical usage when present, including its model and cost. fx 0.0.15 writes no usage settings.
+  Copy-format `turn_continued` markers replace the previous turn; `extends`
+  continuations append only new contents. Legacy usage files participate in
+  fingerprints and change notifications. Blobs precede
   their referring lines, so log fingerprints cover changes. Reverified
   against tag v0.0.15 on 2026-12-16. Usage and continuation markers verified
   against [v0.0.20](https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/session/session_adapter.zig).
