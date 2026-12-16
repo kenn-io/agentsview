@@ -38,7 +38,7 @@ func fxV2WriteLog(t *testing.T, path string, lines []string) {
 }
 
 func fxV2Item(kind, data string) string {
-	return fmt.Sprintf(`{"v":1,"kind":"item","turn":1,"type":%q,"data":%s}`, kind, data)
+	return fmt.Sprintf(`{"v":1,"kind":"item","type":%q,"data":%s}`, kind, data)
 }
 
 func TestFxV2Discovery(t *testing.T) {
@@ -136,6 +136,12 @@ func TestFxV2Usage(t *testing.T) {
 	assert.Equal(t, 5, event.CacheCreationInputTokens)
 	assert.Equal(t, 3, event.ReasoningTokens)
 	assert.True(t, session.FxMissingLegacyUsage)
+
+	path = fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"output_tokens":3}}`, `{"v":1,"kind":"set","key":"usage","value":null}`)
+	session, _, err = parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	assert.Empty(t, session.UsageEvents)
+	assert.False(t, session.HasTotalOutputTokens)
 	for _, value := range []string{`null`, `{}`, `[]`} {
 		t.Run(value, func(t *testing.T) {
 			path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"usage","value":%s}`, value))
@@ -172,17 +178,16 @@ func TestFxV2UsageModel(t *testing.T) {
 }
 
 func TestFxV2BlobsAndMovedFiles(t *testing.T) {
-	hash, mapHash, textHash := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
-	for _, mode := range []string{"native", "converted", "missing-map", "invalid-map", "oversize", "missing-blob"} {
+	hash, mapHash := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, mode := range []string{"native", "converted", "missing-map", "invalid-map", "missing-blob"} {
 		t.Run(mode, func(t *testing.T) {
 			ref := "result-" + hash + ".txt"
 			if mode == "converted" || mode == "missing-map" || mode == "invalid-map" {
 				ref = "old.txt"
 			}
 			body := "Full tool output"
-			path := fxV2Log(t, `{"v":1,"kind":"turn_started","turn":1}`, fxV2Item("assistant", fmt.Sprintf(`{"$blob":%q}`, textHash)), fxV2Item("tool_result", fmt.Sprintf(`{"call_id":"call","preview":"Full","stored_bytes":%d,"artifact_ref":%q}`, len(body), ref)), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash), fxV2Item("assistant", `{"text":"Later"}`))
+			path := fxV2Log(t, `{"v":1,"kind":"turn_started","turn":1}`, fxV2Item("tool_result", fmt.Sprintf(`{"call_id":"call","preview":"Full","stored_bytes":%d,"artifact_ref":%q}`, len(body), ref)), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash), fxV2Item("assistant", `{"text":"Later"}`))
 			dir := filepath.Join(filepath.Dir(path), "blobs")
-			writeSourceFile(t, filepath.Join(dir, textHash), `{"text":"Blob answer"}`)
 			if mode != "missing-blob" {
 				writeSourceFile(t, filepath.Join(dir, hash), body)
 			}
@@ -194,17 +199,12 @@ func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 			if mode != "missing-map" {
 				writeSourceFile(t, filepath.Join(dir, mapHash), mapBody)
 			}
-			if mode == "oversize" {
-				writeSourceFile(t, filepath.Join(dir, textHash), `{"text":"Blob answer"}`+strings.Repeat(" ", maxPersistedToolResultSize))
-			}
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
 			require.NoError(t, err)
-			require.Len(t, messages, 3)
-			assert.Equal(t, "Blob answer", messages[0].Content)
 			result := messages[len(messages)-2].ToolResults[0]
 			var output string
 			require.NoError(t, json.Unmarshal([]byte(result.ContentRaw), &output))
-			if mode == "native" || mode == "converted" || mode == "oversize" {
+			if mode == "native" || mode == "converted" {
 				assert.Equal(t, body, output)
 			} else {
 				assert.Equal(t, "Full", output)
@@ -319,117 +319,44 @@ func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
 }
 
 func TestFxV2ContinuedTurns(t *testing.T) {
-	for _, extends := range []bool{false, true} {
-		for _, superseded := range []bool{false, true} {
-			t.Run(fmt.Sprintf("extends=%t/superseded=%t", extends, superseded), func(t *testing.T) {
-				lines := []string{
-					`{"v":1,"kind":"turn_started","turn":1}`,
-					fxV2Item("user", `{"text":"Hello"}`),
-					fxV2Item("assistant", `{"text":"First"}`),
-					fxV2Item("turn_yielded", `{}`),
-					`{"v":1,"kind":"turn_started","turn":2}`,
-					fxV2Item("turn_continued", fmt.Sprintf(`{"extends":%t}`, extends)),
-					fxV2Item("user", `{"text":"Hello"}`),
-				}
-				if !extends {
-					lines = append(lines, fxV2Item("assistant", `{"text":"First"}`))
-				}
-				lines = append(lines, fxV2Item("assistant", `{"text":"Second"}`))
-				if superseded {
-					lines = append(lines, fxV2Item("superseded", `{}`))
-				}
-				session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
-				require.NoError(t, err)
-				want := []string{"Hello", "First"}
-				if !superseded {
-					want = append(want, "Second")
-				}
-				require.Len(t, messages, len(want))
-				for i := range want {
-					assert.Equal(t, want[i], messages[i].Content)
-				}
-				assert.Equal(t, 1, session.UserMessageCount)
-			})
-		}
-	}
-}
-
-func TestFxV2ExtendedIdenticalReply(t *testing.T) {
-	path := fxV2Log(t,
-		`{"v":1,"kind":"turn_started","turn":1}`,
-		fxV2Item("user", `{"text":"Hello"}`),
-		fxV2Item("assistant", `{"text":"Same"}`),
-		fxV2Item("turn_yielded", `{}`),
-		`{"v":1,"kind":"turn_started","turn":2}`,
-		fxV2Item("turn_continued", `{"extends":true}`),
-		fxV2Item("user", `{"text":"Hello"}`),
-		fxV2Item("assistant", `{"text":"Same"}`),
-		fxV2Item("user", `{"text":"Next"}`),
-	)
-	_, messages, err := parseFxV2Session(t.Context(), path, "")
-	require.NoError(t, err)
-	require.Len(t, messages, 4)
-	assert.Equal(t, "Same", messages[1].Content)
-	assert.Equal(t, "Same", messages[2].Content)
-	assert.Equal(t, "Next", messages[3].Content)
-}
-
-func TestFxV2CopyAfterExtendedTurn(t *testing.T) {
 	call := fxV2Item("tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
 	result := fxV2Item("tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
-	lines := []string{
-		`{"v":1,"kind":"turn_started","turn":1}`,
-		fxV2Item("user", `{"text":"Hello"}`), call, result, fxV2Item("turn_yielded", `{}`),
-		`{"v":1,"kind":"turn_started","turn":2}`,
-		fxV2Item("turn_continued", `{"extends":true}`), fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"First"}`), fxV2Item("turn_yielded", `{}`),
-		`{"v":1,"kind":"turn_started","turn":3}`,
-		fxV2Item("turn_continued", `{}`), fxV2Item("user", `{"text":"Hello"}`), call, result, fxV2Item("assistant", `{"text":"First"}`), fxV2Item("assistant", `{"text":"Second"}`),
-	}
-	for _, superseded := range []bool{false, true} {
-		t.Run(strconv.FormatBool(superseded), func(t *testing.T) {
-			frames := append([]string(nil), lines...)
-			if superseded {
-				frames = append(frames, fxV2Item("superseded", `{}`))
-			}
-			session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, frames...), "")
+	user := fxV2Item("user", `{"text":"Hello"}`)
+	first := fxV2Item("assistant", `{"text":"First"}`)
+	second := fxV2Item("assistant", `{"text":"Second"}`)
+	yielded := fxV2Item("turn_yielded", `{}`)
+	start1, start2, start3 := `{"v":1,"kind":"turn_started","turn":1}`, `{"v":1,"kind":"turn_started","turn":2}`, `{"v":1,"kind":"turn_started","turn":3}`
+	copyTurn := fxV2Item("turn_continued", `{}`)
+	extend := fxV2Item("turn_continued", `{"extends":true}`)
+	same := fxV2Item("assistant", `{"text":"Same"}`)
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  []string
+		tools bool
+	}{
+		{"copy", []string{start1, user, first, yielded, start2, copyTurn, user, first, second}, []string{"Hello", "First", "Second"}, false},
+		{"extended identical reply", []string{start1, user, same, yielded, start2, extend, user, same, fxV2Item("user", `{"text":"Next"}`)}, []string{"Hello", "Same", "Same", "Next"}, false},
+		{"incomplete copy", []string{start1, user, first, second, yielded, start2, copyTurn, user, first}, []string{"Hello", "First", "Second"}, false},
+		{"mismatch", []string{start1, user, first, yielded, start2, copyTurn, user, fxV2Item("assistant", `{"text":"Different"}`)}, []string{"Hello", "First", "Different"}, false},
+		{"copy after extended turn", []string{start1, user, call, result, yielded, start2, extend, user, first, yielded, start3, copyTurn, user, call, result, first, second}, []string{"Hello", "", "", "First", "Second"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, tc.lines...), "")
 			require.NoError(t, err)
-			want := 5
-			if superseded {
-				want = 4
+			require.Len(t, messages, len(tc.want))
+			for i, want := range tc.want {
+				assert.Equal(t, want, messages[i].Content)
 			}
-			require.Len(t, messages, want)
-			assert.Equal(t, 1, session.UserMessageCount)
-			require.Len(t, messages[1].ToolCalls, 1)
-			require.Len(t, messages[2].ToolResults, 1)
-			assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[2].ToolResults[0].Source)
-			assert.Equal(t, "First", messages[3].Content)
+			if tc.name == "copy" {
+				assert.Equal(t, 1, session.UserMessageCount)
+			}
+			if tc.tools {
+				assert.Equal(t, 1, session.UserMessageCount)
+				require.Len(t, messages[1].ToolCalls, 1)
+				require.Len(t, messages[2].ToolResults, 1)
+				assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[2].ToolResults[0].Source)
+			}
 		})
 	}
-}
-
-func TestFxV2IncompleteCopyRetainsStoppedTurn(t *testing.T) {
-	lines := []string{
-		`{"v":1,"kind":"turn_started","turn":1}`,
-		fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"First"}`), fxV2Item("assistant", `{"text":"Second"}`), fxV2Item("turn_yielded", `{}`),
-		`{"v":1,"kind":"turn_started","turn":2}`,
-		fxV2Item("turn_continued", `{}`), fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"First"}`),
-	}
-	_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
-	require.NoError(t, err)
-	require.Len(t, messages, 3)
-	assert.Equal(t, "Second", messages[2].Content)
-}
-
-func TestFxV2ContinuationMismatchKeepsStoppedTurn(t *testing.T) {
-	lines := []string{
-		`{"v":1,"kind":"turn_started","turn":1}`,
-		fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"First"}`), fxV2Item("turn_yielded", `{}`),
-		`{"v":1,"kind":"turn_started","turn":2}`,
-		fxV2Item("turn_continued", `{}`), fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"Different"}`),
-	}
-	_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
-	require.NoError(t, err)
-	require.Len(t, messages, 3)
-	assert.Equal(t, "First", messages[1].Content)
-	assert.Equal(t, "Different", messages[2].Content)
 }

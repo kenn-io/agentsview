@@ -47,7 +47,7 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 			}),
 			WithIncludePath(func(root, path string) bool {
 				if filepath.Dir(filepath.Dir(path)) == filepath.Join(root, "v2") {
-					return !strings.HasPrefix(filepath.Base(filepath.Dir(path)), ".") && fxSessionIDValid(filepath.Base(filepath.Dir(path))) && filepath.Base(path) == "log.jsonl"
+					return fxSessionIDValid(filepath.Base(filepath.Dir(path))) && filepath.Base(path) == "log.jsonl"
 				}
 				if filepath.Dir(filepath.Dir(path)) != filepath.Clean(root) || !fxSessionIDValid(filepath.Base(filepath.Dir(path))) || filepath.Base(path) != "events.jsonl" {
 					return false
