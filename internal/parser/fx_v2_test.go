@@ -114,7 +114,7 @@ func TestFxV2MalformedFrames(t *testing.T) {
 			if tc.wantError {
 				require.Error(t, err)
 				if tc.name == "oversized" {
-					assert.ErrorContains(t, err, "oversized fx log.jsonl frame")
+					require.ErrorContains(t, err, "oversized fx log.jsonl frame")
 				}
 				return
 			}
@@ -286,11 +286,11 @@ func TestFxV2CopyContinuationAfterExtension(t *testing.T) {
 		fxV2Item("assistant", `{"text":"Second"}`),
 		fxV2Item("assistant", `{"text":"Final"}`),
 	}
-	session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines[:9]...), "")
+	_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines[:9]...), "")
 	require.NoError(t, err)
 	require.Len(t, messages, 4)
 	assert.Equal(t, "Second", messages[3].Content)
-	session, messages, err = parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
+	session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
 	require.NoError(t, err)
 	require.Len(t, messages, 5)
 	for i, want := range []string{"Earlier", "Hello", "First", "Second", "Final"} {
