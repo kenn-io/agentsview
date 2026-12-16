@@ -66,14 +66,14 @@ func Install(repoDir, binary string) error {
 		b.WriteString("existing Git hooks need manual integration; nothing was installed")
 		for _, hook := range hooks {
 			switch hook.state {
-			case hookOther, hookLegacy:
+			case hookOther:
 				fmt.Fprintf(&b, "\nadd this line to %s %s, replacing any existing agentsview call there:\n%s", hook.path, hook.placement, hook.line)
+			case hookLegacy:
+				fmt.Fprintf(&b, "\nreplace the contents of %s with:\n%s", hook.path, strings.TrimSuffix(hook.script, "\n"))
 			case hookMissing:
 				fmt.Fprintf(&b, "\ncreate executable %s containing:\n%s", hook.path, strings.TrimSuffix(hook.script, "\n"))
-				continue
-			case hookInstalled:
 			}
-			if !hook.executable {
+			if !hook.executable && hook.state != hookMissing {
 				fmt.Fprintf(&b, "\nmake %s executable", hook.path)
 			}
 		}

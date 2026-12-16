@@ -380,7 +380,8 @@ func TestGitHookInstallInstructions(t *testing.T) {
 		// editsTemplate means the existing prepare hook rewrites the template.
 		editsTemplate bool
 		// rewrites is the message an existing commit-msg hook writes.
-		rewrites string
+		rewrites      string
+		replaceCommit bool
 	}{
 		{name: "custom prepare-commit-msg", steps: 2, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
 			t.Helper()
@@ -436,6 +437,12 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(legacy), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte(custom), 0o755))
 		}},
+		{name: "legacy commit-msg with custom prepare-commit-msg", steps: 2, replaceCommit: true, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(custom), 0o755))
+			legacy := "#!/bin/sh\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi` + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte(legacy), 0o755))
+		}},
 		// Git checks execute access for the current user, so only the outcome is fixed.
 		{name: "prepare-commit-msg executable only by others", setup: func(t *testing.T, f *gitTrailerFixture, hooks string) {
 			t.Helper()
@@ -462,6 +469,9 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			if tt.steps > 0 {
 				require.Len(t, steps, tt.steps, out)
 			}
+			if tt.replaceCommit {
+				require.Equal(t, "replace", steps[1].action, out)
+			}
 			for _, step := range steps {
 				switch step.action {
 				case "create":
@@ -471,10 +481,6 @@ func TestGitHookInstallInstructions(t *testing.T) {
 				case "add":
 					data, err := os.ReadFile(step.path)
 					require.NoError(t, err)
-					if strings.Contains(string(data), legacyPrepareHook) {
-						require.NoError(t, os.WriteFile(step.path, []byte(strings.Replace(string(data), legacyPrepareHook, step.text, 1)), 0o755))
-						continue
-					}
 					first, rest, _ := strings.Cut(string(data), "\n")
 					require.NoError(t, os.WriteFile(step.path, []byte(first+"\n"+step.text+"\n"+rest), 0o755))
 				case "append":
