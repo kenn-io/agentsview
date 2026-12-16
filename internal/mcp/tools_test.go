@@ -891,6 +891,38 @@ func TestGetMessages_BodyCursorRejectsChangedTranscript(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrSourceChanged)
 }
 
+// A running session gains messages between reads. They change the transcript
+// revision but not the cited message, so its body cursor must keep working.
+func TestGetMessages_BodyCursorSurvivesAppendedMessages(t *testing.T) {
+	for _, mode := range []string{"", "visible"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			const id = "growing"
+			dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+				dbtest.UserMsg(id, 0, "abcdefghij"),
+			}, dbtest.WithMessageCounts(1, 1))
+
+			_, first, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+				SessionID: id, TextMode: mode, MaxCharsPerMessage: 4,
+			})
+			require.NoError(t, err)
+			require.Len(t, first.Messages, 1)
+			assert.Equal(t, "abcd", first.Messages[0].Content)
+			require.NotEmpty(t, first.Messages[0].BodyCursor)
+
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{dbtest.UserMsg(id, 1, "next turn")}))
+
+			_, rest, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+				SessionID: id, BodyCursor: first.Messages[0].BodyCursor, MaxCharsPerMessage: 20,
+			})
+			require.NoError(t, err)
+			require.Len(t, rest.Messages, 1)
+			assert.Equal(t, "efghij", rest.Messages[0].Content)
+			assert.Empty(t, rest.Messages[0].BodyCursor)
+		})
+	}
+}
+
 func TestGetMessages_VisibleBodyCursorRejectsDialogueOnlyChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -938,7 +970,9 @@ func TestGetMessages_VisibleBodyCursorRejectsDialogueOnlyChanges(t *testing.T) {
 	}
 }
 
-func TestGetMessages_StoredBodyCursorRetainsV2Encoding(t *testing.T) {
+// Stored cursors stay version 2 without a text mode, so older servers still
+// read them, and a cursor issued before the body hash still continues.
+func TestGetMessages_StoredBodyCursorKeepsV2Compatibility(t *testing.T) {
 	ts, d := newTestToolset(t)
 	const id = "stored-v2"
 	dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
@@ -949,12 +983,18 @@ func TestGetMessages_StoredBodyCursorRetainsV2Encoding(t *testing.T) {
 	require.Len(t, first.Messages, 1)
 	cursor, err := decodeMessageBodyCursor(first.Messages[0].BodyCursor)
 	require.NoError(t, err)
+	assert.Equal(t, 2, cursor.Version)
+	assert.Empty(t, cursor.TextMode)
 	legacy := fmt.Sprintf(`{"v":2,"s":%q,"i":"stored-v2","r":%q,"o":0,"p":4}`, cursor.EvidenceSource, cursor.Revision)
-	assert.Equal(t, base64.RawURLEncoding.EncodeToString([]byte(legacy)), first.Messages[0].BodyCursor)
-	_, continued, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, BodyCursor: first.Messages[0].BodyCursor})
-	require.NoError(t, err)
-	require.Len(t, continued.Messages, 1)
-	assert.Equal(t, "efghij", continued.Messages[0].Content)
+	for name, bodyCursor := range map[string]string{
+		"current": first.Messages[0].BodyCursor,
+		"legacy":  base64.RawURLEncoding.EncodeToString([]byte(legacy)),
+	} {
+		_, continued, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, BodyCursor: bodyCursor})
+		require.NoError(t, err, name)
+		require.Len(t, continued.Messages, 1, name)
+		assert.Equal(t, "efghij", continued.Messages[0].Content, name)
+	}
 }
 
 func TestGetMessages_RevisionDoesNotSwitchHostCopy(t *testing.T) {
