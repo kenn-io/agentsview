@@ -332,6 +332,44 @@ func TestGitHookUpgradeBinary(t *testing.T) {
 	assert.Equal(t, "upgraded hook\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 }
 
+func TestGitHookChosenSymlinkSurvivesUpgrade(t *testing.T) {
+	f := newGitTrailerFixture(t)
+	root := filepath.Dir(f.repo)
+	old := filepath.Join(root, "old-binary")
+	data, err := os.ReadFile(f.bin)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(old, data, 0o755))
+	link := filepath.Join(root, "chosen")
+	require.NoError(t, os.Symlink(old, link))
+	// Install through the chosen link outside PATH.
+	out, err := f.run(t, link, "git-hook", "install")
+	require.NoError(t, err, out)
+	newBinary := filepath.Join(root, "new-binary")
+	require.NoError(t, os.WriteFile(newBinary, data, 0o755))
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(newBinary, link))
+	require.NoError(t, os.Remove(old))
+	f.git(t, "commit", "--allow-empty", "-m", "upgraded binary")
+	assert.Equal(t, "upgraded binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
+}
+
+func TestGitHookDoesNotReplaceSymlink(t *testing.T) {
+	f := newGitTrailerFixture(t)
+	legacy := "#!/bin/sh\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi` + "\n"
+	target := filepath.Join(filepath.Dir(f.repo), "shared-hook")
+	require.NoError(t, os.WriteFile(target, []byte(legacy), 0o755))
+	path := filepath.Join(f.repo, ".git", "hooks", "prepare-commit-msg")
+	require.NoError(t, os.Symlink(target, path))
+	out, err := f.run(t, f.bin, "git-hook", "install")
+	require.Error(t, err, out)
+	data, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, legacy, string(data))
+	info, err := os.Lstat(path)
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink)
+}
+
 func TestGitHookReinstall(t *testing.T) {
 	f := newGitTrailerFixture(t)
 	f.hook(t, "install")
@@ -429,6 +467,12 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(custom), 0o644))
 		}},
+		{name: "legacy non-executable prepare-commit-msg", steps: 3, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			legacy := "#!/bin/sh\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi` + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(legacy), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte(custom), 0o755))
+		}},
 		// Git checks execute access for the current user, so only the outcome is fixed.
 		{name: "prepare-commit-msg executable only by others", setup: func(t *testing.T, f *gitTrailerFixture, hooks string) {
 			t.Helper()
@@ -459,6 +503,8 @@ func TestGitHookInstallInstructions(t *testing.T) {
 				switch step.action {
 				case "create":
 					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
+				case "replace":
+					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o644))
 				case "add":
 					data, err := os.ReadFile(step.path)
 					require.NoError(t, err)
@@ -554,6 +600,10 @@ func hookInstructions(t *testing.T, out string) []hookStep {
 		if rest, ok := strings.CutPrefix(line, "create executable "); ok {
 			require.Greater(t, len(lines), i+2, out)
 			steps = append(steps, hookStep{action: "create", path: strings.TrimSuffix(rest, " containing:"), text: lines[i+1] + "\n" + lines[i+2]})
+		}
+		if rest, ok := strings.CutPrefix(line, "replace the contents of "); ok {
+			require.Greater(t, len(lines), i+2, out)
+			steps = append(steps, hookStep{action: "replace", path: strings.TrimSuffix(rest, " with:"), text: lines[i+1] + "\n" + lines[i+2]})
 		}
 		if rest, ok := strings.CutPrefix(line, "make "); ok {
 			steps = append(steps, hookStep{action: "chmod", path: strings.TrimSuffix(rest, " executable")})
