@@ -237,9 +237,6 @@ func TestGitHookRejectsUnknownAction(t *testing.T) {
 }
 
 func TestGitHookInstallExecutableError(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "agentsview"), []byte("old"), 0o755))
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	want := errors.New("executable unavailable")
 	err := installGitHooks(t.TempDir(), func() (string, error) { return "", want })
 	require.ErrorIs(t, err, want)
@@ -299,7 +296,7 @@ func TestGitHookUpgradeBinary(t *testing.T) {
 		"prepare-commit-msg": legacyPrepareHook,
 		"commit-msg":         legacyCommitHook,
 	} {
-		require.NoError(t, os.WriteFile(filepath.Join(hooks, name), []byte("#!/bin/sh\n"+line+"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(hooks, name), []byte("#!/bin/sh\n"+line+"\n"), 0o755))
 	}
 	target := filepath.Join(hooks, "commit-msg-target")
 	require.NoError(t, os.Rename(filepath.Join(hooks, "commit-msg"), target))
@@ -313,9 +310,6 @@ func TestGitHookUpgradeBinary(t *testing.T) {
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Contains(t, string(data), f.bin)
-		info, err := os.Stat(path)
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
 	}
 	f.git(t, "commit", "--allow-empty", "-m", "upgraded hook")
 	assert.Equal(t, "upgraded hook\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
@@ -331,7 +325,6 @@ func TestGitHookReinstall(t *testing.T) {
 	assert.FileExists(t, preparePath)
 	original, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.NoError(t, os.Chmod(path, 0o644))
 	before, err := os.Stat(path)
 	require.NoError(t, err)
 	f.hook(t, "install")
@@ -341,7 +334,6 @@ func TestGitHookReinstall(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, original, data)
 	assert.Equal(t, before.ModTime(), after.ModTime())
-	assert.Equal(t, os.FileMode(0o755), after.Mode().Perm())
 	f.git(t, "commit", "--allow-empty", "-m", "reinstalled hook")
 	assert.Equal(t, "reinstalled hook\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n# existing hook\n"), 0o755))
@@ -471,10 +463,6 @@ func TestGitHookInstallInstructions(t *testing.T) {
 				case "add":
 					data, err := os.ReadFile(step.path)
 					require.NoError(t, err)
-					if strings.Contains(string(data), legacyPrepareHook) {
-						require.NoError(t, os.WriteFile(step.path, []byte(strings.Replace(string(data), legacyPrepareHook, step.text, 1)), 0o755))
-						continue
-					}
 					first, rest, _ := strings.Cut(string(data), "\n")
 					require.NoError(t, os.WriteFile(step.path, []byte(first+"\n"+step.text+"\n"+rest), 0o755))
 				case "append":

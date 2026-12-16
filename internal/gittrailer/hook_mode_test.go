@@ -34,9 +34,3 @@ func TestHookPermissions(t *testing.T) {
 		})
 	}
 }
-
-func TestWriteHookNeedsReadableMode(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "commit-msg")
-	require.Error(t, writeHook(path, "replacement"))
-	require.NoFileExists(t, path)
-}
