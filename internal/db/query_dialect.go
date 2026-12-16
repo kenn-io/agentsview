@@ -647,13 +647,18 @@ func BuildSessionBaseFilterSQL(
 }
 
 // StatsRootCountSQL counts the same canonical roots as an unfiltered sidebar.
-// Its separate scan preserves the existing filters for the other stats totals.
+// Its separate scan excludes continuation segments from the session count.
 func StatsRootCountSQL(dialect QueryDialect, excludeOneShot, excludeAutomated bool) (string, []any) {
 	where, args := BuildSessionBaseFilterSQL(SessionFilter{
 		ExcludeOneShot: excludeOneShot, ExcludeAutomated: excludeAutomated,
 	}, dialect)
 	where += " AND " + BuildCanonicalRootWhere(dialect, "sessions", true)
 	return "(SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + where + ")", args
+}
+
+// StatsTotalsRootWhere includes canonical roots and continuation segments in totals.
+func StatsTotalsRootWhere(dialect QueryDialect) string {
+	return "(relationship_type NOT IN (" + dialect.SidebarChildRelationshipsSQL() + ") OR " + BuildCanonicalRootWhere(dialect, "sessions", true) + ")"
 }
 
 func (d QueryDialect) SidebarChildRelationshipsSQL() string {

@@ -211,6 +211,7 @@ func scanIDs(rows *sql.Rows) ([]string, error) {
 
 func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (db.Stats, error) {
 	count, args := db.StatsRootCountSQL(db.ClickHouseQueryDialect(), excludeOneShot, excludeAutomated)
+	filter := sessionWhere(db.StatsTotalsRootWhere(db.ClickHouseQueryDialect()), excludeOneShot, excludeAutomated)
 	query := `
 		SELECT
 			` + count + `,
@@ -220,7 +221,7 @@ func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated b
 			MIN(COALESCE(started_at, created_at)),
 			(SELECT MIN(occurred_at) FROM cursor_usage_events)
 		FROM sessions
-		WHERE ` + rootSessionWhere(excludeOneShot, excludeAutomated)
+		WHERE ` + filter
 	var stats db.Stats
 	var earliest any
 	var earliestAccount any
@@ -371,9 +372,11 @@ func (s *Store) SearchBranchNames(ctx context.Context, query db.BranchQuery) (db
 }
 
 func rootSessionWhere(excludeOneShot, excludeAutomated bool) string {
-	filter := `message_count > 0
-		AND relationship_type NOT IN ('subagent', 'fork')
-		AND deleted_at IS NULL`
+	return sessionWhere("relationship_type NOT IN ('subagent', 'fork')", excludeOneShot, excludeAutomated)
+}
+
+func sessionWhere(relationshipFilter string, excludeOneShot, excludeAutomated bool) string {
+	filter := `message_count > 0 AND deleted_at IS NULL AND ` + relationshipFilter
 	if excludeOneShot {
 		if !excludeAutomated {
 			filter += " AND (user_message_count > 1 OR is_automated = true)"
