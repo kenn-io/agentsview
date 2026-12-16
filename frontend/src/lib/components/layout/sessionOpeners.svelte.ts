@@ -106,6 +106,7 @@ export class SessionOpeners {
 
   private readOpeners() {
     const signal = this.openersRead.begin();
+    this.openers = [];
     OpenersService.getApiV1Openers({ signal })
       .then((res) => {
         if (!this.openersRead.isCurrent(signal)) return;
