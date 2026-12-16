@@ -240,7 +240,6 @@ type sessionExportCursorFilters struct {
 	ExcludeAutomated     bool     `json:"exclude_automated,omitempty"`
 	AutomatedScope       string   `json:"automated_scope,omitempty"`
 	IncludeChildren      bool     `json:"include_children,omitempty"`
-	IncludeEmpty         bool     `json:"include_empty,omitzero"`
 	IncludeOrphans       bool     `json:"include_orphans,omitempty"`
 	Outcome              []string `json:"outcome,omitempty"`
 	HealthGrade          []string `json:"health_grade,omitempty"`
@@ -2849,18 +2848,10 @@ func listSessionExportWorktreeIndexForGOOS(
 const (
 	sessionExportFolderCursorVersion   = 9
 	sessionExportIDFolderCursorVersion = 10
-	sessionExportEmptyCursorVersion    = 11
-	sessionExportIDEmptyCursorVersion  = 12
 )
 
 func (db *DB) encodeSessionExportCursor(c sessionExportCursorPayload) string {
-	if c.Filters.IncludeEmpty {
-		if c.Order == sessionExportIDOrder {
-			c.SchemaVersion = sessionExportIDEmptyCursorVersion
-		} else {
-			c.SchemaVersion = sessionExportEmptyCursorVersion
-		}
-	} else if len(c.Filters.StartFolders) > 0 {
+	if len(c.Filters.StartFolders) > 0 {
 		if c.Order == sessionExportIDOrder {
 			c.SchemaVersion = sessionExportIDFolderCursorVersion
 		} else {
@@ -2912,7 +2903,7 @@ func (db *DB) decodeSessionExportCursor(
 		return sessionExportCursorPayload{},
 			fmt.Errorf("%w: signature mismatch", ErrInvalidCursor)
 	}
-	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0 && payload.SchemaVersion != sessionExportFolderCursorVersion && payload.SchemaVersion != sessionExportEmptyCursorVersion) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion && payload.SchemaVersion != sessionExportIDFolderCursorVersion && payload.SchemaVersion != sessionExportIDEmptyCursorVersion) {
+	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0 && payload.SchemaVersion != sessionExportFolderCursorVersion) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion && payload.SchemaVersion != sessionExportIDFolderCursorVersion) {
 		return sessionExportCursorPayload{}, fmt.Errorf("%w: unsupported cursor version", ErrSessionExportCursorConflict)
 	}
 	return payload, nil
@@ -2939,7 +2930,6 @@ func sessionExportFilters(f SessionFilter) sessionExportCursorFilters {
 		ExcludeAutomated:     f.ExcludeAutomated,
 		AutomatedScope:       f.AutomatedScope,
 		IncludeChildren:      f.IncludeChildren,
-		IncludeEmpty:         f.IncludeEmpty,
 		IncludeOrphans:       f.IncludeOrphans,
 		Outcome:              append([]string(nil), f.Outcome...),
 		HealthGrade:          append([]string(nil), f.HealthGrade...),
@@ -2970,7 +2960,6 @@ func sessionExportFilterFromCursor(f sessionExportCursorFilters) SessionFilter {
 		ExcludeOneShot:       f.ExcludeOneShot,
 		AutomatedScope:       f.AutomatedScope,
 		IncludeChildren:      f.IncludeChildren,
-		IncludeEmpty:         f.IncludeEmpty,
 		IncludeOrphans:       f.IncludeOrphans,
 		Outcome:              append([]string(nil), f.Outcome...),
 		HealthGrade:          append([]string(nil), f.HealthGrade...),

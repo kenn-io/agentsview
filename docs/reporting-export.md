@@ -359,10 +359,10 @@ Use `--schema-version 10 --by-machine` to split joint cells by `session_id`. A s
 
 `max_agents` is per session, so summing it across sessions overstates concurrency. When Claude records the same message snapshot in several sessions, usage is counted once under the earliest session; activity minutes remain with each session.
 
-Join `session_id` to `id` in a sessions export for the project, agent, times, parent, and start folder. There is no title field, and start folders are available only for local Claude Code and Codex sessions. Include empty, child, automated, and one-shot sessions and all pages to retrieve available metadata. The sessions export omits deleted sessions and their descendants, so some reporting cells may have no matching session:
+Join `session_id` to `id` in a sessions export for the project, agent, times, parent, and start folder. There is no title field, and start folders are available only for local Claude Code and Codex sessions. Include child, automated, and one-shot sessions and all pages to retrieve available metadata. The sessions export omits deleted sessions and their descendants. Sessions with no messages or a missing parent may also be absent, so some reporting cells have no matching session:
 
 ```sh
-agentsview export sessions --all --include-empty --include-children --include-automated --include-one-shot --fields id,project,agent,started_at,ended_at,parent_session_id,start_folder
+agentsview export sessions --all --include-children --include-automated --include-one-shot --fields id,project,agent,started_at,ended_at,parent_session_id,start_folder
 ```
 
 `--fields` accepts the listed field names. Without `--all`, use `--cursor` to fetch subsequent pages of at most 500 sessions, repeating `--fields` on each page:

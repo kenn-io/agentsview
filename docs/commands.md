@@ -2312,7 +2312,6 @@ agentsview export sessions [flags]
 | `--include-one-shot`  | `false` | Include one-shot sessions, which are excluded by default  |
 | `--include-automated` | `false` | Include automated sessions, which are excluded by default |
 | `--include-children`  | `false` | Include subagent/child sessions                           |
-| `--include-empty`     | `false` | Include sessions with no messages                         |
 | `--outcome`           |         | Comma-separated outcome filter                            |
 | `--health-grade`      |         | Comma-separated health grade filter                       |
 | `--min-tool-failures` |         | Minimum tool-failure signal count                         |

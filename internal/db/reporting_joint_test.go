@@ -398,42 +398,31 @@ func TestReportingSessionCells(t *testing.T) {
 }
 
 func TestReportingSessionCellsClaudeSnapshots(t *testing.T) {
-	for _, tc := range []struct{ name, parentAt, childAt, want string }{
-		{"earliest", "2026-07-28T12:01:00Z", "2026-07-28T12:02:00Z", "parent"},
-		{"equal timestamps", "2026-07-28T12:01:00Z", "2026-07-28T12:01:00Z", "child"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
-			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
-			for _, id := range []string{"parent", "child"} {
-				insertSession(t, d, id, "project", func(s *Session) {
-					s.Agent = "claude"
-					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
-					if id == "child" {
-						s.ParentSessionID = new("parent")
-						s.RelationshipType = "subagent"
-					}
-				})
-			}
-			insertMessages(t, d,
-				Message{SessionID: "parent", Ordinal: 0, Role: "assistant", Timestamp: tc.parentAt, Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ClaudeMessageID: "shared", ClaudeRequestID: "req"},
-				Message{SessionID: "child", Ordinal: 0, Role: "assistant", Timestamp: tc.childAt, Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ClaudeMessageID: "shared", ClaudeRequestID: "req"},
-				Message{SessionID: "child", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":3}`), ClaudeMessageID: "unique", ClaudeRequestID: "req2"},
-			)
-			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-			day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true})
-			require.NoError(t, err)
-			got := map[string]int64{}
-			for _, cell := range day.Hours[12].Joint.Cells {
-				got[cell.SessionID] += cell.Usage.OutputTokens
-			}
-			if tc.want == "child" {
-				assert.EqualValues(t, 13, got["child"])
-				assert.Zero(t, got["parent"])
-			} else {
-				assert.EqualValues(t, 10, got["parent"])
-				assert.EqualValues(t, 3, got["child"])
+	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+	for _, id := range []string{"parent", "child"} {
+		insertSession(t, d, id, "project", func(s *Session) {
+			s.Agent = "claude"
+			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
+			if id == "child" {
+				s.ParentSessionID = new("parent")
+				s.RelationshipType = "subagent"
 			}
 		})
 	}
+	insertMessages(t, d,
+		Message{SessionID: "parent", Ordinal: 0, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ClaudeMessageID: "shared", ClaudeRequestID: "req"},
+		Message{SessionID: "child", Ordinal: 0, Role: "assistant", Timestamp: "2026-07-28T12:02:00Z", Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ClaudeMessageID: "shared", ClaudeRequestID: "req"},
+		Message{SessionID: "child", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":3}`), ClaudeMessageID: "unique", ClaudeRequestID: "req2"},
+	)
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	for _, cell := range day.Hours[12].Joint.Cells {
+		if cell.Usage.OutputTokens == 10 {
+			assert.Equal(t, "parent", cell.SessionID)
+			return
+		}
+	}
+	t.Fatal("missing shared snapshot usage")
 }

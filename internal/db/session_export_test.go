@@ -2724,39 +2724,6 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 	require.ErrorIs(t, err, ErrSessionExportCursorReset)
 }
 
-func TestSessionExportIncludeEmptyCursorVersions(t *testing.T) {
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "this-machine"))
-	d.SetReportingMachine("this-machine")
-	for _, s := range []Session{
-		{ID: "a", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
-		{ID: "b", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-02T00:00:00Z")},
-		{ID: "child", Machine: "local", Agent: "codex", ParentSessionID: Ptr("a"), RelationshipType: "subagent", StartedAt: Ptr("2026-01-04T00:00:00Z")},
-		{ID: "c", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-03T00:00:00Z"), MessageCount: 1},
-	} {
-		require.NoError(t, d.UpsertSession(ctx, s))
-	}
-	for schema, version := range map[int]int{
-		export.SessionSummarySchemaVersion:        sessionExportEmptyCursorVersion,
-		export.SessionSummaryIDOrderSchemaVersion: sessionExportIDEmptyCursorVersion,
-	} {
-		first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: schema, Filter: SessionFilter{IncludeEmpty: true, IncludeChildren: true}, Limit: 1})
-		require.NoError(t, err)
-		payload, err := d.decodeSessionExportCursor(first.NextCursor)
-		require.NoError(t, err)
-		assert.Equal(t, version, payload.SchemaVersion)
-		ids := sessionExportRowIDs(first.Rows)
-		for cursor := first.NextCursor; cursor != ""; {
-			page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: cursor, UseCursorFilter: true, Limit: 1})
-			require.NoError(t, err)
-			ids = append(ids, sessionExportRowIDs(page.Rows)...)
-			cursor = page.NextCursor
-		}
-		assert.ElementsMatch(t, []string{"a", "b", "c", "child"}, ids)
-	}
-}
-
 func TestSessionExportStartFolders(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()

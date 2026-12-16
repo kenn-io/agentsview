@@ -57,7 +57,6 @@ type exportSessionsConfig struct {
 	IncludeOneShot     bool
 	IncludeAutomated   bool
 	IncludeChildren    bool
-	IncludeEmpty       bool
 	Outcome            string
 	HealthGrade        string
 	MinToolFailures    int
@@ -287,8 +286,6 @@ func newExportSessionsCommand() *cobra.Command {
 		"Include automated sessions (excluded by default)")
 	flags.BoolVar(&cfg.IncludeChildren, "include-children", false,
 		"Include subagent/child sessions")
-	flags.BoolVar(&cfg.IncludeEmpty, "include-empty", false,
-		"Include sessions with no messages")
 	flags.StringVar(&cfg.Outcome, "outcome", "",
 		"Filter by outcome (comma-separated: success,failure,...)")
 	flags.StringVar(&cfg.HealthGrade, "health-grade", "",
@@ -823,7 +820,6 @@ func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 		"include-one-shot",
 		"include-automated",
 		"include-children",
-		"include-empty",
 		"outcome",
 		"health-grade",
 		"min-tool-failures",
@@ -889,8 +885,6 @@ func exportSessionsFilter(cfg exportSessionsConfig) db.SessionFilter {
 		ExcludeOneShot:   !cfg.IncludeOneShot,
 		ExcludeAutomated: !cfg.IncludeAutomated,
 		IncludeChildren:  cfg.IncludeChildren,
-		IncludeOrphans:   cfg.IncludeChildren,
-		IncludeEmpty:     cfg.IncludeEmpty,
 		Outcome:          splitExportSessionsCSV(cfg.Outcome),
 		HealthGrade:      splitExportSessionsCSV(cfg.HealthGrade),
 		HasSecret:        cfg.HasSecret,

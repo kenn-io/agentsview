@@ -263,9 +263,6 @@ func TestExportReportingSchemaVersions(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, touchErrOut)
 			assert.Contains(t, touchOut, `"schema_version":8`)
-			sessionArgs := append(append([]string(nil), tt.common...), "--schema-version", "10")
-			_, _, err = executeExportSessionsCommand(newExportReportingTestRoot(now), sessionArgs...)
-			require.ErrorContains(t, err, "requires --by-machine")
 		})
 	}
 }

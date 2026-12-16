@@ -113,27 +113,6 @@ func TestExportSessionsJSONEmitsOneDocument(t *testing.T) {
 		"stdout must contain exactly one JSON document")
 }
 
-func TestExportSessionsIncludeEmpty(t *testing.T) {
-	database := seedExportSessionsArchive(t)
-	insertExportSessionsTestSession(t, database, db.Session{
-		ID: "empty-usage", Project: "alpha", Machine: "local", Agent: "codex",
-		StartedAt: dbtest.Ptr("2026-06-01T08:00:00Z"),
-	})
-
-	insertExportSessionsTestSession(t, database, db.Session{
-		ID: "missing-child", Project: "alpha", Machine: "local", Agent: "codex",
-		MessageCount: 2, UserMessageCount: 2, ParentSessionID: dbtest.Ptr("missing-parent"), RelationshipType: "subagent",
-	})
-
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--include-empty", "--include-one-shot", "--include-automated", "--include-children")
-	require.NoError(t, err)
-	var ids []string
-	for _, session := range decodeExportSessionsDocument(t, stdout).Sessions {
-		ids = append(ids, session.ID)
-	}
-	assert.ElementsMatch(t, []string{"alpha-new", "alpha-old", "empty-usage", "missing-child"}, ids)
-}
-
 func TestExportSessionsJSONAliasEmitsOneDocument(t *testing.T) {
 	seedExportSessionsArchive(t)
 
