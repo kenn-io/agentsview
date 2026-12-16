@@ -185,19 +185,6 @@ func TestHostedStatsMachineAndSessionCounts(t *testing.T) {
 	stats, err := h.GetStats(t.Context(), false, false)
 	require.NoError(t, err)
 	assert.Equal(t, 4, stats.MachineCount)
-	_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO sessions
-		(id, project, machine, agent, message_count, user_message_count, relationship_type, parent_session_id, started_at)
-		VALUES ('orphan', 'orphan-project', 'orphan-machine', 'claude', 3, 2, 'subagent', 'missing', '2025-01-01T00:00:00Z'),
-		       ('child', 'child-project', 'child-machine', 'claude', 7, 2, 'subagent', 'legacy-session', '2025-01-01T00:00:00Z')`)
-	require.NoError(t, err)
-	updated, err := h.GetStats(t.Context(), false, false)
-	require.NoError(t, err)
-	assert.Equal(t, stats.SessionCount+1, updated.SessionCount)
-	assert.Equal(t, stats.MessageCount+3, updated.MessageCount)
-	assert.Equal(t, stats.ProjectCount+1, updated.ProjectCount)
-	assert.Equal(t, stats.MachineCount+1, updated.MachineCount)
-	assert.Equal(t, new("2025-01-01T00:00:00Z"), updated.EarliestSession)
-	stats = updated
 	index, err := h.GetSidebarSessionIndex(t.Context(), db.SessionFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, index.Total, stats.SessionCount)

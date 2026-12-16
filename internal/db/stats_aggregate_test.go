@@ -26,7 +26,7 @@ func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
 		{"automated", "project-b", "machine-b", "2026-01-02T00:00:00Z", "", nil, 4, 1, true, nil},
 		{"automated-multi", "project-b", "machine-c", "2026-01-01T00:00:00Z", "", nil, 6, 3, true, nil},
 		{"empty", "excluded", "excluded", "2025-01-01T00:00:00Z", "", nil, 0, 0, false, nil},
-		{"fork", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "fork", new("missing-parent"), 100, 50, false, nil},
+		{"fork", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "fork", nil, 100, 50, false, nil},
 		{"orphan", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "subagent", new("missing-parent"), 100, 50, false, nil},
 		{"orphan-one-shot", "orphan-one-shot-project", "orphan-one-shot-machine", "2026-01-01T00:00:00Z", "subagent", new("missing-parent"), 3, 1, false, nil},
 		{"parented-child", "excluded", "excluded", "2025-01-01T00:00:00Z", "subagent", new("human"), 100, 50, false, nil},

@@ -32,6 +32,7 @@ func TestStatsAllTotalsUseSameFilter(t *testing.T) {
 		{"empty", "excluded", "excluded", "2025-01-01T00:00:00Z", "", 0, 0, false, nil},
 		{"missing-parent-subagent", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "subagent", 100, 50, false, nil},
 		{"null-parent-fork", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "fork", 100, 50, false, nil},
+		{"parented-child", "excluded", "excluded", "2025-01-01T00:00:00Z", "subagent", 100, 50, false, nil},
 		{"continuation", "project-a", "machine-a", "2026-01-04T00:00:00Z", "continuation", 4, 2, false, nil},
 		{"deleted", "excluded", "excluded", "2025-01-01T00:00:00Z", "", 100, 50, false, new("2026-02-01T00:00:00Z")},
 	} {
@@ -44,7 +45,7 @@ func TestStatsAllTotalsUseSameFilter(t *testing.T) {
 	}
 	_, err = d.DB().ExecContext(ctx, `UPDATE sessions SET parent_session_id='missing-parent' WHERE id='missing-parent-subagent'`)
 	require.NoError(t, err)
-	_, err = d.DB().ExecContext(ctx, `UPDATE sessions SET parent_session_id='human' WHERE id='continuation'`)
+	_, err = d.DB().ExecContext(ctx, `UPDATE sessions SET parent_session_id='human' WHERE id IN ('continuation', 'parented-child')`)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name               string
