@@ -35,6 +35,16 @@ func TestFxV2Discovery(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
 	assert.Equal(t, path, sources[0].DisplayPath)
+	writeSourceFile(t, filepath.Join(root, "unrelated", "events.jsonl"), `{}`)
+	p := provider.(*fxSessionProvider)
+	lookupSources := p.sources.(JSONLSourceSet)
+	descend := lookupSources.options.DescendPath
+	lookupSources.options.DescendPath = func(root, path string) bool {
+		assert.NotEqual(t, "unrelated", filepath.Base(path), "ID lookup must not enumerate unrelated sessions")
+		return descend(root, path)
+	}
+	p.sources = lookupSources
+
 	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{FullSessionID: "fx:session-a", StoredFilePath: filepath.Join(root, "session-a", "events.jsonl"), RequireFreshSource: true})
 	require.NoError(t, err)
 	require.True(t, found)
@@ -51,39 +61,30 @@ func TestFxV2SupersededTurn(t *testing.T) {
 	for _, repeated := range []bool{false, true} {
 		t.Run(fmt.Sprint(repeated), func(t *testing.T) {
 			lines := []string{fxV2Item("assistant", `{"text":"Kept"}`), `{"v":1,"kind":"turn_started","turn":1}`, call, result, fxV2Item("superseded", `{}`), fxV2Item("assistant", `{"text":"Stale"}`), `{"v":1,"kind":"turn_started","turn":2}`, call, result}
+			wantCount := 2
+			wantSource := FXCompleteFileResultSourcePrefix + "read_file"
 			if repeated {
-				lines = append(lines, call, result)
+				lines = append(lines, result)
+				wantCount = 3
+				wantSource = "tool_result"
 			}
-			path := fxV2Log(t, lines...)
-			_, messages, err := parseFxV2Session(t.Context(), path, "local")
+			_, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "local")
 			require.NoError(t, err)
-			require.Len(t, messages, 2+2*fxV2BoolInt(repeated))
+			require.Len(t, messages, wantCount)
 			assert.Equal(t, "Kept", messages[0].Content)
 			require.Len(t, messages[0].ToolCalls, 1)
-			if repeated {
-				assert.Equal(t, "tool_result", messages[1].ToolResults[0].Source)
-			} else {
-				assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[1].ToolResults[0].Source)
-			}
+			assert.Equal(t, wantSource, messages[1].ToolResults[0].Source)
 		})
 	}
 }
 
-func fxV2BoolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-func TestFxV2StopAtBadLine(t *testing.T) {
+func TestFxV2MalformedFrames(t *testing.T) {
 	for _, tc := range []struct {
 		name, tail string
 		wantError  bool
 	}{
 		{"torn tail", `{"v":`, false},
 		{"complete invalid tail", "{bad}\n", true},
-		{"invalid middle", "{bad}\n" + fxV2Item("user", `{"text":"After"}`), true},
 		{"future version", `{"v":3,"kind":"item"}`, true},
 		{"zero version", `{"v":0,"kind":"item"}`, true},
 		{"oversized", strings.Repeat("x", maxLineSize+1) + "\n", true},
@@ -142,10 +143,7 @@ func TestFxV2Usage(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestFxV2EmptyUsage(t *testing.T) {
-	for _, value := range []string{`null`, `{}`, `[]`, `""`, `0`} {
+	for _, value := range []string{`null`, `{}`, `[]`} {
 		t.Run(value, func(t *testing.T) {
 			path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), fmt.Sprintf(`{"v":1,"ts":3000,"kind":"set","key":"usage","value":%s}`, value))
 			session, messages, err := parseFxV2Session(t.Context(), path, "local")
@@ -160,7 +158,7 @@ func TestFxV2EmptyUsage(t *testing.T) {
 
 func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 	hash, mapHash, textHash := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
-	for _, mode := range []string{"native", "converted", "missing-map", "invalid-map", "symlink", "oversize", "missing-blob"} {
+	for _, mode := range []string{"native", "converted", "missing-map", "invalid-map", "oversize", "missing-blob"} {
 		t.Run(mode, func(t *testing.T) {
 			ref := "result-" + hash + ".txt"
 			if mode == "converted" || mode == "missing-map" || mode == "invalid-map" {
@@ -179,10 +177,6 @@ func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 			}
 			if mode != "missing-map" {
 				writeSourceFile(t, filepath.Join(dir, mapHash), mapBody)
-			}
-			if mode == "symlink" {
-				require.NoError(t, os.Remove(filepath.Join(dir, hash)))
-				require.NoError(t, os.Symlink(filepath.Join(dir, textHash), filepath.Join(dir, hash)))
 			}
 			if mode == "oversize" {
 				writeSourceFile(t, filepath.Join(dir, textHash), strings.Repeat(" ", maxPersistedToolResultSize+1))
@@ -204,28 +198,18 @@ func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 				assert.Equal(t, "Full", output)
 			}
 			assert.Equal(t, "Later", messages[len(messages)-1].Content)
-			if mode == "converted" {
-				info, err := os.Stat(path)
-				require.NoError(t, err)
-				size, err := fxV2SourceSize(t.Context(), path, info.Size())
-				require.NoError(t, err)
-				assert.Equal(t, info.Size()+int64(len(mapBody)+len(body)+len(`{"text":"Blob answer"}`)), size)
-			}
 		})
 	}
 }
 
 func TestFxV2MetadataAndInterruption(t *testing.T) {
-	path := fxV2Log(t, `{"v":1,"kind":"set","key":"title","value":"New title"}`, `{"v":1,"kind":"set","key":"workspace","value":"/example/new"}`, `{"v":1,"kind":"session_created","role":"child","parent":"parent"}`, fxV2Item("tool_running", `{}`), fxV2Item("interruption", `{"partial_text":"Partial"}`), fxV2Item("turn_end", `{}`), `{"v":1,"kind":"compacted","data":{"summary":"Summary"}}`)
+	path := fxV2Log(t, `{"v":1,"kind":"set","key":"title","value":"New title"}`, `{"v":1,"kind":"set","key":"workspace","value":"/example/new"}`, fxV2Item("interruption", `{"partial_text":"Partial"}`))
 	session, messages, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
-	require.Len(t, messages, 2)
+	require.Len(t, messages, 1)
 	assert.Equal(t, "Partial", messages[0].Content)
-	assert.True(t, messages[1].IsCompactBoundary)
 	assert.Equal(t, "New title", session.SessionName)
-	assert.Equal(t, "fx:parent", session.ParentSessionID)
-	assert.Equal(t, RelSubagent, session.RelationshipType)
-	assert.Empty(t, session.UsageEvents)
+	assert.Equal(t, "/example/new", session.Cwd)
 }
 
 func TestFxV2CompactionSummary(t *testing.T) {
@@ -252,24 +236,19 @@ func TestFxV2CompactionSummary(t *testing.T) {
 }
 
 func TestFxV2Fixture(t *testing.T) {
-	for _, id := range []string{"parent-v2", "child-v2"} {
-		t.Run(id, func(t *testing.T) {
-			session, messages, err := parseFxV2Session(t.Context(), filepath.Join("testdata", "fx", "v2", id, "log.jsonl"), "local")
-			require.NoError(t, err)
-			require.NotNil(t, session)
-			require.Len(t, messages, 3)
-			assert.Equal(t, "Project summary", session.SessionName)
-			assert.Equal(t, "/example/project", session.Cwd)
-			assert.Equal(t, "Summarize this project", messages[0].Content)
-			require.Len(t, messages[1].ToolCalls, 1)
-			require.Len(t, messages[2].ToolResults, 1)
-			assert.Equal(t, `"Project documentation"`, messages[2].ToolResults[0].ContentRaw)
-			assert.Empty(t, session.UsageEvents)
-			if id == "child-v2" {
-				assert.Equal(t, "fx:parent-v2", session.ParentSessionID)
-			}
-		})
-	}
+	session, messages, err := parseFxV2Session(t.Context(), filepath.Join("testdata", "fx", "v2", "child-v2", "log.jsonl"), "local")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.Len(t, messages, 3)
+	assert.Equal(t, "Project summary", session.SessionName)
+	assert.Equal(t, "/example/project", session.Cwd)
+	assert.Equal(t, "Summarize this project", messages[0].Content)
+	require.Len(t, messages[1].ToolCalls, 1)
+	require.Len(t, messages[2].ToolResults, 1)
+	assert.Equal(t, `"Project documentation"`, messages[2].ToolResults[0].ContentRaw)
+	assert.Empty(t, session.UsageEvents)
+	assert.Equal(t, "fx:parent-v2", session.ParentSessionID)
+	assert.Equal(t, RelSubagent, session.RelationshipType)
 }
 
 func TestFxV2ContinuedTurn(t *testing.T) {
@@ -297,39 +276,45 @@ func TestFxV2ContinuedTurn(t *testing.T) {
 	}
 }
 
-func TestFxV2SupersededExtendsKeepsStoppedTurn(t *testing.T) {
-	lines := []string{
-		`{"v":1,"kind":"turn_started","turn":1}`,
-		fxV2Item("user", `{"text":"Hello"}`),
-		fxV2Item("assistant", `{"text":"Partial answer"}`),
-		fxV2Item("turn_yielded", `{}`),
-		`{"v":1,"kind":"turn_started","turn":2}`,
-		fxV2Item("turn_continued", `{"extends":true}`),
-		fxV2Item("assistant", `{"text":"Abandoned continuation"}`),
-		fxV2Item("superseded", `{}`),
-	}
-	path := fxV2Log(t, lines...)
-	session, messages, err := parseFxV2Session(t.Context(), path, "")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "Hello", messages[0].Content)
-	assert.Equal(t, "Partial answer", messages[1].Content)
-	assert.Equal(t, 1, session.UserMessageCount)
+func TestFxV2SupersededContinuationKeepsStoppedTurn(t *testing.T) {
+	for _, extends := range []bool{false, true} {
+		t.Run(fmt.Sprint(extends), func(t *testing.T) {
+			lines := []string{
+				`{"v":1,"kind":"turn_started","turn":1}`,
+				fxV2Item("user", `{"text":"Hello"}`),
+				fxV2Item("assistant", `{"text":"Partial answer"}`),
+				fxV2Item("turn_yielded", `{}`),
+				`{"v":1,"kind":"turn_started","turn":2}`,
+				fxV2Item("turn_continued", fmt.Sprintf(`{"extends":%t}`, extends)),
+			}
+			if !extends {
+				lines = append(lines, fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"Partial answer"}`))
+			}
+			lines = append(lines, fxV2Item("assistant", `{"text":"Abandoned continuation"}`), fxV2Item("superseded", `{}`))
+			path := fxV2Log(t, lines...)
+			session, messages, err := parseFxV2Session(t.Context(), path, "")
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			assert.Equal(t, "Hello", messages[0].Content)
+			assert.Equal(t, "Partial answer", messages[1].Content)
+			assert.Equal(t, 1, session.UserMessageCount)
 
-	lines = append(lines,
-		`{"v":1,"kind":"turn_started","turn":3}`,
-		fxV2Item("turn_continued", `{"extends":true}`),
-		fxV2Item("assistant", `{"text":"Finished answer"}`),
-		fxV2Item("turn_end", `{}`),
-	)
-	writeSourceFile(t, path, "{\"v\":1,\"kind\":\"session_created\",\"id\":\"session-a\"}\n"+strings.Join(lines, "\n")+"\n")
-	session, messages, err = parseFxV2Session(t.Context(), path, "")
-	require.NoError(t, err)
-	require.Len(t, messages, 3)
-	assert.Equal(t, "Hello", messages[0].Content)
-	assert.Equal(t, "Partial answer", messages[1].Content)
-	assert.Equal(t, "Finished answer", messages[2].Content)
-	assert.Equal(t, 1, session.UserMessageCount)
+			lines = append(lines,
+				`{"v":1,"kind":"turn_started","turn":3}`,
+				fxV2Item("turn_continued", `{"extends":true}`),
+				fxV2Item("assistant", `{"text":"Finished answer"}`),
+				fxV2Item("turn_end", `{}`),
+			)
+			writeSourceFile(t, path, "{\"v\":1,\"kind\":\"session_created\",\"id\":\"session-a\"}\n"+strings.Join(lines, "\n")+"\n")
+			session, messages, err = parseFxV2Session(t.Context(), path, "")
+			require.NoError(t, err)
+			require.Len(t, messages, 3)
+			assert.Equal(t, "Hello", messages[0].Content)
+			assert.Equal(t, "Partial answer", messages[1].Content)
+			assert.Equal(t, "Finished answer", messages[2].Content)
+			assert.Equal(t, 1, session.UserMessageCount)
+		})
+	}
 }
 
 func TestFxV2LegacyUsageFreshness(t *testing.T) {

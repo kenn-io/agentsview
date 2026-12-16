@@ -156,4 +156,25 @@ func TestFxParseSourceSize(t *testing.T) {
 			assert.Equal(t, int64(len(metadata)+len(test.refs))+test.want, size)
 		})
 	}
+	t.Run("converted blobs", func(t *testing.T) {
+		hash, mapHash, textHash := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+		body := "Full tool output"
+		mapBody := fmt.Sprintf(`{"tool-results/old.txt":%q}`, hash)
+		textBody := `{"text":"Blob answer"}`
+		path := fxV2Log(t, fxV2Item("assistant", fmt.Sprintf(`{"$blob":%q}`, textHash)), fxV2Item("tool_result", `{"call_id":"call","artifact_ref":"old.txt","stored_bytes":16}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash))
+		dir := filepath.Join(filepath.Dir(path), "blobs")
+		writeSourceFile(t, filepath.Join(dir, hash), body)
+		writeSourceFile(t, filepath.Join(dir, mapHash), mapBody)
+		writeSourceFile(t, filepath.Join(dir, textHash), textBody)
+		provider, ok := NewProvider(AgentFx, ProviderConfig{Roots: []string{filepath.Dir(filepath.Dir(filepath.Dir(path)))}})
+		require.True(t, ok)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		size, err := provider.(ParseSourceSizer).ParseSourceSize(t.Context(), sources[0])
+		require.NoError(t, err)
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, info.Size()+int64(len(mapBody)+len(body)+len(textBody)), size)
+	})
 }

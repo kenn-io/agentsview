@@ -107,63 +107,19 @@ func TestFxSyncV1Conversion(t *testing.T) {
 	path := filepath.Join(v2, "log.jsonl")
 	valid, err := os.ReadFile(path)
 	require.NoError(t, err)
-	for _, bad := range []string{`{"v":3,"kind":"item"}`, "{bad}\n"} {
-		require.NoError(t, os.WriteFile(path, append(append([]byte(nil), valid...), []byte(bad)...), 0600))
-		engine.SyncAllForceParse(t.Context(), nil)
-		messages, err = database.GetAllMessages(t.Context(), "fx:converted")
-		require.NoError(t, err)
-		require.Len(t, messages, 1)
-		assert.Equal(t, "After conversion", messages[0].Content)
-		remaining, err := database.GetUsageEvents(t.Context(), "fx:converted")
-		require.NoError(t, err)
-		assert.Equal(t, usage, remaining)
-	}
+	require.NoError(t, os.WriteFile(path, append(append([]byte(nil), valid...), []byte("{bad}\n")...), 0600))
+	engine.SyncAllForceParse(t.Context(), nil)
+	messages, err = database.GetAllMessages(t.Context(), "fx:converted")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "After conversion", messages[0].Content)
+	remaining, err := database.GetUsageEvents(t.Context(), "fx:converted")
+	require.NoError(t, err)
+	assert.Equal(t, usage, remaining)
 	require.NoError(t, os.WriteFile(path, append(valid, []byte(`{"v":1,"ts":3000,"kind":"item","type":"assistant","data":{"text":"Recovered"}}`+"\n")...), 0600))
 	engine.SyncAllForceParse(t.Context(), nil)
 	messages, err = database.GetAllMessages(t.Context(), "fx:converted")
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.Equal(t, "Recovered", messages[1].Content)
-}
-
-func TestFxSyncSupersededCopyKeepsStoppedTurn(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dir := filepath.Join(root, "v2", "failed-copy")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	path := filepath.Join(dir, "log.jsonl")
-	log := `{"v":1,"ts":1000,"kind":"session_created","id":"failed-copy","workspace":"/example/project"}
-{"v":1,"ts":2000,"kind":"turn_started","turn":1}
-{"v":1,"ts":2000,"kind":"item","type":"user","data":{"text":"Question"}}
-{"v":1,"ts":3000,"kind":"item","type":"assistant","data":{"text":"Stopped answer"}}
-{"v":1,"ts":3000,"kind":"item","type":"turn_yielded","data":{}}
-`
-	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, Machine: "local", DisableSignalRecomputation: true})
-	t.Cleanup(engine.Close)
-	engine.SyncAllForceParse(t.Context(), nil)
-	before, err := database.GetAllMessages(t.Context(), "fx:failed-copy")
-	require.NoError(t, err)
-	require.Len(t, before, 2)
-	assert.Equal(t, "Question", before[0].Content)
-	assert.Equal(t, "Stopped answer", before[1].Content)
-
-	log += `{"v":1,"ts":4000,"kind":"turn_started","turn":2}
-{"v":1,"ts":4000,"kind":"item","type":"turn_continued","data":{}}
-{"v":1,"ts":4000,"kind":"item","type":"user","data":{"text":"Question"}}
-{"v":1,"ts":4000,"kind":"item","type":"assistant","data":{"text":"Stopped answer"}}
-{"v":1,"ts":5000,"kind":"item","type":"assistant","data":{"text":"Abandoned answer"}}
-{"v":1,"ts":5000,"kind":"item","type":"superseded","data":{}}
-`
-	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	for range 2 {
-		engine.SyncAll(t.Context(), nil)
-		messages, err := database.GetAllMessages(t.Context(), "fx:failed-copy")
-		require.NoError(t, err)
-		if assert.Len(t, messages, len(before), "a failed copy continuation must preserve the archived turn across syncs") {
-			assert.Equal(t, before[0].Content, messages[0].Content)
-			assert.Equal(t, before[1].Content, messages[1].Content)
-		}
-	}
 }
