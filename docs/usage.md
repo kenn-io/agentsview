@@ -1246,12 +1246,12 @@ command, such as
 `Set-Location -LiteralPath 'C:\work\app' -ErrorAction Stop; claude --resume <id>`.
 
 Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
-stored thread. On macOS, it appears when Codex Desktop is detected in
-`/Applications`. On other platforms, it appears when openers load, without
-checking whether Codex Desktop is installed. Local Claude
-sessions add **Open in Claude Code**, which opens a new Code session for the
-stored working directory; when the native Claude Desktop opener is detected,
-it stays available as a separate resume target.
+stored thread. On macOS, it appears when Codex Desktop (`Codex.app` or
+`ChatGPT.app`) is found in `/Applications` or `~/Applications`. On other
+platforms, it appears without checking whether Codex Desktop is installed.
+Local Claude sessions add **Open in Claude Code**, which opens a new Code session
+for the stored working directory; when the native Claude Desktop opener is
+detected, it stays available as a separate resume target.
 
 On macOS, detected terminals include [Rex](#resuming-in-rex), which focuses an
 already-open session pane when it finds one or starts the session in a new tab.

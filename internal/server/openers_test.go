@@ -159,7 +159,7 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	})
 
 	var explorer *Opener
-	for _, o := range detectOpeners() {
+	for _, o := range detectOpeners(t.Context()) {
 		if o.ID == "explorer" {
 			explorer = &o
 			break
@@ -178,7 +178,6 @@ func TestFindOpenersMacEditorBundles(t *testing.T) {
 		{"vscode", "Visual Studio Code.app"},
 		{"zed", "Zed.app"},
 		{"sublime", "Sublime Text.app"},
-		{"codex-desktop", "Codex.app"},
 	}
 	// shipped returns the table's entry for id, looking for apps
 	// under root instead of /Applications.
@@ -209,13 +208,6 @@ func TestFindOpenersMacEditorBundles(t *testing.T) {
 			assert.Equal(t, root+"/"+w.bundle, got[0].Bin)
 		})
 	}
-	t.Run("Codex CLI does not count as Desktop", func(t *testing.T) {
-		root := t.TempDir()
-		bindir := t.TempDir()
-		t.Setenv("PATH", bindir)
-		require.NoError(t, os.WriteFile(filepath.Join(bindir, "codex"), []byte("#!/bin/sh\n"), 0o755))
-		assert.Empty(t, findOpeners([]openerCandidate{shipped(t, "codex-desktop", root)}))
-	})
 	t.Run("PATH command wins over bundle", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("test fixture uses a POSIX executable script")
@@ -318,16 +310,31 @@ func TestLaunchXcodeUsesDetectedDeveloperDirectory(t *testing.T) {
 	assert.Error(t, launchOpener(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
 }
 
-func TestWithStaticCodexDesktop(t *testing.T) {
-	found := []Opener{{ID: "terminal", Kind: "terminal"}}
-	codex := Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"}
-	for _, goos := range []string{"linux", "windows"} {
-		t.Run(goos, func(t *testing.T) {
-			assert.Equal(t, []Opener{found[0], codex}, withStaticCodexDesktop(goos, found))
-		})
+func TestCodexDesktopApp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
 	}
-	assert.Equal(t, found, withStaticCodexDesktop("darwin", found))
-	assert.Equal(t, []Opener{codex}, withStaticCodexDesktop("darwin", []Opener{codex}))
+	root := t.TempDir()
+	plutilPath = filepath.Join(root, "plutil")
+	t.Cleanup(func() { plutilPath = "/usr/bin/plutil" })
+	require.NoError(t, os.WriteFile(plutilPath, []byte("#!/bin/sh\ncat \"$6\"\n"), 0o755))
+	dirs := []string{filepath.Join(root, "system"), filepath.Join(root, "user")}
+	writeApp := func(dir, name, id string) string {
+		app := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Join(app, "Contents"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(app, "Contents", "Info.plist"), []byte(id), 0o600))
+		return app
+	}
+	bindir := t.TempDir()
+	t.Setenv("PATH", bindir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.NoError(t, os.WriteFile(filepath.Join(bindir, "codex"), []byte("#!/bin/sh\n"), 0o755))
+	assert.Empty(t, codexDesktopApp(t.Context(), dirs))
+	user := writeApp(dirs[1], "ChatGPT.app", "com.openai.chat")
+	assert.Empty(t, codexDesktopApp(t.Context(), dirs))
+	writeApp(dirs[1], "ChatGPT.app", "com.openai.codex")
+	assert.Equal(t, user, codexDesktopApp(t.Context(), dirs))
+	system := writeApp(dirs[0], "Codex.app", "com.openai.codex")
+	assert.Equal(t, system, codexDesktopApp(t.Context(), dirs))
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {

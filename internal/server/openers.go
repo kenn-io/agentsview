@@ -89,8 +89,6 @@ var darwinOpenerCandidates = []openerCandidate{
 	// Claude Desktop — detected via app bundle. Uses claude:// URL
 	// scheme for session handoff rather than terminal launch.
 	{"claude-desktop", "Claude Desktop", "action", nil, "/Applications/Claude.app"},
-	// The session menu opens Codex Desktop via its codex:// link.
-	{"codex-desktop", "Codex Desktop", "action", []string{"/Applications/Codex.app"}, ""},
 
 	// Terminals — Ghostty, iTerm2, kitty, and Terminal.app are macOS
 	// GUI apps; detect via app bundle first, fall back to PATH binary
@@ -151,7 +149,23 @@ var (
 	openerCacheTTL = 60 * time.Second
 )
 
-func detectOpeners() []Opener {
+var plutilPath = "/usr/bin/plutil"
+
+func codexDesktopApp(ctx context.Context, dirs []string) string {
+	for _, dir := range dirs {
+		// ChatGPT.app now includes Codex; classic ChatGPT has a different ID.
+		for _, name := range []string{"Codex.app", "ChatGPT.app"} {
+			app := filepath.Join(dir, name)
+			out, err := exec.CommandContext(ctx, plutilPath, "-extract", "CFBundleIdentifier", "raw", "-o", "-", filepath.Join(app, "Contents", "Info.plist")).Output()
+			if err == nil && strings.TrimSpace(string(out)) == "com.openai.codex" {
+				return app
+			}
+		}
+	}
+	return ""
+}
+
+func detectOpeners(ctx context.Context) []Opener {
 	openerCacheMu.Lock()
 	defer openerCacheMu.Unlock()
 
@@ -159,10 +173,21 @@ func detectOpeners() []Opener {
 		return openerCache
 	}
 
-	result := withStaticCodexDesktop(runtime.GOOS, findOpeners(openerCandidatesFor(runtime.GOOS)))
+	result := findOpeners(openerCandidatesFor(runtime.GOOS))
+	// Like Claude Desktop, the session menu opens Codex through a URL link.
+	if runtime.GOOS == "darwin" {
+		home, _ := os.UserHomeDir()
+		if app := codexDesktopApp(ctx, []string{"/Applications", filepath.Join(home, "Applications")}); app != "" {
+			result = append(result, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action", Bin: app})
+		}
+	} else {
+		result = append(result, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
+	}
 
-	openerCache = result
-	openerCacheAt = time.Now()
+	if ctx.Err() == nil {
+		openerCache = result
+		openerCacheAt = time.Now()
+	}
 	return result
 }
 
@@ -188,14 +213,6 @@ function run(argv) {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
-}
-
-func withStaticCodexDesktop(goos string, found []Opener) []Opener {
-	// The menu uses a codex:// link; the app isn't detected outside macOS.
-	if goos != "darwin" {
-		found = append(found, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
-	}
-	return found
 }
 
 func findOpeners(candidates []openerCandidate) []Opener {

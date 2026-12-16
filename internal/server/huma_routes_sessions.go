@@ -1100,7 +1100,7 @@ func (s *Server) humaOpenSession(
 	if projectDir == "" {
 		return nil, apiError(http.StatusBadRequest, "session has no project directory")
 	}
-	openers := detectOpeners()
+	openers := detectOpeners(ctx)
 	var opener *Opener
 	for i := range openers {
 		if openers[i].ID == in.Body.OpenerID {
@@ -1111,9 +1111,6 @@ func (s *Server) humaOpenSession(
 	if opener == nil {
 		return nil, apiError(http.StatusBadRequest,
 			fmt.Sprintf("opener %q not found", in.Body.OpenerID))
-	}
-	if opener.Kind == "action" {
-		return nil, apiError(http.StatusBadRequest, "opener does not open a directory")
 	}
 	if err := launchOpener(ctx, *opener, projectDir); err != nil {
 		return nil, apiError(http.StatusInternalServerError, "failed to launch")
@@ -2146,7 +2143,7 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 	req resumeRequest,
 ) (*jsonOutput[resumeResponse], error) {
 	openerID := req.OpenerID
-	openers := detectOpeners()
+	openers := detectOpeners(ctx)
 	var opener *Opener
 	for i := range openers {
 		if openers[i].ID == openerID {

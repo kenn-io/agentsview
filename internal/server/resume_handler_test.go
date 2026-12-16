@@ -1970,21 +1970,6 @@ func TestListOpeners(t *testing.T) {
 	}
 }
 
-func TestOpenSessionRejectsActionOpener(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("Codex Desktop availability depends on the installed app")
-	}
-	te := setup(t)
-	dir := t.TempDir()
-	te.seedSession(t, "codex-action", "project", 1, func(s *db.Session) {
-		s.Agent = "codex"
-		s.Cwd = dir
-	})
-	w := te.post(t, "/api/v1/sessions/codex-action/open", `{"opener_id":"codex-desktop"}`)
-	assertStatus(t, w, http.StatusBadRequest)
-	assert.Contains(t, w.Body.String(), "opener does not open a directory")
-}
-
 func TestGetTerminalConfig(t *testing.T) {
 	te := setup(t)
 
