@@ -225,6 +225,9 @@ func TestFindOpenersMacEditorBundles(t *testing.T) {
 }
 
 func TestFindOpenersXcode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
 	var candidate openerCandidate
 	for _, c := range darwinOpenerCandidates {
 		if c.id == "xcode" {
@@ -235,21 +238,18 @@ func TestFindOpenersXcode(t *testing.T) {
 	binDir := t.TempDir()
 	t.Setenv("PATH", binDir)
 	require.NoError(t, os.WriteFile(filepath.Join(binDir, "xed"), []byte("fixture"), 0o755))
-	previous := resolveAppID
-	t.Cleanup(func() { resolveAppID = previous })
-	path := ""
-	resolveAppID = func(id string) string {
-		assert.Equal(t, "com.apple.dt.Xcode", id)
-		return path
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "osascript"), []byte("#!/bin/sh\n[ \"$5\" = com.apple.dt.Xcode ] || exit 1\n[ \"$FAIL_LOOKUP\" != 1 ] || exit 1\nprintf '%s\\n' \"$APP_PATH\"\n"), 0o755))
 	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
-	path = filepath.Join(t.TempDir(), "Xcode-beta.app")
+	path := filepath.Join(t.TempDir(), "Xcode-beta.app")
+	t.Setenv("APP_PATH", path)
 	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
 	require.NoError(t, os.Mkdir(path, 0o755))
 	got := findOpeners([]openerCandidate{candidate})
 	require.Len(t, got, 1)
 	assert.Equal(t, path, got[0].Bin)
 	assert.True(t, isAppBundle(got[0].Bin))
+	t.Setenv("FAIL_LOOKUP", "1")
+	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {

@@ -27,6 +27,25 @@ let browser;
 try {
   const project = path.join(dir, 'project');
   await mkdir(project);
+  const workspace = path.join(project, 'Example.xcworkspace');
+  const xcodeProject = path.join(project, 'Example.xcodeproj');
+  await mkdir(workspace);
+  await mkdir(xcodeProject);
+  await writeFile(path.join(workspace, 'contents.xcworkspacedata'), '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:Example.xcodeproj"/></Workspace>\n');
+  await writeFile(path.join(xcodeProject, 'project.pbxproj'), `// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  classes = {};
+  objectVersion = 56;
+  objects = {
+    A00000000000000000000001 = { isa = PBXProject; buildConfigurationList = A00000000000000000000003; compatibilityVersion = "Xcode 14.0"; mainGroup = A00000000000000000000002; targets = (); };
+    A00000000000000000000002 = { isa = PBXGroup; children = (); sourceTree = "<group>"; };
+    A00000000000000000000003 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000004); defaultConfigurationName = Debug; };
+    A00000000000000000000004 = { isa = XCBuildConfiguration; buildSettings = {}; name = Debug; };
+  };
+  rootObject = A00000000000000000000001;
+}
+`);
   const sessionID = '12345678-1234-4123-8123-123456789abc';
   const sessions = path.join(dir, '.claude', 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'));
   await mkdir(sessions, { recursive: true });
@@ -67,10 +86,11 @@ try {
     await xcode.click();
     if (expected === 'present') {
       await expect(page.locator('.resume-btn.has-feedback-success')).toBeVisible();
-      if (process.stdin.isTTY) {
-        const input = createInterface({ input: process.stdin, output: process.stdout });
-        try { await input.question(`Confirm ${project} opened in Xcode, then press Enter. `); } finally { input.close(); }
-      }
+      if (!process.stdin.isTTY) throw new Error('A terminal is required to confirm the workspace opened in Xcode');
+      const input = createInterface({ input: process.stdin, output: process.stdout });
+      let answer;
+      try { answer = await input.question(`Did ${workspace} open in Xcode with Example.xcodeproj in the navigator? Type yes to confirm: `); } finally { input.close(); }
+      if (answer.trim().toLowerCase() !== 'yes') throw new Error('Workspace opening was not confirmed');
     }
   }
   expect(found).toBe(expected === 'present' ? 1 : 0);

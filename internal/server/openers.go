@@ -150,23 +150,31 @@ var (
 
 func detectOpeners() []Opener {
 	openerCacheMu.Lock()
-	defer openerCacheMu.Unlock()
-
 	if time.Since(openerCacheAt) < openerCacheTTL && openerCache != nil {
-		return openerCache
+		result := openerCache
+		openerCacheMu.Unlock()
+		return result
 	}
+	openerCacheMu.Unlock()
 
+	started := time.Now()
 	result := findOpeners(openerCandidatesFor(runtime.GOOS))
 
-	openerCache = result
-	openerCacheAt = time.Now()
+	openerCacheMu.Lock()
+	if !openerCacheAt.After(started) {
+		openerCache = result
+		openerCacheAt = time.Now()
+	} else {
+		result = openerCache
+	}
+	openerCacheMu.Unlock()
 	return result
 }
 
 // macOS ships xed even when Xcode is not installed.
 var openerAppIDs = map[string]string{"xcode": "com.apple.dt.Xcode"}
 
-var resolveAppID = func(id string) string {
+func resolveAppID(id string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	const script = `ObjC.import('AppKit');
