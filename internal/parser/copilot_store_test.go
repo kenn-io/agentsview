@@ -174,6 +174,73 @@ func TestLoadCopilotStoreUsage(t *testing.T) {
 	assert.Equal(t, "session-store:7", events[0].DedupKey)
 }
 
+func TestCopilotStoreUsageOwnership(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS("testdata/data-version-corpus/copilot")))
+	provider := newCopilotTestProvider(t, root)
+	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "delegated:subagent:worker"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	store := createCopilotUsageStore(t, root)
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO sessions VALUES ('delegated');
+		ALTER TABLE assistant_usage_events ADD COLUMN total_nano_aiu INTEGER;
+		INSERT INTO assistant_usage_events (session_id, model, output_tokens, created_at, total_nano_aiu)
+		VALUES ('delegated', 'gpt-5.4', 8, '2026-12-01T10:00:02Z', 70000000),
+		       ('delegated', 'gpt-5.4', 9, '2026-12-01T10:00:06Z', 30000000);
+	`)
+	require.NoError(t, err)
+
+	parse := func() (ParseResult, ParseResult) {
+		t.Helper()
+		out, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+		require.NoError(t, err)
+		require.Len(t, out.Results, 2)
+		return out.Results[0].Result, out.Results[1].Result
+	}
+	fingerprint := func() string {
+		t.Helper()
+		// Read a fresh snapshot; warm refresh follows appends, not in-place edits.
+		fp, err := newCopilotTestProvider(t, root).Fingerprint(t.Context(), source)
+		require.NoError(t, err)
+		return fp.Hash
+	}
+	parent, child := parse()
+	assert.Equal(t, 17, parent.Session.TotalOutputTokens)
+	assert.Empty(t, child.UsageEvents, "unowned store output must not be counted again")
+	legacy := fingerprint()
+	_, err = store.ExecContext(t.Context(), `ALTER TABLE assistant_usage_events ADD COLUMN agent_id TEXT;
+		UPDATE assistant_usage_events SET agent_id = 'worker' WHERE id = 2`)
+	require.NoError(t, err)
+	assert.NotEqual(t, legacy, fingerprint(), "ownership alone changes the usage fingerprint")
+	parent, child = parse()
+	assert.Equal(t, 8, parent.Session.TotalOutputTokens)
+	assert.Equal(t, 9, child.Session.TotalOutputTokens)
+	require.Len(t, child.UsageEvents, 2)
+	assert.Equal(t, "session-store:2", child.UsageEvents[0].DedupKey)
+	assert.Equal(t, "copilot:delegated:subagent:worker", child.UsageEvents[0].SessionID)
+	assert.Equal(t, &money.Money{Microdollars: 300}, child.UsageEvents[1].Cost)
+
+	// A resumed call can reach the store without a matching transcript receipt.
+	for _, tc := range []struct {
+		at     string
+		charge int64
+	}{
+		{"2026-12-01T11:00:00Z", 10000000},  // Later than the shutdown.
+		{"2026-12-01T10:00:09Z", 250000000}, // Exceeds the inclusive total.
+	} {
+		_, err = store.ExecContext(t.Context(), `UPDATE assistant_usage_events
+			SET created_at = ?, total_nano_aiu = ? WHERE id = 2`, tc.at, tc.charge)
+		require.NoError(t, err)
+		parent, child = parse()
+		assert.Equal(t, 9, child.Session.TotalOutputTokens)
+		require.Len(t, parent.UsageEvents, 1)
+		require.Len(t, child.UsageEvents, 1)
+		assert.Nil(t, parent.UsageEvents[0].Cost)
+		assert.Nil(t, child.UsageEvents[0].Cost)
+	}
+}
+
 func TestParseCopilotSession_StoreWithoutUsageSchema(t *testing.T) {
 	for _, shutdown := range []bool{false, true} {
 		t.Run(fmt.Sprintf("shutdown=%t", shutdown), func(t *testing.T) {

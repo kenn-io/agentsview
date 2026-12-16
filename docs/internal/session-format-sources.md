@@ -2184,6 +2184,28 @@ fixtures retain this field; missing identities remain source-local.
   and
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/copilot.ts).
 
+- **Subagents:** Reverified 2026-12-14 against local Copilot CLI 1.0.81-9
+  through 1.0.125-2 recordings and the read-only session store. A
+  `subagent.started` event precedes the child's messages. Its top-level
+  `agentId` identifies the child's messages, tools, model changes, and
+  receipts. `data.toolCallId` matches the launching `task` request.
+  `data.agentDisplayName` and `data.model` describe the child. AgentsView
+  stores each child with messages as `copilot:<session>:subagent:<agentId>`
+  and links it to the launching tool. All share the same transcript and resume
+  the original conversation. Data version 231 reparses available Copilot
+  sources in place. If a pin cannot stay on the parent after the split, the
+  original transcript and pins remain in Trash.
+
+- **Subagent usage:** Store rows identify the child by `agent_id`. Requests
+  without a matching child and shutdown-only totals stay on the parent.
+  Receipts can precede their messages, so AgentsView compares output by model
+  for each owner without a time cutoff. When ownership is ambiguous, it
+  compares the whole transcript instead. Shutdown cost includes children.
+  AgentsView subtracts the children's recorded `total_nano_aiu` (store) or
+  `data.usage.copilotUsage.totalNanoAiu` (receipts) from the parent when
+  assigning those charges. A later receipt or store request, or child charges
+  above the shutdown total, invalidates the split cost but not the tokens.
+
 - **Usage and cost:** Per-call store rows take precedence over
   `session.usage_record` receipts and replace all shutdown token rollups.
   Shutdown token rows before the first usable receipt are summed, just as in
@@ -2194,7 +2216,8 @@ fixtures retain this field; missing identities remain source-local.
   tokens. Without per-call usage, shutdown metrics supply totals, then known
   per-message output is the fallback. Known-model tokens use catalog
   estimates. A usable receipt after the latest reported-cost shutdown clears
-  that stale cost only when receipts supply the per-call usage.
+  that stale cost when receipts supply the per-call usage or the session has
+  linked subagents.
 
 - **Receipt schema:** Reverified 2026-10-31 against the published
   [Copilot CLI 1.0.105 Linux x64 package](https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.105.tgz)

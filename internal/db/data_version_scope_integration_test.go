@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -1614,6 +1615,134 @@ func TestOMPParentLinkUpgradePreservesSessionIdentityAndCuration(t *testing.T) {
 	var count int
 	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&count))
 	assert.Equal(t, 5, count, "the upgrade must not replace or duplicate session identities")
+}
+
+func TestCopilotSubagentUpgradeReparsesInPlace(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	source := filepath.Join(root, "session-state", "delegated.jsonl")
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "delegated.jsonl"))
+	require.NoError(t, err)
+	// The old parser treated the agent's messages and usage as the parent's.
+	dbtest.WriteTestFile(t, source, bytes.ReplaceAll(body, []byte(`"agentId"`), []byte(`"ignored"`)))
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	const parent = "copilot:delegated"
+	const child = "copilot:delegated:subagent:worker"
+	before, err := database.GetAllMessages(ctx, parent)
+	require.NoError(t, err)
+	require.Len(t, before, 4)
+	_, err = database.PinMessage(ctx, parent, before[3].ID, new("Keep this reply"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, source, body)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version=230; PRAGMA user_version=230`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.False(t, database.NeedsResync())
+	assert.Equal(t, 230, database.GetSessionDataVersion(ctx, parent))
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	after, err := database.GetAllMessages(ctx, parent)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	require.Len(t, after[1].ToolCalls, 1)
+	assert.Equal(t, child, after[1].ToolCalls[0].SubagentSessionID)
+	session, err := database.GetSessionFull(ctx, child)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, new(parent), session.ParentSessionID)
+	assert.Equal(t, "subagent", session.RelationshipType)
+	messages, err := database.GetAllMessages(ctx, child)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Read example", messages[0].Content)
+	assert.Equal(t, "Looks good", messages[1].Content)
+	recovered, err := database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, recovered, 1)
+	pins, err := database.ListPinnedMessages(ctx, recovered[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, new("Keep this reply"), pins[0].Note)
+	for _, tc := range []struct {
+		id     string
+		output int
+		cost   int64
+	}{{parent, 7, 600}, {child, 5, 400}} {
+		usage, err := database.GetSessionUsage(ctx, tc.id, true)
+		require.NoError(t, err)
+		require.NotNil(t, usage)
+		assert.Equal(t, tc.output, usage.TotalOutputTokens)
+		assert.Equal(t, tc.cost, usage.Cost.Microdollars)
+	}
+	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+}
+
+func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "delegated.jsonl"))
+	require.NoError(t, err)
+	database := dbtest.OpenTestDB(t)
+	body = bytes.ReplaceAll(body, []byte("gpt-5.4"), []byte("test-delegated"))
+	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
+		ModelPattern: "test-delegated", OutputPerMTok: money.Money{Microdollars: 2_000_000},
+	}}))
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}})
+	t.Cleanup(engine.Close)
+	const childReceipt = `"session.usage_record","agentId":"worker"`
+	const resumed = `{"type":"assistant.message","timestamp":"2026-12-01T11:00:00Z","data":{"model":"test-delegated","content":"Resumed","outputTokens":3}}`
+	const later = `{"type":"subagent.started","agentId":"later","timestamp":"2026-12-01T11:00:00Z","data":{"toolCallId":"next","model":"test-delegated"}}
+{"type":"assistant.message","agentId":"later","timestamp":"2026-12-01T11:00:01Z","data":{"content":"Later","outputTokens":5}}
+`
+	for _, tc := range []struct {
+		remove, extra                  string
+		children, parentOutput, output int
+		cost                           int64
+	}{
+		{`"session.usage_record"`, "", 1, 12, 12, 1000},
+		{`"session.usage_record"`, resumed, 1, 15, 15, 1000},
+		{childReceipt, "", 1, 7, 12, 1000},
+		{childReceipt, later, 2, 7, 17, 1010},
+	} {
+		var transcript bytes.Buffer
+		for line := range bytes.Lines(body) {
+			if !bytes.Contains(line, []byte(tc.remove)) {
+				transcript.Write(line)
+			}
+		}
+		transcript.WriteString(tc.extra)
+		dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "delegated.jsonl"), transcript.Bytes())
+		require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+		parent, err := database.GetSession(ctx, "copilot:delegated")
+		require.NoError(t, err)
+		require.NotNil(t, parent)
+		assert.Equal(t, tc.parentOutput, parent.TotalOutputTokens)
+		own, err := database.GetSessionUsage(ctx, "copilot:delegated", true)
+		require.NoError(t, err)
+		require.NotNil(t, own)
+		assert.Equal(t, tc.parentOutput, own.TotalOutputTokens)
+		usage, err := service.SessionUsageWithSubagents(ctx, database, "copilot:delegated", true)
+		require.NoError(t, err)
+		require.NotNil(t, usage)
+		assert.Equal(t, tc.children, usage.SubagentCount)
+		assert.Equal(t, tc.output, usage.TotalOutputTokens)
+		assert.True(t, usage.HasCost)
+		assert.Equal(t, tc.cost, usage.Cost.Microdollars)
+		daily, err := database.GetDailyUsage(ctx, db.UsageFilter{From: "2026-12-01", To: "2026-12-01", Timezone: "UTC"})
+		require.NoError(t, err)
+		assert.Equal(t, tc.cost, daily.Totals.TotalCost.Microdollars)
+	}
 }
 
 func TestCopilotUsageRecordUpgradeReparsesInPlace(t *testing.T) {

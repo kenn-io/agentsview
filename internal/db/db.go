@@ -810,9 +810,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (230: count Pi usage entries, such as cache warms, as hidden usage rows.
 // Re-parse Pi-family sources whose transcripts hold a usage entry in place;
 // source and session identities are unchanged.)
+// (231: separate Copilot CLI subagent transcripts and usage.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 230
+	dataVersion                         = 231
 )
 
 const archiveOnlyVersionBase = 1 << 20

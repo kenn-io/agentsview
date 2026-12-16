@@ -68,6 +68,9 @@ const syntheticModel = "<synthetic>"
 // resumeCLISessionID returns the session id the agent's CLI knows the
 // session by, which can differ from the id the archive stores it under.
 func resumeCLISessionID(agent, rawID string) string {
+	if agent == "copilot" {
+		rawID, _, _ = strings.Cut(rawID, ":subagent:")
+	}
 	if parser.SharesSessionIDs(parser.AgentType(agent)) {
 		// A second file sharing a session id is stored under a derived id; the CLI resumes the original.
 		rawID = parser.BaseSessionID(rawID)

@@ -12836,6 +12836,43 @@ func TestSyncPathsVSCodeCopilotPersistsUsageEvents(t *testing.T) {
 	assert.Equal(t, "claude-opus-4-8", events[0].Model)
 }
 
+func TestCopilotRetriesInterruptedSplit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "delegated.jsonl"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "delegated.jsonl"), body)
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_child BEFORE INSERT ON sessions
+			WHEN NEW.id = 'copilot:delegated:subagent:worker' BEGIN SELECT RAISE(FAIL, 'child write failed'); END`)
+		return err
+	}))
+	engine := sync.NewEngine(ctx, database, cfg)
+	failed := engine.SyncAll(ctx, nil)
+	engine.Close()
+	require.Equal(t, 1, failed.Failed)
+	parent, err := database.GetSession(ctx, "copilot:delegated")
+	require.NoError(t, err)
+	require.NotNil(t, parent)
+	assert.Less(t, parent.DataVersion, db.CurrentDataVersion())
+
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP TRIGGER fail_child`)
+		return err
+	}))
+	restarted := sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(restarted.Close)
+	require.Zero(t, restarted.SyncAll(ctx, nil).Failed)
+	messages := fetchMessages(t, database, "copilot:delegated:subagent:worker")
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Looks good", messages[1].Content)
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, parent.ID))
+	assert.Zero(t, restarted.SyncAll(ctx, nil).Synced)
+}
+
 func TestSyncPathsCopilotUsesAssistantOutputFallback(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
