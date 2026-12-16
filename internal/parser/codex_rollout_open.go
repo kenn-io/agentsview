@@ -52,7 +52,12 @@ func codexPlainRolloutPath(path string) string {
 	return codexRolloutStem(path) + codexRolloutSuffix
 }
 
-func codexRolloverSibling(path string) string {
+// codexCurrentRolloutPath returns the form of a rollout that exists now.
+// Codex compresses a plain rollout in place and restores it before
+// appending, so a path recorded earlier can name the form that is gone. The
+// plain file wins while both exist. When neither exists, path is returned
+// unchanged so deletion handling still sees the original path.
+func codexCurrentRolloutPath(path string) string {
 	if !hasCodexRolloutSuffix(path) {
 		return path
 	}
@@ -60,8 +65,9 @@ func codexRolloverSibling(path string) string {
 	if IsRegularFile(plain) {
 		return plain
 	}
-	if path == plain && IsRegularFile(plain+".zst") {
-		return plain + ".zst"
+	compressed := codexRolloutStem(path) + codexCompressedRolloutSuffix
+	if path == plain && IsRegularFile(compressed) {
+		return compressed
 	}
 	return path
 }
