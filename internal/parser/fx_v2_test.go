@@ -358,6 +358,23 @@ func TestFxV2SupersededContinuationRestoresEarlierAssistantCalls(t *testing.T) {
 	assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[1].ToolResults[0].Source)
 }
 
+func TestFxV2LegacyUsageDisappears(t *testing.T) {
+	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`), `{"v":1,"ts":3000,"kind":"set","key":"usage","value":{"output_tokens":2}}`)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+	usage := filepath.Join(root, "session-a", "usage-v2.json")
+	writeSourceFile(t, usage, `{"snapshot":{"models":[]}}`)
+	_, err := os.Stat(usage)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(usage))
+	session, messages, err := parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	assert.True(t, session.FxMissingLegacyUsage)
+	require.Len(t, session.UsageEvents, 1)
+	assert.Equal(t, 2, session.UsageEvents[0].OutputTokens)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "Hello", messages[0].Content)
+}
+
 func TestFxV2LegacyUsageFreshness(t *testing.T) {
 	path := fxV2Log(t, fxV2Item("user", `{"text":"Hello"}`))
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))

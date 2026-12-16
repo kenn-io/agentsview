@@ -82,7 +82,7 @@ func TestFxKeepsGatewayCostOnlyWhenBillingIsComplete(t *testing.T) {
 				`"input_tokens":1000,"output_tokens":100,"cache_read_tokens":200,"cache_write_tokens":0}]}}`
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "usage-v2.json"), []byte(usage), 0o644))
 
-			events := fxUsageEvents(dir, "sess", "fx:sess", time.Time{}, time.Time{})
+			events, _ := fxUsageEvents(dir, "sess", "fx:sess", time.Time{}, time.Time{})
 			require.Len(t, events, 1)
 			event := events[0]
 			assert.Equal(t, 800, event.InputTokens, "fresh input excludes cache reads")

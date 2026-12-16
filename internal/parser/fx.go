@@ -353,23 +353,23 @@ func parseFxSession(ctx context.Context, filePath, machine string) (*ParsedSessi
 	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
 	}
-	session.UsageEvents = fxUsageEvents(dir, rawID, session.ID, latestEventTime, session.StartedAt)
+	session.UsageEvents, _ = fxUsageEvents(dir, rawID, session.ID, latestEventTime, session.StartedAt)
 	// Cumulative session usage cannot establish a per-request context peak.
 	session.TotalOutputTokens, session.HasTotalOutputTokens, _, _ = UsageEventTokenAggregate(session.UsageEvents)
 	return session, messages, nil
 }
 
 // fxUsageEvents reads the legacy usage-v2.json. Bad content drops all usage and keeps the transcript.
-func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) []ParsedUsageEvent {
+func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) ([]ParsedUsageEvent, bool) {
 	usagePath := filepath.Join(dir, "usage-v2.json")
 	usage, err := readFxMetadata[fxUsage](usagePath)
 	if err != nil {
 		// Unreadable or malformed usage must not block the transcript.
 		log.Printf("skipping fx usage for session %s: %v", rawID, err)
-		return nil
+		return nil, false
 	}
 	if usage == nil {
-		return nil
+		return nil, true
 	}
 	// Resuming an old session adds events without touching usage-v2.json, so cap the date at its mtime.
 	occurredAt := timeString(latest, started)
@@ -381,22 +381,22 @@ func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) []Pa
 		return nil
 	}
 	if usage.Snapshot == nil || usage.Snapshot.Models == nil {
-		return skip("expected snapshot object and models array")
+		return skip("expected snapshot object and models array"), false
 	}
 	if usage.SessionID != nil && *usage.SessionID != rawID {
-		return skip("session_id does not match session folder")
+		return skip("session_id does not match session folder"), false
 	}
 	if usage.Version < 0 || usage.Version > 1 || usage.Snapshot.Version < 0 || usage.Snapshot.Version > 3 {
-		return skip(fmt.Sprintf("unsupported schema_version %d (snapshot %d)", usage.Version, usage.Snapshot.Version))
+		return skip(fmt.Sprintf("unsupported schema_version %d (snapshot %d)", usage.Version, usage.Snapshot.Version)), false
 	}
 	var events []ParsedUsageEvent
 	seen := make(map[string]bool)
 	for _, model := range usage.Snapshot.Models {
 		if model == nil || model.Model == "" {
-			return skip("invalid model entry")
+			return skip("invalid model entry"), false
 		}
 		if seen[model.Model] {
-			return skip("duplicate model entry")
+			return skip("duplicate model entry"), false
 		}
 		seen[model.Model] = true
 		event := fxUsageEvent(model, sessionID, occurredAt)
@@ -411,7 +411,7 @@ func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) []Pa
 		}
 		events = append(events, event)
 	}
-	return events
+	return events, false
 }
 
 // fxUsageEvent maps fx cumulative totals to the shared usage fields.
