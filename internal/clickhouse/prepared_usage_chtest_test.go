@@ -870,14 +870,14 @@ func TestRefreshPreparedUsageWithoutViewFollowsRebuildLock(t *testing.T) {
 		return preparedUsageTables(t, conn, "prepare")
 	}
 	require.NoError(t, dropPreparedUsageView(ctx, conn))
-	_, err := refreshPreparedUsage(ctx, conn, true)
+	_, err := refreshPreparedUsage(ctx, conn, true, 0)
 	require.NoError(t, err)
 	require.Empty(t, tables(), "a push must not rebuild or take a lock without one")
 
 	require.NoError(t, createRebuildLock(ctx, conn, 3, rebuildLockState{Status: rebuildLockRetired}))
 	_, err = conn.ExecContext(ctx, "CREATE TABLE prepared_usage_build_2 AS prepared_usage")
 	require.NoError(t, err)
-	_, err = refreshPreparedUsage(ctx, conn, true)
+	_, err = refreshPreparedUsage(ctx, conn, true, 0)
 	require.NoError(t, err)
 	require.Equal(t, []string{"prepare_usage ", "prepared_usage_rebuild_lock_3 retired"}, tables())
 }
@@ -1277,6 +1277,77 @@ func TestPreparedUsageViewRefreshWaitsForEnoughChange(t *testing.T) {
 	require.Empty(t, resume(), "a push past the limit must request a refresh")
 }
 
+// A push past the rows limit starts no refresh or rebuild until the spacing
+// has passed since the last one, so long sessions in active use cannot make
+// every push rewrite the table. A price change still refreshes at once.
+func TestPreparedUsageRefreshSpacing(t *testing.T) {
+	t.Parallel()
+	for name, serverURL := range map[string]func(testing.TB) string{
+		"view refresh":     chtest.ServerURL,
+		"no-exchange push": chtest.NoExchangeServerURL,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			local, _ := seedUsagePriceFixture(t)
+			writeLongUsageSession(t, local, 1)
+			dsn, database := chtest.FreshDatabaseOn(t, serverURL(t))
+			syncer := newTestSync(t, local, Target{URL: dsn, Database: database}, storage.PusherOptions{})
+			store := newTestStore(t, syncer.conn, syncer.target)
+			hasView, err := preparedUsageViewExists(ctx, syncer.conn)
+			require.NoError(t, err)
+			require.Equal(t, name == "view refresh", hasView)
+			if hasView {
+				execPreparedUsage(t, store, "SYSTEM STOP VIEW prepare_usage")
+			}
+			// changed runs any refresh a push requested, then lists the
+			// sessions reads still prepare themselves.
+			changed := func() []string {
+				t.Helper()
+				if hasView {
+					execPreparedUsage(t, store, "SYSTEM START VIEW prepare_usage", "SYSTEM WAIT VIEW prepare_usage",
+						"SYSTEM STOP VIEW prepare_usage")
+				}
+				state, err := store.preparedUsageState(ctx)
+				require.NoError(t, err)
+				require.True(t, state.ready)
+				return state.changed
+			}
+			pushPreparedUsage(t, syncer)
+			require.Empty(t, changed(), "the first push fills the empty table")
+
+			syncer.preparedUsageSpacing = time.Hour
+			writeLongUsageSession(t, local, 1000)
+			pushPreparedUsage(t, syncer)
+			require.Equal(t, []string{preparedUsageLongID}, changed(),
+				"a push past the limit right after a refresh must not refresh again")
+			got := readPreparedUsage(t, store, db.UsageFilter{})
+			require.NotEmpty(t, got.daily.Daily, "reads prepare the long session themselves meanwhile")
+
+			// Wait for the server clock, which dates the refresh, to pass
+			// the spacing.
+			syncer.preparedUsageSpacing = time.Second
+			require.Eventually(t, func() bool {
+				var age int64
+				require.NoError(t, syncer.conn.QueryRowContext(ctx, chPreparedUsageAgeSQL,
+					chPreparedUsageRefreshRequestedKey).Scan(&age))
+				return age >= 1
+			}, 30*time.Second, 100*time.Millisecond)
+			republishRoundSession(t, local, 100)
+			pushPreparedUsage(t, syncer)
+			require.Empty(t, changed(), "a push past the limit refreshes once the spacing has passed")
+
+			syncer.preparedUsageSpacing = time.Hour
+			require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{{
+				ModelPattern: "claude-test", InputPerMTok: money.MustParseDollars("4"), OutputPerMTok: money.MustParseDollars("16"),
+			}}))
+			republishRoundSession(t, local, 200)
+			pushPreparedUsage(t, syncer)
+			require.Empty(t, changed(), "a price change refreshes however recent the last refresh")
+		})
+	}
+}
+
 // The rows-behind count a push compares with the rebuild limit must equal
 // the rows reads prepare from the delta: messages and events that pass
 // eligibility, in snapshots no stored row was derived from, skipping trashed
@@ -1436,13 +1507,13 @@ func TestPreparedUsageLiveStampMatchesRefresh(t *testing.T) {
 	require.NoError(t, conn.QueryRowContext(ctx, chLiveUsageStampSQL).Scan(
 		&got.snapshotCount, &got.snapshotHash, &got.pricingDigest, &got.priceCount))
 	require.Equal(t, want, got)
-	due, _, err := preparedUsageRebuildDue(ctx, conn, true)
+	due, _, err := preparedUsageRebuildDue(ctx, conn, true, 0)
 	require.NoError(t, err)
 	require.False(t, due, "an unchanged mirror must not rebuild")
 
 	_, err = conn.ExecContext(ctx, "ALTER TABLE "+chUsagePriceTable+" DROP PARTITION ?", want.pricingDigest)
 	require.NoError(t, err)
-	due, reason, err := preparedUsageRebuildDue(ctx, conn, true)
+	due, reason, err := preparedUsageRebuildDue(ctx, conn, true, 0)
 	require.NoError(t, err)
 	require.True(t, due)
 	require.Equal(t, "prices changed", reason)
@@ -1467,7 +1538,7 @@ func TestPreparedUsageCheckSkippedWhenPushWritesNothing(t *testing.T) {
 	_, err := syncer.conn.ExecContext(ctx, "INSERT INTO "+usageSessionSnapshotTable+
 		" SELECT * REPLACE (revision + 1 AS revision) FROM "+usageSessionSnapshotTable+" WHERE id = ?", usagePriceRoundID)
 	require.NoError(t, err)
-	due, _, err := preparedUsageRebuildDue(ctx, syncer.conn, true)
+	due, _, err := preparedUsageRebuildDue(ctx, syncer.conn, true, 0)
 	require.NoError(t, err)
 	require.True(t, due)
 	pushPreparedUsage(t, syncer)
