@@ -174,10 +174,9 @@ comments, so a message made only of those lines gets no trailer, and commits
 that start from a commit template get none either.
 
 The hooks record the absolute path of the executable that ran `git-hook install`.
-When a `PATH` entry points to that same file, they record that entry instead.
-Update the hooks if the executable moves. If the
-binary is missing or fails, or if the session is missing, invalid, or ambiguous,
-the hook leaves your commit message unchanged.
+Update the hooks if the executable moves. If the binary is missing or fails, or
+if the session is missing, invalid, or ambiguous, the hook leaves your commit
+message unchanged.
 
 Discovery reads the session environment variable that each supported harness
 sets for commands its agent runs:
