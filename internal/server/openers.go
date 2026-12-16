@@ -157,6 +157,7 @@ func detectOpeners() []Opener {
 	}
 
 	result := findOpeners(openerCandidatesFor(runtime.GOOS))
+
 	openerCache = result
 	openerCacheAt = time.Now()
 	return result
@@ -200,7 +201,7 @@ func findOpeners(candidates []openerCandidate) []Opener {
 		}
 		if id := openerAppIDs[c.id]; id != "" {
 			path := resolveAppID(id)
-			if _, err := os.Stat(path); err == nil && isAppBundle(path) {
+			if _, err := os.Stat(path); err == nil {
 				result = append(result, Opener{ID: c.id, Name: c.name, Kind: c.kind, Bin: path})
 			}
 			continue
