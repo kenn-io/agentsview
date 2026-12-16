@@ -49,10 +49,12 @@ try {
   const sessionID = '12345678-1234-4123-8123-123456789abc';
   const sessions = path.join(dir, '.claude', 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'));
   await mkdir(sessions, { recursive: true });
-  await writeFile(path.join(sessions, `${sessionID}.jsonl`), JSON.stringify({
-    type: 'user', uuid: 'user-1', sessionId: sessionID, cwd: project,
-    timestamp: new Date().toISOString(), message: { role: 'user', content: 'Open this project' },
-  }) + '\n');
+  const timestamp = new Date().toISOString();
+  const messages = ['Open this project', 'Show the workspace'].map((content, i) => ({
+    type: 'user', uuid: `user-${i + 1}`, sessionId: sessionID, cwd: project,
+    timestamp, message: { role: 'user', content },
+  }));
+  await writeFile(path.join(sessions, `${sessionID}.jsonl`), messages.map(message => JSON.stringify(message)).join('\n') + '\n');
   const port = await new Promise((resolve, reject) => {
     const listener = net.createServer();
     listener.once('error', reject);
