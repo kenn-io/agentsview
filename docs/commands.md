@@ -211,8 +211,6 @@ other content, installation writes nothing and prints the steps for both: the
 line to add to each existing hook, and the file to create for a missing one.
 If a hook already has an AgentsView line with a different path, replace that
 line with the one printed by the installer.
-Replace `/path/to/agentsview` in these examples with the chosen executable path,
-using the lines printed by the installer for paths that need shell quoting.
 Put the `prepare-commit-msg` line right after the hook's first line so it saves
 the template before your hook edits it:
 
