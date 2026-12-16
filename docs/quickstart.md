@@ -338,6 +338,7 @@ export COPILOT_DIR=~/custom/copilot
 export CORTEX_DIR=~/custom/cortex
 export CURSOR_PROJECTS_DIR=~/custom/cursor/projects
 export DEEPSEEK_TUI_SESSIONS_DIR=~/custom/deepseek/sessions
+export DELTA_DIR=~/custom/delta
 export DEEPSEEK_HARNESS_SESSIONS_DIR=~/custom/deepseek-harness/sessions
 export FACTORY_DIR=~/custom/factory/sessions
 export FORGE_DIR=~/custom/forge

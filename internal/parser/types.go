@@ -85,6 +85,7 @@ const (
 	AgentAntigravityCLI AgentType = "antigravity-cli"
 	AgentVibe           AgentType = "vibe"
 	AgentZed            AgentType = "zed"
+	AgentDelta          AgentType = "delta"
 	AgentQwenPaw        AgentType = "qwenpaw"
 	AgentGptme          AgentType = "gptme"
 	AgentQoder          AgentType = "qoder"
@@ -1035,6 +1036,21 @@ var Registry = []AgentDef{
 		Usage: UsageCapabilities{
 			NoPerMessageTokenData: true,
 		},
+	},
+	{
+		// Delta keeps every conversation (root threads, agent-spawned
+		// subagents, and forked threads) as its own thread inside one
+		// replicated CRDT store per account
+		// (<data dir>/user_<id>/data.sqlite). Like Zed, each thread is
+		// addressed by a virtual path (storePath#threadID); the store is read
+		// through the `delta` CLI rather than queried directly.
+		Type:        AgentDelta,
+		DisplayName: "Delta",
+		EnvVar:      "DELTA_DIR",
+		ConfigKey:   "delta_dirs",
+		DefaultDirs: deltaDefaultDirs(),
+		IDPrefix:    "delta:",
+		FileBased:   false,
 	},
 	{
 		Type:         AgentZed,

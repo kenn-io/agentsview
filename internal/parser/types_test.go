@@ -384,6 +384,12 @@ func TestAgentByPrefix(t *testing.T) {
 			true,
 		},
 		{
+			"delta prefix",
+			"delta:thread-id",
+			AgentDelta,
+			true,
+		},
+		{
 			"qwenpaw prefix",
 			"qwenpaw:default:sess-id",
 			AgentQwenPaw,

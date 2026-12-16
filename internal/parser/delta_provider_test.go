@@ -1,0 +1,439 @@
+package parser
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func newDeltaProvider(t *testing.T, root string) Provider {
+	t.Helper()
+	provider, ok := NewProvider(AgentDelta, ProviderConfig{
+		Roots: []string{root}, Machine: "local",
+	})
+	require.True(t, ok)
+	return provider
+}
+
+func deltaDiscoverAll(t *testing.T, provider Provider) []SourceRef {
+	t.Helper()
+	discoverer, ok := provider.(StreamingDiscoverer)
+	require.True(t, ok)
+	var sources []SourceRef
+	require.NoError(t, discoverer.DiscoverEach(context.Background(), func(source SourceRef) error {
+		sources = append(sources, source)
+		return nil
+	}))
+	return sources
+}
+
+func TestDeltaProviderCapabilities(t *testing.T) {
+	factory, ok := ProviderFactoryByType(AgentDelta)
+	require.True(t, ok)
+	require.NotNil(t, factory)
+	caps := factory.Capabilities()
+	assert.Equal(t, CapabilitySupported, caps.Content.Relationships)
+	assert.Equal(t, CapabilitySupported, caps.Content.Subagents)
+	assert.Equal(t, CapabilitySupported, caps.Content.ToolCalls)
+	assert.Equal(t, CapabilitySupported, caps.Content.ToolResults)
+	assert.Equal(t, CapabilitySupported, caps.Content.Thinking)
+	assert.Equal(t, CapabilitySupported, caps.Content.Model)
+	assert.Equal(t, CapabilitySupported, caps.Source.PersistentArchive)
+	assert.Equal(t, CapabilityUnsupported, caps.Content.AggregateUsageEvents,
+		"Delta's token totals are only reachable through a debug CRDT dump")
+	assert.Equal(t, CapabilityUnsupported, caps.Content.Cwd)
+	assert.Equal(t, CapabilityUnsupported, caps.Content.PerMessageTokenUsage)
+	assert.Equal(t, ProviderSyncSemantics{}, caps.Sync)
+}
+
+func TestDeltaProviderSourceMethods(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(
+		deltaThreadMeta{ID: "parent", Name: "Parent thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC"},
+		deltaThreadMeta{ID: "child", Name: "Child thread", CreatedAtUTC: "2026-12-16 10:05:00 UTC"},
+	)
+	fake.setSearch(deltaSearchHit{ID: "parent", Repositories: []string{"agentsview"}})
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+
+	plan, err := provider.WatchPlan(ctx)
+	require.NoError(t, err)
+	require.Len(t, plan.Roots, 1)
+	assert.Equal(t, filepath.Dir(fake.store), plan.Roots[0].Path)
+	assert.False(t, plan.Roots[0].Recursive)
+	assert.Equal(t, []string{deltaStoreDBName, deltaStoreDBName + "-*"}, plan.Roots[0].IncludeGlobs)
+
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, fake.store, sources[0].DisplayPath)
+	assert.Equal(t, fake.store, sources[0].FingerprintKey)
+
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 2)
+	assert.Equal(t, VirtualSourcePath(fake.store, "parent"), members[0].DisplayPath)
+	assert.Equal(t, "agentsview", members[0].ProjectHint)
+	assert.Equal(t, VirtualSourcePath(fake.store, "child"), members[1].DisplayPath)
+
+	found, ok, err := provider.FindSource(ctx, FindSourceRequest{
+		RawSessionID: "child", RequireFreshSource: true,
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, VirtualSourcePath(fake.store, "child"), found.DisplayPath)
+
+	changed, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{
+		Path: fake.store + "-wal", EventKind: "write", WatchRoot: filepath.Dir(fake.store),
+	})
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, fake.store, changed[0].DisplayPath)
+}
+
+func TestDeltaProviderFingerprintTracksLastMessageTime(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setTranscript("thread-1",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+		deltaFullMsg{Number: 2, Role: "assistant", CreatedAtUTC: "2026-12-16T10:00:05.000Z"},
+	)
+	fake.setWatch("thread-1",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"hello"}`),
+	)
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+
+	fingerprint, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.Equal(t, members[0].DisplayPath, fingerprint.Key)
+	assert.Equal(t,
+		parseTimestamp("2026-12-16T10:00:05.000Z").UnixNano(), fingerprint.MTimeNS,
+		"a thread's freshness is the timestamp of its last persisted message")
+
+	// A store write that leaves the thread's transcript alone keeps the same
+	// thread watermark, so the member is not re-parsed for unrelated activity.
+	fake.touch()
+	again, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.Equal(t, fingerprint.MTimeNS, again.MTimeNS)
+
+	// A new message advances the watermark.
+	fake.setTranscript("thread-1",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+		deltaFullMsg{Number: 2, Role: "assistant", CreatedAtUTC: "2026-12-16T10:00:05.000Z"},
+		deltaFullMsg{Number: 3, Role: "assistant", CreatedAtUTC: "2026-12-16T10:01:00.000Z"},
+	)
+	fake.touch()
+	later, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.Greater(t, later.MTimeNS, fingerprint.MTimeNS)
+
+	// The store's own fingerprint is its composite file mtime.
+	container, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, container, 1)
+	containerFingerprint, err := provider.Fingerprint(ctx, container[0])
+	require.NoError(t, err)
+	assert.NotZero(t, containerFingerprint.MTimeNS)
+}
+
+func TestDeltaProviderParsesThreadsWithRelationships(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(
+		deltaThreadMeta{
+			ID: "parent", Name: "Parent thread",
+			CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+			Summary:      "coordinated the prototypes",
+		},
+		deltaThreadMeta{
+			ID: "subagent", Name: "Subagent thread",
+			CreatedAtUTC: "2026-12-16 10:05:00 UTC",
+		},
+		deltaThreadMeta{
+			ID: "fork", Name: "Forked subthread",
+			CreatedAtUTC: "2026-12-16 10:06:00 UTC",
+		},
+	)
+	fake.setSearch(deltaSearchHit{ID: "parent", Repositories: []string{"agentsview"}})
+	fake.setTree(deltaTreePage{
+		RootID: "parent",
+		Threads: []deltaTreeRow{
+			{ID: "subagent", ParentID: "parent", Name: "Subagent thread", Kind: "plain", AgentSpawned: true},
+			{ID: "fork", ParentID: "parent", Name: "Forked subthread", Kind: "plain"},
+		},
+	})
+	fake.setTranscript("parent",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+		deltaFullMsg{Number: 2, Role: "assistant", CreatedAtUTC: "2026-12-16T10:00:05.000Z"},
+	)
+	fake.setTranscript("subagent",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:05:01.000Z"},
+	)
+	fake.setTranscript("fork",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:06:01.000Z"},
+	)
+	fake.setWatch("parent",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"split the work"}`),
+		deltaTestItem(
+			"tool_call", "turn-1", "openai-subscribed/gpt-6.2-sol", 1797390001500,
+			`{"toolCallId":"call_spawn","name":"spawn_subthread",`+
+				`"rawInput":{"profile":"worker"},`+
+				`"rawOutput":{"thread_id":"subagent","status":"started"}}`,
+		),
+		deltaTestItem(
+			"agent_message", "turn-1", "openai-subscribed/gpt-6.2-sol", 1797390002000,
+			`{"text":"delegated"}`,
+		),
+	)
+	fake.setWatch("subagent",
+		deltaTestItem("user_message", "", "owner", 1797390301000, `{"text":"do the thing"}`),
+		deltaTestItem("agent_message", "turn-1", "openai-subscribed/gpt-6.2-sol", 1797390302000, `{"text":"did it"}`),
+	)
+	fake.setWatch("fork",
+		deltaTestItem("user_message", "", "owner", 1797390361000, `{"text":"try another way"}`),
+	)
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 3)
+
+	results := map[string]ParseResult{}
+	for _, source := range members {
+		outcome, err := provider.Parse(ctx, ParseRequest{Source: source, Machine: "local"})
+		require.NoError(t, err)
+		require.True(t, outcome.ResultSetComplete)
+		require.True(t, outcome.ForceReplace)
+		require.Len(t, outcome.Results, 1)
+		results[outcome.Results[0].Result.Session.ID] = outcome.Results[0].Result
+	}
+
+	parent := results["delta:parent"]
+	assert.Equal(t, "Parent thread", parent.Session.SessionName)
+	assert.True(t, parent.Session.SessionNamePresent)
+	assert.Equal(t, "agentsview", parent.Session.Project)
+	assert.Equal(t, "split the work", parent.Session.FirstMessage)
+	assert.Equal(t, RelNone, parent.Session.RelationshipType)
+	assert.Empty(t, parent.Session.ParentSessionID)
+	assert.Equal(t, VirtualSourcePath(fake.store, "parent"), parent.Session.File.Path)
+	require.Len(t, parent.Messages, 2)
+	assistant := parent.Messages[1]
+	require.Len(t, assistant.ToolCalls, 1)
+	assert.Equal(t, "delta:subagent", assistant.ToolCalls[0].SubagentSessionID,
+		"the spawn tool output links the child thread")
+	assert.Equal(t, "openai-subscribed/gpt-6.2-sol", assistant.Model)
+	assert.Equal(t, "delegated", assistant.Content)
+
+	subagent := results["delta:subagent"]
+	assert.Equal(t, "delta:parent", subagent.Session.ParentSessionID)
+	assert.Equal(t, RelSubagent, subagent.Session.RelationshipType)
+	assert.Equal(t, AgentDelta, subagent.Session.Agent)
+
+	fork := results["delta:fork"]
+	assert.Equal(t, "delta:parent", fork.Session.ParentSessionID)
+	assert.Equal(t, RelContinuation, fork.Session.RelationshipType,
+		"a forked subthread is a continuation of its parent, not a subagent")
+
+	// The stored session mtime must equal the fingerprint's thread watermark so
+	// an unchanged thread is skipped on the next pass.
+	fingerprint, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	var parentSource SourceRef
+	for _, source := range members {
+		if source.DisplayPath == VirtualSourcePath(fake.store, "parent") {
+			parentSource = source
+		}
+	}
+	require.NotEmpty(t, parentSource.DisplayPath)
+	parentFingerprint, err := provider.Fingerprint(ctx, parentSource)
+	require.NoError(t, err)
+	assert.Equal(t, parentFingerprint.MTimeNS, parent.Session.File.Mtime)
+	assert.NotZero(t, fingerprint.Key)
+}
+
+func TestDeltaProviderContainerParse(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(
+		deltaThreadMeta{ID: "parent", Name: "Parent", CreatedAtUTC: "2026-12-16 10:00:00 UTC"},
+		deltaThreadMeta{ID: "child", Name: "Child", CreatedAtUTC: "2026-12-16 10:05:00 UTC"},
+	)
+	fake.setTree(deltaTreePage{
+		RootID: "parent",
+		Threads: []deltaTreeRow{
+			{ID: "child", ParentID: "parent", AgentSpawned: true},
+		},
+	})
+	fake.setTranscript("parent",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	// The child thread's transcript cannot be read: it must become a per-session
+	// source error while the parent still parses.
+	fake.setWatch("parent",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"root"}`),
+	)
+
+	provider := newDeltaProvider(t, fake.root)
+	containers, err := provider.Discover(context.Background())
+	require.NoError(t, err)
+	require.Len(t, containers, 1)
+
+	outcome, err := provider.Parse(context.Background(), ParseRequest{
+		Source: containers[0], Machine: "local",
+	})
+	require.NoError(t, err)
+	require.True(t, outcome.ResultSetComplete)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, "delta:parent", outcome.Results[0].Result.Session.ID)
+	require.Len(t, outcome.SourceErrors, 1)
+	assert.Equal(t, "delta:child", outcome.SourceErrors[0].SessionID)
+	assert.False(t, outcome.SourceErrors[0].Retryable)
+}
+
+func TestDeltaProviderContainerParseMarksTimeoutsRetryable(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(
+		deltaThreadMeta{ID: "slow", Name: "Slow", CreatedAtUTC: "2026-12-16 10:00:00 UTC"},
+	)
+
+	previous := deltaCLIWatchTimeout
+	deltaCLIWatchTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { deltaCLIWatchTimeout = previous })
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "hang-watch-slow"), nil, 0o644,
+	))
+
+	provider := newDeltaProvider(t, fake.root)
+	containers, err := provider.Discover(context.Background())
+	require.NoError(t, err)
+	require.Len(t, containers, 1)
+	outcome, err := provider.Parse(context.Background(), ParseRequest{Source: containers[0]})
+	require.NoError(t, err)
+	assert.Empty(t, outcome.Results)
+	require.Len(t, outcome.SourceErrors, 1)
+	assert.True(t, outcome.SourceErrors[0].Retryable,
+		"a timed-out transcript read stays retryable")
+}
+
+func TestDeltaProviderDeletedMemberTombstone(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(
+		deltaThreadMeta{ID: "surviving", Name: "Surviving", CreatedAtUTC: "2026-12-16 10:00:00 UTC"},
+	)
+	fake.setWatch("surviving",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"kept"}`),
+	)
+	survivingPath := VirtualSourcePath(fake.store, "surviving")
+	deletedPath := VirtualSourcePath(fake.store, "deleted")
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+
+	changed, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{
+		Path:              fake.store,
+		EventKind:         "write",
+		WatchRoot:         filepath.Dir(fake.store),
+		StoredSourcePaths: []string{survivingPath, deletedPath},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, changed)
+	var tombstone *SourceRef
+	for i := range changed {
+		if changed[i].DisplayPath == deletedPath {
+			tombstone = &changed[i]
+		}
+		assert.NotEqual(t, survivingPath, changed[i].DisplayPath,
+			"a surviving thread is left to the store fan-out")
+	}
+	require.NotNil(t, tombstone, "the deleted thread needs a tombstone source")
+
+	fingerprint, err := provider.Fingerprint(ctx, *tombstone)
+	require.NoError(t, err)
+	assert.Zero(t, fingerprint.Size, "a deleted thread fingerprint carries no store size")
+	assert.Zero(t, fingerprint.MTimeNS, "a deleted thread fingerprint carries no store mtime")
+	assert.Empty(t, fingerprint.Hash)
+
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: *tombstone, Fingerprint: fingerprint})
+	require.NoError(t, err)
+	assert.True(t, outcome.ResultSetComplete)
+	assert.True(t, outcome.ForceReplace,
+		"a thread deleted from a present store is force-replaced out of the archive")
+	assert.Equal(t, SkipNoSession, outcome.SkipReason)
+	assert.Empty(t, outcome.Results)
+}
+
+func TestDeltaProviderDeletedStorePreservesSessions(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC"})
+	require.NoError(t, os.Remove(fake.store))
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	changed, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{
+		Path:              fake.store,
+		EventKind:         "remove",
+		WatchRoot:         filepath.Dir(fake.store),
+		StoredSourcePaths: []string{VirtualSourcePath(fake.store, "thread-1")},
+	})
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, fake.store, changed[0].DisplayPath)
+
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: changed[0]})
+	require.NoError(t, err)
+	assert.True(t, outcome.ResultSetComplete)
+	assert.False(t, outcome.ForceReplace,
+		"a vanished store preserves archived sessions")
+	assert.Equal(t, SkipNoSession, outcome.SkipReason)
+	assert.Empty(t, outcome.Results)
+}
+
+func TestDeltaProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC"})
+
+	provider := newDeltaProvider(t, fake.root)
+	for _, path := range []string{
+		fake.store + "#",
+		VirtualSourcePath(fake.store, "../escape"),
+		VirtualSourcePath(filepath.Join(fake.root, "user_other", deltaStoreDBName), "thread-1"),
+		VirtualSourcePath(filepath.Join(fake.root, "debug", deltaStoreDBName), "thread-1"),
+	} {
+		_, ok, err := provider.FindSource(context.Background(), FindSourceRequest{
+			StoredFilePath: path, RequireFreshSource: true,
+		})
+		require.NoError(t, err)
+		assert.Falsef(t, ok, "path %q must not resolve", path)
+	}
+}
+
+func TestDeltaProviderMemberParseSurfacesTimeout(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC"})
+	fake.setTranscript("thread-1", deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"})
+
+	previous := deltaCLIWatchTimeout
+	deltaCLIWatchTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { deltaCLIWatchTimeout = previous })
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "hang-watch-thread-1"), nil, 0o644,
+	))
+
+	provider := newDeltaProvider(t, fake.root)
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	_, err := provider.Parse(context.Background(), ParseRequest{Source: members[0]})
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, errDeltaCLITimeout), "err = %v", err)
+}

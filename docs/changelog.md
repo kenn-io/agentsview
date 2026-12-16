@@ -11,6 +11,10 @@ The latest release is
 
 **New features**
 
+- Surface Delta threads, agent-spawned subagents, and forked threads as
+  sessions linked to their parent thread, read from the `delta` CLI's JSON
+  transcript projections.
+
 - Surface Zed subagent runs as first-class sessions linked to their parent
   thread, classified from the `subagent_context` payload so forked threads
   remain continuations.

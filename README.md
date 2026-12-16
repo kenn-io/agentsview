@@ -429,6 +429,7 @@ local Amp thread JSON files.
 | WorkBuddy             | `~/.workbuddy/projects/`                                                                                                                                                                                                                             |
 | CodeBuddy CN          | `~/.codebuddy/projects/` (CLI/5.x), `CodeBuddyExtension/Data/` (4.x, platform-dependent)                                                                                                                                                             |
 | ZCode                 | `~/.zcode/cli/db/`, `~/.zcode/cli/`                                                                                                                                                                                                                  |
+| Delta                 | `~/Library/Application Support/delta/` (macOS)                                                                                   |
 | Zed                   | `~/Library/Application Support/Zed/` (macOS)                                                                                                                                                                                                         |
 | Zencoder              | `~/.zencoder/sessions/`                                                                                                                                                                                                                              |
 

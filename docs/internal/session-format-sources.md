@@ -6131,6 +6131,55 @@ schemas keep their existing ordering behavior.
   parsing derives skill names from recorded paths without reading worker-local
   frontmatter; local parsing retains frontmatter lookup.
 
+## Delta (`delta`)
+
+- **Format:** One replicated CRDT conversation store per account at
+  `<data dir>/user_<id>/data.sqlite`; the `current-user` marker names the active
+  account directory. The store is a versioned node/root database, not a
+  row-per-conversation schema, so Agentsview reads conversations through the
+  `delta` CLI rather than querying the file: `delta thread list --json`
+  enumerates threads, `delta thread tree <id> --json` returns a thread's
+  descendants with `parent_id`, `kind`, and `agent_spawned`, and
+  `delta thread watch <id>` replays the persisted transcript as JSONL items
+  (`user_message`, `agent_message`, `agent_thought`, `tool_call`,
+  `cross_agent_message`) carrying epoch-millisecond timestamps and a per-item
+  `author.name` of the form `<provider>/<model>`. The replay streams history and
+  then emits a `live` frame; `delta thread show <id> --json --format full`
+  supplies the stored message boundaries used for freshness.
+- **Compatibility:** Root threads have no parent; agent-spawned subagents
+  (`agent_spawned: true`) become `subagent` sessions, while forked subthreads
+  and landing threads (`kind: "land"`) stay `continuation` sessions. A parent's
+  `spawn_subthread` tool output carries the child `thread_id`, which Agentsview
+  records as that tool call's subagent edge. A top-level fork (`delta thread
+  fork` without `--subthread`) is created as its own root thread and exposes no
+  lineage through the CLI. `harness_notice`, `external_edits`, `compaction`,
+  and `shell` items are not agent conversation content and are skipped. The CLI
+  refuses transcript inspection of the thread that launched AgentsView when
+  `DELTA_CURRENT_THREAD_ID` is set, so the provider drops that variable from the
+  child environment; a transcript request that times out is reported as a
+  retryable per-session error.
+- **Evidence:** `documentation`.
+- **Upstream:** The `delta` CLI's own help (`delta thread show --help`,
+  `delta thread watch --help`, `delta db --help`) and its JSON output on a local
+  desktop installation were checked 2026-12-16. Delta publishes no public
+  repository or format documentation for the store or the recording contract;
+  `delta thread contract` reports recording-output contract versions 8 through
+  13.
+- **Usage and cost:** Aggregate token usage and one model identity live in the
+  replicated data tree, reachable only through the debug command
+  `delta thread data`, which emits the whole tree (multiple megabytes per
+  thread; 134 MB observed for a long thread) and is not part of the transcript
+  projections this provider reads. Model changes within a thread surface only as
+  the per-item `author.name`, which Agentsview records on each assistant
+  message; it emits no aggregate usage event.
+- **Agentsview:** `internal/parser/delta.go`, `internal/parser/delta_cli.go`,
+  and `internal/parser/delta_provider.go`. Conversations are read through the
+  `delta` executable (override with `AGENTSVIEW_DELTA_CLI`); the account store
+  is watched for change notifications (`data.sqlite` and its journal siblings).
+  Delta exposes no per-thread update time, so thread freshness is the last
+  stored message boundary from `delta thread show`: a store change costs one
+  CLI read per thread before unchanged threads are skipped.
+
 ## Zed (`zed`)
 
 - **Format:** `threads/threads.db`, whose thread payload is JSON or zstd-

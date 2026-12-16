@@ -847,6 +847,7 @@ keeps the default directories.
 | Cursor IDE            | (platform-specific, see below)                                                                                                                                   | Shared VS Code-style `globalStorage/state.vscdb` database, one session per Composer                                                                           |
 | DeepSeek TUI          | `~/.codewhale/sessions/` and `~/.deepseek/sessions/`                                                                                                             | JSON per session                                                                                                                                              |
 | DeepSeek Harness      | `~/.dsh/sessions/` (or `$DSH_HOME/sessions/`)                                                                                                                    | Plain or multi-frame zstd JSONL per session                                                                                                                   |
+| Delta                 | (platform-specific, see below)                                                                                                                                   | Replicated store (`user_<id>/data.sqlite`), read through the `delta` CLI                                                                                      |
 | Factory Droid         | `~/.factory/sessions/`                                                                                                                                           | JSONL per session plus a `<id>.settings.json` token-usage sidecar                                                                                             |
 | Forge                 | `~/.forge/`                                                                                                                                                      | SQLite database (`.forge.db`)                                                                                                                                 |
 | Freebuff Desktop      | `~/.config/freebuff-desktop/projects/`                                                                                                                           | Per-project SQLite `desktop-v2.db`, one session per thread, with per-turn token counters and recorded costs                                                   |
@@ -1301,6 +1302,21 @@ configure one of those folders directly.
 - **Linux.** `~/.local/state/warp-terminal/`
 - **Windows.** `~/AppData/Local/warp/Warp/data/`
 
+**Delta default directories.**
+
+- **macOS.** `~/Library/Application Support/delta/`
+- **Linux.** `~/.local/share/delta/`
+- **Windows.** `~/AppData/Local/delta/`
+
+Delta keeps each account's conversations in one replicated store
+(`user_<id>/data.sqlite`) that AgentsView reads through the `delta` CLI. The CLI
+is a runtime dependency: it must be on `PATH`, or be named with
+`AGENTSVIEW_DELTA_CLI`. A root whose store exists but cannot be read through the
+CLI is skipped and retried rather than treated as an empty account, so archived
+Delta sessions are never retired just because the tool is unavailable. The
+`current-user` marker in the data directory selects the account directory; a
+root without the marker resolves only when it holds exactly one account.
+
 **Zed default directories.**
 
 - **macOS.** `~/Library/Application Support/Zed/`
@@ -1509,6 +1525,7 @@ export CORTEX_DIR=~/custom/cortex
 export CURSOR_PROJECTS_DIR=~/custom/cursor
 export DEEPSEEK_TUI_SESSIONS_DIR=~/custom/deepseek/sessions
 export DEEPSEEK_HARNESS_SESSIONS_DIR=~/custom/deepseek-harness/sessions
+export DELTA_DIR=~/custom/delta
 export FACTORY_DIR=~/custom/factory/sessions
 export FORGE_DIR=~/custom/forge
 export FREEBUFF_DESKTOP_DIR=~/custom/freebuff-desktop/projects

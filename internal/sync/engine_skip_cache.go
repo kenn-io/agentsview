@@ -292,6 +292,14 @@ func (e *Engine) shouldCacheSkip(
 			return false
 		}
 	}
+	if file.Agent == parser.AgentDelta {
+		if filepath.Base(file.Path) == deltaDBFile {
+			return false
+		}
+		if _, _, ok := parser.ParseVirtualSourcePathForBase(file.Path, deltaDBFile); ok {
+			return false
+		}
+	}
 	if file.Agent == parser.AgentTrae {
 		if filepath.Base(file.Path) == "state.vscdb" {
 			return false

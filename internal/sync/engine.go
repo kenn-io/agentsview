@@ -2738,6 +2738,8 @@ func providerDeletedPhysicalSQLiteSource(
 		return filepath.Base(path) == parser.GooseDBName
 	case parser.AgentShelley:
 		return filepath.Base(path) == shelleyDBFile
+	case parser.AgentDelta:
+		return filepath.Base(path) == deltaDBFile
 	default:
 		return false
 	}
@@ -2780,6 +2782,10 @@ func isUnder(dir, path string) (string, bool) {
 // parse run through the provider facade; this constant remains for the
 // provider-neutral physical-DB deletion and skip-cache checks in the engine.
 const shelleyDBFile = "shelley.db"
+
+// deltaDBFile is the shared Delta conversation store basename. Each Delta
+// account directory holds one replicated store that the `delta` CLI reads.
+const deltaDBFile = "data.sqlite"
 
 // resyncTempSuffix is appended to the original DB path to
 // form the temp database path during resync.
@@ -8164,6 +8170,13 @@ func discoveredFileMtime(ctx context.Context,
 		}
 		return shelleyDBCompositeMtime(dbPath)
 	}
+	if file.Agent == parser.AgentDelta {
+		dbPath := file.Path
+		if p, _, ok := parser.ParseVirtualSourcePathForBase(file.Path, deltaDBFile); ok {
+			dbPath = p
+		}
+		return deltaDBCompositeMtime(dbPath)
+	}
 	if file.Agent == parser.AgentVSCopilot {
 		// Sessions are stored under a <traceFile>#<conversationID> virtual
 		// path; stat the physical trace so the mtime filter can drop
@@ -8264,6 +8277,12 @@ func zedDBCompositeMtime(dbPath string) (int64, error) {
 		return 0, &os.PathError{Op: "stat", Path: dbPath, Err: os.ErrNotExist}
 	}
 	return maxMtime, nil
+}
+
+// deltaDBCompositeMtime returns the maximum mtime across the Delta store and
+// its WAL/SHM siblings, matching shelleyDBCompositeMtime.
+func deltaDBCompositeMtime(dbPath string) (int64, error) {
+	return shelleyDBCompositeMtime(dbPath)
 }
 
 // shelleyDBCompositeMtime returns the maximum mtime across the Shelley

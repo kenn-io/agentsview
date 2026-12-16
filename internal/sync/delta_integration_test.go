@@ -1,0 +1,189 @@
+package sync_test
+
+import (
+	"encoding/json/v2"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
+)
+
+// deltaTestStore is a fake `delta` CLI plus the JSON fixtures it serves. Delta
+// conversations are only readable through the CLI, so the sync integration
+// test drives a fixture-backed executable instead of a Delta installation.
+type deltaTestStore struct {
+	root     string
+	store    string
+	fixtures string
+}
+
+func newDeltaTestStore(t *testing.T) *deltaTestStore {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake delta CLI is a POSIX shell script")
+	}
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "current-user"), []byte("user_test\n"), 0o644,
+	))
+	storeDir := filepath.Join(root, "user_test")
+	require.NoError(t, os.MkdirAll(storeDir, 0o755))
+	store := filepath.Join(storeDir, "data.sqlite")
+	require.NoError(t, os.WriteFile(store, []byte("store"), 0o644))
+	fixtures := filepath.Join(root, "fixtures")
+	require.NoError(t, os.MkdirAll(fixtures, 0o755))
+
+	script := filepath.Join(root, "delta")
+	const body = `#!/bin/sh
+set -e
+dir="$DELTA_FAKE_DIR"
+case "$1 $2" in
+"thread list") cat "$dir/list.json" ;;
+"thread search") cat "$dir/search.json" ;;
+"thread tree")
+  if [ -f "$dir/tree.json" ]; then cat "$dir/tree.json"; else echo 'delta: thread not found' >&2; exit 1; fi ;;
+"thread show") cat "$dir/show-$3.json" ;;
+"thread watch") cat "$dir/watch-$3.jsonl" ;;
+*)
+  echo "delta: unsupported fake call: $*" >&2; exit 2 ;;
+esac
+`
+	require.NoError(t, os.WriteFile(script, []byte(body), 0o755))
+	t.Setenv("DELTA_FAKE_DIR", fixtures)
+	t.Setenv("AGENTSVIEW_DELTA_CLI", script)
+	return &deltaTestStore{root: root, store: store, fixtures: fixtures}
+}
+
+func (s *deltaTestStore) write(t *testing.T, name string, payload any) {
+	t.Helper()
+	body, err := json.Marshal(payload)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(s.fixtures, name), body, 0o644))
+}
+
+func TestSyncDeltaThreadsLinkSubagentsAndForks(t *testing.T) {
+	store := newDeltaTestStore(t)
+	store.write(t, "list.json", []map[string]any{
+		{"id": "parent", "name": "Parent thread", "created_at_utc": "2026-12-16 10:00:00 UTC"},
+		{"id": "subagent", "name": "Subagent thread", "created_at_utc": "2026-12-16 10:05:00 UTC"},
+		{"id": "fork", "name": "Forked subthread", "created_at_utc": "2026-12-16 10:06:00 UTC"},
+	})
+	store.write(t, "search.json", map[string]any{"hits": []map[string]any{
+		{"id": "parent", "name": "Parent thread", "repositories": []string{"agentsview"}},
+	}})
+	store.write(t, "tree.json", map[string]any{
+		"root_id":   "parent",
+		"root_name": "Parent thread",
+		"threads": []map[string]any{
+			{"id": "subagent", "parent_id": "parent", "name": "Subagent thread", "kind": "plain", "agent_spawned": true},
+			{"id": "fork", "parent_id": "parent", "name": "Forked subthread", "kind": "plain", "agent_spawned": false},
+		},
+	})
+	store.write(t, "show-parent.json", []map[string]any{{
+		"id": "parent",
+		"messages": []map[string]any{
+			{"number": 1, "role": "user", "created_at_utc": "2026-12-16T10:00:01.000Z"},
+			{"number": 2, "role": "assistant", "created_at_utc": "2026-12-16T10:00:05.000Z"},
+		},
+	}})
+	store.write(t, "show-subagent.json", []map[string]any{{
+		"id": "subagent",
+		"messages": []map[string]any{
+			{"number": 1, "role": "user", "created_at_utc": "2026-12-16T10:05:01.000Z"},
+		},
+	}})
+	store.write(t, "show-fork.json", []map[string]any{{
+		"id": "fork",
+		"messages": []map[string]any{
+			{"number": 1, "role": "user", "created_at_utc": "2026-12-16T10:06:01.000Z"},
+		},
+	}})
+	writeWatch := func(id string, items ...map[string]any) {
+		t.Helper()
+		body := ""
+		for _, item := range items {
+			line, err := json.Marshal(map[string]any{"type": "item", "item": item})
+			require.NoError(t, err)
+			body += string(line) + "\n"
+		}
+		body += "{\"type\":\"live\"}\n"
+		require.NoError(t, os.WriteFile(
+			filepath.Join(store.fixtures, "watch-"+id+".jsonl"), []byte(body), 0o644,
+		))
+	}
+	writeWatch("parent",
+		map[string]any{
+			"id": "item-1", "kind": "user_message", "author": map[string]any{"name": "owner"},
+			"created_at": 1797390001000, "content": map[string]any{"text": "split the work"},
+		},
+		map[string]any{
+			"id": "item-2", "kind": "tool_call", "turn_id": "turn-1",
+			"author":     map[string]any{"name": "openai-subscribed/gpt-6.2-sol"},
+			"created_at": 1797390001500,
+			"content": map[string]any{
+				"toolCallId": "call_spawn", "name": "spawn_subthread",
+				"rawInput":  map[string]any{"profile": "worker"},
+				"rawOutput": map[string]any{"thread_id": "subagent", "status": "started"},
+			},
+		},
+		map[string]any{
+			"id": "item-3", "kind": "agent_message", "turn_id": "turn-1",
+			"author":     map[string]any{"name": "openai-subscribed/gpt-6.2-sol"},
+			"created_at": 1797390002000, "content": map[string]any{"text": "delegated"},
+		},
+	)
+	writeWatch("subagent",
+		map[string]any{
+			"id": "item-1", "kind": "user_message", "author": map[string]any{"name": "owner"},
+			"created_at": 1797390301000, "content": map[string]any{"text": "do the thing"},
+		},
+	)
+	writeWatch("fork",
+		map[string]any{
+			"id": "item-1", "kind": "user_message", "author": map[string]any{"name": "owner"},
+			"created_at": 1797390361000, "content": map[string]any{"text": "try another way"},
+		},
+	)
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentDelta: {store.root},
+		},
+		Machine: "local",
+	})
+
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 3, stats.Synced)
+
+	parent, err := database.GetSession(t.Context(), "delta:parent")
+	require.NoError(t, err)
+	require.NotNil(t, parent)
+	assert.Nil(t, parent.ParentSessionID)
+	assert.Equal(t, "agentsview", parent.Project)
+	require.NotNil(t, parent.FirstMessage)
+	assert.Equal(t, "split the work", *parent.FirstMessage)
+	assert.Equal(t, store.store+"#parent", database.GetSessionFilePath(t.Context(), "delta:parent"))
+
+	sub, err := database.GetSession(t.Context(), "delta:subagent")
+	require.NoError(t, err)
+	require.NotNil(t, sub)
+	require.NotNil(t, sub.ParentSessionID)
+	assert.Equal(t, "delta:parent", *sub.ParentSessionID)
+	assert.Equal(t, "subagent", sub.RelationshipType)
+
+	fork, err := database.GetSession(t.Context(), "delta:fork")
+	require.NoError(t, err)
+	require.NotNil(t, fork)
+	require.NotNil(t, fork.ParentSessionID)
+	assert.Equal(t, "delta:parent", *fork.ParentSessionID)
+	assert.Equal(t, "continuation", fork.RelationshipType)
+}
