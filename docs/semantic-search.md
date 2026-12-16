@@ -918,6 +918,11 @@ semantic and FTS5 rankings. Both modes show the highest-ranked match from each
 session, with at most one result per session, and remember your selected mode
 across palette openings and browser sessions.
 
+**Hybrid** excludes automated sessions such as automated code reviews by
+default. To include them, enable **Include automated sessions** in the sidebar
+before opening the palette. Changing this filter reruns a saved Hybrid search
+when you reopen the palette.
+
 After you enter a query, the project selector shows the current project scope.
 Choose **All Projects** to search across projects without changing the sidebar.
 
@@ -1183,10 +1188,10 @@ server files, and starts indexing. Replica servers have no local setup control.
 `GET /api/v1/embeddings/status` includes `setup` when browser setup is
 available. `setup.recall_auto_enabled` (API version 76 or later) reports the
 configured value of `[vector.embed] recall`; `setup.enabled` reports whether
-vector search is on.
-`POST /api/v1/embeddings/setup` accepts `approved_bytes`, the
-download size disclosed to the user. It returns `202` with `{"started":true}`
-when setup is accepted, or `409` if another setup is already running.
+vector search is on. `POST /api/v1/embeddings/setup` accepts `approved_bytes`,
+the download size disclosed to the user. It returns `202` with
+`{"started":true}` when setup is accepted, or `409` if another setup is already
+running.
 
 The initial estimate covers pinned files and may omit the text model. Installer
 approval covers at most `approved_bytes`. If installation needs a larger

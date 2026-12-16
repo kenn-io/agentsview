@@ -16,8 +16,10 @@ decision.
 
 1. {{if .AlternateToolPrefix}}Choose exactly one server for this task. Use `{{.ToolPrefix}}search_content` when registered; otherwise use `{{.AlternateToolPrefix}}search_content`. Use only the chosen server for every search and message read. Call the chosen search tool{{else}}Call `{{.ToolPrefix}}search_content`{{end}} with `mode: hybrid`, `scope: all`,
    `limit: 10`, `include_active: true`, `include_one_shot: true`, and
-   `include_automated: true`. When the parent supplies the current session
-   identity, pass it as `current_session_id`. To limit the search to a
+   `include_automated: false`. Set `include_automated: true` only when the parent
+   asks to include automated runs such as automated reviews.
+   When the parent supplies the current session identity, pass it as
+   `current_session_id`. To limit the search to a
    project, call `resolve_project` on the same server with the absolute working
    directory the parent supplies, and pass the returned `project_key` to
    `search_content` when `has_sessions` is true. If `has_sessions` is false, or

@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.3 hash:eff147d47c954013dd4ad7cc9267cb15263f8731cf19d790398d4593ea12ca2b — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.4 hash:ee445f73fbdb71c41f8af084baf481464eda1bbc3389d95b68a79aaebcc85df1 — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -17,8 +17,10 @@ decision.
 
 1. Choose exactly one server for this task. Use `mcp__plugin_agentsview-memory_agentsview__search_content` when registered; otherwise use `mcp__agentsview__search_content`. Use only the chosen server for every search and message read. Call the chosen search tool with `mode: hybrid`, `scope: all`,
    `limit: 10`, `include_active: true`, `include_one_shot: true`, and
-   `include_automated: true`. When the parent supplies the current session
-   identity, pass it as `current_session_id`. To limit the search to a
+   `include_automated: false`. Set `include_automated: true` only when the parent
+   asks to include automated runs such as automated reviews.
+   When the parent supplies the current session identity, pass it as
+   `current_session_id`. To limit the search to a
    project, call `resolve_project` on the same server with the absolute working
    directory the parent supplies, and pass the returned `project_key` to
    `search_content` when `has_sessions` is true. If `has_sessions` is false, or

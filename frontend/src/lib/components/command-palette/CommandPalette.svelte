@@ -62,7 +62,7 @@
   ];
   // An open after a picked result reopens that search, with the picked
   // result selected. Any other open starts from the sidebar's project.
-  const restored = searchStore.restore();
+  const restored = searchStore.restore(sessions.filters.includeAutomated);
   let project = $state(restored?.project ?? sessions.filters.project);
   let selectedIndex: number = $state(restored?.selectedIndex ?? 0);
   // 0: the result itself; 1: its copy-session-ID cell.

@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.3 hash:84f198e4a6f55d75680bdcbfb48472181a3419bfe619015bd46bcad390ecc6c6 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.4 hash:7fa501cc29d5559c71f05e58355f80dd667bde19fe285ff2a85ecf2701eb417d — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -25,10 +25,12 @@ why the code exists; the repository is the authority for what it contains now.
    follow the remaining steps directly instead of delegating.
 2. Call the registered AgentsView MCP tool whose leaf name is `search_content`
    with `mode: hybrid`, `scope: all`, `limit: 10`, `include_active: true`,
-   `include_one_shot: true`, and `include_automated: true`. When the current
-   session identity is available, pass it as `current_session_id`. The full tool
-   name has a client-specific prefix supplied by MCP registration; do not guess
-   or hard-code that prefix. To limit the search to a project, pass its
+   `include_one_shot: true`, and `include_automated: false`. Set
+   `include_automated: true` only when the user asks to include automated runs
+   such as automated reviews. When the current session identity is available,
+   pass it as `current_session_id`. The full tool name has a client-specific
+   prefix supplied by MCP registration. Do not guess or hard-code that prefix.
+   To limit the search to a project, pass its
    absolute working directory to the registered tool whose leaf name is
    `resolve_project`, and pass the returned `project_key` to `search_content`
    when `has_sessions` is true. If `has_sessions` is false, or that tool is not
@@ -85,10 +87,12 @@ Use the CLI only when the registered MCP tools are unavailable. These examples
 preserve the same search-and-read sequence:
 
 ```bash
-agentsview session search "<concept query>" --hybrid --include-one-shot --include-automated --context 2 --json --limit 10
-agentsview session search "<exact string>" --in tool_input,tool_result --include-one-shot --include-automated --include-children --exclude-session <this-session-id> --json --limit 10
+agentsview session search "<concept query>" --hybrid --include-one-shot --context 2 --json --limit 10
+agentsview session search "<exact string>" --in tool_input,tool_result --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json
 ```
+
+Add `--include-automated` to searches only when the user asks for automated runs.
 
 If the intended archive is remote, pass `--server <url>` and, when required,
 `--server-token-file <path>` on every CLI command. There is no implicit remote

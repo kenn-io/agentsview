@@ -34,7 +34,7 @@ const {
       user_message_count: number;
       created_at: string;
     }>,
-    filters: { project: "" },
+    filters: { project: "", includeAutomated: false },
     projects: [{ name: "proj-a", session_count: 2 }],
     deselectSession: vi.fn(),
   },
@@ -203,6 +203,7 @@ describe("CommandPalette", () => {
     mockUi.activeModal = "commandPalette";
     mockUi.alwaysShowYear = false;
     mockSessions.filters.project = "";
+    mockSessions.filters.includeAutomated = false;
     mockSessions.sessions = [makeSession("s1", "cursor"), makeSession("s2", "unknown")];
   });
 
@@ -354,6 +355,7 @@ describe("CommandPalette", () => {
 
   it("reopens a retained search with its query selected and its pick highlighted", async () => {
     mockSessions.filters.project = "";
+    mockSessions.filters.includeAutomated = true;
     mockSearchStore.restore.mockReturnValueOnce({
       query: "configuration",
       project: "proj-a",
@@ -366,6 +368,7 @@ describe("CommandPalette", () => {
     const component = mount(CommandPalette, { target: document.body });
     try {
       await tick();
+      expect(mockSearchStore.restore).toHaveBeenCalledWith(true);
       const input = document.querySelector<HTMLInputElement>(".palette-input")!;
       expect(input.value).toBe("configuration");
       expect([input.selectionStart, input.selectionEnd]).toEqual([0, "configuration".length]);

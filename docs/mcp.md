@@ -191,8 +191,10 @@ With Docbank and all optional tools, the full tool list is about 106 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
-workflow. The tool serves fixed shipped text without reading paths, querying the
-archive, or executing the guide. It is available in both profiles.
+workflow. The guide includes one-shot sessions in hybrid searches and leaves out
+automated sessions unless you ask for them. The tool serves fixed shipped text
+without reading paths, querying the archive, or executing the guide. It is
+available in both profiles.
 
 ### Memory profile for clients that preload tools
 
