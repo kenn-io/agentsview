@@ -464,9 +464,8 @@ const UsageBranchBreakdownsAPIVersion = 68
 // UsageHourlyAPIVersion is the first daemon API that serves /api/v1/usage/hourly.
 const UsageHourlyAPIVersion = 75
 
-// FileActivityCategoryAPIVersion is the first daemon API that applies the
-// recent file activity category filter; older daemons ignore it.
-const FileActivityCategoryAPIVersion = 77
+// FileActivityAPIVersion introduces the shared response fields for reads and edits.
+const FileActivityAPIVersion = 77
 
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46

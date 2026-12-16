@@ -678,15 +678,15 @@ func (b *httpBackend) ChildSessions(
 func (b *httpBackend) RecentFileActivity(
 	ctx context.Context, f service.RecentFileActivityFilter,
 ) (*db.RecentFileActivityResult, error) {
+	if err := b.requireAPIVersion(ctx, service.FileActivityAPIVersion, "recent file activity"); err != nil {
+		return nil, err
+	}
 	// Clamp like the direct backend so out-of-range paging is not rejected.
 	p := db.NormalizeRecentFileActivityParams(db.RecentFileActivityParams{
 		Project: f.Project, Search: f.Search, Category: f.Category, Limit: f.Limit, Offset: f.Offset,
 	})
 	q := &apiclient.GetAPIV1RecentEditsQuery{Limit: new(int64(p.Limit))}
 	if p.Category != "" {
-		if err := b.requireAPIVersion(ctx, service.FileActivityCategoryAPIVersion, "recent file activity category filtering"); err != nil {
-			return nil, err
-		}
 		q.Category = new(p.Category)
 	}
 	if p.Project != "" {
@@ -709,32 +709,7 @@ func (b *httpBackend) RecentFileActivity(
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
 		return nil, err
 	}
-	if p.Category == "" && response.JSON200 != nil {
-		for i := range response.JSON200.Files {
-			file := &response.JSON200.Files[i]
-			// Every file has at least one matching call, so a zero count
-			// means the daemon did not report it. Older daemons inline
-			// enough evidence to recover it only for complete lists.
-			if file.SessionCount == 0 {
-				file.SessionCount = countRecentEditSessions(file)
-			}
-		}
-	}
 	return response.JSON200, nil
-}
-
-func countRecentEditSessions(file *db.FileActivity) int {
-	if file.CallsTruncated || len(file.Calls) != file.CallCount {
-		return 0
-	}
-	sessions := make(map[string]struct{}, len(file.Calls))
-	for _, edit := range file.Calls {
-		if edit.SessionID == "" {
-			return 0
-		}
-		sessions[edit.SessionID] = struct{}{}
-	}
-	return len(sessions)
 }
 
 func (b *httpBackend) Sync(

@@ -8,7 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-type recentEditsInput struct {
+type recentFileActivityInput struct {
 	Limit    int    `query:"limit" minimum:"1" maximum:"200" default:"50" doc:"Max files per page"`
 	Offset   int    `query:"offset" minimum:"0" default:"0" doc:"Files to skip"`
 	Project  string `query:"project" doc:"Filter by project"`
@@ -16,14 +16,14 @@ type recentEditsInput struct {
 	Category string `query:"category" doc:"Exact tool call category (e.g. Read); omit to include Edit and Write"`
 }
 
-func (s *Server) registerRecentEditsRoutes() {
+func (s *Server) registerRecentFileActivityRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1")
-	configureRouteGroup(group, "RecentEdits")
-	s.get(group, "/recent-edits", "List recent edits", s.humaRecentEdits)
+	configureRouteGroup(group, "RecentFileActivity")
+	s.get(group, "/recent-edits", "List recent file activity", s.humaRecentFileActivity)
 }
 
-func (s *Server) humaRecentEdits(
-	ctx context.Context, in *recentEditsInput,
+func (s *Server) humaRecentFileActivity(
+	ctx context.Context, in *recentFileActivityInput,
 ) (*jsonOutput[db.RecentFileActivityResult], error) {
 	res, err := s.db.RecentFileActivity(ctx, db.RecentFileActivityParams{
 		Project:         in.Project,

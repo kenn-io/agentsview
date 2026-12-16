@@ -29,16 +29,15 @@ type FileToolCall struct {
 }
 
 // FileActivity is one (project, file_path) group, newest call first.
-// The JSON keys preserve the /recent-edits and get_recent_edits contracts.
 type FileActivity struct {
 	Project        string         `json:"project"`
 	FilePath       string         `json:"file_path"`
-	CallCount      int            `json:"edit_count"`
-	SessionCount   int            `json:"session_count,omitzero"` // Zero means the count is unavailable.
-	LastActivityAt string         `json:"last_edited_at,omitempty"`
+	CallCount      int            `json:"call_count"`
+	SessionCount   int            `json:"session_count"`
+	LastActivityAt string         `json:"last_activity_at,omitempty"`
 	LastSessionID  string         `json:"last_session_id"`
-	Calls          []FileToolCall `json:"edits"`
-	CallsTruncated bool           `json:"edits_truncated"`
+	Calls          []FileToolCall `json:"calls"`
+	CallsTruncated bool           `json:"calls_truncated"`
 }
 
 // RecentFileActivityResult is one page of recent file activity.

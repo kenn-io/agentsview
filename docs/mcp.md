@@ -542,15 +542,16 @@ paths, or lists every recently edited file if you omit `path`. Files come back
 newest edit first at 10 per page (maximum 50), and each file includes up to 20
 of its newest Edit and Write calls along with the session that made each one.
 
-`get_recent_reads` uses the same path, project, and pagination options for
-Read calls. Supply `path` to narrow the results; Read calls are common and
-include directory listings. Each path includes `read_count`, up to 20 recent
-`reads`, and `reads_truncated` if more calls matched. With daemon API version
-77 or later, both tools report `session_count`: the number of distinct sessions
-across all matching calls for that project and path, even when the list of
-calls is truncated. On older daemons, `get_recent_edits` counts sessions from
-complete inline edit lists and omits `session_count` for incomplete lists.
-`get_recent_reads` requires daemon API version 77 or later.
+`get_recent_reads` uses the same path, project, and pagination options for Read
+calls. Supply `path` to narrow the results because Read calls are common and
+include directory listings.
+
+Both tools require daemon API version 77 or later when connecting over HTTP. For
+each project and path, `call_count` counts all matching calls and
+`session_count` counts the distinct sessions that made them. `last_activity_at`
+gives the latest call time when available. The `calls` list contains up to 20
+calls, newest first. If `calls_truncated` is true, the counts still include the
+older calls.
 
 `get_child_sessions` returns the sub-agent and fork sessions started from
 `session_id`, along with each child's `relationship`.

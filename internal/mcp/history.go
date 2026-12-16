@@ -449,64 +449,31 @@ type recentFilesIn struct {
 	Cursor  int    `json:"cursor,omitempty" jsonschema:"Pagination cursor from a previous next_cursor."`
 }
 
-type recentEditsOut struct {
-	Files      []db.FileActivity `json:"files" jsonschema:"Edited files, most recent edit first. Each lists up to 20 of its newest edits with the session that made them."`
+type recentFilesOut struct {
+	Files      []db.FileActivity `json:"files" jsonschema:"Paths ordered by latest activity. Each lists up to 20 matching calls, newest first, with the session that made each call."`
 	NextCursor *int              `json:"next_cursor,omitempty"`
 }
 
 func (t *toolset) recentEdits(
 	ctx context.Context, _ *mcp.CallToolRequest, in recentFilesIn,
-) (*mcp.CallToolResult, recentEditsOut, error) {
-	files, next, err := t.recentFilePage(ctx, in, "")
-	if err != nil {
-		return nil, recentEditsOut{}, err
-	}
-	return nil, recentEditsOut{Files: files, NextCursor: next}, nil
-}
-
-type recentReadFile struct {
-	Project        string            `json:"project"`
-	FilePath       string            `json:"file_path"`
-	ReadCount      int               `json:"read_count"`
-	SessionCount   int               `json:"session_count"`
-	LastReadAt     string            `json:"last_read_at,omitempty"`
-	LastSessionID  string            `json:"last_session_id"`
-	Reads          []db.FileToolCall `json:"reads"`
-	ReadsTruncated bool              `json:"reads_truncated"`
-}
-
-type recentReadsOut struct {
-	Files      []recentReadFile `json:"files" jsonschema:"Paths read, most recent read first. Each lists up to 20 of its newest reads with the session that made them."`
-	NextCursor *int             `json:"next_cursor,omitempty"`
+) (*mcp.CallToolResult, recentFilesOut, error) {
+	return t.recentFilePage(ctx, in, "")
 }
 
 func (t *toolset) recentReads(
 	ctx context.Context, _ *mcp.CallToolRequest, in recentFilesIn,
-) (*mcp.CallToolResult, recentReadsOut, error) {
-	files, next, err := t.recentFilePage(ctx, in, "Read")
-	if err != nil {
-		return nil, recentReadsOut{}, err
-	}
-	out := recentReadsOut{Files: make([]recentReadFile, 0, len(files)), NextCursor: next}
-	for _, f := range files {
-		out.Files = append(out.Files, recentReadFile{
-			Project: f.Project, FilePath: f.FilePath,
-			ReadCount: f.CallCount, SessionCount: f.SessionCount,
-			LastReadAt: f.LastActivityAt, LastSessionID: f.LastSessionID,
-			Reads: f.Calls, ReadsTruncated: f.CallsTruncated,
-		})
-	}
-	return nil, out, nil
+) (*mcp.CallToolResult, recentFilesOut, error) {
+	return t.recentFilePage(ctx, in, "Read")
 }
 
 func (t *toolset) recentFilePage(
 	ctx context.Context, in recentFilesIn, category string,
-) ([]db.FileActivity, *int, error) {
+) (*mcp.CallToolResult, recentFilesOut, error) {
 	if in.Cursor < 0 {
-		return nil, nil, errors.New("cursor must not be negative")
+		return nil, recentFilesOut{}, errors.New("cursor must not be negative")
 	}
 	if utf8.RuneCountInString(in.Path) > maxRecentPathLength {
-		return nil, nil, fmt.Errorf("path must be at most %d characters", maxRecentPathLength)
+		return nil, recentFilesOut{}, fmt.Errorf("path must be at most %d characters", maxRecentPathLength)
 	}
 	res, err := t.svc.RecentFileActivity(ctx, service.RecentFileActivityFilter{
 		Project:  in.Project,
@@ -516,17 +483,16 @@ func (t *toolset) recentFilePage(
 		Offset:   in.Cursor,
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, recentFilesOut{}, err
 	}
-	files := res.Files
-	if files == nil {
-		files = []db.FileActivity{}
+	out := recentFilesOut{Files: res.Files}
+	if out.Files == nil {
+		out.Files = []db.FileActivity{}
 	}
-	var next *int
 	if res.HasMore {
-		next = new(in.Cursor + len(files))
+		out.NextCursor = new(in.Cursor + len(out.Files))
 	}
-	return files, next, nil
+	return nil, out, nil
 }
 
 // --- get_child_sessions ---

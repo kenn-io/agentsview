@@ -17824,7 +17824,7 @@ func (c *Client) PostAPIV1RecallQueryWithResponse(ctx context.Context, options *
 	}
 }
 
-// GetAPIV1RecentEdits List recent edits
+// GetAPIV1RecentEdits List recent file activity
 func (c *Client) GetAPIV1RecentEditsWithResponse(ctx context.Context, options *GetAPIV1RecentEditsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1RecentEditsResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
@@ -32536,6 +32536,58 @@ func (d DBDistributionBucketV1) Validate() error {
 	return errors
 }
 
+type DBFileActivity struct {
+	CallCount      int64            `json:"call_count"`
+	Calls          []DBFileToolCall `json:"calls" validate:"required"`
+	CallsTruncated bool             `json:"calls_truncated"`
+	FilePath       string           `json:"file_path" validate:"required"`
+	LastActivityAt *string          `json:"last_activity_at,omitempty"`
+	LastSessionID  string           `json:"last_session_id" validate:"required"`
+	Project        string           `json:"project" validate:"required"`
+	SessionCount   int64            `json:"session_count"`
+}
+
+func (d DBFileActivity) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.Calls, "required"); err != nil {
+		errors = errors.Append("Calls", err)
+	}
+	for i, item := range d.Calls {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Calls[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(d.FilePath, "required"); err != nil {
+		errors = errors.Append("FilePath", err)
+	}
+	if err := typesValidator.Var(d.LastSessionID, "required"); err != nil {
+		errors = errors.Append("LastSessionID", err)
+	}
+	if err := typesValidator.Var(d.Project, "required"); err != nil {
+		errors = errors.Append("Project", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DBFileToolCall struct {
+	CallIndex int64   `json:"call_index"`
+	Category  string  `json:"category" validate:"required"`
+	Ordinal   int64   `json:"ordinal"`
+	SessionID string  `json:"session_id" validate:"required"`
+	Timestamp *string `json:"timestamp,omitempty"`
+	ToolName  string  `json:"tool_name" validate:"required"`
+	ToolUseID *string `json:"tool_use_id,omitempty"`
+}
+
+func (d DBFileToolCall) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
 type DBFrictionErrorGroup = db.FrictionErrorGroup
 
 type DBFrictionRetry struct {
@@ -32776,59 +32828,7 @@ type DBRecallImportResult = db.RecallImportResult
 
 type DBRecallResult = db.RecallResult
 
-type DBRecentEdit struct {
-	CallIndex int64   `json:"call_index"`
-	Category  string  `json:"category" validate:"required"`
-	Ordinal   int64   `json:"ordinal"`
-	SessionID string  `json:"session_id" validate:"required"`
-	Timestamp *string `json:"timestamp,omitempty"`
-	ToolName  string  `json:"tool_name" validate:"required"`
-	ToolUseID *string `json:"tool_use_id,omitempty"`
-}
-
-func (d DBRecentEdit) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(d))
-}
-
-type DBRecentEditFile struct {
-	EditCount      int64          `json:"edit_count"`
-	Edits          []DBRecentEdit `json:"edits" validate:"required"`
-	EditsTruncated bool           `json:"edits_truncated"`
-	FilePath       string         `json:"file_path" validate:"required"`
-	LastEditedAt   *string        `json:"last_edited_at,omitempty"`
-	LastSessionID  string         `json:"last_session_id" validate:"required"`
-	Project        string         `json:"project" validate:"required"`
-	SessionCount   *int64         `json:"session_count,omitempty"`
-}
-
-func (d DBRecentEditFile) Validate() error {
-	var errors runtime.ValidationErrors
-	if err := typesValidator.Var(d.Edits, "required"); err != nil {
-		errors = errors.Append("Edits", err)
-	}
-	for i, item := range d.Edits {
-		if v, ok := any(item).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append(fmt.Sprintf("Edits[%d]", i), err)
-			}
-		}
-	}
-	if err := typesValidator.Var(d.FilePath, "required"); err != nil {
-		errors = errors.Append("FilePath", err)
-	}
-	if err := typesValidator.Var(d.LastSessionID, "required"); err != nil {
-		errors = errors.Append("LastSessionID", err)
-	}
-	if err := typesValidator.Var(d.Project, "required"); err != nil {
-		errors = errors.Append("Project", err)
-	}
-	if len(errors) == 0 {
-		return nil
-	}
-	return errors
-}
-
-type DBRecentEditsResult = db.RecentFileActivityResult
+type DBRecentFileActivityResult = db.RecentFileActivityResult
 
 type DBRemoteOriginSessionIdentity struct {
 	CheckoutState        *string `json:"checkout_state,omitempty"`

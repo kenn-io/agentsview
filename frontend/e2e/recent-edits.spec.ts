@@ -8,15 +8,16 @@ import { clickNavTab } from "./helpers/nav";
 // returns a row.
 const FIXTURE_SESSION_ID = "test-session-recent-edits";
 
-function fileRow(project: string, file: string, count: number, lastEditedAt?: string) {
+function fileRow(project: string, file: string, count: number, lastActivityAt?: string) {
   return {
     project,
     file_path: file,
-    edit_count: count,
-    ...(lastEditedAt ? { last_edited_at: lastEditedAt } : {}),
+    call_count: count,
+    session_count: 1,
+    ...(lastActivityAt ? { last_activity_at: lastActivityAt } : {}),
     last_session_id: "s1",
-    edits: [],
-    edits_truncated: false,
+    calls: [],
+    calls_truncated: false,
   };
 }
 
@@ -307,7 +308,7 @@ test.describe("Recent Edits feed", () => {
   });
 
   test("a window resize keeps an expanded file's height and the rows in view", async ({ page }) => {
-    const edits = Array.from({ length: 10 }, (_, i) => ({
+    const calls = Array.from({ length: 10 }, (_, i) => ({
       session_id: `session-${i}`,
       ordinal: i,
       call_index: 0,
@@ -322,7 +323,8 @@ test.describe("Recent Edits feed", () => {
         10,
         "2026-11-05T10:00:00Z",
       ),
-      edits,
+      calls,
+      session_count: calls.length,
     }));
     await page.route("**/api/v1/recent-edits?*", (route) =>
       route.fulfill({ json: { has_more: false, files } }),

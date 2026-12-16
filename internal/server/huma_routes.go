@@ -208,19 +208,12 @@ func isLocalhostContext(ctx context.Context) bool {
 }
 
 func agentsViewSchemaNamer(t reflect.Type, hint string) string {
-	// Keep published schema names stable when internal Go types change.
-	base := schemaNamedType(t)
-	switch base {
-	case reflect.TypeFor[apiResponseError]():
+	if schemaNamedType(t) == reflect.TypeFor[apiResponseError]() {
+		// Keep the published schema name independent of the Go error type name.
 		return "ApiErrorResponse"
-	case reflect.TypeFor[db.RecentFileActivityResult]():
-		return "DbRecentEditsResult"
-	case reflect.TypeFor[db.FileActivity]():
-		return "DbRecentEditFile"
-	case reflect.TypeFor[db.FileToolCall]():
-		return "DbRecentEdit"
 	}
 	name := huma.DefaultSchemaNamer(t, hint)
+	base := schemaNamedType(t)
 	pkgPath := base.PkgPath()
 	const internalPrefix = "go.kenn.io/agentsview/internal/"
 	if pkgPath == "" ||
