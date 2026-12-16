@@ -132,6 +132,84 @@ func fxV2Rewind(messages []ParsedMessage, mark int, last ParsedMessage) []Parsed
 	return messages
 }
 
+// fxV2Turn tracks the start of a continued turn and the state it replaces.
+type fxV2Turn struct {
+	mark, certMark                 int
+	last                           ParsedMessage
+	chainMark, chainCertMark       int
+	chainLast                      ParsedMessage
+	previousMark, previousCertMark int
+	previousLast                   ParsedMessage
+	prompt                         string
+	previousPrompt                 string
+	continued, extends, stale      bool
+	stopped                        []ParsedMessage
+	stoppedLast                    ParsedMessage
+	stoppedCert                    *fxCertifier
+}
+
+func fxV2Last(messages []ParsedMessage) ParsedMessage {
+	if len(messages) == 0 {
+		return ParsedMessage{}
+	}
+	last := messages[len(messages)-1]
+	last.ToolCalls = append([]ParsedToolCall(nil), last.ToolCalls...)
+	return last
+}
+
+func (t *fxV2Turn) start(messages []ParsedMessage, cert *fxCertifier) {
+	if !t.stale {
+		t.previousMark, t.previousCertMark, t.previousLast, t.previousPrompt = t.chainMark, t.chainCertMark, t.chainLast, t.prompt
+	}
+	t.mark, t.certMark, t.last = len(messages), cert.mark(), fxV2Last(messages)
+	t.chainMark, t.chainCertMark, t.chainLast = t.mark, t.certMark, t.last
+	t.prompt, t.continued, t.stale, t.stoppedCert = "", false, false, nil
+}
+
+func (t *fxV2Turn) item(frame *fxV2Frame, dir string, messages *[]ParsedMessage, cert **fxCertifier) bool {
+	if t.stale {
+		return true
+	}
+	switch frame.Type {
+	case "turn_continued":
+		t.continued = true
+		t.extends = gjson.GetBytes(fxV2Data(dir, frame.Data), "extends").Bool()
+		return true
+	case "superseded":
+		*messages = fxV2Rewind(*messages, t.mark, t.last)
+		(*cert).rollback(t.certMark)
+		if t.stoppedCert != nil {
+			if t.mark > 0 {
+				(*messages)[t.mark-1] = t.stoppedLast
+			}
+			*messages, *cert = append(*messages, t.stopped...), t.stoppedCert
+		}
+		t.stale = true
+		return true
+	case "user":
+		text := gjson.GetBytes(fxV2Data(dir, frame.Data), "text").String()
+		if t.continued && text == t.previousPrompt {
+			t.continued = false
+			t.chainMark, t.chainCertMark, t.chainLast, t.prompt = t.previousMark, t.previousCertMark, t.previousLast, t.previousPrompt
+			if t.extends {
+				return true
+			}
+			t.stopped = append([]ParsedMessage(nil), (*messages)[t.previousMark:]...)
+			if t.previousMark > 0 {
+				t.stoppedLast = (*messages)[t.previousMark-1]
+				t.stoppedLast.ToolCalls = append([]ParsedToolCall(nil), t.stoppedLast.ToolCalls...)
+			}
+			t.stoppedCert = (*cert).clone()
+			t.mark, t.certMark, t.last = t.previousMark, t.previousCertMark, t.previousLast
+			*messages = fxV2Rewind(*messages, t.mark, t.last)
+			(*cert).rollback(t.certMark)
+		} else if t.prompt == "" {
+			t.prompt = text
+		}
+	}
+	return t.stale
+}
+
 func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession, []ParsedMessage, error) {
 	moved, _, err := fxV2MovedFiles(ctx, path)
 	if err != nil {
@@ -146,9 +224,8 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	var messages []ParsedMessage
 	var usage jsontext.Value
 	cert := newFxCertifier()
-	mark, certMark := 0, 0
-	var last ParsedMessage
-	stale, created := false, false
+	var turn fxV2Turn
+	created := false
 	fullOutput := func(result *fxToolResult, previewLen int) (string, bool) {
 		hash := fxV2ArtifactHash(result.ArtifactRef, moved)
 		if hash == "" {
@@ -181,21 +258,9 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 				usage = append(usage[:0], frame.Value...)
 			}
 		case "turn_started":
-			mark, certMark, stale = len(messages), cert.mark(), false
-			// Tool calls can attach to an assistant from the previous turn. Save its
-			// slices as well as its fields so appends cannot overwrite the snapshot.
-			if mark > 0 {
-				last = messages[mark-1]
-				last.ToolCalls = append([]ParsedToolCall(nil), last.ToolCalls...)
-			}
+			turn.start(messages, cert)
 		case "item", "compacted":
-			if frame.Kind == "item" && frame.Type == "superseded" {
-				messages = fxV2Rewind(messages, mark, last)
-				cert.rollback(certMark)
-				stale = true
-				return
-			}
-			if stale && frame.Kind == "item" {
+			if frame.Kind == "item" && turn.item(frame, dir, &messages, &cert) {
 				return
 			}
 			kind, data := frame.Type, fxV2Data(dir, frame.Data)

@@ -281,3 +281,72 @@ func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
 		}
 	}
 }
+
+func TestFxV2ContinuedTurns(t *testing.T) {
+	for _, extends := range []bool{false, true} {
+		for _, superseded := range []bool{false, true} {
+			t.Run(fmt.Sprintf("extends=%t/superseded=%t", extends, superseded), func(t *testing.T) {
+				lines := []string{
+					`{"v":1,"kind":"turn_started","turn":1}`,
+					fxV2Item("user", `{"text":"Hello"}`),
+					fxV2Item("assistant", `{"text":"First"}`),
+					fxV2Item("turn_yielded", `{}`),
+					`{"v":1,"kind":"turn_started","turn":2}`,
+					fxV2Item("turn_continued", fmt.Sprintf(`{"extends":%t}`, extends)),
+					fxV2Item("user", `{"text":"Hello"}`),
+				}
+				if !extends {
+					lines = append(lines, fxV2Item("assistant", `{"text":"First"}`))
+				}
+				lines = append(lines, fxV2Item("assistant", `{"text":"Second"}`))
+				if superseded {
+					lines = append(lines, fxV2Item("superseded", `{}`))
+				}
+				session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, lines...), "")
+				require.NoError(t, err)
+				want := []string{"Hello", "First"}
+				if !superseded {
+					want = append(want, "Second")
+				}
+				require.Len(t, messages, len(want))
+				for i := range want {
+					assert.Equal(t, want[i], messages[i].Content)
+				}
+				assert.Equal(t, 1, session.UserMessageCount)
+			})
+		}
+	}
+}
+
+func TestFxV2CopyAfterExtendedTurn(t *testing.T) {
+	call := fxV2Item("tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
+	result := fxV2Item("tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
+	lines := []string{
+		`{"v":1,"kind":"turn_started","turn":1}`,
+		fxV2Item("user", `{"text":"Hello"}`), call, result, fxV2Item("turn_yielded", `{}`),
+		`{"v":1,"kind":"turn_started","turn":2}`,
+		fxV2Item("turn_continued", `{"extends":true}`), fxV2Item("user", `{"text":"Hello"}`), fxV2Item("assistant", `{"text":"First"}`), fxV2Item("turn_yielded", `{}`),
+		`{"v":1,"kind":"turn_started","turn":3}`,
+		fxV2Item("turn_continued", `{}`), fxV2Item("user", `{"text":"Hello"}`), call, result, fxV2Item("assistant", `{"text":"First"}`), fxV2Item("assistant", `{"text":"Second"}`),
+	}
+	for _, superseded := range []bool{false, true} {
+		t.Run(strconv.FormatBool(superseded), func(t *testing.T) {
+			frames := append([]string(nil), lines...)
+			if superseded {
+				frames = append(frames, fxV2Item("superseded", `{}`))
+			}
+			session, messages, err := parseFxV2Session(t.Context(), fxV2Log(t, frames...), "")
+			require.NoError(t, err)
+			want := 5
+			if superseded {
+				want = 4
+			}
+			require.Len(t, messages, want)
+			assert.Equal(t, 1, session.UserMessageCount)
+			require.Len(t, messages[1].ToolCalls, 1)
+			require.Len(t, messages[2].ToolResults, 1)
+			assert.Equal(t, FXCompleteFileResultSourcePrefix+"read_file", messages[2].ToolResults[0].Source)
+			assert.Equal(t, "First", messages[3].Content)
+		})
+	}
+}

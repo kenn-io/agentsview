@@ -509,6 +509,18 @@ func (c *fxCertifier) observe(event *fxEvent) {
 	}
 }
 
+func (c *fxCertifier) clone() *fxCertifier {
+	copy := newFxCertifier()
+	for id, call := range c.fileCalls {
+		copy.fileCalls[id] = call
+	}
+	for id, count := range c.resultsPerCall {
+		copy.resultsPerCall[id] = count
+	}
+	copy.log = append(copy.log, c.log...)
+	return copy
+}
+
 // mark returns a point rollback can return to.
 func (c *fxCertifier) mark() int { return len(c.log) }
 
