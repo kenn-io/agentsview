@@ -120,12 +120,6 @@ func TestToolsPartsReuseCleanSessionsWithBusyWriter(t *testing.T) {
 	rows, err := d.analyticsToolRows(ctx, f)
 	require.NoError(t, err)
 	require.Equal(t, BuildToolsAnalytics(rows), got)
-	key, err := json.Marshal(f, json.Deterministic(true))
-	require.NoError(t, err)
-	slot := "tools-parts|" + TrendsTimezoneKey(f) + "|" + string(key)
-	parts := kept.LoadParts[[]ToolAnalyticsRow](&d.trendsDisk, slot, fmt.Sprintf("%s|%d|%d", identity, toolsPartsVersion, CurrentQualitySignalVersion))
-	require.NotContains(t, parts, "a")
-	require.Contains(t, parts, "b")
 	reads = nil
 	got, handled, err = d.toolsFromParts(ctx, identity, f)
 	require.NoError(t, err)

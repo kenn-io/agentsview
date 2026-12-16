@@ -110,9 +110,6 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 	if len(changed) > 0 {
 		saved := make([]kept.Part[[]ToolAnalyticsRow], 0, len(parts))
 		for _, part := range parts {
-			if part.Fingerprint == "" {
-				continue
-			}
 			for i := range part.Value {
 				part.Value[i].Project = ""
 				part.Value[i].Ordinal = nil
