@@ -670,14 +670,22 @@ func (p *PreparedRemote) reportDeltaImport(stats SyncStats) {
 	if p.mirrorImport != nil {
 		p.mirrorImport.reported = true
 	}
-	p.sync.reportProgressDetail(fmt.Sprintf(
-		"Synced %d sessions from %s (%d unchanged, %d error-suppressed)",
+	detail := fmt.Sprintf(
+		"Synced %d sessions from %s (%d unchanged, %d error-suppressed",
 		stats.SessionsSynced, p.sync.Host, stats.Skipped, stats.ErrorSuppressed,
-	))
+	)
+	if stats.Failed > 0 {
+		detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+	}
+	p.sync.reportProgressDetail(detail + ")")
 	if stats.JournalOutcome != JournalRetired {
-		p.sync.reportProgressDetail(fmt.Sprintf(
+		detail = fmt.Sprintf(
 			"Pending import from %s %s", p.sync.Host, stats.JournalOutcome,
-		))
+		)
+		if stats.Failed > 0 {
+			detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+		}
+		p.sync.reportProgressDetail(detail)
 	}
 	log.Printf(
 		"remote sync delta import: host=%s pending_paths=%d pending_new=%d pending_rearmed=%d pending_replayed=%d armed_paths=%d exact_sources=%d fallback_providers=%d fallback_sources=%d files_discovered=%d files_processed=%d prune_exact_scopes=%d prune_provider_scopes=%d prune_host_wide_scope=%t pruned_exact=%d pruned_provider=%d pruned_host_wide=%d sessions_synced=%d sessions_total=%d skipped=%d error_suppressed=%d failed=%d full_reason=%s journal_outcome=%s planning_duration=%s pruning_duration=%s processing_duration=%s cache_persist_duration=%s retirement_duration=%s",

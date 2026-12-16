@@ -571,6 +571,12 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 		).String()),
 		0o644,
 	))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(claudeDir, "healthy2.jsonl"),
+		[]byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID(
+			"2026-08-15T10:00:00Z", "another remote source", "healthy2",
+		).String()), 0o644,
+	))
 	qwenPawRoot := "/remote/qwenpaw"
 	qwenPawDir := filepath.Join(
 		remappedRemotePath(extracted, qwenPawRoot), "default", "sessions",
@@ -580,7 +586,7 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 		filepath.Join(qwenPawDir, "broken.json"), []byte("{not valid json"), 0o644,
 	))
 
-	stats, err := Importer{Host: "devbox", DB: database}.ImportExtracted(
+	stats, err := Importer{Host: "devbox", DB: database, RequireComplete: true}.ImportExtracted(
 		t.Context(), TargetSet{Dirs: map[parser.AgentType][]string{
 			parser.AgentClaude:  {claudeRoot},
 			parser.AgentQwenPaw: {qwenPawRoot},
@@ -588,11 +594,19 @@ func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, 1, stats.SessionsSynced)
-	assert.Positive(t, stats.Failed)
+	assert.Equal(t, 2, stats.SessionsSynced)
+	assert.Equal(t, 1, stats.Failed)
+	assert.True(t, stats.incomplete)
 	session, err := database.GetSession(t.Context(), "devbox~healthy")
 	require.NoError(t, err)
 	assert.NotNil(t, session)
+
+	stats, err = Importer{Host: "devbox", DB: database, RequireComplete: true}.ImportExtracted(
+		t.Context(), TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {qwenPawRoot}}}, extracted,
+	)
+	require.Error(t, err)
+	assert.Zero(t, stats.SessionsSynced)
+	assert.Equal(t, 1, stats.Failed)
 }
 
 func TestImporterImportsEveryRemoteProviderTarget(t *testing.T) {

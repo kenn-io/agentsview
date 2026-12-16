@@ -2063,6 +2063,72 @@ func TestHTTPExplicitFullReparsesUnchangedStreamingProvider(t *testing.T) {
 	assert.Zero(t, full.Failed)
 }
 
+func TestHTTPPartialImportRecordsSuccessAndRetainsJournal(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	base := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
+	remote.writeSession(t, "initial.jsonl", base, "initial")
+	qwenDir := filepath.Join(filepath.Dir(remote.dir), "qwen")
+	sessions := filepath.Join(qwenDir, "default", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0o755))
+	remote.targets.Dirs[parser.AgentQwenPaw] = []string{qwenDir}
+	dataDir := t.TempDir()
+	database, hs := newMirrorSync(t, remote, dataDir)
+	_, err := hs.Run(t.Context())
+	require.NoError(t, err)
+
+	remote.writeSession(t, "new.jsonl", base.Add(time.Second), "new")
+	broken := filepath.Join(sessions, "broken.json")
+	require.NoError(t, os.WriteFile(broken, []byte("{not valid json"), 0o644))
+	var details []string
+	hs.Progress = func(p syncpkg.Progress) {
+		if p.Detail != "" {
+			details = append(details, p.Detail)
+		}
+	}
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionsSynced)
+	assert.Equal(t, 1, stats.Failed)
+	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
+	assert.FileExists(t, mirrorJournalPath(MirrorDir(dataDir, hs.Host)))
+	assert.Contains(t, strings.Join(details, "\n"), "Synced 1 sessions from devbox (0 unchanged, 0 error-suppressed, 1 files skipped)")
+	assert.Contains(t, details[len(details)-1], "1 files skipped")
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	lastSync := statuses[hs.Host].LastSync
+	assert.NotEmpty(t, lastSync)
+	assert.Empty(t, statuses[hs.Host].LastError)
+
+	// A fresh full pass with only the broken source must still fail.
+	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentQwenPaw: {qwenDir}}
+	hs.Full = true
+	stats, err = hs.Run(t.Context())
+	require.Error(t, err)
+	assert.Zero(t, stats.SessionsSynced)
+	statuses, err = database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, lastSync, statuses[hs.Host].LastSync)
+	assert.NotEmpty(t, statuses[hs.Host].LastError)
+}
+
+func TestHTTPDeltaWithOnlyFailedFileReturnsError(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	remote.writeSession(t, "initial.jsonl", time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC), "initial")
+	qwenDir := filepath.Join(filepath.Dir(remote.dir), "qwen")
+	sessions := filepath.Join(qwenDir, "default", "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0o755))
+	remote.targets.Dirs[parser.AgentQwenPaw] = []string{qwenDir}
+	_, hs := newMirrorSync(t, remote, t.TempDir())
+	_, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(sessions, "broken.json"), []byte("{not valid json"), 0o644))
+	stats, err := hs.Run(t.Context())
+	require.Error(t, err)
+	assert.Zero(t, stats.SessionsSynced)
+	assert.Equal(t, 1, stats.Failed)
+	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
+}
+
 func TestHTTPFullImportFailureReturnsErrorAndRetainsJournal(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	warpDir := filepath.Join(filepath.Dir(remote.dir), "warp")

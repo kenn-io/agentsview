@@ -152,12 +152,11 @@ func (hs RemoteSync) importRoot(
 	if err != nil {
 		return stats, err
 	}
-	hs.report(syncpkg.Progress{
-		Detail: fmt.Sprintf(
-			"Synced %d sessions from %s (%d unchanged)",
-			stats.SessionsSynced, hs.Host, stats.Skipped,
-		),
-	})
+	detail := fmt.Sprintf("Synced %d sessions from %s (%d unchanged", stats.SessionsSynced, hs.Host, stats.Skipped)
+	if stats.Failed > 0 {
+		detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+	}
+	hs.report(syncpkg.Progress{Detail: detail + ")"})
 	return stats, nil
 }
 
