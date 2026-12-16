@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,11 +20,6 @@ import (
 
 func TestSyncChangedPathPlanGrokDeletedSession(t *testing.T) {
 	root := t.TempDir()
-	index, err := sql.Open("sqlite3", filepath.Join(root, "session_search.sqlite"))
-	require.NoError(t, err)
-	_, err = index.ExecContext(t.Context(), `CREATE TABLE sessions (id TEXT, cwd TEXT); INSERT INTO sessions VALUES ('session-1', 'D%3A%5CRepos')`)
-	require.NoError(t, err)
-	require.NoError(t, index.Close())
 	database := dbtest.OpenTestDB(t)
 	missingSummary := filepath.Join(root, "D%3A%5CRepos", "session-1", "summary.json")
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
