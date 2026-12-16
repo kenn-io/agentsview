@@ -447,9 +447,11 @@ func analyzePRCommand(ctx context.Context, command string, hostUnknown bool, dep
 	return CombinePRLinks(links...), nil
 }
 
-// attachedValueFlag reports whether prefix begins a known value-taking flag
-// (long "--flag=" or short/clustered "-f"/"-af") whose value is attached in
-// the same shell word.
+// attachedValueFlag reports whether prefix guarantees a known value-taking flag
+// already has an attached value in the same shell word (such as "--flag=",
+// "-f=", "-af=", or "-fx" before a quoted expansion). A bare "-f" or "-af"
+// followed by "$VAR" is rejected because an empty expansion leaves the flag
+// without an attached value and causes pflag to consume the next argument.
 func attachedValueFlag(command, prefix string) bool {
 	if strings.HasPrefix(prefix, "--") {
 		flag, _, attached := strings.Cut(prefix, "=")
@@ -465,7 +467,7 @@ func attachedValueFlag(command, prefix string) bool {
 			return false
 		}
 		if takesValue {
-			return true
+			return k+1 < len(prefix)
 		}
 		if k+1 < len(prefix) && prefix[k+1] == '=' {
 			return false
