@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/url"
@@ -423,8 +424,8 @@ func fxUsageEvent(model *fxUsageModel, sessionID, occurredAt string) ParsedUsage
 }
 
 // fxReadRegularFile reads the regular file name inside the real directory dir
-// without following links, up to one byte past the persisted-result cap.
-func fxReadRegularFile(dir, name string) ([]byte, bool) {
+// without following links, up to one byte past limit.
+func fxReadRegularFile(dir, name string, limit int64) ([]byte, bool) {
 	info, err := os.Lstat(dir)
 	if err != nil || info.Mode().Type() != os.ModeDir {
 		return nil, false
@@ -443,7 +444,7 @@ func fxReadRegularFile(dir, name string) ([]byte, bool) {
 	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
 		return nil, false
 	}
-	b, err := readPersistedToolResultBytes(f)
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	return b, err == nil
 }
 
@@ -453,7 +454,7 @@ func fxFullToolOutput(dir, name string, storedBytes int64, previewLen int) (stri
 	if storedBytes <= int64(previewLen) {
 		return "", false
 	}
-	b, ok := fxReadRegularFile(dir, name)
+	b, ok := fxReadRegularFile(dir, name, maxPersistedToolResultSize)
 	if !ok || !utf8.Valid(stringutil.SafeTruncate(b, maxPersistedToolResultSize)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
 		return "", false
 	}

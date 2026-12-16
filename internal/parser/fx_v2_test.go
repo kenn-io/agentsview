@@ -148,6 +148,29 @@ func TestFxV2Usage(t *testing.T) {
 	}
 }
 
+func TestFxV2LargeMessageBlob(t *testing.T) {
+	for _, role := range []string{"user", "assistant"} {
+		t.Run(role, func(t *testing.T) {
+			hash := strings.Repeat("a", 64)
+			path := fxV2Log(t, fxV2Item(role, fmt.Sprintf(`{"$blob":%q}`, hash)), fxV2Item("assistant", `{"text":"Reply"}`))
+			body := strings.Repeat("x", maxPersistedToolResultSize+1)
+			writeSourceFile(t, filepath.Join(filepath.Dir(path), "blobs", hash), `{"text":"`+body+`"}`)
+			_, messages, err := parseFxV2Session(t.Context(), path, "")
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			assert.Equal(t, body, messages[0].Content)
+		})
+	}
+}
+
+func TestFxV2UsageModel(t *testing.T) {
+	path := fxV2Log(t, fxV2Item("assistant", `{"text":"First","provider_replay":{"source":{"model":"first"}}}`), fxV2Item("assistant", `{"text":"Last","provider_replay":{"source":{"model":"last"}}}`), `{"v":1,"kind":"set","key":"usage","value":{"output_tokens":3}}`)
+	session, _, err := parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, session.UsageEvents, 1)
+	assert.Equal(t, "last", session.UsageEvents[0].Model)
+}
+
 func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 	hash, mapHash, textHash := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
 	for _, mode := range []string{"native", "converted", "missing-map", "invalid-map", "oversize", "missing-blob"} {
@@ -176,12 +199,8 @@ func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 			}
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
 			require.NoError(t, err)
-			if mode == "oversize" {
-				require.Len(t, messages, 2)
-			} else {
-				require.Len(t, messages, 3)
-				assert.Equal(t, "Blob answer", messages[0].Content)
-			}
+			require.Len(t, messages, 3)
+			assert.Equal(t, "Blob answer", messages[0].Content)
 			result := messages[len(messages)-2].ToolResults[0]
 			var output string
 			require.NoError(t, json.Unmarshal([]byte(result.ContentRaw), &output))

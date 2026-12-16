@@ -75,8 +75,8 @@ func fxV2Data(dir string, data jsontext.Value) jsontext.Value {
 	if !vibeUnifiedSHA256.MatchString(hash) {
 		return nil
 	}
-	body, ok := fxReadRegularFile(filepath.Join(dir, "blobs"), hash)
-	if !ok || len(body) > maxPersistedToolResultSize || !jsontext.Value(body).IsValid() {
+	body, ok := fxReadRegularFile(filepath.Join(dir, "blobs"), hash, maxLineSize)
+	if !ok || len(body) > maxLineSize || !jsontext.Value(body).IsValid() {
 		return nil
 	}
 	return body
@@ -95,7 +95,7 @@ func fxV2MovedFiles(ctx context.Context, path string) (map[string]string, error)
 	if !vibeUnifiedSHA256.MatchString(hash) {
 		return nil, nil
 	}
-	body, ok := fxReadRegularFile(filepath.Join(filepath.Dir(path), "blobs"), hash)
+	body, ok := fxReadRegularFile(filepath.Join(filepath.Dir(path), "blobs"), hash, maxPersistedToolResultSize)
 	var moved map[string]string
 	if ok && len(body) <= maxPersistedToolResultSize {
 		if json.Unmarshal(body, &moved) != nil {
@@ -290,7 +290,7 @@ func parseFxV2Session(ctx context.Context, path, machine string) (*ParsedSession
 	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
 	}
-	session.FxMissingLegacyUsage = true
+	session.FxMissingLegacyUsage, session.UsageEvents = true, fxUsageEvents(filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)), filepath.Base(dir), session.ID, session.EndedAt, session.StartedAt)
 	if usage != nil {
 		var totals fxUsageModel
 		if json.Unmarshal(usage, &totals) == nil && totals != (fxUsageModel{}) {
