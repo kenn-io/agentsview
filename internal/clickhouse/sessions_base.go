@@ -23,8 +23,31 @@ func (s sessionsSQL) TrashedSessionsSQL(columns string) string {
 	return (readbase.SessionQueries{}).TrashedSessionsSQL(columns)
 }
 
-func (s sessionsSQL) ChildSessionsSQL(columns string) string {
-	return (readbase.SessionQueries{}).ChildSessionsSQL(columns)
+func (s sessionsSQL) ChildSessionsSQL(columns, parentID string) (string, []any) {
+	// Two-stage lookup: collect candidate IDs without FINAL so the
+	// parent_session_id bloom_filter skips non-matching granules (under
+	// final=1, ClickHouse widens matching granules across overlapping parts).
+	// The outer query then reads only those IDs by primary key with FINAL
+	// and re-checks parent_session_id and deleted_at against the latest row.
+	return "SELECT " + columns + ` FROM sessions
+		WHERE id IN (
+			SELECT id FROM sessions
+			WHERE parent_session_id = ?
+			SETTINGS final = 0
+		)
+		  AND parent_session_id = ?
+		  AND deleted_at IS NULL
+		ORDER BY COALESCE(started_at, created_at) ASC, id ASC`, []any{parentID, parentID}
+}
+
+func (s sessionsSQL) SessionTreeMarkerSQL(id string) (string, []any) {
+	return "SELECT id, " + s.SessionVersionColumns() + ` FROM sessions
+		WHERE (id = ? OR id IN (
+			SELECT id FROM sessions
+			WHERE parent_session_id = ?
+			SETTINGS final = 0
+		))
+		  AND (id = ? OR (parent_session_id = ? AND deleted_at IS NULL))`, []any{id, id, id, id}
 }
 
 func (s sessionsSQL) AllMessagesSQL() string {
