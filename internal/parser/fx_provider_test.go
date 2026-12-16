@@ -171,13 +171,7 @@ func TestFxParseSourceSize(t *testing.T) {
 		require.Len(t, sources, 1)
 		size, err := provider.(ParseSourceSizer).ParseSourceSize(t.Context(), sources[0])
 		require.NoError(t, err)
-		info, err := os.Stat(path)
-		require.NoError(t, err)
-		assert.Equal(t, info.Size()+int64(len(mapBody)+2*len(body)), size)
-		writeSourceFile(t, filepath.Join(dir, hash), strings.Repeat("x", maxPersistedToolResultSize+1))
-		size, err = provider.(ParseSourceSizer).ParseSourceSize(t.Context(), sources[0])
-		require.NoError(t, err)
-		assert.Equal(t, info.Size()+int64(len(mapBody)+2*maxPersistedToolResultSize), size)
+		assert.Equal(t, int64(-1), size)
 	})
 }
 
@@ -194,5 +188,22 @@ func TestFxV2MessageBlobSize(t *testing.T) {
 	require.NoError(t, err)
 	size, err := fxV2SourceSize(t.Context(), path, info.Size())
 	require.NoError(t, err)
-	assert.Equal(t, info.Size()+maxPersistedToolResultSize+1, size)
+	assert.Equal(t, int64(-1), size)
+}
+
+func TestFxV2ToolResultSourceSize(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	ref := "output-" + hash
+	path := fxV2Log(t, fxV2Item("tool_result", fmt.Sprintf(`{"artifact_ref":%q}`, ref)))
+	writeSourceFile(t, filepath.Join(filepath.Dir(path), "blobs", hash), "tool output")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	size, err := fxV2SourceSize(t.Context(), path, info.Size())
+	require.NoError(t, err)
+	assert.Equal(t, info.Size()+int64(len("tool output")), size)
+
+	fxV2WriteLog(t, path, []string{fxV2Item("tool_result", fmt.Sprintf(`{"$blob":%q}`, hash))})
+	size, err = fxV2SourceSize(t.Context(), path, info.Size())
+	require.NoError(t, err)
+	assert.Equal(t, int64(-1), size)
 }

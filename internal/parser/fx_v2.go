@@ -312,23 +312,26 @@ func fxV2UsageEvent(totals fxUsageModel, session *ParsedSession, messages []Pars
 }
 
 func fxV2SourceSize(ctx context.Context, path string, size int64) (int64, error) {
-	moved, err := fxV2MovedFiles(ctx, path)
-	if err != nil {
-		return 0, err
-	}
 	dir := filepath.Join(filepath.Dir(path), "blobs")
-	var mapHash string
-	err = fxV2Scan(ctx, path, func(frame *fxV2Frame) {
+	unknown := false
+	err := fxV2Scan(ctx, path, func(frame *fxV2Frame) {
 		if frame.Kind == "set" && frame.Key == "moved_files" {
-			mapHash = gjson.GetBytes(frame.Value, "map").Str
+			unknown = true
 		}
 		if frame.Kind != "item" && frame.Kind != "compacted" {
 			return
 		}
-		size += fxV2BlobSize(dir, gjson.GetBytes(frame.Data, "$blob").Str, maxLineSize)
-		size += fxV2BlobSize(dir, fxV2ArtifactHash(gjson.GetBytes(fxV2Data(filepath.Dir(path), frame.Data), "artifact_ref").Str, moved), maxPersistedToolResultSize)
+		if gjson.GetBytes(frame.Data, "$blob").Exists() {
+			unknown = true
+			return
+		}
+		size += fxV2BlobSize(dir, fxV2ArtifactHash(gjson.GetBytes(frame.Data, "artifact_ref").Str, nil), maxPersistedToolResultSize)
 	})
-	return size + fxV2BlobSize(dir, mapHash, maxPersistedToolResultSize), err
+	if unknown {
+		// Resolving blob-backed data or moved-file maps would read them before admission.
+		return -1, err
+	}
+	return size, err
 }
 
 func fxV2BlobSize(dir, hash string, limit int64) int64 {
