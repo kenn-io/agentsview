@@ -7458,9 +7458,8 @@ schemas keep their existing ordering behavior.
   one usage event dated at session end, using the legacy token mapping.
   Previously archived v1 usage is retained alongside v2 usage; a v1 usage file
   left beside a converted session is imported and tracked for changes.
-  Continuations retain the stopped turn once, including when a copy replaces
-  it or an extending turn repeats its prompt. Blobs participate in fingerprints
-  and change notifications.
+  A continuation shows the stopped turn once: a copy replaces it, and an
+  extending turn's repeated prompt is skipped.
   Usage and continuation markers verified
   against [v0.0.20](https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/session/session_adapter.zig).
 - **Evidence:** `source`.

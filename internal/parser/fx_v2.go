@@ -18,10 +18,8 @@ import (
 
 type fxV2Frame struct {
 	Version   int            `json:"v"`
-	Seq       int64          `json:"seq"`
 	Timestamp int64          `json:"ts"`
 	Kind      string         `json:"kind"`
-	ID        string         `json:"id"`
 	Workspace string         `json:"workspace"`
 	Role      string         `json:"role"`
 	Parent    string         `json:"parent"`
