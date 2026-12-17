@@ -72,6 +72,7 @@ search)
   if [ -f "$dir/search-fail" ]; then echo "delta: search unavailable" >&2; exit 1; fi
   if [ -f "$dir/search.json" ]; then cat "$dir/search.json"; else printf '{"hits":[]}'; fi ;;
 tree)
+  if [ -f "$dir/hang-tree" ]; then sleep 3; fi
   if [ -f "$dir/tree-$id.json" ]; then cat "$dir/tree-$id.json"
   elif [ -f "$dir/tree.json" ]; then cat "$dir/tree.json"
   else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;

@@ -572,10 +572,15 @@ func deltaSnapshot(
 func deltaPublishSnapshot(
 	store string, snapshot *deltaContainerSnapshot,
 ) *deltaContainerSnapshot {
+	// The installed snapshot's version is only worth keeping while the store on
+	// disk still reports it: a composite mtime that went backwards (a restored or
+	// replaced store, a removed journal sibling) would otherwise pin a snapshot
+	// whose version never comes back, so every read would rebuild and discard.
+	diskVersion := deltaStoreVersion(store)
 	deltaStoreCache.mu.Lock()
 	defer deltaStoreCache.mu.Unlock()
 	if existing := deltaStoreCache.containers[store]; existing != nil {
-		if existing.version > snapshot.version {
+		if existing.version > snapshot.version && diskVersion >= existing.version {
 			return existing
 		}
 		if existing.version == snapshot.version &&
@@ -705,7 +710,10 @@ func deltaLineageFor(
 		// version instead of one per thread read; the next store write rebuilds
 		// the snapshot and retries it.
 		snapshot.mu.Lock()
-		snapshot.lineage[threadID] = deltaLineageRow{}
+		if _, ok := snapshot.lineage[threadID]; !ok {
+			// Keep a row a concurrent successful read already resolved.
+			snapshot.lineage[threadID] = deltaLineageRow{}
+		}
 		snapshot.mu.Unlock()
 		return deltaLineageRow{}, nil
 	}

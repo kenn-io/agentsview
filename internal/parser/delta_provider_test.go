@@ -890,15 +890,20 @@ func TestDeltaProviderThreadDeletedBeforeReplayRetires(t *testing.T) {
 
 // The snapshot cache prefers the build that read project attribution fresh over
 // one that carried the previous map forward, and never lets an older store
-// version displace a newer one.
+// version displace a newer one unless the store on disk no longer reports it.
 func TestDeltaPublishSnapshotKeepsFreshProjects(t *testing.T) {
-	store := filepath.Join(t.TempDir(), deltaStoreDBName)
-	t.Cleanup(func() {
-		deltaStoreCache.mu.Lock()
-		delete(deltaStoreCache.containers, store)
-		deltaStoreCache.mu.Unlock()
-	})
-	build := func(version int64, projects map[string]string, carried bool) *deltaContainerSnapshot {
+	storePath := func(t *testing.T) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), deltaStoreDBName)
+		require.NoError(t, os.WriteFile(path, []byte("store"), 0o644))
+		t.Cleanup(func() {
+			deltaStoreCache.mu.Lock()
+			delete(deltaStoreCache.containers, path)
+			deltaStoreCache.mu.Unlock()
+		})
+		return path
+	}
+	build := func(store string, version int64, projects map[string]string, carried bool) *deltaContainerSnapshot {
 		return &deltaContainerSnapshot{
 			store:           store,
 			version:         version,
@@ -908,22 +913,51 @@ func TestDeltaPublishSnapshotKeepsFreshProjects(t *testing.T) {
 			stamps:          map[string]deltaThreadStamp{},
 		}
 	}
-	fresh := build(2, map[string]string{"thread-1": "new-repo"}, false)
-	carried := build(2, map[string]string{"thread-1": "old-repo"}, true)
 
-	assert.Same(t, fresh, deltaPublishSnapshot(store, fresh))
-	assert.Same(t, fresh, deltaPublishSnapshot(store, carried),
-		"a carried-forward project map must not displace a fresh one")
+	t.Run("carried map cannot displace a fresh one", func(t *testing.T) {
+		store := storePath(t)
+		version := deltaStoreVersion(store)
+		fresh := build(store, version, map[string]string{"thread-1": "new-repo"}, false)
+		carried := build(store, version, map[string]string{"thread-1": "old-repo"}, true)
 
-	duplicate := build(2, map[string]string{"thread-1": "other-repo"}, false)
-	assert.Same(t, fresh, deltaPublishSnapshot(store, duplicate),
-		"a same-version duplicate build keeps the installed snapshot")
+		assert.Same(t, fresh, deltaPublishSnapshot(store, fresh))
+		assert.Same(t, fresh, deltaPublishSnapshot(store, carried))
 
-	newer := build(3, map[string]string{"thread-1": "newer-repo"}, false)
-	assert.Same(t, newer, deltaPublishSnapshot(store, newer))
-	older := build(1, map[string]string{"thread-1": "oldest-repo"}, false)
-	assert.Same(t, newer, deltaPublishSnapshot(store, older),
-		"an older store version never displaces a newer one")
+		duplicate := build(store, version, map[string]string{"thread-1": "other-repo"}, false)
+		assert.Same(t, fresh, deltaPublishSnapshot(store, duplicate),
+			"a same-version duplicate build keeps the installed snapshot")
+	})
+
+	t.Run("fresh map displaces a carried one", func(t *testing.T) {
+		store := storePath(t)
+		version := deltaStoreVersion(store)
+		carried := build(store, version, map[string]string{"thread-1": "old-repo"}, true)
+		fresh := build(store, version, map[string]string{"thread-1": "new-repo"}, false)
+
+		assert.Same(t, carried, deltaPublishSnapshot(store, carried))
+		assert.Same(t, fresh, deltaPublishSnapshot(store, fresh))
+	})
+
+	t.Run("stale build keeps the snapshot the disk still reports", func(t *testing.T) {
+		store := storePath(t)
+		disk := deltaStoreVersion(store)
+		current := build(store, disk, nil, false)
+		stale := build(store, disk-1, nil, false)
+
+		assert.Same(t, current, deltaPublishSnapshot(store, current))
+		assert.Same(t, current, deltaPublishSnapshot(store, stale))
+	})
+
+	t.Run("a version the disk no longer reports is replaced", func(t *testing.T) {
+		store := storePath(t)
+		disk := deltaStoreVersion(store)
+		stale := build(store, disk+5, nil, false)
+		current := build(store, disk, nil, false)
+
+		assert.Same(t, stale, deltaPublishSnapshot(store, stale))
+		assert.Same(t, current, deltaPublishSnapshot(store, current),
+			"a restored or replaced store must not pin a snapshot forever")
+	})
 }
 
 // A lineage read that failed degrades to a root for that store version, and the
@@ -1180,6 +1214,37 @@ func TestDeltaProviderLineageErrorDegradesToRoot(t *testing.T) {
 	assert.Equal(t, "delta:orphan", session.ID)
 	assert.Empty(t, session.ParentSessionID, "losing lineage must not lose the conversation")
 	assert.Equal(t, RelNone, session.RelationshipType)
+}
+
+// A thread tree read that times out is not a missing parent: the thread fails so
+// the next pass retries it instead of caching a root.
+func TestDeltaProviderLineageTimeoutIsAnError(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "child", Name: "Child", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setTranscript("child",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	fake.setWatch("child",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"hi"}`),
+	)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "hang-tree"), nil, 0o644,
+	))
+	provider := newDeltaProvider(t, fake.root)
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	// Shorten the request deadline only for the parse, so listing and search are
+	// never raced by the fake CLI's startup cost.
+	previous := deltaCLIRequestTimeout
+	deltaCLIRequestTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { deltaCLIRequestTimeout = previous })
+	_, err := provider.Parse(
+		context.Background(), ParseRequest{Source: members[0], Machine: "local"},
+	)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errDeltaCLITimeout)
 }
 
 func TestDeltaProviderMemberParseSurfacesTimeout(t *testing.T) {
