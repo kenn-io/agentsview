@@ -188,9 +188,8 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 		if err := validateSegmentToolCallIndexes(record.ToolCalls, true); err != nil {
 			return nil, fmt.Errorf("decoding message segment: %w", err)
 		}
-		if record.ModelSource != "" && (record.Role != string(parser.RoleAssistant) || record.Model == "" ||
-			(record.ModelSource != parser.ModelSourceEntry && record.ModelSource != parser.ModelSourceTurn && record.ModelSource != parser.ModelSourceInherited)) {
-			return nil, errors.New("decoding message segment: invalid model_source")
+		if err := validateSegmentModelSource(record); err != nil {
+			return nil, err
 		}
 		if err := resolveDialogueRanges(&record); err != nil {
 			return nil, err
@@ -490,4 +489,14 @@ func (m segmentMessage) dbMessage() db.Message {
 		}
 	}
 	return msg
+}
+
+func validateSegmentModelSource(record segmentMessage) error {
+	if err := parser.ValidateModelSource(record.Role, record.Model, record.ModelSource); err != nil {
+		return err
+	}
+	if record.ModelSource != "" && record.Version < 7 {
+		return errors.New("model_source requires segment v7")
+	}
+	return nil
 }

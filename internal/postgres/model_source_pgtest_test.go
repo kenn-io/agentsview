@@ -72,3 +72,27 @@ func TestModelSourceHostedProjection(t *testing.T) {
 		assert.Equal(t, "entry", source)
 	}
 }
+
+func TestModelSourceHostedPinSurvivesReprojection(t *testing.T) {
+	f := newProjectionFixture(t)
+	m, accepted := f.accept(t, "device-a", "source-pin-a", "")
+	out := projectionOutcome("original")
+	out.Outcome.Results[0].Result.Messages[1].Model = "model-a"
+	out.Outcome.Results[0].Result.Messages[1].ModelSource = "entry"
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, out))
+	alias := f.alias(t, m)
+	require.NoError(t, f.sink.SetPin(t.Context(), alias, 1, true, "keep"))
+	m, _ = f.accept(t, "device-a", "source-pin-b", accepted.Receipt)
+	out.Outcome.Results[0].Result.Messages[1].ModelSource = "inherited"
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, out))
+	refs, err := f.sink.PinReferences(t.Context(), alias)
+	require.NoError(t, err)
+	require.Len(t, refs, 1)
+	assert.True(t, refs[0].Resolved)
+	resolved, err := f.sink.Resolve(t.Context(), alias)
+	require.NoError(t, err)
+	messages, err := (&Store{pg: f.runtime}).GetAllMessages(t.Context(), resolved.SessionID)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "inherited", messages[1].ModelSource)
+}

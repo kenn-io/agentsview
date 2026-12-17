@@ -273,3 +273,29 @@ func TestModelSourceCompletionKeepsTranscriptRevision(t *testing.T) {
 	assert.Equal(t, "model-a", got[0].Model)
 	assert.Equal(t, "inherited", got[0].ModelSource)
 }
+
+func TestModelSourceStagedPublishesOncePerSession(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "staged-many", "proj")
+	msgs := make([]Message, 70)
+	for i := range msgs {
+		msgs[i] = Message{SessionID: "staged-many", Ordinal: i, Role: "assistant", Content: "answer", Model: "m", ModelSource: "entry"}
+	}
+	staged := newScratchStagedResults(t)
+	require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "staged-many", msgs, staged, nil, nil))
+	_, err := d.getWriter().Exec(t.Context(), `CREATE TABLE source_touches (id INTEGER); CREATE TRIGGER count_source_touches AFTER UPDATE OF local_modified_at ON sessions BEGIN INSERT INTO source_touches VALUES (1); END`)
+	require.NoError(t, err)
+	for i := range msgs {
+		msgs[i].ModelSource = "turn"
+	}
+	require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "staged-many", msgs, staged, nil, nil))
+	var count int
+	require.NoError(t, d.getWriter().QueryRow(t.Context(), `SELECT count(*) FROM source_touches`).Scan(&count))
+	assert.Equal(t, 1, count)
+	got, err := d.GetAllMessages(t.Context(), "staged-many")
+	require.NoError(t, err)
+	require.Len(t, got, 70)
+	for _, m := range got {
+		assert.Equal(t, "turn", m.ModelSource)
+	}
+}

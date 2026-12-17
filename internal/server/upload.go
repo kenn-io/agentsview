@@ -172,7 +172,7 @@ func cleanupCommittedUpload(upload committedUpload) {
 func sessionBatchWriteFromParsed(
 	sess parser.ParsedSession,
 	msgs []parser.ParsedMessage,
-) db.SessionBatchWrite {
+) (db.SessionBatchWrite, error) {
 	hasTotal, hasPeak := sess.TokenCoverage(msgs)
 	dbSess := db.Session{
 		ID:                   sess.ID,
@@ -206,6 +206,9 @@ func sessionBatchWriteFromParsed(
 
 	dbMsgs := make([]db.Message, len(msgs))
 	for i, m := range msgs {
+		if err := parser.ValidateModelSource(string(m.Role), m.Model, m.ModelSource); err != nil {
+			return db.SessionBatchWrite{}, err
+		}
 		hasCtx, hasOut := m.TokenPresence()
 		dbMsgs[i] = db.Message{
 			SessionID:         sess.ID,
@@ -247,7 +250,7 @@ func sessionBatchWriteFromParsed(
 		ReplaceMessages:     true,
 		SessionTotal:        ingest.ConvertSessionTotal(sess.SessionTotal),
 		ReplaceSessionTotal: true,
-	}
+	}, nil
 }
 
 // isSafeName rejects names containing path separators, "..",

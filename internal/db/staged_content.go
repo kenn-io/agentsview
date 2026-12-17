@@ -338,22 +338,8 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		return err
 	}
 
-	// The verification transaction rolled back to preserve row IDs. Publish
-	// provenance separately without loading transcript bodies into memory.
-	for _, m := range msgs {
-		var source string
-		if err := tx.QueryRowContext(ctx, `SELECT model_source FROM messages WHERE session_id = ? AND ordinal = ?`, sessionID, m.Ordinal).Scan(&source); err != nil {
-			return err
-		}
-		if source == m.ModelSource {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE messages SET model_source = ? WHERE session_id = ? AND ordinal = ?`, m.ModelSource, sessionID, m.Ordinal); err != nil {
-			return err
-		}
-		if err := touchModelSourceChangeTx(tx, sessionID, []Message{{Ordinal: m.Ordinal, ModelSource: source}}, []Message{m}); err != nil {
-			return err
-		}
+	if err := publishStagedModelSourcesTx(ctx, tx, sessionID, msgs); err != nil {
+		return err
 	}
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
@@ -825,5 +811,31 @@ func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, se
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE sessions SET source_missing_at=NULL WHERE id=?`, write.Session.ID)
+	return err
+}
+
+// publishStagedModelSourcesTx prepares row updates once and publishes a single
+// session freshness change, preserving transcript row IDs and revisions.
+func publishStagedModelSourcesTx(ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message) error {
+	stmt, err := tx.PrepareContext(ctx, `UPDATE messages SET model_source = ? WHERE session_id = ? AND ordinal = ? AND model_source <> ?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	changed := false
+	for _, m := range msgs {
+		result, err := stmt.ExecContext(ctx, m.ModelSource, sessionID, m.Ordinal, m.ModelSource)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		changed = changed || n > 0
+	}
+	if changed {
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, sessionID)
+	}
 	return err
 }

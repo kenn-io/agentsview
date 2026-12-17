@@ -345,8 +345,9 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 }
 
 func rawMessageKey(m db.Message) (string, error) {
-	// Include ordinal and complete message content. A UUID or ordinal reused for
-	// different content must leave an old pin unresolved.
+	// Include ordinal and message content, excluding model provenance bookkeeping.
+	// A UUID or ordinal reused for different content leaves an old pin unresolved.
+	m.ModelSource = ""
 	p := ingest.PreparedSession{Messages: []db.Message{m}}
 	return rawContentRevision(p)
 }
