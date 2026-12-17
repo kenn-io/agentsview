@@ -1171,7 +1171,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	select {
 	case <-tailStarted:
 	case <-ctx.Done():
-		t.Fatal("last batch did not start")
+		require.FailNow(t, "last batch did not start")
 	}
 	select {
 	case err := <-done:
