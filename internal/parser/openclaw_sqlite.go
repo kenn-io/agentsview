@@ -721,6 +721,63 @@ func openClawSQLiteFingerprintsEachTx(
 		query += ` WHERE e.session_id = ?`
 		args = append(args, sessionID)
 	}
+	coldEvents := map[int64]string{}
+	coldLoaded := false
+	loadColdEvents := func() {
+		if coldLoaded {
+			return
+		}
+		coldLoaded = true
+		dbPath := openClawSQLiteTxMainDBPath(ctx, tx)
+		fmt.Fprintf(os.Stderr, "PROBE-COLDLOAD db=%s\n", dbPath)
+		if dbPath == "" {
+			return
+		}
+		coldDir := filepath.Join(filepath.Dir(filepath.Dir(dbPath)), "sessions", "cold")
+		names, err := tx.QueryContext(ctx,
+			`SELECT archive_name FROM session_transcript_cold_archives WHERE session_id=?`,
+			sessionID)
+		if err != nil {
+			return // schema without cold archives: nothing to load
+		}
+		defer names.Close()
+		for names.Next() {
+			var name string
+			if err := names.Scan(&name); err != nil || name == "" {
+				continue
+			}
+			matches, _ := filepath.Glob(filepath.Join(coldDir, name+"*.jsonl.zst"))
+			fmt.Fprintf(os.Stderr, "PROBE-COLDLOAD name=%s matches=%d\n", name[:8], len(matches))
+			for _, mp := range matches {
+				dbts, rerr := os.ReadFile(mp)
+				fmt.Fprintf(os.Stderr, "PROBE-COLDLOAD file=%s readErr=%v bytes=%d\n", mp, rerr, len(dbts))
+			}
+			for _, path := range matches {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					continue
+				}
+				decoded, derr := openClawSQLiteDecodeZstd(data)
+				fmt.Fprintf(os.Stderr, "PROBE-COLDLOAD decoded=%d err=%v\n", len(decoded), derr)
+				if derr != nil {
+					continue
+				}
+				for _, line := range bytes.Split([]byte(decoded), []byte("\n")) {
+					if len(line) == 0 {
+						continue
+					}
+					rec := gjson.ParseBytes(line)
+					kind := rec.Get("kind").Str
+					seq := rec.Get("row.seq").Int()
+					eventJSON := rec.Get("row.event_json").Str
+					fmt.Fprintf(os.Stderr, "PROBE-COLDLOAD kind=%s seq=%d ej=%d\n", kind, seq, len(eventJSON))
+					if kind == "event" && eventJSON != "" {
+						coldEvents[seq] = eventJSON
+					}
+				}
+			}
+		}
+	}
 	rows, err := tx.QueryContext(ctx, query+` ORDER BY e.session_id, e.seq`, args...)
 	if err != nil {
 		return fmt.Errorf("reading OpenClaw SQLite events: %w", err)
@@ -768,6 +825,19 @@ func openClawSQLiteFingerprintsEachTx(
 		eventJSON, decodeErr := openClawSQLiteResolveEventJSON(
 			eventText, eventZstd, navText, createdAt,
 		)
+		// Cold rows (schema 43+ compaction) carry metadata only in
+		// navigation_json; the full event content lives in zstd JSONL
+		// archives under sessions/cold/<archive_name>. When the archive
+		// covers this seq, project its full event instead of the bare
+		// navigation skeleton.
+		if !eventText.Valid && len(eventZstd) == 0 && navText.Valid {
+			loadColdEvents()
+			full, ok := coldEvents[seq]
+			fmt.Fprintf(os.Stderr, "PROBE-COLDLOOKUP seq=%d ok=%v len=%d\n", seq, ok, len(full))
+			if ok {
+				eventJSON, decodeErr = full, nil
+			}
+		}
 		if id != memberID {
 			if err := finish(); err != nil {
 				return err
@@ -832,6 +902,28 @@ func openClawSQLiteResolveEventJSON(
 		return decoded, nil
 	}
 	return "undecodable event_zstd:", errors.New("event has neither event_json nor event_zstd")
+}
+
+// openClawSQLiteTxMainDBPath resolves the on-disk path of the main database
+// attached to this transaction, so cold archive files can be located beside
+// it under sessions/cold/.
+func openClawSQLiteTxMainDBPath(ctx context.Context, tx *sql.Tx) string {
+	rows, err := tx.QueryContext(ctx, "PRAGMA database_list")
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int
+		var name, file string
+		if err := rows.Scan(&seq, &name, &file); err != nil {
+			continue
+		}
+		if name == "main" {
+			return file
+		}
+	}
+	return ""
 }
 
 func openClawSQLiteDecodeZstd(blob []byte) (string, error) {
