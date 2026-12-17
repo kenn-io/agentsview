@@ -1095,7 +1095,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
 	const batchSize = 3
 	const previouslyFilled = 1
-	const sessions = 2*batchSize + previouslyFilled
+	const sessions = 2*batchSize + 2
 	_, err := database.getWriter().ExecContext(t.Context(), `
 		WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n < ?-1)
 		INSERT INTO sessions (id, project, machine, agent, message_count, started_at, ended_at)
@@ -1122,12 +1122,13 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, secondManager.Close()) })
 	second, err := secondManager.Generation(ctx, snapshot.DatabaseID)
 	require.NoError(t, err)
-	// Another reader can fill the last batch before the first reader reaches it.
+	// Another reader can fill a session before the first reader reaches it.
 	_, err = second.fill.Ensure(ctx, snapshot.Versions[sessions-previouslyFilled:], 0)
 	require.NoError(t, err)
 	extracted := make(map[string]usageSourceVersion)
 	var started int
 	barrier := make(chan struct{})
+	tailStarted := make(chan struct{})
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
@@ -1142,6 +1143,9 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 		hold := started == 2
 		if started == 2 {
 			close(barrier)
+		}
+		if started == 3 {
+			close(tailStarted)
 		}
 		mu.Unlock()
 		// The first extraction waits for a second one to start.
@@ -1168,6 +1172,12 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return usageCacheCount(t, cache, "usage_cached_sessions") > previouslyFilled
 	}, 10*time.Second, 10*time.Millisecond)
+	// Keep the competing reader from filling the remaining tail session first.
+	select {
+	case <-tailStarted:
+	case <-ctx.Done():
+		t.Fatal("last batch did not start")
+	}
 	select {
 	case err := <-done:
 		require.FailNow(t, "partial request returned before all shards finished", "%v", err)
