@@ -347,7 +347,7 @@ func TestDeltaProviderMissingCLIErrorsDiscovery(t *testing.T) {
 	require.True(t, ok)
 
 	t.Run("override missing", func(t *testing.T) {
-		t.Setenv(deltaCLIEnvOverride, filepath.Join(t.TempDir(), "no-delta"))
+		t.Setenv(DeltaCLIEnvVar, filepath.Join(t.TempDir(), "no-delta"))
 		err := discoverer.DiscoverEach(context.Background(), func(SourceRef) error {
 			return nil
 		})
@@ -355,7 +355,7 @@ func TestDeltaProviderMissingCLIErrorsDiscovery(t *testing.T) {
 	})
 
 	t.Run("not on PATH", func(t *testing.T) {
-		t.Setenv(deltaCLIEnvOverride, "")
+		t.Setenv(DeltaCLIEnvVar, "")
 		t.Setenv("PATH", t.TempDir())
 		err := discoverer.DiscoverEach(context.Background(), func(SourceRef) error {
 			return nil

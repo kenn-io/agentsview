@@ -1,0 +1,1 @@
+{"root_id":"parent","root_name":"Parent thread","threads":[{"id":"subagent","parent_id":"parent","name":"Subagent thread","kind":"plain","archived":false,"agent_spawned":true,"current":false},{"id":"fork","parent_id":"parent","name":"Forked subthread","kind":"plain","archived":false,"agent_spawned":false,"current":false}],"next_cursor":null}

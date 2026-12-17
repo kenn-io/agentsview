@@ -119,6 +119,11 @@ func parsedOutputRows(t *testing.T, agent parser.AgentType) map[string]string {
 	if agent == parser.AgentCrush {
 		normalRoot = filepath.Dir(root)
 	}
+	if agent == parser.AgentDelta {
+		// Delta threads are read through the delta CLI, so the corpus
+		// carries a stand-in that serves fixed JSON for its store.
+		t.Setenv(parser.DeltaCLIEnvVar, filepath.Join(root, "delta"))
+	}
 	stamp := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

@@ -36,9 +36,9 @@ const (
 	// to a Delta root.
 	deltaCurrentUserFile = "current-user"
 
-	// deltaCLIEnvOverride points this provider at an alternate `delta`
+	// DeltaCLIEnvVar points this provider at an alternate `delta`
 	// executable for tests and for installations outside PATH.
-	deltaCLIEnvOverride = "AGENTSVIEW_DELTA_CLI"
+	DeltaCLIEnvVar = "AGENTSVIEW_DELTA_CLI"
 
 	// deltaCLIMaxOutputBytes bounds one CLI response so a single oversized
 	// transcript cannot exhaust daemon memory.
@@ -76,7 +76,7 @@ func deltaDataDir(storePath string) string {
 
 // deltaCLIPath resolves the executable used to read Delta threads.
 func deltaCLIPath() string {
-	if path := strings.TrimSpace(os.Getenv(deltaCLIEnvOverride)); path != "" {
+	if path := strings.TrimSpace(os.Getenv(DeltaCLIEnvVar)); path != "" {
 		return path
 	}
 	return "delta"

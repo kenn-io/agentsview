@@ -1,0 +1,4 @@
+{"type":"item","item":{"id":"item-user_message","kind":"user_message","turn_id":"","author":{"name":"owner"},"created_at":1797390001000,"content":{"text":"split the work"}}}
+{"type":"item","item":{"id":"item-tool_call","kind":"tool_call","turn_id":"turn-1","author":{"name":"openai-subscribed/gpt-6.2-sol"},"created_at":1797390001500,"content":{"toolCallId":"call_spawn","name":"spawn_subthread","rawInput":{"profile":"worker"},"rawOutput":{"thread_id":"subagent","status":"started"}}}}
+{"type":"item","item":{"id":"item-agent_message","kind":"agent_message","turn_id":"turn-1","author":{"name":"openai-subscribed/gpt-6.2-sol"},"created_at":1797390002000,"content":{"text":"delegated"}}}
+{"type":"live"}

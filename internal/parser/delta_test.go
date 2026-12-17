@@ -115,7 +115,7 @@ esac
 	require.NoError(t, os.WriteFile(script, []byte(body), 0o755))
 	t.Setenv("DELTA_FAKE_DIR", fixtures)
 	t.Setenv("DELTA_FAKE_ROOT", root)
-	t.Setenv(deltaCLIEnvOverride, script)
+	t.Setenv(DeltaCLIEnvVar, script)
 
 	fake := &deltaFakeCLI{t: t, root: root, store: store, fixtures: fixtures}
 	fake.setList()

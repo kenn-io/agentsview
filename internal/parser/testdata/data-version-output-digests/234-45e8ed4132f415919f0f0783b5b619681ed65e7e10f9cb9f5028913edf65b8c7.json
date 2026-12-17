@@ -1,0 +1,9 @@
+{
+  "version": 234,
+  "digest": "45e8ed4132f415919f0f0783b5b619681ed65e7e10f9cb9f5028913edf65b8c7",
+  "providers": {
+    "delta": {
+      "user_01/data.sqlite": "1532fd4a0330735c598dfaa82acc6a4aa7ff582e89b288c79378823019a2d07a"
+    }
+  }
+}

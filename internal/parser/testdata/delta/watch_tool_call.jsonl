@@ -1,0 +1,2 @@
+{"type":"item","item":{"id":"item-user","kind":"user_message","turn_id":"","author":{"name":"owner"},"created_at":1797390001000,"content":{"text":"delegate this"}}}
+{"type":"item","item":{"id":"item-tool","kind":"tool_call","turn_id":"turn-1","author":{"name":"openai-subscribed/gpt-6.2-sol"},"created_at":1797390001500,"content":{"toolCallId":"call_spawn","name":"spawn_subthread","rawInput":{"profile":"worker"},"rawOutput":{"thread_id":"t2","status":"started"}}}}

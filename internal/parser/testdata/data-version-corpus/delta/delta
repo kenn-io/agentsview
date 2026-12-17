@@ -1,0 +1,39 @@
+#!/bin/sh
+# Stand-in delta CLI for the parsed-output digest corpus: serves fixed JSON
+# for the single account store in this directory, so the Delta provider can be
+# digested without the Delta application.
+set -e
+dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/fixtures"
+if [ "$1" = "--database-dir" ]; then
+	shift 2
+fi
+if [ "$1" != "thread" ]; then
+	echo "delta: unsupported call: $*" >&2
+	exit 2
+fi
+shift
+id=""
+prev=""
+for arg in "$@"; do
+	if [ "$prev" = "--" ]; then id="$arg"; fi
+	prev="$arg"
+done
+case "$1" in
+list) cat "$dir/list.json" ;;
+search) cat "$dir/search.json" ;;
+tree)
+	if [ -f "$dir/tree-$id.json" ]; then
+		cat "$dir/tree-$id.json"
+	elif [ -f "$dir/tree.json" ]; then
+		cat "$dir/tree.json"
+	else
+		printf '{"root_id":"","threads":[],"next_cursor":null}'
+	fi
+	;;
+show) cat "$dir/show-$id.json" ;;
+watch) cat "$dir/watch-$id.jsonl" ;;
+*)
+	echo "delta: unsupported thread call: $*" >&2
+	exit 2
+	;;
+esac

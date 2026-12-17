@@ -1,0 +1,3 @@
+{"type":"item","item":{"id":"item-user_message","kind":"user_message","turn_id":"","author":{"name":"owner"},"created_at":1797390301000,"content":{"text":"do the thing"}}}
+{"type":"item","item":{"id":"item-agent_message","kind":"agent_message","turn_id":"turn-1","author":{"name":"openai-subscribed/gpt-6.2-sol"},"created_at":1797390302000,"content":{"text":"did it"}}}
+{"type":"live"}

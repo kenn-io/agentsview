@@ -1,0 +1,35 @@
+[
+  {
+    "id": "parent",
+    "name": "Parent thread",
+    "archived": false,
+    "status": "",
+    "created_at_utc": "2026-12-16 10:00:00 UTC",
+    "index": 0,
+    "generated_title": "",
+    "summary": "coordinated the prototypes",
+    "current": false
+  },
+  {
+    "id": "subagent",
+    "name": "Subagent thread",
+    "archived": false,
+    "status": "",
+    "created_at_utc": "2026-12-16 10:05:00 UTC",
+    "index": 0,
+    "generated_title": "",
+    "summary": "",
+    "current": false
+  },
+  {
+    "id": "fork",
+    "name": "Forked subthread",
+    "archived": false,
+    "status": "",
+    "created_at_utc": "2026-12-16 10:06:00 UTC",
+    "index": 0,
+    "generated_title": "",
+    "summary": "",
+    "current": false
+  }
+]

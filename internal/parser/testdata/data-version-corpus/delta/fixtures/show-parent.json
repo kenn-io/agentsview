@@ -1,0 +1,1 @@
+[{"id":"parent","name":"Parent thread","messages":[{"number":1,"role":"user","created_at_utc":"2026-12-16T10:00:01.000Z","start_byte":0,"end_byte":15},{"number":2,"role":"assistant","created_at_utc":"2026-12-16T10:00:05.000Z","start_byte":16,"end_byte":40}]}]
