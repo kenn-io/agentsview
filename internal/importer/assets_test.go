@@ -117,19 +117,3 @@ func TestAssetResolverAdapterCopiesDatUploads(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, body, stored)
 }
-
-func TestDropAssetResolverReusesExistingAsset(t *testing.T) {
-	dir := t.TempDir()
-	source := filepath.Join(dir, "image.png")
-	require.NoError(t, os.WriteFile(source, []byte("image"), 0o600))
-	resolver := assetResolverAdapter{assetsDir: filepath.Join(dir, "assets"), drop: true}
-	_, err := resolver.Copy(source, true)
-	require.Error(t, err)
-	resolver.drop = false
-	ref, err := resolver.Copy(source, true)
-	require.NoError(t, err)
-	resolver.drop = true
-	got, err := resolver.Copy(source, true)
-	require.NoError(t, err)
-	assert.Equal(t, ref, got)
-}

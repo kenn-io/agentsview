@@ -353,7 +353,7 @@ func (a *assetResolverAdapter) Copy(
 	srcPath string, userMessage bool,
 ) (string, error) {
 	if a.drop && userMessage {
-		return assets.ExistingAsset(srcPath, a.assetsDir)
+		return "", errors.New("user image is not retained")
 	}
 	return assets.CopyAsset(srcPath, a.assetsDir)
 }

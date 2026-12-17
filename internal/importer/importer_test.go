@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -2716,6 +2717,33 @@ func TestImportChatGPTDropPromptImageOnReimport(t *testing.T) {
 		assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
 		assert.NoDirExists(t, assetsDir)
 	}
+}
+
+func TestImportChatGPTDropPromptImageAlreadyStored(t *testing.T) {
+	d := testDB(t)
+	d.SetToolResultImages(config.ToolResultImagesDrop)
+	dir := t.TempDir()
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	conv := strings.Replace(testChatGPTConv,
+		`"content":{"content_type":"text","parts":["Hello"]}`,
+		`"content":{"content_type":"multimodal_text","parts":["Hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_0000000000000000000000000000abcd"}]}`,
+		1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o644))
+	source := filepath.Join(dir, "file_0000000000000000000000000000abcd.dat")
+	require.NoError(t, os.WriteFile(source, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+	ref, err := assets.CopyAsset(source, assetsDir)
+	require.NoError(t, err)
+
+	stats, err := ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	messages, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Contains(t, messages[0].Content, "Hello")
+	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
+	assert.NotContains(t, messages[0].Content, ref)
+	assert.FileExists(t, filepath.Join(assetsDir, strings.TrimPrefix(ref, "asset://")))
 }
 
 func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
