@@ -67,7 +67,7 @@ func TestDeltaProviderSourceMethods(t *testing.T) {
 	plan, err := provider.WatchPlan(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, plan.Roots,
-		"store writes must not fan out a full thread scan; Delta refreshes on the scheduled pass")
+		"store writes must not fan out a full thread scan; Delta refreshes on the persistent poller")
 
 	sources, err := provider.Discover(ctx)
 	require.NoError(t, err)
@@ -299,10 +299,17 @@ func TestDeltaProviderContainerParse(t *testing.T) {
 	assert.False(t, outcome.SourceErrors[0].Retryable)
 }
 
-func TestDeltaProviderContainerParseMarksTimeoutsRetryable(t *testing.T) {
+func TestDeltaProviderContainerParseIsolatesThreadTimeouts(t *testing.T) {
 	fake := newDeltaFakeCLI(t)
 	fake.setList(
 		deltaThreadMeta{ID: "slow", Name: "Slow", CreatedAtUTC: "2026-12-16 10:00:00 UTC"},
+		deltaThreadMeta{ID: "quick", Name: "Quick", CreatedAtUTC: "2026-12-16 10:01:00 UTC"},
+	)
+	fake.setTranscript("quick",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:01:01.000Z"},
+	)
+	fake.setWatch("quick",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"still parsed"}`),
 	)
 
 	previous := deltaCLIWatchTimeout
@@ -318,10 +325,175 @@ func TestDeltaProviderContainerParseMarksTimeoutsRetryable(t *testing.T) {
 	require.Len(t, containers, 1)
 	outcome, err := provider.Parse(context.Background(), ParseRequest{Source: containers[0]})
 	require.NoError(t, err)
-	assert.Empty(t, outcome.Results)
+	// Only the hung thread fails; the store's other threads still parse.
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, "delta:quick", outcome.Results[0].Result.Session.ID)
 	require.Len(t, outcome.SourceErrors, 1)
-	assert.True(t, outcome.SourceErrors[0].Retryable,
-		"a timed-out transcript read stays retryable")
+	assert.Equal(t, "delta:slow", outcome.SourceErrors[0].SessionID)
+	assert.ErrorIs(t, outcome.SourceErrors[0].Err, errDeltaCLITimeout)
+}
+
+// A Delta store that is present but cannot be listed through the CLI must fail
+// discovery. An empty answer would be read as proof of absence and retire every
+// archived Delta session.
+func TestDeltaProviderMissingCLIErrorsDiscovery(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{ID: "thread-1", Name: "Thread"})
+	provider := newDeltaProvider(t, fake.root)
+	discoverer, ok := provider.(StreamingDiscoverer)
+	require.True(t, ok)
+
+	t.Run("override missing", func(t *testing.T) {
+		t.Setenv(deltaCLIEnvOverride, filepath.Join(t.TempDir(), "no-delta"))
+		err := discoverer.DiscoverEach(context.Background(), func(SourceRef) error {
+			return nil
+		})
+		require.Error(t, err)
+	})
+
+	t.Run("not on PATH", func(t *testing.T) {
+		t.Setenv(deltaCLIEnvOverride, "")
+		t.Setenv("PATH", t.TempDir())
+		err := discoverer.DiscoverEach(context.Background(), func(SourceRef) error {
+			return nil
+		})
+		require.Error(t, err)
+	})
+
+	t.Run("root without a store", func(t *testing.T) {
+		plain := newDeltaProvider(t, t.TempDir())
+		plainDiscoverer, ok := plain.(StreamingDiscoverer)
+		require.True(t, ok)
+		require.NoError(t, plainDiscoverer.DiscoverEach(
+			context.Background(), func(SourceRef) error { return nil },
+		))
+	})
+}
+
+func TestDeltaProviderPropagatesContextCancellation(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setTranscript("thread-1",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	fake.setWatch("thread-1",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"hi"}`),
+	)
+	provider := newDeltaProvider(t, fake.root)
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	containers, err := provider.Discover(context.Background())
+	require.NoError(t, err)
+	require.Len(t, containers, 1)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err = provider.Fingerprint(ctx, members[0])
+	assert.ErrorIs(t, err, context.Canceled)
+	_, err = provider.Parse(ctx, ParseRequest{Source: members[0]})
+	assert.ErrorIs(t, err, context.Canceled)
+	_, err = provider.Parse(ctx, ParseRequest{Source: containers[0]})
+	assert.ErrorIs(t, err, context.Canceled,
+		"a cancelled pass must abandon the store, not record every thread as a failed source")
+}
+
+// A thread with neither a message boundary nor a creation time has no watermark
+// of its own. The store's mtime stands in for it, and the parse result reports
+// that same value so the engine's unchanged-skip stays reachable.
+func TestDeltaProviderZeroWatermarkMatchesParseFileMtime(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{ID: "timeless", Name: "Timeless"})
+	fake.setTranscript("timeless")
+	fake.setWatch("timeless",
+		deltaTestItem("user_message", "", "owner", 0, `{"text":"no timestamp"}`),
+	)
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+
+	fingerprint, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.NotZero(t, fingerprint.MTimeNS,
+		"a thread with no timestamps falls back to the store's mtime")
+
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: members[0], Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, fingerprint.MTimeNS, outcome.Results[0].Result.Session.File.Mtime)
+}
+
+func TestDeltaProviderEmptyStoreRetiresStoredThreads(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	provider := newDeltaProvider(t, fake.root)
+	containers, err := provider.Discover(context.Background())
+	require.NoError(t, err)
+	require.Len(t, containers, 1)
+
+	outcome, err := provider.Parse(context.Background(), ParseRequest{Source: containers[0]})
+	require.NoError(t, err)
+	assert.True(t, outcome.ResultSetComplete)
+	assert.True(t, outcome.ForceReplace,
+		"a present store with no threads retires every stored member of it")
+	assert.Equal(t, SkipNoSession, outcome.SkipReason)
+	assert.Empty(t, outcome.Results)
+}
+
+// A thread whose replay carries no items falls back to the thread metadata for
+// its summary, start time, and end time.
+func TestDeltaProviderThreadWithNoItemsUsesThreadMetadata(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID:           "empty",
+		Name:         "Empty thread",
+		Summary:      "nothing was recorded locally",
+		CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setTranscript("empty")
+	fake.setWatch("empty")
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: members[0], Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	session := outcome.Results[0].Result.Session
+	assert.Equal(t, "Empty thread", session.SessionName)
+	assert.Equal(t, "nothing was recorded locally", session.FirstMessage)
+	assert.Equal(t, deltaParseThreadTime("2026-12-16 10:00:00 UTC"), session.StartedAt)
+	assert.Equal(t, session.StartedAt, session.EndedAt)
+	assert.Zero(t, session.MessageCount)
+}
+
+func TestDeltaProviderStoredVirtualPathFreshness(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{ID: "thread-1", Name: "Thread"})
+	provider := newDeltaProvider(t, fake.root)
+	path := VirtualSourcePath(fake.store, "thread-1")
+	ctx := context.Background()
+
+	found, ok, err := provider.FindSource(ctx, FindSourceRequest{
+		StoredFilePath: path, RequireFreshSource: true,
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, path, found.DisplayPath)
+
+	// The thread is deleted from the still-present store: the stored virtual path
+	// must stop resolving fresh.
+	fake.setList(deltaThreadMeta{ID: "other", Name: "Other"})
+	fake.touch()
+	_, ok, err = provider.FindSource(ctx, FindSourceRequest{
+		StoredFilePath: path, RequireFreshSource: true,
+	})
+	require.NoError(t, err)
+	assert.False(t, ok)
 }
 
 func TestDeltaProviderDeletedMemberTombstone(t *testing.T) {

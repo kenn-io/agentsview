@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -37,6 +36,7 @@ func newDeltaProviderFactory(def AgentDef) ProviderFactory {
 				WithContainerParseOutcome(deltaParseContainer),
 				WithContextMemberParse(deltaParseMember),
 				WithMemberPresence(deltaMemberPresent),
+				WithBatchMemberPresence(deltaBatchMemberPresent),
 			)
 		},
 	)
@@ -110,8 +110,10 @@ func deltaDiscoverContainers(root string) []string {
 }
 
 // deltaDiscoverEach lists every persisted thread in the root's store as one
-// virtual member source. A root with no Delta store, or a machine without the
-// Delta CLI, yields nothing: a missing tool is a no-op rather than a failure.
+// virtual member source. A root with no Delta store yields nothing. A root that
+// does hold a store but cannot be listed through the CLI is an error: an empty
+// discovery would be read as proof of absence and retire every archived Delta
+// session, while an error defers the scope to a later pass.
 func deltaDiscoverEach(
 	ctx context.Context, root string, yield func(multiSessionMatch) error,
 ) error {
@@ -121,9 +123,6 @@ func deltaDiscoverEach(
 	}
 	snapshot, err := deltaSnapshot(ctx, store)
 	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return nil
-		}
 		return err
 	}
 	for _, rawID := range snapshot.order {
@@ -146,8 +145,10 @@ func deltaDiscoverEach(
 // deltaWatchRoots returns no watch roots. Delta's store is written
 // continuously while an agent streams, and one conversation read already costs
 // a CLI call, so reacting to store writes would rescan every thread of the
-// account. Delta is refreshed by the scheduled reconciliation pass instead
-// (AgentDef.PeriodicReconcile), which fingerprints each thread through the CLI.
+// account. Delta is a persistent-polling provider instead (FileBased: false with
+// no watch roots): the unwatched-dir poller reconciles it every
+// unwatchedPollInterval, and that reconcile fingerprints each thread through
+// the CLI.
 func deltaWatchRoots(roots []string) []WatchRoot {
 	return nil
 }
@@ -226,6 +227,27 @@ func deltaMemberPresent(ctx context.Context, src multiSessionSource) bool {
 	return present
 }
 
+// deltaBatchMemberPresent resolves membership for every stored member of one
+// changed store from a single snapshot, so a tombstone pass costs one listing
+// instead of one per member. Members it cannot check count as present, matching
+// deltaMemberPresent.
+func deltaBatchMemberPresent(
+	ctx context.Context, container multiSessionSource, members []multiSessionSource,
+) map[string]bool {
+	present := make(map[string]bool, len(members))
+	snapshot, err := deltaSnapshot(ctx, container.Container)
+	if err != nil {
+		for _, member := range members {
+			present[member.MemberID] = true
+		}
+		return present
+	}
+	for _, member := range members {
+		_, present[member.MemberID] = snapshot.threads[member.MemberID]
+	}
+	return present
+}
+
 // deltaFingerprintSource resolves freshness for a store or one thread in it.
 // The store's own freshness is its file mtime across the WAL siblings. A thread
 // has no stored update column, so its freshness is the timestamp of its last
@@ -233,6 +255,9 @@ func deltaMemberPresent(ctx context.Context, src multiSessionSource) bool {
 func deltaFingerprintSource(
 	ctx context.Context, src multiSessionSource,
 ) (SourceFingerprint, error) {
+	if err := ctx.Err(); err != nil {
+		return SourceFingerprint{}, err
+	}
 	info, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -259,11 +284,10 @@ func deltaFingerprintSource(
 		// archived session instead of keeping stale content.
 		return SourceFingerprint{}, nil
 	}
-	threadMtime := stamp.mtimeNS
-	if threadMtime == 0 {
-		threadMtime = mtime
-	}
-	return SourceFingerprint{Size: info.Size(), MTimeNS: threadMtime}, nil
+	// The stamp already carries the store's own freshness when the thread has no
+	// message boundary of its own, so the parse result's File.Mtime can report
+	// the same value and the engine's unchanged-skip stays reachable.
+	return SourceFingerprint{Size: info.Size(), MTimeNS: stamp.mtimeNS}, nil
 }
 
 // deltaParseMember parses one thread into a single session.
@@ -308,6 +332,9 @@ func deltaParseMember(
 func deltaParseContainer(
 	ctx context.Context, src multiSessionSource, req ParseRequest,
 ) (ParseOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return ParseOutcome{}, err
+	}
 	info, err := os.Stat(src.Container)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -336,13 +363,24 @@ func deltaParseContainer(
 		})
 	}
 	for _, rawID := range snapshot.order {
+		// A cancelled pass abandons the store instead of recording every
+		// remaining thread as a failed source; the caller retries the whole scope.
+		if err := ctx.Err(); err != nil {
+			return ParseOutcome{}, err
+		}
 		items, err := deltaWatchThread(ctx, dataDir, rawID)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ParseOutcome{}, ctxErr
+			}
 			sourceError(rawID, err)
 			continue
 		}
 		details, err := deltaThreadDetailsFor(ctx, src.Container, rawID)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ParseOutcome{}, ctxErr
+			}
 			sourceError(rawID, err)
 			continue
 		}
@@ -420,7 +458,9 @@ type deltaThreadStamp struct {
 
 // deltaContainerSnapshot is the per-store metadata cache. Its version is the
 // store's composite mtime, so any write the Delta app makes to the store
-// invalidates the listing and lineage it produced.
+// invalidates the listing and lineage it produced. threads, order, and projects
+// are immutable once the snapshot is published; only lineage and stamps are
+// mutated, under mu.
 type deltaContainerSnapshot struct {
 	store    string
 	version  int64
@@ -444,6 +484,9 @@ var deltaStoreCache = struct {
 func deltaSnapshot(
 	ctx context.Context, store string,
 ) (*deltaContainerSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	version := deltaStoreVersion(store)
 	deltaStoreCache.mu.Lock()
 	if snapshot := deltaStoreCache.containers[store]; snapshot != nil &&
@@ -510,7 +553,8 @@ func deltaMemberPresence(
 }
 
 // deltaThreadDetailsFor collects one thread's listing metadata, lineage,
-// project attribution, and message watermark.
+// project attribution, and message watermark from a single store snapshot, so a
+// store write between two reads cannot mix metadata and watermark versions.
 func deltaThreadDetailsFor(
 	ctx context.Context, store, threadID string,
 ) (deltaThreadDetails, error) {
@@ -522,7 +566,7 @@ func deltaThreadDetailsFor(
 	if err != nil {
 		return deltaThreadDetails{}, err
 	}
-	stamp, err := deltaThreadStampFor(ctx, store, threadID)
+	stamp, err := deltaThreadStampCached(ctx, snapshot, threadID)
 	if err != nil {
 		return deltaThreadDetails{}, err
 	}
@@ -610,13 +654,19 @@ func deltaThreadStampCached(
 	if !listed {
 		return deltaThreadStamp{absent: true}, nil
 	}
-	transcript, err := deltaThreadTranscriptFull(
+	transcript, err := deltaThreadTranscriptSummary(
 		ctx, deltaDataDir(snapshot.store), threadID,
 	)
 	if err != nil {
 		return deltaThreadStamp{}, err
 	}
 	stamp := deltaStampFromTranscript(transcript, meta)
+	if stamp.mtimeNS == 0 {
+		// A thread with neither a message boundary nor a creation time still
+		// needs a watermark; the store's own composite mtime is the one both the
+		// fingerprint and the parse result can agree on.
+		stamp.mtimeNS = snapshot.version
+	}
 	snapshot.mu.Lock()
 	snapshot.stamps[threadID] = stamp
 	snapshot.mu.Unlock()
@@ -630,9 +680,6 @@ func deltaThreadStampCached(
 func deltaStampFromTranscript(
 	transcript *deltaThreadTranscript, meta deltaThreadMeta,
 ) deltaThreadStamp {
-	if transcript == nil {
-		return deltaThreadStamp{absent: true}
-	}
 	var mtimeNS int64
 	if created := deltaParseThreadTime(meta.CreatedAtUTC); !created.IsZero() {
 		mtimeNS = created.UnixNano()
@@ -682,6 +729,8 @@ func deltaBuildParseResult(
 	}
 	threadMtimeNS := details.mtimeNS
 	if threadMtimeNS == 0 && !endedAt.IsZero() {
+		// No watermark and no store mtime: fall back to the conversation's own
+		// end so the row still carries a usable file time.
 		threadMtimeNS = endedAt.UnixNano()
 	}
 	if stampTime := time.Unix(0, details.mtimeNS).UTC(); details.mtimeNS != 0 &&

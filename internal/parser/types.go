@@ -1051,10 +1051,12 @@ var Registry = []AgentDef{
 		DefaultDirs: deltaDefaultDirs(),
 		IDPrefix:    "delta:",
 		FileBased:   false,
-		// Delta's store is written continuously and one conversation read costs
-		// a CLI call, so its watch coverage is deliberately non-authoritative:
-		// the scheduled reconciliation pass fingerprints each thread instead.
-		PeriodicReconcile: true,
+		// Delta declares no watch roots: its store is written continuously and
+		// one conversation read costs a CLI call, so reacting to store writes
+		// would rescan the whole account. Being DB-backed with no watch roots is
+		// what puts it on the persistent polling dir, whose reconcile pass
+		// fingerprints each thread instead. The scheduled reconcile pass only
+		// selects watch-root scopes, so PeriodicReconcile would do nothing here.
 	},
 	{
 		Type:         AgentZed,

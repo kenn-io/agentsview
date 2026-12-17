@@ -46,13 +46,15 @@ func newDeltaFakeCLI(t *testing.T) *deltaFakeCLI {
 	const body = `#!/bin/sh
 set -e
 dir="$DELTA_FAKE_DIR"
-if [ "$1" = "--database-dir" ]; then
-  if [ "$2" != "$DELTA_FAKE_ROOT" ]; then
-    echo "delta: unexpected database dir: $2" >&2
-    exit 64
-  fi
-  shift 2
+if [ "$1" != "--database-dir" ]; then
+  echo "delta: missing database dir: $*" >&2
+  exit 64
 fi
+if [ "$2" != "$DELTA_FAKE_ROOT" ]; then
+  echo "delta: unexpected database dir: $2" >&2
+  exit 64
+fi
+shift 2
 if [ "$1" != "thread" ]; then
   echo "delta: unsupported fake call: $*" >&2
   exit 2
@@ -76,6 +78,13 @@ show)
   if [ -f "$dir/show-$id.json" ]; then cat "$dir/show-$id.json"; else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;
 watch)
   if [ -f "$dir/hang-watch-$id" ]; then sleep 3; fi
+  if [ -f "$dir/noisy-watch-$id" ]; then
+    echo "delta: noisy start" >&2
+    printf 'not json\n'
+    i=0
+    while [ $i -lt 400 ]; do echo "delta: noisy $i" >&2; i=$((i+1)); sleep 0.005; done
+    exit 3
+  fi
   if [ -f "$dir/watch-$id.jsonl" ]; then cat "$dir/watch-$id.jsonl"; else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;
 *)
   echo "delta: unsupported fake call: $*" >&2; exit 2 ;;
@@ -302,6 +311,34 @@ func TestDeltaWriteToolRecordsFilePath(t *testing.T) {
 	assert.Equal(t, NormalizeToolCategory("edit_file"), call.Category)
 }
 
+func TestDeltaCrossAgentMessageFallsBackToSender(t *testing.T) {
+	message := deltaTestItem("cross_agent_message", "turn", "model", 1000, `{"sender":"child thread"}`)
+	assert.Equal(t, "child thread", deltaCrossAgentText(message),
+		"a message with no text is identified by its sender")
+	assert.Equal(t, "body", deltaCrossAgentText(
+		deltaTestItem("cross_agent_message", "turn", "model", 1000, `{"sender":"child","text":"body"}`),
+	))
+	assert.Empty(t, deltaCrossAgentText(
+		deltaTestItem("cross_agent_message", "turn", "model", 1000, `not json`),
+	))
+}
+
+func TestDeltaToolOutputFallsBackToContentBlocks(t *testing.T) {
+	tool := deltaWatchToolCall{
+		ToolCallID: "call_1",
+		Name:       "read_file",
+		Content: []deltaWatchToolContent{{
+			Type:    "content",
+			Content: deltaWatchToolInner{Type: "text", Text: "block body"},
+		}},
+	}
+	assert.Equal(t, "block body", deltaToolOutput(tool),
+		"a tool record with no raw output is read from its content blocks")
+
+	tool.RawOutput = jsontext.Value(`"raw body"`)
+	assert.Equal(t, "raw body", deltaToolOutput(tool))
+}
+
 func TestDeltaRelationshipType(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -399,7 +436,7 @@ func TestDeltaCLIErrorsAndTimeouts(t *testing.T) {
 
 	ctx := context.Background()
 	dataDir := deltaDataDir(fake.store)
-	_, err := deltaThreadTranscriptFull(ctx, dataDir, "missing")
+	_, err := deltaThreadTranscriptSummary(ctx, dataDir, "missing")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found",
 		"the CLI's stderr text reaches the error")
@@ -411,10 +448,40 @@ func TestDeltaCLIErrorsAndTimeouts(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		filepath.Join(fake.fixtures, "hang-show-thread-1"), nil, 0o644,
 	))
-	_, err = deltaThreadTranscriptFull(ctx, dataDir, "thread-1")
+	_, err = deltaThreadTranscriptSummary(ctx, dataDir, "thread-1")
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, errDeltaCLITimeout),
 		"timeout must be recognizable: %v", err)
+}
+
+// A thread whose projection is an empty array is still listed, so the empty
+// answer is malformed rather than a deletion.
+func TestDeltaThreadShowEmptyResponseIsAnError(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.writeJSON("show-empty.json", []deltaThreadTranscript{})
+
+	_, err := deltaThreadTranscriptSummary(
+		context.Background(), deltaDataDir(fake.store), "empty",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "empty response")
+}
+
+// The watch process keeps writing stderr while its stream is being decoded. The
+// error path must stop the child and reap it before reading that buffer, or it
+// reads a buffer exec's copy goroutine is still writing.
+func TestDeltaWatchErrorPathSurfacesStderr(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "noisy-watch-noisy"), nil, 0o644,
+	))
+
+	_, err := deltaWatchThread(
+		context.Background(), deltaDataDir(fake.store), "noisy",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "delta: noisy start",
+		"the CLI's stderr text reaches the error: %v", err)
 }
 
 func TestDeltaWatchStreamRequiresLiveFrame(t *testing.T) {

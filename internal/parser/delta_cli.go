@@ -47,6 +47,10 @@ const (
 	// deltaWatchMaxLineBytes bounds one JSONL item; tool results are embedded in
 	// a single line.
 	deltaWatchMaxLineBytes = 16 << 20
+
+	// deltaCLIWaitDelay bounds how long a finished or killed CLI process may keep
+	// its output pipes open through a surviving grandchild.
+	deltaCLIWaitDelay = 2 * time.Second
 )
 
 // deltaCLIRequestTimeout bounds one metadata or transcript request. Some
@@ -133,6 +137,7 @@ func runDeltaCLI(
 	stderr := &deltaCappedBuffer{limit: 64 << 10}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	cmd.WaitDelay = deltaCLIWaitDelay
 	err := cmd.Run()
 	if err == nil {
 		return stdout.Bytes(), nil
@@ -342,15 +347,17 @@ func deltaThreadTree(
 	return "", nil, fmt.Errorf("delta thread tree %s: cursor did not advance", threadID)
 }
 
-// deltaThreadTranscriptFull reads the message boundaries of one thread. It asks
-// for the full projection because it returns every message boundary in one
-// request, unlike the messages projection which is capped at twenty messages.
-func deltaThreadTranscriptFull(
+// deltaThreadTranscriptSummary reads the message boundaries of one thread. The
+// watermark only needs the boundaries, so it asks for the summarize projection:
+// unlike the messages projection (capped at twenty messages) it returns every
+// boundary in one request, and unlike full it does not ship the transcript body
+// for a thread whose content is never read here.
+func deltaThreadTranscriptSummary(
 	ctx context.Context, dataDir, threadID string,
 ) (*deltaThreadTranscript, error) {
 	out, err := runDeltaCLI(
 		ctx, deltaCLIRequestTimeout, dataDir,
-		"thread", "show", "--json", "--format", "full", "--", threadID,
+		"thread", "show", "--json", "--format", "summarize", "--", threadID,
 	)
 	if err != nil {
 		return nil, err
@@ -360,7 +367,9 @@ func deltaThreadTranscriptFull(
 		return nil, fmt.Errorf("decoding delta thread show: %w", err)
 	}
 	if len(threads) == 0 {
-		return nil, nil
+		// Membership comes from `thread list`, which still names this thread, so
+		// an empty projection is a malformed answer rather than a deletion.
+		return nil, fmt.Errorf("delta thread show %s: empty response", threadID)
 	}
 	return &threads[0], nil
 }
@@ -390,17 +399,18 @@ func deltaWatchThread(
 	var stderr deltaCappedBuffer
 	stderr.limit = 64 << 10
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = deltaCLIWaitDelay
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("delta thread watch: %w", err)
 	}
-	defer func() {
-		// The watch stays open after the replay; stop it once the stream is no
-		// longer needed. Wait reaps the process either way.
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	}()
 
-	items, err := readDeltaWatchStream(stdout)
+	items, err := readDeltaWatchStream(stdout, deltaCLIMaxOutputBytes)
+	// The watch stays open after the replay, so stop it once the stream is no
+	// longer needed. Killing and waiting before reading stderr also ends exec's
+	// stderr copy goroutine: reading the buffer while that goroutine still
+	// writes into it would be a data race.
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -417,15 +427,24 @@ func deltaWatchThread(
 }
 
 // readDeltaWatchStream consumes JSONL watch lines until the live frame that
-// marks the end of the persisted replay.
-func readDeltaWatchStream(r io.Reader) ([]deltaWatchItem, error) {
+// marks the end of the persisted replay. maxBytes bounds the whole replay, so a
+// thread whose transcript is larger than one buffered CLI response fails that
+// source instead of growing the daemon's heap.
+func readDeltaWatchStream(r io.Reader, maxBytes int) ([]deltaWatchItem, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64<<10), deltaWatchMaxLineBytes)
 	var items []deltaWatchItem
+	total := 0
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
+		}
+		total += len(line)
+		if total > maxBytes {
+			return nil, fmt.Errorf(
+				"delta watch replay exceeded %d bytes", maxBytes,
+			)
 		}
 		var entry deltaWatchEntry
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {

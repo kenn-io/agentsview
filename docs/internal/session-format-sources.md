@@ -6140,7 +6140,8 @@ schemas keep their existing ordering behavior.
   `delta` CLI rather than querying the file. Every invocation passes
   `--database-dir <data dir>` so the CLI answers for the same account store the
   provider keyed on. `delta thread list --json` enumerates threads,
-  `delta thread search --local --json` supplies each thread's `repositories`
+  `delta thread search --local -n all --json` supplies each thread's
+  `repositories`
   (used as the session project), `delta thread tree <id> --json` returns the
   tree containing `<id>` — its root ID and every descendant row with
   `parent_id`, `kind`, and `agent_spawned` — and `delta thread watch <id>`
@@ -6148,8 +6149,10 @@ schemas keep their existing ordering behavior.
   `agent_message`, `agent_thought`, `tool_call`, `cross_agent_message`)
   carrying epoch-millisecond timestamps and a per-item `author.name` of the
   form `<provider>/<model>`. The replay streams history and then emits a `live`
-  frame; `delta thread show <id> --json --format full` supplies the stored
-  message boundaries used for freshness.
+  frame; `delta thread show <id> --json --format summarize` supplies the stored
+  message boundaries used for freshness. The summarize projection returns every
+  boundary in one request, unlike the messages projection which is capped at
+  twenty messages, and without the transcript body the full projection ships.
 - **Compatibility:** Root threads have no parent; agent-spawned subagents
   (`agent_spawned: true`) become `subagent` sessions, while forked subthreads
   and landing threads (`kind: "land"`) stay `continuation` sessions. A parent's
@@ -6180,16 +6183,25 @@ schemas keep their existing ordering behavior.
   the per-item `author.name`, which Agentsview records on each assistant
   message; it emits no aggregate usage event.
 - **Agentsview:** `internal/parser/delta.go`, `internal/parser/delta_cli.go`,
-  and `internal/parser/delta_provider.go`. Conversations are read through the
-  `delta` executable (override with `AGENTSVIEW_DELTA_CLI`). Delta exposes no
-  per-thread update time, so thread freshness is the last stored message
-  boundary from `delta thread show`, one CLI read per thread; the provider
-  therefore declares no watch roots and opts into `PeriodicReconcile`, whose
-  scheduled pass fingerprints each thread and re-reads only changed ones. A
-  store write classifies to deleted-thread tombstones only
-  (`WithChangedPathTombstonesOnly`), because fanning out a store rewrite would
-  re-read every thread of the account; a thread Delta no longer lists is
-  retired as source-missing, and a vanished store preserves the archive.
+  `internal/parser/delta_paths.go`, and `internal/parser/delta_provider.go`.
+  Conversations are read through the `delta` executable (override with
+  `AGENTSVIEW_DELTA_CLI`); a configured root whose store exists but whose CLI
+  read fails, including a missing executable, fails discovery so the scope is
+  retried instead of being read as an empty store. Delta exposes no per-thread
+  update time, so thread freshness is the last stored message boundary from
+  `delta thread show`, one CLI read per thread, with the store's own composite
+  mtime standing in for a thread that has no timestamp at all. Freshness rides
+  on that boundary, so the provider declares `UnchangedResultMTime` without a
+  content digest: a content change that does not advance the last boundary is
+  not seen as fresh. The provider declares no watch roots, because a store write
+  would re-read every thread of the account; being DB-backed with no watch
+  roots, it is reconciled by the daemon's persistent unwatched-dir poller
+  (`unwatchedPollInterval`) rather than by the scheduled `PeriodicReconcile`
+  pass, which only covers watch-root scopes. A store write classifies to
+  deleted-thread tombstones only (`WithChangedPathTombstonesOnly`), and a
+  tombstone pass resolves every stored member's presence from one thread
+  listing (`WithBatchMemberPresence`). A thread Delta no longer lists is retired
+  as source-missing, and a vanished store preserves the archive.
 
 ## Zed (`zed`)
 

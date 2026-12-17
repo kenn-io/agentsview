@@ -45,13 +45,15 @@ func newDeltaTestStore(t *testing.T) *deltaTestStore {
 	const body = `#!/bin/sh
 set -e
 dir="$DELTA_FAKE_DIR"
-if [ "$1" = "--database-dir" ]; then
-  if [ "$2" != "$DELTA_FAKE_ROOT" ]; then
-    echo "delta: unexpected database dir: $2" >&2
-    exit 64
-  fi
-  shift 2
+if [ "$1" != "--database-dir" ]; then
+  echo "delta: missing database dir: $*" >&2
+  exit 64
 fi
+if [ "$2" != "$DELTA_FAKE_ROOT" ]; then
+  echo "delta: unexpected database dir: $2" >&2
+  exit 64
+fi
+shift 2
 id=""
 prev=""
 for arg in "$@"; do
@@ -277,4 +279,106 @@ func TestSyncDeltaThreadRemovalRetiresSession(t *testing.T) {
 	assertSourceMissingState(t, archived)
 	assert.Equal(t, beforeDelete.MessageCount, archived.MessageCount,
 		"source loss must retain the archived transcript")
+}
+
+// writeDeltaThreadFixture writes the listing-independent fixtures one thread
+// needs: a transcript projection and a watch replay carrying one message.
+func writeDeltaThreadFixture(t *testing.T, store *deltaTestStore, id, text string) {
+	t.Helper()
+	store.write(t, "show-"+id+".json", []map[string]any{{
+		"id": id,
+		"messages": []map[string]any{
+			{"number": 1, "role": "user", "created_at_utc": "2026-12-16T10:00:01.000Z"},
+		},
+	}})
+	body := "{\"type\":\"item\",\"item\":{\"id\":\"item-1\",\"kind\":\"user_message\"," +
+		"\"author\":{\"name\":\"owner\"},\"created_at\":1797390001000," +
+		"\"content\":{\"text\":\"" + text + "\"}}}\n{\"type\":\"live\"}\n"
+	require.NoError(t, os.WriteFile(
+		filepath.Join(store.fixtures, "watch-"+id+".jsonl"), []byte(body), 0o644,
+	))
+}
+
+// The reconcile path is what refreshes Delta in the daemon (it declares no watch
+// roots). A thread Delta stops listing must retire on that path, while a stored
+// thread whose CLI read is a timeout keeps its archived transcript.
+func TestSyncDeltaReconcileRetiresRemovedThread(t *testing.T) {
+	store := newDeltaTestStore(t)
+	store.write(t, "list.json", []map[string]any{
+		{"id": "kept", "name": "kept", "created_at_utc": "2026-12-16 10:00:00 UTC"},
+		{"id": "removed", "name": "removed", "created_at_utc": "2026-12-16 10:00:00 UTC"},
+	})
+	store.write(t, "search.json", map[string]any{"hits": []map[string]any{}})
+	store.write(t, "tree.json", map[string]any{
+		"root_id": "kept", "root_name": "kept", "threads": []map[string]any{},
+	})
+	writeDeltaThreadFixture(t, store, "kept", "hello")
+	writeDeltaThreadFixture(t, store, "removed", "goodbye")
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentDelta: {store.root},
+		},
+		Machine: "local",
+	})
+
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 2, stats.Synced)
+
+	store.write(t, "list.json", []map[string]any{
+		{"id": "kept", "name": "kept", "created_at_utc": "2026-12-16 10:00:00 UTC"},
+	})
+	store.touch(t)
+	require.NoError(t, engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentDelta, []string{store.root},
+	))
+
+	kept, err := database.GetSession(t.Context(), "delta:kept")
+	require.NoError(t, err)
+	assert.NotNil(t, kept)
+
+	removed, err := database.GetSessionFull(t.Context(), "delta:removed")
+	require.NoError(t, err)
+	assertSourceMissingState(t, removed)
+}
+
+// A machine that keeps the Delta store but loses the CLI must not have its
+// archived Delta sessions retired: discovery fails, so the scope is retried
+// instead of read as an empty store.
+func TestSyncDeltaReconcileWithoutCLIKeepsSessions(t *testing.T) {
+	store := newDeltaTestStore(t)
+	store.write(t, "list.json", []map[string]any{
+		{"id": "thread-1", "name": "Thread", "created_at_utc": "2026-12-16 10:00:00 UTC"},
+	})
+	store.write(t, "search.json", map[string]any{"hits": []map[string]any{}})
+	store.write(t, "tree.json", map[string]any{
+		"root_id": "thread-1", "root_name": "Thread", "threads": []map[string]any{},
+	})
+	writeDeltaThreadFixture(t, store, "thread-1", "hello")
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentDelta: {store.root},
+		},
+		Machine: "local",
+	})
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+
+	t.Setenv("AGENTSVIEW_DELTA_CLI", filepath.Join(t.TempDir(), "no-delta"))
+	store.touch(t)
+	// The pass reports the incomplete scope so it is retried later.
+	require.Error(t, engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentDelta, []string{store.root},
+	))
+
+	session, err := database.GetSessionFull(t.Context(), "delta:thread-1")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt,
+		"a missing CLI is not proof that the thread was deleted")
 }
