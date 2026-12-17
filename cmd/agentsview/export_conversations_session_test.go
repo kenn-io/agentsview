@@ -76,19 +76,7 @@ func TestExportConversationSessionImages(t *testing.T) {
 	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "image", hash)
 	require.NoError(t, err)
 	assert.Equal(t, string(image), stdout)
-}
-
-func TestExportConversationMessageImages(t *testing.T) {
-	dir := testDataDir(t)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude", MessageCount: 1, UserMessageCount: 1})
-	image := []byte("\x89PNG\r\n\x1a\nimage data")
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "assets"), 0o700))
-	ref, _, err := assets.Put(filepath.Join(dir, "assets"), "image/png", image)
-	require.NoError(t, err)
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "![image](" + ref + ")", SourceUUID: "ask"}}))
-	require.NoError(t, database.Close())
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--text-mode", "visible")
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--text-mode", "visible")
 	require.NoError(t, err)
 	var page db.ConversationExportResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
