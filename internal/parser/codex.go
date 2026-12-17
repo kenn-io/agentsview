@@ -605,7 +605,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 
 	textBlocks := extractCodexTextBlocks(payload)
 	content := strings.Join(textBlocks, "\n")
-	if msgRole == RoleUser && b.handleSubagentNotification(ctx, content, ts) {
+	if msgRole == RoleUser && (isCodexInjectedImage(payload) || b.handleSubagentNotification(ctx, content, ts)) {
 		return
 	}
 
@@ -658,6 +658,11 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		msg.ProviderID = b.serviceTierProviderID
 	}
 	b.sink.AppendMessage(msg)
+}
+
+func isCodexInjectedImage(payload gjson.Result) bool {
+	content := payload.Get("content")
+	return !content.Get(`#(type=="input_text")`).Exists() && content.Get(`#(type=="input_image")`).Exists()
 }
 
 func (b *codexSessionBuilder) handleAgentMessage(

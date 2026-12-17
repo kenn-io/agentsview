@@ -161,11 +161,11 @@ func TestArtifactImportDowngradesPromptImages(t *testing.T) {
 	store := newTestArtifactStore(t)
 	m := importTestManifest("session")
 	ref := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
-	const inline = "![image](data:image/gif;base64,R0lGODlh)"
-	text := inline + "\n" + ref + "\n[image unavailable]\n\nReview this screenshot."
+	const inline, prompt = "![image](data:image/gif;base64,R0lGODlh)", "Review this screenshot."
+	text := inline + "\n" + ref + "\n[image unavailable]\n\n" + prompt
 	messages := []db.Message{{
 		Ordinal: 0, Role: "user", Content: text, ContentLength: len(text),
-		DialogueText: new(text),
+		DialogueText: new(prompt),
 	}}
 	manifestHash := createImportTestClosure(t, store, &m, messages)
 	write, outcome, err := loadImportedSession(
@@ -176,9 +176,9 @@ func TestArtifactImportDowngradesPromptImages(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, importClosureComplete, outcome)
 	require.Len(t, write.Messages, 1)
-	want := inline + "\n[image unavailable]\n[image unavailable]\n\nReview this screenshot."
+	want := inline + "\n[image unavailable]\n[image unavailable]\n\n" + prompt
 	assert.Equal(t, want, write.Messages[0].Content)
-	assert.Equal(t, new(want), write.Messages[0].DialogueText)
+	assert.Equal(t, new(prompt), write.Messages[0].DialogueText)
 	assert.Equal(t, len(want), write.Messages[0].ContentLength)
 }
 

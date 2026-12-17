@@ -1567,7 +1567,10 @@ fixtures retain this field; missing identities remain source-local.
   [Codex protocol](https://github.com/openai/codex/blob/rust-v0.115.0/codex-rs/protocol/src/models.rs)
   also defines a bare `<image>` opening marker. The archive drops these
   markers when they bracket an image block and puts the image before the
-  typed text so a code example cannot swallow it.
+  typed text so a code example cannot swallow it. Older Codex rollouts
+  [injected nested `view_image` results as user messages](https://github.com/openai/codex/pull/12948).
+  Skip user image records without an `input_text` block so these tool results
+  don't count as prompts. Image wrappers count as text blocks for this check.
 
 - **Tool-result image check (2026-09-08):** Reverified the pinned
   [output payload types and array tests](https://github.com/openai/codex/blob/406dc9239492aff6d295cca5eebe2a548548d42f/codex-rs/protocol/src/models.rs).

@@ -56,9 +56,6 @@ func (p promptImages) appendTo(msg *ParsedMessage) {
 	prefix := strings.Join(p.lines, "\n")
 	msg.Content = PrependUserImageLines(msg.Content, prefix)
 	msg.ContentLength = len(msg.Content)
-	if msg.DialogueText != nil {
-		msg.DialogueText = new(PrependUserImageLines(*msg.DialogueText, prefix))
-	}
 	msg.Images = p.images
 }
 

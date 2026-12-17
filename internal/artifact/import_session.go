@@ -171,9 +171,6 @@ func downgradeImportedAssetReferences(messages []db.Message) {
 				msg.Content = content
 				msg.ContentLength = len(content)
 			}
-			if msg.DialogueText != nil {
-				msg.DialogueText = new(parser.DowngradeUserImageAssets(*msg.DialogueText, unavailable))
-			}
 		}
 		for j := range messages[i].ToolCalls {
 			call := &messages[i].ToolCalls[j]

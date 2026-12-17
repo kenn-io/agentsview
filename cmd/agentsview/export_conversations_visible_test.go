@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -123,4 +124,53 @@ func TestExportConversationsVisibleAntigravity(t *testing.T) {
 			assert.Equal(t, []string{"identity_unavailable", "no_visible_text", "identity_unavailable"}, gaps)
 		})
 	}
+}
+
+func TestExportConversationsVisibleOmitsPromptImages(t *testing.T) {
+	const id = "edcdb046-2ad0-4c69-8c2b-3b26490991ec"
+	const prompt = "Review this screenshot"
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.Mkdir(project, 0o700))
+	corpus := filepath.Join("..", "..", "internal", "parser", "testdata", "data-version-corpus", "claude", "project")
+	data, err := os.ReadFile(filepath.Join(corpus, id+".jsonl"))
+	require.NoError(t, err)
+	first, _, _ := bytes.Cut(data, []byte("\n"))
+	require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), first, 0o600))
+	database := dbtest.OpenTestDBAt(t, filepath.Join(testDataDir(t), "sessions.db"))
+	database.SetAssetsDir(t.TempDir())
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+	result := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, result.Failed)
+	require.Equal(t, 1, result.Synced)
+	messages, err := database.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	require.NotNil(t, messages[0].DialogueText)
+	assert.Equal(t, prompt, *messages[0].DialogueText)
+	for _, tc := range []struct {
+		term string
+		hits int
+	}{{"image", 0}, {"Review", 1}} {
+		page, err := database.SearchContent(t.Context(), db.ContentSearchFilter{
+			Mode: "fts", Pattern: tc.term, SessionID: id, Sources: []string{"messages"}, IncludeOneShot: true,
+		})
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, tc.hits, tc.term)
+	}
+	engine.Close()
+	require.NoError(t, database.Close())
+
+	stored, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", id)
+	require.NoError(t, err)
+	assert.Contains(t, stored, "![image](asset://")
+	visible, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", id, "--text-mode", "visible")
+	require.NoError(t, err)
+	assert.Contains(t, visible, prompt)
+	assert.NotContains(t, visible, "![image]")
+	assert.NotContains(t, visible, "[image unavailable]")
 }

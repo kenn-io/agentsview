@@ -148,3 +148,25 @@ func TestClaudeImageOnlyPrompt(t *testing.T) {
 	assert.Equal(t, 2, results[0].Session.UserMessageCount)
 	assert.Equal(t, "The second prompt has text", results[0].Session.FirstMessage)
 }
+
+func TestCodexViewImageDoesNotCountAsUserPrompt(t *testing.T) {
+	const ts = "2024-01-01T10:00:00Z"
+	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
+	image := `{"type":"input_image","image_url":"data:image/png;base64,` + png + `"}`
+	const user = `{"type":"response_item","timestamp":"` + ts + `","payload":{"type":"message","role":"user","content":[`
+	const end = `]}}`
+	log := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("abc-123", "/workspace/project-a", "user", ts),
+		testjsonl.CodexMsgJSON("user", "Read the screenshot", ts),
+		user+image+end,
+		user+`{"type":"input_text","text":"<image>"},`+image+`,{"type":"input_text","text":"</image>"}`+end,
+	)
+	session, messages := runCodexParserTest(t, "test.jsonl", log, false)
+	require.NotNil(t, session)
+	assert.Equal(t, 2, session.UserMessageCount)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Read the screenshot", messages[0].Content)
+	require.Len(t, messages[1].Images, 1)
+	assert.Equal(t, "![image]("+messages[1].Images[0].Reference+")", messages[1].Content)
+	assert.Equal(t, new(""), messages[1].DialogueText)
+}
