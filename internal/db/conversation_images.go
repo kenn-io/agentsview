@@ -44,7 +44,7 @@ func ReadConversationImage(ctx context.Context, dir, sha string) ([]byte, string
 	return nil, "", fmt.Errorf("image %s is unavailable: %w", sha, lastErr)
 }
 
-func conversationImages(ctx context.Context, dir, content string) []ConversationImage {
+func conversationImages(ctx context.Context, dir, role, content string) []ConversationImage {
 	var result []ConversationImage
 	appendImages := func(markdown string) {
 		for _, image := range MarkdownAssetImages(markdown) {
@@ -57,6 +57,10 @@ func conversationImages(ctx context.Context, dir, content string) []Conversation
 			}
 			result = append(result, entry)
 		}
+	}
+	if role != "user" {
+		appendImages(content)
+		return result
 	}
 	text, lines := parser.SplitUserImageLines(content)
 	if lines != "" {

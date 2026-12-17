@@ -484,7 +484,7 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 			if mode == "stored" {
 				stored = content
 			}
-			result.Images = conversationImages(ctx, db.assetsDir, stored)
+			result.Images = conversationImages(ctx, db.assetsDir, result.Role, stored)
 			if err := ctx.Err(); err != nil {
 				return ConversationMessage{}, err
 			}

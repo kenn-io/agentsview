@@ -126,3 +126,36 @@ func TestConversationImagesVisiblePromptAttachments(t *testing.T) {
 	require.Len(t, stream.changes, 1)
 	assert.Equal(t, want, stream.changes[0].Images)
 }
+
+func TestConversationImagesAssistantMessages(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	dir := t.TempDir()
+	d.SetAssetsDir(dir)
+	png := []byte("\x89PNG\r\n\x1a\nimage data")
+	ref, _, err := assets.Put(dir, "image/png", png)
+	require.NoError(t, err)
+	want := []ConversationImage{{SHA256: strings.TrimSuffix(strings.TrimPrefix(ref, "asset://"), ".png"), MediaType: "image/png", ByteSize: int64(len(png))}}
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(ctx, []Message{
+		{SessionID: "chat", Role: "assistant", Content: "[image unavailable]\nExplanation", SourceUUID: "first"},
+		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "![image](" + ref + ")", SourceUUID: "second"},
+	}))
+	for _, mode := range []string{"stored", "visible"} {
+		t.Run(mode, func(t *testing.T) {
+			walk, err := d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: mode})
+			require.NoError(t, err)
+			require.Len(t, walk.Changes, 2)
+			stream, err := streamSession(t, d, ConversationSessionOptions{TextMode: mode, SessionID: "chat", Images: true})
+			require.NoError(t, err)
+			require.Len(t, stream.changes, 2)
+			for i, expected := range [][]ConversationImage{nil, want} {
+				change := walk.Changes[i]
+				message, err := d.GetConversationMessage(ctx, ConversationMessageOptions{TextMode: mode, DatabaseID: walk.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision, Images: true})
+				require.NoError(t, err)
+				assert.Equal(t, expected, message.Images)
+				assert.Equal(t, expected, stream.changes[i].Images)
+			}
+		})
+	}
+}

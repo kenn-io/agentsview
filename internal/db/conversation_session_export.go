@@ -255,7 +255,7 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 				if mode == "stored" {
 					stored = content
 				}
-				record.Images = conversationImages(ctx, db.assetsDir, stored)
+				record.Images = conversationImages(ctx, db.assetsDir, change.Role, stored)
 				if err := ctx.Err(); err != nil {
 					return err
 				}
