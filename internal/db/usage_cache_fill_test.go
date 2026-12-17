@@ -1093,7 +1093,8 @@ func testUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
 func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	database := testDB(t)
 	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
-	const sessions = 2*usageFillShardMinSessions + 5
+	const previouslyFilled = 5
+	const sessions = 2*usageFillShardMinSessions + previouslyFilled
 	_, err := database.getWriter().ExecContext(t.Context(), `
 		WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n < ?-1)
 		INSERT INTO sessions (id, project, machine, agent, message_count, started_at, ended_at)
@@ -1115,6 +1116,14 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	secondManager := newUsageCacheManager(database.path)
+	secondManager.attachArchive(database)
+	t.Cleanup(func() { require.NoError(t, secondManager.Close()) })
+	second, err := secondManager.Generation(ctx, snapshot.DatabaseID)
+	require.NoError(t, err)
+	// Another reader can fill the last batch before the first reader reaches it.
+	_, err = second.fill.Ensure(ctx, snapshot.Versions[sessions-previouslyFilled:], 0)
+	require.NoError(t, err)
 	extracted := make(map[string]usageSourceVersion)
 	var started int
 	barrier := make(chan struct{})
@@ -1156,25 +1165,20 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	}()
 	<-barrier
 	require.Eventually(t, func() bool {
-		return usageCacheCount(t, cache, "usage_cached_sessions") > 0
+		return usageCacheCount(t, cache, "usage_cached_sessions") > previouslyFilled
 	}, 10*time.Second, 10*time.Millisecond)
 	select {
 	case err := <-done:
 		require.FailNow(t, "partial request returned before all shards finished", "%v", err)
 	default:
 	}
-	secondManager := newUsageCacheManager(database.path)
-	secondManager.attachArchive(database)
-	t.Cleanup(func() { require.NoError(t, secondManager.Close()) })
-	second, err := secondManager.Generation(ctx, snapshot.DatabaseID)
-	require.NoError(t, err)
 	copySnapshot := snapshot
 	installs, _, err := second.fillAndRollupUsageWindow(ctx, &copySnapshot, &copySnapshot, func(string) {})
 	require.NoError(t, err)
 	require.Len(t, installs, sessions)
 	unblock()
 	require.NoError(t, <-done)
-	assert.ElementsMatch(t, snapshot.Versions, slices.Collect(maps.Values(extracted)))
+	assert.ElementsMatch(t, snapshot.Versions[:sessions-previouslyFilled], slices.Collect(maps.Values(extracted)))
 }
 
 func TestUsageFillCoordinatorDoesNotJoinOlderSourceVersion(t *testing.T) {
