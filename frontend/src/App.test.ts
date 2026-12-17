@@ -134,14 +134,43 @@ it("selects the final ordinal for msg=last only after the target session loads",
 
   messages.sessionId = "s1";
   messages.loading = true;
-  messages.messages = [msg({ ordinal: 40 })];
+  messages.messageCount = 1000;
+  messages.messages = Array.from({ length: 1000 }, (_, ordinal) => msg({ id: ordinal, ordinal }));
   await flushEffects();
   expect(ui.selectedOrdinal).toBeNull();
 
-  messages.messages = [...messages.messages, msg({ id: 2, ordinal: 41, role: "assistant" })];
+  messages.loadError = "page two failed";
   messages.loading = false;
   await flushEffects();
-  expect(ui.selectedOrdinal).toBe(41);
+  expect(ui.selectedOrdinal).toBeNull();
+  expect(ui.pendingScrollOrdinal).not.toBeNull();
+
+  // Retrying the failed load replaces the partial transcript with the full one.
+  messages.loading = true;
+  messages.loadError = null;
+  await flushEffects();
+  messages.messages = Array.from({ length: 1500 }, (_, ordinal) => msg({ id: ordinal, ordinal }));
+  messages.messageCount = 1500;
+  messages.historyComplete = true;
+  messages.loading = false;
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBe(1499);
+});
+
+it("selects the final ordinal for msg=last from a newest window", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+  onTestFinished(() => messages.clear());
+  router.navigateToSession("s1", { msg: "last" });
+  sessions.activeSessionId = "s1";
+  messages.sessionId = "s1";
+  messages.messages = [msg({ ordinal: 4500 }), msg({ id: 2, ordinal: 5499 })];
+  messages.historyComplete = false;
+  messages.hasOlder = true;
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBe(5499);
 });
 
 it("ignores a malformed message ordinal", async () => {

@@ -681,8 +681,10 @@
     const pending = ui.pendingScrollOrdinal;
     const loading = messages.loading;
     const msgs = messages.messages;
+    // A complete history or a newest-first window includes the final message.
+    const hasLast = messages.historyComplete || messages.hasOlder;
     untrack(() => {
-      if (pending !== LAST_MESSAGE || loading || msgs.length === 0) return;
+      if (pending !== LAST_MESSAGE || loading || !hasLast || msgs.length === 0) return;
       const target = ui.pendingScrollSession;
       if (target !== null && target !== messages.sessionId) return;
       const lastOrdinal = msgs[msgs.length - 1]!.ordinal;
