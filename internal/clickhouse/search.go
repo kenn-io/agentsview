@@ -163,7 +163,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	imageClauses := make([]string, len(terms))
 	termArgs := make([]any, len(terms))
 	for i, t := range terms {
-		termClauses[i] = "m.content ILIKE ?"
+		termClauses[i] = "if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content) ILIKE ?"
 		imageClauses[i] = "it.text ILIKE ?"
 		termArgs[i] = "%" + db.EscapeLikePattern(t) + "%"
 	}
@@ -214,10 +214,10 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		WITH msg_grouped AS (
 			SELECT m.session_id AS session_id,
 				argMin(
-					tuple(m.ordinal, substringUTF8(m.content, 1, 200), positionCaseInsensitiveUTF8(m.content, ?),
+					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 200), positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?),
 						s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name, s.first_message, ''),
 						COALESCE(s.ended_at, s.started_at, s.created_at)),
-					tuple(positionCaseInsensitiveUTF8(m.content, ?), m.ordinal, m.id)
+					tuple(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?), m.ordinal, m.id)
 				) AS winner
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE `+msgTermPredicate+`
@@ -359,7 +359,7 @@ func (s *Store) SearchSession(ctx context.Context, sessionID, query string) ([]i
 			AND tre.call_index = tc.call_index
 		WHERE m.session_id = ?
 			AND `+embeddableMessagePredicate("m")+`
-			AND (m.content ILIKE ?
+			AND (if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content) ILIKE ?
 				OR tc.result_content ILIKE ?
 				OR tre.content ILIKE ?)
 		ORDER BY m.ordinal ASC`+systemPrefixSettings,

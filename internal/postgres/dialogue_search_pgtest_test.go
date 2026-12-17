@@ -85,3 +85,19 @@ func TestPGWordSearchParity(t *testing.T) {
 	dbtest.AssertMirrorWordAccents(t, store)
 	dbtest.AssertExplicitMirrorFTS(t, store, "hybrid")
 }
+
+func TestPGPromptImageSearch(t *testing.T) {
+	syncer, local, _, ctx := newSessionProvenancePushSync(t, "agentsview")
+	dbtest.SeedDialogueSearch(t, local)
+	messages, err := local.GetAllMessages(ctx, "dialogue-search")
+	require.NoError(t, err)
+	messages[0].Content = "![image](asset://uniqueimagehash.png)\n\ntypedpromptword"
+	messages[0].DialogueText = new("typedpromptword")
+	require.NoError(t, local.ReplaceSessionMessages(ctx, "dialogue-search", messages))
+	_, err = syncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+	store, err := NewStore(ctx, testPGURL(t), syncer.schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	dbtest.AssertPromptImageSearch(t, store, "dialogue-search")
+}

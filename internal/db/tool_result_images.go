@@ -661,7 +661,8 @@ func PublishUserImages(messages []Message, assetsDir string) []Message {
 				continue
 			}
 			if _, _, err := assets.Put(assetsDir, image.MediaType, image.Body); err != nil {
-				missing[image.Reference] = true
+				msg.Content = strings.ReplaceAll(msg.Content, "![image]("+image.Reference+")", "![image](data:"+image.MediaType+";base64,"+base64.StdEncoding.EncodeToString(image.Body)+")")
+				msg.ContentLength = len(msg.Content)
 				log.Printf("could not store prompt image: %v", err)
 			}
 		}
@@ -892,33 +893,8 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 		if role != "user" {
 			return markdown(content)
 		}
-		text, lines := parser.SplitUserImageLines(content)
-		if lines == "" {
-			return markdown(content)
-		}
-		var projected strings.Builder
-		for line := range strings.SplitSeq(lines, "\n") {
-			if projected.Len() > 0 {
-				projected.WriteByte('\n')
-			}
-			if ref := parser.UserImageAssetReference(line); ref != "" {
-				uri, err := resolve(ref, nil)
-				switch {
-				case errors.Is(err, ErrImageTooLarge):
-					line = parser.ImageUnavailable
-				case err != nil:
-					return "", err
-				default:
-					line = "![image](" + uri + ")"
-				}
-			}
-			projected.WriteString(line)
-		}
-		text, err := markdown(text)
-		if err != nil {
-			return "", err
-		}
-		return parser.PrependUserImageLines(text, projected.String()), nil
+		content = parser.DowngradeUserImageAssets(content, func(string) bool { return true })
+		return markdown(content)
 	}
 	tool := func(content string) (string, error) {
 		var out strings.Builder

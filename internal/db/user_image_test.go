@@ -26,6 +26,7 @@ func TestLegacyPromptPinMatchingWithImages(t *testing.T) {
 		pinned int
 		want   int
 	}{
+		{"same text image inserted first", []string{"hello", imageA}, []string{imageA, "hello"}, 0, 0},
 		{"plain after image", []string{"hello", "hello"}, []string{imageA, "hello"}, 1, 1},
 		{"plain before image", []string{"hello", "hello"}, []string{"hello", imageA}, 0, 0},
 		{"changed count", []string{"hello", "hello"}, []string{imageA}, 1, -1},
@@ -114,7 +115,11 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 			case tc.mode == config.ArchiveContentUsage:
 				assert.NoFileExists(t, filename)
 				assert.Empty(t, stored[0].Content)
-			case tc.noDir || tc.writeFails:
+			case tc.writeFails:
+				want := "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString(body) + ")\n\nSee screenshot."
+				assert.Equal(t, want, stored[0].Content)
+				assert.Equal(t, len(want), stored[0].ContentLength)
+			case tc.noDir:
 				want := parser.ImageUnavailable + "\n\nSee screenshot."
 				assert.Equal(t, want, stored[0].Content)
 				assert.Equal(t, len(want), stored[0].ContentLength)
@@ -127,4 +132,23 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPromptImageSearchUsesTypedText(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "session", "project")
+	content := "![image](asset://uniqueneedle.png)\n\nhello typedword"
+	insertMessages(t, d, Message{SessionID: "session", Role: "user", Content: content, DialogueText: new("hello typedword")})
+	for _, query := range []string{"uniqueneedle", "asset"} {
+		page, err := d.Search(t.Context(), SearchFilter{Query: query})
+		require.NoError(t, err)
+		assert.Empty(t, page.Results)
+		ordinals, err := d.SearchSession(t.Context(), "session", query)
+		require.NoError(t, err)
+		assert.Empty(t, ordinals)
+	}
+	page, err := d.Search(t.Context(), SearchFilter{Query: "typedword"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.NotContains(t, page.Results[0].Snippet, "asset://")
 }

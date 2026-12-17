@@ -800,17 +800,18 @@ func adversarialSessionPushPacket(t *testing.T, session db.Session, messages []d
 	return data
 }
 
-func TestSessionPushEmbedsPromptImages(t *testing.T) {
+func TestSessionPushDowngradesPromptImages(t *testing.T) {
 	source := testDB(t)
 	sourceDir := t.TempDir()
 	source.SetAssetsDir(sourceDir)
 	source.SetToolResultImages(config.ToolResultImagesOffload)
 	ref, _, err := assets.Put(sourceDir, "image/png", []byte{0, 1, 2})
 	require.NoError(t, err)
-	prompt := "compare with ![chart](" + ref + ")"
+	typed := "compare with this image"
+	prompt := "![image](" + ref + ")\n\n" + typed
 	session := db.Session{ID: "lengths", Agent: "claude", Machine: "source", MessageCount: 1, UserMessageCount: 1}
 	messages := []db.Message{
-		{SessionID: session.ID, Ordinal: 0, Role: "user", Content: prompt, ContentLength: len(prompt), DialogueText: &prompt},
+		{SessionID: session.ID, Ordinal: 0, Role: "user", Content: prompt, ContentLength: len(prompt), DialogueText: &typed},
 	}
 	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: messages, ReplaceMessages: true}})
 	require.NoError(t, err)
@@ -826,11 +827,11 @@ func TestSessionPushEmbedsPromptImages(t *testing.T) {
 	got, err := receiver.GetAllMessages(t.Context(), session.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	want := "compare with ![chart](data:image/png;base64,AAEC)"
+	want := parser.ImageUnavailable + "\n\n" + typed
 	assert.Equal(t, want, got[0].Content)
 	assert.Equal(t, len(want), got[0].ContentLength)
 	require.NotNil(t, got[0].DialogueText)
-	assert.Equal(t, want, *got[0].DialogueText, "dialogue must not keep the sender's asset reference")
+	assert.Equal(t, typed, *got[0].DialogueText)
 }
 
 func TestSessionPushDowngradesPromptImagesOverBudget(t *testing.T) {
@@ -852,7 +853,7 @@ func TestSessionPushDowngradesPromptImagesOverBudget(t *testing.T) {
 	got, err := db.ProjectSessionPushImages(t.Context(), messages, dir, 1500)
 	require.NoError(t, err)
 	require.Len(t, got, len(messages))
-	for i, attachment := range []string{"![image](data:image/png;base64," + png + ")", parser.ImageUnavailable} {
+	for i, attachment := range []string{parser.ImageUnavailable, parser.ImageUnavailable} {
 		want := attachment + "\n\n" + *messages[i].DialogueText
 		assert.Equal(t, want, got[i].Content)
 		assert.Equal(t, len(want), got[i].ContentLength)

@@ -3315,11 +3315,32 @@ func restorePinBySourceUUIDTx(
 // message that shifted into its place. A changed group size — or an
 // edit to the pinned message itself — means the pinned message can no
 // longer be identified and the pin is dropped. For a prompt without an
-// attachment, also match by text and rank if the prompt group retains its size.
+// attachment, match by text and rank if the prompt group retains its size.
 func restoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
-	result, err := tx.Exec(`
+	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
+		_, err := tx.Exec(`
+			WITH prompts AS (
+				SELECT id, ordinal, content, agentsview_prompt_pin_text(content) AS text
+				FROM messages WHERE session_id = ? AND role = 'user' AND is_system = 0
+			), matching AS (
+				SELECT id, ordinal, content,
+					COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
+				FROM prompts WHERE text = ?
+			)
+			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
+			SELECT ?, id, ordinal, ?, ? FROM matching
+			WHERE size = ? AND rank = ?`,
+			sessionID, promptPinText(sp.content), sessionID, sp.note, sp.createdAt,
+			sp.promptIdentityCount, sp.promptIdentityRank,
+		)
+		if err != nil {
+			return fmt.Errorf("restoring image prompt pin ord=%d: %w", sp.ordinal, err)
+		}
+		return nil
+	}
+	_, err := tx.Exec(`
 		INSERT OR IGNORE INTO pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
 		SELECT ?, m.id, m.ordinal, ?, ?
@@ -3352,35 +3373,6 @@ func restoreLegacyPinByRankTx(
 		return fmt.Errorf(
 			"restoring legacy pin ord=%d: %w", sp.ordinal, err,
 		)
-	}
-	if sp.promptIdentityCount == 0 {
-		return nil
-	}
-	// Once the pin already includes attachments, a later refresh must match
-	// the exact attachment as well as the typed text.
-	if _, images := parser.SplitUserImageLines(sp.content); images != "" {
-		return nil
-	}
-	if affected, err := result.RowsAffected(); err != nil || affected != 0 {
-		return err
-	}
-	_, err = tx.Exec(`
-		WITH prompts AS (
-			SELECT id, ordinal, content, agentsview_prompt_pin_text(content) AS text
-			FROM messages WHERE session_id = ? AND role = 'user' AND is_system = 0
-		), matching AS (
-			SELECT id, ordinal, content,
-				COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
-			FROM prompts WHERE text = ?
-		)
-		INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
-		SELECT ?, id, ordinal, ?, ? FROM matching
-		WHERE size = ? AND rank = ?`,
-		sessionID, promptPinText(sp.content), sessionID, sp.note, sp.createdAt,
-		sp.promptIdentityCount, sp.promptIdentityRank,
-	)
-	if err != nil {
-		return fmt.Errorf("restoring image prompt pin ord=%d: %w", sp.ordinal, err)
 	}
 	return nil
 }
