@@ -611,8 +611,9 @@ func TestDeltaProviderSearchFailurePreservesProjectAttribution(t *testing.T) {
 // freshness digest even though no message boundary changed.
 func TestDeltaProviderMetadataChangeMovesDigest(t *testing.T) {
 	cases := []struct {
-		name string
-		edit func(fake *deltaFakeCLI)
+		name  string
+		setup func(fake *deltaFakeCLI)
+		edit  func(fake *deltaFakeCLI)
 	}{
 		{
 			name: "thread name",
@@ -647,12 +648,39 @@ func TestDeltaProviderMetadataChangeMovesDigest(t *testing.T) {
 			},
 		},
 		{
+			name: "creation time",
+			edit: func(fake *deltaFakeCLI) {
+				fake.setList(deltaThreadMeta{
+					ID: "thread-1", Name: "Old name", CreatedAtUTC: "2026-12-16 11:00:00 UTC",
+				})
+			},
+		},
+		{
 			name: "parent link",
 			edit: func(fake *deltaFakeCLI) {
 				fake.setTree(deltaTreePage{
 					RootID: "parent",
 					Threads: []deltaTreeRow{
 						{ID: "thread-1", ParentID: "parent", AgentSpawned: true},
+					},
+				})
+			},
+		},
+		{
+			name: "agent-spawned flag",
+			setup: func(fake *deltaFakeCLI) {
+				fake.setTree(deltaTreePage{
+					RootID: "parent",
+					Threads: []deltaTreeRow{
+						{ID: "thread-1", ParentID: "parent", AgentSpawned: true},
+					},
+				})
+			},
+			edit: func(fake *deltaFakeCLI) {
+				fake.setTree(deltaTreePage{
+					RootID: "parent",
+					Threads: []deltaTreeRow{
+						{ID: "thread-1", ParentID: "parent", AgentSpawned: false},
 					},
 				})
 			},
@@ -668,6 +696,9 @@ func TestDeltaProviderMetadataChangeMovesDigest(t *testing.T) {
 			fake.setTranscript("thread-1",
 				deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
 			)
+			if tt.setup != nil {
+				tt.setup(fake)
+			}
 			provider := newDeltaProvider(t, fake.root)
 			ctx := context.Background()
 			members := deltaDiscoverAll(t, provider)
@@ -857,6 +888,44 @@ func TestDeltaProviderThreadDeletedBeforeReplayRetires(t *testing.T) {
 	assert.Empty(t, outcome.SourceErrors)
 }
 
+// The snapshot cache prefers the build that read project attribution fresh over
+// one that carried the previous map forward, and never lets an older store
+// version displace a newer one.
+func TestDeltaPublishSnapshotKeepsFreshProjects(t *testing.T) {
+	store := filepath.Join(t.TempDir(), deltaStoreDBName)
+	t.Cleanup(func() {
+		deltaStoreCache.mu.Lock()
+		delete(deltaStoreCache.containers, store)
+		deltaStoreCache.mu.Unlock()
+	})
+	build := func(version int64, projects map[string]string, carried bool) *deltaContainerSnapshot {
+		return &deltaContainerSnapshot{
+			store:           store,
+			version:         version,
+			projects:        projects,
+			projectsCarried: carried,
+			lineage:         map[string]deltaLineageRow{},
+			stamps:          map[string]deltaThreadStamp{},
+		}
+	}
+	fresh := build(2, map[string]string{"thread-1": "new-repo"}, false)
+	carried := build(2, map[string]string{"thread-1": "old-repo"}, true)
+
+	assert.Same(t, fresh, deltaPublishSnapshot(store, fresh))
+	assert.Same(t, fresh, deltaPublishSnapshot(store, carried),
+		"a carried-forward project map must not displace a fresh one")
+
+	duplicate := build(2, map[string]string{"thread-1": "other-repo"}, false)
+	assert.Same(t, fresh, deltaPublishSnapshot(store, duplicate),
+		"a same-version duplicate build keeps the installed snapshot")
+
+	newer := build(3, map[string]string{"thread-1": "newer-repo"}, false)
+	assert.Same(t, newer, deltaPublishSnapshot(store, newer))
+	older := build(1, map[string]string{"thread-1": "oldest-repo"}, false)
+	assert.Same(t, newer, deltaPublishSnapshot(store, older),
+		"an older store version never displaces a newer one")
+}
+
 // A lineage read that failed degrades to a root for that store version, and the
 // next store write re-reads the tree so the child gets its parent.
 func TestDeltaProviderLineageRecoversOnNextStoreVersion(t *testing.T) {
@@ -879,6 +948,11 @@ func TestDeltaProviderLineageRecoversOnNextStoreVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
 	assert.Empty(t, outcome.Results[0].Result.Session.ParentSessionID)
+	degraded, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	repeated, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.Equal(t, degraded, repeated, "the degraded read stays stable within a store version")
 
 	fake.setTree(deltaTreePage{
 		RootID: "parent",
@@ -886,6 +960,11 @@ func TestDeltaProviderLineageRecoversOnNextStoreVersion(t *testing.T) {
 			{ID: "child", ParentID: "parent", AgentSpawned: true},
 		},
 	})
+	// Same store version: the cached degrade stands until the store is written.
+	still, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.Equal(t, degraded, still)
+
 	fake.touch()
 	outcome, err = provider.Parse(ctx, ParseRequest{Source: members[0], Machine: "local"})
 	require.NoError(t, err)

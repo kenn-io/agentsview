@@ -481,6 +481,9 @@ type deltaContainerSnapshot struct {
 	threads  map[string]deltaThreadMeta
 	order    []string
 	projects map[string]string
+	// projectsCarried marks a project map taken from an earlier snapshot because
+	// this build's thread search failed, so a concurrent fresh build wins.
+	projectsCarried bool
 
 	mu      sync.Mutex
 	lineage map[string]deltaLineageRow
@@ -554,29 +557,34 @@ func deltaSnapshot(
 			)
 		}
 		snapshot.projects = previous
+		snapshot.projectsCarried = true
 	}
 
-	deltaPublishSnapshot(store, snapshot)
-	return snapshot, nil
+	return deltaPublishSnapshot(store, snapshot), nil
 }
 
-// deltaPublishSnapshot installs a freshly built snapshot unless a concurrent
-// build already published one for a newer store version, or for the same
-// version with project attribution when this build has none. The cache lock is
-// never held across a CLI call, so two builds of one store can overlap.
-func deltaPublishSnapshot(store string, snapshot *deltaContainerSnapshot) {
+// deltaPublishSnapshot installs a freshly built snapshot and returns the one the
+// cache now holds. The cache lock is never held across a CLI call, so two builds
+// of one store can overlap: the newer version wins, and for the same version the
+// build that read project attribution fresh wins over one that carried the
+// previous map forward. Otherwise the installed snapshot stays, which keeps its
+// cached lineage and stamps alive across a duplicate build.
+func deltaPublishSnapshot(
+	store string, snapshot *deltaContainerSnapshot,
+) *deltaContainerSnapshot {
 	deltaStoreCache.mu.Lock()
 	defer deltaStoreCache.mu.Unlock()
 	if existing := deltaStoreCache.containers[store]; existing != nil {
 		if existing.version > snapshot.version {
-			return
+			return existing
 		}
 		if existing.version == snapshot.version &&
-			len(snapshot.projects) == 0 && len(existing.projects) > 0 {
-			return
+			(!existing.projectsCarried || snapshot.projectsCarried) {
+			return existing
 		}
 	}
 	deltaStoreCache.containers[store] = snapshot
+	return snapshot
 }
 
 // deltaCachedProjects returns the project attribution of the cached snapshot
@@ -671,9 +679,9 @@ func deltaThreadDigest(details deltaThreadDetails, boundaryHash string) string {
 // deltaLineageFor resolves one thread's parent row, fetching the thread tree
 // that contains it once per store version. Delta's tree projection lists a
 // tree's descendants and names its root, so the root is recorded as its own
-// parentless row. A lineage read that fails degrades to "no parent": losing a
-// parent link is better than losing the conversation, and a timed-out read
-// stays an error so it is retried.
+// parentless row. A failing tree read degrades to "no parent": losing a parent
+// link is better than losing the conversation, while a timeout or a cancelled
+// context stays an error so it is not mistaken for a real absence.
 func deltaLineageFor(
 	ctx context.Context, snapshot *deltaContainerSnapshot, threadID string,
 ) (deltaLineageRow, error) {
@@ -692,9 +700,10 @@ func deltaLineageFor(
 			return deltaLineageRow{}, err
 		}
 		// Report "no parent" for this store version rather than losing the
-		// conversation. The degrade is cached with the snapshot so a persistently
-		// failing tree read costs one call per version instead of one per thread
-		// read; the next store write rebuilds the snapshot and retries it.
+		// conversation. The degrade is cached per thread with the snapshot, so a
+		// persistently failing tree read costs one call per thread per store
+		// version instead of one per thread read; the next store write rebuilds
+		// the snapshot and retries it.
 		snapshot.mu.Lock()
 		snapshot.lineage[threadID] = deltaLineageRow{}
 		snapshot.mu.Unlock()
@@ -760,11 +769,17 @@ func deltaReadThread(
 			if detailsErr == nil && next.absent {
 				return deltaThreadRead{details: next}, nil
 			}
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return deltaThreadRead{}, ctxErr
+			}
 			return deltaThreadRead{}, err
 		}
 		if deltaStoreVersion(store) == details.version {
 			return deltaThreadRead{items: items, details: details}, nil
 		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return deltaThreadRead{}, ctxErr
 	}
 	return deltaThreadRead{}, fmt.Errorf(
 		"delta store changed while reading thread %s", threadID,

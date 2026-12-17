@@ -6172,8 +6172,9 @@ schemas keep their existing ordering behavior.
   per-session source error for it. During the daemon's reconcile pass, where
   each thread is its own source, a failed thread read fails that pass, so the
   scope is retried later. A `thread tree` read that fails degrades to "no
-  parent" rather than losing the conversation; that degrade is held for the
-  store version, so the next store write retries the tree read.
+  parent" rather than losing the conversation, while a timed-out or cancelled
+  read stays an error. The degrade is held for the store version, so the next
+  store write retries the tree read.
 - **Evidence:** `documentation`.
 - **Upstream:** The `delta` CLI's own help (`delta thread show --help`,
   `delta thread watch --help`, `delta db --help`) and its JSON output on a local
@@ -6197,7 +6198,7 @@ schemas keep their existing ordering behavior.
   full sync fails the container parse, so archived sessions are never retired
   because the tool is unavailable. Delta exposes no per-thread update time, so
   thread freshness is the last stored message boundary from `delta thread show`
-  plus a digest of the parsed thread input — its message boundary rows (number,
+  plus a digest of the parsed thread input: its message boundary rows (number,
   role, timestamp, and transcript offsets) and the metadata the parse emits
   (thread name, generated title, summary, creation time, project attribution,
   parent link, and whether that link was agent-spawned) — one CLI read per
