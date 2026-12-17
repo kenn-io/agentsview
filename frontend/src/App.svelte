@@ -188,6 +188,8 @@
     };
   });
 
+  const LAST_MESSAGE = -1;
+
   // Scroll to pending ordinal once messages finish loading.
   // If the target message is hidden specifically because thinking
   // is disabled, auto-enable thinking so the message becomes visible.
@@ -198,7 +200,7 @@
     const loading = messages.loading;
     const thinkingVisible = ui.isBlockVisible("thinking");
     untrack(() => {
-      if (ordinal === null || loading || !messageListRef) return;
+      if (ordinal === null || ordinal === LAST_MESSAGE || loading || !messageListRef) return;
       // A missing session keeps the anchor armed: recovery reloads
       // messages and re-runs this effect with them present.
       if (
@@ -664,7 +666,7 @@
       ui.linkedMessage = null;
       if (!sid || !msgParam) return;
       if (msgParam === "last") {
-        ui.pendingScrollOrdinal = -1;
+        ui.pendingScrollOrdinal = LAST_MESSAGE;
         ui.pendingScrollSession = sid;
       } else if (/^\d+$/.test(msgParam)) {
         const ordinal = Number(msgParam);
@@ -680,7 +682,7 @@
     const loading = messages.loading;
     const msgs = messages.messages;
     untrack(() => {
-      if (pending !== -1 || loading || msgs.length === 0) return;
+      if (pending !== LAST_MESSAGE || loading || msgs.length === 0) return;
       const target = ui.pendingScrollSession;
       if (target !== null && target !== messages.sessionId) return;
       const lastOrdinal = msgs[msgs.length - 1]!.ordinal;

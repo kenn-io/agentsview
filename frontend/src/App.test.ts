@@ -31,6 +31,7 @@ vi.mock("./lib/feature-flags.js", () => ({
 // @ts-ignore
 import App from "./App.svelte";
 import { findUserPromptOrdinal } from "./lib/utils/display-items.js";
+import { msg } from "./lib/utils/test-messages.js";
 import { requestUrl } from "./lib/test-support/request-url.js";
 
 let component: ReturnType<typeof mount> | undefined;
@@ -116,6 +117,31 @@ it("opens a copied message link with its target hidden by saved filters", async 
   router.replaceParams({ ...router.params, call: "0", tool_use_id: "call-1" });
   await flushEffects();
   expect(scroll).toHaveBeenCalledWith(1, "session-1", { index: 0, toolUseId: "call-1" });
+});
+
+it("selects the final ordinal for msg=last only after the target session loads", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+  onTestFinished(() => messages.clear());
+  router.navigateToSession("s1", { msg: "last" });
+  sessions.activeSessionId = "s1";
+  messages.sessionId = "previous";
+  messages.messages = [msg({ session_id: "previous", ordinal: 7 })];
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBeNull();
+
+  messages.sessionId = "s1";
+  messages.loading = true;
+  messages.messages = [msg({ ordinal: 40 })];
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBeNull();
+
+  messages.messages = [...messages.messages, msg({ id: 2, ordinal: 41, role: "assistant" })];
+  messages.loading = false;
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBe(41);
 });
 
 it("ignores a malformed message ordinal", async () => {

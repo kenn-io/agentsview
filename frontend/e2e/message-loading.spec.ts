@@ -41,6 +41,16 @@ test.describe("Message loading", () => {
     }).toPass({ timeout: 15_000 });
   });
 
+  for (const msg of ["1499", "last"]) {
+    test(`direct link with msg=${msg} brings the final reply into view`, async ({ page }) => {
+      await page.goto(`/sessions/test-session-large-1500?msg=${msg}`);
+      const reply = page.locator(".message-list-scroll .message", {
+        hasText: "Assistant response 1499 of 1500.",
+      });
+      await expect(reply).toBeInViewport();
+    });
+  }
+
   test("no request spam on session click", async ({ page }) => {
     const messageRequests: string[] = [];
     page.on("request", (req) => {
