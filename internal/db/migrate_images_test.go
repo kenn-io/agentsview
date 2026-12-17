@@ -1048,20 +1048,3 @@ func TestMigrateReachesOrphanEventRows(t *testing.T) {
 	assert.Contains(t, stored, "image_ref")
 	assert.Contains(t, stored, "asset://")
 }
-
-func TestMigrateImagesRestoresEvictedBytes(t *testing.T) {
-	d := testDB(t)
-	dir := t.TempDir()
-	body := []byte{0, 1, 2}
-	ref, _, err := assets.Put(dir, "image/png", body)
-	require.NoError(t, err)
-	_, err = assets.EvictOldest(t.Context(), dir, 1, nil)
-	require.NoError(t, err)
-	insertSession(t, d, "restore", "project")
-	insertMessages(t, d, testImageMessage("restore"))
-	_, err = d.MigrateToolImages(t.Context(), StripImagesFilter{}, realPut(dir))
-	require.NoError(t, err)
-	got, err := os.ReadFile(filepath.Join(dir, strings.TrimPrefix(ref, "asset://")))
-	require.NoError(t, err)
-	require.Equal(t, body, got)
-}

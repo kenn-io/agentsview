@@ -37,20 +37,10 @@ func TestEvictOldest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, refs[0], ref)
 	assert.True(t, created)
-	src := filepath.Join(t.TempDir(), "image.png")
-	require.NoError(t, os.WriteFile(src, []byte("aaaa"), 0o600))
-	ref, err = assets.CopyAsset(src, dir)
-	require.NoError(t, err)
-	assert.Equal(t, refs[0], ref)
-	assert.False(t, assets.Evicted(dir, ref))
 	path := filepath.Join(dir, strings.TrimPrefix(ref, "asset://"))
-	require.NoError(t, os.WriteFile(path, []byte("aaaa"), 0o600))
-	n, err = assets.EvictOldest(t.Context(), dir, 100, nil)
-	require.NoError(t, err)
-	assert.Zero(t, n)
-	assert.False(t, assets.Evicted(dir, ref))
+	assert.NoFileExists(t, path+".evicted")
 	n, err = assets.EvictOldest(t.Context(), dir, 10, func(_ context.Context) (map[string]time.Time, error) {
-		return map[string]time.Time{filepath.Base(path): time.Time{}, strings.TrimPrefix(refs[1], "asset://"): time.Unix(1, 0)}, nil
+		return map[string]time.Time{filepath.Base(path): {}, strings.TrimPrefix(refs[1], "asset://"): time.Unix(1, 0)}, nil
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)

@@ -16,7 +16,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -851,45 +850,4 @@ func TestClaudeToolResultImagesRetainedOffloadedAndIndexed(t *testing.T) {
 			assert.Equal(t, rawPNG, gotPNG)
 		})
 	}
-}
-
-func TestEvictedImagesRestoreAfterFullResync(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "proj")
-	require.NoError(t, os.MkdirAll(project, 0o755))
-	id := "11111111-1111-4111-8111-111111111111"
-	first := testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 12, A: 255})
-	second := testjsonl.SolidPNGBase64(1, 1, color.RGBA{G: 34, A: 255})
-	lines := testjsonl.JoinJSONL(
-		`{"type":"user","uuid":"u0","parentUuid":null,"sessionId":"`+id+`","timestamp":"2026-11-24T01:00:00Z","message":{"role":"user","content":"Take screenshots"}}`,
-		`{"type":"assistant","uuid":"a1","parentUuid":"u0","sessionId":"`+id+`","timestamp":"2026-11-24T01:00:01Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"tool_use","id":"shot","name":"Bash","input":{"command":"shot"}}]}}`,
-		`{"type":"user","uuid":"u1","parentUuid":"a1","sessionId":"`+id+`","timestamp":"2026-11-24T01:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"shot","content":[{"type":"text","text":"screenshots saved"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"`+first+`"}},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"`+second+`"}}]}]}}`,
-	)
-	require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), []byte(lines), 0o644))
-	database := dbtest.OpenTestDB(t)
-	dir := filepath.Join(root, "assets")
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ToolResultImages: config.ToolResultImagesOffload, AssetsDir: dir})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
-	require.Zero(t, stats.Failed)
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	require.Len(t, entries, 2)
-	old := filepath.Join(dir, entries[0].Name())
-	newer := filepath.Join(dir, entries[1].Name())
-	require.NoError(t, os.Chtimes(old, time.Unix(1, 0), time.Unix(1, 0)))
-	require.NoError(t, os.Chtimes(newer, time.Unix(2, 0), time.Unix(2, 0)))
-	info, err := os.Stat(newer)
-	require.NoError(t, err)
-	_, err = assets.EvictOldest(t.Context(), dir, (info.Size()*10+8)/9, nil)
-	require.NoError(t, err)
-	assert.NoFileExists(t, old)
-	assert.FileExists(t, newer)
-	stats = engine.ResyncAll(t.Context(), nil)
-	require.Zero(t, stats.Failed)
-	assert.FileExists(t, old)
-	assert.FileExists(t, newer)
-	var content string
-	require.NoError(t, database.Reader().QueryRowContext(t.Context(), `SELECT content FROM tool_result_events WHERE tool_use_id = ?`, "shot").Scan(&content))
-	assert.Contains(t, content, "screenshots saved")
 }

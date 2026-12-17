@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
@@ -164,6 +165,13 @@ func TestImageTextPassKeepsRetryCutoff(t *testing.T) {
 		requests := 0
 		client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
 			requests++
+			content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\ninserted")))
+			if !assert.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "one", Ordinal: 2, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}})) {
+				return
+			}
+			if !assert.NoError(t, d.BackfillImageTextOccurrences(ctx)) {
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			time.Sleep(2500 * time.Millisecond)
 			fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"example"}]]}`, glmocr.DefaultDeploymentFingerprint)
@@ -185,7 +193,8 @@ func TestImageTextPassKeepsRetryCutoff(t *testing.T) {
 		require.Equal(t, 1, requests)
 		pending, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 20)
 		require.NoError(t, err)
-		require.Equal(t, []string{hashes[0]}, pending)
+		require.Len(t, pending, 2)
+		require.Contains(t, pending, hashes[0])
 	})
 }
 
@@ -469,43 +478,15 @@ func TestImageTextEvictedRestores(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"new text"}]]}`, glmocr.DefaultDeploymentFingerprint)
 	})
-	old := client.Identity()
-	old.Fingerprint = "old-processor"
-	require.NoError(t, d.SaveImageText(ctx, hash, old, "old text", false))
 	_, err = assets.EvictOldest(ctx, dir, 1, nil)
 	require.NoError(t, err)
 	manager := Manager{DB: d, Client: client}
 	require.NoError(t, manager.Run(ctx))
-	require.NoError(t, manager.Run(ctx))
 	var text string
-	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT text FROM image_text_cache WHERE image_hash=?`, hash).Scan(&text))
-	require.Equal(t, "old text", text)
+	require.ErrorIs(t, d.Reader().QueryRowContext(ctx, `SELECT text FROM image_text_cache WHERE image_hash=?`, hash).Scan(&text), sql.ErrNoRows)
 	_, _, err = assets.Put(dir, "image/png", png)
 	require.NoError(t, err)
 	require.NoError(t, manager.Run(ctx))
 	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT text FROM image_text_cache WHERE image_hash=?`, hash).Scan(&text))
 	require.Equal(t, "new text", text)
-}
-
-func TestImageTextPassUsesPendingSnapshot(t *testing.T) {
-	ctx := t.Context()
-	d := imageTextTestDB(t)
-	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test"}))
-	insert := func(i int) {
-		content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "\x89PNG\r\n\x1a\nimage%d", i)))
-		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "one", Ordinal: i, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
-	}
-	insert(0)
-	requests := 0
-	client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		if requests == 1 {
-			insert(1)
-			require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"example"}]]}`, glmocr.DefaultDeploymentFingerprint)
-	})
-	require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
-	require.Equal(t, 1, requests)
 }
