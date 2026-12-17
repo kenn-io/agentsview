@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/readbase"
 )
 
 // chPlanUsageSessions selects the sessions that have a plan usage row.
@@ -86,10 +85,7 @@ func (s *Store) GetPlanUsageSessionCounts(
 		if err := rows.Scan(&kind, &sessionID, &model, &ts); err != nil {
 			return db.PlanUsageSessionCounts{}, fmt.Errorf("scanning clickhouse plan usage session count: %w", err)
 		}
-		date := ""
-		if t, ok := readbase.ParseAnalyticsTime(formatDBTime(ts)); ok {
-			date = t.In(loc).Format("2006-01-02")
-		}
+		date := chUsageReportDate(ts, loc)
 		if err := tally.Add(kind, sessionID, model, date); err != nil {
 			return db.PlanUsageSessionCounts{}, err
 		}

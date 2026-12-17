@@ -6,6 +6,7 @@ go 1.27.5
 ignore node_modules
 
 require (
+	cloud.google.com/go v0.123.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
 	github.com/asg017/sqlite-vec-go-bindings v0.1.6
@@ -69,7 +70,6 @@ require (
 )
 
 require (
-	cloud.google.com/go v0.123.0 // indirect
 	cloud.google.com/go/auth v0.24.5 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
 	dario.cat/mergo v1.0.2 // indirect

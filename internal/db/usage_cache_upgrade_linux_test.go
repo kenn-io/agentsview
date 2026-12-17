@@ -30,7 +30,7 @@ func TestUsageCacheUpgradeCopyFailure(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, cache.temporary)
 		assert.FileExists(t, usageCacheGenerationPath(archive, 23, id))
-		assert.NoFileExists(t, usageCacheGenerationPath(archive, 24, id))
+		assert.NoFileExists(t, usageCacheGenerationPath(archive, usageCacheFormatVersion, id))
 		return
 	}
 	archive, old, id := copyUsageFixture(t, 23)
@@ -43,7 +43,7 @@ func TestUsageCacheUpgradeCopyFailure(t *testing.T) {
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	assert.FileExists(t, old)
-	assert.NoFileExists(t, usageCacheGenerationPath(archive, 24, id))
+	assert.NoFileExists(t, usageCacheGenerationPath(archive, usageCacheFormatVersion, id))
 	manager := newUsageCacheManager(archive)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 	upgraded, err := manager.Generation(t.Context(), id)

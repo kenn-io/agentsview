@@ -20,7 +20,7 @@ environment variable.
 ├── sessions.db      # SQLite database (WAL mode)
 ├── assets/          # Images stored outside SQLite
 ├── vectors.db       # Semantic-search vector index (when [vector] is enabled)
-├── usage-cache-v24-<id>.db # Disposable usage-aggregate cache
+├── usage-cache-v26-<id>.db # Disposable usage-aggregate cache
 ├── usage-postgres/  # Disposable PostgreSQL usage caches
 ├── telemetry-install-id # Application installation ID
 ├── config.toml      # Configuration file
@@ -43,7 +43,7 @@ before it rotates the log. Log writers share `debug.log.rotate.lock` and wait
 while rotation holds it exclusively. If the lock is busy or the backup fails,
 AgentsView leaves the active log as it is.
 
-`usage-cache-v24-<id>.db` and `usage-postgres/` hold derived usage aggregates.
+`usage-cache-v26-<id>.db` and `usage-postgres/` hold derived usage aggregates.
 You can safely delete them when no AgentsView process is running, and the next
 usage query rebuilds them automatically. When you back up your data, include
 `sessions.db` for session history, `assets/` for images stored outside SQLite,

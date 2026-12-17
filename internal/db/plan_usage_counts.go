@@ -251,7 +251,7 @@ func (db *DB) GetPlanUsageSessionCounts(
 		if err := rows.Scan(&kind, &sessionID, &model, &ts); err != nil {
 			return PlanUsageSessionCounts{}, fmt.Errorf("scanning plan usage session count: %w", err)
 		}
-		if err := tally.Add(kind, sessionID, model, LocalDate(ts, loc)); err != nil {
+		if err := tally.Add(kind, sessionID, model, usageReportDate(ts, loc)); err != nil {
 			return PlanUsageSessionCounts{}, err
 		}
 	}

@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	usageDiskVersion    = "usage-3|"
-	topUsageDiskVersion = "usage-top-2|"
+	usageDiskVersion    = "usage-4|"
+	topUsageDiskVersion = "usage-top-3|"
 )
 
 // usageCaptureStable validates a fill against the parts captured for its request.
