@@ -2515,6 +2515,7 @@
   "settings_image_cleanup_preview_failed": "La vista previa falló.",
   "settings_image_cleanup_unavailable": "Estas acciones solo se ejecutan sobre un archivo local en este equipo.",
   "settings_image_cleanup_proxy_denied": "Estas acciones requieren AgentsView abierto directamente en este equipo, no a través de un proxy ni de un puerto reenviado.",
+  "settings_image_cleanup_empty": "Ningún resultado de herramienta almacenado en esta selección contiene una carga útil de imagen incrustada.",
   "settings_image_cleanup_move_empty": "No hay imágenes PNG, JPEG, WebP ni GIF que mover en esta selección.",
   "settings_image_cleanup_sessions": [
     {

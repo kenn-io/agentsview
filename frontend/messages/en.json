@@ -2522,6 +2522,7 @@
   "settings_image_cleanup_preview_failed": "Preview failed.",
   "settings_image_cleanup_unavailable": "These actions run only against a local archive on this machine.",
   "settings_image_cleanup_proxy_denied": "These actions need AgentsView open directly on this machine, not through a proxy or forwarded port.",
+  "settings_image_cleanup_empty": "No stored tool result in this selection holds an inline image payload.",
   "settings_image_cleanup_move_empty": "No PNG, JPEG, WebP, or GIF images to move in this selection.",
   "settings_image_cleanup_sessions": [
     {

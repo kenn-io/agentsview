@@ -665,7 +665,31 @@ func TestStripCopiedPromptImagesWithoutToolContent(t *testing.T) {
 	require.Equal(t, "[image unavailable]\n\nhello", messages[0].Content)
 }
 
-func TestStripMidMessagePromptImagePreviewBytes(t *testing.T) {
+func TestStripPromptImageRefreshesConversationExport(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "export", "project")
+	insertMessages(t, d, Message{SessionID: "export", Role: "user", Content: "![image](data:image/png;base64,YWJj)\n\nhello"})
+	initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	_, err = d.StripToolImages(ctx, StripImagesFilter{})
+	require.NoError(t, err)
+	delta, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: initial.Checkpoint})
+	require.NoError(t, err)
+	var messages []ConversationChange
+	for _, change := range delta.Changes {
+		if change.Type == "message" {
+			messages = append(messages, change)
+		}
+	}
+	require.Len(t, messages, 1)
+	message, err := d.GetConversationMessage(ctx, ConversationMessageOptions{DatabaseID: delta.DatabaseID, SessionID: "export", MessageID: messages[0].MessageID, Revision: messages[0].Revision})
+	require.NoError(t, err)
+	require.NotNil(t, message.Text)
+	assert.Equal(t, "[image unavailable]\n\nhello", *message.Text)
+}
+
+func TestStripMidMessagePromptImage(t *testing.T) {
 	d := testDB(t)
 	d.SetToolResultImages(config.ToolResultImagesKeep)
 	insertSession(t, d, "mid", "project")
@@ -675,8 +699,6 @@ func TestStripMidMessagePromptImagePreviewBytes(t *testing.T) {
 	preview, err := d.PreviewStripToolImages(t.Context(), StripImagesFilter{})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, preview.Payloads)
-	assert.EqualValues(t, len(uri), preview.StoredBytes)
-	assert.EqualValues(t, 5, preview.DecodedBytes)
 	_, err = d.StripToolImages(t.Context(), StripImagesFilter{})
 	require.NoError(t, err)
 	messages, err := d.GetAllMessages(t.Context(), "mid")

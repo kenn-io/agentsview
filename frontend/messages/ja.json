@@ -2482,6 +2482,7 @@
   "settings_image_cleanup_preview_failed": "プレビューに失敗しました。",
   "settings_image_cleanup_unavailable": "これらの操作はこのマシンのローカルアーカイブに対してのみ実行されます。",
   "settings_image_cleanup_proxy_denied": "これらの操作は、プロキシや転送ポート経由ではなく、このマシンで直接開いた AgentsView で実行する必要があります。",
+  "settings_image_cleanup_empty": "この選択内の保存済みツール結果にはインライン画像ペイロードが含まれていません。",
   "settings_image_cleanup_move_empty": "この選択内に移動できる PNG、JPEG、WebP、GIF 画像はありません。",
   "settings_image_cleanup_sessions": [
     {

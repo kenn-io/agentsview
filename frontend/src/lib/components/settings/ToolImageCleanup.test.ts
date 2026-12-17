@@ -201,39 +201,29 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it("Move to files shows its empty preview", async () => {
+  it.each([
+    [
+      "Remove",
+      "No stored tool result in this selection holds an inline image payload.",
+      "Remove image payloads",
+    ],
+    [
+      "Move to files",
+      "No PNG, JPEG, WebP, or GIF images to move in this selection.",
+      "Move images",
+    ],
+  ] as const)("%s shows its empty preview", async (mode, message, button) => {
     vi.useFakeTimers();
+    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(emptyReport());
     dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(emptyReport());
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();
-    selectMode("Move to files");
+    selectMode(mode);
     await settle();
     clickPreview();
     await settle();
-    expect(document.body.textContent).toContain(
-      "No PNG, JPEG, WebP, or GIF images to move in this selection.",
-    );
-    expect(findButton("Move images")).toBeUndefined();
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  it("Remove applies an empty preview so unused image files get deleted", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(emptyReport());
-    dataService.postApiV1DataStripImages.mockResolvedValue(emptyReport());
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    clickPreview();
-    await settle();
-    findButton("Remove image payloads")!.click();
-    await settle();
-    findButton("Remove", dialog())!.click();
-    await settle();
-    expect(dataService.postApiV1DataStripImages).toHaveBeenCalledWith(
-      { project: "", before: "", confirmed: true },
-      undefined,
-    );
+    expect(document.body.textContent).toContain(message);
+    expect(findButton(button)).toBeUndefined();
     unmount(component);
     vi.useRealTimers();
   });

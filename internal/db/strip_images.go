@@ -2,11 +2,8 @@ package db
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"fmt"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -287,28 +284,29 @@ func (db *DB) rewriteStoredToolResultRows(
 	}
 	prompts := make([]promptUpdate, 0)
 	if stripPrompts {
-		rows, err := tx.QueryContext(ctx, `SELECT id, content, dialogue_text FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
+		err := func() error {
+			rows, err := tx.QueryContext(ctx, `SELECT id, content, dialogue_text FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var update promptUpdate
+				update.message.Role = "user"
+				if err := rows.Scan(&update.id, &update.message.Content, &update.message.DialogueText); err != nil {
+					return err
+				}
+				projected, _ := stripUserMessageImage(update.message)
+				if projected.Content != update.message.Content || projected.DialogueText != update.message.DialogueText {
+					update.message = projected
+					prompts = append(prompts, update)
+				}
+			}
+			return rows.Err()
+		}()
 		if err != nil {
 			return false, err
 		}
-		for rows.Next() {
-			var update promptUpdate
-			update.message.Role = "user"
-			if err := rows.Scan(&update.id, &update.message.Content, &update.message.DialogueText); err != nil {
-				rows.Close()
-				return false, err
-			}
-			projected, _ := stripUserMessageImage(update.message)
-			if projected.Content != update.message.Content || projected.DialogueText != update.message.DialogueText {
-				update.message = projected
-				prompts = append(prompts, update)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return false, err
-		}
-		rows.Close()
 	}
 	for _, update := range prompts {
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = ?, content_length = ?, dialogue_text = ? WHERE id = ?`, update.message.Content, update.message.ContentLength, update.message.DialogueText, update.id); err != nil {
@@ -337,6 +335,17 @@ func (db *DB) rewriteStoredToolResultRows(
 	for _, update := range events {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tool_call_occurrence_agent_state WHERE session_id=? AND message_ordinal=? AND call_index=?`, sessionID, update.key.messageOrdinal, update.key.callIndex); err != nil {
 			return false, fmt.Errorf("invalidating tool result coordinates: %w", err)
+		}
+	}
+	if len(prompts) > 0 {
+		active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+		if err != nil {
+			return false, err
+		}
+		if active {
+			if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "session_id = ?", sessionID); err != nil {
+				return false, err
+			}
 		}
 	}
 	if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
@@ -549,16 +558,6 @@ func (db *DB) toolImageStats(
 				_, count = parser.StripUserImageLines(content)
 			}
 			stats.Payloads += int64(count)
-			_, lines := parser.SplitUserImageLines(content)
-			for line := range strings.SplitSeq(lines, "\n") {
-				if uri, ok := strings.CutPrefix(line, "![image]("); ok && strings.HasPrefix(uri, "data:") {
-					_, decoded, stored, ok := decodeInlineImageURL(jsontext.Value(strconv.Quote(strings.TrimSuffix(uri, ")"))))
-					if ok {
-						stats.StoredBytes += stored
-						stats.DecodedBytes += decoded
-					}
-				}
-			}
 		}
 		if err := rows.Err(); err != nil {
 			return ToolImageStats{}, err
@@ -581,7 +580,7 @@ func (db *DB) ProjectToolImagesForSessions(ctx context.Context, sessionIDs []str
 		return nil
 	}
 	switch db.ToolResultImages() {
-	case config.ToolResultImagesKeep:
+	case config.ToolResultImagesKeep, config.ToolResultImagesDrop:
 		return nil
 	case config.ToolResultImagesOffload:
 		if err := db.requireWritable(); err != nil {
