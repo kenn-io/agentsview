@@ -889,13 +889,6 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 	markdown := func(content string) (string, error) {
 		return projectMarkdownAssetImages(content, func(ref string) (string, error) { return resolve(ref, nil) })
 	}
-	projectMessage := func(role, content string) (string, error) {
-		if role != "user" {
-			return markdown(content)
-		}
-		content = parser.DowngradeUserImageAssets(content, func(string) bool { return true })
-		return markdown(content)
-	}
 	tool := func(content string) (string, error) {
 		var out strings.Builder
 		var resultErr error
@@ -969,7 +962,7 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 	for i := range out {
 		original := out[i].Content
 		var err error
-		out[i].Content, err = projectMessage(out[i].Role, original)
+		out[i].Content, err = markdown(original)
 		if err != nil {
 			return nil, err
 		}

@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"hegel.dev/go/hegel"
 )
@@ -800,18 +799,17 @@ func adversarialSessionPushPacket(t *testing.T, session db.Session, messages []d
 	return data
 }
 
-func TestSessionPushDowngradesPromptImages(t *testing.T) {
+func TestSessionPushEmbedsPromptImages(t *testing.T) {
 	source := testDB(t)
 	sourceDir := t.TempDir()
 	source.SetAssetsDir(sourceDir)
 	source.SetToolResultImages(config.ToolResultImagesOffload)
 	ref, _, err := assets.Put(sourceDir, "image/png", []byte{0, 1, 2})
 	require.NoError(t, err)
-	typed := "compare with this image"
-	prompt := "![image](" + ref + ")\n\n" + typed
+	prompt := "compare with ![chart](" + ref + ")"
 	session := db.Session{ID: "lengths", Agent: "claude", Machine: "source", MessageCount: 1, UserMessageCount: 1}
 	messages := []db.Message{
-		{SessionID: session.ID, Ordinal: 0, Role: "user", Content: prompt, ContentLength: len(prompt), DialogueText: &typed},
+		{SessionID: session.ID, Ordinal: 0, Role: "user", Content: prompt, ContentLength: len(prompt), DialogueText: &prompt},
 	}
 	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: messages, ReplaceMessages: true}})
 	require.NoError(t, err)
@@ -827,14 +825,14 @@ func TestSessionPushDowngradesPromptImages(t *testing.T) {
 	got, err := receiver.GetAllMessages(t.Context(), session.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	want := parser.ImageUnavailable + "\n\n" + typed
+	want := "compare with ![chart](data:image/png;base64,AAEC)"
 	assert.Equal(t, want, got[0].Content)
 	assert.Equal(t, len(want), got[0].ContentLength)
 	require.NotNil(t, got[0].DialogueText)
-	assert.Equal(t, typed, *got[0].DialogueText)
+	assert.Equal(t, want, *got[0].DialogueText, "dialogue must not keep the sender's asset reference")
 }
 
-func TestSessionPushDowngradesPromptImagesOverBudget(t *testing.T) {
+func TestSessionPushRejectsPromptImagesOverBudget(t *testing.T) {
 	dir := t.TempDir()
 	png := testjsonl.SolidPNGBase64(1, 1, color.RGBA{A: 255})
 	body, err := base64.StdEncoding.DecodeString(png)
@@ -850,15 +848,17 @@ func TestSessionPushDowngradesPromptImagesOverBudget(t *testing.T) {
 		}
 	}
 
-	got, err := db.ProjectSessionPushImages(t.Context(), messages, dir, 1500)
+	got, err := db.ProjectSessionPushImages(t.Context(), messages, dir, 1<<20)
 	require.NoError(t, err)
 	require.Len(t, got, len(messages))
-	for i, attachment := range []string{parser.ImageUnavailable, parser.ImageUnavailable} {
-		want := attachment + "\n\n" + *messages[i].DialogueText
+	for i := range got {
+		want := "![image](data:image/png;base64," + png + ")\n\n" + *messages[i].DialogueText
 		assert.Equal(t, want, got[i].Content)
 		assert.Equal(t, len(want), got[i].ContentLength)
 		assert.Equal(t, messages[i].DialogueText, got[i].DialogueText)
 	}
+	_, err = db.ProjectSessionPushImages(t.Context(), messages, dir, 1500)
+	require.ErrorIs(t, err, db.ErrImageTooLarge)
 }
 
 func TestSessionPushRetainedImages(t *testing.T) {

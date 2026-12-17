@@ -1216,6 +1216,7 @@ func (r *unitReducer) closeRun() error {
 
 // userUnit builds the single-member "user" unit for an embeddable user row.
 func userUnit(row unitRow) EmbeddableUnit {
+	text, _ := parser.SplitUserImageLines(row.content)
 	return EmbeddableUnit{
 		SessionID:   row.sessionID,
 		Kind:        "user",
@@ -1223,7 +1224,7 @@ func userUnit(row unitRow) EmbeddableUnit {
 		Ordinal:     row.ordinal,
 		OrdinalEnd:  row.ordinal,
 		Subordinate: row.subordinateSession || row.sidechain,
-		Content:     row.content,
+		Content:     text,
 	}
 }
 

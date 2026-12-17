@@ -1071,7 +1071,8 @@ func sessionCommitLinkRows(ctx context.Context, q messageRowsQuerier, owners, wh
 		}
 		if ordinal.Valid {
 			r.TurnOrdinal = new(int(ordinal.Int64))
-			r.TurnText = stringutil.SafeTruncate(text.String, 2000)
+			prompt, _ := parser.SplitUserImageLines(text.String)
+			r.TurnText = stringutil.SafeTruncate(prompt, 2000)
 		}
 		out = append(out, r)
 	}
