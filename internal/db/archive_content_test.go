@@ -1110,13 +1110,18 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 	})
 }
 
-func TestTranscriptArchiveRefusesImageText(t *testing.T) {
+func TestArchiveContentImageText(t *testing.T) {
 	database := testDB(t)
-	database.SetArchiveContent(config.ArchiveContentTranscripts)
+	source := testDB(t)
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
+	database.SetArchiveContent(config.ArchiveContentTranscripts)
+	require.NoError(t, database.SaveImageText(t.Context(), "hash", identity, "text", false))
+	_, err = database.CopyImageTextFrom(t.Context(), source.Path())
+	require.NoError(t, err)
+	database.SetArchiveContent(config.ArchiveContentUsage)
 	require.ErrorIs(t, database.SaveImageText(t.Context(), "hash", identity, "text", false), ErrArchiveContentExcluded)
-	_, err = database.CopyImageTextFrom(t.Context(), database.Path())
+	_, err = database.CopyImageTextFrom(t.Context(), source.Path())
 	require.ErrorIs(t, err, ErrArchiveContentExcluded)
 }
 

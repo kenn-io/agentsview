@@ -753,7 +753,7 @@ func (e *Engine) resyncBuildLocked(
 		e.mu.Unlock()
 		return stats, err
 	}
-	if copyDerivedText && !newDB.ArchiveContent().OmitsToolContent() {
+	if copyDerivedText {
 		if err := newDB.CopyImageTextWithOccurrencesFrom(ctx, origPath); err != nil {
 			stats.Aborted = true
 			stats.Warnings = append(stats.Warnings, "image text copy failed, aborting swap: "+err.Error())

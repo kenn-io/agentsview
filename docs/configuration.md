@@ -3235,8 +3235,8 @@ Restart the daemon after changing this setting. Images removed by the `drop`
 storage policy cannot be indexed. Disabling image text clears extracted text,
 and enabling it again extracts images from scratch. The endpoint must be an
 `http://` URL on a loopback host with an explicit port and the path
-`/glmocr/parse`. Image text needs an `archive_content` setting that keeps tool
-results; otherwise it stays off and logs a warning. See
+`/glmocr/parse`. Image text is disabled when `archive_content` is `usage`.
+With `transcripts`, it indexes retained prompt images. See
 [search text in images](commands.md#search-text-in-images) for supported images
 and search modes.
 

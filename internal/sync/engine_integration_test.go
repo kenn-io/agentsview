@@ -18908,14 +18908,21 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 			ctx := t.Context()
 			env.writeClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "hello").AddClaudeAssistant(tsEarlyS5, "answer").String())
 			require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
-			if mode == "full" {
-				content := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
+			{
+				content := `![image](data:image/png;base64,AAEC)`
+				message := db.Message{SessionID: "orphan-image", Role: "user", Content: content}
+				hash := db.MarkdownAssetImages(content)[0].SHA256
+				if mode == "full" {
+					content = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
+					message = db.Message{SessionID: "orphan-image", Role: "assistant", Content: "answer", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}
+					hash = db.RetainedToolResultImages(content)[0].SHA256
+				}
 				require.NoError(t, env.db.UpsertSession(ctx, db.Session{ID: "orphan-image", Project: "demo", Agent: "claude", MessageCount: 1}))
-				require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "orphan-image", Role: "assistant", Content: "answer", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
+				require.NoError(t, env.db.InsertMessages(ctx, []db.Message{message}))
 				identity, err := ocr.NewIdentity("test", "model", "revision")
 				require.NoError(t, err)
 				require.NoError(t, env.db.BackfillImageTextOccurrences(ctx))
-				require.NoError(t, env.db.SaveImageText(ctx, db.RetainedToolResultImages(content)[0].SHA256, identity, "invoice 42", false))
+				require.NoError(t, env.db.SaveImageText(ctx, hash, identity, "invoice 42", false))
 			}
 			engine := env.engine
 			if mode == "transcripts" {
@@ -18927,7 +18934,7 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 			stats := engine.ResyncAll(ctx, nil)
 			require.False(t, stats.Aborted, "%v", stats.Warnings)
 			require.Empty(t, stats.Warnings)
-			if mode == "full" {
+			{
 				var count int
 				require.NoError(t, env.db.Reader().QueryRow(ctx, `SELECT count(*) FROM image_text_cache WHERE text='invoice 42'`).Scan(&count))
 				require.Equal(t, 1, count)

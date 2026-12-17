@@ -101,8 +101,8 @@ func (db *DB) ImageTextSources(ctx context.Context, hash string, offset, limit i
 }
 
 func (db *DB) requireImageTextStorage() error {
-	if db.ArchiveContent().OmitsToolContent() {
-		return fmt.Errorf("%w: image text requires tool result content", ErrArchiveContentExcluded)
+	if db.ArchiveContent().UsageOnly() {
+		return fmt.Errorf("%w: image text requires transcript content", ErrArchiveContentExcluded)
 	}
 	return nil
 }

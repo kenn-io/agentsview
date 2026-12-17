@@ -35,9 +35,9 @@ func setupDaemonImageText(cfg config.Config, database *db.DB) (*imagetext.Manage
 	if cfg.HostedRawMode() {
 		return nil, nil
 	}
-	if !cfg.ImageText.Enabled || cfg.ArchiveContent.OmitsToolContent() || database.ArchiveContent().OmitsToolContent() {
+	if !cfg.ImageText.Enabled || cfg.ArchiveContent.UsageOnly() || database.ArchiveContent().UsageOnly() {
 		if cfg.ImageText.Enabled {
-			log.Print("image_text: disabled because archive_content omits tool results; clearing image text")
+			log.Print("image_text: disabled because archive_content is usage; clearing image text")
 		}
 		return nil, nil
 	}
