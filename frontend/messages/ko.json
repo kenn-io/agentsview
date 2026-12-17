@@ -181,6 +181,7 @@
   "command_palette_relevance": "관련성",
   "command_palette_recency": "최신순",
   "command_palette_searching": "검색 중...",
+  "command_palette_local_date_unsupported": "이 서버는 날짜를 UTC 기준으로 필터링합니다. 현지 날짜로 필터링하려면 서버를 업데이트하세요.",
   "command_palette_no_results": "결과 없음",
   "command_palette_no_results_hint": "검색어를 바꾸거나 필터를 지우세요.",
   "command_palette_copy_session_id": "세션 ID 복사",
