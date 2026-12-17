@@ -1117,13 +1117,8 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	secondManager := newUsageCacheManager(database.path)
-	secondManager.attachArchive(database)
-	t.Cleanup(func() { require.NoError(t, secondManager.Close()) })
-	second, err := secondManager.Generation(ctx, snapshot.DatabaseID)
-	require.NoError(t, err)
-	// Another reader can fill a session before the first reader reaches it.
-	_, err = second.fill.Ensure(ctx, snapshot.Versions[sessions-previouslyFilled:], 0)
+	// A session can already be cached before the reader starts.
+	_, err = cache.fill.Ensure(ctx, snapshot.Versions[sessions-previouslyFilled:], 0)
 	require.NoError(t, err)
 	extracted := make(map[string]usageSourceVersion)
 	var started int
@@ -1183,6 +1178,11 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 		require.FailNow(t, "partial request returned before all shards finished", "%v", err)
 	default:
 	}
+	secondManager := newUsageCacheManager(database.path)
+	secondManager.attachArchive(database)
+	t.Cleanup(func() { require.NoError(t, secondManager.Close()) })
+	second, err := secondManager.Generation(ctx, snapshot.DatabaseID)
+	require.NoError(t, err)
 	copySnapshot := snapshot
 	installs, _, err := second.fillAndRollupUsageWindow(ctx, &copySnapshot, &copySnapshot, batchSize, func(string) {})
 	require.NoError(t, err)
