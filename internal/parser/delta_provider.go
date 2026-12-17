@@ -576,10 +576,12 @@ func deltaPublishSnapshot(
 	// disk still reports it: a composite mtime that went backwards (a restored or
 	// replaced store, a removed journal sibling) would otherwise pin a snapshot
 	// whose version never comes back, so every read would rebuild and discard.
-	diskVersion := deltaStoreVersion(store)
+	// The stat runs under the cache lock so it cannot go stale against a
+	// concurrent publish.
 	deltaStoreCache.mu.Lock()
 	defer deltaStoreCache.mu.Unlock()
 	if existing := deltaStoreCache.containers[store]; existing != nil {
+		diskVersion := deltaStoreVersion(store)
 		if existing.version > snapshot.version && diskVersion >= existing.version {
 			return existing
 		}
@@ -708,14 +710,15 @@ func deltaLineageFor(
 		// conversation. The degrade is cached per thread with the snapshot, so a
 		// persistently failing tree read costs one call per thread per store
 		// version instead of one per thread read; the next store write rebuilds
-		// the snapshot and retries it.
+		// the snapshot and retries it. A row a concurrent successful read already
+		// resolved wins over the degrade, for this caller as well.
 		snapshot.mu.Lock()
-		if _, ok := snapshot.lineage[threadID]; !ok {
-			// Keep a row a concurrent successful read already resolved.
+		row, ok := snapshot.lineage[threadID]
+		if !ok {
 			snapshot.lineage[threadID] = deltaLineageRow{}
 		}
 		snapshot.mu.Unlock()
-		return deltaLineageRow{}, nil
+		return row, nil
 	}
 	snapshot.mu.Lock()
 	defer snapshot.mu.Unlock()

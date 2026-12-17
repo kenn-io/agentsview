@@ -948,6 +948,16 @@ func TestDeltaPublishSnapshotKeepsFreshProjects(t *testing.T) {
 		assert.Same(t, current, deltaPublishSnapshot(store, stale))
 	})
 
+	t.Run("a newer version installs over an older one", func(t *testing.T) {
+		store := storePath(t)
+		disk := deltaStoreVersion(store)
+		older := build(store, disk-1, nil, false)
+		newer := build(store, disk, nil, false)
+
+		assert.Same(t, older, deltaPublishSnapshot(store, older))
+		assert.Same(t, newer, deltaPublishSnapshot(store, newer))
+	})
+
 	t.Run("a version the disk no longer reports is replaced", func(t *testing.T) {
 		store := storePath(t)
 		disk := deltaStoreVersion(store)
