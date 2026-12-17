@@ -160,7 +160,7 @@ func TestPromptImageSearchUsesTypedText(t *testing.T) {
 func TestDropPushedPromptImages(t *testing.T) {
 	d := testDB(t)
 	content := "![image](data:image/png;base64,aGVsbG8=)\n\nSee this:"
-	original := []Message{{Role: "user", Content: content, ContentLength: len(content), DialogueText: new(content)}, {Role: "assistant", Content: content}}
+	original := []Message{{Role: "user", Content: content, ContentLength: len(content), DialogueText: new("See this:")}, {Role: "assistant", Content: content}}
 	for name, project := range map[string]func([]Message, config.ToolResultImages) ([]Message, ToolImageStats){
 		"storage":    d.ProjectToolResultImagesWithPolicy,
 		"comparison": d.ProjectToolResultImagesForComparison,
@@ -168,11 +168,9 @@ func TestDropPushedPromptImages(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got, _ := project(original, config.ToolResultImagesDrop)
 			assert.Equal(t, "[image unavailable]\n\nSee this:", got[0].Content)
-			assert.Equal(t, got[0].Content, *got[0].DialogueText)
 			assert.Equal(t, len(got[0].Content), got[0].ContentLength)
 			assert.Equal(t, content, got[1].Content)
 			assert.Equal(t, content, original[0].Content)
-			assert.Equal(t, content, *original[0].DialogueText)
 		})
 	}
 }

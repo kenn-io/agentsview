@@ -2753,7 +2753,9 @@ func TestImportChatGPTDropPromptImageOnReimport(t *testing.T) {
 		stats, err := ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
 		require.NoError(t, err)
 		assert.Zero(t, stats.Errors)
-		if i == 1 {
+		if i == 0 {
+			assert.Equal(t, 1, stats.Imported)
+		} else {
 			assert.Equal(t, 1, stats.Skipped)
 		}
 		messages, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
