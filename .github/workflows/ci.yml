@@ -1164,7 +1164,7 @@ jobs:
             -p 5433:5432 --tmpfs /var/lib/postgresql:rw,size=4g \
             -e POSTGRES_USER=agentsview_test -e POSTGRES_PASSWORD=agentsview_test_password \
             -e POSTGRES_DB=agentsview_test -e POSTGRES_INITDB_ARGS='-c max_locks_per_transaction=256' \
-            --health-cmd 'pg_isready -U agentsview_test -d agentsview_test' \
+            --health-cmd 'pg_isready -h 127.0.0.1 -U agentsview_test -d agentsview_test' \
             --health-interval 2s --health-timeout 5s --health-retries 10 "$image"
           # renovate: datasource=docker
           image="clickhouse/clickhouse-server:26.8"
@@ -1268,6 +1268,15 @@ jobs:
         env:
           CGO_ENABLED: "1"
           TEST_CLICKHOUSE_URL: clickhouse://localhost:19000/default
+
+      - name: Print integration container logs
+        if: failure()
+        run: |
+          for container in integration-postgres integration-clickhouse; do
+            echo "::group::$container logs"
+            docker logs "$container" || true
+            echo '::endgroup::'
+          done
 
       - name: Stop integration containers
         if: always()
