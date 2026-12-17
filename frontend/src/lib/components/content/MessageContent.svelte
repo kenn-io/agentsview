@@ -402,7 +402,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {#if group}
           <ToolResultImages sources={group} />
         {:else}
-          <div class="text-content">{imageUnavailable}</div>
+          <div class="text-content image-unavailable">{imageUnavailable}</div>
         {/if}
       {/each}
     {/if}
@@ -502,6 +502,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
 
   .message-body { display: flex; flex-direction: column; gap: 8px; }
   .attached-skill { margin-bottom: 8px; }
+  /* The card already pads and separates pasted images, unlike a tool block. */
+  .message-body > :global(.tool-images) { padding: 0; border-top: none; }
+  .image-unavailable { font-size: 13px; color: var(--text-muted); }
   .markdown :global(p) { margin: 0.5em 0; }
   .markdown :global(p:first-child) { margin-top: 0; }
   .markdown :global(p:last-child) { margin-bottom: 0; }

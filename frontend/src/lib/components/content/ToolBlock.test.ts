@@ -947,6 +947,27 @@ describe("ToolBlock result images", () => {
     ui.activeModal = null;
   });
 
+  it("shows a placeholder for an offloaded image that cannot be fetched", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async () => new Response("missing", { status: 404 })),
+    );
+    const offloaded = JSON.stringify([
+      {
+        type: "agentsview_image",
+        version: 1,
+        text: "![Image: image/png, 3 bytes](asset://gone.png)",
+        image_ref: "asset://gone.png",
+      },
+    ]);
+    await render({ toolCall: call("image_generation", {}, { result_content: offloaded }) });
+
+    await vi.waitFor(() => {
+      expect(text(".tool-images")).toBe("[image unavailable]");
+    });
+    expect(previews()).toEqual([]);
+  });
+
   it("holds the app modal slot so Escape closes only the dialog", async () => {
     await render({ toolCall: call("image_generation", {}, { result_content: imageResult }) });
     await click('.tool-images button[aria-label="Show image at full size"]');
