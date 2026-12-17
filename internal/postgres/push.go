@@ -1750,7 +1750,7 @@ func (s *Sync) pushBatchAttempt(
 			return failSession("reading local image text", sess.ID, fmt.Errorf("%w: %w", errLocalPushRead, err))
 		}
 		mirrored := sess
-		mirrored.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(imageRows) > 0)
+		mirrored.DataVersion = db.MirrorImageRowsDataVersion(sess.DataVersion, imageRows)
 		if err := writePGSession(ctx, tx, mirrored, markerID, legacyMarkerMachines, pgSessionWriteOptions{
 			ExternalParent: externalParents[sess.ID], ReceivedByPush: receivedByPush[sess.ID],
 			Machine: s.machine, ArchiveID: s.archiveID, DatabaseGeneration: s.databaseGeneration, UsageOnly: s.local.ArchiveContent().UsageOnly(),
@@ -4704,7 +4704,7 @@ func (s *Sync) pushSessionWithImageText(ctx context.Context, tx *sql.Tx, sess db
 	if err != nil {
 		return fmt.Errorf("reading local image text: %w", err)
 	}
-	sess.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(rows) > 0)
+	sess.DataVersion = db.MirrorImageRowsDataVersion(sess.DataVersion, rows)
 	if err := s.pushSession(ctx, tx, sess, markerID, legacy); err != nil {
 		return err
 	}

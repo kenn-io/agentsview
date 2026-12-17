@@ -9,9 +9,11 @@ The latest release is
 
 ## Unreleased
 
-**Bug fixes**
+**Added**
 
 - Find text inside pasted prompt screenshots with image text search.
+
+**Bug fixes**
 
 - Semantic search no longer polls a loopback embeddings server that is not
   Ollama, such as LM Studio or llama-swap, for Ollama's model status every four

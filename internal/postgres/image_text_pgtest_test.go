@@ -284,7 +284,7 @@ func TestPGImageTextPendingSessionVersion(t *testing.T) {
 
 func TestPGPromptImageTextPushAndSearch(t *testing.T) {
 	t.Parallel()
-	syncer, local, _, ctx := newSessionProvenancePushSync(t, "agentsview")
+	syncer, local, pg, ctx := newSessionProvenancePushSync(t, "agentsview")
 	image := "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nprompt")) + ")\nquestion"
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "prompt", Project: "proj", Machine: "workstation", Agent: "claude", MessageCount: 1, UserMessageCount: 1, CreatedAt: "2026-01-01T00:00:00Z"}))
 	require.NoError(t, local.InsertMessages(ctx, []db.Message{{SessionID: "prompt", Ordinal: 0, Role: "user", Content: image}}))
@@ -298,6 +298,9 @@ func TestPGPromptImageTextPushAndSearch(t *testing.T) {
 		require.Zero(t, result.Errors)
 	}
 	push()
+	var version int
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT data_version FROM sessions WHERE id='prompt'`).Scan(&version))
+	require.Equal(t, 233, version)
 	store, err := NewStore(ctx, testPGURL(t), syncer.schema, true)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })

@@ -25,6 +25,17 @@ func MirrorDataVersion(version int, hasImageText bool) int {
 	return version
 }
 
+// MirrorImageRowsDataVersion marks prompt image text so older readers reject it.
+func MirrorImageRowsDataVersion(version int, rows []ImageTextRow) int {
+	version = MirrorDataVersion(version, len(rows) > 0)
+	for _, row := range rows {
+		if row.SourceKind == "message" {
+			return max(version, 233)
+		}
+	}
+	return version
+}
+
 // CurrentMirrorDataVersion is the version mirror sessions written now carry.
 func CurrentMirrorDataVersion() int { return MirrorDataVersion(dataVersion, false) }
 

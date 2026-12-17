@@ -2061,8 +2061,9 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images and prompt screenshots using the configured local GLM-OCR service. It
-caches normalized text by decoded image hash and processor identity, and tracks
+and offloaded tool-result images and prompt screenshots using the configured local GLM-OCR service.
+Data version 233 prevents older builds from modifying archives whose prompt-image text they cannot maintain.
+It caches normalized text by decoded image hash and processor identity, and tracks
 current occurrences in the same transaction as messages and tool results. The first enabled
 pass builds occurrences for existing archives. Extraction passes start requests
 for two minutes; each request stops after Docbank's timeout. Each image is read

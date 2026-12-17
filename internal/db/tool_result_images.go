@@ -1126,41 +1126,32 @@ func containsToolImageReference(raw jsontext.Value) bool {
 func ReadPromptImage(ctx context.Context, content string, index int, assetsDir string, limit int64) ([]byte, error) {
 	_, lines := parser.SplitUserImageLines(content)
 	count := 0
-	var body []byte
-	err := walkMarkdownImages(nil, lines, func(ref string) error {
-		if _, ok := retainedMarkdownImage(ref, count); !ok {
-			return nil
+	for _, line := range strings.Split(lines, "\n") {
+		if line == "" || line == parser.ImageUnavailable {
+			continue
 		}
 		if count != index {
 			count++
-			return nil
+			continue
 		}
-		count++
+		ref := strings.TrimSuffix(strings.TrimPrefix(line, "![image]("), ")")
 		if strings.HasPrefix(ref, "asset://") {
-			var err error
-			body, _, err = readImageAsset(ctx, ref, assetsDir, limit, nil, nil)
-			return err
+			body, _, err := readImageAsset(ctx, ref, assetsDir, limit, nil, nil)
+			return body, err
 		}
 		raw, err := json.Marshal(ref)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var buf bytes.Buffer
 		_, _, _, ok := streamInlineData(raw, &limitedImageWriter{buf: &buf, limit: limit + 1}, true)
 		if !ok {
-			return errors.New("invalid inline image")
+			return nil, errors.New("invalid inline image")
 		}
 		if int64(buf.Len()) > limit {
-			return ErrImageTooLarge
+			return nil, ErrImageTooLarge
 		}
-		body = buf.Bytes()
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		return buf.Bytes(), nil
 	}
-	if body == nil {
-		return nil, fmt.Errorf("prompt image %d missing", index)
-	}
-	return body, nil
+	return nil, fmt.Errorf("prompt image %d missing", index)
 }

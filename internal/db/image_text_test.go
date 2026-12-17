@@ -806,3 +806,40 @@ func TestPromptImageTextOnlyIndexesAttachments(t *testing.T) {
 	_, err = ReadPromptImage(ctx, sources[0].Content, 1, "", 100)
 	require.Error(t, err)
 }
+
+func TestPromptImageTextCompletedStoredMessage(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	insertSession(t, d, "prompt", "demo")
+	msg := Message{SessionID: "prompt", Ordinal: 0, Role: "user", Content: "[image unavailable]\nquestion"}
+	require.NoError(t, d.InsertMessages(ctx, []Message{msg}))
+	msg.PriorContent = msg.Content
+	msg.Content = "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nrestored")) + ")\nquestion"
+	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{Session: Session{ID: "prompt", Project: "demo", Agent: defaultAgent, Machine: defaultMachine}, Messages: []Message{msg}, CompleteStoredRows: true}})
+	require.NoError(t, err)
+	hash := MarkdownAssetImages(msg.Content)[0].SHA256
+	pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{hash}, pending)
+	identity, err := ocr.NewIdentity("test", "model", "revision")
+	require.NoError(t, err)
+	require.NoError(t, d.SaveImageText(ctx, hash, identity, "restored screenshot words", false))
+	rows, err := d.SessionImageTextRows(ctx, "prompt")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	page, err := d.Search(ctx, SearchFilter{Query: "restored screenshot words"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+}
+
+func TestPromptImageTextDataVersion(t *testing.T) {
+	d := testDB(t)
+	var version int
+	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
+	require.Equal(t, 233, version)
+	require.Equal(t, 233, CurrentMirrorDataVersion())
+	require.Equal(t, 233, MirrorImageRowsDataVersion(232, []ImageTextRow{{SourceKind: "message"}}))
+	require.Equal(t, 232, MirrorImageRowsDataVersion(232, []ImageTextRow{{SourceKind: "tool_call"}}))
+	require.Greater(t, version, 232)
+}

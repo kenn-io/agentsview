@@ -301,7 +301,7 @@ func (s *Sync) queueNewSession(
 		return newSessionWrite{}, fmt.Errorf("reading local image text: %w", err)
 	}
 	mirrored := sess
-	mirrored.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(imageRows) > 0)
+	mirrored.DataVersion = db.MirrorImageRowsDataVersion(sess.DataVersion, imageRows)
 	query, args, err := pgSessionUpsert(mirrored, markerID, legacyMarkerMachines, pgSessionWriteOptions{
 		ExternalParent: externalParent, ReceivedByPush: receivedByPush,
 		Machine: s.machine, ArchiveID: s.archiveID, DatabaseGeneration: s.databaseGeneration,

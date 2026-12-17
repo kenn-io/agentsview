@@ -1162,7 +1162,7 @@ func (s *Sync) loadPayload(ctx context.Context, sess db.Session) (sessionPayload
 	if err != nil {
 		return sessionPayload{}, fmt.Errorf("reading local session total %s: %w", sess.ID, err)
 	}
-	snapshot.Session.DataVersion = db.MirrorDataVersion(snapshot.Session.DataVersion, len(snapshot.ImageText) > 0)
+	snapshot.Session.DataVersion = db.MirrorImageRowsDataVersion(snapshot.Session.DataVersion, snapshot.ImageText)
 	fingerprint, err := s.snapshotFingerprint(snapshot, total)
 	if err != nil {
 		return sessionPayload{}, err

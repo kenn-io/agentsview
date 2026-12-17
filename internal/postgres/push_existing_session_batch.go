@@ -611,7 +611,7 @@ func (b *existingSessionBatch) canQueue(ctx context.Context, sess db.Session) (o
 func (b *existingSessionBatch) queue(ctx context.Context, sess db.Session) error {
 	imageRows := b.localImageText[sess.ID]
 	mirrored := sess
-	mirrored.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(imageRows) > 0)
+	mirrored.DataVersion = db.MirrorImageRowsDataVersion(sess.DataVersion, imageRows)
 	query, args, err := pgSessionUpsert(mirrored, b.markerID, b.legacyMarkerMachines, pgSessionWriteOptions{
 		ExternalParent:     b.externalParents[sess.ID],
 		ReceivedByPush:     b.receivedByPush[sess.ID],
