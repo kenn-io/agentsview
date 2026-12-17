@@ -933,8 +933,10 @@ selected when you switch search modes. When you open the palette after closing
 it on a picked result, it reopens that search with the same query, project,
 selected result, and date range. Any other close, such as pressing Escape or
 clicking outside, clears the search and resets the range to **All time**, and
-the next open starts with the sidebar project filter. All three search modes
-use your browser's timezone. Dates filter session activity, so a match from a
+the next open starts with the sidebar project filter. Semantic and Hybrid use
+your browser's timezone. Full text also uses your browser's timezone when the
+server supports it; older remote servers still use UTC and need an update for
+Full text to use local days. Dates filter session activity, so a match from a
 session that overlaps the range can contain an earlier or later message.
 
 Semantic and Hybrid depend on the enabled `[vector]` configuration and active

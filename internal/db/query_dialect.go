@@ -443,11 +443,7 @@ func sessionDateBoundary(date, timezone string, nextDay bool) string {
 		day = day.AddDate(0, 0, 1)
 	}
 	date = day.Format(time.DateOnly)
-	boundary, err := time.ParseInLocation(time.DateOnly, date, loc)
-	if err != nil {
-		// The day after 9999-12-31 has a five-digit year, which Parse rejects.
-		boundary = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
-	}
+	boundary := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
 	if boundary.Format(time.DateOnly) < date {
 		// Midnight fell in a clock gap; the next zone transition starts the day.
 		_, boundary = boundary.ZoneBounds()
