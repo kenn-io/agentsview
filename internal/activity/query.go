@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"cloud.google.com/go/civil"
+	"go.kenn.io/kit/civiltime"
 )
 
 // BucketUnit names the calendar/clock unit a timeline bucket spans.
@@ -205,22 +208,27 @@ func parseCustomRange(input QueryInput) (time.Time, time.Time, error) {
 // expandPreset expands a day/week/month preset anchored at Date into UTC
 // bounds, walking calendar units in loc so DST shifts are reflected.
 func expandPreset(preset, date string, loc *time.Location) (time.Time, time.Time, error) {
-	cal, err := time.Parse("2006-01-02", date)
+	first, err := civil.ParseDate(date)
 	if err != nil {
 		return time.Time{}, time.Time{}, fmt.Errorf("invalid date: %s", date)
 	}
+	var after civil.Date
 	switch preset {
 	case "day":
-		return localDayStart(cal, loc).UTC(), localDayStart(cal.AddDate(0, 0, 1), loc).UTC(), nil
+		start, end, _ := civiltime.DayBounds(first, loc)
+		return start.UTC(), end.UTC(), nil
 	case "week":
-		monday := cal.AddDate(0, 0, -isoMondayOffset(cal.Weekday()))
-		return localDayStart(monday, loc).UTC(), localDayStart(monday.AddDate(0, 0, 7), loc).UTC(), nil
+		first = first.AddDays(-isoMondayOffset(first.Weekday()))
+		after = first.AddDays(7)
 	case "month":
-		first := time.Date(cal.Year(), cal.Month(), 1, 0, 0, 0, 0, time.UTC)
-		return localDayStart(first, loc).UTC(), localDayStart(first.AddDate(0, 1, 0), loc).UTC(), nil
+		first.Day = 1
+		after = first.AddMonths(1)
 	default:
 		return time.Time{}, time.Time{}, fmt.Errorf("invalid preset: %s", preset)
 	}
+	start, _, _ := civiltime.DayBounds(first, loc)
+	end, _, _ := civiltime.DayBounds(after, loc)
+	return start.UTC(), end.UTC(), nil
 }
 
 // isoMondayOffset is the number of days from the ISO Monday of the week
@@ -295,59 +303,26 @@ func fixedBuckets(start, end time.Time, step time.Duration) []BucketWindow {
 	return out
 }
 
-// calendarBuckets tiles [start, end) into local calendar windows of stepDays
-// days each, anchored at the local midnight (ISO Monday for weeks) at or before
-// start. The first Start is clipped up to start and the last End down to end.
+// calendarBuckets tiles [start, end) by local calendar days or ISO weeks,
+// clipping the first and last windows to the requested range.
 func calendarBuckets(start, end time.Time, loc *time.Location, stepDays int) []BucketWindow {
 	if !start.Before(end) {
 		return nil
 	}
-	l := start.In(loc)
-	day := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, time.UTC)
+	day := civil.DateOf(start.In(loc))
 	if stepDays == 7 {
-		day = day.AddDate(0, 0, -isoMondayOffset(day.Weekday()))
+		day = day.AddDays(-isoMondayOffset(day.Weekday()))
 	}
-	cur := localDayStart(day, loc).UTC()
 	var out []BucketWindow
-	for {
-		nextDay := day.AddDate(0, 0, stepDays)
-		next := localDayStart(nextDay, loc).UTC()
-		bStart := maxTime(cur, start)
-		bEnd := minTime(next, end)
-		if bEnd.After(bStart) {
-			out = append(out, BucketWindow{Start: bStart, End: bEnd})
+	for start.Before(end) {
+		day = day.AddDays(stepDays)
+		next, _, _ := civiltime.DayBounds(day, loc)
+		if !next.After(start) {
+			continue // A skipped date shares the next day's start.
 		}
-		if !next.Before(end) {
-			break
-		}
-		day = nextDay
-		cur = next
+		next = minTime(next.UTC(), end)
+		out = append(out, BucketWindow{Start: start, End: next})
+		start = next
 	}
 	return out
-}
-
-// localDayStart returns the earliest instant whose local calendar date in loc
-// is at or after the UTC calendar date day. A skipped midnight resolves to the
-// transition instant where day begins; a repeated midnight resolves to its
-// first occurrence; a skipped calendar date resolves to the start of the
-// following date.
-func localDayStart(day time.Time, loc *time.Location) time.Time {
-	if loc == time.UTC {
-		return day
-	}
-	// Walk offset intervals in chronological order so gaps and repeated
-	// midnights resolve to the earliest valid instant. Two days cover all IANA
-	// UTC offsets.
-	for cursor := day.Add(-48 * time.Hour).In(loc); ; {
-		_, offset := cursor.Zone()
-		_, end := cursor.ZoneBounds()
-		candidate := day.Add(-time.Duration(offset) * time.Second).In(loc)
-		if candidate.Before(cursor) {
-			candidate = cursor
-		}
-		if end.IsZero() || candidate.Before(end) || !end.After(cursor) {
-			return candidate
-		}
-		cursor = end
-	}
 }
