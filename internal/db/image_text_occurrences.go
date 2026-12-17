@@ -2,7 +2,10 @@ package db
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const imageTextBackfillKey = "image_text_occurrences_backfill_v2"
@@ -16,7 +19,7 @@ func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	var done int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value!=0`, imageTextBackfillKey).Scan(&done); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value>=2`, imageTextBackfillKey).Scan(&done); err != nil {
 		return err
 	}
 	if done != 0 {
@@ -25,10 +28,10 @@ func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
 		}
 		return tx.Commit()
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,1)`, imageTextBackfillKey); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,2)`, imageTextBackfillKey); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT session_id FROM tool_calls WHERE result_content LIKE '%image%' OR result_content LIKE '%data:%' UNION SELECT session_id FROM tool_result_events WHERE content LIKE '%image%' OR content LIKE '%data:%'`)
+	rows, err := tx.QueryContext(ctx, `SELECT session_id FROM tool_calls WHERE result_content LIKE '%image%' OR result_content LIKE '%data:%' UNION SELECT session_id FROM tool_result_events WHERE content LIKE '%image%' OR content LIKE '%data:%' UNION SELECT session_id FROM messages WHERE role='user' AND content LIKE '%![image](%'`)
 	if err != nil {
 		return err
 	}
@@ -52,7 +55,10 @@ func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
 
 // refreshImageTextOccurrencesTx records image locations after the final tool-result projection.
 func refreshImageTextOccurrencesTx(tx transactionQueries, sessionID string) error {
-	return refreshImageTextOccurrencesWhereTx(tx, sessionID, "", "")
+	if err := refreshImageTextOccurrencesWhereTx(tx, sessionID, "", ""); err != nil {
+		return err
+	}
+	return refreshPromptImageOccurrencesTx(tx, sessionID, nil, true)
 }
 
 func refreshMessageDiffImageTextTx(tx transactionQueries, sessionID string, plan messageDiffPlan, useDiff bool) error {
@@ -68,6 +74,9 @@ func refreshMessageDiffImageTextTx(tx transactionQueries, sessionID string, plan
 
 // refreshIncrementalImageTextOccurrencesTx refreshes only changed tool results.
 func refreshIncrementalImageTextOccurrencesTx(tx transactionQueries, sessionID string, msgs []Message, updated []string) error {
+	if err := refreshPromptImageOccurrencesTx(tx, sessionID, msgs, false); err != nil {
+		return err
+	}
 	// No matching rows: remove occurrences whose source row disappeared.
 	if err := refreshImageTextOccurrencesWhereTx(tx, sessionID, " AND 0", " AND 0"); err != nil {
 		return err
@@ -170,4 +179,68 @@ func (db *DB) CopyImageTextWithOccurrencesFrom(ctx context.Context, sourcePath s
 		return err
 	}
 	return db.BackfillImageTextOccurrences(ctx)
+}
+
+// refreshPromptImageOccurrencesTx replaces prompt image locations after message writes.
+func refreshPromptImageOccurrencesTx(tx transactionQueries, sessionID string, msgs []Message, full bool) error {
+	var enabled int
+	if err := tx.QueryRow(`SELECT count(*) FROM stats WHERE key=? AND value!=0`, imageTextBackfillKey).Scan(&enabled); err != nil || enabled == 0 {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM image_text_occurrences WHERE session_id=? AND message_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM messages WHERE id=message_id)`, sessionID); err != nil {
+		return err
+	}
+	filter := ""
+	args := []any{sessionID}
+	if !full {
+		if len(msgs) == 0 {
+			return nil
+		}
+		ordinals := make([]int, 0, len(msgs))
+		for _, m := range msgs {
+			ordinals = append(ordinals, m.Ordinal)
+		}
+		encoded, err := json.Marshal(ordinals)
+		if err != nil {
+			return err
+		}
+		filter = " AND ordinal IN (SELECT value FROM json_each(?))"
+		args = append(args, string(encoded))
+	}
+	if _, err := tx.Exec(`DELETE FROM image_text_occurrences WHERE session_id=? AND message_id IN (SELECT id FROM messages WHERE session_id=?`+filter+`)`, append([]any{sessionID}, args...)...); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT id, content FROM messages WHERE session_id=? AND role='user' AND content LIKE '%![image](%'`+filter, args...)
+	if err != nil {
+		return err
+	}
+	type occurrence struct {
+		id    int64
+		image RetainedImage
+	}
+	var found []occurrence
+	for rows.Next() {
+		var id int64
+		var content string
+		if err = rows.Scan(&id, &content); err != nil {
+			break
+		}
+		_, lines := parser.SplitUserImageLines(content)
+		for _, image := range MarkdownAssetImages(lines) {
+			found = append(found, occurrence{id, image})
+		}
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, o := range found {
+		if _, err = tx.Exec(`INSERT INTO image_text_occurrences(session_id,message_id,image_index,image_hash) VALUES(?,?,?,?)`, sessionID, o.id, o.image.Index, o.image.SHA256); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -3474,7 +3474,8 @@ at first. AgentsView checks for new images every minute and retries missing or
 damaged assets and failed extractions with backoff. You can search image text
 from the web palette or the CLI, for example with
 `agentsview session search 'invoice 42' --in tool_result`. Substring and regex
-`tool_result` searches include image text, while other `--in` sources and
+`tool_result` searches include text from tool-result images, and `messages`
+searches include text from prompt screenshots. Other `--in` sources and
 in-session find search only text shown in the transcript. Each new extraction
 goes out on the next incremental push to PostgreSQL and ClickHouse, so
 `pg serve` and `clickhouse serve` return the same matches. Removing the last

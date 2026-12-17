@@ -898,7 +898,7 @@ func readImageAsset(ctx context.Context, ref, dir string, limit int64, expected 
 		return nil, "", errors.New("image asset is not a regular file")
 	}
 	if info.Size() > limit {
-		return nil, "", fmt.Errorf("image asset exceeds %d bytes", limit)
+		return nil, "", fmt.Errorf("image asset exceeds %d bytes: %w", limit, ErrImageTooLarge)
 	}
 	if expected != nil && info.Size() != *expected {
 		return nil, "", errors.New("image asset size mismatch")
@@ -1120,4 +1120,47 @@ func HasSessionPushImageReferences(messages []Message) bool {
 func containsToolImageReference(raw jsontext.Value) bool {
 	var image offloadedImagePlaceholder
 	return json.Unmarshal(raw, &image, json.MatchCaseInsensitiveNames(true)) == nil && image.Type == "agentsview_image" && strings.HasPrefix(image.ImageRef, "asset://")
+}
+
+// ReadPromptImage reads one retained leading prompt attachment.
+func ReadPromptImage(ctx context.Context, content string, index int, assetsDir string, limit int64) ([]byte, error) {
+	_, lines := parser.SplitUserImageLines(content)
+	count := 0
+	var body []byte
+	err := walkMarkdownImages(nil, lines, func(ref string) error {
+		if _, ok := retainedMarkdownImage(ref, count); !ok {
+			return nil
+		}
+		if count != index {
+			count++
+			return nil
+		}
+		count++
+		if strings.HasPrefix(ref, "asset://") {
+			var err error
+			body, _, err = readImageAsset(ctx, ref, assetsDir, limit, nil, nil)
+			return err
+		}
+		raw, err := json.Marshal(ref)
+		if err != nil {
+			return err
+		}
+		var buf bytes.Buffer
+		_, _, _, ok := streamInlineData(raw, &limitedImageWriter{buf: &buf, limit: limit + 1}, true)
+		if !ok {
+			return errors.New("invalid inline image")
+		}
+		if int64(buf.Len()) > limit {
+			return ErrImageTooLarge
+		}
+		body = buf.Bytes()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if body == nil {
+		return nil, fmt.Errorf("prompt image %d missing", index)
+	}
+	return body, nil
 }

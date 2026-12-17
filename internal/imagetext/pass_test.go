@@ -451,3 +451,65 @@ func TestImageTextImageSizeLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestPromptImageTextSearch(t *testing.T) {
+	ctx := t.Context()
+	d := imageTextTestDB(t)
+	dir := t.TempDir()
+	d.SetAssetsDir(dir)
+	first := []byte("\x89PNG\r\n\x1a\nfirst")
+	second := []byte("\x89PNG\r\n\x1a\nsecond")
+	ref, _, err := assets.Put(dir, "image/png", first)
+	require.NoError(t, err)
+	content := fmt.Sprintf("![image](%s)\n![image](data:image/png;base64,%s)\nquestion", ref, base64.StdEncoding.EncodeToString(second))
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "prompt", Project: "demo", Agent: "test", MessageCount: 1}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "prompt", Ordinal: 3, Role: "user", Content: content}}))
+	client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"port 8080 occupied"}]]}`, glmocr.DefaultDeploymentFingerprint)
+	})
+	require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
+	rows, err := d.SessionImageTextRows(ctx, "prompt")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, "message", rows[0].SourceKind)
+	require.Equal(t, 3, rows[0].MessageOrdinal)
+	page, err := d.Search(ctx, db.SearchFilter{Query: "occupied"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	for _, mode := range []string{"", "substring", "regex"} {
+		filter := db.ContentSearchFilter{Pattern: "8080 occupied", Mode: mode, Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true}
+		matches, err := d.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.Len(t, matches.Matches, 1)
+		require.Equal(t, 3, matches.Matches[0].Ordinal)
+		require.Contains(t, matches.Matches[0].Snippet, "occupied")
+		filter.Project = "missing"
+		matches, err = d.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.Empty(t, matches.Matches)
+		filter.Project = ""
+		filter.Sources = []string{"tool_result"}
+		matches, err = d.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.Empty(t, matches.Matches)
+	}
+	for _, mode := range []string{"", "substring", "regex"} {
+		for _, filter := range []db.ContentSearchFilter{{Tool: "Read"}, {FailedOnly: true}} {
+			filter.Pattern, filter.Mode = "8080 occupied", mode
+			matches, err := d.SearchContent(ctx, filter)
+			require.NoError(t, err)
+			require.Empty(t, matches.Matches)
+			filter.Sources = []string{"messages"}
+			_, err = d.SearchContent(ctx, filter)
+			require.Error(t, err)
+		}
+	}
+	matches, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: "occupied", Mode: "fts", Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true})
+	require.NoError(t, err)
+	require.Empty(t, matches.Matches)
+	require.NoError(t, d.ClearImageText(ctx))
+	page, err = d.Search(ctx, db.SearchFilter{Query: "occupied"})
+	require.NoError(t, err)
+	require.Empty(t, page.Results)
+}
