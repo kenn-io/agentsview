@@ -19,15 +19,21 @@ import (
 func TestT3PromptImages(t *testing.T) {
 	const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
 	home := t.TempDir()
-	state := t3test.Write(t, home, t3test.Row{ThreadID: "thread", Driver: "claudeAgent", NativeID: id, Attachments: []string{"good", "missing", "link", "large", "bad"}})
+	state := t3test.Write(t, home,
+		t3test.Row{ThreadID: "thread", Driver: "claudeAgent", NativeID: id, Attachments: []string{"good", "missing", "link", "large", "bad"}},
+		t3test.Row{ThreadID: "opencode-thread", Driver: "opencode", NativeID: id, Attachments: []string{"good"}},
+	)
 	dir := filepath.Join(filepath.Dir(state), "attachments")
 	require.NoError(t, os.Mkdir(dir, 0700))
 	png, err := base64.StdEncoding.DecodeString(testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255}))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "good.png"), png, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "other.png"), png, 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.png"), []byte("not an image"), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), make([]byte, parser.MaxPromptImageBytes+1), 0600))
-	require.NoError(t, os.Symlink(filepath.Join(dir, "good.png"), filepath.Join(dir, "link.png")))
+	large := make([]byte, parser.MaxPromptImageBytes+1)
+	copy(large, png)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), large, 0600))
+	require.NoError(t, os.Symlink("good.png", filepath.Join(dir, "link.png")))
 	line := func(path string) string { return `[Attached image "screenshot.png" is saved at: ` + path + `]` }
 	e := &Engine{db: openTestDB(t), t3StatePath: state, machine: "local"}
 	sess := parser.ParsedSession{ID: id, Agent: parser.AgentClaude, Machine: "local"}
@@ -47,7 +53,7 @@ func TestT3PromptImages(t *testing.T) {
 		{"oversized", filepath.Join(dir, "large.png"), 0, sess, false, true},
 		{"non image", filepath.Join(dir, "bad.png"), 0, sess, false, true},
 		{"remote", filepath.Join(dir, "good.png"), 0, parser.ParsedSession{ID: id, Agent: parser.AgentClaude, Machine: "remote"}, false, true},
-		{"provider", filepath.Join(dir, "good.png"), 0, parser.ParsedSession{ID: id, Agent: parser.AgentOpenCode}, false, true},
+		{"provider", filepath.Join(dir, "good.png"), 0, parser.ParsedSession{ID: "opencode:" + id, Agent: parser.AgentOpenCode}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			text := line(tc.path)
