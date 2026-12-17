@@ -1122,36 +1122,49 @@ func containsToolImageReference(raw jsontext.Value) bool {
 	return json.Unmarshal(raw, &image, json.MatchCaseInsensitiveNames(true)) == nil && image.Type == "agentsview_image" && strings.HasPrefix(image.ImageRef, "asset://")
 }
 
-// ReadPromptImage reads one retained leading prompt attachment.
+// ReadPromptImage reads one retained prompt attachment.
 func ReadPromptImage(ctx context.Context, content string, index int, assetsDir string, limit int64) ([]byte, error) {
-	_, lines := parser.SplitUserImageLines(content)
 	count := 0
-	for line := range strings.SplitSeq(lines, "\n") {
-		if line == "" || line == parser.ImageUnavailable {
-			continue
+	var body []byte
+	found := false
+	err := walkMarkdownImages(nil, content, func(ref string) error {
+		if found {
+			return nil
 		}
-		if count != index {
-			count++
-			continue
+		if _, ok := retainedMarkdownImage(ref, count); !ok {
+			return nil
 		}
-		ref := strings.TrimSuffix(strings.TrimPrefix(line, "![image]("), ")")
-		if strings.HasPrefix(ref, "asset://") {
-			body, _, err := readImageAsset(ctx, ref, assetsDir, limit, nil, nil)
-			return body, err
+		if count == index {
+			found = true
+			var err error
+			body, err = readPromptImageRef(ctx, ref, assetsDir, limit)
+			return err
 		}
-		raw, err := json.Marshal(ref)
-		if err != nil {
-			return nil, err
-		}
-		var buf bytes.Buffer
-		_, _, _, ok := streamInlineData(raw, &limitedImageWriter{buf: &buf, limit: limit + 1}, true)
-		if !ok {
-			return nil, errors.New("invalid inline image")
-		}
-		if int64(buf.Len()) > limit {
-			return nil, ErrImageTooLarge
-		}
-		return buf.Bytes(), nil
+		count++
+		return nil
+	})
+	if err != nil || found {
+		return body, err
 	}
 	return nil, fmt.Errorf("prompt image %d missing", index)
+}
+
+func readPromptImageRef(ctx context.Context, ref, assetsDir string, limit int64) ([]byte, error) {
+	if strings.HasPrefix(ref, "asset://") {
+		body, _, err := readImageAsset(ctx, ref, assetsDir, limit, nil, nil)
+		return body, err
+	}
+	raw, err := json.Marshal(ref)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	_, _, _, ok := streamInlineData(raw, &limitedImageWriter{buf: &buf, limit: limit + 1}, true)
+	if !ok {
+		return nil, errors.New("invalid inline image")
+	}
+	if int64(buf.Len()) > limit {
+		return nil, ErrImageTooLarge
+	}
+	return buf.Bytes(), nil
 }

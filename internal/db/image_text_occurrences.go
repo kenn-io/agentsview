@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 const imageTextBackfillKey = "image_text_occurrences_backfill_v2"
@@ -226,8 +224,7 @@ func refreshPromptImageOccurrencesTx(tx transactionQueries, sessionID string, ms
 		if err = rows.Scan(&id, &content); err != nil {
 			break
 		}
-		_, lines := parser.SplitUserImageLines(content)
-		for _, image := range MarkdownAssetImages(lines) {
+		for _, image := range MarkdownAssetImages(content) {
 			found = append(found, occurrence{id, image})
 		}
 	}

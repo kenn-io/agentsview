@@ -821,8 +821,34 @@ func TestPromptImageTextOnlyIndexesAttachments(t *testing.T) {
 	require.Len(t, pending, 1)
 	sources, err := d.ImageTextSources(ctx, pending[0], 0, 10)
 	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	require.Equal(t, image+"\nquestion", sources[0].Content)
+	require.Len(t, sources, 2)
+	require.Equal(t, "text\n"+image, sources[0].Content)
 	_, err = ReadPromptImage(ctx, sources[0].Content, 0, "", 1)
 	require.ErrorIs(t, err, ErrImageTooLarge)
+}
+
+func TestPromptImagesAfterText(t *testing.T) {
+	ctx := t.Context()
+	first := []byte("\x89PNG\r\n\x1a\nfirst")
+	second := []byte("\x89PNG\r\n\x1a\nsecond")
+	image := func(b []byte) string {
+		return "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString(b) + ")"
+	}
+	content := "Hello\n![remote](https://example.com/image.png)\n" + image(first) + "\n```\n" + image([]byte("ignored")) + "\n```\n" + image(second)
+	t.Run("index", func(t *testing.T) {
+		d := testDB(t)
+		require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+		insertSession(t, d, "prompt-after-text", "demo")
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "prompt-after-text", Role: "user", Content: content}}))
+		pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
+		require.NoError(t, err)
+		require.Len(t, pending, 2)
+	})
+	t.Run("read", func(t *testing.T) {
+		for i, want := range [][]byte{first, second} {
+			got, err := ReadPromptImage(ctx, content, i, "", 1024)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		}
+	})
 }
