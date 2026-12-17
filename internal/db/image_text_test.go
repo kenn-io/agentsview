@@ -555,8 +555,6 @@ func TestMirrorImageTextDataVersion(t *testing.T) {
 	}{{169, false, 169}, {169, true, ImageTextDataVersion}, {172, true, ImageTextDataVersion}, {174, true, 174}, {203, false, 203}, {204, false, 204}, {207, false, 206}} {
 		require.Equal(t, tc.want, MirrorDataVersion(tc.version, tc.hasText))
 	}
-	require.Equal(t, 233, MirrorImageRowsDataVersion(232, []ImageTextRow{{SourceKind: "message"}}))
-	require.Equal(t, 232, MirrorImageRowsDataVersion(232, []ImageTextRow{{SourceKind: "tool_call"}}))
 }
 
 func TestImageTextAppendKeepsUntouchedOccurrences(t *testing.T) {

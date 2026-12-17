@@ -311,47 +311,29 @@ func TestImageTextPassReadsImagesFromOneResult(t *testing.T) {
 }
 
 func TestImageTextFallsBackToReadableCopy(t *testing.T) {
-	for _, kind := range []string{"missing tool asset", "oversized prompt asset"} {
-		t.Run(kind, func(t *testing.T) {
-			ctx := t.Context()
-			d := imageTextTestDB(t)
-			dir := t.TempDir()
-			d.SetAssetsDir(dir)
-			png := []byte("\x89PNG\r\n\x1a\nimage")
-			ref, _, err := assets.Put(dir, "image/png", png)
-			require.NoError(t, err)
-			path := filepath.Join(dir, strings.TrimPrefix(ref, "asset://"))
-			first := db.Message{SessionID: "same", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: fmt.Sprintf(`[{"type":"agentsview_image","version":1,"image_ref":%q,"media_type":"image/png","byte_size":%d}]`, ref, len(png))}}}
-			if kind == "oversized prompt asset" {
-				file, err := os.OpenFile(path, os.O_WRONLY, 0)
-				require.NoError(t, err)
-				require.NoError(t, file.Truncate(glmocr.MaxDocumentBytes+1))
-				require.NoError(t, file.Close())
-				first = db.Message{SessionID: "same", Ordinal: 0, Role: "user", Content: fmt.Sprintf("![image](%s)\nquestion", ref)}
-			} else {
-				require.NoError(t, os.Remove(path))
-			}
-			inline := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(png))
-			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "same", Project: "demo", Agent: "test", MessageCount: 2}))
-			require.NoError(t, d.InsertMessages(ctx, []db.Message{first, {SessionID: "same", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: inline}}}}))
-			if kind == "oversized prompt asset" {
-				require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-				hash := db.MarkdownAssetImages(first.Content)[0].SHA256
-				sources, err := d.ImageTextSources(ctx, hash, 0, 2)
-				require.NoError(t, err)
-				require.Len(t, sources, 2)
-				require.NotZero(t, sources[0].MessageID)
-			}
-			requests := 0
-			client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
-				requests++
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"invoice"}]]}`, glmocr.DefaultDeploymentFingerprint)
-			})
-			require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
-			require.Equal(t, 1, requests)
-		})
-	}
+	ctx := t.Context()
+	d := imageTextTestDB(t)
+	assetDir := t.TempDir()
+	d.SetAssetsDir(assetDir)
+	png := []byte("\x89PNG\r\n\x1a\nimage")
+	ref, _, err := assets.Put(assetDir, "image/png", png)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(assetDir, strings.TrimPrefix(ref, "asset://"))))
+	offloaded := fmt.Sprintf(`[{"type":"agentsview_image","version":1,"image_ref":%q,"media_type":"image/png","byte_size":%d}]`, ref, len(png))
+	inline := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(png))
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "same", Project: "demo", Agent: "test", MessageCount: 2}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
+		{SessionID: "same", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: offloaded}}},
+		{SessionID: "same", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: inline}}},
+	}))
+	requests := 0
+	client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"invoice"}]]}`, glmocr.DefaultDeploymentFingerprint)
+	})
+	require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
+	require.Equal(t, 1, requests)
 }
 
 func TestImageTextCachesEmptyNormalizedOutput(t *testing.T) {
@@ -490,5 +472,4 @@ func TestPromptImageTextSearch(t *testing.T) {
 	rows, err := d.SessionImageTextRows(ctx, "prompt")
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
-
 }

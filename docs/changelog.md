@@ -9,10 +9,6 @@ The latest release is
 
 ## Unreleased
 
-**Added**
-
-- Find text inside pasted prompt screenshots with image text search.
-
 **Bug fixes**
 
 - Semantic search no longer polls a loopback embeddings server that is not

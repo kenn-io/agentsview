@@ -898,7 +898,7 @@ func readImageAsset(ctx context.Context, ref, dir string, limit int64, expected 
 		return nil, "", errors.New("image asset is not a regular file")
 	}
 	if info.Size() > limit {
-		return nil, "", fmt.Errorf("image asset exceeds %d bytes: %w", limit, ErrImageTooLarge)
+		return nil, "", fmt.Errorf("image asset exceeds %d bytes", limit)
 	}
 	if expected != nil && info.Size() != *expected {
 		return nil, "", errors.New("image asset size mismatch")
@@ -1126,7 +1126,7 @@ func containsToolImageReference(raw jsontext.Value) bool {
 func ReadPromptImage(ctx context.Context, content string, index int, assetsDir string, limit int64) ([]byte, error) {
 	_, lines := parser.SplitUserImageLines(content)
 	count := 0
-	for _, line := range strings.Split(lines, "\n") {
+	for line := range strings.SplitSeq(lines, "\n") {
 		if line == "" || line == parser.ImageUnavailable {
 			continue
 		}

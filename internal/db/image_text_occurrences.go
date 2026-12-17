@@ -214,6 +214,7 @@ func refreshPromptImageOccurrencesTx(tx transactionQueries, sessionID string, ms
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	type occurrence struct {
 		id    int64
 		image RetainedImage
@@ -233,7 +234,6 @@ func refreshPromptImageOccurrencesTx(tx transactionQueries, sessionID string, ms
 	if err == nil {
 		err = rows.Err()
 	}
-	_ = rows.Close()
 	if err != nil {
 		return err
 	}

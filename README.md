@@ -313,7 +313,6 @@ agentsview report stats --include-git-outcomes
   filters in the command palette and optional CJK character and phrase search
   for Chinese, Japanese, and Korean text in SQLite, including Chinese word
   segmentation through `simple`/cppjieba
-- **Image text search** (opt-in) finds text in prompt screenshots and tool-result images. See [image text search](https://agentsview.io/docs/commands/#search-text-in-images).
 - **Semantic search** (opt-in) -- search by meaning using local embeddings by
   default. Choose Settings → Search by meaning → Turn on or run
   `agentsview index embeddings build` to set it up. Agents use keyword search
