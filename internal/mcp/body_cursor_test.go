@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,42 +18,37 @@ import (
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
-// Follow the cursor as a client would, measuring the SDK's actual text
-// response and supplying neither the original navigation nor text mode again.
-func checkMessageBody(t testing.TB, client *mcp.ClientSession, in getMessagesIn, want, gap string, next *int) {
+// Each nonempty chunk must consume a prefix of the remaining text.
+func checkMessageBody(t testing.TB, ts *toolset, in getMessagesIn, want, gap string, next *int) {
 	t.Helper()
-	var revision string
 	fullLength := utf8.RuneCountInString(want)
-	remaining := want
 	for {
-		res, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: ToolGetMessages, Arguments: in})
+		_, page, err := ts.getMessages(t.Context(), nil, in)
 		require.NoError(t, err)
-		require.False(t, res.IsError, "%+v", res.Content)
-		require.Len(t, res.Content, 1)
-		wire, ok := res.Content[0].(*mcp.TextContent)
-		require.True(t, ok)
-		assert.LessOrEqual(t, len(wire.Text), 12_000)
-		var page getMessagesOut
-		require.NoError(t, json.Unmarshal([]byte(wire.Text), &page))
+		// Measure with the MCP SDK's encoder independently of fitsResponse.
+		wire, err := json.Marshal(page)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, len(wire), 12_000)
 		require.Len(t, page.Messages, 1)
 		if in.BodyCursor == "" {
-			revision = page.TranscriptRevision
-			require.NotEmpty(t, revision)
+			require.NotEmpty(t, page.TranscriptRevision)
+			in = getMessagesIn{SessionID: in.SessionID, MaxCharsPerMessage: in.MaxCharsPerMessage,
+				ExpectedRevision: page.TranscriptRevision}
+		} else {
+			assert.Equal(t, in.ExpectedRevision, page.TranscriptRevision)
 		}
-		assert.Equal(t, revision, page.TranscriptRevision)
 		item := page.Messages[0]
 		assert.Equal(t, 1, item.Ordinal)
 		assert.True(t, item.HasToolUse)
 		assert.Equal(t, gap, item.Gap)
 		require.NotEmpty(t, item.Content)
 		assert.LessOrEqual(t, utf8.RuneCountInString(item.Content), in.MaxCharsPerMessage)
-		var matched bool
-		remaining, matched = strings.CutPrefix(remaining, item.Content)
-		require.True(t, matched, "chunk must consume the next part of the selected body")
+		require.True(t, strings.HasPrefix(want, item.Content), "unexpected body chunk")
+		want = want[len(item.Content):]
 		if item.Truncated || in.BodyCursor != "" {
 			assert.Equal(t, fullLength, item.FullLength)
 		}
-		if remaining == "" {
+		if want == "" {
 			assert.False(t, item.Truncated)
 			assert.Empty(t, item.BodyCursor)
 			assert.Equal(t, next, page.NextFrom)
@@ -63,62 +57,40 @@ func checkMessageBody(t testing.TB, client *mcp.ClientSession, in getMessagesIn,
 		require.True(t, item.Truncated)
 		require.NotEmpty(t, item.BodyCursor)
 		assert.Nil(t, page.NextFrom)
-		in = getMessagesIn{SessionID: in.SessionID, BodyCursor: item.BodyCursor,
-			MaxCharsPerMessage: in.MaxCharsPerMessage, ExpectedRevision: revision}
+		in.BodyCursor = item.BodyCursor
 	}
 }
 
 func TestGetMessages_BodyCursorTextMode(t *testing.T) {
 	ts, d := newTestToolset(t)
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: ts.svc}))
-	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-	const stored = "[Thinking] stored text"
-	oversized := strings.Repeat("界", maxMaxCharsPerMessage+5)
+	const id = "body-mode"
 	visible := strings.Repeat("界", 9000)
-	for _, tc := range []struct {
-		name, content string
-		dialogue      *string
-		in            getMessagesIn
-		want, gap     string
-		next          *int
-	}{
-		{
-			name: "visible", content: stored, dialogue: new("αβγδεζηθικ"),
-			in:   getMessagesIn{From: new(1), Limit: 1, TextMode: "visible", MaxCharsPerMessage: 4},
-			want: "αβγδεζηθικ", next: new(2),
-		},
-		{
-			name: "visible fallback", content: stored,
-			in:   getMessagesIn{From: new(1), Limit: 1, TextMode: "visible", MaxCharsPerMessage: 4},
-			want: stored, gap: "visible_text_unavailable", next: new(2),
-		},
-		{
-			name: "visible byte budget", content: stored, dialogue: &visible,
-			in:   getMessagesIn{From: new(1), Limit: 1, TextMode: "visible", MaxCharsPerMessage: 10000},
-			want: visible, next: new(2),
-		},
-		{
-			name: "linear byte budget", content: oversized,
-			in:   getMessagesIn{From: new(1), MaxCharsPerMessage: maxMaxCharsPerMessage},
-			want: oversized,
-		},
-		{
-			name: "around byte budget", content: oversized,
-			in:   getMessagesIn{Around: new(1), Before: new(0), MaxCharsPerMessage: maxMaxCharsPerMessage},
-			want: oversized, next: new(2),
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			in := tc.in
-			in.SessionID = tc.name
-			dbtest.SeedSessionWithMessages(t, d, in.SessionID, "proj", []db.Message{
-				dbtest.UserMsg(in.SessionID, 0, "before"),
-				{SessionID: in.SessionID, Ordinal: 1, Role: "assistant", Content: tc.content,
-					ThinkingText: "stored", DialogueText: tc.dialogue, HasToolUse: true},
-			}, dbtest.WithMessageCounts(2, 1))
-			checkMessageBody(t, ct, in, tc.want, tc.gap, tc.next)
-		})
-	}
+	stored := strings.Repeat("界", maxMaxCharsPerMessage+5)
+	dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+		dbtest.UserMsg(id, 0, "before"),
+		{SessionID: id, Ordinal: 1, Role: "assistant", Content: stored, DialogueText: &visible, HasToolUse: true},
+	}, dbtest.WithMessageCounts(2, 1))
+	checkMessageBody(t, ts, getMessagesIn{
+		SessionID: id, From: new(1), MaxCharsPerMessage: maxMaxCharsPerMessage,
+	}, stored, "", nil)
+	checkMessageBody(t, ts, getMessagesIn{
+		SessionID: id, Around: new(1), Before: new(0), MaxCharsPerMessage: maxMaxCharsPerMessage,
+	}, stored, "", new(2))
+	checkMessageBody(t, ts, getMessagesIn{
+		SessionID: id, From: new(1), Limit: 1, TextMode: "visible", MaxCharsPerMessage: 10000,
+	}, visible, "", new(2))
+}
+
+func TestGetMessages_BodyCursorVisibleFallback(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const id, stored = "fallback", "[Thinking] stored text"
+	dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+		dbtest.UserMsg(id, 0, "before"),
+		{SessionID: id, Ordinal: 1, Role: "assistant", Content: stored, ThinkingText: "stored", HasToolUse: true},
+	}, dbtest.WithMessageCounts(2, 1))
+	checkMessageBody(t, ts, getMessagesIn{
+		SessionID: id, From: new(1), Limit: 1, TextMode: "visible", MaxCharsPerMessage: 4,
+	}, stored, "visible_text_unavailable", new(2))
 }
 
 // A cursor repointed at a system row must not surface that

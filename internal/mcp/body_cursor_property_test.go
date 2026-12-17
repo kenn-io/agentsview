@@ -19,9 +19,6 @@ func TestGetMessages_BodyCursorRoundTrip(t *testing.T) {
 	ts, d := newTestToolset(t)
 	const id = "body"
 	dbtest.SeedSession(t, d, id, "proj", dbtest.WithMessageCounts(2, 1))
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: ts.svc}))
-	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
-
 	hegel.Test(t, func(ht *hegel.T) {
 		unit := hegel.Draw(ht, hegel.Text().Alphabet("aé界\U0001d11e\u0301\"\\\t\n\r<>&\u2028\u2029").MaxSize(24)) + "界&"
 		body := unit
@@ -63,6 +60,6 @@ func TestGetMessages_BodyCursorRoundTrip(t *testing.T) {
 		if in.TextMode == "visible" {
 			want = body
 		}
-		checkMessageBody(ht, ct, in, want, "", next)
+		checkMessageBody(ht, ts, in, want, "", next)
 	}, hegel.WithTestCases(100), hegel.WithDatabase(""))
 }

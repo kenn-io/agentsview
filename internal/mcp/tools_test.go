@@ -788,47 +788,35 @@ func TestGetMessages_TextMode(t *testing.T) {
 
 func TestGetMessages_BodyCursorContinuesUnicodeMessage(t *testing.T) {
 	ts, d := newTestToolset(t)
-	dbtest.SeedSession(t, d, "body", "proj", func(s *db.Session) {
-		s.MessageCount = 2
-		s.UserMessageCount = 2
-	})
-	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+	dbtest.SeedSessionWithMessages(t, d, "body", "proj", []db.Message{
 		dbtest.UserMsg("body", 0, "αβγδεζηθικ"),
 		dbtest.UserMsg("body", 1, "next message"),
-	}))
-
-	_, first, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+	}, dbtest.WithMessageCounts(2, 2))
+	_, page, err := ts.getMessages(t.Context(), nil, getMessagesIn{
 		SessionID: "body", Limit: 2, MaxCharsPerMessage: 4,
 	})
 	require.NoError(t, err)
-	require.Len(t, first.Messages, 2)
-	assert.Equal(t, "αβγδ", first.Messages[0].Content)
-	assert.Equal(t, 10, first.Messages[0].FullLength)
-	require.NotEmpty(t, first.Messages[0].BodyCursor)
-	require.NotEmpty(t, first.TranscriptRevision)
-	assert.Nil(t, first.NextFrom, "body continuation must finish before message pagination advances")
-
-	_, second, err := ts.getMessages(t.Context(), nil, getMessagesIn{
-		SessionID: "body", BodyCursor: first.Messages[0].BodyCursor,
-		MaxCharsPerMessage: 4,
-	})
-	require.NoError(t, err)
-	require.Len(t, second.Messages, 1)
-	assert.Equal(t, "εζηθ", second.Messages[0].Content)
-	require.NotEmpty(t, second.Messages[0].BodyCursor)
-	assert.Equal(t, first.TranscriptRevision, second.TranscriptRevision)
-
-	_, third, err := ts.getMessages(t.Context(), nil, getMessagesIn{
-		SessionID: "body", BodyCursor: second.Messages[0].BodyCursor,
-		MaxCharsPerMessage: 4,
-	})
-	require.NoError(t, err)
-	require.Len(t, third.Messages, 1)
-	assert.Equal(t, "ικ", third.Messages[0].Content)
-	assert.False(t, third.Messages[0].Truncated)
-	assert.Empty(t, third.Messages[0].BodyCursor)
-	require.NotNil(t, third.NextFrom)
-	assert.Equal(t, 2, *third.NextFrom)
+	require.Len(t, page.Messages, 2)
+	assert.Equal(t, "αβγδ", page.Messages[0].Content)
+	assert.Equal(t, 10, page.Messages[0].FullLength)
+	revision := page.TranscriptRevision
+	require.NotEmpty(t, revision)
+	for _, chunk := range []string{"εζηθ", "ικ"} {
+		assert.Nil(t, page.NextFrom)
+		cursor := page.Messages[0].BodyCursor
+		require.NotEmpty(t, cursor)
+		_, page, err = ts.getMessages(t.Context(), nil, getMessagesIn{
+			SessionID: "body", BodyCursor: cursor, MaxCharsPerMessage: 4,
+		})
+		require.NoError(t, err)
+		require.Len(t, page.Messages, 1)
+		assert.Equal(t, revision, page.TranscriptRevision)
+		assert.Equal(t, chunk, page.Messages[0].Content)
+	}
+	assert.False(t, page.Messages[0].Truncated)
+	assert.Empty(t, page.Messages[0].BodyCursor)
+	// Resume after both scanned messages, even though we followed the first.
+	assert.Equal(t, new(2), page.NextFrom)
 }
 
 func TestGetMessages_BodyCursorRejectsChangedTranscript(t *testing.T) {
