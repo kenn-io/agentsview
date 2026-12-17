@@ -170,9 +170,11 @@ Pass `--api kit` for a Kit embedding server; the default is `--api openai`. Pass
 `--reset-recipe` to clear the saved `query_prefix`, `document_prefix`, and
 `input_suffix` before the model's defaults apply, even when the model stays the
 same. A default fills only a setting that is not set. `nomic-embed-text`,
-`nomic-embed-text:latest`, `nomic-embed-text:v1.5`, `nomic-embed-text-v1.5`, and
-`nomic-ai/nomic-embed-text-v1.5` get Nomic's prefixes, and on a model change its
-input limits. `gemini-embedding-2` and `gemini-embedding-2-preview` get
+`nomic-embed-text:latest`, `nomic-embed-text:v1.5`, `nomic-embed-text-v1.5`,
+`nomic-ai/nomic-embed-text-v1.5`, and `nomic-ai/nomic-embed-text-v1.5-GGUF:F16`
+get Nomic's prefixes, and on a model change its input limits.
+`maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M` gets `query: ` and `passage: `.
+`gemini-embedding-2` and `gemini-embedding-2-preview` get
 `task: search result | query: ` and `title: none | text: `.
 
 To use Kit's local server while Ollama stays running, add a named server:
