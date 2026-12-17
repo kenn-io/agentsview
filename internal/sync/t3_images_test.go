@@ -61,6 +61,20 @@ func TestT3PromptImages(t *testing.T) {
 			assert.Equal(t, tc.wantLine, strings.Contains(messages[0].Content, text))
 		})
 	}
+	t.Run("quoted name and dialogue", func(t *testing.T) {
+		pathLine := `[Attached image "diagram "draft".png" is saved at: ` + filepath.Join(dir, "good.png") + `]`
+		dialogue := "Look\n\n" + pathLine
+		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: dialogue, DialogueText: &dialogue}}
+		e.captureT3Images(t.Context(), sess, messages)
+		assert.Equal(t, "Look", *messages[0].DialogueText)
+		assert.True(t, strings.HasSuffix(messages[0].Content, "\n\nLook"))
+	})
+	t.Run("system message", func(t *testing.T) {
+		content := line(filepath.Join(dir, "good.png"))
+		messages := []parser.ParsedMessage{{Role: parser.RoleUser, IsSystem: true, Content: content}}
+		e.captureT3Images(t.Context(), sess, messages)
+		assert.Equal(t, content, messages[0].Content)
+	})
 	t.Run("inline copy suppresses path", func(t *testing.T) {
 		content := line(filepath.Join(dir, "good.png"))
 		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: "![image](asset://existing.png)\n\n" + content, Images: []parser.MessageImage{{Reference: "asset://existing.png", Body: []byte("different")}}}}
@@ -115,4 +129,42 @@ func TestT3PromptImages(t *testing.T) {
 		assert.Contains(t, msgs[1], "asset://")
 		assert.NotContains(t, msgs[1], "is saved at")
 	})
+}
+
+func TestT3PromptImagesSurviveResync(t *testing.T) {
+	for _, removeState := range []bool{false, true} {
+		t.Run(map[bool]string{false: "attachment removed", true: "state removed"}[removeState], func(t *testing.T) {
+			const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
+			home := t.TempDir()
+			state := t3test.Write(t, home, t3test.Row{ThreadID: "thread", Driver: "claudeAgent", NativeID: id, Attachments: []string{"good"}})
+			dir := filepath.Join(filepath.Dir(state), "attachments")
+			require.NoError(t, os.Mkdir(dir, 0700))
+			png, err := base64.StdEncoding.DecodeString(testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255}))
+			require.NoError(t, err)
+			image := filepath.Join(dir, "good.png")
+			require.NoError(t, os.WriteFile(image, png, 0600))
+			root := t.TempDir()
+			project := filepath.Join(root, "project")
+			require.NoError(t, os.Mkdir(project, 0700))
+			body, err := json.Marshal(map[string]any{"type": "user", "uuid": "71c64df8-0076-4a64-baab-df009db08a11", "timestamp": "2026-01-07T12:00:00Z", "message": map[string]any{"content": "Look\n\n[Attached image \"screenshot.png\" is saved at: " + image + "]"}})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), append(body, '\n'), 0600))
+			d := openTestDB(t)
+			d.SetAssetsDir(t.TempDir())
+			engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+			t.Cleanup(engine.Close)
+			engine.t3StatePath = state
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+			before := messageContents(t, d, id)
+			require.Len(t, before, 1)
+			require.Contains(t, before[0], "asset://")
+			require.NoError(t, os.Remove(image))
+			if removeState {
+				require.NoError(t, os.Remove(state))
+			}
+			require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
+			after := messageContents(t, d, id)
+			assert.Equal(t, before, after)
+		})
+	}
 }

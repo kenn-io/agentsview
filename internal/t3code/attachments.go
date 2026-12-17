@@ -40,7 +40,7 @@ func SessionAttachmentIDs(ctx context.Context, statePath, sessionID string, agen
 	if err != nil || count != 2 {
 		return ids, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT pt.payload_json, m.payload_json FROM orchestration_v2_projection_provider_threads pt JOIN orchestration_v2_projection_messages m ON m.thread_id = pt.thread_id WHERE json_valid(pt.payload_json) AND lower(json_extract(pt.payload_json, '$.nativeThreadRef.nativeId')) = lower(?)`, raw)
+	rows, err := db.QueryContext(ctx, `SELECT pt.payload_json, m.payload_json FROM orchestration_v2_projection_provider_threads pt JOIN orchestration_v2_projection_messages m ON m.thread_id = pt.thread_id WHERE json_valid(pt.payload_json) AND (lower(json_extract(pt.payload_json, '$.nativeThreadRef.nativeId')) = lower(?) OR instr(lower(?), lower(json_extract(pt.payload_json, '$.nativeThreadRef.nativeId')) || '-') = 1)`, raw, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func SessionAttachmentIDs(ctx context.Context, statePath, sessionID string, agen
 		native := gjson.Get(thread, "nativeThreadRef.nativeId").String()
 		driver := gjson.Get(thread, "nativeThreadRef.driver").String()
 		mapped, ok := parser.T3SessionID(ctx, driver, native)
-		if !ok || !strings.EqualFold(mapped, sessionID) {
+		if !ok || !(strings.EqualFold(mapped, sessionID) || strings.HasPrefix(strings.ToLower(sessionID), strings.ToLower(mapped)+"-")) {
 			continue
 		}
 		gjson.Get(message, "attachments").ForEach(func(_, attachment gjson.Result) bool {

@@ -24,7 +24,7 @@ func TestSessionAttachmentIDs(t *testing.T) {
 		agent    parser.AgentType
 		id, want string
 	}{
-		{parser.AgentClaude, native, "claude"}, {parser.AgentCodex, "codex:" + native, "codex"}, {parser.AgentAntigravityCLI, "antigravity-cli:" + native, "agy"},
+		{parser.AgentClaude, native, "claude"}, {parser.AgentClaude, native + "-91c64df8-0076-4a64-baab-df009db08a11", "claude"}, {parser.AgentCodex, "codex:" + native, "codex"}, {parser.AgentAntigravityCLI, "antigravity-cli:" + native, "agy"},
 	} {
 		got, err := t3code.SessionAttachmentIDs(t.Context(), path, tc.id, tc.agent)
 		require.NoError(t, err)
