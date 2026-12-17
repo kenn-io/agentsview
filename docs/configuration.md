@@ -1381,7 +1381,7 @@ single `--gemini-dir` profile containing `antigravity-acp` or
 `antigravity-cli`) can be added directly to `agents.antigravity-cli.dirs` or
 `ANTIGRAVITY_CLI_DIR`.
 
-AgentsView also reads T3 Code's state database (`~/.t3/userdata/statev2.sqlite`, or under `$T3CODE_HOME`) for delegation links, so runs T3's delegate tool started appear under their parent session. Under `--no-sync`, T3 links are written only by a manual sync.
+AgentsView also reads T3 Code's state database (`~/.t3/userdata/statev2.sqlite`, or under `$T3CODE_HOME`) for delegation links, so runs T3's delegate tool started appear under their parent session. Under `--no-sync`, T3 links are written only by a manual sync. For local Claude, Codex, and Antigravity CLI sessions, sync also stores prompt screenshots referenced by T3 attachment lines when the file is in T3's attachments directory and belongs to the session's thread. Missing or refused files remain as text; already embedded images are not duplicated.
 
 **Antigravity CLI transcript sources.** Antigravity CLI has used both SQLite
 databases and AES-encrypted `.pb` files. AgentsView reads whichever source is

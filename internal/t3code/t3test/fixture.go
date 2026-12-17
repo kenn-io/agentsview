@@ -19,6 +19,8 @@ type Row struct {
 	NullOrdinal bool
 	UpdatedAt   string
 	NativeID    string
+	Driver      string
+	Attachments []string
 	NoNativeID  bool
 }
 
@@ -39,12 +41,15 @@ func Write(tb testing.TB, home string, rows ...Row) string {
 		payload_json TEXT NOT NULL
 	);
 	CREATE INDEX orchestration_v2_projection_provider_threads_thread_idx
-		ON orchestration_v2_projection_provider_threads(thread_id)`)
+		ON orchestration_v2_projection_provider_threads(thread_id);
+	CREATE TABLE orchestration_v2_projection_messages (thread_id TEXT, payload_json TEXT NOT NULL)`)
 	require.NoError(tb, err)
 	for i, r := range rows {
 		id, err := json.Marshal(r.NativeID)
 		require.NoError(tb, err)
-		payload := `{"nativeThreadRef":{"nativeId":` + string(id) + `}}`
+		driver, err := json.Marshal(r.Driver)
+		require.NoError(tb, err)
+		payload := `{"nativeThreadRef":{"driver":` + string(driver) + `,"nativeId":` + string(id) + `}}`
 		if r.NoNativeID {
 			payload = `{}`
 		}
@@ -56,6 +61,14 @@ func Write(tb testing.TB, home string, rows ...Row) string {
 			`INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,?,?,?,?)`,
 			"pt-"+string(rune('a'+i)), r.ThreadID, ordinal, r.UpdatedAt, payload,
 		)
+		require.NoError(tb, err)
+		attachments := make([]map[string]string, 0, len(r.Attachments))
+		for _, id := range r.Attachments {
+			attachments = append(attachments, map[string]string{"id": id})
+		}
+		message, err := json.Marshal(map[string]any{"attachments": attachments})
+		require.NoError(tb, err)
+		_, err = db.ExecContext(tb.Context(), `INSERT INTO orchestration_v2_projection_messages VALUES (?, ?)`, r.ThreadID, string(message))
 		require.NoError(tb, err)
 	}
 	return path

@@ -397,6 +397,7 @@ type Engine struct {
 	// stagedCodexDir is the scratch directory for staged Codex parses.
 	stagedCodexDir   string
 	toolResultImages config.ToolResultImages
+	t3StatePath      string
 	cwdFilter        cwdPrefixFilter
 	// scanProtectedPaths, homeDir, and goos gate passive probing of macOS
 	// TCC-protected locations. homeDir is empty when the home directory
@@ -856,6 +857,7 @@ func NewEngine(ctx context.Context,
 		stagedCodexMin:          stagedCodexMinBytes(cfg.StagedCodexParseMinBytes),
 		stagedCodexDir:          stagedCodexDir,
 		toolResultImages:        toolResultImages,
+		t3StatePath:             config.T3StateDBPath(),
 		cwdFilter:               newCwdPrefixFilter(cfg.IncludeCwdPrefixes),
 		scanProtectedPaths:      cfg.ScanProtectedPaths,
 		homeDir:                 userHomeDirOrEmpty(),
@@ -13002,6 +13004,7 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	touchObserver *batchTouchObserver,
 	recordAnomalies bool,
 ) (preparedSessionWrite, sessionWriteVerdict, error) {
+	e.captureT3Images(ctx, pw.sess, pw.msgs)
 	candidate, err := ingest.PrepareCandidate(ctx, parser.ParseResult{
 		Session: pw.sess, Messages: pw.msgs, UsageEvents: pw.usageEvents,
 	}, ingest.ContentOptions{

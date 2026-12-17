@@ -42,6 +42,7 @@ func (e *Engine) writeIncremental(ctx context.Context,
 		return nil
 	}
 
+	e.captureT3Images(ctx, parser.ParsedSession{ID: inc.sessionID, Agent: inc.agent, Machine: inc.machine}, inc.msgs)
 	dbMsgs, err := toDBMessagesContext(
 		ctx,
 		pendingWrite{

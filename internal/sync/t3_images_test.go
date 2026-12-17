@@ -1,0 +1,118 @@
+package sync
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"image/color"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/t3code/t3test"
+	"go.kenn.io/agentsview/internal/testjsonl"
+)
+
+func TestT3PromptImages(t *testing.T) {
+	const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
+	home := t.TempDir()
+	state := t3test.Write(t, home, t3test.Row{ThreadID: "thread", Driver: "claudeAgent", NativeID: id, Attachments: []string{"good", "missing", "link", "large", "bad"}})
+	dir := filepath.Join(filepath.Dir(state), "attachments")
+	require.NoError(t, os.Mkdir(dir, 0700))
+	png, err := base64.StdEncoding.DecodeString(testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255}))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "good.png"), png, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.png"), []byte("not an image"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), make([]byte, parser.MaxPromptImageBytes+1), 0600))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "good.png"), filepath.Join(dir, "link.png")))
+	line := func(path string) string { return `[Attached image "screenshot.png" is saved at: ` + path + `]` }
+	e := &Engine{t3StatePath: state, machine: "local"}
+	sess := parser.ParsedSession{ID: id, Agent: parser.AgentClaude, Machine: "local"}
+	for _, tc := range []struct {
+		name, path          string
+		inline              int
+		session             parser.ParsedSession
+		wantImage, wantLine bool
+	}{
+		{"capture", filepath.Join(dir, "good.png"), 0, sess, true, false},
+		{"missing", filepath.Join(dir, "missing.png"), 0, sess, false, true},
+		{"inline missing", filepath.Join(dir, "missing.png"), 1, sess, true, false},
+		{"inline outside", filepath.Join(home, "good.png"), 1, sess, true, true},
+		{"other thread", filepath.Join(dir, "other.png"), 0, sess, false, true},
+		{"traversal", dir + "/../attachments/good.png", 0, sess, false, true},
+		{"symlink", filepath.Join(dir, "link.png"), 0, sess, false, true},
+		{"oversized", filepath.Join(dir, "large.png"), 0, sess, false, true},
+		{"non image", filepath.Join(dir, "bad.png"), 0, sess, false, true},
+		{"remote", filepath.Join(dir, "good.png"), 0, parser.ParsedSession{ID: id, Agent: parser.AgentClaude, Machine: "remote"}, false, true},
+		{"provider", filepath.Join(dir, "good.png"), 0, parser.ParsedSession{ID: id, Agent: parser.AgentOpenCode}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := line(tc.path)
+			msg := parser.ParsedMessage{Role: parser.RoleUser, Content: "Review\n" + text}
+			if tc.inline > 0 {
+				msg.Images = []parser.MessageImage{{Reference: "inline"}}
+			}
+			messages := []parser.ParsedMessage{msg}
+			e.captureT3Images(t.Context(), tc.session, messages)
+			assert.Equal(t, tc.wantImage, len(messages[0].Images) > 0)
+			assert.Equal(t, tc.wantLine, strings.Contains(messages[0].Content, text))
+		})
+	}
+	t.Run("inline copy suppresses path", func(t *testing.T) {
+		content := line(filepath.Join(dir, "good.png"))
+		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: "![image](asset://existing.png)\n\n" + content, Images: []parser.MessageImage{{Reference: "asset://existing.png", Body: []byte("different")}}}}
+		e.captureT3Images(t.Context(), sess, messages)
+		assert.NotContains(t, messages[0].Content, content)
+		assert.Len(t, messages[0].Images, 1)
+	})
+	t.Run("partial inline keeps paths", func(t *testing.T) {
+		content := line(filepath.Join(dir, "good.png")) + "\n" + line(filepath.Join(dir, "missing.png"))
+		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: content, Images: []parser.MessageImage{{Reference: "inline"}}}}
+		e.captureT3Images(t.Context(), sess, messages)
+		assert.Equal(t, content, messages[0].Content)
+	})
+	t.Run("prefixed engine keeps paths", func(t *testing.T) {
+		content := line(filepath.Join(dir, "good.png"))
+		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: content}}
+		remote := &Engine{t3StatePath: state, idPrefix: "remote~"}
+		remote.captureT3Images(t.Context(), sess, messages)
+		assert.Equal(t, content, messages[0].Content)
+	})
+	t.Run("full and incremental sync", func(t *testing.T) {
+		root := t.TempDir()
+		project := filepath.Join(root, "project-a")
+		require.NoError(t, os.Mkdir(project, 0700))
+		path := filepath.Join(project, id+".jsonl")
+		makeLine := func(uuid, parent, image string) string {
+			body, err := json.Marshal(map[string]any{"type": "user", "uuid": uuid, "parentUuid": parent, "timestamp": "2026-01-07T12:00:00Z", "message": map[string]any{"content": line(image)}})
+			require.NoError(t, err)
+			return string(body) + "\n"
+		}
+		require.NoError(t, os.WriteFile(path, []byte(makeLine("71c64df8-0076-4a64-baab-df009db08a11", "", filepath.Join(dir, "good.png"))), 0600))
+		d := openTestDB(t)
+		d.SetAssetsDir(t.TempDir())
+		engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+		t.Cleanup(engine.Close)
+		engine.t3StatePath = state
+		result := engine.SyncAll(t.Context(), nil)
+		require.Zero(t, result.Failed)
+		msgs := messageContents(t, d, id)
+		require.Len(t, msgs, 1)
+		assert.Contains(t, msgs[0], "asset://")
+		assert.NotContains(t, msgs[0], "is saved at")
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+		require.NoError(t, err)
+		_, err = f.WriteString(makeLine("91c64df8-0076-4a64-baab-df009db08a11", "71c64df8-0076-4a64-baab-df009db08a11", filepath.Join(dir, "good.png")))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		result = engine.SyncAll(t.Context(), nil)
+		require.Zero(t, result.Failed)
+		msgs = messageContents(t, d, id)
+		require.Len(t, msgs, 2)
+		assert.Contains(t, msgs[1], "asset://")
+		assert.NotContains(t, msgs[1], "is saved at")
+	})
+}
