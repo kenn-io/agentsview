@@ -10,66 +10,31 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
-func TestParseScaledDecimal(t *testing.T) {
+func TestParseScaledDecimalInt64Limits(t *testing.T) {
 	for _, tt := range []struct {
 		input string
 		want  int64
 	}{
-		{"0", 0},
-		{"42", 42_000_000},
-		{"0.000001", 1},
-		{"0.0000004", 0},
-		{"0.0000005", 1},
-		{"-0.0000005", -1},
-		{"1.2345674", 1_234_567},
-		{"1.2345675", 1_234_568},
-		{"1.25e2", 125_000_000},
-		{"1e-6", 1},
-		{"5e-7", 1},
 		{"9223372036854.775807", math.MaxInt64},
 		{"-9223372036854.775808", math.MinInt64},
 	} {
-		t.Run(tt.input, func(t *testing.T) {
-			got, err := money.ParseScaledDecimal(tt.input, 6)
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
+		got, err := money.ParseScaledDecimal(tt.input, 6)
+		require.NoError(t, err, "input %q", tt.input)
+		assert.Equal(t, tt.want, got, "input %q", tt.input)
+	}
+	for _, input := range []string{
+		"9223372036854.775808", "-9223372036854.775809",
+		"9223372036854.7758075", "-9223372036854.7758085",
+	} {
+		_, err := money.ParseScaledDecimal(input, 6)
+		assert.ErrorIs(t, err, money.ErrOverflow, "input %q", input)
 	}
 }
 
 func TestParseScaledDecimalRejectsInvalidInput(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		scale uint
-		err   error
-	}{
-		{name: "empty", input: "", scale: 6, err: money.ErrInvalidDecimal},
-		{name: "sign only", input: "-", scale: 6, err: money.ErrInvalidDecimal},
-		{name: "decimal only", input: ".", scale: 6, err: money.ErrInvalidDecimal},
-		{name: "two decimals", input: "1.2.3", scale: 6, err: money.ErrInvalidDecimal},
-		{name: "NaN", input: "NaN", scale: 6, err: money.ErrInvalidDecimal},
-		{name: "infinity", input: "Inf", scale: 6, err: money.ErrInvalidDecimal},
-		{name: "bad exponent", input: "1e", scale: 6, err: money.ErrInvalidDecimal},
-		{
-			name:  "above maximum",
-			input: "9223372036854.775808",
-			scale: 6,
-			err:   money.ErrOverflow,
-		},
-		{
-			name:  "below minimum",
-			input: "-9223372036854.775809",
-			scale: 6,
-			err:   money.ErrOverflow,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := money.ParseScaledDecimal(tt.input, tt.scale)
-			assert.ErrorIs(t, err, tt.err)
-		})
+	for _, input := range []string{"", "-", ".", "1.2.3", "NaN", "Inf", "1e"} {
+		_, err := money.ParseScaledDecimal(input, 6)
+		assert.ErrorIs(t, err, money.ErrInvalidDecimal, "input %q", input)
 	}
 }
 

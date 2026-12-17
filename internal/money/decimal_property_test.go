@@ -26,8 +26,13 @@ func TestParseScaledDecimalExactRounding(t *testing.T) {
 		if hegel.Draw(ht, hegel.Booleans()) {
 			// Put the 5 exactly one place beyond the requested scale.
 			input += fmt.Sprintf("5e%d", len(digits)-point-int(scale))
-		} else if hegel.Draw(ht, hegel.Booleans()) {
-			input += fmt.Sprintf("E%+d", hegel.Draw(ht, hegel.Integers(-12, 2)))
+		} else {
+			if point == len(digits) {
+				input = sign + digits
+			}
+			if hegel.Draw(ht, hegel.Booleans()) {
+				input += fmt.Sprintf("E%+d", hegel.Draw(ht, hegel.Integers(-12, 2)))
+			}
 		}
 
 		exact, ok := new(big.Rat).SetString(input)
