@@ -44,7 +44,7 @@ func SessionAttachmentIDs(ctx context.Context, statePath, sessionID string, agen
 		native := gjson.Get(thread, "nativeThreadRef.nativeId").String()
 		driver := gjson.Get(thread, "nativeThreadRef.driver").String()
 		mapped, ok := parser.T3SessionID(ctx, driver, native)
-		if !ok || !(strings.EqualFold(mapped, sessionID) || strings.HasPrefix(strings.ToLower(sessionID), strings.ToLower(mapped)+"-")) {
+		if !ok || !strings.EqualFold(mapped, sessionID) && !strings.HasPrefix(strings.ToLower(sessionID), strings.ToLower(mapped)+"-") {
 			continue
 		}
 		gjson.Get(message, "attachments").ForEach(func(_, attachment gjson.Result) bool {

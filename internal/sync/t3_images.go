@@ -109,7 +109,7 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 				text, imageLines := parser.SplitUserImageLines(prior[0].Content)
 				withoutPaths := func(content string) string {
 					var out []string
-					for _, line := range strings.Split(content, "\n") {
+					for line := range strings.SplitSeq(content, "\n") {
 						if !t3ImageLine.MatchString(line) {
 							out = append(out, line)
 						}
@@ -122,7 +122,7 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 					for _, path := range candidates {
 						removed[path] = true
 					}
-					for _, line := range strings.Split(text, "\n") {
+					for line := range strings.SplitSeq(text, "\n") {
 						if match := t3ImageLine.FindStringSubmatch(line); match != nil {
 							delete(removed, match[1])
 						}
@@ -132,7 +132,7 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 		}
 		if msg.DialogueText != nil && len(removed) > 0 {
 			var dialogue []string
-			for _, line := range strings.Split(*msg.DialogueText, "\n") {
+			for line := range strings.SplitSeq(*msg.DialogueText, "\n") {
 				match := t3ImageLine.FindStringSubmatch(line)
 				if match == nil || !removed[match[1]] {
 					dialogue = append(dialogue, line)
