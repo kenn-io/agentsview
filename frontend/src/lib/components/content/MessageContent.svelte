@@ -57,26 +57,36 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     const segment = parseSkillInvocation(msg.content);
     return segment ? [segment] : null;
   }
-  // Match only trailing attachment lines, as written by the archive or
-  // expanded to data URLs by session push.
+  // Keep this format in sync with the archive's leading attachment lines.
   const userImageLine = /^!\[image\]\((asset:\/\/[a-f0-9]{64}\.(?:png|jpg|jpeg|webp|gif)|data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)\)$/;
+  const imageUnavailable = "[image unavailable]";
   let promptImages = $derived.by(() => {
-    const sources: string[] = [];
+    const groups: (string[] | null)[] = [];
     const content = message.content;
-    let end = content.length;
-    while (message.role === "user" && end > 0) {
-      const start = content.lastIndexOf("\n", end - 1) + 1;
-      const ref = userImageLine.exec(content.slice(start, end))?.[1];
-      if (!ref) break;
-      sources.push(ref);
-      end = Math.max(0, start - 1);
+    let start = 0;
+    while (message.role === "user" && start < content.length) {
+      const newline = content.indexOf("\n", start);
+      const end = newline === -1 ? content.length : newline;
+      const line = content.slice(start, end);
+      const ref = userImageLine.exec(line)?.[1];
+      if (ref) {
+        const group = groups.at(-1);
+        if (group) group.push(ref);
+        else groups.push([ref]);
+      } else if (line === imageUnavailable) {
+        groups.push(null);
+      } else {
+        break;
+      }
+      start = newline === -1 ? end : end + 1;
     }
-    return { sources: sources.reverse(), text: content.slice(0, end) };
+    if (start !== 0 && content[start] === "\n") start++;
+    return { groups, text: content.slice(start) };
   });
   let copied = $state(false);
   let segments = $derived(enrichSegments(
     skillSegments(message) ?? parseMessageContent(
-      promptImages.sources.length ? { ...message, content: promptImages.text } : message,
+      promptImages.groups.length ? { ...message, content: promptImages.text } : message,
     ),
     message.tool_calls,
   ));
@@ -387,8 +397,14 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {/if}
       {/if}
     {/each}
-    {#if showText && promptImages.sources.length}
-      <ToolResultImages sources={promptImages.sources} />
+    {#if showText}
+      {#each promptImages.groups as group, index (index)}
+        {#if group}
+          <ToolResultImages sources={group} />
+        {:else}
+          <div class="text-content">{imageUnavailable}</div>
+        {/if}
+      {/each}
     {/if}
     <DocbankMatches sessionId={message.session_id} ordinal={message.ordinal} />
     {#if blockVisible("tool")}

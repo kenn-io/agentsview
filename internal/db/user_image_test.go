@@ -21,7 +21,7 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 	require.NoError(t, err)
 	ref, err := assets.Reference("image/png", body)
 	require.NoError(t, err)
-	content := "See screenshot.\n\n![image](" + ref + ")"
+	content := "![image](" + ref + ")\n\nSee screenshot."
 	for _, tc := range []struct {
 		name                      string
 		mode                      config.ArchiveContent
@@ -70,7 +70,7 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 				assert.NoFileExists(t, filename)
 				assert.Empty(t, stored[0].Content)
 			case tc.noDir || tc.writeFails:
-				want := "See screenshot.\n\n" + parser.ImageUnavailable
+				want := parser.ImageUnavailable + "\n\nSee screenshot."
 				assert.Equal(t, want, stored[0].Content)
 				assert.Equal(t, new(want), stored[0].DialogueText)
 				assert.Equal(t, len(want), stored[0].ContentLength)

@@ -696,7 +696,7 @@ var codexControlWrappers = []string{
 
 // CodexPreviewText derives a title from the stored transcript.
 func CodexPreviewText(content string, imported bool) string {
-	content, _ = splitUserImageSuffix(content)
+	content, _ = SplitUserImageLines(content)
 	return codexPreviewText(content, imported)
 }
 
@@ -2064,6 +2064,28 @@ func isCodexSubagentFunctionOutput(output gjson.Result) bool {
 	return true
 }
 
+func isCodexImageOpening(text string) bool {
+	return text == "<image>" || strings.HasPrefix(text, "<image ") && strings.HasSuffix(text, ">")
+}
+
+// StripLegacyCodexImageWrappers removes adjacent marker lines left by older
+// parsers, which skipped the image block but kept both surrounding text blocks.
+func StripLegacyCodexImageWrappers(content string) string {
+	if !strings.Contains(content, "<image") {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	kept := lines[:0]
+	for i := 0; i < len(lines); i++ {
+		if isCodexImageOpening(lines[i]) && i+1 < len(lines) && lines[i+1] == "</image>" {
+			i++
+			continue
+		}
+		kept = append(kept, lines[i])
+	}
+	return strings.Join(kept, "\n")
+}
+
 func extractCodexTextBlocks(payload gjson.Result) []string {
 	var texts []string
 	blocks := payload.Get("content").Array()
@@ -2074,8 +2096,7 @@ func extractCodexTextBlocks(payload gjson.Result) []string {
 			t := block.Get("text").Str
 			// Codex CLI wraps local images with input_text markers that
 			// contain the local filename. The image itself is a separate block.
-			if payload.Get("role").Str == "user" && strings.HasPrefix(t, "<image ") &&
-				strings.HasSuffix(t, ">") && i+2 < len(blocks) &&
+			if payload.Get("role").Str == "user" && isCodexImageOpening(t) && i+2 < len(blocks) &&
 				blocks[i+1].Get("type").Str == "input_image" &&
 				blocks[i+2].Get("type").Str == "input_text" && blocks[i+2].Get("text").Str == "</image>" {
 				i += 2

@@ -959,6 +959,12 @@ function escapeCustomXmlToken(token: MarkdownToken): MarkdownToken {
     next[key] = escapeTokenValue(value);
   }
 
+  // Rewrite destinations after lexing so code shows literal asset references.
+  if ((next.type === "image" || next.type === "link") && typeof next.href === "string") {
+    next.href = assetImageSource(next.href);
+  } else if (next.type === "html" && typeof next.text === "string") {
+    next.text = resolveAssetURLs(next.text);
+  }
   return next;
 }
 
@@ -996,9 +1002,8 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
   const cached = cache.get(text)?.[modeIndex];
   if (cached !== undefined) return cached;
 
-  const resolvedText = resolveAssetURLs(text);
   const markdownParser = renderUnknownXmlBlocksAsPreformatted ? preformattedParser : parser;
-  const resolved = escapeCustomXmlTags(resolvedText, markdownParser);
+  const resolved = escapeCustomXmlTags(text, markdownParser);
   const html = markdownParser.parser(resolved) as string;
   const safe = DOMPurify.sanitize(fileLinksAsText ? showFileLinksAsText(html) : html);
 

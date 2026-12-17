@@ -176,21 +176,31 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
-  it("shows pasted prompt images below text and placeholders", async () => {
+  it("shows pasted prompt images and placeholders in attachment order", async () => {
     const asset = `asset://${"a".repeat(64)}.png`;
     const inline = "data:image/gif;base64,R0lGODlh";
     await render(message({
       role: "user",
-      content: `Review both screenshots.\n\n[image unavailable]\n![image](${asset})\n![image](${inline})`,
+      content: `![image](${asset})\n[image unavailable]\n![image](${inline})\n\nReview both screenshots.`,
     }));
     const body = document.querySelector(".message-body")!;
     const text = body.querySelector(".text-content")!.textContent;
     expect(text).toContain("Review both screenshots.");
-    expect(text).toContain("[image unavailable]");
     expect(text).not.toContain("![image]");
     const img = body.querySelectorAll(".tool-image img");
     expect(img).toHaveLength(2);
     expect(img[1]?.getAttribute("src")).toBe(inline);
+    const placeholder = body.querySelectorAll(".text-content")[1]!;
+    expect(placeholder.textContent).toBe("[image unavailable]");
+    expect(img[0]!.compareDocumentPosition(placeholder)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(placeholder.compareDocumentPosition(img[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("leaves a literal image example in an unclosed code fence", async () => {
+    const example = `![image](asset://${"a".repeat(64)}.png)`;
+    await render(message({ role: "user", content: "Example:\n\n```md\n" + example }));
+    expect(document.querySelector(".tool-images")).toBeNull();
+    expect(document.querySelector(".text-content pre code")?.textContent).toContain(example);
   });
 
   it("hides pasted prompt images with the user block filter", async () => {

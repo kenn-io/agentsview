@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 	"hegel.dev/go/hegel"
 )
 
@@ -803,13 +804,17 @@ func TestSessionPushEmbedsPromptImages(t *testing.T) {
 	source.SetToolResultImages(config.ToolResultImagesOffload)
 	ref, _, err := assets.Put(sourceDir, "image/png", []byte{0, 1, 2})
 	require.NoError(t, err)
-	prompt := "compare with ![chart](" + ref + ")"
+	const fence = "Compare with this example:\n\n```md\n"
+	literal := "![image](asset://" + strings.Repeat("0", 64) + ".png)"
+	prompt := "![image](" + ref + ")\n\n" + fence + literal
 	session := db.Session{ID: "lengths", Agent: "claude", Machine: "source", MessageCount: 1, UserMessageCount: 1}
 	messages := []db.Message{
 		{SessionID: session.ID, Ordinal: 0, Role: "user", Content: prompt, ContentLength: len(prompt), DialogueText: &prompt},
 	}
 	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: messages, ReplaceMessages: true}})
 	require.NoError(t, err)
+	require.NoError(t, source.VerifyAssets(t.Context(), sourceDir))
+	require.Len(t, db.MarkdownAssetImages(prompt), 1, "file references must see only the attachment")
 	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
 	require.NoError(t, err)
 	receipt, write, err := DecodeSessionPush(packet)
@@ -822,11 +827,46 @@ func TestSessionPushEmbedsPromptImages(t *testing.T) {
 	got, err := receiver.GetAllMessages(t.Context(), session.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	want := "compare with ![chart](data:image/png;base64,AAEC)"
+	want := "![image](data:image/png;base64,AAEC)\n\n" + fence + literal
 	assert.Equal(t, want, got[0].Content)
 	assert.Equal(t, len(want), got[0].ContentLength)
 	require.NotNil(t, got[0].DialogueText)
 	assert.Equal(t, want, *got[0].DialogueText, "dialogue must not keep the sender's asset reference")
+}
+
+func TestSessionPushDowngradesPromptImagesOverBudget(t *testing.T) {
+	source := testDB(t)
+	sourceDir := t.TempDir()
+	source.SetAssetsDir(sourceDir)
+	body := make([]byte, 3<<20)
+	copy(body, "\x89PNG\r\n\x1a\n")
+	ref, _, err := assets.Put(sourceDir, "image/png", body)
+	require.NoError(t, err)
+	session := db.Session{ID: "screenshots", Agent: "claude", Machine: "source", MessageCount: 20, UserMessageCount: 20}
+	messages := make([]db.Message, session.MessageCount)
+	for i := range messages {
+		text := fmt.Sprintf("![image](%s)\n\nReview screenshot %d.", ref, i)
+		messages[i] = db.Message{
+			SessionID: session.ID, Ordinal: i, Role: "user",
+			Content: text, ContentLength: len(text), DialogueText: new(text),
+		}
+	}
+	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: messages, ReplaceMessages: true}})
+	require.NoError(t, err)
+
+	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	require.NoError(t, err)
+	require.LessOrEqual(t, int64(len(packet)), MaxSessionPushBytes)
+	_, write, err := DecodeSessionPush(packet)
+	require.NoError(t, err)
+	require.Len(t, write.Messages, len(messages))
+	for i, msg := range write.Messages {
+		if i < 15 {
+			assert.True(t, strings.HasPrefix(msg.Content, "![image](data:image/png;base64,"))
+		} else {
+			assert.Equal(t, fmt.Sprintf("%s\n\nReview screenshot %d.", parser.ImageUnavailable, i), msg.Content)
+		}
+	}
 }
 
 func TestSessionPushRetainedImages(t *testing.T) {

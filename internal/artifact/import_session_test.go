@@ -162,7 +162,7 @@ func TestArtifactImportDowngradesPromptImages(t *testing.T) {
 	m := importTestManifest("session")
 	ref := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
 	const inline = "![image](data:image/gif;base64,R0lGODlh)"
-	text := "Review this screenshot.\n\n[image unavailable]\n" + ref + "\n" + inline
+	text := inline + "\n" + ref + "\n[image unavailable]\n\nReview this screenshot."
 	messages := []db.Message{{
 		Ordinal: 0, Role: "user", Content: text, ContentLength: len(text),
 		DialogueText: new(text),
@@ -176,7 +176,7 @@ func TestArtifactImportDowngradesPromptImages(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, importClosureComplete, outcome)
 	require.Len(t, write.Messages, 1)
-	want := "Review this screenshot.\n\n[image unavailable]\n[image unavailable]\n" + inline
+	want := inline + "\n[image unavailable]\n[image unavailable]\n\nReview this screenshot."
 	assert.Equal(t, want, write.Messages[0].Content)
 	assert.Equal(t, new(want), write.Messages[0].DialogueText)
 	assert.Equal(t, len(want), write.Messages[0].ContentLength)

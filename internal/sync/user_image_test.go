@@ -68,7 +68,8 @@ func TestScopedReparseRestoresPromptImagesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, after, 1)
 	assert.Equal(t, before[0].SourceUUID, after[0].SourceUUID)
-	assert.Contains(t, after[0].Content, text+"\n\n![image](asset://")
+	assert.True(t, strings.HasPrefix(after[0].Content, "![image](asset://"))
+	assert.True(t, strings.HasSuffix(after[0].Content, "\n\n"+text))
 	files, err := os.ReadDir(d.AssetsDir())
 	require.NoError(t, err)
 	require.Len(t, files, 1)
@@ -101,5 +102,107 @@ func TestCodexForkPreviewKeepsTextWithPromptImages(t *testing.T) {
 	assert.Equal(t, new(text), session.FirstMessage)
 	messages := messageContents(t, d, id)
 	require.Len(t, messages, 1)
-	assert.True(t, strings.HasPrefix(messages[0], text+"\n\n![image](asset://"))
+	assert.True(t, strings.HasPrefix(messages[0], "![image](asset://"))
+	assert.True(t, strings.HasSuffix(messages[0], "\n\n"+text))
+}
+
+func TestChunkImageOnlyClaudePromptDoesNotSupplyTitle(t *testing.T) {
+	attachment := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
+	row := parser.ParsedMessage{Role: parser.RoleUser, Content: attachment}
+	assert.False(t, chunkHasRealUserPrompt(parser.AgentClaude, []parser.ParsedMessage{row}))
+	row.Content += "\n\nReview this screenshot"
+	assert.True(t, chunkHasRealUserPrompt(parser.AgentClaude, []parser.ParsedMessage{row}))
+}
+
+func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
+	const (
+		rawID = "ec6d4dfe-1c29-44c0-a94e-205aa932abb7"
+		id    = "codex:" + rawID
+		ts    = "2026-01-07T12:00:00Z"
+		text  = "Review this screenshot"
+	)
+	root := t.TempDir()
+	path := filepath.Join(root, "rollout-2026-01-07T12-00-00-"+rawID+".jsonl")
+	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255})
+	image := `{"type":"input_image","image_url":"data:image/png;base64,` + png + `"}`
+	imagePrompt := func(open, close string) string {
+		return `{"timestamp":"` + ts + `","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + text + `"},` + open + image + close + `]}}`
+	}
+	log := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(rawID, "/workspace/project-a", "user", ts),
+		testjsonl.CodexMsgJSON("assistant", "Earlier reply", ts),
+		imagePrompt(`{"type":"input_text","text":"<image>"},`, `,{"type":"input_text","text":"</image>"}`),
+		imagePrompt(`{"type":"input_text","text":"<image name=[Image #2]>"},`, `,{"type":"input_text","text":"</image>"}`),
+		imagePrompt("", ""),
+	)
+	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
+	cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
+
+	for _, rebuild := range []bool{false, true} {
+		name := "scoped reparse"
+		if rebuild {
+			name = "archive rebuild"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			old := openTestDB(t)
+			require.NoError(t, old.UpsertSession(ctx, db.Session{
+				ID: id, Agent: "codex", Machine: "local", Project: "project-a", FilePath: &path,
+				FirstMessage: new(text), MessageCount: 3, UserMessageCount: 3, DataVersion: 231,
+			}))
+			require.NoError(t, old.InsertMessages(ctx, []db.Message{
+				{SessionID: id, Ordinal: 0, Role: "user", Content: text + "\n<image>\n</image>", Timestamp: ts},
+				{SessionID: id, Ordinal: 1, Role: "user", Content: text + "\n<image name=[Image #2]>\n</image>", Timestamp: ts},
+				{SessionID: id, Ordinal: 2, Role: "user", Content: text, Timestamp: ts},
+			}))
+			notes := []string{"Bare wrapper", "Named wrapper", "No wrapper"}
+			before, err := old.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, before, len(notes))
+			for i, msg := range before {
+				_, err := old.PinMessage(ctx, id, msg.ID, new(notes[i]))
+				require.NoError(t, err)
+			}
+			require.NoError(t, old.SetSessionDataVersion(ctx, id, 231))
+			require.NoError(t, old.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, "PRAGMA user_version = 231")
+				return err
+			}))
+			require.NoError(t, old.Close())
+
+			target := old
+			if rebuild {
+				target = openTestDB(t)
+			} else {
+				target, err = db.OpenIsolated(ctx, old.Path())
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, target.Close()) })
+			}
+			target.SetAssetsDir(t.TempDir())
+			engine := NewEngine(ctx, target, cfg)
+			t.Cleanup(engine.Close)
+			result := engine.SyncAll(ctx, nil)
+			require.Zero(t, result.Failed)
+			require.Equal(t, 1, result.Synced)
+			assert.False(t, result.ArchiveRebuilt)
+			if rebuild {
+				require.NoError(t, target.CopySessionMetadataFrom(ctx, old.Path()))
+			}
+			pins, err := target.ListPinnedMessages(ctx, id, "")
+			require.NoError(t, err)
+			require.Len(t, pins, len(notes))
+			for _, pin := range pins {
+				require.GreaterOrEqual(t, pin.Ordinal, 1)
+				require.LessOrEqual(t, pin.Ordinal, len(notes))
+				assert.Equal(t, new(notes[pin.Ordinal-1]), pin.Note)
+			}
+			messages := messageContents(t, target, id)
+			require.Len(t, messages, 4)
+			for _, msg := range messages[1:] {
+				assert.True(t, strings.HasPrefix(msg, "![image](asset://"))
+				assert.True(t, strings.HasSuffix(msg, "\n\n"+text))
+			}
+		})
+	}
 }

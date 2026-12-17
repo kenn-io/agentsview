@@ -657,11 +657,12 @@ func generateExportHTML(
 		}
 		role := m.Role
 		var contentHTML string
+		content := exportMessageContent(m)
 		if label != "" {
 			role = label
-			contentHTML = html.EscapeString(m.Content)
+			contentHTML = html.EscapeString(content)
 		} else {
-			contentHTML = formatContentForExport(m.Content)
+			contentHTML = formatContentForExport(content)
 		}
 
 		data.Messages[i] = exportMessage{
@@ -680,6 +681,13 @@ func generateExportHTML(
 		return fmt.Sprintf("template error: %s", err)
 	}
 	return b.String()
+}
+
+func exportMessageContent(msg db.Message) string {
+	if msg.Role == "user" {
+		return parser.DowngradeUserImageAssets(msg.Content, func(string) bool { return true })
+	}
+	return msg.Content
 }
 
 func exportHookLabel(msg db.Message) string {

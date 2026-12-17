@@ -32,24 +32,55 @@ func TestClaudePromptImages(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, results, 1)
 			require.Len(t, results[0].Messages, 2)
-			assert.Contains(t, results[0].Messages[1].Content, "Review this screenshot\n\n![image](asset://")
+			msg := results[0].Messages[1]
+			require.Len(t, msg.Images, 1)
+			assert.Equal(t, "![image]("+msg.Images[0].Reference+")\n\nReview this screenshot", msg.Content)
 		})
 	}
 }
 
 func TestCodexPromptImages(t *testing.T) {
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
-	log := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON("abc-123", "/workspace/project-a", "user", "2024-01-01T10:00:00Z"),
-		`{"type":"response_item","timestamp":"2024-01-01T10:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review this screenshot"},{"type":"input_image","image_url":"data:image/png;base64,`+png+`"}]}}`,
-	)
-	session, msgs := runCodexParserTest(t, "test.jsonl", log, false)
-	require.Len(t, msgs, 1)
-	assert.Contains(t, msgs[0].Content, "Review this screenshot\n\n![image](asset://")
-	assert.NotContains(t, msgs[0].Content, "<image")
-	require.Len(t, msgs[0].Images, 1)
-	require.NotNil(t, session)
-	assert.Equal(t, "Review this screenshot", session.FirstMessage)
+	for _, opener := range []string{`<image>`, `<image name=[Image #1]>`} {
+		t.Run(opener, func(t *testing.T) {
+			log := testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON("abc-123", "/workspace/project-a", "user", "2024-01-01T10:00:00Z"),
+				`{"type":"response_item","timestamp":"2024-01-01T10:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review this screenshot"},{"type":"input_text","text":"`+opener+`"},{"type":"input_image","image_url":"data:image/png;base64,`+png+`"},{"type":"input_text","text":"</image>"}]}}`,
+			)
+			session, msgs := runCodexParserTest(t, "test.jsonl", log, false)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].Images, 1)
+			assert.Equal(t, "![image]("+msgs[0].Images[0].Reference+")\n\nReview this screenshot", msgs[0].Content)
+			require.NotNil(t, session)
+			assert.Equal(t, "Review this screenshot", session.FirstMessage)
+		})
+	}
+}
+
+func TestPromptImagesKeepAttachmentOrder(t *testing.T) {
+	first := testjsonl.SolidPNGBase64(2, 2, color.RGBA{R: 200, A: 255})
+	svg := base64.StdEncoding.EncodeToString([]byte("<svg></svg>"))
+	last := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
+	content := gjson.Parse(`[{"type":"image","source":{"type":"base64","data":"` + first + `"}},{"type":"image","source":{"type":"base64","data":"` + svg + `"}},{"type":"image","source":{"type":"base64","data":"` + last + `"}}]`)
+	msg := ParsedMessage{Content: "Review these"}
+	claudePromptImages(content).appendTo(&msg)
+	require.Len(t, msg.Images, 2)
+	firstLine := "![image](" + msg.Images[0].Reference + ")"
+	lastLine := "![image](" + msg.Images[1].Reference + ")"
+	assert.Equal(t, firstLine+"\n"+ImageUnavailable+"\n"+lastLine+"\n\nReview these", msg.Content)
+	assert.Equal(t, firstLine+"\n"+ImageUnavailable+"\n"+ImageUnavailable+"\n\nReview these",
+		DowngradeUserImageAssets(msg.Content, func(ref string) bool { return ref == msg.Images[1].Reference }))
+}
+
+func TestPromptImagesCapDecodedBytesPerMessage(t *testing.T) {
+	var images promptImages
+	png := promptPNGAtSize(t, maxPromptImageBytes)
+	images.add(png)
+	images.add(png)
+	images.add(png)
+	require.Len(t, images.images, 2)
+	require.Len(t, images.lines, 3)
+	assert.Equal(t, ImageUnavailable, images.lines[2])
 }
 
 func TestPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {
@@ -73,7 +104,7 @@ func TestPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {
 			images := codexPromptImages(input)
 			if tc.mediaType == "" {
 				require.Empty(t, images.images)
-				assert.Equal(t, 1, images.unavailable)
+				assert.Equal(t, []string{ImageUnavailable}, images.lines)
 			} else {
 				require.Len(t, images.images, 1)
 				assert.Equal(t, tc.mediaType, images.images[0].MediaType)
@@ -82,11 +113,11 @@ func TestPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {
 	}
 	for _, location := range []string{"https://example.com/image.png", "http://example.com/image.png", "file:///workspace/project-a/sample.png"} {
 		input := gjson.Parse(`{"content":[{"type":"input_image","image_url":"` + location + `"}]}`)
-		assert.Equal(t, 1, codexPromptImages(input).unavailable)
+		assert.Equal(t, []string{ImageUnavailable}, codexPromptImages(input).lines)
 	}
 	for _, source := range []string{`"type":"url","url":"https://example.com/image.png"`, `"type":"file","file_id":"file-a"`} {
 		input := gjson.Parse(`[{"type":"image","source":{` + source + `}}]`)
-		assert.Equal(t, 1, claudePromptImages(input).unavailable)
+		assert.Equal(t, []string{ImageUnavailable}, claudePromptImages(input).lines)
 	}
 }
 

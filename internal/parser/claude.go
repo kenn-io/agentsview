@@ -3739,7 +3739,7 @@ func firstMessageAndUserCountContext(
 			continue
 		}
 		userCount++
-		preview := strings.TrimSuffix(m.Content, m.userImageSuffix)
+		preview, _ := SplitUserImageLines(m.Content)
 		if firstMsg == "" && !IsSkippablePreviewCommand(preview) {
 			if m.claudeChannelOrigin {
 				preview = claudeChannelPreview(preview)

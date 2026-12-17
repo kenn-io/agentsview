@@ -10,7 +10,10 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 )
 
-const maxPromptImageBytes = 20 << 20
+const (
+	maxPromptImageBytes  = 20 << 20
+	maxPromptImagesBytes = 40 << 20
+)
 
 // MessageImage holds a prompt image until the archive publishes its asset.
 type MessageImage struct {
@@ -20,58 +23,51 @@ type MessageImage struct {
 }
 
 type promptImages struct {
-	images      []MessageImage
-	unavailable int
+	lines        []string
+	images       []MessageImage
+	decodedBytes int
 }
 
 func (p *promptImages) add(payload string) {
-	// Check the length before allocating decoded bytes. The strict decoder
-	// still validates padding and the final base64 quantum.
-	if payload != "" && base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(payload, "="))) <= maxPromptImageBytes &&
-		len(payload) <= base64.StdEncoding.EncodedLen(maxPromptImageBytes) {
+	// Bound the decoded size before allocating. The strict decoder validates
+	// padding and the final base64 quantum.
+	limit := min(maxPromptImageBytes, maxPromptImagesBytes-p.decodedBytes)
+	if payload != "" && base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(payload, "="))) <= limit {
 		var body bytes.Buffer
 		if mediaType, ok := decodePassiveImage(payload, &body); ok {
 			ref, err := assets.Reference(mediaType, body.Bytes())
 			if err == nil {
+				p.lines = append(p.lines, "![image]("+ref+")")
 				p.images = append(p.images, MessageImage{Reference: ref, MediaType: mediaType, Body: body.Bytes()})
+				p.decodedBytes += body.Len()
 				return
 			}
 		}
 	}
-	p.unavailable++
+	p.lines = append(p.lines, ImageUnavailable)
 }
 
-func (p promptImages) empty() bool { return len(p.images) == 0 && p.unavailable == 0 }
+func (p promptImages) empty() bool { return len(p.lines) == 0 }
 
 func (p promptImages) appendTo(msg *ParsedMessage) {
 	if p.empty() {
 		return
 	}
-	lines := make([]string, 0, p.unavailable+len(p.images))
-	for range p.unavailable {
-		lines = append(lines, ImageUnavailable)
-	}
-	for _, img := range p.images {
-		lines = append(lines, "![image]("+img.Reference+")")
-	}
-	suffix := strings.Join(lines, "\n")
-	msg.userImageSuffix = suffix
-	if msg.Content != "" {
-		msg.userImageSuffix = "\n\n" + suffix
-	}
-	msg.Content += msg.userImageSuffix
+	prefix := strings.Join(p.lines, "\n")
+	msg.Content = PrependUserImageLines(msg.Content, prefix)
 	msg.ContentLength = len(msg.Content)
 	if msg.DialogueText != nil {
-		msg.DialogueText = new(appendUserImageLines(*msg.DialogueText, suffix))
+		msg.DialogueText = new(PrependUserImageLines(*msg.DialogueText, prefix))
 	}
 	msg.Images = p.images
 }
 
-func appendUserImageLines(text, suffix string) string {
-	if suffix == "" || text == "" {
-		return text + suffix
+// PrependUserImageLines keeps attachment lines in their own Markdown paragraph.
+func PrependUserImageLines(text, lines string) string {
+	if lines == "" || text == "" {
+		return lines + text
 	}
-	return text + "\n\n" + suffix
+	return lines + "\n\n" + text
 }
 
 func claudePromptImages(content gjson.Result) promptImages {
@@ -110,46 +106,52 @@ func codexPromptImages(payload gjson.Result) promptImages {
 // Keep this line format in sync with MessageContent.svelte.
 var userImageLine = regexp.MustCompile(`^!\[image\]\((asset://[a-f0-9]{64}\.(?:png|jpg|jpeg|webp|gif)|data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)\)$`)
 
-func splitUserImageSuffix(content string) (text, suffix string) {
-	end := len(content)
-	for end > 0 {
-		start := strings.LastIndexByte(content[:end], '\n') + 1
-		line := content[start:end]
+// SplitUserImageLines separates the leading attachment paragraph from the
+// prompt text. Image examples later in the text are ordinary Markdown.
+func SplitUserImageLines(content string) (text, lines string) {
+	rest := content
+	end := 0
+	for rest != "" {
+		line, next, _ := strings.Cut(rest, "\n")
 		if line != ImageUnavailable && !userImageLine.MatchString(line) {
 			break
 		}
-		end = max(0, start-1)
+		end = len(content) - len(rest) + len(line)
+		rest = next
 	}
-	if end == len(content) {
+	if end == 0 {
 		return content, ""
 	}
-	return strings.TrimSuffix(content[:end], "\n"), strings.TrimPrefix(content[end:], "\n")
+	return strings.TrimPrefix(rest, "\n"), content[:end]
 }
 
-// DowngradeUserImageAssets replaces unavailable assets in the trailing image
-// lines, leaving earlier markdown and inline data images intact.
+// UserImageAssetReference returns the URI from a prompt image line if local.
+func UserImageAssetReference(line string) string {
+	if ref, ok := strings.CutPrefix(line, "![image](asset://"); ok {
+		return "asset://" + strings.TrimSuffix(ref, ")")
+	}
+	return ""
+}
+
+// DowngradeUserImageAssets replaces unavailable assets in the leading image
+// lines, leaving prompt text and inline data images intact.
 func DowngradeUserImageAssets(content string, unavailable func(ref string) bool) string {
-	text, suffix := splitUserImageSuffix(content)
-	if suffix == "" {
+	text, lines := SplitUserImageLines(content)
+	if lines == "" {
 		return content
 	}
-	var missing, retained []string
-	changed := false
-	for line := range strings.SplitSeq(suffix, "\n") {
-		if line == ImageUnavailable {
-			missing = append(missing, line)
-			continue
+	var out strings.Builder
+	for line := range strings.SplitSeq(lines, "\n") {
+		if out.Len() > 0 {
+			out.WriteByte('\n')
 		}
-		ref := strings.TrimSuffix(strings.TrimPrefix(line, "![image]("), ")")
-		if strings.HasPrefix(ref, "asset://") && unavailable(ref) {
-			missing = append(missing, ImageUnavailable)
-			changed = true
-		} else {
-			retained = append(retained, line)
+		if ref := UserImageAssetReference(line); ref != "" && unavailable(ref) {
+			line = ImageUnavailable
 		}
+		out.WriteString(line)
 	}
-	if !changed {
+	if out.String() == lines {
 		return content
 	}
-	return appendUserImageLines(text, strings.Join(append(missing, retained...), "\n"))
+	return PrependUserImageLines(text, out.String())
 }

@@ -2227,6 +2227,8 @@ type savedPin struct {
 	sourceIdentityRank  int
 	legacyIdentityCount int
 	legacyIdentityRank  int
+	promptIdentityCount int
+	promptIdentityRank  int
 	messageFound        int
 	note                *string
 	createdAt           string
@@ -3148,6 +3150,23 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 					AND legacy_rank.is_system = 0
 					AND legacy_rank.ordinal <= m.ordinal
 			),
+			(
+				SELECT COUNT(*)
+				FROM %[1]s.messages prompt
+				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND m.is_system = 0
+					AND prompt.session_id = m.session_id
+					AND prompt.role = 'user' AND prompt.is_system = 0
+					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
+			),
+			(
+				SELECT COUNT(*)
+				FROM %[1]s.messages prompt
+				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND m.is_system = 0
+					AND prompt.session_id = m.session_id
+					AND prompt.role = 'user' AND prompt.is_system = 0
+					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
+					AND prompt.ordinal <= m.ordinal
+			),
 			p.note, p.created_at
 		FROM %[1]s.pinned_messages p
 		LEFT JOIN %[1]s.messages m ON m.id = p.message_id
@@ -3166,6 +3185,7 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 			&sp.messageFound, &sp.sourceUUIDCount,
 			&sp.sourceIdentityCount, &sp.sourceIdentityRank,
 			&sp.legacyIdentityCount, &sp.legacyIdentityRank,
+			&sp.promptIdentityCount, &sp.promptIdentityRank,
 			&sp.note, &sp.createdAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning pin: %w", err)
@@ -3298,7 +3318,7 @@ func restorePinBySourceUUIDTx(
 func restoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
-	_, err := tx.Exec(`
+	result, err := tx.Exec(`
 		INSERT OR IGNORE INTO pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
 		SELECT ?, m.id, m.ordinal, ?, ?
@@ -3332,7 +3352,48 @@ func restoreLegacyPinByRankTx(
 			"restoring legacy pin ord=%d: %w", sp.ordinal, err,
 		)
 	}
+	if sp.promptIdentityCount == 0 {
+		return nil
+	}
+	// Once the pin already includes attachments, a later refresh must match
+	// the exact attachment as well as the typed text.
+	if _, images := parser.SplitUserImageLines(sp.content); images != "" {
+		return nil
+	}
+	if affected, err := result.RowsAffected(); err != nil || affected != 0 {
+		return err
+	}
+	_, err = tx.Exec(`
+		WITH prompts AS (
+			SELECT id, ordinal, content, agentsview_prompt_pin_text(content) AS text
+			FROM messages WHERE session_id = ? AND role = 'user' AND is_system = 0
+		), matching AS (
+			SELECT id, ordinal, content,
+				COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
+			FROM prompts WHERE text = ?
+		)
+		INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
+		SELECT ?, id, ordinal, ?, ? FROM matching
+		WHERE size = ? AND rank = ? AND agentsview_has_prompt_images(content)`,
+		sessionID, promptPinText(sp.content), sessionID, sp.note, sp.createdAt,
+		sp.promptIdentityCount, sp.promptIdentityRank,
+	)
+	if err != nil {
+		return fmt.Errorf("restoring image prompt pin ord=%d: %w", sp.ordinal, err)
+	}
 	return nil
+}
+
+func promptPinText(content string) string {
+	if text, images := parser.SplitUserImageLines(content); images != "" {
+		return text
+	}
+	return parser.StripLegacyCodexImageWrappers(content)
+}
+
+func hasPromptImages(content string) bool {
+	_, lines := parser.SplitUserImageLines(content)
+	return lines != ""
 }
 
 // attachToolCalls loads tool_calls for the given messages

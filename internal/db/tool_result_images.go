@@ -663,8 +663,6 @@ func PublishUserImages(messages []Message, assetsDir string) []Message {
 			if _, _, err := assets.Put(assetsDir, image.MediaType, image.Body); err != nil {
 				missing[image.Reference] = true
 				log.Printf("could not store prompt image: %v", err)
-			} else {
-				delete(missing, image.Reference)
 			}
 		}
 		if len(missing) > 0 {
@@ -893,6 +891,38 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 	markdown := func(content string) (string, error) {
 		return projectMarkdownAssetImages(content, func(ref string) (string, error) { return resolve(ref, nil) })
 	}
+	projectMessage := func(role, content string) (string, error) {
+		if role != "user" {
+			return markdown(content)
+		}
+		text, lines := parser.SplitUserImageLines(content)
+		if lines == "" {
+			return markdown(content)
+		}
+		var projected strings.Builder
+		for line := range strings.SplitSeq(lines, "\n") {
+			if projected.Len() > 0 {
+				projected.WriteByte('\n')
+			}
+			if ref := parser.UserImageAssetReference(line); ref != "" {
+				uri, err := resolve(ref, nil)
+				switch {
+				case errors.Is(err, ErrImageTooLarge):
+					line = parser.ImageUnavailable
+				case err != nil:
+					return "", err
+				default:
+					line = "![image](" + uri + ")"
+				}
+			}
+			projected.WriteString(line)
+		}
+		text, err := markdown(text)
+		if err != nil {
+			return "", err
+		}
+		return parser.PrependUserImageLines(text, projected.String()), nil
+	}
 	tool := func(content string) (string, error) {
 		var out strings.Builder
 		var resultErr error
@@ -966,7 +996,7 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 	for i := range out {
 		original := out[i].Content
 		var err error
-		out[i].Content, err = markdown(original)
+		out[i].Content, err = projectMessage(out[i].Role, original)
 		if err != nil {
 			return nil, err
 		}
@@ -976,7 +1006,7 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 		if dialogue := out[i].DialogueText; dialogue != nil {
 			projected := out[i].Content
 			if *dialogue != original {
-				if projected, err = markdown(*dialogue); err != nil {
+				if projected, err = projectMessage(out[i].Role, *dialogue); err != nil {
 					return nil, err
 				}
 			}

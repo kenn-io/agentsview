@@ -1563,8 +1563,11 @@ fixtures retain this field; missing identities remain source-local.
   `codex exec -i` rollout recorded an `input_image` block with a base64
   data URL in the user message's `content` array. The CLI surrounded the
   block with two `input_text` markers, `<image name=... path=...>` and
-  `</image>`, separate from the typed prompt. The archive keeps the
-  image and typed text and drops those markers.
+  `</image>`, separate from the typed prompt. The
+  [Codex protocol](https://github.com/openai/codex/blob/rust-v0.115.0/codex-rs/protocol/src/models.rs)
+  also defines a bare `<image>` opening marker. The archive drops these
+  markers when they bracket an image block and puts the image before the
+  typed text so a code example cannot swallow it.
 
 - **Tool-result image check (2026-09-08):** Reverified the pinned
   [output payload types and array tests](https://github.com/openai/codex/blob/406dc9239492aff6d295cca5eebe2a548548d42f/codex-rs/protocol/src/models.rs).
