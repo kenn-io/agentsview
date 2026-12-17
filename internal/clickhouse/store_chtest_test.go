@@ -221,7 +221,11 @@ func TestStoreSessionsMessagesAndSearch(t *testing.T) {
 	})
 
 	t.Run("search_and_secrets", func(t *testing.T) {
-		page, err := store.Search(ctx, db.SearchFilter{Query: "secret token", Limit: 5})
+		// The matching message is at 00:01 UTC on January 10, still January 9 in New York.
+		page, err := store.Search(ctx, db.SearchFilter{
+			Query: "secret token", DateFrom: "2026-01-09", DateTo: "2026-01-09",
+			Timezone: "America/New_York", Limit: 5,
+		})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
 		assert.Equal(t, fixtureAlphaID, page.Results[0].SessionID)
