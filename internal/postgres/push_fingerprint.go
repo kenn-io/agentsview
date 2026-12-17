@@ -622,7 +622,7 @@ func pushMessageTokenQuery(
 ) pgBatchQuery {
 	return pgBatchQuery{
 		sql: `
-		SELECT session_id, ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
+		SELECT session_id, ordinal, model, reasoning_effort, model_source, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
 			source_type, source_subtype, prompt_source, source_uuid,
@@ -637,13 +637,13 @@ func pushMessageTokenQuery(
 			for rows.Next() {
 				var sessionID string
 				var ordinal, contextTokens, outputTokens int
-				var model, reasoningEffort, providerID, tokenUsage string
+				var model, reasoningEffort, modelSource, providerID, tokenUsage string
 				var hasContextTokens, hasOutputTokens bool
 				var claudeMsgID, claudeReqID string
 				var srcType, srcSubtype, promptSource, srcUUID, srcParentUUID string
 				var isSidechain, isCompactBoundary bool
 				if err := rows.Scan(
-					&sessionID, &ordinal, &model, &reasoningEffort, &providerID, &tokenUsage, &contextTokens,
+					&sessionID, &ordinal, &model, &reasoningEffort, &modelSource, &providerID, &tokenUsage, &contextTokens,
 					&outputTokens, &hasContextTokens, &hasOutputTokens,
 					&claudeMsgID, &claudeReqID,
 					&srcType, &srcSubtype, &promptSource, &srcUUID, &srcParentUUID,
@@ -658,11 +658,12 @@ func pushMessageTokenQuery(
 				}
 				fmt.Fprintf(
 					b,
-					"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
+					"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
 						"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
 					ordinal,
 					len(model), model,
 					len(reasoningEffort), reasoningEffort,
+					len(modelSource), modelSource,
 					len(providerID), providerID,
 					len(tokenUsage), tokenUsage,
 					contextTokens, outputTokens,

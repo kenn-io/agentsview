@@ -561,6 +561,7 @@ func messageTokenFingerprintTwin(msgs []db.Message) string {
 	for _, m := range ordered {
 		model := db.SanitizeUTF8(m.Model)
 		reasoningEffort := db.SanitizeUTF8(m.ReasoningEffort)
+		modelSource := db.SanitizeUTF8(m.ModelSource)
 		providerID := db.SanitizeUTF8(m.ProviderID)
 		tokenUsage := db.SanitizeUTF8(string(m.TokenUsage))
 		claudeMsgID := db.SanitizeUTF8(m.ClaudeMessageID)
@@ -571,11 +572,12 @@ func messageTokenFingerprintTwin(msgs []db.Message) string {
 		srcUUID := db.SanitizeUTF8(m.SourceUUID)
 		srcParentUUID := db.SanitizeUTF8(m.SourceParentUUID)
 		fmt.Fprintf(&b,
-			"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
+			"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
 				"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
 			m.Ordinal,
 			len(model), model,
 			len(reasoningEffort), reasoningEffort,
+			len(modelSource), modelSource,
 			len(providerID), providerID,
 			len(tokenUsage), tokenUsage,
 			m.ContextTokens, m.OutputTokens,
@@ -907,6 +909,8 @@ func messageMetadataDiff(stored, parsed db.Message) string {
 	switch {
 	case db.SanitizeUTF8(stored.Role) != db.SanitizeUTF8(parsed.Role):
 		return fmt.Sprintf("role %q -> %q", stored.Role, parsed.Role)
+	case db.SanitizeUTF8(stored.ModelSource) != db.SanitizeUTF8(parsed.ModelSource):
+		return fmt.Sprintf("model_source %q -> %q", stored.ModelSource, parsed.ModelSource)
 	case db.SanitizeUTF8(stored.ReasoningEffort) !=
 		db.SanitizeUTF8(parsed.ReasoningEffort):
 		return fmt.Sprintf(

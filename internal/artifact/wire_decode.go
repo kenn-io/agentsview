@@ -423,6 +423,7 @@ func (m segmentMessage) dbMessage() db.Message {
 		ContentLength:     m.ContentLength,
 		Model:             m.Model,
 		ReasoningEffort:   m.ReasoningEffort,
+		ModelSource:       m.ModelSource,
 		ProviderID:        m.ProviderID,
 		TokenUsage:        m.TokenUsage,
 		ContextTokens:     m.ContextTokens,

@@ -220,6 +220,7 @@ func sessionBatchWriteFromParsed(
 			IsCompactBoundary: m.IsCompactBoundary,
 			Model:             m.Model,
 			ReasoningEffort:   m.ReasoningEffort,
+			ModelSource:       m.ModelSource,
 			TokenUsage:        m.TokenUsage,
 			PromptSource:      m.PromptSource,
 			SourceType:        m.SourceType,

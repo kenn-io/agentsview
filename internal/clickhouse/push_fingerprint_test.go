@@ -224,3 +224,31 @@ func TestPlanSessionWrite(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotFingerprintTracksModelSource(t *testing.T) {
+	s := &Sync{machine: "m"}
+	snapshot := &db.SessionMirrorSnapshot{Session: db.Session{ID: "source"}, Messages: []db.Message{{Ordinal: 0, Role: "assistant", Model: "model-a"}, {Ordinal: 1, Role: "assistant", Model: "model-a"}}}
+	fingerprint := func() sessionFingerprint {
+		t.Helper()
+		fp, err := s.snapshotFingerprint(snapshot, nil)
+		require.NoError(t, err)
+		return fp
+	}
+	legacy := fingerprint()
+	assert.Nil(t, db.ModelSourceFingerprintValues(snapshot.Messages))
+	snapshot.Messages[0].ModelSource = "entry"
+	first := fingerprint()
+	assert.NotEqual(t, legacy.content, first.content)
+	before, err := messageRowsFingerprints(snapshot.Messages, nil, 2)
+	require.NoError(t, err)
+	snapshot.Messages[0].ModelSource = "inherited"
+	assert.NotEqual(t, first.content, fingerprint().content)
+	after, err := messageRowsFingerprints(snapshot.Messages, nil, 2)
+	require.NoError(t, err)
+	assert.NotEqual(t, before, after)
+	snapshot.Messages[0].ModelSource = ""
+	snapshot.Messages[1].ModelSource = "entry"
+	assert.NotEqual(t, first.content, fingerprint().content)
+	snapshot.Messages[1].ModelSource = ""
+	assert.Equal(t, legacy, fingerprint())
+}

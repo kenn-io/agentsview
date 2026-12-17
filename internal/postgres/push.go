@@ -4227,7 +4227,7 @@ func bulkInsertMessages(
 		b.WriteString(`INSERT INTO messages (
 			session_id, ordinal, role, content, thinking_text, dialogue_text,
 			timestamp, has_thinking, has_tool_use,
-			content_length, is_system, model, reasoning_effort, token_usage,
+			content_length, is_system, model, reasoning_effort, model_source, token_usage,
 			context_tokens, output_tokens,
 			usage_output_tokens, usage_web_search_requests,
 			provider_id,
@@ -4236,7 +4236,7 @@ func bulkInsertMessages(
 			source_type, source_subtype, prompt_source, source_uuid,
 			source_parent_uuid, is_sidechain,
 			is_compact_boundary, dialogue_is_content) VALUES `)
-		const columns = 31
+		const columns = 32
 		args := make([]any, 0, len(batch)*columns)
 		for j, m := range batch {
 			if j > 0 {
@@ -4244,13 +4244,13 @@ func bulkInsertMessages(
 			}
 			p := j*columns + 1
 			fmt.Fprintf(&b,
-				"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
+				"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
 				p, p+1, p+2, p+3, p+4,
 				p+5, p+6, p+7, p+8, p+9,
 				p+10, p+11, p+12, p+13, p+14, p+15,
 				p+16, p+17, p+18, p+19, p+20,
 				p+21, p+22, p+23, p+24, p+25, p+26, p+27,
-				p+28, p+29, p+30,
+				p+28, p+29, p+30, p+31,
 			)
 			ts, err := optionalSQLiteTimestamp(m.Timestamp)
 			if err != nil {
@@ -4279,6 +4279,7 @@ func bulkInsertMessages(
 				m.HasToolUse, m.ContentLength, m.IsSystem,
 				sanitizePG(m.Model),
 				sanitizePG(m.ReasoningEffort),
+				sanitizePG(m.ModelSource),
 				tokenUsage,
 				m.ContextTokens, m.OutputTokens,
 				usageOutputTokens, usageWebSearchRequests,

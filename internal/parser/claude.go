@@ -73,7 +73,8 @@ type dagEntry struct {
 	outputs *claudeSavedOutputs
 	// hidden marks copied ancestry a marked fork keeps only as branch
 	// history, whatever the row's own type or origin.
-	hidden bool
+	hidden     bool
+	mixedModel bool
 }
 
 // firstOwnCwd returns the working directory of the first row that is not
@@ -1822,7 +1823,7 @@ func extractMessagesFrom(
 		}
 
 		if e.entryType == "assistant" {
-			extractClaudeTokenFields(&msg, e.line)
+			extractClaudeTokenFields(&msg, e.line, e.mixedModel)
 			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
 		}
 
@@ -2536,6 +2537,9 @@ func mergeClaudeAssistantRunContext(
 	for i, e := range run {
 		if err := contextErrEvery(ctx, i); err != nil {
 			return dagEntry{}, err
+		}
+		if e.mixedModel || gjson.Get(e.line, "message.model").Str != gjson.Get(base.line, "message.model").Str {
+			base.mixedModel = true
 		}
 		content := gjson.Get(e.line, "message.content")
 		if !content.IsArray() {
@@ -3327,7 +3331,7 @@ func extractMessagesContext(
 		}
 
 		if e.entryType == "assistant" {
-			extractClaudeTokenFields(&msg, e.line)
+			extractClaudeTokenFields(&msg, e.line, e.mixedModel)
 			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
 		}
 
@@ -3368,7 +3372,7 @@ func claudeBlankUsageMessage(e dagEntry, ordinal int) (ParsedMessage, bool) {
 		IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
 		tokenPresenceKnown: true,
 	}
-	extractClaudeTokenFields(&msg, e.line)
+	extractClaudeTokenFields(&msg, e.line, e.mixedModel)
 	if msg.ContextTokens == 0 && msg.OutputTokens == 0 {
 		return ParsedMessage{}, false
 	}
@@ -3380,8 +3384,14 @@ func claudeBlankUsageMessage(e dagEntry, ordinal int) (ParsedMessage, bool) {
 // ContextTokens, OutputTokens, ClaudeMessageID, and
 // ClaudeRequestID on a ParsedMessage from a Claude JSONL line.
 // Used by both full and incremental parsing paths.
-func extractClaudeTokenFields(msg *ParsedMessage, line string) {
+func extractClaudeTokenFields(msg *ParsedMessage, line string, mixedModel bool) {
 	msg.Model = strings.Clone(gjson.Get(line, "message.model").String())
+	if msg.Model != "" {
+		msg.ModelSource = ModelSourceEntry
+		if mixedModel {
+			msg.ModelSource = ModelSourceInherited
+		}
+	}
 	msg.ReasoningEffort = strings.Clone(gjson.Get(line, "effort").Str)
 	msg.ClaudeMessageID = strings.Clone(gjson.Get(line, "message.id").String())
 	msg.ClaudeRequestID = strings.Clone(gjson.Get(line, "requestId").String())

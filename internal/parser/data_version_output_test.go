@@ -43,7 +43,11 @@ func storedFields(v reflect.Value, root string) any {
 			if !field.IsExported() || field.Name == "FileMtime" || field.Name == "FileInode" || field.Name == "FileDevice" || field.Name == "FileHash" || field.Name == "RecordedProject" || field.Name == "ContentText" || field.Name == "PriorContent" {
 				continue
 			}
-			// Sessions without launched runs keep the digests recorded before the field existed.
+			// Unknown model provenance keeps the digests recorded before this field existed.
+			if field.Name == "ModelSource" && v.Field(i).Len() == 0 {
+				continue
+			}
+			// Sessions without launched runs keep their earlier digests.
 			if field.Name == "LaunchedRuns" && v.Field(i).Len() == 0 {
 				continue
 			}

@@ -56,12 +56,13 @@ const (
 	// message records. Segment v3 adds the optional provider_id billing
 	// field. Segment v4 adds reasoning_effort, and v5 adds dialogue_text
 	// and ranges that reconstruct it from content. Segment v6 adds per-call
-	// repository identity evidence.
+	// repository identity evidence. Segment v7 adds model_source.
 	// Earlier segments still decode with missing fields empty. Export writes
 	// the lowest version that holds every record in the segment.
 	messageSegmentPreDialogueVersion = 4
 	messageSegmentDialogueVersion    = 5
-	messageSegmentFormatVersion      = 6
+	messageSegmentRepositoryVersion  = 6
+	messageSegmentFormatVersion      = 7
 	messageSegmentMinDecodeVersion   = 1
 	metadataEventFormatVersion       = 1
 )
@@ -243,6 +244,7 @@ type segmentMessage struct {
 	ContentLength     int               `json:"content_length,omitzero"`
 	Model             string            `json:"model,omitempty"`
 	ReasoningEffort   string            `json:"reasoning_effort,omitempty"`
+	ModelSource       string            `json:"model_source,omitempty"`
 	ProviderID        string            `json:"provider_id,omitempty"`
 	TokenUsage        jsontext.Value    `json:"token_usage,omitempty"`
 	ContextTokens     int               `json:"context_tokens,omitzero"`
@@ -333,11 +335,14 @@ func ValidateRawSource(raw *RawSourceRef) error {
 
 func encodeSegment(msgs []db.Message) ([]byte, error) {
 	version := messageSegmentPreDialogueVersion
+	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return msg.ModelSource != "" }) {
+		version = messageSegmentFormatVersion
+	}
 	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return msg.DialogueText != nil }) {
-		version = messageSegmentDialogueVersion
+		version = max(version, messageSegmentDialogueVersion)
 	}
 	if slices.ContainsFunc(msgs, messageHasRepositoryTouch) {
-		version = messageSegmentFormatVersion
+		version = max(version, messageSegmentRepositoryVersion)
 	}
 	var buf bytes.Buffer
 	for _, msg := range msgs {
@@ -398,6 +403,7 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		ContentLength:     msg.ContentLength,
 		Model:             msg.Model,
 		ReasoningEffort:   msg.ReasoningEffort,
+		ModelSource:       msg.ModelSource,
 		ProviderID:        msg.ProviderID,
 		TokenUsage:        msg.TokenUsage,
 		ContextTokens:     msg.ContextTokens,

@@ -102,7 +102,7 @@ func ConvertMessagesContext(
 			Timestamp:    timeutil.Format(message.Timestamp),
 			HasThinking:  message.HasThinking, HasToolUse: message.HasToolUse,
 			ContentLength: message.ContentLength, IsSystem: message.IsSystem,
-			Model: message.Model, ReasoningEffort: message.ReasoningEffort,
+			Model: message.Model, ReasoningEffort: message.ReasoningEffort, ModelSource: message.ModelSource,
 			ProviderID: message.ProviderID, TokenUsage: message.TokenUsage,
 			ContextTokens: message.ContextTokens, OutputTokens: message.OutputTokens,
 			HasContextTokens: hasContext, HasOutputTokens: hasOutput,

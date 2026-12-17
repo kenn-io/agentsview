@@ -122,7 +122,7 @@ func (db *DB) MessageTokenFingerprints(ctx context.Context,
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
 		rows, err := db.getReader().Query(ctx, `
-			SELECT session_id, ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
+			SELECT session_id, ordinal, model, reasoning_effort, model_source, provider_id, token_usage, context_tokens,
 				output_tokens, has_context_tokens, has_output_tokens,
 				claude_message_id, claude_request_id,
 				source_type, source_subtype, prompt_source, source_uuid,
@@ -141,7 +141,7 @@ func (db *DB) MessageTokenFingerprints(ctx context.Context,
 			var sessionID string
 			var r tokenFingerprintRow
 			if err := rows.Scan(
-				&sessionID, &r.ordinal, &r.model, &r.reasoningEffort, &r.providerID, &r.tokenUsage,
+				&sessionID, &r.ordinal, &r.model, &r.reasoningEffort, &r.modelSource, &r.providerID, &r.tokenUsage,
 				&r.contextTokens, &r.outputTokens,
 				&r.hasContextTokens, &r.hasOutputTokens,
 				&r.claudeMessageID, &r.claudeRequestID,
@@ -683,6 +683,7 @@ type tokenFingerprintRow struct {
 	ordinal           int
 	model             string
 	reasoningEffort   string
+	modelSource       string
 	providerID        string
 	tokenUsage        string
 	contextTokens     int
@@ -707,6 +708,7 @@ type tokenFingerprintRow struct {
 func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 	model := SanitizeUTF8(r.model)
 	reasoningEffort := SanitizeUTF8(r.reasoningEffort)
+	modelSource := SanitizeUTF8(r.modelSource)
 	providerID := SanitizeUTF8(r.providerID)
 	tokenUsage := SanitizeUTF8(r.tokenUsage)
 	claudeMsgID := SanitizeUTF8(r.claudeMessageID)
@@ -717,11 +719,12 @@ func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 	srcUUID := SanitizeUTF8(r.sourceUUID)
 	srcParentUUID := SanitizeUTF8(r.sourceParentUUID)
 	fmt.Fprintf(b,
-		"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
+		"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
 			"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
 		r.ordinal,
 		len(model), model,
 		len(reasoningEffort), reasoningEffort,
+		len(modelSource), modelSource,
 		len(providerID), providerID,
 		len(tokenUsage), tokenUsage,
 		r.contextTokens, r.outputTokens,
@@ -922,7 +925,7 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 		EncodeMessageDialogueFingerprint(&dialogue, m.Ordinal, *m.DialogueText)
 	}
 	tokenFingerprintRow{
-		ordinal: m.Ordinal, model: m.Model, reasoningEffort: m.ReasoningEffort, providerID: m.ProviderID, tokenUsage: string(m.TokenUsage),
+		ordinal: m.Ordinal, model: m.Model, reasoningEffort: m.ReasoningEffort, modelSource: m.ModelSource, providerID: m.ProviderID, tokenUsage: string(m.TokenUsage),
 		contextTokens: m.ContextTokens, outputTokens: m.OutputTokens, hasContextTokens: m.HasContextTokens, hasOutputTokens: m.HasOutputTokens,
 		claudeMessageID: m.ClaudeMessageID, claudeRequestID: m.ClaudeRequestID, sourceType: m.SourceType, sourceSubtype: m.SourceSubtype,
 		promptSource: m.PromptSource, sourceUUID: m.SourceUUID, sourceParentUUID: m.SourceParentUUID, isSidechain: m.IsSidechain, isCompactBoundary: m.IsCompactBoundary,

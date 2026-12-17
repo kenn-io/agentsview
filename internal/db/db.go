@@ -811,9 +811,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Re-parse Pi-family sources whose transcripts hold a usage entry in place;
 // source and session identities are unchanged.)
 // (231: separate Copilot CLI subagent transcripts and usage.)
+// (232: record per-message model provenance.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 231
+	dataVersion                         = 232
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -3211,6 +3212,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"messages", "model",
 			"ALTER TABLE messages ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"messages", "model_source",
+			"ALTER TABLE messages ADD COLUMN model_source TEXT NOT NULL DEFAULT ''",
 		},
 		{
 			"messages", "reasoning_effort",

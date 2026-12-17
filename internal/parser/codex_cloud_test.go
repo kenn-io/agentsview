@@ -94,6 +94,8 @@ func TestCodexCloudMappingEveryItemType(t *testing.T) {
 	assert.Equal(t, "Look at the failing test", msgs[1].ThinkingText)
 	assert.Equal(t, "gpt-6", msgs[1].Model)
 	assert.Equal(t, "high", msgs[1].ReasoningEffort)
+	assert.Equal(t, "inherited", msgs[1].ModelSource)
+	assert.Empty(t, msgs[0].ModelSource)
 
 	calls := toolCallsByID(msgs)
 	for id, want := range map[string][2]string{
