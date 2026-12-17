@@ -16,6 +16,50 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func TestLegacyPromptPinMatchingWithImages(t *testing.T) {
+	imageA := "![image](asset://" + strings.Repeat("a", 64) + ".png)\n\nhello"
+	imageB := "![image](asset://" + strings.Repeat("b", 64) + ".png)\n\nhello"
+	for _, tc := range []struct {
+		name   string
+		before []string
+		after  []string
+		pinned int
+		want   int
+	}{
+		{"plain after image", []string{"hello", "hello"}, []string{imageA, "hello"}, 1, 1},
+		{"plain before image", []string{"hello", "hello"}, []string{"hello", imageA}, 0, 0},
+		{"changed count", []string{"hello", "hello"}, []string{imageA}, 1, -1},
+		{"changed attachment", []string{imageA}, []string{imageB}, 0, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			insertSession(t, d, "session", "project")
+			for i, content := range tc.before {
+				insertMessages(t, d, Message{SessionID: "session", Ordinal: i, Role: "user", Content: content})
+			}
+			messages, err := d.GetAllMessages(ctx, "session")
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, "session", messages[tc.pinned].ID, new("note"))
+			require.NoError(t, err)
+			var replacement []Message
+			for i, content := range tc.after {
+				replacement = append(replacement, Message{SessionID: "session", Ordinal: i, Role: "user", Content: content})
+			}
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "session", replacement))
+			pins, err := d.ListPinnedMessages(ctx, "session", "")
+			require.NoError(t, err)
+			if tc.want < 0 {
+				assert.Empty(t, pins)
+				return
+			}
+			require.Len(t, pins, 1)
+			assert.Equal(t, tc.want, pins[0].Ordinal)
+			assert.Equal(t, new("note"), pins[0].Note)
+		})
+	}
+}
+
 func TestArchivePublishesPromptImages(t *testing.T) {
 	t.Parallel()
 	body, err := base64.StdEncoding.DecodeString(testjsonl.SolidPNGBase64(2, 2, color.RGBA{R: 200, A: 255}))

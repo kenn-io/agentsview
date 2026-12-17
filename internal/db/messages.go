@@ -3314,7 +3314,8 @@ func restorePinBySourceUUIDTx(
 // the saved ordinal instead could attach the pin to an earlier equal
 // message that shifted into its place. A changed group size — or an
 // edit to the pinned message itself — means the pinned message can no
-// longer be identified and the pin is dropped.
+// longer be identified and the pin is dropped. For a prompt without an
+// attachment, also match by text and rank if the prompt group retains its size.
 func restoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
@@ -3374,7 +3375,7 @@ func restoreLegacyPinByRankTx(
 		)
 		INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
 		SELECT ?, id, ordinal, ?, ? FROM matching
-		WHERE size = ? AND rank = ? AND agentsview_has_prompt_images(content)`,
+		WHERE size = ? AND rank = ?`,
 		sessionID, promptPinText(sp.content), sessionID, sp.note, sp.createdAt,
 		sp.promptIdentityCount, sp.promptIdentityRank,
 	)

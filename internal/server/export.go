@@ -685,7 +685,11 @@ func generateExportHTML(
 
 func exportMessageContent(msg db.Message) string {
 	if msg.Role == "user" {
-		return parser.DowngradeUserImageAssets(msg.Content, func(string) bool { return true })
+		text, lines := parser.SplitUserImageLines(msg.Content)
+		if lines != "" {
+			placeholders := strings.Repeat(parser.ImageUnavailable+"\n", strings.Count(lines, "\n")) + parser.ImageUnavailable
+			return parser.PrependUserImageLines(text, placeholders)
+		}
 	}
 	return msg.Content
 }

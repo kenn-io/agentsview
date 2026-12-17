@@ -127,6 +127,7 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 		imagePrompt(`{"type":"input_text","text":"<image>"},`, `,{"type":"input_text","text":"</image>"}`),
 		imagePrompt(`{"type":"input_text","text":"<image name=[Image #2]>"},`, `,{"type":"input_text","text":"</image>"}`),
 		imagePrompt("", ""),
+		testjsonl.CodexMsgJSON("user", text, ts),
 	)
 	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
 	cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
@@ -148,8 +149,9 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 				{SessionID: id, Ordinal: 0, Role: "user", Content: text + "\n<image>\n</image>", Timestamp: ts},
 				{SessionID: id, Ordinal: 1, Role: "user", Content: text + "\n<image name=[Image #2]>\n</image>", Timestamp: ts},
 				{SessionID: id, Ordinal: 2, Role: "user", Content: text, Timestamp: ts},
+				{SessionID: id, Ordinal: 3, Role: "user", Content: text, Timestamp: ts},
 			}))
-			notes := []string{"Bare wrapper", "Named wrapper", "No wrapper"}
+			notes := []string{"Bare wrapper", "Named wrapper", "No wrapper", "No image"}
 			before, err := old.GetAllMessages(ctx, id)
 			require.NoError(t, err)
 			require.Len(t, before, len(notes))
@@ -191,11 +193,12 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 				assert.Equal(t, new(notes[pin.Ordinal-1]), pin.Note)
 			}
 			messages := messageContents(t, target, id)
-			require.Len(t, messages, 4)
-			for _, msg := range messages[1:] {
+			require.Len(t, messages, 5)
+			for _, msg := range messages[1:4] {
 				assert.True(t, strings.HasPrefix(msg, "![image](asset://"))
 				assert.True(t, strings.HasSuffix(msg, "\n\n"+text))
 			}
+			assert.Equal(t, text, messages[4])
 		})
 	}
 }
