@@ -17,6 +17,7 @@ import (
 )
 
 func TestArchivePublishesPromptImages(t *testing.T) {
+	t.Parallel()
 	body, err := base64.StdEncoding.DecodeString(testjsonl.SolidPNGBase64(2, 2, color.RGBA{R: 200, A: 255}))
 	require.NoError(t, err)
 	ref, err := assets.Reference("image/png", body)

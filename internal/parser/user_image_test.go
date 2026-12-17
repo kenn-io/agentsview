@@ -74,24 +74,14 @@ func TestPromptImagesKeepAttachmentOrder(t *testing.T) {
 	last := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
 	content := gjson.Parse(`[{"type":"image","source":{"type":"base64","data":"` + first + `"}},{"type":"image","source":{"type":"base64","data":"` + svg + `"}},{"type":"image","source":{"type":"base64","data":"` + last + `"}}]`)
 	msg := ParsedMessage{Content: "Review these"}
-	claudePromptImages(content).appendTo(&msg)
+	images := claudePromptImages(content)
+	images.appendTo(&msg)
 	require.Len(t, msg.Images, 2)
 	firstLine := "![image](" + msg.Images[0].Reference + ")"
 	lastLine := "![image](" + msg.Images[1].Reference + ")"
 	assert.Equal(t, firstLine+"\n"+ImageUnavailable+"\n"+lastLine+"\n\nReview these", msg.Content)
 	assert.Equal(t, firstLine+"\n"+ImageUnavailable+"\n"+ImageUnavailable+"\n\nReview these",
 		DowngradeUserImageAssets(msg.Content, func(ref string) bool { return ref == msg.Images[1].Reference }))
-}
-
-func TestPromptImagesCapDecodedBytesPerMessage(t *testing.T) {
-	var images promptImages
-	png := promptPNGAtSize(t, maxPromptImageBytes)
-	images.add(png)
-	images.add(png)
-	images.add(png)
-	require.Len(t, images.images, 2)
-	require.Len(t, images.lines, 3)
-	assert.Equal(t, ImageUnavailable, images.lines[2])
 }
 
 func TestPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {

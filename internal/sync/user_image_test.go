@@ -107,6 +107,7 @@ func TestCodexForkPreviewKeepsTextWithPromptImages(t *testing.T) {
 }
 
 func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
+	t.Parallel()
 	const (
 		rawID = "ec6d4dfe-1c29-44c0-a94e-205aa932abb7"
 		id    = "codex:" + rawID
@@ -117,8 +118,8 @@ func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 	path := filepath.Join(root, "rollout-2026-01-07T12-00-00-"+rawID+".jsonl")
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255})
 	image := `{"type":"input_image","image_url":"data:image/png;base64,` + png + `"}`
-	imagePrompt := func(open, close string) string {
-		return `{"timestamp":"` + ts + `","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + text + `"},` + open + image + close + `]}}`
+	imagePrompt := func(open, closing string) string {
+		return `{"timestamp":"` + ts + `","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + text + `"},` + open + image + closing + `]}}`
 	}
 	log := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(rawID, "/workspace/project-a", "user", ts),

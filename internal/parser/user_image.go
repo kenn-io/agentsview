@@ -10,10 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 )
 
-const (
-	maxPromptImageBytes  = 20 << 20
-	maxPromptImagesBytes = 40 << 20
-)
+const maxPromptImageBytes = 20 << 20
 
 // MessageImage holds a prompt image until the archive publishes its asset.
 type MessageImage struct {
@@ -23,23 +20,20 @@ type MessageImage struct {
 }
 
 type promptImages struct {
-	lines        []string
-	images       []MessageImage
-	decodedBytes int
+	lines  []string
+	images []MessageImage
 }
 
 func (p *promptImages) add(payload string) {
 	// Bound the decoded size before allocating. The strict decoder validates
 	// padding and the final base64 quantum.
-	limit := min(maxPromptImageBytes, maxPromptImagesBytes-p.decodedBytes)
-	if payload != "" && base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(payload, "="))) <= limit {
+	if payload != "" && base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(payload, "="))) <= maxPromptImageBytes {
 		var body bytes.Buffer
 		if mediaType, ok := decodePassiveImage(payload, &body); ok {
 			ref, err := assets.Reference(mediaType, body.Bytes())
 			if err == nil {
 				p.lines = append(p.lines, "![image]("+ref+")")
 				p.images = append(p.images, MessageImage{Reference: ref, MediaType: mediaType, Body: body.Bytes()})
-				p.decodedBytes += body.Len()
 				return
 			}
 		}
@@ -47,9 +41,9 @@ func (p *promptImages) add(payload string) {
 	p.lines = append(p.lines, ImageUnavailable)
 }
 
-func (p promptImages) empty() bool { return len(p.lines) == 0 }
+func (p *promptImages) empty() bool { return len(p.lines) == 0 }
 
-func (p promptImages) appendTo(msg *ParsedMessage) {
+func (p *promptImages) appendTo(msg *ParsedMessage) {
 	if p.empty() {
 		return
 	}
