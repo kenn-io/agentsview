@@ -45,7 +45,7 @@ func (db *DB) prepareActivityUsageWindow(
 		return activityUsageWindow{}, err
 	}
 	defer release()
-	fills, err := cache.fillUsageWindow(ctx, &snapshot)
+	fills, err := cache.fillUsageWindow(ctx, &snapshot, usageFillShardMinSessions)
 	if err != nil {
 		return activityUsageWindow{}, err
 	}

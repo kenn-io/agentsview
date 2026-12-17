@@ -1093,8 +1093,9 @@ func testUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
 func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	database := testDB(t)
 	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
-	const previouslyFilled = 5
-	const sessions = 2*usageFillShardMinSessions + previouslyFilled
+	const batchSize = 3
+	const previouslyFilled = 1
+	const sessions = 2*batchSize + previouslyFilled
 	_, err := database.getWriter().ExecContext(t.Context(), `
 		WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n < ?-1)
 		INSERT INTO sessions (id, project, machine, agent, message_count, started_at, ended_at)
@@ -1157,7 +1158,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		installs, _, err := cache.fillAndRollupUsageWindow(ctx, &snapshot, &snapshot, func(string) {})
+		installs, _, err := cache.fillAndRollupUsageWindow(ctx, &snapshot, &snapshot, batchSize, func(string) {})
 		if err == nil && len(installs) != sessions {
 			err = fmt.Errorf("got %d installs, want %d", len(installs), sessions)
 		}
@@ -1173,7 +1174,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	default:
 	}
 	copySnapshot := snapshot
-	installs, _, err := second.fillAndRollupUsageWindow(ctx, &copySnapshot, &copySnapshot, func(string) {})
+	installs, _, err := second.fillAndRollupUsageWindow(ctx, &copySnapshot, &copySnapshot, batchSize, func(string) {})
 	require.NoError(t, err)
 	require.Len(t, installs, sessions)
 	unblock()
