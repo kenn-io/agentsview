@@ -29,7 +29,7 @@ func TestT3PromptImages(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), make([]byte, parser.MaxPromptImageBytes+1), 0600))
 	require.NoError(t, os.Symlink(filepath.Join(dir, "good.png"), filepath.Join(dir, "link.png")))
 	line := func(path string) string { return `[Attached image "screenshot.png" is saved at: ` + path + `]` }
-	e := &Engine{t3StatePath: state, machine: "local"}
+	e := &Engine{db: openTestDB(t), t3StatePath: state, machine: "local"}
 	sess := parser.ParsedSession{ID: id, Agent: parser.AgentClaude, Machine: "local"}
 	for _, tc := range []struct {
 		name, path          string

@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -19,7 +18,7 @@ import (
 var t3ImageLine = regexp.MustCompile(`^\[Attached image "[^\r\n]*" is saved at: (.+)\]$`)
 
 func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSession, messages []parser.ParsedMessage) {
-	if e.t3StatePath == "" || e.idPrefix != "" || e.pathRewriter != nil || !e.isLocalMachineAttribution(session.Machine) {
+	if e.idPrefix != "" || e.pathRewriter != nil || !e.isLocalMachineAttribution(session.Machine) {
 		return
 	}
 	switch session.Agent {
@@ -104,14 +103,10 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 		if len(removed) > 0 {
 			msg.Content = strings.TrimRight(msg.Content, "\n")
 		}
-		if len(removed) < len(candidates) && len(candidates) > 0 && (e.archiveStore != nil || e.db != nil) {
+		if len(removed) < len(candidates) {
 			prior, err := e.historyStore().GetMessages(ctx, session.ID, msg.Ordinal, 1, true)
 			if err == nil && len(prior) == 1 && prior[0].Ordinal == msg.Ordinal && prior[0].Role == string(msg.Role) && !prior[0].IsSystem && prior[0].SourceUUID == msg.SourceUUID && prior[0].Timestamp == timeutil.Format(msg.Timestamp) {
 				text, imageLines := parser.SplitUserImageLines(prior[0].Content)
-				candidatePaths := make(map[string]bool, len(candidates))
-				for _, path := range candidates {
-					candidatePaths[path] = true
-				}
 				withoutPaths := func(content string) string {
 					var out []string
 					for _, line := range strings.Split(content, "\n") {
@@ -125,7 +120,7 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 				if count > 0 && count >= len(images) && withoutPaths(msg.Content) == withoutPaths(text) {
 					msg.Content = prior[0].Content
 					images = nil
-					for path := range candidatePaths {
+					for _, path := range candidates {
 						removed[path] = true
 					}
 					for _, line := range strings.Split(text, "\n") {
@@ -156,17 +151,8 @@ func readT3Image(root *os.Root, name string) (parser.MessageImage, bool) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > parser.MaxPromptImageBytes {
 		return parser.MessageImage{}, false
 	}
-	f, err := root.Open(name)
+	body, err := root.ReadFile(name)
 	if err != nil {
-		return parser.MessageImage{}, false
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() {
-		return parser.MessageImage{}, false
-	}
-	body, err := io.ReadAll(io.LimitReader(f, parser.MaxPromptImageBytes+1))
-	if err != nil || len(body) > parser.MaxPromptImageBytes {
 		return parser.MessageImage{}, false
 	}
 	media := http.DetectContentType(body)

@@ -48,7 +48,7 @@ func (p *promptImages) appendTo(msg *ParsedMessage) {
 	prefix := strings.Join(p.lines, "\n")
 	msg.Content = PrependUserImageLines(msg.Content, prefix)
 	msg.ContentLength = len(msg.Content)
-	msg.Images = append(msg.Images, p.images...)
+	msg.Images = p.images
 }
 
 // AddUserImages adds captured images to the leading prompt image paragraph.

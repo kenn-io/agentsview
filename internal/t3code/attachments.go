@@ -13,23 +13,14 @@ import (
 // SessionAttachmentIDs returns attachment IDs belonging to threads for sessionID.
 func SessionAttachmentIDs(ctx context.Context, statePath, sessionID string, agent parser.AgentType) (map[string]bool, error) {
 	ids := make(map[string]bool)
-	if statePath == "" {
-		return ids, nil
-	}
 	if _, err := os.Stat(statePath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return ids, nil
 		}
 		return nil, err
 	}
-	def, ok := parser.AgentByType(agent)
-	if !ok {
-		return ids, nil
-	}
+	def, _ := parser.AgentByType(agent)
 	raw := parser.ProviderRawSessionIDFromFull(def, sessionID)
-	if raw == "" {
-		return ids, nil
-	}
 	db, err := parser.OpenSQLiteReadOnly(statePath, busyTimeoutMS)
 	if err != nil {
 		return nil, err
