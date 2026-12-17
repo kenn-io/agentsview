@@ -427,7 +427,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			is_system = true,
 			model = 'other-model',
 			reasoning_effort = 'low',
- model_source = 'inherited',
+			model_source = 'inherited',
 			token_usage = '{"a":2}',
 			context_tokens = 999,
 			output_tokens = 999,

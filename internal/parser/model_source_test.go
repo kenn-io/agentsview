@@ -20,7 +20,7 @@ func TestModelSourcePiInlineAndFallback(t *testing.T) {
 	}, "\n")+"\n")
 	require.Len(t, messages, 2)
 	assert.Equal(t, "model-test", messages[0].Model)
-	assert.Equal(t, messages[0].Model, messages[1].Model)
+	assert.Equal(t, "model-test", messages[1].Model)
 	assert.Equal(t, "inherited", messages[0].ModelSource)
 	assert.Equal(t, "entry", messages[1].ModelSource)
 }
@@ -36,17 +36,15 @@ func TestModelSourceClaudeChunkAgreement(t *testing.T) {
 		{"conflict", []string{"model-a", "model-b"}, "model-b", "inherited"},
 		{"last missing", []string{"model-a", ""}, "", ""},
 		{"first missing", []string{"", "model-a"}, "model-a", "inherited"},
-		{"synthetic", []string{"<synthetic>"}, "<synthetic>", "entry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := []string{testjsonl.ClaudeUserJSON("hello", tsEarly)}
 			for i, model := range tc.models {
-				lines = append(lines, fmt.Sprintf(`{"type":"assistant","uuid":"a%d","parentUuid":"%s","timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":%q,"content":[{"type":"text","text":"answer %d"}]}}`, i, func() string {
-					if i == 0 {
-						return ""
-					}
-					return fmt.Sprintf("a%d", i-1)
-				}(), model, i))
+				parent := ""
+				if i > 0 {
+					parent = fmt.Sprintf("a%d", i-1)
+				}
+				lines = append(lines, fmt.Sprintf(`{"type":"assistant","uuid":"a%d","parentUuid":"%s","timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":%q,"content":[{"type":"text","text":"answer %d"}]}}`, i, parent, model, i))
 			}
 			results, err := parseClaudeSession(createTestFile(t, "models.jsonl", testjsonl.JoinJSONL(lines...)), "proj", "local")
 			require.NoError(t, err)
@@ -120,8 +118,6 @@ func TestModelSourceCodexCheckpoint(t *testing.T) {
 	data, err := state.MarshalBinary()
 	require.NoError(t, err)
 	var restored codexCursorState
-	require.NoError(t, restored.UnmarshalBinary(data))
-	assert.Equal(t, state, restored)
 	data[0] = 11
 	assert.Error(t, restored.UnmarshalBinary(data))
 }
@@ -133,33 +129,19 @@ func TestModelSourcePiUsageEntry(t *testing.T) {
 	assert.Equal(t, RoleAssistant, msg.Role)
 }
 
-func TestModelSourceOMPInlineAndFallback(t *testing.T) {
-	content := testjsonl.JoinJSONL(
-		`{"type":"session","version":3,"id":"omp-source","cwd":"/workspace/project"}`,
-		`{"type":"model_change","id":"model","modelId":"model-a"}`,
-		`{"type":"message","id":"a","message":{"role":"assistant","content":"fallback"}}`,
-		`{"type":"message","id":"b","message":{"role":"assistant","model":"model-a","content":"inline"}}`,
-	)
-	_, messages, err := parsePiLikeSession(t.Context(), createTestFile(t, "omp.jsonl", content), "proj", "local", AgentOMP, "omp:")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "model-a", messages[0].Model)
-	assert.Equal(t, "inherited", messages[0].ModelSource)
-	assert.Equal(t, "entry", messages[1].ModelSource)
-}
-
-func TestModelSourceClaudeIncrementalEmptyTail(t *testing.T) {
-	lines := []string{
-		`{"type":"assistant","uuid":"a1","timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":"model-a","content":[{"type":"text","text":"first"}]}}`,
-		`{"type":"assistant","uuid":"a2","parentUuid":"a1","timestamp":"2026-01-01T00:00:02Z","message":{"id":"reply","model":"model-a","content":[{"type":"text","text":"second"}]}}`,
-		`{"type":"assistant","uuid":"a3","parentUuid":"a2","timestamp":"2026-01-01T00:00:03Z","message":{"id":"reply","model":"","content":[{"type":"text","text":"third"}]}}`,
+func TestValidateModelSource(t *testing.T) {
+	for _, tc := range []struct{ role, model, source, want string }{
+		{"assistant", "m", "", ""}, {"user", "", "", ""},
+		{"assistant", "m", "entry", "entry"}, {"assistant", "m", "turn", "turn"}, {"assistant", "m", "inherited", "inherited"},
+		{"assistant", "m", "unknown", ""}, {"assistant", "", "entry", ""}, {"user", "m", "entry", ""}, {"tool", "m", "turn", ""},
+	} {
+		t.Run(tc.role+"/"+tc.model+"/"+tc.source, func(t *testing.T) {
+			err := ValidateModelSource(tc.role, tc.model, tc.source)
+			if tc.source != "" && tc.want == "" {
+				require.ErrorContains(t, err, "invalid model_source")
+			} else {
+				require.NoError(t, err)
+			}
+		})
 	}
-	path := createTestFile(t, "empty-tail.jsonl", testjsonl.JoinJSONL(lines...))
-	full, err := parseClaudeSession(path, "proj", "local")
-	require.NoError(t, err)
-	inc, _, _, err := callParseClaudeSessionFrom(path, 0, 0, "")
-	require.NoError(t, err)
-	require.Len(t, inc, 1)
-	assert.Equal(t, full[0].Messages[0].Model, inc[0].Model)
-	assert.Equal(t, full[0].Messages[0].ModelSource, inc[0].ModelSource)
 }

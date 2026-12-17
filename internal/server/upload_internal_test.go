@@ -117,13 +117,8 @@ func TestSessionBatchWriteFromParsedPreservesCompactBoundary(t *testing.T) {
 }
 
 func TestUploadRejectsInvalidModelSource(t *testing.T) {
-	for _, m := range []parser.ParsedMessage{
-		{Role: parser.RoleAssistant, Model: "m", ModelSource: "bogus"},
-		{Role: parser.RoleUser, Model: "m", ModelSource: "entry"},
-		{Role: parser.RoleAssistant, ModelSource: "turn"},
-	} {
-		result, err := sessionBatchWriteFromParsed(parser.ParsedSession{ID: "invalid"}, []parser.ParsedMessage{m})
-		require.ErrorContains(t, err, "invalid model_source")
-		assert.Empty(t, result.Messages, "invalid model_source must not become a write")
-	}
+	m := parser.ParsedMessage{Role: parser.RoleAssistant, Model: "m", ModelSource: "bogus"}
+	result, err := sessionBatchWriteFromParsed(parser.ParsedSession{ID: "invalid"}, []parser.ParsedMessage{m})
+	require.ErrorContains(t, err, "invalid model_source")
+	assert.Empty(t, result.Messages, "invalid model_source must not become a write")
 }

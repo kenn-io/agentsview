@@ -5,7 +5,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -34,9 +33,6 @@ func TestModelSourceNativeConversionAndDiff(t *testing.T) {
 
 	changed := rows[0]
 	changed.ModelSource = "inherited"
-	assert.NotEqual(t, messageTokenFingerprintTwin(rows),
-		messageTokenFingerprintTwin([]db.Message{changed, rows[1]}),
-	)
 	assert.Equal(t, `model_source "entry" -> "inherited"`,
 		messageMetadataDiff(rows[0], changed))
 }

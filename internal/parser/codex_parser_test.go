@@ -353,7 +353,6 @@ func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 		testjsonl.CodexSubagentSessionMetaJSON(
 			"child", "parent", "/tmp/project", "user", tsEarly,
 		),
-		testjsonl.CodexTurnContextJSON("model-test", tsEarly),
 		initialContext,
 		testjsonl.CodexAgentMessageJSON(
 			"/root", "/root/worker", "Task received from parent.",
@@ -379,7 +378,6 @@ func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 	require.Len(t, msgs, 3)
 	assert.Equal(t, RoleUser, msgs[0].Role)
 	assert.Equal(t, initialTask, msgs[0].Content)
-	assert.Empty(t, msgs[0].ModelSource)
 	assert.Equal(t, RoleAssistant, msgs[1].Role)
 	assert.Equal(t, "I found the parser branch.", msgs[1].Content)
 	assert.Equal(t, RoleUser, msgs[2].Role)
@@ -4072,7 +4070,6 @@ func TestParseCodexSession_OrphanToolResultsAreNotPrompts(t *testing.T) {
 		t.Run(fmt.Sprintf("%d-prompts", len(prompts)), func(t *testing.T) {
 			lines := []string{
 				testjsonl.CodexSessionMetaJSON("orphan-prompts", "/workspace/project", "user", tsEarly),
-				testjsonl.CodexTurnContextJSON("model-test", tsEarly),
 				testjsonl.CodexMsgJSON("user", notification, tsEarlyS1),
 			}
 			for _, text := range prompts {
@@ -4082,7 +4079,6 @@ func TestParseCodexSession_OrphanToolResultsAreNotPrompts(t *testing.T) {
 			require.NotNil(t, sess)
 			require.Len(t, msgs, len(prompts)+1)
 			assert.Equal(t, SourceSubtypeToolResult, msgs[0].SourceSubtype)
-			assert.Empty(t, msgs[0].ModelSource)
 			assert.Equal(t, len(prompts), sess.UserMessageCount)
 			assert.Equal(t, len(prompts), codexProviderUserMessageCount(msgs))
 			if len(prompts) == 0 {

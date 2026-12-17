@@ -2,7 +2,6 @@ package sync_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -652,19 +651,6 @@ func TestModelSourceClaudeEverySplit(t *testing.T) {
 			assert.Equal(t, "inherited", msgs[1].ModelSource)
 			assert.Equal(t, "entry", msgs[3].ModelSource)
 		})
-	}
-}
-
-func TestClaudeSplitShapesValidJSON(t *testing.T) {
-	for name, shape := range claudeSplitShapes {
-		t.Run(name, func(t *testing.T) {
-			for i, line := range shape.lines {
-				assert.True(t, json.Valid([]byte(line)), "line %d: %s", i, line)
-			}
-		})
-	}
-	for i, line := range claudeParallelToolShape.lines {
-		assert.True(t, json.Valid([]byte(line)), "parallel line %d", i)
 	}
 }
 

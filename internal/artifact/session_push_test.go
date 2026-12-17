@@ -1123,21 +1123,17 @@ func TestSessionPushModelSourceReceipt(t *testing.T) {
 }
 
 func TestSegmentModelSourceValidation(t *testing.T) {
-	for _, tc := range []struct{ role, model, source, want string }{
-		{"assistant", "m", "", ""}, {"user", "", "", ""},
-		{"assistant", "m", "entry", "entry"}, {"assistant", "m", "turn", "turn"}, {"assistant", "m", "inherited", "inherited"},
-		{"assistant", "m", "unknown", ""}, {"assistant", "", "entry", ""}, {"user", "m", "entry", ""}, {"tool", "m", "turn", ""},
-	} {
-		t.Run(tc.role+"/"+tc.model+"/"+tc.source, func(t *testing.T) {
-			data, err := json.Marshal(segmentMessage{Version: 7, Role: tc.role, Model: tc.model, ModelSource: tc.source})
+	for _, source := range []string{"entry", "turn", "inherited", "unknown"} {
+		t.Run(source, func(t *testing.T) {
+			data, err := json.Marshal(segmentMessage{Version: 7, Role: "assistant", Model: "m", ModelSource: source})
 			require.NoError(t, err)
 			got, err := decodeSegment(data)
-			if tc.source != "" && tc.want == "" {
+			if source == "unknown" {
 				require.ErrorContains(t, err, "invalid model_source")
 			} else {
 				require.NoError(t, err)
 				require.Len(t, got, 1)
-				assert.Equal(t, tc.want, got[0].ModelSource)
+				assert.Equal(t, source, got[0].ModelSource)
 			}
 		})
 	}
