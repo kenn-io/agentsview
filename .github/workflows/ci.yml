@@ -1102,6 +1102,7 @@ jobs:
   integration:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
+      TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io
     needs: changes
     if: *go-lane-outside-queue
     name: Integration (${{ matrix.name }})
