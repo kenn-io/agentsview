@@ -465,59 +465,40 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	}
 	result.Project, result.Session = changes[0].Project, changes[0].Session
 	result.Offset, result.NextOffset = opts.Offset, opts.Offset
-	if result.Digest != "" || (opts.Images && result.Gap != "archive_content_excluded") {
-		var content, stored string
-		columns := conversationBodyColumn(mode)
-		dest := []any{&content}
-		if opts.Images && mode != "stored" {
-			columns += ", m.content"
-			dest = append(dest, &stored)
-		}
-		err := tx.QueryRowContext(ctx, `SELECT `+columns+` FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
-		 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, opts.MessageID).Scan(dest...)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ConversationMessage{}, ErrConversationRevisionChanged
-		} else if err != nil {
-			return ConversationMessage{}, err
-		}
-		if opts.Images && result.Gap != "archive_content_excluded" {
-			if mode == "stored" {
-				stored = content
-			}
-			result.Images = conversationImages(ctx, db.assetsDir, result.Role, stored)
-			if err := ctx.Err(); err != nil {
-				return ConversationMessage{}, err
-			}
-		}
-		if result.Digest != "" {
-			text := SanitizeUTF8(content)
-			if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != result.Digest {
-				return ConversationMessage{}, ErrConversationRevisionChanged
-			}
-			if !opts.RevealSecrets {
-				// Mask the whole message before chunking so a secret that spans
-				// a chunk boundary is still recognized and every chunk indexes
-				// the same masked text.
-				if masked := secrets.Redact(text); masked != text {
-					text, result.Redacted = masked, true
-					result.TextBytes = int64(len(text))
-				}
-			}
-			if opts.Offset > result.TextBytes {
-				return ConversationMessage{}, errors.New("offset exceeds message text length")
-			}
-			chunk := text[opts.Offset : opts.Offset+min(int64(len(text))-opts.Offset, int64(opts.MaxBytes))]
-			if len(chunk) > 0 && !utf8.RuneStart(chunk[0]) {
-				return ConversationMessage{}, errors.New("offset is not a UTF-8 boundary")
-			}
-			for !utf8.ValidString(chunk) && len(chunk) > 0 {
-				chunk = chunk[:len(chunk)-1]
-			}
-			// Clone so a small chunk does not pin the whole message in memory.
-			result.Text, result.NextOffset = new(strings.Clone(chunk)), opts.Offset+int64(len(chunk))
-		}
+	content, images, err := db.readConversationMessageBody(ctx, tx, mode, opts.SessionID, &result.ConversationChange, opts.Images)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ConversationMessage{}, ErrConversationRevisionChanged
+	} else if err != nil {
+		return ConversationMessage{}, err
 	}
-	if result.Digest == "" && opts.Offset > result.TextBytes {
+	result.Images = images
+	if result.Digest != "" {
+		text := SanitizeUTF8(content)
+		if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != result.Digest {
+			return ConversationMessage{}, ErrConversationRevisionChanged
+		}
+		if !opts.RevealSecrets {
+			// Mask the whole message before chunking so a secret that spans
+			// a chunk boundary is still recognized and every chunk indexes
+			// the same masked text.
+			if masked := secrets.Redact(text); masked != text {
+				text, result.Redacted = masked, true
+				result.TextBytes = int64(len(text))
+			}
+		}
+		if opts.Offset > result.TextBytes {
+			return ConversationMessage{}, errors.New("offset exceeds message text length")
+		}
+		chunk := text[opts.Offset : opts.Offset+min(int64(len(text))-opts.Offset, int64(opts.MaxBytes))]
+		if len(chunk) > 0 && !utf8.RuneStart(chunk[0]) {
+			return ConversationMessage{}, errors.New("offset is not a UTF-8 boundary")
+		}
+		for !utf8.ValidString(chunk) && len(chunk) > 0 {
+			chunk = chunk[:len(chunk)-1]
+		}
+		// Clone so a small chunk does not pin the whole message in memory.
+		result.Text, result.NextOffset = new(strings.Clone(chunk)), opts.Offset+int64(len(chunk))
+	} else if opts.Offset > result.TextBytes {
 		return ConversationMessage{}, errors.New("offset exceeds message text length")
 	}
 	if err := tx.Commit(); err != nil {

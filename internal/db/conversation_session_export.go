@@ -239,37 +239,23 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 			continue
 		}
 		messages++
-		var text, content, stored string
-		if !change.Deleted && (change.Digest != "" || (opts.Images && change.Gap != "archive_content_excluded")) {
-			columns := conversationBodyColumn(mode)
-			dest := []any{&content}
-			if opts.Images && mode != "stored" {
-				columns += ", m.content"
-				dest = append(dest, &stored)
-			}
-			if err := tx.QueryRowContext(ctx, `SELECT `+columns+` FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
-			 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, change.MessageID).Scan(dest...); err != nil {
+		var text string
+		if !change.Deleted {
+			content, images, err := db.readConversationMessageBody(ctx, tx, mode, opts.SessionID, &change, opts.Images)
+			if err != nil {
 				return fmt.Errorf("reading message %s: %w", change.MessageID, err)
 			}
-			if opts.Images && change.Gap != "archive_content_excluded" {
-				if mode == "stored" {
-					stored = content
+			record.Images = images
+			if change.Digest != "" {
+				text = SanitizeUTF8(content)
+				if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != change.Digest {
+					return fmt.Errorf("message %s text does not match its digest", change.MessageID)
 				}
-				record.Images = conversationImages(ctx, db.assetsDir, change.Role, stored)
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-			}
-		}
-		if change.Digest != "" && !change.Deleted {
-			text = SanitizeUTF8(content)
-			if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != change.Digest {
-				return fmt.Errorf("message %s text does not match its digest", change.MessageID)
-			}
-			if !opts.RevealSecrets {
-				if masked := secrets.Redact(text); masked != text {
-					text, record.Redacted = masked, true
-					record.TextBytes = int64(len(text))
+				if !opts.RevealSecrets {
+					if masked := secrets.Redact(text); masked != text {
+						text, record.Redacted = masked, true
+						record.TextBytes = int64(len(text))
+					}
 				}
 			}
 		}

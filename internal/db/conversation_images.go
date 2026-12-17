@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -74,4 +75,28 @@ func conversationImages(ctx context.Context, dir, role, content string) []Conver
 	}
 	appendImages(text)
 	return result
+}
+
+// readConversationMessageBody reads a message's text in mode and, when images
+// is set, lists the images in its stored content. It reads nothing when
+// neither is needed.
+func (db *DB) readConversationMessageBody(ctx context.Context, tx *sql.Tx, mode, sessionID string, change *ConversationChange, images bool) (string, []ConversationImage, error) {
+	images = images && change.Gap != "archive_content_excluded"
+	if change.Digest == "" && !images {
+		return "", nil, nil
+	}
+	var content, stored string
+	columns, dest := conversationBodyColumn(mode), []any{&content}
+	if images && mode == "visible" {
+		columns, dest = columns+", m.content", append(dest, &stored)
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT `+columns+` FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
+	 WHERE c.session_id = ? AND c.message_id = ?`, sessionID, change.MessageID).Scan(dest...); err != nil || !images {
+		return content, nil, err
+	}
+	if mode != "visible" {
+		stored = content
+	}
+	list := conversationImages(ctx, db.assetsDir, change.Role, stored)
+	return content, list, ctx.Err()
 }
