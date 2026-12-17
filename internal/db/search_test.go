@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1932,6 +1933,106 @@ func TestSearch_DateRange(t *testing.T) {
 					filter.Cursor = out.NextCursor
 				}
 				assert.ElementsMatch(t, tc.want, ids, "query %s", query)
+			}
+		})
+	}
+}
+
+func TestSearchLongTokenSnippet(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "long-snippet", "project", func(s *Session) {
+		s.EndedAt = new("2024-06-01T12:00:00Z")
+	})
+	insertMessages(t, d,
+		userMsg("long-snippet", 0, "Find the marker"),
+		userMsg("long-snippet", 1, "quartzmark "+strings.Repeat("x", 100000)+" tailmarker"),
+	)
+	for _, query := range []string{"quartzmark", "tailmarker"} {
+		t.Run(query, func(t *testing.T) {
+			page, err := d.Search(t.Context(), SearchFilter{Query: query, Limit: 1})
+			require.NoError(t, err)
+			require.Len(t, page.Results, 1)
+			hit := page.Results[0]
+			assert.LessOrEqual(t, len(hit.Snippet), 512)
+			assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
+			assert.Equal(t, 1, hit.Ordinal)
+			assert.True(t, utf8.ValidString(hit.Snippet))
+			assert.Equal(t, 1, strings.Count(hit.Snippet, "<mark>"))
+			assert.Equal(t, 1, strings.Count(hit.Snippet, "</mark>"))
+			if query == "quartzmark" {
+				assert.True(t, strings.HasSuffix(hit.Snippet, "..."))
+			} else {
+				assert.True(t, strings.HasPrefix(hit.Snippet, "..."))
+			}
+		})
+	}
+}
+
+func TestSearchSnippetLiteralMarkup(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "short", "project")
+	insertMessages(t, d, userMsg("short", 0, "<mark> \x01OPEN\x02 literal shortmarker </mark>"))
+	short, err := d.Search(t.Context(), SearchFilter{Query: "shortmarker", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, short.Results, 1)
+	assert.Equal(t, "<mark> \x01OPEN\x02 literal <mark>shortmarker</mark> </mark>", short.Results[0].Snippet)
+}
+
+func TestSearchSnippetName(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "message", "project")
+	insertMessages(t, d, userMsg("message", 0, "<mark> "+strings.Repeat("x", 1000)+" tailmarker"))
+	name := strings.Repeat("x", 1000) + " tailmarker"
+	insertSession(t, d, "name", "project", func(s *Session) { s.SessionName = &name })
+	insertMessages(t, d, userMsg("name", 0, "unrelated message"))
+	ordinals := make([]int, 0, 2)
+	for cursor := range 2 {
+		page, err := d.Search(t.Context(), SearchFilter{Query: "tailmarker", Limit: 1, Cursor: cursor})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		hit := page.Results[0]
+		ordinals = append(ordinals, hit.Ordinal)
+		if hit.Ordinal == -1 {
+			assert.Equal(t, name, hit.Snippet)
+		} else {
+			assert.LessOrEqual(t, len(hit.Snippet), 512)
+			assert.Contains(t, hit.Snippet, "<mark>tailmarker</mark>")
+			assert.Equal(t, strings.Count(hit.Snippet, "<mark>"), strings.Count(hit.Snippet, "</mark>"))
+		}
+	}
+	assert.ElementsMatch(t, []int{-1, 0}, ordinals)
+}
+
+func TestBoundSnippet(t *testing.T) {
+	cases := []struct {
+		name, input, contains string
+		prefix, suffix        bool
+		leading               string
+	}{
+		{"unicode", strings.Repeat("界", 200) + "<mark>hit</mark>" + strings.Repeat("界", 200), "<mark>hit</mark>", true, true, ""},
+		{"second mark", "<mark>hit</mark>" + strings.Repeat("x", 450) + "<mark>" + strings.Repeat("y", 100) + "</mark>", "<mark>hit</mark>", false, true, ""},
+		{"split delimiter", "<mark>hit</mark>" + strings.Repeat("x", 485) + "<mark>" + strings.Repeat("y", 50) + "</mark>", "<mark>hit</mark>", false, true, ""},
+		{"omitted tail after closing mark", strings.Repeat("x", 70) + "<mark>" + strings.Repeat("y", 430) + "</mark>", "<mark>", true, true, ""},
+		{"long mark", "<mark>" + strings.Repeat("界", 200) + "</mark>", "<mark>", false, true, ""},
+		{"leading ellipsis 61", "..." + strings.Repeat("x", 58) + "<mark>hit</mark>" + strings.Repeat("y", 600), "<mark>hit</mark>", true, true, "..." + strings.Repeat("x", 58) + "<mark>"},
+		{"leading ellipsis 63", "..." + strings.Repeat("x", 60) + "<mark>hit</mark>" + strings.Repeat("y", 600), "<mark>hit</mark>", true, true, "..." + strings.Repeat("x", 60) + "<mark>"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := strings.NewReplacer("<mark>", snippetOpen, "</mark>", snippetClose).Replace(tc.input)
+			got := boundSnippet(input)
+			assert.LessOrEqual(t, len(got), 512)
+			assert.True(t, utf8.ValidString(got))
+			assert.Contains(t, got, tc.contains)
+			assert.Equal(t, strings.Count(got, "<mark>"), strings.Count(got, "</mark>"))
+			assert.Equal(t, tc.prefix, strings.HasPrefix(got, "..."))
+			assert.Equal(t, tc.suffix, strings.HasSuffix(got, "..."))
+			assert.NotContains(t, got, "......")
+			if tc.leading != "" {
+				assert.True(t, strings.HasPrefix(got, tc.leading))
 			}
 		})
 	}

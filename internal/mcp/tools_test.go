@@ -3442,3 +3442,40 @@ func TestSessionLookupMissSyncs(t *testing.T) {
 		})
 	}
 }
+
+func TestServerSearchLongTokenSnippet(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("FTS not available")
+	}
+	seedFTSSession(t, d, "long-snippet", "project", "Find the marker", "2024-06-15T10:00:00Z")
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		dbtest.UserMsg("long-snippet", 1, "quartzmark "+strings.Repeat("x", 100000)+" tailmarker"),
+	}))
+	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Now: func() time.Time { return fixedNow }})
+	st, ct := newInMemoryPair(t, srv)
+	for _, query := range []string{"quartzmark", "tailmarker"} {
+		t.Run(query, func(t *testing.T) {
+			res, err := ct.CallTool(t.Context(), callParams("search_sessions", map[string]any{"query": query, "limit": 1}))
+			require.NoError(t, err)
+			require.False(t, res.IsError)
+			var structured, plain searchSessionsOut
+			raw, err := json.Marshal(res.StructuredContent)
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(raw, &structured))
+			require.NotEmpty(t, res.Content)
+			content, ok := res.Content[0].(*mcp.TextContent)
+			require.True(t, ok)
+			require.NoError(t, json.Unmarshal([]byte(content.Text), &plain))
+			for _, out := range []searchSessionsOut{structured, plain} {
+				require.Len(t, out.Results, 1)
+				hit := out.Results[0]
+				assert.LessOrEqual(t, len(hit.Snippet), 512)
+				assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
+				assert.Equal(t, 1, hit.MatchOrdinal)
+			}
+		})
+	}
+	require.NoError(t, ct.Close())
+	require.NoError(t, st.Wait())
+}

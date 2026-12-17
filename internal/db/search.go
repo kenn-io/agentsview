@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/lexical"
 )
 
@@ -19,6 +20,7 @@ const (
 	DefaultSearchLimit = 50
 	MaxSearchLimit     = 500
 	snippetTokenLength = 32
+	snippetMaxBytes    = 512
 )
 
 // recencySearchSessionLimit is a variable so tests can fill it with a few sessions.
@@ -518,7 +520,43 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	if cjk {
 		fingerprint = simpleFTSRuntimeConfig.fingerprint
 	}
-	return fmt.Sprintf("rank-v1|%s|%s|%s", id, token, fingerprint)
+	return fmt.Sprintf("rank-v2|%s|%s|%s", id, token, fingerprint)
+}
+
+// Private FTS delimiters have the same byte lengths as their rendered tags.
+const snippetOpen, snippetClose = "\xffmark>", "\xff/mark>"
+
+var snippetMarkup = strings.NewReplacer(snippetOpen, "<mark>", snippetClose, "</mark>")
+
+// boundSnippet preserves the first generated highlight while bounding the complete markup.
+func boundSnippet(s string) string {
+	rendered := snippetMarkup.Replace(s)
+	if len(s) <= snippetMaxBytes {
+		return rendered
+	}
+	start, head := 0, ""
+	if mark := strings.Index(s, snippetOpen); mark >= 0 {
+		start, _ = SnippetBounds(rendered, mark, mark, ContentSnippetRadius)
+	}
+	if start >= len("...") {
+		head = "..."
+	} else {
+		start = 0
+	}
+	// Rendered markup is valid UTF-8 and has the same byte lengths as the delimiters.
+	cut := len(stringutil.SafeTruncate(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
+	w := s[start : start+cut]
+	if i := strings.LastIndexByte(w, 0xff); i >= 0 && !strings.HasPrefix(w[i:], snippetOpen) && !strings.HasPrefix(w[i:], snippetClose) {
+		w = w[:i]
+	}
+	dropped := len(w) < len(s)-start
+	if strings.Count(w, snippetOpen) > strings.Count(w, snippetClose) {
+		w += snippetClose
+	}
+	if dropped {
+		w = strings.TrimSuffix(w, "...") + "..."
+	}
+	return snippetMarkup.Replace(head + w)
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
@@ -948,8 +986,8 @@ func (db *DB) searchAttempt(
 		)
 		SELECT session_id, project, agent, machine, name,
 			session_ended_at, ordinal,
-			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, '<mark>', '</mark>', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
-				SELECT snippet(messages_fts, -1, '<mark>', '</mark>', '...', %d)
+			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
+				SELECT snippet(messages_fts, -1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d)
 				FROM messages_fts
 				WHERE messages_fts.rowid = page.best_rowid AND %s
 			) END AS snippet,
@@ -987,6 +1025,10 @@ func (db *DB) searchAttempt(
 		); err != nil {
 			return SearchPage{}, false, false,
 				fmt.Errorf("scanning result: %w", err)
+		}
+		// Name matches have no highlight to center a window around.
+		if r.Ordinal != -1 {
+			r.Snippet = boundSnippet(r.Snippet)
 		}
 		results = append(results, r)
 	}
