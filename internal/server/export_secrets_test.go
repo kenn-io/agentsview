@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -84,4 +85,29 @@ func TestSessionExportRevealRejectsProxiedCallers(t *testing.T) {
 			assert.NotContains(t, w.Body.String(), exportFakeAWSKey)
 		})
 	}
+}
+
+func TestMarkdownExportPreservesDistinctMaskedToolResults(t *testing.T) {
+	const otherKey = "AKIA" + "8QHWN2DKR4FYPLJM"
+	te := setup(t)
+	te.seedSession(t, "masked-results", "synthetic", 1)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "masked-results", Role: "assistant", Content: "[Bash]\n$ make audit", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{
+			ToolUseID: "call", ToolName: "Bash", Category: "Bash", ResultContent: exportFakeAWSKey,
+			ResultEvents: []db.ToolResultEvent{{ToolUseID: "call", Source: "tool_result", Status: "errored", Content: otherKey}},
+		}},
+	}}))
+
+	w := te.get(t, "/api/v1/sessions/masked-results/md")
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	assert.Equal(t, 2, strings.Count(w.Body.String(), exportMaskedAWSKey))
+	assert.NotContains(t, w.Body.String(), exportFakeAWSKey)
+	assert.NotContains(t, w.Body.String(), otherKey)
+	assert.Contains(t, w.Body.String(), `status="errored"`)
+
+	w = te.get(t, "/api/v1/sessions/masked-results/md?reveal=true")
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	assert.Contains(t, w.Body.String(), exportFakeAWSKey)
+	assert.Contains(t, w.Body.String(), otherKey)
 }

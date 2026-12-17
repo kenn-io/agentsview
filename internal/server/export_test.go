@@ -1041,12 +1041,14 @@ func TestGenerateExportMarkdown_ToolResultSummaries(t *testing.T) {
 	}
 
 	t.Run("matching summary", func(t *testing.T) {
+		t.Parallel()
 		out := render("mapleproof 37", failed)
 		assert.Equal(t, 1, strings.Count(out, "mapleproof 37"))
 		assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" source="tool_result" status="errored" timestamp="2025-01-15T10:00:05Z"><![CDATA[`+
 			"\nmapleproof 37\n]]></tool_result>")
 	})
 	t.Run("empty timing event", func(t *testing.T) {
+		t.Parallel()
 		started := db.ToolResultEvent{Timestamp: "2025-01-15T10:00:00Z"}
 		out := render("mapleproof 37", started, failed)
 		assert.Equal(t, 1, strings.Count(out, "mapleproof 37"))
@@ -1054,11 +1056,13 @@ func TestGenerateExportMarkdown_ToolResultSummaries(t *testing.T) {
 		assert.Contains(t, out, `status="errored"`)
 	})
 	t.Run("distinct summary", func(t *testing.T) {
+		t.Parallel()
 		out := render("audit failed", failed)
 		assert.Contains(t, out, "<tool_result><![CDATA[\naudit failed\n]]></tool_result>")
 		assert.Contains(t, out, "mapleproof 37")
 	})
 	t.Run("multiple content events", func(t *testing.T) {
+		t.Parallel()
 		progress := db.ToolResultEvent{Status: "running", Content: "checking"}
 		out := render("mapleproof 37", progress, failed)
 		assert.Equal(t, 2, strings.Count(out, "mapleproof 37"))

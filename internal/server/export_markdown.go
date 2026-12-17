@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,7 +77,7 @@ func (s *Server) loadExportSessionTree(
 	}
 	tree := &exportSessionTree{
 		Session:          sess,
-		Messages:         exportMessages(msgs, reveal),
+		Messages:         markdownExportMessages(msgs, reveal),
 		AnchoredChildren: map[string]*exportSessionTree{},
 	}
 	if !shouldLoadMarkdownChildren(depth, level) {
@@ -102,6 +103,22 @@ func (s *Server) loadExportSessionTree(
 		tree.AppendedChildren = append(tree.AppendedChildren, childTree)
 	}
 	return tree, nil
+}
+
+// markdownExportMessages decides whether summaries duplicate events before masking,
+// since distinct secrets can produce the same masked text.
+func markdownExportMessages(msgs []db.Message, reveal bool) []db.Message {
+	prepared := slices.Clone(msgs)
+	for i := range prepared {
+		prepared[i].ToolCalls = slices.Clone(msgs[i].ToolCalls)
+		for j := range prepared[i].ToolCalls {
+			tc := &prepared[i].ToolCalls[j]
+			if db.ResultContentDuplicatesSingleEvent(tc.ResultContent, tc.ResultEvents) {
+				tc.ResultContent = ""
+			}
+		}
+	}
+	return exportMessages(prepared, reveal)
 }
 
 func shouldLoadMarkdownChildren(depth string, level int) bool {
@@ -173,7 +190,7 @@ func generateExportMarkdown(
 ) string {
 	return generateExportMarkdownTree(&exportSessionTree{
 		Session:          session,
-		Messages:         msgs,
+		Messages:         markdownExportMessages(msgs, true),
 		AnchoredChildren: map[string]*exportSessionTree{},
 	}, opts)
 }
@@ -364,7 +381,7 @@ func renderMarkdownToolSegment(
 		b.WriteString("\n")
 	}
 	if tc := seg.ToolCall; tc != nil {
-		if tc.ResultContent != "" && !db.ResultContentDuplicatesSingleEvent(tc.ResultContent, tc.ResultEvents) {
+		if tc.ResultContent != "" {
 			b.WriteString(renderXMLBodyTag("tool_result", nil, tc.ResultContent))
 			b.WriteString("\n")
 		}
