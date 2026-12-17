@@ -27,8 +27,6 @@ type Manager struct {
 // passBudget bounds when a pass starts requests; Docbank's request timeout bounds the one in flight.
 var passBudget = 2 * time.Minute
 
-const pageSize = 20
-
 func (m *Manager) Run(ctx context.Context) error {
 	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
 		return err
@@ -38,34 +36,22 @@ func (m *Manager) Run(ctx context.Context) error {
 	if m.Processor != "" {
 		identity.Fingerprint = m.Processor
 	}
-	cutoff := time.Now()
-	skipped := make(map[string]bool)
-	for {
-		pending, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize+len(skipped))
-		if err != nil || len(pending) == 0 {
-			return err
-		}
-		processed := false
-		for _, hash := range pending {
-			if skipped[hash] {
-				continue
-			}
-			processed = true
-			if !time.Now().Before(deadline) {
-				return nil
-			}
-			if err := m.processImage(ctx, identity, hash); err != nil {
-				if errors.Is(err, errImageEvicted) {
-					skipped[hash] = true
-					continue
-				}
-				return err
-			}
-		}
-		if !processed {
+	pending, err := m.DB.PendingImageText(ctx, identity.Fingerprint, time.Now(), -1)
+	if err != nil {
+		return err
+	}
+	for _, hash := range pending {
+		if !time.Now().Before(deadline) {
 			return nil
 		}
+		if err := m.processImage(ctx, identity, hash); err != nil {
+			if errors.Is(err, errImageEvicted) {
+				continue
+			}
+			return err
+		}
 	}
+	return nil
 }
 
 var errImageEvicted = errors.New("image evicted")

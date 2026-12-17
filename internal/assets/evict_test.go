@@ -50,9 +50,10 @@ func TestEvictOldest(t *testing.T) {
 	assert.Zero(t, n)
 	assert.False(t, assets.Evicted(dir, ref))
 	n, err = assets.EvictOldest(t.Context(), dir, 10, func(_ context.Context) (map[string]time.Time, error) {
-		return map[string]time.Time{filepath.Base(path): time.Unix(1, 0)}, nil
+		return map[string]time.Time{filepath.Base(path): time.Time{}, strings.TrimPrefix(refs[1], "asset://"): time.Unix(1, 0)}, nil
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
-	assert.True(t, assets.Evicted(dir, ref))
+	assert.True(t, assets.Evicted(dir, refs[2]))
+	assert.False(t, assets.Evicted(dir, ref))
 }

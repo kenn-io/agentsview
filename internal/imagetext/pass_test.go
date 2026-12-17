@@ -486,3 +486,26 @@ func TestImageTextEvictedRestores(t *testing.T) {
 	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT text FROM image_text_cache WHERE image_hash=?`, hash).Scan(&text))
 	require.Equal(t, "new text", text)
 }
+
+func TestImageTextPassUsesPendingSnapshot(t *testing.T) {
+	ctx := t.Context()
+	d := imageTextTestDB(t)
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "one", Project: "demo", Agent: "test"}))
+	insert := func(i int) {
+		content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "\x89PNG\r\n\x1a\nimage%d", i)))
+		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "one", Ordinal: i, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
+	}
+	insert(0)
+	requests := 0
+	client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests == 1 {
+			insert(1)
+			require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"example"}]]}`, glmocr.DefaultDeploymentFingerprint)
+	})
+	require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
+	require.Equal(t, 1, requests)
+}

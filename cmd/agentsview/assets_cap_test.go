@@ -62,7 +62,7 @@ func TestAssetsCapDirectSyncAndPrePush(t *testing.T) {
 				called := false
 				_, err = runLocalSyncWithRebuild(t.Context(), cfg, database, false, nil,
 					func() (sync.RebuildOptions, sync.RebuildCleanup, error) { return sync.RebuildOptions{}, nil, nil },
-					func(bool, bool) error { called = true; require.True(t, assets.Evicted(dir, ref)); return nil })
+					func(bool, bool) error { called = true; require.False(t, assets.Evicted(dir, ref)); return nil })
 				require.True(t, called)
 			} else {
 				_, _, err = runLocalSyncResult(t.Context(), cfg, database, false)

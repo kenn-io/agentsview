@@ -182,3 +182,29 @@ func TestAssetReferenceTimesAfterCopyFS(t *testing.T) {
 	require.True(t, assets.Evicted(dest, older))
 	require.False(t, assets.Evicted(dest, newer))
 }
+
+func TestAssetReferenceTimesUntimedAndUnreadable(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	start, end := "2020-01-01T00:00:00Z", "2022-01-01T00:00:00Z"
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "dated", Project: "demo", Agent: "test", StartedAt: &start, EndedAt: &end}))
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "undated", Project: "demo", Agent: "test"}))
+	names := []string{strings.Repeat("a", 64) + ".png", strings.Repeat("b", 64) + ".png", strings.Repeat("c", 64) + ".png", strings.Repeat("d", 64) + ".png"}
+	image := func(n string) string {
+		return `[{"type":"agentsview_image","media_type":"image/png","byte_size":5,"image_ref":"asset://` + n + `"}]`
+	}
+	require.NoError(t, d.InsertMessages(ctx, []Message{
+		{SessionID: "dated", Ordinal: 0, Role: "user", Content: "![image](asset://" + names[0] + ")"},
+		{SessionID: "dated", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", ResultContent: image(names[1]), ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: "success", Content: image(names[2])}}}}},
+		{SessionID: "undated", Ordinal: 0, Role: "user", Timestamp: "invalid", Content: "![image](asset://" + names[3] + ")"},
+	}))
+	times, err := d.AssetReferenceTimes(ctx)
+	require.NoError(t, err)
+	want, err := time.Parse(time.RFC3339, end)
+	require.NoError(t, err)
+	for _, name := range names[:3] {
+		assert.Equal(t, want, times[name], name)
+	}
+	assert.Contains(t, times, names[3])
+	assert.True(t, times[names[3]].IsZero())
+}

@@ -952,14 +952,7 @@ func runLocalSyncWithRebuild(
 ) (didResync bool, err error) {
 	started := time.Now()
 	didResync, stats, err := coordinateLocalSync(
-		ctx, appCfg, database, full, progress, false, prepare, func(forceFull, rebuilt bool) error {
-			if appCfg.AssetsMaxMB > 0 {
-				if capErr := enforceAssetsCap(ctx, appCfg.DataDir, appCfg.AssetsMaxMB, database); capErr != nil {
-					log.Printf("asset storage: %v", capErr)
-				}
-			}
-			return work(forceFull, rebuilt)
-		},
+		ctx, appCfg, database, full, progress, false, prepare, work,
 	)
 	if err != nil {
 		return didResync, err

@@ -277,15 +277,15 @@ func (d *DB) AssetReferenceTimes(ctx context.Context) (map[string]time.Time, err
 	}
 	defer release()
 	rows, err := d.getReader().QueryContext(ctx, `
- SELECT m.content, COALESCE(NULLIF(m.timestamp,''),s.started_at,''), 0
+ SELECT m.content, COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at,''), 0
  FROM messages m JOIN sessions s ON s.id=m.session_id
  WHERE instr(m.content,'asset://')>0
  UNION ALL
- SELECT tc.result_content, COALESCE(NULLIF(m.timestamp,''),s.started_at,''), 1
+ SELECT tc.result_content, COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at,''), 1
  FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=m.session_id
  WHERE instr(tc.result_content,'asset://')>0
  UNION ALL
- SELECT e.content, COALESCE(NULLIF(e.timestamp,''),NULLIF(m.timestamp,''),s.started_at,''), 1
+ SELECT e.content, COALESCE(NULLIF(e.timestamp,''),NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at,''), 1
  FROM tool_result_events e JOIN sessions s ON s.id=e.session_id LEFT JOIN messages m ON m.session_id=e.session_id AND m.ordinal=e.tool_call_message_ordinal
  WHERE instr(e.content,'asset://')>0`)
 	if err != nil {
@@ -300,10 +300,7 @@ func (d *DB) AssetReferenceTimes(ctx context.Context) (map[string]time.Time, err
 		if err := rows.Scan(&content, &timestamp, &toolResult); err != nil {
 			return nil, err
 		}
-		when, err := time.Parse(time.RFC3339Nano, timestamp)
-		if err != nil {
-			continue
-		}
+		when, _ := time.Parse(time.RFC3339Nano, timestamp)
 		err = walkAssetReferences(markdown, content, toolResult, func(ref string) error {
 			if _, _, valid := assetReferenceDigest(ref); !valid {
 				return nil

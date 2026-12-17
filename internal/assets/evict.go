@@ -92,7 +92,7 @@ func EvictOldest(ctx context.Context, dir string, maxBytes int64, referenceTimes
 			return removed, err
 		}
 		for i := range images {
-			if when, ok := times[images[i].name]; ok {
+			if when, ok := times[images[i].name]; !ok || !when.IsZero() {
 				images[i].modified = when
 			}
 		}
