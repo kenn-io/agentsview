@@ -298,7 +298,7 @@ func (db *DB) rewriteStoredToolResultRows(
 				rows.Close()
 				return false, err
 			}
-			projected := stripUserMessageImages([]Message{update.message})[0]
+			projected, _ := stripUserMessageImage(update.message)
 			if projected.Content != update.message.Content || projected.DialogueText != update.message.DialogueText {
 				update.message = projected
 				prompts = append(prompts, update)

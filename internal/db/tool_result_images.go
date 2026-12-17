@@ -687,30 +687,38 @@ func PublishUserImages(messages []Message, assetsDir string) []Message {
 func stripUserMessageImages(messages []Message) []Message {
 	var copied bool
 	for i, msg := range messages {
-		if msg.Role != "user" {
-			continue
-		}
-		content, count := parser.StripUserImageLines(msg.Content)
-		var dialogue string
-		var dialogueCount int
-		if msg.DialogueText != nil {
-			dialogue, dialogueCount = parser.StripUserImageLines(*msg.DialogueText)
-		}
-		if count == 0 && dialogueCount == 0 {
+		msg, changed := stripUserMessageImage(msg)
+		if !changed {
 			continue
 		}
 		if !copied {
 			messages = slices.Clone(messages)
 			copied = true
 		}
-		msg.Content = content
-		msg.ContentLength = len(content)
-		if dialogueCount > 0 {
-			msg.DialogueText = &dialogue
-		}
 		messages[i] = msg
 	}
 	return messages
+}
+
+func stripUserMessageImage(msg Message) (Message, bool) {
+	if msg.Role != "user" {
+		return msg, false
+	}
+	content, count := parser.StripUserImageLines(msg.Content)
+	var dialogue string
+	var dialogueCount int
+	if msg.DialogueText != nil {
+		dialogue, dialogueCount = parser.StripUserImageLines(*msg.DialogueText)
+	}
+	if count == 0 && dialogueCount == 0 {
+		return msg, false
+	}
+	msg.Content = content
+	msg.ContentLength = len(content)
+	if dialogueCount > 0 {
+		msg.DialogueText = &dialogue
+	}
+	return msg, true
 }
 
 // ProjectToolResultImagesForComparison applies the policy without publishing
