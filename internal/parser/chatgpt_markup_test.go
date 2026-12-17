@@ -402,7 +402,7 @@ func TestAssembleTextPartsCleansAcrossParts(t *testing.T) {
 		jsontext.Value(`"<Entity value=\"y\"/>\n` + "```" + `"`),
 		jsontext.Value(`"Then <Entity value=\"z\"/>."`),
 	}
-	content, prior := assembleTextParts(parts, nil, true, nil)
+	content, prior := assembleTextParts(parts, nil, true, false, nil)
 	assert.Equal(t, "Code:\n```jsx\n<Entity value=\"x\"/>\n<Entity value=\"y\"/>\n```\nThen z.", content)
 	assert.Equal(t, "Code:\n```jsx\n<Entity value=\"x\"/>\n<Entity value=\"y\"/>\n```\nThen <Entity value=\"z\"/>.", prior)
 }

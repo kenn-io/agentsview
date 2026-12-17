@@ -282,22 +282,26 @@ func (db *DB) rewriteStoredToolResultRows(
 		}
 	}
 
-	prompts := make([]contentUpdate, 0)
+	type promptUpdate struct {
+		id      int64
+		message Message
+	}
+	prompts := make([]promptUpdate, 0)
 	if stripPrompts {
-		rows, err := tx.QueryContext(ctx, `SELECT id, content FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
+		rows, err := tx.QueryContext(ctx, `SELECT id, content, dialogue_text FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
 		if err != nil {
 			return false, err
 		}
 		for rows.Next() {
-			var update contentUpdate
-			if err := rows.Scan(&update.id, &update.content); err != nil {
+			var update promptUpdate
+			update.message.Role = "user"
+			if err := rows.Scan(&update.id, &update.message.Content, &update.message.DialogueText); err != nil {
 				rows.Close()
 				return false, err
 			}
-			projected, count := parser.StripUserImageLines(update.content)
-			if count > 0 {
-				update.content = projected
-				update.length = len(projected)
+			projected := stripUserMessageImages([]Message{update.message})[0]
+			if projected.Content != update.message.Content || (projected.DialogueText != nil && update.message.DialogueText != nil && *projected.DialogueText != *update.message.DialogueText) {
+				update.message = projected
 				prompts = append(prompts, update)
 			}
 		}
@@ -308,7 +312,7 @@ func (db *DB) rewriteStoredToolResultRows(
 		rows.Close()
 	}
 	for _, update := range prompts {
-		if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = ?, content_length = ? WHERE id = ?`, update.content, update.length, update.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = ?, content_length = ?, dialogue_text = ? WHERE id = ?`, update.message.Content, update.message.ContentLength, update.message.DialogueText, update.id); err != nil {
 			return false, err
 		}
 	}
@@ -468,7 +472,7 @@ func (db *DB) stripImageSessions(
 		  AND ev.content IS NOT NULL
 		  AND ev.content <> ''))`
 	if prompts {
-		where = "(" + where + " OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user' AND (m.content LIKE '%![image](asset://%' OR m.content LIKE '%![image](data:image/%' OR m.content LIKE '[image unavailable]%')))"
+		where = "(" + where + " OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user' AND (m.content LIKE '![image](asset://%' OR m.content LIKE '![image](data:image/%' OR m.content LIKE '[image unavailable]%' OR m.dialogue_text LIKE '![image](asset://%' OR m.dialogue_text LIKE '![image](data:image/%' OR m.dialogue_text LIKE '[image unavailable]%')))"
 	}
 	args := []any{}
 	if filter.Project != "" {
@@ -529,19 +533,25 @@ func (db *DB) toolImageStats(
 		return ToolImageStats{}, fmt.Errorf("iterating tool result bytes: %w", err)
 	}
 	if prompts {
-		rows, err := db.getReader().QueryContext(ctx, `SELECT content FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
+		rows, err := db.getReader().QueryContext(ctx, `SELECT content, dialogue_text FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
 		if err != nil {
 			return ToolImageStats{}, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var content string
-			if err := rows.Scan(&content); err != nil {
+			var dialogue *string
+			if err := rows.Scan(&content, &dialogue); err != nil {
 				return ToolImageStats{}, err
 			}
 			_, count := parser.StripUserImageLines(content)
+			if count == 0 && dialogue != nil {
+				content = *dialogue
+				_, count = parser.StripUserImageLines(content)
+			}
 			stats.Payloads += int64(count)
-			for line := range strings.SplitSeq(content, "\n") {
+			_, lines := parser.SplitUserImageLines(content)
+			for line := range strings.SplitSeq(lines, "\n") {
 				if _, count := parser.StripUserImageLines(line); count == 0 {
 					continue
 				}

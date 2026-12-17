@@ -350,9 +350,9 @@ func (a *assetResolverAdapter) Resolve(
 }
 
 func (a *assetResolverAdapter) Copy(
-	srcPath string,
+	srcPath string, userMessage bool,
 ) (string, error) {
-	if a.drop {
+	if a.drop && userMessage {
 		return assets.ExistingAsset(srcPath, a.assetsDir)
 	}
 	return assets.CopyAsset(srcPath, a.assetsDir)

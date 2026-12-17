@@ -154,7 +154,9 @@ func DowngradeUserImageAssets(content string, unavailable func(ref string) bool)
 	return PrependUserImageLines(text, rewritten)
 }
 
-// StripUserImageLines replaces image lines throughout a prompt.
+// StripUserImageLines replaces image lines at the start of a prompt.
 func StripUserImageLines(content string) (string, int) {
-	return rewriteUserImageLines(content, func(string) bool { return true })
+	_, lines := SplitUserImageLines(content)
+	rewritten, count := rewriteUserImageLines(lines, func(string) bool { return true })
+	return rewritten + content[len(lines):], count
 }

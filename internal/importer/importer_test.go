@@ -2717,3 +2717,31 @@ func TestImportChatGPTDropPromptImageOnReimport(t *testing.T) {
 		assert.NoDirExists(t, assetsDir)
 	}
 }
+
+func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
+	d := testDB(t)
+	d.SetToolResultImages(config.ToolResultImagesDrop)
+	dir := t.TempDir()
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	conv := `[{"id":"images","conversation_id":"images","current_node":"tool","mapping":{
+ "user":{"id":"user","parent":null,"children":["assistant"],"message":{"id":"u","author":{"role":"user"},"content":{"content_type":"multimodal_text","parts":[{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_user"}]}}},
+ "assistant":{"id":"assistant","parent":"user","children":["tool"],"message":{"id":"a","author":{"role":"assistant"},"content":{"content_type":"multimodal_text","parts":[{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_assistant"}]}}},
+ "tool":{"id":"tool","parent":"assistant","children":[],"message":{"id":"t","author":{"role":"tool","name":"dalle"},"content":{"content_type":"multimodal_text","parts":[{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_tool"}]}}}
+ }}]`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o644))
+	for i, name := range []string{"user", "assistant", "tool"} {
+		data := append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), byte(i))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "file_"+name+".dat"), data, 0o644))
+	}
+	stats, err := ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	entries, err := os.ReadDir(assetsDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 2)
+	messages, err := d.GetAllMessages(t.Context(), "chatgpt:images")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
+	assert.Equal(t, 2, strings.Count(messages[1].Content, "asset://"))
+}
