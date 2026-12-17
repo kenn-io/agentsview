@@ -2,6 +2,8 @@ package sync
 
 import (
 	"crypto/sha256"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -235,6 +237,53 @@ func TestClaudeCheckpointFallbacks(t *testing.T) {
 	}
 }
 
+func TestClaudeCheckpointlessGrowthFallbacks(t *testing.T) {
+	for _, kind := range []string{"missing source hash", "prefix hash read fails"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			fx := newEngineFixture(t)
+			t.Cleanup(fx.engine.Close)
+			path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "amber")
+			require.Equal(t, 1, fx.engine.SyncAll(ctx, nil).Synced)
+			_, ok, err := fx.db.GetParserCheckpoint(ctx, "checkpoint")
+			require.NoError(t, err)
+			require.False(t, ok)
+			if kind == "missing source hash" {
+				require.NoError(t, fx.db.Update(ctx, func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, "UPDATE sessions SET file_hash = NULL WHERE id = ?", "checkpoint")
+					return err
+				}))
+			}
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(raw), "amber", "violet", 1)), 0o600))
+			if kind == "prefix hash read fails" {
+				original := codexResumeHashFn
+				called := false
+				func() {
+					defer func() { codexResumeHashFn = original }()
+					codexResumeHashFn = func(string, int64, int64, []byte) ([]byte, string, error) {
+						called = true
+						return nil, "", errors.New("prefix read failed")
+					}
+					fx.engine.SyncPaths([]string{path})
+				}()
+				require.True(t, called)
+			} else {
+				fx.engine.SyncPaths([]string{path})
+			}
+			sess, err := fx.db.GetSessionFull(ctx, "checkpoint")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.False(t, sess.LastWriteIncremental)
+			msgs, err := fx.db.GetAllMessages(ctx, "checkpoint")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			assert.Equal(t, "violet", msgs[0].Content)
+		})
+	}
+}
+
 func TestClaudeCheckpointProgressAndSplitAdvance(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
@@ -267,6 +316,15 @@ func TestClaudeCheckpointRemoteArchiveExcluded(t *testing.T) {
 	_, ok, err := fx.db.GetParserCheckpoint(t.Context(), "checkpoint")
 	require.NoError(t, err)
 	assert.False(t, ok)
+	sess, err := fx.db.GetSessionFull(t.Context(), "checkpoint")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.NotNil(t, sess.FileHash)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	hash, err := ComputeFileHashPrefix(path, info.Size())
+	require.NoError(t, err)
+	assert.Equal(t, hash, *sess.FileHash)
 }
 
 // appendPaddedLine appends head, padding, then a "note" field holding marker,
