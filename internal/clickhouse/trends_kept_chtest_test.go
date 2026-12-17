@@ -75,7 +75,7 @@ func TestTrendsKeptPartialPush(t *testing.T) {
 
 func trendPartsTextQueryCount(t *testing.T, store *Store) uint64 {
 	t.Helper()
-	n, _ := usageQueryCountsOf(t, store, "startsWith(trimLeft(query, ' \\n\\t\\r'), 'SELECT m.session_id, m.content')")
+	n, _ := usageQueryCountsOf(t, store, "startsWith(trimLeft(query, ' \\n\\t\\r'), 'SELECT m.session_id, CASE WHEN m.role =')")
 	return n
 }
 
