@@ -597,6 +597,32 @@ timeout = '1s'
 		}
 	})
 
+	t.Run("Nemotron defaults and reset", func(t *testing.T) {
+		for _, reset := range []bool{false, true} {
+			t.Run(fmt.Sprintf("reset=%t", reset), func(t *testing.T) {
+				old := "custom"
+				if reset {
+					old = embedlocal.Nemotron35Embed8BModel
+				}
+				f := newConfigFixture(t)
+				f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 4096\nquery_prefix = 'stale'\ndocument_prefix = 'stale'\n", old))
+				cfg := f.LoadFile(t)
+				require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", embedlocal.Nemotron35Embed8BModel, 4096, "", "", reset))
+				got := f.LoadFile(t).Vector.Embeddings
+				assert.Equal(t, "query: ", got.QueryPrefix)
+				assert.Equal(t, "passage: ", got.DocumentPrefix)
+			})
+		}
+	})
+
+	t.Run("same Nemotron model keeps custom prefix", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 4096\nquery_prefix = 'custom: '\n", embedlocal.Nemotron35Embed8BModel))
+		cfg := f.LoadFile(t)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", embedlocal.Nemotron35Embed8BModel, 4096, "", "", false))
+		assert.Equal(t, "custom: ", f.LoadFile(t).Vector.Embeddings.QueryPrefix)
+	})
+
 	t.Run("Gemini defaults and reset", func(t *testing.T) {
 		for _, model := range []string{"gemini-embedding-2", "gemini-embedding-2-preview"} {
 			for _, sameModelWithReset := range []bool{false, true} {
@@ -1410,4 +1436,25 @@ func TestSharedVectorSetupAcceptsImplicitNomicRecipe(t *testing.T) {
 	_, eligible, err := cfg.SharedVectorSetup(nil)
 	require.NoError(t, err)
 	assert.True(t, eligible)
+}
+
+func TestSharedVectorSetupBuiltInModelPrefixes(t *testing.T) {
+	for _, tt := range []struct {
+		model, query, document string
+		dimensions             int
+	}{
+		{embedlocal.Nemotron35Embed8BModel, "query: ", "passage: ", 4096},
+		{"nomic-ai/nomic-embed-text-v1.5-GGUF:F16", "search_query: ", "search_document: ", 768},
+	} {
+		t.Run(tt.model, func(t *testing.T) {
+			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{}})
+			got, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "https://embed.example/v1", Model: tt.model, Dimensions: tt.dimensions})
+			require.NoError(t, err)
+			require.True(t, eligible)
+			assert.Equal(t, tt.query, got.Vector.Embeddings.QueryPrefix)
+			assert.Equal(t, tt.document, got.Vector.Embeddings.DocumentPrefix)
+			assert.Equal(t, 8192, got.Vector.Embeddings.MaxInputChars)
+			assert.Zero(t, got.Vector.Embeddings.ModelContextTokens)
+		})
+	}
 }

@@ -4833,11 +4833,10 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 					defaults["max_input_chars"] = nomicMaxInputChars
 					defaults["model_context_tokens"] = nomicModelContextTokens
 				}
-			} else if model == defaultModel {
-				info, _ := embedlocal.TextInfoFor(model)
+			} else if info, ok := embedlocal.TextInfoFor(model); ok {
 				defaults["query_prefix"] = info.QueryPrefix
 				defaults["document_prefix"] = info.DocumentPrefix
-				if oldModel != model {
+				if model == defaultModel && oldModel != model {
 					defaults["max_input_chars"] = graniteMaxInputChars
 					defaults["model_context_tokens"] = info.MaxTokens
 				}
