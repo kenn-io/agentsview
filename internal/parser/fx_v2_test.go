@@ -366,8 +366,10 @@ func TestFxV2ContinuedTurns(t *testing.T) {
 	}{
 		{"copy", []string{start1, user, first, yielded, start2, copyTurn, user, first, second}, []string{"Hello", "First", "Second"}, false},
 		{"extended identical reply", []string{start1, user, same, yielded, start2, extend, user, same, fxV2Item(1, "user", `{"text":"Next"}`)}, []string{"Hello", "Same", "Same", "Next"}, false},
-		{"incomplete copy", []string{start1, user, first, second, yielded, start2, copyTurn, user, first}, []string{"Hello", "First", "Second"}, false},
-		{"mismatch", []string{start1, user, first, yielded, start2, copyTurn, user, fxV2Item(1, "assistant", `{"text":"Different"}`)}, []string{"Hello", "First", "Different"}, false},
+		{"incomplete copy", []string{start1, user, first, second, yielded, start2, copyTurn, user, first}, []string{"Hello", "First"}, false},
+		{"mismatch", []string{start1, user, first, yielded, start2, copyTurn, user, fxV2Item(1, "assistant", `{"text":"Different"}`)}, []string{"Hello", "Different"}, false},
+		{"superseded copy", []string{start1, user, first, yielded, start2, copyTurn, user, second, fxV2Item(1, "superseded", `{}`)}, []string{"Hello", "First"}, false},
+		{"copy after superseded copy", []string{start1, user, first, yielded, start2, copyTurn, user, second, fxV2Item(1, "superseded", `{}`), start3, copyTurn, user, second}, []string{"Hello", "Second"}, false},
 		{"copy after extended turn", []string{start1, user, call, result, yielded, start2, extend, user, first, yielded, start3, copyTurn, user, call, result, first, second}, []string{"Hello", "", "", "First", "Second"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -396,4 +398,22 @@ func TestFxV2ContinuedTurns(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFxV2ContinuedCopyReplacesToolResult(t *testing.T) {
+	path := fxV2Log(t,
+		`{"v":1,"kind":"turn_started","turn":1}`,
+		fxV2Item(1, "user", `{"text":"Hello"}`),
+		fxV2Item(1, "tool_result", `{"call_id":"read","preview":"old"}`),
+		fxV2Item(1, "turn_yielded", `{}`),
+		`{"v":1,"kind":"turn_started","turn":2}`,
+		fxV2Item(2, "turn_continued", `{}`),
+		fxV2Item(2, "user", `{"text":"Hello"}`),
+		fxV2Item(2, "tool_result", `{"call_id":"read","preview":"new"}`),
+	)
+	_, messages, err := parseFxV2Session(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	require.Len(t, messages[1].ToolResults, 1)
+	assert.Equal(t, `"new"`, messages[1].ToolResults[0].ContentRaw)
 }

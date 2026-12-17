@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,24 +125,25 @@ func fxV2ArtifactHash(ref string, moved map[string]string) string {
 	return ""
 }
 
-// fxV2Turn skips the leading pieces copied from the preceding stopped turn.
+// fxV2Turn replaces copied turns and joins extended turns.
 type fxV2Turn struct {
-	mark, certMark    int
-	last              ParsedMessage
-	keys, saved       []string
-	skip, limit       int
-	continuing, stale bool
+	mark, certMark, prev, prevCert int
+	last                           ParsedMessage
+	saved                          []ParsedMessage
+	savedCert                      fxCertifier
+	extended, skipUser, stale      bool
 }
 
 func (t *fxV2Turn) start(messages []ParsedMessage, cert *fxCertifier) {
+	if !t.extended && !t.stale {
+		t.prev, t.prevCert = t.mark, t.certMark
+	}
 	t.mark, t.certMark = len(messages), cert.mark()
 	if t.mark > 0 {
 		t.last = messages[t.mark-1]
 		t.last.ToolCalls = append([]ParsedToolCall(nil), t.last.ToolCalls...)
 	}
-	t.saved = append(t.saved[:0], t.keys...)
-	t.keys = nil
-	t.skip, t.continuing, t.stale = 0, false, false
+	t.saved, t.savedCert, t.extended, t.skipUser, t.stale = nil, fxCertifier{}, false, false, false
 }
 
 func (t *fxV2Turn) item(frame *fxV2Frame, data jsontext.Value, messages *[]ParsedMessage, cert *fxCertifier) bool {
@@ -150,12 +152,15 @@ func (t *fxV2Turn) item(frame *fxV2Frame, data jsontext.Value, messages *[]Parse
 	}
 	switch frame.Type {
 	case "turn_continued":
-		t.keys = append(t.keys[:0], t.saved...)
-		t.limit = len(t.saved)
 		if gjson.GetBytes(data, "extends").Bool() {
-			t.limit = min(t.limit, 1)
+			t.extended, t.skipUser = true, true
+		} else {
+			t.saved = append(make([]ParsedMessage, 0, t.mark-t.prev), (*messages)[t.prev:t.mark]...)
+			t.savedCert = fxCertifier{fileCalls: maps.Clone(cert.fileCalls), resultsPerCall: maps.Clone(cert.resultsPerCall), log: append([]fxCertChange(nil), cert.log...)}
+			*messages = (*messages)[:t.prev]
+			cert.rollback(t.prevCert)
+			t.mark, t.certMark = t.prev, t.prevCert
 		}
-		t.continuing = true
 		return true
 	case "superseded":
 		kept := (*messages)[:t.mark]
@@ -165,33 +170,22 @@ func (t *fxV2Turn) item(frame *fxV2Frame, data jsontext.Value, messages *[]Parse
 			}
 		}
 		*messages = kept
-		if t.mark > 0 {
+		if t.saved != nil {
+			*messages = append(*messages, t.saved...)
+			*cert = t.savedCert
+		} else if t.mark > 0 {
 			(*messages)[t.mark-1] = t.last
 		}
-		cert.rollback(t.certMark)
-		t.keys = append(t.keys[:0], t.saved...)
+		if t.saved == nil {
+			cert.rollback(t.certMark)
+		}
 		t.stale = true
 		return true
 	}
-	if len(data) == 0 {
+	if t.skipUser && frame.Type == "user" {
+		t.skipUser = false
 		return true
 	}
-	var value string
-	switch frame.Type {
-	case "user", "assistant", "steering":
-		value = gjson.GetBytes(data, "text").String()
-	case "tool_call", "tool_result":
-		value = gjson.GetBytes(data, "call_id").String()
-	default:
-		return false
-	}
-	key := frame.Type + "\x00" + value
-	if t.continuing && t.skip < t.limit && key == t.saved[t.skip] {
-		t.skip++
-		return true
-	}
-	t.continuing = false
-	t.keys = append(t.keys, key)
 	return false
 }
 
