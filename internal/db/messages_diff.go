@@ -212,6 +212,7 @@ const (
 	messageUpdateFull messageUpdateKind = iota
 	messageUpdateDialogueOnly
 	messageUpdateTokenUsageOnly
+	messageUpdateModelSourceOnly
 	messageUpdateDialogueAndTokenUsage
 )
 
@@ -510,6 +511,11 @@ func planSessionMessageDiff(
 				shifting++
 			}
 			updateKind := messageUpdateFull
+			withoutSource := m
+			withoutSource.ModelSource = old.ModelSource
+			if rowChanged && messageColumnsEqual(old, withoutSource) {
+				updateKind = messageUpdateModelSourceOnly
+			}
 			if rowChanged && old.ModelSource == m.ModelSource && messageCoreColumnsEqual(old, m) {
 				dialogueChanged := !messageDialogueEqual(old, m)
 				tokenUsageChanged := !bytes.Equal(old.TokenUsage, m.TokenUsage)
@@ -705,6 +711,8 @@ func applySessionMessageDiffTx(ctx context.Context,
 				case messageUpdateDialogueOnly:
 					dialogue, dialogueIsContent := StoredDialogue(u.msg.Content, u.msg.ThinkingText, u.msg.DialogueText)
 					_, err = tx.ExecContext(ctx, updateDialogueOnlySQL, dialogue, dialogueIsContent, u.id)
+				case messageUpdateModelSourceOnly:
+					_, err = tx.ExecContext(ctx, `UPDATE messages SET model_source = ? WHERE id = ?`, u.msg.ModelSource, u.id)
 				case messageUpdateTokenUsageOnly:
 					usageOutputTokens, usageWebSearchRequests := storedMessageUsageCounters(string(u.msg.TokenUsage))
 					_, err = tx.ExecContext(ctx, updateTokenUsageOnlySQL, string(u.msg.TokenUsage), usageOutputTokens, usageWebSearchRequests, u.id)

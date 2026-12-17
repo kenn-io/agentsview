@@ -108,7 +108,7 @@ func TestModelSourceChangesMessageFingerprint(t *testing.T) {
 	assert.NotEqual(t, before, after)
 }
 
-func TestStagedSessionContentDigestIncludesModelSource(t *testing.T) {
+func TestStagedSessionContentDigestIgnoresModelSource(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s-effort", "proj")
 	insertMessages(t, d, Message{
@@ -128,8 +128,8 @@ func TestStagedSessionContentDigestIncludesModelSource(t *testing.T) {
 	require.NoError(t, err)
 	after, err := stagedSessionContentDigestTx(t.Context(), tx, "s-effort")
 	require.NoError(t, err)
-	require.NotEqual(t, before, after,
-		"source-only staged changes must invalidate the content digest")
+	require.Equal(t, before, after,
+		"source-only staged changes must preserve transcript identity")
 }
 
 func TestModelSourceDiffReplaceAndCompletion(t *testing.T) {
@@ -207,6 +207,8 @@ func TestModelSourceReparseKeepsTranscriptRevision(t *testing.T) {
 	require.NoError(t, err)
 	before, err := d.GetSession(t.Context(), write.Session.ID)
 	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), `CREATE TRIGGER reject_source_text_rewrite BEFORE UPDATE OF content, dialogue_text ON messages BEGIN SELECT RAISE(ABORT, 'text rewritten'); END`)
+	require.NoError(t, err)
 	write.Messages[0].ModelSource = "entry"
 	_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
 	require.NoError(t, err)
@@ -226,4 +228,48 @@ func TestModelSourceEmptyKeepsLegacyFingerprint(t *testing.T) {
 	got, err := d.MessageTokenFingerprint(t.Context(), "legacy-fingerprint")
 	require.NoError(t, err)
 	assert.Equal(t, "0|10:model-test|0:|0:|0:|0|0|false|false|||0:|0:|0:|0:|0:|false|false;", got)
+}
+
+func TestModelSourceStagedReparseKeepsTranscriptRevision(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "staged-source", "proj")
+	msgs := []Message{{SessionID: "staged-source", Ordinal: 0, Role: "assistant", Content: "answer", ContentLength: 6, Model: "model-a", ModelSource: "entry"}}
+	staged := newScratchStagedResults(t)
+	require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "staged-source", msgs, staged, nil, nil))
+	before, err := d.GetSession(t.Context(), "staged-source")
+	require.NoError(t, err)
+	msgs[0].ModelSource = "turn"
+	require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "staged-source", msgs, staged, nil, nil))
+	after, err := d.GetSession(t.Context(), "staged-source")
+	require.NoError(t, err)
+	assert.Equal(t, before.TranscriptRevision, after.TranscriptRevision)
+	got, err := d.GetAllMessages(t.Context(), "staged-source")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "turn", got[0].ModelSource)
+}
+
+func TestModelSourceCompletionKeepsTranscriptRevision(t *testing.T) {
+	d := testDB(t)
+	write := messageCountWrite("completion-source", 1)
+	write.Messages[0].Role = "assistant"
+	write.Messages[0].Model = "model-a"
+	write.Messages[0].ModelSource = "entry"
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+	require.NoError(t, err)
+	before, err := d.GetSession(t.Context(), write.Session.ID)
+	require.NoError(t, err)
+	write.ReplaceMessages = false
+	write.CompleteStoredRows = true
+	write.Messages[0].Model = "model-b"
+	_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+	require.NoError(t, err)
+	after, err := d.GetSession(t.Context(), write.Session.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before.TranscriptRevision, after.TranscriptRevision)
+	got, err := d.GetAllMessages(t.Context(), write.Session.ID)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "model-a", got[0].Model)
+	assert.Equal(t, "inherited", got[0].ModelSource)
 }

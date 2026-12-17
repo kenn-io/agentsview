@@ -1018,7 +1018,15 @@ func completeStoredMessagesTx(
 		replaceText := CompletesStoredText(stored, m)
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !replaceText && wantedSource == modelSource && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+		if !replaceText && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+			if wantedSource != modelSource {
+				if _, err := tx.Exec(`UPDATE messages SET model_source = ? WHERE id = ?`, wantedSource, id); err != nil {
+					return 0, err
+				}
+				if err := touchModelSourceChangeTx(tx, sessionID, []Message{{Ordinal: m.Ordinal, ModelSource: modelSource}}, []Message{{Ordinal: m.Ordinal, ModelSource: wantedSource}}); err != nil {
+					return 0, err
+				}
+			}
 			continue
 		}
 		if replaceText {

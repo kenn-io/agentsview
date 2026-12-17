@@ -162,7 +162,8 @@ func stagedSessionHasStoredMessagesTx(ctx context.Context,
 	return true, nil
 }
 
-// stagedSessionContentDigestTx hashes every parser-owned transcript field while
+// stagedSessionContentDigestTx hashes parser-owned transcript fields, excluding
+// model-source bookkeeping, while
 // ignoring SQLite row IDs. It lets a forced staged verification prove that the
 // normalized content is unchanged and avoid delete/reinsert revision churn.
 func stagedSessionContentDigestTx(ctx context.Context,
@@ -173,7 +174,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		SELECT ordinal, role, content, thinking_text,
 		       dialogue_text IS NOT NULL OR dialogue_is_content, COALESCE(`+sqliteDialogueExprBare+`, ''), COALESCE(timestamp, ''),
 		       has_thinking, has_tool_use, content_length, is_system, model,
-		       reasoning_effort, model_source, token_usage, context_tokens, output_tokens,
+		       reasoning_effort, token_usage, context_tokens, output_tokens,
 		       has_context_tokens, has_output_tokens,
 		       claude_message_id, claude_request_id, source_type,
 		       source_subtype, prompt_source, source_uuid,
@@ -187,13 +188,13 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		var ordinal, hasThinking, hasToolUse, contentLength, isSystem int64
 		var contextTokens, outputTokens, hasContext, hasOutput int64
 		var isSidechain, isCompact, hasDialogue int64
-		var role, content, thinking, dialogue, timestamp, model, reasoningEffort, modelSource, tokenUsage string
+		var role, content, thinking, dialogue, timestamp, model, reasoningEffort, tokenUsage string
 		var claudeMessageID, claudeRequestID, sourceType, sourceSubtype string
 		var promptSource, sourceUUID, sourceParentUUID string
 		if err := rows.Scan(
 			&ordinal, &role, &content, &thinking, &hasDialogue, &dialogue, &timestamp,
 			&hasThinking, &hasToolUse, &contentLength, &isSystem, &model,
-			&reasoningEffort, &modelSource, &tokenUsage, &contextTokens, &outputTokens,
+			&reasoningEffort, &tokenUsage, &contextTokens, &outputTokens,
 			&hasContext, &hasOutput,
 			&claudeMessageID, &claudeRequestID, &sourceType, &sourceSubtype,
 			&promptSource, &sourceUUID, &sourceParentUUID, &isSidechain, &isCompact,
@@ -210,7 +211,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 			writeStagedDigestInt(h, value)
 		}
 		for _, value := range []string{
-			role, content, thinking, dialogue, timestamp, model, reasoningEffort, modelSource, tokenUsage,
+			role, content, thinking, dialogue, timestamp, model, reasoningEffort, tokenUsage,
 			claudeMessageID, claudeRequestID, sourceType, sourceSubtype,
 			promptSource, sourceUUID, sourceParentUUID,
 		} {
@@ -337,6 +338,23 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		return err
 	}
 
+	// The verification transaction rolled back to preserve row IDs. Publish
+	// provenance separately without loading transcript bodies into memory.
+	for _, m := range msgs {
+		var source string
+		if err := tx.QueryRowContext(ctx, `SELECT model_source FROM messages WHERE session_id = ? AND ordinal = ?`, sessionID, m.Ordinal).Scan(&source); err != nil {
+			return err
+		}
+		if source == m.ModelSource {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET model_source = ? WHERE session_id = ? AND ordinal = ?`, m.ModelSource, sessionID, m.Ordinal); err != nil {
+			return err
+		}
+		if err := touchModelSourceChangeTx(tx, sessionID, []Message{{Ordinal: m.Ordinal, ModelSource: source}}, []Message{m}); err != nil {
+			return err
+		}
+	}
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}

@@ -188,6 +188,10 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 		if err := validateSegmentToolCallIndexes(record.ToolCalls, true); err != nil {
 			return nil, fmt.Errorf("decoding message segment: %w", err)
 		}
+		if record.ModelSource != "" && (record.Role != string(parser.RoleAssistant) || record.Model == "" ||
+			(record.ModelSource != parser.ModelSourceEntry && record.ModelSource != parser.ModelSourceTurn && record.ModelSource != parser.ModelSourceInherited)) {
+			return nil, errors.New("decoding message segment: invalid model_source")
+		}
 		if err := resolveDialogueRanges(&record); err != nil {
 			return nil, err
 		}
@@ -441,10 +445,6 @@ func (m segmentMessage) dbMessage() db.Message {
 		IsSidechain:       m.IsSidechain,
 		IsCompactBoundary: m.IsCompactBoundary,
 		PromptSource:      m.PromptSource,
-	}
-	if msg.Role != string(parser.RoleAssistant) || msg.Model == "" ||
-		(msg.ModelSource != parser.ModelSourceEntry && msg.ModelSource != parser.ModelSourceTurn && msg.ModelSource != parser.ModelSourceInherited) {
-		msg.ModelSource = ""
 	}
 	if m.DialogueIsContent {
 		msg.DialogueText = &msg.Content
