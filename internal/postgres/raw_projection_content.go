@@ -283,9 +283,10 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 			// observation fields preserve the historical normalized-content-v1 representation.
 			// DialogueText is a derived search projection; reparses refresh it in place.
 			// PriorContent only lets a re-import recognize an earlier parse and is never stored.
+			// Images is cleared after its placeholders are written into message content.
 			// Commands is read from InputJSON, which the revision already covers.
 			if !f.IsExported() || f.Name == "UsageAutomationProjected" || f.Name == "TrashIncludesCodexPages" ||
-				(v.Type() == reflect.TypeFor[db.Message]() && (f.Name == "DialogueText" || f.Name == "PriorContent")) ||
+				(v.Type() == reflect.TypeFor[db.Message]() && (f.Name == "DialogueText" || f.Name == "PriorContent" || f.Name == "Images")) ||
 				(v.Type() == reflect.TypeFor[db.ToolCall]() && (f.Name == "RepositoryTouches" || f.Name == "Commands")) ||
 				(v.Type() == rawSessionType && (f.Name == "SourceMachines" || f.Name == "RecordedProject" || f.Name == "LaunchedRuns" || f.Name == "Models" || f.Name == "StartCwd")) ||
 				f.Name == "ToolObservations" || f.Name == "ObservedOutcome" || f.Name == "ObservedRepeat" || f.Name == "SequenceEnding" ||

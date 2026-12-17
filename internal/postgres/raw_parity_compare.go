@@ -295,6 +295,7 @@ var (
 		"ID":           true,
 		"SessionID":    true,
 		"DialogueText": true, // derived search projection, refreshed in place
+		"Images":       true, // temporary image bytes, never persisted
 		"ToolCalls":    true, // compared explicitly
 		"ToolResults":  true, // transient pairing buffer, never persisted
 	}

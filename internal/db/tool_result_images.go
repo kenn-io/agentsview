@@ -14,11 +14,13 @@ import (
 	"log"
 	"mime"
 	"os"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ToolImageStats describes inline image payloads found by the projection.
@@ -626,8 +628,12 @@ func (db *DB) ProjectToolResultImages(messages []Message) ([]Message, ToolImageS
 	return db.ProjectToolResultImagesWithPolicy(messages, db.ToolResultImages())
 }
 
-// ProjectToolResultImagesWithPolicy applies a run policy only to retained tool content.
+// ProjectToolResultImagesWithPolicy publishes prompt images independently of
+// the policy for retained tool content.
 func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy config.ToolResultImages) ([]Message, ToolImageStats) {
+	if !db.usageOnlyStorage() {
+		messages = PublishUserImages(messages, db.AssetsDir())
+	}
 	if db.ArchiveContent().OmitsToolContent() {
 		if messages == nil {
 			return []Message{}, ToolImageStats{}
@@ -635,6 +641,40 @@ func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy confi
 		return messages, ToolImageStats{}
 	}
 	return projectToolResultImages(messages, policy, db.AssetsDir())
+}
+
+// PublishUserImages stores parsed prompt images before rows reference them.
+func PublishUserImages(messages []Message, assetsDir string) []Message {
+	copied := false
+	for i, msg := range messages {
+		if len(msg.Images) == 0 {
+			continue
+		}
+		if !copied {
+			messages = slices.Clone(messages)
+			copied = true
+		}
+		missing := make(map[string]bool)
+		for _, image := range msg.Images {
+			if assetsDir == "" {
+				missing[image.Reference] = true
+				continue
+			}
+			if _, _, err := assets.Put(assetsDir, image.MediaType, image.Body); err != nil {
+				msg.Content = strings.ReplaceAll(msg.Content, "![image]("+image.Reference+")", "![image](data:"+image.MediaType+";base64,"+base64.StdEncoding.EncodeToString(image.Body)+")")
+				msg.ContentLength = len(msg.Content)
+				log.Printf("could not store prompt image: %v", err)
+			}
+		}
+		if len(missing) > 0 {
+			unavailable := func(ref string) bool { return missing[ref] }
+			msg.Content = parser.DowngradeUserImageAssets(msg.Content, unavailable)
+			msg.ContentLength = len(msg.Content)
+		}
+		msg.Images = nil
+		messages[i] = msg
+	}
+	return messages
 }
 
 // ProjectToolResultImagesForComparison applies the policy without publishing

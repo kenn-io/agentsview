@@ -1,6 +1,7 @@
 package friction
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,17 @@ import (
 )
 
 var inputTestStart = time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC)
+
+func TestBuildSessionInputUserImages(t *testing.T) {
+	t.Parallel()
+	image := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
+	in := BuildSessionInput("s1", Dims{}, false, []RawMessage{
+		{Ordinal: 1, Role: "user", Content: image + "\nPlease fix this"},
+		{Ordinal: 2, Role: "user", Content: image},
+	}, nil, BuildOptions{})
+	assert.Equal(t, []Message{{Ordinal: 1, Role: "user", Text: "Please fix this"}, {Ordinal: 2, Role: "user"}}, in.Messages)
+	assert.Equal(t, []int{1, 2}, in.Patterns.UserOrdinals)
+}
 
 func inputAt(minutes int) time.Time { return inputTestStart.Add(time.Duration(minutes) * time.Minute) }
 

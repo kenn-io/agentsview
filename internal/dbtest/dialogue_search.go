@@ -242,3 +242,23 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 		})
 	}
 }
+
+// AssertPromptImageSearch checks both search entry points against stored typed text.
+func AssertPromptImageSearch(t *testing.T, store db.Store, sessionID string) {
+	t.Helper()
+	for _, query := range []string{"uniqueimagehash", "asset"} {
+		page, err := store.Search(t.Context(), db.SearchFilter{Query: query})
+		require.NoError(t, err)
+		assert.Empty(t, page.Results)
+		ordinals, err := store.SearchSession(t.Context(), sessionID, query)
+		require.NoError(t, err)
+		assert.Empty(t, ordinals)
+	}
+	page, err := store.Search(t.Context(), db.SearchFilter{Query: "typedpromptword"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.NotContains(t, page.Results[0].Snippet, "asset://")
+	ordinals, err := store.SearchSession(t.Context(), sessionID, "typedpromptword")
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, ordinals)
+}

@@ -799,3 +799,12 @@ func TestScanEmbeddableUnitsAgents(t *testing.T) {
 	got, _ := scanUnits(t, d, "", false)
 	assert.Len(t, got, 2)
 }
+
+func TestScanEmbeddableUnitsOmitsPromptImages(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "image-unit", "proj")
+	insertMessages(t, d, Message{SessionID: "image-unit", Role: "user", Content: "![image](data:image/png;base64,AAEC)\n\nDescribe this"})
+	got, _ := scanUnits(t, d, "", true)
+	require.Len(t, got, 1)
+	assert.Equal(t, "Describe this", got[0].Content)
+}

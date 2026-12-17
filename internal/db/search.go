@@ -645,7 +645,7 @@ func (db *DB) searchAttempt(
 	// (e.g. "…T12:00:00Z" vs "…T12:00:00.123Z"). SQLite NULLs sort smaller
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
 	orderBy := "rank ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
-	matchPosSQL := "instr(LOWER(m.content), LOWER(best.best_query))"
+	matchPosSQL := "instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query))"
 	if f.Sort == "recency" {
 		orderBy = "julianday(session_ended_at) DESC, session_id ASC"
 		matchPosSQL = "0"
@@ -1078,7 +1078,7 @@ func (db *DB) SearchSession(
 		 WHERE m.session_id = ?
 		   AND m.is_system = 0
 		   AND `+SystemPrefixSQL("m.content", "m.role")+`
-		   AND (m.content LIKE ? ESCAPE '\'
+		   AND ((CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END) LIKE ? ESCAPE '\'
 		        OR tc.result_content LIKE ? ESCAPE '\'
 		        OR tre.content LIKE ? ESCAPE '\')
 		 ORDER BY m.ordinal ASC`,

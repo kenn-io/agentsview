@@ -31,7 +31,7 @@ func TestAnalyzeHeuristics_PromptQuality(t *testing.T) {
 		{
 			name: "counts only short task-start prompts",
 			in: HeuristicInput{Messages: []HeuristicMessage{
-				{Role: "user", Content: "fix bug"},
+				{Role: "user", Content: "![image](data:image/gif;base64,R0lGODlh)\n\nfix bug"},
 				{Role: "user", Content: "add tests"},
 			}},
 			want: HeuristicSignals{

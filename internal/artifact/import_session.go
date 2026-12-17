@@ -162,7 +162,16 @@ func loadImportedSession(
 // Artifact transport carries transcript rows but no local asset files, so
 // imported asset references become readable image placeholders.
 func downgradeImportedAssetReferences(messages []db.Message) {
+	unavailable := func(string) bool { return true }
 	for i := range messages {
+		msg := &messages[i]
+		if msg.Role == string(parser.RoleUser) {
+			content := parser.DowngradeUserImageAssets(msg.Content, unavailable)
+			if content != msg.Content {
+				msg.Content = content
+				msg.ContentLength = len(content)
+			}
+		}
 		for j := range messages[i].ToolCalls {
 			call := &messages[i].ToolCalls[j]
 			call.ResultContent = downgradeImportedAssetContent(call.ResultContent)
