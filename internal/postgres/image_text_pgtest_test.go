@@ -320,6 +320,13 @@ func TestPGPromptImageTextPushAndSearch(t *testing.T) {
 		}
 	}
 	check(1)
+	require.NoError(t, store.SoftDeleteSession(ctx, "prompt"))
+	restored, err := store.RestoreSession(ctx, "prompt")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, restored)
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT data_version FROM sessions WHERE id='prompt'`).Scan(&version))
+	require.Equal(t, 233, version)
+	check(1)
 	require.NoError(t, local.ClearImageText(ctx))
 	push()
 	check(0)
