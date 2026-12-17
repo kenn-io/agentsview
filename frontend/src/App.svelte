@@ -664,6 +664,10 @@
     const call = parseScrollCall(linkedCallParam, linkedToolUseId, linkedRevision, linkedFingerprint);
     untrack(() => {
       ui.linkedMessage = null;
+      if (sid && !msgParam && ui.pendingScrollOrdinal === LAST_MESSAGE && ui.pendingScrollSession === sid) {
+        // The link was dropped before it resolved, so cancel the pending jump.
+        ui.clearScrollState();
+      }
       if (!sid || !msgParam) return;
       if (msgParam === "last") {
         ui.pendingScrollOrdinal = LAST_MESSAGE;
@@ -686,9 +690,12 @@
     untrack(() => {
       if (pending !== LAST_MESSAGE || loading || !hasLast || msgs.length === 0) return;
       const target = ui.pendingScrollSession;
-      if (target !== null && target !== messages.sessionId) return;
+      // Only the msg=last link queues this sentinel, and it always names its session.
+      if (target === null || target !== messages.sessionId) return;
       const lastOrdinal = msgs[msgs.length - 1]!.ordinal;
-      ui.scrollToOrdinal(lastOrdinal, target ?? undefined);
+      // Reveal the last message even if the filters would hide it, like a numeric link.
+      ui.linkedMessage = { sessionId: target, ordinal: lastOrdinal };
+      ui.scrollToOrdinal(lastOrdinal, target);
     });
   });
 

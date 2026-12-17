@@ -157,7 +157,29 @@ it("selects the final ordinal for msg=last only after the target session loads",
   expect(ui.selectedOrdinal).toBe(1499);
 });
 
-it("selects the final ordinal for msg=last from a newest window", async () => {
+it("reveals the final ordinal for msg=last from a newest window with a saved filter", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+  onTestFinished(() => {
+    messages.clear();
+    ui.showAllBlocks();
+  });
+  ui.setBlockVisible("assistant", false);
+  router.navigateToSession("s1", { msg: "last" });
+  sessions.activeSessionId = "s1";
+  messages.sessionId = "s1";
+  messages.messages = [msg({ ordinal: 4500 }), msg({ id: 2, ordinal: 5499, role: "assistant" })];
+  messages.historyComplete = false;
+  messages.hasOlder = true;
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBe(5499);
+  expect(ui.isBlockVisible("assistant")).toBe(false);
+  expect(ui.linkedMessage).toEqual({ sessionId: "s1", ordinal: 5499 });
+});
+
+it("cancels a pending last-message link when its URL parameter disappears", async () => {
   stubAppDependencies();
   vi.spyOn(sessions, "load").mockResolvedValue();
   vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
@@ -165,12 +187,19 @@ it("selects the final ordinal for msg=last from a newest window", async () => {
   router.navigateToSession("s1", { msg: "last" });
   sessions.activeSessionId = "s1";
   messages.sessionId = "s1";
-  messages.messages = [msg({ ordinal: 4500 }), msg({ id: 2, ordinal: 5499 })];
-  messages.historyComplete = false;
-  messages.hasOlder = true;
+  messages.loading = true;
   component = mount(App, { target: document.body });
   await flushEffects();
-  expect(ui.selectedOrdinal).toBe(5499);
+  expect(ui.selectedOrdinal).toBeNull();
+
+  window.history.replaceState(null, "", "/sessions/s1");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await flushEffects();
+  messages.messages = [msg({ ordinal: 0 }), msg({ id: 2, ordinal: 1 })];
+  messages.historyComplete = true;
+  messages.loading = false;
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBeNull();
 });
 
 it("ignores a malformed message ordinal", async () => {

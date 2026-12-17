@@ -49,7 +49,9 @@ test.describe("Message loading", () => {
       });
       await expect(reply).toBeInViewport();
       await expect(
-        page.locator(".virtual-row.selected").filter({ hasText: "Assistant response 1499 of 1500." }),
+        page
+          .locator(".virtual-row.selected")
+          .filter({ hasText: "Assistant response 1499 of 1500." }),
       ).toBeVisible();
     });
   }
