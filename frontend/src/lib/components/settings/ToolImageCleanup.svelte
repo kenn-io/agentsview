@@ -226,7 +226,10 @@
   const previewBusy = $derived(
     phase === "previewing" || phase === "applying" || phase === "confirming",
   );
-  const canApply = $derived(phase === "previewed" && preview !== null && preview.payloads > 0);
+  // Removal also deletes unused image files, so it runs on a zero count too.
+  const canApply = $derived(
+    phase === "previewed" && preview !== null && (mode === "remove" || preview.payloads > 0),
+  );
   const compactBusy = $derived(compactPhase === "compacting");
 </script>
 
@@ -297,13 +300,9 @@
   {/if}
 
   {#if preview !== null && (phase === "previewed" || phase === "confirming" || phase === "applying")}
-    {#if preview.payloads === 0}
+    {#if mode === "move" && preview.payloads === 0}
       <!-- The move preview counts only the formats the asset store accepts. -->
-      <p class="msg muted">
-        {mode === "move"
-          ? m.settings_image_cleanup_move_empty()
-          : m.settings_image_cleanup_empty()}
-      </p>
+      <p class="msg muted">{m.settings_image_cleanup_move_empty()}</p>
     {:else}
       <div class="status-grid">
         <span class="row-label">{m.settings_image_cleanup_column_sessions()}</span>

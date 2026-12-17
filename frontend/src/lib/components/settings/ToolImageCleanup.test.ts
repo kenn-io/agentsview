@@ -201,29 +201,39 @@ describe("ToolImageCleanup", () => {
     vi.useRealTimers();
   });
 
-  it.each([
-    [
-      "Remove",
-      "No stored tool result in this selection holds an inline image payload.",
-      "Remove image payloads",
-    ],
-    [
-      "Move to files",
-      "No PNG, JPEG, WebP, or GIF images to move in this selection.",
-      "Move images",
-    ],
-  ] as const)("%s shows its empty preview", async (mode, message, button) => {
+  it("Move to files shows its empty preview", async () => {
     vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(emptyReport());
     dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(emptyReport());
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();
-    selectMode(mode);
+    selectMode("Move to files");
     await settle();
     clickPreview();
     await settle();
-    expect(document.body.textContent).toContain(message);
-    expect(findButton(button)).toBeUndefined();
+    expect(document.body.textContent).toContain(
+      "No PNG, JPEG, WebP, or GIF images to move in this selection.",
+    );
+    expect(findButton("Move images")).toBeUndefined();
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it("Remove applies an empty preview so unused image files get deleted", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(emptyReport());
+    dataService.postApiV1DataStripImages.mockResolvedValue(emptyReport());
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    clickPreview();
+    await settle();
+    findButton("Remove image payloads")!.click();
+    await settle();
+    findButton("Remove", dialog())!.click();
+    await settle();
+    expect(dataService.postApiV1DataStripImages).toHaveBeenCalledWith(
+      { project: "", before: "", confirmed: true },
+      undefined,
+    );
     unmount(component);
     vi.useRealTimers();
   });
@@ -508,7 +518,7 @@ describe("ToolImageCleanup", () => {
     expect(dialog?.textContent).toContain("alpha");
     expect(dialog?.textContent).toContain("2025-01-10");
     expect(dialog?.textContent).toContain("keeps its size until you compact it");
-    expect(dialog?.textContent).toMatch(/moved.*files.*remain/i);
+    expect(dialog?.textContent).toContain("Unused image files are deleted");
 
     unmount(component);
     vi.useRealTimers();

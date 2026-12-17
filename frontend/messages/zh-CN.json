@@ -2421,7 +2421,6 @@
   "settings_image_cleanup_preview_failed": "预览失败。",
   "settings_image_cleanup_unavailable": "这些操作仅针对此机器上的本地存档运行。",
   "settings_image_cleanup_proxy_denied": "这些操作必须在本机直接打开的 AgentsView 中运行，而不是通过代理或端口转发。",
-  "settings_image_cleanup_empty": "此选择中的工具结果和提示均不包含图像。",
   "settings_image_cleanup_move_empty": "此选择中没有可移动的 PNG、JPEG、WebP 或 GIF 图像。",
   "settings_image_cleanup_sessions": [
     {

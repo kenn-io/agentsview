@@ -2535,7 +2535,6 @@
   "settings_image_cleanup_preview_failed": "La prévisualisation a échoué.",
   "settings_image_cleanup_unavailable": "Ces actions ne s'appliquent qu'aux archives locales sur cette machine.",
   "settings_image_cleanup_proxy_denied": "Ces actions nécessitent AgentsView ouvert directement sur cette machine, et non via un proxy ou un port redirigé.",
-  "settings_image_cleanup_empty": "Aucun résultat d’outil ni message de cette sélection ne contient d’image.",
   "settings_image_cleanup_move_empty": "Aucune image PNG, JPEG, WebP ou GIF à déplacer dans cette sélection.",
   "settings_image_cleanup_sessions": [
     {

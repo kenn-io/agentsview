@@ -2421,7 +2421,6 @@
   "settings_image_cleanup_preview_failed": "미리 보기에 실패했습니다.",
   "settings_image_cleanup_unavailable": "이 작업은 이 기기의 로컬 아카이브에 대해서만 실행됩니다.",
   "settings_image_cleanup_proxy_denied": "이 작업은 프록시나 포트 포워딩이 아니라 이 컴퓨터에서 직접 연 AgentsView에서 실행해야 합니다.",
-  "settings_image_cleanup_empty": "선택한 도구 결과나 프롬프트에 이미지가 없습니다.",
   "settings_image_cleanup_move_empty": "이 선택 항목에 옮길 PNG, JPEG, WebP, GIF 이미지가 없습니다.",
   "settings_image_cleanup_sessions": [
     {
