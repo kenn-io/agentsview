@@ -153,3 +153,24 @@ func TestCodexViewImageDoesNotCountAsUserPrompt(t *testing.T) {
 	assert.Equal(t, "![image]("+messages[1].Images[0].Reference+")", messages[1].Content)
 	assert.Equal(t, new(""), messages[1].DialogueText)
 }
+
+func TestCodexInjectedImageDetail(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		content  string
+		injected bool
+	}{
+		{"injected", `[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]`, true},
+		{"image with detail", `[{"type":"input_image","detail":"auto"}]`, false},
+		{"image with null detail", `[{"type":"input_image","detail":null}]`, false},
+		{"later image with detail", `[{"type":"input_image"},{"type":"input_image","detail":"high"}]`, false},
+		{"other block with detail", `[{"type":"input_image"},{"type":"other","detail":"high"}]`, true},
+		{"image with text", `[{"type":"input_image"},{"type":"input_text","text":"hello"}]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.injected, isCodexInjectedImage(gjson.Parse(`{"content":`+tc.content+`}`)))
+		})
+	}
+}

@@ -662,7 +662,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 
 func isCodexInjectedImage(payload gjson.Result) bool {
 	content := payload.Get("content")
-	return !content.Get(`#(type=="input_text")`).Exists() && content.Get(`#(type=="input_image")`).Exists()
+	return !content.Get(`#(type=="input_text")`).Exists() && content.Get(`#(type=="input_image")`).Exists() && !content.Get(`#(type=="input_image")#|#(detail==~*)`).Exists()
 }
 
 func (b *codexSessionBuilder) handleAgentMessage(
