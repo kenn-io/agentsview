@@ -101,6 +101,7 @@
     border-top: 1px solid var(--border-muted);
   }
   .image-unavailable {
+    flex-basis: 100%;
     font-size: 13px;
     color: var(--text-muted);
   }
