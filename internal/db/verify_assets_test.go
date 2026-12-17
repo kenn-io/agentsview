@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -111,7 +112,7 @@ func TestAssetReferenceTimes(t *testing.T) {
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "times", Project: "demo", Agent: "test", StartedAt: &start}))
 	require.NoError(t, d.InsertMessages(ctx, []Message{
 		{SessionID: "times", Ordinal: 0, Role: "user", Content: "![image](" + old + ")"},
-		{SessionID: "times", Ordinal: 1, Role: "assistant", Timestamp: "2021-01-01T00:00:00Z", ToolCalls: []ToolCall{{ToolName: "Read", ResultContent: newer}}},
+		{SessionID: "times", Ordinal: 1, Role: "assistant", Timestamp: "2021-01-01T00:00:00Z", ToolCalls: []ToolCall{{ToolName: "Read", ResultContent: `[ {"type":"agentsview_image","media_type":"image/png","byte_size":3,"image_ref":"` + newer + `"} ]`}}},
 	}))
 	times, err := d.AssetReferenceTimes(ctx)
 	require.NoError(t, err)
@@ -128,6 +129,37 @@ func TestAssetReferenceTimes(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, assets.Evicted(dir, newer))
 	require.False(t, assets.Evicted(dir, old))
+}
+
+func TestAssetReferenceTimesParsedReferences(t *testing.T) {
+	d := testDB(t)
+	dir := t.TempDir()
+	refs := make([]string, 4)
+	for i, content := range []string{"event", "message fallback", "session fallback", "code"} {
+		ref, _, err := assets.Put(dir, "image/png", []byte(content))
+		require.NoError(t, err)
+		refs[i] = ref
+	}
+	image := func(ref string) string {
+		return `[{"type":"agentsview_image","media_type":"image/png","byte_size":5,"image_ref":"` + ref + `"}]`
+	}
+	start := "2020-01-01T00:00:00Z"
+	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "references", Project: "demo", Agent: "test", StartedAt: &start}))
+	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+		{SessionID: "references", Ordinal: 0, Role: "assistant", Timestamp: "2021-01-01T00:00:00Z", Content: "`![image](" + refs[3] + ")`\n\n```\n![image](" + refs[3] + ")\n```", ToolCalls: []ToolCall{{ToolName: "Read", ResultEvents: []ToolResultEvent{
+			{Source: "tool_result", Status: "success", Timestamp: "2022-01-01T00:00:00Z", Content: image(refs[0])},
+			{Source: "tool_result", Status: "success", Content: image(refs[1])},
+		}}}},
+		{SessionID: "references", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: "success", Content: image(refs[2])}}}}},
+	}))
+	times, err := d.AssetReferenceTimes(t.Context())
+	require.NoError(t, err)
+	for i, timestamp := range []string{"2022-01-01T00:00:00Z", "2021-01-01T00:00:00Z", start} {
+		want, err := time.Parse(time.RFC3339, timestamp)
+		require.NoError(t, err)
+		assert.Equal(t, want, times[strings.TrimPrefix(refs[i], "asset://")])
+	}
+	assert.NotContains(t, times, strings.TrimPrefix(refs[3], "asset://"))
 }
 
 func TestAssetReferenceTimesAfterCopyFS(t *testing.T) {
