@@ -581,7 +581,7 @@ timeout = '1s'
 	})
 
 	t.Run("new Nomic model gets defaults", func(t *testing.T) {
-		for _, model := range []string{"nomic-embed-text", "nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5"} {
+		for _, model := range []string{"nomic-embed-text", "nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5-GGUF:F16"} {
 			t.Run(model, func(t *testing.T) {
 				f := newConfigFixture(t)
 				f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\ninput_suffix = 'suffix'\n")
@@ -601,26 +601,32 @@ timeout = '1s'
 		for _, reset := range []bool{false, true} {
 			t.Run(fmt.Sprintf("reset=%t", reset), func(t *testing.T) {
 				old := "custom"
+				prefixes := ""
 				if reset {
 					old = embedlocal.Nemotron35Embed8BModel
+					prefixes = "query_prefix = 'stale'\ndocument_prefix = 'stale'\n"
 				}
 				f := newConfigFixture(t)
-				f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 4096\nquery_prefix = 'stale'\ndocument_prefix = 'stale'\n", old))
+				f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 4096\n%s", old, prefixes))
 				cfg := f.LoadFile(t)
 				require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", embedlocal.Nemotron35Embed8BModel, 4096, "", "", reset))
 				got := f.LoadFile(t).Vector.Embeddings
 				assert.Equal(t, "query: ", got.QueryPrefix)
 				assert.Equal(t, "passage: ", got.DocumentPrefix)
+				assert.Equal(t, 8192, got.MaxInputChars)
+				assert.Zero(t, got.ModelContextTokens)
 			})
 		}
 	})
 
-	t.Run("same Nemotron model keeps custom prefix", func(t *testing.T) {
+	t.Run("same Nemotron model keeps custom prefixes", func(t *testing.T) {
 		f := newConfigFixture(t)
-		f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 4096\nquery_prefix = 'custom: '\n", embedlocal.Nemotron35Embed8BModel))
+		f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 4096\nquery_prefix = 'custom query: '\ndocument_prefix = 'custom document: '\n", embedlocal.Nemotron35Embed8BModel))
 		cfg := f.LoadFile(t)
 		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", embedlocal.Nemotron35Embed8BModel, 4096, "", "", false))
-		assert.Equal(t, "custom: ", f.LoadFile(t).Vector.Embeddings.QueryPrefix)
+		got := f.LoadFile(t).Vector.Embeddings
+		assert.Equal(t, "custom query: ", got.QueryPrefix)
+		assert.Equal(t, "custom document: ", got.DocumentPrefix)
 	})
 
 	t.Run("Gemini defaults and reset", func(t *testing.T) {
@@ -1455,6 +1461,7 @@ func TestSharedVectorSetupBuiltInModelPrefixes(t *testing.T) {
 			assert.Equal(t, tt.document, got.Vector.Embeddings.DocumentPrefix)
 			assert.Equal(t, tt.maxChars, got.Vector.Embeddings.MaxInputChars)
 			assert.Equal(t, tt.contextTokens, got.Vector.Embeddings.ModelContextTokens)
+			assert.True(t, got.Vector.Embeddings.RequestDimensions)
 		})
 	}
 }
