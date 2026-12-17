@@ -72,8 +72,12 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 		name                      string
 		mode                      config.ArchiveContent
 		staged, noDir, writeFails bool
+		policy                    config.ToolResultImages
 	}{
 		{name: "ordinary"},
+		{name: "drop", policy: config.ToolResultImagesDrop},
+		{name: "drop staged", staged: true, policy: config.ToolResultImagesDrop},
+		{name: "offload", policy: config.ToolResultImagesOffload},
 		{name: "staged", staged: true},
 		{name: "transcripts", mode: config.ArchiveContentTranscripts},
 		{name: "usage", mode: config.ArchiveContentUsage},
@@ -97,7 +101,7 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 				d.SetAssetsDir(dir)
 			}
 			d.SetArchiveContent(tc.mode)
-			d.SetToolResultImages(config.ToolResultImagesDrop)
+			d.SetToolResultImages(tc.policy)
 			messages := []Message{{
 				SessionID: "s1", Role: "user", Content: content, ContentLength: len(content),
 				DialogueText: new("See screenshot."), Images: []parser.MessageImage{{Reference: ref, MediaType: "image/png", Body: body}},
@@ -119,7 +123,7 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 				want := "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString(body) + ")\n\nSee screenshot."
 				assert.Equal(t, want, stored[0].Content)
 				assert.Equal(t, len(want), stored[0].ContentLength)
-			case tc.noDir:
+			case tc.noDir || tc.policy == config.ToolResultImagesDrop:
 				want := parser.ImageUnavailable + "\n\nSee screenshot."
 				assert.Equal(t, want, stored[0].Content)
 				assert.Equal(t, len(want), stored[0].ContentLength)

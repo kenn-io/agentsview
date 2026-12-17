@@ -2409,7 +2409,7 @@
   "settings_tool_result_images_offload": "另存圖片",
   "settings_images_when_saving": "儲存時",
   "settings_images_stored": "已儲存的圖像",
-  "settings_tool_result_images_hint": "已儲存的結果保留原本的圖像設定。改回保留也無法還原已刪除的圖像。",
+  "settings_tool_result_images_hint": "已儲存的結果保留原本的圖像設定。捨棄也適用於貼到提示中的圖像。改回保留無法還原已刪除的圖像。",
   "settings_tool_images_title": "工具結果圖像",
   "settings_image_cleanup_intro": "移動會將已儲存的 PNG、JPEG、WebP 和 GIF 圖像放入個別檔案，仍可檢視。其他格式的內嵌圖像會保留在工具結果中。刪除則會以佔位符取代。",
   "settings_image_cleanup_project_label": "專案包含",
@@ -2421,7 +2421,7 @@
   "settings_image_cleanup_preview_failed": "預覽失敗。",
   "settings_image_cleanup_unavailable": "這些操作僅針對此機器上的本機封存執行。",
   "settings_image_cleanup_proxy_denied": "這些操作必須在本機直接開啟的 AgentsView 中執行，而不是透過代理或連接埠轉送。",
-  "settings_image_cleanup_empty": "此選取範圍中沒有儲存的工具結果包含內嵌圖像有效載荷。",
+  "settings_image_cleanup_empty": "此選取範圍中的工具結果和提示均不含圖像。",
   "settings_image_cleanup_move_empty": "此選取範圍中沒有可移動的 PNG、JPEG、WebP 或 GIF 圖像。",
   "settings_image_cleanup_sessions": [
     {
@@ -2456,7 +2456,7 @@
   "settings_image_cleanup_confirm_title": "刪除儲存的圖像有效載荷？",
   "settings_image_cleanup_confirm_close": "關閉",
   "settings_image_cleanup_confirm_scope": "清理在開始時涵蓋符合這些篩選條件的所有工作階段，因此在此預覽後可能會有新的符合內容加入。",
-  "settings_image_cleanup_confirm_body": "這會改寫選取的已儲存工具結果，且無法復原。提供者的逐字稿不會變更。先前移動的圖像檔案仍保留在磁碟上。",
+  "settings_image_cleanup_confirm_body": "這會改寫選取的工具結果和提示圖像，且無法復原。原始紀錄不變。未使用的圖像檔案會被刪除。",
   "settings_image_cleanup_confirm_action": "刪除",
   "settings_image_cleanup_cancel": "取消",
   "settings_image_cleanup_applied": "圖像刪除已完成。",

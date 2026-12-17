@@ -647,11 +647,12 @@ ordinary text, metadata, block order, unsupported shapes, and future
 placeholders. Combined summaries project labeled and anonymous sections using
 JSON boundaries, so blank lines inside arrays do not split them. Late result
 writes also project the rebuilt summary when older events predate drop mode.
-`db strip --images` applies the projection to existing rows one session at a
+Drop mode also replaces pasted prompt images with `[image unavailable]`.
+`db strip --images` replaces stored prompt images and applies the projection to existing rows one session at a
 time. The command updates `tool_calls.result_content` and
 `tool_result_events.content` directly in one transaction per session,
 recalculates their stored lengths, and keeps every event coordinate and metadata
-column unchanged. Each changed session also gets a full secret scan of its
+column unchanged. Afterward it deletes asset files unreferenced anywhere in the archive. Each changed session also gets a full secret scan of its
 projected transcript inside that transaction, preserving findings with their
 current offsets and rule version. A changed session gets the normal transcript
 revision, Recall, signal, artifact export, usage notification, and post-commit

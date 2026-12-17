@@ -2470,7 +2470,7 @@
   "settings_tool_result_images_offload": "外部保存",
   "settings_images_when_saving": "保存時",
   "settings_images_stored": "保存済みの画像",
-  "settings_tool_result_images_hint": "保存済みの結果は保存時の画像ポリシーを保ちます。保持に戻しても削除済みの画像は復元できません。",
+  "settings_tool_result_images_hint": "保存済みの結果は元の画像設定を保ちます。破棄はプロンプトに貼り付けた画像にも適用されます。保持に戻しても削除した画像は復元されません。",
   "settings_tool_images_title": "ツール結果の画像",
   "settings_image_cleanup_intro": "移動すると、保存済みの PNG、JPEG、WebP、GIF 画像が別ファイルに移り、引き続き表示できます。その他の形式のインライン画像はツール結果に残ります。削除するとプレースホルダーに置き換わります。",
   "settings_image_cleanup_project_label": "プロジェクトに含まれる",
@@ -2482,7 +2482,7 @@
   "settings_image_cleanup_preview_failed": "プレビューに失敗しました。",
   "settings_image_cleanup_unavailable": "これらの操作はこのマシンのローカルアーカイブに対してのみ実行されます。",
   "settings_image_cleanup_proxy_denied": "これらの操作は、プロキシや転送ポート経由ではなく、このマシンで直接開いた AgentsView で実行する必要があります。",
-  "settings_image_cleanup_empty": "この選択内の保存済みツール結果にはインライン画像ペイロードが含まれていません。",
+  "settings_image_cleanup_empty": "この選択範囲のツール結果やプロンプトに画像はありません。",
   "settings_image_cleanup_move_empty": "この選択内に移動できる PNG、JPEG、WebP、GIF 画像はありません。",
   "settings_image_cleanup_sessions": [
     {
@@ -2517,7 +2517,7 @@
   "settings_image_cleanup_confirm_title": "保存された画像ペイロードを削除しますか？",
   "settings_image_cleanup_confirm_close": "閉じる",
   "settings_image_cleanup_confirm_scope": "クリーンアップは開始時にこれらのフィルターに一致するすべてのセッションを対象とするため、このプレビュー後に新しい一致コンテンツが追加される場合があります。",
-  "settings_image_cleanup_confirm_body": "選択した保存済みツール結果を書き換えます。この操作は元に戻せません。プロバイダーのトランスクリプトは変わりません。以前移動した画像ファイルはディスクに残ります。",
+  "settings_image_cleanup_confirm_body": "選択したツール結果とプロンプトの画像を書き換えます。この操作は元に戻せません。元の記録は変わりません。未使用の画像ファイルは削除されます。",
   "settings_image_cleanup_confirm_action": "削除",
   "settings_image_cleanup_cancel": "キャンセル",
   "settings_image_cleanup_applied": "画像の削除が完了しました。",

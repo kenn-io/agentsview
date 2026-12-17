@@ -15,8 +15,8 @@ import (
 
 func newDBStripCommand() *cobra.Command {
 	return newDBImageCommand(
-		"Strip", "strip", "Remove retained inline tool-result images",
-		"Strip inline image payloads", previewDBStrip, runDBStrip,
+		"Strip", "strip", "Remove retained tool-result and prompt images",
+		"Strip tool-result and prompt images", previewDBStrip, runDBStrip,
 	)
 }
 
@@ -60,6 +60,9 @@ func newDBImageCommand(
 				}
 				if err := writeDBImageReport(cmd.ErrOrStderr(), report, false, "Image "+operation+" preview."); err != nil {
 					return err
+				}
+				if name == "strip" {
+					fmt.Fprintln(cmd.ErrOrStderr(), "Unused image files will be deleted from the archive.")
 				}
 				if name == "migrate" {
 					fmt.Fprintln(cmd.ErrOrStderr(),

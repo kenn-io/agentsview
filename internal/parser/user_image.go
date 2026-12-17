@@ -144,3 +144,23 @@ func DowngradeUserImageAssets(content string, unavailable func(ref string) bool)
 	}
 	return PrependUserImageLines(text, out.String())
 }
+
+// StripUserImageLines removes retained images from the leading attachment paragraph.
+func StripUserImageLines(content string) (string, int) {
+	text, lines := SplitUserImageLines(content)
+	if lines == "" {
+		return content, 0
+	}
+	parts := strings.Split(lines, "\n")
+	count := 0
+	for i, line := range parts {
+		if line != ImageUnavailable {
+			parts[i] = ImageUnavailable
+			count++
+		}
+	}
+	if count == 0 {
+		return content, 0
+	}
+	return PrependUserImageLines(text, strings.Join(parts, "\n")), count
+}

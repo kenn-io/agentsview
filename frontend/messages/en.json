@@ -2510,7 +2510,7 @@
   "settings_tool_result_images_offload": "Offload",
   "settings_images_when_saving": "When saving",
   "settings_images_stored": "Stored images",
-  "settings_tool_result_images_hint": "Saved results keep their original image setting. Switching back to Keep won't restore removed images.",
+  "settings_tool_result_images_hint": "Saved results keep their original image setting. Drop also removes pasted prompt images. Switching back to Keep won't restore removed images.",
   "settings_tool_images_title": "Tool-result images",
   "settings_image_cleanup_intro": "Moving puts stored PNG, JPEG, WebP, and GIF images in separate files and keeps them viewable. Inline images in other formats stay in their tool results. Removing replaces images with placeholders.",
   "settings_image_cleanup_project_label": "Project contains",
@@ -2522,7 +2522,7 @@
   "settings_image_cleanup_preview_failed": "Preview failed.",
   "settings_image_cleanup_unavailable": "These actions run only against a local archive on this machine.",
   "settings_image_cleanup_proxy_denied": "These actions need AgentsView open directly on this machine, not through a proxy or forwarded port.",
-  "settings_image_cleanup_empty": "No stored tool result in this selection holds an inline image payload.",
+  "settings_image_cleanup_empty": "No stored tool result or prompt in this selection holds an image.",
   "settings_image_cleanup_move_empty": "No PNG, JPEG, WebP, or GIF images to move in this selection.",
   "settings_image_cleanup_sessions": [
     {
@@ -2557,7 +2557,7 @@
   "settings_image_cleanup_confirm_title": "Remove stored image payloads?",
   "settings_image_cleanup_confirm_close": "Close",
   "settings_image_cleanup_confirm_scope": "Cleanup covers every session matching these filters when it starts, so new matching content can join it after this preview.",
-  "settings_image_cleanup_confirm_body": "This rewrites the selected stored tool results and cannot be undone. Provider transcripts are unchanged. Previously moved image files remain on disk.",
+  "settings_image_cleanup_confirm_body": "This rewrites selected stored tool results and prompt images and cannot be undone. Provider transcripts are unchanged. Unused image files are deleted.",
   "settings_image_cleanup_confirm_action": "Remove",
   "settings_image_cleanup_cancel": "Cancel",
   "settings_image_cleanup_applied": "Image removal completed.",

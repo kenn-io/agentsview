@@ -2,6 +2,8 @@ package db
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -605,4 +607,65 @@ func TestStripPublicationSequence(t *testing.T) {
 		"SELECT transcript_revision FROM sessions WHERE id = ?", "pub-unchanged",
 	).Scan(&after2))
 	assert.Equal(t, after, after2)
+}
+
+func TestStripPromptImagesAndUnusedAssets(t *testing.T) {
+	d := testDB(t)
+	dir := t.TempDir()
+	d.SetAssetsDir(dir)
+	name := func(c string) string { return strings.Repeat(c, 64) + ".png" }
+	for _, n := range []string{name("a"), name("b"), name("c"), name("d"), name("e"), "other.txt"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, n), []byte("image"), 0o600))
+	}
+	insertSession(t, d, "selected", "alpha")
+	insertSession(t, d, "other", "beta")
+	image := func(n string) string { return "![image](asset://" + n + ")" }
+	content := image(name("a")) + "\n![image](data:image/png;base64,YWJj)\n" + image(name("b")) + "\n\nhello\n\n" + image(name("c"))
+	insertMessages(t, d, Message{SessionID: "selected", Role: "user", Content: content}, Message{SessionID: "other", Role: "user", Content: image(name("b"))}, Message{SessionID: "other", Ordinal: 1, Role: "assistant", ThinkingText: "asset://" + name("c"), ToolCalls: []ToolCall{{ResultContent: "screenshot " + image(name("e"))}}})
+	preview, err := d.PreviewStripToolImages(t.Context(), StripImagesFilter{Project: "alpha"})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, preview.Payloads)
+	assert.FileExists(t, filepath.Join(dir, name("a")))
+	migrate, err := d.PreviewMigrateToolImages(t.Context(), StripImagesFilter{})
+	require.NoError(t, err)
+	assert.Zero(t, migrate.Payloads)
+	_, err = d.MigrateToolImages(t.Context(), StripImagesFilter{Project: "alpha"}, nil)
+	require.NoError(t, err)
+	before, err := d.GetAllMessages(t.Context(), "selected")
+	require.NoError(t, err)
+	require.Equal(t, content, before[0].Content)
+	report, err := d.StripToolImages(t.Context(), StripImagesFilter{Project: "alpha"})
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, report.Payloads)
+	messages, err := d.GetAllMessages(t.Context(), "selected")
+	require.NoError(t, err)
+	want := "[image unavailable]\n[image unavailable]\n[image unavailable]\n\nhello\n\n" + image(name("c"))
+	require.Equal(t, want, messages[0].Content)
+	assert.Equal(t, len(want), messages[0].ContentLength)
+	assert.NoFileExists(t, filepath.Join(dir, name("a")))
+	assert.NoFileExists(t, filepath.Join(dir, name("d")))
+	for _, n := range []string{name("b"), name("c"), name("e"), "other.txt"} {
+		assert.FileExists(t, filepath.Join(dir, n))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name("d")), nil, 0o600))
+	report, err = d.StripToolImages(t.Context(), StripImagesFilter{Project: "alpha"})
+	require.NoError(t, err)
+	assert.Zero(t, report.Sessions)
+	assert.NoFileExists(t, filepath.Join(dir, name("d")))
+	d.SetAssetsDir(filepath.Join(dir, "missing"))
+	_, err = d.StripToolImages(t.Context(), StripImagesFilter{})
+	require.NoError(t, err)
+}
+
+func TestStripCopiedPromptImagesWithoutToolContent(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "copied", "alpha")
+	content := "![image](asset://" + strings.Repeat("a", 64) + ".png)\n\nhello"
+	insertMessages(t, d, Message{SessionID: "copied", Role: "user", Content: content})
+	d.SetArchiveContent(config.ArchiveContentTranscripts)
+	d.SetToolResultImages(config.ToolResultImagesDrop)
+	require.NoError(t, d.ProjectToolImagesForSessions(t.Context(), []string{"copied"}))
+	messages, err := d.GetAllMessages(t.Context(), "copied")
+	require.NoError(t, err)
+	require.Equal(t, "[image unavailable]\n\nhello", messages[0].Content)
 }

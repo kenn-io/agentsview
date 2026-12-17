@@ -628,11 +628,14 @@ func (db *DB) ProjectToolResultImages(messages []Message) ([]Message, ToolImageS
 	return db.ProjectToolResultImagesWithPolicy(messages, db.ToolResultImages())
 }
 
-// ProjectToolResultImagesWithPolicy publishes prompt images independently of
-// the policy for retained tool content.
+// ProjectToolResultImagesWithPolicy applies the image policy to retained content.
 func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy config.ToolResultImages) ([]Message, ToolImageStats) {
 	if !db.usageOnlyStorage() {
-		messages = PublishUserImages(messages, db.AssetsDir())
+		assetsDir := db.AssetsDir()
+		if policy == config.ToolResultImagesDrop {
+			assetsDir = ""
+		}
+		messages = PublishUserImages(messages, assetsDir)
 	}
 	if db.ArchiveContent().OmitsToolContent() {
 		if messages == nil {
@@ -683,6 +686,9 @@ func PublishUserImages(messages []Message, assetsDir string) []Message {
 func (db *DB) ProjectToolResultImagesForComparison(
 	messages []Message, policy config.ToolResultImages,
 ) ([]Message, ToolImageStats) {
+	if policy == config.ToolResultImagesDrop {
+		messages = PublishUserImages(messages, "")
+	}
 	if db.ArchiveContent().OmitsToolContent() {
 		if messages == nil {
 			return []Message{}, ToolImageStats{}

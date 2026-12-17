@@ -198,7 +198,7 @@ func TestMigrateCancellationPreservesReport(t *testing.T) {
 		return changed, err
 	}
 
-	report, err := d.scanToolImages(ctx, StripImagesFilter{}, countMigratable, apply)
+	report, err := d.scanToolImages(ctx, StripImagesFilter{}, countMigratable, false, apply)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, report.Sessions)
 	assert.Equal(t, 1, report.Changed)
@@ -244,7 +244,7 @@ func TestMigrateStatsFailurePreservesReport(t *testing.T) {
 		return changed, nil
 	}
 
-	report, err := d.scanToolImages(t.Context(), StripImagesFilter{}, countMigratable, apply)
+	report, err := d.scanToolImages(t.Context(), StripImagesFilter{}, countMigratable, false, apply)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "tool result bytes")
 	assert.Equal(t, 1, report.Sessions)
