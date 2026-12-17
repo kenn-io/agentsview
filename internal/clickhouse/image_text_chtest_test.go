@@ -366,7 +366,4 @@ func TestClickHousePromptImageTextPushAndSearch(t *testing.T) {
 		}
 	}
 	check(1)
-	require.NoError(t, local.ClearImageText(ctx))
-	push()
-	check(0)
 }

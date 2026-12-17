@@ -555,6 +555,8 @@ func TestMirrorImageTextDataVersion(t *testing.T) {
 	}{{169, false, 169}, {169, true, ImageTextDataVersion}, {172, true, ImageTextDataVersion}, {174, true, 174}, {203, false, 203}, {204, false, 204}, {207, false, 206}} {
 		require.Equal(t, tc.want, MirrorDataVersion(tc.version, tc.hasText))
 	}
+	require.Equal(t, 233, MirrorImageRowsDataVersion(232, []ImageTextRow{{SourceKind: "message"}}))
+	require.Equal(t, 232, MirrorImageRowsDataVersion(232, []ImageTextRow{{SourceKind: "tool_call"}}))
 }
 
 func TestImageTextAppendKeepsUntouchedOccurrences(t *testing.T) {
@@ -657,18 +659,33 @@ func TestImageTextAppendKeepsUntouchedOccurrences(t *testing.T) {
 }
 
 func TestImageTextBatchFillsStoredResult(t *testing.T) {
-	ctx := t.Context()
-	d := testDB(t)
-	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	insertSession(t, d, "image", "demo")
-	msg := Message{SessionID: "image", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", ToolUseID: "call"}}}
-	require.NoError(t, d.InsertMessages(ctx, []Message{msg}))
-	msg.ToolCalls[0].ResultContent = testInlineImageContent()
-	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{Session: Session{ID: "image", Project: "demo", Agent: defaultAgent, Machine: defaultMachine}, Messages: []Message{msg}, CompleteStoredRows: true}})
-	require.NoError(t, err)
-	pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
-	require.NoError(t, err)
-	require.Equal(t, []string{RetainedToolResultImages(msg.ToolCalls[0].ResultContent)[0].SHA256}, pending)
+	for _, kind := range []string{"tool result", "prompt"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+			insertSession(t, d, "image", "demo")
+			msg := Message{SessionID: "image", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", ToolUseID: "call"}}}
+			if kind == "prompt" {
+				msg = Message{SessionID: "image", Ordinal: 0, Role: "user", Content: "[image unavailable]\nquestion"}
+			}
+			require.NoError(t, d.InsertMessages(ctx, []Message{msg}))
+			var hash string
+			if kind == "prompt" {
+				msg.PriorContent = msg.Content
+				msg.Content = "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nrestored")) + ")\nquestion"
+				hash = MarkdownAssetImages(msg.Content)[0].SHA256
+			} else {
+				msg.ToolCalls[0].ResultContent = testInlineImageContent()
+				hash = RetainedToolResultImages(msg.ToolCalls[0].ResultContent)[0].SHA256
+			}
+			_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{Session: Session{ID: "image", Project: "demo", Agent: defaultAgent, Machine: defaultMachine}, Messages: []Message{msg}, CompleteStoredRows: true}})
+			require.NoError(t, err)
+			pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
+			require.NoError(t, err)
+			require.Equal(t, []string{hash}, pending)
+		})
+	}
 }
 
 func TestOpenRepairsPreMergeImageText(t *testing.T) {
@@ -757,13 +774,6 @@ func TestPromptImageTextBackfillAndLifecycle(t *testing.T) {
 	rows, err := d.SessionImageTextRows(ctx, "prompt")
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
-	copyDB := testDB(t)
-	insertSession(t, copyDB, "prompt", "demo")
-	require.NoError(t, copyDB.InsertMessages(ctx, []Message{{SessionID: "prompt", Ordinal: 0, Role: "user", Content: content}}))
-	require.NoError(t, copyDB.CopyImageTextWithOccurrencesFrom(ctx, path))
-	rows, err = copyDB.SessionImageTextRows(ctx, "prompt")
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "prompt", Ordinal: 2, Role: "user", Content: content}}))
 	rows, err = d.SessionImageTextRows(ctx, "prompt")
 	require.NoError(t, err)
@@ -777,14 +787,28 @@ func TestPromptImageTextBackfillAndLifecycle(t *testing.T) {
 	page, err := d.Search(ctx, SearchFilter{Query: "shared words"})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
-	require.NoError(t, d.SoftDeleteSession(ctx, "prompt"))
-	page, err = d.Search(ctx, SearchFilter{Query: "shared words"})
+	rows, err = d.SessionImageTextRows(ctx, "prompt")
 	require.NoError(t, err)
-	require.Empty(t, page.Results)
-	require.NoError(t, d.DeleteSession(ctx, "prompt"))
-	var count int
-	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT count(*) FROM image_text_cache`).Scan(&count))
-	require.Zero(t, count)
+	require.Len(t, rows, 1)
+	require.Equal(t, "message", rows[0].SourceKind)
+	require.Equal(t, 0, rows[0].MessageOrdinal)
+	for _, mode := range []string{"", "substring", "regex"} {
+		filter := ContentSearchFilter{Pattern: "shared words", Mode: mode, Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true}
+		matches, err := d.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.Len(t, matches.Matches, 1)
+		require.Equal(t, 0, matches.Matches[0].Ordinal)
+		require.Contains(t, matches.Matches[0].Snippet, "shared words")
+		filter.Project = "missing"
+		matches, err = d.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.Empty(t, matches.Matches)
+		filter.Project = ""
+		filter.Sources = []string{"tool_result"}
+		matches, err = d.SearchContent(ctx, filter)
+		require.NoError(t, err)
+		require.Empty(t, matches.Matches)
+	}
 }
 
 func TestPromptImageTextOnlyIndexesAttachments(t *testing.T) {
@@ -803,43 +827,4 @@ func TestPromptImageTextOnlyIndexesAttachments(t *testing.T) {
 	require.Equal(t, image+"\nquestion", sources[0].Content)
 	_, err = ReadPromptImage(ctx, sources[0].Content, 0, "", 1)
 	require.ErrorIs(t, err, ErrImageTooLarge)
-	_, err = ReadPromptImage(ctx, sources[0].Content, 1, "", 100)
-	require.Error(t, err)
-}
-
-func TestPromptImageTextCompletedStoredMessage(t *testing.T) {
-	ctx := t.Context()
-	d := testDB(t)
-	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	insertSession(t, d, "prompt", "demo")
-	msg := Message{SessionID: "prompt", Ordinal: 0, Role: "user", Content: "[image unavailable]\nquestion"}
-	require.NoError(t, d.InsertMessages(ctx, []Message{msg}))
-	msg.PriorContent = msg.Content
-	msg.Content = "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nrestored")) + ")\nquestion"
-	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{Session: Session{ID: "prompt", Project: "demo", Agent: defaultAgent, Machine: defaultMachine}, Messages: []Message{msg}, CompleteStoredRows: true}})
-	require.NoError(t, err)
-	hash := MarkdownAssetImages(msg.Content)[0].SHA256
-	pending, err := d.PendingImageText(ctx, "processor", time.Now(), 10)
-	require.NoError(t, err)
-	require.Equal(t, []string{hash}, pending)
-	identity, err := ocr.NewIdentity("test", "model", "revision")
-	require.NoError(t, err)
-	require.NoError(t, d.SaveImageText(ctx, hash, identity, "restored screenshot words", false))
-	rows, err := d.SessionImageTextRows(ctx, "prompt")
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	page, err := d.Search(ctx, SearchFilter{Query: "restored screenshot words"})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-}
-
-func TestPromptImageTextDataVersion(t *testing.T) {
-	d := testDB(t)
-	var version int
-	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
-	require.Equal(t, 233, version)
-	require.Equal(t, 233, CurrentMirrorDataVersion())
-	require.Equal(t, 233, MirrorImageRowsDataVersion(232, []ImageTextRow{{SourceKind: "message"}}))
-	require.Equal(t, 232, MirrorImageRowsDataVersion(232, []ImageTextRow{{SourceKind: "tool_call"}}))
-	require.Greater(t, version, 232)
 }

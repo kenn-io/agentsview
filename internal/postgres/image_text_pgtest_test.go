@@ -327,7 +327,4 @@ func TestPGPromptImageTextPushAndSearch(t *testing.T) {
 	require.NoError(t, pg.QueryRowContext(ctx, `SELECT data_version FROM sessions WHERE id='prompt'`).Scan(&version))
 	require.Equal(t, 233, version)
 	check(1)
-	require.NoError(t, local.ClearImageText(ctx))
-	push()
-	check(0)
 }

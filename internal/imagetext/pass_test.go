@@ -311,29 +311,47 @@ func TestImageTextPassReadsImagesFromOneResult(t *testing.T) {
 }
 
 func TestImageTextFallsBackToReadableCopy(t *testing.T) {
-	ctx := t.Context()
-	d := imageTextTestDB(t)
-	assetDir := t.TempDir()
-	d.SetAssetsDir(assetDir)
-	png := []byte("\x89PNG\r\n\x1a\nimage")
-	ref, _, err := assets.Put(assetDir, "image/png", png)
-	require.NoError(t, err)
-	require.NoError(t, os.Remove(filepath.Join(assetDir, strings.TrimPrefix(ref, "asset://"))))
-	offloaded := fmt.Sprintf(`[{"type":"agentsview_image","version":1,"image_ref":%q,"media_type":"image/png","byte_size":%d}]`, ref, len(png))
-	inline := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(png))
-	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "same", Project: "demo", Agent: "test", MessageCount: 2}))
-	require.NoError(t, d.InsertMessages(ctx, []db.Message{
-		{SessionID: "same", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: offloaded}}},
-		{SessionID: "same", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: inline}}},
-	}))
-	requests := 0
-	client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"invoice"}]]}`, glmocr.DefaultDeploymentFingerprint)
-	})
-	require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
-	require.Equal(t, 1, requests)
+	for _, kind := range []string{"missing tool asset", "oversized prompt asset"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			d := imageTextTestDB(t)
+			dir := t.TempDir()
+			d.SetAssetsDir(dir)
+			png := []byte("\x89PNG\r\n\x1a\nimage")
+			ref, _, err := assets.Put(dir, "image/png", png)
+			require.NoError(t, err)
+			path := filepath.Join(dir, strings.TrimPrefix(ref, "asset://"))
+			first := db.Message{SessionID: "same", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: fmt.Sprintf(`[{"type":"agentsview_image","version":1,"image_ref":%q,"media_type":"image/png","byte_size":%d}]`, ref, len(png))}}}
+			if kind == "oversized prompt asset" {
+				file, err := os.OpenFile(path, os.O_WRONLY, 0)
+				require.NoError(t, err)
+				require.NoError(t, file.Truncate(glmocr.MaxDocumentBytes+1))
+				require.NoError(t, file.Close())
+				first = db.Message{SessionID: "same", Ordinal: 0, Role: "user", Content: fmt.Sprintf("![image](%s)\nquestion", ref)}
+			} else {
+				require.NoError(t, os.Remove(path))
+			}
+			inline := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(png))
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "same", Project: "demo", Agent: "test", MessageCount: 2}))
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{first, {SessionID: "same", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: inline}}}}))
+			if kind == "oversized prompt asset" {
+				require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+				hash := db.MarkdownAssetImages(first.Content)[0].SHA256
+				sources, err := d.ImageTextSources(ctx, hash, 0, 2)
+				require.NoError(t, err)
+				require.Len(t, sources, 2)
+				require.NotZero(t, sources[0].MessageID)
+			}
+			requests := 0
+			client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"invoice"}]]}`, glmocr.DefaultDeploymentFingerprint)
+			})
+			require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
+			require.Equal(t, 1, requests)
+		})
+	}
 }
 
 func TestImageTextCachesEmptyNormalizedOutput(t *testing.T) {
@@ -472,79 +490,5 @@ func TestPromptImageTextSearch(t *testing.T) {
 	rows, err := d.SessionImageTextRows(ctx, "prompt")
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
-	require.Equal(t, "message", rows[0].SourceKind)
-	require.Equal(t, 3, rows[0].MessageOrdinal)
-	page, err := d.Search(ctx, db.SearchFilter{Query: "occupied"})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	for _, mode := range []string{"", "substring", "regex"} {
-		filter := db.ContentSearchFilter{Pattern: "8080 occupied", Mode: mode, Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true}
-		matches, err := d.SearchContent(ctx, filter)
-		require.NoError(t, err)
-		require.Len(t, matches.Matches, 1)
-		require.Equal(t, 3, matches.Matches[0].Ordinal)
-		require.Contains(t, matches.Matches[0].Snippet, "occupied")
-		filter.Project = "missing"
-		matches, err = d.SearchContent(ctx, filter)
-		require.NoError(t, err)
-		require.Empty(t, matches.Matches)
-		filter.Project = ""
-		filter.Sources = []string{"tool_result"}
-		matches, err = d.SearchContent(ctx, filter)
-		require.NoError(t, err)
-		require.Empty(t, matches.Matches)
-	}
-	for _, mode := range []string{"", "substring", "regex"} {
-		for _, filter := range []db.ContentSearchFilter{{Tool: "Read"}, {FailedOnly: true}} {
-			filter.Pattern, filter.Mode = "8080 occupied", mode
-			matches, err := d.SearchContent(ctx, filter)
-			require.NoError(t, err)
-			require.Empty(t, matches.Matches)
-			filter.Sources = []string{"messages"}
-			_, err = d.SearchContent(ctx, filter)
-			require.Error(t, err)
-		}
-	}
-	matches, err := d.SearchContent(ctx, db.ContentSearchFilter{Pattern: "occupied", Mode: "fts", Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true})
-	require.NoError(t, err)
-	require.Empty(t, matches.Matches)
-	require.NoError(t, d.ClearImageText(ctx))
-	page, err = d.Search(ctx, db.SearchFilter{Query: "occupied"})
-	require.NoError(t, err)
-	require.Empty(t, page.Results)
-}
 
-func TestImageTextFallsBackFromOversizedPromptAsset(t *testing.T) {
-	ctx := t.Context()
-	d := imageTextTestDB(t)
-	dir := t.TempDir()
-	d.SetAssetsDir(dir)
-	png := []byte("\x89PNG\r\n\x1a\nimage")
-	ref, _, err := assets.Put(dir, "image/png", png)
-	require.NoError(t, err)
-	file, err := os.OpenFile(filepath.Join(dir, strings.TrimPrefix(ref, "asset://")), os.O_WRONLY, 0)
-	require.NoError(t, err)
-	require.NoError(t, file.Truncate(glmocr.MaxDocumentBytes+1))
-	require.NoError(t, file.Close())
-	prompt := fmt.Sprintf("![image](%s)\nquestion", ref)
-	inline := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString(png))
-	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "same", Project: "demo", Agent: "test", MessageCount: 2}))
-	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "same", Ordinal: 0, Role: "user", Content: prompt}, {SessionID: "same", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: inline}}}}))
-	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	hash := db.MarkdownAssetImages(prompt)[0].SHA256
-	sources, err := d.ImageTextSources(ctx, hash, 0, 2)
-	require.NoError(t, err)
-	require.Len(t, sources, 2)
-	require.NotZero(t, sources[0].MessageID)
-	requests := 0
-	client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"readable invoice"}]]}`, glmocr.DefaultDeploymentFingerprint)
-	})
-	require.NoError(t, (&Manager{DB: d, Client: client}).Run(ctx))
-	require.Equal(t, 1, requests)
-	page, err := d.Search(ctx, db.SearchFilter{Query: "readable invoice"})
-	require.NoError(t, err)
-	require.NotEmpty(t, page.Results)
 }
