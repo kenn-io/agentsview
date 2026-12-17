@@ -423,7 +423,7 @@ const (
 	// This versions derived links independently of provider parser output.
 	// Increment it to queue a refresh from retained prompts and tool calls.
 	prLinksDerivationVersionKey = "pr_links_derivation_version"
-	prLinksDerivationVersion    = 1
+	prLinksDerivationVersion    = 2
 )
 
 func formatPRLinksBackfillState(scope, cursor string) string {
