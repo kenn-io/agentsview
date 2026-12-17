@@ -14108,6 +14108,12 @@ func shouldReplaceFullParseMessages(
 		// leave the existing call's result_content empty, so force a full
 		// replace.
 		pw.sess.Agent == parser.AgentWorkBuddy ||
+		// Pi and DeepSeek Harness re-read their whole session file on every
+		// sync. A same-size in-place rewrite yields fresh ordinals that
+		// collide with stored rows, and an append-only write silently drops
+		// them, leaving the stale projection in place.
+		pw.sess.Agent == parser.AgentPi ||
+		pw.sess.Agent == parser.AgentDeepSeekHarness ||
 		// RooCode pairs later command_output, MCP response, subtask
 		// result, and error records back to earlier tool-call
 		// messages, and strips embedded read results into them. An
