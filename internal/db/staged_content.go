@@ -334,11 +334,17 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	queries := contextTransaction{ctx: ctx, tx: tx}
+	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(queries, sessionID)
+	if err != nil {
+		return err
+	}
 	if err := db.publishStagedSessionMetadataTx(ctx, tx, sessionID, write); err != nil {
 		return err
 	}
 
-	if err := publishStagedModelSourcesTx(ctx, tx, sessionID, msgs); err != nil {
+	sourcesChanged, err := publishStagedModelSourcesTx(ctx, tx, sessionID, msgs)
+	if err != nil {
 		return err
 	}
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
@@ -388,6 +394,13 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if sourcesChanged {
+		if err := enqueueArtifactExportIfGenerationUnchangedTx(
+			queries, sessionID, queueGenerationBefore, queueExistedBefore,
+		); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -816,26 +829,26 @@ func (db *DB) publishStagedSessionMetadataTx(ctx context.Context, tx *sql.Tx, se
 
 // publishStagedModelSourcesTx prepares row updates once and publishes a single
 // session freshness change, preserving transcript row IDs and revisions.
-func publishStagedModelSourcesTx(ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message) error {
+func publishStagedModelSourcesTx(ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message) (bool, error) {
 	stmt, err := tx.PrepareContext(ctx, `UPDATE messages SET model_source = ? WHERE session_id = ? AND ordinal = ? AND model_source <> ?`)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer stmt.Close()
 	changed := false
 	for _, m := range msgs {
 		result, err := stmt.ExecContext(ctx, m.ModelSource, sessionID, m.Ordinal, m.ModelSource)
 		if err != nil {
-			return err
+			return false, err
 		}
 		n, err := result.RowsAffected()
 		if err != nil {
-			return err
+			return false, err
 		}
 		changed = changed || n > 0
 	}
 	if changed {
 		_, err = tx.ExecContext(ctx, `UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, sessionID)
 	}
-	return err
+	return changed, err
 }

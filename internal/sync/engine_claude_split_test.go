@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	gosync "sync/atomic"
 	"testing"
@@ -644,7 +645,7 @@ func TestModelSourceClaudeEverySplit(t *testing.T) {
 		`{"type":"assistant","uuid":"a3","parentUuid":"u2","timestamp":"2026-01-01T00:00:04Z","message":{"id":"reply2","model":"model-b","content":[{"type":"text","text":"answer"}]}}`,
 	}
 	for split := 1; split < len(lines); split++ {
-		t.Run(fmt.Sprint(split), func(t *testing.T) {
+		t.Run(strconv.Itoa(split), func(t *testing.T) {
 			env, _ := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, split)
 			msgs := fetchMessages(t, env.db, "split")
 			require.Len(t, msgs, 4)
@@ -666,7 +667,7 @@ func TestModelSourceClaudeEmptyTailEverySplit(t *testing.T) {
 		lines = append(lines, fmt.Sprintf(`{"type":"assistant","uuid":"a%d","parentUuid":%q,"timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":%q,"content":[{"type":"text","text":"%s"}]}}`, i, parent, model, strings.Repeat("chunk ", i+1)))
 	}
 	for split := 1; split < len(lines); split++ {
-		t.Run(fmt.Sprint(split), func(t *testing.T) {
+		t.Run(strconv.Itoa(split), func(t *testing.T) {
 			env, _ := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, split)
 			msgs := fetchMessages(t, env.db, "split")
 			require.Len(t, msgs, 2)

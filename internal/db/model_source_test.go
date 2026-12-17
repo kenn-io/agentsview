@@ -205,6 +205,7 @@ func TestModelSourceReparseKeepsTranscriptRevision(t *testing.T) {
 
 func TestModelSourceStagedPublishesOncePerSession(t *testing.T) {
 	d := testDB(t)
+	seedArtifactOrigin(t, d)
 	insertSession(t, d, "staged-many", "proj")
 	msgs := make([]Message, 70)
 	for i := range msgs {
@@ -216,6 +217,13 @@ func TestModelSourceStagedPublishesOncePerSession(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.getWriter().Exec(t.Context(), `CREATE TABLE source_touches (id INTEGER); CREATE TRIGGER count_source_touches AFTER UPDATE OF local_modified_at ON sessions BEGIN INSERT INTO source_touches VALUES (1); END`)
 	require.NoError(t, err)
+	original, err := d.GetAllMessages(t.Context(), "staged-many")
+	require.NoError(t, err)
+	claims, err := d.PendingArtifactExports(t.Context(), 1)
+	require.NoError(t, err)
+	require.Len(t, claims, 1)
+	clearArtifactExportQueue(t, d)
+	assert.Empty(t, artifactExportQueueIDs(t, d))
 	for i := range msgs {
 		msgs[i].ModelSource = "turn"
 	}
@@ -226,10 +234,16 @@ func TestModelSourceStagedPublishesOncePerSession(t *testing.T) {
 	var count int
 	require.NoError(t, d.getWriter().QueryRow(t.Context(), `SELECT count(*) FROM source_touches`).Scan(&count))
 	assert.Equal(t, 1, count)
+	pending, err := d.PendingArtifactExports(t.Context(), 1)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "staged-many", pending[0].SessionID)
+	assert.Equal(t, claims[0].Generation+1, pending[0].Generation)
 	got, err := d.GetAllMessages(t.Context(), "staged-many")
 	require.NoError(t, err)
 	require.Len(t, got, 70)
-	for _, m := range got {
+	for i, m := range got {
+		assert.Equal(t, original[i].ID, m.ID)
 		assert.Equal(t, "turn", m.ModelSource)
 	}
 }

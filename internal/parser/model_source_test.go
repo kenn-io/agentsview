@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,7 +88,7 @@ func TestModelSourceCodexTurnAndEverySplit(t *testing.T) {
 		return msgs
 	}
 	for split := 1; split < len(lines); split++ {
-		t.Run(fmt.Sprint(split), func(t *testing.T) {
+		t.Run(strconv.Itoa(split), func(t *testing.T) {
 			prefix := testjsonl.JoinJSONL(lines[:split]...)
 			root := t.TempDir()
 			path := writeCodexProviderSessionContent(t, root, uuid, prefix)
@@ -131,9 +132,15 @@ func TestModelSourcePiUsageEntry(t *testing.T) {
 
 func TestValidateModelSource(t *testing.T) {
 	for _, tc := range []struct{ role, model, source, want string }{
-		{"assistant", "m", "", ""}, {"user", "", "", ""},
-		{"assistant", "m", "entry", "entry"}, {"assistant", "m", "turn", "turn"}, {"assistant", "m", "inherited", "inherited"},
-		{"assistant", "m", "unknown", ""}, {"assistant", "", "entry", ""}, {"user", "m", "entry", ""}, {"tool", "m", "turn", ""},
+		{"assistant", "m", "", ""},
+		{"user", "", "", ""},
+		{"assistant", "m", "entry", "entry"},
+		{"assistant", "m", "turn", "turn"},
+		{"assistant", "m", "inherited", "inherited"},
+		{"assistant", "m", "unknown", ""},
+		{"assistant", "", "entry", ""},
+		{"user", "m", "entry", ""},
+		{"tool", "m", "turn", ""},
 	} {
 		t.Run(tc.role+"/"+tc.model+"/"+tc.source, func(t *testing.T) {
 			err := ValidateModelSource(tc.role, tc.model, tc.source)
