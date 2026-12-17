@@ -689,7 +689,11 @@ fixtures retain this field; missing identities remain source-local.
   `attachment.type=queued_command` are written mid-stream, in file order
   between consecutive `assistant` records that share one `message.id`, so a
   queued command can fall inside a streaming run that straddles an incremental
-  sync boundary. Reverified 2026-07-23 against the transcript shape reported
+  sync boundary. Reverified 2026-12-17 against local transcripts: pasted
+  images are `type=image` blocks with `source.type=base64` and
+  `source.data` in `message.content`. A queued prompt with a pasted image
+  uses the same content blocks in the `attachment.prompt` array.
+  Reverified 2026-07-23 against the transcript shape reported
   in [#1238](https://github.com/kenn-io/agentsview/issues/1238): Claude Code
   for VS Code writes standalone `user` records wrapped in `ide_opened_file` or
   `ide_selection` tags for editor context rather than operator prompts.
@@ -1554,6 +1558,13 @@ fixtures retain this field; missing identities remain source-local.
   `TestCodexForkParentTurnsCombinesPages`, `BenchmarkCodexForkParentTurns`,
   `TestCodexRevertPageRebuildPreservesDeletionState`,
   `TestProviderParserHostedParseMatchesLocalCodexForkLineage`.
+
+- **Prompt images (2026-12-17):** A local Codex CLI 0.177.4
+  `codex exec -i` rollout recorded an `input_image` block with a base64
+  data URL in the user message's `content` array. The CLI surrounded the
+  block with two `input_text` markers, `<image name=... path=...>` and
+  `</image>`, separate from the typed prompt. The archive keeps the
+  image and typed text and drops those markers.
 
 - **Tool-result image check (2026-09-08):** Reverified the pinned
   [output payload types and array tests](https://github.com/openai/codex/blob/406dc9239492aff6d295cca5eebe2a548548d42f/codex-rs/protocol/src/models.rs).

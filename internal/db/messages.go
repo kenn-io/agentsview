@@ -599,6 +599,8 @@ type Message struct {
 	IsCompactBoundary bool           `json:"is_compact_boundary,omitempty"`
 
 	legacyPinOrdinal *int
+
+	Images []parser.MessageImage `json:"-"` // transient prompt image bytes
 }
 
 type ModelCount struct {

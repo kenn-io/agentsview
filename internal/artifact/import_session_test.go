@@ -156,6 +156,32 @@ func TestDowngradeImportedAssetReferencesKeepsInlineImages(t *testing.T) {
 	assert.NotContains(t, call.ResultEvents[0].Content, "image_ref")
 }
 
+func TestArtifactImportDowngradesPromptImages(t *testing.T) {
+	database := testExportDB(t)
+	store := newTestArtifactStore(t)
+	m := importTestManifest("session")
+	ref := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
+	const inline = "![image](data:image/gif;base64,R0lGODlh)"
+	text := "Review this screenshot.\n\n[image unavailable]\n" + ref + "\n" + inline
+	messages := []db.Message{{
+		Ordinal: 0, Role: "user", Content: text, ContentLength: len(text),
+		DialogueText: new(text),
+	}}
+	manifestHash := createImportTestClosure(t, store, &m, messages)
+	write, outcome, err := loadImportedSession(
+		t.Context(), database, store, contractOrigin,
+		contractOrigin+"~session", manifestHash,
+		productionArtifactLimits(),
+	)
+	require.NoError(t, err)
+	require.Equal(t, importClosureComplete, outcome)
+	require.Len(t, write.Messages, 1)
+	want := "Review this screenshot.\n\n[image unavailable]\n[image unavailable]\n" + inline
+	assert.Equal(t, want, write.Messages[0].Content)
+	assert.Equal(t, new(want), write.Messages[0].DialogueText)
+	assert.Equal(t, len(want), write.Messages[0].ContentLength)
+}
+
 func TestLoadImportedSessionCompleteClosure(t *testing.T) {
 	t.Parallel()
 

@@ -19,6 +19,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import MessageLinkButton from "./MessageLinkButton.svelte";
   import DocbankMatches from "./DocbankMatches.svelte";
   import ToolBlock from "./ToolBlock.svelte";
+  import ToolResultImages from "./ToolResultImages.svelte";
   import ParallelGroup from "./ParallelGroup.svelte";
   import CodeBlock from "./CodeBlock.svelte";
   import MermaidBlock from "./MermaidBlock.svelte";
@@ -56,9 +57,27 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     const segment = parseSkillInvocation(msg.content);
     return segment ? [segment] : null;
   }
+  // Match only trailing attachment lines, as written by the archive or
+  // expanded to data URLs by session push.
+  const userImageLine = /^!\[image\]\((asset:\/\/[a-f0-9]{64}\.(?:png|jpg|jpeg|webp|gif)|data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)\)$/;
+  let promptImages = $derived.by(() => {
+    const sources: string[] = [];
+    const content = message.content;
+    let end = content.length;
+    while (message.role === "user" && end > 0) {
+      const start = content.lastIndexOf("\n", end - 1) + 1;
+      const ref = userImageLine.exec(content.slice(start, end))?.[1];
+      if (!ref) break;
+      sources.push(ref);
+      end = Math.max(0, start - 1);
+    }
+    return { sources: sources.reverse(), text: content.slice(0, end) };
+  });
   let copied = $state(false);
   let segments = $derived(enrichSegments(
-    skillSegments(message) ?? parseMessageContent(message),
+    skillSegments(message) ?? parseMessageContent(
+      promptImages.sources.length ? { ...message, content: promptImages.text } : message,
+    ),
     message.tool_calls,
   ));
   let attachedSkill = $derived(skillMessage ? parseSkillInvocation(skillMessage.content) : null);
@@ -368,6 +387,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {/if}
       {/if}
     {/each}
+    {#if showText && promptImages.sources.length}
+      <ToolResultImages sources={promptImages.sources} />
+    {/if}
     <DocbankMatches sessionId={message.session_id} ordinal={message.ordinal} />
     {#if blockVisible("tool")}
       {@const turn = sessionTiming.index.turnByMessage.get(message.id)}

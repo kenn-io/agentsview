@@ -1,0 +1,86 @@
+package db
+
+import (
+	"encoding/base64"
+	"image/color"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
+)
+
+func TestArchivePublishesPromptImages(t *testing.T) {
+	body, err := base64.StdEncoding.DecodeString(testjsonl.SolidPNGBase64(2, 2, color.RGBA{R: 200, A: 255}))
+	require.NoError(t, err)
+	ref, err := assets.Reference("image/png", body)
+	require.NoError(t, err)
+	content := "See screenshot.\n\n![image](" + ref + ")"
+	for _, tc := range []struct {
+		name                      string
+		mode                      config.ArchiveContent
+		staged, noDir, writeFails bool
+	}{
+		{name: "ordinary"},
+		{name: "staged", staged: true},
+		{name: "transcripts", mode: config.ArchiveContentTranscripts},
+		{name: "usage", mode: config.ArchiveContentUsage},
+		{name: "usage staged", mode: config.ArchiveContentUsage, staged: true},
+		{name: "no asset directory", noDir: true},
+		{name: "asset write fails", writeFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := testDB(t)
+			insertSession(t, d, "s1", "project-a")
+			dir := t.TempDir()
+			switch {
+			case tc.noDir:
+				d.SetAssetsDir("")
+			case tc.writeFails:
+				blocked := filepath.Join(dir, "file")
+				require.NoError(t, os.WriteFile(blocked, nil, 0o600))
+				d.SetAssetsDir(blocked)
+			default:
+				d.SetAssetsDir(dir)
+			}
+			d.SetArchiveContent(tc.mode)
+			d.SetToolResultImages(config.ToolResultImagesDrop)
+			messages := []Message{{
+				SessionID: "s1", Role: "user", Content: content, ContentLength: len(content),
+				DialogueText: new(content), Images: []parser.MessageImage{{Reference: ref, MediaType: "image/png", Body: body}},
+			}}
+			if tc.staged {
+				require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "s1", messages, newScratchStagedResults(t), nil, nil))
+			} else {
+				require.NoError(t, d.InsertMessages(t.Context(), messages))
+			}
+			stored, err := d.GetAllMessages(t.Context(), "s1")
+			require.NoError(t, err)
+			require.Len(t, stored, 1)
+			filename := filepath.Join(dir, strings.TrimPrefix(ref, "asset://"))
+			switch {
+			case tc.mode == config.ArchiveContentUsage:
+				assert.NoFileExists(t, filename)
+				assert.Empty(t, stored[0].Content)
+			case tc.noDir || tc.writeFails:
+				want := "See screenshot.\n\n" + parser.ImageUnavailable
+				assert.Equal(t, want, stored[0].Content)
+				assert.Equal(t, new(want), stored[0].DialogueText)
+				assert.Equal(t, len(want), stored[0].ContentLength)
+				assert.NoFileExists(t, filename)
+			default:
+				actual, err := os.ReadFile(filename)
+				require.NoError(t, err)
+				assert.Equal(t, body, actual)
+				assert.Equal(t, content, stored[0].Content)
+			}
+		})
+	}
+}

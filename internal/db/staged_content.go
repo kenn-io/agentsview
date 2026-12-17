@@ -419,6 +419,8 @@ func (db *DB) replaceSessionContentStaged(
 		)
 	}
 
+	msgs = PublishUserImages(msgs, db.AssetsDir())
+
 	db.mu.Lock()
 	defer db.mu.Unlock()
 

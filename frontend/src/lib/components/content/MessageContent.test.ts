@@ -176,6 +176,29 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
+  it("shows pasted prompt images below text and placeholders", async () => {
+    const asset = `asset://${"a".repeat(64)}.png`;
+    const inline = "data:image/gif;base64,R0lGODlh";
+    await render(message({
+      role: "user",
+      content: `Review both screenshots.\n\n[image unavailable]\n![image](${asset})\n![image](${inline})`,
+    }));
+    const body = document.querySelector(".message-body")!;
+    const text = body.querySelector(".text-content")!.textContent;
+    expect(text).toContain("Review both screenshots.");
+    expect(text).toContain("[image unavailable]");
+    expect(text).not.toContain("![image]");
+    const img = body.querySelectorAll(".tool-image img");
+    expect(img).toHaveLength(2);
+    expect(img[1]?.getAttribute("src")).toBe(inline);
+  });
+
+  it("hides pasted prompt images with the user block filter", async () => {
+    uiState.hideBlock("user");
+    await render(message({ role: "user", content: "![image](data:image/gif;base64,R0lGODlh)" }));
+    expect(document.querySelector(".tool-images")).toBeNull();
+  });
+
   it("searches the text a file link is shown as", async () => {
     const source = message({ content: "See [tip.py](/home/me/app/tip.py:12)." });
     await render(source);

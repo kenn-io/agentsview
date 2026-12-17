@@ -813,7 +813,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (231: separate Copilot CLI subagent transcripts and usage.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 231
+	dataVersion                         = 232
 )
 
 const archiveOnlyVersionBase = 1 << 20

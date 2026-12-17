@@ -1,0 +1,119 @@
+package parser
+
+import (
+	"encoding/base64"
+	"image/color"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/testjsonl"
+)
+
+func TestClaudePromptImages(t *testing.T) {
+	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
+	blocks := `[{"type":"text","text":"Review this screenshot"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}]`
+	for _, tc := range []struct{ name, record string }{
+		{"normal", `"type":"user","message":{"content":` + blocks + `}`},
+		{"queued", `"type":"attachment","attachment":{"type":"queued_command","prompt":` + blocks + `}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			log := testjsonl.JoinJSONL(
+				`{"type":"user","timestamp":"2024-01-01T10:00:00Z","message":{"content":"First prompt"}}`,
+				`{"timestamp":"2024-01-01T10:00:01Z",`+tc.record+`}`,
+			)
+			require.NoError(t, os.WriteFile(path, []byte(log), 0o644))
+			results, err := parseClaudeSession(path, "project-a", "local")
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			require.Len(t, results[0].Messages, 2)
+			assert.Contains(t, results[0].Messages[1].Content, "Review this screenshot\n\n![image](asset://")
+		})
+	}
+}
+
+func TestCodexPromptImages(t *testing.T) {
+	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
+	log := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("abc-123", "/workspace/project-a", "user", "2024-01-01T10:00:00Z"),
+		`{"type":"response_item","timestamp":"2024-01-01T10:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review this screenshot"},{"type":"input_image","image_url":"data:image/png;base64,`+png+`"}]}}`,
+	)
+	session, msgs := runCodexParserTest(t, "test.jsonl", log, false)
+	require.Len(t, msgs, 1)
+	assert.Contains(t, msgs[0].Content, "Review this screenshot\n\n![image](asset://")
+	assert.NotContains(t, msgs[0].Content, "<image")
+	require.Len(t, msgs[0].Images, 1)
+	require.NotNil(t, session)
+	assert.Equal(t, "Review this screenshot", session.FirstMessage)
+}
+
+func TestPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {
+	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
+	for _, tc := range []struct {
+		name, payload, mediaType string
+	}{
+		{"png", png, "image/png"},
+		{"jpeg", "/9j/4AAQSkZJRg==", "image/jpeg"},
+		{"webp", base64.StdEncoding.EncodeToString([]byte("RIFF\x1a\x00\x00\x00WEBPVP8 ")), "image/webp"},
+		{"gif", "R0lGODlh", "image/gif"},
+		{"svg", base64.StdEncoding.EncodeToString([]byte("<svg></svg>")), ""},
+		{"html", base64.StdEncoding.EncodeToString([]byte("<html></html>")), ""},
+		{"bad base64 after header", png + "!", ""},
+		{"empty payload", "", ""},
+		{"over size", promptPNGAtSize(t, maxPromptImageBytes+1), ""},
+		{"at size", promptPNGAtSize(t, maxPromptImageBytes), "image/png"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := gjson.Parse(`{"content":[{"type":"input_image","image_url":"data:image/png;base64,` + tc.payload + `"}]}`)
+			images := codexPromptImages(input)
+			if tc.mediaType == "" {
+				require.Empty(t, images.images)
+				assert.Equal(t, 1, images.unavailable)
+			} else {
+				require.Len(t, images.images, 1)
+				assert.Equal(t, tc.mediaType, images.images[0].MediaType)
+			}
+		})
+	}
+	for _, location := range []string{"https://example.com/image.png", "http://example.com/image.png", "file:///workspace/project-a/sample.png"} {
+		input := gjson.Parse(`{"content":[{"type":"input_image","image_url":"` + location + `"}]}`)
+		assert.Equal(t, 1, codexPromptImages(input).unavailable)
+	}
+	for _, source := range []string{`"type":"url","url":"https://example.com/image.png"`, `"type":"file","file_id":"file-a"`} {
+		input := gjson.Parse(`[{"type":"image","source":{` + source + `}}]`)
+		assert.Equal(t, 1, claudePromptImages(input).unavailable)
+	}
+}
+
+func promptPNGAtSize(t *testing.T, size int) string {
+	t.Helper()
+	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
+	body, err := base64.StdEncoding.DecodeString(png)
+	require.NoError(t, err)
+	padded := make([]byte, size)
+	copy(padded, body)
+	return base64.StdEncoding.EncodeToString(padded)
+}
+
+func TestClaudeImageOnlyPrompt(t *testing.T) {
+	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	log := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"aaaa","timestamp":"2024-01-01T10:00:00Z","message":{"content":[{"type":"image","source":{"type":"base64","data":"`+png+`"}}]}}`,
+		`{"type":"user","uuid":"bbbb","parentUuid":"aaaa","timestamp":"2024-01-01T10:00:01Z","message":{"content":"The second prompt has text"}}`,
+	)
+	require.NoError(t, os.WriteFile(path, []byte(log), 0o644))
+	results, err := parseClaudeSession(path, "project-a", "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Len(t, results[0].Messages, 2)
+	require.Len(t, results[0].Messages[0].Images, 1)
+	assert.True(t, strings.HasPrefix(results[0].Messages[0].Content, "![image](asset://"))
+	assert.Equal(t, 2, results[0].Session.UserMessageCount)
+	assert.Equal(t, "The second prompt has text", results[0].Session.FirstMessage)
+}
