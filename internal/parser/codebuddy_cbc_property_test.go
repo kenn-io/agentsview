@@ -45,9 +45,8 @@ func TestCodeBuddyCBCPartialUsageOrder(t *testing.T) {
 		}
 
 		// Shrinking removes repeats and then leaves reasoning before completion.
-		for _, i := range hegel.Draw(ht, hegel.Lists(hegel.Integers(0, len(keys)-1)).MaxSize(3)) {
-			keys = append(keys, keys[i])
-		}
+		repeats := hegel.Draw(ht, hegel.Lists(hegel.SampledFrom(keys)).MaxSize(3))
+		keys = append(keys, repeats...)
 		for i := range len(keys) - 1 {
 			j := i + hegel.Draw(ht, hegel.Integers(0, len(keys)-1-i))
 			keys[i], keys[j] = keys[j], keys[i]
@@ -55,13 +54,19 @@ func TestCodeBuddyCBCPartialUsageOrder(t *testing.T) {
 		lines := []string{`{"id":"u","type":"message","role":"user","content":"go"}`}
 		// A visible reply retains even a fully zero-valued usage record.
 		visible := output == 0 || hegel.Draw(ht, hegel.Booleans())
+		parent := "u"
 		for i, key := range keys {
 			item := `"type":"model-usage"`
 			if visible && i == 0 {
+				item = `"type":"reasoning","content":[{"type":"text","text":"thinking"}]`
+			} else if visible && i == 1 {
 				item = `"type":"message","role":"assistant","content":"answer"`
 			}
-			lines = append(lines, fmt.Sprintf(`{"id":"m%d","parentId":"u",%s,"timestamp":%d,"providerData":{"agent":"cli","conversationRequestId":"req","messageId":"m","stepSeq":1,"rawUsage":{"%s":%d}}}`,
-				i, item, 1793000000000+int64(i), key, raw[key]))
+			lines = append(lines, fmt.Sprintf(`{"id":"m%d","parentId":"%s",%s,"timestamp":%d,"providerData":{"agent":"cli","conversationRequestId":"req","messageId":"m","stepSeq":1,"rawUsage":{"%s":%d}}}`,
+				i, parent, item, 1793000000000+int64(i), key, raw[key]))
+			if visible && i < 2 {
+				parent = fmt.Sprintf("m%d", i)
+			}
 		}
 		writeCodeBuddyJSONL(ht, path, lines...)
 		res, ok, err := parseCodeBuddyCBCFile(ht.Context(), codebuddyCBCParseInput{path: path, project: "p"})
