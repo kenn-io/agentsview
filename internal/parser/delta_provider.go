@@ -542,20 +542,41 @@ func deltaSnapshot(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		// A failed search must not read as "no repositories": keep the previous
-		// snapshot's attribution so a transient failure cannot clear stored
-		// projects. The result is cached at this store version, so the carry-
-		// forward stands until the store is next written and the snapshot is
-		// rebuilt.
-		if previous := deltaCachedProjects(store); previous != nil {
-			snapshot.projects = previous
+		// A failed search must not read as "no repositories". With a warm
+		// snapshot the previous attribution is carried forward; without one
+		// there is nothing trustworthy to report, so the failure stands and
+		// the scope is retried instead of caching an account with no projects
+		// (which would also move every thread's freshness digest).
+		previous := deltaCachedProjects(store)
+		if previous == nil {
+			return nil, fmt.Errorf(
+				"delta thread search: %w", err,
+			)
 		}
+		snapshot.projects = previous
 	}
 
-	deltaStoreCache.mu.Lock()
-	deltaStoreCache.containers[store] = snapshot
-	deltaStoreCache.mu.Unlock()
+	deltaPublishSnapshot(store, snapshot)
 	return snapshot, nil
+}
+
+// deltaPublishSnapshot installs a freshly built snapshot unless a concurrent
+// build already published one for a newer store version, or for the same
+// version with project attribution when this build has none. The cache lock is
+// never held across a CLI call, so two builds of one store can overlap.
+func deltaPublishSnapshot(store string, snapshot *deltaContainerSnapshot) {
+	deltaStoreCache.mu.Lock()
+	defer deltaStoreCache.mu.Unlock()
+	if existing := deltaStoreCache.containers[store]; existing != nil {
+		if existing.version > snapshot.version {
+			return
+		}
+		if existing.version == snapshot.version &&
+			len(snapshot.projects) == 0 && len(existing.projects) > 0 {
+			return
+		}
+	}
+	deltaStoreCache.containers[store] = snapshot
 }
 
 // deltaCachedProjects returns the project attribution of the cached snapshot
@@ -626,16 +647,19 @@ func deltaThreadDetailsFor(
 }
 
 // deltaThreadDigest digests everything the parse emits from the store's own
-// metadata: the thread's names and summary, its project attribution, its
-// lineage, and the message-boundary digest. Emitted metadata counts because a
-// rename, a new generated title, a project change, or a parent link that moves
-// changes the stored session without touching a message boundary.
+// metadata: the thread's names, creation time, and summary, its project
+// attribution, its lineage, and the message-boundary digest. Emitted metadata
+// counts because a rename, a new generated title, a project change, or a parent
+// link that moves changes the stored session without touching a message
+// boundary, and the creation time is the parse's start-time fallback for a
+// thread with no timestamped item.
 func deltaThreadDigest(details deltaThreadDetails, boundaryHash string) string {
 	hash := sha256.New()
-	fmt.Fprintf(hash, "%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%s\n",
+	fmt.Fprintf(hash, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%s\n",
 		details.meta.Name,
 		details.meta.GeneratedTitle,
 		details.meta.Summary,
+		details.meta.CreatedAtUTC,
 		details.project,
 		details.lineage.ParentID,
 		details.lineage.AgentSpawned,
@@ -667,10 +691,13 @@ func deltaLineageFor(
 		if errors.Is(err, errDeltaCLITimeout) || ctx.Err() != nil {
 			return deltaLineageRow{}, err
 		}
-		// Report "no parent" for this read but do not cache the degrade: a
-		// tree read that failed once on a listed thread is retried on the next
-		// pass, so a child whose parent link was unavailable still gets linked
-		// once the tree read recovers, and its freshness digest changes with it.
+		// Report "no parent" for this store version rather than losing the
+		// conversation. The degrade is cached with the snapshot so a persistently
+		// failing tree read costs one call per version instead of one per thread
+		// read; the next store write rebuilds the snapshot and retries it.
+		snapshot.mu.Lock()
+		snapshot.lineage[threadID] = deltaLineageRow{}
+		snapshot.mu.Unlock()
 		return deltaLineageRow{}, nil
 	}
 	snapshot.mu.Lock()
@@ -702,7 +729,7 @@ type deltaThreadRead struct {
 
 // deltaThreadReadAttempts bounds how often one thread read retries while the
 // store keeps moving underneath it.
-const deltaThreadReadAttempts = 3
+const deltaThreadReadAttempts = 5
 
 // deltaReadThread replays a thread's transcript and resolves the metadata and
 // freshness digest that describe the same store state. Reading them separately
@@ -723,6 +750,16 @@ func deltaReadThread(
 		}
 		items, err := deltaWatchThread(ctx, dataDir, threadID)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return deltaThreadRead{}, ctxErr
+			}
+			// A thread deleted between the details read and the replay makes the CLI
+			// refuse to replay it. Re-check membership before reporting a failure, so
+			// the deletion retires the session instead of surfacing as a source error.
+			next, detailsErr := deltaThreadDetailsFor(ctx, store, threadID)
+			if detailsErr == nil && next.absent {
+				return deltaThreadRead{details: next}, nil
+			}
 			return deltaThreadRead{}, err
 		}
 		if deltaStoreVersion(store) == details.version {

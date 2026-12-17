@@ -96,6 +96,12 @@ watch)
     printf '{"type":"live"}\n'
     exit 0
   fi
+  if [ -f "$dir/gone-watch-$id" ]; then
+    printf '[]' > "$dir/list.json"
+    touch -t 3001010000 "$DELTA_FAKE_ROOT/user_test/data.sqlite"
+    echo "delta: thread \"$id\" not found" >&2
+    exit 1
+  fi
   if [ -f "$dir/drop-watch-$id" ]; then
     printf '[]' > "$dir/list.json"
     touch -t 3001010000 "$DELTA_FAKE_ROOT/user_test/data.sqlite"

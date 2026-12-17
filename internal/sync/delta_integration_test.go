@@ -304,11 +304,11 @@ func TestSyncDeltaBoundaryDigestDrivesFreshness(t *testing.T) {
 			},
 		}})
 	}
+	writeDeltaWatchFixture(t, store, "thread-1", "hello")
 	setBoundaries(400)
-	writeDeltaThreadFixture(t, store, "thread-1", "hello")
 
 	database := dbtest.OpenTestDB(t)
-	engine := sync.NewEngine(database, sync.EngineConfig{
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentDelta: {store.root},
 		},
@@ -324,9 +324,10 @@ func TestSyncDeltaBoundaryDigestDrivesFreshness(t *testing.T) {
 	assert.Zero(t, stats.Failed)
 	assert.Zero(t, stats.Synced, "an unchanged thread must not be rewritten")
 
-	// The same turn grows: the last boundary keeps its timestamp but its offsets
-	// move, so the session is rewritten with the new content.
-	writeDeltaThreadFixture(t, store, "thread-1", "continued text")
+	// The same turn grows: both boundaries keep their timestamps and the second
+	// message only gains more content, so the projection's offsets move and the
+	// session is rewritten with the new streamed text.
+	writeDeltaWatchFixture(t, store, "thread-1", "continued text")
 	setBoundaries(900)
 	store.touch(t)
 	stats = engine.SyncAll(t.Context(), nil)
@@ -368,6 +369,14 @@ func writeDeltaThreadFixture(t *testing.T, store *deltaTestStore, id, text strin
 			{"number": 1, "role": "user", "created_at_utc": "2026-12-16T10:00:01.000Z"},
 		},
 	}})
+	writeDeltaWatchFixture(t, store, id, text)
+}
+
+// writeDeltaWatchFixture rewrites only a thread's watch replay, so a test can
+// change the streamed content without touching the transcript projection whose
+// boundaries gate freshness.
+func writeDeltaWatchFixture(t *testing.T, store *deltaTestStore, id, text string) {
+	t.Helper()
 	body := "{\"type\":\"item\",\"item\":{\"id\":\"item-1\",\"kind\":\"user_message\"," +
 		"\"author\":{\"name\":\"owner\"},\"created_at\":1797390001000," +
 		"\"content\":{\"text\":\"" + text + "\"}}}\n{\"type\":\"live\"}\n"

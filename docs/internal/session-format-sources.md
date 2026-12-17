@@ -6172,7 +6172,8 @@ schemas keep their existing ordering behavior.
   per-session source error for it. During the daemon's reconcile pass, where
   each thread is its own source, a failed thread read fails that pass, so the
   scope is retried later. A `thread tree` read that fails degrades to "no
-  parent" rather than losing the conversation.
+  parent" rather than losing the conversation; that degrade is held for the
+  store version, so the next store write retries the tree read.
 - **Evidence:** `documentation`.
 - **Upstream:** The `delta` CLI's own help (`delta thread show --help`,
   `delta thread watch --help`, `delta db --help`) and its JSON output on a local
@@ -6198,8 +6199,9 @@ schemas keep their existing ordering behavior.
   thread freshness is the last stored message boundary from `delta thread show`
   plus a digest of the parsed thread input — its message boundary rows (number,
   role, timestamp, and transcript offsets) and the metadata the parse emits
-  (thread name, generated title, summary, project attribution, parent link) —
-  one CLI read per thread. The store's own composite mtime stands in for a
+  (thread name, generated title, summary, creation time, project attribution,
+  parent link, and whether that link was agent-spawned) — one CLI read per
+  thread. The store's own composite mtime stands in for a
   thread that has no timestamp at all. Both halves are declared to the engine
   (`FingerprintHashRequiredForFreshness` and `UnchangedResultMTimeAndHash`) and
   stamped on every fanned-out session, so a turn that is still streaming (same
@@ -6207,10 +6209,13 @@ schemas keep their existing ordering behavior.
   re-parsed, while a text edit inside the last boundary that keeps the offsets
   and the timestamp is not distinguishable. A thread's transcript replay and the
   details its digest describes are re-read while the store keeps moving, so a
-  write between the two cannot stamp old content with a newer fingerprint. A
-  `thread search` failure keeps the previous snapshot's project attribution
-  instead of reading as "no project", and the carry-forward stands until the
-  store is next written; a search cancelled by the caller abandons the snapshot.
+  write between the two cannot stamp old content with a newer fingerprint, and a
+  thread whose replay is refused because it was just deleted re-reads its
+  membership and retires. A `thread search` failure keeps the previous
+  snapshot's project attribution when one is cached, and otherwise fails the
+  read so the scope is retried instead of caching threads with no project; the
+  carry-forward then stands until the store is next written, and a search
+  cancelled by the caller abandons the snapshot.
   The provider declares no watch roots, because a store write would re-read
   every thread of the account; being DB-backed with no watch roots, it is
   reconciled by the daemon's persistent unwatched-dir poller
