@@ -42,7 +42,7 @@ jobs:
         with:
           bun-version: "1.4.5"
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.70.0
 
       - run: make frontend
 
