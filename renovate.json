@@ -3,6 +3,9 @@
   "addLabels": ["dependencies"],
   "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
   "timezone": "America/New_York",
+  "registryAliases": {
+    "mirror.gcr.io": "docker.io"
+  },
   "enabledManagers": ["dockerfile", "github-actions", "gomod", "bun"],
   "bun": {
     "lockFileMaintenance": {
