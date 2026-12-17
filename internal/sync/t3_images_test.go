@@ -192,12 +192,13 @@ func TestT3PromptImagesSurviveResync(t *testing.T) {
 
 func TestT3PromptImagesResyncRecovery(t *testing.T) {
 	for _, tc := range []struct {
-		name                         string
-		inline, shift, failedPublish bool
+		name                                  string
+		inline, shift, failedPublish, control bool
 	}{
 		{name: "inline transcript and missing state", inline: true},
 		{name: "shifted message", shift: true},
 		{name: "failed asset publication", failedPublish: true},
+		{name: "control character in prompt", control: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
@@ -215,6 +216,9 @@ func TestT3PromptImagesResyncRecovery(t *testing.T) {
 			require.NoError(t, os.Mkdir(project, 0o700))
 			path := filepath.Join(project, id+".jsonl")
 			var content any = "Look\n\n[Attached image \"screenshot.png\" is saved at: " + image + "]"
+			if tc.control {
+				content = "Look\x00 here\n\n[Attached image \"screenshot.png\" is saved at: " + image + "]"
+			}
 			if tc.inline {
 				content = []any{map[string]any{"type": "text", "text": content}, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": encoded}}}
 			}

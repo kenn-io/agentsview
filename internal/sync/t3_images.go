@@ -67,7 +67,7 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 		}
 		var images []parser.MessageImage
 		var root *os.Root
-		if len(msg.Images) == 0 {
+		if len(msg.Images) == 0 && len(paths) > 0 {
 			root, _ = os.OpenRoot(dir)
 		}
 		for n := range lines {
@@ -156,7 +156,7 @@ func matchingT3Message(saved []db.Message, msg parser.ParsedMessage) (*db.Messag
 	var match *db.Message
 	for i := range saved {
 		prior := &saved[i]
-		if prior.Role != string(msg.Role) || prior.IsSystem || prior.SourceUUID != msg.SourceUUID || prior.Timestamp != timeutil.Format(msg.Timestamp) || withoutPaths(prior.Content) != withoutPaths(msg.Content) {
+		if prior.Role != string(msg.Role) || prior.IsSystem || prior.SourceUUID != msg.SourceUUID || prior.Timestamp != timeutil.Format(msg.Timestamp) || withoutPaths(prior.Content) != withoutPaths(db.SanitizeUTF8(msg.Content)) {
 			continue
 		}
 		if match != nil {
