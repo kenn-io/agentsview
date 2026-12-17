@@ -294,14 +294,21 @@ func applyMemorySessionEnv(cmd *cobra.Command) error {
 	return set(readTargets...)
 }
 
+const foreignMemoryHookReason = "A matching SessionStart hook is present in the user configuration but is not owned by AgentsView; its manager and execution are unverified"
+
 func reportMemoryPluginConflicts(ctx context.Context, out io.Writer, pluginRoot string) {
 	if _, err := os.Stat(filepath.Join(pluginRoot, "skills",
 		"agentsview-finding-history", "SKILL.md")); err != nil {
 		fmt.Fprintf(out, "agentsview memory: plugin skill unavailable: %v\n", err)
 		return
 	}
-	if hooks, err := agenthook.Check(ctx, agenthook.AgentClaude, sessionStartHookOptions()); err == nil && hooks.HookCount > 0 && hooks.State != agenthook.CheckDisabled {
-		fmt.Fprintln(out, "agentsview memory: standalone SessionStart hook found in Claude settings; remove it to avoid duplicate refreshes")
+	if hooks, err := agenthook.Check(ctx, agenthook.AgentClaude, sessionStartHookOptions()); err == nil {
+		if hooks.State == agenthook.CheckForeign {
+			fmt.Fprintln(out, "agentsview memory:", foreignMemoryHookReason)
+		}
+		if hooks.HookCount > 0 && hooks.State != agenthook.CheckDisabled {
+			fmt.Fprintln(out, "agentsview memory: standalone SessionStart hook found in Claude settings; remove only the AgentsView-owned hook to avoid duplicate refreshes")
+		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
