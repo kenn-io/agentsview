@@ -21,7 +21,7 @@ func TestGitRemoteIdentitySurvivesStorage(t *testing.T) {
 			hegel.Draw(ht, hegel.SampledFrom([]string{"", ".git", ".git/"}))
 		user := hegel.Draw(ht, hegel.SampledFrom([]string{"", "git@", "user-marker:password-marker@"}))
 		suffix := hegel.Draw(ht, hegel.SampledFrom([]string{
-			"", "?query-marker", "#fragment-marker", "?query-marker#fragment-marker",
+			"", "?", "?token=query-marker", "#fragment-marker", "?token=query-marker#fragment-marker",
 		}))
 
 		for _, form := range []struct{ scheme, separator, wantPort string }{

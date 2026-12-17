@@ -19,7 +19,6 @@ func TestNormalizeRemote(t *testing.T) {
 		{"ssh://git@[2001:0db8::1]/acme/app.git", "[2001:db8::1]/acme/app"},
 		{"https://192.0.2.1/acme/app.git", "192.0.2.1/acme/app"},
 		{"https://example.com/acme%2Ftmp%2F..%2Fapp.git", "example.com/acme/app"},
-		{"git@example.com:acme/app.git?token=secret#ref", "example.com/acme/app"},
 	} {
 		got, ok := NormalizeGitRemote(tc.raw)
 		assert.True(t, ok, tc.raw)
@@ -39,12 +38,8 @@ func TestNormalizeRemoteRejectsLocalPaths(t *testing.T) {
 func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
 		{"https://" + "user:token@" + "Example.com/org/repo.git", "https://Example.com/org/repo.git"},
-		{"ssh://git@github.com/org/repo.git", "ssh://github.com/org/repo.git"},
-		{"git@github.com:Org/Repo.git", "github.com:Org/Repo.git"},
 		{"user:token@" + "example.com:Org/Repo.git", "example.com:Org/Repo.git"},
-		{"git@example.com:Org/Repo.git?token=secret", "example.com:Org/Repo.git"},
 		{"git@example.com:Org/Repo.git#token=secret", "example.com:Org/Repo.git"},
-		{"https://github.com/org/repo.git", "https://github.com/org/repo.git"},
 	} {
 		assert.Equal(t, tc.want, SanitizeGitRemoteForStorage(tc.raw), tc.raw)
 	}
