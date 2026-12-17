@@ -2666,10 +2666,6 @@ func reconcileTranscriptRevisionsTx(
 			}
 		}
 	}
-	oldModelSource := "model_source"
-	if !oldDBHasColumn(ctx, tx, "messages", "model_source") {
-		oldModelSource = "''"
-	}
 	oldReasoningEffort := "reasoning_effort"
 	if !oldDBHasColumn(ctx, tx, "messages", "reasoning_effort") {
 		oldReasoningEffort = "''"
@@ -2681,7 +2677,7 @@ func reconcileTranscriptRevisionsTx(
 			SELECT CASE WHEN
 				NOT EXISTS (
 					SELECT ordinal, role, content, thinking_text, timestamp,
-						 has_thinking, has_tool_use, is_system, model, reasoning_effort, model_source, token_usage,
+						 has_thinking, has_tool_use, is_system, model, reasoning_effort, token_usage,
 						claude_message_id, claude_request_id, source_uuid,
 						context_tokens, output_tokens, has_context_tokens,
 						has_output_tokens, source_subtype, prompt_source,
@@ -2689,7 +2685,7 @@ func reconcileTranscriptRevisionsTx(
 					FROM main.messages WHERE session_id = current.id
 					EXCEPT
 					SELECT ordinal, role, content, thinking_text, timestamp,
-						 has_thinking, has_tool_use, is_system, model, %s, %s, token_usage,
+						 has_thinking, has_tool_use, is_system, model, %s, token_usage,
 						claude_message_id, claude_request_id, source_uuid,
 						context_tokens, output_tokens, has_context_tokens,
 						has_output_tokens, source_subtype, prompt_source,
@@ -2698,7 +2694,7 @@ func reconcileTranscriptRevisionsTx(
 				)
 				AND NOT EXISTS (
 					SELECT ordinal, role, content, thinking_text, timestamp,
-						 has_thinking, has_tool_use, is_system, model, %s, %s, token_usage,
+						 has_thinking, has_tool_use, is_system, model, %s, token_usage,
 						claude_message_id, claude_request_id, source_uuid,
 						context_tokens, output_tokens, has_context_tokens,
 						has_output_tokens, source_subtype, prompt_source,
@@ -2706,7 +2702,7 @@ func reconcileTranscriptRevisionsTx(
 					FROM old_db.messages WHERE session_id = current.id
 					EXCEPT
 					SELECT ordinal, role, content, thinking_text, timestamp,
-						 has_thinking, has_tool_use, is_system, model, reasoning_effort, model_source, token_usage,
+						 has_thinking, has_tool_use, is_system, model, reasoning_effort, token_usage,
 						claude_message_id, claude_request_id, source_uuid,
 						context_tokens, output_tokens, has_context_tokens,
 						has_output_tokens, source_subtype, prompt_source,
@@ -2773,7 +2769,7 @@ func reconcileTranscriptRevisionsTx(
 		)
 		WHERE EXISTS (
 			SELECT 1 FROM old_db.sessions AS old WHERE old.id = current.id
-		)`, oldReasoningEffort, oldModelSource, oldReasoningEffort, oldModelSource))
+		)`, oldReasoningEffort, oldReasoningEffort))
 	return err
 }
 

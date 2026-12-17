@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -154,8 +155,7 @@ var claudeSplitShapes = map[string]struct {
 }{
 	"cumulative_text": {
 		lines: []string{
-			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"
- "fmt"}`,
+			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"at0","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Hello"}],"usage":{"input_tokens":10,"output_tokens":1},"stop_reason":"tool_use"}}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Hello world"}],"usage":{"input_tokens":10,"output_tokens":2},"stop_reason":"end_turn"}}`,
@@ -164,8 +164,7 @@ var claudeSplitShapes = map[string]struct {
 	},
 	"cumulative_growing_tool": {
 		lines: []string{
-			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"
- "fmt"}`,
+			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"at0","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Work"},{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"insp"}}],"usage":{"input_tokens":10,"output_tokens":1},"stop_reason":"tool_use"}}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Working"},{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"inspect schema","subagent_type":"Explore"}}],"usage":{"input_tokens":10,"output_tokens":2},"stop_reason":"end_turn"}}`,
@@ -174,8 +173,7 @@ var claudeSplitShapes = map[string]struct {
 	},
 	"additive_distinct_text": {
 		lines: []string{
-			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"
- "fmt"}`,
+			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"at0","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"First sentence."}],"usage":{"input_tokens":10,"output_tokens":1},"stop_reason":"end_turn"}}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Second sentence."}],"usage":{"input_tokens":10,"output_tokens":2},"stop_reason":"end_turn"}}`,
@@ -185,8 +183,7 @@ var claudeSplitShapes = map[string]struct {
 	},
 	"additive_prefix_collision": {
 		lines: []string{
-			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"
- "fmt"}`,
+			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"at0","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"First."}],"usage":{"input_tokens":10,"output_tokens":1},"stop_reason":"end_turn"}}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"First. Continued."}],"usage":{"input_tokens":10,"output_tokens":2},"stop_reason":"end_turn"}}`,
@@ -195,8 +192,7 @@ var claudeSplitShapes = map[string]struct {
 	},
 	"attachment_between_chunks": {
 		lines: []string{
-			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"
- "fmt"}`,
+			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"at0","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Work"}],"usage":{"input_tokens":10,"output_tokens":1},"stop_reason":"tool_use"}}`,
 			`{"type":"attachment","timestamp":"2024-01-01T10:00:01Z","uuid":"at1","parentUuid":"a1","content":"queued"}`,
@@ -208,8 +204,7 @@ var claudeSplitShapes = map[string]struct {
 	// range, so the ranged write must keep its rows and aggregates.
 	"earlier_turn_kept": {
 		lines: []string{
-			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"
- "fmt"}`,
+			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"p1","parentUuid":"at0","message":{"id":"p","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"t0","name":"Read","input":{"file_path":"a.go"}}],"usage":{"input_tokens":40,"output_tokens":7},"stop_reason":"tool_use"}}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"r0","parentUuid":"p1","message":{"content":[{"type":"tool_result","tool_use_id":"t0","content":"package a"}]},"cwd":"/tmp"}`,
@@ -223,8 +218,7 @@ var claudeSplitShapes = map[string]struct {
 	// recomputed rather than kept from the replaced row.
 	"shrinking_context_usage": {
 		lines: []string{
-			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"
- "fmt"}`,
+			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"p1","parentUuid":"at0","message":{"id":"p","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Earlier"}],"usage":{"input_tokens":15,"output_tokens":2},"stop_reason":"end_turn"}}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"u2","parentUuid":"p1","message":{"content":"again"},"cwd":"/tmp"}`,
@@ -237,8 +231,7 @@ var claudeSplitShapes = map[string]struct {
 	// turn, so the session counts must grow by the new rows too.
 	"user_turn_after_run": {
 		lines: []string{
-			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"
- "fmt"}`,
+			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
 			`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"at0","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Hello"}],"usage":{"input_tokens":10,"output_tokens":1},"stop_reason":"tool_use"}}`,
 			`{"type":"assistant","timestamp":"2024-01-01T10:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Hello world"}],"usage":{"input_tokens":10,"output_tokens":2},"stop_reason":"end_turn"}}`,
@@ -260,8 +253,7 @@ var claudeParallelToolShape = struct {
 	splitAfter int
 }{
 	lines: []string{
-		`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"
- "fmt"}`,
+		`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"at0","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.go"}}],"usage":{"input_tokens":10,"output_tokens":1},"stop_reason":"tool_use"}}`,
 		`{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"r1","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"package a"}]},"cwd":"/tmp"}`,
@@ -272,6 +264,7 @@ var claudeParallelToolShape = struct {
 }
 
 type splitMessageSnapshot struct {
+	Model            string
 	ModelSource      string
 	Ordinal          int
 	Role             string
@@ -306,6 +299,7 @@ func snapshotSplitMessages(t *testing.T, database *db.DB, sessionID string) []sp
 		out = append(out, splitMessageSnapshot{
 			Ordinal:          m.Ordinal,
 			ModelSource:      m.ModelSource,
+			Model:            m.Model,
 			Role:             m.Role,
 			Content:          m.Content,
 			SourceUUID:       m.SourceUUID,
@@ -657,6 +651,41 @@ func TestModelSourceClaudeEverySplit(t *testing.T) {
 			require.Len(t, msgs, 4)
 			assert.Equal(t, "inherited", msgs[1].ModelSource)
 			assert.Equal(t, "entry", msgs[3].ModelSource)
+		})
+	}
+}
+
+func TestClaudeSplitShapesValidJSON(t *testing.T) {
+	for name, shape := range claudeSplitShapes {
+		t.Run(name, func(t *testing.T) {
+			for i, line := range shape.lines {
+				assert.True(t, json.Valid([]byte(line)), "line %d: %s", i, line)
+			}
+		})
+	}
+	for i, line := range claudeParallelToolShape.lines {
+		assert.True(t, json.Valid([]byte(line)), "parallel line %d", i)
+	}
+}
+
+func TestModelSourceClaudeEmptyTailEverySplit(t *testing.T) {
+	lines := []string{
+		`{"type":"user","uuid":"u","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}`,
+	}
+	for i, model := range []string{"model-a", "model-a", ""} {
+		parent := "u"
+		if i > 0 {
+			parent = fmt.Sprintf("a%d", i-1)
+		}
+		lines = append(lines, fmt.Sprintf(`{"type":"assistant","uuid":"a%d","parentUuid":%q,"timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":%q,"content":[{"type":"text","text":"%s"}]}}`, i, parent, model, strings.Repeat("chunk ", i+1)))
+	}
+	for split := 1; split < len(lines); split++ {
+		t.Run(fmt.Sprint(split), func(t *testing.T) {
+			env, _ := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, split)
+			msgs := fetchMessages(t, env.db, "split")
+			require.Len(t, msgs, 2)
+			assert.Empty(t, msgs[1].Model)
+			assert.Empty(t, msgs[1].ModelSource)
 		})
 	}
 }

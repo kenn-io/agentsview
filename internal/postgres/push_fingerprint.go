@@ -658,12 +658,11 @@ func pushMessageTokenQuery(
 				}
 				fmt.Fprintf(
 					b,
-					"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
+					"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
 						"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
 					ordinal,
 					len(model), model,
 					len(reasoningEffort), reasoningEffort,
-					len(modelSource), modelSource,
 					len(providerID), providerID,
 					len(tokenUsage), tokenUsage,
 					contextTokens, outputTokens,
@@ -676,6 +675,7 @@ func pushMessageTokenQuery(
 					len(srcParentUUID), srcParentUUID,
 					isSidechain, isCompactBoundary,
 				)
+				db.AppendModelSourceFingerprint(b, ordinal, modelSource)
 			}
 			if err := rows.Err(); err != nil {
 				return err

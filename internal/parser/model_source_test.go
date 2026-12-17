@@ -147,3 +147,19 @@ func TestModelSourceOMPInlineAndFallback(t *testing.T) {
 	assert.Equal(t, "inherited", messages[0].ModelSource)
 	assert.Equal(t, "entry", messages[1].ModelSource)
 }
+
+func TestModelSourceClaudeIncrementalEmptyTail(t *testing.T) {
+	lines := []string{
+		`{"type":"assistant","uuid":"a1","timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":"model-a","content":[{"type":"text","text":"first"}]}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"a1","timestamp":"2026-01-01T00:00:02Z","message":{"id":"reply","model":"model-a","content":[{"type":"text","text":"second"}]}}`,
+		`{"type":"assistant","uuid":"a3","parentUuid":"a2","timestamp":"2026-01-01T00:00:03Z","message":{"id":"reply","model":"","content":[{"type":"text","text":"third"}]}}`,
+	}
+	path := createTestFile(t, "empty-tail.jsonl", testjsonl.JoinJSONL(lines...))
+	full, err := parseClaudeSession(path, "proj", "local")
+	require.NoError(t, err)
+	inc, _, _, err := callParseClaudeSessionFrom(path, 0, 0, "")
+	require.NoError(t, err)
+	require.Len(t, inc, 1)
+	assert.Equal(t, full[0].Messages[0].Model, inc[0].Model)
+	assert.Equal(t, full[0].Messages[0].ModelSource, inc[0].ModelSource)
+}

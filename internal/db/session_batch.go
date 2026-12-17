@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // SessionBatchWrite is one full session rewrite for a bulk
@@ -751,6 +752,11 @@ func (db *DB) writeOneSessionBatchTx(
 		write.ClaudeSubagentSources, replaceMessages || !sessionExists); err != nil {
 		return 0, err
 	}
+	if !transcriptChanged && replaceMessages && sessionExists {
+		if err := touchModelSourceChangeTx(queries, write.Session.ID, stored, write.Messages); err != nil {
+			return 0, err
+		}
+	}
 	if transcriptChanged {
 		bump := bumpTranscriptRevisionTx
 		if !sessionExists {
@@ -1006,8 +1012,8 @@ func completeStoredMessagesTx(
 			)
 		}
 		wantedSource := modelSource
-		if m.Role == "assistant" && m.Model != "" && model != m.Model {
-			wantedSource = "inherited"
+		if m.Role == string(parser.RoleAssistant) && m.Model != "" && model != m.Model {
+			wantedSource = parser.ModelSourceInherited
 		}
 		replaceText := CompletesStoredText(stored, m)
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)

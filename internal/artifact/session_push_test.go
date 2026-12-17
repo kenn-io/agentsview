@@ -1104,3 +1104,32 @@ func TestValidateSegmentToolCallIndexes(t *testing.T) {
 		{ToolName: "Edit", CallIndex: 0},
 	}, false))
 }
+
+func TestSessionPushModelSourceReceipt(t *testing.T) {
+	message := db.Message{Ordinal: 0, Role: "assistant", Content: "answer", Model: "model-a"}
+	encode := func() db.SessionPushReceipt {
+		packet, err := encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, db.ArtifactExportData{Messages: []db.Message{message}})
+		require.NoError(t, err)
+		receipt, _, err := DecodeSessionPush(packet)
+		require.NoError(t, err)
+		return receipt
+	}
+	before := encode()
+	message.ModelSource = "entry"
+	after := encode()
+	assert.NotEqual(t, before.PayloadHash, after.PayloadHash)
+	message.ModelSource = ""
+	assert.Equal(t, before.PayloadHash, encode().PayloadHash)
+}
+
+func TestSegmentModelSourceValidation(t *testing.T) {
+	for _, tc := range []struct{ role, model, source, want string }{
+		{"assistant", "m", "entry", "entry"}, {"assistant", "m", "turn", "turn"}, {"assistant", "m", "inherited", "inherited"},
+		{"assistant", "m", "unknown", ""}, {"assistant", "", "entry", ""}, {"user", "m", "entry", ""}, {"tool", "m", "turn", ""},
+	} {
+		t.Run(tc.role+"/"+tc.model+"/"+tc.source, func(t *testing.T) {
+			got := (segmentMessage{Role: tc.role, Model: tc.model, ModelSource: tc.source}).dbMessage()
+			assert.Equal(t, tc.want, got.ModelSource)
+		})
+	}
+}

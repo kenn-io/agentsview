@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func decodeManifestWithLimits(data []byte, limits artifactLimits) (manifest, error) {
@@ -440,6 +441,10 @@ func (m segmentMessage) dbMessage() db.Message {
 		IsSidechain:       m.IsSidechain,
 		IsCompactBoundary: m.IsCompactBoundary,
 		PromptSource:      m.PromptSource,
+	}
+	if msg.Role != string(parser.RoleAssistant) || msg.Model == "" ||
+		(msg.ModelSource != parser.ModelSourceEntry && msg.ModelSource != parser.ModelSourceTurn && msg.ModelSource != parser.ModelSourceInherited) {
+		msg.ModelSource = ""
 	}
 	if m.DialogueIsContent {
 		msg.DialogueText = &msg.Content

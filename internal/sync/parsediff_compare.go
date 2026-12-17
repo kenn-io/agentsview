@@ -559,37 +559,7 @@ func messageTokenFingerprintTwin(msgs []db.Message) string {
 
 	var b strings.Builder
 	for _, m := range ordered {
-		model := db.SanitizeUTF8(m.Model)
-		reasoningEffort := db.SanitizeUTF8(m.ReasoningEffort)
-		modelSource := db.SanitizeUTF8(m.ModelSource)
-		providerID := db.SanitizeUTF8(m.ProviderID)
-		tokenUsage := db.SanitizeUTF8(string(m.TokenUsage))
-		claudeMsgID := db.SanitizeUTF8(m.ClaudeMessageID)
-		claudeReqID := db.SanitizeUTF8(m.ClaudeRequestID)
-		srcType := db.SanitizeUTF8(m.SourceType)
-		srcSubtype := db.SanitizeUTF8(m.SourceSubtype)
-		promptSource := db.SanitizeUTF8(m.PromptSource)
-		srcUUID := db.SanitizeUTF8(m.SourceUUID)
-		srcParentUUID := db.SanitizeUTF8(m.SourceParentUUID)
-		fmt.Fprintf(&b,
-			"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
-				"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
-			m.Ordinal,
-			len(model), model,
-			len(reasoningEffort), reasoningEffort,
-			len(modelSource), modelSource,
-			len(providerID), providerID,
-			len(tokenUsage), tokenUsage,
-			m.ContextTokens, m.OutputTokens,
-			m.HasContextTokens, m.HasOutputTokens,
-			claudeMsgID, claudeReqID,
-			len(srcType), srcType,
-			len(srcSubtype), srcSubtype,
-			len(promptSource), promptSource,
-			len(srcUUID), srcUUID,
-			len(srcParentUUID), srcParentUUID,
-			m.IsSidechain, m.IsCompactBoundary,
-		)
+		db.AppendMessageTokenFingerprint(&b, m)
 	}
 	return b.String()
 }

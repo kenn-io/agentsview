@@ -196,3 +196,34 @@ func TestModelSourceOrphanCopy(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "entry", got[0].ModelSource)
 }
+
+func TestModelSourceReparseKeepsTranscriptRevision(t *testing.T) {
+	d := testDB(t)
+	write := messageCountWrite("source-reparse", 1)
+	write.Messages[0].Role = "assistant"
+	write.Session.UserMessageCount = 0
+	write.Messages[0].Model = "model-a"
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+	require.NoError(t, err)
+	before, err := d.GetSession(t.Context(), write.Session.ID)
+	require.NoError(t, err)
+	write.Messages[0].ModelSource = "entry"
+	_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+	require.NoError(t, err)
+	after, err := d.GetSession(t.Context(), write.Session.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before.TranscriptRevision, after.TranscriptRevision)
+	got, err := d.GetAllMessages(t.Context(), write.Session.ID)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "entry", got[0].ModelSource)
+}
+
+func TestModelSourceEmptyKeepsLegacyFingerprint(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "legacy-fingerprint", "proj")
+	insertMessages(t, d, Message{SessionID: "legacy-fingerprint", Ordinal: 0, Role: "assistant", Model: "model-test", Content: "answer"})
+	got, err := d.MessageTokenFingerprint(t.Context(), "legacy-fingerprint")
+	require.NoError(t, err)
+	assert.Equal(t, "0|10:model-test|0:|0:|0:|0|0|false|false|||0:|0:|0:|0:|0:|false|false;", got)
+}

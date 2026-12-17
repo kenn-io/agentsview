@@ -708,7 +708,6 @@ type tokenFingerprintRow struct {
 func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 	model := SanitizeUTF8(r.model)
 	reasoningEffort := SanitizeUTF8(r.reasoningEffort)
-	modelSource := SanitizeUTF8(r.modelSource)
 	providerID := SanitizeUTF8(r.providerID)
 	tokenUsage := SanitizeUTF8(r.tokenUsage)
 	claudeMsgID := SanitizeUTF8(r.claudeMessageID)
@@ -719,12 +718,11 @@ func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 	srcUUID := SanitizeUTF8(r.sourceUUID)
 	srcParentUUID := SanitizeUTF8(r.sourceParentUUID)
 	fmt.Fprintf(b,
-		"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
+		"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
 			"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
 		r.ordinal,
 		len(model), model,
 		len(reasoningEffort), reasoningEffort,
-		len(modelSource), modelSource,
 		len(providerID), providerID,
 		len(tokenUsage), tokenUsage,
 		r.contextTokens, r.outputTokens,
@@ -737,6 +735,7 @@ func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 		len(srcParentUUID), srcParentUUID,
 		r.isSidechain, r.isCompactBoundary,
 	)
+	AppendModelSourceFingerprint(b, r.ordinal, r.modelSource)
 }
 
 func appendContentHashFingerprintRow(
@@ -924,12 +923,7 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 	if m.DialogueText != nil {
 		EncodeMessageDialogueFingerprint(&dialogue, m.Ordinal, *m.DialogueText)
 	}
-	tokenFingerprintRow{
-		ordinal: m.Ordinal, model: m.Model, reasoningEffort: m.ReasoningEffort, modelSource: m.ModelSource, providerID: m.ProviderID, tokenUsage: string(m.TokenUsage),
-		contextTokens: m.ContextTokens, outputTokens: m.OutputTokens, hasContextTokens: m.HasContextTokens, hasOutputTokens: m.HasOutputTokens,
-		claudeMessageID: m.ClaudeMessageID, claudeRequestID: m.ClaudeRequestID, sourceType: m.SourceType, sourceSubtype: m.SourceSubtype,
-		promptSource: m.PromptSource, sourceUUID: m.SourceUUID, sourceParentUUID: m.SourceParentUUID, isSidechain: m.IsSidechain, isCompactBoundary: m.IsCompactBoundary,
-	}.appendTo(&token)
+	AppendMessageTokenFingerprint(&token, m)
 	for i, tc := range m.ToolCalls {
 		callIndex := ResolvedToolCallIndex(i, tc)
 		call := ToolCallFingerprintFields{
@@ -963,4 +957,23 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 		ToolCalls:   toolCalls.String(),
 		ToolResults: toolResults.String(),
 	}
+}
+
+// AppendModelSourceFingerprint extends the legacy token fingerprint only for
+// attributed rows, retaining byte identity for archives without provenance.
+func AppendModelSourceFingerprint(b *strings.Builder, ordinal int, source string) {
+	source = SanitizeUTF8(source)
+	if source != "" {
+		fmt.Fprintf(b, "model_source:%d|%d:%s;", ordinal, len(source), source)
+	}
+}
+
+// AppendMessageTokenFingerprint encodes one message using the persisted row format.
+func AppendMessageTokenFingerprint(b *strings.Builder, m Message) {
+	tokenFingerprintRow{
+		ordinal: m.Ordinal, model: m.Model, reasoningEffort: m.ReasoningEffort, modelSource: m.ModelSource, providerID: m.ProviderID, tokenUsage: string(m.TokenUsage),
+		contextTokens: m.ContextTokens, outputTokens: m.OutputTokens, hasContextTokens: m.HasContextTokens, hasOutputTokens: m.HasOutputTokens,
+		claudeMessageID: m.ClaudeMessageID, claudeRequestID: m.ClaudeRequestID, sourceType: m.SourceType, sourceSubtype: m.SourceSubtype,
+		promptSource: m.PromptSource, sourceUUID: m.SourceUUID, sourceParentUUID: m.SourceParentUUID, isSidechain: m.IsSidechain, isCompactBoundary: m.IsCompactBoundary,
+	}.appendTo(b)
 }

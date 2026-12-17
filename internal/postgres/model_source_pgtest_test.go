@@ -18,7 +18,7 @@ func TestModelSourcePostgresPushAndRepush(t *testing.T) {
 	syncer, local, pg, ctx := newSessionProvenancePushSync(t, pgPushTestSchema)
 	const id = "model-source"
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: id, Agent: "claude", Project: "sample", Machine: "machine", MessageCount: 1, DataVersion: db.CurrentDataVersion()}))
-	messages := []db.Message{{SessionID: id, Ordinal: 0, Role: "assistant", Content: "answer", Model: "model-a", ModelSource: "entry"}}
+	messages := []db.Message{{SessionID: id, Ordinal: 0, Role: "assistant", Content: "answer", Model: "model-a", ModelSource: ""}}
 	require.NoError(t, local.InsertMessages(ctx, messages))
 	result, err := syncer.Push(ctx, true, nil)
 	require.NoError(t, err)
@@ -27,7 +27,16 @@ func TestModelSourcePostgresPushAndRepush(t *testing.T) {
 	got, err := store.GetAllMessages(ctx, id)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	assert.Equal(t, "entry", got[0].ModelSource)
+	assert.Empty(t, got[0].ModelSource)
+	assert.Equal(t, "0|7:model-a|0:|0:|0:|0|0|false|false|||0:|0:|0:|0:|0:|false|false;", func() string {
+		out := map[string]string{}
+		q := pushMessageTokenQuery([]string{id}, out)
+		rows, err := pg.QueryContext(ctx, q.sql, q.args...)
+		require.NoError(t, err)
+		defer rows.Close()
+		require.NoError(t, q.scan(rows))
+		return out[id]
+	}())
 	messages[0].ModelSource = "inherited"
 	require.NoError(t, local.ReplaceSessionMessages(ctx, id, messages))
 	result, err = syncer.Push(ctx, false, nil)
