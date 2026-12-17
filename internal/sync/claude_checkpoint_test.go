@@ -57,11 +57,8 @@ func TestClaudeCheckpointAppendHashesOnlyNewBytes(t *testing.T) {
 			t.Cleanup(fx.engine.Close)
 			path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", strings.Repeat("x", padding))
 			require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
-			claudeCheckpointAppend(t, fx, path, "bootstrap", "a")
-			requireClaudeCheckpointHash(t, fx, path)
 			info, err := os.Stat(path)
 			require.NoError(t, err)
-			before := fx.engine.contentCheckBytes.Load()
 			original := codexResumeHashFn
 			t.Cleanup(func() { codexResumeHashFn = original })
 			var offsets []int64
@@ -69,6 +66,13 @@ func TestClaudeCheckpointAppendHashesOnlyNewBytes(t *testing.T) {
 				offsets = append(offsets, offset)
 				return original(path, offset, size, state)
 			}
+			claudeCheckpointAppend(t, fx, path, "bootstrap", "a")
+			assert.Equal(t, []int64{0, info.Size()}, offsets)
+			requireClaudeCheckpointHash(t, fx, path)
+			info, err = os.Stat(path)
+			require.NoError(t, err)
+			before := fx.engine.contentCheckBytes.Load()
+			offsets = nil
 			claudeCheckpointAppend(t, fx, path, "resumed", "b")
 			assert.Equal(t, before, fx.engine.contentCheckBytes.Load())
 			assert.Equal(t, []int64{info.Size()}, offsets)

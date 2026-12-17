@@ -568,7 +568,7 @@ func (e *Engine) tryIncrementalJSONL(
 		if !ok || storedHash == "" {
 			return processResult{forceReplace: true, fullParseReason: "missing source hash"}, false
 		}
-		state, prefixHash, err := codexResumeHash(file.Path, 0, inc.FileSize, nil)
+		state, prefixHash, err := codexResumeHashFn(file.Path, 0, inc.FileSize, nil)
 		if err != nil {
 			return processResult{forceReplace: true, fullParseReason: "cannot verify stored prefix"}, false
 		}
