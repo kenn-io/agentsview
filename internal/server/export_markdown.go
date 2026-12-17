@@ -363,12 +363,12 @@ func renderMarkdownToolSegment(
 		b.WriteString(renderXMLBodyTag("tool_body", nil, body))
 		b.WriteString("\n")
 	}
-	if seg.ToolCall != nil && seg.ToolCall.ResultContent != "" {
-		b.WriteString(renderXMLBodyTag("tool_result", nil, seg.ToolCall.ResultContent))
-		b.WriteString("\n")
-	}
-	if seg.ToolCall != nil {
-		for _, ev := range seg.ToolCall.ResultEvents {
+	if tc := seg.ToolCall; tc != nil {
+		if tc.ResultContent != "" && !db.ResultContentDuplicatesSingleEvent(tc.ResultContent, tc.ResultEvents) {
+			b.WriteString(renderXMLBodyTag("tool_result", nil, tc.ResultContent))
+			b.WriteString("\n")
+		}
+		for _, ev := range tc.ResultEvents {
 			evAttrs := map[string]string{}
 			if ev.ToolUseID != "" {
 				evAttrs["tool_call_id"] = ev.ToolUseID
