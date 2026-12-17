@@ -13,8 +13,8 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-// Increment when dashboard counts, ComputeSessionVelocity, or parser.IsClaudeHookSubtype changes.
-const dashboardPartsVersion = 3
+// Increment when dashboard counts, ComputeSessionVelocity, or parser.IsNonConversationalSubtype changes.
+const dashboardPartsVersion = 4
 
 var dashboardPartsReadObserver func([]string)
 
@@ -302,7 +302,7 @@ func (db *DB) fillDashboardMessageParts(ctx context.Context, f AnalyticsFilter, 
 			}
 			v.Hours[((int(t.Weekday())+6)%7)*24+t.Hour()]++
 		}
-		if !parser.IsClaudeHookSubtype(subtype) {
+		if !parser.IsNonConversationalSubtype(subtype) {
 			timings = append(timings, TimingMessage{Role: role, Time: t, Valid: valid, ContentLength: length})
 		}
 		parts[id] = p

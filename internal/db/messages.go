@@ -22,7 +22,10 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-var claudeHookSubtypeSQL = "('" + strings.Join(parser.ClaudeHookSubtypes(), "', '") + "')"
+var (
+	claudeHookSubtypeSQL        = "('" + strings.Join(parser.ClaudeHookSubtypes(), "', '") + "')"
+	nonConversationalSubtypeSQL = "('" + strings.Join(parser.NonConversationalSubtypes(), "', '") + "')"
+)
 
 // CountsAsPromptSQL excludes tool results and harness deliveries from the
 // messages Activity counts as typed. subtypeColumn is a trusted SQL column
@@ -35,6 +38,20 @@ func CountsAsPromptSQL(subtypeColumn string) string {
 // subtypeColumn is a trusted SQL column reference, optionally qualified.
 func ExcludeClaudeHooksSQL(subtypeColumn string) string {
 	return subtypeColumn + " NOT IN " + claudeHookSubtypeSQL
+}
+
+// ExcludeNonConversationalSQL excludes imported hooks and hidden non-conversational
+// event carriers (such as standalone skill_event rows) from velocity, active
+// duration, hourly prompt stats, and timing turns.
+// subtypeColumn is a trusted SQL column reference, optionally qualified.
+func ExcludeNonConversationalSQL(subtypeColumn string) string {
+	return subtypeColumn + " NOT IN " + nonConversationalSubtypeSQL
+}
+
+// ExcludeSkillEventSQL excludes hidden standalone skill_event carriers from
+// tool-execution timing call queries.
+func ExcludeSkillEventSQL(subtypeColumn string) string {
+	return subtypeColumn + " <> '" + parser.SourceSubtypeSkillEvent + "'"
 }
 
 const (

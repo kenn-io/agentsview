@@ -1962,7 +1962,7 @@ func (s *Store) queryVelocityMsgs(
 		timestamp,
 		content_length
 		FROM messages
-		WHERE ` + db.ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+		WHERE ` + db.ExcludeNonConversationalSQL("source_subtype") + ` AND session_id IN ` + ph + `
 		ORDER BY session_id, ordinal`
 
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
@@ -2469,7 +2469,7 @@ func (s *Store) GetAnalyticsTopSessions(
 				WHERE m2.session_id = sessions.id
 					AND %[2]s
 			) inner2
-		), 0)`, db.ActiveGapCapMs, db.ExcludeClaudeHooksSQL("m2.source_subtype"))
+		), 0)`, db.ActiveGapCapMs, db.ExcludeNonConversationalSQL("m2.source_subtype"))
 
 	query := `SELECT id, ` + pgDateCol + `, project,
 		first_message,

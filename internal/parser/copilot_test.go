@@ -1120,3 +1120,113 @@ func TestParseCopilotSession_UsageRecordReportedCost(t *testing.T) {
 		})
 	}
 }
+
+func collectSkillNames(msgs []ParsedMessage) []string {
+	var names []string
+	for _, m := range msgs {
+		for _, tc := range m.ToolCalls {
+			if tc.SkillName != "" {
+				names = append(names, tc.SkillName)
+			}
+		}
+	}
+	return names
+}
+
+func TestParseCopilotSession_SkillUsageAndDeduplication(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skill-dedup"}}`,
+		// Standalone user-invoked skill before the first prompt.
+		`{"type":"skill.invoked","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"name":"triage-mail","source":"custom","trigger":"user-invoked","content":"Large skill body that must stay out of visible prose."}}`,
+		`{"type":"user.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:02Z","data":{"content":"Check messages"}}`,
+		// Explicit skill tool call (object args) + paired agent-invoked skill.invoked + delivery ref.
+		`{"type":"assistant.message","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:03Z","data":{"model":"gpt-5.4","toolRequests":[{"toolCallId":"tc-1","name":"skill","arguments":{"skill":"plan-check"}}]}}`,
+		`{"type":"tool.execution_start","id":"e4","parentId":"e3","timestamp":"2026-12-02T10:00:03.100Z","data":{"toolCallId":"tc-1","toolName":"skill"}}`,
+		`{"type":"tool.execution_complete","id":"e5","parentId":"e4","timestamp":"2026-12-02T10:00:03.200Z","data":{"toolCallId":"tc-1","success":true,"result":{"content":"loaded"}}}`,
+		`{"type":"skill.invoked","id":"e6","parentId":"e5","timestamp":"2026-12-02T10:00:03.250Z","data":{"name":"plan-check","source":"project","trigger":"agent-invoked","model":"gpt-5.4","content":"Skill body."}}`,
+		`{"type":"skill.context_delivered_ref","id":"e7","parentId":"e6","timestamp":"2026-12-02T10:00:03.260Z","data":{"contentId":"cid-1","source":"skill-plan-check"}}`,
+		`{"type":"user.message","id":"e8","parentId":"e6","timestamp":"2026-12-02T10:00:03.270Z","data":{"source":"skill-plan-check","content":"<skill-context name=\"plan-check\">Skill body.</skill-context>"}}`,
+		// Repeated invocation of the same skill (stringified JSON args) + paired skill.invoked_ref.
+		`{"type":"assistant.message","id":"e9","parentId":"e8","timestamp":"2026-12-02T10:00:04Z","data":{"model":"gpt-5.4","toolRequests":[{"toolCallId":"tc-2","name":"skill","arguments":"{\"skill\":\"plan-check\"}"}]}}`,
+		`{"type":"tool.execution_complete","id":"e10","parentId":"e9","timestamp":"2026-12-02T10:00:04.200Z","data":{"toolCallId":"tc-2","success":true,"result":{"content":"loaded"}}}`,
+		`{"type":"skill.invoked_ref","id":"e11","parentId":"e10","timestamp":"2026-12-02T10:00:04.250Z","data":{"name":"plan-check","source":"project","trigger":"agent-invoked","model":"gpt-5.4","contentId":"cid-1","contentLength":11}}`,
+		// Legacy triggerless skill.invoked paired with a skill tool call whose arguments omitted skill (MCP URI form).
+		`{"type":"assistant.message","id":"e12","parentId":"e11","timestamp":"2026-12-02T10:00:05Z","data":{"model":"gpt-5.4","toolRequests":[{"toolCallId":"tc-3","name":"skill","arguments":{"server":"mcp-srv","uri":"skill://docs/SKILL.md"}}]}}`,
+		`{"type":"tool.execution_complete","id":"e13","parentId":"e12","timestamp":"2026-12-02T10:00:05.200Z","data":{"toolCallId":"tc-3","success":true,"result":{"content":"loaded"}}}`,
+		`{"type":"skill.invoked","id":"e14","parentId":"e13","timestamp":"2026-12-02T10:00:05.250Z","data":{"name":"mcp-docs","content":"Docs skill."}}`,
+		// Unmatched agent-invoked event must not fabricate a duplicate invocation.
+		`{"type":"skill.invoked_ref","id":"e15","parentId":"e14","timestamp":"2026-12-02T10:00:05.500Z","data":{"name":"orphan-agent","trigger":"agent-invoked","contentId":"cid-x","contentLength":10}}`,
+		// Standalone user-invoked reference event (metadata only, no content body).
+		`{"type":"skill.invoked_ref","id":"e16","parentId":"e15","timestamp":"2026-12-02T10:00:06Z","data":{"name":"ship-notes","source":"plugin","trigger":"user-invoked","contentId":"cid-2","contentLength":90}}`,
+		`{"type":"assistant.message","id":"e17","parentId":"e16","timestamp":"2026-12-02T10:00:07Z","data":{"model":"gpt-5.4","content":"Done."}}`,
+	)
+
+	sess, msgs, _, err := parseCopilotTestSession(t, path, "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+
+	assert.Equal(t, "Check messages", sess.FirstMessage)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.Equal(t, []string{"triage-mail", "plan-check", "plan-check", "mcp-docs", "ship-notes"}, collectSkillNames(msgs))
+
+	// First message is the hidden system carrier for triage-mail.
+	carrier := msgs[0]
+	assert.Equal(t, RoleUser, carrier.Role)
+	assert.True(t, carrier.IsSystem)
+	assert.Equal(t, "system", carrier.SourceType)
+	assert.Equal(t, SourceSubtypeSkillEvent, carrier.SourceSubtype)
+	assert.Equal(t, "e1", carrier.SourceUUID)
+	assert.Empty(t, carrier.Content)
+	assert.Empty(t, carrier.Model)
+	assert.False(t, carrier.HasToolUse)
+	require.Len(t, carrier.ToolCalls, 1)
+	assert.Equal(t, "e1", carrier.ToolCalls[0].ToolUseID)
+	assert.Equal(t, "skill", carrier.ToolCalls[0].ToolName)
+	assert.Equal(t, "Tool", carrier.ToolCalls[0].Category)
+	assert.Equal(t, `{"skill":"triage-mail"}`, carrier.ToolCalls[0].InputJSON)
+	assert.Equal(t, "triage-mail", carrier.ToolCalls[0].SkillName)
+
+	// Skill body never leaks into transcript message content.
+	for _, m := range msgs {
+		assert.NotContains(t, m.Content, "Large skill body")
+	}
+}
+
+func TestParseCopilotSession_SkillOnlySessionSkipped(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skill-only"}}`,
+		`{"type":"skill.invoked","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"name":"triage-mail","trigger":"user-invoked","content":"Body"}}`,
+	)
+	sess, msgs, _, err := parseCopilotTestSession(t, path, "local")
+	require.NoError(t, err)
+	assert.Nil(t, sess)
+	assert.Nil(t, msgs)
+}
+
+func TestParseCopilotSession_SubagentSkillOwnershipAndEmptyChildPruned(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"parent"}}`,
+		`{"type":"user.message","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"content":"Run both checks"}}`,
+		`{"type":"assistant.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:02Z","data":{"model":"gpt-5.4","outputTokens":10,"toolRequests":[{"toolCallId":"tc-p","name":"skill","arguments":{"skill":"parent-skill"}},{"toolCallId":"tc-task-1","name":"task"},{"toolCallId":"tc-task-2","name":"task"}]}}`,
+		`{"type":"tool.execution_complete","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:02.100Z","data":{"toolCallId":"tc-p","success":true,"result":"ok"}}`,
+		`{"type":"skill.invoked","id":"e4","parentId":"e3","timestamp":"2026-12-02T10:00:02.200Z","data":{"name":"parent-skill","trigger":"agent-invoked","content":"body"}}`,
+		// Active child with its own skill invocation.
+		`{"type":"subagent.started","agentId":"worker","id":"e5","parentId":"e2","timestamp":"2026-12-02T10:00:03Z","data":{"toolCallId":"tc-task-1","model":"gpt-5.4"}}`,
+		`{"type":"assistant.message","agentId":"worker","id":"e6","parentId":"e5","timestamp":"2026-12-02T10:00:04Z","data":{"model":"gpt-5.4","outputTokens":5,"toolRequests":[{"toolCallId":"tc-c","name":"skill","arguments":{"skill":"child-skill"}}]}}`,
+		`{"type":"tool.execution_complete","agentId":"worker","id":"e7","parentId":"e6","timestamp":"2026-12-02T10:00:04.100Z","data":{"toolCallId":"tc-c","success":true,"result":"ok"}}`,
+		`{"type":"skill.invoked_ref","agentId":"worker","id":"e8","parentId":"e7","timestamp":"2026-12-02T10:00:04.200Z","data":{"name":"child-skill","trigger":"agent-invoked","contentId":"cid","contentLength":20}}`,
+		// Carrier-only child (only a standalone skill.invoked, no real child messages) must be pruned.
+		`{"type":"subagent.started","agentId":"empty-child","id":"e9","parentId":"e2","timestamp":"2026-12-02T10:00:05Z","data":{"toolCallId":"tc-task-2","model":"gpt-5.4"}}`,
+		`{"type":"skill.invoked","agentId":"empty-child","id":"e10","parentId":"e9","timestamp":"2026-12-02T10:00:05.100Z","data":{"name":"unused-skill","trigger":"user-invoked","content":"body"}}`,
+	)
+
+	results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", "")
+	require.NoError(t, err)
+	require.Len(t, results, 2, "carrier-only child must be pruned")
+
+	parent, child := results[0], results[1]
+	assert.Equal(t, "copilot:parent", parent.Session.ID)
+	assert.Equal(t, "copilot:parent:subagent:worker", child.Session.ID)
+	assert.Equal(t, []string{"parent-skill"}, collectSkillNames(parent.Messages))
+	assert.Equal(t, []string{"child-skill"}, collectSkillNames(child.Messages))
+}

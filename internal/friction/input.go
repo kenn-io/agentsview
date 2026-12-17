@@ -119,9 +119,13 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 
 	msgTime := make(map[int]time.Time, len(msgs))
 	patchEvents := make(map[int]bool)
+	skillEvents := make(map[int]bool)
 	for _, m := range msgs {
 		if m.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
 			patchEvents[m.Ordinal] = true
+		}
+		if m.SourceSubtype == parser.SourceSubtypeSkillEvent {
+			skillEvents[m.Ordinal] = true
 		}
 		if _, ok := msgTime[m.Ordinal]; !ok {
 			msgTime[m.Ordinal] = m.Timestamp
@@ -136,6 +140,9 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 
 	in := SessionInput{SubjectID: subjectID, Dims: dims, IsSubAgent: isSubAgent}
 	emitCall := func(c RawToolCall) {
+		if skillEvents[c.MessageOrdinal] {
+			return
+		}
 		text := c.ResultContent
 		if c.EventStatus != "" && c.LastEventContent != "" {
 			text = c.LastEventContent
@@ -198,6 +205,9 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 	}
 
 	for _, c := range calls {
+		if skillEvents[c.MessageOrdinal] {
+			continue
+		}
 		in.Patterns.Calls = append(in.Patterns.Calls, c.rowFor(patchEvents))
 		in.Patterns.CallTimes = append(in.Patterns.CallTimes, callTime(c))
 		if patchEvents[c.MessageOrdinal] {

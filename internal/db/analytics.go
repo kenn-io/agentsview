@@ -3440,7 +3440,7 @@ func (db *DB) queryVelocityMsgs(
 	query := `SELECT session_id, ordinal, role,
 		COALESCE(timestamp, ''), content_length
 		FROM messages
-		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+		WHERE ` + ExcludeNonConversationalSQL("source_subtype") + ` AND session_id IN ` + ph + `
 		ORDER BY session_id, ordinal`
 
 	rows, err := q.QueryContext(ctx, query, args...)
@@ -5605,7 +5605,7 @@ func sqliteActiveDurationExpr(sessionIDCol string) string {
 			FROM messages m2
 				WHERE m2.session_id = %[2]s
 					AND %[3]s
-			) inner2)`, ActiveGapCapMs, sessionIDCol, ExcludeClaudeHooksSQL("m2.source_subtype"))
+			) inner2)`, ActiveGapCapMs, sessionIDCol, ExcludeNonConversationalSQL("m2.source_subtype"))
 }
 
 // GetAnalyticsTopSessions returns the top 10 sessions by the

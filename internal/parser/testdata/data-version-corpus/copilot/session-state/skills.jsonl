@@ -1,0 +1,21 @@
+{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skills-demo"}}
+{"type":"skill.invoked","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"name":"triage-mail","path":"/skills/triage-mail/SKILL.md","source":"custom","trigger":"user-invoked","description":"Triage messages","content":"Large skill body that must not enter transcript prose."}}
+{"type":"user.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:02Z","data":{"content":"Check the inbox and plan the fix"}}
+{"type":"assistant.message","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:03Z","data":{"model":"gpt-5.4","outputTokens":8,"toolRequests":[{"toolCallId":"tc-skill-1","name":"skill","arguments":{"skill":"plan-check"}}]}}
+{"type":"tool.execution_start","id":"e4","parentId":"e3","timestamp":"2026-12-02T10:00:03.100Z","data":{"toolCallId":"tc-skill-1","toolName":"skill"}}
+{"type":"tool.execution_complete","id":"e5","parentId":"e4","timestamp":"2026-12-02T10:00:03.200Z","data":{"toolCallId":"tc-skill-1","success":true,"result":{"content":"loaded"}}}
+{"type":"skill.invoked","id":"e6","parentId":"e5","timestamp":"2026-12-02T10:00:03.250Z","data":{"name":"plan-check","path":"/skills/plan-check/SKILL.md","source":"project","trigger":"agent-invoked","model":"gpt-5.4","content":"Skill instructions."}}
+{"type":"skill.context_delivered_ref","id":"e7","parentId":"e6","timestamp":"2026-12-02T10:00:03.260Z","data":{"contentId":"cid-1","source":"skill-plan-check"}}
+{"type":"assistant.message","id":"e8","parentId":"e7","timestamp":"2026-12-02T10:00:04Z","data":{"model":"gpt-5.4","outputTokens":6,"toolRequests":[{"toolCallId":"tc-skill-2","name":"skill","arguments":"{\"skill\":\"plan-check\"}"}]}}
+{"type":"tool.execution_complete","id":"e9","parentId":"e8","timestamp":"2026-12-02T10:00:04.200Z","data":{"toolCallId":"tc-skill-2","success":true,"result":{"content":"reloaded"}}}
+{"type":"skill.invoked_ref","id":"e10","parentId":"e9","timestamp":"2026-12-02T10:00:04.250Z","data":{"name":"plan-check","path":"/skills/plan-check/SKILL.md","source":"project","trigger":"agent-invoked","model":"gpt-5.4","contentId":"cid-1","contentLength":19}}
+{"type":"assistant.message","id":"e11","parentId":"e10","timestamp":"2026-12-02T10:00:05Z","data":{"model":"gpt-5.4","outputTokens":5,"toolRequests":[{"toolCallId":"tc-task","name":"task","arguments":{"description":"Review diff"}}]}}
+{"type":"subagent.started","agentId":"worker","id":"e12","parentId":"e11","timestamp":"2026-12-02T10:00:05.100Z","data":{"toolCallId":"tc-task","agentName":"review","agentDisplayName":"Review","model":"gpt-5.4"}}
+{"type":"assistant.message","agentId":"worker","id":"e13","parentId":"e12","timestamp":"2026-12-02T10:00:06Z","data":{"model":"gpt-5.4","outputTokens":4,"toolRequests":[{"toolCallId":"tc-child-skill","name":"skill","arguments":{"skill":"review-helper"}}]}}
+{"type":"tool.execution_complete","agentId":"worker","id":"e14","parentId":"e13","timestamp":"2026-12-02T10:00:06.200Z","data":{"toolCallId":"tc-child-skill","success":true,"result":{"content":"loaded"}}}
+{"type":"skill.invoked_ref","agentId":"worker","id":"e15","parentId":"e14","timestamp":"2026-12-02T10:00:06.250Z","data":{"name":"review-helper","path":"/skills/review-helper/SKILL.md","source":"plugin","trigger":"agent-invoked","model":"gpt-5.4","contentId":"cid-2","contentLength":42}}
+{"type":"assistant.message","agentId":"worker","id":"e16","parentId":"e15","timestamp":"2026-12-02T10:00:07Z","data":{"model":"gpt-5.4","outputTokens":3,"content":"Review complete"}}
+{"type":"tool.execution_complete","id":"e17","parentId":"e16","timestamp":"2026-12-02T10:00:07.500Z","data":{"toolCallId":"tc-task","success":true,"result":"Review complete"}}
+{"type":"skill.invoked_ref","id":"e18","parentId":"e17","timestamp":"2026-12-02T10:00:08Z","data":{"name":"ship-notes","path":"/skills/ship-notes/SKILL.md","source":"plugin","trigger":"user-invoked","description":"Draft release notes","contentId":"cid-3","contentLength":120}}
+{"type":"user.message","id":"e19","parentId":"e18","timestamp":"2026-12-02T10:00:09Z","data":{"content":"Draft the summary"}}
+{"type":"assistant.message","id":"e20","parentId":"e19","timestamp":"2026-12-02T10:00:10Z","data":{"model":"gpt-5.4","outputTokens":4,"content":"All done."}}
