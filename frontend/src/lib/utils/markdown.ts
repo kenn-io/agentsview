@@ -842,7 +842,6 @@ export function loadAssetImages(node: HTMLElement, _content = "") {
           blobURLs.add(blobURL);
         } catch {
           delete image.dataset.agentsviewAsset;
-          image.dispatchEvent(new CustomEvent("assetunavailable"));
         }
       }),
     );

@@ -2,8 +2,6 @@
 <!-- ABOUTME: Each preview opens the image at full size in a dialog. -->
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { on } from "svelte/events";
-  import { SvelteSet } from "svelte/reactivity";
   import { Modal } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { assetImageSource, loadAssetImages } from "../../utils/markdown.js";
@@ -17,7 +15,6 @@
 
   let { sources, alt = "" }: Props = $props();
   let openIndex: number | null = $state(null);
-  const unavailable = new SvelteSet<string>();
   // Offloaded images arrive as asset:// references, which only the loader can fetch.
   let imageSources = $derived(sources.map(assetImageSource));
   let openSource = $derived(openIndex === null ? null : (imageSources[openIndex] ?? null));
@@ -49,29 +46,19 @@
 
 <div class="tool-images" use:loadAssetImages={imageSources.join("\n")}>
   {#each imageSources as src, index (index)}
-    {#if unavailable.has(src)}
-      <span class="tool-image-unavailable">[image unavailable]</span>
-    {:else}
-      <button
-        type="button"
-        class="tool-image"
-        aria-label={m.tool_block_image_open()}
-        title={m.tool_block_image_open()}
-        onclick={(event) => {
-          event.stopPropagation();
-          openIndex = index;
-          ui.activeModal = "toolImage";
-        }}
-      >
-        <img
-          {src}
-          {alt}
-          loading="lazy"
-          decoding="async"
-          {@attach (img) => on(img, "assetunavailable", () => unavailable.add(src))}
-        />
-      </button>
-    {/if}
+    <button
+      type="button"
+      class="tool-image"
+      aria-label={m.tool_block_image_open()}
+      title={m.tool_block_image_open()}
+      onclick={(event) => {
+        event.stopPropagation();
+        openIndex = index;
+        ui.activeModal = "toolImage";
+      }}
+    >
+      <img {src} {alt} loading="lazy" decoding="async" />
+    </button>
   {/each}
 </div>
 {#if openSource !== null}
@@ -97,11 +84,6 @@
     gap: 8px;
     padding: 8px 14px 10px;
     border-top: 1px solid var(--border-muted);
-  }
-  .tool-image-unavailable {
-    font-size: 13px;
-    line-height: 1.7;
-    color: var(--text-muted);
   }
   .tool-image {
     display: block;
