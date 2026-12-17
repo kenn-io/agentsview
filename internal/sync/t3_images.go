@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/t3code"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 var t3ImageLine = regexp.MustCompile(`^\[Attached image "[^\r\n]*" is saved at: (.+)\]$`)
@@ -105,20 +106,32 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 		}
 		if len(removed) < len(candidates) && len(candidates) > 0 && (e.archiveStore != nil || e.db != nil) {
 			prior, err := e.historyStore().GetMessages(ctx, session.ID, msg.Ordinal, 1, true)
-			if err == nil && len(prior) == 1 && prior[0].Ordinal == msg.Ordinal && prior[0].Role == string(msg.Role) && !prior[0].IsSystem {
+			if err == nil && len(prior) == 1 && prior[0].Ordinal == msg.Ordinal && prior[0].Role == string(msg.Role) && !prior[0].IsSystem && prior[0].SourceUUID == msg.SourceUUID && prior[0].Timestamp == timeutil.Format(msg.Timestamp) {
 				text, imageLines := parser.SplitUserImageLines(prior[0].Content)
-				without := make([]string, 0, len(lines))
-				for _, line := range strings.Split(msg.Content, "\n") {
-					match := t3ImageLine.FindStringSubmatch(line)
-					if match == nil || !containsPath(candidates, match[1]) {
-						without = append(without, line)
-					}
+				candidatePaths := make(map[string]bool, len(candidates))
+				for _, path := range candidates {
+					candidatePaths[path] = true
 				}
-				if imageLines != "" && strings.TrimRight(strings.Join(without, "\n"), "\n") == text && strings.Count(imageLines, "asset://") == len(candidates) {
+				withoutPaths := func(content string) string {
+					var out []string
+					for _, line := range strings.Split(content, "\n") {
+						if !t3ImageLine.MatchString(line) {
+							out = append(out, line)
+						}
+					}
+					return strings.TrimRight(strings.Join(out, "\n"), "\n")
+				}
+				count := strings.Count(imageLines, "asset://")
+				if count > 0 && count >= len(images) && withoutPaths(msg.Content) == withoutPaths(text) {
 					msg.Content = prior[0].Content
 					images = nil
-					for _, path := range candidates {
+					for path := range candidatePaths {
 						removed[path] = true
+					}
+					for _, line := range strings.Split(text, "\n") {
+						if match := t3ImageLine.FindStringSubmatch(line); match != nil {
+							delete(removed, match[1])
+						}
 					}
 				}
 			}
@@ -162,13 +175,4 @@ func readT3Image(root *os.Root, name string) (parser.MessageImage, bool) {
 		return parser.MessageImage{}, false
 	}
 	return parser.MessageImage{Reference: ref, MediaType: media, Body: body}, true
-}
-
-func containsPath(paths map[int]string, path string) bool {
-	for _, candidate := range paths {
-		if candidate == path {
-			return true
-		}
-	}
-	return false
 }

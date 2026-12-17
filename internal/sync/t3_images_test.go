@@ -168,3 +168,63 @@ func TestT3PromptImagesSurviveResync(t *testing.T) {
 		})
 	}
 }
+
+func TestT3PromptImagesResyncPartialAndIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, uuid, timestamp string
+		reuse                 bool
+	}{
+		{"partial", "original", "2026-01-07T12:00:00Z", true},
+		{"different uuid", "replacement", "2026-01-07T12:00:00Z", false},
+		{"different timestamp", "original", "2026-01-07T12:00:01Z", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
+			home := t.TempDir()
+			state := t3test.Write(t, home, t3test.Row{ThreadID: "thread", Driver: "claudeAgent", NativeID: id, Attachments: []string{"good", "missing"}})
+			dir := filepath.Join(filepath.Dir(state), "attachments")
+			require.NoError(t, os.Mkdir(dir, 0700))
+			png, err := base64.StdEncoding.DecodeString(testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255}))
+			require.NoError(t, err)
+			image := filepath.Join(dir, "good.png")
+			require.NoError(t, os.WriteFile(image, png, 0600))
+			line := func(path string) string { return `[Attached image "screenshot.png" is saved at: ` + path + `]` }
+			missing := line(filepath.Join(dir, "missing.png"))
+			content := "Look\n\n" + line(image) + "\n" + missing
+			root := t.TempDir()
+			project := filepath.Join(root, "project")
+			require.NoError(t, os.Mkdir(project, 0700))
+			path := filepath.Join(project, id+".jsonl")
+			writeMessage := func(uuid, timestamp string) {
+				body, err := json.Marshal(map[string]any{"type": "user", "uuid": uuid, "timestamp": timestamp, "message": map[string]any{"content": content}})
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(path, append(body, '\n'), 0600))
+			}
+			writeMessage("original", "2026-01-07T12:00:00Z")
+			d := openTestDB(t)
+			d.SetAssetsDir(t.TempDir())
+			engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+			t.Cleanup(engine.Close)
+			engine.t3StatePath = state
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+			before := messageContents(t, d, id)
+			require.Len(t, before, 1)
+			require.Contains(t, before[0], "asset://")
+			require.Contains(t, before[0], missing)
+			require.NoError(t, os.Remove(image))
+			writeMessage(tc.uuid, tc.timestamp)
+			require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
+			messages, err := d.GetMessages(t.Context(), id, 0, 1, true)
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			if tc.reuse {
+				assert.Equal(t, before[0], messages[0].Content)
+				require.NotNil(t, messages[0].DialogueText)
+				assert.Equal(t, "Look\n\n"+missing, *messages[0].DialogueText)
+			} else {
+				assert.NotContains(t, messages[0].Content, "asset://")
+				assert.Contains(t, messages[0].Content, line(image))
+			}
+		})
+	}
+}
