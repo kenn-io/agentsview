@@ -351,7 +351,7 @@ func isNomicModel(model string) bool {
 
 func hasNomicDefaults(model string) bool {
 	info, ok := embedlocal.TextInfoFor(model)
-	return isNomicModel(model) || model == "nomic-embed-text-v1.5" || model == "nomic-ai/nomic-embed-text-v1.5" || (model != "" && ok && info.Name == embedlocal.TextModel)
+	return isNomicModel(model) || model == "nomic-embed-text-v1.5" || model == "nomic-ai/nomic-embed-text-v1.5" || (ok && info.Name == embedlocal.TextModel)
 }
 
 // ServerNames returns the available server names, including automatic
