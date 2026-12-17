@@ -845,10 +845,11 @@ func TestSessionPushDowngradesPromptImagesOverBudget(t *testing.T) {
 	session := db.Session{ID: "screenshots", Agent: "claude", Machine: "source", MessageCount: 20, UserMessageCount: 20}
 	messages := make([]db.Message, session.MessageCount)
 	for i := range messages {
-		text := fmt.Sprintf("![image](%s)\n\nReview screenshot %d.", ref, i)
+		typed := fmt.Sprintf("Review screenshot %d.", i)
+		text := fmt.Sprintf("![image](%s)\n\n%s", ref, typed)
 		messages[i] = db.Message{
 			SessionID: session.ID, Ordinal: i, Role: "user",
-			Content: text, ContentLength: len(text), DialogueText: new(text),
+			Content: text, ContentLength: len(text), DialogueText: new(typed),
 		}
 	}
 	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: messages, ReplaceMessages: true}})

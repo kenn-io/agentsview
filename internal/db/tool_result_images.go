@@ -669,9 +669,6 @@ func PublishUserImages(messages []Message, assetsDir string) []Message {
 			unavailable := func(ref string) bool { return missing[ref] }
 			msg.Content = parser.DowngradeUserImageAssets(msg.Content, unavailable)
 			msg.ContentLength = len(msg.Content)
-			if msg.DialogueText != nil {
-				msg.DialogueText = new(parser.DowngradeUserImageAssets(*msg.DialogueText, unavailable))
-			}
 		}
 		msg.Images = nil
 		messages[i] = msg
@@ -1006,7 +1003,7 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 		if dialogue := out[i].DialogueText; dialogue != nil {
 			projected := out[i].Content
 			if *dialogue != original {
-				if projected, err = projectMessage(out[i].Role, *dialogue); err != nil {
+				if projected, err = markdown(*dialogue); err != nil {
 					return nil, err
 				}
 			}

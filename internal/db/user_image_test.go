@@ -54,7 +54,7 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 			d.SetToolResultImages(config.ToolResultImagesDrop)
 			messages := []Message{{
 				SessionID: "s1", Role: "user", Content: content, ContentLength: len(content),
-				DialogueText: new(content), Images: []parser.MessageImage{{Reference: ref, MediaType: "image/png", Body: body}},
+				DialogueText: new("See screenshot."), Images: []parser.MessageImage{{Reference: ref, MediaType: "image/png", Body: body}},
 			}}
 			if tc.staged {
 				require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "s1", messages, newScratchStagedResults(t), nil, nil))
@@ -72,7 +72,6 @@ func TestArchivePublishesPromptImages(t *testing.T) {
 			case tc.noDir || tc.writeFails:
 				want := parser.ImageUnavailable + "\n\nSee screenshot."
 				assert.Equal(t, want, stored[0].Content)
-				assert.Equal(t, new(want), stored[0].DialogueText)
 				assert.Equal(t, len(want), stored[0].ContentLength)
 				assert.NoFileExists(t, filename)
 			default:

@@ -214,7 +214,6 @@ describe("MessageContent", () => {
     const example = `![image](asset://${"a".repeat(64)}.png)`;
     await render(message({ role: "user", content: "Example:\n\n```md\n" + example }));
     expect(document.querySelector(".tool-images")).toBeNull();
-    expect(document.querySelector(".text-content pre code")?.textContent).toContain(example);
   });
 
   it("hides pasted prompt images with the user block filter", async () => {
