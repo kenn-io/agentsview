@@ -1227,6 +1227,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 ) {
 	callID := strings.Clone(payload.Get("call_id").Str)
 	if callID == "" {
+		b.appendCodexAppThreadInput(payload, ts)
 		return
 	}
 	defer b.forgetToolCall(callID)
@@ -1295,6 +1296,88 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			})
 		}
 	}
+}
+
+// appendCodexAppThreadInput projects the two known call_id-less codex_app
+// cross-thread inputs (create_thread / send_message_to_thread) as
+// user-visible rows, keeping the source thread id and the record kind in the
+// row metadata. The original record stays in the raw transcript. Any other
+// namespace or record name, and a truncated or malformed envelope, keeps the
+// historical early return.
+func (b *codexSessionBuilder) appendCodexAppThreadInput(
+	payload gjson.Result, ts time.Time,
+) {
+	if payload.Get("namespace").Str != "codex_app" {
+		return
+	}
+	name := payload.Get("name").Str
+	if name != "create_thread" && name != "send_message_to_thread" {
+		return
+	}
+	sourceThread, input, ok := extractCodexDelegationEnvelope(payload.Get("output").Str)
+	if !ok {
+		return
+	}
+	content := strings.TrimSpace(input)
+	if content == "" {
+		return
+	}
+	if b.observeUserPrompt(content) {
+		return
+	}
+	b.observeFirstMessage(content)
+	b.committedUsageTarget = nil
+	b.committedReasoningTarget = nil
+	b.committedUsageBlockedByUser = true
+	msg := ParsedMessage{
+		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		CodexImported: b.importedTurn,
+		Role:          RoleUser,
+		Content:       content,
+		DialogueText:  new(content),
+		Timestamp:     ts,
+		ContentLength: len(content),
+		Model:         b.model,
+		SourceSubtype: "codex_app_" + name,
+		SourceUUID:    sourceThread,
+	}
+	b.sink.AppendMessage(msg)
+}
+
+// extractCodexDelegationEnvelope reads the source thread id and the inbound
+// input text out of a complete codex_delegation envelope. ok is false for
+// truncated envelopes or missing fields.
+func extractCodexDelegationEnvelope(output string) (sourceThread, input string, ok bool) {
+	const open = "<codex_delegation>"
+	start := strings.Index(output, open)
+	if start < 0 {
+		return "", "", false
+	}
+	end := strings.LastIndex(output, "</codex_delegation>")
+	if end < start {
+		return "", "", false
+	}
+	body := output[start+len(open) : end]
+	threadOpen := "<source_thread_id>"
+	threadClose := "</source_thread_id>"
+	tStart := strings.Index(body, threadOpen)
+	tEnd := strings.Index(body, threadClose)
+	if tStart < 0 || tEnd < tStart {
+		return "", "", false
+	}
+	sourceThread = strings.TrimSpace(body[tStart+len(threadOpen) : tEnd])
+	inputOpen := "<input>"
+	inputClose := "</input>"
+	iStart := strings.LastIndex(body, inputOpen)
+	iEnd := strings.LastIndex(body, inputClose)
+	if iStart < 0 || iEnd < iStart {
+		return "", "", false
+	}
+	input = body[iStart+len(inputOpen) : iEnd]
+	if sourceThread == "" || strings.TrimSpace(input) == "" {
+		return "", "", false
+	}
+	return sourceThread, input, true
 }
 
 // codexOutputText unwraps the {"output": ...} envelope of shell results and
