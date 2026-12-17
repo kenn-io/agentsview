@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -97,8 +98,8 @@ func TestPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {
 		{"html", base64.StdEncoding.EncodeToString([]byte("<html></html>")), ""},
 		{"bad base64 after header", png + "!", ""},
 		{"empty payload", "", ""},
-		{"over size", promptPNGAtSize(t, maxPromptImageBytes+1), ""},
-		{"at size", promptPNGAtSize(t, maxPromptImageBytes), "image/png"},
+		{"over size", promptPNGAtSize(t, assets.MaxImageBytes+1), ""},
+		{"at size", promptPNGAtSize(t, assets.MaxImageBytes), "image/png"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := gjson.Parse(`{"content":[{"type":"input_image","image_url":"data:image/png;base64,` + tc.payload + `"}]}`)

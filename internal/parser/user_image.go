@@ -10,8 +10,6 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 )
 
-const maxPromptImageBytes = 20 << 20
-
 // MessageImage holds a prompt image until the archive publishes its asset.
 type MessageImage struct {
 	Reference string
@@ -27,7 +25,7 @@ type promptImages struct {
 func (p *promptImages) add(payload string) {
 	// Bound the decoded size before allocating. The strict decoder validates
 	// padding and the final base64 quantum.
-	if payload != "" && base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(payload, "="))) <= maxPromptImageBytes {
+	if payload != "" && base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(payload, "="))) <= assets.MaxImageBytes {
 		var body bytes.Buffer
 		if mediaType, ok := decodePassiveImage(payload, &body); ok {
 			ref, err := assets.Reference(mediaType, body.Bytes())

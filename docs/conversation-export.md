@@ -573,3 +573,11 @@ Activity history uses `agentsview export range` to find a starting date,
 followed by the existing hour, day, and digest exports. This does not make
 historical activity digest calculation incremental, nor does it establish a
 text-collection policy for a downstream system.
+
+## Images
+
+Pass `--images` to `message` or `session` to include an `images` array on each message with stored image references. Each entry has `sha256`, `media_type`, and `byte_size`. When an image is missing or rejected, its entry has `sha256` and `unavailable: true`; message text remains available. Images in code examples, inline data images, and tool results are not listed.
+
+Run `agentsview export conversations image SHA256` to write the exact image bytes to standard output. The command verifies the hash, limits each image to 20 MiB, and accepts PNG, JPEG, WebP, and GIF bytes.
+
+Image metadata does not create a new revision. To backfill images, read `session --images`, call `message --images` for messages already held, or restart `changes` without a checkpoint. The changes listing remains text-free. Availability reflects the file at read time; repairing a file does not create a revision, so request its metadata again later.

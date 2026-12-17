@@ -93,6 +93,7 @@ type ConversationExportResult struct {
 }
 
 type ConversationMessageOptions struct {
+	Images     bool
 	TextMode   string
 	DatabaseID string
 	SessionID  string
@@ -107,7 +108,8 @@ type ConversationMessageOptions struct {
 }
 
 type ConversationMessage struct {
-	TextMode string `json:"text_mode,omitempty"`
+	Images   []ConversationImage `json:"images,omitzero"`
+	TextMode string              `json:"text_mode,omitempty"`
 	ConversationChange
 	SchemaVersion int    `json:"schema_version"`
 	ArchiveID     string `json:"archive_id"`
@@ -463,6 +465,20 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	}
 	result.Project, result.Session = changes[0].Project, changes[0].Session
 	result.Offset, result.NextOffset = opts.Offset, opts.Offset
+	if opts.Images && result.Gap != "archive_content_excluded" {
+		var content string
+		err := tx.QueryRowContext(ctx, `SELECT m.content FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, opts.MessageID).Scan(&content)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ConversationMessage{}, ErrConversationRevisionChanged
+		}
+		if err != nil {
+			return ConversationMessage{}, err
+		}
+		result.Images = conversationImages(ctx, db.assetsDir, content)
+		if err := ctx.Err(); err != nil {
+			return ConversationMessage{}, err
+		}
+	}
 	if result.Digest != "" {
 		// The projection holds the digest; the archived message holds the text.
 		var content string
