@@ -1014,62 +1014,6 @@ func TestGenerateExportMarkdown_PreservesMultiWordToolNamesAndResultEvents(t *te
 	})
 }
 
-func TestGenerateExportMarkdown_ToolResultSummaries(t *testing.T) {
-	t.Parallel()
-	render := func(summary string, events ...db.ToolResultEvent) string {
-		msgs := []db.Message{{
-			SessionID:  "test-id",
-			Role:       "assistant",
-			Content:    "[Bash]\n$ make audit",
-			HasToolUse: true,
-			ToolCalls: []db.ToolCall{{
-				ToolName:      "Bash",
-				Category:      "Bash",
-				ToolUseID:     "toolu_demo",
-				ResultContent: summary,
-				ResultEvents:  events,
-			}},
-		}}
-		return generateExportMarkdown(testSession(), msgs, exportMarkdownOptions{})
-	}
-	failed := db.ToolResultEvent{
-		ToolUseID: "toolu_demo",
-		Source:    "tool_result",
-		Status:    "errored",
-		Timestamp: "2025-01-15T10:00:05Z",
-		Content:   "mapleproof 37",
-	}
-
-	t.Run("matching summary", func(t *testing.T) {
-		t.Parallel()
-		out := render("mapleproof 37", failed)
-		assert.Equal(t, 1, strings.Count(out, "mapleproof 37"))
-		assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" source="tool_result" status="errored" timestamp="2025-01-15T10:00:05Z"><![CDATA[`+
-			"\nmapleproof 37\n]]></tool_result>")
-	})
-	t.Run("empty timing event", func(t *testing.T) {
-		t.Parallel()
-		started := db.ToolResultEvent{Timestamp: "2025-01-15T10:00:00Z"}
-		out := render("mapleproof 37", started, failed)
-		assert.Equal(t, 1, strings.Count(out, "mapleproof 37"))
-		assert.Contains(t, out, `<tool_result timestamp="2025-01-15T10:00:00Z">`)
-		assert.Contains(t, out, `status="errored"`)
-	})
-	t.Run("distinct summary", func(t *testing.T) {
-		t.Parallel()
-		out := render("audit failed", failed)
-		assert.Contains(t, out, "<tool_result><![CDATA[\naudit failed\n]]></tool_result>")
-		assert.Contains(t, out, "mapleproof 37")
-	})
-	t.Run("multiple content events", func(t *testing.T) {
-		t.Parallel()
-		progress := db.ToolResultEvent{Status: "running", Content: "checking"}
-		out := render("mapleproof 37", progress, failed)
-		assert.Equal(t, 2, strings.Count(out, "mapleproof 37"))
-		assert.Contains(t, out, "<tool_result status=\"running\"><![CDATA[\nchecking\n]]></tool_result>")
-	})
-}
-
 func TestGenerateExportMarkdown_EmitsEmptyMessages(t *testing.T) {
 	t.Parallel()
 	session := testSession()

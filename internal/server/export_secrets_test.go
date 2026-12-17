@@ -111,3 +111,42 @@ func TestMarkdownExportPreservesDistinctMaskedToolResults(t *testing.T) {
 	assert.Contains(t, w.Body.String(), exportFakeAWSKey)
 	assert.Contains(t, w.Body.String(), otherKey)
 }
+
+func TestMarkdownExportToolResultSummaries(t *testing.T) {
+	cases := []struct {
+		name, summary string
+		events        []db.ToolResultEvent
+		count         int
+	}{
+		{"matching", "mapleproof 37", []db.ToolResultEvent{{ToolUseID: "toolu_demo", Source: "tool_result", Status: "errored", Timestamp: "2025-01-15T10:00:05Z", Content: "mapleproof 37"}}, 1},
+		{"timing", "mapleproof 37", []db.ToolResultEvent{{Timestamp: "2025-01-15T10:00:00Z"}, {ToolUseID: "toolu_demo", Source: "tool_result", Status: "errored", Timestamp: "2025-01-15T10:00:05Z", Content: "mapleproof 37"}}, 1},
+		{"distinct", "audit failed", []db.ToolResultEvent{{ToolUseID: "toolu_demo", Source: "tool_result", Status: "errored", Timestamp: "2025-01-15T10:00:05Z", Content: "mapleproof 37"}}, 1},
+		{"multiple", "mapleproof 37", []db.ToolResultEvent{{Status: "running", Content: "checking"}, {ToolUseID: "toolu_demo", Source: "tool_result", Status: "errored", Timestamp: "2025-01-15T10:00:05Z", Content: "mapleproof 37"}}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			te := setup(t)
+			te.seedSession(t, "results", "synthetic", 1)
+			require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+				SessionID: "results", Role: "assistant", Content: "[Bash]\n$ make audit", HasToolUse: true,
+				ToolCalls: []db.ToolCall{{ToolUseID: "toolu_demo", ToolName: "Bash", Category: "Bash", ResultContent: tc.summary, ResultEvents: tc.events}},
+			}}))
+			for _, query := range []string{"", "?reveal=true"} {
+				w := te.get(t, "/api/v1/sessions/results/md"+query)
+				require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+				out := w.Body.String()
+				assert.Equal(t, tc.count, strings.Count(out, "mapleproof 37"))
+				assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" source="tool_result" status="errored" timestamp="2025-01-15T10:00:05Z"><![CDATA[`+"\nmapleproof 37\n]]></tool_result>")
+				if tc.name == "timing" {
+					assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" timestamp="2025-01-15T10:00:00Z">`)
+				}
+				if tc.name == "distinct" {
+					assert.Contains(t, out, "audit failed")
+				}
+				if tc.name == "multiple" {
+					assert.Contains(t, out, `<tool_result tool_call_id="toolu_demo" status="running"><![CDATA[`+"\nchecking\n]]></tool_result>")
+				}
+			}
+		})
+	}
+}

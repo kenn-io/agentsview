@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"html"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,9 +74,16 @@ func (s *Server) loadExportSessionTree(
 	if err != nil {
 		return nil, err
 	}
+	// GetAllMessages returns owned data; compare before secrets are masked.
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			tc := &msgs[i].ToolCalls[j]
+			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
+		}
+	}
 	tree := &exportSessionTree{
 		Session:          sess,
-		Messages:         markdownExportMessages(msgs, reveal),
+		Messages:         exportMessages(msgs, reveal),
 		AnchoredChildren: map[string]*exportSessionTree{},
 	}
 	if !shouldLoadMarkdownChildren(depth, level) {
@@ -103,22 +109,6 @@ func (s *Server) loadExportSessionTree(
 		tree.AppendedChildren = append(tree.AppendedChildren, childTree)
 	}
 	return tree, nil
-}
-
-// markdownExportMessages decides whether summaries duplicate events before masking,
-// since distinct secrets can produce the same masked text.
-func markdownExportMessages(msgs []db.Message, reveal bool) []db.Message {
-	prepared := slices.Clone(msgs)
-	for i := range prepared {
-		prepared[i].ToolCalls = slices.Clone(msgs[i].ToolCalls)
-		for j := range prepared[i].ToolCalls {
-			tc := &prepared[i].ToolCalls[j]
-			if db.ResultContentDuplicatesSingleEvent(tc.ResultContent, tc.ResultEvents) {
-				tc.ResultContent = ""
-			}
-		}
-	}
-	return exportMessages(prepared, reveal)
 }
 
 func shouldLoadMarkdownChildren(depth string, level int) bool {
@@ -190,7 +180,7 @@ func generateExportMarkdown(
 ) string {
 	return generateExportMarkdownTree(&exportSessionTree{
 		Session:          session,
-		Messages:         markdownExportMessages(msgs, true),
+		Messages:         msgs,
 		AnchoredChildren: map[string]*exportSessionTree{},
 	}, opts)
 }
@@ -380,12 +370,12 @@ func renderMarkdownToolSegment(
 		b.WriteString(renderXMLBodyTag("tool_body", nil, body))
 		b.WriteString("\n")
 	}
-	if tc := seg.ToolCall; tc != nil {
-		if tc.ResultContent != "" {
-			b.WriteString(renderXMLBodyTag("tool_result", nil, tc.ResultContent))
-			b.WriteString("\n")
-		}
-		for _, ev := range tc.ResultEvents {
+	if seg.ToolCall != nil && seg.ToolCall.ResultContent != "" {
+		b.WriteString(renderXMLBodyTag("tool_result", nil, seg.ToolCall.ResultContent))
+		b.WriteString("\n")
+	}
+	if seg.ToolCall != nil {
+		for _, ev := range seg.ToolCall.ResultEvents {
 			evAttrs := map[string]string{}
 			if ev.ToolUseID != "" {
 				evAttrs["tool_call_id"] = ev.ToolUseID
