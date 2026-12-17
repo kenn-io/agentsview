@@ -127,11 +127,7 @@ func assetReferenceDigest(ref string) (string, string, bool) {
 	if !strings.HasPrefix(ref, "asset://") {
 		return "", "", false
 	}
-	name := strings.TrimPrefix(ref, "asset://")
-	ext := filepath.Ext(name)
-	digest := strings.TrimSuffix(name, ext)
-	decoded, err := hex.DecodeString(digest)
-	return digest, ext, err == nil && len(decoded) == sha256.Size && filepath.Base(name) == name
+	return assets.NameDigest(strings.TrimPrefix(ref, "asset://"))
 }
 
 func assetImageDigest(ref string) (string, string, bool) {

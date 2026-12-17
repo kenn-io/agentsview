@@ -69,6 +69,36 @@ func TestVerifyAssets(t *testing.T) {
 	}
 }
 
+func TestVerifyAssetsAfterEvictedImageRestored(t *testing.T) {
+	for _, method := range []string{"put", "copy"} {
+		t.Run(method, func(t *testing.T) {
+			database := testDB(t)
+			dir := t.TempDir()
+			body := []byte("synthetic image")
+			ref, _, err := assets.Put(dir, "image/png", body)
+			require.NoError(t, err)
+			require.NoError(t, database.UpsertSession(t.Context(), Session{ID: "example", Agent: "test", Project: "example"}))
+			require.NoError(t, database.InsertMessages(t.Context(), []Message{{SessionID: "example", Role: "user", Content: "![image](" + ref + ")"}}))
+			path := filepath.Join(dir, strings.TrimPrefix(ref, "asset://"))
+			require.NoError(t, os.Remove(path))
+			require.NoError(t, os.WriteFile(path+".evicted", nil, 0o600))
+			require.NoError(t, database.VerifyAssets(t.Context(), dir))
+			if method == "put" {
+				_, _, err = assets.Put(dir, "image/png", body)
+			} else {
+				src := filepath.Join(t.TempDir(), "image.png")
+				require.NoError(t, os.WriteFile(src, body, 0o600))
+				_, err = assets.CopyAsset(src, dir)
+			}
+			require.NoError(t, err)
+			_, err = os.Stat(path + ".evicted")
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.NoError(t, os.Remove(path))
+			require.ErrorContains(t, database.VerifyAssets(t.Context(), dir), "asset")
+		})
+	}
+}
+
 func TestAssetReferenceTimes(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -20,9 +21,31 @@ func TestAssetsCapJob(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(dir, "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	job := assetsCapJob(dir, 1, database)
+	job := assetsCapJob(dir, 1, database, nil)
 	require.True(t, job.RunAtStart)
 	require.Equal(t, time.Minute, job.Interval)
+	require.NoError(t, job.Run(t.Context()))
+	require.True(t, assets.Evicted(assetDir, ref))
+}
+
+func TestAssetsCapJobWaitsForSync(t *testing.T) {
+	dir := t.TempDir()
+	assetDir := filepath.Join(dir, "assets")
+	ref, _, err := assets.Put(assetDir, "image/png", make([]byte, (1<<20)+1))
+	require.NoError(t, err)
+	database, err := db.Open(t.Context(), filepath.Join(dir, "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine := &sync.Engine{}
+	release, err := engine.HoldExclusiveCtx(t.Context())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	job := assetsCapJob(dir, 1, database, engine)
+	err = job.Run(ctx)
+	release()
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.False(t, assets.Evicted(assetDir, ref))
 	require.NoError(t, job.Run(t.Context()))
 	require.True(t, assets.Evicted(assetDir, ref))
 }

@@ -2,6 +2,7 @@ package assets
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -14,10 +15,16 @@ import (
 
 // ImageName reports whether name is a content-addressed image filename.
 func ImageName(name string) bool {
+	hash, ext, valid := NameDigest(name)
+	return valid && allowedImageExts[ext] && hash == strings.ToLower(hash)
+}
+
+// NameDigest parses a content-addressed filename, including unsupported extensions.
+func NameDigest(name string) (string, string, bool) {
 	ext := filepath.Ext(name)
 	hash := strings.TrimSuffix(name, ext)
 	decoded, err := hex.DecodeString(hash)
-	return filepath.Base(name) == name && allowedImageExts[ext] && len(decoded) == 32 && err == nil && hash == strings.ToLower(hash)
+	return hash, ext, filepath.Base(name) == name && len(decoded) == sha256.Size && err == nil
 }
 
 // Evicted reports whether a valid image is absent and has an eviction marker.
