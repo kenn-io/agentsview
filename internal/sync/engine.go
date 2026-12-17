@@ -408,6 +408,7 @@ type Engine struct {
 	warnedPermissionMu    gosync.Mutex
 	warnedPermissionRoots map[string]struct{}
 	subagentLinkPending   bool                 // protected by syncMu; retains failed global linking
+	discovery             discoveryGuard       // bounds provider Discover calls; see discovery_guard.go
 	trailerScanAttempts   map[string]time.Time // protected by syncMu; includes failed scans
 	syncMu                engineSyncLock       // serializes all sync operations
 	operationDiagnostics  syncOperationDiagnostics
@@ -1070,6 +1071,7 @@ func pathWithinRoot(path, root string) bool {
 // safe to call repeatedly.
 func (e *Engine) Close() {
 	e.signalSched.stop()
+	e.discovery.close()
 }
 
 // FlushSignals immediately recomputes signals for sessions with a

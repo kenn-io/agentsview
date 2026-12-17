@@ -96,6 +96,11 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 		if _, enabled := sources.providerFactories[source.agent]; !enabled {
 			continue
 		}
+		if e.discovery.pending(source.agent) {
+			// Its roots are not answering; reading titles would block the
+			// sync lock on the same volume. Stored titles stay as they are.
+			continue
+		}
 		seen := make(map[string]bool)
 		for _, configuredRoot := range sources.agentDirs[source.agent] {
 			roots := []string{configuredRoot}
