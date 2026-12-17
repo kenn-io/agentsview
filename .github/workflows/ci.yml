@@ -412,6 +412,18 @@ jobs:
         env:
           CGO_ENABLED: "1"
 
+      - name: Configure Docker Hub mirror
+        if: matrix.testSet == 'startup'
+        run: &docker-mirror-config |
+          sudo mkdir -p /etc/docker
+          if [ -f /etc/docker/daemon.json ]; then
+            sudo jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+          else
+            echo '{"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee /etc/docker/daemon.json.tmp >/dev/null
+          fi
+          sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+          sudo systemctl restart docker
+
       # Start the release-style build on a CPU without AVX2, BMI2, or FMA, so
       # code that needs x86-64-v3 at startup fails here before it ships.
       - name: Start the default build on an x86-64-v2 CPU (Linux)
@@ -426,7 +438,8 @@ jobs:
           # under QEMU in plain amd64 Debian (deb.debian.org CDN) instead of
           # Ubuntu's apt archive, whose Azure mirror periodically throttles
           # package downloads to ~50 kB/s and times out this step.
-          image="mirror.gcr.io/library/debian:trixie-slim"
+          # renovate: datasource=docker
+          image="debian:trixie-slim"
           kit-retry 3 5 docker pull "$image"
           goroot=$(go env GOROOT)
           # A fresh build cache keeps the runner's x86-64-v3 C objects out of
@@ -1102,7 +1115,6 @@ jobs:
   integration:
     env:
       DOWNLOAD_RETRY: kit-retry 3 5
-      TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io
     needs: changes
     if: *go-lane-outside-queue
     name: Integration (${{ matrix.name }})
@@ -1120,39 +1132,6 @@ jobs:
             postgres-target: test-postgres-raw-sync-ci test-postgres-core-heavy-ci
             clickhouse-lane: rest
             parallel-suites: true
-    services:
-      postgres:
-        image: mirror.gcr.io/pgvector/pgvector:1.0.0-pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
-        env:
-          POSTGRES_USER: agentsview_test
-          POSTGRES_PASSWORD: agentsview_test_password
-          POSTGRES_DB: agentsview_test
-          # Lock memory sizes how many tests run at once; 256 allows 12
-          # (see docs/agents/storage.md).
-          POSTGRES_INITDB_ARGS: -c max_locks_per_transaction=256
-        ports:
-          - 5433:5432
-        # PG18 keeps its data under /var/lib/postgresql/18/docker. The suite
-        # repeatedly rebuilds schemas; keep this disposable cluster in memory.
-        options: >-
-          --tmpfs /var/lib/postgresql:rw,size=4g
-          --health-cmd "pg_isready -U agentsview_test -d agentsview_test"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 10
-      clickhouse:
-        image: mirror.gcr.io/clickhouse/clickhouse-server:26.8
-        env:
-          CLICKHOUSE_SKIP_USER_SETUP: "1"
-        ports:
-          - 18123:8123
-          - 19000:9000
-        options: >-
-          --tmpfs /var/lib/clickhouse
-          --health-cmd "clickhouse-client --query 'SELECT 1'"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -1170,6 +1149,30 @@ jobs:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+
+      - name: Configure Docker Hub mirror
+        run: *docker-mirror-config
+
+      - name: Start PostgreSQL and ClickHouse
+        run: |
+          # renovate: datasource=docker
+          image="pgvector/pgvector:1.0.0-pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d"
+          kit-retry 3 5 docker pull "$image"
+          # PG18 stores data under /var/lib/postgresql/18/docker. Keep the
+          # disposable cluster in memory while tests rebuild its schemas.
+          docker run -d --wait --wait-timeout 120 --name integration-postgres \
+            -p 5433:5432 --tmpfs /var/lib/postgresql:rw,size=4g \
+            -e POSTGRES_USER=agentsview_test -e POSTGRES_PASSWORD=agentsview_test_password \
+            -e POSTGRES_DB=agentsview_test -e POSTGRES_INITDB_ARGS='-c max_locks_per_transaction=256' \
+            --health-cmd 'pg_isready -U agentsview_test -d agentsview_test' \
+            --health-interval 2s --health-timeout 5s --health-retries 10 "$image"
+          # renovate: datasource=docker
+          image="clickhouse/clickhouse-server:26.8"
+          kit-retry 3 5 docker pull "$image"
+          docker run -d --wait --wait-timeout 120 --name integration-clickhouse \
+            -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse \
+            -e CLICKHOUSE_SKIP_USER_SETUP=1 --health-cmd "clickhouse-client --query 'SELECT 1'" \
+            --health-interval 2s --health-timeout 5s --health-retries 15 "$image"
 
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
@@ -1200,9 +1203,9 @@ jobs:
       - name: Start PostgreSQL standby
         if: matrix.name == 'PostgreSQL core'
         run: |
-          docker exec -u postgres ${{ job.services.postgres.id }} sh -c \
+          docker exec -u postgres integration-postgres sh -c \
             'printf "host replication agentsview_test 0.0.0.0/0 scram-sha-256\n" >> "$PGDATA/pg_hba.conf"; pg_ctl -D "$PGDATA" reload'
-          image=$(docker inspect --format '{{.Config.Image}}' ${{ job.services.postgres.id }})
+          image=$(docker inspect --format '{{.Config.Image}}' integration-postgres)
           docker run -d --network host --name usage-test-standby --user postgres \
             -e PGPASSWORD=agentsview_test_password --entrypoint bash "$image" \
             -ec 'pg_basebackup -h 127.0.0.1 -p 5433 -U agentsview_test -D /tmp/standby -R -X stream -c fast -v; exec postgres -D /tmp/standby -p 5434'
@@ -1230,12 +1233,9 @@ jobs:
       - name: Run CockroachDB integration tests
         if: matrix.cockroach
         run: |
-          cockroach_tag=v25.4.6
-          image=mirror.gcr.io/cockroachdb/cockroach:$cockroach_tag
-          if ! kit-retry 3 5 docker pull "$image"; then
-            image=cockroachdb/cockroach:$cockroach_tag
-            kit-retry 3 5 docker pull "$image"
-          fi
+          # renovate: datasource=docker
+          image="cockroachdb/cockroach:v25.4.6"
+          kit-retry 3 5 docker pull "$image"
           docker run -d --name cockroach-schema -p 127.0.0.1:26257:26257 --entrypoint /cockroach/cockroach "$image" start-single-node --insecure --listen-addr=0.0.0.0:26257 --store=type=mem,size=4GiB
           for i in {1..60}; do
             if docker exec cockroach-schema /cockroach/cockroach sql --insecure --host=127.0.0.1:26257 -e 'SELECT 1'; then break; fi
@@ -1253,6 +1253,12 @@ jobs:
         env:
           CGO_ENABLED: "1"
           TEST_CLICKHOUSE_URL: clickhouse://localhost:19000/default
+
+      - name: Stop integration containers
+        if: always()
+        run: |
+          docker stop integration-postgres integration-clickhouse cockroach-schema 2>/dev/null || true
+          docker rm integration-postgres integration-clickhouse cockroach-schema 2>/dev/null || true
 
       # Suite names are fixed by the Makefile CI targets. Each leg uploads
       # only the suites it ran.
