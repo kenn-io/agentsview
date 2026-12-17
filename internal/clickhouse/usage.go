@@ -659,19 +659,22 @@ type chUsageSource struct {
 	// cursorRows reports whether the CTE unions cursor usage rows, which
 	// carry no stored price record.
 	cursorRows bool
+	// deferSessions reports that usage_localized was omitted because the
+	// enclosing query joins sessions once after grouping.
+	deferSessions bool
 }
 
 // chPreparedUsageCTE is chUsageCTE over prepared usage rows.
 func chPreparedUsageCTE(
-	state preparedUsageState, f db.UsageFilter, sessionID string, rollup *chUsageRollupRead,
+	state preparedUsageState, f db.UsageFilter, sessionID string, rollup *chUsageRollupRead, deferSessions bool,
 ) (string, []any) {
 	rawSQL, args := chPreparedUsageRawSQLWith(state, f, sessionID, rollup)
-	return chUsageCTEFromRawSource(f, rawSQL, args, true, chPreparedUsageNormSource(), sessionID)
+	return chUsageCTEFromRawSource(f, rawSQL, args, true, sessionID == "", deferSessions, chPreparedUsageNormSource(false), sessionID)
 }
 
 // chPreparedDailyUsageCTE is chDailyUsageCTE over prepared usage rows.
 func chPreparedDailyUsageCTE(
-	state preparedUsageState, f db.UsageFilter, includeCursor bool, rollup *chUsageRollupRead,
+	state preparedUsageState, f db.UsageFilter, includeCursor bool, rollup *chUsageRollupRead, deferSessions bool,
 ) (string, []any, bool) {
 	cursorRowsSQL, cursorArgs, ok := chCursorUsageRowsSQLForBounds(f, chUsageBoundsForFilter(f))
 	ok = ok && includeCursor
@@ -684,7 +687,7 @@ func chPreparedDailyUsageCTE(
 			"\n\t\tFROM (" + cursorRowsSQL + ") c"
 		sessionArgs = append(sessionArgs, cursorArgs...)
 	}
-	cte, args := chUsageCTEFromRawSource(f, sessionRowsSQL, sessionArgs, true, chPreparedUsageNormSource(), "")
+	cte, args := chUsageCTEFromRawSource(f, sessionRowsSQL, sessionArgs, true, true, deferSessions && !ok, chPreparedUsageNormSource(ok), "")
 	return cte, args, ok
 }
 
@@ -699,9 +702,13 @@ func usageCTEFor(state preparedUsageState, f db.UsageFilter, sessionID string) c
 // usageCTEWith is usageCTEFor that, given a rollup, reads only the rows the
 // rollup does not sum.
 func usageCTEWith(state preparedUsageState, f db.UsageFilter, sessionID string, rollup *chUsageRollupRead) chUsageSource {
+	return usageCTEWithOptions(state, f, sessionID, rollup, false)
+}
+
+func usageCTEWithOptions(state preparedUsageState, f db.UsageFilter, sessionID string, rollup *chUsageRollupRead, deferSessions bool) chUsageSource {
 	if sessionID == "" && state.ready {
-		cte, args := chPreparedUsageCTE(state, f, "", rollup)
-		return chUsageSource{cte: cte, args: args, storedPricesDigest: state.pricingDigest}
+		cte, args := chPreparedUsageCTE(state, f, "", rollup, deferSessions)
+		return chUsageSource{cte: cte, args: args, storedPricesDigest: state.pricingDigest, deferSessions: deferSessions}
 	}
 	cte, args := chUsageCTE(f, sessionID)
 	return chUsageSource{cte: cte, args: args}
@@ -710,13 +717,25 @@ func usageCTEWith(state preparedUsageState, f db.UsageFilter, sessionID string, 
 func (s *Store) dailyUsageCTE(
 	ctx context.Context, state preparedUsageState, f db.UsageFilter, rollup *chUsageRollupRead,
 ) (chUsageSource, error) {
+	return s.dailyUsageCTEWithOptions(ctx, state, f, rollup, false)
+}
+
+func (s *Store) dailyUsageCTEWithOptions(
+	ctx context.Context, state preparedUsageState, f db.UsageFilter, rollup *chUsageRollupRead, deferSessions bool,
+) (chUsageSource, error) {
 	if state.ready {
-		includeCursor, err := s.cursorUsageRowsInBounds(ctx, f)
-		if err != nil {
-			return chUsageSource{}, err
+		var includeCursor bool
+		if rollup != nil && rollup.cursorChecked {
+			includeCursor = rollup.includeCursor
+		} else {
+			var err error
+			includeCursor, err = s.cursorUsageRowsInBounds(ctx, f)
+			if err != nil {
+				return chUsageSource{}, err
+			}
 		}
-		cte, args, cursorRows := chPreparedDailyUsageCTE(state, f, includeCursor, rollup)
-		return chUsageSource{cte: cte, args: args, storedPricesDigest: state.pricingDigest, cursorRows: cursorRows}, nil
+		cte, args, cursorRows := chPreparedDailyUsageCTE(state, f, includeCursor, rollup, deferSessions)
+		return chUsageSource{cte: cte, args: args, storedPricesDigest: state.pricingDigest, cursorRows: cursorRows, deferSessions: deferSessions && !cursorRows}, nil
 	}
 	cte, args := chDailyUsageCTE(f)
 	return chUsageSource{cte: cte, args: args}, nil
@@ -725,12 +744,12 @@ func (s *Store) dailyUsageCTE(
 func chUsageCTE(f db.UsageFilter, sessionID string) (string, []any) {
 	rawSQL, args := chUsageRawSQL(
 		chUsageSnapshotInputFilter(f), sessionID)
-	return chUsageCTEFromRawSource(f, rawSQL, args, true, chUsageStoredNormSource(), sessionID)
+	return chUsageCTEFromRawSource(f, rawSQL, args, true, sessionID == "", false, chUsageStoredNormSource(), sessionID)
 }
 
 func chDailyUsageCTE(f db.UsageFilter) (string, []any) {
 	rawSQL, args := chDailyUsageRawSQL(f)
-	return chUsageCTEFromRawSource(f, rawSQL, args, true, chUsageStoredNormSource(), "")
+	return chUsageCTEFromRawSource(f, rawSQL, args, true, true, false, chUsageStoredNormSource(), "")
 }
 
 func chUsageSnapshotInputFilter(f db.UsageFilter) db.UsageFilter {
@@ -781,6 +800,9 @@ func chClampTokens(expr string) string {
 type chUsageNormSource struct {
 	input, output, cacheCreate, cacheCreate1h, cacheRead, reasoning, web string
 	priceModel, priceKey                                                 string
+	// alreadyNormalized reports that every row (not only message rows) already
+	// carries clamped, normalized token counters in the raw column names.
+	alreadyNormalized bool
 }
 
 // chUsageStoredNormSource normalizes the message rows read from
@@ -802,10 +824,22 @@ func chUsageStoredNormSource() chUsageNormSource {
 
 // chPreparedUsageNormSource reads the counters chPreparedUsageRawSQL exposes
 // under the raw column names; they are already normalized.
-// Prepared rows also carry their price model, price key, and price record;
-// cursor rows, which join the union from their own table, still compute
-// the first two here and are priced by the per-request join.
-func chPreparedUsageNormSource() chUsageNormSource {
+// Prepared rows also carry their price model, price key, and price record.
+// When includeCursor is false, no cursor rows are unioned, so the read selects
+// the stored values directly without emitting the 19-arm price_model CASE or
+// sipHash128 price_key expressions.
+func chPreparedUsageNormSource(includeCursor bool) chUsageNormSource {
+	if !includeCursor {
+		return chUsageNormSource{
+			input: "input_tokens", output: "output_tokens",
+			cacheCreate: "cache_create", cacheCreate1h: "cache_create_1h",
+			cacheRead: "cache_read", reasoning: "reasoning_tokens",
+			web:               "web_search_requests",
+			priceModel:        "stored_price_model",
+			priceKey:          "stored_price_key",
+			alreadyNormalized: true,
+		}
+	}
 	return chUsageNormSource{
 		input: "input_tokens", output: "output_tokens",
 		cacheCreate: "cache_create", cacheCreate1h: "cache_create_1h",
@@ -818,11 +852,13 @@ func chPreparedUsageNormSource() chUsageNormSource {
 
 // chUsageCTEFromRawSource renders the usage CTEs over rawSQL. localize adds
 // usage_localized after usage_normalized; without it the CTEs end at
-// usage_normalized. sessionID names the one session rawSQL is restricted to,
-// or is empty for a read of many sessions.
+// usage_normalized. narrowSessions projects only the live session columns
+// multi-session usage reads need (id, project, agent, machine) with LEFT ANY
+// JOIN. sessionID names the one session rawSQL is restricted to, or is empty
+// for a read of many sessions.
 func chUsageCTEFromRawSource(
 	f db.UsageFilter, rawSQL string, args []any,
-	localize bool, norms chUsageNormSource, sessionID string,
+	localize, narrowSessions, deferSessions bool, norms chUsageNormSource, sessionID string,
 ) (string, []any) {
 	localDateSQL, localDateArg := chUsageLocalDateSQL(f)
 	priceModelSQL := norms.priceModel
@@ -839,43 +875,56 @@ func chUsageCTEFromRawSource(
 	var dedupCTE string
 	var dedupArgs []any
 	if localize {
-		dedupCTE, dedupArgs = chUsageSnapshotDedupCTE(f, sessionID)
+		dedupCTE, dedupArgs = chUsageSnapshotDedupCTE(f, sessionID, narrowSessions, deferSessions)
 	}
-	maxTok := db.MaxPlausibleTokens
+	var normCols string
+	if norms.alreadyNormalized {
+		normCols = `input_tokens AS input_tokens_norm,
+				output_tokens AS output_tokens_norm,
+				cache_create AS cache_create_norm,
+				cache_create_1h AS cache_create_1h_norm,
+				cache_read AS cache_read_norm,
+				reasoning_tokens AS reasoning_tokens_norm,
+				web_search_requests AS web_search_requests_norm,`
+	} else {
+		maxTok := db.MaxPlausibleTokens
+		normCols = fmt.Sprintf(`if(source = 'message', %[2]s,
+					if(source = 'session' OR session_id = '', greatest(input_tokens, 0),
+						least(greatest(input_tokens, 0), %[1]d))) AS input_tokens_norm,
+				if(source = 'message', %[3]s,
+					if(source = 'session' OR session_id = '', greatest(output_tokens, 0),
+						least(greatest(output_tokens, 0), %[1]d))) AS output_tokens_norm,
+				if(source = 'message', %[4]s,
+					if(source = 'session' OR session_id = '', greatest(cache_create, 0),
+						least(greatest(cache_create, 0), %[1]d))) AS cache_create_norm,
+				if(source = 'message', %[5]s, 0) AS cache_create_1h_norm,
+				if(source = 'message', %[6]s,
+					if(source = 'session' OR session_id = '', greatest(cache_read, 0),
+						least(greatest(cache_read, 0), %[1]d))) AS cache_read_norm,
+				if(source = 'message', %[7]s,
+					if(source = 'session' OR session_id = '', greatest(reasoning_tokens, 0),
+						least(greatest(reasoning_tokens, 0), %[1]d))) AS reasoning_tokens_norm,
+				if(source = 'message', %[8]s, 0) AS web_search_requests_norm,`,
+			maxTok,
+			norms.input, norms.output, norms.cacheCreate, norms.cacheCreate1h,
+			norms.cacheRead, norms.reasoning, norms.web,
+		)
+	}
 	query := fmt.Sprintf(`
 		WITH usage_raw AS (
 			%[1]s
 		),
 		usage_normalized AS (
 			SELECT *,
-				if(source = 'message', %[7]s,
-					if(source = 'session' OR session_id = '', greatest(input_tokens, 0),
-						least(greatest(input_tokens, 0), %[4]d))) AS input_tokens_norm,
-				if(source = 'message', %[8]s,
-					if(source = 'session' OR session_id = '', greatest(output_tokens, 0),
-						least(greatest(output_tokens, 0), %[4]d))) AS output_tokens_norm,
-				if(source = 'message', %[9]s,
-					if(source = 'session' OR session_id = '', greatest(cache_create, 0),
-						least(greatest(cache_create, 0), %[4]d))) AS cache_create_norm,
-				if(source = 'message', %[10]s, 0) AS cache_create_1h_norm,
-				if(source = 'message', %[11]s,
-					if(source = 'session' OR session_id = '', greatest(cache_read, 0),
-						least(greatest(cache_read, 0), %[4]d))) AS cache_read_norm,
-				if(source = 'message', %[12]s,
-					if(source = 'session' OR session_id = '', greatest(reasoning_tokens, 0),
-						least(greatest(reasoning_tokens, 0), %[4]d))) AS reasoning_tokens_norm,
-				if(source = 'message', %[14]s, 0) AS web_search_requests_norm,
+				%[7]s
 				`+chUsageDedupGroupSQL+` AS dedup_group,
 				%[2]s AS local_date,
-				%[5]s AS price_model,
-				%[13]s AS price_key
+				%[4]s AS price_model,
+				%[6]s AS price_key
 			FROM usage_raw
 			WHERE %[3]s
-		)%[6]s`, rawSQL, localDateSQL, datePred, maxTok,
-		priceModelSQL, dedupCTE,
-		norms.input, norms.output, norms.cacheCreate, norms.cacheCreate1h,
-		norms.cacheRead, norms.reasoning,
-		norms.priceKey, norms.web,
+		)%[5]s`, rawSQL, localDateSQL, datePred,
+		priceModelSQL, dedupCTE, norms.priceKey, normCols,
 	)
 	args = append(args, localDateArg)
 	args = append(args, dateArgs...)
@@ -912,7 +961,7 @@ func chUsageSessionFilterSQL(f db.UsageFilter, sessionColumn, modelColumn string
 // columns from one read of sessions. Filters apply where the old per-stage
 // form applied them: before deduplication for other rows, and to the
 // credited session after ranking for Claude rows.
-func chUsageSnapshotDedupCTE(f db.UsageFilter, sessionID string) (string, []any) {
+func chUsageSnapshotDedupCTE(f db.UsageFilter, sessionID string, narrowSessions, deferSessions bool) (string, []any) {
 	var args []any
 	rowFilter, rowFilterArgs := chUsageSessionFilterSQL(f, "session_id", "model")
 	inputWhere := ""
@@ -952,11 +1001,116 @@ func chUsageSnapshotDedupCTE(f db.UsageFilter, sessionID string) (string, []any)
 		args = append(args, keptFilterArgs...)
 	}
 	// Attribution credits a row only to a session that has a row in the
-	// read, so a one-session read joins just that session.
+	// read, so a one-session read joins just that session. Multi-session reads
+	// only consume project, agent, and machine from sessions, so projecting
+	// those columns with LEFT ANY JOIN avoids hashing wide session rows.
 	attributedSessions := "sessions"
+	localizedCTE := `
+		usage_localized AS (
+			-- Cursor rows have no session and keep the columns they were read with.
+			SELECT d.* EXCEPT (` + chUsageSessionColumnNames + `),
+				if(a.id = '', d.project, a.project) AS project,
+				if(a.id = '', d.agent, a.agent) AS agent,
+				if(a.id = '', d.machine, a.machine) AS machine,
+				if(a.id = '', d.user_message_count, a.user_message_count) AS user_message_count,
+				if(a.id = '', d.is_automated, a.is_automated) AS is_automated,
+				if(a.id = '', d.display_name, COALESCE(
+					a.display_name, a.session_name, a.first_message, a.project, a.id
+				)) AS display_name,
+				if(a.id = '', d.group_key, a.group_key) AS group_key,
+				if(a.id = '', d.session_name, ifNull(a.session_name, '')) AS session_name,
+				if(a.id = '', d.started_at, a.started_at) AS started_at,
+				if(a.id = '', d.activity_at, COALESCE(a.ended_at, a.started_at, a.created_at)) AS activity_at
+			FROM usage_deduplicated d
+			LEFT JOIN ` + attributedSessions + ` a ON a.id = d.session_id
+		)`
 	if sessionID != "" {
 		attributedSessions = "(SELECT * FROM sessions WHERE id = ?)"
 		args = append(args, sessionID)
+		localizedCTE = strings.Replace(localizedCTE, "LEFT JOIN sessions a", "LEFT JOIN "+attributedSessions+" a", 1)
+	} else if narrowSessions {
+		sessionCols := "id, project, agent"
+		machineExpr := "d.machine"
+		exceptCols := "project, agent"
+		if f.Breakdowns {
+			sessionCols += ", machine"
+			machineExpr = "if(a.id = '', d.machine, a.machine)"
+			exceptCols = "project, agent, machine"
+		}
+		localizedCTE = `
+		usage_localized AS (
+			-- Cursor rows have no session and keep the columns they were read with.
+			SELECT d.* EXCEPT (` + exceptCols + `),
+				if(a.id = '', d.project, a.project) AS project,
+				if(a.id = '', d.agent, a.agent) AS agent`
+		if f.Breakdowns {
+			localizedCTE += `,
+				` + machineExpr + ` AS machine`
+		}
+		localizedCTE += `
+			FROM usage_deduplicated d
+			LEFT ANY JOIN (SELECT ` + sessionCols + ` FROM sessions WHERE deleted_at IS NULL) a ON a.id = d.session_id
+		)`
+	}
+	if narrowSessions {
+		singleInputWhere := ""
+		if rowFilter != "1" {
+			singleInputWhere = `
+			WHERE claude_message_id != '' OR session_id = '' OR (` + rowFilter + `)`
+		}
+		evidenceExcept := ""
+		if f.PairwiseSides {
+			evidenceExcept = ", row_project, group_models, group_projects"
+		}
+		tail := ""
+		if !deferSessions {
+			tail = "," + localizedCTE
+		}
+		return `,
+		usage_ranked AS (
+			SELECT *,
+				claude_message_id != '' AS is_claude,
+				claude_message_id AS rank_message_id,
+				if(is_claude, claude_request_id, '') AS rank_request_id,
+				if(is_claude, '', dedup_group) AS rank_group,
+				argMin(session_id, (
+					ts IS NULL, ifNull(ts, toDateTime64(0, 6, 'UTC')),
+					session_id, COALESCE(message_ordinal, -1)
+				)) OVER usage_partition AS snapshot_attribution_session_id,
+				sum(output_tokens_norm) OVER usage_partition
+					- max(output_tokens_norm) OVER usage_partition
+					AS snapshot_deduplicated_output_tokens,
+				max(web_search_requests_norm) OVER usage_partition
+					AS snapshot_web_search_requests` + evidenceWindows + `,
+				row_number() OVER (
+					PARTITION BY rank_message_id, rank_request_id, rank_group
+					ORDER BY if(is_claude, output_tokens_norm, 0) DESC,
+						if(is_claude, ts, NULL) DESC,
+						if(is_claude, session_id, '') DESC,
+						if(is_claude, COALESCE(message_ordinal, -1), 0) DESC,
+						if(is_claude, NULL, ts) ASC,
+						if(is_claude, '', session_id) ASC,
+						if(is_claude, 0, COALESCE(message_ordinal, -1)) ASC
+				) AS usage_rank
+			FROM ` + inputSource + singleInputWhere + `
+			WINDOW usage_partition AS (
+				PARTITION BY rank_message_id, rank_request_id, rank_group
+			)
+		),
+		usage_deduplicated AS (
+			SELECT * EXCEPT (
+					session_id, web_search_requests_norm,
+					is_claude, rank_message_id, rank_request_id, rank_group,
+					snapshot_attribution_session_id, snapshot_deduplicated_output_tokens,
+					snapshot_web_search_requests, usage_rank` + evidenceExcept + `
+				),
+				if(is_claude, snapshot_attribution_session_id, session_id) AS session_id,
+				if(is_claude, snapshot_web_search_requests, web_search_requests_norm) AS web_search_requests_norm,
+				if(is_claude, snapshot_deduplicated_output_tokens, 0) AS snapshot_deduplicated_output_tokens,
+				toUInt64(1) AS dedup_rank` + evidenceKept + `
+			FROM usage_ranked
+			WHERE usage_rank = 1` + keptWhere + `
+		)` + tail, args
 	}
 	// Claude rows rank by most output, then latest; other rows by earliest.
 	// One ORDER BY serves both: each row's sort keys for the other kind are
@@ -1021,25 +1175,7 @@ func chUsageSnapshotDedupCTE(f db.UsageFilter, sessionID string) (string, []any)
 				AND k.kept_session_id = u.session_id
 				AND isNotDistinctFrom(k.kept_ts, u.ts)
 				AND isNotDistinctFrom(k.kept_ordinal, u.message_ordinal)
-		),
-		usage_localized AS (
-			-- Cursor rows have no session and keep the columns they were read with.
-			SELECT d.* EXCEPT (` + chUsageSessionColumnNames + `),
-				if(a.id = '', d.project, a.project) AS project,
-				if(a.id = '', d.agent, a.agent) AS agent,
-				if(a.id = '', d.machine, a.machine) AS machine,
-				if(a.id = '', d.user_message_count, a.user_message_count) AS user_message_count,
-				if(a.id = '', d.is_automated, a.is_automated) AS is_automated,
-				if(a.id = '', d.display_name, COALESCE(
-					a.display_name, a.session_name, a.first_message, a.project, a.id
-				)) AS display_name,
-				if(a.id = '', d.group_key, a.group_key) AS group_key,
-				if(a.id = '', d.session_name, ifNull(a.session_name, '')) AS session_name,
-				if(a.id = '', d.started_at, a.started_at) AS started_at,
-				if(a.id = '', d.activity_at, COALESCE(a.ended_at, a.started_at, a.created_at)) AS activity_at
-			FROM usage_deduplicated d
-			LEFT JOIN ` + attributedSessions + ` a ON a.id = d.session_id
-		)`, args
+		),` + localizedCTE, args
 }
 
 // chUsageSessionColumnNames lists the session columns usage_raw selects,
@@ -1436,11 +1572,15 @@ func chUsagePricedCTE(source chUsageSource, pricingDigest string) (string, []any
 			columns = append(columns, "p."+column.joined+" AS "+column.joined)
 		}
 	}
+	pricedFrom := "usage_localized"
+	if source.deferSessions {
+		pricedFrom = "usage_deduplicated"
+	}
 	query := `,
 		usage_priced AS (
 			SELECT u.*,` + chUsageBillableSelect + `,
 				` + strings.Join(columns, ",\n\t\t\t\t") + `
-			FROM usage_localized u`
+			FROM ` + pricedFrom + ` u`
 	if stored && !source.cursorRows {
 		return query + `
 		)`, nil
@@ -1527,10 +1667,6 @@ func (s *Store) forEachDailyUsageGroupRow(
 			return nil
 		}
 	}
-	readCtx, err := withUsageDeltaTables(ctx, state)
-	if err != nil {
-		return err
-	}
 	var memo []chDailyUsageGroupRow
 	keep := func(r chDailyUsageGroupRow) error {
 		if !top {
@@ -1538,11 +1674,15 @@ func (s *Store) forEachDailyUsageGroupRow(
 		}
 		return visit(r)
 	}
-	served, err := s.visitRollupDailyUsageGroups(ctx, readCtx, state, f, pricingDigest, customModels, top, keep)
+	served, err := s.visitRollupDailyUsageGroups(ctx, state, f, pricingDigest, customModels, top, keep)
 	if err != nil {
 		return err
 	}
 	if !served {
+		readCtx, err := withUsageDeltaTables(ctx, state)
+		if err != nil {
+			return err
+		}
 		query, args, err := s.dailyUsageGroupSQL(ctx, state, f, pricingDigest, customModels, top, nil)
 		if err != nil {
 			return err
@@ -1569,27 +1709,34 @@ func (s *Store) dailyUsageGroupSQL(
 	ctx context.Context, state preparedUsageState, f db.UsageFilter,
 	pricingDigest string, customModels [][2]string, top bool, rollup *chUsageRollupRead,
 ) (string, []any, error) {
+	evidence := f.PairwiseSides && !top
+	sessionWhere, _ := appendChUsageSessionFilterClauses("s.deleted_at IS NULL", nil, f, "")
+	deferSessions := rollup != nil && !evidence && sessionWhere == "s.deleted_at IS NULL"
 	var source chUsageSource
 	if top {
-		source = usageCTEWith(state, f, "", rollup)
+		source = usageCTEWithOptions(state, f, "", rollup, deferSessions)
 	} else {
 		var err error
-		source, err = s.dailyUsageCTE(ctx, state, f, rollup)
+		source, err = s.dailyUsageCTEWithOptions(ctx, state, f, rollup, deferSessions)
 		if err != nil {
 			return "", nil, err
 		}
 	}
 	cte, args := source.cte, source.args
 	machineSelect := "''"
-	if f.Breakdowns {
+	if f.Breakdowns && !source.deferSessions {
 		machineSelect = "machine"
 	}
 	customPred, customArgs := chUsageCustomPred(customModels)
 	pricedSQL, pricedArgs := chUsagePricedCTE(source, pricingDigest)
 	args = append(args, pricedArgs...)
 	args = append(args, customArgs...)
-	evidence := f.PairwiseSides && !top
 	if rollup != nil {
+		if source.deferSessions {
+			groupsSQL, groupsArgs := chUsageRollupDeferredGroupsSQL(rollup, f, top)
+			return cte + pricedSQL + chUsageClassifiedCTE("''", customPred) + groupsSQL,
+				append(args, groupsArgs...), nil
+		}
 		groupsSQL, groupsArgs := chUsageRollupGroupsSQL(rollup, f, top, evidence)
 		return cte + pricedSQL + chUsageClassifiedCTE(machineSelect, customPred) + groupsSQL,
 			append(args, groupsArgs...), nil
@@ -2681,15 +2828,15 @@ func (s *Store) GetUsageSessionCounts(
 	}
 	counted, ok := s.usageSessionRows.Get(memoSlot, memoVersion)
 	if !ok {
-		readCtx, err := withUsageDeltaTables(ctx, state)
-		if err != nil {
-			return db.UsageSessionCounts{}, err
-		}
-		counted, ok, err = s.rollupUsageSessionRows(ctx, readCtx, state, f)
+		counted, ok, err = s.rollupUsageSessionRows(ctx, state, f)
 		if err != nil {
 			return db.UsageSessionCounts{}, err
 		}
 		if !ok {
+			readCtx, err := withUsageDeltaTables(ctx, state)
+			if err != nil {
+				return db.UsageSessionCounts{}, err
+			}
 			source := usageCTEFor(state, f, "")
 			counted, err = s.scanUsageSessionRows(readCtx, source.cte+`
 			SELECT DISTINCT session_id, project, agent
