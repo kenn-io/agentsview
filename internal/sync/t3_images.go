@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/t3code"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -28,6 +29,8 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 	}
 	dir := filepath.Join(filepath.Dir(e.t3StatePath), "attachments")
 	var ids map[string]bool
+	var saved []db.Message
+	savedLoaded := false
 	looked := false
 	for i := range messages {
 		msg := &messages[i]
@@ -104,28 +107,19 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 			msg.Content = strings.TrimRight(msg.Content, "\n")
 		}
 		if len(removed) < len(candidates) {
-			prior, err := e.historyStore().GetMessages(ctx, session.ID, msg.Ordinal, 1, true)
-			if err == nil && len(prior) == 1 && prior[0].Ordinal == msg.Ordinal && prior[0].Role == string(msg.Role) && !prior[0].IsSystem && prior[0].SourceUUID == msg.SourceUUID && prior[0].Timestamp == timeutil.Format(msg.Timestamp) {
-				text, imageLines := parser.SplitUserImageLines(prior[0].Content)
-				withoutPaths := func(content string) string {
-					var out []string
-					for line := range strings.SplitSeq(content, "\n") {
-						if !t3ImageLine.MatchString(line) {
-							out = append(out, line)
-						}
-					}
-					return strings.TrimRight(strings.Join(out, "\n"), "\n")
+			if !savedLoaded {
+				savedLoaded = true
+				saved, _ = e.historyStore().GetAllMessages(ctx, session.ID)
+			}
+			if prior, text := matchingT3Message(saved, *msg); prior != nil {
+				msg.Content = prior.Content
+				images = nil
+				for _, path := range candidates {
+					removed[path] = true
 				}
-				if strings.Contains(imageLines, "asset://") && withoutPaths(msg.Content) == withoutPaths(text) {
-					msg.Content = prior[0].Content
-					images = nil
-					for _, path := range candidates {
-						removed[path] = true
-					}
-					for line := range strings.SplitSeq(text, "\n") {
-						if match := t3ImageLine.FindStringSubmatch(line); match != nil {
-							delete(removed, match[1])
-						}
+				for line := range strings.SplitSeq(text, "\n") {
+					if match := t3ImageLine.FindStringSubmatch(line); match != nil {
+						delete(removed, match[1])
 					}
 				}
 			}
@@ -143,6 +137,37 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 		msg.ContentLength = len(msg.Content)
 		parser.AddUserImages(msg, images)
 	}
+}
+
+func matchingT3Message(saved []db.Message, msg parser.ParsedMessage) (*db.Message, string) {
+	withoutPaths := func(content string) string {
+		text, _ := parser.SplitUserImageLines(content)
+		var lines []string
+		for line := range strings.SplitSeq(text, "\n") {
+			if !t3ImageLine.MatchString(line) {
+				lines = append(lines, line)
+			}
+		}
+		return strings.TrimRight(strings.Join(lines, "\n"), "\n")
+	}
+	var match *db.Message
+	for i := range saved {
+		prior := &saved[i]
+		if prior.Role != string(msg.Role) || prior.IsSystem || prior.SourceUUID != msg.SourceUUID || prior.Timestamp != timeutil.Format(msg.Timestamp) || withoutPaths(prior.Content) != withoutPaths(msg.Content) {
+			continue
+		}
+		if match != nil {
+			return nil, ""
+		}
+		match = prior
+	}
+	if match != nil {
+		text, imageLines := parser.SplitUserImageLines(match.Content)
+		if strings.Contains(imageLines, "![image](") {
+			return match, text
+		}
+	}
+	return nil, ""
 }
 
 func readT3Image(root *os.Root, name string) (parser.MessageImage, bool) {

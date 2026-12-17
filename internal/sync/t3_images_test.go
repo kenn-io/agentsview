@@ -11,9 +11,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/t3code/t3test"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 func TestT3PromptImages(t *testing.T) {
@@ -137,6 +139,15 @@ func TestT3PromptImages(t *testing.T) {
 	})
 }
 
+func TestT3PromptImagesResyncAmbiguousMatch(t *testing.T) {
+	msg := parser.ParsedMessage{Role: parser.RoleUser, SourceUUID: "same", Content: "Look\n[Attached image \"image.png\" is saved at: /attachments/image.png]"}
+	saved := db.Message{Role: string(parser.RoleUser), SourceUUID: "same", Timestamp: timeutil.Format(msg.Timestamp), Content: "![image](data:image/png;base64,AAEC)\n\nLook"}
+	match, _ := matchingT3Message([]db.Message{saved}, msg)
+	require.NotNil(t, match)
+	match, _ = matchingT3Message([]db.Message{saved, saved}, msg)
+	assert.Nil(t, match)
+}
+
 func TestT3PromptImagesSurviveResync(t *testing.T) {
 	for _, removeState := range []bool{false, true} {
 		t.Run(map[bool]string{false: "attachment removed", true: "state removed"}[removeState], func(t *testing.T) {
@@ -171,6 +182,70 @@ func TestT3PromptImagesSurviveResync(t *testing.T) {
 			require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
 			after := messageContents(t, d, id)
 			assert.Equal(t, before, after)
+		})
+	}
+}
+
+func TestT3PromptImagesResyncRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		inline, shift, failedPublish bool
+	}{
+		{name: "inline transcript and missing state", inline: true},
+		{name: "shifted message", shift: true},
+		{name: "failed asset publication", failedPublish: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
+			home := t.TempDir()
+			state := t3test.Write(t, home, t3test.Row{ThreadID: "thread", Driver: "claudeAgent", NativeID: id, Attachments: []string{"good"}})
+			dir := filepath.Join(filepath.Dir(state), "attachments")
+			require.NoError(t, os.Mkdir(dir, 0o700))
+			encoded := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255})
+			png, err := base64.StdEncoding.DecodeString(encoded)
+			require.NoError(t, err)
+			image := filepath.Join(dir, "good.png")
+			require.NoError(t, os.WriteFile(image, png, 0o600))
+			root := t.TempDir()
+			project := filepath.Join(root, "project")
+			require.NoError(t, os.Mkdir(project, 0o700))
+			path := filepath.Join(project, id+".jsonl")
+			var content any = "Look\n\n[Attached image \"screenshot.png\" is saved at: " + image + "]"
+			if tc.inline {
+				content = []any{map[string]any{"type": "text", "text": content}, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": encoded}}}
+			}
+			body, err := json.Marshal(map[string]any{"type": "user", "uuid": "original", "timestamp": "2026-01-07T12:00:00Z", "message": map[string]any{"content": content}})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, append(body, '\n'), 0o600))
+			d := openTestDB(t)
+			assets := t.TempDir()
+			if tc.failedPublish {
+				assets = filepath.Join(t.TempDir(), "blocked")
+				require.NoError(t, os.WriteFile(assets, []byte("file"), 0o600))
+			}
+			d.SetAssetsDir(assets)
+			engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+			t.Cleanup(engine.Close)
+			engine.t3StatePath = state
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+			before := messageContents(t, d, id)
+			require.Len(t, before, 1)
+			if tc.failedPublish {
+				require.Contains(t, before[0], "data:image/png;base64,")
+			} else {
+				require.Contains(t, before[0], "asset://")
+			}
+			require.NoError(t, os.Remove(image))
+			if tc.inline {
+				require.NoError(t, os.Remove(state))
+			}
+			if tc.shift {
+				prefix := `{"type":"user","uuid":"earlier","timestamp":"2026-01-07T11:59:00Z","message":{"content":"Earlier"}}` + "\n"
+				require.NoError(t, os.WriteFile(path, append([]byte(prefix), append(body, '\n')...), 0o600))
+			}
+			require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
+			after := messageContents(t, d, id)
+			assert.Equal(t, before[0], after[len(after)-1])
 		})
 	}
 }
