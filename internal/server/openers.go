@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -148,21 +149,23 @@ var (
 	openerCacheTTL = 60 * time.Second
 )
 
-var osascriptPath = "/usr/bin/osascript"
+var plutilPath = "/usr/bin/plutil"
 
-func codexDesktopApp() string {
+func codexDesktopApp(dirs []string) string {
 	// This shared lookup is cached and must not depend on one request's lifetime.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := consolewindow.CommandContext(ctx, osascriptPath, "-e", `POSIX path of (path to application id "com.openai.codex")`).Output()
-	if err != nil {
-		return ""
+	for _, dir := range dirs {
+		for _, name := range []string{"ChatGPT.app", "Codex.app"} {
+			app := filepath.Join(dir, name)
+			plist := filepath.Join(app, "Contents", "Info.plist")
+			out, err := consolewindow.CommandContext(ctx, plutilPath, "-extract", "CFBundleIdentifier", "raw", "-o", "-", plist).Output()
+			if err == nil && strings.TrimSpace(string(out)) == "com.openai.codex" {
+				return app
+			}
+		}
 	}
-	app := strings.TrimSpace(string(out))
-	if _, err := os.Stat(app); err != nil {
-		return ""
-	}
-	return app
+	return ""
 }
 
 func detectOpeners() []Opener {
@@ -176,7 +179,11 @@ func detectOpeners() []Opener {
 	result := findOpeners(openerCandidatesFor(runtime.GOOS))
 	// Like Claude Desktop, the session menu opens Codex through a URL link.
 	if runtime.GOOS == "darwin" {
-		if app := codexDesktopApp(); app != "" {
+		dirs := []string{"/Applications"}
+		if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs, filepath.Join(home, "Applications"))
+		}
+		if app := codexDesktopApp(dirs); app != "" {
 			result = append(result, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action", Bin: app})
 		}
 	} else {

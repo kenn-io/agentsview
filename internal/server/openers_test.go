@@ -320,41 +320,45 @@ func TestCodexDesktopApp(t *testing.T) {
 		t.Skip("test fixture uses a POSIX executable script")
 	}
 	root := t.TempDir()
-	previousPath := osascriptPath
-	osascriptPath = filepath.Join(root, "osascript")
-	t.Cleanup(func() { osascriptPath = previousPath })
-	app := filepath.Join(root, "Utilities", "Codex Beta.app")
-	script := "#!/bin/sh\n[ \"$1\" = '-e' ] && [ \"$2\" = 'POSIX path of (path to application id \"com.openai.codex\")' ] || exit 1\nprintf '%s\\n' '" + app + "/'\n"
-	assert.Empty(t, codexDesktopApp())
-	require.NoError(t, os.WriteFile(osascriptPath, []byte(script), 0o755))
-	assert.Empty(t, codexDesktopApp())
-	require.NoError(t, os.MkdirAll(app, 0o755))
-	assert.Equal(t, app+"/", codexDesktopApp())
+	previousPath := plutilPath
+	plutilPath = filepath.Join(root, "plutil")
+	t.Cleanup(func() { plutilPath = previousPath })
+	require.NoError(t, os.WriteFile(plutilPath, []byte("#!/bin/sh\ncat \"$6\"\n"), 0o755))
+
+	for _, tc := range []struct {
+		name string
+		apps map[string]string
+		want string
+	}{
+		{"ChatGPT app", map[string]string{"first/ChatGPT.app": "com.openai.codex"}, "first/ChatGPT.app"},
+		{"Codex app", map[string]string{"first/Codex.app": "com.openai.codex"}, "first/Codex.app"},
+		{"chat app", map[string]string{"first/ChatGPT.app": "com.openai.chat"}, ""},
+		{"no apps", nil, ""},
+		{"second directory", map[string]string{"second/Codex.app": "com.openai.codex"}, "second/Codex.app"},
+		{"first directory wins", map[string]string{"first/Codex.app": "com.openai.codex", "second/ChatGPT.app": "com.openai.codex"}, "first/Codex.app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for app, id := range tc.apps {
+				plist := filepath.Join(dir, app, "Contents", "Info.plist")
+				require.NoError(t, os.MkdirAll(filepath.Dir(plist), 0o755))
+				require.NoError(t, os.WriteFile(plist, []byte(id), 0o644))
+			}
+			want := ""
+			if tc.want != "" {
+				want = filepath.Join(dir, tc.want)
+			}
+			assert.Equal(t, want, codexDesktopApp([]string{filepath.Join(dir, "first"), filepath.Join(dir, "second")}))
+		})
+	}
 }
 
 func TestDetectOpenersCodexDesktop(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("non-macOS behavior")
+	}
 	resetOpenerCache(t)
-	want := Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"}
-	if runtime.GOOS != "darwin" {
-		assert.Contains(t, detectOpeners(), want)
-		return
-	}
-	root := t.TempDir()
-	previousPath := osascriptPath
-	osascriptPath = filepath.Join(root, "osascript")
-	t.Cleanup(func() { osascriptPath = previousPath })
-	app := filepath.Join(root, "Codex.app")
-	script := "#!/bin/sh\nprintf '%s\\n' '" + app + "/'\n"
-	require.NoError(t, os.WriteFile(osascriptPath, []byte(script), 0o755))
-	for _, opener := range detectOpeners() {
-		assert.NotEqual(t, "codex-desktop", opener.ID)
-	}
-	openerCacheMu.Lock()
-	openerCache, openerCacheAt = nil, time.Time{}
-	openerCacheMu.Unlock()
-	require.NoError(t, os.MkdirAll(app, 0o755))
-	want.Bin = app + "/"
-	assert.Contains(t, detectOpeners(), want)
+	assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {

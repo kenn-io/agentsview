@@ -1109,20 +1109,6 @@ test.describe('Message viewer', () => {
   });
 
   test('Codex desktop resume menu', async ({ page }) => {
-    await page.route('**/api/v1/openers', async (route) => {
-      const response = await route.fetch();
-      const body = await response.json();
-      await route.fulfill({
-        response,
-        json: {
-          ...body,
-          openers: [
-            ...(body.openers ?? []).filter((opener: { id: string }) => opener.id !== 'codex-desktop'),
-            { id: 'codex-desktop', name: 'Codex Desktop', kind: 'action', bin: '' },
-          ],
-        },
-      });
-    });
     const response = await page.request.get('/api/v1/sessions?agent=codex&limit=200');
     const session = (await response.json()).sessions.find(
       (session: { id: string }) => !session.id.includes('~')
