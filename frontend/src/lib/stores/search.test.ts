@@ -450,11 +450,7 @@ describe("SearchStore", () => {
           project: "alpha",
           date_from: "2026-07-01",
           date_to: "2026-07-14",
-          ...(mode === "fulltext"
-            ? {}
-            : {
-                timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-              }),
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         }),
         expect.anything(),
       );
@@ -464,6 +460,7 @@ describe("SearchStore", () => {
       const params = request.mock.calls.at(-1)![0];
       expect(params).not.toHaveProperty("date_from");
       expect(params).not.toHaveProperty("date_to");
+      expect(params).not.toHaveProperty("timezone");
       expect(request).toHaveBeenCalledTimes(3);
     },
   );

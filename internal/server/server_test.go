@@ -1976,6 +1976,51 @@ func TestSessionDateFilterUsesRequestedTimezoneAndDefaultsToUTC(t *testing.T) {
 	assertBodyContains(t, w, "invalid timezone: Fake/Zone")
 }
 
+func TestSearchDateRangeUsesRequestedTimezone(t *testing.T) {
+	te := setup(t)
+	te.requireFTS(t)
+	for _, slot := range []struct{ id, minute string }{
+		{"634", "2026-12-02T01:01"},
+		{"633", "2026-12-02T09:01"},
+		{"632", "2026-12-03T01:01"},
+	} {
+		te.seedSession(t, slot.id, "project", 4, func(s *db.Session) {
+			s.StartedAt = new(slot.minute + ":00Z")
+			s.EndedAt = new(slot.minute + ":03Z")
+			s.SessionName = new("maplefield " + slot.id)
+			s.UserMessageCount = 2
+		})
+		te.seedMessages(t, slot.id, 4, func(i int, m *db.Message) {
+			m.Timestamp = fmt.Sprintf("%s:%02dZ", slot.minute, i)
+			if m.Role == "user" {
+				m.Content = "alderfield " + slot.id
+				m.ContentLength = len(m.Content)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, params string
+		want         []string
+	}{
+		{"UTC default", "", []string{"634", "633"}},
+		{"Los Angeles", "&timezone=America%2FLos_Angeles", []string{"633", "632"}},
+		{"Los Angeles recency", "&timezone=America%2FLos_Angeles&sort=recency", []string{"633", "632"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, query := range []string{"alderfield", "maplefield"} {
+				w := te.get(t, "/api/v1/search?q="+query+"&date_from=2026-12-02&date_to=2026-12-02"+tc.params)
+				assertStatus(t, w, http.StatusOK)
+				var ids []string
+				for _, hit := range decode[searchResponse](t, w).Results {
+					ids = append(ids, hit.SessionID)
+				}
+				assert.ElementsMatch(t, tc.want, ids, "query %s", query)
+			}
+		})
+	}
+}
+
 func TestContentSearchDateFilterUsesRequestedTimezone(t *testing.T) {
 	te := setup(t)
 	te.seedSession(t, "search-new-york-previous-day", "my-app", 2, func(s *db.Session) {

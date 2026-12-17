@@ -312,9 +312,14 @@ export class SearchStore {
     // start date when the earliest archived session is unknown.
     const range =
       this.range.mode === "relative" && this.range.days === 0 ? null : resolveRange(this.range);
-    const dates = range ? { date_from: range.from, date_to: range.to } : {};
-
     try {
+      const dates = range
+        ? {
+            date_from: range.from,
+            date_to: range.to,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          }
+        : {};
       let results: PaletteSearchResult[];
       if (mode === "fulltext") {
         const params = {
@@ -336,7 +341,6 @@ export class SearchStore {
             include_one_shot: true,
             include_automated: mode === "semantic" || this.includeAutomated,
             ...dates,
-            ...(range ? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}),
           },
           {
             signal,

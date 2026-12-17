@@ -103,10 +103,12 @@ func TestSearchDateRangeHTTPTransport(t *testing.T) {
 	client := servicehttp.NewHTTPBackend(httpServer.URL, "", true, "")
 	_, err := client.Search(t.Context(), service.SearchRequest{
 		Query: "hello", DateFrom: "2024-06-01", DateTo: "2024-06-02",
+		Timezone: "America/Los_Angeles",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "2024-06-01", spy.filter.DateFrom)
 	assert.Equal(t, "2024-06-02", spy.filter.DateTo)
+	assert.Equal(t, "America/Los_Angeles", spy.filter.Timezone)
 }
 
 func TestSearchRejectsInvalidDateRange(t *testing.T) {
@@ -122,6 +124,8 @@ func TestSearchRejectsInvalidDateRange(t *testing.T) {
 		{"reversed", "date_from=2024-06-03&date_to=2024-06-01", "date_from must not be after date_to"},
 		{"malformed from", "date_from=not-a-date", "date"},
 		{"malformed to", "date_to=2024-02-30", "date"},
+		{"unknown timezone", "timezone=Fake%2FZone", "invalid timezone: Fake/Zone"},
+		{"server timezone", "timezone=Local", "invalid timezone: Local"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
