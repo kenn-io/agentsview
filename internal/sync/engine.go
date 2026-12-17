@@ -12746,6 +12746,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		// dependent write succeeds below. For incremental updates
 		// (writeIncremental), messages are written first since the session
 		// already exists.
+		priorCheckpoint := e.readSessionCheckpoint(ctx, s.ID)
 		revivingSourceMissing, err := e.upsertSessionPendingContentForWrite(ctx, pw, s)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -12830,6 +12831,13 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				"write messages for %s: %v",
 				s.ID, werr,
 			)
+			// The session upsert already advanced the sync checkpoint
+			// (next_ordinal/file_size/file_mtime/message_count) before the
+			// message write failed. Restore the pre-write checkpoint so a
+			// retry re-attempts the same bytes instead of skipping them,
+			// and so the published session state does not claim messages
+			// that were never persisted.
+			e.restoreSessionCheckpoint(ctx, s.ID, priorCheckpoint)
 			e.markStaleFailedMemberWrite(ctx, pw)
 			outcome.failedSessions++
 			continue
