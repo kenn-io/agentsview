@@ -884,7 +884,7 @@ func compareSyncedPrefix(
 			return nil, false
 		}
 		replaceText := db.CompletesStoredText(a.Content, b)
-		if !replaceText && (a.Content != b.Content || a.ContentLength != b.ContentLength) {
+		if !replaceText && (sync || !db.RestoresImages(b.Content, a.Content)) && (a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false
 		}
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {

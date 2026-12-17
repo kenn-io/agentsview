@@ -2693,6 +2693,51 @@ func TestChatGPTSyncDoesNotRestoreRecapOverFreshAnswer(t *testing.T) {
 	}
 }
 
+func TestImportChatGPTKeepToDropPromptImageReimport(t *testing.T) {
+	for _, grow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("grow=%t", grow), func(t *testing.T) {
+			d := testDB(t)
+			d.SetToolResultImages(config.ToolResultImagesKeep)
+			dir := t.TempDir()
+			assetsDir := filepath.Join(t.TempDir(), "assets")
+			path := filepath.Join(dir, "conversations-000.json")
+			withImage := func(conv string) string {
+				return strings.Replace(conv, `"content":{"content_type":"text","parts":["Hello"]}`, `"content":{"content_type":"multimodal_text","parts":["Hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_0000000000000000000000000000abcd"}]}`, 1)
+			}
+			require.NoError(t, os.WriteFile(path, []byte(withImage(testChatGPTConv)), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "file_0000000000000000000000000000abcd.dat"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+			stats, err := ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, stats.Imported)
+			before, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+			require.NoError(t, err)
+			require.Len(t, before, 1)
+			require.Contains(t, before[0].Content, "asset://")
+			d.SetToolResultImages(config.ToolResultImagesDrop)
+			if grow {
+				require.NoError(t, os.WriteFile(path, []byte(withImage(testChatGPTConvWithAppend())), 0o644))
+			}
+			stats, err = ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+			require.NoError(t, err)
+			require.Empty(t, stats.Refusals)
+			if grow {
+				assert.Equal(t, 1, stats.Updated)
+			} else {
+				assert.Equal(t, 1, stats.Skipped)
+			}
+			after, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+			require.NoError(t, err)
+			if grow {
+				require.Len(t, after, 2)
+				assert.Contains(t, after[1].Content, "A newly appended answer")
+			} else {
+				require.Len(t, after, 1)
+			}
+			assert.Equal(t, before[0], after[0])
+		})
+	}
+}
+
 func TestImportChatGPTDropPromptImageOnReimport(t *testing.T) {
 	d := testDB(t)
 	d.SetToolResultImages(config.ToolResultImagesDrop)
