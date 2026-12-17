@@ -424,3 +424,71 @@ mark {
     opacity: 0.55;
   }
 }
+
+/* Diff code fences. Global because fences inside rendered Markdown are
+   injected HTML. Colors mix with currentColor so text stays readable on both
+   the dark message fence and lighter tool-output blocks. */
+/* A line block would size tabs and line height by the code's font, which on
+   phones differs from the fence's. Pass the fence's own measures down. */
+@property --fence-line-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+:is(.code-content, .markdown pre):has(.fence-diff-line) {
+  tab-size: 8ch;
+  --fence-line-height: 1lh;
+}
+
+.markdown .fence-diff-line {
+  line-height: var(--fence-line-height);
+}
+
+.fence-diff-line {
+  display: block;
+  /* The wash reaches past the text without moving it, and covers a space
+     left hanging where a long line wraps. */
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+
+/* Light theme keeps these fences dark. Its deeper accents take less of the
+   text color, leaving room for changed words to stand out from their line. */
+:root:not(.dark) :is(.code-content, .markdown pre) {
+  --fence-diff-text: 30%;
+  --fence-diff-wash: 18%;
+  --fence-diff-word-wash: 36%;
+}
+
+.fence-diff-meta {
+  color: color-mix(in srgb, currentColor 60%, transparent);
+}
+
+.fence-diff-del {
+  color: color-mix(in srgb, var(--accent-red) var(--fence-diff-text, 40%), currentColor);
+  background: color-mix(in srgb, var(--accent-red) var(--fence-diff-wash, 14%), transparent);
+}
+
+.fence-diff-add {
+  color: color-mix(in srgb, var(--accent-green) var(--fence-diff-text, 40%), currentColor);
+  background: color-mix(in srgb, var(--accent-green) var(--fence-diff-wash, 14%), transparent);
+}
+
+.fence-diff-word-del {
+  background: color-mix(in srgb, var(--accent-red) var(--fence-diff-word-wash, 30%), transparent);
+}
+
+.fence-diff-word-add {
+  background: color-mix(in srgb, var(--accent-green) var(--fence-diff-word-wash, 30%), transparent);
+}
+
+/* Formatted tool output renders fences on the light page, where the tinted
+   text is too faint over the stronger word wash. */
+:root:not(.dark) .formatted-output :is(.fence-diff-word-del, .fence-diff-word-add) {
+  color: var(--text-primary);
+}
+
+:root:not(.dark) .formatted-output .fence-diff-meta {
+  color: var(--text-secondary);
+}

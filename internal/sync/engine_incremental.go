@@ -499,12 +499,20 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{fullParseReason: "cwd filter"}, false
 	}
 
-	// Existing rows from an older parser lack new metadata
-	// columns. Force a full parse so the rewrite picks them
-	// up rather than appending new rows on top of stale ones.
+	// Existing rows from an older parser (or preserved after a truncated
+	// rewrite) cannot safely append from the stored offset. Force a full
+	// replacing parse so the rewrite replaces stale rows rather than appending
+	// on top of them.
 	if e.db.GetSessionDataVersion(ctx, inc.ID) <
 		db.CurrentDataVersion() {
-		return processResult{fullParseReason: "parser upgrade"}, false
+		return processResult{forceReplace: true, fullParseReason: "parser upgrade"}, false
+	}
+
+	// A stored truncated full parse recorded the raw file size including its
+	// unfinished final line. Appending from that offset would start mid-line
+	// and skip the completed record, so force a full replacing parse.
+	if inc.IsTruncated {
+		return processResult{forceReplace: true, fullParseReason: "stored session truncated"}, false
 	}
 
 	currentSize := info.Size()

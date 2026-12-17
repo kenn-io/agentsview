@@ -642,7 +642,7 @@
   "shared_no_sessions_in_range": "No sessions in range",
   "shared_none": "None",
   "shared_other": "Other",
-  "shared_no_branch": "(no branch)",
+  "shared_no_branch": "(unknown branch)",
   "shared_unknown": "unknown",
   "analytics_refresh": "Refresh analytics",
   "analytics_export_csv": "Export CSV",
@@ -3232,6 +3232,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "Skipped (over review budget): {count}",
   "friction_clean_title": "No friction found",
   "friction_clean_hint": [
     {

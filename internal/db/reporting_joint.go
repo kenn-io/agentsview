@@ -3,6 +3,7 @@ package db
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
@@ -50,8 +51,8 @@ func scopeJointReporting(
 }
 
 type reportingCellKey struct {
-	bucket                               string
-	projectKey, agent, model, automation string
+	bucket                                        string
+	projectKey, agent, model, automation, session string
 }
 
 type reportingCellState struct {
@@ -64,6 +65,7 @@ func jointReportingHour(
 	sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry,
 	references map[string]export.ProjectReference,
 	projectKeys []string,
+	startedHere func(id string) bool, bySession bool,
 ) (*export.ReportingJoint, error) {
 	states := make(map[reportingCellKey]*reportingCellState)
 	contributors := make(map[string]bool)
@@ -72,23 +74,27 @@ func jointReportingHour(
 			contributors[session.SessionID] = true
 		}
 	}
-	cellFor := func(bucket time.Time, project, projectKey, agent, model, automation string) *reportingCellState {
+	cellFor := func(bucket time.Time, project, projectKey, agent, model, automation, sessionID string) *reportingCellState {
 		if model == "" {
 			model = "unknown"
 		}
 		if agent == "" {
 			agent = "unknown"
 		}
+		if !bySession {
+			sessionID = ""
+		}
+		sessionID, _, _ = strings.Cut(sessionID, "\x00")
 		key := reportingCellKey{
 			bucket.UTC().Format(time.RFC3339),
-			projectKey, agent, model, automation,
+			projectKey, agent, model, automation, sessionID,
 		}
 		state := states[key]
 		label := export.SafeProjectDisplayLabel(project)
 		if state == nil {
 			state = &reportingCellState{cell: export.ReportingCell{
 				BucketStart: key.bucket, Project: label, ProjectKey: key.projectKey,
-				Agent: agent, Model: model, Automation: automation,
+				Agent: agent, Model: model, Automation: automation, SessionID: sessionID,
 			}}
 			states[key] = state
 		} else if label < state.cell.Project {
@@ -97,7 +103,7 @@ func jointReportingHour(
 		return state
 	}
 	for _, cell := range activityCells {
-		state := cellFor(cell.BucketStart, cell.Project, cell.ProjectKey, cell.Agent, cell.Model, cell.Category)
+		state := cellFor(cell.BucketStart, cell.Project, cell.ProjectKey, cell.Agent, cell.Model, cell.Category, cell.SessionID)
 		state.cell.AgentMinutes += cell.AgentMinutes
 		state.cell.MaxAgents = cell.MaxAgents
 	}
@@ -118,7 +124,7 @@ func jointReportingHour(
 				agent = session.Agent
 			}
 		}
-		state := cellFor(at.UTC().Truncate(bucket), session.Project, projectKey, agent, row.Model, automation)
+		state := cellFor(at.UTC().Truncate(bucket), session.Project, projectKey, agent, row.Model, automation, row.SessionID)
 		if err := state.usage.add(row); err != nil {
 			return nil, fmt.Errorf("sum joint cell usage: %w", err)
 		}
@@ -142,7 +148,7 @@ func jointReportingHour(
 	keys := slices.Clone(projectKeys)
 	slices.Sort(keys)
 	joint := &export.ReportingJoint{ProjectKeys: slices.Compact(keys), Cells: make([]export.ReportingCell, 0, len(states))}
-	joint.Projects = reportingProjectEvidence(contributors, sessions, projects, references)
+	joint.Projects = reportingProjectEvidence(contributors, sessions, projects, references, startedHere)
 	for _, state := range states {
 		state.cell.Usage = export.ReportingUsageTotals{
 			InputTokens: state.usage.inputTokens, OutputTokens: state.usage.outputTokens,

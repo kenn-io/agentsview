@@ -46,6 +46,9 @@ cleanup() {
     run="${profile#"$work"/job/}"
     cp "$profile" "$output/logs/${run%%/*}-sync-cpu.pprof" || true
   done
+  if [[ -d "$work/job/logs/diffs" ]]; then
+    cp -R "$work/job/logs/diffs" "$output/logs/diffs" || true
+  fi
   if [[ -f "$work/job/trace.json" ]]; then
     cp "$work/job/trace.json" "$output/logs/trace.json"
   elif [[ -f "$work/spans.tsv" ]]; then
@@ -84,7 +87,6 @@ t=$(now)
 prepared_sha256="$(python3 "$script_dir/prepare.py" prepare \
   --source "$repo_root" \
   --revision "$revision" \
-  --version "$(git -C "$repo_root" describe --tags --always)" \
   --build-date "$build_date" \
   --static-assets-revision "$static_assets_revision" \
   --builder-image "$(cat "$work/builder.id")" \

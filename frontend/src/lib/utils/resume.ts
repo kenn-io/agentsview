@@ -23,7 +23,7 @@ RESUME_AGENTS["traex"] = (id) => `traex resume ${shellQuote(codexThreadId(id))}`
 RESUME_AGENTS["augure-code"] = (id) => `augure resume ${shellQuote(codexThreadId(id))}`;
 // Open Interpreter installs its Codex fork as the `interpreter` command.
 RESUME_AGENTS["open-interpreter"] = (id) => `interpreter resume ${shellQuote(codexThreadId(id))}`;
-RESUME_AGENTS["copilot"] = (id) => `copilot --resume=${shellQuote(id)}`;
+RESUME_AGENTS["copilot"] = (id) => `copilot --resume=${shellQuote(id.split(":subagent:")[0]!)}`;
 RESUME_AGENTS["cursor"] = (id) => `cursor agent --resume ${shellQuote(id)}`;
 RESUME_AGENTS["gemini"] = (id) => `gemini --resume ${shellQuote(id)}`;
 RESUME_AGENTS["opencode"] = (id) => `opencode --session ${shellQuote(id)}`;

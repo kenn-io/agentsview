@@ -120,7 +120,7 @@ usage, cost comparisons, and offline guide search. Run
 [`agentsview agent setup`](/docs/commands/#agentsview-agent-setup) to install
 conversation search skills and register the MCP server for Claude Code and
 Codex, or install AgentsView Memory from the Claude Code plugin marketplace. See
-[memory setup](/docs/mcp/#focused-memory-profile). Run
+[memory setup](/docs/mcp/#choose-an-installation-route). Run
 [`agentsview why`](/docs/commands/#agentsview-why) to find the session and
 prompt behind a line of code.
 

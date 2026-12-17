@@ -42,12 +42,22 @@ func BenchmarkSidebarSessionIndexRoots(b *testing.B) {
 					if children {
 						wantSessions *= 2
 					}
-					b.ReportAllocs()
-					b.ResetTimer()
-					for range b.N {
-						index, err := d.GetSidebarSessionIndex(b.Context(), filter)
-						require.NoError(b, err)
-						require.Len(b, index.Sessions, wantSessions)
+					first, err := d.GetSidebarSessionIndex(b.Context(), filter)
+					require.NoError(b, err)
+					for _, page := range []struct{ name, cursor string }{{"first", ""}, {"second", first.NextCursor}} {
+						if page.name == "second" && page.cursor == "" {
+							continue
+						}
+						b.Run(page.name, func(b *testing.B) {
+							filter.Cursor = page.cursor
+							b.ReportAllocs()
+							b.ResetTimer()
+							for range b.N {
+								index, err := d.GetSidebarSessionIndex(b.Context(), filter)
+								require.NoError(b, err)
+								require.Len(b, index.Sessions, wantSessions)
+							}
+						})
 					}
 				})
 			}
@@ -71,7 +81,7 @@ func BenchmarkSidebarRecentRootsDeepChain(b *testing.B) {
 			predicates := buildSidebarPredicates(f)
 			b.ResetTimer()
 			for range b.N {
-				roots, err := d.sidebarFirstRootPage(b.Context(), f, predicates, depth+1)
+				roots, err := d.sidebarFirstRootPage(b.Context(), f, SessionCursor{}, predicates, depth+1)
 				require.NoError(b, err)
 				require.Len(b, roots, 1)
 			}

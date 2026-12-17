@@ -1494,6 +1494,96 @@ func TestGetChildSessions(t *testing.T) {
 	})
 }
 
+func TestGetChildSessionsForUsage(t *testing.T) {
+	d := testDB(t)
+
+	for _, id := range []string{"p1", "p2", "p3", "leaf"} {
+		insertSession(t, d, id, "proj", func(s *Session) {
+			s.StartedAt = new("2024-06-01T10:00:00Z")
+		})
+	}
+	insertSession(t, d, "p1-b", "proj", func(s *Session) {
+		s.ParentSessionID = new("p1")
+		s.RelationshipType = "subagent"
+		s.Agent = "codex"
+		s.UserMessageCount = 4
+		s.TotalOutputTokens = 320
+		s.PeakContextTokens = 1200
+		s.HasTotalOutputTokens = true
+		s.HasPeakContextTokens = true
+		s.StartedAt = new("2024-06-01T10:10:00Z")
+	})
+	insertSession(t, d, "p1-a", "proj", func(s *Session) {
+		s.ParentSessionID = new("p1")
+		s.RelationshipType = "fork"
+		s.Agent = "claude"
+		s.UserMessageCount = 2
+		s.StartedAt = new("2024-06-01T10:05:00Z")
+	})
+	insertSession(t, d, "p1-deleted", "proj", func(s *Session) {
+		s.ParentSessionID = new("p1")
+		s.RelationshipType = "subagent"
+		s.StartedAt = new("2024-06-01T10:06:00Z")
+	})
+	requireNoError(t, d.SoftDeleteSession(t.Context(), "p1-deleted"), "SoftDeleteSession")
+
+	// Tie-break same timestamp by id ASC and handle NULL started_at via created_at.
+	insertSession(t, d, "p2-z", "proj", func(s *Session) {
+		s.ParentSessionID = new("p2")
+		s.RelationshipType = "subagent"
+		s.StartedAt = new("2024-06-01T10:05:00Z")
+	})
+	insertSession(t, d, "p2-a", "proj", func(s *Session) {
+		s.ParentSessionID = new("p2")
+		s.RelationshipType = "subagent"
+		s.StartedAt = new("2024-06-01T10:05:00Z")
+	})
+	insertSession(t, d, "p3-only", "proj", func(s *Session) {
+		s.ParentSessionID = new("p3")
+		s.RelationshipType = "continuation"
+		s.StartedAt = new("2024-06-01T10:01:00Z")
+	})
+
+	// Force multi-chunk execution with a small batch size.
+	prevBatch := childUsageBatchSize
+	childUsageBatchSize = 2
+	t.Cleanup(func() { childUsageBatchSize = prevBatch })
+
+	got, err := d.GetChildSessionsForUsage(
+		t.Context(), []string{"p1", "p2", "p1", "leaf", "p3", "missing", ""},
+	)
+	requireNoError(t, err, "GetChildSessionsForUsage")
+
+	require.Len(t, got["p1"], 2)
+	assert.Equal(t, "p1-a", got["p1"][0].ID)
+	assert.Equal(t, "fork", got["p1"][0].RelationshipType)
+	assert.Equal(t, UsageDescendant{
+		ID:                   "p1-b",
+		ParentSessionID:      "p1",
+		RelationshipType:     "subagent",
+		Agent:                "codex",
+		UserMessageCount:     4,
+		TotalOutputTokens:    320,
+		PeakContextTokens:    1200,
+		HasTotalOutputTokens: true,
+		HasPeakContextTokens: true,
+	}, got["p1"][1])
+
+	require.Len(t, got["p2"], 2)
+	assert.Equal(t, []string{"p2-a", "p2-z"}, []string{got["p2"][0].ID, got["p2"][1].ID})
+	require.Len(t, got["p3"], 1)
+	assert.Equal(t, "p3-only", got["p3"][0].ID)
+	assert.Empty(t, got["leaf"])
+	assert.Empty(t, got["missing"])
+
+	empty, err := d.GetChildSessionsForUsage(t.Context(), nil)
+	requireNoError(t, err, "GetChildSessionsForUsage empty")
+	assert.Empty(t, empty)
+
+	_, err = d.GetChildSessionsForUsage(canceledCtx(), []string{"p1"})
+	requireCanceledErr(t, err)
+}
+
 func TestListSessions(t *testing.T) {
 	d := testDB(t)
 
@@ -6399,6 +6489,11 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		SELECT id, session_id, 'Edit', 'Edit',
 			'tu_fp1', '{"file_path":"/repo/main.go"}', '/repo/main.go', 0
 		FROM messages
+		WHERE session_id = 'file-call' AND ordinal = 1
+		UNION ALL
+		SELECT id, session_id, 'list_directory', 'Read',
+			'tu_fp2', '{"dir_path":"src"}', NULL, NULL
+		FROM messages
 		WHERE session_id = 'file-call' AND ordinal = 1`)
 	require.NoError(t, err, "insert file path tool_call")
 	require.NoError(t, srcDB.Close(), "Close src")
@@ -6500,11 +6595,18 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 		var ci int
 		require.NoError(t, dstDB.getReader().QueryRow(ctx, `
 			SELECT file_path, call_index FROM tool_calls
-			WHERE session_id = 'file-call'`,
+			WHERE session_id = 'file-call' AND tool_use_id = 'tu_fp1'`,
 		).Scan(&fp, &ci))
 		assert.True(t, fp.Valid, "file_path should be non-NULL after copy")
 		assert.Equal(t, "/repo/main.go", fp.String, "file_path value")
 		assert.Equal(t, 0, ci, "call_index value")
+
+		require.NoError(t, dstDB.getReader().QueryRow(ctx, `
+			SELECT file_path, call_index FROM tool_calls
+			WHERE session_id = 'file-call' AND tool_use_id = 'tu_fp2'`,
+		).Scan(&fp, &ci))
+		assert.Equal(t, "src", fp.String)
+		assert.Equal(t, 1, ci, "missing index follows the first call in the message")
 	})
 }
 
@@ -10038,6 +10140,102 @@ func clearToolCallFieldBackfillSentinel(t *testing.T, d *DB) {
 	_, err := d.getWriter().Exec(t.Context(),
 		`DELETE FROM stats WHERE key = ?`, toolCallFieldBackfillStatsKey)
 	require.NoError(t, err, "clear tool_call backfill sentinel")
+}
+
+func TestBackfillToolCallReadFilePaths(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	path := d.Path()
+	seedSessionWithMessage(t, d, "archive")
+	seedSessionWithMessage(t, d, "unchanged")
+	cases := []struct {
+		category             string
+		input, initial, want any
+	}{
+		{"Read", `{"dir_path":"src"}`, nil, "src"},
+		{"Read", `{"dir_path":"lib"}`, "", "lib"},
+		{"Read", `{"dir_path":"d","file":"f","filePath":"c","path":"p","file_path":"a"}`, nil, "a"},
+		{"Read", `{"file_path":"","path":"p","filePath":"c","file":"f","dir_path":"d"}`, nil, "p"},
+		{"Read", `{"path":true,"filePath":"c","file":"f","dir_path":"d"}`, nil, "c"},
+		{"Read", `{"filePath":42,"file":"f","dir_path":"d"}`, nil, "f"},
+		{"Read", `{"file_path":{},"path":[],"filePath":null,"file":"","dir_path":"d"}`, nil, "d"},
+		{"Read", `{"dir_path":"src"}`, "existing", "existing"},
+		{"Write", `{"dir_path":"src"}`, nil, nil},
+		{"Read", `{"dir_path":"src"`, nil, nil},
+		{"Read", `[{"dir_path":"src"}]`, nil, nil},
+		{"Read", `"src"`, "", ""},
+		{"Read", `{"dir_path":false}`, nil, nil},
+		{"Read", `{"dir_path":""}`, nil, nil},
+		{"Read", `{}`, "", ""},
+		{"Read", nil, nil, nil},
+	}
+	w := d.getWriter()
+	for i, tc := range cases {
+		session := "archive"
+		if tc.initial == tc.want {
+			session = "unchanged"
+		}
+		_, err := w.Exec(ctx, `INSERT INTO tool_calls
+			(message_id, session_id, tool_name, category, input_json, file_path, call_index)
+			SELECT id, session_id, 'list_directory', ?, ?, ?, ? FROM messages WHERE session_id = ?`,
+			tc.category, tc.input, tc.initial, i, session)
+		require.NoError(t, err)
+	}
+	const modified = "2099-01-01T00:00:00.000Z"
+	const watermark = "2099-01-01T00:00:00.999Z"
+	_, err := w.Exec(ctx, `UPDATE sessions SET local_modified_at = ?`, modified)
+	require.NoError(t, err)
+	_, err = w.Exec(ctx, `UPDATE sessions SET sync_marker = ?`, watermark)
+	require.NoError(t, err)
+	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
+	require.NoError(t, err)
+	checkMarker := func(d *DB, key string) {
+		t.Helper()
+		var value int
+		require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, key).Scan(&value))
+		require.Equal(t, 1, value)
+	}
+	checkMarker(d, toolCallFieldBackfillStatsKey)
+	reopen := func(d *DB) *DB {
+		t.Helper()
+		require.NoError(t, d.Close())
+		next, err := Open(ctx, path)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, next.Close()) })
+		return next
+	}
+	d = reopen(d)
+	checkMarker(d, toolCallReadFilePathBackfillStatsKey)
+	for _, id := range []string{"archive", "unchanged"} {
+		var local, marker string
+		require.NoError(t, d.getReader().QueryRowContext(ctx,
+			`SELECT local_modified_at, sync_marker FROM sessions WHERE id = ?`, id).Scan(&local, &marker))
+		if id == "archive" {
+			assert.Greater(t, local, modified)
+			assert.Greater(t, marker, watermark)
+		} else {
+			assert.Equal(t, modified, local)
+			assert.Equal(t, watermark, marker)
+		}
+	}
+	selected, err := d.ListSessionsForMirrorWindow(ctx, "2099-01-01T00:00:01.000Z", nil, nil)
+	require.NoError(t, err)
+	require.Len(t, selected, 1)
+	assert.Equal(t, "archive", selected[0].ID)
+	for i, tc := range cases {
+		var got any
+		require.NoError(t, d.getReader().QueryRowContext(ctx,
+			`SELECT file_path FROM tool_calls WHERE call_index = ?`, i).Scan(&got))
+		assert.Equal(t, tc.want, got, "case %d", i)
+	}
+	// A newly missing path would be repaired if the next Open reran the scan.
+	_, err = d.getWriter().Exec(ctx, `UPDATE tool_calls SET file_path = NULL WHERE call_index = 0`)
+	require.NoError(t, err)
+	d = reopen(d)
+	var missing bool
+	require.NoError(t, d.getReader().QueryRowContext(ctx,
+		`SELECT file_path IS NULL FROM tool_calls WHERE call_index = 0`).Scan(&missing))
+	assert.True(t, missing)
 }
 
 func TestBackfillToolCallFields(t *testing.T) {

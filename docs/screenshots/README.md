@@ -53,7 +53,6 @@ asset objects:
 python3 docs/screenshots/prepare.py prepare \
   --source /managed/source/agentsview \
   --revision "$APPLICATION_REVISION" \
-  --version "$APPLICATION_VERSION" \
   --build-date "$BUILD_DATE" \
   --static-assets-revision "$STATIC_ASSETS_REVISION" \
   --builder-image "$BUILDER_IMAGE" \
@@ -62,7 +61,9 @@ python3 docs/screenshots/prepare.py prepare \
 ```
 
 Use full Git commit IDs, an explicit UTC build date, and image references of the
-form `sha256:...` or `registry/image@sha256:...`. `AGENTSVIEW_SRC` supplies the
+form `sha256:...` or `registry/image@sha256:...`. Screenshot builds keep the
+application's default version and commit, `dev` and `unknown`, so the status bar
+and About dialog look the same at every commit. `AGENTSVIEW_SRC` supplies the
 application checkout when `--source` is omitted. Documentation comes from the
 application revision; the preparation-tool checkout is recorded separately.
 Capture jobs pin their own script revision, so a capture-only change can reuse
@@ -131,10 +132,10 @@ failure in one stops the other. Each run:
    dates and identities are fixed. Both asset refs exist locally; no hydrator
    fetch is required. Missing documentation tools fail the attempt.
 
-Preview publication and hydration use the pinned capture revision's tools and
-screenshot inventory. Documentation content and its dependencies come from the
-prepared application revision, so adding a capture does not require preparing
-the same application again.
+The capture revision supplies the screenshot publisher and inventory. The
+prepared application supplies the docs and the script that checks its static
+assets. That script reads the capture inventory, so adding a screenshot does not
+require preparing the same application again.
 
 `receipt.json` identifies the inputs and both results. Its `publication_assets`
 and `preview` fields locate the final images and assembled website. The receipt

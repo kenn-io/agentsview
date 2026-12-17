@@ -242,27 +242,27 @@ func printHealthList(w io.Writer, sessions []db.Session) {
 		fmt.Fprintf(tw,
 			"%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
 			shortDate(sessionDisplayTime(s)),
-			truncate(s.Agent, 10),
+			truncate(sanitizeTerminal(s.Agent), 10),
 			gradeCell(s.HealthGrade),
 			outcomeCell(s.Outcome),
 			s.MessageCount,
 			s.FinalFailureStreak,
-			truncate(s.Project, 30),
-			shortID(s.ID),
+			truncate(sanitizeTerminal(s.Project), 30),
+			shortID(sanitizeTerminal(s.ID)),
 		)
 	}
 	_ = tw.Flush()
 }
 
 func printHealthDetail(w io.Writer, s db.Session) {
-	fmt.Fprintf(w, "Session:  %s\n", s.ID)
-	fmt.Fprintf(w, "Project:  %s\n", nonEmpty(s.Project, "(none)"))
-	fmt.Fprintf(w, "Agent:    %s\n", nonEmpty(s.Agent, "(unknown)"))
+	fmt.Fprintf(w, "Session:  %s\n", sanitizeTerminal(s.ID))
+	fmt.Fprintf(w, "Project:  %s\n", nonEmpty(sanitizeTerminal(s.Project), "(none)"))
+	fmt.Fprintf(w, "Agent:    %s\n", nonEmpty(sanitizeTerminal(s.Agent), "(unknown)"))
 	if s.GitBranch != "" {
-		fmt.Fprintf(w, "Branch:   %s\n", s.GitBranch)
+		fmt.Fprintf(w, "Branch:   %s\n", sanitizeTerminal(s.GitBranch))
 	}
 	if s.Cwd != "" {
-		fmt.Fprintf(w, "Cwd:      %s\n", s.Cwd)
+		fmt.Fprintf(w, "Cwd:      %s\n", sanitizeTerminal(s.Cwd))
 	}
 	fmt.Fprintf(w, "Started:  %s\n", longDate(strDeref(s.StartedAt)))
 	fmt.Fprintf(w, "Ended:    %s\n", longDate(strDeref(s.EndedAt)))

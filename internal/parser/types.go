@@ -893,13 +893,17 @@ var Registry = []AgentDef{
 		RemoteSyncExcluded: true,
 	},
 	{
-		Type:        AgentGrok,
-		DisplayName: "Grok",
-		EnvVar:      "GROK_DIR",
-		ConfigKey:   "grok_dirs",
-		DefaultDirs: []string{".grok/sessions"},
-		IDPrefix:    "grok:",
-		FileBased:   true,
+		Type:              AgentGrok,
+		DisplayName:       "Grok",
+		EnvVar:            "GROK_DIR",
+		DefaultRootEnvVar: "GROK_HOME",
+		ConfigKey:         "grok_dirs",
+		DefaultDirs: []string{
+			".grok/agent-host/sessions",
+			".grok/sessions",
+		},
+		IDPrefix:  "grok:",
+		FileBased: true,
 	},
 	{
 		Type:        AgentFactory,
@@ -1675,8 +1679,10 @@ type ParsedSession struct {
 	// ForkedFromSessionID is the session this one was forked from, set when
 	// ParentSessionID names the agent that launched it instead.
 	ForkedFromSessionID string
-	GroupKey            string `json:"group_key,omitempty"`
-	KeepStoredGroupKey  bool   `json:"keep_stored_group_key,omitempty"`
+	GroupKey            string            `json:"group_key,omitempty"`
+	KeepStoredGroupKey  bool              `json:"keep_stored_group_key,omitempty"`
+	GrokMissingUsage    *GrokMissingUsage `json:"grok_missing_usage,omitempty"`
+	GrokLegacyTurns     int               `json:"grok_legacy_turns,omitzero"`
 	// TranscriptFidelity classifies how complete a stored transcript is
 	// relative to the agent's full session data: "full" when the
 	// high-resolution source was used, "summary" for a degraded/fallback

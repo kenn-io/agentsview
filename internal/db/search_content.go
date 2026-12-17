@@ -784,8 +784,7 @@ func (db *DB) contentMatchPage(ctx context.Context, out []ContentMatch, limit, c
 	return page, nil
 }
 
-// searchContentTerms runs the shared terms-mode query (BuildTermsSearchSQL)
-// against the SQLite archive.
+// searchContentTerms runs the terms-mode query against the SQLite archive.
 func (db *DB) searchContentTerms(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
@@ -898,109 +897,159 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if misplaced != 0 {
 		return full()
 	}
-	matches := make([]ContentMatch, 0)
-	scanned := 0
-	walkCapped := false
-	// Within each scope, session recency and ID match the exchange order once
-	// the created_at precondition holds.
-	batchLimit := termsWalkFirstBatchSessions
-	for _, dated := range []bool{true, false} {
-		var lastID string
-		var lastJD float64
-		first := true
-		for {
-			query := "SELECT id, message_count"
-			if dated {
-				query += ", julianday(COALESCE(ended_at, started_at))"
-			}
-			query += " FROM sessions WHERE " + walkWhere
-			args := append([]any(nil), scopeArgs...)
-			if dated {
-				query += " AND julianday(COALESCE(ended_at, started_at)) IS NOT NULL"
-				if !first {
-					query += " AND julianday(COALESCE(ended_at, started_at)) <= ? AND (julianday(COALESCE(ended_at, started_at)) < ? OR id > ?)"
-					args = append(args, lastJD, lastJD, lastID)
+	walk := func(walkWhereArg string, walkArgs []any) ([]ContentMatch, bool, error) {
+		matches := make([]ContentMatch, 0)
+		scanned := 0
+		walkCapped := false
+		// Within each scope, session recency and ID match the exchange order once
+		// the created_at precondition holds.
+		batchLimit := termsWalkFirstBatchSessions
+		for _, dated := range []bool{true, false} {
+			var lastID string
+			var lastJD float64
+			first := true
+			for {
+				query := "SELECT id, message_count"
+				if dated {
+					query += ", julianday(COALESCE(ended_at, started_at))"
 				}
-				query += " ORDER BY julianday(COALESCE(ended_at, started_at)) DESC, id ASC LIMIT ?"
-			} else {
-				query += " AND julianday(COALESCE(ended_at, started_at)) IS NULL"
-				if !first {
-					query += " AND id > ?"
-					args = append(args, lastID)
-				}
-				query += " ORDER BY id ASC LIMIT ?"
-			}
-			args = append(args, batchLimit)
-			var ids []string
-			err := func() error {
-				rows, err := tx.QueryContext(ctx, query, args...)
-				if err != nil {
-					return fmt.Errorf("listing terms sessions: %w", err)
-				}
-				defer rows.Close()
-				for rows.Next() {
-					var id string
-					var messages int
-					if dated {
-						err = rows.Scan(&id, &messages, &lastJD)
-					} else {
-						err = rows.Scan(&id, &messages)
+				query += " FROM sessions WHERE " + walkWhereArg
+				args := append([]any(nil), walkArgs...)
+				if dated {
+					query += " AND julianday(COALESCE(ended_at, started_at)) IS NOT NULL"
+					if !first {
+						query += " AND julianday(COALESCE(ended_at, started_at)) <= ? AND (julianday(COALESCE(ended_at, started_at)) < ? OR id > ?)"
+						args = append(args, lastJD, lastJD, lastID)
 					}
+					query += " ORDER BY julianday(COALESCE(ended_at, started_at)) DESC, id ASC LIMIT ?"
+				} else {
+					query += " AND julianday(COALESCE(ended_at, started_at)) IS NULL"
+					if !first {
+						query += " AND id > ?"
+						args = append(args, lastID)
+					}
+					query += " ORDER BY id ASC LIMIT ?"
+				}
+				args = append(args, batchLimit)
+				var ids []string
+				err := func() error {
+					rows, err := tx.QueryContext(ctx, query, args...)
 					if err != nil {
-						return fmt.Errorf("scanning terms session: %w", err)
+						return fmt.Errorf("listing terms sessions: %w", err)
 					}
-					ids = append(ids, id)
-					lastID = id
-					scanned += max(messages, 1)
-				}
-				if err := rows.Err(); err != nil {
-					return fmt.Errorf("listing terms sessions: %w", err)
-				}
-				return nil
-			}()
-			if err != nil {
-				return ContentSearchPage{}, err
-			}
-			if len(ids) == 0 {
-				break
-			}
-			scope, args, err := contentSessionScope(ids)
-			if err != nil {
-				return ContentSearchPage{}, err
-			}
-			batch := f
-			batch.Cursor, batch.Limit = 0, need-len(matches)-1
-			query, args = buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
-			found, err := func() ([]ContentMatch, error) {
-				rows, err := tx.QueryContext(ctx, query, args...)
+					defer rows.Close()
+					for rows.Next() {
+						var id string
+						var messages int
+						if dated {
+							err = rows.Scan(&id, &messages, &lastJD)
+						} else {
+							err = rows.Scan(&id, &messages)
+						}
+						if err != nil {
+							return fmt.Errorf("scanning terms session: %w", err)
+						}
+						ids = append(ids, id)
+						lastID = id
+						scanned += max(messages, 1)
+					}
+					if err := rows.Err(); err != nil {
+						return fmt.Errorf("listing terms sessions: %w", err)
+					}
+					return nil
+				}()
 				if err != nil {
-					return nil, fmt.Errorf("terms search: %w", err)
+					return nil, false, err
 				}
-				defer rows.Close()
-				var timestamp string
-				return scanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
-			}()
-			if err != nil {
-				return ContentSearchPage{}, err
+				if len(ids) == 0 {
+					break
+				}
+				scope, args, err := contentSessionScope(ids)
+				if err != nil {
+					return nil, false, err
+				}
+				batch := f
+				batch.Cursor, batch.Limit = 0, need-len(matches)-1
+				query, args = buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
+				found, err := func() ([]ContentMatch, error) {
+					rows, err := tx.QueryContext(ctx, query, args...)
+					if err != nil {
+						return nil, fmt.Errorf("terms search: %w", err)
+					}
+					defer rows.Close()
+					var timestamp string
+					return scanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
+				}()
+				if err != nil {
+					return nil, false, err
+				}
+				matches = append(matches, found...)
+				if len(matches) >= need {
+					break
+				}
+				if len(ids) < batchLimit {
+					break
+				}
+				if scanned >= termsWalkMaxMessages || len(matches)*termsWalkMaxMessages < need*scanned {
+					walkCapped = true
+					break
+				}
+				first = false
+				batchLimit *= 2
 			}
-			matches = append(matches, found...)
-			if len(matches) >= need {
+			if len(matches) >= need || walkCapped {
 				break
 			}
-			if scanned >= termsWalkMaxMessages || len(matches)*termsWalkMaxMessages < need*scanned {
-				walkCapped = true
-				break
-			}
-			if len(ids) < batchLimit {
-				break
-			}
-			first = false
-			batchLimit *= 2
 		}
-		if len(matches) >= need || walkCapped {
-			break
+		return matches, walkCapped, nil
+	}
+	matches, walkCapped, err := walk(walkWhere, scopeArgs)
+	if err != nil {
+		return ContentSearchPage{}, err
+	}
+	if walkCapped && len(terms) == 1 && len(matches) == 0 {
+		hits, err := substringIndexHits(ctx, tx, "message_trigram_fts", indexed[anchor].query, int(substringMaterializeLimit)+1)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		if int64(hits) > substringMaterializeLimit {
+			return full()
+		}
+		var ids []string
+		err = func() error {
+			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)`, indexed[anchor].query)
+			if err != nil {
+				return fmt.Errorf("listing terms candidate sessions: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return fmt.Errorf("scanning terms candidate session: %w", err)
+				}
+				ids = append(ids, id)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("listing terms candidate sessions: %w", err)
+			}
+			return nil
+		}()
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		scope, candidateArgs, err := contentSessionScope(ids)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		// Every matching exchange contains an indexed anchor message. Walking
+		// its candidate sessions in the same order preserves pages and cursors.
+		args := append(append([]any(nil), scopeArgs...), candidateArgs...)
+		matches, walkCapped, err = walk(walkWhere+" AND "+strings.Replace(scope, "session_id", "id", 1), args)
+		if err != nil {
+			return ContentSearchPage{}, err
 		}
 	}
+
 	if len(matches) < need {
 		if walkCapped {
 			return full()
@@ -1092,7 +1141,7 @@ func (db *DB) regexSearchRows(
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
-	err := walkContentSessions(ctx, candidates.sessions, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
 		rows, err := regexCandidateRows(ctx, tx, f, literals, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
@@ -1451,7 +1500,7 @@ func foldPrefixEnd(s string, i int, sub string) (int, bool) {
 
 const maxRegexSQLLiterals = 8
 
-func capRegexLiterals(literals []RegexText) []RegexText {
+func capRegexLiterals[T any](literals []T) []T {
 	if len(literals) > maxRegexSQLLiterals {
 		return literals[:maxRegexSQLLiterals]
 	}
@@ -2100,13 +2149,15 @@ type FusedUnit struct {
 // (rank+5 against a rank constant of 60). Semantic-only search routes its
 // single ranked list through this same merge as a one-leg fusion, so the
 // penalty applies identically in both modes. Ties break deterministically by
-// ascending key; limit > 0 truncates the fused list. Each leg's entries must
-// already be deduplicated by Key — both callers dedup via their display-map
-// seen-checks — since a repeated key within one leg would accumulate score
-// twice. This is a local merge rather than kitvec.Merge because kit's Merge
-// has no per-hit rank-offset hook for the subordinate penalty; upstreaming
-// such a hook would let this collapse onto kit's implementation later.
-func RRFMerge(legs [][]RankedUnit, limit int) []FusedUnit {
+// ascending key. The merge returns every unit: hybrid search fills its page
+// with FillFusedMatches, which passes over units whose message is gone. Each
+// leg's entries must already be deduplicated by Key — both callers dedup via
+// their display-map seen-checks — since a repeated key within one leg would
+// accumulate score twice. This is a local merge rather than kitvec.Merge
+// because kit's Merge has no per-hit rank-offset hook for the subordinate
+// penalty; upstreaming such a hook would let this collapse onto kit's
+// implementation later.
+func RRFMerge(legs [][]RankedUnit) []FusedUnit {
 	const rankConstant = 60
 	const subordinatePenalty = 5
 	scores := make(map[string]float64)
@@ -2136,10 +2187,30 @@ func RRFMerge(legs [][]RankedUnit, limit int) []FusedUnit {
 		}
 		return strings.Compare(a.Unit.Key, b.Unit.Key)
 	})
-	if limit > 0 && len(merged) > limit {
-		merged = merged[:limit]
-	}
 	return merged
+}
+
+// FillFusedMatches returns up to limit matches for fused units, in fused
+// order. enrich returns the matches for a window of units and leaves out any
+// unit whose anchor message no longer exists, as when the vector index trails
+// a sync that shortened a session. Later units take the open places, as they
+// do in semantic search. Each window holds only as many units as there are
+// open places, so a page that loses no unit is enriched in one pass.
+func FillFusedMatches(
+	ctx context.Context, merged []FusedUnit, limit int,
+	enrich func(context.Context, []FusedUnit) ([]ContentMatch, error),
+) ([]ContentMatch, error) {
+	out := make([]ContentMatch, 0, min(len(merged), limit))
+	for len(merged) > 0 && len(out) < limit {
+		window := merged[:min(limit-len(out), len(merged))]
+		merged = merged[len(window):]
+		matches, err := enrich(ctx, window)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, matches...)
+	}
+	return out, nil
 }
 
 // ApplySubordinatePenalty reorders rank-ordered semantic hits through
@@ -2159,7 +2230,7 @@ func ApplySubordinatePenalty(hits []VectorHit) []VectorHit {
 		leg = append(leg, RankedUnit{Key: key, Subordinate: h.Subordinate})
 		byKey[key] = h
 	}
-	merged := RRFMerge([][]RankedUnit{leg}, 0)
+	merged := RRFMerge([][]RankedUnit{leg})
 	out := make([]VectorHit, 0, len(merged))
 	for _, m := range merged {
 		out = append(out, byKey[m.Unit.Key])
@@ -2248,8 +2319,15 @@ func (db *DB) searchContentHybrid(
 		return ContentSearchPage{}, nil
 	}
 
-	merged := RRFMerge([][]RankedUnit{vecLeg.ranked, ftsLeg.ranked}, f.Limit)
-	return db.enrichHybridMatches(ctx, f, merged, vecLeg.display, ftsLeg.display)
+	merged := RRFMerge([][]RankedUnit{vecLeg.ranked, ftsLeg.ranked})
+	matches, err := FillFusedMatches(ctx, merged, f.Limit,
+		func(ctx context.Context, units []FusedUnit) ([]ContentMatch, error) {
+			return db.enrichHybridMatches(ctx, f, units, vecLeg.display, ftsLeg.display)
+		})
+	if err != nil {
+		return ContentSearchPage{}, err
+	}
+	return ContentSearchPage{Matches: matches}, nil
 }
 
 // hybridVectorLeg over-fetches k semantic unit hits, drops any whose session
@@ -2320,6 +2398,8 @@ const maxHybridFTSBatches = 4
 // fetching until it holds k entries, the stream is exhausted, or
 // maxHybridFTSBatches is hit. The display seen-check dedups across batches;
 // earlier batches rank better, so the best-ranked hit per unit always wins.
+// Word searches try one batch first and, when it under-fills, restart from
+// one snapshot of all batches.
 func (db *DB) hybridFTSLeg(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 ) (hybridLeg, error) {
@@ -2328,7 +2408,17 @@ func (db *DB) hybridFTSLeg(
 	words = words && !explicitFTSExpression(f.Pattern)
 	var ranked []hybridDisplay
 	if words {
-		var err error
+		hits, err := db.hybridWordHits(ctx, f, q, k)
+		if err != nil {
+			return hybridLeg{}, err
+		}
+		if err := db.appendHybridFTSHits(ctx, searcher, f.Scope, hits, &leg); err != nil {
+			return hybridLeg{}, err
+		}
+		if len(hits) < k || len(leg.ranked) >= k {
+			return leg, nil
+		}
+		leg = hybridLeg{display: make(map[string]hybridDisplay, k)}
 		if ranked, err = db.hybridWordHits(ctx, f, q, k*maxHybridFTSBatches); err != nil {
 			return hybridLeg{}, err
 		}
@@ -2493,19 +2583,20 @@ func (db *DB) appendHybridFTSHits(
 	return nil
 }
 
-// enrichHybridMatches looks up session/message metadata for the fused units
-// (reusing enrichSemanticHits' CTE join) and assembles the final page in
-// fused-score order. When the FTS leg contributed to a unit, its display
-// wins: the match anchors on the FTS-matched message's ordinal and centers
-// on the FTS snippet (the vector leg's chunk anchor may be a different run
-// member). SemanticSnippet redacts the full dialogue projection for FTS hits
-// and the full content for vector-only hits before cutting a window.
+// enrichHybridMatches looks up session/message metadata for one window of
+// fused units (reusing enrichSemanticHits' CTE join) and returns their matches
+// in fused-score order, leaving out units whose anchor message no longer
+// exists. When the FTS leg contributed to a unit, its display wins: the match
+// anchors on the FTS-matched message's ordinal and centers on the FTS snippet
+// (the vector leg's chunk anchor may be a different run member).
+// SemanticSnippet redacts the full dialogue projection for FTS hits and the
+// full content for vector-only hits before cutting a window.
 // Unit-less FTS rows already have their range and subordinate flag from
 // classifyUnitlessHybridHits, so no derivation runs here.
 func (db *DB) enrichHybridMatches(
 	ctx context.Context, f ContentSearchFilter, merged []FusedUnit,
 	vecDisplay, ftsDisplay map[string]hybridDisplay,
-) (ContentSearchPage, error) {
+) ([]ContentMatch, error) {
 	displays := make([]hybridDisplay, len(merged))
 	asHits := make([]VectorHit, len(merged))
 	for i, m := range merged {
@@ -2518,7 +2609,7 @@ func (db *DB) enrichHybridMatches(
 	}
 	meta, err := db.enrichSemanticHits(ctx, asHits)
 	if err != nil {
-		return ContentSearchPage{}, err
+		return nil, err
 	}
 
 	q, _ := contentWordsQuery(f.Pattern)
@@ -2543,7 +2634,7 @@ func (db *DB) enrichHybridMatches(
 					return fragment
 				})
 				if fragmentErr != nil {
-					return ContentSearchPage{}, fragmentErr
+					return nil, fragmentErr
 				}
 			}
 		}
@@ -2570,7 +2661,7 @@ func (db *DB) enrichHybridMatches(
 			Score:              &score,
 		})
 	}
-	return ContentSearchPage{Matches: out}, nil
+	return out, nil
 }
 
 // hybridWordFragment returns the FTS snippet, empty when no row matches, and other read errors.

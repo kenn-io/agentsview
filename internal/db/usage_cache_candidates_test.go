@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -148,6 +149,63 @@ func TestUsageCandidateDiscoveryQueryPlans(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUsageWindowsFollowCalendarIntervals(t *testing.T) {
+	for _, tc := range []struct {
+		zone, date, start, end string
+	}{
+		{"America/Santiago", "2026-09-05", "2026-09-05T04:00:00Z", "2026-09-06T04:00:00Z"},
+		{"America/Santiago", "2026-09-06", "2026-09-06T04:00:00Z", "2026-09-07T03:00:00Z"},
+		{"America/St_Johns", "2010-11-07", "2010-11-07T02:30:00Z", "2010-11-08T03:30:00Z"},
+		{"Pacific/Apia", "2011-12-30", "2011-12-30T10:00:00Z", "2011-12-30T10:00:00Z"},
+	} {
+		t.Run(tc.zone+"/"+tc.date, func(t *testing.T) {
+			f := UsageFilter{Timezone: tc.zone, From: tc.date, To: tc.date}
+			start, err := time.Parse(time.RFC3339, tc.start)
+			require.NoError(t, err)
+			end, err := time.Parse(time.RFC3339, tc.end)
+			require.NoError(t, err)
+			assert.Equal(t, usageBounds{from: tc.start, to: tc.end}, exactUsageUTCWindow(f))
+			padded := usageBounds{
+				from: start.Add(-14 * time.Hour).Format(time.RFC3339),
+				to:   end.Add(14*time.Hour - time.Nanosecond).Format(time.RFC3339Nano),
+			}
+			assert.Equal(t, padded, usageCandidateBoundsForFilter(f))
+
+			f.To = ""
+			assert.Equal(t, usageBounds{from: tc.start}, exactUsageUTCWindow(f))
+			assert.Equal(t, usageBounds{from: padded.from}, usageCandidateBoundsForFilter(f))
+			f.From, f.To = "", tc.date
+			assert.Equal(t, usageBounds{to: tc.end}, exactUsageUTCWindow(f))
+			assert.Equal(t, usageBounds{to: padded.to}, usageCandidateBoundsForFilter(f))
+		})
+	}
+}
+
+func TestUsageSnapshotAndCandidateMembershipAtMidnightGap(t *testing.T) {
+	database := testDB(t)
+	f := UsageFilter{Timezone: "America/Santiago", From: "2026-09-06", To: "2026-09-06"}
+	window, args := usageSnapshotWindowWhere(f)
+	where, args := appendUsageColumnBounds(window, "u.ts", usageCandidateBoundsForFilter(f), args)
+	// The last in-range instant is written at +14 to exercise candidate padding.
+	query := `WITH u(ts, id) AS (VALUES
+		('2026-09-06T03:59:59Z', 'before'),
+		('2026-09-06T04:00:00Z', 'first'),
+		('2026-09-07T16:59:59+14:00', 'last'),
+		('2026-09-07T03:00:00Z', 'after')
+	) SELECT id FROM u WHERE ` + where + " ORDER BY id"
+	rows, err := database.getReader().Query(t.Context(), query, args...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		require.NoError(t, rows.Scan(&id))
+		ids = append(ids, id)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []string{"first", "last"}, ids)
 }
 
 func TestUsageCandidateDiscoveryCoversOppositeDateLineOffsets(t *testing.T) {

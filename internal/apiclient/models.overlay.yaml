@@ -24,6 +24,12 @@ actions:
       x-go-type-import:
         path: go.kenn.io/agentsview/internal/db
         name: db
+  - target: $.components.schemas.DbFrictionErrorGroup
+    update:
+      x-go-type: db.FrictionErrorGroup
+      x-go-type-import:
+        path: go.kenn.io/agentsview/internal/db
+        name: db
   - target: $.components.schemas.DbProjectInfo
     update:
       x-go-type: db.ProjectInfo
@@ -42,9 +48,9 @@ actions:
       x-go-type-import:
         path: go.kenn.io/agentsview/internal/db
         name: db
-  - target: $.components.schemas.DbRecentEditsResult
+  - target: $.components.schemas.DbRecentFileActivityResult
     update:
-      x-go-type: db.RecentEditsResult
+      x-go-type: db.RecentFileActivityResult
       x-go-type-import:
         path: go.kenn.io/agentsview/internal/db
         name: db
@@ -126,6 +132,12 @@ actions:
       x-go-type-import:
         path: go.kenn.io/agentsview/internal/service
         name: service
+  - target: $.components.schemas.ServiceProjectResolution
+    update:
+      x-go-type: service.ProjectResolution
+      x-go-type-import:
+        path: go.kenn.io/agentsview/internal/service
+        name: service
   - target: $.components.schemas.ServiceRecallQueryResult
     update:
       x-go-type: service.RecallQueryResult
@@ -201,6 +213,12 @@ actions:
   - target: $.components.schemas.DbDailyUsageEntry
     update:
       x-go-type: db.DailyUsageEntry
+      x-go-type-import:
+        path: go.kenn.io/agentsview/internal/db
+        name: db
+  - target: $.components.schemas.DbHourlyUsageEntry
+    update:
+      x-go-type: db.HourlyUsageEntry
       x-go-type-import:
         path: go.kenn.io/agentsview/internal/db
         name: db

@@ -197,6 +197,78 @@ func (s *Store) FindSessionIDsByRawSuffix(ctx context.Context, raw string, limit
 	return ids, nil
 }
 
+// chChildUsageBatchSize bounds parent_session_id IN (...) chunks on ClickHouse.
+// Each chunk is inlined twice in the two-stage query (inner final=0 candidate
+// subquery and outer final=1 check), so 256 keeps query text well below
+// ClickHouse's 256 KiB max_query_size and keeps bloom_filter false positives
+// low. Overridable in tests to exercise multi-chunk boundaries.
+var chChildUsageBatchSize = 256
+
+const chChildUsageCols = `id, ifNull(parent_session_id, ''), relationship_type, agent,
+	user_message_count, total_output_tokens, peak_context_tokens,
+	has_total_output_tokens, has_peak_context_tokens`
+
+// GetChildSessionsForUsage returns the lightweight usage fields of direct
+// non-deleted children for every supplied parent session ID, grouped by
+// parent_session_id and ordered by COALESCE(started_at, created_at) ASC, id ASC.
+//
+// The inner query collects candidate child IDs without FINAL so the
+// parent_session_id bloom_filter skips non-matching granules and reads only
+// id and parent_session_id. The outer query then fetches only those candidate
+// IDs by primary key with FINAL and re-checks parent_session_id and deleted_at
+// against the current row version.
+func (s *Store) GetChildSessionsForUsage(
+	ctx context.Context, parentIDs []string,
+) (map[string][]db.UsageDescendant, error) {
+	unique := db.UniqueNonEmptyStrings(parentIDs)
+	out := make(map[string][]db.UsageDescendant, len(unique))
+	if len(unique) == 0 {
+		return out, ctx.Err()
+	}
+	err := db.QueryChunkedSize(unique, chChildUsageBatchSize, func(chunk []string) error {
+		ph, inArgs := db.InPlaceholders(chunk)
+		args := make([]any, 0, len(inArgs)*2)
+		args = append(args, inArgs...)
+		args = append(args, inArgs...)
+		query := "SELECT " + chChildUsageCols + ` FROM sessions
+			WHERE id IN (
+				SELECT id FROM sessions
+				WHERE parent_session_id IN ` + ph + `
+				SETTINGS final = 0
+			)
+			  AND parent_session_id IN ` + ph + `
+			  AND deleted_at IS NULL
+			ORDER BY COALESCE(started_at, created_at) ASC, id ASC`
+		rows, err := s.pageQueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("querying clickhouse child sessions for usage: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var child db.UsageDescendant
+			if err := rows.Scan(
+				&child.ID,
+				&child.ParentSessionID,
+				&child.RelationshipType,
+				&child.Agent,
+				&child.UserMessageCount,
+				&child.TotalOutputTokens,
+				&child.PeakContextTokens,
+				&child.HasTotalOutputTokens,
+				&child.HasPeakContextTokens,
+			); err != nil {
+				return fmt.Errorf("scanning clickhouse child session for usage: %w", err)
+			}
+			out[child.ParentSessionID] = append(out[child.ParentSessionID], child)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func scanIDs(rows *sql.Rows) ([]string, error) {
 	var ids []string
 	for rows.Next() {
@@ -211,6 +283,7 @@ func scanIDs(rows *sql.Rows) ([]string, error) {
 
 func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (db.Stats, error) {
 	count, args := db.StatsRootCountSQL(db.ClickHouseQueryDialect(), excludeOneShot, excludeAutomated)
+	filter := sessionWhere(db.StatsTotalsRootWhere(db.ClickHouseQueryDialect()), excludeOneShot, excludeAutomated)
 	query := `
 		SELECT
 			` + count + `,
@@ -220,7 +293,7 @@ func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated b
 			MIN(COALESCE(started_at, created_at)),
 			(SELECT MIN(occurred_at) FROM cursor_usage_events)
 		FROM sessions
-		WHERE ` + rootSessionWhere(excludeOneShot, excludeAutomated)
+		WHERE ` + filter
 	var stats db.Stats
 	var earliest any
 	var earliestAccount any
@@ -371,9 +444,11 @@ func (s *Store) SearchBranchNames(ctx context.Context, query db.BranchQuery) (db
 }
 
 func rootSessionWhere(excludeOneShot, excludeAutomated bool) string {
-	filter := `message_count > 0
-		AND relationship_type NOT IN ('subagent', 'fork')
-		AND deleted_at IS NULL`
+	return sessionWhere("relationship_type NOT IN ('subagent', 'fork')", excludeOneShot, excludeAutomated)
+}
+
+func sessionWhere(relationshipFilter string, excludeOneShot, excludeAutomated bool) string {
+	filter := `message_count > 0 AND deleted_at IS NULL AND ` + relationshipFilter
 	if excludeOneShot {
 		if !excludeAutomated {
 			filter += " AND (user_message_count > 1 OR is_automated = true)"

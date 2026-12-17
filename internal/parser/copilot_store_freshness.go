@@ -187,16 +187,16 @@ func (c *copilotSourceCache) usageHash(ctx context.Context, path, sessionID stri
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	hasUsage, err := copilotStoreHasUsageSchema(ctx, tx.QueryRowContext)
+	ownerColumn, err := copilotStoreUsageOwnerColumn(ctx, tx.QueryRowContext)
 	if err != nil {
 		return "", fmt.Errorf("checking copilot usage schema: %w", err)
 	}
 	// Missing or incomplete usage schemas are valid empty results. Cache them
 	// with this SQLite state and check again only after the store changes.
 	members := make(map[string]copilotStoreMember)
-	if hasUsage && (full || !valid) {
-		members, err = c.readUsageHashes(ctx, tx, "", nil)
-	} else if hasUsage {
+	if ownerColumn != "" && (full || !valid) {
+		members, err = c.readUsageHashes(ctx, tx, ownerColumn, "", nil)
+	} else if ownerColumn != "" {
 		// sessions is small metadata. The producer's (session_id, id) index makes
 		// each MAX lookup bounded; do not aggregate every usage row on a WAL event.
 		var rows *sql.Rows
@@ -227,7 +227,7 @@ func (c *copilotSourceCache) usageHash(ctx context.Context, path, sessionID stri
 					continue
 				}
 				var changed map[string]copilotStoreMember
-				changed, err = c.readUsageHashes(ctx, tx, "WHERE session_id = ?", []any{id})
+				changed, err = c.readUsageHashes(ctx, tx, ownerColumn, "WHERE session_id = ?", []any{id})
 				if err != nil {
 					break
 				}
@@ -248,10 +248,10 @@ func (c *copilotSourceCache) usageHash(ctx context.Context, path, sessionID stri
 	return members[sessionID].hash, nil
 }
 
-func (c *copilotSourceCache) readUsageHashes(ctx context.Context, tx *sql.Tx, where string, args []any) (map[string]copilotStoreMember, error) {
+func (c *copilotSourceCache) readUsageHashes(ctx context.Context, tx *sql.Tx, ownerColumn, where string, args []any) (map[string]copilotStoreMember, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT session_id, id, model,
   COALESCE(input_tokens,0), COALESCE(output_tokens,0), COALESCE(cache_read_tokens,0),
-  COALESCE(cache_write_tokens,0), COALESCE(reasoning_tokens,0), created_at
+  COALESCE(cache_write_tokens,0), COALESCE(reasoning_tokens,0), created_at, `+ownerColumn+`
   FROM assistant_usage_events `+where+` ORDER BY session_id, id`, args...)
 	if err != nil {
 		return nil, err
@@ -268,9 +268,9 @@ func (c *copilotSourceCache) readUsageHashes(ctx context.Context, tx *sql.Tx, wh
 	}
 	for rows.Next() {
 		var id int64
-		var sessionID, model, timestamp string
-		var input, output, read, write, reasoning int64
-		if err := rows.Scan(&sessionID, &id, &model, &input, &output, &read, &write, &reasoning, &timestamp); err != nil {
+		var sessionID, model, timestamp, agentID string
+		var input, output, read, write, reasoning, nanoAIU int64
+		if err := rows.Scan(&sessionID, &id, &model, &input, &output, &read, &write, &reasoning, &timestamp, &agentID, &nanoAIU); err != nil {
 			return nil, err
 		}
 		c.usageRows++
@@ -281,6 +281,9 @@ func (c *copilotSourceCache) readUsageHashes(ctx context.Context, tx *sql.Tx, wh
 		}
 		lastID = id
 		fmt.Fprintf(h, "%d:%q:%d:%d:%d:%d:%d:%q\n", id, model, input, output, read, write, reasoning, timestamp)
+		if agentID != "" {
+			fmt.Fprintf(h, "agent_id:%q:%d\n", agentID, nanoAIU)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

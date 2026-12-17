@@ -65,8 +65,8 @@ daemon)
 	;;
 esac
 `)
-	writeExecutable(t, filepath.Join(filepath.Dir(projectDir), "bin", "npm"), `#!/bin/sh
-printf '%s|%s\n' "$VITE_API_TARGET" "$*" > "$RECORD_DIR/npm"
+	writeExecutable(t, filepath.Join(filepath.Dir(projectDir), "bin", "bun"), `#!/bin/sh
+printf '%s|%s\n' "$VITE_API_TARGET" "$*" > "$RECORD_DIR/bun"
 printf '%s\n' "  Local:   http://127.0.0.1:49222/"
 while :; do
 	sleep 1
@@ -78,8 +78,8 @@ done
 	require.NoError(t, err, output)
 	assert.Equal(t, "http://127.0.0.1:49222\n",
 		readRecorded(t, recordDir, "open"))
-	assert.Contains(t, readRecorded(t, recordDir, "npm"),
-		"http://127.0.0.1:44123|run dev -- --host 127.0.0.1 --port 0 --strictPort")
+	assert.Contains(t, readRecorded(t, recordDir, "bun"),
+		"http://127.0.0.1:44123|run dev --host 127.0.0.1 --port 0 --strictPort")
 	curlCalls := readRecorded(t, recordDir, "curl")
 	assert.Contains(t, curlCalls,
 		"--fail --silent http://127.0.0.1:44123/api/ping")
@@ -133,7 +133,7 @@ done
 	writeExecutable(t, filepath.Join(binDir, "osascript"), "#!/bin/sh\nexit 0\n")
 
 	env := append(os.Environ(),
-		// Fakes shadow curl, open, osascript, and npm; the host PATH supplies
+		// Fakes shadow curl, open, osascript, and bun; the host PATH supplies
 		// the shell utilities, wherever this system installs them.
 		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"RECORD_DIR="+recordDir,

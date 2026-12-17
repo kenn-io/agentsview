@@ -11,7 +11,9 @@ const virtualizerMock = vi.hoisted(() => ({
   options: { count: 0 },
   scrollOffset: 0,
   scrollRect: { height: 500 },
-  getVirtualItems: vi.fn(() => [] as { index: number; key: string; start: number; end: number }[]),
+  getVirtualItems: vi.fn(
+    () => [] as { index: number; key: string | number | bigint; start: number; end: number }[],
+  ),
   getTotalSize: vi.fn(() => 1000),
   measureElement: vi.fn(),
   scrollToIndex: vi.fn(),
@@ -21,13 +23,15 @@ const virtualizerMock = vi.hoisted(() => ({
 }));
 vi.mock("../../virtual/createVirtualizer.svelte.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../virtual/createVirtualizer.svelte.js")>()),
-  createVirtualizer: (read: () => { count: number }) => ({
+  createVirtualizer: (
+    read: () => { count: number; getItemKey?: (index: number) => string | number | bigint },
+  ) => ({
     get instance() {
       virtualizerMock.options.count = read().count;
       virtualizerMock.getVirtualItems.mockReturnValue(
         Array.from({ length: read().count }, (_, index) => ({
           index,
-          key: `search-row-${index}`,
+          key: read().getItemKey?.(index) ?? `search-row-${index}`,
           start: index * 120,
           end: (index + 1) * 120,
         })),

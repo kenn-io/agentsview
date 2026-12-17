@@ -647,7 +647,7 @@
   "shared_no_sessions_in_range": "Aucune session dans cette plage",
   "shared_none": "Aucun",
   "shared_other": "Autre",
-  "shared_no_branch": "(aucune branche)",
+  "shared_no_branch": "(branche inconnue)",
   "shared_branch_loading": "Chargement des branches…",
   "shared_branch_no_match": "Aucune branche correspondante",
   "shared_branch_refine": "D'autres branches existent. Affinez votre recherche.",
@@ -3268,6 +3268,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "Sessions ignorées (limite d’analyse dépassée) : {count}",
   "friction_clean_title": "Aucune friction trouvée",
   "friction_clean_hint": [
     {

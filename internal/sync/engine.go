@@ -5263,13 +5263,11 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			stats.RecordLinksUpdated(repaired)
 		}
 	}
-	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
-	yielded := handoffState != nil && handoffState.yielded.Load()
 	canTombstoneCompletedScopes :=
-		!yielded && retErr == nil && len(stats.vanishedSources) == 0 &&
+		retErr == nil && len(stats.vanishedSources) == 0 &&
 			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
-	if failures > 0 || stats.Deferred > 0 || yielded || stats.OnlyFileFailures() {
+	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
 		retryPaths := append(append([]string(nil), stats.deferredRetryPaths...), stats.fileRetryPaths...)
 		overflow := stats.deferredRetryOverflow || stats.fileRetryOverflow ||
 			len(retryPaths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(retryPaths) > reconciliationRetryPathByteLimit
@@ -5277,7 +5275,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			retryPaths = nil
 		}
 		retryRoots := append([]string(nil), failedRoots...)
-		if yielded || retErr != nil || overflow {
+		if retErr != nil || overflow {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5290,15 +5288,11 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			roots:       retryRoots,
 			paths:       retryPaths,
 			overflow:    overflow,
-			fileOnly:    !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
+			fileOnly:    failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
 			completed:   completedScopes,
 			cause:       discoveryErr,
-			deferOnly:   !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
-			yieldOnly:   yielded && failures == 0 && retErr == nil && discoveryErr == nil && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted,
+			deferOnly:   failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			retryCauses: stats.retryCauseSample(),
-		}
-		if yielded && incomplete.retryCauses == "" {
-			incomplete.retryCauses = "live work interrupted missing-source checks"
 		}
 		if retErr == nil {
 			retErr = incomplete
@@ -5324,10 +5318,15 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		e.mu.Unlock()
 	}
 	op.setPhase("deletion_check")
-	if !yielded && retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
-		tombstoned, retErr = e.tombstoneMissingWatchSourceScopesLocked(
+	if retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
+		var withheld []string
+		tombstoned, withheld, retErr = e.tombstoneMissingWatchSourceScopesLocked(
 			ctx, completedScopes, spool,
 		)
+		if retErr == nil && len(withheld) > 0 {
+			slices.Sort(withheld)
+			retErr = &incompleteReconciliationError{roots: slices.Compact(withheld), yieldOnly: true, retryCauses: "live work interrupted missing-source checks"}
+		}
 	} else if canTombstoneCompletedScopes && ctx.Err() == nil {
 		incomplete, hasIncomplete := errors.AsType[*incompleteReconciliationError](retErr)
 		if hasIncomplete && len(incomplete.completed) > 0 {
@@ -5359,15 +5358,17 @@ func (e *Engine) tombstoneCompletedReconciliationScopesLocked(
 	spool reconciliationSpoolStore,
 	incomplete *incompleteReconciliationError,
 ) (deleted int, retErr error) {
-	deleted, err := e.tombstoneMissingWatchSourceScopesLocked(
+	deleted, withheld, err := e.tombstoneMissingWatchSourceScopesLocked(
 		ctx, incomplete.completed, spool,
 	)
-	if err == nil {
+	if err == nil && len(withheld) == 0 {
 		return deleted, nil
 	}
-	retryRoots := append([]string(nil), incomplete.roots...)
-	for _, completed := range incomplete.completed {
-		retryRoots = append(retryRoots, completed.roots...)
+	retryRoots := append(append([]string(nil), incomplete.roots...), withheld...)
+	if err != nil {
+		for _, completed := range incomplete.completed {
+			retryRoots = append(retryRoots, completed.roots...)
+		}
 	}
 	slices.Sort(retryRoots)
 	retryRoots = slices.Compact(retryRoots)
@@ -10050,11 +10051,8 @@ func (e *Engine) collectAndBatchWithOptions(
 					unresolvedForkEpoch:     r.unresolvedForkEpoch,
 				}
 				if i == 0 && (atomicDAG || r.providerStatHash != nil) {
-					// Claude-compatible providers can emit several DAG branches
-					// from one transcript.
-					// Carry their contiguous write count so the flush can make
-					// one source-level completion decision. Other digest-backed
-					// providers currently emit one result per source.
+					// Claude branches and Copilot subagents share a transcript.
+					// Only mark it current once all its writes succeed.
 					pw.sourceWriteCount = 1
 					if atomicDAG {
 						pw.sourceWriteCount = len(allowed)
@@ -12310,6 +12308,27 @@ func (e *Engine) markStaleFailedMemberWrite(ctx context.Context, pw pendingWrite
 	}
 }
 
+// markPreservedTruncatedClaudeForFullReparse marks a preserved Claude session
+// stale so the next sync performs a full replacing parse instead of
+// incrementally appending from the old file_size offset after an in-place
+// rewrite grows past the original file length.
+func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
+	ctx context.Context, sessionID string,
+) error {
+	if e.forceParse || e.archiveStore != nil || sessionID == "" {
+		return nil
+	}
+	staleVersion := max(db.CurrentDataVersion()-1, 0)
+	if e.db.GetSessionDataVersion(ctx, sessionID) > staleVersion {
+		if err := e.db.SetSessionDataVersion(ctx, sessionID, staleVersion); err != nil {
+			return fmt.Errorf(
+				"mark preserved claude session %s stale: %w", sessionID, err,
+			)
+		}
+	}
+	return nil
+}
+
 func dataVersionForWrite(pw pendingWrite) int {
 	if !pw.needsRetry {
 		return db.CurrentDataVersion()
@@ -12688,8 +12707,18 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			return outcome
 		}
 		if verdict != sessionWriteOK {
-			if verdict == sessionWriteCwdFiltered {
+			switch verdict {
+			case sessionWriteOK, sessionWritePreserved:
+			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
+			case sessionWritePreservedNeedsFullReparse:
+				if err := e.markPreservedTruncatedClaudeForFullReparse(
+					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+				); err != nil {
+					outcome.err = err
+					outcome.failedSessions++
+					return outcome
+				}
 			}
 			continue
 		}
@@ -12918,6 +12947,7 @@ type sessionWriteVerdict int
 const (
 	sessionWriteOK sessionWriteVerdict = iota
 	sessionWritePreserved
+	sessionWritePreservedNeedsFullReparse
 	sessionWriteCwdFiltered
 )
 
@@ -13037,6 +13067,13 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
+		if candidate.Parsed.Session.IsTruncated &&
+			ingest.IsClaudeFormatTranscript(
+				candidate.Parsed.Session.Agent,
+				candidate.Parsed.Session.File.Path,
+			) {
+			return preparedSessionWrite{}, sessionWritePreservedNeedsFullReparse, nil
+		}
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	candidate = history.Candidate
@@ -13087,6 +13124,25 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 		prepared.PlanUsage.CountedUnder = applyIDPrefixToID(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
+	}
+	if candidate.Parsed.Session.Agent == parser.AgentFx && filepath.Base(candidate.Parsed.Session.File.Path) == "log.jsonl" {
+		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		for _, event := range events {
+			if strings.HasSuffix(event.DedupKey, "|v2") || slices.ContainsFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }) {
+				continue
+			}
+			prepared.UsageEvents = append(prepared.UsageEvents, event)
+			prepared.Session.TotalOutputTokens += event.OutputTokens
+			prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
+		}
+	}
+	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
+		if err := e.keepGrokUsage(ctx, &prepared.PreparedSession, *missing); err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
 	}
 	if candidate.Parsed.Session.Agent == parser.AgentCodexCloud {
 		if err := e.keepCodexCloudUsage(ctx, &prepared.PreparedSession); err != nil {
@@ -13143,6 +13199,83 @@ func hasUnresolvedPersistedToolResult(messages []parser.ParsedMessage) bool {
 	return false
 }
 
+func (e *Engine) archivedUsageEvents(ctx context.Context, id string) ([]db.UsageEvent, error) {
+	reader, ok := e.historyStore().(interface {
+		GetUsageEvents(context.Context, string) ([]db.UsageEvent, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("keep token counts of %s: the archive cannot read usage events", id)
+	}
+	return reader.GetUsageEvents(ctx, id)
+}
+
+func (e *Engine) keepGrokUsage(
+	ctx context.Context, prepared *ingest.PreparedSession, missing parser.GrokMissingUsage,
+) error {
+	s := &prepared.Session
+	prior, err := e.historyStore().GetSessionFull(ctx, s.ID)
+	if err != nil || prior == nil {
+		return err
+	}
+	events, err := e.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	// Before migration the archive holds only unprefixed 1.x keys.
+	legacyOnly := prior.FilePath != nil && !parser.IsGrokAgentHostSourcePath(*prior.FilePath)
+	legacyTurns := make(map[string]struct{})
+	// A 1.x signals.json total can survive without any billing rows. Remove
+	// all archived events first, including 2.x turns the new snapshot replaces.
+	signalOutput := prior.TotalOutputTokens
+	restoredLegacyOutput := false
+	for _, event := range events {
+		signalOutput -= event.OutputTokens
+		if legacyOnly {
+			event.DedupKey = "legacy:" + event.DedupKey
+		}
+		legacy := strings.HasPrefix(event.DedupKey, "legacy:")
+		if (legacy && !missing.Legacy) || (!legacy && !missing.Unified) {
+			continue
+		}
+		if legacy && event.OutputTokens > 0 {
+			restoredLegacyOutput = true
+		}
+		if legacyOnly {
+			legacyTurns[strings.TrimSuffix(event.DedupKey, ":"+event.Model)] = struct{}{}
+		}
+		prepared.UsageEvents = append(prepared.UsageEvents, event)
+		s.TotalOutputTokens += event.OutputTokens
+		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
+	}
+	// Detailed rows replace the signal fallback. Otherwise prefer the live
+	// signals.json total over the archived one.
+	if restoredLegacyOutput {
+		s.TotalOutputTokens -= missing.SignalOutput
+	} else if missing.Legacy && missing.SignalOutput == 0 && signalOutput > 0 {
+		s.TotalOutputTokens += signalOutput
+		s.HasTotalOutputTokens = true
+	}
+	if s.TranscriptFidelity == parser.TranscriptFidelitySummary {
+		// Billing rows omit unattributed turns. A 2.x summary stores two
+		// messages per turn (a title alone contributes just one message).
+		if missing.LegacyTurns {
+			saved := prior.GrokLegacyTurns()
+			if legacyOnly {
+				saved = max(prior.UserMessageCount, len(legacyTurns))
+			}
+			s.SetGrokLegacyTurns(max(saved, s.GrokLegacyTurns()))
+		}
+		unified := missing.UnifiedTurns
+		if missing.Unified && !legacyOnly && prior.TranscriptFidelity == parser.TranscriptFidelitySummary {
+			unified = prior.MessageCount/2 - prior.GrokLegacyTurns()
+		}
+		if turns := s.GrokLegacyTurns() + unified; turns > 0 {
+			s.UserMessageCount, s.MessageCount = turns, 2*turns
+		}
+	}
+	return nil
+}
+
 // keepCodexCloudUsage copies onto prepared the token counts and plan usage
 // its mirror file lost; see ingest.CarryCodexCloudUsage.
 func (e *Engine) keepCodexCloudUsage(
@@ -13153,13 +13286,7 @@ func (e *Engine) keepCodexCloudUsage(
 	if err != nil || stored == nil {
 		return err
 	}
-	reader, ok := store.(interface {
-		GetUsageEvents(context.Context, string) ([]db.UsageEvent, error)
-	})
-	if !ok {
-		return fmt.Errorf("keep token counts of %s: the archive cannot read usage events", prepared.Session.ID)
-	}
-	events, err := reader.GetUsageEvents(ctx, prepared.Session.ID)
+	events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
 	if err != nil {
 		return err
 	}
@@ -13206,8 +13333,12 @@ func (e *Engine) reconcileProviderHistoryContext(
 	if ingest.RestoresPersistedToolResults(
 		agent, candidate.Parsed.Session.File.Path,
 	) {
-		if (prior == nil || len(prior.Messages) == 0) &&
-			hasUnresolvedPersistedToolResult(candidate.Parsed.Messages) {
+		needsPrior := hasUnresolvedPersistedToolResult(candidate.Parsed.Messages) ||
+			(candidate.Parsed.Session.IsTruncated &&
+				ingest.IsClaudeFormatTranscript(
+					agent, candidate.Parsed.Session.File.Path,
+				))
+		if (prior == nil || len(prior.Messages) == 0) && needsPrior {
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -13229,6 +13360,17 @@ func (e *Engine) reconcileProviderHistoryContext(
 		}
 	} else {
 		switch agent {
+		case parser.AgentFx:
+			if filepath.Base(candidate.Parsed.Session.File.Path) != "events.jsonl" {
+				break
+			}
+			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil && stored.FilePath != nil && filepath.Base(*stored.FilePath) == "log.jsonl" && filepath.Base(filepath.Dir(filepath.Dir(*stored.FilePath))) == "v2" {
+				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
 		case parser.AgentCodeBuddy:
 			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -13240,6 +13382,20 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// transcript with the same session ID, even after the 5.x file
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
+		case parser.AgentGrok:
+			store := e.historyStore()
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil {
+				prior = &ingest.PriorSession{
+					Session: *stored,
+					LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+						return store.GetAllMessages(ctx, candidate.Session.ID)
+					},
+				}
 			}
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
@@ -13671,7 +13827,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				checkpoint, checkpointBlobs = nil, nil
 			}
 		}
-		identityObservation, hasIdentityObservation := e.projectIdentityObservationForFullParse(pw, s)
+		identityObservation, hasIdentityObservation := e.projectIdentityObservationForFullParse(ctx, pw, s)
 		claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
 		if err != nil {
 			return preparedBatchItem{
@@ -13732,6 +13888,12 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			return true
 		}
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
+			return true
+		}
+		if agent == parser.AgentGrok &&
+			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
+			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
+				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })) {
 			return true
 		}
 		return false
@@ -13850,8 +14012,24 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				continue
 			}
 			if item.verdict != sessionWriteOK {
-				if item.verdict == sessionWriteCwdFiltered {
+				switch item.verdict {
+				case sessionWriteOK, sessionWritePreserved:
+				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
+				case sessionWritePreservedNeedsFullReparse:
+					if err := e.markPreservedTruncatedClaudeForFullReparse(
+						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+					); err != nil {
+						outcome.err = errors.Join(outcome.err, err)
+						outcome.failedSessions++
+						if errors.Is(err, context.Canceled) ||
+							errors.Is(err, context.DeadlineExceeded) {
+							return outcome
+						}
+						if !flushWrites() {
+							return outcome
+						}
+					}
 				}
 				continue
 			}
@@ -13910,7 +14088,7 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	pw pendingWrite,
 	s db.Session,
 ) (bool, error) {
-	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+	obs, ok := e.projectIdentityObservationForFullParse(ctx, pw, s)
 	if !ok {
 		return e.db.UpsertSessionPendingContent(ctx, s)
 	}
@@ -13966,7 +14144,13 @@ func shouldReplaceFullParseMessages(
 		pw.sess.Agent == parser.AgentReasonix ||
 		// Resuming Command Code v2 rewrites it as v3 and merges tool/user
 		// turns. Ordinals shrink, so appending would lose new turns.
-		pw.sess.Agent == parser.AgentCommandCode
+		pw.sess.Agent == parser.AgentCommandCode ||
+		// Grok CLI 2.x (agent-host) sessions emit a complete reconciled
+		// projection from ReconcileProviderHistory: summary-only refreshes and
+		// compacted snapshots merge retained archive rows, while complete
+		// transcripts and renamed summary stubs replace stored rows cleanly.
+		(pw.sess.Agent == parser.AgentGrok &&
+			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path))
 }
 
 // writeSessionFull upserts a session and does a full
@@ -14023,6 +14207,13 @@ func (e *Engine) writeSessionFullWithResolver(
 		return err
 	}
 	if verdict != sessionWriteOK {
+		if verdict == sessionWritePreservedNeedsFullReparse {
+			if err := e.markPreservedTruncatedClaudeForFullReparse(
+				ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+			); err != nil {
+				return err
+			}
+		}
 		return errSessionPreserved
 	}
 	s, msgs := prepared.Session, prepared.Messages
@@ -15125,7 +15316,7 @@ func (e *Engine) processAndWriteSessionFile(
 		); err != nil {
 			e.clearProviderSourceFreshness(ctx, res.providerStatHash)
 			return false, sessionsChanged, fmt.Errorf(
-				"stage Claude source data versions: %w", err,
+				"stage DAG source data versions: %w", err,
 			)
 		}
 	}
@@ -15406,7 +15597,7 @@ func sourceRequiresAtomicDAGCompletion(
 	if resultCount <= 1 {
 		return false
 	}
-	return isClaudeFormatAgent(agent)
+	return isClaudeFormatAgent(agent) || agent == parser.AgentCopilot
 }
 
 func (e *Engine) applyWorktreeMappingToSingleSession(

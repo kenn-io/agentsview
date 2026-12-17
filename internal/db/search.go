@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/lexical"
 )
 
@@ -19,6 +20,7 @@ const (
 	DefaultSearchLimit = 50
 	MaxSearchLimit     = 500
 	snippetTokenLength = 32
+	snippetMaxBytes    = 512
 )
 
 // recencySearchSessionLimit is a variable so tests can fill it with a few sessions.
@@ -518,7 +520,43 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	if cjk {
 		fingerprint = simpleFTSRuntimeConfig.fingerprint
 	}
-	return fmt.Sprintf("rank-v1|%s|%s|%s", id, token, fingerprint)
+	return fmt.Sprintf("rank-v2|%s|%s|%s", id, token, fingerprint)
+}
+
+// Private FTS delimiters have the same byte lengths as their rendered tags.
+const snippetOpen, snippetClose = "\xffmark>", "\xff/mark>"
+
+var snippetMarkup = strings.NewReplacer(snippetOpen, "<mark>", snippetClose, "</mark>")
+
+// boundSnippet preserves the first generated highlight while bounding the complete markup.
+func boundSnippet(s string) string {
+	rendered := snippetMarkup.Replace(s)
+	if len(s) <= snippetMaxBytes {
+		return rendered
+	}
+	start, head := 0, ""
+	if mark := strings.Index(s, snippetOpen); mark >= 0 {
+		start, _ = SnippetBounds(rendered, mark, mark, ContentSnippetRadius)
+	}
+	if start >= len("...") {
+		head = "..."
+	} else {
+		start = 0
+	}
+	// Rendered markup is valid UTF-8 and has the same byte lengths as the delimiters.
+	cut := len(stringutil.SafeTruncate(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
+	w := s[start : start+cut]
+	if i := strings.LastIndexByte(w, 0xff); i >= 0 && !strings.HasPrefix(w[i:], snippetOpen) && !strings.HasPrefix(w[i:], snippetClose) {
+		w = w[:i]
+	}
+	dropped := len(w) < len(s)-start
+	if strings.Count(w, snippetOpen) > strings.Count(w, snippetClose) {
+		w += snippetClose
+	}
+	if dropped {
+		w = strings.TrimSuffix(w, "...") + "..."
+	}
+	return snippetMarkup.Replace(head + w)
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
@@ -529,7 +567,10 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 	if retry {
 		page, _, _, err = db.searchAttempt(ctx, f, cjk, 0)
 	}
-	return page, err
+	// A query that starts with a quote reaches FTS5 unchanged, so an unclosed
+	// quote or a dangling operator fails in whichever statement first reads
+	// the index. The service checks HasFTS first, as content search does.
+	return page, classifyFTSError(err)
 }
 
 // searchNameSelect is one UNION ALL select of display_name, session_name, and
@@ -713,17 +754,30 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false, err
 		}
 	}
+	warmed := false
+	warmPostings := func() {
+		if warmed {
+			return
+		}
+		warmed = true
+		query := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` ORDER BY rowid DESC LIMIT ?`, "messages_fts", ftsQuery.table)
+		db.readAhead(ctx, tx, query, f.Query, searchTierMatches+1)
+	}
 	var walk *searchRankWalk
+	var tierOnly bool
 	floor := int64(math.MinInt64)
 	if f.Sort != "recency" {
-		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs)
+		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs, warmPostings)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
-		walk, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, f.Cursor+f.Limit+1, floor)
+		walk, tierOnly, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, f.Cursor+f.Limit+1, floor)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
+	}
+	if walk == nil && !walked && len(recentIDs) == 0 && floor == math.MinInt64 {
+		warmPostings()
 	}
 	bestTier, rowTier, imageTier, nameTier := "0", "0", "0", "0"
 	if floor != math.MinInt64 {
@@ -760,9 +814,14 @@ func (db *DB) searchAttempt(
 			(SELECT min(id) FROM content_word_batch) AND (SELECT max(id) FROM content_word_batch)`
 	case len(recentIDs) > 0:
 		bestRowsWhere += ` AND m2.session_id IN (SELECT id FROM recent_page)`
+	case tierOnly:
+		bestRowsWhere += ` AND messages_fts.rowid >= ?`
 	}
 	args := recentPageArgs
 	args = append(args, ftsArgs...)
+	if tierOnly {
+		args = append(args, floor)
+	}
 	withSQL := `WITH ` + recentPageCTE + `best_rows AS MATERIALIZED (SELECT session_id, best_rowid, best_ordinal, best_rank
 				FROM (
 					SELECT m2.session_id,
@@ -782,7 +841,7 @@ func (db *DB) searchAttempt(
 	bestArgs := []any{plainQuery}
 	ftsSessionsSQL := "SELECT session_id FROM best_rows"
 	var ftsSessionsArgs []any
-	includeNames := true
+	includeNames := !tierOnly
 	if walk != nil {
 		withSQL, args = walk.bestRowsSQL()
 		// Name rows rank after every message and image match.
@@ -813,6 +872,10 @@ func (db *DB) searchAttempt(
 	imageArgs := append([]any{f.Query}, nameProjectArgs...)
 	imageBranchSQL := `
 			UNION ALL` + imageSelectSQL
+	if tierOnly {
+		imageBranchSQL = ""
+		imageArgs = nil
+	}
 	// Sessions whose title or opening message can match, when the title index
 	// narrows them enough; empty reads every one.
 	nameQuery := ""
@@ -923,8 +986,8 @@ func (db *DB) searchAttempt(
 		)
 		SELECT session_id, project, agent, machine, name,
 			session_ended_at, ordinal,
-			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, '<mark>', '</mark>', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
-				SELECT snippet(messages_fts, -1, '<mark>', '</mark>', '...', %d)
+			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
+				SELECT snippet(messages_fts, -1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d)
 				FROM messages_fts
 				WHERE messages_fts.rowid = page.best_rowid AND %s
 			) END AS snippet,
@@ -962,6 +1025,10 @@ func (db *DB) searchAttempt(
 		); err != nil {
 			return SearchPage{}, false, false,
 				fmt.Errorf("scanning result: %w", err)
+		}
+		// Name matches have no highlight to center a window around.
+		if r.Ordinal != -1 {
+			r.Snippet = boundSnippet(r.Snippet)
 		}
 		results = append(results, r)
 	}

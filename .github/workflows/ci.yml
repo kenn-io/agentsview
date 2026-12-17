@@ -76,10 +76,6 @@ jobs:
               - 'desktop/scripts/prepare-sidecar.sh'
             frontend:
               - '!{*.md,docs/*.md,docs/agents/**/*.md,docs/internal/**/*.md,docs/website/**/*.md,desktop/**}'
-            node:
-              - '!{cmd/**,internal/!(web)/**,testdata/**,plugins/**,support/**,*.go,*.md,docs/*.md,docs/agents/**/*.md,docs/internal/**/*.md,docs/website/**/*.md,desktop/**}'
-              - 'internal/importer/browser_requests/**'
-              - 'internal/importer/testdata/browser_paths/**'
             desktop:
               - '!{cmd/**,internal/!(web)/**,testdata/**,plugins/**,support/**,*.go,*.md,docs/*.md,docs/agents/**/*.md,docs/internal/**/*.md,docs/website/**/*.md,frontend/**}'
               - 'frontend/chrome-extension/page_fetch.js'
@@ -131,7 +127,7 @@ jobs:
           owner: "true"
           extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -187,11 +183,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: "1.4.5"
+
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "26.12.1"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
       - uses: actions/setup-go@v7.0.0
         with:
@@ -203,7 +201,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -214,33 +212,46 @@ jobs:
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
+      - name: Reject transitive Git dependencies
+        working-directory: frontend
+        run: |
+          bun -e '
+            const { packages, workspaces } = Bun.JSONC.parse(await Bun.file("bun.lock").text());
+            const root = workspaces[""];
+            for (const [name, [source]] of Object.entries(packages)) {
+              if (!/@(git[+:]|github:)/.test(source)) continue;
+              const spec = root.dependencies?.[name] ?? root.devDependencies?.[name];
+              if (!spec?.startsWith("git+")) throw new Error("Unexpected Git dependency " + source);
+            }
+          '
+
       - name: Install frontend dependencies
-        run: kit-retry 3 5 npm ci
+        run: kit-retry 3 5 bun install --frozen-lockfile
         working-directory: frontend
 
-      - name: Format, lint, and type-check (fix formatting with npm run fmt)
+      - name: Format, lint, and type-check (fix formatting with bun run fmt)
         # Runs before the slower checks so formatting mistakes show up
         # first. Lint warnings do not fail this step yet; errors and
         # unformatted files do.
-        run: npm run check:vp
+        run: bun run check:vp
         working-directory: frontend
 
       - name: Download Go dependencies for API generation
         run: kit-retry 3 5 go mod download
 
       - name: Type-check (svelte-check)
-        run: npm run check
+        run: bun run check
         working-directory: frontend
 
       - name: Design-system conformance (kit-ui-check)
         # Full rule set over all of src; legitimate exceptions carry inline
         # kit-ui-check-ignore markers with reasons (e.g. the app token
         # definitions in app.css).
-        run: npm run check:kit-ui
+        run: bun run check:kit-ui
         working-directory: frontend
 
       - name: Run frontend tests
-        run: npm test -- --retry=2 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-results/vitest/frontend.json
+        run: node --run test -- --retry=2 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-results/vitest/frontend.json
         working-directory: frontend
 
       - name: Upload Vitest frontend report
@@ -249,41 +260,6 @@ jobs:
         with:
           name: vitest-frontend-attempt-${{ github.run_attempt }}
           path: frontend/test-results/vitest/frontend.json
-          retention-days: 14
-          if-no-files-found: ignore
-
-  frontend-node-26:
-    needs: changes
-    if: ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'node')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 11
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: "26.12.1"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
-
-      - name: Install frontend dependencies
-        run: kit-retry 3 5 npm ci
-        working-directory: frontend
-
-      - name: Run frontend tests
-        run: npm test -- --retry=2 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-results/vitest/frontend-node-26.json
-        working-directory: frontend
-
-      - name: Upload Vitest frontend-node-26 report
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: vitest-frontend-node-26-attempt-${{ github.run_attempt }}
-          path: frontend/test-results/vitest/frontend-node-26.json
           retention-days: 14
           if-no-files-found: ignore
 
@@ -305,7 +281,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.3
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Install documentation dependencies
         run: kit-retry 3 5 uv sync --project docs --frozen
@@ -390,7 +366,7 @@ jobs:
           group: test-${{ runner.os }}-${{ runner.arch }}
           owner: &test-cache-owner ${{ (runner.os == 'Windows' && matrix.testSet != 'lint') || (runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'macOS' && matrix.testSet == 'cli') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -827,7 +803,7 @@ jobs:
           install: mingw-w64-x86_64-gcc
           path-type: inherit
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Restore pricing snapshot
         shell: bash
@@ -1032,7 +1008,7 @@ jobs:
           group: race-linux
           owner: &race-cache-owner ${{ matrix.testSet == 'other' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -1114,7 +1090,7 @@ jobs:
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
           New-Item -ItemType File -Force "desktop/src-tauri/binaries/agentsview-$hostTriple.exe" | Out-Null
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Fetch Windows desktop Rust dependencies
         shell: bash
@@ -1192,7 +1168,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
@@ -1362,7 +1338,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -1370,18 +1346,20 @@ jobs:
           make sqlite-vec-header
           echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
 
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: "1.4.5"
+
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "26.12.1"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies
-        run: kit-retry 3 5 npm ci
+        run: kit-retry 3 5 bun install --frozen-lockfile
         working-directory: frontend
 
       - name: Build frontend
-        run: npm run build
+        run: bun run build
         working-directory: frontend
         env:
           VITE_PROJECT_MAPPING_WORKSPACE: "true"
@@ -1461,7 +1439,7 @@ jobs:
       # Upload each JSON report before the next Playwright run clears
       # test-results/.
       - name: Run E2E tests
-        run: npx playwright test --reporter=list,json --project=${{ matrix.browser }}
+        run: node --run e2e -- --reporter=list,json --project=${{ matrix.browser }}
         working-directory: frontend
         env:
           E2E_PREBUILT_FIXTURE: /tmp/testfixture

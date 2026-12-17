@@ -7,10 +7,11 @@ import (
 	"time"
 )
 
-// JointActivityCell retains the dimensions of an activity contribution without
-// retaining session identity. Project is an internal label; exporters resolve
-// it through their canonical project map before serialization.
+// JointActivityCell retains the dimensions of an activity contribution.
+// Project is an internal label; exporters resolve it through their canonical
+// project map before serialization.
 type JointActivityCell struct {
+	SessionID    string
 	BucketStart  time.Time
 	Project      string
 	ProjectKey   string
@@ -31,7 +32,7 @@ func AggregateCandidatesWithJointActivity(
 ) (Report, error) {
 	joint := &jointActivityAccumulator{
 		windows: rangeWindows(p), sessions: make(map[string]SessionMeta, len(sessions)),
-		cells: make(map[jointActivityKey]*jointActivityState),
+		cells: make(map[jointActivityKey]*jointActivityState), bySession: p.JointBySession,
 	}
 	for _, session := range sessions {
 		joint.sessions[session.SessionID] = session
@@ -59,7 +60,7 @@ func AggregateCandidatesWithJointActivity(
 type jointActivityKey struct {
 	bucket                int
 	project, agent, model string
-	category              string
+	category, session     string
 }
 
 type jointActivityState struct {
@@ -68,9 +69,10 @@ type jointActivityState struct {
 }
 
 type jointActivityAccumulator struct {
-	windows  []BucketWindow
-	sessions map[string]SessionMeta
-	cells    map[jointActivityKey]*jointActivityState
+	bySession bool
+	windows   []BucketWindow
+	sessions  map[string]SessionMeta
+	cells     map[jointActivityKey]*jointActivityState
 }
 
 func (a *jointActivityAccumulator) add(iv interval) {
@@ -89,13 +91,17 @@ func (a *jointActivityAccumulator) add(iv interval) {
 		if !end.After(start) {
 			continue
 		}
-		key := jointActivityKey{i, project, session.Agent, iv.model, category}
+		id := ""
+		if a.bySession {
+			id = iv.sessionID
+		}
+		key := jointActivityKey{i, project, session.Agent, iv.model, category, id}
 		state := a.cells[key]
 		if state == nil {
 			state = &jointActivityState{
 				cell: JointActivityCell{
 					BucketStart: window.Start, Project: session.Project, ProjectKey: session.ProjectKey,
-					Agent: session.Agent, Model: iv.model, Category: category,
+					Agent: session.Agent, Model: iv.model, Category: category, SessionID: id,
 				},
 				deltas: make(map[time.Time]int),
 			}
@@ -135,7 +141,10 @@ func (a *jointActivityAccumulator) finish(ctx context.Context) ([]JointActivityC
 				return order
 			}
 		}
-		return cmp.Compare(a.Category, b.Category)
+		if order := cmp.Compare(a.Category, b.Category); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.SessionID, b.SessionID)
 	})
 	return cells, nil
 }

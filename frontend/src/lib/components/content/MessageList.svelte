@@ -5,7 +5,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Button, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
   // kit-ui-check-ignore: MessageList uses the local TanStack wrapper for pinned-message scroll reconciliation and per-session measurement cache resets; kit-ui VirtualList does not expose those controls yet.
-  import type { Virtualizer } from "@tanstack/virtual-core";
+  import { defaultRangeExtractor, type Virtualizer } from "@tanstack/virtual-core";
   import { messages } from "../../stores/messages.svelte.js";
   import { ui, type ScrollCall } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -18,7 +18,7 @@
   import EmptyMessagesRow from "./EmptyMessagesRow.svelte";
   import SystemBoundaryCard from "../system/SystemBoundaryCard.svelte";
   import ToolCallGroup from "./ToolCallGroup.svelte";
-  import { savedShownCalls, TOOL_GROUP_PAGE_CALLS } from "../../utils/toolGroupVisibility.js";
+  import { messageToolCount, savedShownCalls, TOOL_GROUP_PAGE_CALLS } from "../../utils/toolGroupVisibility.js";
   import type { DbMessage as Message } from "../../api/generated/index.js";
   import { primaryOrdinal, type DisplayItem } from "../../utils/display-items.js";
   import {
@@ -111,6 +111,23 @@
     return displayItemsAsc[index];
   }
 
+  function itemKey(item: DisplayItem, sid: string) {
+    if (item.kind === "tool-group") return `${sid}-tg-${item.ordinals.find((ordinal) => toolGroupShownCalls.has(ordinal)) ?? item.ordinals[0]}`;
+    if (item.kind === "empty-group") return `${sid}-eg-${item.ordinals[0]}`;
+    return `${sid}-m-${item.message.ordinal}`;
+  }
+
+  // The items can prepend before the virtualizer publishes their new indexes.
+  function itemForRow(index: number, key: string | number | bigint) {
+    const sid = sessions.activeSessionId ?? "";
+    const item = itemAt(index);
+    if (item && itemKey(item, sid) === key) return item;
+    return displayItemsAsc.find((candidate) => itemKey(candidate, sid) === key);
+  }
+
+  const pinned = new Set<number>();
+  let pending: { sessionId: string | null; ordinal: number; offset: number } | null = null;
+
   const virtualizer = createVirtualizer(() => {
     const count = displayItemsAsc.length;
     const el = containerRef ?? null;
@@ -121,18 +138,20 @@
       getScrollElement: () => el,
       estimateSize: () => 120,
       overscan: 5,
+      rangeExtractor: (range) => {
+        const indexes = defaultRangeExtractor(range);
+        if (pinned.size === 0) return indexes;
+        displayItemsAsc.forEach((item, index) => {
+          if (item.ordinals.some((ordinal) => pinned.has(ordinal))) indexes.push(index);
+        });
+        return [...new Set(indexes)].sort((a, b) => a - b);
+      },
       useAnimationFrameWithResizeObserver: true,
       measureCacheKey: sid,
       getItemKey: (index: number) => {
         const item = itemAt(index, newestFirst);
         if (!item) return `${sid}-${index}`;
-        if (item.kind === "tool-group") {
-          return `${sid}-tg-${item.ordinals[0]}`;
-        }
-        if (item.kind === "empty-group") {
-          return `${sid}-eg-${item.ordinals[0]}`;
-        }
-        return `${sid}-m-${item.message.ordinal}`;
+        return itemKey(item, sid);
       },
     };
   });
@@ -413,6 +432,88 @@
     });
   }
 
+  // A tool group anchors on its first rendered card still above the viewport
+  // bottom, else its last rendered card, so the anchor always has an element
+  // to measure even when only the footer is on screen.
+  function anchorOrdinal(index: number, item: DisplayItem): number | undefined {
+    if (item.kind !== "tool-group") return item.ordinals[0];
+    const row = containerRef?.querySelector<HTMLElement>(`.virtual-row[data-index="${index}"]`);
+    const cards = [...(row?.querySelectorAll<HTMLElement>("[data-message-ordinal]") ?? [])];
+    const top = containerRef?.getBoundingClientRect().top ?? 0;
+    const card = cards.find((c) => c.getBoundingClientRect().bottom > top) ?? cards[cards.length - 1];
+    const ordinal = Number(card?.dataset.messageOrdinal);
+    return Number.isInteger(ordinal) ? ordinal : item.ordinals[0];
+  }
+
+  function capture() {
+    pending = null;
+    pinned.clear();
+    const v = virtualizer.instance;
+    if (!v) return;
+    const rows = v.getVirtualItems();
+    for (const row of rows) {
+      const rendered = itemAt(row.index);
+      if (rendered?.kind === "tool-group" && savedShownCalls(toolGroupShownCalls, rendered.messages, ui.sortNewestFirst) === undefined) {
+        setToolGroupShownCalls(rendered, TOOL_GROUP_PAGE_CALLS);
+      }
+    }
+    if (ui.sortNewestFirst || ui.followLatest || ordinalJump !== null) return;
+    const scrollOffset = v.scrollOffset ?? 0;
+    const visible = rows.find((row) => row.end > scrollOffset);
+    const item = visible && itemAt(visible.index, false);
+    const ordinal = item && visible ? anchorOrdinal(visible.index, item) : undefined;
+    if (!visible || ordinal === undefined) return;
+    const memberOffset = getMemberOffset(visible.index, ordinal);
+    pending = { sessionId: messages.sessionId, ordinal, offset: visible.start + memberOffset - scrollOffset };
+    for (const row of rows) {
+      const rendered = itemAt(row.index, false);
+      if (rendered) {
+        for (const value of rendered.ordinals) pinned.add(value);
+      }
+    }
+  }
+
+  $effect(() => {
+    messages.beforePrepend = capture;
+    return () => { messages.beforePrepend = null; };
+  });
+
+  $effect(() => {
+    void messages.sessionId;
+    return () => { pending = null; pinned.clear(); };
+  });
+
+  function restore() {
+    const anchor = pending;
+    pending = null;
+    if (!anchor || messages.sessionId !== anchor.sessionId || ui.sortNewestFirst || ui.followLatest || ordinalJump !== null) return;
+    const v = virtualizer.instance;
+    const index = displayItemsAsc.findIndex((item) => item.ordinals.includes(anchor.ordinal));
+    const start = index >= 0 ? v?.getOffsetForIndex(index, "start")?.[0] : undefined;
+    if (start !== undefined) v?.scrollToOffset(start + getMemberOffset(index, anchor.ordinal) - anchor.offset);
+  }
+
+  async function keepPlace(load: () => Promise<void | boolean>) {
+    try {
+      await load();
+      await tick();
+      restore();
+    } finally {
+      pinned.clear();
+    }
+  }
+
+  async function maybeLoadOlder() {
+    const v = virtualizer.instance;
+    const items = v?.getVirtualItems() ?? [];
+    if (!v || messages.loadError !== null || !messages.hasOlder || messages.loadingOlder) return;
+    const firstVisible = items[0]?.index;
+    const lastVisible = items[items.length - 1]?.index;
+    if (items.length === 0 || (ui.sortNewestFirst ? lastVisible! >= displayItemsAsc.length - 30 : firstVisible! <= 30)) {
+      await keepPlace(() => messages.loadOlder());
+    }
+  }
+
   function handleScroll() {
     if (!containerRef) return;
     containerScrollTop = containerRef.scrollTop;
@@ -420,23 +521,7 @@
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = null;
       if (!containerRef) return;
-      const items =
-        virtualizer.instance?.getVirtualItems() ?? [];
-      if (items.length > 0 && messages.hasOlder) {
-        const firstVisible = items[0]!.index;
-        const lastVisible =
-          items[items.length - 1]!.index;
-        const threshold = 30;
-        if (
-          (ui.sortNewestFirst &&
-            lastVisible >=
-              displayItemsAsc.length - threshold) ||
-          (!ui.sortNewestFirst &&
-            firstVisible <= threshold)
-        ) {
-          messages.loadOlder();
-        }
-      }
+      maybeLoadOlder();
 
       if (ui.vitalsOpen) {
         publishVisibleTimestamp();
@@ -447,7 +532,7 @@
     });
   }
 
-  function handleManualScrollIntent() {
+  function endManualScrollOwnership() {
     endScrollOwnership();
     if (ui.followLatest) {
       cancelFollowLatestWork();
@@ -455,8 +540,14 @@
     }
   }
 
+  function handleManualScrollIntent() {
+    endManualScrollOwnership();
+    maybeLoadOlder();
+  }
+
   function manualScrollIntent(node: HTMLElement) {
     const handleKeydown = (event: KeyboardEvent) => {
+      if (event.key === " " && event.target !== node) return;
       if (
         [
           "ArrowDown",
@@ -474,7 +565,7 @@
     node.addEventListener("wheel", handleManualScrollIntent, {
       passive: true,
     });
-    node.addEventListener("pointerdown", handleManualScrollIntent);
+    node.addEventListener("pointerdown", endManualScrollOwnership);
     node.addEventListener("touchmove", handleManualScrollIntent, {
       passive: true,
     });
@@ -487,7 +578,7 @@
         );
         node.removeEventListener(
           "pointerdown",
-          handleManualScrollIntent,
+          endManualScrollOwnership,
         );
         node.removeEventListener(
           "touchmove",
@@ -603,10 +694,7 @@
   // Ordinals of empty messages whose collapsed row is open. Ordinals are
   // per session, so a session change closes every row.
   const openEmptyOrdinals = new SvelteSet<number>();
-  // Calls shown in each long tool group, keyed by the group's first
-  // ordinal, which stays put while a live group grows (see savedShownCalls
-  // for older loads). The list keeps it because the virtualizer unmounts
-  // groups scrolled out of view.
+  // Keep each group's budget and stable row key across older loads and unmounts.
   const toolGroupShownCalls = new SvelteMap<number, number>();
   $effect(() => {
     void messages.sessionId;
@@ -624,8 +712,10 @@
   }
 
   function setToolGroupShownCalls(item: DisplayItem, calls: number) {
+    const key = item.ordinals.find((ordinal) => toolGroupShownCalls.has(ordinal)) ?? item.ordinals[0]!;
+    const before = ui.sortNewestFirst || item.kind !== "tool-group" ? 0 : item.messages.slice(0, item.ordinals.indexOf(key)).reduce((sum, message) => sum + messageToolCount(message), 0);
     for (const ordinal of item.ordinals) toolGroupShownCalls.delete(ordinal);
-    toolGroupShownCalls.set(item.ordinals[0]!, calls);
+    toolGroupShownCalls.set(key, calls - before);
   }
 
   function emptyGroupOpen(item: DisplayItem): boolean {
@@ -1084,7 +1174,7 @@
   <LoadError
     class="message-list-error"
     message={messages.loadError}
-    onRetry={() => void messages.retryLoad()}
+    onRetry={() => void keepPlace(() => messages.retryLoad())}
     telemetry="session"
   />
 {:else}
@@ -1092,7 +1182,7 @@
     <LoadError
       class="message-list-error"
       message={messages.loadError}
-      onRetry={() => void messages.retryLoad()}
+      onRetry={() => void keepPlace(() => messages.retryLoad())}
       telemetry="session"
     />
   {/if}
@@ -1105,6 +1195,7 @@
   >
   <div
     class="message-list-scroll layout-{effectiveLayout}"
+    tabindex="-1"
     bind:this={containerRef}
     data-session-id={sessions.activeSessionId}
     data-messages-session-id={messages.sessionId}
@@ -1117,7 +1208,7 @@
       style="height: {virtualizer.instance?.getTotalSize() ?? 0}px; width: 100%; position: relative;"
     >
       {#each virtualizer.instance?.getVirtualItems() ?? [] as row (row.key)}
-        {@const item = itemAt(row.index)}
+        {@const item = itemForRow(row.index, row.key)}
         {#if item}
           {@const boundarySubtype = item.kind === "message" ? systemBoundarySubtype(item.message) : undefined}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (pointer shortcut for message selection; keyboard users select with j/k and the arrow keys, so a tab stop per message would add nothing) -->
@@ -1197,6 +1288,7 @@
   }
 
   .message-list-scroll {
+    outline: none;
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;

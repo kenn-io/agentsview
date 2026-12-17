@@ -161,7 +161,7 @@ const sessionFullColsAfterRelationship = `,
 	cwd, git_branch, source_session_id, forked_from_session_id, source_version,
 	group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
-	last_write_incremental,
+	last_write_incremental, grok_legacy_turns,
 	deleted_at, deletion_cause, source_missing_at, trash_includes_codex_pages,
 	termination_status, file_path, file_size, file_mtime,
 	next_ordinal, last_entry_uuid,
@@ -452,6 +452,7 @@ type Session struct {
 	// across appends, so the incremental parser skips fork detection
 	// for linear-bound transcripts. Not pushed to replicas.
 	ClaudeLinearParse *bool `json:"-"`
+	grokLegacyTurns   int
 	// LastWriteIncremental is SQLite-only sync bookkeeping (like
 	// NextOrdinal): true when the last write to this row went through
 	// the incremental-append path (updateSessionIncrementalTx) instead
@@ -1018,7 +1019,7 @@ func buildSidebarPredicates(f SessionFilter) sidebarPredicates {
 }
 
 func sidebarUseRecentRoots(f SessionFilter) bool {
-	return f.Cursor == "" && !f.Starred && f.IDs == nil && f.SessionID == "" &&
+	return !f.Starred && f.IDs == nil && f.SessionID == "" &&
 		f.Project == "" && f.ProjectLabels == nil && f.ExcludeProject == "" && f.Machine == "" &&
 		len(f.StartFolders) == 0 && f.GitBranch == "" && f.GitBranchExact == "" && f.Agent == "" &&
 		f.Date == "" && f.DateFrom == "" && f.DateTo == "" && f.ActiveSince == "" &&
@@ -1088,9 +1089,15 @@ func sidebarRecentWhere(f SessionFilter) string {
 // ancestor. Keep up on the outside and seek sessions by primary key.
 func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, window int) string {
 	activity := SQLiteQueryDialect().cursorActivityExpr
+	bound, recentBound, rootBound := "", "", ""
+	if f.Cursor != "" {
+		bound = "bound(activity, id) AS (SELECT ?, ?),"
+		recentBound = " AND " + activity + " <= (SELECT activity FROM bound)"
+		rootBound = " AND (root_activity.activity, root_activity.id) < (SELECT activity, id FROM bound)"
+	}
 	return fmt.Sprintf(`
-		WITH RECURSIVE recent(src_id, src_activity) AS MATERIALIZED (
-			SELECT id, %s FROM sessions WHERE %s
+		WITH RECURSIVE %s recent(src_id, src_activity) AS MATERIALIZED (
+			SELECT id, %s FROM sessions WHERE %s%s
 			ORDER BY %s DESC, id DESC LIMIT %d
 		),
 		boundary(activity) AS (
@@ -1122,17 +1129,22 @@ func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, wind
 			GROUP BY t.root_id
 		)
 		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
-		FROM boundary LEFT JOIN root_activity ON boundary.activity IS NULL OR root_activity.activity > boundary.activity
-		ORDER BY root_activity.activity DESC, root_activity.id DESC`, activity, sidebarRecentWhere(f), activity, window, window,
+		FROM boundary LEFT JOIN root_activity ON (boundary.activity IS NULL OR root_activity.activity > boundary.activity)%s
+		ORDER BY root_activity.activity DESC, root_activity.id DESC`, bound, activity, sidebarRecentWhere(f), recentBound, activity, window, window,
 		predicates.treeMemberWhere, predicates.rootWhere, predicates.canonicalRootWhere,
-		predicates.treeMemberWhere, sidebarActivityExprSQLiteS)
+		predicates.treeMemberWhere, sidebarActivityExprSQLiteS, rootBound)
 }
 
 // A nil result asks the caller to use the full root query after two probes.
-func (db *DB) sidebarFirstRootPage(ctx context.Context, f SessionFilter, predicates sidebarPredicates, window int) ([]sidebarRootRow, error) {
+func (db *DB) sidebarFirstRootPage(ctx context.Context, f SessionFilter, cur SessionCursor, predicates sidebarPredicates, window int) ([]sidebarRootRow, error) {
+	args := []any{}
+	if f.Cursor != "" {
+		args = append(args, cur.EndedAt, cur.ID)
+	}
+	args = append(args, predicates.rootArgs...)
 	for range 2 {
 		roots, short, err := func() ([]sidebarRootRow, bool, error) {
-			rows, err := db.getReader().QueryContext(ctx, sidebarRecentRootsQuery(f, predicates, window), predicates.rootArgs...)
+			rows, err := db.getReader().QueryContext(ctx, sidebarRecentRootsQuery(f, predicates, window), args...)
 			if err != nil {
 				return nil, false, fmt.Errorf("querying recent sidebar roots: %w", err)
 			}
@@ -1275,7 +1287,7 @@ func (db *DB) getSidebarSessionIndexPage(
 	group.Go(func() error {
 		if sidebarUseRecentRoots(f) {
 			var err error
-			roots, err = db.sidebarFirstRootPage(groupCtx, f, predicates, 4*(f.Limit+1))
+			roots, err = db.sidebarFirstRootPage(groupCtx, f, cur, predicates, 4*(f.Limit+1))
 			if err != nil || roots != nil {
 				return err
 			}
@@ -1504,7 +1516,7 @@ func scanSessionFullRow(row interface{ Scan(...any) error }, id string) (*Sessio
 		&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 		&s.GroupKey, &s.TranscriptFidelity,
 		&s.ParserMalformedLines, &s.IsTruncated,
-		&s.LastWriteIncremental,
+		&s.LastWriteIncremental, &s.grokLegacyTurns,
 		&s.DeletedAt, &s.DeletionCause, &s.SourceMissingAt, &s.TrashIncludesCodexPages,
 		&s.TerminationStatus, &s.FilePath, &s.FileSize,
 		&s.FileMtime, &s.NextOrdinal, &s.LastEntryUUID,
@@ -1850,13 +1862,13 @@ const insertSessionSQL = `
 			source_version, group_key, transcript_fidelity,
 			parser_malformed_lines,
 			is_truncated,
-			last_write_incremental,
+			last_write_incremental, grok_legacy_turns,
 			file_path, file_size, file_mtime,
 			next_ordinal, last_entry_uuid, claude_linear_parse,
 			file_inode, file_device, file_hash,
 			pr_links, structured_pr_links, parser_relationship_type,
 			relationship_inferred
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // insertSessionIfAbsentSQL inserts a session only when its id does not already
 // exist, leaving an existing row untouched.
@@ -1921,6 +1933,7 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 			file_mtime = excluded.file_mtime,
 			next_ordinal = excluded.next_ordinal,
 			last_entry_uuid = excluded.last_entry_uuid,
+			grok_legacy_turns = excluded.grok_legacy_turns,
 			-- COALESCE keeps a known linearity verdict when a caller
 			-- upserts without one (e.g. non-parse session writers).
 			claude_linear_parse = COALESCE(
@@ -1932,6 +1945,12 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 
 const upsertSessionSQL = upsertSessionBaseSQL + `,
 			source_missing_at = NULL`
+
+// GrokLegacyTurns is SQLite-only import state. Keep it out of the
+// exported session fields used to identify raw content across stores.
+func (s *Session) GrokLegacyTurns() int { return s.grokLegacyTurns }
+
+func (s *Session) SetGrokLegacyTurns(turns int) { s.grokLegacyTurns = turns }
 
 // SetAcceptedPlanPrompt records that the session's first prompt is an
 // accepted plan, so its first-message preview skips the built-in automation
@@ -2014,7 +2033,7 @@ func upsertSessionArgs(s Session) []any {
 		// row starts fully normalized. On conflict the column is left as-is
 		// (see upsertSessionSQL) because a bare upsert does not re-normalize
 		// the stored messages; only a full message replacement clears it.
-		false,
+		false, s.grokLegacyTurns,
 		s.FilePath, s.FileSize, s.FileMtime,
 		s.NextOrdinal, s.LastEntryUUID, s.ClaudeLinearParse,
 		s.FileInode, s.FileDevice, s.FileHash,
@@ -2108,12 +2127,18 @@ func (db *DB) UpsertSession(ctx context.Context, s Session) error {
 // The returned bool reports whether the row was source-missing before the
 // upsert, so callers can replace rather than append its retained content.
 func (db *DB) UpsertSessionPendingContent(ctx context.Context, s Session) (bool, error) {
-	result, err := db.upsertSession(ctx, s, false)
+	result, err := db.upsertSessionWithOptions(ctx, s, false, true)
 	return result.sourceMissing, err
 }
 
 func (db *DB) upsertSession(ctx context.Context,
 	s Session, reviveSourceMissing bool,
+) (sessionUpsertResult, error) {
+	return db.upsertSessionWithOptions(ctx, s, reviveSourceMissing, false)
+}
+
+func (db *DB) upsertSessionWithOptions(ctx context.Context,
+	s Session, reviveSourceMissing, preserveSnapshotBranch bool,
 ) (sessionUpsertResult, error) {
 	s = db.sessionForStorage(s)
 	db.mu.Lock()
@@ -2127,6 +2152,11 @@ func (db *DB) upsertSession(ctx context.Context,
 		return sessionUpsertResult{}, fmt.Errorf("beginning session upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if preserveSnapshotBranch && strings.TrimSpace(s.GitBranch) == "" {
+		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, ""); err != nil {
+			return sessionUpsertResult{}, err
+		}
+	}
 	result, err := db.upsertSessionTx(ctx, tx, s, reviveSourceMissing)
 	if err != nil {
 		return result, err
@@ -2339,6 +2369,14 @@ func (db *DB) insertSessionIfAbsent(ctx context.Context, s Session) error {
 	return nil
 }
 
+// childUsageBatchSize bounds parent_session_id IN (...) chunks for SQLite.
+// Overridable in tests to exercise multi-chunk boundaries with small fixtures.
+var childUsageBatchSize = maxSQLVars
+
+const childUsageCols = `id, parent_session_id, relationship_type, agent,
+	user_message_count, total_output_tokens, peak_context_tokens,
+	has_total_output_tokens, has_peak_context_tokens`
+
 // GetChildSessions returns sessions whose parent_session_id
 // matches the given parentID, ordered by started_at ascending.
 func (db *DB) GetChildSessions(
@@ -2357,6 +2395,76 @@ func (db *DB) GetChildSessions(
 	defer rows.Close()
 
 	return scanSessionRows(rows)
+}
+
+// GetChildSessionsForUsage returns the lightweight usage fields of direct
+// non-deleted children for every supplied parent session ID, grouped by
+// parent_session_id and ordered by COALESCE(started_at, created_at) ASC, id ASC.
+func (db *DB) GetChildSessionsForUsage(
+	ctx context.Context, parentIDs []string,
+) (map[string][]UsageDescendant, error) {
+	unique := UniqueNonEmptyStrings(parentIDs)
+	out := make(map[string][]UsageDescendant, len(unique))
+	if len(unique) == 0 {
+		return out, ctx.Err()
+	}
+	err := QueryChunkedSize(unique, childUsageBatchSize, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		query := "SELECT " + childUsageCols +
+			" FROM sessions" +
+			" WHERE parent_session_id IS NOT NULL" +
+			" AND parent_session_id IN " + ph +
+			" AND deleted_at IS NULL" +
+			" ORDER BY COALESCE(started_at, created_at) ASC, id ASC"
+		rows, err := db.getReader().QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("querying child sessions for usage: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var child UsageDescendant
+			if err := rows.Scan(
+				&child.ID,
+				&child.ParentSessionID,
+				&child.RelationshipType,
+				&child.Agent,
+				&child.UserMessageCount,
+				&child.TotalOutputTokens,
+				&child.PeakContextTokens,
+				&child.HasTotalOutputTokens,
+				&child.HasPeakContextTokens,
+			); err != nil {
+				return fmt.Errorf("scanning child session for usage: %w", err)
+			}
+			out[child.ParentSessionID] = append(out[child.ParentSessionID], child)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UniqueNonEmptyStrings returns the unique non-empty strings from values in
+// first-seen order.
+func UniqueNonEmptyStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
 }
 
 // subagentSpawnerExpr resolves the parent of the session aliased `s`
@@ -3621,6 +3729,7 @@ type IncrementalInfo struct {
 	PeakContextTokens    int
 	HasTotalOutputTokens bool
 	HasPeakContextTokens bool
+	IsTruncated          bool
 	// PendingUsageOrdinal is the newest usage-less non-reasoning assistant in the current turn.
 	// Reasoning can take usage only while it is the newest assistant; see CodexCollectingSink.
 	PendingUsageOrdinal *int
@@ -3745,7 +3854,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			message_count, user_message_count,
 			first_message,
 			total_output_tokens, peak_context_tokens,
-			has_total_output_tokens, has_peak_context_tokens, s.data_version,
+			has_total_output_tokens, has_peak_context_tokens, s.is_truncated, s.data_version,
 			(SELECT m.ordinal
 			 FROM messages m
 			 WHERE m.session_id = s.id
@@ -3783,7 +3892,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		&info.MsgCount, &info.UserMsgCount,
 		&firstMsg,
 		&info.TotalOutputTokens, &info.PeakContextTokens,
-		&info.HasTotalOutputTokens, &info.HasPeakContextTokens, &storedDataVersion,
+		&info.HasTotalOutputTokens, &info.HasPeakContextTokens, &info.IsTruncated, &storedDataVersion,
 		&pendingUsageOrdinal, &reasoningOrdinal,
 	)
 	if err != nil {
@@ -6539,6 +6648,24 @@ func (db *DB) GetProjects(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
 ) ([]ProjectInfo, error) {
+	rows, err := db.getReader().QueryContext(ctx, projectsSQL(excludeOneShot, excludeAutomated))
+	if err != nil {
+		return nil, fmt.Errorf("querying projects: %w", err)
+	}
+	defer rows.Close()
+
+	var projects []ProjectInfo
+	for rows.Next() {
+		var p ProjectInfo
+		if err := rows.Scan(&p.Name, &p.SessionCount); err != nil {
+			return nil, fmt.Errorf("scanning project: %w", err)
+		}
+		projects = append(projects, p)
+	}
+	return projects, rows.Err()
+}
+
+func projectsSQL(excludeOneShot, excludeAutomated bool) string {
 	q := `SELECT project, COUNT(*) as session_count
 		FROM sessions
 		WHERE message_count > 0
@@ -6554,22 +6681,8 @@ func (db *DB) GetProjects(
 	if excludeAutomated {
 		q += " AND is_automated = 0"
 	}
-	q += " GROUP BY project ORDER BY project"
-	rows, err := db.getReader().QueryContext(ctx, q)
-	if err != nil {
-		return nil, fmt.Errorf("querying projects: %w", err)
-	}
-	defer rows.Close()
-
-	var projects []ProjectInfo
-	for rows.Next() {
-		var p ProjectInfo
-		if err := rows.Scan(&p.Name, &p.SessionCount); err != nil {
-			return nil, fmt.Errorf("scanning project: %w", err)
-		}
-		projects = append(projects, p)
-	}
-	return projects, rows.Err()
+	// The project index avoids sorting but requires a table read for every row.
+	return q + " GROUP BY +project ORDER BY +project"
 }
 
 // GetActiveProjectLabels returns every project attached to a non-deleted
@@ -6608,6 +6721,24 @@ func (db *DB) GetAgents(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
 ) ([]AgentInfo, error) {
+	rows, err := db.getReader().QueryContext(ctx, agentsSQL(excludeOneShot, excludeAutomated))
+	if err != nil {
+		return nil, fmt.Errorf("querying agents: %w", err)
+	}
+	defer rows.Close()
+
+	agents := []AgentInfo{}
+	for rows.Next() {
+		var a AgentInfo
+		if err := rows.Scan(&a.Name, &a.SessionCount); err != nil {
+			return nil, fmt.Errorf("scanning agent: %w", err)
+		}
+		agents = append(agents, a)
+	}
+	return agents, rows.Err()
+}
+
+func agentsSQL(excludeOneShot, excludeAutomated bool) string {
 	q := `SELECT agent, COUNT(*) as session_count
 		FROM sessions
 		WHERE message_count > 0 AND agent <> ''
@@ -6623,22 +6754,8 @@ func (db *DB) GetAgents(
 	if excludeAutomated {
 		q += " AND is_automated = 0"
 	}
-	q += " GROUP BY agent ORDER BY agent"
-	rows, err := db.getReader().QueryContext(ctx, q)
-	if err != nil {
-		return nil, fmt.Errorf("querying agents: %w", err)
-	}
-	defer rows.Close()
-
-	agents := []AgentInfo{}
-	for rows.Next() {
-		var a AgentInfo
-		if err := rows.Scan(&a.Name, &a.SessionCount); err != nil {
-			return nil, fmt.Errorf("scanning agent: %w", err)
-		}
-		agents = append(agents, a)
-	}
-	return agents, rows.Err()
+	// The agent index avoids sorting but requires a table read for every row.
+	return q + " GROUP BY +agent ORDER BY +agent"
 }
 
 // AgentInfo holds an agent name and its session count.
@@ -7399,7 +7516,7 @@ func (db *DB) ListSessionsModifiedBetween(
 			&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
-			&s.LastWriteIncremental,
+			&s.LastWriteIncremental, &s.grokLegacyTurns,
 			&s.DeletedAt, &s.DeletionCause, &s.SourceMissingAt, &s.TrashIncludesCodexPages,
 			&s.TerminationStatus, &s.FilePath, &s.FileSize,
 			&s.FileMtime, &s.NextOrdinal, &s.LastEntryUUID,
@@ -7608,7 +7725,7 @@ func (db *DB) ListSessionsForMirrorWindow(
 			&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
-			&s.LastWriteIncremental,
+			&s.LastWriteIncremental, &s.grokLegacyTurns,
 			&s.DeletedAt, &s.DeletionCause, &s.SourceMissingAt, &s.TrashIncludesCodexPages,
 			&s.TerminationStatus, &s.FilePath, &s.FileSize,
 			&s.FileMtime, &s.NextOrdinal, &s.LastEntryUUID,
@@ -7699,6 +7816,41 @@ func (db *DB) lockWriterCtx(ctx context.Context) error {
 		return fmt.Errorf("stopped while waiting for an archive write to finish: %w", err)
 	}
 	return nil
+}
+
+var (
+	cacheWriteWait    = time.Second
+	errCacheWriteBusy = errors.New("cache write skipped: archive writer busy")
+)
+
+// beginCacheWrite bounds writer acquisition but leaves the transaction on the request context.
+func (db *DB) beginCacheWrite(ctx context.Context) (*sql.Tx, func(), error) {
+	waitCtx, cancel := context.WithTimeout(ctx, cacheWriteWait)
+	defer cancel()
+	busy := func(err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if waitCtx.Err() != nil {
+			return errCacheWriteBusy
+		}
+		return err
+	}
+	if err := db.lockWriterCtx(waitCtx); err != nil {
+		return nil, nil, busy(err)
+	}
+	conn, err := db.getWriter().Conn(waitCtx)
+	if err != nil {
+		db.mu.Unlock()
+		return nil, nil, busy(err)
+	}
+	release := func() { _ = conn.Close(); db.mu.Unlock() }
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return tx, release, nil
 }
 
 // WaitForWriter blocks while the writer is closed for a worker handoff. It

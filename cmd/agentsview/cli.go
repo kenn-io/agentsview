@@ -29,6 +29,17 @@ const (
 	groupMeta  = "meta"
 )
 
+// projectBranchFilter returns the git_branch filter for --branch. A
+// --project-key already selects one project, so the plain branch name narrows
+// that project to the branch; otherwise --branch needs --project.
+func projectBranchFilter(project, projectKey, branch string) (string, error) {
+	// The service trims the key, so a blank key selects no project.
+	if project == "" && strings.TrimSpace(projectKey) != "" {
+		return branch, nil
+	}
+	return branchFilterToken(project, branch)
+}
+
 func branchFilterToken(project, branch string) (string, error) {
 	tok, err := db.BranchFilterToken(project, branch)
 	if errors.Is(err, db.ErrBranchWithoutProject) {

@@ -384,6 +384,17 @@ func TestFindSessionIDsByRawSuffixVersionGate(t *testing.T) {
 	}
 }
 
+func TestRecentFileActivityVersionGate(t *testing.T) {
+	srv, requests := fixedServer(t, http.StatusOK, `{}`)
+	svc := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 76})
+	for _, category := range []string{"", "Read"} {
+		page, err := svc.RecentFileActivity(t.Context(), service.RecentFileActivityFilter{Category: category})
+		require.ErrorContains(t, err, "server API version 76 does not support recent file activity")
+		assert.Nil(t, page)
+	}
+	assert.Zero(t, requests.Load())
+}
+
 func TestSessionUsageVersionGateAndMissingSession(t *testing.T) {
 	t.Run("old server cannot combine subagent usage", func(t *testing.T) {
 		srv, requests := fixedServer(t, http.StatusOK, `{}`)

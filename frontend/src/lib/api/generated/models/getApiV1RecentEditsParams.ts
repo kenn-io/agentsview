@@ -22,4 +22,8 @@ export type GetApiV1RecentEditsParams = {
    * Filter by file path substring (case-insensitive)
    */
   search?: string;
+  /**
+   * Exact tool call category (e.g. Read); omit to include Edit and Write
+   */
+  category?: string;
 };

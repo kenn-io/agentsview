@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
 import { waitForStableValue, waitForRowCountStable } from "./helpers/virtual-list-helpers";
+import { serveTranscript, transcriptMessage } from "./helpers/mock-transcript";
 
 // The follow-latest test replaces requestAnimationFrame in the page and parks
 // the held callbacks here so later evaluate calls can inspect and release them.
@@ -13,6 +14,33 @@ type FollowRafWindow = Window & {
 };
 
 test.describe("Message loading", () => {
+  test("wheel at the top loads older messages without moving the visible message", async ({
+    page,
+  }) => {
+    const sessionId = "test-session-xlarge-5500";
+    const messages = Array.from({ length: 120 }, (_, ordinal) =>
+      transcriptMessage(sessionId, ordinal, { content: `Message ${ordinal}` }),
+    );
+    await serveTranscript(page, sessionId, messages, 30);
+    const sp = new SessionsPage(page);
+    await sp.goto();
+    await sp.selectFirstSession();
+    await expect(page.getByText("Message 90", { exact: true })).toBeInViewport();
+    expect(await sp.scroller.evaluate((el) => el.scrollTop)).toBe(0);
+    await sp.scroller.hover();
+    const older = page.waitForResponse(
+      (response) => response.url().includes("/messages?") && response.url().includes("from=89"),
+    );
+    await page.mouse.wheel(0, -10_000);
+    await older;
+    await expect.poll(() => sp.scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(page.getByText("Message 90", { exact: true })).toBeInViewport();
+    await expect(async () => {
+      await page.mouse.wheel(0, -10_000_000);
+      await expect(page.getByText("Message 0", { exact: true })).toBeInViewport({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
+  });
+
   test("no request spam on session click", async ({ page }) => {
     const messageRequests: string[] = [];
     page.on("request", (req) => {
@@ -387,6 +415,14 @@ test.describe("Message loading", () => {
   });
 
   test("follow latest toggle-off cancels queued scroll work", async ({ page }) => {
+    const sessionId = "test-session-xlarge-5500";
+    await serveTranscript(
+      page,
+      sessionId,
+      Array.from({ length: 1000 }, (_, ordinal) =>
+        transcriptMessage(sessionId, ordinal, { content: `Message ${ordinal}` }),
+      ),
+    );
     const sp = new SessionsPage(page);
     await sp.goto();
     await sp.selectFirstSession();

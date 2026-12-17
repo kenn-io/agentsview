@@ -852,7 +852,7 @@ keeps the default directories.
 | Gemini CLI            | `~/.gemini/`                                                                                                                                                     | JSONL in `tmp/` subdirectory                                                                                                                                  |
 | Goose                 | (platform-specific, see below)                                                                                                                                   | SQLite `sessions.db` with transcripts, tool activity, relationships, usage, and recorded costs                                                                |
 | gptme                 | `~/.local/share/gptme/logs/`                                                                                                                                     | JSONL logs                                                                                                                                                    |
-| Grok                  | `~/.grok/sessions/`                                                                                                                                              | `summary.json` + optional `signals.json` + `chat_history.jsonl` transcript when present                                                                       |
+| Grok                  | `~/.grok/agent-host/sessions/` and `~/.grok/sessions/`                                                                                                           | 2.x `meta.json` + `usage.json` + `session.sqlite` when present; legacy 1.x `summary.json` + `chat_history.jsonl`                                              |
 | Hermes Agent          | `~/.hermes/sessions/` (macOS and Linux), `~/AppData/Local/hermes/sessions/` (Windows)                                                                            | SQLite `state.db`; JSONL / JSON transcripts remain supported                                                                                                 |
 | iFlow                 | `~/.iflow/projects/`                                                                                                                                             | JSONL per session                                                                                                                                             |
 | IcodeMate             | `~/.local/share/icodemate/` and `~/.icodemate/cli/projects/`                                                                                                     | OpenCode-family storage, including per-session usage events                                                                                                   |
@@ -876,7 +876,7 @@ keeps the default directories.
 | OpenHands CLI         | `~/.openhands/conversations/`                                                                                                                                    | Per-conversation `base_state.json` + `events/*.json`                                                                                                          |
 | Omnigent              | `~/.omnigent/`                                                                                                                                                   | SQLite `chat.db`, one session per conversation                                                                                                                |
 | Pi                    | `~/.pi/agent/sessions/`                                                                                                                                          | JSONL per session                                                                                                                                             |
-| fx                    | `~/.fx/sessions/`                                                                                                                                                | Schema 4 session folders with `events.jsonl`, `session.json`, and optional `usage-v2.json` (older fx)                                                                           |
+| fx                    | `~/.fx/sessions/`                                                                                                                                                | `v2/<id>/log.jsonl`, or schema 4 folders with `events.jsonl`, `session.json`, and optional `usage-v2.json`                                                    |
 | Tau                   | `~/.tau/sessions/`                                                                                                                                               | JSONL transcripts under `<project>/`, with metadata `index.jsonl` excluded                                                                                    |
 | Prime Agent           | `~/.prime/agent/sessions/`                                                                                                                                       | Flat Pi-family JSONL sessions                                                                                                                                 |
 | StepCode              | `~/.stepcode/agent/sessions/`                                                                                                                                    | JSONL per session                                                                                                                                             |
@@ -988,11 +988,15 @@ v0.7.0. That release migrates the older per-project layout when Prime Agent
 opens its session store, so open the current Prime Agent once before you sync a
 legacy archive with AgentsView.
 
-**fx.** fx sessions appear from `~/.fx/sessions/` when `session.json` uses
-schema 4, and subagent runs appear as children of their parent session. Usage
-comes from `usage-v2.json` when present (older fx only) as cumulative totals per
-model, dated at the earlier of the session's last event and the usage file's
-modification time. Tool results use larger `.txt` files from `tool-results/`
+**fx.** fx sessions appear from `~/.fx/sessions/v2/<id>/log.jsonl` or schema 4
+folders under `~/.fx/sessions/`. Subagent runs appear as children of their parent
+session. A converted session keeps its identity, with v2 taking precedence.
+Finished steps of an open turn appear as fx writes them; superseded turns are
+removed. v2 reads full results from content-addressed blobs and uses the newest
+`set usage` totals when present, alongside previously archived usage. A v1 usage
+file left beside a converted session is imported. Legacy sessions read `usage-v2.json` as
+cumulative totals per model, dated at the earlier of the session's last event and
+the usage file's modification time. Tool results use larger `.txt` files from `tool-results/`
 only when they are regular files with valid UTF-8 and match the saved byte count
 or reach the 16 MiB cap; other files keep the stored preview. Restoring a
 missing file refreshes the result on the next sync. Freshness checks cover entry
@@ -1037,14 +1041,19 @@ store, and the current IDE store:
 To replace these defaults with one or more explicit roots, set
 `QODER_PROJECTS_DIR` or `agents.qoder.dirs`.
 
-**Grok.** AgentsView reads Grok sessions from `summary.json` (title, timestamps,
-and project), optional `signals.json` (token counters), and `chat_history.jsonl`
-when present for the full transcript (user turns, assistant replies, thinking,
-and tool calls). Because Grok trims `chat_history.jsonl` each time it compacts a
-session, AgentsView rebuilds the turns before each compaction from
-`updates.jsonl` and marks each compaction in the transcript. If
-`chat_history.jsonl` is missing, AgentsView falls back to summary-only mode. To
-override the default directory, set `GROK_DIR` or `agents.grok.dirs`.
+**Grok.** AgentsView reads Grok CLI 2.x sessions under
+`~/.grok/agent-host/sessions/` from `meta.json` (title, timestamps, and
+workspace), `usage.json` (per-turn token usage and models), and `session.sqlite`
+when present for the full transcript (falling back to summary-only mode when
+`session.sqlite` is absent). Legacy Grok 1.x sessions under `~/.grok/sessions/`
+remain supported from `summary.json`, optional `signals.json`,
+`chat_history.jsonl`, and `updates.jsonl` (rebuilding pre-compaction turns and
+marking compactions). For migrated sessions, AgentsView uses the 2.x
+transcript and includes pre-migration usage from the matching 1.x directory.
+Keep both directories configured for the initial import. If Grok later removes
+the 1.x usage files, refreshing the session retains the archived usage. Set
+`GROK_HOME` to relocate both defaults, or `GROK_DIR` / `agents.grok.dirs` to
+select session directories.
 
 **Goose default directories.**
 
@@ -2749,6 +2758,39 @@ maintenance and legacy entry points write no records of their own, but still
 appear as the lock owner to waiting operations. Detailed source counters cover reconciliation; other
 operation types can report `total_known=false` throughout.
 
+### OpenTelemetry traces
+
+On `main` (not yet released), any `agentsview` command can export
+OpenTelemetry traces to a collector you run, for diagnosing AgentsView's own
+performance. Set `AGENTSVIEW_OTEL=1` to turn it on; the standard `OTEL_*`
+variables then choose the exporter and endpoint. Without `AGENTSVIEW_OTEL=1`,
+AgentsView ignores `OTEL_*` variables, so it does not export into the
+telemetry of an agent that starts it. The `console` exporter is refused,
+because it would write to standard output, which carries command output and
+the MCP protocol. The service name is `agentsview` unless `OTEL_SERVICE_NAME`
+or `service.name` in `OTEL_RESOURCE_ATTRIBUTES` sets another. This is separate
+from [usage reporting](#usage-reporting): spans go only to the endpoint you
+configure.
+
+```bash
+AGENTSVIEW_OTEL=1 \
+OTEL_TRACES_EXPORTER=otlp \
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
+  agentsview mcp --pg
+```
+
+PostgreSQL content search emits `postgres.search_content_terms`,
+`postgres.search_content_fts` and `postgres.search_content_hybrid` spans.
+They record the page limit, cursor, database engine and match count. The
+`search.index` attribute reports when the query requests GIN or PGroonga.
+A failed search records the error's
+type and PostgreSQL error code, not its message. These spans hold no search
+text, session IDs or message contents. Libraries AgentsView uses can add their
+own spans to the same export, such as HTTP calls to a Google embedding
+endpoint, which carry the request URL. A command that exits on a fatal error can
+exit before its spans are sent.
+
 ### Friction Log
 
 The Friction Log records moments where a session went wrong: corrections, failed
@@ -2783,7 +2825,9 @@ build digests either way. When enabled:
 - A PostgreSQL push reviews every waiting session first so the mirror receives
   current findings, holding sync until that finishes.
 - Sessions over 2,000 message, tool-call, and result-event rows or 4 MiB of
-  stored text are marked skipped instead of reviewed.
+  stored text are marked skipped instead of reviewed. A new or rebuilt digest
+  lists these sessions separately. They do not count toward sessions scanned
+  or keep the date pending. Older digests have no skip list until rebuilt.
 - A daemon without automatic sync does not review in the background, including a
   daemon started with `--no-sync` and one serving a seeded or restored
   archive-only database. Its sessions are reviewed before a PostgreSQL push, and

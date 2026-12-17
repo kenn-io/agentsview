@@ -1878,6 +1878,99 @@ components:
         - units_total
         - entries
       type: object
+    DbFileActivity:
+      additionalProperties: false
+      properties:
+        call_count:
+          format: int64
+          type: integer
+        calls:
+          items:
+            $ref: "#/components/schemas/DbFileToolCall"
+          type: array
+        calls_truncated:
+          type: boolean
+        file_path:
+          type: string
+        last_activity_at:
+          type: string
+        last_session_id:
+          type: string
+        project:
+          type: string
+        session_count:
+          format: int64
+          type: integer
+      required:
+        - project
+        - file_path
+        - call_count
+        - session_count
+        - last_session_id
+        - calls
+        - calls_truncated
+      type: object
+    DbFileToolCall:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type: integer
+        category:
+          type: string
+        ordinal:
+          format: int64
+          type: integer
+        session_id:
+          type: string
+        timestamp:
+          type: string
+        tool_name:
+          type: string
+        tool_use_id:
+          type: string
+      required:
+        - session_id
+        - ordinal
+        - call_index
+        - tool_name
+        - category
+      type: object
+    DbFrictionErrorGroup:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type: integer
+        group_key:
+          type: string
+        message_ordinal:
+          format: int64
+          type: integer
+        occurred_at:
+          format: date-time
+          type: string
+        occurrence_count:
+          format: int64
+          type: integer
+        session_count:
+          format: int64
+          type: integer
+        session_id:
+          type: string
+        title:
+          type: string
+        tool_name:
+          type: string
+      required:
+        - tool_name
+        - title
+        - occurrence_count
+        - session_count
+        - session_id
+        - message_ordinal
+        - call_index
+      type: object
     DbFrictionRetry:
       additionalProperties: false
       properties:
@@ -1973,6 +2066,44 @@ components:
           type: array
       required:
         - cells
+      type: object
+    DbHourlyUsageEntry:
+      additionalProperties: false
+      properties:
+        agentBreakdowns:
+          items:
+            $ref: "#/components/schemas/DbAgentBreakdown"
+          type: array
+        cacheCreationTokens:
+          format: int64
+          type: integer
+        cacheReadTokens:
+          format: int64
+          type: integer
+        date:
+          type: string
+        end:
+          type: string
+        inputTokens:
+          format: int64
+          type: integer
+        outputTokens:
+          format: int64
+          type: integer
+        start:
+          type: string
+        totalCost:
+          $ref: "#/components/schemas/MoneyMoney"
+      required:
+        - start
+        - end
+        - date
+        - inputTokens
+        - outputTokens
+        - cacheCreationTokens
+        - cacheReadTokens
+        - totalCost
+        - agentBreakdowns
       type: object
     DbInsight:
       additionalProperties: false
@@ -2788,66 +2919,12 @@ components:
         - created_at
         - updated_at
       type: object
-    DbRecentEdit:
-      additionalProperties: false
-      properties:
-        call_index:
-          format: int64
-          type: integer
-        category:
-          type: string
-        ordinal:
-          format: int64
-          type: integer
-        session_id:
-          type: string
-        timestamp:
-          type: string
-        tool_name:
-          type: string
-        tool_use_id:
-          type: string
-      required:
-        - session_id
-        - ordinal
-        - call_index
-        - tool_name
-        - category
-      type: object
-    DbRecentEditFile:
-      additionalProperties: false
-      properties:
-        edit_count:
-          format: int64
-          type: integer
-        edits:
-          items:
-            $ref: "#/components/schemas/DbRecentEdit"
-          type: array
-        edits_truncated:
-          type: boolean
-        file_path:
-          type: string
-        last_edited_at:
-          type: string
-        last_session_id:
-          type: string
-        project:
-          type: string
-      required:
-        - project
-        - file_path
-        - edit_count
-        - last_session_id
-        - edits
-        - edits_truncated
-      type: object
-    DbRecentEditsResult:
+    DbRecentFileActivityResult:
       additionalProperties: false
       properties:
         files:
           items:
-            $ref: "#/components/schemas/DbRecentEditFile"
+            $ref: "#/components/schemas/DbFileActivity"
           type: array
         has_more:
           type: boolean
@@ -5572,6 +5649,8 @@ components:
           $ref: "#/components/schemas/ExportProjectIdentity"
         resolution:
           type: string
+        start_folder_only:
+          type: boolean
       required:
         - display_label
         - resolution
@@ -5672,6 +5751,10 @@ components:
         sessions_scanned:
           format: int64
           type: integer
+        sessions_skipped:
+          items:
+            type: string
+          type: array
         signals:
           items:
             $ref: "#/components/schemas/FrictionSignal"
@@ -5707,6 +5790,16 @@ components:
           type: array
       required:
         - digests
+      type: object
+    FrictionErrorGroupsResponse:
+      additionalProperties: false
+      properties:
+        groups:
+          items:
+            $ref: "#/components/schemas/DbFrictionErrorGroup"
+          type: array
+      required:
+        - groups
       type: object
     FrictionFileInputBody:
       additionalProperties: false
@@ -6117,6 +6210,9 @@ components:
           format: int64
           type: integer
         sessions_scanned:
+          format: int64
+          type: integer
+        sessions_skipped:
           format: int64
           type: integer
         workarounds:
@@ -7901,6 +7997,11 @@ components:
         count:
           format: int64
           type: integer
+        dialogue_text:
+          additionalProperties:
+            type: string
+          description: Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification.
+          type: object
         evidence_source:
           type: string
         first_ordinal:
@@ -7918,6 +8019,45 @@ components:
       required:
         - messages
         - count
+      type: object
+    ServiceProjectResolution:
+      additionalProperties: false
+      properties:
+        cwd:
+          description: Cleaned absolute directory that was resolved
+          type: string
+        has_sessions:
+          description: The archive holds sessions for this project
+          type: boolean
+        identity:
+          $ref: "#/components/schemas/ExportProjectIdentity"
+          description: Durable identity shared by this project's sessions, when resolution is resolved
+        project:
+          description: Project label recorded for sessions started in this directory
+          type: string
+        project_key:
+          description: Opaque key accepted by project_key filters
+          type: string
+        resolution:
+          description: Whether the archive's sessions for this project agree on one durable identity
+          enum:
+            - resolved
+            - unknown
+            - ambiguous
+          type: string
+        source:
+          description: inferred when the directory's Git repository decided the project; mapping_rule when a project mapping rule on this machine did
+          enum:
+            - inferred
+            - mapping_rule
+          type: string
+      required:
+        - cwd
+        - project
+        - project_key
+        - source
+        - has_sessions
+        - resolution
       type: object
     ServiceRecallContextMeta:
       additionalProperties: false
@@ -9601,6 +9741,38 @@ components:
         - messages
         - sessions
       type: object
+    UsageHourlyResponse:
+      additionalProperties: false
+      properties:
+        agentTotals:
+          items:
+            $ref: "#/components/schemas/AgentTotal"
+          type: array
+        from:
+          type: string
+        hourly:
+          items:
+            $ref: "#/components/schemas/DbHourlyUsageEntry"
+          type: array
+        pricing:
+          $ref: "#/components/schemas/ExportPricingBlock"
+        schema_version:
+          format: int64
+          type: integer
+        timezone:
+          type: string
+        to:
+          type: string
+        totals:
+          $ref: "#/components/schemas/DbUsageTotals"
+      required:
+        - from
+        - to
+        - timezone
+        - totals
+        - hourly
+        - agentTotals
+      type: object
     UsageSummaryResponse:
       additionalProperties: false
       properties:
@@ -9837,6 +10009,8 @@ components:
           type: integer
         provider:
           type: string
+        recall_auto_enabled:
+          type: boolean
         server:
           type: string
         total_bytes:
@@ -9845,6 +10019,7 @@ components:
       required:
         - enabled
         - provider
+        - recall_auto_enabled
         - action
         - missing_bytes
         - installing
@@ -16554,6 +16729,101 @@ paths:
       summary: List friction findings
       tags:
         - Friction
+  /api/v1/friction/groups:
+    get:
+      operationId: get-api-v1-friction-groups
+      parameters:
+        - description: Only count calls in this session
+          explode: false
+          in: query
+          name: session_id
+          schema:
+            description: Only count calls in this session
+            type: string
+        - description: Maximum groups, 1-1000 (default 100)
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum groups, 1-1000 (default 100)
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionErrorGroupsResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List friction error groups
+      tags:
+        - Friction
   /api/v1/friction/patterns:
     get:
       operationId: get-api-v1-friction-patterns
@@ -19066,6 +19336,94 @@ paths:
       summary: List projects
       tags:
         - Metadata
+  /api/v1/projects/resolve:
+    get:
+      operationId: get-api-v1-projects-resolve
+      parameters:
+        - description: Absolute directory on the server's machine
+          explode: false
+          in: query
+          name: cwd
+          required: true
+          schema:
+            description: Absolute directory on the server's machine
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceProjectResolution"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Resolve a directory to its project
+      tags:
+        - Metadata
   /api/v1/push/clickhouse:
     post:
       operationId: post-api-v1-push-clickhouse
@@ -20793,12 +21151,19 @@ paths:
           schema:
             description: Filter by file path substring (case-insensitive)
             type: string
+        - description: Exact tool call category (e.g. Read); omit to include Edit and Write
+          explode: false
+          in: query
+          name: category
+          schema:
+            description: Exact tool call category (e.g. Read); omit to include Edit and Write
+            type: string
       responses:
         "200":
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DbRecentEditsResult"
+                $ref: "#/components/schemas/DbRecentFileActivityResult"
           description: OK
         "400":
           content:
@@ -20866,9 +21231,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
-      summary: List recent edits
+      summary: List recent file activity
       tags:
-        - RecentEdits
+        - RecentFileActivity
   /api/v1/remote-sync/archive:
     post:
       operationId: post-api-v1-remote-sync-archive
@@ -21355,6 +21720,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+            type: string
         - description: Sort order
           explode: false
           in: query
@@ -21559,6 +21931,13 @@ paths:
           name: project
           schema:
             description: Filter by project
+            type: string
+        - description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
             type: string
         - description: Exclude a project
           explode: false
@@ -22555,6 +22934,13 @@ paths:
           schema:
             description: Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix
             type: boolean
+        - description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+            type: string
         - description: Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index
           explode: false
           in: query
@@ -24247,6 +24633,13 @@ paths:
     get:
       operationId: get-api-v1-sessions-id-messages
       parameters:
+        - description: Include classified dialogue text keyed by message ordinal
+          explode: false
+          in: query
+          name: include_dialogue
+          schema:
+            description: Include classified dialogue text keyed by message ordinal
+            type: boolean
         - description: Only compact boundary messages
           explode: false
           in: query
@@ -28292,6 +28685,225 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Get usage comparison
+      tags:
+        - Usage
+  /api/v1/usage/hourly:
+    get:
+      operationId: get-api-v1-usage-hourly
+      parameters:
+        - description: Range start date (defaults to to, or today in timezone when both omitted)
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Range start date (defaults to to, or today in timezone when both omitted)
+            format: date
+            type: string
+        - description: Range end date (defaults to from, or today in timezone when both omitted; max 31 days inclusive)
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Range end date (defaults to from, or today in timezone when both omitted; max 31 days inclusive)
+            format: date
+            type: string
+        - description: IANA timezone name
+          explode: false
+          in: query
+          name: timezone
+          schema:
+            description: IANA timezone name
+            type: string
+        - description: Filter by agent
+          explode: false
+          in: query
+          name: agent
+          schema:
+            description: Filter by agent
+            type: string
+        - description: Filter by project
+          explode: false
+          in: query
+          name: project
+          schema:
+            description: Filter by project
+            type: string
+        - description: Filter by an opaque project key
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key
+            type: string
+        - description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
+          explode: false
+          in: query
+          name: machine
+          schema:
+            description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
+            type: string
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
+          explode: false
+          in: query
+          name: git_branch
+          schema:
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
+            type: string
+        - description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
+          explode: false
+          in: query
+          name: selected_git_branch
+          schema:
+            description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
+            type: string
+        - description: Exclude a project
+          explode: false
+          in: query
+          name: exclude_project
+          schema:
+            description: Exclude a project
+            type: string
+        - description: Exclude an opaque project key
+          explode: false
+          in: query
+          name: exclude_project_key
+          schema:
+            description: Exclude an opaque project key
+            type: string
+        - description: Exclude an agent
+          explode: false
+          in: query
+          name: exclude_agent
+          schema:
+            description: Exclude an agent
+            type: string
+        - description: Exclude a model
+          explode: false
+          in: query
+          name: exclude_model
+          schema:
+            description: Exclude a model
+            type: string
+        - description: Filter by model
+          explode: false
+          in: query
+          name: model
+          schema:
+            description: Filter by model
+            type: string
+        - description: Minimum user message count
+          explode: false
+          in: query
+          name: min_user_messages
+          schema:
+            description: Minimum user message count
+            format: int64
+            minimum: 0
+            type: integer
+        - description: Filter sessions active since this RFC3339 timestamp
+          explode: false
+          in: query
+          name: active_since
+          schema:
+            description: Filter sessions active since this RFC3339 timestamp
+            format: date-time
+            type: string
+        - description: Filter by termination status
+          explode: false
+          in: query
+          name: termination
+          schema:
+            description: Filter by termination status
+            type: string
+        - description: Include one-shot sessions
+          explode: false
+          in: query
+          name: include_one_shot
+          schema:
+            default: true
+            description: Include one-shot sessions
+            type: boolean
+        - description: Include automated sessions
+          explode: false
+          in: query
+          name: include_automated
+          schema:
+            description: Include automated sessions
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageHourlyResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Get hourly usage
       tags:
         - Usage
   /api/v1/usage/pairwise-comparison:

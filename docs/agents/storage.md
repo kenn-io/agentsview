@@ -420,11 +420,13 @@ content still contains the thinking.
   because the indexed text does not change.
 - Hosted `raw_message_dialogue` stores an empty `dialogue_text` with
   `is_content` set, and payload loads restore it from the payload's content.
-- PostgreSQL and ClickHouse replicas keep no marker. They rewrite existing
-  copies once from schema setup, guarded by the `dialogue_dedupe_v1` and
-  `agentsview_dialogue_deduplicated` metadata keys. The ClickHouse mutation
-  must write `''` beneath the NULL; an UPDATE to plain NULL keeps the old
-  string under the null mask.
+- PostgreSQL sets `messages.dialogue_is_content` for known copies. Schema setup
+  rewrites explicit copies once, guarded by `dialogue_dedupe_v1`. Rows already
+  deduplicated without a marker stay unclassified until the next push restores
+  matching copies from SQLite in a targeted pass per scope.
+- ClickHouse keeps no row marker. Schema setup rewrites copies once, guarded by
+  `agentsview_dialogue_deduplicated`. The mutation must write `''` beneath the
+  NULL; an UPDATE to plain NULL keeps the old string under the null mask.
 
 Data version 146 reparses providers with dialogue classification in place,
 including the shared Codex parser. Retained sources that cannot be reparsed keep
@@ -479,6 +481,31 @@ separate wiring. `internal/sync/engine.go`'s `reconcileProviderHistoryContext`
 checks cheaply, over the parsed messages and before any store read, whether
 anything is flagged before loading the archived session. Rebuilds read the old
 archive, and S3 Claude sessions follow the same rule.
+
+### Claude truncated rewrites
+
+When a Claude-format `.jsonl` reparse reports `IsTruncated` (a non-empty invalid
+trailing line without a terminating newline), `ingest.ReconcileProviderHistory`
+preserves the archived session if the parsed messages form an unchanged prefix
+that would discard stored messages, or if a shorter file (`file_size` below the
+archived size) stopped inside the tail message or trailing `tool_result` line
+(matching the tail message or its `claude_message_id`). Comparisons project both
+sides under the active `archive_content` policy (`transcripts` or `usage`)
+without modifying the candidate, and allow `web_search_requests <= archived`
+because response-wide search counts come from later `tool_result` lines.
+Complete edits (`IsTruncated` false), diverged prefixes, valid branch changes,
+longer parses, and equal-length parses whose file grew replace the archive as
+usual.
+
+Preserving a truncated rewrite marks the live archived session stale
+(`data_version` below current) without modifying its messages, search index, or
+usage totals. That forces the next sync to perform a full replacing parse even
+if the rewritten file later grows past the stored `file_size` on the same inode,
+preventing stale-offset appends from splicing two transcript versions together.
+Incremental appends also decline and force a full replacing parse whenever a
+stored session has `is_truncated` set, because a truncated full parse records
+the raw file size including its unfinished final line. While a Claude parse
+reports truncation, omitted fork branches are not tombstoned as source-missing.
 
 ### Codex deletion scope
 
@@ -814,7 +841,7 @@ their backend.
    verbs (like `pg vectors`) are the `extra` commands. A background service
    needs a `serviceKind` entry in `pg_service_manager.go`.
 1. Regenerate the OpenAPI document and clients with
-   `cd frontend && npm run generate:api`, then add the backend's generated
+   `cd frontend && bun run generate:api`, then add the backend's generated
    daemon operation to `replicaPushOperations` in
    `cmd/agentsview/daemon_push.go`. The daemon route `/api/v1/push/<name>`
    comes from the registry; `internal/server` needs no change.
@@ -1536,18 +1563,18 @@ Candidate selection and body checks share one snapshot. The message and thinking
 branches keep candidate lists of up to 16,384 IDs in temporary tables. Above
 1,024 IDs, `+m.id IN` directs SQLite to read each session batch before testing
 the candidate list. Larger lists use a `+m.id IN` index subquery if they contain
-at most a quarter of scoped messages; otherwise the branch scans. Tool
-branches use lists with at most 4 million IDs and at most a quarter of their
-scoped source rows. A fill may include one extra ID to detect overflow. The
-index only narrows candidates. A search intersects the listed IDs for the
-pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
-each row. Regex search intersects index lists for required literals and filters
-every source with NUL-safe `instr`; Go's regex engine decides the final match.
-The filter folds case only for case-insensitive literals. Alternation branches
-keep scanning when no literal outside them is required. The tokenizer folds case
-for every script while `LIKE` and `lower()` fold only ASCII, so the index
-returns a superset and results stay identical to a scan. Patterns shorter than
-three characters and single-session searches keep the scan. Message and thinking
+at most a quarter of scoped messages; otherwise the branch scans. Tool branches
+use lists with at most 4 million IDs and at most a quarter of their scoped
+source rows. A fill may include one extra ID to detect overflow. The index only
+narrows candidates. A search intersects the listed IDs for the pattern's
+sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
+Regex search intersects index lists for required literals and filters every
+source with NUL-safe `instr`; Go's regex engine decides the final match. The
+filter folds case only for case-insensitive literals. Alternation branches keep
+scanning when no literal outside them is required. The tokenizer folds case for
+every script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
 branches also scan when their index lists more than a quarter of the messages in
 the scope's sessions. A capped count of the listed IDs makes that choice; it
 stops as soon as the share is passed. Substring search also indexes tool input,
@@ -1639,6 +1666,29 @@ artifact, recall, and PostgreSQL refreshes. Full resync reconciliation must
 compare the same fields so incremental and resync paths agree. A no-op message
 replacement preserves existing secret findings; changed transcript content
 clears them for a fresh scan.
+
+### PostgreSQL content search
+
+PostgreSQL uses a GIN index on the dialogue text for natural keyword searches.
+The query combines word forms in a single `tsquery`. The shared word and phrase
+checks still determine the matches and ranking. PostgreSQL limits a `tsvector`
+to 1 MiB. The index assigns messages over 256 KiB a marker that every query
+includes, so those messages reach the word checks in full. Queries that need
+Unicode word boundaries, mirrors without a valid index and roles subject to row
+security keep the existing word search.
+
+With `AGENTSVIEW_PG_CJK=1`, schema setup also builds an index for Chinese,
+Japanese and Korean when PGroonga is installed. Readers check for a valid index
+and use the extension schema's `&@` operator for CJK operands. The index
+expression differs from the literal search expression because a default PGroonga
+index can hide partial Latin matches from `ILIKE`.
+
+For explicit `terms` searches, PostgreSQL and CockroachDB visit sessions in page
+order, with top-level exchanges first. A window inside each session assigns
+messages to the preceding eligible user turn on the same branch. Each exchange
+must contain every literal. Only the requested page needs assembled dialogue. A
+search with too few hits can visit the full scope. `TestPGTermsSearchParity`
+compares exchange boundaries, scope and paging with SQLite.
 
 ### PostgreSQL usage change journal
 
@@ -1819,8 +1869,10 @@ own metadata, which is why the docs below call the database a mirror.
   write `FINAL` in query text. One exception: a lookup may collect sort keys
   in an `IN` subquery with `SETTINGS final = 0` and let the outer read apply
   FINAL, because a skipping index loses most of its effect under FINAL (see
-  [Raw session ID lookups](#raw-session-id-lookups)). `clickhouse serve` keeps
-  a separate 4-connection pool for the session list, sidebar filters, and
+  [Raw session ID lookups](#raw-session-id-lookups); `sessions` uses the same
+  two-stage pattern with its `parent_session_id` bloom filter skipping index
+  for child-session and tree-marker lookups). `clickhouse serve` keeps a
+  separate 4-connection pool for the session list, sidebar filters, and
   one-session reads (`pageQueryContext`); dashboard, Usage, report, and search
   scans use the main pool (`queryContext`), sized by the URL's
   `max_open_conns` (default 12). `OpenForAdmin` bootstraps through the server

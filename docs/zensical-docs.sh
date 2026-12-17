@@ -98,7 +98,7 @@ while IFS= read -r -d '' entry; do
       .zensical-build.* | .ruff_cache | .mypy_cache | superpowers | \
       internal | agents | overrides | scripts | website | llms.txt | \
       screenshots | README.md | pyproject.toml | uv.lock | vercel.json | \
-      vercel-build.sh | zensical-docs.sh | zensical.toml)
+      zensical-docs.sh | zensical.toml)
       ;;
     *)
       copy_entries+=("$entry")

@@ -60,9 +60,10 @@ func TestWarmOllamaRetention(t *testing.T) {
 			if !tc.fresh {
 				lastTouch = lastTouch.Add(-queryKeepWarmInterval)
 			}
-			short, known, _ := warmOllama(t.Context(), server.URL+"/v1", "model-a", "", func() (time.Time, bool) { return lastTouch, true })
-			assert.True(t, known)
-			assert.Equal(t, tc.wantShort, short)
+			check := warmOllama(t.Context(), server.URL+"/v1", "model-a", "", func() (time.Time, bool) { return lastTouch, true })
+			assert.True(t, check.known)
+			assert.False(t, check.notOllama)
+			assert.Equal(t, tc.wantShort, check.short)
 			assert.Equal(t, tc.wantRefresh, posts.Load() == 1)
 		})
 	}
@@ -227,7 +228,7 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 				probes++
 				switch probes {
 				case 1:
-					status = http.StatusNotFound
+					status = http.StatusBadGateway
 				case 2:
 					body = `{"models":[`
 				}
@@ -254,6 +255,94 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 		defer mu.Unlock()
 		assert.Equal(t, 3, probes)
 		assert.Empty(t, posts)
+	})
+}
+
+func TestQueryKeepWarmStopsForOtherServers(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"json without models", http.StatusOK, `{"error":"Unexpected endpoint or method."}`},
+		{"plain text", http.StatusOK, "Unexpected endpoint or method."},
+		{"not found", http.StatusNotFound, "404 page not found\n"},
+		{"unauthorized", http.StatusUnauthorized, `{"error":"unauthorized"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				var mu sync.Mutex
+				var calls []string
+				snapshot := func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), calls...) }
+				setWarmTransport(t, func(r *http.Request) (*http.Response, error) {
+					mu.Lock()
+					calls = append(calls, r.URL.Host+r.URL.Path)
+					mu.Unlock()
+					return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
+				})
+				warmer := newQueryWarmer(ctx)
+				defer func() { cancel(); warmer.wait() }()
+				endpoint := "http://127.0.0.1:1234/v1"
+				query := warmer.wrap(vectorEncoder{
+					Endpoint: func(context.Context) (string, error) { return endpoint, nil },
+					Encode: func(ctx context.Context, _ []string) ([][]float32, error) {
+						observeEmbeddingTouch(ctx, endpoint, "model-a", time.Now())
+						return [][]float32{{1}}, nil
+					},
+				}, config.VectorEmbeddingsConfig{Model: "model-a", Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: endpoint}}})
+
+				_, err := query(ctx, []string{"query"})
+				require.NoError(t, err)
+				synctest.Wait()
+				for range 3 {
+					time.Sleep(queryKeepWarmInterval)
+					synctest.Wait()
+				}
+				_, err = query(ctx, []string{"query"})
+				require.NoError(t, err)
+				synctest.Wait()
+				time.Sleep(queryKeepWarmInterval)
+				synctest.Wait()
+				assert.Equal(t, []string{"127.0.0.1:1234/api/ps"}, snapshot())
+
+				endpoint = "http://127.0.0.1:11434/v1"
+				_, err = query(ctx, []string{"query"})
+				require.NoError(t, err)
+				synctest.Wait()
+				assert.Equal(t, []string{"127.0.0.1:1234/api/ps", "127.0.0.1:11434/api/ps"}, snapshot())
+			})
+		})
+	}
+}
+
+func TestQueryKeepWarmStopsForOtherServerAfterTouchDuringProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		started, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		var probes atomic.Int32
+		setWarmTransport(t, func(*http.Request) (*http.Response, error) {
+			if probes.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("404 page not found\n")), Header: make(http.Header)}, nil
+		})
+		warmer := newQueryWarmer(ctx)
+		defer func() { releaseOnce.Do(func() { close(release) }); cancel(); warmer.wait() }()
+		query := warmTestQuery(warmer, "http://127.0.0.1:1234/v1")
+		_, err := query(ctx, []string{"query"})
+		require.NoError(t, err)
+		<-started
+		observeEmbeddingTouch(ctx, "http://127.0.0.1:1234/v1", "model-a", time.Now())
+		releaseOnce.Do(func() { close(release) })
+		synctest.Wait()
+		for range 3 {
+			time.Sleep(queryKeepWarmInterval)
+			synctest.Wait()
+		}
+		assert.EqualValues(t, 1, probes.Load())
 	})
 }
 

@@ -199,6 +199,43 @@ limit. Branch-aware endpoints accept these names directly in `git_branch` for
 name-based filtering, or the token from `/api/v1/branches` for an exact
 project/branch identity.
 
+`GET /api/v1/projects/resolve?cwd=<absolute path>` returns the project that
+sessions started in that directory are recorded under. It applies the same
+rules as sync: a linked Git worktree resolves to its repository, and a project
+mapping rule on this machine takes precedence. The CLI equivalent is
+`agentsview project resolve`, and the MCP tool is `resolve_project`.
+
+```json
+{
+  "cwd": "/home/user/src/myapp-feature",
+  "project": "myapp",
+  "project_key": "pl1:sha256:...",
+  "source": "inferred",
+  "has_sessions": true,
+  "resolution": "resolved",
+  "identity": {"key": "p1:sha256:...", "kind": "git_remote", "repository_key": "repo1:sha256:..."}
+}
+```
+
+`cwd` must be an absolute, portable path; otherwise the endpoint returns HTTP 400
+before it reads the file system. Directory names with trailing spaces or dots,
+or with characters Windows forbids, are refused. On Windows that refuses network shares (`\\server\share`),
+`\\?\` and device paths, so resolving a path cannot send your credentials to
+another host.
+
+`source` is `mapping_rule` when a project mapping rule decided the project.
+Pass `project_key` to `GET /api/v1/sessions`, `GET /api/v1/search`, or
+`GET /api/v1/search/content` (`--project-key` in the CLI) to select that
+project. A key replaces `project` and cannot be combined with it. A key whose
+project has no sessions yet returns HTTP 400, so check `has_sessions` first.
+
+The daemon reads the path on its own machine, so it answers only direct
+localhost callers and returns HTTP 403 otherwise. Read-only mirrors such as
+`pg serve` return HTTP 501 because they do not hold this machine's mapping
+rules. Both the endpoint and `project_key` require server API version 73 or
+later. The CLI and MCP server refuse to send a key to an older daemon, which
+would ignore it.
+
 ## Commands
 
 ### `agentsview session get`
@@ -386,9 +423,10 @@ therefore appears on both dates.
 | Flag                  | HTTP param          | Notes                                                                                                                                                                             |
 | --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--project`           | `project`           | string                                                                                                                                                                            |
+| `--project-key`       | `project_key`       | key from `GET /api/v1/projects/resolve`; replaces `project`                                                                                                                       |
 | `--exclude-project`   | `exclude_project`   | string                                                                                                                                                                            |
 | `--machine`           | `machine`           | string                                                                                                                                                                            |
-| `--branch`            | `git_branch`        | Branch name; the CLI requires `--project` and sends an exact opaque token. Direct HTTP callers may use a name or token                                                            |
+| `--branch`            | `git_branch`        | Branch name; with `--project` the CLI sends an exact opaque token, with `--project-key` the plain name. Direct HTTP callers may use a name or token                                                            |
 | `--agent`             | `agent`             | string                                                                                                                                                                            |
 | `--date`              | `date`              | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`         | `YYYY-MM-DD`                                                                                                                                                                      |
@@ -524,6 +562,13 @@ keep paging with `--from <last_ordinal + 1>`.
 `thinking_text` holds the concatenated text of any `thinking` blocks the agent
 emitted. It is separate from the flattened `content`, which keeps inline
 `[Thinking]...[/Thinking]` markers for UI rendering.
+
+With API version 72 or later, add `include_dialogue=true` to the HTTP request
+to get a `dialogue_text` object keyed by message ordinal. Each value contains
+the dialogue without inline thinking or tool renderings. An empty string means
+the message has no dialogue. An absent key means the archive has no
+classification for that message. The server omits the object when no messages
+have a classification. The original `messages` array stays unchanged.
 
 On `is_system: true` messages, promoted `source_subtype` values include
 `continuation`, `resume`, `interrupted`, `task_notification`, `stop_hook`,
@@ -779,9 +824,13 @@ variable or substitution is not indexed.
 ]
 ```
 
-AgentsView keeps one link per pull request. When a link comes from a prompt, it
-tells you only that the prompt mentioned the pull request, not that the session
-worked on it. Claude Code also includes `pr-link` entries in its transcripts.
+AgentsView keeps one link per pull request. In a prompt, GitHub URLs ending in
+`/pull/123.diff` or `/pull/123.patch` count as links to `/pull/123`. A prompt
+link means the session mentioned the pull request, not that it worked on it.
+After upgrading, the daemon refreshes these links in the background from
+retained text, even if the original transcript files are no longer available.
+
+Claude Code also includes `pr-link` entries in its transcripts.
 Because Claude Code records these links for the whole transcript, every session
 split from that transcript, such as a rewind's fork, carries them like its name
 and git branch.
@@ -1030,14 +1079,16 @@ dialogue and reasoning beside the existing `content` index. The dialogue index
 is close to the size of the `content` index, the reasoning index grows with
 stored reasoning, and both slow message writes. Building them on an existing
 mirror blocks writes to `messages` until each index finishes. The first push
-after upgrading publishes every session in its scope once to fill existing
-rows. A restricted hosted runtime role needs `UPDATE(dialogue_text)` on
-`messages`. For hosted raw uploads, run
-`agentsview replica pg raw-reparse hosted --run-id <id>` after upgrading the
-server, repeating the same run ID until it reports `complete=true`. Changing
-dialogue derivation alone keeps session IDs, content revisions, and embeddings
-intact. A parser upgrade that changes other fields, such as Pi reasoning text,
-produces a new content revision and session ID.
+to a mirror without dialogue publishes every session in its scope once.
+For mirrors that already store dialogue, the next push restores missing
+dialogue markers once per scope after syncing new and changed sessions. It
+marks only copies that match the source archive. A restricted hosted runtime
+role needs `UPDATE (dialogue_text, dialogue_is_content)` on `messages`. For hosted raw
+uploads, run `agentsview replica pg raw-reparse hosted --run-id <id>` after
+upgrading the server, repeating the same run ID until it reports
+`complete=true`. Changing dialogue derivation alone keeps session IDs, content
+revisions, and embeddings intact. A parser upgrade that changes other fields,
+such as Pi reasoning text, produces a new content revision and session ID.
 
 Artifact transport is a separate follow-up. Transcript display, block order,
 and artifact format v4 remain unchanged.
@@ -1062,9 +1113,10 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--tool`              | `tool`                 | Match only tool inputs and results for calls with this exact tool name (substring and regex modes only)                                                                           |
 | `--reveal`            | `reveal`               | Show full secret values (localhost-only; warning to stderr)                                                                                                                       |
 | `--project`           | `project`              | string                                                                                                                                                                            |
+| `--project-key`       | `project_key`          | key from `GET /api/v1/projects/resolve`; replaces `project`                                                                                                                       |
 | `--exclude-project`   | `exclude_project`      | string                                                                                                                                                                            |
 | `--machine`           | `machine`              | string                                                                                                                                                                            |
-| `--branch`            | `git_branch`           | Branch name; requires `--project`. The HTTP param takes an opaque token from `GET /api/v1/branches`, which the flag encodes                                                       |
+| `--branch`            | `git_branch`           | Branch name; requires `--project` (the flag encodes an opaque token from `GET /api/v1/branches`) or `--project-key` (the flag sends the plain name)                                                       |
 | `--agent`             | `agent`                | string                                                                                                                                                                            |
 | `--date`              | `date`                 | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`            | `YYYY-MM-DD`                                                                                                                                                                      |

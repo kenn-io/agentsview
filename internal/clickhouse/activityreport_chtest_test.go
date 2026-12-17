@@ -85,12 +85,12 @@ func TestStoreActivityReportAndRecentEdits(t *testing.T) {
 	assert.Equal(t, 2, report.Totals.Sessions,
 		"alpha root and its subagent child on 2026-01-10")
 
-	edits, err := store.RecentEdits(ctx, db.RecentEditsParams{})
+	edits, err := store.RecentFileActivity(ctx, db.RecentFileActivityParams{})
 	require.NoError(t, err)
 	require.Len(t, edits.Files, 1)
 	assert.Equal(t, "alpha", edits.Files[0].Project)
 	assert.Equal(t, "src/main.go", edits.Files[0].FilePath)
-	assert.Equal(t, 1, edits.Files[0].EditCount)
+	assert.Equal(t, 1, edits.Files[0].CallCount)
 	assert.Equal(t, fixtureAlphaID, edits.Files[0].LastSessionID)
 }
 

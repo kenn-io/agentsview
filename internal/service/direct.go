@@ -46,6 +46,9 @@ type directBackend struct {
 	engine         *sync.Engine
 	evidenceSource string
 	skipUnindexed  bool
+	// localMachine names the machine whose project mapping rules resolve a
+	// directory when there is no sync engine to ask.
+	localMachine   string
 	memoryStatusMu stdsync.Mutex
 	memoryStatus   MemoryStatus
 	memoryStatusAt time.Time
@@ -334,6 +337,10 @@ func (b *directBackend) List(
 	}
 	f.Timezone = timezone
 	f.Machine, err = db.ResolveMachineFilter(ctx, b.db, f.Machine)
+	if err != nil {
+		return nil, err
+	}
+	f.Project, err = projectKeyFilter(ctx, b.db, f.Project, f.ProjectKey)
 	if err != nil {
 		return nil, err
 	}
@@ -638,15 +645,16 @@ func (b *directBackend) ChildSessions(
 	return children, nil
 }
 
-func (b *directBackend) RecentEdits(
-	ctx context.Context, f RecentEditsFilter,
-) (*db.RecentEditsResult, error) {
-	res, err := b.db.RecentEdits(ctx, db.RecentEditsParams{
+func (b *directBackend) RecentFileActivity(
+	ctx context.Context, f RecentFileActivityFilter,
+) (*db.RecentFileActivityResult, error) {
+	res, err := b.db.RecentFileActivity(ctx, db.RecentFileActivityParams{
 		Project:         f.Project,
 		Search:          f.Search,
+		Category:        f.Category,
 		Limit:           f.Limit,
 		Offset:          f.Offset,
-		MaxEditsPerFile: recentEditsPerFile,
+		MaxCallsPerFile: recentCallsPerFile,
 	})
 	if err != nil {
 		return nil, err
@@ -1052,6 +1060,10 @@ func (b *directBackend) Search(
 	if req.DateFrom != "" && req.DateTo != "" && req.DateFrom > req.DateTo {
 		return nil, &db.SearchInputError{Msg: "search: date_from must not be after date_to"}
 	}
+	project, err := projectKeyFilter(ctx, b.db, req.Project, req.ProjectKey)
+	if err != nil {
+		return nil, err
+	}
 	if !b.db.HasFTS(ctx) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1075,7 +1087,7 @@ func (b *directBackend) Search(
 		// and pre-quoting here made every Chinese query look like an
 		// explicit FTS5 expression, which skipped word segmentation.
 		Query:   query,
-		Project: req.Project,
+		Project: project,
 		Sort:    req.Sort,
 		Cursor:  req.Cursor,
 		Limit:   limit,
@@ -1163,6 +1175,31 @@ func (b *directBackend) UsageSummary(
 		}
 	}
 	return summary, nil
+}
+
+// UsageHourly validates the request, runs the hourly-usage query through the
+// store, and folds per-hour agent breakdowns into range-wide agent totals.
+func (b *directBackend) UsageHourly(
+	ctx context.Context, req UsageRequest,
+) (*UsageHourlyResult, error) {
+	var err error
+	req.Machine, err = db.ResolveMachineFilter(ctx, b.db, req.Machine)
+	if err != nil {
+		return nil, err
+	}
+	req, err = ResolveUsageProjectKeys(ctx, b.db, req)
+	if err != nil {
+		return nil, err
+	}
+	f, err := BuildHourlyUsageFilter(req, b.modelGroups)
+	if err != nil {
+		return nil, err
+	}
+	result, err := b.db.GetHourlyUsage(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return buildUsageHourly(f, result)
 }
 
 // SessionUsage reads one session's usage through LoadSessionUsage, the
@@ -1362,6 +1399,11 @@ func (b *directBackend) SearchContent(
 	if err != nil {
 		return nil, err
 	}
+	req.Project, err = projectKeyFilter(ctx, b.db, req.Project, req.ProjectKey)
+	if err != nil {
+		return nil, err
+	}
+	req.ProjectKey = ""
 	filter := db.ContentSearchFilter{
 		Pattern:            req.Pattern,
 		Mode:               req.Mode,

@@ -21,15 +21,16 @@ import (
 // verbatim from a resolved Query so the range/bucket logic lives only in the
 // query engine.
 type Params struct {
-	RangeStart    time.Time
-	RangeEnd      time.Time
-	Loc           *time.Location
-	EffectiveEnd  time.Time
-	Partial       bool
-	GapCapSeconds float64
-	Bucket        BucketSpec
-	Waiting       map[string]string
-	Evidence      map[string]bool
+	JointBySession bool
+	RangeStart     time.Time
+	RangeEnd       time.Time
+	Loc            *time.Location
+	EffectiveEnd   time.Time
+	Partial        bool
+	GapCapSeconds  float64
+	Bucket         BucketSpec
+	Waiting        map[string]string
+	Evidence       map[string]bool
 }
 
 // SessionMeta is one candidate session whose window intersects the day.

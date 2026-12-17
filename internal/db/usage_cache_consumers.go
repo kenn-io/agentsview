@@ -439,10 +439,11 @@ func (cache *usageCache) fillUsageWindow(ctx context.Context, snapshot *usageQue
 	return fills, err
 }
 
-func (db *DB) queryUsageRollups(
+func (db *DB) runUsageCacheWindow(
 	ctx context.Context, filter UsageFilter, kind usageQueryKind,
-	includeCursor bool, topSessionsLimit int,
-) (usageQuerySnapshot, usageFactsResult, *export.PricingResolver, error) {
+	includeCursor bool, progressLabel string,
+	read func(cache *usageCache, prepared usagePreparedWindow, resolver *export.PricingResolver) (usageQuerySnapshot, bool, error),
+) (usageQuerySnapshot, *export.PricingResolver, error) {
 	defer db.holdUsageRollup()()
 	// Retirement and cache-side install invalidation require a fresh capture.
 	var lastErr error
@@ -479,7 +480,7 @@ func (db *DB) queryUsageRollups(
 				lastErr = err
 				continue
 			}
-			return usageQuerySnapshot{}, usageFactsResult{}, nil, err
+			return usageQuerySnapshot{}, nil, err
 		}
 		if attempt >= 3 {
 			prepared.allowForwardInstalls = true
@@ -492,49 +493,66 @@ func (db *DB) queryUsageRollups(
 				lastErr = err
 				continue
 			}
-			return usageQuerySnapshot{}, usageFactsResult{}, nil, err
+			return usageQuerySnapshot{}, nil, err
 		}
 		readStarted := time.Now()
-		if filter.Progress != nil {
-			filter.Progress("Reading cached daily totals")
+		if progressLabel != "" && filter.Progress != nil {
+			filter.Progress(progressLabel)
 		}
-		var facts usageFactsResult
-		var usedForward bool
-		var queryErr error
-		if kind == usageQueryKindActivity {
-			var matching map[string]UsageSessionInfo
-			matching, usedForward, queryErr = cache.usageRollupActivityQuery(ctx, prepared, filter, resolver)
-			facts.MatchingSessions = matching
-		} else {
-			snapshot, facts, usedForward, queryErr = cache.usageRollupQueryWithSnapshot(ctx, prepared, filter, resolver, topSessionsLimit)
-		}
+		updated, usedForward, queryErr := read(cache, prepared, resolver)
 		timings := prepared.timings
 		timings.read = time.Since(readStarted)
 		if queryErr == nil {
 			if prepared.claimZone != nil && !usedForward {
-				queryErr = cache.claimUsageZone(ctx, usageTimezoneIdentityFor(filter.Location(), nil), *prepared.claimZone, snapshot.ChangeRevision, snapshot.PricingIdentity, prepared.installs)
+				queryErr = cache.claimUsageZone(ctx, usageTimezoneIdentityFor(filter.Location(), nil), *prepared.claimZone, updated.ChangeRevision, updated.PricingIdentity, prepared.installs)
 				if queryErr != nil {
 					release()
-					return usageQuerySnapshot{}, usageFactsResult{}, nil, queryErr
+					return usageQuerySnapshot{}, nil, queryErr
 				}
 			}
 			if ctx.Value(usageWarmCheckpointKey{}) == nil {
-				cache.recordUsageTimezoneRequest(ctx, usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals))
+				cache.recordUsageTimezoneRequest(ctx, usageTimezoneIdentityFor(updated.location, updated.Intervals))
 			}
 			release()
 			timings.logIfSlow(started)
 			if observe := db.usageCache.usageWindowObserver.afterRead; observe != nil {
 				observe(prepared.journaled)
 			}
-			return snapshot, facts, resolver, nil
+			return updated, resolver, nil
 		}
 		release()
 		if !usageCacheReadShouldRecapture(queryErr) {
-			return usageQuerySnapshot{}, usageFactsResult{}, nil, queryErr
+			return usageQuerySnapshot{}, nil, queryErr
 		}
 		lastErr = queryErr
 	}
-	return usageQuerySnapshot{}, usageFactsResult{}, nil, lastErr
+	return usageQuerySnapshot{}, nil, lastErr
+}
+
+func (db *DB) queryUsageRollups(
+	ctx context.Context, filter UsageFilter, kind usageQueryKind,
+	includeCursor bool, topSessionsLimit int,
+) (usageQuerySnapshot, usageFactsResult, *export.PricingResolver, error) {
+	var facts usageFactsResult
+	snapshot, resolver, err := db.runUsageCacheWindow(
+		ctx, filter, kind, includeCursor, "Reading cached daily totals",
+		func(cache *usageCache, prepared usagePreparedWindow, resolver *export.PricingResolver) (usageQuerySnapshot, bool, error) {
+			if kind == usageQueryKindActivity {
+				matching, usedForward, err := cache.usageRollupActivityQuery(ctx, prepared, filter, resolver)
+				facts = usageFactsResult{MatchingSessions: matching}
+				return prepared.snapshot, usedForward, err
+			}
+			var usedForward bool
+			var err error
+			var updated usageQuerySnapshot
+			updated, facts, usedForward, err = cache.usageRollupQueryWithSnapshot(ctx, prepared, filter, resolver, topSessionsLimit)
+			return updated, usedForward, err
+		},
+	)
+	if err != nil {
+		return usageQuerySnapshot{}, usageFactsResult{}, nil, err
+	}
+	return snapshot, facts, resolver, nil
 }
 
 // GetTopSessionsByCost returns filtered sessions ranked by cost or tokens.

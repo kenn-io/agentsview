@@ -158,8 +158,12 @@ func (s *Store) maxFinalID(ctx context.Context, table string, tp tableParts, ids
 	}
 	maps.DeleteFunc(ids.parts, func(name string, _ []sessionIDRow) bool { return !current[name] })
 	if len(missing) > 0 {
-		rows, err := s.queryContext(ctx, `SELECT _part, id, session_id FROM `+table+` WHERE `+
-			partsClause(missing)+fmt.Sprintf(` ORDER BY id DESC LIMIT %d BY _part SETTINGS final=0`, topIDsPerPart))
+		// groupArraySorted keeps only each part's top ids as it reads, so a
+		// cold cache, which names every part, does not sort the whole table.
+		// (-id, session_id) in ascending order lists the highest id first.
+		rows, err := s.queryContext(ctx, fmt.Sprintf(`SELECT _part, -top.1, top.2 FROM (
+			SELECT _part, groupArraySorted(%d)((-id, session_id)) AS tops FROM `, topIDsPerPart)+table+
+			` WHERE `+partsClause(missing)+` GROUP BY _part) ARRAY JOIN tops AS top SETTINGS final=0`)
 		if err != nil {
 			return 0, fmt.Errorf("reading %s top ids: %w", table, err)
 		}

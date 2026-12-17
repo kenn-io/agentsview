@@ -15,5 +15,6 @@ export interface FrictionSummary {
   patterns: number;
   schema_version: number;
   sessions_scanned: number;
+  sessions_skipped?: number;
   workarounds: number;
 }

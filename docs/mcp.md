@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-28
+last_edited: 2026-12-15
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -94,6 +94,7 @@ client sees these tools:
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `search_sessions`             | Full-text search across recorded sessions                                                                 |
 | `list_sessions`               | List recent or filtered sessions                                                                          |
+| `resolve_project`             | Resolve a working directory to its project and the `project_key` that scopes other tools                  |
 | `get_session_overview`        | Fetch metadata, a message preview, and whether the session may still be working                           |
 | `get_compaction_summaries`    | Read compaction summaries for one or more sessions                                                        |
 | `get_messages`                | Read paginated message bodies from one session                                                            |
@@ -106,6 +107,7 @@ client sees these tools:
 | `get_session_file_references` | Find retained image bytes in Docbank, including prior versions and trash                                  |
 | `get_tool_calls`              | List tool calls, inputs, result sizes, and optional result text                                           |
 | `get_recent_edits`            | Find which sessions edited a file, newest edit first                                                      |
+| `get_recent_reads`            | Find which sessions read a path, newest read first                                                        |
 | `get_child_sessions`          | List the sub-agent and fork sessions started from one session                                             |
 | `compare_usage`               | Compare token usage and cost between two models or two projects                                           |
 | `get_activity_report`         | Report agent time, sessions, and cost for a day, week, month, or range                                    |
@@ -116,6 +118,7 @@ client sees these tools:
 | `search_docs`                 | Search the AgentsView guides bundled with this version                                                    |
 | `get_friction_digest`         | Read a dated Friction Log digest as Markdown or the summary object                                        |
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
+| `list_friction_error_groups`  | Rank groups of current tool failures by call count                                                        |
 
 Every session tool accepts a plain UUID. Ambiguous IDs list up to five matches.
 A trashed exact ID is reported missing. Remote raw ID lookup requires server API
@@ -143,12 +146,18 @@ Read those IDs individually with `session_id`. When you resume with `cursor`,
 keep the same `active_since` and filters, even if a page has no summaries.
 
 When your backend stores the Friction Log, the server also exposes
-`get_friction_digest` and `list_friction_patterns`. `get_friction_digest`
-returns the latest digest by default, or you can pass `date` (YYYY-MM-DD) and
-`format` (`markdown` or `summary`). `list_friction_patterns` accepts `kind`,
-`since`, and `limit` (default 20, max 100). Each returned pattern includes its
-linked [Kata](/docs/kata/) issue as `issue`, or explains why automatic filing
-has not linked it in `filing`. Both tools report
+`get_friction_digest`, `list_friction_patterns`, and
+`list_friction_error_groups`. These tools are outside the `memory` profile.
+`get_friction_digest` returns the latest digest by default, or you can pass
+`date` (YYYY-MM-DD) and `format` (`markdown` or `summary`).
+`list_friction_patterns` accepts `kind`, `since`, and `limit` (default 20, max
+100). Each returned pattern includes its linked [Kata](/docs/kata/) issue as
+`issue`, or explains why automatic filing has not linked it in `filing`.
+`list_friction_error_groups` returns current error groups with call and session
+counts and the most recent failed call's location. Set `session_id` to count
+only calls in that session. `limit` accepts 1–100 and defaults to 20 when
+omitted or out of range. Daemon-backed reads of error groups require API version
+74 or later. These tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
@@ -165,18 +174,35 @@ the session's labels, pull request links, and parent session. For details, see
 so an empty `models` list there means unknown. Connection instructions use the
 `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and all optional tools, the full tool list is about 101.7 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 101.7 KB.
+`resolve_project` takes an absolute `cwd`, usually the agent's working
+directory, and returns `project`, `project_key`, `source`, and `has_sessions`. A
+linked Git worktree resolves to its repository's project, and a project mapping
+rule on this machine takes precedence. Pass `project_key` to `list_sessions`,
+`search_sessions`, or `search_content` instead of guessing a `project` name from
+a directory; the two cannot be combined. The path is read on the machine that
+owns the archive, so a daemon on another machine or a read-only mirror refuses
+the call. An HTTP listener that requires a bearer token, because it binds a
+non-loopback address or `require_auth` is set, does not offer the tool, since
+its callers may be on another machine. The tool is not part of the `memory`
+profile.
+
+With Docbank and all optional tools, the full tool list is about 106 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 106 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
-workflow. The tool serves fixed shipped text without reading paths, querying the
-archive, or executing the guide. It is available in both profiles.
+workflow. The guide includes one-shot sessions in hybrid searches and leaves out
+automated sessions unless you ask for them. The tool serves fixed shipped text
+without reading paths, querying the archive, or executing the guide. It is
+available in both profiles.
 
-### Focused memory profile
+### Memory profile for clients that preload tools
 
-If a client only needs AgentsView for conversation memory, you can use the
-focused profile instead:
+Every installation route below registers the full tool list. Clients such as
+Claude Code and Codex load MCP tool definitions on demand, so a longer list
+costs them little. If your client puts every tool definition into the model's
+context up front and you only need conversation memory, you can opt in to the
+smaller `memory` profile:
 
 ```json
 {
@@ -199,18 +225,25 @@ on every successful `search_content` response, while older remote servers report
 `unknown` with an `unsupported` reason. These tools use the same schemas and
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
+The `memory` profile leaves out `resolve_project`, so the recall agent searches
+every project instead of scoping to the current one.
 
-The memory profile's tool list is about 25.8 KB, and the same test holds it
-under 25.9 KB.
+`AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
+`AGENTSVIEW_MEMORY_PG` select the archive for either profile when you pass no
+`--server`, `--server-token-file`, `--pg`, or `--local` flag. The profile only
+chooses which tools the client sees.
+
+The memory profile's tool list is about 25.9 KB, and the same test holds it
+under 26 KB.
 
 ### Choose an installation route
 
-| Route                       | Clients               | What you get                                                                                             | When to use it                                                                                                                                                |
-| --------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin                      | Claude Code           | Recall skill, search agent, memory-profile server, and SessionStart sync hook; updates through `/plugin` | Use the complete memory package in Claude Code.                                                                                                               |
-| `agentsview agent setup`    | Claude Code and Codex | Recall skill, Claude search agent, memory-profile server, and SessionStart hook                          | Set up memory for installed clients. Use `--agent claude` or `--agent codex` to select one, and `--check` to inspect setup.                                   |
-| Plain MCP entry             | MCP clients           | Full or memory-profile tools only                                                                        | Use the [Quick Start](#quick-start) entry for tools without a recall skill guiding proactive search.                                                          |
-| `agentsview skills install` | Claude Code and Codex | Skill and Claude search agent only                                                                       | Install a skill with `--project` or `--server` and register a server named `agentsview` yourself. See the [CLI reference](/docs/commands/#agentsview-skills). |
+| Route                       | Clients               | What you get                                                                                       | When to use it                                                                                                                                                |
+| --------------------------- | --------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin                      | Claude Code           | Recall skill, search agent, full MCP server, and SessionStart sync hook; updates through `/plugin` | Use the complete memory package in Claude Code.                                                                                                               |
+| `agentsview agent setup`    | Claude Code and Codex | Recall skill, Claude search agent, full MCP server, and SessionStart hook                          | Set up memory for installed clients. Use `--agent claude` or `--agent codex` to select one, and `--check` to inspect setup.                                   |
+| Plain MCP entry             | MCP clients           | Full tools, or the memory profile as an opt-in                                                     | Use the [Quick Start](#quick-start) entry for tools without a recall skill guiding proactive search.                                                          |
+| `agentsview skills install` | Claude Code and Codex | Skill and Claude search agent only                                                                 | Install a skill with `--project` or `--server` and register a server named `agentsview` yourself. See the [CLI reference](/docs/commands/#agentsview-skills). |
 
 To install the Claude Code plugin, make sure `agentsview` is on your `PATH`,
 then run:
@@ -223,12 +256,13 @@ then run:
 Restart Claude Code and open `/mcp` to confirm the server is connected. Pick one
 installation route per client. The startup diagnostic flags a standalone skill
 installed alongside the plugin, and running both the plugin's server and a
-standalone `agentsview` entry opens two separate connections. Without `--force`,
-`agentsview agent setup` refuses to replace an existing `agentsview` MCP entry
-that differs from its own and leaves other entries alone; passing `--force` also
-overwrites any skills you edited. To install or check skills without touching
-your MCP configuration, run `agent setup` with `--mcp=false`. `--print` requires
-MCP setup.
+standalone `agentsview` entry opens two separate connections. Pass `--replace`
+to replace a different `agentsview` MCP entry while preserving edited skills.
+Setup reports those skills and leaves them unchanged unless you pass `--force`.
+You can also use `--force` to replace a different MCP entry. Other MCP entries
+stay unchanged. To install or check skills without touching your MCP
+configuration, run `agent setup` with `--mcp=false`. `--print` requires MCP
+setup.
 
 ### Memory everywhere, full tools in some projects
 
@@ -401,7 +435,8 @@ To list a session's messages in order, pass `session_id` without `pattern` or
 `concepts`. This call includes active, one-shot, and automated sessions and
 ignores `mode`, while any other filters you pass still apply. Results come back
 as search snippets, with `...` when shortened. For the full text, use
-`get_messages`.
+`get_messages`. With `failed` or `tool`, it lists the matching tool inputs and
+results in the session instead.
 
 In `terms` mode, each snippet shows about 60 characters of context around the
 first occurrence of each term. When terms sit far apart in a long exchange,
@@ -450,16 +485,29 @@ Pass a match's revision as `expected_revision` to `get_messages`. If the
 transcript changed in the meantime, `get_messages` returns `source_changed`, so
 repeat the search and use the updated citation.
 
+`get_messages` returns archived message text by default (`text_mode: "stored"`).
+Set `text_mode: "visible"` to read conversation text without inline thinking or
+tool renderings. Messages with a known empty projection, such as tool-only
+turns, count toward `filtered`. If the visible text is unavailable, the message
+includes the archived text and `gap: "visible_text_unavailable"`. Skip messages
+with this gap if you need dialogue only. Visible text is available through the
+local daemon, `--server` with API version 72 or later, and `--pg`. Older servers
+return archived text with the gap on every message. If the byte limit cuts a
+visible `around` window before the anchor, continue with `next_from` as `from`
+and omit `around`, `before`, and `after`.
+
 `get_messages` also returns the revision observed for its page. If a message is
 longer than `max_chars_per_message`, the response includes a `body_cursor`; keep
 calling `get_messages` with that cursor until the message finishes before
-following `next_from`. That opaque cursor is bound to the archive instance,
-session, revision, message ordinal, and next content offset, so it cannot
-silently continue against replaced transcript content, and it stops working if
-the archive server restarts. If a continuation fails with `source_changed` or
-`invalid body_cursor`, start a fresh `get_messages` call. Because role and
-system filtering still happens after each scanned page, an empty or short page
-can still include a `next_from` cursor that you should follow.
+following `next_from`. The cursor retains the original text mode, so you can
+omit `text_mode` during body continuations. Use the same mode again when
+following `next_from`. The opaque body cursor binds the archive instance,
+session, revision, message ordinal, and next content offset. It stops working if
+the transcript is replaced or the archive server restarts. A change to the
+visible message body also returns `source_changed` on continuation. If a
+continuation fails with `source_changed` or `invalid body_cursor`, start a fresh
+`get_messages` call. Filtering can leave a page empty or short even when it
+includes a `next_from` cursor that you should follow.
 
 ### Session details, reports, and guides
 
@@ -496,6 +544,17 @@ from `get_tool_calls` with `include_results`.
 paths, or lists every recently edited file if you omit `path`. Files come back
 newest edit first at 10 per page (maximum 50), and each file includes up to 20
 of its newest Edit and Write calls along with the session that made each one.
+
+`get_recent_reads` uses the same path, project, and pagination options for Read
+calls. Supply `path` to narrow the results because Read calls are common and
+include directory listings.
+
+Both tools require daemon API version 77 or later when connecting over HTTP. For
+each project and path, `call_count` counts all matching calls and
+`session_count` counts the distinct sessions that made them. `last_activity_at`
+gives the latest call time when available. The `calls` list contains up to 20
+calls, newest first. If `calls_truncated` is true, the counts still include the
+older calls.
 
 `get_child_sessions` returns the sub-agent and fork sessions started from
 `session_id`, along with each child's `relationship`.

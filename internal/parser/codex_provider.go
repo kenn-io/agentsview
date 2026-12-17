@@ -190,8 +190,8 @@ func (p *codexProvider) ReconciliationSourceRank(source SourceRef) Reconciliatio
 	return CodexSourceRank(source)
 }
 
-// SourceForReconciliation allows a rollout restored after discovery to use
-// its plain sibling while retaining the discovered session identity.
+// SourceForReconciliation follows in-place compression and restoration
+// while retaining the discovered session identity.
 // Only existing files qualify, including when checking for deleted sources.
 func (p *codexProvider) SourceForReconciliation(
 	ctx context.Context, path, _ string,
@@ -199,11 +199,7 @@ func (p *codexProvider) SourceForReconciliation(
 	if err := ctx.Err(); err != nil {
 		return SourceRef{}, false, err
 	}
-	// Reconciliation already ranked this path. Only check its plain sibling;
-	// searching by UUID here repeats discovery for every compressed rollout.
-	if isCompressedCodexRolloutPath(path) && IsRegularFile(codexPlainRolloutPath(path)) {
-		path = codexPlainRolloutPath(path)
-	}
+	path = codexCurrentRolloutPath(path)
 	for _, root := range p.sources.roots {
 		source, ok := p.sources.sourceRef(root, path, true)
 		if !ok {
@@ -273,12 +269,7 @@ func (p *codexProvider) RawCaptureSourcesForChangedPath(
 		filepath.Base(req.Path) == CodexSessionIndexFilename {
 		return nil, nil
 	}
-	if isCompressedCodexRolloutPath(req.Path) {
-		plain := codexPlainRolloutPath(req.Path)
-		if IsRegularFile(plain) {
-			req.Path = plain
-		}
-	}
+	req.Path = codexCurrentRolloutPath(req.Path)
 	roots := p.sources.roots
 	if req.WatchRoot != "" {
 		roots = nil
@@ -1387,15 +1378,7 @@ func (s codexSourceSet) SourcesForChangedPath(
 		return s.sourcesForIndexPath(ctx, req.Path)
 	}
 	compressed := isCompressedCodexRolloutPath(req.Path)
-	if compressed {
-		// Codex restores this same rollout path before appending. Prefer its
-		// plain sibling, following the producer lifecycle documented in
-		// docs/internal/session-format-sources.md under Codex.
-		plain := codexPlainRolloutPath(req.Path)
-		if IsRegularFile(plain) {
-			req.Path = plain
-		}
-	}
+	req.Path = codexCurrentRolloutPath(req.Path)
 	for _, root := range s.roots {
 		source, ok := s.sourceRef(root, req.Path, true)
 		if !ok {
@@ -1408,7 +1391,7 @@ func (s codexSourceSet) SourcesForChangedPath(
 			}
 		}
 		if ok {
-			if compressed {
+			if compressed || isCompressedCodexRolloutPath(req.Path) {
 				preferred, err := s.preferredKnownRolloutSource(ctx, source)
 				if err != nil {
 					return nil, err
@@ -1432,6 +1415,7 @@ func (s codexSourceSet) FindSource(
 		if path == "" {
 			continue
 		}
+		path = codexCurrentRolloutPath(path)
 		for _, root := range s.roots {
 			if source, ok := s.sourceRef(root, path, true); ok {
 				if !req.RequireFreshSource || req.PreferStoredSource {
@@ -1495,10 +1479,10 @@ func (s codexSourceSet) Fingerprint(
 func (s codexSourceSet) pathFromSource(source SourceRef) (string, bool) {
 	switch src := source.Opaque.(type) {
 	case codexSource:
-		return src.Path, src.Path != ""
+		return codexCurrentRolloutPath(src.Path), src.Path != ""
 	case *codexSource:
 		if src != nil && src.Path != "" {
-			return src.Path, true
+			return codexCurrentRolloutPath(src.Path), true
 		}
 	case MaterializedFileSource:
 		return src.Path, src.Path != ""
@@ -1508,6 +1492,7 @@ func (s codexSourceSet) pathFromSource(source SourceRef) (string, bool) {
 		source.FingerprintKey,
 		source.Key,
 	} {
+		candidate = codexCurrentRolloutPath(candidate)
 		for _, root := range s.roots {
 			if ref, ok := s.sourceRef(root, candidate, true); ok {
 				src := ref.Opaque.(codexSource)

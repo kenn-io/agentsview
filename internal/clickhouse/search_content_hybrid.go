@@ -69,8 +69,15 @@ func (s *Store) searchContentHybrid(
 	if len(vecLeg.ranked) == 0 && len(kwLeg.ranked) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
-	merged := db.RRFMerge([][]db.RankedUnit{vecLeg.ranked, kwLeg.ranked}, f.Limit)
-	return s.enrichHybridMatches(ctx, f, words, ranked, merged, vecLeg.display, kwLeg.display)
+	merged := db.RRFMerge([][]db.RankedUnit{vecLeg.ranked, kwLeg.ranked})
+	matches, err := db.FillFusedMatches(ctx, merged, f.Limit,
+		func(ctx context.Context, units []db.FusedUnit) ([]db.ContentMatch, error) {
+			return s.enrichHybridMatches(ctx, f, words, ranked, units, vecLeg.display, kwLeg.display)
+		})
+	if err != nil {
+		return db.ContentSearchPage{}, err
+	}
+	return db.ContentSearchPage{Matches: matches}, nil
 }
 
 // hybridVectorLeg over-fetches k semantic unit hits, drops any outside the
@@ -287,15 +294,16 @@ func (s *Store) classifyUnitlessHybridHits(
 	return nil
 }
 
-// enrichHybridMatches looks up metadata for the fused units and assembles
-// the page in fused-score order. When the keyword leg contributed a unit its
+// enrichHybridMatches looks up metadata for one window of fused units and
+// returns their matches in fused-score order, leaving out units whose anchor
+// message no longer exists. When the keyword leg contributed a unit its
 // display wins: the match anchors on the keyword-matched message and centers
 // on the keyword snippet and uses dialogue for presentation. Vector-only hits
 // use the anchor message's rendered content.
 func (s *Store) enrichHybridMatches(
 	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked bool, merged []db.FusedUnit,
 	vecDisplay, kwDisplay map[string]hybridDisplay,
-) (db.ContentSearchPage, error) {
+) ([]db.ContentMatch, error) {
 	displays := make([]hybridDisplay, len(merged))
 	asHits := make([]db.VectorHit, len(merged))
 	for i, m := range merged {
@@ -308,7 +316,7 @@ func (s *Store) enrichHybridMatches(
 	}
 	meta, err := s.enrichSemanticHits(ctx, asHits)
 	if err != nil {
-		return db.ContentSearchPage{}, err
+		return nil, err
 	}
 	out := make([]db.ContentMatch, 0, len(merged))
 	for i, m := range merged {
@@ -350,5 +358,5 @@ func (s *Store) enrichHybridMatches(
 			MatchedWords:    d.matchedWords,
 		})
 	}
-	return db.ContentSearchPage{Matches: out}, nil
+	return out, nil
 }

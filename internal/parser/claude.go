@@ -708,16 +708,18 @@ func claudeParseFile(
 	// enter the archive. A background fork whose trimmed result holds
 	// no messages of its own is still an exact copy of its parent and
 	// is excluded the same way, retiring any previously stored
-	// untrimmed row.
+	// untrimmed row. Defer exclusion while IsTruncated is set so a
+	// partial rewrite stopped inside the next prompt reaches archive
+	// preservation instead of deleting the stored session.
 	kept := results[:0]
 	var excluded []string
 	for _, r := range results {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		if isUsageProbeSession(r.Messages) ||
+		if !r.Session.IsTruncated && (isUsageProbeSession(r.Messages) ||
 			(lineage != nil && !lineage.marked &&
-				r.Session.ID == sessionID && len(r.Messages) == 0) {
+				r.Session.ID == sessionID && len(r.Messages) == 0)) {
 			excluded = append(excluded, r.Session.ID)
 			continue
 		}

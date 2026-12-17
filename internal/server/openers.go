@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -79,7 +80,7 @@ var darwinOpenerCandidates = []openerCandidate{
 		"/Applications/Visual Studio Code.app",
 	}, ""},
 	{"zed", "Zed", "editor", []string{"zed", "/Applications/Zed.app"}, ""},
-	{"xcode", "Xcode", "editor", []string{"xed"}, ""},
+	{"xcode", "Xcode", "editor", nil, ""},
 	{"sublime", "Sublime Text", "editor", []string{
 		"subl",
 		"/Applications/Sublime Text.app",
@@ -163,6 +164,30 @@ func detectOpeners() []Opener {
 	return result
 }
 
+// macOS ships xed even when Xcode is not installed.
+var openerAppIDs = map[string]string{"xcode": "com.apple.dt.Xcode"}
+
+var (
+	macOSScript = "/usr/bin/osascript"
+	macOSOpen   = "/usr/bin/open"
+	macOSXed    = "/usr/bin/xed"
+)
+
+func resolveAppID(id string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	const script = `ObjC.import('AppKit');
+function run(argv) {
+  var url = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier($(argv[0]));
+  return url.isNil() ? '' : ObjC.unwrap(url.path);
+}`
+	out, err := consolewindow.CommandContext(ctx, macOSScript, "-l", "JavaScript", "-e", script, id).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func findOpeners(candidates []openerCandidate) []Opener {
 	var result []Opener
 	for _, c := range candidates {
@@ -177,6 +202,13 @@ func findOpeners(candidates []openerCandidate) []Opener {
 				})
 				continue
 			}
+		}
+		if id := openerAppIDs[c.id]; id != "" {
+			path := resolveAppID(id)
+			if _, err := os.Stat(path); err == nil {
+				result = append(result, Opener{ID: c.id, Name: c.name, Kind: c.kind, Bin: path})
+			}
+			continue
 		}
 		// Fall back to PATH-based binary detection, or an .app bundle
 		// listed among the binaries.
@@ -230,9 +262,7 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 			break
 		}
 		if isAppBundle(o.Bin) {
-			// `open -a` returns once the app has the folder, so wait to
-			// report an app that has gone missing since detection.
-			return consolewindow.CommandContext(ctx, "open", "-a", o.Bin, dir).Run()
+			return launchEditorBundle(ctx, o, dir)
 		}
 		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
 	case "terminal":
@@ -254,6 +284,15 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func launchEditorBundle(ctx context.Context, o Opener, dir string) error {
+	if o.ID == "xcode" {
+		cmd := consolewindow.CommandContext(ctx, macOSXed, dir)
+		cmd.Env = append(os.Environ(), "DEVELOPER_DIR="+filepath.Join(o.Bin, "Contents", "Developer"))
+		return cmd.Run()
+	}
+	return consolewindow.CommandContext(ctx, macOSOpen, "-a", o.Bin, dir).Run()
 }
 
 // isAppBundle returns true if the path looks like a macOS .app bundle.

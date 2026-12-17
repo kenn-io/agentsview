@@ -1,6 +1,6 @@
 {
   "name": "agentsview-memory",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "description": "Search and read relevant AgentsView conversation history before guessing.",
   "author": {
     "name": "Kenn Software LLC",
@@ -15,7 +15,7 @@
   "interface": {
     "displayName": "AgentsView Memory",
     "shortDescription": "Recall relevant conversation history.",
-    "longDescription": "Search and read relevant AgentsView conversation history with a focused MCP tool set.",
+    "longDescription": "Search and read relevant AgentsView conversation history through the AgentsView MCP server.",
     "developerName": "Kenn Software LLC",
     "category": "Productivity",
     "capabilities": ["Conversation recall", "Evidence reading"],

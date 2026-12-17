@@ -86,15 +86,16 @@ type SessionService interface {
 	CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error)
 	// ChildSessions lists the sub-agent and fork sessions whose parent is id.
 	ChildSessions(ctx context.Context, id string) ([]db.Session, error)
-	// RecentEdits pages edited files, newest edit first, with the sessions
-	// whose Edit/Write tool calls touched each file.
-	RecentEdits(ctx context.Context, f RecentEditsFilter) (*db.RecentEditsResult, error)
+	// RecentFileActivity pages paths by their latest matching tool call
+	// and includes the sessions that made those calls.
+	RecentFileActivity(ctx context.Context, f RecentFileActivityFilter) (*db.RecentFileActivityResult, error)
 	Sync(ctx context.Context, in SyncInput) (*SessionDetail, error)
 	Watch(ctx context.Context, id string) (<-chan Event, error)
 	Stats(ctx context.Context, f StatsFilter) (*SessionStats, error)
 	Search(ctx context.Context, req SearchRequest) (*SessionSearchResult, error)
 	SearchContent(ctx context.Context, req ContentSearchRequest) (*ContentSearchResult, error)
 	UsageSummary(ctx context.Context, req UsageRequest) (*UsageSummaryResult, error)
+	UsageHourly(ctx context.Context, req UsageRequest) (*UsageHourlyResult, error)
 	// SessionUsage returns one session's token usage and cost with its
 	// full breakdown, or nil when the session does not exist. It reads the
 	// archive as stored and never refreshes source transcripts.
@@ -174,9 +175,11 @@ type SearchRequest struct {
 	DateTo   string `json:"date_to,omitempty"`
 	Query    string `json:"query"`
 	Project  string `json:"project,omitempty"`
-	Sort     string `json:"sort,omitempty"` // "relevance" (default) or "recency"
-	Cursor   int    `json:"cursor,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey string `json:"project_key,omitempty"`
+	Sort       string `json:"sort,omitempty"` // "relevance" (default) or "recency"
+	Cursor     int    `json:"cursor,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
 }
 
 // SessionSearchResult mirrors db.SearchPage for transport: ranked
@@ -205,7 +208,9 @@ type ContentSearchRequest struct {
 	FailedOnly bool   `json:"failed_only,omitempty"`
 	Tool       string `json:"tool,omitempty"`
 
-	Project, ExcludeProject, Machine, Agent           string
+	Project, ExcludeProject, Machine, Agent string
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey                                        string
 	SessionID, GitBranchExact                         string
 	Date, DateFrom, DateTo, Timezone, ActiveSince     string
 	ExcludeActiveSince                                string
@@ -456,6 +461,12 @@ const SessionModelFilterAPIVersion = 59
 // per branch; older daemons ignore the request and return no branch totals.
 const UsageBranchBreakdownsAPIVersion = 68
 
+// UsageHourlyAPIVersion is the first daemon API that serves /api/v1/usage/hourly.
+const UsageHourlyAPIVersion = 75
+
+// FileActivityAPIVersion introduces the shared response fields for reads and edits.
+const FileActivityAPIVersion = 77
+
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46
 
@@ -484,7 +495,9 @@ type ListFilter struct {
 	// Flat matches child sessions individually when IncludeChildren is set.
 	Flat bool `json:"flat,omitempty"`
 
-	Project            string `json:"project,omitempty"`
+	Project string `json:"project,omitempty"`
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey         string `json:"project_key,omitempty"`
 	ExcludeProject     string `json:"exclude_project,omitempty"`
 	Machine            string `json:"machine,omitempty"`
 	GitBranch          string `json:"git_branch,omitempty"`
@@ -547,13 +560,14 @@ func SessionIDsRequireCSVEncoding(ids []string) bool {
 // From/Direction (see directBackend.Messages). Roles filters the result to
 // the given roles (empty = all roles) in either mode.
 type MessageFilter struct {
-	From      *int     `json:"from,omitempty"`
-	Limit     int      `json:"limit,omitempty"`
-	Direction string   `json:"direction,omitempty"` // "asc" (default) or "desc"
-	Around    *int     `json:"around,omitempty"`
-	Before    *int     `json:"before,omitempty"` // default 5 when Around set
-	After     *int     `json:"after,omitempty"`  // default 5 when Around set
-	Roles     []string `json:"roles,omitempty"`
+	IncludeDialogue bool     `json:"include_dialogue,omitempty"`
+	From            *int     `json:"from,omitempty"`
+	Limit           int      `json:"limit,omitempty"`
+	Direction       string   `json:"direction,omitempty"` // "asc" (default) or "desc"
+	Around          *int     `json:"around,omitempty"`
+	Before          *int     `json:"before,omitempty"` // default 5 when Around set
+	After           *int     `json:"after,omitempty"`  // default 5 when Around set
+	Roles           []string `json:"roles,omitempty"`
 	// ExpectedRevision rejects a read when the session no longer has the
 	// transcript revision cited by search or an earlier read.
 	ExpectedRevision string `json:"expected_revision,omitempty"`
@@ -569,12 +583,13 @@ type MessageFilter struct {
 // returned window's bounds (nil when Messages is empty) so callers can page
 // on with from = last_ordinal + 1.
 type MessageList struct {
-	Messages           []db.Message `json:"messages"`
-	Count              int          `json:"count"`
-	FirstOrdinal       *int         `json:"first_ordinal,omitempty"`
-	LastOrdinal        *int         `json:"last_ordinal,omitempty"`
-	TranscriptRevision string       `json:"transcript_revision,omitempty"`
-	EvidenceSource     string       `json:"evidence_source,omitempty"`
+	Messages           []db.Message   `json:"messages"`
+	DialogueText       map[int]string `json:"dialogue_text,omitempty" doc:"Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification."`
+	Count              int            `json:"count"`
+	FirstOrdinal       *int           `json:"first_ordinal,omitempty"`
+	LastOrdinal        *int           `json:"last_ordinal,omitempty"`
+	TranscriptRevision string         `json:"transcript_revision,omitempty"`
+	EvidenceSource     string         `json:"evidence_source,omitempty"`
 }
 
 // ErrSourceChanged marks a revision-bound evidence read whose archive,
@@ -599,17 +614,18 @@ type ToolCall struct {
 	ResultLength      int    `json:"result_length"`
 }
 
-// RecentEditsFilter parameterises RecentEdits. Search matches a
-// case-insensitive file path substring; Limit counts files, not edits.
-type RecentEditsFilter struct {
-	Project string
-	Search  string
-	Limit   int
-	Offset  int
+// RecentFileActivityFilter selects calls by project and category.
+// Search matches a case-insensitive path substring. Limit counts files.
+type RecentFileActivityFilter struct {
+	Project  string
+	Search   string
+	Category string // exact tool category; empty selects Edit and Write
+	Limit    int
+	Offset   int
 }
 
-// recentEditsPerFile matches the inline edit cap of GET /api/v1/recent-edits.
-const recentEditsPerFile = 20
+// recentCallsPerFile matches the inline call cap of GET /api/v1/recent-edits.
+const recentCallsPerFile = 20
 
 // ToolCallList mirrors {tool_calls, count}.
 type ToolCallList struct {

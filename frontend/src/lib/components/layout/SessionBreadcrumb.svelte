@@ -356,7 +356,11 @@
     </div>
 {/snippet}
 
-<div class="session-breadcrumb" {@attach markWrappedGroups}>
+<div
+  class="session-breadcrumb"
+  data-usage-loaded={usageStats.loaded}
+  {@attach markWrappedGroups}
+>
   {#if !ui.isMobileViewport && !ui.sidebarOpen}
     <div
       class="sidebar-controls"

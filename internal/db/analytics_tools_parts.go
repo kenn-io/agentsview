@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -52,9 +53,6 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 		fingerprints, err := db.stampToolsSessions(ctx, dirty)
 		if err != nil {
 			return ToolsAnalyticsResponse{}, false, err
-		}
-		if len(fingerprints) != len(dirty) {
-			return ToolsAnalyticsResponse{}, false, nil
 		}
 		for _, id := range dirty {
 			session := sessions[id]
@@ -144,12 +142,14 @@ func (db *DB) stampToolsSessions(ctx context.Context, ids []string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	tx, err := db.getWriter().BeginTx(ctx, nil)
+	tx, release, err := db.beginCacheWrite(ctx)
+	if errors.Is(err, errCacheWriteBusy) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET tools_generation=lower(hex(randomblob(16))) WHERE id IN (SELECT value FROM json_each(?)) AND tools_generation IS NULL`, string(encoded)); err != nil {
 		return nil, err

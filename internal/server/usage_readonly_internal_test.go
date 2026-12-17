@@ -22,6 +22,12 @@ func (readOnlyUsageSpy) GetDailyUsage(
 	return db.DailyUsageResult{}, db.ErrReadOnly
 }
 
+func (readOnlyUsageSpy) GetHourlyUsage(
+	_ context.Context, _ db.UsageFilter,
+) (db.HourlyUsageResult, error) {
+	return db.HourlyUsageResult{}, db.ErrReadOnly
+}
+
 func (readOnlyUsageSpy) GetPlanUsageSessionCounts(
 	_ context.Context, _ db.UsageFilter,
 ) (db.PlanUsageSessionCounts, error) {
@@ -64,6 +70,11 @@ func TestUsageHandlers_ReturnNotImplementedOnReadOnlyStore(
 		{
 			name: "summary",
 			path: "/api/v1/usage/summary?" +
+				"from=2024-06-01&to=2024-06-03",
+		},
+		{
+			name: "hourly",
+			path: "/api/v1/usage/hourly?" +
 				"from=2024-06-01&to=2024-06-03",
 		},
 		{

@@ -226,8 +226,13 @@ func TestGrokWatcherFailureWorkIsIndependentOfArchiveSize(t *testing.T) {
 			require.Len(t, plan.Files, 1)
 			plan.Files[0].ForceParse = true
 			_, err = engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
-			require.Error(t, err)
+			require.NoError(t, err, "a vanished source is skipped after the forced attempt")
 			assert.Equal(t, int32(34), calls.Load(), "an explicit forced parse must still retry")
+			require.NoError(t, os.Mkdir(filepath.Join(filepath.Dir(paths[0]), "summary.json"), 0o755))
+			result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+			require.Error(t, err, "a source that exists but cannot be read must still fail")
+			assert.Equal(t, 1, result.Stats.Failed)
+			assert.Equal(t, int32(35), calls.Load())
 			for _, id := range []string{"archived-0", "archived-1"} {
 				stored, err := database.GetSessionFull(t.Context(), id)
 				require.NoError(t, err)

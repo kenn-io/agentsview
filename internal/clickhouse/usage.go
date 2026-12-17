@@ -530,17 +530,24 @@ func chPreparedUsageRawSelect() string {
 // snapshots. The session lists travel as external tables; see
 // withUsageDeltaTables.
 func chPreparedUsageSourceSQL(state preparedUsageState, where string, whereArgs []any) (string, []any) {
-	query := "SELECT " + chPreparedUsageRowColumns + " FROM prepared_usage WHERE " + where
+	return chPreparedUsageSourceColumnsSQL(state, chPreparedUsageRowColumns, where, whereArgs)
+}
+
+// chPreparedUsageSourceColumnsSQL renders the specified columns of the prepared
+// rows a read may use under where. Callers that do not read stored price
+// columns pass chPreparedUsageColumns to avoid projecting them.
+func chPreparedUsageSourceColumnsSQL(state preparedUsageState, columns, where string, whereArgs []any) (string, []any) {
+	query := "SELECT " + columns + " FROM prepared_usage WHERE " + where
 	args := slices.Clone(whereArgs)
 	if len(state.replaced()) > 0 {
 		query += " AND session_id NOT IN (SELECT id FROM usage_replaced_sessions)"
 	}
 	if len(state.changed) > 0 {
-		query += "\n\t\tUNION ALL\n\t\tSELECT " + chPreparedUsageRowColumns + " FROM usage_delta_rows WHERE " + where
+		query += "\n\t\tUNION ALL\n\t\tSELECT " + columns + " FROM usage_delta_rows WHERE " + where
 		args = append(args, whereArgs...)
 	}
 	if len(state.raw) > 0 {
-		query += "\n\t\tUNION ALL\n\t\tSELECT " + chPreparedUsageRowColumns + " FROM (" + chRawHostUsageRowsSQL() + ") WHERE " + where
+		query += "\n\t\tUNION ALL\n\t\tSELECT " + columns + " FROM (" + chRawHostUsageRowsSQL() + ") WHERE " + where
 		args = append(args, state.pricingDigest)
 		args = append(args, whereArgs...)
 	}
@@ -1591,7 +1598,16 @@ func (s *Store) dailyUsageGroupSQL(
 	if evidence {
 		evidenceSelect = ", groupUniqArrayArray(inexact_models), groupUniqArrayArray(inexact_projects)"
 	}
-	query := cte + pricedSQL + chUsageClassifiedCTE(machineSelect, customPred) + `
+	query := cte + pricedSQL + chUsageClassifiedCTE(machineSelect, customPred) +
+		chUsageGroupSelectCols + evidenceSelect + `
+		FROM usage_classified
+		GROUP BY session_id, local_date, project, agent, group_machine, model, provider_id,
+			explicit_key, group_kind, group_context, group_band
+		` + chUsageGroupOrder(top, "any(usage_dedup_key)")
+	return query, args, nil
+}
+
+const chUsageGroupSelectCols = `
 		SELECT session_id, local_date, project, agent, group_machine, model, provider_id,
 			` + chUsageGroupKeySelect + `,
 			toInt64(count()) AS events,
@@ -1612,13 +1628,7 @@ func (s *Store) dailyUsageGroupSQL(
 			any(billable_cache_creation_1h_tokens), any(billable_cache_read_tokens),
 			toInt64(any(reported_cost_rows)),
 			any(authoritative_cost), toInt64(any(authoritative_cost_rows)),
-			any(recorded_cost_microdollars)` + evidenceSelect + `
-		FROM usage_classified
-		GROUP BY session_id, local_date, project, agent, group_machine, model, provider_id,
-			explicit_key, group_kind, group_context, group_band
-		` + chUsageGroupOrder(top, "any(usage_dedup_key)")
-	return query, args, nil
-}
+			any(recorded_cost_microdollars)`
 
 // chUsageGroupOrder orders usage groups so Go visits each session's rows in
 // time order, and the last Copilot-reported total is the session cost.

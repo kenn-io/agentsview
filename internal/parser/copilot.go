@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mattn/go-sqlite3"
 	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/money"
@@ -30,19 +29,30 @@ const (
 	copilotEventModelChange     = "session.model_change"
 	copilotEventSessionShutdown = "session.shutdown"
 	copilotEventUsageRecord     = "session.usage_record"
+	copilotEventSubagentStarted = "subagent.started"
 	copilotReportedCostSource   = "copilot-reported"
+	copilotUnownedStoreColumns  = "'', 0"
 )
 
 var copilotUsageBasedPricingStartedAt = time.Date(
 	2026, time.June, 1, 0, 0, 0, 0, time.UTC,
 )
 
-// copilotSessionBuilder accumulates state while scanning a
-// Copilot JSONL session file line by line.
+type copilotRequest struct {
+	ParsedUsageEvent
+	agentID      string
+	nanoAIU      int64
+	unattributed bool
+}
+
 type copilotSessionBuilder struct {
+	children                 map[string]*copilotSessionBuilder
+	launchCallID             string
+	name                     string
+	nanoAIU                  int64
 	messages                 []ParsedMessage
 	usageEvents              []ParsedUsageEvent
-	usageRecords             []ParsedUsageEvent
+	usageRecords             []copilotRequest
 	uncoveredShutdownUsage   []ParsedUsageEvent
 	receiptAfterReportedCost bool
 	firstMessage             string
@@ -75,8 +85,26 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 	}
 
 	data := gjson.Get(line, "data")
-
-	switch gjson.Get(line, "type").Str {
+	kind := gjson.Get(line, "type").Str
+	agentID := gjson.Get(line, "agentId").Str
+	// Receipts and shutdowns describe one ledger for the entire file. Choose
+	// its source once, before assigning requests to individual conversations.
+	if kind == copilotEventSubagentStarted && agentID != "" {
+		if b.children == nil {
+			b.children = make(map[string]*copilotSessionBuilder)
+		}
+		b.children[agentID] = &copilotSessionBuilder{
+			launchCallID: data.Get("toolCallId").Str,
+			name:         data.Get("agentDisplayName").Str,
+			currentModel: normalizeCopilotModel(data.Get("model").Str),
+			startedAt:    ts,
+		}
+	}
+	if child := b.children[agentID]; child != nil && kind != copilotEventUsageRecord {
+		b = child
+		b.endedAt = ts
+	}
+	switch kind {
 	case copilotEventSessionStart:
 		b.handleSessionStart(ctx, data)
 	case copilotEventUserMessage:
@@ -98,7 +126,10 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 			event.Source = "usage-record"
 			event.Model = normalizeCopilotModel(data.Get("usage.model").Str)
 			event.OccurredAt = timeString(ts, b.startedAt)
-			b.usageRecords = append(b.usageRecords, event)
+			b.usageRecords = append(b.usageRecords, copilotRequest{
+				ParsedUsageEvent: event, agentID: agentID,
+				nanoAIU: data.Get("usage.copilotUsage.totalNanoAiu").Int(),
+			})
 			b.receiptAfterReportedCost = true
 		}
 	case copilotEventSessionShutdown:
@@ -371,6 +402,9 @@ func (b *copilotSessionBuilder) handleShutdown(
 	if len(events) > 0 {
 		// Transcript order identifies covered messages even without timestamps.
 		b.shutdownCoveredMessages = len(b.messages)
+		for _, child := range b.children {
+			child.shutdownCoveredMessages = len(child.messages)
+		}
 	}
 	sort.Slice(events, func(i, j int) bool {
 		return events[i].Model < events[j].Model
@@ -390,12 +424,7 @@ func (b *copilotSessionBuilder) handleShutdown(
 				OccurredAt: occurredAt,
 			})
 		}
-		total := totalNanoAiu.Int()
-		microdollars := total / 100_000
-		if total%100_000 >= 50_000 {
-			microdollars++
-		}
-		cost := money.Money{Microdollars: microdollars}
+		cost := copilotCost(totalNanoAiu.Int())
 		// Carry the session-wide total on exactly one stable row so storage
 		// and sync remain row-oriented without multiplying it by model count.
 		events[0].Cost = &cost
@@ -405,39 +434,55 @@ func (b *copilotSessionBuilder) handleShutdown(
 	b.usageEvents = append(b.usageEvents, events...)
 }
 
+func copilotCost(nanoAIU int64) money.Money {
+	microdollars := nanoAIU / 100_000
+	if nanoAIU%100_000 >= 50_000 {
+		microdollars++
+	}
+	return money.Money{Microdollars: microdollars}
+}
+
 // retainStoreOutputRemainder treats pre-cutoff store and transcript output as
 // overlapping observations, not proof that every response reached the store.
 // Without a shared response ID, only the positive aggregate difference is
 // known to be absent. Keep it separate from per-request store facts rather than
 // attributing a missing call to an arbitrary transcript message.
-func (b *copilotSessionBuilder) retainStoreOutputRemainder() {
+func (b *copilotSessionBuilder) retainStoreOutputRemainder(cutoff *time.Time, shared bool) {
 	storeOutput := make(map[string]int)
-	for _, event := range b.usageEvents {
-		if event.Source == "session-store" || event.Source == "usage-record" || event.Source == "shutdown" {
-			storeOutput[event.Model] += event.OutputTokens
-		}
-	}
 	type observedOutput struct {
 		tokens int
 		at     time.Time
 	}
 	observed := make(map[string]observedOutput)
 	unknown := 0
-	for _, message := range b.messages {
-		if message.Role != RoleAssistant || !message.HasOutputTokens ||
-			(!message.Timestamp.IsZero() && message.Timestamp.After(b.usageCoveredAt)) {
-			continue
+	observe := func(owner *copilotSessionBuilder) {
+		for _, event := range owner.usageEvents {
+			storeOutput[event.Model] += event.OutputTokens
 		}
-		if message.Model == "" {
-			unknown += message.OutputTokens
-			continue
+		for _, message := range owner.messages {
+			if message.Role != RoleAssistant || !message.HasOutputTokens ||
+				(cutoff != nil && !message.Timestamp.IsZero() && message.Timestamp.After(*cutoff)) {
+				continue
+			}
+			if message.Model == "" {
+				unknown += message.OutputTokens
+				continue
+			}
+			value := observed[message.Model]
+			value.tokens += message.OutputTokens
+			if message.Timestamp.After(value.at) {
+				value.at = message.Timestamp
+			}
+			observed[message.Model] = value
 		}
-		value := observed[message.Model]
-		value.tokens += message.OutputTokens
-		if message.Timestamp.After(value.at) {
-			value.at = message.Timestamp
+	}
+	observe(b)
+	for _, child := range b.children {
+		if shared {
+			observe(child)
+		} else {
+			child.retainStoreOutputRemainder(nil, false)
 		}
-		observed[message.Model] = value
 	}
 	models := make([]string, 0, len(observed))
 	for model := range observed {
@@ -495,7 +540,7 @@ func (b *copilotSessionBuilder) markUsageCoveredAt(occurredAt time.Time) {
 // available. Billing semantics for this undocumented store are not assumed.
 func loadCopilotStoreUsage(ctx context.Context,
 	storePath, rawSessionID string,
-) ([]ParsedUsageEvent, error) {
+) ([]copilotRequest, error) {
 	if storePath == "" || rawSessionID == "" {
 		return nil, nil
 	}
@@ -511,38 +556,39 @@ func loadCopilotStoreUsage(ctx context.Context,
 	}
 	defer store.Close()
 
+	ownerColumn, err := copilotStoreUsageOwnerColumn(ctx, store.QueryRowContext)
+	if err != nil {
+		return nil, fmt.Errorf("checking copilot session store schema %s: %w", storePath, err)
+	}
+	if ownerColumn == "" {
+		return nil, nil
+	}
 	rows, err := store.QueryContext(ctx, `
 		SELECT id, model, input_tokens, output_tokens, cache_read_tokens,
-		       cache_write_tokens, reasoning_tokens, created_at
+		       cache_write_tokens, reasoning_tokens, created_at, `+ownerColumn+`
 		FROM assistant_usage_events
 		WHERE session_id = ?
 		ORDER BY id
 	`, rawSessionID)
 	if err != nil {
-		// Older stores need not contain usage data. Confirm a missing schema
-		// before falling back; operational read failures must remain retryable.
-		if sqliteErr, ok := errors.AsType[sqlite3.Error](err); ok && sqliteErr.Code == sqlite3.ErrError {
-			hasUsage, schemaErr := copilotStoreHasUsageSchema(ctx, store.QueryRowContext)
-			if schemaErr == nil && !hasUsage {
-				return nil, nil
-			}
-		}
 		return nil, fmt.Errorf("reading copilot session store %s: %w", storePath, err)
 	}
 	defer rows.Close()
 
-	var events []ParsedUsageEvent
+	var events []copilotRequest
 	for rows.Next() {
-		var id int64
-		var model, createdAt string
+		var id, nanoAIU int64
+		var model, createdAt, agentID string
 		var input, output, cacheRead, cacheWrite, reasoning sql.NullInt64
 		if err := rows.Scan(
 			&id, &model, &input, &output, &cacheRead, &cacheWrite, &reasoning,
-			&createdAt,
+			&createdAt, &agentID, &nanoAIU,
 		); err != nil {
 			return nil, fmt.Errorf("scanning copilot session-store usage: %w", err)
 		}
-		events = append(events, ParsedUsageEvent{
+		events = append(events, copilotRequest{
+			agentID: agentID, nanoAIU: nanoAIU,
+			unattributed:             ownerColumn == copilotUnownedStoreColumns,
 			Source:                   "session-store",
 			Model:                    normalizeCopilotModel(model),
 			InputTokens:              max(int(input.Int64-cacheRead.Int64-cacheWrite.Int64), 0),
@@ -560,15 +606,29 @@ func loadCopilotStoreUsage(ctx context.Context,
 	return events, nil
 }
 
-func copilotStoreHasUsageSchema(ctx context.Context, queryRow func(context.Context, string, ...any) *sql.Row) (bool, error) {
-	var columns int
+// copilotStoreUsageOwnerColumn returns the ownership projection, or an empty
+// string if the required usage columns are absent.
+func copilotStoreUsageOwnerColumn(ctx context.Context, queryRow func(context.Context, string, ...any) *sql.Row) (string, error) {
+	var required, owner, charge int
 	err := queryRow(ctx, `
-		SELECT count(*) FROM pragma_table_info('assistant_usage_events')
+		SELECT count(*) FILTER (WHERE name NOT IN ('agent_id', 'total_nano_aiu')),
+		       count(*) FILTER (WHERE name = 'agent_id'),
+		       count(*) FILTER (WHERE name = 'total_nano_aiu')
+		FROM pragma_table_info('assistant_usage_events')
 		WHERE name IN ('id', 'session_id', 'model', 'input_tokens',
 		    'output_tokens', 'cache_read_tokens', 'cache_write_tokens',
-		    'reasoning_tokens', 'created_at')
-	`).Scan(&columns)
-	return columns == 9, err
+		    'reasoning_tokens', 'created_at', 'agent_id', 'total_nano_aiu')
+	`).Scan(&required, &owner, &charge)
+	if err != nil || required != 9 {
+		return "", err
+	}
+	if owner == 0 {
+		return copilotUnownedStoreColumns, nil
+	}
+	if charge == 0 {
+		return "COALESCE(agent_id, ''), 0", nil
+	}
+	return "COALESCE(agent_id, ''), COALESCE(total_nano_aiu, 0)", nil
 }
 
 func formatCopilotToolCalls(
@@ -624,31 +684,20 @@ func readCopilotWorkspaceName(eventsPath string) string {
 	return ""
 }
 
-// parseSession parses a Copilot JSONL session file into the session, messages,
-// and usage events the provider consumes. Returns (nil, nil, nil, nil) if the
-// file doesn't exist or contains no user/assistant messages. This is the
-// provider-owned parse entrypoint; the package-level free function was folded
-// onto the provider.
-func (p *copilotProvider) parseSession(ctx context.Context,
-	path, machine string,
-) (*ParsedSession, []ParsedMessage, []ParsedUsageEvent, error) {
-	return p.parseSessionWithStore(ctx, path, machine, "")
-}
-
-func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
+func (p *copilotProvider) parseSessions(ctx context.Context,
 	path, machine, storePath string,
-) (*ParsedSession, []ParsedMessage, []ParsedUsageEvent, error) {
+) ([]ParseResult, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil, nil, nil
+			return nil, nil
 		}
-		return nil, nil, nil, fmt.Errorf("stat %s: %w", path, err)
+		return nil, fmt.Errorf("stat %s: %w", path, err)
 	}
 
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("open %s: %w", path, err)
+		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
 
@@ -668,8 +717,7 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 	}
 
 	if err := lr.Err(); err != nil {
-		return nil, nil, nil,
-			fmt.Errorf("reading copilot %s: %w", path, err)
+		return nil, fmt.Errorf("reading copilot %s: %w", path, err)
 	}
 
 	// Filter: require at least one user or assistant message.
@@ -681,66 +729,140 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 		}
 	}
 	if !hasContent {
-		return nil, nil, nil, nil
+		return nil, nil
 	}
+	maps.DeleteFunc(b.children, func(_ string, child *copilotSessionBuilder) bool {
+		return len(child.messages) == 0
+	})
 	rawSessionID := b.sessionID
 	if rawSessionID == "" {
 		rawSessionID = sessionIDFromPath(path)
 	}
-	usesRequestUsage := false
-	var storeUsage []ParsedUsageEvent
+	var requests []copilotRequest
 	if !b.startedAt.Before(copilotUsageBasedPricingStartedAt) {
-		storeUsage, err = loadCopilotStoreUsage(ctx, storePath, rawSessionID)
+		requests, err = loadCopilotStoreUsage(ctx, storePath, rawSessionID)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, err
 		}
 	}
-	if len(storeUsage) == 0 {
-		storeUsage = b.usageRecords
-		if len(storeUsage) > 0 && b.receiptAfterReportedCost {
+	if len(requests) == 0 {
+		requests = b.usageRecords
+	} else {
+		b.uncoveredShutdownUsage = nil
+	}
+	if len(requests) > 0 {
+		if b.receiptAfterReportedCost && (requests[0].Source == "usage-record" || len(b.children) > 0) {
 			b.clearReportedCost()
 		}
-		if len(storeUsage) > 0 {
-			storeUsage = append(storeUsage, b.uncoveredShutdownUsage...)
+		b.applyRequests(requests)
+	}
+	if len(requests) == 0 || len(b.children) == 0 {
+		b.applyMessageUsageFallback()
+		for _, child := range b.children {
+			child.applyMessageUsageFallback()
 		}
 	}
-	if len(storeUsage) > 0 {
-		for _, event := range storeUsage {
-			b.markUsageCoveredAt(parseTimestamp(event.OccurredAt))
-		}
-		for _, event := range b.usageEvents {
-			if event.Cost == nil ||
-				event.CostSource != copilotReportedCostSource {
-				continue
+	sessionID := "copilot:" + rawSessionID
+	file := FileInfo{Path: path, Size: info.Size(), Mtime: info.ModTime().UnixNano()}
+	b.name = readCopilotWorkspaceName(path)
+	// In split sessions the parent owns the inclusive shutdown totals.
+	// Each session adds only its own uncovered message output.
+	useUsageTotals := len(requests) > 0 || (len(b.children) > 0 && len(b.uncoveredShutdownUsage) > 0)
+	results := []ParseResult{b.result(sessionID, machine, file, useUsageTotals)}
+	results[0].Session.MalformedLines = lr.SkippedLines()
+	if len(b.children) == 0 {
+		return results, nil
+	}
+	byCall := make(map[string]int, len(b.children))
+	for id, child := range b.children {
+		child.project = b.project
+		result := child.result(sessionID+":subagent:"+id, machine, file, useUsageTotals)
+		result.Session.ParentSessionID = sessionID
+		result.Session.RelationshipType = RelSubagent
+		byCall[child.launchCallID] = len(results)
+		results = append(results, result)
+	}
+	for _, parent := range results {
+		for _, msg := range parent.Messages {
+			for i, call := range msg.ToolCalls {
+				if index, ok := byCall[call.ToolUseID]; ok {
+					child := &results[index].Session
+					child.ParentSessionID = parent.Session.ID
+					msg.ToolCalls[i].SubagentSessionID = child.ID
+				}
 			}
-			// Request usage supplies richer observed tokens, but transcript
-			// shutdown remains the authoritative reported-cost source.
-			storeUsage = append(storeUsage, ParsedUsageEvent{
-				Source: event.Source, Model: event.Model, OccurredAt: event.OccurredAt,
-				Cost: event.Cost, CostStatus: event.CostStatus, CostSource: event.CostSource,
-			})
+		}
+	}
+	slices.SortFunc(results[1:], func(a, b ParseResult) int {
+		return strings.Compare(a.Session.ID, b.Session.ID)
+	})
+	return results, nil
+}
+
+func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
+	shutdowns := b.usageEvents
+	b.usageEvents = nil
+	shared := len(b.uncoveredShutdownUsage) > 0
+	for _, request := range requests {
+		owner := b.children[request.agentID]
+		if owner == nil {
+			shared = shared || request.unattributed || request.agentID != ""
+			owner = b
+		}
+		owner.usageEvents = append(owner.usageEvents, request.ParsedUsageEvent)
+		owner.nanoAIU += request.nanoAIU
+		b.markUsageCoveredAt(parseTimestamp(request.OccurredAt))
+	}
+	for _, event := range b.uncoveredShutdownUsage {
+		b.markUsageCoveredAt(parseTimestamp(event.OccurredAt))
+		b.usageEvents = append(b.usageEvents, event)
+	}
+	// Recover missing child output before splitting cost. A covered child
+	// with no recorded charge must not add a second catalog estimate.
+	if len(b.children) > 0 {
+		b.retainStoreOutputRemainder(nil, shared)
+	}
+	for _, event := range shutdowns {
+		if event.Cost == nil || event.CostSource != copilotReportedCostSource {
+			continue
+		}
+		shutdownAt := parseTimestamp(event.OccurredAt)
+		if len(b.children) > 0 && b.usageCoveredAt.After(shutdownAt) {
 			break
 		}
-		b.usageEvents = storeUsage
-		// Only the selected token source determines message coverage.
-		b.shutdownCoveredMessages = 0
-		usesRequestUsage = true
+		// The shutdown amount includes children. Move only their recorded
+		// charges, never a share inferred from model or agent type.
+		parentCost := *event.Cost
+		for _, child := range b.children {
+			parentCost.Microdollars -= copilotCost(child.nanoAIU).Microdollars
+		}
+		if parentCost.Microdollars < 0 {
+			break
+		}
+		report := ParsedUsageEvent{
+			Source: event.Source, Model: event.Model, OccurredAt: event.OccurredAt,
+			Cost: &parentCost, CostStatus: event.CostStatus, CostSource: event.CostSource,
+		}
+		for _, child := range b.children {
+			if len(child.usageEvents) == 0 || parseTimestamp(child.usageEvents[0].OccurredAt).After(shutdownAt) {
+				continue
+			}
+			cost := copilotCost(child.nanoAIU)
+			part := report
+			part.Model = child.usageEvents[0].Model
+			part.Cost = &cost
+			child.usageEvents = append(child.usageEvents, part)
+		}
+		b.usageEvents = append(b.usageEvents, report)
+		break
 	}
-	if usesRequestUsage {
-		b.retainStoreOutputRemainder()
+	b.shutdownCoveredMessages = 0
+	if len(b.children) == 0 {
+		b.retainStoreOutputRemainder(&b.usageCoveredAt, false)
 	}
-	b.applyMessageUsageFallback()
+}
 
-	sessionID := "copilot:" + rawSessionID
-
-	// The workspace.yaml name is the session name. It stands in for the
-	// first message only when the session has no user message.
-	sessionName := readCopilotWorkspaceName(path)
-	firstMessage := b.firstMessage
-	if firstMessage == "" {
-		firstMessage = sessionName
-	}
-
+func (b *copilotSessionBuilder) result(sessionID, machine string, file FileInfo, useUsageTotals bool) ParseResult {
 	userCount := 0
 	for _, m := range b.messages {
 		if m.Role == RoleUser && m.Content != "" {
@@ -749,26 +871,22 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 	}
 
 	sess := &ParsedSession{
-		MalformedLines:   lr.SkippedLines(),
 		ID:               sessionID,
 		Project:          b.project,
 		Machine:          machine,
 		Agent:            AgentCopilot,
-		FirstMessage:     firstMessage,
-		SessionName:      sessionName,
+		FirstMessage:     firstNonEmptyJSONLString(b.firstMessage, b.name),
+		SessionName:      b.name,
 		StartedAt:        b.startedAt,
 		EndedAt:          b.endedAt,
 		MessageCount:     len(b.messages),
 		UserMessageCount: userCount,
-		File: FileInfo{
-			Path:  path,
-			Size:  info.Size(),
-			Mtime: info.ModTime().UnixNano(),
-		},
+		File:             file,
+		UsageEvents:      b.usageEvents,
 	}
 
 	accumulateMessageTokenUsage(sess, b.messages)
-	if usesRequestUsage {
+	if useUsageTotals {
 		// Request output and uncovered message output replace the transcript total,
 		// including when the requests contain no positive output tokens.
 		contextEvents := slices.DeleteFunc(slices.Clone(b.usageEvents), func(event ParsedUsageEvent) bool {
@@ -798,7 +916,7 @@ func (p *copilotProvider) parseSessionWithStore(ctx context.Context,
 		}
 	}
 
-	return sess, b.messages, b.usageEvents, nil
+	return ParseResult{Session: *sess, Messages: b.messages, UsageEvents: b.usageEvents}
 }
 
 // sessionIDFromPath extracts a session ID from a Copilot

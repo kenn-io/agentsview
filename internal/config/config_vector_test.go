@@ -581,7 +581,7 @@ timeout = '1s'
 	})
 
 	t.Run("new Nomic model gets defaults", func(t *testing.T) {
-		for _, model := range []string{"nomic-embed-text", "nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5"} {
+		for _, model := range []string{"nomic-embed-text", "nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5-GGUF:F16"} {
 			t.Run(model, func(t *testing.T) {
 				f := newConfigFixture(t)
 				f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\ninput_suffix = 'suffix'\n")
@@ -595,6 +595,38 @@ timeout = '1s'
 				assert.Equal(t, "search_document: ", got.DocumentPrefix)
 			})
 		}
+	})
+
+	t.Run("Nemotron defaults and reset", func(t *testing.T) {
+		for _, reset := range []bool{false, true} {
+			t.Run(fmt.Sprintf("reset=%t", reset), func(t *testing.T) {
+				old := "custom"
+				prefixes := ""
+				if reset {
+					old = embedlocal.Nemotron35Embed8BModel
+					prefixes = "query_prefix = 'stale'\ndocument_prefix = 'stale'\n"
+				}
+				f := newConfigFixture(t)
+				f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 4096\n%s", old, prefixes))
+				cfg := f.LoadFile(t)
+				require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", embedlocal.Nemotron35Embed8BModel, 4096, "", "", reset))
+				got := f.LoadFile(t).Vector.Embeddings
+				assert.Equal(t, "query: ", got.QueryPrefix)
+				assert.Equal(t, "passage: ", got.DocumentPrefix)
+				assert.Equal(t, 8192, got.MaxInputChars)
+				assert.Zero(t, got.ModelContextTokens)
+			})
+		}
+	})
+
+	t.Run("same Nemotron model keeps custom prefixes", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 4096\nquery_prefix = 'custom query: '\ndocument_prefix = 'custom document: '\n", embedlocal.Nemotron35Embed8BModel))
+		cfg := f.LoadFile(t)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", embedlocal.Nemotron35Embed8BModel, 4096, "", "", false))
+		got := f.LoadFile(t).Vector.Embeddings
+		assert.Equal(t, "custom query: ", got.QueryPrefix)
+		assert.Equal(t, "custom document: ", got.DocumentPrefix)
 	})
 
 	t.Run("Gemini defaults and reset", func(t *testing.T) {
@@ -1410,4 +1442,26 @@ func TestSharedVectorSetupAcceptsImplicitNomicRecipe(t *testing.T) {
 	_, eligible, err := cfg.SharedVectorSetup(nil)
 	require.NoError(t, err)
 	assert.True(t, eligible)
+}
+
+func TestSharedVectorSetupBuiltInModelPrefixes(t *testing.T) {
+	for _, tt := range []struct {
+		model, query, document              string
+		dimensions, maxChars, contextTokens int
+	}{
+		{embedlocal.Nemotron35Embed8BModel, "query: ", "passage: ", 4096, 8192, 0},
+		{"nomic-ai/nomic-embed-text-v1.5-GGUF:F16", "search_query: ", "search_document: ", 768, 4000, 2048},
+	} {
+		t.Run(tt.model, func(t *testing.T) {
+			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{}})
+			got, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "https://embed.example/v1", Model: tt.model, Dimensions: tt.dimensions})
+			require.NoError(t, err)
+			require.True(t, eligible)
+			assert.Equal(t, tt.query, got.Vector.Embeddings.QueryPrefix)
+			assert.Equal(t, tt.document, got.Vector.Embeddings.DocumentPrefix)
+			assert.Equal(t, tt.maxChars, got.Vector.Embeddings.MaxInputChars)
+			assert.Equal(t, tt.contextTokens, got.Vector.Embeddings.ModelContextTokens)
+			assert.True(t, got.Vector.Embeddings.RequestDimensions)
+		})
+	}
 }

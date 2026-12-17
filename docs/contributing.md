@@ -113,13 +113,14 @@ make e2e
 make docs-check
 ```
 
-For Go changes, run `go fmt ./...` and `go vet ./...`. For frontend changes, run
-`npm run test`, `npm run check`, and `npm run check:vp` from `frontend/`.
-`npm run check:vp` checks formatting, lint, and TypeScript types; lint warnings
-do not fail it. `npm run fmt` fixes formatting. `npm run check` and
-`npm run check:vp` compile translations before they run, and the dev server,
+For Go changes, run `go fmt ./...` and `make vet`. For frontend changes, run
+`node --run test`, `bun run check`, and `bun run check:vp` from `frontend/`.
+Bun installs dependencies. Vitest and Playwright run on Node.js (26.12.1 in CI).
+`bun run check:vp` checks formatting, lint, and TypeScript types; lint warnings
+do not fail it. `bun run fmt` fixes formatting. `bun run check` and
+`bun run check:vp` compile translations before they run, and the dev server,
 builds, and tests compile them through the Vite plugin. Run
-`npm run i18n:compile` yourself only when your editor reports missing message
+`bun run i18n:compile` yourself only when your editor reports missing message
 modules after you change translations.
 
 Some integration suites require external services or platform-specific

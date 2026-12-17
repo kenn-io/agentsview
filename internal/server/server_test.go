@@ -2160,6 +2160,25 @@ func TestGetMessages_AscDefault(t *testing.T) {
 	}
 }
 
+func TestGetMessages_OptInDialogue(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "dialogue", "my-app", 3)
+	dbtest.SeedMessages(t, te.db,
+		db.Message{SessionID: "dialogue", Ordinal: 0, Role: "user", Content: "question", DialogueText: new("question")},
+		db.Message{SessionID: "dialogue", Ordinal: 1, Role: "assistant", Content: "[Bash] tool", DialogueText: new("")},
+		db.Message{SessionID: "dialogue", Ordinal: 2, Role: "assistant", Content: "unknown"},
+	)
+	const path = "/api/v1/sessions/dialogue/messages"
+	stored := te.get(t, path)
+	assertStatus(t, stored, http.StatusOK)
+	assert.NotContains(t, stored.Body.String(), `"dialogue_text"`)
+	withDialogue := te.get(t, path+"?include_dialogue=true")
+	assertStatus(t, withDialogue, http.StatusOK)
+	got := decode[service.MessageList](t, withDialogue)
+	assert.Equal(t, map[int]string{0: "question", 1: ""}, got.DialogueText)
+	assert.Equal(t, decode[service.MessageList](t, stored).Messages, got.Messages)
+}
+
 func TestGetMessages_DescDefault(t *testing.T) {
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 10)
@@ -2304,6 +2323,36 @@ func TestSearch_InvalidParams(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := te.get(t, tt.path)
 			assertStatus(t, w, http.StatusBadRequest)
+		})
+	}
+}
+
+// A query that starts with a quote reaches FTS5 as written, so a malformed one
+// is the caller's mistake, as it is in content search, not a server failure.
+func TestSearch_MalformedQuotedQueryIsBadRequest(t *testing.T) {
+	te := setup(t)
+	te.requireFTS(t)
+	te.seedSession(t, "s1", "my-app", 1)
+	te.seedMessages(t, "s1", 1, func(_ int, m *db.Message) {
+		m.Role = "user"
+		m.Content = "fix the invoice rounding"
+		m.ContentLength = len(m.Content)
+	})
+
+	tests := []struct {
+		name  string
+		query string
+	}{
+		{"UnclosedQuote", "q=%22invoice"},
+		{"UnclosedQuoteNewestFirst", "q=%22invoice&sort=recency"},
+		{"DanglingAnd", "q=%22invoice%22%20AND"},
+		{"UnclosedGroup", "q=%22invoice%22%20OR%20("},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?"+tt.query)
+			assertStatus(t, w, http.StatusBadRequest)
+			assert.Contains(t, w.Body.String(), "invalid FTS query")
 		})
 	}
 }
@@ -6630,4 +6679,28 @@ func TestFrictionEnableCapability(t *testing.T) {
 		_, err := os.Stat(filepath.Join(te.dataDir, "config.toml"))
 		assert.True(t, os.IsNotExist(err))
 	})
+}
+
+func TestSearchLongTokenSnippet(t *testing.T) {
+	te := setup(t)
+	te.requireFTS(t)
+	te.seedSession(t, "long-snippet", "project", 2)
+	te.seedMessages(t, "long-snippet", 2, func(i int, m *db.Message) {
+		if i == 1 {
+			m.Content = "quartzmark " + strings.Repeat("x", 100000) + " tailmarker"
+			m.ContentLength = len(m.Content)
+		}
+	})
+	for _, query := range []string{"quartzmark", "tailmarker"} {
+		t.Run(query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?q="+query+"&limit=1")
+			assertStatus(t, w, http.StatusOK)
+			resp := decode[searchResponse](t, w)
+			require.Len(t, resp.Results, 1)
+			hit := resp.Results[0]
+			assert.LessOrEqual(t, len(hit.Snippet), 512)
+			assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
+			assert.Equal(t, 1, hit.Ordinal)
+		})
+	}
 }

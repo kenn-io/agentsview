@@ -18,6 +18,37 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func TestSyncChangedPathPlanGrokDeletedSession(t *testing.T) {
+	root := t.TempDir()
+	database := dbtest.OpenTestDB(t)
+	missingSummary := filepath.Join(root, "D%3A%5CRepos", "session-1", "summary.json")
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+		ID: "grok:session-1", Agent: "grok", Project: "fixture", Machine: "remote", FilePath: &missingSummary,
+	}))
+	liveSummary := filepath.Join(root, "D%3A%5CRepos", "session-2", "summary.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(liveSummary), 0o755))
+	require.NoError(t, os.WriteFile(liveSummary, []byte(`{"summary":"Present session","firstPrompt":"hello"}`), 0o644))
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "remote", Ephemeral: true,
+	})
+	t.Cleanup(engine.Close)
+	path := filepath.Join(root, "D%3A%5CRepos", "session-1", "updates.jsonl")
+	livePath := filepath.Join(filepath.Dir(liveSummary), "updates.jsonl")
+	plan, err := engine.PlanChangedPathsContext(t.Context(), []string{path, livePath})
+	require.NoError(t, err)
+	assert.Empty(t, plan.FallbackProviders)
+	result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+	require.NoError(t, err)
+	assert.Zero(t, result.Stats.Failed)
+	retained, err := database.GetSession(t.Context(), "grok:session-1")
+	require.NoError(t, err)
+	require.NotNil(t, retained)
+	assert.Nil(t, retained.DeletedAt)
+	live, err := database.GetSession(t.Context(), "grok:session-2")
+	require.NoError(t, err)
+	require.NotNil(t, live)
+}
+
 func TestSyncChangedPathPlanSourceRefreshFullParseCause(t *testing.T) {
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)

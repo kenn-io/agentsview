@@ -4804,7 +4804,7 @@ func TestFilterEmptyMessages(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := pairAndFilter(tt.msgs, nil)
-			diff := cmp.Diff(tt.want, got, cmpopts.IgnoreUnexported(db.ToolCall{}))
+			diff := cmp.Diff(tt.want, got, cmpopts.IgnoreUnexported(db.ToolCall{}), cmp.AllowUnexported(db.Message{}))
 			assert.Empty(t, diff, "pairAndFilter() mismatch (-want +got):\n%s", diff)
 		})
 	}
@@ -4956,7 +4956,7 @@ func TestPairToolResults(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			pairToolResults(tt.msgs, nil)
-			diff := cmp.Diff(tt.want, tt.msgs, cmpopts.IgnoreUnexported(db.ToolCall{}))
+			diff := cmp.Diff(tt.want, tt.msgs, cmpopts.IgnoreUnexported(db.ToolCall{}), cmp.AllowUnexported(db.Message{}))
 			assert.Empty(t, diff, "pairToolResults() mismatch (-want +got):\n%s", diff)
 		})
 	}
@@ -5085,7 +5085,7 @@ func TestPairToolResultsContent(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			pairToolResults(tt.msgs, tt.blocked)
-			diff := cmp.Diff(tt.want, tt.msgs, cmpopts.IgnoreUnexported(db.ToolCall{}))
+			diff := cmp.Diff(tt.want, tt.msgs, cmpopts.IgnoreUnexported(db.ToolCall{}), cmp.AllowUnexported(db.Message{}))
 			assert.Empty(t, diff, "pairToolResults() mismatch (-want +got):\n%s", diff)
 		})
 	}
@@ -5298,7 +5298,7 @@ func TestPairToolResultEventSummaries(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			pairToolResultEventSummaries(tt.msgs, tt.blocked)
-			diff := cmp.Diff(tt.want, tt.msgs, cmpopts.IgnoreUnexported(db.ToolCall{}))
+			diff := cmp.Diff(tt.want, tt.msgs, cmpopts.IgnoreUnexported(db.ToolCall{}), cmp.AllowUnexported(db.Message{}))
 			require.Empty(t, diff, "pairToolResultEventSummaries() mismatch (-want +got):\n%s", diff)
 		})
 	}
@@ -5806,6 +5806,16 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	assert.Equal(t, expectedLinked, linkedObservations[0].WorktreeRootPath)
 	assert.Equal(t, export.CheckoutBranch, linkedObservations[0].CheckoutState)
 	assert.Equal(t, "feature/linked", linkedObservations[0].GitBranch)
+
+	localSess, err := database.GetSession(t.Context(), "identity-local")
+	require.NoError(t, err)
+	require.NotNil(t, localSess)
+	assert.Empty(t, localSess.GitBranch)
+
+	linkedSess, err := database.GetSession(t.Context(), "linked")
+	require.NoError(t, err)
+	require.NotNil(t, linkedSess)
+	assert.Equal(t, "feature/linked", linkedSess.GitBranch)
 }
 
 func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(
@@ -12883,7 +12893,7 @@ func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
 		}}
 		s := db.Session{ID: "grok:test", Project: "test", Machine: "local", Agent: "grok", Cwd: tc.root}
 		pw := pendingWrite{sess: parser.ParsedSession{Cwd: tc.root, SourceRootPath: tc.root, SourceRepositoryPath: tc.repo}}
-		obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+		obs, ok := e.projectIdentityObservationForFullParse(t.Context(), pw, s)
 		require.True(t, ok)
 		if tc.linked {
 			assert.Equal(t, export.WorktreeLinked, obs.WorktreeRelationship)

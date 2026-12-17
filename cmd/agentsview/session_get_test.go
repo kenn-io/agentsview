@@ -223,8 +223,8 @@ func (s *stubGetService) ChildSessions(context.Context, string) ([]db.Session, e
 	panic("ChildSessions not expected")
 }
 
-func (s *stubGetService) RecentEdits(context.Context, service.RecentEditsFilter) (*db.RecentEditsResult, error) {
-	panic("RecentEdits not expected")
+func (s *stubGetService) RecentFileActivity(context.Context, service.RecentFileActivityFilter) (*db.RecentFileActivityResult, error) {
+	panic("RecentFileActivity not expected")
 }
 
 func (s *stubGetService) ActivityReport(context.Context, service.ActivityReportRequest) (*activity.Report, error) {
@@ -269,6 +269,10 @@ func (s *stubGetService) SearchContent(context.Context, service.ContentSearchReq
 
 func (s *stubGetService) UsageSummary(context.Context, service.UsageRequest) (*service.UsageSummaryResult, error) {
 	panic("UsageSummary not expected")
+}
+
+func (s *stubGetService) UsageHourly(context.Context, service.UsageRequest) (*service.UsageHourlyResult, error) {
+	panic("UsageHourly not expected")
 }
 
 func (s *stubGetService) SessionUsage(context.Context, service.SessionUsageRequest) (*service.SessionUsageReport, error) {

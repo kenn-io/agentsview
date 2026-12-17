@@ -43,7 +43,7 @@ func TestMemoryPluginGeneratedArtifactsAreCurrent(t *testing.T) {
 	}
 }
 
-func TestMemoryPluginManifestsSelectFocusedMCP(t *testing.T) {
+func TestMemoryPluginManifestsRunFullMCP(t *testing.T) {
 	root := memoryPluginRoot(t)
 	for _, relative := range []string{
 		".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".mcp.json",
@@ -55,10 +55,30 @@ func TestMemoryPluginManifestsSelectFocusedMCP(t *testing.T) {
 		require.NoError(t, json.Unmarshal(body, &parsed), relative)
 	}
 
-	mcp, err := os.ReadFile(filepath.Join(root, ".mcp.json"))
-	require.NoError(t, err)
-	assert.Contains(t, string(mcp), `"--profile", "memory"`)
-	assert.NotContains(t, string(mcp), "AGENTSVIEW_SERVER_TOKEN\"")
+	type server struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+		EnvVars []string `json:"env_vars"`
+	}
+	read := func(relative string) server {
+		t.Helper()
+		body, err := os.ReadFile(filepath.Join(root, relative))
+		require.NoError(t, err)
+		var manifest struct {
+			MCPServers map[string]server `json:"mcpServers"`
+		}
+		require.NoError(t, json.Unmarshal(body, &manifest), relative)
+		require.Contains(t, manifest.MCPServers, pluginServer, relative)
+		return manifest.MCPServers[pluginServer]
+	}
+	// Both clients run the full tool set, so the search agent can call
+	// resolve_project; the memory variables still select the hosted archive.
+	shared, claude := read(".mcp.json"), read(".claude-plugin/plugin.json")
+	assert.Equal(t, server{Command: "agentsview", Args: []string{"mcp"}}, claude)
+	assert.Equal(t, []string{"mcp"}, shared.Args)
+	assert.Equal(t, []string{
+		"AGENTSVIEW_MEMORY_SERVER", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE", "AGENTSVIEW_MEMORY_PG",
+	}, shared.EnvVars)
 }
 
 func TestMemoryPluginAgentToolsMatchPluginServer(t *testing.T) {

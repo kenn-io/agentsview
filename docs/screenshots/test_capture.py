@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sqlite3
 import sys
@@ -34,12 +35,26 @@ class CaptureTest(unittest.TestCase):
                     self.assertEqual(path.stat().st_mtime_ns, timestamp * 1_000_000_000)
 
     def test_missing_explicit_inputs_fail_without_running_docker(self):
-        result = subprocess.run(
-            ["bash", str(Path(__file__).with_name("run.sh"))],
-            capture_output=True, text=True,
-            env={"PATH": "/usr/bin:/bin", "SOURCE_DB": "/nonexistent/personal.db"},
-        )
+        bash = shutil.which("bash")
+        dirname = shutil.which("dirname")
+        self.assertIsNotNone(bash, "bash must be on PATH")
+        self.assertIsNotNone(dirname, "dirname must be on PATH")
+        with tempfile.TemporaryDirectory() as temp:
+            bin_dir = Path(temp) / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "dirname").symlink_to(dirname)
+            (bin_dir / "python3").symlink_to(sys.executable)
+            docker = bin_dir / "docker"
+            docker.write_text("#!/bin/sh\necho 'docker should not run' >&2\nexit 99\n")
+            docker.chmod(0o755)
+            result = subprocess.run(
+                [bash, str(Path(__file__).with_name("run.sh"))],
+                capture_output=True, text=True,
+                env={"PATH": str(bin_dir), "SOURCE_DB": "/nonexistent/personal.db"},
+            )
         self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(result.returncode, 99, result.stderr)
+        self.assertNotIn("docker should not run", result.stderr)
         self.assertIn("CORPUS_MANIFEST", result.stderr)
 
     def test_image_inventory_rejects_missing_extra_and_invalid_outputs(self):
@@ -76,37 +91,43 @@ class CaptureTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "application checksum"):
                 capture.verify_application(application)
 
-    def test_build_embeds_the_abbreviated_commit_release_builds_show(self):
+    def test_build_inputs_do_not_vary_with_the_captured_commit(self):
         import io
         import tarfile
         from unittest import mock
 
         import prepare
 
-        with tempfile.TemporaryDirectory() as temp:
-            prepared, output = Path(temp) / "prepared", Path(temp) / "output"
-            bundle = prepared / "bundle"
-            bundle.mkdir(parents=True)
-            with tarfile.open(bundle / "source.tar", "w") as archive:
-                archive.addfile(tarfile.TarInfo("README.md"), io.BytesIO())
-            (prepared / "prepared.json").write_bytes(corpus.canonical({
-                "application_revision": "0123456789" + "a" * 30, "version": "1.2.3",
-                "build_date": "2026-04-01T12:00:00+00:00", "builder_image": "sha256:" + "b" * 64,
-                "runtime_image": "sha256:" + "c" * 64, "platform": "linux/amd64",
-                "build_script_sha256": corpus.digest((prepare.ROOT / "build.sh").read_bytes()),
-                "files": prepare.inventory(bundle),
-            }))
-            environments = []
+        environments = []
 
-            def build_container(image, source, bundle, application, mode, environment, log_path, label=""):
-                environments.append(environment)
-                (application / "agentsview").write_bytes(b"binary")
-                (application / "frontend").mkdir()
+        def build_container(image, source, bundle, application, mode, environment, log_path, label=""):
+            environments.append(environment)
+            (application / "agentsview").write_bytes(b"binary")
+            (application / "frontend").mkdir()
 
-            with mock.patch.object(prepare, "container", build_container):
-                prepare.build(prepared, output)
+        receipts = []
+        for revision in ("0123456789" + "a" * 30, "fedcba9876" + "b" * 30):
+            with tempfile.TemporaryDirectory() as temp:
+                prepared, output = Path(temp) / "prepared", Path(temp) / "output"
+                bundle = prepared / "bundle"
+                bundle.mkdir(parents=True)
+                with tarfile.open(bundle / "source.tar", "w") as archive:
+                    archive.addfile(tarfile.TarInfo("README.md"), io.BytesIO())
+                (prepared / "prepared.json").write_bytes(corpus.canonical({
+                    "application_revision": revision,
+                    "build_date": "2026-04-01T12:00:00+00:00", "builder_image": "sha256:" + "b" * 64,
+                    "runtime_image": "sha256:" + "c" * 64, "platform": "linux/amd64",
+                    "build_script_sha256": corpus.digest((prepare.ROOT / "build.sh").read_bytes()),
+                    "files": prepare.inventory(bundle),
+                }))
+                with mock.patch.object(prepare, "container", build_container):
+                    receipts.append(prepare.build(prepared, output))
 
-        self.assertEqual("012345678", environments[0]["AV_COMMIT"])
+        # The status bar and About dialog render the build identity, so a
+        # commit-specific value would change those screenshots at every commit.
+        self.assertEqual(environments[0], environments[1])
+        self.assertEqual(["0123456789" + "a" * 30, "fedcba9876" + "b" * 30],
+                         [receipt["application_revision"] for receipt in receipts])
 
     def test_config_uses_reported_providers_and_corpus_roots(self):
         import fixture

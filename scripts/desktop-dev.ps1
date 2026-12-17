@@ -62,14 +62,6 @@ function Restore-TauriVersion {
     }
 }
 
-# Ensure fnm-managed Node.js is on PATH. fnm requires an `fnm env`
-# eval in each new PowerShell session; without it, node/npm are not
-# found even though fnm itself is on PATH via WinGet links.
-if ((Get-Command fnm -ErrorAction SilentlyContinue) -and -not (Get-Command node -ErrorAction SilentlyContinue)) {
-    Write-Host "Activating fnm environment..." -ForegroundColor Yellow
-    fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression
-}
-
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not (Test-Path "$RepoRoot\go.mod")) {
     # Script may live at repo/scripts/ directly
@@ -97,8 +89,8 @@ if (-not $SkipBuild) {
     Write-Host "Building frontend..." -ForegroundColor Cyan
     Push-Location $FrontendDir
     try {
-        npm ci
-        npm run build
+        bun install --frozen-lockfile
+        bun run build
     } finally {
         Pop-Location
     }
@@ -151,7 +143,7 @@ if (-not $SkipBuild) {
 }
 
 # --- Launch Tauri dev ---
-# Use `cargo run` directly instead of `npx tauri dev` to avoid Tauri's
+# Use `cargo run` directly instead of `bun run tauri dev` to avoid Tauri's
 # built-in dev server opening a browser tab (port 1430) that shows a
 # stale "Preparing your workspace" page. The app manages its own
 # webview navigation from the splash screen to the Go backend.

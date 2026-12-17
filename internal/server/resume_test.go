@@ -89,6 +89,10 @@ func TestResumeCommandAltSession(t *testing.T) {
 	assert.Equal(t, "amp --resume abc_alt-0a1b2c3d4e5f6a7b", resumeCommand("amp", resumeAgents["amp"], "abc_alt-0a1b2c3d4e5f6a7b", ""))
 }
 
+func TestResumeCommandCopilotSubagent(t *testing.T) {
+	assert.Equal(t, "copilot --resume=parent", resumeCommand("copilot", resumeAgents["copilot"], "parent:subagent:worker", ""))
+}
+
 func TestResumeCommandCodexRevertPage(t *testing.T) {
 	const (
 		thread = "11111111-1111-4111-8111-111111111111"

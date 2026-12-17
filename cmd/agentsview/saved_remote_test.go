@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -82,6 +83,64 @@ func TestSavedRemoteReadRouting(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, out, "remote-session")
 		assert.GreaterOrEqual(t, hits.Load(), int64(2))
+	})
+
+	// The key resolve prints must come from the archive that session list and
+	// search will read, or those filters reject it as unknown.
+	t.Run("project resolve", func(t *testing.T) {
+		dir := newAgentDataDir(t)
+		clearSavedRemoteEnv(t)
+		hub, hits := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/version":
+				writeJSONResponse(w, fmt.Sprintf(`{"api_version":%d}`, service.ProjectKeyAPIVersion))
+			case "/api/v1/projects/resolve":
+				writeJSONResponse(w, `{"cwd":"/work/remote","project":"remote-project","project_key":"pl1:sha256:remote","source":"inferred","has_sessions":true,"resolution":"unknown"}`)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+		out, err := executeCommand(newRootCommand(), "project", "resolve", t.TempDir(), "--json")
+		require.NoError(t, err)
+		assert.Contains(t, out, `"project_key": "pl1:sha256:remote"`)
+		assert.Equal(t, int64(2), hits.Load())
+	})
+
+	// --branch needs a project to scope it; a project key supplies one, so
+	// the plain branch name goes to the server with the key.
+	t.Run("project key with branch", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"session", "list", "--project-key", "pl1:sha256:remote", "--branch", "main", "--json"},
+			{"session", "search", "deploy", "--project-key", "pl1:sha256:remote", "--branch", "main", "--json"},
+		} {
+			t.Run(args[1], func(t *testing.T) {
+				dir := newAgentDataDir(t)
+				clearSavedRemoteEnv(t)
+				var query url.Values
+				hub, _ := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/v1/version":
+						writeJSONResponse(w, fmt.Sprintf(`{"api_version":%d}`, service.ProjectKeyAPIVersion))
+					case "/api/v1/sessions":
+						query = r.URL.Query()
+						writeJSONResponse(w, `{"sessions":[],"total":0}`)
+					case "/api/v1/search/content":
+						query = r.URL.Query()
+						writeJSONResponse(w, `{"matches":[],"revision_bound":false,"active_filter_applied":false,"coverage":{}}`)
+					case "/api/v1/machines":
+						writeJSONResponse(w, `{"machines":[]}`)
+					default:
+						http.NotFound(w, r)
+					}
+				})
+				writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+				_, err := executeCommand(newRootCommand(), args...)
+				require.NoError(t, err)
+				assert.Equal(t, "pl1:sha256:remote", query.Get("project_key"))
+				assert.Equal(t, "main", query.Get("git_branch"))
+			})
+		}
 	})
 
 	t.Run("recall list and insight list", func(t *testing.T) {

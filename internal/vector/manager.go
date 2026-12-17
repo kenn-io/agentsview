@@ -139,6 +139,8 @@ type BuildRequest struct {
 type SetupStatus struct {
 	Enabled  bool   `json:"enabled"`
 	Provider string `json:"provider"`
+	// RecallAutoEnabled reports whether automatic Recall indexing is configured.
+	RecallAutoEnabled bool `json:"recall_auto_enabled"`
 	// Server is the host and port of the shared embedding server in use, if any.
 	Server          string `json:"server,omitempty"`
 	Action          string `json:"action"`

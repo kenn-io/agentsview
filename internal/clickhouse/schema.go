@@ -145,6 +145,17 @@ var sessionIDTailIndex = indexSpec{
 	typ:  "bloom_filter(0.01)",
 }
 
+// sessionParentIDIndex lets child-session and tree-marker lookups skip
+// granules that contain none of the requested parent_session_id values.
+// Most sessions have NULL parent_session_id and descendant walks batch
+// parent_session_id IN (...) per BFS level, so 0.001 keeps false positives
+// low even for multi-parent batches while staying compact on disk.
+var sessionParentIDIndex = indexSpec{
+	name: "parent_session_id",
+	expr: "parent_session_id",
+	typ:  "bloom_filter(0.001)",
+}
+
 func col(name, typ string) columnSpec { return columnSpec{name: name, typ: typ} }
 
 func colDefault(name, typ, def string) columnSpec {
@@ -331,7 +342,7 @@ var mirrorTables = []tableSpec{
 			// written before the column existed read it from push_version.
 			colDefault("rows_version", tVersion, pushVersionCol),
 		},
-		indexes: []indexSpec{sessionIDTailIndex},
+		indexes: []indexSpec{sessionIDTailIndex, sessionParentIDIndex},
 		orderBy: []string{"id"},
 	},
 	{

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -28,6 +29,10 @@ const (
 	ReportingCursorSchemaVersion = 7
 	// ReportingTouchSchemaVersion attributes replies to touched repositories.
 	ReportingTouchSchemaVersion = 8
+	// ReportingStartFolderSchemaVersion adds optional start folder attribution.
+	ReportingStartFolderSchemaVersion = 9
+	// ReportingSessionSchemaVersion adds session attribution to joint cells.
+	ReportingSessionSchemaVersion = 10
 )
 
 // IsSupportedReportingSchemaVersion reports whether reporting exports can
@@ -48,7 +53,17 @@ func IsAccountReportingSchema(version int) bool {
 
 // IsCursorReportingSchema reports whether the schema includes Cursor ledgers.
 func IsCursorReportingSchema(version int) bool {
-	return version == ReportingCursorSchemaVersion || version == ReportingTouchSchemaVersion
+	return version == ReportingCursorSchemaVersion || IsTouchReportingSchema(version)
+}
+
+// IsTouchReportingSchema reports whether the schema attributes touched repositories.
+func IsTouchReportingSchema(version int) bool {
+	return version == ReportingTouchSchemaVersion || version == ReportingStartFolderSchemaVersion || IsSessionReportingSchema(version)
+}
+
+// IsSessionReportingSchema reports whether joint cells identify sessions.
+func IsSessionReportingSchema(version int) bool {
+	return version == ReportingSessionSchemaVersion
 }
 
 // ReportingCursorEvent identifies one Cursor billing event across archives.
@@ -481,6 +496,19 @@ func validateReportingBuckets(
 				"reporting bucket %d starts at %q, want %q",
 				i, bucket.Start, want,
 			)
+		}
+	}
+	return nil
+}
+
+// ValidateReportingStartFolders checks the start folder attribution options.
+func ValidateReportingStartFolders(schema int, byMachine bool, folders []string) error {
+	if len(folders) > 0 && (schema != ReportingStartFolderSchemaVersion && !IsSessionReportingSchema(schema) || !byMachine) {
+		return errors.New("--mark-start-folder requires --schema-version 9 or 10 and --by-machine")
+	}
+	for _, folder := range folders {
+		if folder == "" || !utf8.ValidString(folder) {
+			return errors.New("--mark-start-folder needs a non-empty UTF-8 path")
 		}
 	}
 	return nil

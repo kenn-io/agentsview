@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
@@ -1046,6 +1047,18 @@ func messagesAfterOrdinal(msgs []Message, maxOrd int) []Message {
 func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) (sessionUpsertResult, error) {
 	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, write); err != nil {
 		return sessionUpsertResult{}, err
+	}
+
+	if strings.TrimSpace(write.Session.GitBranch) == "" {
+		fallbackBranch := ""
+		if write.IdentityObservation.Project != "" &&
+			(write.IdentitySnapshotProject == nil || strings.TrimSpace(*write.IdentitySnapshotProject) != "") {
+			fallbackBranch = strings.TrimSpace(write.IdentityObservation.GitBranch)
+		}
+		var err error
+		if write.Session.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, write.Session.ID, write.Session.Agent, fallbackBranch); err != nil {
+			return sessionUpsertResult{}, err
+		}
 	}
 
 	upsertResult, err := upsertSessionExec(

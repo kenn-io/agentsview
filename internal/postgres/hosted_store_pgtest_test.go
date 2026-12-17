@@ -256,6 +256,14 @@ func TestHostedSharedChildTraversesBothParentVariants(t *testing.T) {
 		require.NotNil(t, timing.SlowestCall.DurationMs)
 		assert.Equal(t, int64(7000), *timing.SlowestCall.DurationMs)
 	}
+	batched, err := h.GetChildSessionsForUsage(t.Context(), append(append([]string(nil), conflict.Variants...), "codex:missing"))
+	require.NoError(t, err)
+	for _, parent := range conflict.Variants {
+		require.Len(t, batched[parent], 1)
+		assert.Equal(t, "codex:child", batched[parent][0].ID)
+		assert.Equal(t, parent, batched[parent][0].ParentSessionID)
+	}
+	assert.Empty(t, batched["codex:missing"])
 	removed, _ := f.accept(t, "device-b", "capture-without-parent", acceptedB.Receipt)
 	withoutParent := outcome("parent two")
 	withoutParent.Outcome.Results = withoutParent.Outcome.Results[1:]

@@ -63,9 +63,12 @@ for project facts, setup, and commands.
 ## Build and Checks
 
 - **Go** (Go 1.27+, `CGO_ENABLED=1`, `-tags fts5`, `-trimpath`): run focused
-  tests with `go test -tags fts5 ./internal/<pkg> -run <Name>` (or
-  `make test-short`, `make test`). After changing Go code, run `go fmt ./...`
-  and `make vet` (`go vet -tags fts5 ./...`) before committing.
+  tests with
+  `make test TEST_PACKAGES=./internal/<pkg> TEST_ARGS='-run <Name>'` (or
+  `make test-short`, `make test`, `make build-go`). The `make` targets restore
+  the LiteLLM pricing snapshot and stage the SQLite header automatically;
+  direct `go` commands need `make pricing-snapshot` once in a fresh checkout.
+  After changing Go code, run `go fmt ./...` and `make vet` before committing.
 - **Test cleanup order**: stop a worker, watcher, or server and wait for it to
   exit in a `t.Cleanup` registered after the cleanups that remove its temp
   directory and close its database, so it runs before them. Remove that
@@ -74,8 +77,8 @@ for project facts, setup, and commands.
 - **Lint, hooks, and docs**: `make lint` (`golangci-lint`, `kennlint`,
   `nilaway`), `make docs-check`, `prek run` (pre-commit: lint config/SQL
   checks and `mdformat`), and `prek run --stage pre-push`.
-- **Frontend**: `npm --prefix frontend run test`,
-  `npm --prefix frontend run check`, and `npm --prefix frontend run check:vp`.
+- **Frontend**: `make test-frontend` (Node.js), `bun run --cwd frontend check`,
+  and `bun run --cwd frontend check:vp`.
 - Run relevant checks before committing when practical; state in handoff any
   check that could not run. Preserve observable behavior and update
   documentation when behavior changes.

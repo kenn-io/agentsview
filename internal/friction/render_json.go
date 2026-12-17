@@ -28,6 +28,9 @@ func RenderSummaryJSON(s DigestSnapshot) []byte {
 	if n := len(groups[KindDiagnostic]); n > 0 {
 		value["diagnostics"] = n
 	}
+	if n := len(s.SessionsSkipped); n > 0 {
+		value["sessions_skipped"] = n
+	}
 	out, err := serdejson.Pretty(value)
 	if err != nil {
 		panic(fmt.Sprintf("friction: summary JSON: %v", err))

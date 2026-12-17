@@ -100,7 +100,10 @@ func main() {
 	secrets.EnableFixtureDeny()
 	ensureUsableTempDir(os.Stderr)
 
-	if err := executeCLI(); err != nil {
+	stopOpenTelemetry := startOpenTelemetry(context.Background(), os.Stderr)
+	err := executeCLI()
+	stopOpenTelemetry()
+	if err != nil {
 		os.Exit(reportCLIError(err, os.Stderr))
 	}
 }
@@ -870,7 +873,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// write fails, keep the start lock as a fallback "server
 	// is active" marker so token-use doesn't start a competing
 	// on-demand sync against our live DB.
-	if _, sfErr := writeDaemonRuntimeWithAuthAndNoSync(
+	if recordPath, sfErr := writeDaemonRuntimeWithAuthAndNoSync(
 		&daemonLifetime{Persistent: rt.Cfg.PersistentDaemon, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
 		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, false,
 		rt.Cfg.RequireAuth, rt.Cfg.NoSync, restartExplicitPort,
@@ -883,6 +886,12 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	} else {
 		runtimeRecordDataDir = rt.Cfg.DataDir
 		UnmarkDaemonStarting(rt.Cfg.DataDir)
+		recordWatchDone := make(chan struct{})
+		go func() {
+			defer close(recordWatchDone)
+			watchRuntimeRecord(ctx, recordPath, runtimeRecordCheckInterval, func() { requestRestart(nil) })
+		}()
+		defer func() { requestRestart(nil); <-recordWatchDone }()
 	}
 	releaseForegroundServeLaunch()
 	if idleTracker != nil {
