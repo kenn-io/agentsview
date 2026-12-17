@@ -46,7 +46,9 @@ func TestDeltaProviderCapabilities(t *testing.T) {
 	assert.Equal(t, CapabilitySupported, caps.Content.Model)
 	assert.Equal(t, CapabilitySupported, caps.Source.PersistentArchive)
 	assert.Equal(t, CapabilitySupported, caps.Source.PerSessionErrors)
-	assert.Equal(t, UnchangedResultMTime, caps.Sync.UnchangedResults)
+	assert.Equal(t, UnchangedResultMTimeAndHash, caps.Sync.UnchangedResults)
+	assert.True(t, caps.Sync.FingerprintHashRequiredForFreshness,
+		"a thread's boundary digest, not only its last message time, gates freshness")
 	assert.Equal(t, CapabilityUnsupported, caps.Content.AggregateUsageEvents,
 		"Delta's token totals are only reachable through a debug CRDT dump")
 	assert.Equal(t, CapabilityUnsupported, caps.Content.Cwd)
@@ -244,10 +246,8 @@ func TestDeltaProviderParsesThreadsWithRelationships(t *testing.T) {
 	assert.Equal(t, RelContinuation, fork.Session.RelationshipType,
 		"a forked subthread is a continuation of its parent, not a subagent")
 
-	// The stored session mtime must equal the fingerprint's thread watermark so
-	// an unchanged thread is skipped on the next pass.
-	fingerprint, err := provider.Fingerprint(ctx, members[0])
-	require.NoError(t, err)
+	// The stored session mtime and boundary digest must equal the fingerprint's
+	// so an unchanged thread is skipped on the next pass.
 	var parentSource SourceRef
 	for _, source := range members {
 		if source.DisplayPath == VirtualSourcePath(fake.store, "parent") {
@@ -258,7 +258,7 @@ func TestDeltaProviderParsesThreadsWithRelationships(t *testing.T) {
 	parentFingerprint, err := provider.Fingerprint(ctx, parentSource)
 	require.NoError(t, err)
 	assert.Equal(t, parentFingerprint.MTimeNS, parent.Session.File.Mtime)
-	assert.NotZero(t, fingerprint.Key)
+	assert.Equal(t, parentFingerprint.Hash, parent.Session.File.Hash)
 }
 
 func TestDeltaProviderContainerParse(t *testing.T) {
@@ -469,6 +469,139 @@ func TestDeltaProviderThreadWithNoItemsUsesThreadMetadata(t *testing.T) {
 	assert.Equal(t, deltaParseThreadTime("2026-12-16 10:00:00 UTC"), session.StartedAt)
 	assert.Equal(t, session.StartedAt, session.EndedAt)
 	assert.Zero(t, session.MessageCount)
+}
+
+// A thread deleted while its transcript is being replayed must retire, not be
+// written out with no name, no project, and no lineage.
+func TestDeltaProviderThreadDeletedMidReplayRetires(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "vanishing", Name: "Vanishing", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setTranscript("vanishing",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	fake.setWatch("vanishing",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"hi"}`),
+	)
+	// Serving the watch replay drops the thread from the listing and advances the
+	// store, mirroring a deletion in the Delta app during the replay.
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "drop-watch-vanishing"), nil, 0o644,
+	))
+
+	provider := newDeltaProvider(t, fake.root)
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	outcome, err := provider.Parse(
+		context.Background(), ParseRequest{Source: members[0], Machine: "local"},
+	)
+	require.NoError(t, err)
+	assert.True(t, outcome.ResultSetComplete)
+	assert.True(t, outcome.ForceReplace)
+	assert.Equal(t, SkipNoSession, outcome.SkipReason)
+	assert.Empty(t, outcome.Results)
+}
+
+// The base looks membership up by source path, so the batch map must be keyed by
+// the virtual member path rather than the raw thread ID.
+func TestDeltaBatchMemberPresentKeysByVirtualPath(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "kept", Name: "Kept", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	container := multiSessionSource{
+		Root: fake.root, Path: fake.store, Container: fake.store,
+	}
+	members := []multiSessionSource{
+		{
+			Root: fake.root, Path: VirtualSourcePath(fake.store, "kept"),
+			Container: fake.store, MemberID: "kept",
+		},
+		{
+			Root: fake.root, Path: VirtualSourcePath(fake.store, "gone"),
+			Container: fake.store, MemberID: "gone",
+		},
+	}
+
+	present := deltaBatchMemberPresent(container, members)
+	assert.True(t, present[members[0].Path])
+	assert.False(t, present[members[1].Path])
+	_, keyedByThreadID := present["kept"]
+	assert.False(t, keyedByThreadID,
+		"membership is keyed by the virtual source path the base looks up")
+}
+
+// A turn the app is still streaming keeps its last boundary timestamp but grows
+// its boundary offsets, which must still read as fresh content.
+func TestDeltaProviderBoundaryDigestTracksStreamingContent(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "streaming", Name: "Streaming", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	boundaries := func(assistantEnd int64) []deltaFullMsg {
+		return []deltaFullMsg{
+			{
+				Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z",
+				StartByte: 1, EndByte: 100,
+			},
+			{
+				Number: 2, Role: "assistant", CreatedAtUTC: "2026-12-16T10:00:05.000Z",
+				StartByte: 100, EndByte: assistantEnd,
+			},
+		}
+	}
+	fake.setTranscript("streaming", boundaries(400)...)
+	fake.setWatch("streaming",
+		deltaTestItem("agent_message", "turn-1", "provider/model", 1797390005000, `{"text":"partial"}`),
+	)
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+
+	first, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	require.NotEmpty(t, first.Hash)
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: members[0], Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, first.Hash, outcome.Results[0].Result.Session.File.Hash,
+		"the stored boundary digest must match the fingerprint so unchanged-skip works")
+
+	fake.setTranscript("streaming", boundaries(900)...)
+	fake.touch()
+	later, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.Equal(t, first.MTimeNS, later.MTimeNS,
+		"the last boundary keeps its start timestamp while the turn streams")
+	assert.NotEqual(t, first.Hash, later.Hash,
+		"growing boundary offsets are a content change")
+}
+
+// A failed thread search must not read as "no repositories" and clear stored
+// project attribution.
+func TestDeltaProviderSearchFailurePreservesProjectAttribution(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setSearch(deltaSearchHit{ID: "thread-1", Repositories: []string{"agentsview"}})
+	provider := newDeltaProvider(t, fake.root)
+
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	require.Equal(t, "agentsview", members[0].ProjectHint)
+
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "search-fail"), nil, 0o644,
+	))
+	fake.touch()
+	members = deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	assert.Equal(t, "agentsview", members[0].ProjectHint,
+		"a transient search failure keeps the previous attribution")
 }
 
 func TestDeltaProviderStoredVirtualPathFreshness(t *testing.T) {

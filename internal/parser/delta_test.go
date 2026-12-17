@@ -68,6 +68,7 @@ done
 case "$2" in
 list) cat "$dir/list.json" ;;
 search)
+  if [ -f "$dir/search-fail" ]; then echo "delta: search unavailable" >&2; exit 1; fi
   if [ -f "$dir/search.json" ]; then cat "$dir/search.json"; else printf '{"hits":[]}'; fi ;;
 tree)
   if [ -f "$dir/tree-$id.json" ]; then cat "$dir/tree-$id.json"
@@ -77,6 +78,10 @@ show)
   if [ -f "$dir/hang-show-$id" ]; then sleep 3; fi
   if [ -f "$dir/show-$id.json" ]; then cat "$dir/show-$id.json"; else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;
 watch)
+  if [ -f "$dir/drop-watch-$id" ]; then
+    printf '[]' > "$dir/list.json"
+    touch -t 3001010000 "$DELTA_FAKE_ROOT/user_test/data.sqlite"
+  fi
   if [ -f "$dir/hang-watch-$id" ]; then sleep 3; fi
   if [ -f "$dir/noisy-watch-$id" ]; then
     echo "delta: noisy start" >&2
@@ -495,4 +500,31 @@ func TestDeltaWatchStreamRequiresLiveFrame(t *testing.T) {
 	_, err := deltaWatchThread(context.Background(), deltaDataDir(fake.store), "truncated")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "live frame")
+}
+
+// The replay cap bounds the whole stream, not one line: two lines that each fit
+// under the cap must still fail when their sum exceeds it.
+func TestDeltaWatchStreamByteCapBoundsTheWholeReplay(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	line := `{"type":"item","item":{"id":"a","kind":"agent_message",` +
+		`"author":{"name":"model"},"created_at":1000,` +
+		`"content":{"text":"0123456789012345678901234567890123456789"}}}` + "\n"
+	const capBytes = 200
+	require.Less(t, len(line), capBytes, "one line must fit under the cap")
+	fake.writeFixture("watch-wide.jsonl", []byte(line+line+`{"type":"live"}`+"\n"))
+
+	path := filepath.Join(fake.fixtures, "watch-wide.jsonl")
+	file, err := os.Open(path)
+	require.NoError(t, err)
+	defer file.Close()
+	_, err = readDeltaWatchStream(file, capBytes)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeded")
+
+	file2, err := os.Open(path)
+	require.NoError(t, err)
+	defer file2.Close()
+	items, err := readDeltaWatchStream(file2, 4096)
+	require.NoError(t, err)
+	assert.Len(t, items, 2)
 }

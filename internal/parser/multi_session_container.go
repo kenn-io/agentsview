@@ -561,8 +561,9 @@ func (s multiSessionContainerSourceSet) SourcesForChangedPath(
 		}
 		containerPresent := IsRegularFile(match.Container)
 		// A tombstones-only container keeps its surviving members out of the
-		// changed-path result: they refresh on the scheduled pass, and a fan-out
-		// here would read the whole container once per write.
+		// changed-path result: they refresh on the provider's own reconcile
+		// pass, and a fan-out here would read the whole container once per
+		// write.
 		skipContainer := s.cfg.changedPathTombstonesOnly &&
 			match.MemberID == "" && containerPresent
 		sources := make([]SourceRef, 0, 1+len(tombstones))

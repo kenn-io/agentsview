@@ -54,9 +54,11 @@ const (
 )
 
 // deltaCLIRequestTimeout bounds one metadata or transcript request. Some
-// persisted threads hang indefinitely in the CLI (a thread whose content was
-// never materialized locally); a timed-out request fails that source only.
-// Variables so tests can exercise the timeout without waiting.
+// persisted threads hang in the CLI (a thread whose content was never
+// materialized locally), so every call carries its own deadline: the store
+// fan-out records a per-session source error for a timed-out thread, while the
+// daemon's reconcile pass treats the failed source as a failed pass and retries
+// it later. Variables so tests can exercise the timeout without waiting.
 var (
 	deltaCLIRequestTimeout = 10 * time.Second
 	deltaCLIWatchTimeout   = 90 * time.Second
@@ -187,18 +189,22 @@ type deltaTreePage struct {
 }
 
 // deltaThreadTranscript is the conversation projection of one thread: message
-// boundaries with timestamps and roles, which is all this provider needs for a
-// freshness stamp.
+// boundaries with timestamps, roles, and transcript offsets, which is all this
+// provider needs for a freshness stamp.
 type deltaThreadTranscript struct {
 	ID       string         `json:"id"`
 	Name     string         `json:"name"`
 	Messages []deltaFullMsg `json:"messages"`
 }
 
+// deltaFullMsg is one message boundary. StartByte and EndByte are offsets into
+// the rendered transcript, so they advance while a message is still streaming.
 type deltaFullMsg struct {
 	Number       int    `json:"number"`
 	Role         string `json:"role"`
 	CreatedAtUTC string `json:"created_at_utc"`
+	StartByte    int64  `json:"start_byte"`
+	EndByte      int64  `json:"end_byte"`
 }
 
 // deltaSearchHit is one row of `delta thread search --local --json`; the
@@ -350,8 +356,8 @@ func deltaThreadTree(
 // deltaThreadTranscriptSummary reads the message boundaries of one thread. The
 // watermark only needs the boundaries, so it asks for the summarize projection:
 // unlike the messages projection (capped at twenty messages) it returns every
-// boundary in one request, and unlike full it does not ship the transcript body
-// for a thread whose content is never read here.
+// boundary in one request, and unlike full it drops the raw per-message
+// payloads, keeping only a rendered transcript alongside the boundaries.
 func deltaThreadTranscriptSummary(
 	ctx context.Context, dataDir, threadID string,
 ) (*deltaThreadTranscript, error) {

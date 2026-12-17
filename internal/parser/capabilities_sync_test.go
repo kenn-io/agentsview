@@ -111,9 +111,11 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 		},
 		AgentDelta: {
 			// A Delta thread's freshness is the timestamp of its last stored
-			// message, and a container fan-out stamps each session with that
-			// same watermark.
-			UnchangedResults: UnchangedResultMTime,
+			// message plus a digest of its message boundaries: the timestamp alone
+			// stands still while a turn streams, the boundary offsets do not. A
+			// container fan-out stamps each session with that same pair.
+			FingerprintHashRequiredForFreshness: true,
+			UnchangedResults:                    UnchangedResultMTimeAndHash,
 		},
 		AgentCursor: {
 			FingerprintHashInCacheKey:           true,

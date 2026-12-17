@@ -281,6 +281,58 @@ func TestSyncDeltaThreadRemovalRetiresSession(t *testing.T) {
 		"source loss must retain the archived transcript")
 }
 
+// The persistency of the thread freshness pair: an untouched thread is skipped
+// on the next pass, while a turn that is still streaming (same boundary
+// timestamp, growing boundary offsets) is re-parsed.
+func TestSyncDeltaBoundaryDigestDrivesFreshness(t *testing.T) {
+	store := newDeltaTestStore(t)
+	store.write(t, "list.json", []map[string]any{
+		{"id": "thread-1", "name": "Thread", "created_at_utc": "2026-12-16 10:00:00 UTC"},
+	})
+	store.write(t, "search.json", map[string]any{"hits": []map[string]any{}})
+	store.write(t, "tree.json", map[string]any{
+		"root_id": "thread-1", "root_name": "Thread", "threads": []map[string]any{},
+	})
+	setBoundaries := func(assistantEndByte int) {
+		store.write(t, "show-thread-1.json", []map[string]any{{
+			"id": "thread-1",
+			"messages": []map[string]any{
+				{"number": 1, "role": "user", "created_at_utc": "2026-12-16T10:00:01.000Z",
+					"start_byte": 1, "end_byte": 100},
+				{"number": 2, "role": "assistant", "created_at_utc": "2026-12-16T10:00:05.000Z",
+					"start_byte": 100, "end_byte": assistantEndByte},
+			},
+		}})
+	}
+	setBoundaries(400)
+	writeDeltaThreadFixture(t, store, "thread-1", "hello")
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentDelta: {store.root},
+		},
+		Machine: "local",
+	})
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+
+	// A store write that leaves the thread's boundaries alone skips the rewrite.
+	store.touch(t)
+	stats = engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced, "an unchanged thread must not be rewritten")
+
+	// The same turn grows: the last boundary keeps its timestamp but its offsets
+	// move, so the session is rewritten with the new content.
+	setBoundaries(900)
+	store.touch(t)
+	stats = engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced, "a streaming turn must be re-parsed")
+}
+
 // writeDeltaThreadFixture writes the listing-independent fixtures one thread
 // needs: a transcript projection and a watch replay carrying one message.
 func writeDeltaThreadFixture(t *testing.T, store *deltaTestStore, id, text string) {

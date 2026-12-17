@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -229,8 +230,9 @@ func deltaMemberPresent(ctx context.Context, src multiSessionSource) bool {
 
 // deltaBatchMemberPresent resolves membership for every stored member of one
 // changed store from a single snapshot, so a tombstone pass costs one listing
-// instead of one per member. Members it cannot check count as present, matching
-// deltaMemberPresent.
+// instead of one per member. The base keys its lookup by source path, which for
+// a member is the virtual "<store>#<threadID>" path. Members it cannot check
+// count as present, matching deltaMemberPresent.
 func deltaBatchMemberPresent(
 	ctx context.Context, container multiSessionSource, members []multiSessionSource,
 ) map[string]bool {
@@ -238,12 +240,12 @@ func deltaBatchMemberPresent(
 	snapshot, err := deltaSnapshot(ctx, container.Container)
 	if err != nil {
 		for _, member := range members {
-			present[member.MemberID] = true
+			present[member.Path] = true
 		}
 		return present
 	}
 	for _, member := range members {
-		_, present[member.MemberID] = snapshot.threads[member.MemberID]
+		_, present[member.Path] = snapshot.threads[member.MemberID]
 	}
 	return present
 }
@@ -265,13 +267,13 @@ func deltaFingerprintSource(
 		}
 		return SourceFingerprint{}, fmt.Errorf("stat %s: %w", src.Container, err)
 	}
-	mtime := info.ModTime().UnixNano()
-	if composite, err := sqliteDBCompositeMtime(
-		src.Container, sqliteDBJournalSuffixes,
-	); err == nil {
-		mtime = composite
-	}
 	if src.MemberID == "" {
+		mtime := info.ModTime().UnixNano()
+		if composite, err := sqliteDBCompositeMtime(
+			src.Container, sqliteDBJournalSuffixes,
+		); err == nil {
+			mtime = composite
+		}
 		return SourceFingerprint{Size: info.Size(), MTimeNS: mtime}, nil
 	}
 	stamp, err := deltaThreadStampFor(ctx, src.Container, src.MemberID)
@@ -286,8 +288,14 @@ func deltaFingerprintSource(
 	}
 	// The stamp already carries the store's own freshness when the thread has no
 	// message boundary of its own, so the parse result's File.Mtime can report
-	// the same value and the engine's unchanged-skip stays reachable.
-	return SourceFingerprint{Size: info.Size(), MTimeNS: stamp.mtimeNS}, nil
+	// the same value and the engine's unchanged-skip stays reachable. Its hash
+	// digests the message boundaries, which move while a turn is still streaming
+	// even though the last boundary's timestamp does not.
+	return SourceFingerprint{
+		Size:    info.Size(),
+		MTimeNS: stamp.mtimeNS,
+		Hash:    stamp.hash,
+	}, nil
 }
 
 // deltaParseMember parses one thread into a single session.
@@ -318,6 +326,12 @@ func deltaParseMember(
 	details, err := deltaThreadDetailsFor(ctx, src.Container, src.MemberID)
 	if err != nil {
 		return nil, err
+	}
+	if details.absent {
+		// The thread was deleted from the store while its transcript was being
+		// replayed: report a clean no-session instead of writing a session with
+		// no name, no project, and no lineage.
+		return nil, nil
 	}
 	result := deltaBuildParseResult(
 		req.Machine, src.Container, info, src.MemberID, details,
@@ -384,6 +398,11 @@ func deltaParseContainer(
 			sourceError(rawID, err)
 			continue
 		}
+		if details.absent {
+			// Deleted while the fan-out was running; the store version that listed
+			// it is no longer current, so leave it to the next pass.
+			continue
+		}
 		result := deltaBuildParseResult(
 			req.Machine, src.Container, info, rawID, details,
 			deltaConversationFromItems(items),
@@ -425,22 +444,27 @@ func deltaProviderCapabilities() Capabilities {
 			Model:         CapabilitySupported,
 		},
 		// A container fan-out stamps every session with the per-thread message
-		// watermark its fingerprint already carries, so the engine can skip
-		// rewriting unchanged sessions.
+		// watermark and boundary digest its fingerprint already carries, so the
+		// engine can skip rewriting unchanged sessions while still picking up a
+		// turn that is streaming in place.
 		Sync: ProviderSyncSemantics{
-			UnchangedResults: UnchangedResultMTime,
+			FingerprintHashRequiredForFreshness: true,
+			UnchangedResults:                    UnchangedResultMTimeAndHash,
 		},
 	}
 }
 
 // deltaThreadDetails is the per-thread metadata a parse needs: the listed
-// thread metadata, its lineage row, its project attribution, and the message
-// watermark that matches the thread's fingerprint.
+// thread metadata, its lineage row, its project attribution, the message
+// watermark that matches the thread's fingerprint, and the boundary digest that
+// fingerprint also carries. absent reports a thread the store no longer lists.
 type deltaThreadDetails struct {
 	meta    deltaThreadMeta
 	lineage deltaLineageRow
 	project string
 	mtimeNS int64
+	hash    string
+	absent  bool
 }
 
 // deltaLineageRow is one thread's place in its Delta thread tree.
@@ -450,9 +474,12 @@ type deltaLineageRow struct {
 }
 
 // deltaThreadStamp is a thread's freshness watermark: the timestamp of its last
-// persisted message, or absent when the store no longer holds the thread.
+// persisted message, or absent when the store no longer holds the thread. hash
+// digests the message boundaries, so content that grows inside the last
+// boundary still reads as fresh.
 type deltaThreadStamp struct {
 	mtimeNS int64
+	hash    string
 	absent  bool
 }
 
@@ -522,12 +549,30 @@ func deltaSnapshot(
 	}
 	if projects, err := deltaSearchRepositories(ctx, dataDir); err == nil {
 		snapshot.projects = projects
+	} else {
+		// A failed search must not read as "no repositories": keep the previous
+		// snapshot's attribution so a transient failure cannot clear stored
+		// projects.
+		if previous := deltaCachedProjects(store); previous != nil {
+			snapshot.projects = previous
+		}
 	}
 
 	deltaStoreCache.mu.Lock()
 	deltaStoreCache.containers[store] = snapshot
 	deltaStoreCache.mu.Unlock()
 	return snapshot, nil
+}
+
+// deltaCachedProjects returns the project attribution of the cached snapshot
+// for a store, if one exists. Published project maps are never mutated.
+func deltaCachedProjects(store string) map[string]string {
+	deltaStoreCache.mu.Lock()
+	defer deltaStoreCache.mu.Unlock()
+	if snapshot := deltaStoreCache.containers[store]; snapshot != nil {
+		return snapshot.projects
+	}
+	return nil
 }
 
 // deltaStoreVersion returns the store's composite mtime as the cache version.
@@ -553,14 +598,19 @@ func deltaMemberPresence(
 }
 
 // deltaThreadDetailsFor collects one thread's listing metadata, lineage,
-// project attribution, and message watermark from a single store snapshot, so a
-// store write between two reads cannot mix metadata and watermark versions.
+// project attribution, watermark, and boundary digest from a single store
+// snapshot, so a store write between two reads cannot mix metadata and
+// watermark versions. A thread the snapshot no longer lists reports itself
+// absent rather than resolving metadata for a deleted thread.
 func deltaThreadDetailsFor(
 	ctx context.Context, store, threadID string,
 ) (deltaThreadDetails, error) {
 	snapshot, err := deltaSnapshot(ctx, store)
 	if err != nil {
 		return deltaThreadDetails{}, err
+	}
+	if _, listed := snapshot.threads[threadID]; !listed {
+		return deltaThreadDetails{absent: true}, nil
 	}
 	lineage, err := deltaLineageFor(ctx, snapshot, threadID)
 	if err != nil {
@@ -575,6 +625,7 @@ func deltaThreadDetailsFor(
 		lineage: lineage,
 		project: snapshot.projects[threadID],
 		mtimeNS: stamp.mtimeNS,
+		hash:    stamp.hash,
 	}, nil
 }
 
@@ -673,10 +724,12 @@ func deltaThreadStampCached(
 	return stamp, nil
 }
 
-// deltaStampFromTranscript derives a thread's watermark from its message
-// boundaries: the last persisted message time, falling back to the thread's
-// creation time for a thread with no messages yet. A thread with neither has no
-// watermark, which keeps the zero time's sentinel out of the fingerprint.
+// deltaStampFromTranscript derives a thread's watermark and boundary digest from
+// its message boundaries: the last persisted message time, falling back to the
+// thread's creation time for a thread with no messages yet. A message boundary
+// is stamped when the message starts, so the digest covers the boundary offsets
+// too: a turn whose content is still streaming advances them while the last
+// timestamp stays put.
 func deltaStampFromTranscript(
 	transcript *deltaThreadTranscript, meta deltaThreadMeta,
 ) deltaThreadStamp {
@@ -690,7 +743,16 @@ func deltaStampFromTranscript(
 			break
 		}
 	}
-	return deltaThreadStamp{mtimeNS: mtimeNS}
+	hash := sha256.New()
+	for _, msg := range transcript.Messages {
+		fmt.Fprintf(hash, "%d\x00%s\x00%s\x00%d\x00%d\n",
+			msg.Number, msg.Role, msg.CreatedAtUTC, msg.StartByte, msg.EndByte,
+		)
+	}
+	return deltaThreadStamp{
+		mtimeNS: mtimeNS,
+		hash:    fmt.Sprintf("%x", hash.Sum(nil)),
+	}
 }
 
 // deltaParseThreadTime parses the timestamp layouts Delta emits: RFC 3339 for
@@ -744,8 +806,15 @@ func deltaBuildParseResult(
 		firstMessage = truncate(details.meta.Summary, 300)
 	}
 	parentSessionID := ""
+	relationship := RelNone
 	if IsValidSessionID(details.lineage.ParentID) {
 		parentSessionID = deltaSessionID(details.lineage.ParentID)
+		// Only a well-formed parent ID may classify the thread as a child; a
+		// malformed one leaves it a root rather than claiming a parent it has not
+		// got.
+		relationship = deltaRelationshipType(
+			details.lineage.ParentID, details.lineage.AgentSpawned,
+		)
 	}
 	sess := ParsedSession{
 		ID:                 deltaSessionID(threadID),
@@ -753,7 +822,7 @@ func deltaBuildParseResult(
 		Machine:            machine,
 		Agent:              AgentDelta,
 		ParentSessionID:    parentSessionID,
-		RelationshipType:   deltaRelationshipType(details.lineage.ParentID, details.lineage.AgentSpawned),
+		RelationshipType:   relationship,
 		FirstMessage:       firstMessage,
 		SessionName:        sessionName,
 		SessionNamePresent: sessionName != "",
@@ -765,6 +834,7 @@ func deltaBuildParseResult(
 			Path:  VirtualSourcePath(storePath, threadID),
 			Size:  info.Size(),
 			Mtime: threadMtimeNS,
+			Hash:  details.hash,
 		},
 	}
 	return ParseResult{Session: sess, Messages: conversation.Messages}
