@@ -465,56 +465,50 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	}
 	result.Project, result.Session = changes[0].Project, changes[0].Session
 	result.Offset, result.NextOffset = opts.Offset, opts.Offset
-	if opts.Images && result.Gap != "archive_content_excluded" {
-		var content string
-		err := tx.QueryRowContext(ctx, `SELECT m.content FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, opts.MessageID).Scan(&content)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ConversationMessage{}, ErrConversationRevisionChanged
-		}
-		if err != nil {
-			return ConversationMessage{}, err
-		}
-		result.Images = conversationImages(ctx, db.assetsDir, content)
-		if err := ctx.Err(); err != nil {
-			return ConversationMessage{}, err
-		}
-	}
-	if result.Digest != "" {
-		// The projection holds the digest; the archived message holds the text.
-		var content string
-		err := tx.QueryRowContext(ctx, `SELECT `+conversationBodyColumn(mode)+` FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
-		 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, opts.MessageID).Scan(&content)
+	if result.Digest != "" || (opts.Images && result.Gap != "archive_content_excluded") {
+		var content, stored string
+		err := tx.QueryRowContext(ctx, `SELECT `+conversationBodyColumn(mode)+`, m.content FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
+		 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, opts.MessageID).Scan(&content, &stored)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ConversationMessage{}, ErrConversationRevisionChanged
 		} else if err != nil {
 			return ConversationMessage{}, err
 		}
-		text := SanitizeUTF8(content)
-		if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != result.Digest {
-			return ConversationMessage{}, ErrConversationRevisionChanged
-		}
-		if !opts.RevealSecrets {
-			// Mask the whole message before chunking so a secret that spans
-			// a chunk boundary is still recognized and every chunk indexes
-			// the same masked text.
-			if masked := secrets.Redact(text); masked != text {
-				text, result.Redacted = masked, true
-				result.TextBytes = int64(len(text))
+		if opts.Images && result.Gap != "archive_content_excluded" {
+			result.Images = conversationImages(ctx, db.assetsDir, stored)
+			if err := ctx.Err(); err != nil {
+				return ConversationMessage{}, err
 			}
 		}
-		if opts.Offset > result.TextBytes {
-			return ConversationMessage{}, errors.New("offset exceeds message text length")
+		if result.Digest != "" {
+			text := SanitizeUTF8(content)
+			if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != result.Digest {
+				return ConversationMessage{}, ErrConversationRevisionChanged
+			}
+			if !opts.RevealSecrets {
+				// Mask the whole message before chunking so a secret that spans
+				// a chunk boundary is still recognized and every chunk indexes
+				// the same masked text.
+				if masked := secrets.Redact(text); masked != text {
+					text, result.Redacted = masked, true
+					result.TextBytes = int64(len(text))
+				}
+			}
+			if opts.Offset > result.TextBytes {
+				return ConversationMessage{}, errors.New("offset exceeds message text length")
+			}
+			chunk := text[opts.Offset : opts.Offset+min(int64(len(text))-opts.Offset, int64(opts.MaxBytes))]
+			if len(chunk) > 0 && !utf8.RuneStart(chunk[0]) {
+				return ConversationMessage{}, errors.New("offset is not a UTF-8 boundary")
+			}
+			for !utf8.ValidString(chunk) && len(chunk) > 0 {
+				chunk = chunk[:len(chunk)-1]
+			}
+			// Clone so a small chunk does not pin the whole message in memory.
+			result.Text, result.NextOffset = new(strings.Clone(chunk)), opts.Offset+int64(len(chunk))
 		}
-		chunk := text[opts.Offset : opts.Offset+min(int64(len(text))-opts.Offset, int64(opts.MaxBytes))]
-		if len(chunk) > 0 && !utf8.RuneStart(chunk[0]) {
-			return ConversationMessage{}, errors.New("offset is not a UTF-8 boundary")
-		}
-		for !utf8.ValidString(chunk) && len(chunk) > 0 {
-			chunk = chunk[:len(chunk)-1]
-		}
-		// Clone so a small chunk does not pin the whole message in memory.
-		result.Text, result.NextOffset = new(strings.Clone(chunk)), opts.Offset+int64(len(chunk))
-	} else if opts.Offset > result.TextBytes {
+	}
+	if result.Digest == "" && opts.Offset > result.TextBytes {
 		return ConversationMessage{}, errors.New("offset exceeds message text length")
 	}
 	if err := tx.Commit(); err != nil {

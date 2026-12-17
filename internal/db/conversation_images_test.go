@@ -2,7 +2,9 @@ package db
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,4 +91,35 @@ func TestReadConversationImageRejectsInvalidAssets(t *testing.T) {
 	require.NoError(t, f.Close())
 	_, _, err = ReadConversationImage(ctx, dir, oversized)
 	require.Error(t, err)
+}
+
+func TestConversationImagesVisiblePromptAttachments(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	dir := t.TempDir()
+	d.SetAssetsDir(dir)
+	png := []byte("\x89PNG\r\n\x1a\nimage data")
+	ref, _, err := assets.Put(dir, "image/png", png)
+	require.NoError(t, err)
+	inline := []byte("\x89PNG\r\n\x1a\ninline data")
+	sum := sha256.Sum256(inline)
+	content := "![image](" + ref + ")\n[image unavailable]\n![image](data:image/png;base64," + base64.StdEncoding.EncodeToString(inline) + ")"
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "user", Content: content, DialogueText: new(""), SourceUUID: "ask"}}))
+	walk, err := d.ExportConversationChanges(ctx, ConversationExportOptions{TextMode: "visible"})
+	require.NoError(t, err)
+	require.Len(t, walk.Changes, 1)
+	change := walk.Changes[0]
+	message, err := d.GetConversationMessage(ctx, ConversationMessageOptions{TextMode: "visible", DatabaseID: walk.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision, Images: true})
+	require.NoError(t, err)
+	want := []ConversationImage{{SHA256: strings.TrimSuffix(strings.TrimPrefix(ref, "asset://"), ".png"), MediaType: "image/png", ByteSize: int64(len(png))}, {Unavailable: true}, {SHA256: hex.EncodeToString(sum[:]), Unavailable: true}}
+	assert.Equal(t, "no_visible_text", message.Gap)
+	assert.Equal(t, want, message.Images)
+	encoded, err := json.Marshal(message.Images[1])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"unavailable":true}`, string(encoded))
+	stream, err := streamSession(t, d, ConversationSessionOptions{TextMode: "visible", SessionID: "chat", Images: true})
+	require.NoError(t, err)
+	require.Len(t, stream.changes, 1)
+	assert.Equal(t, want, stream.changes[0].Images)
 }

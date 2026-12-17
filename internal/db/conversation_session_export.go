@@ -239,24 +239,20 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 			continue
 		}
 		messages++
-		if opts.Images && !change.Deleted && change.Gap != "archive_content_excluded" {
-			var content string
-			if err := tx.QueryRowContext(ctx, `SELECT m.content FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, change.MessageID).Scan(&content); err != nil {
-				return fmt.Errorf("reading message %s images: %w", change.MessageID, err)
+		var text, content, stored string
+		if !change.Deleted && (change.Digest != "" || (opts.Images && change.Gap != "archive_content_excluded")) {
+			if err := tx.QueryRowContext(ctx, `SELECT `+conversationBodyColumn(mode)+`, m.content FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
+			 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, change.MessageID).Scan(&content, &stored); err != nil {
+				return fmt.Errorf("reading message %s: %w", change.MessageID, err)
 			}
-			record.Images = conversationImages(ctx, db.assetsDir, content)
-			if err := ctx.Err(); err != nil {
-				return err
+			if opts.Images && change.Gap != "archive_content_excluded" {
+				record.Images = conversationImages(ctx, db.assetsDir, stored)
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 			}
 		}
-		var text string
 		if change.Digest != "" && !change.Deleted {
-			// The projection holds the digest; the archived message holds the text.
-			var content string
-			if err := tx.QueryRowContext(ctx, `SELECT `+conversationBodyColumn(mode)+` FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
-			 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, change.MessageID).Scan(&content); err != nil {
-				return fmt.Errorf("reading message %s text: %w", change.MessageID, err)
-			}
 			text = SanitizeUTF8(content)
 			if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != change.Digest {
 				return fmt.Errorf("message %s text does not match its digest", change.MessageID)

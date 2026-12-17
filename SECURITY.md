@@ -286,6 +286,8 @@ content (API keys, tokens, credentials). Detected secrets are:
   carry no message text;
 - revealable only via localhost-gated paths or an explicit local CLI flag.
 
+Secret masking and `--reveal` apply to text only; exported image bytes are returned unmasked.
+
 This is a defense-in-depth feature, not data-loss prevention. It does not catch
 every secret pattern, does not retroactively remove secrets from the on-disk
 archive, and does not make plaintext-at-rest storage safe. Treat the archive as
