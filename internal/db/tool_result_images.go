@@ -637,6 +637,9 @@ func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy confi
 		}
 		messages = PublishUserImages(messages, assetsDir)
 	}
+	if policy == config.ToolResultImagesDrop {
+		messages = stripUserMessageImages(messages)
+	}
 	if db.ArchiveContent().OmitsToolContent() {
 		if messages == nil {
 			return []Message{}, ToolImageStats{}
@@ -680,6 +683,36 @@ func PublishUserImages(messages []Message, assetsDir string) []Message {
 	return messages
 }
 
+// stripUserMessageImages also handles inline images received without image bodies.
+func stripUserMessageImages(messages []Message) []Message {
+	var copied bool
+	for i, msg := range messages {
+		if msg.Role != "user" {
+			continue
+		}
+		content, count := parser.StripUserImageLines(msg.Content)
+		var dialogue string
+		var dialogueCount int
+		if msg.DialogueText != nil {
+			dialogue, dialogueCount = parser.StripUserImageLines(*msg.DialogueText)
+		}
+		if count == 0 && dialogueCount == 0 {
+			continue
+		}
+		if !copied {
+			messages = slices.Clone(messages)
+			copied = true
+		}
+		msg.Content = content
+		msg.ContentLength = len(content)
+		if dialogueCount > 0 {
+			msg.DialogueText = &dialogue
+		}
+		messages[i] = msg
+	}
+	return messages
+}
+
 // ProjectToolResultImagesForComparison applies the policy without publishing
 // assets. Content-addressed references still match stored offload rows, so
 // report-only parse-diff runs can compare normalized content without writes.
@@ -688,6 +721,7 @@ func (db *DB) ProjectToolResultImagesForComparison(
 ) ([]Message, ToolImageStats) {
 	if policy == config.ToolResultImagesDrop {
 		messages = PublishUserImages(messages, "")
+		messages = stripUserMessageImages(messages)
 	}
 	if db.ArchiveContent().OmitsToolContent() {
 		if messages == nil {

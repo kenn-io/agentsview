@@ -172,6 +172,15 @@ func writeObject(assetsDir, destPath string, fill func(*os.File) error) error {
 // leading bytes sniff as a passive image type, and is stored under that
 // type's extension.
 func CopyAsset(srcPath, assetsDir string) (string, error) {
+	return copyAsset(srcPath, assetsDir, true)
+}
+
+// ExistingAsset returns a reference only if the complete asset already exists.
+func ExistingAsset(srcPath, assetsDir string) (string, error) {
+	return copyAsset(srcPath, assetsDir, false)
+}
+
+func copyAsset(srcPath, assetsDir string, write bool) (string, error) {
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return "", fmt.Errorf("reading asset: %w", err)
@@ -209,6 +218,10 @@ func CopyAsset(srcPath, assetsDir string) (string, error) {
 
 	if isCompleteObject(destPath, size, hash) {
 		return "asset://" + filename, nil
+	}
+
+	if !write {
+		return "", fmt.Errorf("asset is not retained")
 	}
 
 	// Re-read source for copy (we consumed it for hashing).

@@ -624,7 +624,7 @@ func TestStripPromptImagesAndUnusedAssets(t *testing.T) {
 	insertMessages(t, d, Message{SessionID: "selected", Role: "user", Content: content}, Message{SessionID: "other", Role: "user", Content: image(name("b"))}, Message{SessionID: "other", Ordinal: 1, Role: "assistant", ThinkingText: "asset://" + name("c"), ToolCalls: []ToolCall{{ResultContent: "screenshot " + image(name("e"))}}})
 	preview, err := d.PreviewStripToolImages(t.Context(), StripImagesFilter{Project: "alpha"})
 	require.NoError(t, err)
-	require.EqualValues(t, 3, preview.Payloads)
+	require.EqualValues(t, 4, preview.Payloads)
 	assert.FileExists(t, filepath.Join(dir, name("a")))
 	migrate, err := d.PreviewMigrateToolImages(t.Context(), StripImagesFilter{})
 	require.NoError(t, err)
@@ -636,10 +636,10 @@ func TestStripPromptImagesAndUnusedAssets(t *testing.T) {
 	require.Equal(t, content, before[0].Content)
 	report, err := d.StripToolImages(t.Context(), StripImagesFilter{Project: "alpha"})
 	require.NoError(t, err)
-	assert.EqualValues(t, 3, report.Payloads)
+	assert.EqualValues(t, 4, report.Payloads)
 	messages, err := d.GetAllMessages(t.Context(), "selected")
 	require.NoError(t, err)
-	want := "[image unavailable]\n[image unavailable]\n[image unavailable]\n\nhello\n\n" + image(name("c"))
+	want := "[image unavailable]\n[image unavailable]\n[image unavailable]\n\nhello\n\n[image unavailable]"
 	require.Equal(t, want, messages[0].Content)
 	assert.Equal(t, len(want), messages[0].ContentLength)
 	assert.NoFileExists(t, filepath.Join(dir, name("a")))
@@ -668,4 +668,25 @@ func TestStripCopiedPromptImagesWithoutToolContent(t *testing.T) {
 	messages, err := d.GetAllMessages(t.Context(), "copied")
 	require.NoError(t, err)
 	require.Equal(t, "[image unavailable]\n\nhello", messages[0].Content)
+}
+
+func TestStripMidMessagePromptImagePreviewBytes(t *testing.T) {
+	d := testDB(t)
+	d.SetToolResultImages(config.ToolResultImagesKeep)
+	insertSession(t, d, "mid", "project")
+	uri := "data:image/png;base64,aGVsbG8="
+	content := "See this:\n![image](" + uri + ")\n![image](asset://" + strings.Repeat("a", 64) + ".png)\nDone"
+	insertMessages(t, d, Message{SessionID: "mid", Role: "user", Content: content, ContentLength: len(content)})
+	preview, err := d.PreviewStripToolImages(t.Context(), StripImagesFilter{})
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, preview.Payloads)
+	assert.EqualValues(t, len(uri), preview.StoredBytes)
+	assert.EqualValues(t, 5, preview.DecodedBytes)
+	_, err = d.StripToolImages(t.Context(), StripImagesFilter{})
+	require.NoError(t, err)
+	messages, err := d.GetAllMessages(t.Context(), "mid")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "See this:\n[image unavailable]\n[image unavailable]\nDone", messages[0].Content)
+	assert.Equal(t, len(messages[0].Content), messages[0].ContentLength)
 }

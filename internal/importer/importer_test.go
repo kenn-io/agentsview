@@ -2691,3 +2691,29 @@ func TestChatGPTSyncDoesNotRestoreRecapOverFreshAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestImportChatGPTDropPromptImageOnReimport(t *testing.T) {
+	d := testDB(t)
+	d.SetToolResultImages(config.ToolResultImagesDrop)
+	dir := t.TempDir()
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	conv := strings.Replace(testChatGPTConv,
+		`"content":{"content_type":"text","parts":["Hello"]}`,
+		`"content":{"content_type":"multimodal_text","parts":["Hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_0000000000000000000000000000abcd"}]}`,
+		1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file_0000000000000000000000000000abcd.dat"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+	for i := range 2 {
+		stats, err := ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+		require.NoError(t, err)
+		assert.Zero(t, stats.Errors)
+		if i == 1 {
+			assert.Equal(t, 1, stats.Skipped)
+		}
+		messages, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
+		assert.NoDirExists(t, assetsDir)
+	}
+}

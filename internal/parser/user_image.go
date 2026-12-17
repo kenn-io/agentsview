@@ -122,39 +122,12 @@ func UserImageAssetReference(line string) string {
 	return ""
 }
 
-// DowngradeUserImageAssets replaces unavailable assets in the leading image
-// lines, leaving prompt text and inline data images intact.
-func DowngradeUserImageAssets(content string, unavailable func(ref string) bool) string {
-	text, lines := SplitUserImageLines(content)
-	if lines == "" {
-		return content
-	}
-	var out strings.Builder
-	for line := range strings.SplitSeq(lines, "\n") {
-		if out.Len() > 0 {
-			out.WriteByte('\n')
-		}
-		if ref := UserImageAssetReference(line); ref != "" && unavailable(ref) {
-			line = ImageUnavailable
-		}
-		out.WriteString(line)
-	}
-	if out.String() == lines {
-		return content
-	}
-	return PrependUserImageLines(text, out.String())
-}
-
-// StripUserImageLines removes retained images from the leading attachment paragraph.
-func StripUserImageLines(content string) (string, int) {
-	text, lines := SplitUserImageLines(content)
-	if lines == "" {
-		return content, 0
-	}
-	parts := strings.Split(lines, "\n")
+// rewriteUserImageLines replaces selected complete image lines without changing spacing.
+func rewriteUserImageLines(content string, replace func(string) bool) (string, int) {
+	parts := strings.Split(content, "\n")
 	count := 0
 	for i, line := range parts {
-		if line != ImageUnavailable {
+		if userImageLine.MatchString(line) && replace(line) {
 			parts[i] = ImageUnavailable
 			count++
 		}
@@ -162,5 +135,26 @@ func StripUserImageLines(content string) (string, int) {
 	if count == 0 {
 		return content, 0
 	}
-	return PrependUserImageLines(text, strings.Join(parts, "\n")), count
+	return strings.Join(parts, "\n"), count
+}
+
+// DowngradeUserImageAssets replaces unavailable assets in the leading image lines.
+func DowngradeUserImageAssets(content string, unavailable func(ref string) bool) string {
+	text, lines := SplitUserImageLines(content)
+	if lines == "" {
+		return content
+	}
+	rewritten, count := rewriteUserImageLines(lines, func(line string) bool {
+		ref := UserImageAssetReference(line)
+		return ref != "" && unavailable(ref)
+	})
+	if count == 0 {
+		return content
+	}
+	return PrependUserImageLines(text, rewritten)
+}
+
+// StripUserImageLines replaces image lines throughout a prompt.
+func StripUserImageLines(content string) (string, int) {
+	return rewriteUserImageLines(content, func(string) bool { return true })
 }

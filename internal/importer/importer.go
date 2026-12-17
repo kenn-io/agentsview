@@ -340,6 +340,7 @@ func bumpImportedSession(ctx context.Context, store db.Store, sessionID string) 
 type assetResolverAdapter struct {
 	index     AssetIndex
 	assetsDir string
+	drop      bool
 }
 
 func (a *assetResolverAdapter) Resolve(
@@ -351,6 +352,9 @@ func (a *assetResolverAdapter) Resolve(
 func (a *assetResolverAdapter) Copy(
 	srcPath string,
 ) (string, error) {
+	if a.drop {
+		return assets.ExistingAsset(srcPath, a.assetsDir)
+	}
 	return assets.CopyAsset(srcPath, a.assetsDir)
 }
 
@@ -380,6 +384,10 @@ func ImportChatGPTWithOptions(
 	resolver := &assetResolverAdapter{
 		index:     index,
 		assetsDir: assetsDir,
+	}
+
+	if localDB, ok := store.(*db.DB); ok {
+		resolver.drop = localDB.ToolResultImages() == config.ToolResultImagesDrop
 	}
 
 	provider, ok := parser.NewProvider(

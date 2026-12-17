@@ -2,8 +2,12 @@ package db
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
+
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -464,7 +468,7 @@ func (db *DB) stripImageSessions(
 		  AND ev.content IS NOT NULL
 		  AND ev.content <> ''))`
 	if prompts {
-		where = "(" + where + " OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user' AND (m.content LIKE '![image](asset://%' OR m.content LIKE '![image](data:image/%' OR m.content LIKE '[image unavailable]%')))"
+		where = "(" + where + " OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user' AND (m.content LIKE '%![image](asset://%' OR m.content LIKE '%![image](data:image/%' OR m.content LIKE '[image unavailable]%')))"
 	}
 	args := []any{}
 	if filter.Project != "" {
@@ -537,6 +541,19 @@ func (db *DB) toolImageStats(
 			}
 			_, count := parser.StripUserImageLines(content)
 			stats.Payloads += int64(count)
+			for line := range strings.SplitSeq(content, "\n") {
+				if _, count := parser.StripUserImageLines(line); count == 0 {
+					continue
+				}
+				if uri, ok := strings.CutPrefix(line, "![image](data:"); ok && strings.HasSuffix(uri, ")") {
+					uri = "data:" + strings.TrimSuffix(uri, ")")
+					_, decoded, stored, ok := decodeInlineImageURL(jsontext.Value(strconv.Quote(uri)))
+					if ok {
+						stats.StoredBytes += stored
+						stats.DecodedBytes += decoded
+					}
+				}
+			}
 		}
 		if err := rows.Err(); err != nil {
 			return ToolImageStats{}, err
