@@ -60,7 +60,7 @@ func TestVerifyAssets(t *testing.T) {
 			if location == "quoted-code" || location == "example-reference" {
 				assert.NoError(t, database.VerifyAssets(ctx, dir))
 			} else {
-				assert.ErrorContains(t, database.VerifyAssets(ctx, dir), "asset")
+				require.ErrorContains(t, database.VerifyAssets(ctx, dir), "asset")
 				require.NoError(t, os.WriteFile(path+".evicted", nil, 0o600))
 				assert.NoError(t, database.VerifyAssets(ctx, dir))
 				require.NoError(t, os.WriteFile(path, []byte("corrupt"), 0o600))
