@@ -1440,11 +1440,11 @@ func TestSharedVectorSetupAcceptsImplicitNomicRecipe(t *testing.T) {
 
 func TestSharedVectorSetupBuiltInModelPrefixes(t *testing.T) {
 	for _, tt := range []struct {
-		model, query, document string
-		dimensions             int
+		model, query, document              string
+		dimensions, maxChars, contextTokens int
 	}{
-		{embedlocal.Nemotron35Embed8BModel, "query: ", "passage: ", 4096},
-		{"nomic-ai/nomic-embed-text-v1.5-GGUF:F16", "search_query: ", "search_document: ", 768},
+		{embedlocal.Nemotron35Embed8BModel, "query: ", "passage: ", 4096, 8192, 0},
+		{"nomic-ai/nomic-embed-text-v1.5-GGUF:F16", "search_query: ", "search_document: ", 768, 4000, 2048},
 	} {
 		t.Run(tt.model, func(t *testing.T) {
 			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{}})
@@ -1453,8 +1453,8 @@ func TestSharedVectorSetupBuiltInModelPrefixes(t *testing.T) {
 			require.True(t, eligible)
 			assert.Equal(t, tt.query, got.Vector.Embeddings.QueryPrefix)
 			assert.Equal(t, tt.document, got.Vector.Embeddings.DocumentPrefix)
-			assert.Equal(t, 8192, got.Vector.Embeddings.MaxInputChars)
-			assert.Zero(t, got.Vector.Embeddings.ModelContextTokens)
+			assert.Equal(t, tt.maxChars, got.Vector.Embeddings.MaxInputChars)
+			assert.Equal(t, tt.contextTokens, got.Vector.Embeddings.ModelContextTokens)
 		})
 	}
 }

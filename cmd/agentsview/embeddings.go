@@ -95,8 +95,8 @@ func newEmbeddingsSwitchCommand() *cobra.Command {
 		Use:   "switch <endpoint>",
 		Short: "Switch the embedding server and rebuild the index",
 		Long: "Switch to one embedding server and rebuild the session index. Before saving, the command sends one sample query and checks the returned vector dimension. The same model keeps its recipe unless you pass --reset-recipe; a new model starts from its defaults. The command waits for Recall builds and rebuilds Recall when its embedding index is enabled.\n\n" +
-			"For nomic-embed-text, nomic-embed-text:latest, nomic-embed-text:v1.5, nomic-embed-text-v1.5, and nomic-ai/nomic-embed-text-v1.5, queries use \"search_query: \" and documents use \"search_document: \". A model change also caps input at 4000 characters and sets a 2048-token context.\n\n" +
-			"The built-in nomic-ai/nomic-embed-text-v1.5-GGUF:F16 and maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M models also use their documented query and document prefixes.\n\n" +
+			"For nomic-embed-text, nomic-embed-text:latest, nomic-embed-text:v1.5, nomic-embed-text-v1.5, nomic-ai/nomic-embed-text-v1.5, and nomic-ai/nomic-embed-text-v1.5-GGUF:F16, queries use \"search_query: \" and documents use \"search_document: \". A model change also caps input at 4000 characters and sets a 2048-token context.\n\n" +
+			"For maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M, queries use \"query: \" and documents use \"passage: \".\n\n" +
 			"For gemini-embedding-2 and gemini-embedding-2-preview, queries use \"task: search result | query: \" and documents use \"title: none | text: \".",
 		Example: "  agentsview index embeddings switch https://host/v1 --model embeddinggemma --dimension 768 --api-key-file ~/.config/agentsview/api-key\n" +
 			"  agentsview index embeddings switch http://127.0.0.1:8080 --api kit --model gemini-embedding-2 --dimension 3072 --reset-recipe",
