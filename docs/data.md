@@ -276,6 +276,8 @@ retry reuses matching files. There is no automatic cleanup of unreferenced
 assets. Both CLI image commands report
 sessions committed before a later failure.
 
+Set `assets_max_mb` in `config.toml` to limit stored images, then restart the daemon. The default, `0`, disables the limit. When image bytes exceed the limit, AgentsView permanently deletes the oldest files by their save time until usage is at most 90% of the limit. The daemon checks once a minute, so usage can exceed the limit between checks. Deleted images show `[image unavailable]`; their text remains. Empty markers left for deleted images do not count toward the limit and prevent a resync or an identical image from restoring them.
+
 Back up `assets/` alongside the database. A separate local serving host needs
 both. PostgreSQL and CockroachDB retain the references, though they cannot
 resolve local image assets. Normalized Markdown session exports carry the stored

@@ -772,6 +772,8 @@ SVG payloads stay inline. A separate serving host needs the matching
 otherwise follows the same transaction, revision, and publication sequence as
 `db strip --images`. Back up `{dataDir}/assets` together with the archive.
 
+The optional `assets_max_mb` limit counts image bytes and excludes empty eviction markers. When usage exceeds the limit, the daemon checks at most once a minute and permanently deletes files oldest by save time until usage is at most 90% of the limit. Markers prevent resync and identical later images from restoring them. The default `0` disables eviction.
+
 The daemon may retain recently served canonical image bytes in a bounded
 in-process cache for up to seven days from generation. Entries can leave sooner
 when the cache reaches its entry or byte limit, and process exit clears them.

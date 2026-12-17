@@ -935,7 +935,13 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 		return "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(body), nil
 	}
 	markdown := func(content string) (string, error) {
-		return projectMarkdownAssetImages(content, func(ref string) (string, error) { return resolve(ref, nil) })
+		content = parser.DowngradeUserImageAssets(content, func(ref string) bool { return assets.Evicted(dir, ref) })
+		return projectMarkdownAssetImages(content, func(ref string) (string, error) {
+			if assets.Evicted(dir, ref) {
+				return "", nil
+			}
+			return resolve(ref, nil)
+		})
 	}
 	tool := func(content string) (string, error) {
 		var out strings.Builder
@@ -964,6 +970,26 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 				if media != p.MediaType || (p.Version != nil && *p.Version != 1) {
 					resultErr = errors.New("invalid image asset media type")
 					return
+				}
+				if assets.Evicted(dir, p.ImageRef) {
+					var fields map[string]jsontext.Value
+					if err := json.Unmarshal(block, &fields); err != nil {
+						resultErr = err
+						return
+					}
+					for key := range fields {
+						n := strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", "")
+						if strings.EqualFold(n, "imageref") || strings.EqualFold(n, "text") {
+							delete(fields, key)
+						}
+					}
+					fields["text"] = jsontext.Value(`"[image unavailable]"`)
+					blocks[i], resultErr = json.Marshal(fields, json.Deterministic(true))
+					if resultErr != nil {
+						return
+					}
+					changed = true
+					continue
 				}
 				uri, err := resolve(p.ImageRef, &p.ByteSize)
 				if err != nil {

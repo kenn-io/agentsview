@@ -931,6 +931,11 @@ func runLocalSyncResult(
 		}
 	}
 	if !failed {
+		if appCfg.AssetsMaxMB > 0 {
+			if capErr := enforceAssetsCap(ctx, appCfg.DataDir, appCfg.AssetsMaxMB); capErr != nil {
+				return didResync, stats, errors.Join(err, capErr)
+			}
+		}
 		printDirectSyncResult(ctx, database, stats, started)
 	}
 	return didResync, stats, err

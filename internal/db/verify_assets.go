@@ -58,7 +58,7 @@ func (d *DB) VerifyAssets(ctx context.Context, directory string) error {
 				return fmt.Errorf("opening required assets: %w", err)
 			}
 		}
-		if !assets.IsCompleteObject(root, name, -1, want) {
+		if !assets.IsCompleteObject(root, name, -1, want) && !assets.Evicted(directory, ref) {
 			return fmt.Errorf("required asset %s is missing, corrupt, or has an unsupported file type", name)
 		}
 		seen[ref] = true

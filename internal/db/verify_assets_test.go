@@ -60,6 +60,10 @@ func TestVerifyAssets(t *testing.T) {
 				assert.NoError(t, database.VerifyAssets(ctx, dir))
 			} else {
 				assert.ErrorContains(t, database.VerifyAssets(ctx, dir), "asset")
+				require.NoError(t, os.WriteFile(path+".evicted", nil, 0o600))
+				assert.NoError(t, database.VerifyAssets(ctx, dir))
+				require.NoError(t, os.WriteFile(path, []byte("corrupt"), 0o600))
+				assert.ErrorContains(t, database.VerifyAssets(ctx, dir), "asset")
 			}
 		})
 	}
