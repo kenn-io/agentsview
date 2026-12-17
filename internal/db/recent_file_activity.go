@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // RecentFileActivityParams controls the cross-session file activity query.
@@ -148,6 +150,26 @@ func ScanRecentFileActivity(
 	return RecentFileActivityResult{Files: files, HasMore: hasMore}, nil
 }
 
+// SQLite LIKE folds only ASCII. Even an ASCII search can match a non-ASCII
+// variant when the fold cycle extends past the lowercase letter (K or ſ).
+func needsUnicodePathFold(r rune) bool {
+	return r >= utf8.RuneSelf || unicode.SimpleFold(unicode.ToLower(r)) >= utf8.RuneSelf
+}
+
+// foldFilePath maps each simple fold cycle to its smallest rune, which
+// agrees with SQLite's upper() on ASCII paths.
+func foldFilePath(path string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, path)
+}
+
 // BuildRecentFileActivityQuery renders normalized parameters with the backend-owned message join.
 func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, messageJoin string) string {
 	categoryClause := "tc.category IN ('Edit','Write')"
@@ -158,7 +180,13 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, m
 	if p.Project != "" {
 		projectClause = "AND s.project = " + b.Add(p.Project)
 	}
-	if p.Search != "" {
+	if b.dialect.name == "sqlite" && strings.ContainsFunc(p.Search, needsUnicodePathFold) {
+		// Keep ASCII paths in SQLite to avoid a Go callback per tool call.
+		searchClause = `AND instr(CASE
+      WHEN length(tc.file_path) = octet_length(tc.file_path) THEN upper(tc.file_path)
+      ELSE agentsview_fold_path(tc.file_path)
+    END, ` + b.Add(foldFilePath(p.Search)) + ") > 0"
+	} else if p.Search != "" {
 		searchClause = "AND " + strings.TrimSpace(b.ContainsPredicate("tc.file_path", p.Search))
 	}
 	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)

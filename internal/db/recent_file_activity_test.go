@@ -119,33 +119,39 @@ func TestRecentFileActivitySearchFilter(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	seedEdit(t, d, "proj", "s1", 1, 0, "internal/db/Recent.go", "2026-06-24T10:00:00Z")
-	seedEdit(t, d, "proj", "s2", 1, 0, "internal/server/handler.go", "2026-06-24T09:00:00Z")
+	for i, path := range []string{
+		"internal/db/Recent.go", "internal/server/handler.go",
+		"docs/café.md", "docs/cafe.md", "docs/κόσμος.md", "docs/Kelvin.md",
+		"été/report_12%.csv", "été/reporta12%.csv", "été/report_129.csv",
+		"docs/ſet.md", "docs/key.md",
+	} {
+		seedEdit(t, d, "proj", "s1", i, 0, path, "2026-06-24T10:00:00Z")
+	}
 
-	// Case-insensitive substring over the full path (matches "Recent").
-	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: "recent"})
-	require.NoError(t, err)
-	require.Len(t, res.Files, 1, "search matches path substring case-insensitively")
-	assert.Equal(t, "internal/db/Recent.go", res.Files[0].FilePath)
-
-	// Matches a directory segment, not just the basename.
-	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Search: "server/"})
-	require.NoError(t, err)
-	require.Len(t, res.Files, 1)
-	assert.Equal(t, "internal/server/handler.go", res.Files[0].FilePath)
-
-	// Underscores are literal, not LIKE wildcards (EscapeLikePattern): "a_b"
-	// must match only a_b.go, never axb.go.
-	seedEdit(t, d, "proj", "s3", 1, 0, "x/a_b.go", "2026-06-24T08:00:00Z")
-	seedEdit(t, d, "proj", "s4", 1, 0, "x/axb.go", "2026-06-24T07:00:00Z")
-	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Search: "a_b"})
-	require.NoError(t, err)
-	require.Len(t, res.Files, 1, "escaped underscore matches literally, not as a wildcard")
-	assert.Equal(t, "x/a_b.go", res.Files[0].FilePath)
+	for _, tc := range []struct{ search, want string }{
+		{"recent", "internal/db/Recent.go"},
+		{"server/", "internal/server/handler.go"},
+		{"café", "docs/café.md"},
+		{"CAFé", "docs/café.md"},
+		{"CAFÉ", "docs/café.md"},
+		{"ΚΌΣΜΟΣ", "docs/κόσμος.md"},
+		{"KELVIN", "docs/Kelvin.md"},
+		{"set", "docs/ſet.md"},
+		{"Key", "docs/key.md"},
+		{"report_12%", "été/report_12%.csv"},
+		{"ÉTÉ/report_12%", "été/report_12%.csv"},
+	} {
+		t.Run(tc.search, func(t *testing.T) {
+			res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: tc.search})
+			require.NoError(t, err)
+			require.Len(t, res.Files, 1)
+			assert.Equal(t, tc.want, res.Files[0].FilePath)
+		})
+	}
 
 	// Project and search compose.
 	seedEdit(t, d, "other", "s5", 1, 0, "internal/db/Recent.go", "2026-06-24T06:00:00Z")
-	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "proj", Search: "recent"})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "proj", Search: "recent"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project and search both apply")
 	assert.Equal(t, "proj", res.Files[0].Project)
