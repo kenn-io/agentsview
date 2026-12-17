@@ -2394,7 +2394,8 @@ agentsview export conversations changes --text-mode visible --machines --display
 agentsview export conversations changes --include-locality
 agentsview export conversations message SESSION_ID MESSAGE_ID \
   --database-id DATABASE_ID --revision REVISION
-agentsview export conversations session SESSION_ID --text-mode visible
+agentsview export conversations session SESSION_ID --text-mode visible --images
+agentsview export conversations image SHA256 > image.png
 ```
 
 `session` exports one complete session from a single archive snapshot as JSON
@@ -2409,6 +2410,7 @@ On `changes`, pass `--include-locality` to report whether each session is
 and `--display-names` to `changes` or `session` to include each session's
 originating machine ID and display name; see
 [Session context in visible exports](/docs/conversation-export/#session-context-in-visible-exports).
+Pass `--images` to `message` or `session` to list stored image metadata, and use `image SHA256` to retrieve its bytes; see [Images](/docs/conversation-export/#images).
 `message` and `session` mask detected secrets by default and mark redacted
 bodies with `redacted: true`; pass `--reveal` to return the stored text
 unchanged. Existing session summary and activity exports stay content-free.
