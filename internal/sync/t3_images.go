@@ -116,8 +116,7 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 					}
 					return strings.TrimRight(strings.Join(out, "\n"), "\n")
 				}
-				count := strings.Count(imageLines, "asset://")
-				if count > 0 && count >= len(images) && withoutPaths(msg.Content) == withoutPaths(text) {
+				if strings.Contains(imageLines, "asset://") && withoutPaths(msg.Content) == withoutPaths(text) {
 					msg.Content = prior[0].Content
 					images = nil
 					for _, path := range candidates {

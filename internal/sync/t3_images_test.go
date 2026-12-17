@@ -234,3 +234,41 @@ func TestT3PromptImagesResyncPartialAndIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestT3PromptImagesResyncPreservesSavedImageWhenOthersAppear(t *testing.T) {
+	const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
+	home := t.TempDir()
+	state := t3test.Write(t, home, t3test.Row{ThreadID: "thread", Driver: "claudeAgent", NativeID: id, Attachments: []string{"a", "b", "c"}})
+	dir := filepath.Join(filepath.Dir(state), "attachments")
+	require.NoError(t, os.Mkdir(dir, 0700))
+	png, err := base64.StdEncoding.DecodeString(testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 150, A: 255}))
+	require.NoError(t, err)
+	a := filepath.Join(dir, "a.png")
+	b := filepath.Join(dir, "b.png")
+	c := filepath.Join(dir, "c.png")
+	require.NoError(t, os.WriteFile(a, png, 0600))
+	line := func(path string) string { return `[Attached image "screenshot.png" is saved at: ` + path + `]` }
+	content := "Look\n\n" + line(a) + "\n" + line(b) + "\n" + line(c)
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.Mkdir(project, 0700))
+	body, err := json.Marshal(map[string]any{"type": "user", "uuid": "original", "timestamp": "2026-01-07T12:00:00Z", "message": map[string]any{"content": content}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), append(body, '\n'), 0600))
+	d := openTestDB(t)
+	d.SetAssetsDir(t.TempDir())
+	engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+	t.Cleanup(engine.Close)
+	engine.t3StatePath = state
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+	before := messageContents(t, d, id)
+	require.Len(t, before, 1)
+	require.Contains(t, before[0], "asset://")
+	require.Contains(t, before[0], line(b))
+	require.Contains(t, before[0], line(c))
+	require.NoError(t, os.Remove(a))
+	require.NoError(t, os.WriteFile(b, png, 0600))
+	require.NoError(t, os.WriteFile(c, png, 0600))
+	require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
+	assert.Equal(t, before, messageContents(t, d, id))
+}
