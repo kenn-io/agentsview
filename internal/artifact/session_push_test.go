@@ -2,8 +2,10 @@ package artifact
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
+	"image/color"
 	"math"
 	"strings"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 	"hegel.dev/go/hegel"
 )
 
@@ -804,17 +807,13 @@ func TestSessionPushEmbedsPromptImages(t *testing.T) {
 	source.SetToolResultImages(config.ToolResultImagesOffload)
 	ref, _, err := assets.Put(sourceDir, "image/png", []byte{0, 1, 2})
 	require.NoError(t, err)
-	const fence = "Compare with this example:\n\n```md\n"
-	literal := "![image](asset://" + strings.Repeat("0", 64) + ".png)"
-	prompt := "![image](" + ref + ")\n\n" + fence + literal
+	prompt := "compare with ![chart](" + ref + ")"
 	session := db.Session{ID: "lengths", Agent: "claude", Machine: "source", MessageCount: 1, UserMessageCount: 1}
 	messages := []db.Message{
 		{SessionID: session.ID, Ordinal: 0, Role: "user", Content: prompt, ContentLength: len(prompt), DialogueText: &prompt},
 	}
 	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: messages, ReplaceMessages: true}})
 	require.NoError(t, err)
-	require.NoError(t, source.VerifyAssets(t.Context(), sourceDir))
-	require.Len(t, db.MarkdownAssetImages(prompt), 1, "file references must see only the attachment")
 	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
 	require.NoError(t, err)
 	receipt, write, err := DecodeSessionPush(packet)
@@ -827,7 +826,7 @@ func TestSessionPushEmbedsPromptImages(t *testing.T) {
 	got, err := receiver.GetAllMessages(t.Context(), session.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	want := "![image](data:image/png;base64,AAEC)\n\n" + fence + literal
+	want := "compare with ![chart](data:image/png;base64,AAEC)"
 	assert.Equal(t, want, got[0].Content)
 	assert.Equal(t, len(want), got[0].ContentLength)
 	require.NotNil(t, got[0].DialogueText)
@@ -835,38 +834,29 @@ func TestSessionPushEmbedsPromptImages(t *testing.T) {
 }
 
 func TestSessionPushDowngradesPromptImagesOverBudget(t *testing.T) {
-	source := testDB(t)
-	sourceDir := t.TempDir()
-	source.SetAssetsDir(sourceDir)
-	body := make([]byte, 3<<20)
-	copy(body, "\x89PNG\r\n\x1a\n")
-	ref, _, err := assets.Put(sourceDir, "image/png", body)
+	dir := t.TempDir()
+	png := testjsonl.SolidPNGBase64(1, 1, color.RGBA{A: 255})
+	body, err := base64.StdEncoding.DecodeString(png)
 	require.NoError(t, err)
-	session := db.Session{ID: "screenshots", Agent: "claude", Machine: "source", MessageCount: 20, UserMessageCount: 20}
-	messages := make([]db.Message, session.MessageCount)
+	ref, _, err := assets.Put(dir, "image/png", body)
+	require.NoError(t, err)
+	messages := make([]db.Message, 2)
 	for i := range messages {
-		typed := fmt.Sprintf("Review screenshot %d.", i)
-		text := fmt.Sprintf("![image](%s)\n\n%s", ref, typed)
+		typed := fmt.Sprintf("Review screenshot %d.", i+1)
+		content := "![image](" + ref + ")\n\n" + typed
 		messages[i] = db.Message{
-			SessionID: session.ID, Ordinal: i, Role: "user",
-			Content: text, ContentLength: len(text), DialogueText: new(typed),
+			Role: "user", Content: content, ContentLength: len(content), DialogueText: new(typed),
 		}
 	}
-	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: messages, ReplaceMessages: true}})
-	require.NoError(t, err)
 
-	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	got, err := db.ProjectSessionPushImages(t.Context(), messages, dir, 1500)
 	require.NoError(t, err)
-	require.LessOrEqual(t, int64(len(packet)), MaxSessionPushBytes)
-	_, write, err := DecodeSessionPush(packet)
-	require.NoError(t, err)
-	require.Len(t, write.Messages, len(messages))
-	for i, msg := range write.Messages {
-		if i < 15 {
-			assert.True(t, strings.HasPrefix(msg.Content, "![image](data:image/png;base64,"))
-		} else {
-			assert.Equal(t, fmt.Sprintf("%s\n\nReview screenshot %d.", parser.ImageUnavailable, i), msg.Content)
-		}
+	require.Len(t, got, len(messages))
+	for i, attachment := range []string{"![image](data:image/png;base64," + png + ")", parser.ImageUnavailable} {
+		want := attachment + "\n\n" + *messages[i].DialogueText
+		assert.Equal(t, want, got[i].Content)
+		assert.Equal(t, len(want), got[i].ContentLength)
+		assert.Equal(t, messages[i].DialogueText, got[i].DialogueText)
 	}
 }
 

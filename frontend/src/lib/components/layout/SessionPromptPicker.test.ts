@@ -237,7 +237,7 @@ describe("SessionPromptPicker", () => {
 
   it("lists only typed prompts, by their first line", async () => {
     serve([
-      prompt(0, "Set up the repo\nwith details"),
+      prompt(0, "![image](data:image/gif;base64,R0lGODlh)\n\nSet up the repo\nwith details"),
       msg({ ordinal: 1, source_subtype: "tool_result", content: "output" }),
       msg({ ordinal: 2, content: "<bash-stdout>ok</bash-stdout>" }),
       prompt(3, "Ship it"),
@@ -245,17 +245,6 @@ describe("SessionPromptPicker", () => {
     await open();
 
     expect(labels()).toEqual(["Ship it", "Set up the repo"]);
-  });
-
-  it("uses the typed prompt after pasted images as its label", async () => {
-    serve([
-      prompt(
-        0,
-        "![image](data:image/gif;base64,R0lGODlh)\n[image unavailable]\n\nReview this screenshot.",
-      ),
-    ]);
-    await open();
-    expect(labels()).toEqual(["Review this screenshot."]);
   });
 
   it("matches every typed word anywhere in a prompt", async () => {

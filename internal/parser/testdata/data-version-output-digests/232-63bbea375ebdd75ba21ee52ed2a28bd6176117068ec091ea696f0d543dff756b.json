@@ -1,7 +1,7 @@
 {
   "version": 232,
   "bump": true,
-  "digest": "9b9b0b9a2f66138a138d47df7cae8e3d0dc176fe5a90c929a72787c10ada4a46",
+  "digest": "63bbea375ebdd75ba21ee52ed2a28bd6176117068ec091ea696f0d543dff756b",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -37,7 +37,7 @@
       "project/channel_messages.jsonl": "b9d2c762181d92d693a96864a106eed1229802c9cb1c3dc74b63653bfe4fc6bc",
       "project/channel_rewind.jsonl": "4706e5d79405464611fc79c58b0bff63b35209c3d470c051b65a33ec29daaf94",
       "project/cost_state.jsonl": "b5fbd38bbbf8e8d2941f62a8cca5ddf266198b6e8fe4ec810ffcd71e2ccc34d6",
-      "project/edcdb046-2ad0-4c69-8c2b-3b26490991ec.jsonl": "a1390f4dc4733c9dbb3563941ab02c6ec107ab13a3cdaf058bd142b44c072368",
+      "project/edcdb046-2ad0-4c69-8c2b-3b26490991ec.jsonl": "4c5488321ff077216715b959fb03cebe5e13054962a1e6f289270dbaad9f78c7",
       "project/harness_messages.jsonl": "fe45fd19f50b0be69c56217051102ba416037c7d59085c84306139931d4c94fa",
       "project/launched_fork.jsonl": "38b2c404175acd693c345c465174b4d1e896975b8118302f18fed2a380e6d332",
       "project/launched_run.jsonl": "0d31d028f6397f556f73d284584f184c93b4b6f65f6a8660666d592b842265f9",

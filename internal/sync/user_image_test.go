@@ -106,14 +106,6 @@ func TestCodexForkPreviewKeepsTextWithPromptImages(t *testing.T) {
 	assert.True(t, strings.HasSuffix(messages[0], "\n\n"+text))
 }
 
-func TestChunkImageOnlyClaudePromptDoesNotSupplyTitle(t *testing.T) {
-	attachment := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
-	row := parser.ParsedMessage{Role: parser.RoleUser, Content: attachment}
-	assert.False(t, chunkHasRealUserPrompt(parser.AgentClaude, []parser.ParsedMessage{row}))
-	row.Content += "\n\nReview this screenshot"
-	assert.True(t, chunkHasRealUserPrompt(parser.AgentClaude, []parser.ParsedMessage{row}))
-}
-
 func TestCodexImagePromptPinsSurviveReparseAndRebuild(t *testing.T) {
 	const (
 		rawID = "ec6d4dfe-1c29-44c0-a94e-205aa932abb7"

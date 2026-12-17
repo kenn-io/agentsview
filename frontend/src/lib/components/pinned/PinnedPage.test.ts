@@ -91,25 +91,21 @@ it("shows an unpin failure for the clicked card", async () => {
 it("hides attachment lines in previews and lets image-only pins expand", async () => {
   vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
   const image = "![image](data:image/gif;base64,R0lGODlh)";
-  const pin = {
-    id: 1,
-    session_id: "session-1",
-    message_id: 10,
-    ordinal: 0,
-    created_at: "2026-01-01T00:00:00Z",
-    role: "user",
-  };
   pins.pins = [
-    { ...pin, content: `${image}\n[image unavailable]\n\nReview this screenshot.` },
-    { ...pin, id: 2, message_id: 11, ordinal: 1, content: image },
+    {
+      id: 1,
+      session_id: "session-1",
+      message_id: 10,
+      ordinal: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      role: "user",
+      content: image,
+    },
   ];
   const component = mount(PinnedPage, { target: document.body });
   try {
     await tick();
-    const [prompt, imageOnly] = document.querySelectorAll(".pin-card");
-    expect(prompt?.querySelector(".pin-content-preview")?.textContent).toBe(
-      "Review this screenshot.",
-    );
+    const imageOnly = document.querySelector(".pin-card");
     expect(imageOnly?.querySelector(".pin-content-preview")?.textContent).toBe("");
     imageOnly!.querySelector<HTMLButtonElement>(".expand-btn")!.click();
     await tick();

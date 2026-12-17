@@ -5,7 +5,6 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,25 +15,37 @@ import (
 
 func TestClaudePromptImages(t *testing.T) {
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
-	blocks := `[{"type":"text","text":"Review this screenshot"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}]`
-	for _, tc := range []struct{ name, record string }{
-		{"normal", `"type":"user","message":{"content":` + blocks + `}`},
-		{"queued", `"type":"attachment","attachment":{"type":"queued_command","prompt":` + blocks + `}`},
+	image := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}`
+	const typed = "Review this screenshot"
+	blocks := `[{"type":"text","text":"` + typed + `"},` + image + `]`
+	for _, tc := range []struct {
+		name, record, text, title string
+	}{
+		{"normal", `"type":"user","message":{"content":` + blocks + `}`, typed, typed},
+		{"queued", `"type":"attachment","attachment":{"type":"queued_command","prompt":` + blocks + `}`, typed, typed},
+		{"image only", `"type":"user","message":{"content":[` + image + `]}`, "", "Follow-up prompt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "session.jsonl")
 			log := testjsonl.JoinJSONL(
-				`{"type":"user","timestamp":"2024-01-01T10:00:00Z","message":{"content":"First prompt"}}`,
-				`{"timestamp":"2024-01-01T10:00:01Z",`+tc.record+`}`,
+				`{"timestamp":"2024-01-01T10:00:00Z",`+tc.record+`}`,
+				`{"type":"user","timestamp":"2024-01-01T10:00:01Z","message":{"content":"Follow-up prompt"}}`,
 			)
 			require.NoError(t, os.WriteFile(path, []byte(log), 0o644))
 			results, err := parseClaudeSession(path, "project-a", "local")
 			require.NoError(t, err)
 			require.Len(t, results, 1)
 			require.Len(t, results[0].Messages, 2)
-			msg := results[0].Messages[1]
+			msg := results[0].Messages[0]
 			require.Len(t, msg.Images, 1)
-			assert.Equal(t, "![image]("+msg.Images[0].Reference+")\n\nReview this screenshot", msg.Content)
+			want := "![image](" + msg.Images[0].Reference + ")"
+			if tc.text != "" {
+				want += "\n\n" + tc.text
+			}
+			assert.Equal(t, want, msg.Content)
+			assert.Equal(t, new(tc.text), msg.DialogueText)
+			assert.Equal(t, 2, results[0].Session.UserMessageCount)
+			assert.Equal(t, tc.title, results[0].Session.FirstMessage)
 		})
 	}
 }
@@ -129,24 +140,6 @@ func promptPNGAtSize(t *testing.T, size int) string {
 	padded := make([]byte, size)
 	copy(padded, body)
 	return base64.StdEncoding.EncodeToString(padded)
-}
-
-func TestClaudeImageOnlyPrompt(t *testing.T) {
-	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	log := testjsonl.JoinJSONL(
-		`{"type":"user","uuid":"aaaa","timestamp":"2024-01-01T10:00:00Z","message":{"content":[{"type":"image","source":{"type":"base64","data":"`+png+`"}}]}}`,
-		`{"type":"user","uuid":"bbbb","parentUuid":"aaaa","timestamp":"2024-01-01T10:00:01Z","message":{"content":"The second prompt has text"}}`,
-	)
-	require.NoError(t, os.WriteFile(path, []byte(log), 0o644))
-	results, err := parseClaudeSession(path, "project-a", "local")
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	require.Len(t, results[0].Messages, 2)
-	require.Len(t, results[0].Messages[0].Images, 1)
-	assert.True(t, strings.HasPrefix(results[0].Messages[0].Content, "![image](asset://"))
-	assert.Equal(t, 2, results[0].Session.UserMessageCount)
-	assert.Equal(t, "The second prompt has text", results[0].Session.FirstMessage)
 }
 
 func TestCodexViewImageDoesNotCountAsUserPrompt(t *testing.T) {

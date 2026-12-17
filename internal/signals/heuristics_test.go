@@ -31,7 +31,7 @@ func TestAnalyzeHeuristics_PromptQuality(t *testing.T) {
 		{
 			name: "counts only short task-start prompts",
 			in: HeuristicInput{Messages: []HeuristicMessage{
-				{Role: "user", Content: "fix bug"},
+				{Role: "user", Content: "![image](data:image/gif;base64,R0lGODlh)\n\nfix bug"},
 				{Role: "user", Content: "add tests"},
 			}},
 			want: HeuristicSignals{
@@ -88,14 +88,6 @@ func TestAnalyzeHeuristics_PromptQuality(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
-}
-
-func TestAnalyzeHeuristics_ShortPromptWithPastedImage(t *testing.T) {
-	content := "![image](data:image/gif;base64,R0lGODlh)\n\nfix bug"
-	got := AnalyzeHeuristics(HeuristicInput{Messages: []HeuristicMessage{
-		{Role: "user", Content: content},
-	}})
-	assert.Equal(t, 1, got.ShortPromptCount)
 }
 
 func TestAnalyzeHeuristics_ShortStartsIgnoreRecentSteering(t *testing.T) {

@@ -146,7 +146,19 @@ func TestDowngradeImportedAssetReferencesKeepsInlineImages(t *testing.T) {
 		}},
 	}}}}
 
+	ref := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
+	const inline, prompt = "![image](data:image/gif;base64,R0lGODlh)", "Review this screenshot."
+	text := inline + "\n" + ref + "\n[image unavailable]\n\n" + prompt
+	messages = append(messages, db.Message{
+		Role: "user", Content: text, ContentLength: len(text), DialogueText: new(prompt),
+	})
+
 	downgradeImportedAssetReferences(messages)
+
+	want := inline + "\n[image unavailable]\n[image unavailable]\n\n" + prompt
+	assert.Equal(t, want, messages[1].Content)
+	assert.Equal(t, len(want), messages[1].ContentLength)
+	assert.Equal(t, new(prompt), messages[1].DialogueText)
 
 	call := messages[0].ToolCalls[0]
 	assert.Contains(t, call.ResultContent, "data:image/png;base64,AAEC")
@@ -154,32 +166,6 @@ func TestDowngradeImportedAssetReferencesKeepsInlineImages(t *testing.T) {
 	assert.NotContains(t, call.ResultContent, "asset://")
 	assert.Contains(t, call.ResultEvents[0].Content, "data:image/png;base64,AAEC")
 	assert.NotContains(t, call.ResultEvents[0].Content, "image_ref")
-}
-
-func TestArtifactImportDowngradesPromptImages(t *testing.T) {
-	database := testExportDB(t)
-	store := newTestArtifactStore(t)
-	m := importTestManifest("session")
-	ref := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
-	const inline, prompt = "![image](data:image/gif;base64,R0lGODlh)", "Review this screenshot."
-	text := inline + "\n" + ref + "\n[image unavailable]\n\n" + prompt
-	messages := []db.Message{{
-		Ordinal: 0, Role: "user", Content: text, ContentLength: len(text),
-		DialogueText: new(prompt),
-	}}
-	manifestHash := createImportTestClosure(t, store, &m, messages)
-	write, outcome, err := loadImportedSession(
-		t.Context(), database, store, contractOrigin,
-		contractOrigin+"~session", manifestHash,
-		productionArtifactLimits(),
-	)
-	require.NoError(t, err)
-	require.Equal(t, importClosureComplete, outcome)
-	require.Len(t, write.Messages, 1)
-	want := inline + "\n[image unavailable]\n[image unavailable]\n\n" + prompt
-	assert.Equal(t, want, write.Messages[0].Content)
-	assert.Equal(t, new(prompt), write.Messages[0].DialogueText)
-	assert.Equal(t, len(want), write.Messages[0].ContentLength)
 }
 
 func TestLoadImportedSessionCompleteClosure(t *testing.T) {

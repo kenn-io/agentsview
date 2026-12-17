@@ -2467,6 +2467,9 @@ func queuedCommandMessage(
 		SourceSubtype: subtype,
 		PromptSource:  q.promptSource,
 	}
+	if !q.images.empty() {
+		msg.DialogueText = new(q.prompt)
+	}
 	q.images.appendTo(&msg)
 	return msg
 }
