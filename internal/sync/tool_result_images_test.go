@@ -853,7 +853,7 @@ func TestClaudeToolResultImagesRetainedOffloadedAndIndexed(t *testing.T) {
 	}
 }
 
-func TestEvictedImagesStayMissingAfterFullResync(t *testing.T) {
+func TestEvictedImagesRestoreAfterFullResync(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "proj")
 	require.NoError(t, os.MkdirAll(project, 0o755))
@@ -881,13 +881,13 @@ func TestEvictedImagesStayMissingAfterFullResync(t *testing.T) {
 	require.NoError(t, os.Chtimes(newer, time.Unix(2, 0), time.Unix(2, 0)))
 	info, err := os.Stat(newer)
 	require.NoError(t, err)
-	_, err = assets.EvictOldest(t.Context(), dir, (info.Size()*10+8)/9)
+	_, err = assets.EvictOldest(t.Context(), dir, (info.Size()*10+8)/9, nil)
 	require.NoError(t, err)
 	assert.NoFileExists(t, old)
 	assert.FileExists(t, newer)
 	stats = engine.ResyncAll(t.Context(), nil)
 	require.Zero(t, stats.Failed)
-	assert.NoFileExists(t, old)
+	assert.FileExists(t, old)
 	assert.FileExists(t, newer)
 	var content string
 	require.NoError(t, database.Reader().QueryRowContext(t.Context(), `SELECT content FROM tool_result_events WHERE tool_use_id = ?`, "shot").Scan(&content))

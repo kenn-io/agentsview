@@ -39,24 +39,41 @@ func (m *Manager) Run(ctx context.Context) error {
 		identity.Fingerprint = m.Processor
 	}
 	cutoff := time.Now()
+	skipped := make(map[string]bool)
 	for {
-		pending, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize)
+		pending, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize+len(skipped))
 		if err != nil || len(pending) == 0 {
 			return err
 		}
+		processed := false
 		for _, hash := range pending {
+			if skipped[hash] {
+				continue
+			}
+			processed = true
 			if !time.Now().Before(deadline) {
 				return nil
 			}
 			if err := m.processImage(ctx, identity, hash); err != nil {
+				if errors.Is(err, errImageEvicted) {
+					skipped[hash] = true
+					continue
+				}
 				return err
 			}
+		}
+		if !processed {
+			return nil
 		}
 	}
 }
 
+var errImageEvicted = errors.New("image evicted")
+
 func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash string) error {
 	lastErr := errors.New("no retained source")
+	onlyEvicted := true
+	sawSource := false
 	for offset := 0; ; offset++ {
 		items, err := m.DB.ImageTextSources(ctx, hash, offset, 1)
 		if err != nil {
@@ -66,6 +83,7 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			break
 		}
 		item := items[0]
+		sawSource = true
 		body, err := db.ReadRetainedImage(ctx, item.Content, item.Index, m.DB.AssetsDir(), glmocr.MaxDocumentBytes)
 		if errors.Is(err, db.ErrImageTooLarge) {
 			log.Printf("image text: skipping %s: %v", hash, err)
@@ -73,6 +91,9 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 		}
 		sum := sha256.Sum256(body)
 		if err != nil || hex.EncodeToString(sum[:]) != hash {
+			if !errors.Is(err, db.ErrImageEvicted) {
+				onlyEvicted = false
+			}
 			if err == nil {
 				err = errors.New("content hash mismatch")
 			}
@@ -102,6 +123,9 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			parts = append(parts, unit.Text)
 		}
 		return m.DB.SaveImageText(ctx, hash, identity, strings.TrimSpace(strings.Join(parts, "\n")), false)
+	}
+	if sawSource && onlyEvicted {
+		return errImageEvicted
 	}
 	log.Printf("image text: no readable copy of %s (%v); retrying with backoff", hash, lastErr)
 	return m.DB.SaveImageText(ctx, hash, identity, "", true)

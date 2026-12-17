@@ -68,3 +68,55 @@ func TestVerifyAssets(t *testing.T) {
 		})
 	}
 }
+
+func TestAssetReferenceTimes(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	dir := t.TempDir()
+	old, _, err := assets.Put(dir, "image/png", []byte("old"))
+	require.NoError(t, err)
+	newer, _, err := assets.Put(dir, "image/png", []byte("new"))
+	require.NoError(t, err)
+	start := "2020-01-01T00:00:00Z"
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "times", Project: "demo", Agent: "test", StartedAt: &start}))
+	require.NoError(t, d.InsertMessages(ctx, []Message{
+		{SessionID: "times", Ordinal: 0, Role: "user", Content: "![image](" + old + ")"},
+		{SessionID: "times", Ordinal: 1, Role: "assistant", Timestamp: "2021-01-01T00:00:00Z", ToolCalls: []ToolCall{{ToolName: "Read", ResultContent: newer}}},
+	}))
+	times, err := d.AssetReferenceTimes(ctx)
+	require.NoError(t, err)
+	require.True(t, times[strings.TrimPrefix(old, "asset://")].Before(times[strings.TrimPrefix(newer, "asset://")]))
+	_, err = assets.EvictOldest(ctx, dir, 4, d.AssetReferenceTimes)
+	require.NoError(t, err)
+	require.True(t, assets.Evicted(dir, old))
+	require.False(t, assets.Evicted(dir, newer))
+	_, _, err = assets.Put(dir, "image/png", []byte("old"))
+	require.NoError(t, err)
+	require.False(t, assets.Evicted(dir, old))
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "times", Ordinal: 2, Role: "user", Timestamp: "2022-01-01T00:00:00Z", Content: "![image](" + old + ")"}}))
+	_, err = assets.EvictOldest(ctx, dir, 4, d.AssetReferenceTimes)
+	require.NoError(t, err)
+	require.True(t, assets.Evicted(dir, newer))
+	require.False(t, assets.Evicted(dir, old))
+}
+
+func TestAssetReferenceTimesAfterCopyFS(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	source := t.TempDir()
+	newer, _, err := assets.Put(source, "image/png", []byte("new"))
+	require.NoError(t, err)
+	older, _, err := assets.Put(source, "image/png", []byte("old"))
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "copy", Project: "demo", Agent: "test"}))
+	require.NoError(t, d.InsertMessages(ctx, []Message{
+		{SessionID: "copy", Ordinal: 0, Role: "user", Timestamp: "2020-01-01T00:00:00Z", Content: "![image](" + older + ")"},
+		{SessionID: "copy", Ordinal: 1, Role: "user", Timestamp: "2021-01-01T00:00:00Z", Content: "![image](" + newer + ")"},
+	}))
+	dest := t.TempDir()
+	require.NoError(t, os.CopyFS(dest, os.DirFS(source)))
+	_, err = assets.EvictOldest(ctx, dest, 4, d.AssetReferenceTimes)
+	require.NoError(t, err)
+	require.True(t, assets.Evicted(dest, older))
+	require.False(t, assets.Evicted(dest, newer))
+}

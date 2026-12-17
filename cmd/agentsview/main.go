@@ -649,7 +649,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if !database.ReadOnly() {
 		jobs = append(jobs, conversationPruneJob(database, idleTracker), launchParentJob(cfg.DataDir, database, emitter, idleTracker))
 		if cfg.AssetsMaxMB > 0 {
-			jobs = append(jobs, assetsCapJob(cfg.DataDir, cfg.AssetsMaxMB))
+			jobs = append(jobs, assetsCapJob(cfg.DataDir, cfg.AssetsMaxMB, database))
 		}
 		if engine != nil && ingestion != nil && !cfg.NoSync && !archiveOnly {
 			jobs = append(jobs,

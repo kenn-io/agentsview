@@ -165,6 +165,10 @@ func parseOffloadedImagePlaceholder(raw jsontext.Value) (offloadedImagePlacehold
 }
 
 func stripOffloadedImagePlaceholder(raw jsontext.Value) (jsontext.Value, bool) {
+	return rewriteOffloadedImagePlaceholder(raw, "")
+}
+
+func rewriteOffloadedImagePlaceholder(raw jsontext.Value, replacement string) (jsontext.Value, bool) {
 	placeholder, ok := parseOffloadedImagePlaceholder(raw)
 	if !ok {
 		return nil, false
@@ -180,9 +184,10 @@ func stripOffloadedImagePlaceholder(raw jsontext.Value) (jsontext.Value, bool) {
 			delete(fields, key)
 		}
 	}
-	textValue, err := json.Marshal(fmt.Sprintf(
-		"[Image: %s, %d bytes]", placeholder.MediaType, placeholder.ByteSize,
-	))
+	if replacement == "" {
+		replacement = fmt.Sprintf("[Image: %s, %d bytes]", placeholder.MediaType, placeholder.ByteSize)
+	}
+	textValue, err := json.Marshal(replacement)
 	if err != nil {
 		return nil, false
 	}
@@ -810,6 +815,9 @@ func retainedInlineFile(raw jsontext.Value, index int, body io.Writer) (Retained
 // ErrImageTooLarge identifies an image whose retained size exceeds the limit.
 var ErrImageTooLarge = errors.New("image exceeds size limit")
 
+// ErrImageEvicted identifies a retained asset removed by the storage cap.
+var ErrImageEvicted = errors.New("image evicted")
+
 // ReadRetainedImage reads the indexed retained image with a bounded byte limit.
 func ReadRetainedImage(ctx context.Context, content string, index int, assetsDir string, limit int64) ([]byte, error) {
 	var found jsontext.Value
@@ -846,6 +854,9 @@ func ReadRetainedImage(ctx context.Context, content string, index int, assetsDir
 	}
 	body := buf.Bytes()
 	if p, ok := parseOffloadedImagePlaceholder(found); ok {
+		if assets.Evicted(assetsDir, p.ImageRef) {
+			return nil, ErrImageEvicted
+		}
 		if p.ByteSize > limit {
 			return nil, fmt.Errorf("retained image %d exceeds %d bytes: %w", index, limit, ErrImageTooLarge)
 		}
@@ -935,7 +946,17 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 		return "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(body), nil
 	}
 	markdown := func(content string) (string, error) {
-		content = parser.DowngradeUserImageAssets(content, func(ref string) bool { return assets.Evicted(dir, ref) })
+		var refs []string
+		_ = walkMarkdownImages(nil, content, func(ref string) error {
+			if assets.Evicted(dir, ref) {
+				refs = append(refs, ref)
+			}
+			return nil
+		})
+		for _, ref := range refs {
+			// Destination offsets come from parsed images, so code examples stay intact.
+			content, _ = replaceEvictedMarkdownImage(content, ref)
+		}
 		return projectMarkdownAssetImages(content, func(ref string) (string, error) {
 			if assets.Evicted(dir, ref) {
 				return "", nil
@@ -972,20 +993,10 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 					return
 				}
 				if assets.Evicted(dir, p.ImageRef) {
-					var fields map[string]jsontext.Value
-					if err := json.Unmarshal(block, &fields); err != nil {
-						resultErr = err
-						return
-					}
-					for key := range fields {
-						n := strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", "")
-						if strings.EqualFold(n, "imageref") || strings.EqualFold(n, "text") {
-							delete(fields, key)
-						}
-					}
-					fields["text"] = jsontext.Value(`"[image unavailable]"`)
-					blocks[i], resultErr = json.Marshal(fields, json.Deterministic(true))
-					if resultErr != nil {
+					var ok bool
+					blocks[i], ok = rewriteOffloadedImagePlaceholder(block, "[image unavailable]")
+					if !ok {
+						resultErr = errors.New("invalid image placeholder")
 						return
 					}
 					changed = true

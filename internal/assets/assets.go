@@ -81,7 +81,7 @@ func Put(assetsDir, mediaType string, body []byte) (ref string, created bool, er
 	filename := strings.TrimPrefix(ref, "asset://")
 	destPath := filepath.Join(assetsDir, filename)
 
-	if Evicted(assetsDir, ref) || isCompleteObject(destPath, int64(len(body)), strings.TrimSuffix(filename, filepath.Ext(filename))) {
+	if isCompleteObject(destPath, int64(len(body)), strings.TrimSuffix(filename, filepath.Ext(filename))) {
 		return ref, false, nil
 	}
 
@@ -207,7 +207,7 @@ func CopyAsset(srcPath, assetsDir string) (string, error) {
 	filename := hash + ext // ext is already normalized to .jpg for .jpeg sources
 	destPath := filepath.Join(assetsDir, filename)
 
-	if Evicted(assetsDir, "asset://"+filename) || isCompleteObject(destPath, size, hash) {
+	if isCompleteObject(destPath, size, hash) {
 		return "asset://" + filename, nil
 	}
 

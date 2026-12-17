@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/assets"
 
@@ -134,9 +135,15 @@ func assetReferenceDigest(ref string) (string, string, bool) {
 }
 
 func assetImageDigest(ref string) (string, string, bool) {
-	digest, ext, valid := assetReferenceDigest(ref)
-	_, image := assets.MediaTypeForExt(ext)
-	return digest, ext, valid && digest == strings.ToLower(digest) && image
+	if !strings.HasPrefix(ref, "asset://") {
+		return "", "", false
+	}
+	name := strings.TrimPrefix(ref, "asset://")
+	if !assets.ImageName(name) {
+		return "", "", false
+	}
+	ext := filepath.Ext(name)
+	return strings.TrimSuffix(name, ext), ext, true
 }
 
 // MarkdownAssetImages excludes links and code examples by walking image nodes.
@@ -266,3 +273,73 @@ func (d *DB) removeUnreferencedAssets(ctx context.Context) error {
 }
 
 var assetMention = regexp.MustCompile(`asset://[a-f0-9]{64}\.(?:png|jpeg|jpg|webp|gif)`)
+
+// AssetReferenceTimes returns the newest message time mentioning each stored image.
+func (d *DB) AssetReferenceTimes(ctx context.Context) (map[string]time.Time, error) {
+	release, err := d.acquireBulkRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	rows, err := d.getReader().QueryContext(ctx, `
+ SELECT m.content || ' ' || m.thinking_text || ' ' || COALESCE(m.dialogue_text,''), COALESCE(NULLIF(m.timestamp,''),s.started_at,'')
+ FROM messages m JOIN sessions s ON s.id=m.session_id
+ WHERE instr(m.content,'asset://')>0 OR instr(m.thinking_text,'asset://')>0 OR instr(m.dialogue_text,'asset://')>0
+ UNION ALL
+ SELECT tc.result_content, COALESCE(NULLIF(m.timestamp,''),s.started_at,'')
+ FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=m.session_id
+ WHERE instr(tc.result_content,'asset://')>0
+ UNION ALL
+ SELECT e.content, COALESCE(NULLIF(m.timestamp,''),s.started_at,'')
+ FROM tool_result_events e JOIN sessions s ON s.id=e.session_id LEFT JOIN messages m ON m.session_id=e.session_id AND m.ordinal=e.tool_call_message_ordinal
+ WHERE instr(e.content,'asset://')>0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	times := make(map[string]time.Time)
+	for rows.Next() {
+		var content, timestamp string
+		if err := rows.Scan(&content, &timestamp); err != nil {
+			return nil, err
+		}
+		when, err := time.Parse(time.RFC3339Nano, timestamp)
+		if err != nil {
+			continue
+		}
+		for _, ref := range assetMention.FindAllString(content, -1) {
+			name := strings.TrimPrefix(ref, "asset://")
+			if old, ok := times[name]; !ok || when.After(old) {
+				times[name] = when
+			}
+		}
+	}
+	return times, rows.Err()
+}
+
+// replaceEvictedMarkdownImage rewrites one parsed image without touching code examples.
+func replaceEvictedMarkdownImage(content, ref string) (string, bool) {
+	start, end := -1, -1
+	_ = ast.Walk(parseAssetMarkdown(nil, content), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		image, ok := node.(*ast.Image)
+		if !ok || !entering || image.Destination.Value([]byte(content)) != ref || image.Destination.IsOwned() {
+			return ast.WalkContinue, nil
+		}
+		pos := image.Destination.Index()
+		prefix := content[:pos.Start]
+		i := strings.LastIndex(prefix, "![")
+		if i < 0 || !strings.HasSuffix(prefix, "](") {
+			return ast.WalkContinue, nil
+		}
+		j := pos.Stop
+		if j < len(content) && content[j] == ')' {
+			start, end = i, j+1
+			return ast.WalkStop, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	if start < 0 {
+		return content, false
+	}
+	return content[:start] + "[image unavailable]" + content[end:], true
+}

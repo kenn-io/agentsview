@@ -12,7 +12,8 @@ import (
 	"time"
 )
 
-func imageName(name string) bool {
+// ImageName reports whether name is a content-addressed image filename.
+func ImageName(name string) bool {
 	ext := filepath.Ext(name)
 	hash := strings.TrimSuffix(name, ext)
 	decoded, err := hex.DecodeString(hash)
@@ -22,7 +23,7 @@ func imageName(name string) bool {
 // Evicted reports whether a valid image is absent and has an eviction marker.
 func Evicted(dir, ref string) bool {
 	name := strings.TrimPrefix(ref, "asset://")
-	if !strings.HasPrefix(ref, "asset://") || !imageName(name) {
+	if !strings.HasPrefix(ref, "asset://") || !ImageName(name) {
 		return false
 	}
 	_, err := os.Lstat(filepath.Join(dir, name))
@@ -33,9 +34,9 @@ func Evicted(dir, ref string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// EvictOldest removes marked files and, when over the limit, the oldest images
+// EvictOldest removes, when over the limit, the oldest referenced images
 // until their total size is at most 90 percent of maxBytes.
-func EvictOldest(ctx context.Context, dir string, maxBytes int64) (int, error) {
+func EvictOldest(ctx context.Context, dir string, maxBytes int64, referenceTimes func(context.Context) (map[string]time.Time, error)) (int, error) {
 	if maxBytes <= 0 {
 		return 0, nil
 	}
@@ -59,7 +60,7 @@ func EvictOldest(ctx context.Context, dir string, maxBytes int64) (int, error) {
 			return removed, err
 		}
 		name := entry.Name()
-		if !imageName(name) {
+		if !ImageName(name) {
 			continue
 		}
 		info, err := entry.Info()
@@ -72,22 +73,22 @@ func EvictOldest(ctx context.Context, dir string, maxBytes int64) (int, error) {
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		marker, err := os.Lstat(filepath.Join(dir, name+".evicted"))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return removed, err
-		}
-		if err == nil && marker.Mode().IsRegular() {
-			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return removed, err
-			}
-			removed++
-			continue
-		}
 		images = append(images, image{name, info.Size(), info.ModTime()})
 		total += info.Size()
 	}
 	if total <= maxBytes {
 		return removed, nil
+	}
+	if referenceTimes != nil {
+		times, err := referenceTimes(ctx)
+		if err != nil {
+			return removed, err
+		}
+		for i := range images {
+			if when, ok := times[images[i].name]; ok {
+				images[i].modified = when
+			}
+		}
 	}
 	sort.Slice(images, func(i, j int) bool {
 		if images[i].modified.Equal(images[j].modified) {
@@ -95,10 +96,7 @@ func EvictOldest(ctx context.Context, dir string, maxBytes int64) (int, error) {
 		}
 		return images[i].modified.Before(images[j].modified)
 	})
-	target := maxBytes - maxBytes/10
-	if maxBytes%10 != 0 {
-		target--
-	}
+	target := maxBytes/10*9 + maxBytes%10*9/10
 	for _, img := range images {
 		if total <= target {
 			break

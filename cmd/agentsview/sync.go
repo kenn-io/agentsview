@@ -932,8 +932,8 @@ func runLocalSyncResult(
 	}
 	if !failed {
 		if appCfg.AssetsMaxMB > 0 {
-			if capErr := enforceAssetsCap(ctx, appCfg.DataDir, appCfg.AssetsMaxMB); capErr != nil {
-				return didResync, stats, errors.Join(err, capErr)
+			if capErr := enforceAssetsCap(ctx, appCfg.DataDir, appCfg.AssetsMaxMB, database); capErr != nil {
+				log.Printf("asset storage: %v", capErr)
 			}
 		}
 		printDirectSyncResult(ctx, database, stats, started)
@@ -952,10 +952,22 @@ func runLocalSyncWithRebuild(
 ) (didResync bool, err error) {
 	started := time.Now()
 	didResync, stats, err := coordinateLocalSync(
-		ctx, appCfg, database, full, progress, false, prepare, work,
+		ctx, appCfg, database, full, progress, false, prepare, func(forceFull, rebuilt bool) error {
+			if appCfg.AssetsMaxMB > 0 {
+				if capErr := enforceAssetsCap(ctx, appCfg.DataDir, appCfg.AssetsMaxMB, database); capErr != nil {
+					log.Printf("asset storage: %v", capErr)
+				}
+			}
+			return work(forceFull, rebuilt)
+		},
 	)
 	if err != nil {
 		return didResync, err
+	}
+	if appCfg.AssetsMaxMB > 0 {
+		if capErr := enforceAssetsCap(ctx, appCfg.DataDir, appCfg.AssetsMaxMB, database); capErr != nil {
+			log.Printf("asset storage: %v", capErr)
+		}
 	}
 	printDirectSyncResult(ctx, database, stats, started)
 	return didResync, nil
