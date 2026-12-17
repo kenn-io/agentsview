@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -300,7 +299,7 @@ func (db *DB) rewriteStoredToolResultRows(
 				return false, err
 			}
 			projected := stripUserMessageImages([]Message{update.message})[0]
-			if projected.Content != update.message.Content || (projected.DialogueText != nil && update.message.DialogueText != nil && *projected.DialogueText != *update.message.DialogueText) {
+			if projected.Content != update.message.Content || projected.DialogueText != update.message.DialogueText {
 				update.message = projected
 				prompts = append(prompts, update)
 			}
@@ -552,12 +551,8 @@ func (db *DB) toolImageStats(
 			stats.Payloads += int64(count)
 			_, lines := parser.SplitUserImageLines(content)
 			for line := range strings.SplitSeq(lines, "\n") {
-				if _, count := parser.StripUserImageLines(line); count == 0 {
-					continue
-				}
-				if uri, ok := strings.CutPrefix(line, "![image](data:"); ok && strings.HasSuffix(uri, ")") {
-					uri = "data:" + strings.TrimSuffix(uri, ")")
-					_, decoded, stored, ok := decodeInlineImageURL(jsontext.Value(strconv.Quote(uri)))
+				if uri, ok := strings.CutPrefix(line, "![image]("); ok && strings.HasPrefix(uri, "data:") {
+					_, decoded, stored, ok := decodeInlineImageURL(jsontext.Value(strconv.Quote(strings.TrimSuffix(uri, ")"))))
 					if ok {
 						stats.StoredBytes += stored
 						stats.DecodedBytes += decoded

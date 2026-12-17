@@ -231,7 +231,6 @@ func (d *DB) removeUnreferencedAssets(ctx context.Context) error {
 		return nil
 	}
 	rows, err := d.getReader().QueryContext(ctx, `
-
  SELECT content FROM messages WHERE instr(content, 'asset://') > 0
  UNION ALL SELECT thinking_text FROM messages WHERE instr(thinking_text, 'asset://') > 0
  UNION ALL SELECT dialogue_text FROM messages WHERE instr(dialogue_text, 'asset://') > 0
@@ -254,17 +253,11 @@ func (d *DB) removeUnreferencedAssets(ctx context.Context) error {
 		return err
 	}
 	root, err := os.OpenRoot(directory)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	for name := range candidates {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("removing unused asset %s: %w", name, err)
 		}
