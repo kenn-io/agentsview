@@ -241,11 +241,20 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 		messages++
 		var text, content, stored string
 		if !change.Deleted && (change.Digest != "" || (opts.Images && change.Gap != "archive_content_excluded")) {
-			if err := tx.QueryRowContext(ctx, `SELECT `+conversationBodyColumn(mode)+`, m.content FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
-			 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, change.MessageID).Scan(&content, &stored); err != nil {
+			columns := conversationBodyColumn(mode)
+			dest := []any{&content}
+			if opts.Images && mode != "stored" {
+				columns += ", m.content"
+				dest = append(dest, &stored)
+			}
+			if err := tx.QueryRowContext(ctx, `SELECT `+columns+` FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
+			 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, change.MessageID).Scan(dest...); err != nil {
 				return fmt.Errorf("reading message %s: %w", change.MessageID, err)
 			}
 			if opts.Images && change.Gap != "archive_content_excluded" {
+				if mode == "stored" {
+					stored = content
+				}
 				record.Images = conversationImages(ctx, db.assetsDir, stored)
 				if err := ctx.Err(); err != nil {
 					return err

@@ -467,14 +467,23 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	result.Offset, result.NextOffset = opts.Offset, opts.Offset
 	if result.Digest != "" || (opts.Images && result.Gap != "archive_content_excluded") {
 		var content, stored string
-		err := tx.QueryRowContext(ctx, `SELECT `+conversationBodyColumn(mode)+`, m.content FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
-		 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, opts.MessageID).Scan(&content, &stored)
+		columns := conversationBodyColumn(mode)
+		dest := []any{&content}
+		if opts.Images && mode != "stored" {
+			columns += ", m.content"
+			dest = append(dest, &stored)
+		}
+		err := tx.QueryRowContext(ctx, `SELECT `+columns+` FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
+		 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, opts.MessageID).Scan(dest...)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ConversationMessage{}, ErrConversationRevisionChanged
 		} else if err != nil {
 			return ConversationMessage{}, err
 		}
 		if opts.Images && result.Gap != "archive_content_excluded" {
+			if mode == "stored" {
+				stored = content
+			}
 			result.Images = conversationImages(ctx, db.assetsDir, stored)
 			if err := ctx.Err(); err != nil {
 				return ConversationMessage{}, err

@@ -70,10 +70,12 @@ func TestReadConversationImageRejectsInvalidAssets(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, jpeg, body)
 	assert.Equal(t, "image/jpeg", media)
-	for _, invalid := range []string{"../escape", strings.Repeat("A", 64), strings.Repeat("0", 64)} {
+	for _, invalid := range []string{"../escape", strings.Repeat("A", 64)} {
 		_, _, err := ReadConversationImage(ctx, dir, invalid)
-		require.Error(t, err)
+		require.ErrorContains(t, err, "invalid image reference")
 	}
+	_, _, err = ReadConversationImage(ctx, dir, strings.Repeat("0", 64))
+	require.ErrorIs(t, err, os.ErrNotExist)
 	corrupt := strings.Repeat("c", 64)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, corrupt+".png"), jpeg, 0o600))
 	_, _, err = ReadConversationImage(ctx, dir, corrupt)
@@ -90,7 +92,8 @@ func TestReadConversationImageRejectsInvalidAssets(t *testing.T) {
 	require.NoError(t, f.Truncate(assets.MaxImageBytes+1))
 	require.NoError(t, f.Close())
 	_, _, err = ReadConversationImage(ctx, dir, oversized)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "image asset exceeds")
+	assert.NotErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestConversationImagesVisiblePromptAttachments(t *testing.T) {
