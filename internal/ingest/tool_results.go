@@ -39,6 +39,9 @@ func PairToolResultsContext(
 	ctx context.Context, messages []db.Message, blocked map[string]bool,
 ) error {
 	calls := make(map[string]*db.ToolCall)
+	all := map[string][]*db.ToolCall{}
+	earlier := map[string][]*db.ToolCall{}
+	answered := map[*db.ToolCall]bool{}
 	for i := range messages {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -47,10 +50,19 @@ func PairToolResultsContext(
 			call := &messages[i].ToolCalls[j]
 			if call.ToolUseID != "" {
 				calls[call.ToolUseID] = call
+				if call.StartedAt != "" {
+					all[call.ToolUseID] = append(all[call.ToolUseID], call)
+				}
 			}
 		}
 	}
 	for _, message := range messages {
+		for j := range message.ToolCalls {
+			call := &message.ToolCalls[j]
+			if call.StartedAt != "" {
+				earlier[call.ToolUseID] = append(earlier[call.ToolUseID], call)
+			}
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -58,6 +70,34 @@ func PairToolResultsContext(
 			call, ok := calls[result.ToolUseID]
 			if !ok {
 				continue
+			}
+			if timed := all[result.ToolUseID]; len(timed) > 0 {
+				seen := earlier[result.ToolUseID]
+				waiting := []*db.ToolCall{}
+				for _, c := range seen {
+					if !answered[c] {
+						waiting = append(waiting, c)
+					}
+				}
+				switch {
+				case len(waiting) == 1:
+					call = waiting[0]
+				case len(seen) == 1:
+					call = seen[0]
+				case len(seen) == 0 && len(timed) == 1:
+					call = timed[0]
+				case len(seen) == 0:
+					for _, c := range timed {
+						c.PairingUnresolved = true
+					}
+					continue
+				default:
+					call = seen[len(seen)-1]
+					for _, c := range seen {
+						c.PairingUnresolved = true
+					}
+				}
+				answered[call] = true
 			}
 			needDecode := result.Source != "" || !blocked[call.Category]
 			var decoded string

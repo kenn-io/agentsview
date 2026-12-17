@@ -72,7 +72,7 @@ const artifactToolCallRawBytesSQL = `
 	length(CAST(COALESCE(result_content, '') AS BLOB)) +
 	length(CAST(COALESCE(subagent_session_id, '') AS BLOB)) +
 	length(CAST(COALESCE(file_path, '') AS BLOB)) +
-	length(CAST(COALESCE(repository_touches, '') AS BLOB))`
+	length(CAST(COALESCE(repository_touches, '') AS BLOB)) + length(CAST(COALESCE(started_at, '') AS BLOB)) + 1`
 
 const artifactResultEventRawBytesSQL = `
 	length(CAST(COALESCE(tool_use_id, '') AS BLOB)) +
@@ -254,7 +254,7 @@ func attachArtifactNestedCollectionsTx(
 		SELECT id, message_id, session_id, tool_name, category,
 			tool_use_id, input_json, skill_name,
 			result_content_length, result_content, subagent_session_id,
-			file_path, call_index, repository_touches
+			file_path, call_index, repository_touches, COALESCE(started_at, ''), pairing_unresolved
 		FROM tool_calls
 		WHERE session_id = ?
 		LIMIT ?`, sessionID, limits.SessionToolCalls+1)
@@ -276,7 +276,7 @@ func attachArtifactNestedCollectionsTx(
 			&row.call.ToolName, &row.call.Category,
 			&toolUseID, &inputJSON, &skillName,
 			&resultLen, &resultContent, &subagentSessionID,
-			&filePath, &callIndex, &touches,
+			&filePath, &callIndex, &touches, &row.call.StartedAt, &row.call.PairingUnresolved,
 		); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("scanning bounded artifact tool call: %w", err)

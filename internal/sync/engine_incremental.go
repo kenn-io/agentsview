@@ -240,6 +240,31 @@ func (e *Engine) tryProviderIncrementalAppend(
 			prefixNeeded = errors.Is(perr, parser.ErrIncrementalPrefixNotReserved)
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, perr
 		}
+		if !isCodexFormatAgent(file.Agent) && status != parser.IncrementalNeedsFullParse {
+			var ids []string
+			appended := map[string]int{}
+			for _, m := range outcome.Messages {
+				for _, c := range m.ToolCalls {
+					if c.ToolUseID != "" {
+						ids = append(ids, c.ToolUseID)
+						appended[c.ToolUseID]++
+					}
+				}
+			}
+			for _, link := range outcome.SubagentLinks {
+				ids = append(ids, link.ToolUseID)
+			}
+			counts, err := e.db.ToolUseIDCounts(ctx, inc.ID, ids)
+			if err != nil {
+				return nil, nil, nil, nil, time.Time{}, 0, nil, nil, err
+			}
+			for _, id := range ids {
+				if counts[id]+appended[id] > 1 {
+					return nil, nil, nil, nil, time.Time{}, 0, nil, nil, parser.IncrementalFullParse("reused tool call id")
+				}
+			}
+		}
+
 		switch status {
 		case parser.IncrementalNeedsFullParse:
 			if outcome.ForceReplace {

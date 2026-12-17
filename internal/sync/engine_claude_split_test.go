@@ -293,7 +293,7 @@ func snapshotSplitMessages(t *testing.T, database *db.DB, sessionID string) []sp
 	for _, m := range msgs {
 		var toolUses []string
 		for _, tc := range m.ToolCalls {
-			toolUses = append(toolUses, tc.ToolUseID+"|"+tc.ToolName)
+			toolUses = append(toolUses, fmt.Sprintf("%s|%s|%s|%t", tc.ToolUseID, tc.ToolName, tc.StartedAt, tc.PairingUnresolved))
 		}
 		out = append(out, splitMessageSnapshot{
 			Ordinal:          m.Ordinal,
@@ -674,4 +674,33 @@ func TestModelSourceClaudeEmptyTailEverySplit(t *testing.T) {
 			assert.Empty(t, msgs[1].ModelSource)
 		})
 	}
+}
+
+func TestClaudeIntervalReusedIDFallsBack(t *testing.T) {
+	t.Parallel()
+	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
+	path := filepath.Join(dir, "proj", "interval.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	lines := claudeParallelToolShape.lines
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:3], "\n")+"\n"), 0o644))
+	env.engine.SyncAll(t.Context(), nil)
+	counter.full.Store(0)
+	second := strings.ReplaceAll(lines[4], `"t2"`, `"t1"`)
+	second = strings.ReplaceAll(second, `"r1"`, `"a1"`)
+	second = strings.ReplaceAll(second, `"id":"m"`, `"id":"m2"`)
+	result := strings.ReplaceAll(lines[5], `"t2"`, `"t1"`)
+	appendClaudeSplitLines(t, path, second, result)
+	env.engine.SyncPaths([]string{path})
+	require.Positive(t, counter.full.Load())
+	msgs := fetchMessages(t, env.db, "interval")
+	var calls []db.ToolCall
+	for _, m := range msgs {
+		calls = append(calls, m.ToolCalls...)
+	}
+	require.Len(t, calls, 2)
+	require.True(t, calls[0].PairingUnresolved)
+	require.True(t, calls[1].PairingUnresolved)
+	require.Equal(t, "2024-01-01T10:00:01Z", calls[0].StartedAt)
+	require.Equal(t, "2024-01-01T10:00:03Z", calls[1].StartedAt)
 }

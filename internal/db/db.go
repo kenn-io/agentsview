@@ -814,7 +814,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (232: record per-message model provenance.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 232
+	dataVersion                         = 233
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -3090,6 +3090,8 @@ func legacySchemaColumnMigrations() []schemaColumnMigration {
 
 func schemaColumnMigrations() []schemaColumnMigration {
 	return []schemaColumnMigration{
+		{"tool_calls", "started_at", "ALTER TABLE tool_calls ADD COLUMN started_at TEXT"},
+		{"tool_calls", "pairing_unresolved", "ALTER TABLE tool_calls ADD COLUMN pairing_unresolved INTEGER NOT NULL DEFAULT 0"},
 		{"commit_trailers", "origin", "ALTER TABLE commit_trailers ADD COLUMN origin TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_polled_at", "ALTER TABLE cursor_usage_events ADD COLUMN account_polled_at TEXT NOT NULL DEFAULT ''"},

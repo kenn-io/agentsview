@@ -188,6 +188,11 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 		if err := validateSegmentToolCallIndexes(record.ToolCalls, true); err != nil {
 			return nil, fmt.Errorf("decoding message segment: %w", err)
 		}
+		for _, call := range record.ToolCalls {
+			if (call.StartedAt != "" || call.PairingUnresolved) && record.Version < messageSegmentFormatVersion {
+				return nil, fmt.Errorf("interval call requires segment v8")
+			}
+		}
 		if err := validateSegmentModelSource(record); err != nil {
 			return nil, err
 		}
@@ -452,8 +457,9 @@ func (m segmentMessage) dbMessage() db.Message {
 		msg.ToolCalls = make([]db.ToolCall, len(m.ToolCalls))
 		for i, call := range m.ToolCalls {
 			msg.ToolCalls[i] = db.ToolCall{
-				CallIndex:           call.CallIndex,
-				RepositoryTouches:   call.RepositoryTouches,
+				CallIndex:         call.CallIndex,
+				RepositoryTouches: call.RepositoryTouches,
+				StartedAt:         call.StartedAt, PairingUnresolved: call.PairingUnresolved,
 				ToolName:            call.ToolName,
 				Category:            call.Category,
 				ToolUseID:           call.ToolUseID,

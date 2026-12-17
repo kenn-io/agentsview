@@ -254,6 +254,7 @@ func ConvertToolCallsContext(
 			Category: call.Category, ToolUseID: call.ToolUseID,
 			InputJSON: call.InputJSON, Rendering: call.Rendering,
 			FilePath: filePath, CallIndex: i, SkillName: call.SkillName,
+			StartedAt: timeutil.Format(call.StartedAt), PairingUnresolved: call.PairingUnresolved,
 			SubagentSessionID: call.SubagentSessionID,
 			ResultEvents:      resultEvents,
 		}

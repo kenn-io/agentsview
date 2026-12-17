@@ -294,6 +294,10 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 					(f.Name == "PlanUsage" || f.Name == "SessionTotal") && v.Field(i).IsZero()) {
 				continue
 			}
+			// Empty interval evidence preserves historical content revisions.
+			if v.Type() == reflect.TypeFor[db.ToolCall]() && (f.Name == "StartedAt" || f.Name == "PairingUnresolved") && v.Field(i).IsZero() {
+				continue
+			}
 			// Unknown model provenance preserves revisions from before the field existed.
 			if v.Type() == reflect.TypeFor[db.Message]() && f.Name == "ModelSource" && v.Field(i).IsZero() {
 				continue

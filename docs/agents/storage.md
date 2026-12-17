@@ -2079,3 +2079,12 @@ advances the session's `sync_marker`, so the next incremental push sends it
 without changing the transcript revision. Global keyword search and substring
 and regex `tool_result` searches match this text in every backend, anchored to
 the message holding the tool call.
+
+### Tool call intervals
+
+`tool_calls.started_at` retains the call's own transcript timestamp for Claude,
+Pi-family and Codex calls other than `apply_patch`; other and legacy calls keep
+NULL. `pairing_unresolved` marks ambiguous reused IDs and is never cleared by
+result pairing. An interval requires a start and an earliest result event from
+`db.IntervalResultSources`, both with fractional seconds, in chronological
+order, and resolved pairing. Other event sources do not establish completion.

@@ -62,7 +62,8 @@ const (
 	messageSegmentPreDialogueVersion = 4
 	messageSegmentDialogueVersion    = 5
 	messageSegmentRepositoryVersion  = 6
-	messageSegmentFormatVersion      = 7
+	messageSegmentModelSourceVersion = 7
+	messageSegmentFormatVersion      = 8
 	messageSegmentMinDecodeVersion   = 1
 	metadataEventFormatVersion       = 1
 )
@@ -266,6 +267,8 @@ type segmentMessage struct {
 }
 
 type segmentToolCall struct {
+	StartedAt           string               `json:"started_at,omitempty"`
+	PairingUnresolved   bool                 `json:"pairing_unresolved,omitzero"`
 	CallIndex           int                  `json:"call_index"`
 	ToolName            string               `json:"tool_name"`
 	Category            string               `json:"category,omitempty"`
@@ -337,13 +340,16 @@ func ValidateRawSource(raw *RawSourceRef) error {
 func encodeSegment(msgs []db.Message) ([]byte, error) {
 	version := messageSegmentPreDialogueVersion
 	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return msg.ModelSource != "" }) {
-		version = messageSegmentFormatVersion
+		version = max(version, messageSegmentModelSourceVersion)
 	}
 	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return msg.DialogueText != nil }) {
 		version = max(version, messageSegmentDialogueVersion)
 	}
 	if slices.ContainsFunc(msgs, messageHasRepositoryTouch) {
 		version = max(version, messageSegmentRepositoryVersion)
+	}
+	if slices.ContainsFunc(msgs, messageHasIntervalCall) {
+		version = max(version, messageSegmentFormatVersion)
 	}
 	var buf bytes.Buffer
 	for _, msg := range msgs {
@@ -356,6 +362,10 @@ func encodeSegment(msgs []db.Message) ([]byte, error) {
 		buf.Write(data)
 	}
 	return buf.Bytes(), nil
+}
+
+func messageHasIntervalCall(msg db.Message) bool {
+	return slices.ContainsFunc(msg.ToolCalls, func(call db.ToolCall) bool { return call.StartedAt != "" || call.PairingUnresolved })
 }
 
 func messageHasRepositoryTouch(msg db.Message) bool {
@@ -436,7 +446,8 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		record.ToolCalls = make([]segmentToolCall, len(msg.ToolCalls))
 		for i, call := range msg.ToolCalls {
 			record.ToolCalls[i] = segmentToolCall{
-				RepositoryTouches:   call.RepositoryTouches,
+				RepositoryTouches: call.RepositoryTouches,
+				StartedAt:         call.StartedAt, PairingUnresolved: call.PairingUnresolved,
 				CallIndex:           max(i, call.CallIndex),
 				ToolName:            call.ToolName,
 				Category:            call.Category,

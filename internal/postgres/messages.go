@@ -666,7 +666,7 @@ func (s *Store) attachToolCallsBatch(
 			COALESCE(result_content, ''),
 			COALESCE(subagent_session_id, ''),
 			COALESCE(file_path, ''),
-			call_index, observed_outcome, observed_repeat, sequence_ending
+			call_index, observed_outcome, observed_repeat, sequence_ending, COALESCE(started_at, ''), pairing_unresolved
 		FROM tool_calls
 		WHERE session_id = $1
 			AND message_ordinal IN (%s)
@@ -690,7 +690,7 @@ func (s *Store) attachToolCallsBatch(
 			&tc.ToolUseID, &tc.InputJSON, &tc.SkillName,
 			&tc.ResultContentLength, &tc.ResultContent,
 			&tc.SubagentSessionID,
-			&tc.FilePath, &tc.CallIndex, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding,
+			&tc.FilePath, &tc.CallIndex, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding, &tc.StartedAt, &tc.PairingUnresolved,
 		); err != nil {
 			return fmt.Errorf(
 				"scanning tool_call: %w", err,

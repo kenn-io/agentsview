@@ -1138,6 +1138,15 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		}
 	}
 
+	if name != "apply_patch" {
+		toolCalls[0].StartedAt = ts
+	}
+	_, pending := b.toolCallName(callID)
+	_, overflow := b.overflowPendingCalls[callID]
+	for i := range toolCalls {
+		toolCalls[i].PairingUnresolved = callID != "" && (pending || overflow)
+	}
+
 	messageOrdinal := b.sink.AppendMessage(ParsedMessage{
 		CodexOrigin:     CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
 		Role:            RoleAssistant,

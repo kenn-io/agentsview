@@ -352,6 +352,16 @@ func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 	projectedKey, err := rawMessageKey(p.Messages[0])
 	require.NoError(t, err)
 	assert.Equal(t, key, projectedKey)
+	call.StartedAt = "2026-01-01T00:00:00.123Z"
+	interval, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.NotEqual(t, got, interval)
+	call.StartedAt = ""
+	call.PairingUnresolved = true
+	unresolved, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.NotEqual(t, got, unresolved)
+
 }
 
 func TestRawPayloadOmitsStartCwd(t *testing.T) {

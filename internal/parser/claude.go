@@ -62,6 +62,7 @@ const (
 // dagEntry holds metadata for a single JSONL entry participating
 // in the uuid/parentUuid DAG.
 type dagEntry struct {
+	callStarts map[string]time.Time
 	uuid       string
 	parentUuid string
 	entryType  string // "user" or "assistant"
@@ -1717,6 +1718,13 @@ func extractMessagesFrom(
 
 		content := gjson.Get(e.line, "message.content")
 		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
+		for k := range tcs {
+			start, ok := e.callStarts[tcs[k].ToolUseID]
+			if !ok {
+				start = e.timestamp
+			}
+			tcs[k].StartedAt = start
+		}
 		originalContent := text
 
 		// Convert command/skill invocation XML into readable
@@ -2526,6 +2534,7 @@ func mergeClaudeAssistantRunContext(
 	ctx context.Context, run []dagEntry,
 ) (dagEntry, error) {
 	base := run[len(run)-1]
+	base.callStarts = make(map[string]time.Time)
 	base.cwd = run[0].cwd
 	var merged []gjson.Result
 	// Once a snapshot in the run has stop_reason="end_turn" the
@@ -2542,6 +2551,15 @@ func mergeClaudeAssistantRunContext(
 			base.mixedModel = true
 		}
 		content := gjson.Get(e.line, "message.content")
+		content.ForEach(func(_, block gjson.Result) bool {
+			if block.Get("type").Str == "tool_use" {
+				id := block.Get("id").Str
+				if _, ok := base.callStarts[id]; !ok {
+					base.callStarts[id] = e.timestamp
+				}
+			}
+			return true
+		})
 		if !content.IsArray() {
 			continue
 		}
@@ -3226,6 +3244,13 @@ func extractMessagesContext(
 
 		content := gjson.Get(e.line, "message.content")
 		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
+		for k := range tcs {
+			start, ok := e.callStarts[tcs[k].ToolUseID]
+			if !ok {
+				start = e.timestamp
+			}
+			tcs[k].StartedAt = start
+		}
 		originalContent := text
 
 		// Convert command/skill invocation XML into readable

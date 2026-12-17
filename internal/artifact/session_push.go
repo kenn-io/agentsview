@@ -74,6 +74,8 @@ type sessionPushIdentityMessage struct {
 }
 
 type sessionPushIdentityToolCall struct {
+	StartedAt         string `json:"started_at,omitempty"`
+	PairingUnresolved bool   `json:"pairing_unresolved,omitzero"`
 	// CallIndex is omitted when it equals the call's list position so
 	// contiguous transcripts keep the v1 receipt hash unchanged.
 	CallIndex *int                       `json:"call_index,omitzero"`
@@ -103,7 +105,7 @@ func sessionPushIdentity(m segmentMessage) sessionPushIdentityMessage {
 	// The offload projection requires a nonempty path; this variant writes no files.
 	projected, _ := db.ProjectToolResultImagesWithoutWriting([]db.Message{message}, config.ToolResultImagesOffload, ".")
 	for i, call := range m.ToolCalls {
-		tool := sessionPushIdentityToolCall{Name: call.ToolName, ID: call.ToolUseID, Input: call.InputJSON, Result: projected[0].ToolCalls[i].ResultContent, Subagent: call.SubagentSessionID}
+		tool := sessionPushIdentityToolCall{StartedAt: call.StartedAt, PairingUnresolved: call.PairingUnresolved, Name: call.ToolName, ID: call.ToolUseID, Input: call.InputJSON, Result: projected[0].ToolCalls[i].ResultContent, Subagent: call.SubagentSessionID}
 		if call.CallIndex != i {
 			tool.CallIndex = new(call.CallIndex)
 		}

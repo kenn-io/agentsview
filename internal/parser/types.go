@@ -1792,6 +1792,8 @@ type ParsedSession struct {
 // ParsedToolCall holds a single tool invocation extracted from
 // a message.
 type ParsedToolCall struct {
+	StartedAt         time.Time
+	PairingUnresolved bool
 	ToolUseID         string // tool_use block id from session data
 	ToolName          string // raw name from session data
 	Category          string // normalized: Read, Edit, Write, Bash, etc.

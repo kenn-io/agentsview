@@ -43,6 +43,10 @@ func storedFields(v reflect.Value, root string) any {
 			if !field.IsExported() || field.Name == "FileMtime" || field.Name == "FileInode" || field.Name == "FileDevice" || field.Name == "FileHash" || field.Name == "RecordedProject" || field.Name == "ContentText" || field.Name == "PriorContent" {
 				continue
 			}
+			// Preserve earlier digests for calls with no interval evidence.
+			if v.Type() == reflect.TypeFor[db.ToolCall]() && ((field.Name == "StartedAt" && v.Field(i).IsZero()) || (field.Name == "PairingUnresolved" && !v.Field(i).Bool())) {
+				continue
+			}
 			// Unknown model provenance keeps the digests recorded before this field existed.
 			if field.Name == "ModelSource" && v.Field(i).Len() == 0 {
 				continue

@@ -418,6 +418,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     subagent_session_id TEXT,
     file_path  TEXT,
     call_index INTEGER,
+    started_at TEXT,
+    pairing_unresolved INTEGER NOT NULL DEFAULT 0,
     observed_outcome TEXT,
     observed_repeat TEXT,
     sequence_ending TEXT,

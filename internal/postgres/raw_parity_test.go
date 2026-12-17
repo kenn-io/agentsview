@@ -359,6 +359,8 @@ func TestCompareRawParityFullStructCoverage(t *testing.T) {
 		field    string
 		wantDiff string
 	}{
+		{"StartedAt", "tool_calls.started_at"},
+		{"PairingUnresolved", "tool_calls.pairing_unresolved"},
 		{"ObservedOutcome", "tool_calls.observed_outcome"},
 		{"ObservedRepeat", "tool_calls.observed_repeat"},
 		{"SequenceEnding", "tool_calls.sequence_ending"},

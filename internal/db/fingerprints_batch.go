@@ -496,7 +496,7 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 				COALESCE(tc.subagent_session_id, ''),
 				COALESCE(tc.result_content_length, 0),
 				COALESCE(tc.result_content, ''),
-				COALESCE(tc.file_path, ''), COALESCE(tc.observed_outcome, ''), COALESCE(tc.observed_repeat, ''), COALESCE(tc.sequence_ending, '')
+				COALESCE(tc.file_path, ''), COALESCE(tc.observed_outcome, ''), COALESCE(tc.observed_repeat, ''), COALESCE(tc.sequence_ending, ''), COALESCE(tc.started_at, ''), tc.pairing_unresolved
 			 FROM tool_calls tc
 			 JOIN messages m ON m.id = tc.message_id
 			 WHERE tc.session_id IN (`+ph+`)
@@ -517,7 +517,7 @@ func (db *DB) ToolCallFingerprints(ctx context.Context,
 				&sessionID, &r.MessageOrdinal, &callIndex, &r.ToolName, &r.Category,
 				&r.ToolUseID, &r.InputValue, &r.SkillName,
 				&r.SubagentSessionID, &r.ResultContentLength,
-				&r.ResultValue, &r.FilePathValue, &r.ObservedOutcome, &r.ObservedRepeat, &r.SequenceEnding,
+				&r.ResultValue, &r.FilePathValue, &r.ObservedOutcome, &r.ObservedRepeat, &r.SequenceEnding, &r.StartedAt, &r.PairingUnresolved,
 			); err != nil {
 				return err
 			}
@@ -775,6 +775,8 @@ func (r flagsFingerprintRow) appendTo(b *strings.Builder) {
 // InputValue, ResultValue, and FilePathValue hold text for persisted fingerprints
 // or hexadecimal SHA-256 digests for compact comparisons.
 type ToolCallFingerprintFields struct {
+	StartedAt           string
+	PairingUnresolved   bool
 	MessageOrdinal      int
 	CallIndex           int
 	ToolName            string
@@ -822,6 +824,9 @@ func AppendToolCallFingerprintFields(b *strings.Builder, r ToolCallFingerprintFi
 		len(r.ResultValue), r.ResultValue,
 		len(r.FilePathValue), r.FilePathValue,
 	)
+	if r.StartedAt != "" || r.PairingUnresolved {
+		fmt.Fprintf(b, "interval:%d:%s|%t;", len(r.StartedAt), r.StartedAt, r.PairingUnresolved)
+	}
 	fmt.Fprintf(b, "%d:%s|%d:%s|%d:%s;", len(r.ObservedOutcome), r.ObservedOutcome, len(r.ObservedRepeat), r.ObservedRepeat, len(r.SequenceEnding), r.SequenceEnding)
 }
 
@@ -931,6 +936,8 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 			SkillName: tc.SkillName, SubagentSessionID: tc.SubagentSessionID, ResultContentLength: tc.ResultContentLength,
 			ResultValue: DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents), FilePathValue: tc.FilePath,
 		}
+		call.StartedAt = tc.StartedAt
+		call.PairingUnresolved = tc.PairingUnresolved
 		if tc.ObservedOutcome != nil {
 			call.ObservedOutcome = *tc.ObservedOutcome
 		}

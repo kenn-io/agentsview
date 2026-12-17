@@ -4143,6 +4143,7 @@ func TestCodexDuplicateCallIDsAttachOutputsToLatestCall(t *testing.T) {
 	require.Len(t, msgs[1].ToolCalls, 1)
 	require.Len(t, msgs[2].ToolCalls, 1)
 	assert.Empty(t, msgs[1].ToolCalls[0].ResultEvents)
+	assert.True(t, msgs[2].ToolCalls[0].PairingUnresolved)
 	require.Len(t, msgs[2].ToolCalls[0].ResultEvents, 2)
 	assert.Equal(t, "first result", msgs[2].ToolCalls[0].ResultEvents[0].Content)
 	assert.Equal(t, "second result", msgs[2].ToolCalls[0].ResultEvents[1].Content)

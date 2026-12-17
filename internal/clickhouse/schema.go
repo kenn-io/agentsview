@@ -22,7 +22,8 @@ import (
 // movePricingMeta) and stores pricing times as timestamps (see
 // typePricingTimes). Version 13 records launcher-link provenance. Version 14
 // adds the fork source of a session. Version 15 adds message model provenance.
-const SchemaVersion = 15
+// Version 16 adds transcript call starts and pairing confidence.
+const SchemaVersion = 16
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -604,6 +605,8 @@ var mirrorTables = []tableSpec{
 			col("message_ordinal", tInt),
 			col("session_id", tString),
 			col("tool_name", tLowString),
+			col("started_at", tNullTime),
+			col("pairing_unresolved", tBool),
 			col("observed_outcome", tNullString),
 			col("observed_repeat", tNullString),
 			col("sequence_ending", tNullString),
