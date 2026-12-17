@@ -5098,6 +5098,13 @@ func TestGetAnalyticsSignalSessionsModelFilterKeepsParserUserEvidence(
 	assert.Equal(t, 0, *resp.Sessions[0].MessageOrdinal)
 }
 
+func TestNormalizeEvidenceTextStripsPromptImages(t *testing.T) {
+	attachments := "![image](data:image/gif;base64,R0lGODlh)\n[image unavailable]"
+	assert.Equal(t, "fix bug", normalizeEvidenceText(attachments+"\n\nFix  bug"))
+	assert.Empty(t, normalizeEvidenceText(attachments))
+	assert.Equal(t, "literal [image unavailable]", normalizeEvidenceText("Literal\n[image unavailable]"))
+}
+
 func TestParseEvidenceTimeAcceptsPostgresUTCFormat(t *testing.T) {
 	got, ok := parseEvidenceTime("2024-06-01T12:34:56.123456Z")
 	if !ok {

@@ -103,7 +103,7 @@ func codexPromptImages(payload gjson.Result) promptImages {
 	return images
 }
 
-// Keep this line format in sync with MessageContent.svelte.
+// Keep this line format in sync with splitUserImageLines in the frontend.
 var userImageLine = regexp.MustCompile(`^!\[image\]\((asset://[a-f0-9]{64}\.(?:png|jpg|jpeg|webp|gif)|data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)\)$`)
 
 // SplitUserImageLines separates the leading attachment paragraph from the

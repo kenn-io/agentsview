@@ -90,6 +90,14 @@ func TestAnalyzeHeuristics_PromptQuality(t *testing.T) {
 	}
 }
 
+func TestAnalyzeHeuristics_ShortPromptWithPastedImage(t *testing.T) {
+	content := "![image](data:image/gif;base64,R0lGODlh)\n\nfix bug"
+	got := AnalyzeHeuristics(HeuristicInput{Messages: []HeuristicMessage{
+		{Role: "user", Content: content},
+	}})
+	assert.Equal(t, 1, got.ShortPromptCount)
+}
+
 func TestAnalyzeHeuristics_ShortStartsIgnoreRecentSteering(t *testing.T) {
 	in := HeuristicInput{Messages: []HeuristicMessage{
 		{

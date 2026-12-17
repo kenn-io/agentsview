@@ -196,6 +196,20 @@ describe("MessageContent", () => {
     expect(placeholder.compareDocumentPosition(img[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it("renders one pasted image after find indexes the prompt", async () => {
+    const source = message({
+      role: "user",
+      content: "![image](data:image/gif;base64,R0lGODlh)\n\nReview this screenshot.",
+    });
+    expect(collectSearchBlocks(source).map((block) => block.text.trim())).toEqual([
+      "Review this screenshot.",
+    ]);
+
+    await render(source);
+    expect(document.querySelectorAll(".message-body img")).toHaveLength(1);
+    expect(document.querySelector(".tool-image img")).not.toBeNull();
+  });
+
   it("leaves a literal image example in an unclosed code fence", async () => {
     const example = `![image](asset://${"a".repeat(64)}.png)`;
     await render(message({ role: "user", content: "Example:\n\n```md\n" + example }));

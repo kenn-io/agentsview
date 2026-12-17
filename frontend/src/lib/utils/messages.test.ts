@@ -180,6 +180,15 @@ describe("normalizeMessagePreview", () => {
 });
 
 describe("previewMessage", () => {
+  it("drops leading attachments even when there is no typed text", () => {
+    expect(previewMessage("![image](data:image/gif;base64,R0lGODlh)\n[image unavailable]")).toEqual(
+      {
+        text: "",
+        isShell: false,
+      },
+    );
+  });
+
   it("returns empty text and isShell=false for nullish input", () => {
     expect(previewMessage(null)).toEqual({ text: "", isShell: false });
     expect(previewMessage(undefined)).toEqual({ text: "", isShell: false });

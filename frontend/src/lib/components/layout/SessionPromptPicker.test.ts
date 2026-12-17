@@ -247,6 +247,17 @@ describe("SessionPromptPicker", () => {
     expect(labels()).toEqual(["Ship it", "Set up the repo"]);
   });
 
+  it("uses the typed prompt after pasted images as its label", async () => {
+    serve([
+      prompt(
+        0,
+        "![image](data:image/gif;base64,R0lGODlh)\n[image unavailable]\n\nReview this screenshot.",
+      ),
+    ]);
+    await open();
+    expect(labels()).toEqual(["Review this screenshot."]);
+  });
+
   it("matches every typed word anywhere in a prompt", async () => {
     serve([
       prompt(0, "Look at the handler\nthe cache key ignores rounding"),

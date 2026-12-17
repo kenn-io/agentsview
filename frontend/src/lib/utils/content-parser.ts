@@ -6,6 +6,7 @@ import { bashCommandText } from "./tool-params.js";
 import {
   isHookSuccessMessage,
   isSkillInvocationMessage,
+  splitUserImageLines,
   systemBoundarySubtype,
 } from "./messages.js";
 
@@ -588,14 +589,15 @@ export function parseContent(
   return segments;
 }
 
-/** Parses a stored message, folding harness envelopes only in user turns. */
+/** Parses a stored message, separating attachments and folding harness envelopes in user turns. */
 export function parseMessageContent(msg: Message): ContentSegment[] {
+  const isUser = msg.role === "user";
   return parseContent(
-    msg.content,
+    isUser ? splitUserImageLines(msg.content).text : msg.content,
     msg.has_tool_use,
     msg.id,
     msg.content_length,
-    msg.role === "user",
+    isUser,
   );
 }
 
