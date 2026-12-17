@@ -179,7 +179,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	var nameProjectDates strings.Builder
 	var projectDates strings.Builder
 	for _, pred := range dateBuilder.SessionDateRangePredicates(
-		f.DateFrom, f.DateTo, "", func(col string) string { return "s." + col },
+		f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col },
 	) {
 		projectDates.WriteString(" AND " + pred)
 		nameProjectDates.WriteString(" AND " + pred)

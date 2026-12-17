@@ -186,6 +186,7 @@
   "command_palette_relevance": "Relevancia",
   "command_palette_recency": "Recientes",
   "command_palette_searching": "Buscando...",
+  "command_palette_local_date_unsupported": "Este servidor filtra las fechas en UTC. Actualízalo para filtrar por tus días locales.",
   "command_palette_no_results": "Sin resultados",
   "command_palette_no_results_hint": "Ajusta la búsqueda o borra los filtros.",
   "command_palette_copy_session_id": "Copiar el ID de la sesión",

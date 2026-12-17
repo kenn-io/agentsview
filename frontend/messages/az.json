@@ -186,6 +186,7 @@
   "command_palette_relevance": "Uyğunluq",
   "command_palette_recency": "Yenilik",
   "command_palette_searching": "Axtarılır...",
+  "command_palette_local_date_unsupported": "Bu server tarixləri UTC üzrə süzür. Yerli günlər üzrə süzmək üçün serveri yeniləyin.",
   "command_palette_no_results": "Nəticə yoxdur",
   "command_palette_no_results_hint": "Axtarışı dəyişin və ya filtrləri təmizləyin.",
   "command_palette_copy_session_id": "Sessiya ID-sini kopyala",

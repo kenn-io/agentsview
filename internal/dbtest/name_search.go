@@ -72,6 +72,9 @@ func AssertNameSearch(t *testing.T, store db.Store) {
 		{"project and dates", db.SearchFilter{
 			Project: NameSearchProject, DateFrom: "2026-03-02", DateTo: "2026-03-05",
 		}, []row{content, title}},
+		{"local day", db.SearchFilter{
+			DateFrom: "2026-03-03", DateTo: "2026-03-03", Timezone: "Pacific/Auckland",
+		}, []row{title}},
 		{"recency", db.SearchFilter{Sort: "recency"}, []row{content, title, first}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1908,18 +1908,22 @@ func TestSearch_DateRange(t *testing.T) {
 		insertMessages(t, store, userMsg(f.id, 0, "datefilter message"))
 	}
 	for _, tc := range []struct {
-		name, from, to string
-		want           []string
+		name, from, to, timezone string
+		want                     []string
 	}{
-		{"omitted", "", "", []string{"early", "boundary", "late", "spanning"}},
-		{"lower only", "2024-06-02", "", []string{"boundary", "late", "spanning"}},
-		{"upper only", "", "2024-06-02", []string{"early", "boundary", "spanning"}},
-		{"same day", "2024-06-02", "2024-06-02", []string{"boundary", "spanning"}},
-		{"no matches", "2024-06-04", "2024-06-04", []string{}},
+		{"omitted", "", "", "", []string{"early", "boundary", "late", "spanning"}},
+		{"lower only", "2024-06-02", "", "", []string{"boundary", "late", "spanning"}},
+		{"upper only", "", "2024-06-02", "", []string{"early", "boundary", "spanning"}},
+		{"same day", "2024-06-02", "2024-06-02", "", []string{"boundary", "spanning"}},
+		{"local day", "2024-06-02", "2024-06-02", "America/Los_Angeles", []string{"boundary", "late", "spanning"}},
+		{"no matches", "2024-06-04", "2024-06-04", "", []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, query := range []string{"message", "name"} {
-				filter := SearchFilter{Query: query, Project: "project-a", DateFrom: tc.from, DateTo: tc.to, Limit: 1}
+				filter := SearchFilter{
+					Query: query, Project: "project-a", Limit: 1,
+					DateFrom: tc.from, DateTo: tc.to, Timezone: tc.timezone,
+				}
 				var ids []string
 				for range len(fixtures) + 1 {
 					out, err := store.Search(t.Context(), filter)
