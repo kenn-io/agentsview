@@ -13125,6 +13125,20 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
+	if candidate.Parsed.Session.Agent == parser.AgentFx && filepath.Base(candidate.Parsed.Session.File.Path) == "log.jsonl" {
+		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		for _, event := range events {
+			if strings.HasSuffix(event.DedupKey, "|v2") || slices.ContainsFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }) {
+				continue
+			}
+			prepared.UsageEvents = append(prepared.UsageEvents, event)
+			prepared.Session.TotalOutputTokens += event.OutputTokens
+			prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
+		}
+	}
 	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
 		if err := e.keepGrokUsage(ctx, &prepared.PreparedSession, *missing); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
@@ -13346,6 +13360,17 @@ func (e *Engine) reconcileProviderHistoryContext(
 		}
 	} else {
 		switch agent {
+		case parser.AgentFx:
+			if filepath.Base(candidate.Parsed.Session.File.Path) != "events.jsonl" {
+				break
+			}
+			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil && stored.FilePath != nil && filepath.Base(*stored.FilePath) == "log.jsonl" && filepath.Base(filepath.Dir(filepath.Dir(*stored.FilePath))) == "v2" {
+				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
 		case parser.AgentCodeBuddy:
 			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {

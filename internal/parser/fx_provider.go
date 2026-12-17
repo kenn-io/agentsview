@@ -39,26 +39,46 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 	caps.Source.ForceReplaceOnParse = CapabilitySupported
 	caps.Sync.FingerprintHashRequiredForFreshness = true
 	return fxProviderFactory{NewSourceSetFactory(def, caps, func(cfg ProviderConfig) SourceSet {
-		return NewDirectoryJSONLSourceSet(AgentFx, cfg.Roots,
+		return NewJSONLSourceSet(AgentFx, cfg.Roots,
+			WithRecursive(),
 			WithDescendPath(func(root, path string) bool {
-				return filepath.Dir(path) == filepath.Clean(root) && fxSessionIDValid(filepath.Base(path))
+				return (filepath.Dir(path) == filepath.Clean(root) && (filepath.Base(path) == "v2" || fxSessionIDValid(filepath.Base(path)))) ||
+					(filepath.Dir(path) == filepath.Join(root, "v2") && fxSessionIDValid(filepath.Base(path)))
 			}),
-			WithIncludePath(func(_, path string) bool {
-				return filepath.Base(path) == "events.jsonl"
+			WithIncludePath(func(root, path string) bool {
+				if filepath.Dir(filepath.Dir(path)) == filepath.Join(root, "v2") {
+					return fxSessionIDValid(filepath.Base(filepath.Dir(path))) && filepath.Base(path) == "log.jsonl"
+				}
+				if filepath.Dir(filepath.Dir(path)) != filepath.Clean(root) || !fxSessionIDValid(filepath.Base(filepath.Dir(path))) || filepath.Base(path) != "events.jsonl" {
+					return false
+				}
+				_, err := os.Stat(filepath.Join(root, "v2", filepath.Base(filepath.Dir(path)), "log.jsonl"))
+				return os.IsNotExist(err)
 			}),
 			WithLookupIDValid(fxSessionIDValid),
+			WithRawSessionIDSourceFiles(fxSourceFiles),
 			WithSessionIDFromPath(func(_, path string) string { return filepath.Base(filepath.Dir(path)) }),
 			WithProjectHint(func(_, _ string) string { return "" }),
 			WithCompanionFiles(fxCompanionFiles),
 			WithOptionalCompanion(func(path string) bool {
-				return filepath.Base(path) == "usage-v2.json" || filepath.Base(path) == "tool-results"
-			}, "tool-results"),
+				return filepath.Base(path) == "usage-v2.json" || filepath.Base(path) == "tool-results" || filepath.Base(path) == "blobs"
+			}, "tool-results", "blobs"),
 			WithCompanionTranscript(fxCompanionTranscript),
 			WithParseFile(fxParseFile),
 			WithForceReplace(),
 			WithContentHashing(),
 		)
 	})}
+}
+
+// fxSourceFiles lists the two files an ID can name, v2 first, so lookup never
+// walks other sessions.
+func fxSourceFiles(roots []string, id string) []string {
+	var paths []string
+	for _, root := range roots {
+		paths = append(paths, filepath.Join(root, "v2", id, "log.jsonl"), filepath.Join(root, id, "events.jsonl"))
+	}
+	return paths
 }
 
 type fxProviderFactory struct {
@@ -74,7 +94,7 @@ type fxSessionProvider struct {
 }
 
 func (p *fxSessionProvider) ParseSourceSize(ctx context.Context, source SourceRef) (int64, error) {
-	path, ok, err := p.sources.(DirectoryJSONLSourceSet).pathFromSource(ctx, source)
+	path, ok, err := p.sources.(JSONLSourceSet).pathFromSource(ctx, source)
 	if err != nil {
 		return 0, err
 	}
@@ -86,6 +106,9 @@ func (p *fxSessionProvider) ParseSourceSize(ctx context.Context, source SourceRe
 		return 0, err
 	}
 	size := info.Size()
+	if filepath.Base(path) == "log.jsonl" {
+		return fxV2SourceSize(ctx, path, size)
+	}
 	for _, companion := range fxCompanionFiles(path) {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -133,19 +156,34 @@ func (p *fxSessionProvider) ParseSourceSize(ctx context.Context, source SourceRe
 }
 
 func fxCompanionFiles(path string) []string {
+	if filepath.Base(path) == "log.jsonl" {
+		dir := filepath.Dir(path)
+		return []string{filepath.Join(dir, "blobs"), filepath.Join(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir), "usage-v2.json")}
+	}
 	dir := filepath.Dir(path)
 	return []string{filepath.Join(dir, "session.json"), filepath.Join(dir, "usage-v2.json"), filepath.Join(dir, "subagent", "owner.json"), filepath.Join(dir, "tool-results")}
 }
 
 func fxCompanionTranscript(path string) (string, bool) {
 	dir := filepath.Dir(path)
+	if filepath.Base(dir) == "blobs" {
+		return filepath.Join(filepath.Dir(dir), "log.jsonl"), true
+	}
 	if filepath.Base(dir) == "tool-results" {
 		return filepath.Join(filepath.Dir(dir), "events.jsonl"), true
 	}
 	switch filepath.Base(path) {
+	case "blobs":
+		return filepath.Join(dir, "log.jsonl"), true
+	case "usage-v2.json":
+		v2 := filepath.Join(filepath.Dir(dir), "v2", filepath.Base(dir), "log.jsonl")
+		if _, err := os.Stat(v2); err == nil {
+			return v2, true
+		}
+		return filepath.Join(dir, "events.jsonl"), true
 	case "tool-results":
 		return filepath.Join(dir, "events.jsonl"), true
-	case "session.json", "usage-v2.json":
+	case "session.json":
 		return filepath.Join(dir, "events.jsonl"), true
 	case "owner.json":
 		if filepath.Base(dir) == "subagent" {
@@ -156,7 +194,11 @@ func fxCompanionTranscript(path string) (string, bool) {
 }
 
 func fxParseFile(ctx context.Context, path string, req ParseRequest) ([]ParseResult, []string, error) {
-	session, messages, err := parseFxSession(ctx, path, req.Machine)
+	parse := parseFxSession
+	if filepath.Base(path) == "log.jsonl" {
+		parse = parseFxV2Session
+	}
+	session, messages, err := parse(ctx, path, req.Machine)
 	if err != nil || session == nil {
 		return nil, nil, err
 	}

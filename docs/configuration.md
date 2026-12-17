@@ -876,7 +876,7 @@ keeps the default directories.
 | OpenHands CLI         | `~/.openhands/conversations/`                                                                                                                                    | Per-conversation `base_state.json` + `events/*.json`                                                                                                          |
 | Omnigent              | `~/.omnigent/`                                                                                                                                                   | SQLite `chat.db`, one session per conversation                                                                                                                |
 | Pi                    | `~/.pi/agent/sessions/`                                                                                                                                          | JSONL per session                                                                                                                                             |
-| fx                    | `~/.fx/sessions/`                                                                                                                                                | Schema 4 session folders with `events.jsonl`, `session.json`, and optional `usage-v2.json` (older fx)                                                                           |
+| fx                    | `~/.fx/sessions/`                                                                                                                                                | `v2/<id>/log.jsonl`, or schema 4 folders with `events.jsonl`, `session.json`, and optional `usage-v2.json`                                                    |
 | Tau                   | `~/.tau/sessions/`                                                                                                                                               | JSONL transcripts under `<project>/`, with metadata `index.jsonl` excluded                                                                                    |
 | Prime Agent           | `~/.prime/agent/sessions/`                                                                                                                                       | Flat Pi-family JSONL sessions                                                                                                                                 |
 | StepCode              | `~/.stepcode/agent/sessions/`                                                                                                                                    | JSONL per session                                                                                                                                             |
@@ -988,11 +988,15 @@ v0.7.0. That release migrates the older per-project layout when Prime Agent
 opens its session store, so open the current Prime Agent once before you sync a
 legacy archive with AgentsView.
 
-**fx.** fx sessions appear from `~/.fx/sessions/` when `session.json` uses
-schema 4, and subagent runs appear as children of their parent session. Usage
-comes from `usage-v2.json` when present (older fx only) as cumulative totals per
-model, dated at the earlier of the session's last event and the usage file's
-modification time. Tool results use larger `.txt` files from `tool-results/`
+**fx.** fx sessions appear from `~/.fx/sessions/v2/<id>/log.jsonl` or schema 4
+folders under `~/.fx/sessions/`. Subagent runs appear as children of their parent
+session. A converted session keeps its identity, with v2 taking precedence.
+Finished steps of an open turn appear as fx writes them; superseded turns are
+removed. v2 reads full results from content-addressed blobs and uses the newest
+`set usage` totals when present, alongside previously archived usage. A v1 usage
+file left beside a converted session is imported. Legacy sessions read `usage-v2.json` as
+cumulative totals per model, dated at the earlier of the session's last event and
+the usage file's modification time. Tool results use larger `.txt` files from `tool-results/`
 only when they are regular files with valid UTF-8 and match the saved byte count
 or reach the 16 MiB cap; other files keep the stored preview. Restoring a
 missing file refreshes the result on the next sync. Freshness checks cover entry
