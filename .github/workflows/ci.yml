@@ -1160,7 +1160,7 @@ jobs:
           kit-retry 3 5 docker pull "$image"
           # PG18 stores data under /var/lib/postgresql/18/docker. Keep the
           # disposable cluster in memory while tests rebuild its schemas.
-          docker run -d --wait --wait-timeout 120 --name integration-postgres \
+          docker run -d --name integration-postgres \
             -p 5433:5432 --tmpfs /var/lib/postgresql:rw,size=4g \
             -e POSTGRES_USER=agentsview_test -e POSTGRES_PASSWORD=agentsview_test_password \
             -e POSTGRES_DB=agentsview_test -e POSTGRES_INITDB_ARGS='-c max_locks_per_transaction=256' \
@@ -1169,10 +1169,25 @@ jobs:
           # renovate: datasource=docker
           image="clickhouse/clickhouse-server:26.8"
           kit-retry 3 5 docker pull "$image"
-          docker run -d --wait --wait-timeout 120 --name integration-clickhouse \
+          docker run -d --name integration-clickhouse \
             -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 --health-cmd "clickhouse-client --query 'SELECT 1'" \
             --health-interval 2s --health-timeout 5s --health-retries 15 "$image"
+          for container in integration-postgres integration-clickhouse; do
+            ready=false
+            # workflowretry: allow Poll the local container for readiness.
+            for attempt in {1..120}; do
+              state=$(docker inspect -f '{{.State.Running}} {{.State.Health.Status}}' "$container") || break
+              if [ "$state" = 'true healthy' ]; then ready=true; break; fi
+              if [[ "$state" != true\ * || "$state" = 'true unhealthy' ]]; then break; fi
+              sleep 1
+            done
+            if [ "$ready" != true ]; then
+              echo "::error::$container failed to become healthy after $attempt checks (state: ${state:-unknown})"
+              docker logs "$container"
+              exit 1
+            fi
+          done
 
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
