@@ -1276,8 +1276,9 @@ ______________________________________________________________________
 ### `agentsview db strip --images`
 
 Replace supported inline images and offloaded image references in stored tool
-results with text descriptions. You must pass `--images` and confirm the
-prompt. Provider source files and standalone image files stay untouched. To
+results with text descriptions, and replace pasted prompt images with `[image unavailable]`.
+Unused image files are deleted across the archive. You must pass `--images` and confirm the
+prompt. Provider source files stay untouched. To
 measure reclaimed SQLite file space, run `db compact` separately. Changed
 sessions are automatically rescanned for secrets so detections match the
 remaining content.
@@ -1334,8 +1335,8 @@ images in the same asset directory, set `tool_result_images = "offload"` and
 restart the daemon. With `keep`, a later reparse or full resync can restore
 inline images from provider source files; with `drop`, ingestion and full
 resync replace images with text descriptions. `db strip --images` also removes
-offloaded references from selected results, though neither operation deletes
-asset files. You must pass `--images`, and the command never modifies provider
+offloaded references and prompt images from selected sessions, then deletes unused
+asset files across the archive. You must pass `--images`, and the command never modifies provider
 source files. A separate serving host needs the matching `{dataDir}/assets`
 directory along with the copied database. Run `db compact` separately to
 measure SQLite file-space reclamation after migration, and back up

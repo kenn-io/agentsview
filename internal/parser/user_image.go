@@ -122,25 +122,41 @@ func UserImageAssetReference(line string) string {
 	return ""
 }
 
-// DowngradeUserImageAssets replaces unavailable assets in the leading image
-// lines, leaving prompt text and inline data images intact.
+// rewriteUserImageLines replaces selected complete image lines without changing spacing.
+func rewriteUserImageLines(content string, replace func(string) bool) (string, int) {
+	parts := strings.Split(content, "\n")
+	count := 0
+	for i, line := range parts {
+		if userImageLine.MatchString(line) && replace(line) {
+			parts[i] = ImageUnavailable
+			count++
+		}
+	}
+	if count == 0 {
+		return content, 0
+	}
+	return strings.Join(parts, "\n"), count
+}
+
+// DowngradeUserImageAssets replaces unavailable assets in the leading image lines.
 func DowngradeUserImageAssets(content string, unavailable func(ref string) bool) string {
 	text, lines := SplitUserImageLines(content)
 	if lines == "" {
 		return content
 	}
-	var out strings.Builder
-	for line := range strings.SplitSeq(lines, "\n") {
-		if out.Len() > 0 {
-			out.WriteByte('\n')
-		}
-		if ref := UserImageAssetReference(line); ref != "" && unavailable(ref) {
-			line = ImageUnavailable
-		}
-		out.WriteString(line)
-	}
-	if out.String() == lines {
+	rewritten, count := rewriteUserImageLines(lines, func(line string) bool {
+		ref := UserImageAssetReference(line)
+		return ref != "" && unavailable(ref)
+	})
+	if count == 0 {
 		return content
 	}
-	return PrependUserImageLines(text, out.String())
+	return PrependUserImageLines(text, rewritten)
+}
+
+// StripUserImageLines replaces image lines at the start of a prompt.
+func StripUserImageLines(content string) (string, int) {
+	_, lines := SplitUserImageLines(content)
+	rewritten, count := rewriteUserImageLines(lines, func(string) bool { return true })
+	return rewritten + content[len(lines):], count
 }
