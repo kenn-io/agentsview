@@ -955,7 +955,7 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 		})
 		for _, ref := range refs {
 			// Destination offsets come from parsed images, so code examples stay intact.
-			content, _ = replaceEvictedMarkdownImage(content, ref)
+			content = replaceEvictedMarkdownImage(content, ref, parser.ImageUnavailable)
 		}
 		return projectMarkdownAssetImages(content, func(ref string) (string, error) {
 			if assets.Evicted(dir, ref) {
@@ -994,7 +994,7 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 				}
 				if assets.Evicted(dir, p.ImageRef) {
 					var ok bool
-					blocks[i], ok = rewriteOffloadedImagePlaceholder(block, "[image unavailable]")
+					blocks[i], ok = rewriteOffloadedImagePlaceholder(block, parser.ImageUnavailable)
 					if !ok {
 						resultErr = errors.New("invalid image placeholder")
 						return

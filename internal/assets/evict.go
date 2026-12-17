@@ -37,8 +37,8 @@ func Evicted(dir, ref string) bool {
 	if !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	info, err := os.Lstat(filepath.Join(dir, name+".evicted"))
-	return err == nil && info.Mode().IsRegular()
+	_, err = os.Lstat(filepath.Join(dir, name+".evicted"))
+	return err == nil
 }
 
 // EvictOldest removes, when over the limit, the oldest referenced images
@@ -67,7 +67,7 @@ func EvictOldest(ctx context.Context, dir string, maxBytes int64, referenceTimes
 			return removed, err
 		}
 		name := entry.Name()
-		if !ImageName(name) {
+		if !ImageName(name) || entry.IsDir() {
 			continue
 		}
 		info, err := entry.Info()
@@ -76,9 +76,6 @@ func EvictOldest(ctx context.Context, dir string, maxBytes int64, referenceTimes
 		}
 		if err != nil {
 			return removed, err
-		}
-		if !info.Mode().IsRegular() {
-			continue
 		}
 		images = append(images, image{name, info.Size(), info.ModTime()})
 		total += info.Size()
@@ -119,11 +116,6 @@ func EvictOldest(ctx context.Context, dir string, maxBytes int64, referenceTimes
 		if err == nil {
 			if err := f.Close(); err != nil {
 				return removed, err
-			}
-		} else {
-			info, e := os.Lstat(marker)
-			if e != nil || !info.Mode().IsRegular() {
-				return removed, fmt.Errorf("invalid eviction marker %s", img.name)
 			}
 		}
 		if err := os.Remove(filepath.Join(dir, img.name)); err != nil && !errors.Is(err, os.ErrNotExist) {

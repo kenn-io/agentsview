@@ -319,7 +319,7 @@ func (d *DB) AssetReferenceTimes(ctx context.Context) (map[string]time.Time, err
 }
 
 // replaceEvictedMarkdownImage rewrites one parsed image without touching code examples.
-func replaceEvictedMarkdownImage(content, ref string) (string, bool) {
+func replaceEvictedMarkdownImage(content, ref, replacement string) string {
 	start, end := -1, -1
 	_ = ast.Walk(parseAssetMarkdown(nil, content), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		image, ok := node.(*ast.Image)
@@ -340,7 +340,7 @@ func replaceEvictedMarkdownImage(content, ref string) (string, bool) {
 		return ast.WalkContinue, nil
 	})
 	if start < 0 {
-		return content, false
+		return content
 	}
-	return content[:start] + "[image unavailable]" + content[end:], true
+	return content[:start] + replacement + content[end:]
 }
