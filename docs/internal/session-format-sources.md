@@ -6152,10 +6152,10 @@ schemas keep their existing ordering behavior.
   frame; `delta thread show <id> --json --format summarize` supplies the stored
   message boundaries used for freshness. The summarize projection returns every
   boundary in one request, unlike the messages projection which is capped at
-  twenty messages, and without the raw per-message payloads the full projection
-  ships. Each boundary also carries its `start_byte` and `end_byte` offsets into
-  the rendered transcript, which keep moving while a message is still streaming
-  even though the boundary's `created_at_utc` does not.
+  twenty messages, and drops the raw per-message payloads the full projection
+  still ships. Each boundary also carries its `start_byte` and `end_byte`
+  offsets into the rendered transcript, which keep moving while a message is
+  still streaming even though the boundary's `created_at_utc` does not.
 - **Compatibility:** Root threads have no parent; agent-spawned subagents
   (`agent_spawned: true`) become `subagent` sessions, while forked subthreads
   and landing threads (`kind: "land"`) stay `continuation` sessions. A parent's
@@ -6191,19 +6191,26 @@ schemas keep their existing ordering behavior.
   `internal/parser/delta_paths.go`, and `internal/parser/delta_provider.go`.
   Conversations are read through the `delta` executable (override with
   `AGENTSVIEW_DELTA_CLI`); a configured root whose store exists but whose CLI
-  read fails, including a missing executable, fails discovery so the scope is
-  retried instead of being read as an empty store. Delta exposes no per-thread
-  update time, so thread freshness is the last stored message boundary from
-  `delta thread show` plus a digest of the boundary rows (number, role,
-  timestamp, and transcript offsets), one CLI read per thread, with the store's
-  own composite mtime standing in for a thread that has no timestamp at all.
-  Both halves are declared to the engine (`FingerprintHashRequiredForFreshness`
-  and `UnchangedResultMTimeAndHash`) and stamped on every fanned-out session, so
-  a turn that is still streaming — same boundary timestamp, growing offsets —
-  is re-parsed, while a text edit inside the last boundary that keeps the
-  offsets and the timestamp is not distinguishable. A `thread search` failure
-  keeps the previous snapshot's project attribution instead of reading as "no
-  project".
+  read fails, including a missing executable, reports the failure instead of
+  zero threads: the reconcile pass fails discovery and retries the scope, and a
+  full sync fails the container parse, so archived sessions are never retired
+  because the tool is unavailable. Delta exposes no per-thread update time, so
+  thread freshness is the last stored message boundary from `delta thread show`
+  plus a digest of the parsed thread input — its message boundary rows (number,
+  role, timestamp, and transcript offsets) and the metadata the parse emits
+  (thread name, generated title, summary, project attribution, parent link) —
+  one CLI read per thread. The store's own composite mtime stands in for a
+  thread that has no timestamp at all. Both halves are declared to the engine
+  (`FingerprintHashRequiredForFreshness` and `UnchangedResultMTimeAndHash`) and
+  stamped on every fanned-out session, so a turn that is still streaming (same
+  boundary timestamp, growing offsets) and a rename or project change are
+  re-parsed, while a text edit inside the last boundary that keeps the offsets
+  and the timestamp is not distinguishable. A thread's transcript replay and the
+  details its digest describes are re-read while the store keeps moving, so a
+  write between the two cannot stamp old content with a newer fingerprint. A
+  `thread search` failure keeps the previous snapshot's project attribution
+  instead of reading as "no project", and the carry-forward stands until the
+  store is next written; a search cancelled by the caller abandons the snapshot.
   The provider declares no watch roots, because a store write would re-read
   every thread of the account; being DB-backed with no watch roots, it is
   reconciled by the daemon's persistent unwatched-dir poller
@@ -6212,11 +6219,14 @@ schemas keep their existing ordering behavior.
   deleted-thread tombstones only (`WithChangedPathTombstonesOnly`), and a
   tombstone pass resolves every stored member's presence from one thread
   listing (`WithBatchMemberPresence`). A thread Delta no longer lists retires as
-  source-missing — including a thread deleted while its transcript was being
-  replayed, which reports no session instead of being written with empty
-  metadata. A store that lists no threads at all force-replaces its members, as
-  every multi-session container does, and a vanished store preserves the
-  archive.
+  source-missing on the reconcile pass and on a changed-path tombstone —
+  including a thread deleted while its transcript was being replayed, which
+  reports no session instead of being written with empty metadata. A full sync
+  behaves like the other multi-session container providers: its container parse
+  reports the threads the store lists, so a member removed since the last pass
+  keeps its archived row until the next reconcile, and a store that lists no
+  threads at all force-replaces its members, the one path that deletes them. A
+  vanished store preserves the archive.
 
 ## Zed (`zed`)
 

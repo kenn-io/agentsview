@@ -326,11 +326,36 @@ func TestSyncDeltaBoundaryDigestDrivesFreshness(t *testing.T) {
 
 	// The same turn grows: the last boundary keeps its timestamp but its offsets
 	// move, so the session is rewritten with the new content.
+	writeDeltaThreadFixture(t, store, "thread-1", "continued text")
 	setBoundaries(900)
 	store.touch(t)
 	stats = engine.SyncAll(t.Context(), nil)
 	assert.Zero(t, stats.Failed)
 	assert.Equal(t, 1, stats.Synced, "a streaming turn must be re-parsed")
+	messages, err := database.GetMessages(t.Context(), "delta:thread-1", 0, 100, true)
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "continued text", messages[len(messages)-1].Content,
+		"the rewritten session must hold the replayed transcript")
+
+	// A rename and a project change move the digest even though no message
+	// boundary changed.
+	store.write(t, "list.json", []map[string]any{
+		{"id": "thread-1", "name": "Renamed thread", "created_at_utc": "2026-12-16 10:00:00 UTC"},
+	})
+	store.write(t, "search.json", map[string]any{"hits": []map[string]any{
+		{"id": "thread-1", "repositories": []string{"new-repo"}},
+	}})
+	store.touch(t)
+	stats = engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced, "a rename or project change must be re-parsed")
+	renamed, err := database.GetSessionFull(t.Context(), "delta:thread-1")
+	require.NoError(t, err)
+	require.NotNil(t, renamed)
+	require.NotNil(t, renamed.SessionName)
+	assert.Equal(t, "Renamed thread", *renamed.SessionName)
+	assert.Equal(t, "new-repo", renamed.Project)
 }
 
 // writeDeltaThreadFixture writes the listing-independent fixtures one thread

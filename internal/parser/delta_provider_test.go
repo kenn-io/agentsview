@@ -305,6 +305,9 @@ func TestDeltaProviderContainerParseIsolatesThreadTimeouts(t *testing.T) {
 		deltaThreadMeta{ID: "slow", Name: "Slow", CreatedAtUTC: "2026-12-16 10:00:00 UTC"},
 		deltaThreadMeta{ID: "quick", Name: "Quick", CreatedAtUTC: "2026-12-16 10:01:00 UTC"},
 	)
+	fake.setTranscript("slow",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
 	fake.setTranscript("quick",
 		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:01:01.000Z"},
 	)
@@ -602,6 +605,142 @@ func TestDeltaProviderSearchFailurePreservesProjectAttribution(t *testing.T) {
 	require.Len(t, members, 1)
 	assert.Equal(t, "agentsview", members[0].ProjectHint,
 		"a transient search failure keeps the previous attribution")
+}
+
+// A rename or a project change moves the freshness digest even though no message
+// boundary changed.
+func TestDeltaProviderMetadataChangeMovesDigest(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "thread-1", Name: "Old name", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setSearch(deltaSearchHit{ID: "thread-1", Repositories: []string{"old-repo"}})
+	fake.setTranscript("thread-1",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	before, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+
+	fake.setList(deltaThreadMeta{
+		ID: "thread-1", Name: "New name", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setSearch(deltaSearchHit{ID: "thread-1", Repositories: []string{"new-repo"}})
+	fake.touch()
+	after, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.NotEqual(t, before.Hash, after.Hash,
+		"a rename or project change is a content change")
+	assert.Equal(t, before.MTimeNS, after.MTimeNS,
+		"the message watermark did not move")
+}
+
+// A store write between the replay and the details read must not stamp the old
+// replay with the newer fingerprint: the read is retried and reports the newer
+// state's content and digest.
+func TestDeltaProviderStaleReplayIsReRead(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setTranscript("thread-1",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	fake.setWatch("thread-1",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"old text"}`),
+	)
+	// The first replay of the store moves it: while the replay is still being
+	// emitted, a second message appears in the projection, the replay, and the
+	// store's mtime.
+	fake.writeJSON("stale-show-thread-1.json", []deltaThreadTranscript{{
+		ID: "thread-1",
+		Messages: []deltaFullMsg{
+			{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+			{Number: 2, Role: "assistant", CreatedAtUTC: "2026-12-16T10:05:00.000Z"},
+		},
+	}})
+	fake.writeWatchFixture("stale-watch-thread-1.items", false,
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"old text"}`),
+	)
+	fake.writeWatchFixture("stale-watch-thread-1.items.next", true,
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"old text"}`),
+		deltaTestItem("agent_message", "turn-1", "provider/model", 1797390300000, `{"text":"new reply"}`),
+	)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "stale-watch-thread-1"), nil, 0o644,
+	))
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: members[0], Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	result := outcome.Results[0].Result
+	require.NotEmpty(t, result.Messages)
+	assert.Equal(t, "new reply", result.Messages[len(result.Messages)-1].Content,
+		"the parsed content must come from the state its digest describes")
+
+	fresh, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.Equal(t, fresh.Hash, result.Session.File.Hash)
+	assert.Equal(t, fresh.MTimeNS, result.Session.File.Mtime)
+}
+
+// A context that expires during the thread search abandons the snapshot instead
+// of caching it as an account with no project attribution.
+func TestDeltaProviderCancellationDuringSearchPropagates(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "search-hang"), nil, 0o644,
+	))
+	provider := newDeltaProvider(t, fake.root)
+	discoverer, ok := provider.(StreamingDiscoverer)
+	require.True(t, ok)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	err := discoverer.DiscoverEach(ctx, func(SourceRef) error { return nil })
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// A parent ID that is not a valid session ID leaves the thread a root rather
+// than classifying it as a child of something that cannot be addressed.
+func TestDeltaProviderMalformedParentLeavesRoot(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "child", Name: "Child", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setTree(deltaTreePage{
+		RootID: "root",
+		Threads: []deltaTreeRow{
+			{ID: "child", ParentID: "../escape", AgentSpawned: true},
+		},
+	})
+	fake.setTranscript("child",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	fake.setWatch("child",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"hi"}`),
+	)
+	provider := newDeltaProvider(t, fake.root)
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	outcome, err := provider.Parse(
+		context.Background(), ParseRequest{Source: members[0], Machine: "local"},
+	)
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	session := outcome.Results[0].Result.Session
+	assert.Empty(t, session.ParentSessionID)
+	assert.Equal(t, RelNone, session.RelationshipType)
 }
 
 func TestDeltaProviderStoredVirtualPathFreshness(t *testing.T) {

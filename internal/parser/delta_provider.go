@@ -71,14 +71,15 @@ func deltaStorePath(root string) string {
 }
 
 // deltaCurrentUser reads the account marker that names the active account
-// directory under a Delta root. Path-like or empty values are rejected.
+// directory under a Delta root. Path-like, empty, and non-account values are
+// rejected, matching the `user_*` account directories the store lookups accept.
 func deltaCurrentUser(root string) string {
 	raw, err := os.ReadFile(filepath.Join(root, deltaCurrentUserFile))
 	if err != nil {
 		return ""
 	}
 	user := strings.TrimSpace(string(raw))
-	if user == "" || user == "." || user == ".." ||
+	if !strings.HasPrefix(user, "user_") ||
 		strings.ContainsAny(user, `/\`) {
 		return ""
 	}
@@ -276,25 +277,24 @@ func deltaFingerprintSource(
 		}
 		return SourceFingerprint{Size: info.Size(), MTimeNS: mtime}, nil
 	}
-	stamp, err := deltaThreadStampFor(ctx, src.Container, src.MemberID)
+	details, err := deltaThreadDetailsFor(ctx, src.Container, src.MemberID)
 	if err != nil {
 		return SourceFingerprint{}, err
 	}
-	if stamp.absent {
+	if details.absent {
 		// The thread is gone from a store that is still present: return a
 		// keyed-empty fingerprint so the engine reaches Parse and retires the
 		// archived session instead of keeping stale content.
 		return SourceFingerprint{}, nil
 	}
-	// The stamp already carries the store's own freshness when the thread has no
-	// message boundary of its own, so the parse result's File.Mtime can report
-	// the same value and the engine's unchanged-skip stays reachable. Its hash
-	// digests the message boundaries, which move while a turn is still streaming
-	// even though the last boundary's timestamp does not.
+	// The details carry the store's own freshness when the thread has no message
+	// boundary of its own, and a digest over the boundaries and the metadata the
+	// parse emits, so the parsed session's File.Mtime and File.Hash report the
+	// same pair the engine's unchanged-skip compares.
 	return SourceFingerprint{
 		Size:    info.Size(),
-		MTimeNS: stamp.mtimeNS,
-		Hash:    stamp.hash,
+		MTimeNS: details.mtimeNS,
+		Hash:    details.hash,
 	}, nil
 }
 
@@ -312,30 +312,22 @@ func deltaParseMember(
 		}
 		return nil, fmt.Errorf("stat %s: %w", src.Container, err)
 	}
-	// A thread Delta no longer lists has been deleted from a store that is still
-	// present: report a clean no-session so the engine retires the archived row
-	// instead of reading a transcript that no longer exists.
-	present, known := deltaMemberPresence(ctx, src.Container, src.MemberID)
-	if known && !present {
-		return nil, nil
-	}
-	items, err := deltaWatchThread(ctx, deltaDataDir(src.Container), src.MemberID)
+	read, err := deltaReadThread(
+		ctx, src.Container, deltaDataDir(src.Container), src.MemberID,
+	)
 	if err != nil {
 		return nil, err
 	}
-	details, err := deltaThreadDetailsFor(ctx, src.Container, src.MemberID)
-	if err != nil {
-		return nil, err
-	}
-	if details.absent {
-		// The thread was deleted from the store while its transcript was being
-		// replayed: report a clean no-session instead of writing a session with
-		// no name, no project, and no lineage.
+	if read.details.absent {
+		// A thread Delta no longer lists has been deleted from a store that is
+		// still present: report a clean no-session so the engine retires the
+		// archived row instead of writing a session with no name, no project, and
+		// no lineage.
 		return nil, nil
 	}
 	result := deltaBuildParseResult(
-		req.Machine, src.Container, info, src.MemberID, details,
-		deltaConversationFromItems(items),
+		req.Machine, src.Container, info, src.MemberID, read.details,
+		deltaConversationFromItems(read.items),
 	)
 	return &result, nil
 }
@@ -382,7 +374,7 @@ func deltaParseContainer(
 		if err := ctx.Err(); err != nil {
 			return ParseOutcome{}, err
 		}
-		items, err := deltaWatchThread(ctx, dataDir, rawID)
+		read, err := deltaReadThread(ctx, src.Container, dataDir, rawID)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ParseOutcome{}, ctxErr
@@ -390,22 +382,14 @@ func deltaParseContainer(
 			sourceError(rawID, err)
 			continue
 		}
-		details, err := deltaThreadDetailsFor(ctx, src.Container, rawID)
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ParseOutcome{}, ctxErr
-			}
-			sourceError(rawID, err)
-			continue
-		}
-		if details.absent {
+		if read.details.absent {
 			// Deleted while the fan-out was running; the store version that listed
 			// it is no longer current, so leave it to the next pass.
 			continue
 		}
 		result := deltaBuildParseResult(
-			req.Machine, src.Container, info, rawID, details,
-			deltaConversationFromItems(items),
+			req.Machine, src.Container, info, rawID, read.details,
+			deltaConversationFromItems(read.items),
 		)
 		outcome.Results = append(outcome.Results, ParseResultOutcome{
 			Result:      result,
@@ -456,14 +440,17 @@ func deltaProviderCapabilities() Capabilities {
 
 // deltaThreadDetails is the per-thread metadata a parse needs: the listed
 // thread metadata, its lineage row, its project attribution, the message
-// watermark that matches the thread's fingerprint, and the boundary digest that
-// fingerprint also carries. absent reports a thread the store no longer lists.
+// watermark, and the freshness digest the fingerprint also carries. version is
+// the store snapshot version those reads came from, so a caller can tell whether
+// the state it replayed a transcript from is still current. absent reports a
+// thread the store no longer lists.
 type deltaThreadDetails struct {
 	meta    deltaThreadMeta
 	lineage deltaLineageRow
 	project string
 	mtimeNS int64
 	hash    string
+	version int64
 	absent  bool
 }
 
@@ -550,9 +537,16 @@ func deltaSnapshot(
 	if projects, err := deltaSearchRepositories(ctx, dataDir); err == nil {
 		snapshot.projects = projects
 	} else {
+		// A cancelled search is not a search that found nothing: abandon the
+		// snapshot so a cancelled pass cannot look like an empty store.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		// A failed search must not read as "no repositories": keep the previous
 		// snapshot's attribution so a transient failure cannot clear stored
-		// projects.
+		// projects. The result is cached at this store version, so the carry-
+		// forward stands until the store is next written and the snapshot is
+		// rebuilt.
 		if previous := deltaCachedProjects(store); previous != nil {
 			snapshot.projects = previous
 		}
@@ -598,7 +592,7 @@ func deltaMemberPresence(
 }
 
 // deltaThreadDetailsFor collects one thread's listing metadata, lineage,
-// project attribution, watermark, and boundary digest from a single store
+// project attribution, watermark, and freshness digest from a single store
 // snapshot, so a store write between two reads cannot mix metadata and
 // watermark versions. A thread the snapshot no longer lists reports itself
 // absent rather than resolving metadata for a deleted thread.
@@ -620,13 +614,34 @@ func deltaThreadDetailsFor(
 	if err != nil {
 		return deltaThreadDetails{}, err
 	}
-	return deltaThreadDetails{
+	details := deltaThreadDetails{
 		meta:    snapshot.threads[threadID],
 		lineage: lineage,
 		project: snapshot.projects[threadID],
 		mtimeNS: stamp.mtimeNS,
-		hash:    stamp.hash,
-	}, nil
+		version: snapshot.version,
+	}
+	details.hash = deltaThreadDigest(details, stamp.hash)
+	return details, nil
+}
+
+// deltaThreadDigest digests everything the parse emits from the store's own
+// metadata: the thread's names and summary, its project attribution, its
+// lineage, and the message-boundary digest. Emitted metadata counts because a
+// rename, a new generated title, a project change, or a parent link that moves
+// changes the stored session without touching a message boundary.
+func deltaThreadDigest(details deltaThreadDetails, boundaryHash string) string {
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%s\n",
+		details.meta.Name,
+		details.meta.GeneratedTitle,
+		details.meta.Summary,
+		details.project,
+		details.lineage.ParentID,
+		details.lineage.AgentSpawned,
+		boundaryHash,
+	)
+	return fmt.Sprintf("%x", hash.Sum(nil))
 }
 
 // deltaLineageFor resolves one thread's parent row, fetching the thread tree
@@ -652,9 +667,10 @@ func deltaLineageFor(
 		if errors.Is(err, errDeltaCLITimeout) || ctx.Err() != nil {
 			return deltaLineageRow{}, err
 		}
-		snapshot.mu.Lock()
-		snapshot.lineage[threadID] = deltaLineageRow{}
-		snapshot.mu.Unlock()
+		// Report "no parent" for this read but do not cache the degrade: a
+		// tree read that failed once on a listed thread is retried on the next
+		// pass, so a child whose parent link was unavailable still gets linked
+		// once the tree read recovers, and its freshness digest changes with it.
 		return deltaLineageRow{}, nil
 	}
 	snapshot.mu.Lock()
@@ -677,16 +693,45 @@ func deltaLineageFor(
 	return snapshot.lineage[threadID], nil
 }
 
-// deltaThreadStampFor resolves one thread's freshness watermark, caching it
-// per store version so a sync pass reads each thread once.
-func deltaThreadStampFor(
-	ctx context.Context, store, threadID string,
-) (deltaThreadStamp, error) {
-	snapshot, err := deltaSnapshot(ctx, store)
-	if err != nil {
-		return deltaThreadStamp{}, err
+// deltaThreadRead is one thread's replayed transcript together with the details
+// and store snapshot version it was read against.
+type deltaThreadRead struct {
+	items   []deltaWatchItem
+	details deltaThreadDetails
+}
+
+// deltaThreadReadAttempts bounds how often one thread read retries while the
+// store keeps moving underneath it.
+const deltaThreadReadAttempts = 3
+
+// deltaReadThread replays a thread's transcript and resolves the metadata and
+// freshness digest that describe the same store state. Reading them separately
+// would let a store write in between stamp replayed content with a newer
+// fingerprint, which the engine would then treat as already-parsed and skip, so
+// the pair is re-read while the store keeps moving. A thread the store no longer
+// lists reports itself absent without replaying anything.
+func deltaReadThread(
+	ctx context.Context, store, dataDir, threadID string,
+) (deltaThreadRead, error) {
+	for attempt := 0; attempt < deltaThreadReadAttempts; attempt++ {
+		details, err := deltaThreadDetailsFor(ctx, store, threadID)
+		if err != nil {
+			return deltaThreadRead{}, err
+		}
+		if details.absent {
+			return deltaThreadRead{details: details}, nil
+		}
+		items, err := deltaWatchThread(ctx, dataDir, threadID)
+		if err != nil {
+			return deltaThreadRead{}, err
+		}
+		if deltaStoreVersion(store) == details.version {
+			return deltaThreadRead{items: items, details: details}, nil
+		}
 	}
-	return deltaThreadStampCached(ctx, snapshot, threadID)
+	return deltaThreadRead{}, fmt.Errorf(
+		"delta store changed while reading thread %s", threadID,
+	)
 }
 
 // deltaThreadStampCached resolves one thread's watermark against a store

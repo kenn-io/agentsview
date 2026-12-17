@@ -68,6 +68,7 @@ done
 case "$2" in
 list) cat "$dir/list.json" ;;
 search)
+  if [ -f "$dir/search-hang" ]; then sleep 3; fi
   if [ -f "$dir/search-fail" ]; then echo "delta: search unavailable" >&2; exit 1; fi
   if [ -f "$dir/search.json" ]; then cat "$dir/search.json"; else printf '{"hits":[]}'; fi ;;
 tree)
@@ -78,10 +79,6 @@ show)
   if [ -f "$dir/hang-show-$id" ]; then sleep 3; fi
   if [ -f "$dir/show-$id.json" ]; then cat "$dir/show-$id.json"; else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;
 watch)
-  if [ -f "$dir/drop-watch-$id" ]; then
-    printf '[]' > "$dir/list.json"
-    touch -t 3001010000 "$DELTA_FAKE_ROOT/user_test/data.sqlite"
-  fi
   if [ -f "$dir/hang-watch-$id" ]; then sleep 3; fi
   if [ -f "$dir/noisy-watch-$id" ]; then
     echo "delta: noisy start" >&2
@@ -89,6 +86,19 @@ watch)
     i=0
     while [ $i -lt 400 ]; do echo "delta: noisy $i" >&2; i=$((i+1)); sleep 0.005; done
     exit 3
+  fi
+  if [ -f "$dir/stale-watch-$id" ]; then
+    cat "$dir/stale-watch-$id.items"
+    mv "$dir/stale-show-$id.json" "$dir/show-$id.json"
+    mv "$dir/stale-watch-$id.items.next" "$dir/watch-$id.jsonl"
+    touch -t 3001010000 "$DELTA_FAKE_ROOT/user_test/data.sqlite"
+    rm -f "$dir/stale-watch-$id"
+    printf '{"type":"live"}\n'
+    exit 0
+  fi
+  if [ -f "$dir/drop-watch-$id" ]; then
+    printf '[]' > "$dir/list.json"
+    touch -t 3001010000 "$DELTA_FAKE_ROOT/user_test/data.sqlite"
   fi
   if [ -f "$dir/watch-$id.jsonl" ]; then cat "$dir/watch-$id.jsonl"; else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;
 *)
@@ -143,14 +153,26 @@ func (f *deltaFakeCLI) setTranscript(threadID string, messages ...deltaFullMsg) 
 
 func (f *deltaFakeCLI) setWatch(threadID string, items ...deltaWatchItem) {
 	f.t.Helper()
+	f.writeWatchFixture("watch-"+threadID+".jsonl", true, items...)
+}
+
+// writeWatchFixture writes a watch replay under an explicit file name. The live
+// frame is optional so a test can stage a replay that a command emits halfway
+// through a store write.
+func (f *deltaFakeCLI) writeWatchFixture(
+	name string, live bool, items ...deltaWatchItem,
+) {
+	f.t.Helper()
 	var lines []string
 	for _, item := range items {
 		entry, err := json.Marshal(deltaWatchEntry{Type: "item", Item: &item})
 		require.NoError(f.t, err)
 		lines = append(lines, string(entry))
 	}
-	lines = append(lines, `{"type":"live"}`)
-	f.writeFixture("watch-"+threadID+".jsonl", []byte(strings.Join(lines, "\n")+"\n"))
+	if live {
+		lines = append(lines, `{"type":"live"}`)
+	}
+	f.writeFixture(name, []byte(strings.Join(lines, "\n")+"\n"))
 }
 
 // touch advances the store's mtime so the provider rebuilds its per-store
@@ -387,6 +409,18 @@ func TestDeltaStorePathResolution(t *testing.T) {
 			filepath.Join(root, deltaCurrentUserFile), []byte("user_missing"), 0o644,
 		))
 		assert.Empty(t, deltaStorePath(root))
+	})
+
+	t.Run("marker naming a non-account directory", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, deltaCurrentUserFile), []byte("foo\n"), 0o644,
+		))
+		store := filepath.Join(root, "foo", deltaStoreDBName)
+		require.NoError(t, os.MkdirAll(filepath.Dir(store), 0o755))
+		require.NoError(t, os.WriteFile(store, []byte("store"), 0o644))
+		assert.Empty(t, deltaStorePath(root),
+			"only an account directory the store path lookups accept can be selected")
 	})
 }
 
