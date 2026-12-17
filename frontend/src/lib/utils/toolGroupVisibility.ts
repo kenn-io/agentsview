@@ -28,7 +28,7 @@ export function visibleToolGroupMessages(messages: Message[], limit: number): Me
 }
 
 /** The saved call budget for a tool group whose members are `messages`
- *  (ascending). The budget is saved under the group's first ordinal. Loading
+ *  (ascending). The budget is saved under a stable ordinal in the group. Loading
  *  older history can put new members in front of that ordinal; when they
  *  display first, the budget grows by their calls so the calls the reader
  *  already opened stay shown. */
@@ -40,7 +40,8 @@ export function savedShownCalls(
   let before = 0;
   for (const message of messages) {
     const calls = saved.get(message.ordinal);
-    if (calls !== undefined) return newestFirst ? calls : calls + before;
+    if (calls !== undefined)
+      return newestFirst ? Math.max(TOOL_GROUP_PAGE_CALLS, calls) : calls + before;
     before += messageToolCount(message);
   }
   return undefined;

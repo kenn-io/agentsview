@@ -18,7 +18,7 @@ import { setLocale } from "../../i18n/index.js";
 
 const virtualizerMock = vi.hoisted(() => ({
   real: undefined as Virtualizer<HTMLElement, HTMLElement> | undefined,
-  options: { count: 0 },
+  options: { count: 0, getItemKey: (_index: number): string | number | bigint => "row-0" },
   scrollOffset: 0,
   notify: () => {},
   scrollRect: { height: 200 },
@@ -70,7 +70,16 @@ vi.mock("../../virtual/createVirtualizer.svelte.js", async (importOriginal) => {
         get instance() {
           subscribe();
           virtualizerMock.options.count = optsFn().count;
-          return virtualizerMock;
+          return new Proxy(virtualizerMock, {
+            get(target, property) {
+              if (property === "getVirtualItems")
+                return () =>
+                  target
+                    .getVirtualItems()
+                    .map((row) => ({ ...row, key: optsFn().getItemKey?.(row.index) ?? row.key }));
+              return Reflect.get(target, property);
+            },
+          });
         },
       };
     },
@@ -212,6 +221,231 @@ describe("MessageList follow cancellation", () => {
     ui.linkedMessage = null;
     readProgress.reset();
     document.body.innerHTML = "";
+  });
+
+  it("loads older messages on scroll intent at the edge", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: " ", shiftKey: true, bubbles: true }));
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels follow latest without loading older messages on pointerdown", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(ui.followLatest).toBe(false);
+    expect(loadOlder).not.toHaveBeenCalled();
+  });
+
+  it("does not load older messages when Space is pressed on a transcript button", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    const button = document.createElement("button");
+    list.appendChild(button);
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    expect(loadOlder).not.toHaveBeenCalled();
+  });
+
+  it("cancels follow latest when PageUp is pressed on a transcript button", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    const button = document.createElement("button");
+    list.appendChild(button);
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+    expect(ui.followLatest).toBe(false);
+  });
+
+  it("loads older messages when the scrollbar is pressed at the top", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    document
+      .querySelector<HTMLElement>('[data-kit-scrollbar="y"]')!
+      .dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+  });
+
+  it("loads older messages when filters leave no rows", async () => {
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockResolvedValue();
+    ui.setBlockVisible("user", false);
+    setVirtualRows(0);
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the visible row in place after an older page lands", async () => {
+    ui.followLatest = false;
+    virtualizerMock.scrollOffset = 25;
+    virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
+    vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+      messages.beforePrepend?.();
+      messages.messages = [makeMessage(9), makeMessage(10)];
+    });
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await flushScrollUpdates();
+    expect(virtualizerMock.getOffsetForIndex).toHaveBeenCalledWith(1, "start");
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(125);
+  });
+
+  it("keeps a tool group in place when an older page extends it", async () => {
+    ui.followLatest = false;
+    const tool = (ordinal: number) => ({
+      ...makeMessage(ordinal),
+      role: "assistant",
+      content: "",
+      has_tool_use: true,
+      tool_calls: [{ call_index: 0, category: "", tool_name: "Read" }],
+    });
+    messages.messages = [tool(10)];
+    virtualizerMock.getOffsetForIndex.mockReturnValue([0, "start"]);
+    vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+      messages.beforePrepend?.();
+      messages.messages = [tool(9), tool(10)];
+    });
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await flushScrollUpdates();
+    expect(virtualizerMock.getOffsetForIndex).toHaveBeenCalledWith(0, "start");
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(0);
+  });
+
+  it("keeps the first visible call in place when older calls extend its group", async () => {
+    ui.followLatest = false;
+    const tool = (ordinal: number) => ({
+      ...makeMessage(ordinal),
+      role: "assistant",
+      content: "",
+      has_tool_use: true,
+      tool_calls: [{ call_index: 0, category: "", tool_name: "Read" }],
+    });
+    messages.messages = [tool(10), tool(11)];
+    virtualizerMock.scrollOffset = 40;
+    virtualizerMock.getOffsetForIndex.mockReturnValue([0, "start"]);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      let top = 0;
+      let bottom = 200;
+      if (this.matches(".virtual-row")) top = -40;
+      if (this.dataset.messageOrdinal !== undefined) {
+        top =
+          -40 +
+          (Number(this.dataset.messageOrdinal) - (messages.messages.length === 2 ? 10 : 9)) * 40;
+        bottom = top + 40;
+      }
+      return {
+        top,
+        bottom,
+        left: 0,
+        right: 100,
+        width: 100,
+        height: bottom - top,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      };
+    });
+    vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+      messages.beforePrepend?.();
+      messages.messages = [tool(9), tool(10), tool(11)];
+    });
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    await flushScrollUpdates();
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(80);
+  });
+
+  it("does not restore the previous session's position after loading older messages", async () => {
+    ui.followLatest = false;
+    const pending = deferred<void>();
+    const loadOlder = vi.spyOn(messages, "loadOlder").mockImplementation(() => {
+      messages.beforePrepend?.();
+      messages.messages = [makeMessage(9), makeMessage(10)];
+      return pending.promise;
+    });
+    virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    const list = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    list.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(loadOlder).toHaveBeenCalledOnce();
+
+    messages.sessionId = "s2";
+    sessions.activeSessionId = "s2";
+    messages.messages = [{ ...makeMessage(10), session_id: "s2" }];
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    pending.resolve();
+    await flushScrollUpdates();
+    expect(virtualizerMock.scrollToOffset).not.toHaveBeenCalled();
+  });
+
+  it("restores the reader position when the page lands after scrolling", async () => {
+    const pending = deferred<void>();
+    vi.spyOn(messages, "loadOlder").mockReturnValue(pending.promise);
+    virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    document
+      .querySelector<HTMLElement>(".message-list-scroll")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    virtualizerMock.scrollOffset = 50;
+    messages.beforePrepend?.();
+    messages.messages = [makeMessage(9), makeMessage(10)];
+    virtualizerMock.scrollToOffset.mockClear();
+    pending.resolve();
+    await flushScrollUpdates();
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(150);
+  });
+
+  it("restores the visible message after retrying an older page", async () => {
+    ui.followLatest = false;
+    messages.loadError = "Failed to load older messages";
+    vi.spyOn(messages, "retryLoad").mockImplementation(async () => {
+      messages.loadError = null;
+      messages.beforePrepend?.();
+      messages.messages = [makeMessage(9), makeMessage(10)];
+    });
+    virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    virtualizerMock.scrollToOffset.mockClear();
+    const retry = [...document.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Retry"),
+    )!;
+    retry.click();
+    await flushScrollUpdates();
+    expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(100);
   });
 
   it("keeps row positions matched to message heights when sort order changes", async () => {
@@ -365,6 +599,128 @@ describe("MessageList follow cancellation", () => {
       ];
       setVirtualRows(2);
     });
+
+    it("keeps the reader in place when only the footer is visible and older calls extend the group", async () => {
+      messages.messages = Array.from({ length: 12 }, (_, index) => toolMember(11 + index));
+      setVirtualRows(1);
+      virtualizerMock.getVirtualItems.mockReturnValue([
+        { index: 0, key: "row-0", start: 0, end: 520 },
+      ]);
+      virtualizerMock.scrollOffset = 400;
+      virtualizerMock.getOffsetForIndex.mockReturnValue([0, "start"]);
+      messages.hasOlder = true;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        if (this.matches(".message-list-scroll")) return DOMRect.fromRect({ y: 0, height: 200 });
+        if (this.matches(".virtual-row")) return DOMRect.fromRect({ y: -400 });
+        if (this.matches("[data-message-ordinal]")) {
+          const ordinal = Number((this as HTMLElement).dataset.messageOrdinal);
+          return DOMRect.fromRect({
+            y: -400 + (ordinal - messages.messages[0]!.ordinal) * 40,
+            height: 40,
+          });
+        }
+        if (this.matches(".group-more")) return DOMRect.fromRect({ y: 150 });
+        return DOMRect.fromRect();
+      });
+      vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+        messages.beforePrepend?.();
+        messages.messages = Array.from({ length: 14 }, (_, index) => toolMember(9 + index));
+      });
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      virtualizerMock.scrollToOffset.mockClear();
+      document
+        .querySelector<HTMLElement>(".message-list-scroll")!
+        .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      await flushScrollUpdates();
+      expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(480);
+    });
+
+    it("keeps the initially visible calls shown when older calls extend the group", async () => {
+      messages.messages = [toolMember(20), makeMessage(21)];
+      vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+        messages.beforePrepend?.();
+        messages.messages = [
+          ...Array.from({ length: 10 }, (_, index) => toolMember(10 + index)),
+          ...messages.messages,
+        ];
+      });
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      expect(shown()).toContain(20);
+      document
+        .querySelector<HTMLElement>(".message-list-scroll")!
+        .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      await flushScrollUpdates();
+      expect(shown()).toContain(20);
+    });
+
+    it("keeps an expanded tool block mounted while a page is prepended", async () => {
+      messages.messages = [toolMember(10), makeMessage(11)];
+      const { instance } = realJumpScroll();
+      vi.spyOn(messages, "loadOlder").mockImplementation(async () => {
+        messages.beforePrepend?.();
+        messages.messages = [
+          ...Array.from({ length: 20 }, (_, index) => makeMessage(index - 20)),
+          ...messages.messages,
+        ];
+      });
+      component = mount(MessageList, { target: document.body });
+      await flushScrollUpdates();
+      instance.measure();
+      await flushScrollUpdates();
+      const header = document.querySelector<HTMLElement>(".tool-group .tool-header")!;
+      header.click();
+      await flushScrollUpdates();
+      const block = header.closest(".tool-block")!;
+      expect(header.getAttribute("aria-expanded")).toBe("true");
+      document
+        .querySelector<HTMLElement>(".message-list-scroll")!
+        .dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      await flushScrollUpdates();
+      expect(document.querySelector(".tool-group .tool-block")).toBe(block);
+      expect(instance.scrollOffset).toBeGreaterThan(0);
+      expect(document.querySelector(".tool-group .tool-header")).toBe(header);
+      expect(header.getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it.each([false, true])(
+      "keeps an expanded call mounted when older calls join its group (following: %s)",
+      async (following) => {
+        ui.followLatest = following;
+        messages.messages = [toolMember(20), makeMessage(21)];
+        component = mount(MessageList, { target: document.body });
+        await flushScrollUpdates();
+        const header = document.querySelector<HTMLElement>(
+          '[data-message-ordinal="20"] .tool-header',
+        )!;
+        header.click();
+        await flushScrollUpdates();
+        for (const start of [15, 10]) {
+          messages.beforePrepend?.();
+          messages.messages = [
+            ...Array.from({ length: 5 }, (_, index) => toolMember(start + index)),
+            ...messages.messages,
+          ];
+          await flushScrollUpdates();
+          expect(document.querySelector('[data-message-ordinal="20"] .tool-header')).toBe(header);
+          expect(header.getAttribute("aria-expanded")).toBe("true");
+        }
+        clickFooter("show fewer");
+        await flushScrollUpdates();
+        expect(shown()).toEqual([10, 11, 12, 13, 14, 15, 16, 17]);
+        ui.sortNewestFirst = true;
+        await flushScrollUpdates();
+        expect(shown()).toEqual([20, 19, 18, 17, 16, 15, 14, 13]);
+        ui.sortNewestFirst = false;
+        await flushScrollUpdates();
+        clickFooter("show 3 more calls");
+        await flushScrollUpdates();
+        expect(shown()).toHaveLength(11);
+      },
+    );
 
     it("keeps an opened group open after the virtual row unmounts", async () => {
       component = mount(MessageList, { target: document.body });
