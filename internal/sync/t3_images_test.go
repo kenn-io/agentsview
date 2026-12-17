@@ -150,8 +150,8 @@ func TestT3PromptImagesResyncAmbiguousMatch(t *testing.T) {
 }
 
 func TestT3PromptImagesSurviveResync(t *testing.T) {
-	for _, removeState := range []bool{false, true} {
-		t.Run(map[bool]string{false: "attachment removed", true: "state removed"}[removeState], func(t *testing.T) {
+	for _, scenario := range []string{"attachment removed", "state removed", "folder moved"} {
+		t.Run(scenario, func(t *testing.T) {
 			const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
 			home := t.TempDir()
 			state := t3test.Write(t, home, t3test.Row{ThreadID: "thread", Driver: "claudeAgent", NativeID: id, Attachments: []string{"good"}})
@@ -177,8 +177,11 @@ func TestT3PromptImagesSurviveResync(t *testing.T) {
 			require.Len(t, before, 1)
 			require.Contains(t, before[0], "asset://")
 			require.NoError(t, os.Remove(image))
-			if removeState {
+			if scenario == "state removed" {
 				require.NoError(t, os.Remove(state))
+			}
+			if scenario == "folder moved" {
+				engine.t3StatePath = filepath.Join(t.TempDir(), "statev2.sqlite")
 			}
 			require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
 			after := messageContents(t, d, id)

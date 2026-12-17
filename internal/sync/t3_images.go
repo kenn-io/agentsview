@@ -42,10 +42,13 @@ func (e *Engine) captureT3Images(ctx context.Context, session parser.ParsedSessi
 		candidates := make(map[int]string)
 		for n, line := range lines {
 			match := t3ImageLine.FindStringSubmatch(line)
-			if match == nil || match[1] != filepath.Join(dir, filepath.Base(match[1])) {
+			if match == nil {
 				continue
 			}
 			candidates[n] = match[1]
+			if match[1] != filepath.Join(dir, filepath.Base(match[1])) {
+				continue
+			}
 			if !looked {
 				looked = true
 				var err error
