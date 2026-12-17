@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/t3code/t3test"
@@ -32,7 +33,7 @@ func TestT3PromptImages(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "good.png"), png, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "other.png"), png, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.png"), []byte("not an image"), 0o600))
-	large := make([]byte, parser.MaxPromptImageBytes+1)
+	large := make([]byte, assets.MaxImageBytes+1)
 	copy(large, png)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), large, 0o600))
 	require.NoError(t, os.Symlink("good.png", filepath.Join(dir, "link.png")))

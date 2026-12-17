@@ -172,7 +172,7 @@ func matchingT3Message(saved []db.Message, msg parser.ParsedMessage) (*db.Messag
 
 func readT3Image(root *os.Root, name string) (parser.MessageImage, bool) {
 	info, err := root.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > parser.MaxPromptImageBytes {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > assets.MaxImageBytes {
 		return parser.MessageImage{}, false
 	}
 	body, err := root.ReadFile(name)
