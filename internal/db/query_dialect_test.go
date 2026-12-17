@@ -8,6 +8,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSessionDateRangePredicatesSkippedMidnight(t *testing.T) {
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	b.SessionDateRangePredicates("2018-11-04", "2018-11-04", "America/Sao_Paulo", func(col string) string { return col })
+	assert.Equal(t, []any{"2018-11-04T03:00:00Z", "2018-11-05T02:00:00Z"}, b.Args())
+
+	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
+	b.SessionDateRangePredicates("2018-11-03", "2018-11-03", "America/Sao_Paulo", func(col string) string { return col })
+	assert.Equal(t, []any{"2018-11-03T03:00:00Z", "2018-11-04T03:00:00Z"}, b.Args())
+}
+
 func encodeBranchFilterTokensForTest(branches ...BranchInfo) string {
 	tokens := make([]string, 0, len(branches))
 	for _, branch := range branches {
