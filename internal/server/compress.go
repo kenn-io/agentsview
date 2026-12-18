@@ -4,6 +4,8 @@ import (
 	"compress/gzip"
 	"net/http"
 	"strings"
+
+	"go.kenn.io/kit/httpencoding"
 )
 
 const gzipMinLength = 512
@@ -34,7 +36,7 @@ func shouldGzip(r *http.Request) bool {
 	if r.Header.Get("Range") != "" {
 		return false
 	}
-	if !headerContainsToken(r.Header.Get("Accept-Encoding"), "gzip") {
+	if httpencoding.Select(r.Header, "gzip") == "" {
 		return false
 	}
 	if headerContainsToken(r.Header.Get("Accept"), "text/event-stream") {
