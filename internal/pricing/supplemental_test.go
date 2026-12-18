@@ -100,6 +100,32 @@ func TestSupplementalPricing_StepFunStep5Preview(t *testing.T) {
 	assert.Equal(t, unrelated, got)
 }
 
+// TestSupplementalPricing_AmazonErgo pins the curated Amazon Ergo 1.0
+// row. OpenCode reports amazon/ergo-1.0 through Vercel AI Gateway, while
+// the pinned LiteLLM snapshot lists only provider-qualified Bedrock ids.
+// Rates are Amazon Bedrock's Global cross-Region Standard list prices,
+// read 2026-12-16 from
+// <https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html>.
+func TestSupplementalPricing_AmazonErgo(t *testing.T) {
+	fallback := requireEmbeddedFallbackPricing(t)
+	byPattern := make(map[string]ModelPricing, len(fallback))
+	for _, p := range fallback {
+		byPattern[p.ModelPattern] = p
+	}
+
+	want := ModelPricing{
+		ModelPattern:         "amazon/ergo-1.0",
+		InputPerMTok:         money.MustParseDollars("1.00"),
+		OutputPerMTok:        money.MustParseDollars("3.00"),
+		CacheCreationPerMTok: money.MustParseDollars("1.25"),
+		CacheReadPerMTok:     money.MustParseDollars("0.03"),
+	}
+	match := ResolveMatch("amazon/ergo-1.0", byPattern)
+	require.True(t, match.OK, "ResolveMatch(amazon/ergo-1.0) found no pricing")
+	assert.Equal(t, want.ModelPattern, match.Pattern)
+	assertFlatPricing(t, want, match.Value)
+}
+
 // TestPricingMuseModels pins how Muse Code's reported model ids price.
 // Bare Muse Spark ids match both meta/ and openrouter/meta/ catalog rows,
 // so fixed aliases send them to Meta's rows. Muse Wonder is absent from

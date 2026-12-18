@@ -22,6 +22,7 @@ var ErrConversationSessionNotFound = errors.New("conversation session not found"
 
 // ConversationSessionOptions selects one session's conversation stream.
 type ConversationSessionOptions struct {
+	Images    bool
 	Locality  bool
 	TextMode  string
 	SessionID string
@@ -67,15 +68,16 @@ type ConversationSessionHeader struct {
 // session and project fields the header already carries. A message whose
 // text is readable is followed by its ConversationSessionText records.
 type ConversationSessionChange struct {
-	Type      string  `json:"type"`
-	MessageID string  `json:"message_id,omitempty"`
-	Revision  string  `json:"revision"`
-	Ordinal   int     `json:"ordinal"`
-	Role      string  `json:"role,omitempty"`
-	Timestamp *string `json:"timestamp"`
-	Deleted   bool    `json:"deleted"`
-	Gap       string  `json:"gap,omitempty"`
-	Digest    string  `json:"digest,omitempty"`
+	Images    []ConversationImage `json:"images,omitzero"`
+	Type      string              `json:"type"`
+	MessageID string              `json:"message_id,omitempty"`
+	Revision  string              `json:"revision"`
+	Ordinal   int                 `json:"ordinal"`
+	Role      string              `json:"role,omitempty"`
+	Timestamp *string             `json:"timestamp"`
+	Deleted   bool                `json:"deleted"`
+	Gap       string              `json:"gap,omitempty"`
+	Digest    string              `json:"digest,omitempty"`
 	// TextBytes counts the text the stream writes, which is masked when
 	// Redacted is set. Digest still names the stored text.
 	TextBytes    int64                     `json:"text_bytes"`
@@ -238,21 +240,22 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 		}
 		messages++
 		var text string
-		if change.Digest != "" && !change.Deleted {
-			// The projection holds the digest; the archived message holds the text.
-			var content string
-			if err := tx.QueryRowContext(ctx, `SELECT `+conversationBodyColumn(mode)+` FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
-			 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, change.MessageID).Scan(&content); err != nil {
-				return fmt.Errorf("reading message %s text: %w", change.MessageID, err)
+		if !change.Deleted {
+			content, images, err := db.readConversationMessageBody(ctx, tx, mode, opts.SessionID, &change, opts.Images)
+			if err != nil {
+				return fmt.Errorf("reading message %s: %w", change.MessageID, err)
 			}
-			text = SanitizeUTF8(content)
-			if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != change.Digest {
-				return fmt.Errorf("message %s text does not match its digest", change.MessageID)
-			}
-			if !opts.RevealSecrets {
-				if masked := secrets.Redact(text); masked != text {
-					text, record.Redacted = masked, true
-					record.TextBytes = int64(len(text))
+			record.Images = images
+			if change.Digest != "" {
+				text = SanitizeUTF8(content)
+				if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != change.Digest {
+					return fmt.Errorf("message %s text does not match its digest", change.MessageID)
+				}
+				if !opts.RevealSecrets {
+					if masked := secrets.Redact(text); masked != text {
+						text, record.Redacted = masked, true
+						record.TextBytes = int64(len(text))
+					}
 				}
 			}
 		}

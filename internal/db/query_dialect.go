@@ -432,7 +432,7 @@ func sessionDateBoundary(date, timezone string, nextDay bool) string {
 	if err != nil {
 		loc = time.UTC
 	}
-	boundary, err := time.ParseInLocation(time.DateOnly, date, loc)
+	day, err := time.Parse(time.DateOnly, date)
 	if err != nil {
 		// Dates are likewise validated at public boundaries. Returning the
 		// original value preserves the historical behavior for invalid
@@ -440,7 +440,13 @@ func sessionDateBoundary(date, timezone string, nextDay bool) string {
 		return date
 	}
 	if nextDay {
-		boundary = boundary.AddDate(0, 0, 1)
+		day = day.AddDate(0, 0, 1)
+	}
+	date = day.Format(time.DateOnly)
+	boundary := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
+	if boundary.Format(time.DateOnly) < date {
+		// Midnight fell in a clock gap; the next zone transition starts the day.
+		_, boundary = boundary.ZoneBounds()
 	}
 	return boundary.UTC().Format(time.RFC3339)
 }

@@ -183,9 +183,37 @@ export interface MessagePreview {
   isShell: boolean;
 }
 
+// Keep this format in sync with the archive's leading attachment lines.
+const userImageLine =
+  /^!\[image\]\((asset:\/\/[a-f0-9]{64}\.(?:png|jpg|jpeg|webp|gif)|data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)\)$/;
+export const IMAGE_UNAVAILABLE = "[image unavailable]";
+
+export function splitUserImageLines(content: string) {
+  const groups: (string[] | null)[] = [];
+  let start = 0;
+  while (start < content.length) {
+    const newline = content.indexOf("\n", start);
+    const end = newline === -1 ? content.length : newline;
+    const line = content.slice(start, end);
+    const ref = userImageLine.exec(line)?.[1];
+    if (ref) {
+      const group = groups.at(-1);
+      if (group) group.push(ref);
+      else groups.push([ref]);
+    } else if (line === IMAGE_UNAVAILABLE) {
+      groups.push(null);
+    } else {
+      break;
+    }
+    start = newline === -1 ? end : end + 1;
+  }
+  if (start !== 0 && content[start] === "\n") start++;
+  return { groups, text: content.slice(start) };
+}
+
 /**
  * Build a one-line preview of a session's first message.
- * A leading `<system-reminder>` envelope, bare or attributed, is dropped first.
+ * Drop leading image attachments and a bare or attributed `<system-reminder>` envelope.
  * Claude Code's shell-shortcut wrappers are replaced with the human-typed form
  * and flagging whether the original was a shell shortcut so the
  * caller can render the label as code.
@@ -195,16 +223,17 @@ export interface MessagePreview {
  */
 export function previewMessage(text: string | null | undefined): MessagePreview {
   if (!text) return { text: "", isShell: false };
-  const source = stripLeadingReminderEnvelopes(text);
+  const { text: prompt } = splitUserImageLines(text);
+  const source = stripLeadingReminderEnvelopes(prompt);
   const isShell = /<bash-(?:input|stdout|stderr)>/.test(source);
   const out = source
     .replace(/<bash-input>([\s\S]*?)<\/bash-input>/g, (_, cmd: string) => `!${cmd.trim()}`)
     .replace(/<bash-(?:stdout|stderr)>([\s\S]*?)<\/bash-(?:stdout|stderr)>/g, (_, body: string) =>
       body.trim(),
     );
-  if (source !== text && !out.trim()) {
-    const originalIsShell = /<bash-(?:input|stdout|stderr)>/.test(text);
-    const originalOut = text
+  if (source !== prompt && !out.trim()) {
+    const originalIsShell = /<bash-(?:input|stdout|stderr)>/.test(prompt);
+    const originalOut = prompt
       .replace(/<bash-input>([\s\S]*?)<\/bash-input>/g, (_, cmd: string) => `!${cmd.trim()}`)
       .replace(/<bash-(?:stdout|stderr)>([\s\S]*?)<\/bash-(?:stdout|stderr)>/g, (_, body: string) =>
         body.trim(),

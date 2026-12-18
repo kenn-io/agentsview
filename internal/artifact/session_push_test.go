@@ -2,8 +2,10 @@ package artifact
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
+	"image/color"
 	"math"
 	"strings"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/testjsonl"
 	"hegel.dev/go/hegel"
 )
 
@@ -829,6 +832,35 @@ func TestSessionPushEmbedsPromptImages(t *testing.T) {
 	assert.Equal(t, want, *got[0].DialogueText, "dialogue must not keep the sender's asset reference")
 }
 
+func TestSessionPushRejectsPromptImagesOverBudget(t *testing.T) {
+	dir := t.TempDir()
+	png := testjsonl.SolidPNGBase64(1, 1, color.RGBA{A: 255})
+	body, err := base64.StdEncoding.DecodeString(png)
+	require.NoError(t, err)
+	ref, _, err := assets.Put(dir, "image/png", body)
+	require.NoError(t, err)
+	messages := make([]db.Message, 2)
+	for i := range messages {
+		typed := fmt.Sprintf("Review screenshot %d.", i+1)
+		content := "![image](" + ref + ")\n\n" + typed
+		messages[i] = db.Message{
+			Role: "user", Content: content, ContentLength: len(content), DialogueText: new(typed),
+		}
+	}
+
+	got, err := db.ProjectSessionPushImages(t.Context(), messages, dir, 1<<20)
+	require.NoError(t, err)
+	require.Len(t, got, len(messages))
+	for i := range got {
+		want := "![image](data:image/png;base64," + png + ")\n\n" + *messages[i].DialogueText
+		assert.Equal(t, want, got[i].Content)
+		assert.Equal(t, len(want), got[i].ContentLength)
+		assert.Equal(t, messages[i].DialogueText, got[i].DialogueText)
+	}
+	_, err = db.ProjectSessionPushImages(t.Context(), messages, dir, 1500)
+	require.ErrorIs(t, err, db.ErrImageTooLarge)
+}
+
 func TestSessionPushRetainedImages(t *testing.T) {
 	source := testDB(t)
 	sourceDir := t.TempDir()
@@ -1120,6 +1152,26 @@ func TestSessionPushModelSourceReceipt(t *testing.T) {
 	assert.NotEqual(t, before.PayloadHash, after.PayloadHash)
 	message.ModelSource = ""
 	assert.Equal(t, before.PayloadHash, encode().PayloadHash)
+}
+
+func TestSessionPushModelSourceReparse(t *testing.T) {
+	d := testDB(t)
+	write := db.SessionBatchWrite{Session: db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, Messages: []db.Message{{SessionID: "sample", Ordinal: 0, Role: "assistant", Content: "answer", Model: "model-a"}}, ReplaceMessages: true}
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	first, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	require.NoError(t, err)
+	before, _, err := DecodeSessionPush(first)
+	require.NoError(t, err)
+	write.Messages[0].ModelSource = "entry"
+	_, err = d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	second, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	require.NoError(t, err)
+	after, decoded, err := DecodeSessionPush(second)
+	require.NoError(t, err)
+	assert.NotEqual(t, before.PayloadHash, after.PayloadHash)
+	assert.Equal(t, "entry", decoded.Messages[0].ModelSource)
 }
 
 func TestSegmentModelSourceValidation(t *testing.T) {

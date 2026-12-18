@@ -266,7 +266,7 @@ func (s *Store) SearchSession(
 		WHERE m.session_id = $1
 			AND m.is_system = FALSE
 			AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
-			AND (m.content ILIKE $2
+			AND ((CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END) ILIKE $2
 				OR tc.result_content ILIKE $2
 				OR tre.content ILIKE $2)
 		ORDER BY m.ordinal ASC`,
@@ -416,7 +416,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 	dateBuilder := db.NewQueryBuilder(db.PostgresQueryDialect(), argIdx-1)
 	var msgProjectClauseSb402 strings.Builder
 	var nameProjectClauseSb402 strings.Builder
-	for _, pred := range dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, "", func(col string) string { return "s." + col }) {
+	for _, pred := range dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col }) {
 		msgProjectClauseSb402.WriteString(" AND " + pred)
 		nameProjectClauseSb402.WriteString(" AND " + pred)
 	}
@@ -447,7 +447,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				m.session_id,
 				COALESCE(s.ended_at, s.started_at) AS session_ended_at,
 				m.ordinal,
-				POSITION(LOWER($2) IN LOWER(m.content)) AS match_pos,
+				POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) AS match_pos,
 				'message' AS kind,
 				NULL::text AS source_kind, NULL::integer AS call_index,
 				NULL::integer AS event_index, NULL::integer AS image_index, NULL::text AS processor
@@ -459,7 +459,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
 				%s
 			ORDER BY m.session_id,
-				POSITION(LOWER($2) IN LOWER(m.content)) ASC,
+				POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) ASC,
 				m.ordinal ASC
 		),
 		-- Image text matches sessions without a message match. It ranks with
@@ -521,7 +521,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 		%s
 		)
 		%s`,
-		termPredicate("m.content"), msgProjectClause,
+		termPredicate("(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"), msgProjectClause,
 		termPredicate("it.text"), nameProjectClause, nameProjectClause,
 		outerOrderBy, limit, tail)
 	return query, args
@@ -537,11 +537,11 @@ func searchRowsTail(orderBy string) string {
 					WHEN s.first_message ILIKE '%' || $1 || '%' ESCAPE E'\\'
 					THEN COALESCE(s.first_message, '')
 					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '') END
-			ELSE CASE WHEN POSITION(LOWER($2) IN LOWER(COALESCE(m.content, it.text))) > 100
-				THEN '...' || SUBSTRING(COALESCE(m.content, it.text)
-					FROM GREATEST(1, POSITION(LOWER($2) IN LOWER(COALESCE(m.content, it.text))) - 50) FOR 200) || '...'
-				ELSE SUBSTRING(COALESCE(m.content, it.text) FROM 1 FOR 200)
-					|| CASE WHEN LENGTH(COALESCE(m.content, it.text)) > 200 THEN '...' ELSE '' END
+			ELSE CASE WHEN POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) > 100
+				THEN '...' || SUBSTRING(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text)
+					FROM GREATEST(1, POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) - 50) FOR 200) || '...'
+				ELSE SUBSTRING(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text) FROM 1 FOR 200)
+					|| CASE WHEN LENGTH(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text)) > 200 THEN '...' ELSE '' END
 			END END AS snippet, 1.0 AS rank, p.match_pos
 		FROM page p
 		JOIN sessions s ON s.id = p.session_id

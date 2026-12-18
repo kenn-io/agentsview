@@ -271,7 +271,7 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 func TestCommitLinkMirrorRows(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
-	insertMessages(t, d, Message{SessionID: "s1", Ordinal: 0, Role: "user", Content: "Record the parser fix", Timestamp: "2026-01-01T00:00:00Z"})
+	insertMessages(t, d, Message{SessionID: "s1", Ordinal: 0, Role: "user", Content: "![image](data:image/png;base64,AAEC)\n\nRecord the parser fix", Timestamp: "2026-01-01T00:00:00Z"})
 	_, err := d.StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
 		{SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", CommittedAt: "2026-01-01T00:01:00Z", Sessions: []string{"claude:s1"}},
 	})

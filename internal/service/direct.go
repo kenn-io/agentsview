@@ -1060,6 +1060,10 @@ func (b *directBackend) Search(
 	if req.DateFrom != "" && req.DateTo != "" && req.DateFrom > req.DateTo {
 		return nil, &db.SearchInputError{Msg: "search: date_from must not be after date_to"}
 	}
+	timezone, err := db.NormalizeSessionTimezone(req.Timezone)
+	if err != nil {
+		return nil, &db.SearchInputError{Msg: "search: " + err.Error()}
+	}
 	project, err := projectKeyFilter(ctx, b.db, req.Project, req.ProjectKey)
 	if err != nil {
 		return nil, err
@@ -1083,6 +1087,7 @@ func (b *directBackend) Search(
 	page, err := b.db.Search(ctx, db.SearchFilter{
 		DateFrom: req.DateFrom,
 		DateTo:   req.DateTo,
+		Timezone: timezone,
 		// Pass the query through untouched. db.Search prepares it itself,
 		// and pre-quoting here made every Chinese query look like an
 		// explicit FTS5 expression, which skipped word segmentation.

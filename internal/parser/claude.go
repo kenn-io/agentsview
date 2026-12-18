@@ -101,6 +101,7 @@ func firstOwnCwd(entries []dagEntry) string {
 // collect them out of band and splice them into the message stream by
 // timestamp after DAG processing completes.
 type claudeAttachment struct {
+	images       promptImages
 	prompt       string
 	promptSource string
 	timestamp    time.Time
@@ -376,7 +377,7 @@ func claudeParseFile(
 			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
 				attachmentParents[strings.Clone(uuid)] = strings.Clone(gjson.GetBytes(lineBytes, "parentUuid").Str)
 			}
-			if qc, ok := extractQueuedCommand(string(lineBytes)); ok {
+			if qc, ok := extractQueuedCommand(ctx, string(lineBytes)); ok {
 				qc.prompt = strings.Clone(qc.prompt)
 				attachments = append(attachments, qc)
 			} else if hook, ok := extractClaudeHookAttachment(
@@ -1200,7 +1201,7 @@ func claudeParseSessionFrom(
 				return
 			}
 			if entryType == "attachment" {
-				if qc, ok := extractQueuedCommand(line); ok {
+				if qc, ok := extractQueuedCommand(ctx, line); ok {
 					attachments = append(attachments, qc)
 				} else if hook, ok := extractClaudeHookAttachment(line, false); ok {
 					attachments = append(attachments, hook)
@@ -1726,6 +1727,10 @@ func extractMessagesFrom(
 			tcs[k].StartedAt = start
 		}
 		originalContent := text
+		var images promptImages
+		if e.entryType == "user" {
+			images = claudePromptImages(content)
+		}
 
 		// Convert command/skill invocation XML into readable
 		// text (e.g. "/roborev-fix 450"). If the content
@@ -1739,7 +1744,7 @@ func extractMessagesFrom(
 			}
 		}
 
-		if strings.TrimSpace(text) == "" && len(trs) == 0 {
+		if strings.TrimSpace(text) == "" && len(trs) == 0 && images.empty() {
 			if msg, ok := claudeBlankUsageMessage(e, ordinal); ok {
 				messages = append(messages, msg)
 				ordinal++
@@ -1788,7 +1793,7 @@ func extractMessagesFrom(
 				}
 				messages = append(messages, hidden)
 				ordinal++
-				if remainder == "" {
+				if remainder == "" && images.empty() {
 					continue
 				}
 				text = remainder
@@ -1826,6 +1831,7 @@ func extractMessagesFrom(
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
 		}
 
+		images.appendTo(&msg)
 		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
 			msg.SourceSubtype = SourceSubtypeHarnessMessage
 		}
@@ -2244,18 +2250,21 @@ func extractToolResultAgentIDLink(
 // types (e.g. task_reminder) return ok=false. Whitespace-only or
 // empty prompts also return false to match the parser's general
 // "skip empty user content" behavior.
-func extractQueuedCommand(line string) (claudeAttachment, bool) {
+func extractQueuedCommand(ctx context.Context, line string) (claudeAttachment, bool) {
 	if gjson.Get(line, "attachment.type").Str != "queued_command" {
 		return claudeAttachment{}, false
 	}
-	prompt := gjson.Get(line, "attachment.prompt").Str
+	content := gjson.Get(line, "attachment.prompt")
+	prompt, _, _, _, _, _, _ := ExtractTextContent(ctx, content)
+	images := claudePromptImages(content)
 	var skip bool
 	prompt, skip = preprocessClaudeUserText(prompt)
-	if skip || strings.TrimSpace(prompt) == "" {
+	if skip || (strings.TrimSpace(prompt) == "" && images.empty()) {
 		return claudeAttachment{}, false
 	}
 	return claudeAttachment{
 		prompt:       strings.Clone(prompt),
+		images:       images,
 		promptSource: strings.Clone(gjson.Get(line, "promptSource").Str),
 		timestamp:    extractTimestamp(line),
 	}, true
@@ -2458,7 +2467,7 @@ func queuedCommandMessage(
 	if isHarnessMessage(q.prompt) {
 		subtype = SourceSubtypeHarnessMessage
 	}
-	return ParsedMessage{
+	msg := ParsedMessage{
 		Role:          RoleUser,
 		Content:       q.prompt,
 		Timestamp:     q.timestamp,
@@ -2467,6 +2476,11 @@ func queuedCommandMessage(
 		SourceSubtype: subtype,
 		PromptSource:  q.promptSource,
 	}
+	if !q.images.empty() {
+		msg.DialogueText = new(q.prompt)
+	}
+	q.images.appendTo(&msg)
+	return msg
 }
 
 // mergeClaudeAssistantMessageChunksContext merges consecutive assistant
@@ -3252,6 +3266,10 @@ func extractMessagesContext(
 			tcs[k].StartedAt = start
 		}
 		originalContent := text
+		var images promptImages
+		if e.entryType == "user" {
+			images = claudePromptImages(content)
+		}
 
 		// Convert command/skill invocation XML into readable
 		// text (e.g. "/roborev-fix 450"). If the content
@@ -3265,7 +3283,7 @@ func extractMessagesContext(
 			}
 		}
 
-		if strings.TrimSpace(text) == "" && len(trs) == 0 {
+		if strings.TrimSpace(text) == "" && len(trs) == 0 && images.empty() {
 			if msg, ok := claudeBlankUsageMessage(e, ordinal); ok {
 				messages = append(messages, msg)
 				ordinal++
@@ -3314,7 +3332,7 @@ func extractMessagesContext(
 				}
 				messages = append(messages, hidden)
 				ordinal++
-				if remainder == "" {
+				if remainder == "" && images.empty() {
 					continue
 				}
 				text = remainder
@@ -3351,6 +3369,7 @@ func extractMessagesContext(
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
 		}
 
+		images.appendTo(&msg)
 		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
 			msg.SourceSubtype = SourceSubtypeHarnessMessage
 		}
@@ -3758,9 +3777,8 @@ func firstMessageAndUserCountContext(
 			continue
 		}
 		userCount++
-		if firstMsg == "" &&
-			!IsSkippablePreviewCommand(m.Content) {
-			preview := m.Content
+		preview, _ := SplitUserImageLines(m.Content)
+		if firstMsg == "" && !IsSkippablePreviewCommand(preview) {
 			if m.claudeChannelOrigin {
 				preview = claudeChannelPreview(preview)
 			}

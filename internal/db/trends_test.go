@@ -698,3 +698,24 @@ func TestTrendsSQLiteOffsetWindows(t *testing.T) {
 	assert.Equal(t, 1, old.Series[0].Total)
 	assert.Equal(t, [][]string{{"offset-old"}}, reads)
 }
+
+func TestTrendsUseUserDialogue(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "dialogue", "proj")
+	insertMessages(t, d,
+		Message{SessionID: "dialogue", Ordinal: 0, Role: "user", Content: "imagepayload typed", Timestamp: "2024-06-01T09:00:00Z"},
+		Message{SessionID: "dialogue", Ordinal: 1, Role: "assistant", Content: "imagepayload", Timestamp: "2024-06-01T09:00:00Z"},
+	)
+	_, err := d.rawWriter().ExecContext(t.Context(), `UPDATE messages SET dialogue_text = 'typed' WHERE session_id = 'dialogue' AND ordinal = 0`)
+	require.NoError(t, err)
+	terms, err := ParseTrendTerms([]string{"imagepayload"})
+	require.NoError(t, err)
+	f := AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC"}
+	got, err := d.trendsTerms(t.Context(), f, terms, "day")
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Series[0].Total)
+	var contents []string
+	err = d.VisitTrendMessages(t.Context(), f, []string{"dialogue"}, func(_, content string, _ time.Time) { contents = append(contents, content) })
+	require.NoError(t, err)
+	assert.Equal(t, []string{"typed", "imagepayload"}, contents)
+}

@@ -43,11 +43,11 @@ func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms
 	}
 	flt := f.MessageScopeFilter()
 	modelFiltering := len(flt.Models) > 0
-	content := "m.content"
+	content := "CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END"
 	if inWindow := pgAnalyticsMessageWindowLiteral(f, "COALESCE(m.timestamp, s.started_at, s.created_at)"); inWindow != "" {
 		rowWindow := inWindow
 		if modelFiltering {
-			content = "CASE WHEN " + inWindow + " THEN m.content ELSE '' END"
+			content = "CASE WHEN " + inWindow + " THEN " + content + " ELSE '' END"
 			rowWindow = "(" + inWindow + " OR m.role = 'assistant')"
 		}
 		preds = append(preds, rowWindow)
@@ -60,7 +60,7 @@ func (s *Store) loadTrendsTerms(ctx context.Context, f db.AnalyticsFilter, terms
 		tail = `
 		ORDER BY m.session_id, m.ordinal`
 	}
-	columns := `m.content, COALESCE(m.timestamp, s.started_at, s.created_at)`
+	columns := content + `, COALESCE(m.timestamp, s.started_at, s.created_at)`
 	if modelFiltering {
 		columns = `m.session_id, m.ordinal, m.role, m.is_system,
 			m.model, ` + content + `,

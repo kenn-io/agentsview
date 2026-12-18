@@ -189,7 +189,7 @@ the SQLite file are separate steps.
 | What you want                                | What to use                                                                                                                                       |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Keep images outside SQLite                   | Set `tool_result_images = "offload"` for future imports. Move stored images in Settings or with `db migrate --images`. Back up `assets/`.         |
-| Keep image descriptions without image access | Set `tool_result_images = "drop"` for future imports. Run `db strip --images` for stored results. Neither deletes asset files.                    |
+| Keep image descriptions without image access | Set `tool_result_images = "drop"` for future imports. Run `db strip --images` for stored results and prompts; it deletes unused asset files.                    |
 | Omit results from selected tool categories   | Choose tool categories in **Settings > Privacy & storage**, restart, then run `sync --full`. Full Resync removes results only from sessions read again from source files; copied sessions retain them.                                                     |
 | Keep transcripts or reporting metadata only  | Choose a content level in **Settings > Privacy & storage**, restart the daemon, then run `sync --full`. The rebuild also applies the policy to copied sessions whose sources are gone. |
 | Reclaim SQLite free space after cleanup      | Use **Compact archive** in Settings or run `db compact`. It keeps stored sessions and messages and does not change retention settings.            |
@@ -203,11 +203,11 @@ removed content.
 ### Remove archived images
 
 Use the image cleanup control in **Settings > Privacy & storage** to preview
-and remove images from stored tool results. You can filter by project or a
+and remove images from stored tool results and prompts. You can filter by project or a
 cutoff date. The date uses each session's end time, falling back to its start
 time and then its creation time when earlier fields are missing. Selected
 sessions can include parents, trashed sessions, and sessions whose sources are
-gone. Provider transcripts and standalone image files stay unchanged.
+gone. Provider transcripts stay unchanged. Unused image files are deleted across the archive.
 
 ![Stored tool-result image cleanup preview](/docs/assets/generated/screenshots/settings-image-cleanup.png)
 
@@ -228,7 +228,7 @@ Cleanup replaces supported inline images and offloaded image references with
 readable text descriptions that keep the media type and decoded byte size. New
 placeholders use version `1` and an empty `sha256` unless a hash was already
 present. Removing an offloaded reference clears `image_ref` and preserves its
-hash, without deleting the asset file.
+hash. Prompt images become `[image unavailable]`. Cleanup deletes image files no archive content references.
 
 The daemon exposes preview and apply at `POST /api/v1/data/strip-images/preview`
 and `POST /api/v1/data/strip-images`. Both routes require localhost and accept
@@ -272,9 +272,12 @@ If an asset write fails during ingestion or copied-session resync, AgentsView
 keeps the original inline content. Restore access to the asset directory, then
 move the images again from Settings or with `db migrate --images`. A failed
 database transaction can leave complete unreferenced assets on disk, and a
-retry reuses matching files. There is no automatic cleanup of unreferenced
-assets. Both CLI image commands report
-sessions committed before a later failure.
+retry reuses matching files. Unreferenced assets aren't cleaned up
+automatically unless `assets_max_mb` is set; over the cap, they're deleted
+first. Both CLI image commands report sessions committed before a later
+failure.
+
+Set `assets_max_mb` in `config.toml` to limit the image files in `assets/`, then restart the daemon. The default, `0`, disables the limit. Tool-result images stored in the database under the default `tool_result_images = "keep"` aren't counted or deleted. When image bytes exceed the limit, AgentsView deletes images whose newest referencing message is oldest until usage is at most 90% of the limit. The daemon checks once a minute, so usage can exceed the limit between checks. Deleted images show `[image unavailable]`; their text remains. Empty markers left for deleted images do not count toward the limit. A sync or resync can restore an image until the next cleanup deletes it again. An image reused by a newer message is kept as new.
 
 Back up `assets/` alongside the database. A separate local serving host needs
 both. PostgreSQL and CockroachDB retain the references, though they cannot

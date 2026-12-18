@@ -752,11 +752,6 @@ func (db *DB) writeOneSessionBatchTx(
 		write.ClaudeSubagentSources, replaceMessages || !sessionExists); err != nil {
 		return 0, err
 	}
-	if !transcriptChanged && replaceMessages && sessionExists {
-		if err := touchModelSourceChangeTx(queries, write.Session.ID, stored, write.Messages); err != nil {
-			return 0, err
-		}
-	}
 	if transcriptChanged {
 		bump := bumpTranscriptRevisionTx
 		if !sessionExists {
@@ -785,7 +780,7 @@ func (db *DB) writeOneSessionBatchTx(
 	}
 	if imageDiff != nil {
 		err = refreshMessageDiffImageTextTx(queries, write.Session.ID, *imageDiff, true)
-	} else if !sessionExists || replaceMessages || filled > 0 {
+	} else if !sessionExists || replaceMessages || filled > 0 || completed > 0 {
 		err = refreshImageTextOccurrencesTx(queries, write.Session.ID)
 	} else {
 		err = refreshIncrementalImageTextOccurrencesTx(queries, write.Session.ID, msgs, nil)
@@ -1018,15 +1013,7 @@ func completeStoredMessagesTx(
 		replaceText := CompletesStoredText(stored, m)
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !replaceText && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
-			if wantedSource != modelSource {
-				if _, err := tx.Exec(`UPDATE messages SET model_source = ? WHERE id = ?`, wantedSource, id); err != nil {
-					return 0, err
-				}
-				if err := touchModelSourceChangeTx(tx, sessionID, []Message{{Ordinal: m.Ordinal, ModelSource: modelSource}}, []Message{{Ordinal: m.Ordinal, ModelSource: wantedSource}}); err != nil {
-					return 0, err
-				}
-			}
+		if !replaceText && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID && wantedSource == modelSource {
 			continue
 		}
 		if replaceText {

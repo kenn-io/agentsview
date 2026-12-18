@@ -11,7 +11,7 @@ import (
 
 // The same corpus version invalidates ordinary FTS and the CJK fingerprint.
 const (
-	searchCorpusVersion         = "1"
+	searchCorpusVersion         = "2"
 	searchCorpusVersionStatsKey = "message_search_corpus_version"
 )
 

@@ -59,7 +59,7 @@ func messageRowEqual(a, b Message) bool {
 }
 
 func messageColumnsEqual(a, b Message) bool {
-	return a.ModelSource == b.ModelSource && messageDialogueEqual(a, b) &&
+	return messageDialogueEqual(a, b) &&
 		bytes.Equal(a.TokenUsage, b.TokenUsage) &&
 		messageCoreColumnsEqual(a, b)
 }
@@ -77,7 +77,7 @@ func messageCoreColumnsEqual(a, b Message) bool {
 		a.ThinkingText == b.ThinkingText && a.Timestamp == b.Timestamp &&
 		a.HasThinking == b.HasThinking && a.HasToolUse == b.HasToolUse &&
 		a.ContentLength == b.ContentLength && a.IsSystem == b.IsSystem &&
-		a.Model == b.Model && a.ReasoningEffort == b.ReasoningEffort &&
+		a.Model == b.Model && a.ModelSource == b.ModelSource && a.ReasoningEffort == b.ReasoningEffort &&
 		a.ContextTokens == b.ContextTokens && a.OutputTokens == b.OutputTokens &&
 		a.ProviderID == b.ProviderID &&
 		a.HasContextTokens == b.HasContextTokens &&
@@ -212,7 +212,6 @@ const (
 	messageUpdateFull messageUpdateKind = iota
 	messageUpdateDialogueOnly
 	messageUpdateTokenUsageOnly
-	messageUpdateModelSourceOnly
 	messageUpdateDialogueAndTokenUsage
 )
 
@@ -401,7 +400,6 @@ func transcriptMessageEqual(a, b Message) bool {
 		msg.DialogueText = nil
 		msg.ContentLength = 0
 		msg.SourceType = ""
-		msg.ModelSource = ""
 		msg.SourceParentUUID = ""
 		msg.IsSidechain = false
 		msg.ToolCalls = append([]ToolCall(nil), msg.ToolCalls...)
@@ -511,12 +509,7 @@ func planSessionMessageDiff(
 				shifting++
 			}
 			updateKind := messageUpdateFull
-			withoutSource := m
-			withoutSource.ModelSource = old.ModelSource
-			if rowChanged && messageColumnsEqual(old, withoutSource) {
-				updateKind = messageUpdateModelSourceOnly
-			}
-			if rowChanged && old.ModelSource == m.ModelSource && messageCoreColumnsEqual(old, m) {
+			if rowChanged && messageCoreColumnsEqual(old, m) {
 				dialogueChanged := !messageDialogueEqual(old, m)
 				tokenUsageChanged := !bytes.Equal(old.TokenUsage, m.TokenUsage)
 				switch {
@@ -711,8 +704,6 @@ func applySessionMessageDiffTx(ctx context.Context,
 				case messageUpdateDialogueOnly:
 					dialogue, dialogueIsContent := StoredDialogue(u.msg.Content, u.msg.ThinkingText, u.msg.DialogueText)
 					_, err = tx.ExecContext(ctx, updateDialogueOnlySQL, dialogue, dialogueIsContent, u.id)
-				case messageUpdateModelSourceOnly:
-					_, err = tx.ExecContext(ctx, `UPDATE messages SET model_source = ? WHERE id = ?`, u.msg.ModelSource, u.id)
 				case messageUpdateTokenUsageOnly:
 					usageOutputTokens, usageWebSearchRequests := storedMessageUsageCounters(string(u.msg.TokenUsage))
 					_, err = tx.ExecContext(ctx, updateTokenUsageOnlySQL, string(u.msg.TokenUsage), usageOutputTokens, usageWebSearchRequests, u.id)
@@ -836,20 +827,4 @@ func placeholderList(n int) string {
 	return strings.TrimSuffix(
 		strings.Repeat("?,", n), ",",
 	)
-}
-
-// touchModelSourceChangeTx publishes parser bookkeeping to push consumers
-// without changing the identity used by transcript readers.
-func touchModelSourceChangeTx(tx transactionQueries, sessionID string, stored, incoming []Message) error {
-	sources := make(map[int]string, len(stored))
-	for _, m := range stored {
-		sources[m.Ordinal] = m.ModelSource
-	}
-	for _, m := range incoming {
-		if sources[m.Ordinal] != m.ModelSource {
-			_, err := tx.Exec(`UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, sessionID)
-			return err
-		}
-	}
-	return nil
 }

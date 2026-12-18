@@ -163,7 +163,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	imageClauses := make([]string, len(terms))
 	termArgs := make([]any, len(terms))
 	for i, t := range terms {
-		termClauses[i] = "m.content ILIKE ?"
+		termClauses[i] = "if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content) ILIKE ?"
 		imageClauses[i] = "it.text ILIKE ?"
 		termArgs[i] = "%" + db.EscapeLikePattern(t) + "%"
 	}
@@ -179,7 +179,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	var nameProjectDates strings.Builder
 	var projectDates strings.Builder
 	for _, pred := range dateBuilder.SessionDateRangePredicates(
-		f.DateFrom, f.DateTo, "", func(col string) string { return "s." + col },
+		f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col },
 	) {
 		projectDates.WriteString(" AND " + pred)
 		nameProjectDates.WriteString(" AND " + pred)
@@ -214,10 +214,10 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		WITH msg_grouped AS (
 			SELECT m.session_id AS session_id,
 				argMin(
-					tuple(m.ordinal, substringUTF8(m.content, 1, 200), positionCaseInsensitiveUTF8(m.content, ?),
+					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 200), positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?),
 						s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name, s.first_message, ''),
 						COALESCE(s.ended_at, s.started_at, s.created_at)),
-					tuple(positionCaseInsensitiveUTF8(m.content, ?), m.ordinal, m.id)
+					tuple(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?), m.ordinal, m.id)
 				) AS winner
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE `+msgTermPredicate+`
@@ -359,7 +359,7 @@ func (s *Store) SearchSession(ctx context.Context, sessionID, query string) ([]i
 			AND tre.call_index = tc.call_index
 		WHERE m.session_id = ?
 			AND `+embeddableMessagePredicate("m")+`
-			AND (m.content ILIKE ?
+			AND (if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content) ILIKE ?
 				OR tc.result_content ILIKE ?
 				OR tre.content ILIKE ?)
 		ORDER BY m.ordinal ASC`+systemPrefixSettings,
@@ -528,6 +528,11 @@ func (s *Store) collectContentSubstringPass(
 				WHERE `+contentPred+`
 					AND `+sysPred+`
 					AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
+			if f.Mode == "" || f.Mode == "substring" {
+				args = append(args, scopeArgs...)
+				pred := " AND " + contentSearchPredicate("it.text", f, &args)
+				branches = append(branches, promptImageBranch(f, scopeWhere, pred, ""))
+			}
 		case "thinking":
 			sysPred := "true"
 			if f.ExcludeSystem {
@@ -750,7 +755,9 @@ func (s *Store) collectContentSource(
 			query += " AND " + embeddableMessagePredicate("m")
 		}
 		query += prefixFilter("COALESCE(m.dialogue_text, m.content)")
-		query += " ORDER BY m.session_id, m.ordinal, m.id"
+		args = append(args, scopeArgs...)
+		imageFilter := prefixFilter("it.text")
+		query = "SELECT * FROM (" + query + " UNION ALL " + promptImageBranch(f, scopeWhere, imageFilter, ", false AS legacy_thinking") + ") ORDER BY session_id, ordinal, row_id"
 	case "thinking":
 		query = `SELECT m.session_id, s.project, s.agent, 'thinking',
 			m.role, '', m.ordinal, m.timestamp,
@@ -947,4 +954,14 @@ func scanContentCandidateRows(rows *sql.Rows) ([]contentCandidate, error) {
 		out = append(out, candidate)
 	}
 	return out, rows.Err()
+}
+
+func promptImageBranch(f db.ContentSearchFilter, scopeWhere, predicate, extra string) string {
+	system := "true"
+	if f.ExcludeSystem {
+		system = embeddableMessagePredicate("m")
+	}
+	return `SELECT DISTINCT m.session_id AS session_id,s.project AS project,s.agent AS agent,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal AS ordinal,m.timestamp AS ts,it.text AS body,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts,7 AS src,m.id AS row_id,toInt64(0) AS call_index,toInt64(0) AS event_index` + extra + `
+ FROM image_text it JOIN messages m ON m.session_id=it.session_id AND m.ordinal=it.message_ordinal JOIN sessions s ON s.id=m.session_id
+ WHERE it.source_kind='message' AND it.push_version >= s.content_version AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + ` AND ` + system + predicate
 }

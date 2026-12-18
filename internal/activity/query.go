@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"cloud.google.com/go/civil"
+	"go.kenn.io/kit/civiltime"
 )
 
 // BucketUnit names the calendar/clock unit a timeline bucket spans.
@@ -205,22 +208,27 @@ func parseCustomRange(input QueryInput) (time.Time, time.Time, error) {
 // expandPreset expands a day/week/month preset anchored at Date into UTC
 // bounds, walking calendar units in loc so DST shifts are reflected.
 func expandPreset(preset, date string, loc *time.Location) (time.Time, time.Time, error) {
-	d, err := time.ParseInLocation("2006-01-02", date, loc)
+	first, err := civil.ParseDate(date)
 	if err != nil {
 		return time.Time{}, time.Time{}, fmt.Errorf("invalid date: %s", date)
 	}
+	var after civil.Date
 	switch preset {
 	case "day":
-		return d.UTC(), d.AddDate(0, 0, 1).UTC(), nil
+		start, end, _ := civiltime.DayBounds(first, loc)
+		return start.UTC(), end.UTC(), nil
 	case "week":
-		monday := d.AddDate(0, 0, -isoMondayOffset(d.Weekday()))
-		return monday.UTC(), monday.AddDate(0, 0, 7).UTC(), nil
+		first = first.AddDays(-isoMondayOffset(first.Weekday()))
+		after = first.AddDays(7)
 	case "month":
-		first := time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, loc)
-		return first.UTC(), first.AddDate(0, 1, 0).UTC(), nil
+		first.Day = 1
+		after = first.AddMonths(1)
 	default:
 		return time.Time{}, time.Time{}, fmt.Errorf("invalid preset: %s", preset)
 	}
+	start, _, _ := civiltime.DayBounds(first, loc)
+	end, _, _ := civiltime.DayBounds(after, loc)
+	return start.UTC(), end.UTC(), nil
 }
 
 // isoMondayOffset is the number of days from the ISO Monday of the week
@@ -295,36 +303,26 @@ func fixedBuckets(start, end time.Time, step time.Duration) []BucketWindow {
 	return out
 }
 
-// calendarBuckets tiles [start, end) into local calendar windows of stepDays
-// days each, anchored at the local midnight (ISO Monday for weeks) at or before
-// start. The first Start is clipped up to start and the last End down to end.
+// calendarBuckets tiles [start, end) by local calendar days or ISO weeks,
+// clipping the first and last windows to the requested range.
 func calendarBuckets(start, end time.Time, loc *time.Location, stepDays int) []BucketWindow {
 	if !start.Before(end) {
 		return nil
 	}
-	local := localMidnight(start, loc)
+	day := civil.DateOf(start.In(loc))
 	if stepDays == 7 {
-		local = local.AddDate(0, 0, -isoMondayOffset(local.Weekday()))
+		day = day.AddDays(-isoMondayOffset(day.Weekday()))
 	}
 	var out []BucketWindow
-	for {
-		next := local.AddDate(0, 0, stepDays)
-		bStart := maxTime(local.UTC(), start)
-		bEnd := minTime(next.UTC(), end)
-		if bEnd.After(bStart) {
-			out = append(out, BucketWindow{Start: bStart, End: bEnd})
+	for start.Before(end) {
+		day = day.AddDays(stepDays)
+		next, _, _ := civiltime.DayBounds(day, loc)
+		if !next.After(start) {
+			continue // A skipped date shares the next day's start.
 		}
-		if !next.UTC().Before(end) {
-			break
-		}
-		local = next
+		next = minTime(next.UTC(), end)
+		out = append(out, BucketWindow{Start: start, End: next})
+		start = next
 	}
 	return out
-}
-
-// localMidnight returns the local 00:00 wall time on the calendar day that
-// contains t in loc.
-func localMidnight(t time.Time, loc *time.Location) time.Time {
-	l := t.In(loc)
-	return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
 }

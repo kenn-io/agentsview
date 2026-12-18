@@ -170,9 +170,11 @@ Pass `--api kit` for a Kit embedding server; the default is `--api openai`. Pass
 `--reset-recipe` to clear the saved `query_prefix`, `document_prefix`, and
 `input_suffix` before the model's defaults apply, even when the model stays the
 same. A default fills only a setting that is not set. `nomic-embed-text`,
-`nomic-embed-text:latest`, `nomic-embed-text:v1.5`, `nomic-embed-text-v1.5`, and
-`nomic-ai/nomic-embed-text-v1.5` get Nomic's prefixes, and on a model change its
-input limits. `gemini-embedding-2` and `gemini-embedding-2-preview` get
+`nomic-embed-text:latest`, `nomic-embed-text:v1.5`, `nomic-embed-text-v1.5`,
+`nomic-ai/nomic-embed-text-v1.5`, and `nomic-ai/nomic-embed-text-v1.5-GGUF:F16`
+get Nomic's prefixes, and on a model change its input limits.
+`maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M` gets `query: ` and `passage: `.
+`gemini-embedding-2` and `gemini-embedding-2-preview` get
 `task: search result | query: ` and `title: none | text: `.
 
 To use Kit's local server while Ollama stays running, add a named server:
@@ -933,10 +935,11 @@ selected when you switch search modes. When you open the palette after closing
 it on a picked result, it reopens that search with the same query, project,
 selected result, and date range. Any other close, such as pressing Escape or
 clicking outside, clears the search and resets the range to **All time**, and
-the next open starts with the sidebar project filter. Semantic and Hybrid
-interpret dates in your browser's timezone, whereas Full text uses UTC. Dates
-filter session activity rather than individual message timestamps, so a match
-from a session that overlaps the range can contain an earlier or later message.
+the next open starts with the sidebar project filter. Semantic and Hybrid use
+your browser's timezone. Full text also uses your browser's timezone when the
+server supports it; older remote servers still use UTC and need an update for
+Full text to use local days. Dates filter session activity, so a match from a
+session that overlaps the range can contain an earlier or later message.
 
 Semantic and Hybrid depend on the enabled `[vector]` configuration and active
 embeddings index described above. If `[vector]` is not configured, the palette

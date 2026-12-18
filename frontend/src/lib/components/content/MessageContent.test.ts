@@ -162,6 +162,7 @@ afterEach(async () => {
   sessionTiming.reset();
   setLocale("en");
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
   state.sessions = [];
   state.activeSession = null;
   state.readOnly = false;
@@ -176,6 +177,44 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
+  it("shows pasted prompt images and placeholders in attachment order", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    const asset = `asset://${"a".repeat(64)}.png`;
+    const inline = "data:image/gif;base64,R0lGODlh";
+    const filename = `${"b".repeat(64)}.png`;
+    const example = `![image](asset://${filename})`;
+    const source = message({
+      role: "user",
+      content:
+        `![image](${asset})\n[image unavailable]\n![image](${inline})\n\nReview both screenshots.` +
+        "\n\n```md\n" +
+        example,
+    });
+    const searchText = collectSearchBlocks(source)
+      .map((block) => block.text)
+      .join("\n");
+    expect(searchText).toContain("Review both screenshots.");
+    expect(searchText).toContain(filename);
+    expect(searchText).not.toContain("a".repeat(64));
+    expect(searchText).not.toContain("[image unavailable]");
+    expect(searchText).not.toContain(inline);
+
+    await render(source);
+    const body = document.querySelector(".message-body")!;
+    const images = body.querySelectorAll("img");
+    expect(images).toHaveLength(2);
+    expect(images[1]?.getAttribute("src")).toBe(inline);
+    expect(body.querySelector("code")?.textContent).toContain("![image](");
+    expect(body.querySelector("code")?.textContent).toContain(filename);
+    const placeholder = body.querySelectorAll(".text-content")[1]!;
+    expect(placeholder.textContent).toBe("[image unavailable]");
+    expect(images[0]!.compareDocumentPosition(placeholder)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(placeholder.compareDocumentPosition(images[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it("searches the text a file link is shown as", async () => {
     const source = message({ content: "See [tip.py](/home/me/app/tip.py:12)." });
     await render(source);
@@ -679,8 +718,14 @@ describe("MessageContent folded harness envelopes", () => {
   it("hides the folded tag with its turn when the user filter is off", async () => {
     uiState.hideBlock("user");
     try {
-      await render(message({ role: "user", content }));
+      await render(
+        message({
+          role: "user",
+          content: "![image](data:image/gif;base64,R0lGODlh)\n\n" + content,
+        }),
+      );
       expect(document.querySelector(".xml-fold")).toBeNull();
+      expect(document.querySelector(".tool-images")).toBeNull();
     } finally {
       uiState.showAllBlocks();
     }

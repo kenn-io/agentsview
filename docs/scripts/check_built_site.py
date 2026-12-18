@@ -60,9 +60,7 @@ REQUIRED_OG_IMAGES = [
     ("og:image", "https://agentsview.io/docs/assets/static/og-image.png"),
     ("og:image:width", "1200"),
     ("og:image:height", "630"),
-    ("og:image", "https://agentsview.io/docs/assets/static/og-image-square.png"),
-    ("og:image:width", "1200"),
-    ("og:image:height", "1200"),
+    ("og:image:alt", "AgentsView. Browse, search, and analyze your AI coding sessions."),
 ]
 
 REQUIRED_META = {
@@ -335,7 +333,7 @@ def check_global_metadata(current: pathlib.Path, parser: LinkParser) -> None:
         if meta.get("property", "").startswith("og:image")
     ]
     if images != REQUIRED_OG_IMAGES:
-        fail(f"expected wide then square Open Graph images with dimensions in {current}, got {images}")
+        fail(f"expected one wide Open Graph image with dimensions and alt text in {current}, got {images}")
     for (kind, name), value in REQUIRED_META.items():
         found = any(
             meta.get(kind) == name and meta.get("content") == value for meta in parser.meta

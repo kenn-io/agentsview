@@ -21705,6 +21705,13 @@ paths:
             description: Filter sessions active on or before this date
             format: date
             type: string
+        - description: IANA timezone for calendar-date filters; defaults to UTC
+          explode: false
+          in: query
+          name: timezone
+          schema:
+            description: IANA timezone for calendar-date filters; defaults to UTC
+            type: string
         - description: Search query
           explode: false
           in: query

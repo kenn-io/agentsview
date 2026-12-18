@@ -117,13 +117,13 @@ func (db *DB) trendsTerms(ctx context.Context, f AnalyticsFilter, terms []TrendT
 	}
 	flt := f.MessageScopeFilter()
 	modelFiltering := len(flt.Models) > 0
-	content := "m.content"
+	content := "CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END"
 	var selectArgs []any
 	effectiveTime := "COALESCE(NULLIF(m.timestamp, ''), NULLIF(s.started_at, ''), s.created_at)"
 	if inWindow, wargs := sqliteTrendWindowPred(effectiveTime, from, to); inWindow != "" {
 		rowWindow := inWindow
 		if modelFiltering {
-			content = "CASE WHEN " + inWindow + " THEN m.content ELSE '' END"
+			content = "CASE WHEN " + inWindow + " THEN " + content + " ELSE '' END"
 			selectArgs = append(selectArgs, wargs...)
 			rowWindow = "(" + inWindow + " OR m.role = 'assistant')"
 		}
@@ -131,7 +131,7 @@ func (db *DB) trendsTerms(ctx context.Context, f AnalyticsFilter, terms []TrendT
 		args = append(args, wargs...)
 	}
 	args = append(selectArgs, args...)
-	columns := `m.content, agentsview_trend_timestamp(COALESCE(m.timestamp, ''), COALESCE(s.started_at, ''), COALESCE(s.created_at, ''))`
+	columns := content + `, agentsview_trend_timestamp(COALESCE(m.timestamp, ''), COALESCE(s.started_at, ''), COALESCE(s.created_at, ''))`
 	if modelFiltering {
 		columns = `m.session_id, m.ordinal, m.role, m.is_system,
 			m.model, ` + content + `, COALESCE(m.timestamp, ''), COALESCE(s.started_at, ''), s.created_at`

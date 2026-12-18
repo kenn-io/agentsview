@@ -361,7 +361,6 @@ func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 	unresolved, err := rawContentRevision(p)
 	require.NoError(t, err)
 	assert.NotEqual(t, got, unresolved)
-
 }
 
 func TestRawPayloadOmitsStartCwd(t *testing.T) {

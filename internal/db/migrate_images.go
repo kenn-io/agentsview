@@ -12,7 +12,7 @@ import (
 func (db *DB) PreviewMigrateToolImages(
 	ctx context.Context, filter StripImagesFilter,
 ) (StripImagesReport, error) {
-	return db.scanToolImages(ctx, filter, countMigratable, nil)
+	return db.scanToolImages(ctx, filter, countMigratable, false, nil)
 }
 
 // MigrateToolImages moves retained inline tool-result image payloads into the
@@ -25,7 +25,7 @@ func (db *DB) MigrateToolImages(
 	if err := db.requireWritable(); err != nil {
 		return StripImagesReport{}, err
 	}
-	return db.scanToolImages(ctx, filter, countMigratable, func(
+	return db.scanToolImages(ctx, filter, countMigratable, false, func(
 		ctx context.Context, session stripImageSession,
 	) (bool, error) {
 		changed, err := db.migrateStoredToolResultRows(ctx, session.id, put)
@@ -45,7 +45,7 @@ func (db *DB) migrateStoredToolResultRows(
 ) (bool, error) {
 	return db.rewriteStoredToolResultRows(ctx, sessionID, func(content string) (string, error) {
 		return migrateToolResultImages(content, put)
-	})
+	}, false)
 }
 
 // countMigratable scans content for migratable inline image blocks and

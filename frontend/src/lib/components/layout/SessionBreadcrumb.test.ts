@@ -1144,6 +1144,9 @@ describe("SessionBreadcrumb", () => {
   });
 
   it("offers a Codex Desktop deep link for a local terminal-created session", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [{ id: "codex-desktop", name: "Codex Desktop", kind: "action", bin: "" }],
+    });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1154,6 +1157,7 @@ describe("SessionBreadcrumb", () => {
       },
     });
 
+    await flushPromises();
     await tick();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
@@ -1169,6 +1173,21 @@ describe("SessionBreadcrumb", () => {
     const codexMenuIndex = menuLabels.findIndex((label) => label?.includes("Codex Desktop"));
     expect(codexMenuIndex).toBeLessThan(menuLabels.indexOf("Copy command"));
 
+    await unmount(component);
+  });
+
+  it("hides the Codex Desktop link when the opener is unavailable", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("codex", { id: "codex:terminal-session-123" }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+    await tick();
+    expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
     await unmount(component);
   });
 

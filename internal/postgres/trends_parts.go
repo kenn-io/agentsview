@@ -35,7 +35,7 @@ func (s *Store) TrendWindowSessions(ctx context.Context, f db.AnalyticsFilter, i
 }
 
 func (s *Store) VisitTrendMessages(ctx context.Context, f db.AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
-	rows, err := s.pg.QueryContext(ctx, `SELECT m.session_id, m.content, COALESCE(m.timestamp, s.started_at, s.created_at) FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id = ANY($1) AND m.role IN ('user', 'assistant') AND m.is_system = FALSE AND `+db.PostgresSystemPrefixSQL("m.content", "m.role"), ids)
+	rows, err := s.pg.QueryContext(ctx, `SELECT m.session_id, CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, COALESCE(m.timestamp, s.started_at, s.created_at) FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id = ANY($1) AND m.role IN ('user', 'assistant') AND m.is_system = FALSE AND `+db.PostgresSystemPrefixSQL("m.content", "m.role"), ids)
 	if err != nil {
 		return err
 	}

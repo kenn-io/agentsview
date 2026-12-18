@@ -606,23 +606,40 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		return
 	}
 
-	content := extractCodexContent(payload)
-	if msgRole == RoleUser && b.handleSubagentNotification(ctx, content, ts) {
+	textBlocks := extractCodexTextBlocks(payload)
+	content := strings.Join(textBlocks, "\n")
+	if msgRole == RoleUser && (isCodexInjectedImage(payload) || b.handleSubagentNotification(ctx, content, ts)) {
 		return
 	}
 
+	var images promptImages
 	if msgRole == RoleUser {
+		images = codexPromptImages(payload)
 		if isCodexTurnAbortedMessage(content) {
 			b.markFirstUserReplayPossible()
 		}
-		content = preprocessCodexUserTextBlocks(extractCodexTextBlocks(payload), !b.firstUserSeen)
+		content = preprocessCodexUserTextBlocks(textBlocks, !b.firstUserSeen)
 	}
 	if strings.TrimSpace(content) == "" {
-		return
+		if images.empty() {
+			return
+		}
+		content = ""
 	}
 
+	msg := ParsedMessage{
+		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		CodexImported: b.importedTurn,
+		Role:          msgRole,
+		Content:       content,
+		DialogueText:  new(content),
+		Timestamp:     ts,
+		ContentLength: len(content),
+		Model:         b.model,
+	}
+	images.appendTo(&msg)
 	if msgRole == RoleUser {
-		if b.observeUserPrompt(content) {
+		if b.observeUserPrompt(msg.Content) {
 			// Codex can re-emit the initial prompt verbatim after a
 			// turn_aborted continuation signal. Drop only that positively
 			// identified replay; otherwise an identical second prompt is
@@ -636,16 +653,6 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		b.committedUsageBlockedByUser = true
 	}
 
-	msg := ParsedMessage{
-		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
-		CodexImported: b.importedTurn,
-		Role:          msgRole,
-		Content:       content,
-		DialogueText:  new(content),
-		Timestamp:     ts,
-		ContentLength: len(content),
-		Model:         b.model,
-	}
 	if msgRole == RoleUser && isHarnessMessage(content) {
 		msg.SourceSubtype = SourceSubtypeHarnessMessage
 	}
@@ -655,6 +662,11 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		msg.ProviderID = b.serviceTierProviderID
 	}
 	b.sink.AppendMessage(msg)
+}
+
+func isCodexInjectedImage(payload gjson.Result) bool {
+	content := payload.Get("content")
+	return !content.Get(`#(type=="input_text")`).Exists() && content.Get(`#(type=="input_image")`).Exists() && !content.Get(`#(type=="input_image")#|#(detail==~*)`).Exists()
 }
 
 func (b *codexSessionBuilder) handleAgentMessage(
@@ -691,9 +703,13 @@ var codexControlWrappers = []string{
 	"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout", "task-notification", "system-reminder", "ide_opened_file", "ide_selection",
 }
 
-// CodexPreviewText removes complete leading control wrappers from titles.
-// Transcript content remains unchanged.
+// CodexPreviewText derives a title from the stored transcript.
 func CodexPreviewText(content string, imported bool) string {
+	content, _ = SplitUserImageLines(content)
+	return codexPreviewText(content, imported)
+}
+
+func codexPreviewText(content string, imported bool) string {
 	if !imported {
 		return content
 	}
@@ -771,7 +787,7 @@ func (b *codexSessionBuilder) observeFirstMessage(content string) {
 	if b.firstMessage != "" {
 		return
 	}
-	preview := CodexPreviewText(content, b.importedTurn)
+	preview := codexPreviewText(content, b.importedTurn)
 	if preview != "" {
 		b.firstMessage = truncate(strings.ReplaceAll(preview, "\n", " "), 300)
 	}
@@ -2081,19 +2097,49 @@ func isCodexSubagentFunctionOutput(output gjson.Result) bool {
 	return true
 }
 
+func isCodexImageOpening(text string) bool {
+	return text == "<image>" || strings.HasPrefix(text, "<image ") && strings.HasSuffix(text, ">")
+}
+
+// StripLegacyCodexImageWrappers removes adjacent marker lines left by older
+// parsers, which skipped the image block but kept both surrounding text blocks.
+func StripLegacyCodexImageWrappers(content string) string {
+	if !strings.Contains(content, "<image") {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	kept := lines[:0]
+	for i := 0; i < len(lines); i++ {
+		if isCodexImageOpening(lines[i]) && i+1 < len(lines) && lines[i+1] == "</image>" {
+			i++
+			continue
+		}
+		kept = append(kept, lines[i])
+	}
+	return strings.Join(kept, "\n")
+}
+
 func extractCodexTextBlocks(payload gjson.Result) []string {
 	var texts []string
-	payload.Get("content").ForEach(
-		func(_, block gjson.Result) bool {
-			switch block.Get("type").Str {
-			case "input_text", "output_text", "text":
-				if t := block.Get("text").Str; t != "" {
-					texts = append(texts, t)
-				}
+	blocks := payload.Get("content").Array()
+	for i := 0; i < len(blocks); i++ {
+		block := blocks[i]
+		switch block.Get("type").Str {
+		case "input_text", "output_text", "text":
+			t := block.Get("text").Str
+			// Codex CLI wraps local images with input_text markers that
+			// contain the local filename. The image itself is a separate block.
+			if payload.Get("role").Str == "user" && isCodexImageOpening(t) && i+2 < len(blocks) &&
+				blocks[i+1].Get("type").Str == "input_image" &&
+				blocks[i+2].Get("type").Str == "input_text" && blocks[i+2].Get("text").Str == "</image>" {
+				i += 2
+				continue
 			}
-			return true
-		},
-	)
+			if t != "" {
+				texts = append(texts, t)
+			}
+		}
+	}
 	return texts
 }
 

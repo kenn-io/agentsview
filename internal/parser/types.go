@@ -1905,6 +1905,8 @@ const (
 // the transcript hides it while usage and cost count its tokens. Build that row
 // with usageOnlyMessage.
 type ParsedMessage struct {
+	Images []MessageImage `json:"-"`
+
 	CodexOrigin   CodexMessageOrigin `json:"-"`
 	CodexImported bool               `json:"-"`
 	Ordinal       int

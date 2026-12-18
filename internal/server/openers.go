@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -79,7 +80,7 @@ var darwinOpenerCandidates = []openerCandidate{
 		"/Applications/Visual Studio Code.app",
 	}, ""},
 	{"zed", "Zed", "editor", []string{"zed", "/Applications/Zed.app"}, ""},
-	{"xcode", "Xcode", "editor", []string{"xed"}, ""},
+	{"xcode", "Xcode", "editor", nil, ""},
 	{"sublime", "Sublime Text", "editor", []string{
 		"subl",
 		"/Applications/Sublime Text.app",
@@ -148,6 +149,25 @@ var (
 	openerCacheTTL = 60 * time.Second
 )
 
+var plutilPath = "/usr/bin/plutil"
+
+func codexDesktopApp(dirs []string) string {
+	// This shared lookup is cached and must not depend on one request's lifetime.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, dir := range dirs {
+		for _, name := range []string{"ChatGPT.app", "Codex.app"} {
+			app := filepath.Join(dir, name)
+			plist := filepath.Join(app, "Contents", "Info.plist")
+			out, err := consolewindow.CommandContext(ctx, plutilPath, "-extract", "CFBundleIdentifier", "raw", "-o", "-", plist).Output()
+			if err == nil && strings.TrimSpace(string(out)) == "com.openai.codex" {
+				return app
+			}
+		}
+	}
+	return ""
+}
+
 func detectOpeners() []Opener {
 	openerCacheMu.Lock()
 	defer openerCacheMu.Unlock()
@@ -157,10 +177,46 @@ func detectOpeners() []Opener {
 	}
 
 	result := findOpeners(openerCandidatesFor(runtime.GOOS))
+	// Like Claude Desktop, the session menu opens Codex through a URL link.
+	if runtime.GOOS == "darwin" {
+		dirs := []string{"/Applications"}
+		if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs, filepath.Join(home, "Applications"))
+		}
+		if app := codexDesktopApp(dirs); app != "" {
+			result = append(result, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action", Bin: app})
+		}
+	} else {
+		result = append(result, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
+	}
 
 	openerCache = result
 	openerCacheAt = time.Now()
 	return result
+}
+
+// macOS ships xed even when Xcode is not installed.
+var openerAppIDs = map[string]string{"xcode": "com.apple.dt.Xcode"}
+
+var (
+	macOSScript = "/usr/bin/osascript"
+	macOSOpen   = "/usr/bin/open"
+	macOSXed    = "/usr/bin/xed"
+)
+
+func resolveAppID(id string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	const script = `ObjC.import('AppKit');
+function run(argv) {
+  var url = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier($(argv[0]));
+  return url.isNil() ? '' : ObjC.unwrap(url.path);
+}`
+	out, err := consolewindow.CommandContext(ctx, macOSScript, "-l", "JavaScript", "-e", script, id).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func findOpeners(candidates []openerCandidate) []Opener {
@@ -177,6 +233,13 @@ func findOpeners(candidates []openerCandidate) []Opener {
 				})
 				continue
 			}
+		}
+		if id := openerAppIDs[c.id]; id != "" {
+			path := resolveAppID(id)
+			if _, err := os.Stat(path); err == nil {
+				result = append(result, Opener{ID: c.id, Name: c.name, Kind: c.kind, Bin: path})
+			}
+			continue
 		}
 		// Fall back to PATH-based binary detection, or an .app bundle
 		// listed among the binaries.
@@ -230,9 +293,7 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 			break
 		}
 		if isAppBundle(o.Bin) {
-			// `open -a` returns once the app has the folder, so wait to
-			// report an app that has gone missing since detection.
-			return consolewindow.CommandContext(ctx, "open", "-a", o.Bin, dir).Run()
+			return launchEditorBundle(ctx, o, dir)
 		}
 		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
 	case "terminal":
@@ -254,6 +315,15 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func launchEditorBundle(ctx context.Context, o Opener, dir string) error {
+	if o.ID == "xcode" {
+		cmd := consolewindow.CommandContext(ctx, macOSXed, dir)
+		cmd.Env = append(os.Environ(), "DEVELOPER_DIR="+filepath.Join(o.Bin, "Contents", "Developer"))
+		return cmd.Run()
+	}
+	return consolewindow.CommandContext(ctx, macOSOpen, "-a", o.Bin, dir).Run()
 }
 
 // isAppBundle returns true if the path looks like a macOS .app bundle.

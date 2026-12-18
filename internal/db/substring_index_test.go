@@ -608,6 +608,10 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 					return
 				}
 				union, args := substringUnion(f, "session_id IN (?)", []any{"s1"}, got)
+				if source == "messages" {
+					union, _, _ = strings.Cut(union, " UNION ALL ")
+					args = args[:len(args)-2]
+				}
 				rows, err := snapshot.tx.QueryContext(ctx, "EXPLAIN QUERY PLAN "+union, args...)
 				require.NoError(t, err)
 				defer rows.Close()

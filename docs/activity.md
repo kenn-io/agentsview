@@ -4,9 +4,8 @@ description: Activity, concurrency, and session-time reporting in AgentsView
 ---
 
 Use **Activity** to see when agents ran, how much work overlapped, and what it
-cost, and break down a period by project, model, agent, branch, or session.
-Open it from the **Activity** button in the header or go directly to
-`/activity`.
+cost, and break down a period by project, model, agent, or session. Open it from
+the **Activity** button in the header or go directly to `/activity`.
 
 ![Default daily Activity view](/docs/assets/generated/screenshots/activity-page.png)
 
@@ -201,13 +200,10 @@ but timestamped activity was unavailable.
 
 ## Breakdowns
 
-The **Breakdown** panel ranks activity by **Project**, **Model**, **Agent**, and
-**Branch**. Toggle between **Agent-min** and **Cost** to change the metric, and
-use the stacked bars to compare interactive, subagent, and automated
-contributions. Each session contributes to exactly one segment. The **Branch**
-breakdown lists each `(project, branch)` pair, naming the top 39 pairs and
-summing the rest under **Other**; use the **Branch** filter to inspect any
-branch outside the top 39.
+The **Breakdown** panel ranks activity by **Project**, **Model**, and **Agent**.
+Toggle between **Agent-min** and **Cost** to change the metric, and use the
+stacked bars to compare interactive, subagent, and automated contributions. Each
+session contributes to exactly one segment.
 
 ![Weekly Activity breakdowns](/docs/assets/generated/screenshots/activity-breakdowns.png)
 

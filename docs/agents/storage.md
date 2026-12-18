@@ -647,11 +647,12 @@ ordinary text, metadata, block order, unsupported shapes, and future
 placeholders. Combined summaries project labeled and anonymous sections using
 JSON boundaries, so blank lines inside arrays do not split them. Late result
 writes also project the rebuilt summary when older events predate drop mode.
-`db strip --images` applies the projection to existing rows one session at a
+Drop mode also replaces pasted prompt images with `[image unavailable]`.
+`db strip --images` replaces stored prompt images and applies the projection to existing rows one session at a
 time. The command updates `tool_calls.result_content` and
 `tool_result_events.content` directly in one transaction per session,
 recalculates their stored lengths, and keeps every event coordinate and metadata
-column unchanged. Each changed session also gets a full secret scan of its
+column unchanged. Afterward it deletes asset files unreferenced anywhere in the archive. Each changed session also gets a full secret scan of its
 projected transcript inside that transaction, preserving findings with their
 current offsets and rule version. A changed session gets the normal transcript
 revision, Recall, signal, artifact export, usage notification, and post-commit
@@ -770,6 +771,8 @@ SVG payloads stay inline. A separate serving host needs the matching
 `{dataDir}/assets` directory with the copied database content. The command
 otherwise follows the same transaction, revision, and publication sequence as
 `db strip --images`. Back up `{dataDir}/assets` together with the archive.
+
+The optional `assets_max_mb` limit counts image bytes and excludes empty eviction markers. When usage exceeds the limit, the daemon checks at most once a minute and deletes images whose newest referencing message is oldest until usage is at most 90% of the limit. A sync or resync can restore an image until the next cleanup deletes it again. An image reused by a newer message is kept as new. The default `0` disables eviction.
 
 The daemon may retain recently served canonical image bytes in a bounded
 in-process cache for up to seven days from generation. Entries can leave sooner
@@ -1658,8 +1661,10 @@ archives skip derived PR-link backfill.
 
 ### Transcript usage identity
 
-Token usage, Claude message/request identities, and source UUID participate in
-transcript revision equality. Finalizing a streamed message can therefore bump
+Data version 235 records per-message model provenance with a scoped reparse.
+
+Token usage, model source, Claude message/request identities, and source UUID
+participate in transcript revision equality. Finalizing a streamed message can therefore bump
 `transcript_revision` and `local_modified_at`, invalidate secret-scan freshness,
 mark the session updated for read-progress/UI purposes, and enqueue the normal
 artifact, recall, and PostgreSQL refreshes. Full resync reconciliation must
@@ -2058,9 +2063,10 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images using the configured local GLM-OCR service. It
-caches normalized text by decoded image hash and processor identity, and tracks
-current occurrences in the same transaction as tool results. The first enabled
+and offloaded tool-result images and prompt screenshots using the configured local GLM-OCR service.
+Data version 234 prevents older builds from modifying archives whose prompt-image text they cannot maintain.
+It caches normalized text by decoded image hash and processor identity, and tracks
+current occurrences in the same transaction as messages and tool results. The first enabled
 pass builds occurrences for existing archives. Extraction passes start requests
 for two minutes; each request stops after Docbank's timeout. Each image is read
 from a copy whose bytes match its hash, and its type is detected from those
@@ -2073,12 +2079,12 @@ cached text and mirror matches; re-enabling extracts it again. Usage-only
 archives do not store image text.
 
 Successful text is published to PostgreSQL and ClickHouse as session-owned
-`image_text` rows keyed by the tool call or result event, image index, and
+`image_text` rows keyed by the message, tool call, or result event, image index, and
 processor, with the image hash, provider, model, and revision. A new extraction
 advances the session's `sync_marker`, so the next incremental push sends it
 without changing the transcript revision. Global keyword search and substring
-and regex `tool_result` searches match this text in every backend, anchored to
-the message holding the tool call.
+and regex `messages` and `tool_result` searches match this text in every backend,
+anchored to the prompt or the message holding the tool call.
 
 ### Tool call intervals
 
@@ -2091,3 +2097,6 @@ fractional seconds, in chronological order, and resolved pairing.
 The stored interval records what the transcript recorded and is not proof the
 command finished: background calls can return early.
 A timestamp with a zero fraction is stored without the fraction.
+
+Parser data version 236 reparses the interval providers in place, preserving
+source and session identities; model provenance remains transcript content.

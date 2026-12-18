@@ -387,6 +387,7 @@ type SearchResult struct {
 type SearchFilter struct {
 	DateFrom string
 	DateTo   string
+	Timezone string
 	Query    string
 	Project  string
 	Sort     string // "relevance" (default) or "recency"
@@ -481,7 +482,7 @@ func searchRecencyCandidates(
 		sessionArgs = append(sessionArgs, f.Project)
 	}
 	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	sessionWhere = append(sessionWhere, dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, "", func(col string) string { return "s." + col })...)
+	sessionWhere = append(sessionWhere, dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col })...)
 	sessionArgs = append(sessionArgs, dateBuilder.Args()...)
 	querySQL := fmt.Sprintf(`SELECT s.id, s.message_count FROM sessions s WHERE %s ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, s.id ASC LIMIT %d`, strings.Join(sessionWhere, " AND "), size)
 	rows, err := tx.QueryContext(ctx, querySQL, sessionArgs...)
@@ -645,7 +646,7 @@ func (db *DB) searchAttempt(
 	// (e.g. "…T12:00:00Z" vs "…T12:00:00.123Z"). SQLite NULLs sort smaller
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
 	orderBy := "rank ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
-	matchPosSQL := "instr(LOWER(m.content), LOWER(best.best_query))"
+	matchPosSQL := "instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query))"
 	if f.Sort == "recency" {
 		orderBy = "julianday(session_ended_at) DESC, session_id ASC"
 		matchPosSQL = "0"
@@ -674,12 +675,12 @@ func (db *DB) searchAttempt(
 	}
 
 	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	datePreds := dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, "", func(col string) string { return "s2." + col })
+	datePreds := dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s2." + col })
 	innerWhere = append(innerWhere, datePreds...)
 	ftsArgs = append(ftsArgs, dateBuilder.Args()...)
 	nameDateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	var nameProjectClauseSb394 strings.Builder
-	for _, pred := range nameDateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, "", func(col string) string { return "s." + col }) {
+	for _, pred := range nameDateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col }) {
 		nameProjectClauseSb394.WriteString(" AND " + pred)
 	}
 	nameProjectClause += nameProjectClauseSb394.String()
@@ -851,7 +852,7 @@ func (db *DB) searchAttempt(
 		 LEFT JOIN tool_result_events e ON e.id=o.event_id
 		 LEFT JOIN tool_calls tc ON tc.id=o.call_id
 		 LEFT JOIN messages cm ON cm.id=tc.message_id
-		 JOIN messages im ON im.session_id=o.session_id AND im.ordinal=COALESCE(e.tool_call_message_ordinal,cm.ordinal)`
+		 JOIN messages im ON im.session_id=o.session_id AND im.ordinal=COALESCE(e.tool_call_message_ordinal,cm.ordinal,(SELECT ordinal FROM messages WHERE id=o.message_id))`
 	imageVisibilitySQL := `im.is_system = 0 AND ` + SystemPrefixSQL("im.content", "im.role")
 	imageCandidateClause := ""
 	nameSource := "sessions s"
@@ -1078,7 +1079,7 @@ func (db *DB) SearchSession(
 		 WHERE m.session_id = ?
 		   AND m.is_system = 0
 		   AND `+SystemPrefixSQL("m.content", "m.role")+`
-		   AND (m.content LIKE ? ESCAPE '\'
+		   AND ((CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END) LIKE ? ESCAPE '\'
 		        OR tc.result_content LIKE ? ESCAPE '\'
 		        OR tre.content LIKE ? ESCAPE '\')
 		 ORDER BY m.ordinal ASC`,

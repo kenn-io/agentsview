@@ -10,6 +10,13 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 )
 
+func TestPromptImageSearchBatchUsesOccurrenceIndex(t *testing.T) {
+	d := testDB(t)
+	query := promptImageSearchBranch(ContentSearchFilter{}, "session_id IN (SELECT value FROM json_each(?))", "c.text LIKE ?", false)
+	plan := strings.Join(explainQueryPlan(t, d, query, "%word%", `["one","two"]`), "\n")
+	assert.NotContains(t, plan, "SCAN o")
+}
+
 // TestContentScopeSessionsUseCoveringRecencyIndex guards the content search
 // session listing: every unnamed scope reads the wide recency index alone, in
 // its order, without touching session rows or sorting.

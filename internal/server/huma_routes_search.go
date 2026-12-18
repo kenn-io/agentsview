@@ -37,6 +37,7 @@ type contentSearchOutput struct {
 type searchInput struct {
 	DateFrom   string     `query:"date_from" format:"date" doc:"Filter sessions active on or after this date"`
 	DateTo     string     `query:"date_to" format:"date" doc:"Filter sessions active on or before this date"`
+	Timezone   string     `query:"timezone" doc:"IANA timezone for calendar-date filters; defaults to UTC"`
 	Query      string     `query:"q" required:"true" doc:"Search query"`
 	Project    string     `query:"project" doc:"Filter by project"`
 	ProjectKey string     `query:"project_key" doc:"Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project"`
@@ -91,6 +92,7 @@ func (s *Server) humaSearch(
 	res, err := s.sessions.Search(ctx, service.SearchRequest{
 		DateFrom:   in.DateFrom,
 		DateTo:     in.DateTo,
+		Timezone:   in.Timezone,
 		Query:      query,
 		Project:    in.Project,
 		ProjectKey: in.ProjectKey,

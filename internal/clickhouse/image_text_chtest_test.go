@@ -332,3 +332,38 @@ func TestClickHouseImageTextHiddenAfterNewerSessionRow(t *testing.T) {
 	require.Zero(t, result.Errors)
 	check(1)
 }
+
+func TestClickHousePromptImageTextPushAndSearch(t *testing.T) {
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	image := "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nprompt")) + ")\nquestion"
+	sess := fixtureSession("prompt-image", "image", "question", "2026-01-12T00:00:00.000Z", 1)
+	sess.UserMessageCount = 1
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: sess, Messages: []db.Message{fixtureMessage("prompt-image", 0, "user", image, "2026-01-12T00:00:00.000Z")}, DataVersion: 1, ReplaceMessages: true}})
+	require.NoError(t, err)
+	require.NoError(t, local.BackfillImageTextOccurrences(ctx))
+	hash := db.MarkdownAssetImages(image)[0].SHA256
+	require.NoError(t, local.SaveImageText(ctx, hash, ocr.Identity{Fingerprint: "proc", Provider: "glm-ocr", Model: "glm-ocr", Revision: "r1"}, "port 8080 occupied", false))
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	push := func() { t.Helper(); _, err := syncer.Push(ctx, false, nil); require.NoError(t, err) }
+	push()
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	check := func(want int) {
+		t.Helper()
+		page, err := store.Search(ctx, db.SearchFilter{Query: "occupied"})
+		require.NoError(t, err)
+		require.Len(t, page.Results, want)
+		for _, mode := range []string{"substring", "regex"} {
+			page, err := store.SearchContent(ctx, db.ContentSearchFilter{Pattern: "8080 occupied", Mode: mode, Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, want)
+			if want > 0 {
+				require.Equal(t, 0, page.Matches[0].Ordinal)
+				require.Equal(t, "message", page.Matches[0].Location)
+			}
+		}
+	}
+	check(1)
+}

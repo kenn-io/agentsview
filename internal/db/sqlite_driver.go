@@ -123,6 +123,12 @@ func (db *DB) openReaderDSN(dsn string) *sql.DB {
 }
 
 func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
+	if err := conn.RegisterFunc("agentsview_prompt_pin_text", promptPinText, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_has_prompt_images", hasPromptImages, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
 		return err
 	}

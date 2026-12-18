@@ -1949,6 +1949,7 @@ CREATE TABLE IF NOT EXISTS image_text_occurrences (
     -- Source rows can be replaced before the session refreshes this projection.
     call_id INTEGER,
     event_id INTEGER,
+    message_id INTEGER,
     image_index INTEGER NOT NULL,
     image_hash TEXT NOT NULL
 );

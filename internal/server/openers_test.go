@@ -148,15 +148,7 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	}
 	t.Setenv("PATH", t.TempDir())
 
-	openerCacheMu.Lock()
-	previous, previousTime := openerCache, openerCacheAt
-	openerCache, openerCacheAt = nil, time.Time{}
-	openerCacheMu.Unlock()
-	t.Cleanup(func() {
-		openerCacheMu.Lock()
-		openerCache, openerCacheAt = previous, previousTime
-		openerCacheMu.Unlock()
-	})
+	resetOpenerCache(t)
 
 	var explorer *Opener
 	for _, o := range detectOpeners() {
@@ -167,6 +159,19 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	}
 	require.NotNil(t, explorer, "Explorer should be found under SystemRoot")
 	assert.Equal(t, "files", explorer.Kind)
+}
+
+func resetOpenerCache(t *testing.T) {
+	t.Helper()
+	openerCacheMu.Lock()
+	previous, previousTime := openerCache, openerCacheAt
+	openerCache, openerCacheAt = nil, time.Time{}
+	openerCacheMu.Unlock()
+	t.Cleanup(func() {
+		openerCacheMu.Lock()
+		openerCache, openerCacheAt = previous, previousTime
+		openerCacheMu.Unlock()
+	})
 }
 
 func TestFindOpenersMacEditorBundles(t *testing.T) {
@@ -224,6 +229,138 @@ func TestFindOpenersMacEditorBundles(t *testing.T) {
 	})
 }
 
+func TestFindOpenersXcode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	var candidate openerCandidate
+	for _, c := range darwinOpenerCandidates {
+		if c.id == "xcode" {
+			candidate = c
+		}
+	}
+	require.NotEmpty(t, candidate.id)
+	candidate.bins = append(candidate.bins, "xed")
+	binDir := t.TempDir()
+	t.Setenv("PATH", binDir)
+	t.Setenv("APP_PATH", "")
+	t.Setenv("FAIL_LOOKUP", "")
+	oldScript := macOSScript
+	macOSScript = filepath.Join(t.TempDir(), "osascript")
+	t.Cleanup(func() { macOSScript = oldScript })
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "xed"), []byte("fixture"), 0o755))
+	require.NoError(t, os.WriteFile(macOSScript, []byte("#!/bin/sh\n[ \"$5\" = com.apple.dt.Xcode ] || exit 1\nprintf '%s\\n' \"$APP_PATH\"\n[ \"$FAIL_LOOKUP\" != 1 ] || exit 1\n"), 0o755))
+	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
+	path := filepath.Join(t.TempDir(), "Xcode-beta.app")
+	t.Setenv("APP_PATH", path)
+	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
+	require.NoError(t, os.Mkdir(path, 0o755))
+	got := findOpeners([]openerCandidate{candidate})
+	require.Len(t, got, 1)
+	assert.Equal(t, path, got[0].Bin)
+	t.Setenv("FAIL_LOOKUP", "1")
+	assert.Empty(t, findOpeners([]openerCandidate{candidate}))
+}
+
+func TestLaunchXcodeWorkspace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	out := filepath.Join(root, "args")
+	xed := filepath.Join(root, "xed")
+	require.NoError(t, os.WriteFile(xed, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$OUTPUT\"\n"), 0o755))
+	bundle := filepath.Join(root, "Xcode.app")
+	require.NoError(t, os.Mkdir(bundle, 0o755))
+	script := filepath.Join(root, "osascript")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$APP_PATH\"\n"), 0o755))
+	oldScript, oldXed := macOSScript, macOSXed
+	macOSScript, macOSXed = script, xed
+	t.Cleanup(func() { macOSScript, macOSXed = oldScript, oldXed })
+	t.Setenv("APP_PATH", bundle)
+	t.Setenv("OUTPUT", out)
+	dir := filepath.Join(root, "my project")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	openers := findOpeners([]openerCandidate{{id: "xcode", name: "Xcode", kind: "editor"}})
+	require.Len(t, openers, 1)
+	require.NoError(t, launchOpener(t.Context(), openers[0], dir))
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(out)
+		return err == nil && string(data) == dir+"\n"
+	}, 5*time.Second, 5*time.Millisecond)
+}
+
+func TestLaunchXcodeUsesDetectedDeveloperDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	bundle := filepath.Join(root, "Xcode-beta.app")
+	require.NoError(t, os.Mkdir(bundle, 0o755))
+	script := filepath.Join(root, "osascript")
+	xed := filepath.Join(root, "xed")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$APP_PATH\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(xed, []byte("#!/bin/sh\n[ \"$DEVELOPER_DIR\" = \"$APP_PATH/Contents/Developer\" ] || exit 1\n[ \"$1\" = \"$PROJECT_DIR\" ] || exit 2\n[ \"$FAIL_XED\" != 1 ] || exit 3\n"), 0o755))
+	oldScript, oldXed := macOSScript, macOSXed
+	macOSScript, macOSXed = script, xed
+	t.Cleanup(func() { macOSScript, macOSXed = oldScript, oldXed })
+	t.Setenv("APP_PATH", bundle)
+	t.Setenv("DEVELOPER_DIR", "/Library/Developer/CommandLineTools")
+	t.Setenv("PROJECT_DIR", filepath.Join(root, "my project"))
+	t.Setenv("FAIL_XED", "")
+	openers := findOpeners([]openerCandidate{{id: "xcode", name: "Xcode", kind: "editor"}})
+	require.Len(t, openers, 1)
+	require.NoError(t, launchOpener(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
+	t.Setenv("FAIL_XED", "1")
+	assert.Error(t, launchOpener(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
+}
+
+func TestCodexDesktopApp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	previousPath := plutilPath
+	plutilPath = filepath.Join(root, "plutil")
+	t.Cleanup(func() { plutilPath = previousPath })
+	require.NoError(t, os.WriteFile(plutilPath, []byte("#!/bin/sh\ncat \"$6\"\n"), 0o755))
+
+	for _, tc := range []struct {
+		name string
+		apps map[string]string
+		want string
+	}{
+		{"ChatGPT app", map[string]string{"first/ChatGPT.app": "com.openai.codex"}, "first/ChatGPT.app"},
+		{"Codex app", map[string]string{"first/Codex.app": "com.openai.codex"}, "first/Codex.app"},
+		{"chat app", map[string]string{"first/ChatGPT.app": "com.openai.chat"}, ""},
+		{"no apps", nil, ""},
+		{"second directory", map[string]string{"second/Codex.app": "com.openai.codex"}, "second/Codex.app"},
+		{"first directory wins", map[string]string{"first/Codex.app": "com.openai.codex", "second/ChatGPT.app": "com.openai.codex"}, "first/Codex.app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for app, id := range tc.apps {
+				plist := filepath.Join(dir, app, "Contents", "Info.plist")
+				require.NoError(t, os.MkdirAll(filepath.Dir(plist), 0o755))
+				require.NoError(t, os.WriteFile(plist, []byte(id), 0o644))
+			}
+			want := ""
+			if tc.want != "" {
+				want = filepath.Join(dir, tc.want)
+			}
+			assert.Equal(t, want, codexDesktopApp([]string{filepath.Join(dir, "first"), filepath.Join(dir, "second")}))
+		})
+	}
+}
+
+func TestDetectOpenersCodexDesktop(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("non-macOS behavior")
+	}
+	resetOpenerCache(t)
+	assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
+}
+
 func TestLaunchOpenerEditorBundle(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test fixture uses a POSIX executable script")
@@ -232,7 +369,10 @@ func TestLaunchOpenerEditorBundle(t *testing.T) {
 		t.Helper()
 		bindir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(bindir, "open"), []byte(script), 0o755))
-		t.Setenv("PATH", bindir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		oldOpen := macOSOpen
+		macOSOpen = filepath.Join(bindir, "open")
+		t.Cleanup(func() { macOSOpen = oldOpen })
+		t.Setenv("PATH", t.TempDir())
 	}
 
 	t.Run("uses open -a", func(t *testing.T) {

@@ -71,7 +71,9 @@ export class SessionOpeners {
   );
 
   readonly codexLink = $derived(
-    this.session ? codexDesktopLink(this.session.agent, this.session.id) : null,
+    this.session && this.openers.some((o) => o.id === "codex-desktop")
+      ? codexDesktopLink(this.session.agent, this.session.id)
+      : null,
   );
 
   readonly claudeLink = $derived(
