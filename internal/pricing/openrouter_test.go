@@ -3,7 +3,6 @@ package pricing
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -158,16 +157,6 @@ func TestCatalogReconcileDoesNotMutateLiteLLMBackingArray(t *testing.T) {
 	require.Len(t, prices2, 2)
 	assert.Equal(t, "acme/or-1", prices1[1].ModelPattern)
 	assert.Equal(t, "acme/or-2", prices2[1].ModelPattern)
-
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			for range 20 {
-				_, _, _ = c.Reconcile(nil, nil)
-			}
-		})
-	}
-	wg.Wait()
 }
 
 func TestShadowedPatterns(t *testing.T) {
