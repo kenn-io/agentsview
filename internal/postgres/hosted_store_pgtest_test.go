@@ -116,6 +116,37 @@ func TestHostedPublicReadBoundary(t *testing.T) {
 	assert.Empty(t, search.Matches)
 }
 
+// The last completed call can fall outside the listed calls, so its session
+// needs the same public alias as the latest attempt and the listed calls.
+func TestHostedRecentFileActivityMapsLastCompletedSession(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	m, _ := f.accept(t, "device-a", "capture-a", "")
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, projectionOutcome("public transcript")))
+	raw, err := f.sink.Resolve(t.Context(), "codex:portable")
+	require.NoError(t, err)
+	for _, q := range []string{
+		`UPDATE tool_calls SET tool_name = 'Edit', category = 'Edit', file_path = 'ticket.txt' WHERE session_id = $1`,
+		`INSERT INTO tool_calls (session_id, message_ordinal, call_index, tool_name, category, tool_use_id, file_path) VALUES ($1, 1, 1, 'Edit', 'Edit', 'call-2', 'ticket.txt')`,
+		`INSERT INTO tool_result_events (session_id, tool_call_message_ordinal, call_index, tool_use_id, source, status, content) VALUES ($1, 1, 0, 'call-1', 'tool_result', 'completed', ''), ($1, 1, 1, 'call-2', 'tool_result', 'errored', '')`,
+	} {
+		_, err := f.runtime.ExecContext(t.Context(), q, raw.SessionID)
+		require.NoError(t, err)
+	}
+	store, err := NewHostedStore(t.Context(), f.dsn, f.schema, f.tenant, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{MaxCallsPerFile: 1})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	file := res.Files[0]
+	assert.Equal(t, "errored", file.LastOutcome)
+	assert.Equal(t, "codex:portable", file.LastSessionID)
+	assert.Equal(t, "codex:portable", file.LastCompletedSessionID)
+	require.Len(t, file.Calls, 1)
+	assert.Equal(t, "codex:portable", file.Calls[0].SessionID)
+}
+
 func TestHostedTrashedExactLegacyIDDoesNotResolveLiveAlias(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)

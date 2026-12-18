@@ -218,6 +218,7 @@ func (h *HostedStore) RecentFileActivity(ctx context.Context, f db.RecentFileAct
 		for i := range p.Files {
 			f := &p.Files[i]
 			r.add(&f.LastSessionID)
+			r.add(&f.LastCompletedSessionID)
 			f.Calls = slices.Clone(f.Calls)
 			for j := range f.Calls {
 				r.add(&f.Calls[j].SessionID)
