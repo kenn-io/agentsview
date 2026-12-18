@@ -819,7 +819,7 @@ func (e *Engine) tryIncrementalJSONL(
 				)
 				if err != nil {
 					lease.Release()
-					return processResult{err: err}, true
+					return incrementalSuffixFailure(err)
 				}
 				sourceBytes = newOffset - runStart
 			}
@@ -1088,4 +1088,12 @@ func (e *Engine) checkReusedToolCallIDs(ctx context.Context, sessionID string, b
 		}
 	}
 	return nil
+}
+
+// incrementalSuffixFailure preserves replacing fallback signals from split scans.
+func incrementalSuffixFailure(err error) (processResult, bool) {
+	if parser.IsIncrementalFullParseFallback(err) {
+		return processResult{forceReplace: true, fullParseReason: parser.FullParseReason(err)}, false
+	}
+	return processResult{err: err}, true
 }

@@ -372,7 +372,7 @@ func testClaudeSplitMatchesFullParse(
 		prepare(incrementalEnv)
 	}
 	appendClaudeSplitLines(t, path, strings.TrimSuffix(rest, "\n"))
-	incrementalEnv.engine.SyncPaths([]string{path})
+	require.NoError(t, incrementalEnv.engine.SyncPathsContext(t.Context(), []string{path}))
 
 	// Baseline: one full parse of the finished transcript.
 	fullPath := filepath.Join(fullDir, proj, file)
@@ -381,14 +381,12 @@ func testClaudeSplitMatchesFullParse(
 	fullEnv.engine.SyncAll(t.Context(), nil)
 
 	sessionID := strings.TrimSuffix(file, ".jsonl")
-	assert.Equal(
-		t,
+	assert.Equal(t,
 		snapshotSplitMessages(t, fullEnv.db, sessionID),
 		snapshotSplitMessages(t, incrementalEnv.db, sessionID),
 		"stored rows differ from a full parse",
 	)
-	assert.Equal(
-		t,
+	assert.Equal(t,
 		snapshotSplitSession(t, fullEnv.db, sessionID),
 		snapshotSplitSession(t, incrementalEnv.db, sessionID),
 		"session aggregates differ from a full parse",
@@ -477,8 +475,7 @@ func TestClaudeIncrementalSplitStaysOnRunInDAGSession(t *testing.T) {
 	))
 	env.engine.SyncAll(t.Context(), nil)
 	var linear bool
-	require.NoError(t, env.db.Reader().QueryRow(
-		t.Context(),
+	require.NoError(t, env.db.Reader().QueryRow(t.Context(),
 		`SELECT claude_linear_parse FROM sessions WHERE id = ?`, "dag",
 	).Scan(&linear))
 	require.False(t, linear, "the fixture must be stored as a DAG parse")
@@ -585,8 +582,7 @@ func TestClaudeIncrementalToolUseRunIsNotReparsedEverySync(t *testing.T) {
 	env.engine.SyncAll(t.Context(), nil)
 
 	counter.full.Store(0)
-	appendClaudeSplitLines(
-		t, path,
+	appendClaudeSplitLines(t, path,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Working"},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/tmp/x"}}],"usage":{"input_tokens":10,"output_tokens":2},"stop_reason":"tool_use"}}`,
 	)
 	env.engine.SyncPaths([]string{path})
@@ -598,8 +594,7 @@ func TestClaudeIncrementalToolUseRunIsNotReparsedEverySync(t *testing.T) {
 	assert.Zero(t, counter.full.Load(), "unchanged re-sync stays incremental")
 
 	// The run is archived and a later tool result is applied to its call.
-	appendClaudeSplitLines(
-		t, path,
+	appendClaudeSplitLines(t, path,
 		`{"type":"user","timestamp":"2024-01-01T10:00:03Z","uuid":"r1","parentUuid":"a2","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`,
 	)
 	env.engine.SyncPaths([]string{path})
@@ -741,4 +736,17 @@ func TestClaudeIntervalReusedIDFallsBack(t *testing.T) {
 	appendClaudeSplitLines(t, path, `{"type":"progress","timestamp":"2024-01-01T10:00:05Z","parentToolUseID":"t1","data":{"type":"agent_progress","agentId":"child"}}`)
 	env.engine.SyncPaths([]string{path})
 	require.Positive(t, counter.full.Load(), "a link-only append to a reused ID must also reparse")
+}
+
+func TestClaudeSplitSuffixReusedIDFallsBack(t *testing.T) {
+	lines := append([]string(nil), claudeParallelToolShape.lines[:4]...)
+	second := strings.ReplaceAll(claudeParallelToolShape.lines[4], `"t2"`, `"t1"`)
+	second = strings.ReplaceAll(second, `"r1"`, `"a1"`)
+	second = strings.ReplaceAll(second, `"id":"m"`, `"id":"m2"`)
+	lines = append(lines, second, strings.ReplaceAll(second, `"uuid":"a2"`, `"uuid":"a3"`))
+	env, path := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, 5)
+	before := snapshotSplitMessages(t, env.db, "split")
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	require.Equal(t, before, snapshotSplitMessages(t, env.db, "split"))
+	require.Zero(t, env.engine.SyncAll(t.Context(), nil).Synced)
 }

@@ -16,7 +16,7 @@ func TestIntervalOccurrencePairing(t *testing.T) {
 		results        []string
 		unresolved     []bool
 	}{
-		{"sequential", "crcr", []string{"1", "3"}, []bool{false, false}},
+		{"sequential", "crcr", []string{"1", "3"}, []bool{true, true}},
 		{"overlap", "ccr", []string{"", "2"}, []bool{true, true}},
 		{"overlap answered", "ccrr", []string{"3", "2"}, []bool{true, true}},
 		{"lone updates", "crr", []string{"2"}, []bool{false}},
@@ -60,7 +60,7 @@ func TestIntervalPiResultEventsByOccurrence(t *testing.T) {
 			require.Len(t, msgs, 2)
 			for i, m := range msgs {
 				require.Len(t, m.ToolCalls[0].ResultEvents, 1)
-				require.False(t, m.ToolCalls[0].PairingUnresolved)
+				require.True(t, m.ToolCalls[0].PairingUnresolved)
 				require.Equal(t, start.Add(time.Duration(2*i+1)*time.Second).Format(time.RFC3339Nano), m.ToolCalls[0].ResultEvents[0].Timestamp)
 			}
 		})

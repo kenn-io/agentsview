@@ -272,14 +272,14 @@ func TestCodexProviderIncrementalDeclinesAmbiguousDuplicateCallID(t *testing.T) 
 }
 
 func TestCodexCheckpointRetainsAnsweredCallBurst(t *testing.T) {
-	for _, outputs := range []int{0, 1, 8, 9} {
+	for _, outputs := range []int{0, 1, 8, 9, 20} {
 		t.Run(strconv.Itoa(outputs), func(t *testing.T) {
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a09"
 			lines := []string{
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),
 				testjsonl.CodexMsgJSON("user", "run the commands", tsEarlyS1),
 			}
-			for i := range 9 {
+			for i := range 20 {
 				lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", strconv.Itoa(i), nil, tsEarlyS5))
 			}
 			for i := range outputs {
@@ -298,22 +298,21 @@ func TestCodexCheckpointRetainsAnsweredCallBurst(t *testing.T) {
 			result := outcome.Results[0].Result
 			sum := sha256.Sum256([]byte(content))
 			assert.Equal(t, hex.EncodeToString(sum[:]), result.Session.File.Hash)
-			require.Len(t, result.Messages, 10)
+			require.Len(t, result.Messages, 21)
 			for _, msg := range result.Messages[1 : outputs+1] {
 				require.Len(t, msg.ToolCalls, 1)
 				require.Len(t, msg.ToolCalls[0].ResultEvents, 1)
 				assert.Equal(t, "done", msg.ToolCalls[0].ResultEvents[0].Content)
 			}
-			// Outputs do not retire calls. Nine distinct IDs still exceed the
-			// checkpoint bound even after all nine have answered.
-			require.Empty(t, result.Checkpoint)
+			// Outputs retain occurrence coordinates without disabling checkpoints.
+			require.NotEmpty(t, result.Checkpoint)
 			if outputs == 8 {
 				appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("8", "last result", tsLateS5)))
 				fingerprint, err := provider.Fingerprint(ctx, source)
 				require.NoError(t, err)
 				tail, status, err := provider.ParseIncremental(ctx, IncrementalRequest{
 					Source: source, Fingerprint: fingerprint, SessionID: "codex:" + uuid,
-					Offset: int64(len(content)), StartOrdinal: 10, Seed: result.Checkpoint,
+					Offset: int64(len(content)), StartOrdinal: 21, Seed: result.Checkpoint,
 				})
 				require.NoError(t, err)
 				require.Equal(t, IncrementalApplied, status)
@@ -356,7 +355,7 @@ func TestCodexSeedlessAppendWithUnresolvedCallOverflow(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, IncrementalApplied, status)
-	assert.Empty(t, outcome.NextCursor)
+	assert.NotEmpty(t, outcome.NextCursor)
 	require.Len(t, outcome.Messages, 2)
 	assert.Equal(t, "continue", outcome.Messages[0].Content)
 	assert.Equal(t, "reading the result", outcome.Messages[1].Content)

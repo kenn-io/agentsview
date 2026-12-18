@@ -2091,11 +2091,14 @@ anchored to the prompt or the message holding the tool call.
 `tool_calls.started_at` retains the call's own transcript timestamp for Claude,
 Pi-family and Codex calls other than `apply_patch`; other and legacy calls keep
 NULL. `pairing_unresolved` marks ambiguous reused IDs and is never cleared by
-result pairing. An interval requires a start and an earliest result event from
-`tool_result`, `function_call_output`, or `custom_tool_call_output`, both with
-fractional seconds, in chronological order, and resolved pairing.
-The stored interval records what the transcript recorded and is not proof the
-command finished: background calls can return early.
+result pairing. Result events retain the first result observation from
+`tool_result`, `function_call_output`, or `custom_tool_call_output`, which
+can precede command completion for background calls. Terminal ends come with
+the next change. A later lookup will require fractional timestamps in
+chronological order and resolved pairing; this change stores evidence without
+enforcing those interval eligibility rules.
+When an answered timed call's ID is reused, another result could belong to
+either occurrence; both are marked unresolved.
 A timestamp with a zero fraction is stored without the fraction.
 
 Parser data version 236 reparses the interval providers in place, preserving

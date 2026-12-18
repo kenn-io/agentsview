@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func TestCodexPendingOverflowKeepsHashAndAppendPath(t *testing.T) {
+func TestCodexRetainedCallsKeepCheckpointAndAppendPath(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122e02"
 	const stamp = "2024-01-01T10:00:00Z"
@@ -37,7 +37,7 @@ func TestCodexPendingOverflowKeepsHashAndAppendPath(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte(fixture.String()))), hash)
 	_, hasCheckpoint, err := database.GetParserCheckpoint(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
-	assert.False(t, hasCheckpoint)
+	assert.True(t, hasCheckpoint)
 	before, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.NotEmpty(t, before)
@@ -53,7 +53,7 @@ func TestCodexPendingOverflowKeepsHashAndAppendPath(t *testing.T) {
 	defer result.releaseStaged()
 	defer result.retentionLease.Release()
 	require.NoError(t, result.err)
-	require.NotNil(t, result.incremental, "missing checkpoint must preserve the normal append path")
+	require.NotNil(t, result.incremental, "retained-call checkpoint must preserve the normal append path")
 	assert.False(t, result.forceReplace)
 	require.NoError(t, engine.writeIncremental(t.Context(), result.incremental))
 	after, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
@@ -62,5 +62,5 @@ func TestCodexPendingOverflowKeepsHashAndAppendPath(t *testing.T) {
 	assert.Equal(t, before[0].ID, after[0].ID, "the existing transcript was not replaced")
 	_, hasCheckpoint, err = database.GetParserCheckpoint(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
-	assert.False(t, hasCheckpoint, "nine remaining pending calls still exceed the persistent cursor limit")
+	assert.True(t, hasCheckpoint, "retained calls must not disable the persistent cursor")
 }

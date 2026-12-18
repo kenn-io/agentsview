@@ -342,8 +342,8 @@ func (b *codexSessionBuilder) rememberToolCall(
 }
 
 // retainedToolCall keeps the latest occurrence of each ID until session end
-// or replacement by a later occurrence. The fixed cursor overflow forces a
-// prefix rescan rather than losing occurrence coordinates in a continuation.
+// or replacement by a later occurrence. The cursor carries the same table
+// so continuation preserves occurrence coordinates after output.
 func (b *codexSessionBuilder) retainedToolCall(id string) (*codexPendingToolCall, bool) {
 	for i := range b.pendingCallCount {
 		if b.pendingCalls[i].id == id {
@@ -360,10 +360,10 @@ func (b *codexSessionBuilder) forgetToolCall(id string) {
 	b.codexCursorState.forgetToolCall(id)
 	delete(b.overflowPendingCalls, id)
 	for key, pending := range b.overflowPendingCalls {
-		if int(b.pendingCallCount) == len(b.pendingCalls) {
+		if int(b.pendingCallCount) == codexCursorMaxPendingCalls {
 			break
 		}
-		b.pendingCalls[b.pendingCallCount] = pending
+		b.pendingCalls = append(b.pendingCalls, pending)
 		b.pendingCallCount++
 		delete(b.overflowPendingCalls, key)
 	}
