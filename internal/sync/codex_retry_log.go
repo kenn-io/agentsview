@@ -30,7 +30,7 @@ func (e *Engine) codexRetryStores(scope *rootSyncScope) []string {
 	if _, enabled := sources.providerFactories[parser.AgentCodex]; !enabled {
 		return nil
 	}
-	if e.discovery.pending(parser.AgentCodex) {
+	if e.discovery.pending(parser.AgentCodex, sources.agentDirs[parser.AgentCodex]) {
 		// Codex discovery is blocked on an unresponsive root; the retry log
 		// lives under it. Cursors persist, so the next pass resumes.
 		return nil

@@ -15,6 +15,23 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+// containerStatesWithin keeps the container states that live under roots. A
+// provider's late discovery result is only comparable with the containers it
+// listed, so another agent's database changing must not discard it.
+func containerStatesWithin(
+	states map[string]parser.SQLiteContainerState, roots []string,
+) map[string]parser.SQLiteContainerState {
+	out := make(map[string]parser.SQLiteContainerState, len(states))
+	for path, state := range states {
+		if slices.ContainsFunc(roots, func(root string) bool {
+			return pathWithinRoot(path, root)
+		}) {
+			out[path] = state
+		}
+	}
+	return out
+}
+
 func dedupeDiscoveredFiles(
 	files []parser.DiscoveredFile,
 ) []parser.DiscoveredFile {
@@ -193,10 +210,9 @@ func (e *Engine) discoverProviderSources(
 		}
 		tDiscover := time.Now()
 		sources, err := e.discovery.discover(
-			ctx, provider, agentType,
-			strings.Join(providerRoots, "\x00")+"\x01"+
-				fmt.Sprint(e.sources().sourceMachines[agentType]),
-			preContainerStates,
+			ctx, provider, agentType, providerRoots,
+			fmt.Sprint(e.sources().sourceMachines[agentType]),
+			containerStatesWithin(preContainerStates, providerRoots),
 		)
 		// Log only providers whose discovery is slow enough to matter, so a
 		// single pathological provider (e.g. a per-source map rebuild) stands

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	stdsync "sync"
 	"time"
 
@@ -19,6 +21,9 @@ var providerDiscoveryStallTimeout = 5 * time.Minute
 // running for the current one.
 type discoveryAttempt struct {
 	agent parser.AgentType
+	// roots are the source roots the call lists. pending only counts the call
+	// while one of them is still configured.
+	roots []string
 	// pre is the container-state snapshot the call was configured with. A
 	// finished result is only reusable by a pass that captured the same one.
 	pre     map[string]parser.SQLiteContainerState
@@ -70,12 +75,17 @@ func (g *discoveryGuard) close() {
 	g.cancel()
 }
 
-// pending reports whether an earlier Discover for agent is still running.
-func (g *discoveryGuard) pending(agent parser.AgentType) bool {
+// pending reports whether an earlier Discover for agent is still running
+// against one of the configured roots. A call stuck on a root that has since
+// been removed from the configuration does not count: its volume is no longer
+// read, so the replacement roots' other reads must not be suppressed.
+func (g *discoveryGuard) pending(agent parser.AgentType, configured []string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, a := range g.inflight {
-		if a.agent != agent {
+		if a.agent != agent || !slices.ContainsFunc(a.roots, func(r string) bool {
+			return slices.Contains(configured, r)
+		}) {
 			continue
 		}
 		select {
@@ -88,9 +98,9 @@ func (g *discoveryGuard) pending(agent parser.AgentType) bool {
 }
 
 // discover returns provider.Discover's result, waiting at most
-// providerDiscoveryStallTimeout. identity names what the provider was built
-// from (roots and source machines); pre is the container-state snapshot the
-// pass captured. When an earlier call with the same identity finished since the
+// providerDiscoveryStallTimeout. roots and sourceMachines name what the
+// provider was built from; pre is the container-state snapshot of those roots
+// the pass captured. When an earlier call with the same identity finished since the
 // last pass and saw the same snapshot, its result is returned instead of
 // starting a new one. A finished result from a different snapshot is dropped:
 // it could mark a database verified that changed after it was listed.
@@ -98,10 +108,12 @@ func (g *discoveryGuard) discover(
 	ctx context.Context,
 	provider parser.Provider,
 	agent parser.AgentType,
-	identity string,
+	roots []string,
+	sourceMachines string,
 	pre map[string]parser.SQLiteContainerState,
 ) ([]parser.SourceRef, error) {
-	key := string(agent) + "\x00" + identity
+	key := string(agent) + "\x00" + strings.Join(roots, "\x00") +
+		"\x01" + sourceMachines
 	g.mu.Lock()
 	g.init()
 	a := g.inflight[key]
@@ -120,6 +132,7 @@ func (g *discoveryGuard) discover(
 	}
 	a = &discoveryAttempt{
 		agent: agent,
+		roots: slices.Clone(roots),
 		pre:   maps.Clone(pre),
 		done:  make(chan struct{}),
 	}
