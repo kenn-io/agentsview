@@ -7,6 +7,7 @@ import {
   SEARCH_MODE_STORAGE_KEY,
   createSearchStore as newSearchStore,
   type SearchMode,
+  type SearchStore,
 } from "./search.svelte.js";
 import { reportErrorShown, reportTelemetry } from "../utils/telemetry.js";
 
@@ -53,19 +54,19 @@ function createSearchStore(storage: Pick<Storage, "getItem" | "setItem">) {
   return newSearchStore();
 }
 
-function fullTextResponse(query: string, count = 1): SearchResponse {
+function fullTextResponse(query: string, count = 1, next = 0, offset = 0): SearchResponse {
   return {
     query,
     count,
-    next: 0,
+    next,
     results: Array.from({ length: count }, (_, index) => ({
-      session_id: `full-${index}`,
+      session_id: `full-${offset + index}`,
       project: "alpha",
       machine: "node-a",
       agent: "codex",
       name: `Result ${index}`,
       ordinal: index + 2,
-      session_ended_at: `2026-07-0${index + 1}T12:00:00Z`,
+      session_ended_at: "2026-07-01T12:00:00Z",
       snippet: `before <mark>result ${index}</mark> after`,
       rank: index + 0.25,
     })),
@@ -264,6 +265,173 @@ describe("SearchStore", () => {
         snippetFormat: "highlighted-html",
       },
     ]);
+  });
+
+  it("appends match 31 with the original full-text filters even after midnight", async () => {
+    vi.setSystemTime(new Date("2026-07-07T23:59:00"));
+    const store = createSearchStore(memoryStorage());
+    store.setSort("recency");
+    store.setRange({ mode: "relative", days: 7 });
+    searchService.getApiV1Search
+      .mockResolvedValueOnce(fullTextResponse("needle", 30, 30))
+      .mockResolvedValueOnce(fullTextResponse("needle", 1, 0, 30));
+
+    store.search("needle", "alpha");
+    await runDebounce();
+    expect(store.results).toHaveLength(30);
+    expect(store.next).toBe(30);
+
+    vi.setSystemTime(new Date("2026-07-08T00:01:00"));
+    await store.loadMore();
+    expect(searchService.getApiV1Search).toHaveBeenLastCalledWith(
+      {
+        q: "needle",
+        project: "alpha",
+        limit: 30,
+        sort: "recency",
+        date_from: "2026-07-01",
+        date_to: "2026-07-07",
+        cursor: 30,
+      },
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+    expect(store.results).toHaveLength(31);
+    expect(store.results[29]?.session_id).toBe("full-29");
+    expect(store.results[30]).toMatchObject({
+      session_id: "full-30",
+      snippetFormat: "highlighted-html",
+    });
+    expect(store.next).toBe(0);
+  });
+
+  it("does not request another page for exactly 30 matches", async () => {
+    const store = createSearchStore(memoryStorage());
+    searchService.getApiV1Search.mockResolvedValueOnce(fullTextResponse("needle", 30));
+    store.search("needle");
+    await runDebounce();
+
+    expect(store.next).toBe(0);
+    await store.loadMore();
+    expect(searchService.getApiV1Search).toHaveBeenCalledOnce();
+  });
+
+  describe("with another page of full-text matches", () => {
+    let store: SearchStore;
+
+    beforeEach(async () => {
+      store = createSearchStore(memoryStorage());
+      searchService.getApiV1Search.mockResolvedValueOnce(fullTextResponse("needle", 30, 30));
+      store.search("needle", "alpha");
+      await runDebounce();
+      expect(store.next).toBe(30);
+    });
+
+    it.each([
+      ["query", () => store.search("other")],
+      ["project", () => store.search("needle", "beta")],
+      ["empty input", () => store.search("")],
+      ["sort", () => store.setSort("recency")],
+      ["range", () => store.setRange({ mode: "relative", days: 7 })],
+      ["mode", () => store.setMode("semantic")],
+      ["clear", () => store.clear()],
+    ] as const)("drops the cursor immediately on %s", (_, change) => {
+      searchService.getApiV1Search.mockResolvedValueOnce(fullTextResponse("needle"));
+      searchService.getApiV1SearchContent.mockResolvedValueOnce(contentResult([]));
+      change();
+      expect(store.next).toBe(0);
+    });
+
+    it.each(["before", "after"])(
+      "ignores a cancelled page %s the new query response",
+      async (timing) => {
+        const page = deferred<SearchResponse>();
+        searchService.getApiV1Search
+          .mockReturnValueOnce(page.promise)
+          .mockResolvedValueOnce(fullTextResponse("other", 1, 0, 42));
+        const pending = store.loadMore();
+        expect(store.isLoadingMore).toBe(true);
+        expect(store.isSearching).toBe(false);
+        await store.loadMore();
+        expect(searchService.getApiV1Search).toHaveBeenCalledTimes(2);
+
+        localStorage.setItem("agentsview-server-url", "https://second.example");
+        store.search("other");
+        expect(store.isLoadingMore).toBe(false);
+        expect(searchService.getApiV1Search.mock.calls[1]![1]?.signal?.aborted).toBe(true);
+        if (timing === "after") await runDebounce();
+        page.resolve(fullTextResponse("needle", 30, 60, 30));
+        await pending;
+        if (timing === "before") {
+          expect(searchService.getApiV1Search).toHaveBeenCalledTimes(2);
+          await runDebounce();
+        }
+        expect(searchService.getApiV1Search).toHaveBeenCalledTimes(3);
+        expect(searchService.getApiV1Search.mock.calls[2]![0].q).toBe("other");
+        expect(store.results.map((row) => row.session_id)).toEqual(["full-42"]);
+        expect(store.next).toBe(0);
+      },
+    );
+
+    it("keeps the loaded rows and cursor for retry after a page fails", async () => {
+      searchService.getApiV1Search
+        .mockRejectedValueOnce(new ApiError(400, "failed"))
+        .mockResolvedValueOnce(fullTextResponse("needle", 1, 0, 30));
+      await store.loadMore();
+      expect(store.results).toHaveLength(30);
+      expect(store.next).toBe(30);
+      expect(store.error).toBeNull();
+      expect(store.isLoadingMore).toBe(false);
+      expect(store.moreFailed).toBe(true);
+
+      await store.loadMore();
+      expect(searchService.getApiV1Search.mock.calls[2]![0].cursor).toBe(30);
+      expect(store.moreFailed).toBe(false);
+      expect(store.results).toHaveLength(31);
+      expect(store.next).toBe(0);
+    });
+
+    it("continues from the last loaded page after reopening a picked result", async () => {
+      searchService.getApiV1Search
+        .mockResolvedValueOnce(fullTextResponse("needle", 30, 60, 30))
+        .mockResolvedValueOnce(fullTextResponse("needle", 1, 0, 60));
+      await store.loadMore();
+      store.retain({ query: "needle", project: "alpha", selectedIndex: 30 });
+      expect(store.restore()?.selectedIndex).toBe(30);
+      await store.loadMore();
+      expect(searchService.getApiV1Search.mock.calls[2]![0].cursor).toBe(60);
+      expect(store.results).toHaveLength(61);
+      expect(store.results[60]?.session_id).toBe("full-60");
+    });
+
+    it.each(["before loading more", "before a page arrives"])(
+      "refreshes the first page when the server changes %s",
+      async (timing) => {
+        const page = deferred<SearchResponse>();
+        if (timing === "before a page arrives") {
+          searchService.getApiV1Search.mockReturnValueOnce(page.promise);
+        }
+        searchService.getApiV1Search.mockResolvedValueOnce(fullTextResponse("needle", 1, 0, 40));
+        const pending = timing === "before a page arrives" ? store.loadMore() : null;
+        localStorage.setItem("agentsview-server-url", "https://second.example");
+        if (pending) {
+          page.resolve(fullTextResponse("needle", 1, 0, 30));
+          await pending;
+        } else {
+          await store.loadMore();
+        }
+        await flushMicrotasks();
+        const refreshIndex = timing === "before a page arrives" ? 2 : 1;
+        expect(searchService.getApiV1Search).toHaveBeenCalledTimes(refreshIndex + 1);
+        expect(searchService.getApiV1Search.mock.calls[refreshIndex]![0]).toEqual({
+          q: "needle",
+          project: "alpha",
+          limit: 30,
+          sort: "relevance",
+        });
+        expect(store.results.map((row) => row.session_id)).toEqual(["full-40"]);
+        expect(store.next).toBe(0);
+      },
+    );
   });
 
   it.each([
@@ -659,7 +827,7 @@ describe("SearchStore", () => {
     expect(store.isSearching).toBe(false);
   });
 
-  it.each(["empty", "error"])("ignores stale %s responses", async (outcome) => {
+  it.each(["empty", "paginated", "error"])("ignores stale %s responses", async (outcome) => {
     const store = createSearchStore(memoryStorage());
     const stale = deferred<SearchResponse>();
     searchService.getApiV1Search.mockReturnValueOnce(stale.promise as never);
@@ -673,6 +841,7 @@ describe("SearchStore", () => {
     await flushMicrotasks();
 
     if (outcome === "empty") stale.resolve(fullTextResponse("stale", 0));
+    else if (outcome === "paginated") stale.resolve(fullTextResponse("stale", 30, 30));
     else stale.reject(new Error("late stale failure"));
     await flushMicrotasks();
 
@@ -680,6 +849,7 @@ describe("SearchStore", () => {
     expect(reportTelemetry).not.toHaveBeenCalledWith("search_empty");
     expect(reportErrorShown).not.toHaveBeenCalled();
     expect(store.results.map((result) => result.session_id)).toEqual(["newer"]);
+    expect(store.next).toBe(0);
     expect(store.error).toBeNull();
     expect(store.isSearching).toBe(false);
   });

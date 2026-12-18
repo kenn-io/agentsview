@@ -9,39 +9,23 @@ const {
   mockSessions,
   mockSearchStore,
   mockSync,
+  bumpSearchStore,
   mockRouter,
   mockClipboardWriteText,
   mockEmbeddingsService,
-} = vi.hoisted(() => ({
-  mockUi: {
-    activeModal: "commandPalette" as "commandPalette" | null,
-    alwaysShowYear: false,
-    scrollToOrdinal: vi.fn(),
-    clearSelection: vi.fn(),
-    clearScrollState: vi.fn(),
-  },
-  mockSessions: {
-    activeSessionId: null as string | null,
-    view: (row: unknown) => row,
-    sessions: [] as Array<{
-      id: string;
-      project: string;
-      machine: string;
-      agent: string;
-      first_message: string | null;
-      started_at: string | null;
-      ended_at: string | null;
-      message_count: number;
-      user_message_count: number;
-      created_at: string;
-    }>,
-    filters: { project: "", includeAutomated: false },
-    projects: [{ name: "proj-a", session_count: 2 }],
-    deselectSession: vi.fn(),
-  },
-  mockSearchStore: {
+} = await vi.hoisted(async () => {
+  // The store mock is plain data. Reading it through this revision lets a test
+  // that changes it, as a loaded page does, re-render the palette without
+  // resetting the selection the way typing a query would.
+  const { SvelteMap } = await import("svelte/reactivity");
+  const revision = new SvelteMap<string, number>([["v", 0]]);
+  const searchStore = {
     results: [] as Array<unknown>,
     isSearching: false,
+    next: 0,
+    isLoadingMore: false,
+    moreFailed: false,
+    loadMore: vi.fn(),
     error: null as {
       detail: string | null;
       kind: "generic" | "timeout" | "semantic-unavailable";
@@ -60,19 +44,54 @@ const {
     endSession: vi.fn(),
     retain: vi.fn(),
     restore: vi.fn((): { query: string; project: string; selectedIndex: number } | null => null),
-  },
-  mockSync: {
-    serverVersion: null as { api_version: number } | null,
-  },
-  mockRouter: {
-    navigateToSession: vi.fn(),
-  },
-  mockClipboardWriteText: vi.fn(),
-  mockEmbeddingsService: {
-    getApiV1EmbeddingsStatus: vi.fn(),
-    postApiV1EmbeddingsBuild: vi.fn(),
-  },
-}));
+  };
+  return {
+    mockSearchStore: new Proxy(searchStore, {
+      get(target, key, receiver): unknown {
+        revision.get("v");
+        return Reflect.get(target, key, receiver);
+      },
+    }),
+    bumpSearchStore: () => revision.set("v", (revision.get("v") ?? 0) + 1),
+    mockSync: {
+      serverVersion: null as { api_version: number } | null,
+    },
+    mockUi: {
+      activeModal: "commandPalette" as "commandPalette" | null,
+      alwaysShowYear: false,
+      scrollToOrdinal: vi.fn(),
+      clearSelection: vi.fn(),
+      clearScrollState: vi.fn(),
+    },
+    mockSessions: {
+      activeSessionId: null as string | null,
+      view: (row: unknown) => row,
+      sessions: [] as Array<{
+        id: string;
+        project: string;
+        machine: string;
+        agent: string;
+        first_message: string | null;
+        started_at: string | null;
+        ended_at: string | null;
+        message_count: number;
+        user_message_count: number;
+        created_at: string;
+      }>,
+      filters: { project: "", includeAutomated: false },
+      projects: [{ name: "proj-a", session_count: 2 }],
+      deselectSession: vi.fn(),
+    },
+    mockRouter: {
+      navigateToSession: vi.fn(),
+    },
+    mockClipboardWriteText: vi.fn(),
+    mockEmbeddingsService: {
+      getApiV1EmbeddingsStatus: vi.fn(),
+      postApiV1EmbeddingsBuild: vi.fn(),
+    },
+  };
+});
 
 vi.mock("../../stores/ui.svelte.js", () => ({
   ui: mockUi,
@@ -198,6 +217,10 @@ describe("CommandPalette", () => {
     Element.prototype.scrollIntoView = vi.fn();
     mockSearchStore.results = [];
     mockSearchStore.isSearching = false;
+    mockSearchStore.next = 0;
+    mockSearchStore.isLoadingMore = false;
+    mockSearchStore.moreFailed = false;
+    mockSearchStore.loadMore.mockReset();
     mockSearchStore.error = null;
     mockSearchStore.mode = "fulltext";
     mockSearchStore.sort = "relevance";
@@ -602,6 +625,200 @@ describe("CommandPalette", () => {
     expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:second000000");
 
     unmount(component);
+  });
+
+  describe("more results row", () => {
+    function setResults(count: number, next: number, firstId = 1) {
+      mockSearchStore.results = Array.from({ length: count }, (_, i) =>
+        makeSearchResult({ session_id: `codex:result${firstId + i}` }),
+      );
+      mockSearchStore.next = next;
+    }
+
+    function moreRow(): HTMLElement | null {
+      return document.querySelector<HTMLElement>(".palette-more");
+    }
+
+    function endCaret() {
+      const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+
+    it("reaches the row with ArrowDown, stops there, and loads with Enter", async () => {
+      setResults(2, 30);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+
+      expect(moreRow()?.textContent?.trim()).toBe("Show more results");
+      expect(moreRow()?.closest('[role="row"]')?.parentElement?.getAttribute("role")).toBe("grid");
+
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+      expect(moreRow()?.classList.contains("selected")).toBe(false);
+
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+      expect(moreRow()?.classList.contains("selected")).toBe(true);
+      expect(moreRow()?.getAttribute("aria-selected")).toBe("true");
+
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+
+      pressOnInput("Enter");
+      await tick();
+      expect(mockSearchStore.loadMore).toHaveBeenCalledTimes(1);
+      expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+      expect(mockUi.activeModal).toBe("commandPalette");
+      expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+
+      unmount(component);
+    });
+
+    it("shows no row for exactly one page", async () => {
+      setResults(2, 0);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      expect(moreRow()).toBeNull();
+      expect(document.querySelectorAll(".palette-item")).toHaveLength(2);
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+
+      unmount(component);
+    });
+
+    it("loads on click without a hover, from a copy cell, landing on the first new open cell", async () => {
+      setResults(2, 30);
+      mockSearchStore.loadMore.mockImplementationOnce(() => {
+        setResults(4, 0);
+        bumpSearchStore();
+      });
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      endCaret();
+      pressOnInput("ArrowRight");
+      await tick();
+      expect(activeCell()?.classList.contains("item-id")).toBe(true);
+
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      moreRow()!.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+      moreRow()!.click();
+      await tick();
+      await tick();
+
+      expect(mockSearchStore.loadMore).toHaveBeenCalledTimes(1);
+      const items = Array.from(document.querySelectorAll<HTMLElement>(".palette-item"));
+      expect(items).toHaveLength(4);
+      expect(activeCell()).toBe(items[2]);
+      expect(activeCell()?.classList.contains("item-id")).toBe(false);
+      expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+      expect(mockUi.activeModal).toBe("commandPalette");
+      expect(document.activeElement).toBe(document.querySelector(".palette-input"));
+
+      unmount(component);
+    });
+
+    it("selects the row on hover and returns ArrowUp to the open cell", async () => {
+      setResults(2, 30);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      endCaret();
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowRight");
+      await tick();
+      expect(activeCell()?.classList.contains("item-id")).toBe(true);
+
+      moreRow()!.dispatchEvent(new MouseEvent("mouseenter"));
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+      expect(moreRow()?.classList.contains("selected")).toBe(true);
+
+      pressOnInput("ArrowUp");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+      expect(activeCell()?.classList.contains("item-id")).toBe(false);
+
+      unmount(component);
+    });
+
+    it("keeps ArrowRight off the row and returns ArrowUp to the open cell", async () => {
+      setResults(2, 30);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      endCaret();
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowRight");
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+
+      pressOnInput("ArrowUp");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+      expect(activeCell()?.classList.contains("palette-item")).toBe(true);
+      expect(activeCell()?.classList.contains("item-id")).toBe(false);
+
+      unmount(component);
+    });
+
+    it.each([
+      {
+        name: "while a page loads",
+        flag: "isLoadingMore",
+        label: "Searching...",
+        disabled: "true",
+        status: "Searching...",
+      },
+      {
+        name: "after a page fails",
+        flag: "moreFailed",
+        label: "Search failed. Please try again.",
+        disabled: "false",
+        status: "",
+      },
+    ] as const)("labels the row $name", async ({ flag, label, disabled, status }) => {
+      setResults(2, 30);
+      mockSearchStore[flag] = true;
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+
+      expect(moreRow()?.textContent?.trim()).toBe(label);
+      expect(moreRow()?.getAttribute("aria-disabled")).toBe(disabled);
+      expect(
+        document.querySelector('[role="status"].palette-search-status')?.textContent?.trim(),
+      ).toBe(status);
+      expect(document.querySelectorAll(".palette-item")).toHaveLength(3);
+
+      unmount(component);
+    });
+
+    it("returns ArrowUp from the row to the open cell after ArrowDown from a copy cell", async () => {
+      setResults(2, 30);
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      endCaret();
+
+      pressOnInput("ArrowDown");
+      pressOnInput("ArrowRight");
+      await tick();
+      expect(activeCell()?.classList.contains("item-id")).toBe(true);
+
+      pressOnInput("ArrowDown");
+      await tick();
+      expect(activeCell()).toBe(moreRow());
+
+      pressOnInput("ArrowUp");
+      await tick();
+      expect(activeCell()?.id).toContain("-cell-1-0");
+      expect(activeCell()?.classList.contains("item-id")).toBe(false);
+
+      unmount(component);
+    });
   });
 
   it("omits relative-time segment when timestamp is empty", async () => {

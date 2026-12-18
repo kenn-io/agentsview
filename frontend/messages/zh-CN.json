@@ -182,6 +182,7 @@
   "command_palette_recency": "最近",
   "command_palette_searching": "正在搜索...",
   "command_palette_local_date_unsupported": "此服务器按 UTC 筛选日期。请更新服务器以按本地日期筛选。",
+  "command_palette_show_more": "显示更多结果",
   "command_palette_no_results": "无结果",
   "command_palette_no_results_hint": "请调整搜索内容或清除筛选条件。",
   "command_palette_copy_session_id": "复制会话 ID",
