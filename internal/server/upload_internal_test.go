@@ -46,7 +46,9 @@ func TestUploadedPromptImageSearch(t *testing.T) {
 	require.Len(t, parsed, 1)
 	database := dbtest.OpenTestDB(t)
 	database.SetAssetsDir(t.TempDir())
-	result, err := database.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{sessionBatchWriteFromParsed(parsed[0].Session, parsed[0].Messages)})
+	write, err := sessionBatchWriteFromParsed(parsed[0].Session, parsed[0].Messages)
+	require.NoError(t, err)
+	result, err := database.WriteSessionBatchContext(t.Context(), []db.SessionBatchWrite{write})
 	require.NoError(t, err)
 	require.Empty(t, result.Errors)
 	stored, err := database.GetAllMessages(t.Context(), parsed[0].Session.ID)
@@ -73,7 +75,8 @@ func TestSessionBatchWriteFromParsedPreservesDialogueText(t *testing.T) {
 		{Role: parser.RoleUser, Content: "![image](asset://hash)\n\nDescribe this", DialogueText: new("Describe this")},
 		{Role: parser.RoleUser, Content: "[image unavailable]", DialogueText: new("")},
 	}
-	result := sessionBatchWriteFromParsed(parser.ParsedSession{ID: "upload"}, msgs)
+	result, err := sessionBatchWriteFromParsed(parser.ParsedSession{ID: "upload"}, msgs)
+	require.NoError(t, err)
 	require.Len(t, result.Messages, 2)
 	assert.Equal(t, new("Describe this"), result.Messages[0].DialogueText)
 	assert.Equal(t, new(""), result.Messages[1].DialogueText)
