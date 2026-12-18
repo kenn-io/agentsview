@@ -69,25 +69,26 @@ func TestIntervalOrphanLegacyColumns(t *testing.T) {
 	require.False(t, msgs[0].ToolCalls[0].PairingUnresolved)
 }
 
-func TestIntervalToolUseCountsRetainedPrefix(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	insertSession(t, d, "counts", "project")
-	insertMessages(t, d, Message{SessionID: "counts", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "x"}, {ToolName: "Bash", ToolUseID: "y"}}}, Message{SessionID: "counts", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "x"}}})
-	counts, err := d.ToolUseIDCounts(ctx, "counts", []string{"x", "y", "x"}, 1)
-	require.NoError(t, err)
-	require.Equal(t, map[string]int{"x": 1, "y": 1}, counts)
-}
-
-func TestIntervalToolUseCountsLargeBatch(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "counts", "project")
-	insertMessages(t, d, Message{SessionID: "counts", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "x"}}})
-	ids := make([]string, 40000)
-	for i := range ids {
-		ids[i] = "x"
+func TestIntervalToolUseCounts(t *testing.T) {
+	large := make([]string, 40000)
+	for i := range large {
+		large[i] = "x"
 	}
-	counts, err := d.ToolUseIDCounts(t.Context(), "counts", ids, 1)
-	require.NoError(t, err)
-	require.Equal(t, map[string]int{"x": 1}, counts)
+	for _, tc := range []struct {
+		name string
+		ids  []string
+		want map[string]int
+	}{
+		{"retained prefix", []string{"x", "y", "x"}, map[string]int{"x": 1, "y": 1}},
+		{"large batch", large, map[string]int{"x": 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "counts", "project")
+			insertMessages(t, d, Message{SessionID: "counts", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "x"}, {ToolName: "Bash", ToolUseID: "y"}}}, Message{SessionID: "counts", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "x"}}})
+			counts, err := d.ToolUseIDCounts(t.Context(), "counts", tc.ids, 1)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, counts)
+		})
+	}
 }

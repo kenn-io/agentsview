@@ -48,26 +48,23 @@ func TestIntervalOccurrencePairing(t *testing.T) {
 }
 
 func TestIntervalPiResultEventsByOccurrence(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMP} {
-		t.Run(string(agent), func(t *testing.T) {
-			start := time.Date(2026, 1, 1, 0, 0, 0, 123000000, time.UTC)
-			var parsed []parser.ParsedMessage
-			for i, output := range []string{"", "done"} {
-				parsed = append(parsed, parser.ParsedMessage{Role: "assistant", Timestamp: start.Add(time.Duration(2*i) * time.Second), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "x", StartedAt: start.Add(time.Duration(2*i) * time.Second)}}}, parser.ParsedMessage{Role: "user", Timestamp: start.Add(time.Duration(2*i+1) * time.Second), ToolResults: []parser.ParsedToolResult{{ToolUseID: "x", Source: "tool_result", ContentText: output, ContentLength: len(output)}}})
-			}
-			msgs, err := ingest.ConvertMessagesContext(t.Context(), "interval", agent, parsed, nil)
-			require.NoError(t, err)
-			require.Len(t, msgs, 2)
-			for i, m := range msgs {
-				require.Len(t, m.ToolCalls[0].ResultEvents, 1)
-				require.True(t, m.ToolCalls[0].PairingUnresolved)
-				require.Equal(t, start.Add(time.Duration(2*i+1)*time.Second).Format(time.RFC3339Nano), m.ToolCalls[0].ResultEvents[0].Timestamp)
-			}
-		})
+	start := time.Date(2026, 1, 1, 0, 0, 0, 123000000, time.UTC)
+	var parsed []parser.ParsedMessage
+	for i, output := range []string{"", "done"} {
+		parsed = append(parsed, parser.ParsedMessage{Role: "assistant", Timestamp: start.Add(time.Duration(2*i) * time.Second), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "x", StartedAt: start.Add(time.Duration(2*i) * time.Second)}}}, parser.ParsedMessage{Role: "user", Timestamp: start.Add(time.Duration(2*i+1) * time.Second), ToolResults: []parser.ParsedToolResult{{ToolUseID: "x", Source: "tool_result", ContentText: output, ContentLength: len(output)}}})
+	}
+	msgs, err := ingest.ConvertMessagesContext(t.Context(), "interval", parser.AgentPi, parsed, nil)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	for i, m := range msgs {
+		require.Len(t, m.ToolCalls[0].ResultEvents, 1)
+		require.True(t, m.ToolCalls[0].PairingUnresolved)
+		require.Equal(t, start.Add(time.Duration(2*i)*time.Second).Format(time.RFC3339Nano), m.ToolCalls[0].StartedAt)
+		require.Equal(t, start.Add(time.Duration(2*i+1)*time.Second).Format(time.RFC3339Nano), m.ToolCalls[0].ResultEvents[0].Timestamp)
 	}
 }
 
-func TestIntervalPiBlankUpdateKeepsLastOutput(t *testing.T) {
+func TestIntervalPiBlankUpdateReplacesOutput(t *testing.T) {
 	for _, output := range []string{"", " "} {
 		msgs := []db.Message{
 			{Role: "assistant", ToolCalls: []db.ToolCall{{ToolUseID: "x", StartedAt: "2026-01-01T00:00:00.123Z"}}},

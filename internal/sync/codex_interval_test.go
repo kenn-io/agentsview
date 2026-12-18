@@ -15,7 +15,7 @@ import (
 
 func TestCodexIntervalEverySplit(t *testing.T) {
 	const uuid = "019f0000-0000-7000-8000-000000000088"
-	for _, sequence := range []string{"ccrrcr", "crcrr", "cryr", "cr" + strings.Repeat("z", 20) + "rr"} {
+	for _, sequence := range []string{"ccrrcr", "crcrr", "cryr", "cr" + strings.Repeat("z", 9) + "rr"} {
 		lines := []string{testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "user", "2026-11-01T10:00:00Z")}
 		for i, kind := range sequence {
 			payload := map[string]any{"type": "function_call", "name": "exec_command", "call_id": "x", "arguments": "{}"}

@@ -15,52 +15,42 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestModelSourceUpgradeFromPromptImageCompatibilityVersion(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	for _, agent := range []string{"claude", "codex", "pi", "opencode", "cursor"} {
-		insertSession(t, d, agent, "example", func(s *Session) { s.Agent = agent })
-		require.NoError(t, d.SetSessionDataVersion(ctx, agent, 234))
-	}
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 234); err != nil {
-			return err
-		}
-		return advanceDataVersion(ctx, tx, 235)
-	}))
-	for _, agent := range []string{"claude", "codex", "pi", "opencode"} {
-		assert.Equal(t, 234, d.GetSessionDataVersion(ctx, agent))
-		session, err := d.GetSession(ctx, agent)
-		require.NoError(t, err)
-		require.NotNil(t, session)
-		assert.Equal(t, agent, session.ID)
-	}
-	assert.Equal(t, 235, d.GetSessionDataVersion(ctx, "cursor"))
-}
-
-func TestIntervalUpgradePreservesSessions(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	for _, agent := range []string{"claude", "codex", "codex-cloud", "pi", "cursor"} {
-		insertSession(t, d, agent, "example", func(s *Session) { s.Agent = agent })
-		require.NoError(t, d.SetSessionDataVersion(ctx, agent, 235))
-	}
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 235); err != nil {
-			return err
-		}
-		return advanceDataVersion(ctx, tx, 236)
-	}))
-	for _, agent := range []string{"claude", "codex", "codex-cloud", "pi", "cursor"} {
-		session, err := d.GetSession(ctx, agent)
-		require.NoError(t, err)
-		require.NotNil(t, session)
-		assert.Equal(t, agent, session.ID)
-		want := 235
-		if agent == "cursor" {
-			want = 236
-		}
-		assert.Equal(t, want, d.GetSessionDataVersion(ctx, agent))
+func TestScopedUpgradePreservesSessions(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		from, to int
+		scoped   []string
+		unscoped string
+	}{
+		{"model source", 234, 235, []string{"claude", "codex", "pi", "opencode"}, "cursor"},
+		{"interval", 235, 236, []string{"claude", "codex", "codex-cloud", "pi"}, "cursor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			agents := append(append([]string(nil), tc.scoped...), tc.unscoped)
+			for _, agent := range agents {
+				insertSession(t, d, agent, "example", func(s *Session) { s.Agent = agent })
+				require.NoError(t, d.SetSessionDataVersion(ctx, agent, tc.from))
+			}
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				if err := writeUserVersion(ctx, tx, tc.from); err != nil {
+					return err
+				}
+				return advanceDataVersion(ctx, tx, tc.to)
+			}))
+			for _, agent := range agents {
+				session, err := d.GetSession(ctx, agent)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.Equal(t, agent, session.ID)
+				want := tc.from
+				if agent == tc.unscoped {
+					want = tc.to
+				}
+				assert.Equal(t, want, d.GetSessionDataVersion(ctx, agent))
+			}
+		})
 	}
 }
 

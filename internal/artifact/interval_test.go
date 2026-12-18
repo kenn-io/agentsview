@@ -43,16 +43,17 @@ func TestIntervalSessionPushIdentity(t *testing.T) {
 	require.NotEqual(t, string(after), string(unresolved))
 }
 
-func TestIntervalSegmentRejectsInvalidStart(t *testing.T) {
-	for _, value := range []string{`"bad"`, `123`} {
-		_, err := decodeSegment([]byte(`{"v":8,"ordinal":0,"role":"assistant","tool_calls":[{"tool_name":"Bash","started_at":` + value + `}]}`))
-		require.Error(t, err)
-	}
-}
-
-func TestIntervalSegmentRejectsInvalidPairingFlag(t *testing.T) {
-	for _, value := range []string{`"true"`, `1`, `{}`} {
-		_, err := decodeSegment([]byte(`{"v":8,"ordinal":0,"role":"assistant","tool_calls":[{"tool_name":"Bash","pairing_unresolved":` + value + `}]}`))
-		require.Error(t, err)
+func TestIntervalSegmentRejectsInvalidFields(t *testing.T) {
+	for _, tc := range []struct{ field, value string }{
+		{"started_at", `"bad"`},
+		{"started_at", `123`},
+		{"pairing_unresolved", `"true"`},
+		{"pairing_unresolved", `1`},
+		{"pairing_unresolved", `{}`},
+	} {
+		t.Run(tc.field+"/"+tc.value, func(t *testing.T) {
+			_, err := decodeSegment([]byte(`{"v":8,"ordinal":0,"role":"assistant","tool_calls":[{"tool_name":"Bash","` + tc.field + `":` + tc.value + `}]}`))
+			require.Error(t, err)
+		})
 	}
 }
