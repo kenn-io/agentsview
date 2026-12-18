@@ -2,7 +2,9 @@ package server
 
 import (
 	"compress/gzip"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -34,10 +36,10 @@ func shouldGzip(r *http.Request) bool {
 	if r.Header.Get("Range") != "" {
 		return false
 	}
-	if !headerContainsToken(r.Header.Get("Accept-Encoding"), "gzip") {
+	if !headerAcceptsToken(r.Header.Values("Accept-Encoding"), "gzip") {
 		return false
 	}
-	if headerContainsToken(r.Header.Get("Accept"), "text/event-stream") {
+	if headerAcceptsToken(r.Header.Values("Accept"), "text/event-stream") {
 		return false
 	}
 	if isStreamingPath(r.URL.Path) {
@@ -188,6 +190,52 @@ func headerContainsToken(value, token string) bool {
 		}
 	}
 	return false
+}
+
+func headerAcceptsToken(values []string, token string) bool {
+	accepted := false
+	for _, line := range values {
+		for part := range strings.SplitSeq(line, ",") {
+			name, params, hasParams := strings.Cut(part, ";")
+			if !strings.EqualFold(strings.TrimSpace(name), token) {
+				continue
+			}
+			if !hasParams {
+				accepted = true
+				continue
+			}
+			q, ok := parseQuality(params)
+			if !ok {
+				continue
+			}
+			if q == 0 {
+				return false
+			}
+			accepted = true
+		}
+	}
+	return accepted
+}
+
+func parseQuality(params string) (float64, bool) {
+	q := 1.0
+	seenQ := false
+	for param := range strings.SplitSeq(params, ";") {
+		k, v, ok := strings.Cut(param, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
+			continue
+		}
+		if seenQ {
+			return 0, false
+		}
+		seenQ = true
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 || parsed > 1 {
+			return 0, false
+		}
+		q = parsed
+	}
+	return q, true
 }
 
 func addVaryHeader(h http.Header, value string) {
