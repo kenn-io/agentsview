@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -202,9 +203,14 @@ func ClassifyToolOutcome(call ToolCallRow) ToolOutcome {
 	return ToolOutcomeContent
 }
 
+// CompletedToolStatuses lists explicit normal completion statuses.
+func CompletedToolStatuses() []string {
+	return []string{"completed", "success"}
+}
+
 // IsCompletedToolStatus reports a provider status that means the call finished normally.
 func IsCompletedToolStatus(status string) bool {
-	return status == "completed" || status == "success"
+	return slices.Contains(CompletedToolStatuses(), status)
 }
 
 func isSupportedEmptyTool(call ToolCallRow) bool {

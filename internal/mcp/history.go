@@ -451,7 +451,7 @@ type recentFilesIn struct {
 }
 
 type recentFilesOut struct {
-	Files      []db.FileActivity `json:"files" jsonschema:"Paths ordered by latest activity. Each lists up to 20 matching calls, newest first, with the session that made each call."`
+	Files      []db.FileActivity `json:"files" jsonschema:"Paths ordered by latest attempt, with up to 20 calls each, newest first. last_session_id, last_activity_at and last_outcome describe that attempt. last_completed_session_id and last_completed_at describe the latest completed call, even outside the list. An unknown outcome means no completion or failure was recorded."`
 	NextCursor *int              `json:"next_cursor,omitempty"`
 }
 

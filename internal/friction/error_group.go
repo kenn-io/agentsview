@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const ErrorGroupKeyPrefix = "fg1:"
@@ -16,22 +18,10 @@ var (
 	// A naked :line:column or a filename-shaped image tag stays literal.
 	tsColonDiagnostic = regexp.MustCompile(`^((?:[A-Za-z]:)?[^\s:]+\.[cm]?tsx?):[0-9]+:[0-9]+: (error TS[0-9]+: \S)`)
 	tsParenDiagnostic = regexp.MustCompile(`^((?:[A-Za-z]:)?[^:\r\n]+\.[cm]?tsx?)\([0-9]+,[0-9]+\): (error TS[0-9]+: \S)`)
-	// Codex's apply_patch result includes a measured wall time between the
-	// exit code and Output header (see the archived custom_tool_call_output
-	// in the parser tests). Exit code and everything after Output matter.
-	codexPatchEnvelope = regexp.MustCompile(`^(Exit code: [0-9]+)\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nOutput:\n`)
 )
 
 func isCodexPatchOutput(agent, tool, source string) bool {
 	return agent == "codex" && tool == "apply_patch" && source == "custom_tool_call_output"
-}
-
-func codexPatchFailed(text string) bool {
-	if strings.HasPrefix(text, "apply_patch verification failed: ") {
-		return true
-	}
-	m := codexPatchEnvelope.FindStringSubmatch(text)
-	return m != nil && m[1] != "Exit code: 0"
 }
 
 // ErrorGroupKey groups complete archived failure text, separately from fl1
@@ -52,13 +42,12 @@ func ErrorGroupKey(agent, tool, source, text string) string {
 	write(ErrorGroupKeyPrefix)
 	write(tool)
 	if isCodexPatchOutput(agent, tool, source) {
-		if m := codexPatchEnvelope.FindStringSubmatchIndex(text); m != nil {
-			body := text[m[1]:]
+		if exit, body, ok := parser.ParseCodexPatchEnvelope(text); ok {
 			if strings.TrimSpace(body) == "" {
 				return ""
 			}
 			write("codex.apply_patch")
-			write(text[m[2]:m[3]])
+			write(exit)
 			write(body)
 			return ErrorGroupKeyPrefix + hex.EncodeToString(h.Sum(nil))
 		}

@@ -65,13 +65,17 @@ func ComputeToolHealth(calls []ToolCallRow) ToolHealthSignals {
 	return s
 }
 
+// FailureEventStatuses lists provider statuses that explicitly report failure.
+func FailureEventStatuses() []string {
+	return []string{"errored", "cancelled", "error", "denied"}
+}
+
 // IsFailure returns true when a tool call represents a failure,
 // either by event status, by a pre-computed content verdict, or
 // by content heuristics.
 func IsFailure(c ToolCallRow) bool {
 	if c.EventStatus != "" {
-		return c.EventStatus == "errored" ||
-			c.EventStatus == "cancelled" || c.EventStatus == "error" || c.EventStatus == "denied"
+		return slices.Contains(FailureEventStatuses(), c.EventStatus)
 	}
 	if c.ContentFailureKnown || c.ContentFailure {
 		return c.ContentFailure

@@ -328,15 +328,15 @@ func newServer(opts ServeOptions) *mcp.Server {
 
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetRecentEdits,
-			Description: "Find which sessions edited a file. Returns files whose path contains path, newest " +
-				"edit first, each with its recent Edit and Write calls and the session that made each one.",
+			Description: "Find Edit and Write attempts by path substring, newest attempt first. " +
+				"Each file includes call outcomes and the latest completed edit, if recorded.",
 			Annotations: readOnly,
 		}, t.recentEdits)
 
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetRecentReads,
-			Description: "Find which sessions read a path, newest read first. Supply path to narrow the search: " +
-				"Read calls are common and include directory listings such as list_directory.",
+			Description: "Find Read attempts and their outcomes, newest attempt first. Supply path to narrow the search. " +
+				"Reads include directory listings such as list_directory.",
 			Annotations: readOnly,
 		}, t.recentReads)
 

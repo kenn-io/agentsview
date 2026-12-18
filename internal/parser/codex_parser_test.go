@@ -945,6 +945,42 @@ func TestParseCodexSession_FunctionCalls(t *testing.T) {
 		}})
 	})
 
+	t.Run("patch success followed by failure", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON("patch-outcomes", "/tmp", "user", tsEarly),
+			testjsonl.CodexMsgJSON("user", "edit ticket", tsEarlyS1),
+			`{"timestamp":"2026-07-08T03:20:43.339Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"ok","name":"apply_patch","input":"*** Begin Patch\n*** Update File: ticket.txt\n@@\n-old\n+new\n*** End Patch"}}`,
+			`{"timestamp":"2026-07-08T03:20:43.360Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"ok","output":"Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess"}}`,
+			`{"timestamp":"2026-07-08T03:20:44.339Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"bad","name":"apply_patch","input":"*** Begin Patch\n*** Update File: ticket.txt\n@@\n-missing\n+new\n*** End Patch"}}`,
+			`{"timestamp":"2026-07-08T03:20:44.360Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"bad","output":"apply_patch verification failed: missing"}}`,
+		)
+		session, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+		assert.Equal(t, "codex:patch-outcomes", session.ID)
+		var calls []ParsedToolCall
+		for _, msg := range msgs {
+			calls = append(calls, msg.ToolCalls...)
+		}
+		require.Len(t, calls, 2)
+		require.Len(t, calls[0].ResultEvents, 1)
+		require.Len(t, calls[1].ResultEvents, 1)
+		assert.Equal(t, "completed", calls[0].ResultEvents[0].Status)
+		assert.Equal(t, "errored", calls[1].ResultEvents[0].Status)
+	})
+
+	t.Run("patch envelope requires linked patch", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON("other-output", "/tmp", "user", tsEarly),
+			testjsonl.CodexMsgJSON("user", "run", tsEarlyS1),
+			`{"timestamp":"2026-07-08T03:20:43Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"other","name":"exec","input":"echo"}}`,
+			`{"timestamp":"2026-07-08T03:20:44Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"other","output":"apply_patch verification failed: text"}}`,
+		)
+		_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+		assert.Equal(t, "completed", msgs[1].ToolCalls[0].ResultEvents[0].Status)
+	})
+
 	t.Run("unsupported response_item subtype is ignored", func(t *testing.T) {
 		unsupported := `{"timestamp":"2026-07-08T03:20:43.339Z","type":"response_item","payload":{"type":"custom_tool_callish","call_id":"call_abc","name":"apply_patch","input":"*** Begin Patch\n*** End Patch"}}`
 		content := testjsonl.JoinJSONL(

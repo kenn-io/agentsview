@@ -106,8 +106,8 @@ client sees these tools:
 | `query_recall`                | Search extracted Recall entries when the backend supports Recall queries                                  |
 | `get_session_file_references` | Find retained image bytes in Docbank, including prior versions and trash                                  |
 | `get_tool_calls`              | List tool calls, inputs, result sizes, and optional result text                                           |
-| `get_recent_edits`            | Find which sessions edited a file, newest edit first                                                      |
-| `get_recent_reads`            | Find which sessions read a path, newest read first                                                        |
+| `get_recent_edits`            | Find edit attempts and the latest completed edit                                                          |
+| `get_recent_reads`            | Find read attempts and the latest completed read                                                          |
 | `get_child_sessions`          | List the sub-agent and fork sessions started from one session                                             |
 | `compare_usage`               | Compare token usage and cost between two models or two projects                                           |
 | `get_activity_report`         | Report agent time, sessions, and cost for a day, week, month, or range                                    |
@@ -540,21 +540,26 @@ session do not invalidate a cursor, but if a result changes, the cursor becomes
 invalid and the call fails with `source_changed`. When that happens, restart
 from `get_tool_calls` with `include_results`.
 
-`get_recent_edits` matches `path` as a case-insensitive substring of edited file
-paths, or lists every recently edited file if you omit `path`. Files come back
-newest edit first at 10 per page (maximum 50), and each file includes up to 20
-of its newest Edit and Write calls along with the session that made each one.
+`get_recent_edits` matches `path` as a case-insensitive substring of file paths
+in Edit and Write calls. Omit `path` to include all paths. Files come back in
+order of their latest attempt, 10 per page (maximum 50).
 
 `get_recent_reads` uses the same path, project, and pagination options for Read
 calls. Supply `path` to narrow the results because Read calls are common and
 include directory listings.
 
-Both tools require daemon API version 77 or later when connecting over HTTP. For
+Both tools require daemon API version 89 or later when connecting over HTTP. For
 each project and path, `call_count` counts all matching calls and
 `session_count` counts the distinct sessions that made them. `last_activity_at`
 gives the latest call time when available. The `calls` list contains up to 20
 calls, newest first. If `calls_truncated` is true, the counts still include the
 older calls.
+
+Each call reports its `outcome`. A value of `unknown` means no completion or
+failure was recorded. `last_session_id` and `last_outcome` describe the latest
+attempt. Use `last_completed_session_id` and `last_completed_at` to find the
+latest completed call, even outside the list. See
+[Recent Edits](recent-edits.md#api) for the shared fields.
 
 `get_child_sessions` returns the sub-agent and fork sessions started from
 `session_id`, along with each child's `relationship`.
