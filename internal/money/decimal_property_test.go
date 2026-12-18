@@ -20,7 +20,7 @@ func TestParseScaledDecimalExactRounding(t *testing.T) {
 		// Nine digits plus at most eight places of scaling fit in int64.
 		scale := hegel.Draw(ht, hegel.Integers[uint](0, 6))
 		sign := hegel.Draw(ht, hegel.SampledFrom([]string{"", "-", "+"}))
-		digits := strconv.Itoa(hegel.Draw(ht, hegel.Integers(0, 999_999_999)))
+		digits := hegel.Draw(ht, hegel.Text().Alphabet("0123456789").MinSize(1).MaxSize(9))
 		point := hegel.Draw(ht, hegel.Integers(0, len(digits)))
 		input := sign + digits[:point] + "." + digits[point:]
 		if hegel.Draw(ht, hegel.Booleans()) {
@@ -38,15 +38,12 @@ func TestParseScaledDecimalExactRounding(t *testing.T) {
 		exact, ok := new(big.Rat).SetString(input)
 		require.True(ht, ok, "invalid generated decimal %q", input)
 		factor := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil)
-		numerator := new(big.Int).Mul(exact.Num(), factor)
-		q, r := new(big.Int).QuoRem(numerator, exact.Denom(), new(big.Int))
-		twiceRemainder := new(big.Int).Mul(r.Abs(r), big.NewInt(2))
-		if twiceRemainder.Cmp(exact.Denom()) >= 0 {
-			q.Add(q, big.NewInt(int64(exact.Sign())))
-		}
-		require.True(ht, q.IsInt64())
+		// Rat.FloatString rounds exact halves away from zero.
+		exact.Mul(exact, new(big.Rat).SetInt(factor))
+		want, err := strconv.ParseInt(exact.FloatString(0), 10, 64)
+		require.NoError(ht, err)
 		got, err := money.ParseScaledDecimal(input, scale)
 		require.NoError(ht, err, "input %q, scale %d", input, scale)
-		assert.Equal(ht, q.Int64(), got, "input %q, scale %d", input, scale)
+		assert.Equal(ht, want, got, "input %q, scale %d", input, scale)
 	}, hegel.WithTestCases(500), hegel.WithDatabase(""))
 }

@@ -26,9 +26,15 @@ func TestParseGenAIRatePriceSign(t *testing.T) {
 				_, err := parseGenAIRate(jsontext.Value(fmt.Sprintf(tt.format, price)))
 				assert.ErrorContains(t, err, "must be non-negative", "price %s", price)
 			}
-			for _, price := range []string{"-0E-9", "0", "4e-7", "0.0000005"} {
-				_, err := parseGenAIRate(jsontext.Value(fmt.Sprintf(tt.format, price)))
-				assert.NoError(t, err, "price %s", price)
+			for _, tc := range []struct {
+				price string
+				want  int64
+			}{
+				{"-0E-9", 0}, {"0", 0}, {"4e-7", 0}, {"0.0000005", 1},
+			} {
+				rate, err := parseGenAIRate(jsontext.Value(fmt.Sprintf(tt.format, tc.price)))
+				require.NoError(t, err, "price %s", tc.price)
+				assert.Equal(t, tc.want, rate.at(0).Microdollars, "price %s", tc.price)
 			}
 		})
 	}
