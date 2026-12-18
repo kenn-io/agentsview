@@ -123,7 +123,8 @@ func SanitizeGitRemoteForStorage(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if _, ok := NormalizeGitRemote(raw); !ok {
+	wantNorm, ok := NormalizeGitRemote(raw)
+	if !ok {
 		return ""
 	}
 	if strings.Contains(raw, "://") {
@@ -136,7 +137,7 @@ func SanitizeGitRemoteForStorage(raw string) string {
 		u.ForceQuery = false
 		u.Fragment = ""
 		sanitized := u.String()
-		if _, ok := NormalizeGitRemote(sanitized); !ok {
+		if gotNorm, ok := NormalizeGitRemote(sanitized); !ok || gotNorm != wantNorm {
 			return ""
 		}
 		return sanitized
@@ -149,7 +150,16 @@ func SanitizeGitRemoteForStorage(raw string) string {
 		repoPath = repoPath[:suffix]
 	}
 	sanitized := host + ":" + repoPath
-	if _, ok := NormalizeGitRemote(sanitized); !ok {
+	if gotNorm, ok := NormalizeGitRemote(sanitized); ok && gotNorm == wantNorm {
+		return sanitized
+	}
+	u := &url.URL{
+		Scheme: "ssh",
+		Host:   host,
+		Path:   "/" + strings.TrimLeft(strings.ReplaceAll(repoPath, "\\", "/"), "/"),
+	}
+	sanitized = u.String()
+	if gotNorm, ok := NormalizeGitRemote(sanitized); !ok || gotNorm != wantNorm {
 		return ""
 	}
 	return sanitized
@@ -804,23 +814,21 @@ func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
 		return h, raw[firstColon+1:], true
 	}
 
-	// Token-shaped user:token@host:path form (no '.' in the login prefix).
-	if !strings.Contains(before, ".") {
-		if nextColon := strings.IndexByte(after, ':'); nextColon >= 0 {
-			if at := strings.LastIndexByte(after[:nextColon], '@'); at > 0 {
-				candHost := after[at+1 : nextColon]
-				if candHost != "" && hasASCIILetterOrDot(candHost) {
-					hostEnd := firstColon + 1 + nextColon
-					if hostEnd == len(raw)-1 {
-						return "", "", false
-					}
-					return candHost, raw[hostEnd+1:], true
+	// Token-shaped user:token@host:path form (including dotted usernames such
+	// as user.name:token@example.com:Org/Repo.git).
+	if nextColon := strings.IndexByte(after, ':'); nextColon >= 0 {
+		if beforeAt, candHost, ok := strings.CutLast(after[:nextColon], "@"); ok && beforeAt != "" {
+			if candHost != "" && hasASCIILetterOrDot(candHost) {
+				hostEnd := firstColon + 1 + nextColon
+				if hostEnd == len(raw)-1 {
+					return "", "", false
 				}
+				return candHost, raw[hostEnd+1:], true
 			}
-		} else if strings.IndexByte(after, '@') > 0 {
-			// Looks like user:token@host without a ':repoPath' suffix.
-			return "", "", false
 		}
+	} else if strings.IndexByte(after, '@') > 0 {
+		// Looks like user:token@host without a ':repoPath' suffix.
+		return "", "", false
 	}
 
 	if firstColon == len(raw)-1 {

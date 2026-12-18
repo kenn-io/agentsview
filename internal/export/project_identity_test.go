@@ -136,6 +136,29 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "scp dotted login token userinfo strips credentials",
+			raw:  "user.name:token@example.com:Org/Repo.git",
+			want: "example.com/Org/Repo",
+			ok:   true,
+		},
+		{
+			name: "scp short host with at-sign in first path component",
+			raw:  "git@forge:repo@release.git",
+			want: "forge/repo@release",
+			ok:   true,
+		},
+		{
+			name: "scp short host with at-sign and colon in first path component",
+			raw:  "git@forge:repo@tag:v1.git",
+			want: "forge/repo@tag:v1",
+			ok:   true,
+		},
+		{
+			name: "dotted userinfo without repo path colon ignored",
+			raw:  "user.name:token@example.com",
+			ok:   false,
+		},
+		{
 			name: "scp host without user and path containing at-sign",
 			raw:  "github.com:acme/@scope/pkg.git",
 			want: "github.com/acme/@scope/pkg",
@@ -249,12 +272,27 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 		{
 			name: "scp first path component with at-sign",
 			raw:  "git@example.com:repo@release.git",
-			want: "example.com:repo@release.git",
+			want: "ssh://example.com/repo@release.git",
 		},
 		{
 			name: "scp first path component with at-sign and colon",
 			raw:  "git@example.com:repo@2026:v1.git",
 			want: "example.com:repo@2026:v1.git",
+		},
+		{
+			name: "scp short host first path component with at-sign",
+			raw:  "git@forge:repo@release.git",
+			want: "ssh://forge/repo@release.git",
+		},
+		{
+			name: "scp short host first path component with at-sign and colon",
+			raw:  "git@forge:repo@tag:v1.git",
+			want: "ssh://forge/repo@tag:v1.git",
+		},
+		{
+			name: "scp dotted login token userinfo",
+			raw:  "user.name:token@example.com:Org/Repo.git",
+			want: "example.com:Org/Repo.git",
 		},
 		{
 			name: "scp token userinfo with at-sign and colon in first path component",
@@ -299,13 +337,28 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 		},
 		{
 			raw:            "git@example.com:repo@release.git",
-			wantSanitized:  "example.com:repo@release.git",
+			wantSanitized:  "ssh://example.com/repo@release.git",
 			wantNormalized: "example.com/repo@release",
 		},
 		{
 			raw:            "git@example.com:repo@2026:v1.git",
 			wantSanitized:  "example.com:repo@2026:v1.git",
 			wantNormalized: "example.com/repo@2026:v1",
+		},
+		{
+			raw:            "git@forge:repo@release.git",
+			wantSanitized:  "ssh://forge/repo@release.git",
+			wantNormalized: "forge/repo@release",
+		},
+		{
+			raw:            "git@forge:repo@tag:v1.git",
+			wantSanitized:  "ssh://forge/repo@tag:v1.git",
+			wantNormalized: "forge/repo@tag:v1",
+		},
+		{
+			raw:            "user.name:token@example.com:Org/Repo.git",
+			wantSanitized:  "example.com:Org/Repo.git",
+			wantNormalized: "example.com/Org/Repo",
 		},
 		{
 			raw:            "user:token@example.com:repo@2026:v1.git",
@@ -316,11 +369,14 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 		t.Run(tc.raw, func(t *testing.T) {
 			sanitized := SanitizeGitRemoteForStorage(tc.raw)
 			assert.Equal(t, tc.wantSanitized, sanitized)
+			assert.Equal(t, tc.wantSanitized, SanitizeGitRemoteForStorage(sanitized))
+			assert.NotContains(t, sanitized, "token")
 
 			storedFromRaw := BuildStoredProjectIdentity(ProjectIdentityInput{GitRemote: tc.raw})
 			storedFromSanitized := BuildStoredProjectIdentity(ProjectIdentityInput{GitRemote: sanitized})
 			assert.Equal(t, tc.wantNormalized, storedFromRaw.NormalizedRemote)
 			assert.Equal(t, storedFromRaw, storedFromSanitized)
+			assert.NotContains(t, storedFromRaw.NormalizedRemote, "token")
 
 			refFromRaw := ResolveProjectReference(ProjectIdentityInput{GitRemote: tc.raw}, scope)
 			refFromStored := ResolveProjectReference(ProjectIdentityInput{GitRemote: sanitized}, scope)
@@ -328,6 +384,7 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 			require.NotNil(t, refFromStored.Identity)
 			assert.Equal(t, tc.wantNormalized, refFromRaw.Identity.NormalizedRemote)
 			assert.Equal(t, refFromRaw.Identity.Key, refFromStored.Identity.Key)
+			assert.NotContains(t, marshalProjectJSON(t, refFromRaw), "token")
 		})
 	}
 }
