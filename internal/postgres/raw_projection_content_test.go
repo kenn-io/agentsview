@@ -356,6 +356,10 @@ func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 	interval, err := rawContentRevision(p)
 	require.NoError(t, err)
 	assert.NotEqual(t, got, interval)
+	intervalKey, err := rawMessageKey(p.Messages[0])
+	require.NoError(t, err)
+	assert.Equal(t, key, intervalKey, "adding start times preserves pins")
+	assert.Equal(t, "2026-01-01T00:00:00.123Z", call.StartedAt, "key hashing preserves caller timing")
 	call.StartedAt = ""
 }
 

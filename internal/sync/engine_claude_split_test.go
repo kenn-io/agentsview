@@ -294,7 +294,11 @@ func snapshotSplitMessages(t *testing.T, database *db.DB, sessionID string) []sp
 	for _, m := range msgs {
 		var toolUses []string
 		for _, tc := range m.ToolCalls {
-			toolUses = append(toolUses, fmt.Sprintf("%s|%s|%s", tc.ToolUseID, tc.ToolName, tc.StartedAt))
+			var events []string
+			for _, event := range tc.ResultEvents {
+				events = append(events, fmt.Sprintf("%s|%s|%s|%d", event.Source, event.Content, event.Timestamp, event.EventIndex))
+			}
+			toolUses = append(toolUses, fmt.Sprintf("%s|%s|%s|%s|%s|%v", tc.ToolUseID, tc.ToolName, tc.StartedAt, tc.InputJSON, tc.ResultContent, events))
 		}
 		out = append(out, splitMessageSnapshot{
 			Ordinal:          m.Ordinal,
@@ -715,6 +719,16 @@ func TestClaudeSplitSuffixReusedIDFallsBack(t *testing.T) {
 	second = strings.ReplaceAll(second, `"r1"`, `"a1"`)
 	second = strings.ReplaceAll(second, `"id":"m"`, `"id":"m2"`)
 	lines = append(lines, second, strings.ReplaceAll(second, `"uuid":"a2"`, `"uuid":"a3"`))
+	env, path := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, 5)
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+}
+
+func TestClaudeReusedIDLateResultMatchesFullParse(t *testing.T) {
+	t.Parallel()
+	lines := append([]string(nil), claudeParallelToolShape.lines[:4]...)
+	second := strings.ReplaceAll(claudeParallelToolShape.lines[4], `"t2"`, `"t1"`)
+	second = strings.ReplaceAll(second, `"id":"m"`, `"id":"m2"`)
+	lines = append(lines, second, strings.ReplaceAll(claudeParallelToolShape.lines[5], `"t2"`, `"t1"`))
 	env, path := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, 5)
 	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
 }

@@ -2098,6 +2098,8 @@ the next change. A later lookup will require fractional timestamps in
 chronological order and resolved pairing; this change stores evidence without
 enforcing those interval eligibility rules.
 A call whose ID occurs more than once among its session's calls is treated as
-having unresolved pairing by the later lookup; nothing is stored for it.
+having unresolved pairing by the later lookup; incremental Claude appends that
+reuse a stored call ID fall back to a replacing full parse to preserve occurrence
+pairing.
 A timestamp with a zero fraction is stored without the fraction, so the later
 lookup treats such a stamp as whole-second and fails closed.

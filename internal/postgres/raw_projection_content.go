@@ -350,9 +350,13 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 }
 
 func rawMessageKey(m db.Message) (string, error) {
-	// Include ordinal and message content, excluding model provenance bookkeeping.
+	// Include ordinal and message content, excluding model provenance and derived start times.
 	// A UUID or ordinal reused for different content leaves an old pin unresolved.
 	m.ModelSource = ""
+	m.ToolCalls = slices.Clone(m.ToolCalls)
+	for i := range m.ToolCalls {
+		m.ToolCalls[i].StartedAt = ""
+	}
 	p := ingest.PreparedSession{Messages: []db.Message{m}}
 	return rawContentRevision(p)
 }
