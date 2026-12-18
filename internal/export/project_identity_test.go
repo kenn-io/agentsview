@@ -154,10 +154,21 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
-			name: "scp dotted login password with colon and slash strips credentials",
-			raw:  "user.name:pa:ss/word@example.com:Org/Repo.git",
-			want: "example.com/Org/Repo",
+			name: "scp password containing slash for folderless repo strips credentials",
+			raw:  "user:pa/ss@example.com:Repo.git",
+			want: "example.com/Repo",
 			ok:   true,
+		},
+		{
+			name: "scp dotted login short host folderless repo strips credentials",
+			raw:  "user.name:secret@forge:Repo.git",
+			want: "forge/Repo",
+			ok:   true,
+		},
+		{
+			name: "scp ambiguous dotted login with slash in password rejected",
+			raw:  "user.name:pa:ss/word@example.com:Org/Repo.git",
+			ok:   false,
 		},
 		{
 			name: "scp short host password containing slash strips credentials",
@@ -176,16 +187,19 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   false,
 		},
 		{
-			name: "scp email login with password strips credentials",
+			name: "scp ambiguous email login with password rejected",
 			raw:  "alice@example.net:secret@example.com:Org/Repo.git",
-			want: "example.com/Org/Repo",
-			ok:   true,
+			ok:   false,
 		},
 		{
-			name: "scp email login with short host password strips credentials",
+			name: "scp ambiguous email login with short host password rejected",
 			raw:  "alice@example.net:secret@forge:Org/Repo.git",
-			want: "forge/Org/Repo",
-			ok:   true,
+			ok:   false,
+		},
+		{
+			name: "scp ambiguous email login with short host folderless repo rejected",
+			raw:  "alice@example.net:secret@forge:Repo.git",
+			ok:   false,
 		},
 		{
 			name: "scp email login with password without repo path colon ignored",
@@ -216,16 +230,25 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
-			name: "scp path with dotted at-sign and colon preserved",
-			raw:  "git@example.com:org/repo@release.example:v1.git",
-			want: "example.com/org/repo@release.example:v1",
+			name: "scp path with dotted at-sign suffix without colon preserved",
+			raw:  "git@example.com:org/repo@release.dev",
+			want: "example.com/org/repo@release.dev",
 			ok:   true,
 		},
 		{
-			name: "scp path with release.dev at-sign and colon preserved",
-			raw:  "git@example.com:org/repo@release.dev:v1.git",
-			want: "example.com/org/repo@release.dev:v1",
-			ok:   true,
+			name: "scp ambiguous double authority with dotted tag rejected",
+			raw:  "git@example.com:org/repo@release.dev:v1/sub.git",
+			ok:   false,
+		},
+		{
+			name: "scp ambiguous first-segment dotted tag rejected",
+			raw:  "git@example.com:repo@release.dev:v1.git",
+			ok:   false,
+		},
+		{
+			name: "scp ambiguous double authority with short tag rejected",
+			raw:  "git@example.com:org/repo@tag:v1/sub.git",
+			ok:   false,
 		},
 		{
 			name: "scp single-segment path with query containing scp remote preserved",
@@ -234,22 +257,14 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
-			name: "scp credentials with dotted at-sign and colon in repo path",
-			raw:  "user:token@example.com:org/repo@release.example:v1.git",
-			want: "example.com/org/repo@release.example:v1",
-			ok:   true,
+			name: "scp ambiguous non-git query containing scp remote rejected",
+			raw:  "forge:repo?next=git@example.net:Org/Other.git",
+			ok:   false,
 		},
 		{
-			name: "scp username-free path with at-sign and colon preserved",
+			name: "scp ambiguous username-free path with tag colon rejected",
 			raw:  "github.com:acme/repo@tag:v1.git",
-			want: "github.com/acme/repo@tag:v1",
-			ok:   true,
-		},
-		{
-			name: "scp username-free example.com path with at-sign and colon preserved",
-			raw:  "example.com:org/repo@tag:v1.git",
-			want: "example.com/org/repo@tag:v1",
-			ok:   true,
+			ok:   false,
 		},
 		{
 			name: "scp short host with at-sign in first path component",
@@ -258,10 +273,9 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
-			name: "scp short host with at-sign and colon in first path component",
+			name: "scp ambiguous short host with tag colon rejected",
 			raw:  "git@forge:repo@tag:v1.git",
-			want: "forge/repo@tag:v1",
-			ok:   true,
+			ok:   false,
 		},
 		{
 			name: "dotted userinfo without repo path colon ignored",
@@ -395,11 +409,6 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			want: "ssh://forge/repo@release.git",
 		},
 		{
-			name: "scp short host first path component with at-sign and colon",
-			raw:  "git@forge:repo@tag:v1.git",
-			want: "ssh://forge/repo@tag:v1.git",
-		},
-		{
 			name: "scp dotted login token userinfo",
 			raw:  "user.name:token@example.com:Org/Repo.git",
 			want: "example.com:Org/Repo.git",
@@ -415,9 +424,19 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			want: "example.com:Org/Repo.git",
 		},
 		{
-			name: "scp dotted login password with colon and slash",
+			name: "scp password with slash for folderless repo",
+			raw:  "user:pa/ss@example.com:Repo.git",
+			want: "example.com:Repo.git",
+		},
+		{
+			name: "scp dotted login short host folderless repo",
+			raw:  "user.name:secret@forge:Repo.git",
+			want: "forge:Repo.git",
+		},
+		{
+			name: "scp ambiguous dotted login password with slash rejected",
 			raw:  "user.name:pa:ss/word@example.com:Org/Repo.git",
-			want: "example.com:Org/Repo.git",
+			want: "",
 		},
 		{
 			name: "scp short host password with slash",
@@ -425,24 +444,14 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			want: "forge:Org/Repo.git",
 		},
 		{
-			name: "scp path with at-sign and colon preserves punctuation",
-			raw:  "git@example.com:org/repo@tag:v1.git",
-			want: "example.com:org/repo@tag:v1.git",
-		},
-		{
-			name: "scp username-free path with at-sign and colon preserved",
-			raw:  "github.com:acme/repo@tag:v1.git",
-			want: "github.com:acme/repo@tag:v1.git",
-		},
-		{
-			name: "scp email login with password",
+			name: "scp ambiguous email login with password rejected",
 			raw:  "alice@example.net:secret@example.com:Org/Repo.git",
-			want: "example.com:Org/Repo.git",
+			want: "",
 		},
 		{
-			name: "scp email login with short host password",
-			raw:  "alice@example.net:secret@forge:Org/Repo.git",
-			want: "forge:Org/Repo.git",
+			name: "scp ambiguous email login with short host folderless repo rejected",
+			raw:  "alice@example.net:secret@forge:Repo.git",
+			want: "",
 		},
 		{
 			name: "scp password with fragment hash",
@@ -465,14 +474,19 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			want: "example.com:Org/Repo.git",
 		},
 		{
-			name: "scp path with dotted at-sign and colon",
-			raw:  "git@example.com:org/repo@release.example:v1.git",
-			want: "example.com:org/repo@release.example:v1.git",
+			name: "scp path with dotted at-sign suffix without colon",
+			raw:  "git@example.com:org/repo@release.dev",
+			want: "ssh://example.com/org/repo@release.dev",
 		},
 		{
-			name: "scp path with release.dev at-sign and colon",
-			raw:  "git@example.com:org/repo@release.dev:v1.git",
-			want: "example.com:org/repo@release.dev:v1.git",
+			name: "scp ambiguous double authority rejected",
+			raw:  "git@example.com:org/repo@release.dev:v1/sub.git",
+			want: "",
+		},
+		{
+			name: "scp ambiguous non-git query containing scp remote rejected",
+			raw:  "forge:repo?next=git@example.net:Org/Other.git",
+			want: "",
 		},
 		{
 			name: "scp single-segment path with query containing scp remote",
@@ -546,9 +560,9 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 			wantNormalized: "forge/repo@release",
 		},
 		{
-			raw:            "git@forge:repo@tag:v1.git",
-			wantSanitized:  "ssh://forge/repo@tag:v1.git",
-			wantNormalized: "forge/repo@tag:v1",
+			raw:            "git@example.com:org/repo@release.dev",
+			wantSanitized:  "ssh://example.com/org/repo@release.dev",
+			wantNormalized: "example.com/org/repo@release.dev",
 		},
 		{
 			raw:            "user.name:token@example.com:Org/Repo.git",
@@ -566,24 +580,14 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 			wantNormalized: "example.com/Org/Repo",
 		},
 		{
-			raw:            "git@example.com:org/repo@tag:v1.git",
-			wantSanitized:  "example.com:org/repo@tag:v1.git",
-			wantNormalized: "example.com/org/repo@tag:v1",
+			raw:            "user:pa/ss@example.com:Repo.git",
+			wantSanitized:  "example.com:Repo.git",
+			wantNormalized: "example.com/Repo",
 		},
 		{
-			raw:            "github.com:acme/repo@tag:v1.git",
-			wantSanitized:  "github.com:acme/repo@tag:v1.git",
-			wantNormalized: "github.com/acme/repo@tag:v1",
-		},
-		{
-			raw:            "alice@example.net:secret@example.com:Org/Repo.git",
-			wantSanitized:  "example.com:Org/Repo.git",
-			wantNormalized: "example.com/Org/Repo",
-		},
-		{
-			raw:            "alice@example.net:secret@forge:Org/Repo.git",
-			wantSanitized:  "forge:Org/Repo.git",
-			wantNormalized: "forge/Org/Repo",
+			raw:            "user.name:secret@forge:Repo.git",
+			wantSanitized:  "forge:Repo.git",
+			wantNormalized: "forge/Repo",
 		},
 		{
 			raw:            "user:secret#suffix@example.com:Org/Repo.git",
@@ -601,24 +605,9 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 			wantNormalized: "example.com/Org/Repo",
 		},
 		{
-			raw:            "git@example.com:org/repo@release.example:v1.git",
-			wantSanitized:  "example.com:org/repo@release.example:v1.git",
-			wantNormalized: "example.com/org/repo@release.example:v1",
-		},
-		{
-			raw:            "git@example.com:org/repo@release.dev:v1.git",
-			wantSanitized:  "example.com:org/repo@release.dev:v1.git",
-			wantNormalized: "example.com/org/repo@release.dev:v1",
-		},
-		{
 			raw:            "git@example.com:repo.git?next=git@example.net:Org/Other.git",
 			wantSanitized:  "example.com:repo.git",
 			wantNormalized: "example.com/repo",
-		},
-		{
-			raw:            "user:token@example.com:org/repo@release.example:v1.git",
-			wantSanitized:  "example.com:org/repo@release.example:v1.git",
-			wantNormalized: "example.com/org/repo@release.example:v1",
 		},
 		{
 			raw:            "user:token@example.com:repo@2026:v1.git",
