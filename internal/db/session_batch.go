@@ -780,7 +780,7 @@ func (db *DB) writeOneSessionBatchTx(
 	}
 	if imageDiff != nil {
 		err = refreshMessageDiffImageTextTx(queries, write.Session.ID, *imageDiff, true)
-	} else if !sessionExists || replaceMessages || filled > 0 {
+	} else if !sessionExists || replaceMessages || filled > 0 || completed > 0 {
 		err = refreshImageTextOccurrencesTx(queries, write.Session.ID)
 	} else {
 		err = refreshIncrementalImageTextOccurrencesTx(queries, write.Session.ID, msgs, nil)
