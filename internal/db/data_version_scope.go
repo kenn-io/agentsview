@@ -129,6 +129,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	231:                    {parser.AgentCopilot},                                                                                                   // Separate Copilot CLI subagent transcripts and usage.
 
 	232: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter}, // Store images from user prompts.
+	233: {parser.AgentAntigravityCLI, parser.AgentClaude, parser.AgentCodex},                                                                                                       // Capture T3 Code prompt screenshots.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
