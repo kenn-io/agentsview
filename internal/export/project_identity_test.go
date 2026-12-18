@@ -142,6 +142,35 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "scp password containing colon strips credentials",
+			raw:  "user:pa:ss@example.com:Org/Repo.git",
+			want: "example.com/Org/Repo",
+			ok:   true,
+		},
+		{
+			name: "scp password containing slash strips credentials",
+			raw:  "user:pa/ss@example.com:Org/Repo.git",
+			want: "example.com/Org/Repo",
+			ok:   true,
+		},
+		{
+			name: "scp dotted login password with colon and slash strips credentials",
+			raw:  "user.name:pa:ss/word@example.com:Org/Repo.git",
+			want: "example.com/Org/Repo",
+			ok:   true,
+		},
+		{
+			name: "scp short host password containing slash strips credentials",
+			raw:  "user:pa/ss@forge:Org/Repo.git",
+			want: "forge/Org/Repo",
+			ok:   true,
+		},
+		{
+			name: "scp password with colon without repo path colon ignored",
+			raw:  "user:pa:ss@example.com",
+			ok:   false,
+		},
+		{
 			name: "scp short host with at-sign in first path component",
 			raw:  "git@forge:repo@release.git",
 			want: "forge/repo@release",
@@ -295,6 +324,31 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			want: "example.com:Org/Repo.git",
 		},
 		{
+			name: "scp password with colon",
+			raw:  "user:pa:ss@example.com:Org/Repo.git",
+			want: "example.com:Org/Repo.git",
+		},
+		{
+			name: "scp password with slash",
+			raw:  "user:pa/ss@example.com:Org/Repo.git",
+			want: "example.com:Org/Repo.git",
+		},
+		{
+			name: "scp dotted login password with colon and slash",
+			raw:  "user.name:pa:ss/word@example.com:Org/Repo.git",
+			want: "example.com:Org/Repo.git",
+		},
+		{
+			name: "scp short host password with slash",
+			raw:  "user:pa/ss@forge:Org/Repo.git",
+			want: "forge:Org/Repo.git",
+		},
+		{
+			name: "scp path with at-sign and colon preserves punctuation",
+			raw:  "git@example.com:org/repo@tag:v1.git",
+			want: "ssh://example.com/org/repo@tag:v1.git",
+		},
+		{
 			name: "scp token userinfo with at-sign and colon in first path component",
 			raw:  "user:token@example.com:repo@2026:v1.git",
 			want: "example.com:repo@2026:v1.git",
@@ -359,6 +413,21 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 			raw:            "user.name:token@example.com:Org/Repo.git",
 			wantSanitized:  "example.com:Org/Repo.git",
 			wantNormalized: "example.com/Org/Repo",
+		},
+		{
+			raw:            "user:pa:ss@example.com:Org/Repo.git",
+			wantSanitized:  "example.com:Org/Repo.git",
+			wantNormalized: "example.com/Org/Repo",
+		},
+		{
+			raw:            "user:pa/ss@example.com:Org/Repo.git",
+			wantSanitized:  "example.com:Org/Repo.git",
+			wantNormalized: "example.com/Org/Repo",
+		},
+		{
+			raw:            "git@example.com:org/repo@tag:v1.git",
+			wantSanitized:  "ssh://example.com/org/repo@tag:v1.git",
+			wantNormalized: "example.com/org/repo@tag:v1",
 		},
 		{
 			raw:            "user:token@example.com:repo@2026:v1.git",

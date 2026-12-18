@@ -814,19 +814,12 @@ func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
 		return h, raw[firstColon+1:], true
 	}
 
-	// Token-shaped user:token@host:path form (including dotted usernames such
-	// as user.name:token@example.com:Org/Repo.git).
-	if nextColon := strings.IndexByte(after, ':'); nextColon >= 0 {
-		if beforeAt, candHost, ok := strings.CutLast(after[:nextColon], "@"); ok && beforeAt != "" {
-			if candHost != "" && hasASCIILetterOrDot(candHost) {
-				hostEnd := firstColon + 1 + nextColon
-				if hostEnd == len(raw)-1 {
-					return "", "", false
-				}
-				return candHost, raw[hostEnd+1:], true
-			}
-		}
-	} else if strings.IndexByte(after, '@') > 0 {
+	// Token-shaped user:token@host:path form (including dotted logins and
+	// passwords containing extra ':' or '/' characters).
+	if host, repoPath, matched := splitSCPCredentialAuthority(raw[firstColon+1:]); matched {
+		return host, repoPath, true
+	}
+	if beforeAt, afterAt, found := strings.CutLast(after, "@"); found && beforeAt != "" && !strings.Contains(afterAt, ":") {
 		// Looks like user:token@host without a ':repoPath' suffix.
 		return "", "", false
 	}
@@ -835,6 +828,42 @@ func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
 		return "", "", false
 	}
 	return before, raw[firstColon+1:], true
+}
+
+func splitSCPCredentialAuthority(rest string) (host, repoPath string, ok bool) {
+	noQuery := rest
+	if idx := strings.IndexAny(rest, "?#"); idx >= 0 {
+		noQuery = rest[:idx]
+	}
+	for _, requireDot := range []bool{true, false} {
+		search := noQuery
+		for {
+			beforeAt, _, found := strings.CutLast(search, "@")
+			if !found || beforeAt == "" {
+				break
+			}
+			at := len(beforeAt)
+			afterAt := noQuery[at+1:]
+			if candHost, _, hasColon := strings.Cut(afterAt, ":"); hasColon && isValidSCPHost(candHost, requireDot) {
+				hostEnd := at + 1 + len(candHost)
+				if hostEnd < len(rest)-1 {
+					return candHost, rest[hostEnd+1:], true
+				}
+			}
+			search = beforeAt
+		}
+	}
+	return "", "", false
+}
+
+func isValidSCPHost(host string, requireDot bool) bool {
+	if host == "" || strings.ContainsAny(host, `/\?#`+" \t\r\n@:") {
+		return false
+	}
+	if requireDot {
+		return strings.Contains(host, ".")
+	}
+	return hasASCIILetterOrDot(host)
 }
 
 func hasASCIILetterOrDot(s string) bool {
