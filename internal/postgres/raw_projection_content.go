@@ -296,7 +296,7 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 				continue
 			}
 			// Empty interval evidence preserves historical content revisions.
-			if v.Type() == reflect.TypeFor[db.ToolCall]() && (f.Name == "StartedAt" || f.Name == "PairingUnresolved") && v.Field(i).IsZero() {
+			if v.Type() == reflect.TypeFor[db.ToolCall]() && (f.Name == "StartedAt") && v.Field(i).IsZero() {
 				continue
 			}
 			// Unknown model provenance preserves revisions from before the field existed.

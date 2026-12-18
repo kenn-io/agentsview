@@ -501,7 +501,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			observed_outcome = 'failure',
 			observed_repeat = 'retry',
 			sequence_ending = 'aborted',
- started_at = '2026-01-01T00:00:00.123Z', pairing_unresolved = true
+ started_at = '2026-01-01T00:00:00.123Z'
 		WHERE session_id = $1 AND message_ordinal = 0 AND call_index = 0`,
 		map[string]string{
 			"tool_name":             "tool_calls.tool_name",
@@ -516,7 +516,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			"observed_outcome":      "tool_calls.observed_outcome",
 			"observed_repeat":       "tool_calls.observed_repeat",
 			"sequence_ending":       "tool_calls.sequence_ending",
-			"started_at":            "tool_calls.started_at", "pairing_unresolved": "tool_calls.pairing_unresolved",
+			"started_at":            "tool_calls.started_at",
 		},
 	)
 	checkMutation("tool_calls",

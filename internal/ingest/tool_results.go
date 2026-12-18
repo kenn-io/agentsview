@@ -243,11 +243,6 @@ func chooseResultOccurrence(group *toolCallGroup) *db.ToolCall {
 	case seen == 0 && len(group.timed) == 1:
 		chosen = 0
 	default:
-		for k := range group.timed {
-			if seen == 0 || group.timed[k].seen {
-				group.timed[k].call.PairingUnresolved = true
-			}
-		}
 		if seen == 0 {
 			chosen = len(group.timed) - 1
 		}

@@ -14,14 +14,13 @@ func TestIntervalOccurrencePairing(t *testing.T) {
 	for _, tc := range []struct {
 		name, sequence string
 		results        []string
-		unresolved     []bool
 	}{
-		{"sequential", "crcr", []string{"1", "3"}, []bool{true, true}},
-		{"overlap", "ccr", []string{"", "2"}, []bool{true, true}},
-		{"overlap answered", "ccrr", []string{"3", "2"}, []bool{true, true}},
-		{"lone updates", "crr", []string{"2"}, []bool{false}},
-		{"late ambiguous", "crcrr", []string{"1", "4"}, []bool{true, true}},
-		{"early ambiguous", "rcc", []string{"", "0"}, []bool{true, true}},
+		{"sequential", "crcr", []string{"1", "3"}},
+		{"overlap", "ccr", []string{"", "2"}},
+		{"overlap answered", "ccrr", []string{"3", "2"}},
+		{"lone updates", "crr", []string{"2"}},
+		{"late ambiguous", "crcrr", []string{"1", "4"}},
+		{"early ambiguous", "rcc", []string{"", "0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var messages []db.Message
@@ -39,7 +38,6 @@ func TestIntervalOccurrencePairing(t *testing.T) {
 			for _, m := range messages {
 				for _, c := range m.ToolCalls {
 					require.Equal(t, tc.results[n], c.ResultContent)
-					require.Equal(t, tc.unresolved[n], c.PairingUnresolved)
 					n++
 				}
 			}
@@ -58,7 +56,6 @@ func TestIntervalPiResultEventsByOccurrence(t *testing.T) {
 	require.Len(t, msgs, 2)
 	for i, m := range msgs {
 		require.Len(t, m.ToolCalls[0].ResultEvents, 1)
-		require.True(t, m.ToolCalls[0].PairingUnresolved)
 		require.Equal(t, start.Add(time.Duration(2*i)*time.Second).Format(time.RFC3339Nano), m.ToolCalls[0].StartedAt)
 		require.Equal(t, start.Add(time.Duration(2*i+1)*time.Second).Format(time.RFC3339Nano), m.ToolCalls[0].ResultEvents[0].Timestamp)
 	}

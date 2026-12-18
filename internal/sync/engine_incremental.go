@@ -848,16 +848,6 @@ func (e *Engine) tryIncrementalJSONL(
 		}
 	}
 
-	if !isCodexFormatAgent(agent) {
-		if err := e.checkReusedToolCallIDs(ctx, inc.ID, inc.NextOrdinal, newMsgs, links); err != nil {
-			lease.Release()
-			if parser.IsIncrementalFullParseFallback(err) {
-				return processResult{forceReplace: true, fullParseReason: parser.FullParseReason(err)}, false
-			}
-			return processResult{err: err}, true
-		}
-	}
-
 	if len(newMsgs) == 0 {
 		// No new messages, but advance the offset past
 		// non-message lines (progress events, metadata)
@@ -1038,12 +1028,6 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 	if inc.FirstMessage == "" && chunkHasRealUserPrompt(file.Agent, suffix) {
 		return nil, nil
 	}
-	if err := e.checkReusedToolCallIDs(ctx, inc.ID, runOrdinal, suffix, links); err != nil {
-		if parser.IsIncrementalFullParseFallback(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
 	return &incrementalUpdate{
 		agent:              file.Agent,
 		sessionID:          inc.ID,
@@ -1064,31 +1048,4 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 		suffixReplace:      true,
 		replaceFromOrdinal: runOrdinal,
 	}, nil
-}
-
-// checkReusedToolCallIDs checks the prefix that the chosen write retains.
-func (e *Engine) checkReusedToolCallIDs(ctx context.Context, sessionID string, beforeOrdinal int, messages []parser.ParsedMessage, links []parser.ClaudeSubagentLink) error {
-	var ids []string
-	appended := map[string]int{}
-	for _, m := range messages {
-		for _, c := range m.ToolCalls {
-			if c.ToolUseID != "" {
-				ids = append(ids, c.ToolUseID)
-				appended[c.ToolUseID]++
-			}
-		}
-	}
-	for _, link := range links {
-		ids = append(ids, link.ToolUseID)
-	}
-	counts, err := e.db.ToolUseIDCounts(ctx, sessionID, ids, beforeOrdinal)
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if counts[id]+appended[id] > 1 {
-			return parser.IncrementalFullParse("reused tool call id")
-		}
-	}
-	return nil
 }

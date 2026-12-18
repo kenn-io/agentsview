@@ -115,7 +115,6 @@ type codexSessionBuilder struct {
 	overflowPendingCalls map[string]codexPendingToolCall
 	answeredCalls        map[string]codexPendingToolCall
 	// Once overlapping calls lose their identity, later outputs cannot settle it.
-	ambiguousCallIDs map[string]bool
 }
 
 // codexForkGate drops replayed parent history at the top of a Codex
@@ -1181,28 +1180,6 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		for i := range toolCalls {
 			toolCalls[i].StartedAt = ts
 		}
-	}
-	_, exists := b.retainedToolCall(callID)
-	if callID != "" && exists {
-		if b.ambiguousCallIDs == nil {
-			b.ambiguousCallIDs = make(map[string]bool)
-		}
-		b.ambiguousCallIDs[callID] = true
-		// Mark all emitted occurrences as well as the new one. A tail parse
-		// falls back below because the earlier occurrence may already be stored.
-		for _, message := range b.sink.Messages() {
-			for i := range message.ToolCalls {
-				if message.ToolCalls[i].ToolUseID == callID {
-					message.ToolCalls[i].PairingUnresolved = true
-				}
-			}
-		}
-		// This process-only ambiguity must be reconstructed from the transcript
-		// rather than lost in a persisted continuation checkpoint.
-		b.checkpointUnsafe = true
-	}
-	for i := range toolCalls {
-		toolCalls[i].PairingUnresolved = b.ambiguousCallIDs[callID]
 	}
 
 	messageOrdinal := b.sink.AppendMessage(ParsedMessage{

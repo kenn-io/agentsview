@@ -4492,18 +4492,18 @@ func bulkInsertToolCalls(
 			call_index, tool_use_id, input_json,
 			skill_name, result_content_length,
 			result_content, subagent_session_id,
-			message_ordinal, file_path, observed_outcome, observed_repeat, sequence_ending, started_at, pairing_unresolved) VALUES `)
-		args := make([]any, 0, len(batch)*17)
+			message_ordinal, file_path, observed_outcome, observed_repeat, sequence_ending, started_at) VALUES `)
+		args := make([]any, 0, len(batch)*16)
 		for j, r := range batch {
 			if j > 0 {
 				b.WriteByte(',')
 			}
-			p := j*17 + 1
+			p := j*16 + 1
 			fmt.Fprintf(&b,
 				"($%d,$%d,$%d,$%d,$%d,$%d,"+
-					"$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
+					"$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
 				p, p+1, p+2, p+3, p+4, p+5,
-				p+6, p+7, p+8, p+9, p+10, p+11, p+12, p+13, p+14, p+15, p+16,
+				p+6, p+7, p+8, p+9, p+10, p+11, p+12, p+13, p+14, p+15,
 			)
 			args = append(args,
 				sessionID,
@@ -4519,7 +4519,7 @@ func bulkInsertToolCalls(
 				)),
 				nilIfEmpty(r.tc.SubagentSessionID),
 				r.ordinal,
-				nilIfEmpty(r.tc.FilePath), r.tc.ObservedOutcome, r.tc.ObservedRepeat, r.tc.SequenceEnding, nilIfEmpty(r.tc.StartedAt), r.tc.PairingUnresolved,
+				nilIfEmpty(r.tc.FilePath), r.tc.ObservedOutcome, r.tc.ObservedRepeat, r.tc.SequenceEnding, nilIfEmpty(r.tc.StartedAt),
 			)
 		}
 		if _, err := tx.ExecContext(

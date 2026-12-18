@@ -44,7 +44,7 @@ func storedFields(v reflect.Value, root string) any {
 				continue
 			}
 			// Preserve earlier digests for calls with no interval evidence.
-			if v.Type() == reflect.TypeFor[db.ToolCall]() && ((field.Name == "StartedAt" && v.Field(i).IsZero()) || (field.Name == "PairingUnresolved" && !v.Field(i).Bool())) {
+			if v.Type() == reflect.TypeFor[db.ToolCall]() && (field.Name == "StartedAt" && v.Field(i).IsZero()) {
 				continue
 			}
 			// Unknown model provenance keeps the digests recorded before this field existed.

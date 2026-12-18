@@ -2089,14 +2089,15 @@ anchored to the prompt or the message holding the tool call.
 ### Tool call intervals
 
 `tool_calls.started_at` retains the call's own transcript timestamp for Claude,
-Pi-family and Codex calls other than `apply_patch`; other and legacy calls keep
-NULL. `pairing_unresolved` marks ambiguous reused IDs and is never cleared by
-result pairing. Result events retain the first result observation from
+Pi-family, and Codex function and custom-tool calls other than `apply_patch`;
+image generation, Codex cloud, other and legacy calls keep NULL. Result events
+retain the first result observation from
 `tool_result`, `function_call_output`, or `custom_tool_call_output`, which
 can precede command completion for background calls. Terminal ends come with
 the next change. A later lookup will require fractional timestamps in
 chronological order and resolved pairing; this change stores evidence without
 enforcing those interval eligibility rules.
-When an answered timed call's ID is reused, another result could belong to
-either occurrence; both are marked unresolved.
-A timestamp with a zero fraction is stored without the fraction.
+A call whose ID occurs more than once among its session's calls is treated as
+having unresolved pairing by the later lookup; nothing is stored for it.
+A timestamp with a zero fraction is stored without the fraction, so the later
+lookup treats such a stamp as whole-second and fails closed.

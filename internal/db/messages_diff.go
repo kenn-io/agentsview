@@ -143,7 +143,7 @@ func toolCallRowEqual(a, b ToolCall) bool {
 		a.ResultContent == b.ResultContent &&
 		a.SubagentSessionID == b.SubagentSessionID &&
 		a.FilePath == b.FilePath &&
-		a.StartedAt == b.StartedAt && a.PairingUnresolved == b.PairingUnresolved && a.CallIndex == b.CallIndex
+		a.StartedAt == b.StartedAt && a.CallIndex == b.CallIndex
 }
 
 func stringPtrEqual(a, b *string) bool {

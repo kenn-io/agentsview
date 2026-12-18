@@ -606,7 +606,6 @@ var mirrorTables = []tableSpec{
 			col("session_id", tString),
 			col("tool_name", tLowString),
 			col("started_at", "Nullable(DateTime64(9, 'UTC'))"),
-			col("pairing_unresolved", tBool),
 			col("observed_outcome", tNullString),
 			col("observed_repeat", tNullString),
 			col("sequence_ending", tNullString),

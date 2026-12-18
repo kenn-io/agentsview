@@ -21,13 +21,11 @@ func TestIntervalPushRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = local.Close() })
 	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "interval", Agent: "claude", Machine: "machine", MessageCount: 1}))
-	require.NoError(t, local.InsertMessages(ctx, []db.Message{{SessionID: "interval", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Bash", ToolUseID: "x", StartedAt: "2026-01-01T00:00:00.123456Z", PairingUnresolved: true}}}}))
+	require.NoError(t, local.InsertMessages(ctx, []db.Message{{SessionID: "interval", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Bash", ToolUseID: "x", StartedAt: "2026-01-01T00:00:00.123456Z"}}}}))
 	syncer := &Sync{pg: pg, local: local, machine: "machine", schema: schema, schemaDone: true}
 	_, err = syncer.Push(ctx, true, nil)
 	require.NoError(t, err)
 	var start string
-	var unresolved bool
-	require.NoError(t, pg.QueryRowContext(ctx, `SELECT started_at,pairing_unresolved FROM tool_calls WHERE session_id='interval'`).Scan(&start, &unresolved))
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT started_at FROM tool_calls WHERE session_id='interval'`).Scan(&start))
 	require.Equal(t, "2026-01-01T00:00:00.123456Z", start)
-	require.True(t, unresolved)
 }

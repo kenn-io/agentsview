@@ -699,7 +699,7 @@ func pushToolCallFingerprintQuery(
 			COALESCE(skill_name, ''), COALESCE(subagent_session_id, ''),
 			COALESCE(result_content_length, 0),
 			sha256(convert_to(COALESCE(result_content, ''), 'UTF8')),
-			sha256(convert_to(COALESCE(file_path, ''), 'UTF8')), COALESCE(observed_outcome, ''), COALESCE(observed_repeat, ''), COALESCE(sequence_ending, ''), COALESCE(started_at, ''), pairing_unresolved
+			sha256(convert_to(COALESCE(file_path, ''), 'UTF8')), COALESCE(observed_outcome, ''), COALESCE(observed_repeat, ''), COALESCE(sequence_ending, ''), COALESCE(started_at, '')
 		 FROM tool_calls
 		WHERE session_id = ANY($1)
 		ORDER BY session_id, message_ordinal ASC, call_index ASC
@@ -714,12 +714,11 @@ func pushToolCallFingerprintQuery(
 				var inputJSON, resultContent, filePath pushDigest
 				var skillName, subagentSessionID string
 				var observedOutcome, observedRepeat, sequenceEnding, startedAt string
-				var pairingUnresolved bool
 				if err := rows.Scan(
 					&sessionID, &messageOrdinal, &callIndex, &toolName,
 					&category, &toolUseID, &inputJSON,
 					&skillName, &subagentSessionID, &resultContentLength,
-					&resultContent, &filePath, &observedOutcome, &observedRepeat, &sequenceEnding, &startedAt, &pairingUnresolved,
+					&resultContent, &filePath, &observedOutcome, &observedRepeat, &sequenceEnding, &startedAt,
 				); err != nil {
 					return err
 				}
@@ -740,10 +739,10 @@ func pushToolCallFingerprintQuery(
 					ResultContentLength: resultContentLength,
 					ResultValue:         string(resultContent),
 					FilePathValue:       string(filePath),
-					StartedAt:           startedAt, PairingUnresolved: pairingUnresolved,
-					ObservedOutcome: observedOutcome,
-					ObservedRepeat:  observedRepeat,
-					SequenceEnding:  sequenceEnding,
+					StartedAt:           startedAt,
+					ObservedOutcome:     observedOutcome,
+					ObservedRepeat:      observedRepeat,
+					SequenceEnding:      sequenceEnding,
 				})
 			}
 			if err := rows.Err(); err != nil {

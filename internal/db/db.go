@@ -3093,7 +3093,6 @@ func legacySchemaColumnMigrations() []schemaColumnMigration {
 func schemaColumnMigrations() []schemaColumnMigration {
 	return []schemaColumnMigration{
 		{"tool_calls", "started_at", "ALTER TABLE tool_calls ADD COLUMN started_at TEXT"},
-		{"tool_calls", "pairing_unresolved", "ALTER TABLE tool_calls ADD COLUMN pairing_unresolved INTEGER NOT NULL DEFAULT 0"},
 		{"image_text_occurrences", "message_id", "ALTER TABLE image_text_occurrences ADD COLUMN message_id INTEGER"},
 		{"commit_trailers", "origin", "ALTER TABLE commit_trailers ADD COLUMN origin TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},

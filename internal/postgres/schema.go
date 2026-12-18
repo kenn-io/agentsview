@@ -554,7 +554,6 @@ CREATE INDEX IF NOT EXISTS idx_source_worktree_project_mapping_scopes_scope
 
 CREATE TABLE IF NOT EXISTS tool_calls (
     started_at TEXT,
-    pairing_unresolved BOOLEAN NOT NULL DEFAULT FALSE,
     observed_outcome TEXT,
     observed_repeat TEXT,
     sequence_ending TEXT,
@@ -2533,7 +2532,7 @@ func CheckSchemaCompat(
 	}
 
 	_, err = db.ExecContext(ctx,
-		`SELECT call_index, file_path, observed_outcome, observed_repeat, sequence_ending, started_at, pairing_unresolved FROM tool_calls LIMIT 0`)
+		`SELECT call_index, file_path, observed_outcome, observed_repeat, sequence_ending, started_at FROM tool_calls LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(
 			"tool_calls table missing required columns: %w",

@@ -269,7 +269,6 @@ type segmentMessage struct {
 
 type segmentToolCall struct {
 	StartedAt           string               `json:"started_at,omitempty"`
-	PairingUnresolved   bool                 `json:"pairing_unresolved,omitzero"`
 	CallIndex           int                  `json:"call_index"`
 	ToolName            string               `json:"tool_name"`
 	Category            string               `json:"category,omitempty"`
@@ -366,7 +365,7 @@ func encodeSegment(msgs []db.Message) ([]byte, error) {
 }
 
 func messageHasIntervalCall(msg db.Message) bool {
-	return slices.ContainsFunc(msg.ToolCalls, func(call db.ToolCall) bool { return call.StartedAt != "" || call.PairingUnresolved })
+	return slices.ContainsFunc(msg.ToolCalls, func(call db.ToolCall) bool { return call.StartedAt != "" })
 }
 
 func messageHasRepositoryTouch(msg db.Message) bool {
@@ -447,8 +446,8 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		record.ToolCalls = make([]segmentToolCall, len(msg.ToolCalls))
 		for i, call := range msg.ToolCalls {
 			record.ToolCalls[i] = segmentToolCall{
-				RepositoryTouches: call.RepositoryTouches,
-				StartedAt:         call.StartedAt, PairingUnresolved: call.PairingUnresolved,
+				RepositoryTouches:   call.RepositoryTouches,
+				StartedAt:           call.StartedAt,
 				CallIndex:           max(i, call.CallIndex),
 				ToolName:            call.ToolName,
 				Category:            call.Category,

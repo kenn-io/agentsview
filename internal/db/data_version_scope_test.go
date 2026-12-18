@@ -23,7 +23,7 @@ func TestScopedUpgradePreservesSessions(t *testing.T) {
 		unscoped string
 	}{
 		{"model source", 234, 235, []string{"claude", "codex", "pi", "opencode"}, "cursor"},
-		{"interval", 235, 236, []string{"claude", "codex", "codex-cloud", "pi"}, "cursor"},
+		{"interval", 235, 236, []string{"claude", "codex", "pi"}, "cursor"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)

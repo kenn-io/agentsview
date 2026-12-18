@@ -233,7 +233,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		       COALESCE(tc.skill_name, ''),
 		       COALESCE(tc.result_content_length, 0),
 		       COALESCE(tc.result_content, ''),
-		       COALESCE(tc.subagent_session_id, ''), COALESCE(tc.file_path, ''), COALESCE(tc.started_at, ''), tc.pairing_unresolved
+		       COALESCE(tc.subagent_session_id, ''), COALESCE(tc.file_path, ''), COALESCE(tc.started_at, '')
 		FROM tool_calls tc JOIN messages m ON m.id = tc.message_id
 		WHERE tc.session_id = ?
 		ORDER BY m.ordinal, COALESCE(tc.call_index, 0), tc.id`, sessionID)
@@ -245,11 +245,10 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		var ordinal, callIndex, resultLength int64
 		var toolName, category, toolUseID, inputJSON, skillName string
 		var resultContent, subagentSessionID, filePath, startedAt string
-		var unresolved int64
 		if err := rows.Scan(
 			&ordinal, &callIndex, &toolName, &category, &toolUseID,
 			&inputJSON, &skillName, &resultLength, &resultContent,
-			&subagentSessionID, &filePath, &startedAt, &unresolved,
+			&subagentSessionID, &filePath, &startedAt,
 		); err != nil {
 			rows.Close()
 			return [sha256.Size]byte{}, err
@@ -258,7 +257,6 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		writeStagedDigestInt(h, ordinal)
 		writeStagedDigestInt(h, callIndex)
 		writeStagedDigestInt(h, resultLength)
-		writeStagedDigestInt(h, unresolved)
 		writeStagedDigestString(h, startedAt)
 		for _, value := range []string{
 			toolName, category, toolUseID, inputJSON, skillName,
@@ -688,9 +686,9 @@ func replaceSessionMessagesTxStaged(
 		}
 		for callIdx := range m.ToolCalls {
 			tc := ToolCall{
-				MessageID: ids[i],
-				SessionID: m.SessionID,
-				StartedAt: m.ToolCalls[callIdx].StartedAt, PairingUnresolved: m.ToolCalls[callIdx].PairingUnresolved,
+				MessageID:         ids[i],
+				SessionID:         m.SessionID,
+				StartedAt:         m.ToolCalls[callIdx].StartedAt,
 				ToolName:          m.ToolCalls[callIdx].ToolName,
 				Category:          m.ToolCalls[callIdx].Category,
 				ToolUseID:         m.ToolCalls[callIdx].ToolUseID,
