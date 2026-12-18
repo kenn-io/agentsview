@@ -2294,8 +2294,6 @@
   "settings_remote_connected_version": "Conectado (v{version})",
   "settings_remote_server_returned": "El servidor devolvió {status}",
   "settings_remote_connection_failed": "Error de conexión",
-  "settings_remote_connected_reloading": "Conectado. Recargando...",
-  "settings_remote_disconnected_reloading": "Desconectado. Recargando...",
   "settings_remote_title": "Acceso remoto",
   "settings_remote_description": "Conéctate a un servidor agentsview remoto o activa el acceso remoto para esta instancia.",
   "settings_remote_require_auth": "Requerir token de autenticación",

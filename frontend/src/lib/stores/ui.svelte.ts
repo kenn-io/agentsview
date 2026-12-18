@@ -21,7 +21,11 @@ import {
   clampStoredVitalsWidth,
 } from "../components/layout/sidebar-width.js";
 import { flagCodec, oneOf } from "../utils/settings.js";
-import { desktopPreference, rememberPreference } from "../api/desktopPreferences.js";
+import {
+  desktopPreference,
+  desktopSetting,
+  rememberPreference,
+} from "../api/desktopPreferences.js";
 import { isRecord } from "../utils/is-record.js";
 
 type Theme = "light" | "dark";
@@ -191,8 +195,6 @@ function setCssZoom(factor: number): void {
 
 const VALID_LAYOUTS: MessageLayout[] = ["default", "compact", "stream", "skim"];
 export const READING_WIDTHS: ReadingWidth[] = ["default", "wider", "full"];
-const layoutCodec = oneOf(VALID_LAYOUTS);
-const widthCodec = oneOf(READING_WIDTHS);
 // Theme state lives in kit-ui's theme store (mode/high-contrast persistence,
 // root class management, and OS-preference tracking in "system" mode). Reuse
 // the app's historical "theme" storage key — its stored "light"/"dark" values
@@ -227,7 +229,7 @@ if (desktopTheme !== undefined) setThemeName(desktopTheme || null);
 const contrast = flagCodec.parse(desktopPreference("highContrast") ?? "");
 if (contrast !== undefined) setHighContrast(contrast);
 
-function persist<T>(setting: Setting<T>, value: () => T): void {
+function persist<T>(setting: Pick<Setting<T>, "set">, value: () => T): void {
   $effect(() => {
     setting.set(value());
   });
@@ -264,26 +266,33 @@ class UIStore {
   }
 
   sortNewestFirst: boolean = $state(false);
-  private messageLayoutSetting = new Setting<MessageLayout>(LAYOUT_KEY, "default", layoutCodec);
-  messageLayout: MessageLayout = $state(
-    layoutCodec.parse(desktopPreference("messageLayout") ?? "") ?? this.messageLayoutSetting.value,
+  private messageLayoutSetting = desktopSetting<MessageLayout>(
+    "messageLayout",
+    LAYOUT_KEY,
+    "default",
+    oneOf(VALID_LAYOUTS),
   );
-  private readingWidthSetting = new Setting<ReadingWidth>(READING_WIDTH_KEY, "default", widthCodec);
-  readingWidth: ReadingWidth = $state(
-    widthCodec.parse(desktopPreference("readingWidth") ?? "") ?? this.readingWidthSetting.value,
+  messageLayout: MessageLayout = $state(this.messageLayoutSetting.value);
+  private readingWidthSetting = desktopSetting<ReadingWidth>(
+    "readingWidth",
+    READING_WIDTH_KEY,
+    "default",
+    oneOf(READING_WIDTHS),
   );
+  readingWidth: ReadingWidth = $state(this.readingWidthSetting.value);
   private transcriptModeSetting = new Setting<TranscriptMode>(
     TRANSCRIPT_MODE_KEY,
     "normal",
     oneOf(VALID_TRANSCRIPT_MODES),
   );
   transcriptMode: TranscriptMode = $state(this.transcriptModeSetting.value);
-  private sidebarWidthSetting = new Setting<number>(SIDEBAR_WIDTH_KEY, SIDEBAR_WIDTH_DEFAULT, {
-    parse: clampStoredSidebarWidth,
-  });
-  sidebarWidth: number = $state(
-    clampStoredSidebarWidth(desktopPreference("sidebarWidth") ?? this.sidebarWidthSetting.value),
+  private sidebarWidthSetting = desktopSetting(
+    "sidebarWidth",
+    SIDEBAR_WIDTH_KEY,
+    SIDEBAR_WIDTH_DEFAULT,
+    { parse: clampStoredSidebarWidth },
   );
+  sidebarWidth: number = $state(this.sidebarWidthSetting.value);
   private vitalsWidthSetting = new Setting<number>(VITALS_WIDTH_KEY, VITALS_WIDTH_DEFAULT, {
     parse: clampStoredVitalsWidth,
   });
@@ -384,9 +393,6 @@ class UIStore {
         rememberPreference("theme", getThemeMode());
         rememberPreference("themeName", getThemeName() ?? "");
         rememberPreference("highContrast", String(getHighContrast()));
-        rememberPreference("messageLayout", this.messageLayout);
-        rememberPreference("readingWidth", this.readingWidth);
-        rememberPreference("sidebarWidth", String(this.sidebarWidth));
       });
 
       // The root attribute selects the --reading-column width in app.css, so

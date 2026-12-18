@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { screen } from "@testing-library/svelte";
 import { dismissFlash } from "@kenn-io/kit-ui";
 // @ts-ignore
 import SettingsPage from "./SettingsPage.svelte";
@@ -32,7 +33,7 @@ const settingsService = SettingsService as unknown as {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
-  remoteChange.end();
+  remoteChange.pending = false;
   initI18n();
   settings.loading = false;
   settings.loaded = false;
@@ -774,9 +775,9 @@ it("clears the rejected local token before retrying Settings and leaves the next
   const { invoke, reload } = stubPendingDesktopSave();
   const component = mount(SettingsPage, { target: document.body });
   try {
-    const input = () => document.querySelector<HTMLInputElement>(".auth-field input");
+    const input = () => screen.queryByLabelText<HTMLInputElement>("Paste auth token");
     await vi.waitFor(() => expect(input()?.value).toBe("rejected-local"));
-    document.querySelector<HTMLButtonElement>(".auth-disconnect")!.click();
+    screen.getByRole("button", { name: "Disconnect and reset" }).click();
     await vi.waitFor(() => expect(settingsService.getApiV1Settings).toHaveBeenCalledTimes(2));
     expect(getAuthToken()).toBe("");
     expect(input()?.value).toBe("");

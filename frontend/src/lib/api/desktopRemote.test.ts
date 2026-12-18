@@ -6,9 +6,7 @@ import {
   getAuthToken,
   getServerUrl,
   orvalFetch,
-  resetAuthentication,
   restoreDesktopRemoteSelection as restore,
-  SERVER_URL_CHANGE_EVENT,
   SERVER_URL_KEY,
 } from "./runtime.js";
 
@@ -38,12 +36,18 @@ afterEach(async () => {
   await restore();
 });
 
-it("migrates only a visible legacy choice, then follows the file across ports", async () => {
-  const invoke = desktop();
+it("does not adopt a stale remote when a later launch reuses an old port", async () => {
+  desktop();
   await restore();
-  expect(invoke).toHaveBeenCalledOnce();
+  localStorage.setItem(SERVER_URL_KEY, remote.serverUrl);
+  localStorage.setItem(remoteKey, remote.token);
+  await restore();
   expect(getServerUrl()).toBe("");
+  expect(getAuthToken()).toBe("");
+});
 
+it("migrates a visible legacy choice, then follows the file across ports", async () => {
+  const invoke = desktop();
   localStorage.setItem(SERVER_URL_KEY, remote.serverUrl);
   localStorage.setItem(remoteKey, remote.token);
   await restore();
@@ -51,7 +55,7 @@ it("migrates only a visible legacy choice, then follows the file across ports", 
   expect(localStorage.getItem(remoteKey)).toBeNull();
   localStorage.clear();
   await restore();
-  expect(invoke).toHaveBeenCalledTimes(4);
+  expect(invoke).toHaveBeenCalledTimes(3);
   expect(getServerUrl()).toBe(remote.serverUrl);
   expect(getAuthToken()).toBe(remote.token);
 });
@@ -59,7 +63,7 @@ it("migrates only a visible legacy choice, then follows the file across ports", 
 it("keeps an explicit disconnect over a stale origin without clearing local authentication", async () => {
   const invoke = desktop(remote);
   await restore();
-  await resetAuthentication();
+  await commitRemoteSelection(local);
   expect(invoke).toHaveBeenLastCalledWith("persist_remote_selection", { selection: local });
   localStorage.setItem(SERVER_URL_KEY, remote.serverUrl);
   localStorage.setItem(remoteKey, remote.token);
@@ -68,8 +72,6 @@ it("keeps an explicit disconnect over a stale origin without clearing local auth
   expect(getServerUrl()).toBe("");
   expect(getAuthToken(remote.serverUrl)).toBe("");
   expect(getAuthToken()).toBe("local");
-  await resetAuthentication();
-  expect(getAuthToken()).toBe("");
   expect(invoke).toHaveBeenCalledTimes(3);
 });
 
@@ -78,12 +80,10 @@ it("uses the complete saved pair for API calls when WebView storage is full", as
   const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new DOMException("full", "QuotaExceededError");
   });
-  const observed: string[] = [];
-  window.addEventListener(SERVER_URL_CHANGE_EVENT, () => observed.push(getAuthToken()), {
-    once: true,
-  });
   await commitRemoteSelection(remote);
-  expect(observed).toEqual([remote.token]);
+  expect(getServerUrl()).toBe("");
+  await restore();
+  expect(getAuthToken()).toBe(remote.token);
   await commitAuthToken("renewed");
   await restore();
   expect(write).not.toHaveBeenCalled();
@@ -101,9 +101,12 @@ it("restores, switches and disconnects with storage entirely blocked", async () 
   await restore();
   expect(getAuthToken()).toBe(remote.token);
   await commitRemoteSelection({ serverUrl: "https://new.example.test", token: "" });
+  expect(getAuthToken()).toBe(remote.token);
+  await restore();
   expect(getAuthToken(remote.serverUrl)).toBe("");
   expect(getAuthToken()).toBe("");
-  await resetAuthentication();
+  await commitRemoteSelection(local);
+  await restore();
   expect(getServerUrl()).toBe("");
   expect(getAuthToken()).toBe("");
 });
@@ -126,7 +129,7 @@ it("keeps the active pair after a real desktop write failure", async () => {
   const invoke = desktop(remote);
   await restore();
   invoke.mockRejectedValueOnce(new Error("disk full"));
-  await expect(resetAuthentication()).rejects.toThrow("disk full");
+  await expect(commitRemoteSelection(local)).rejects.toThrow("disk full");
   expect(getServerUrl()).toBe(remote.serverUrl);
   expect(getAuthToken()).toBe(remote.token);
 });
@@ -152,7 +155,7 @@ it.each(["browser", "old desktop"])("uses per-origin storage in a %s", async (cl
   expect(localStorage.getItem(remoteKey)).toBe(remote.token);
   await commitAuthToken("new");
   expect(localStorage.getItem(remoteKey)).toBe("new");
-  await resetAuthentication();
+  await commitRemoteSelection(local);
   expect(localStorage.getItem(remoteKey)).toBeNull();
   expect(getAuthToken()).toBe("local");
   expect(invoke).not.toHaveBeenCalled();

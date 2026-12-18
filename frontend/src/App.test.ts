@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { screen } from "@testing-library/svelte";
 import { analytics } from "./lib/stores/analytics.svelte.js";
 import { activity } from "./lib/stores/activity.svelte.js";
 import { analyticsPageDates } from "./lib/stores/analyticsPageDates.js";
@@ -170,7 +171,7 @@ afterEach(() => {
     unmount(component);
     component = undefined;
   }
-  remoteChange.end();
+  remoteChange.pending = false;
   sync.serverVersion = null;
   sessions.sessions = [];
   events.setAvailable(false);
@@ -2407,24 +2408,21 @@ describe.each(["sessions", "settings"] as const)("%s authentication prompt", (ro
     const desktop = stubPendingDesktopSave();
     component = mount(App, { target: document.body });
     await flushEffects();
-    const input = document.querySelector<HTMLInputElement>(".auth-card-input, .auth-field input")!;
+    const input = screen.getByLabelText<HTMLInputElement>("Paste auth token");
     input.value = "fresh-token";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await flushEffects();
     return {
       ...desktop,
       input,
-      enter: () =>
-        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
-      authenticate: document.querySelector<HTMLButtonElement>(".auth-card-btn, .auth-btn")!,
-      disconnect: document.querySelector<HTMLButtonElement>(
-        ".auth-card-disconnect, .auth-disconnect",
-      )!,
+      submit: () => input.form!.requestSubmit(),
+      authenticate: screen.getByRole<HTMLButtonElement>("button", { name: "Authenticate" }),
+      disconnect: screen.getByRole<HTMLButtonElement>("button", { name: "Disconnect and reset" }),
     };
   }
 
   it("saves the new token before reloading and excludes conflicting changes across views", async () => {
-    const { authenticate, disconnect, enter, invoke, finishSave, reload } = await openPrompt();
+    const { authenticate, disconnect, submit, invoke, finishSave, reload } = await openPrompt();
     authenticate.click();
     await flushEffects();
     expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
@@ -2433,14 +2431,12 @@ describe.each(["sessions", "settings"] as const)("%s authentication prompt", (ro
     expect(authenticate.disabled).toBe(true);
     expect(disconnect.disabled).toBe(true);
     disconnect.click();
-    enter();
+    submit();
     if (route === "settings") {
       router.route = "sessions";
       await flushEffects();
-      expect(document.querySelector<HTMLInputElement>(".auth-card-input")!.value).toBe(
-        "fresh-token",
-      );
-      const other = document.querySelector<HTMLButtonElement>(".auth-card-disconnect")!;
+      expect(screen.getByLabelText<HTMLInputElement>("Paste auth token").value).toBe("fresh-token");
+      const other = screen.getByRole<HTMLButtonElement>("button", { name: "Disconnect and reset" });
       expect(other.disabled).toBe(true);
       other.click();
     }
@@ -2452,16 +2448,14 @@ describe.each(["sessions", "settings"] as const)("%s authentication prompt", (ro
     finishSave();
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(getServerUrl()).toBe(serverUrl);
-    expect(getAuthToken()).toBe("fresh-token");
+    expect(getAuthToken()).toBe("");
   });
 
-  it("keeps the input available for retry when saving with Enter fails", async () => {
-    const { authenticate, input, enter, invoke, reload } = await openPrompt();
+  it("keeps the input available for retry when a submission fails", async () => {
+    const { authenticate, input, submit, invoke, reload } = await openPrompt();
     invoke.mockRejectedValueOnce(new Error("disk full"));
-    enter();
-    await vi.waitFor(() =>
-      expect(document.querySelector(".auth-card-error, .auth-error")).not.toBeNull(),
-    );
+    submit();
+    await screen.findByText(/Couldn't save the server choice/);
     expect(invoke).toHaveBeenCalledOnce();
     expect(authenticate.disabled).toBe(false);
     expect(input.value).toBe("fresh-token");
@@ -2469,14 +2463,13 @@ describe.each(["sessions", "settings"] as const)("%s authentication prompt", (ro
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it("ignores authentication during disconnect and keeps the local token", async () => {
-    const { input, authenticate, disconnect, enter, invoke, finishSave, reload } =
-      await openPrompt();
+  it("reloads all archive stores after saving a disconnect", async () => {
+    const { authenticate, disconnect, submit, invoke, finishSave, reload } = await openPrompt();
     disconnect.click();
     await flushEffects();
     expect(authenticate.disabled).toBe(true);
     authenticate.click();
-    enter();
+    submit();
     await flushEffects();
     expect(invoke).toHaveBeenCalledOnce();
     expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
@@ -2485,9 +2478,8 @@ describe.each(["sessions", "settings"] as const)("%s authentication prompt", (ro
     expect(getServerUrl()).toBe(serverUrl);
 
     finishSave();
-    await vi.waitFor(() => expect(getServerUrl()).toBe(""));
-    expect(getAuthToken()).toBe("local-token");
-    expect(input.value).toBe("");
-    expect(reload).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(getServerUrl()).toBe(serverUrl);
+    expect(getAuthToken("")).toBe("local-token");
   });
 });

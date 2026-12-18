@@ -1,49 +1,51 @@
-import { commitAuthToken, getAuthToken, resetAuthentication } from "../api/runtime.js";
-import { flushDesktopPreferences } from "../api/desktopPreferences.js";
+import { showFlash } from "@kenn-io/kit-ui";
+import {
+  commitAuthToken,
+  commitRemoteSelection,
+  getAuthToken,
+  isRemoteConnection,
+  setAuthToken,
+} from "../api/runtime.js";
 import { m } from "../i18n/index.js";
 import { settings } from "./settings.svelte.js";
 
-// A save can outlive its view. Keep the other views locked through the reload
-// so an earlier save cannot overwrite a later disconnect.
+// The prompt can move between Settings and the main view during a save.
+// Hold one lock through reload so no second action can undo the first.
 class RemoteChangeStore {
   pending = $state(false);
-  error = $state<string | null>(null);
   token = $derived(settings.needsAuth ? getAuthToken() : "");
 
-  async save(commit: () => Promise<void>): Promise<boolean> {
-    if (this.pending) return false;
+  private async saveAndReload(save: () => Promise<void>) {
+    if (this.pending) return;
     this.pending = true;
-    this.error = null;
     try {
-      await commit();
-      await flushDesktopPreferences();
-      return true;
+      await save();
     } catch {
-      this.error = m.app_auth_save_failed();
       this.pending = false;
-      return false;
+      showFlash(m.app_auth_save_failed(), { tone: "danger" });
+      return;
     }
+    window.location.reload();
   }
 
-  authenticate = async () => {
+  connect(serverUrl: string, token: string) {
+    return this.saveAndReload(() => commitRemoteSelection({ serverUrl, token }));
+  }
+
+  authenticate = () => {
     const token = this.token.trim();
-    if (token && (await this.save(() => commitAuthToken(token)))) window.location.reload();
+    if (token) return this.saveAndReload(() => commitAuthToken(token));
   };
 
   reset = async () => {
-    if (!(await this.save(resetAuthentication))) return;
+    if (this.pending) return;
+    if (isRemoteConnection()) return this.connect("", "");
+    // Clearing a local token leaves the archive (including a one-time local
+    // choice) alone. Retry settings without reopening the saved remote.
+    setAuthToken("");
     this.token = "";
-    try {
-      await settings.load();
-    } finally {
-      this.end();
-    }
+    await settings.load();
   };
-
-  end(): void {
-    this.pending = false;
-    this.error = null;
-  }
 }
 
 export const remoteChange = new RemoteChangeStore();

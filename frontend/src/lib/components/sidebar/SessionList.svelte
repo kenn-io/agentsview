@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { overlayScrollbars, Setting } from "@kenn-io/kit-ui";
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { oneOf } from "../../utils/settings.js";
-  import { desktopPreference, rememberPreference } from "../../api/desktopPreferences.js";
+  import { desktopSetting } from "../../api/desktopPreferences.js";
   import { m } from "../../i18n/index.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
@@ -49,13 +49,13 @@
   let viewportHeight = $state(0);
   let scrollRaf: number | null = $state(null);
 
-  const groupCodec = oneOf<GroupMode>(["none", "agent", "project"]);
-  const groupSetting = new Setting<GroupMode>(STORAGE_KEY_GROUP, getLegacyGroupMode(), groupCodec);
-  const initialGroup = groupCodec.parse(desktopPreference("groupMode") ?? "") ?? groupSetting.value;
-  let groupMode: GroupMode = $state(initialGroup);
+  const groupSetting = desktopSetting<GroupMode>(
+    "groupMode", STORAGE_KEY_GROUP, getLegacyGroupMode(), oneOf(["none", "agent", "project"]),
+  );
+  let groupMode: GroupMode = $state(groupSetting.value);
   let manualExpanded: Set<string> = $state(new Set());
   // Start all collapsed when grouping is first enabled.
-  let collapseAll = $state(initialGroup !== "none");
+  let collapseAll = $state(groupSetting.value !== "none");
   // Track which continuation chains are expanded.
   let expandedGroups: Set<string> = $state(new Set());
   let detachSidebar: (() => void) | null = null;
@@ -80,7 +80,6 @@
 
   $effect(() => {
     groupSetting.set(groupMode);
-    rememberPreference("groupMode", groupMode);
   });
 
   let groups = $derived.by(() => {

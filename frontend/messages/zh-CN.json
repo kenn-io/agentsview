@@ -2197,8 +2197,6 @@
   "settings_remote_connected_version": "已连接 (v{version})",
   "settings_remote_server_returned": "服务器返回 {status}",
   "settings_remote_connection_failed": "连接失败",
-  "settings_remote_connected_reloading": "已连接。正在重新加载...",
-  "settings_remote_disconnected_reloading": "已断开连接。正在重新加载...",
   "settings_remote_title": "远程访问",
   "settings_remote_description": "连接到远程 agentsview 服务器，或为此实例启用远程访问。",
   "settings_remote_require_auth": "需要鉴权令牌",

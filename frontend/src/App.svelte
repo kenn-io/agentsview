@@ -52,7 +52,7 @@
   import { m } from "./lib/i18n/index.js";
   import { XIcon } from "./lib/icons.js";
   import { documentTitle } from "./lib/utils/documentTitle.js";
-  import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
+  import AuthPrompt from "./lib/components/settings/AuthPrompt.svelte";
   import { setupVisibilityHealthCheck } from "./lib/utils/health.js";
   import { LIVE_SESSION_API_VERSION } from "./lib/api/remoteVersion.js";
   import { reportTelemetry, setupTelemetryReporting } from "./lib/utils/telemetry.js";
@@ -811,46 +811,17 @@
 
 <svelte:head><title>{title}</title></svelte:head>
 
+<FlashBanner toneLabels={{ danger: m.settings_save_error_label() }} />
+
 {#if settings.needsAuth && router.route !== "settings"}
   <div class="auth-overlay">
     <div class="auth-card">
-      <h2 class="auth-card-title">{m.app_auth_title()}</h2>
-      <p class="auth-card-desc">
-        {m.app_auth_description()}
-      </p>
-      <div class="auth-card-field">
-        <input
-          class="auth-card-input"
-          type="password"
-          placeholder={m.app_auth_placeholder()}
-          bind:value={remoteChange.token}
-          onkeydown={(e) => { if (e.key === "Enter") remoteChange.authenticate(); }}
-        />
-        <button
-          class="auth-card-btn"
-          disabled={remoteChange.pending || !remoteChange.token.trim()}
-          onclick={remoteChange.authenticate}
-        >
-          {m.app_auth_authenticate()}
-        </button>
-      </div>
-      {#if remoteChange.error}
-        <p class="auth-card-error" role="alert">{remoteChange.error}</p>
-      {/if}
-      <button
-        class="auth-card-disconnect"
-        disabled={remoteChange.pending}
-        onclick={remoteChange.reset}
-      >
-        {m.app_auth_disconnect_reset()}
-      </button>
+      <AuthPrompt />
     </div>
   </div>
 {:else}
 
 <AppHeader />
-
-<FlashBanner toneLabels={{ danger: m.settings_save_error_label() }} />
 
 {#if router.route === "usage" || router.route === "token-usage" || router.route === "activity" || router.route === "recall" || router.route === "quality" || router.route === "friction" || router.route === "pinned" || router.route === "trash" || router.route === "recent-edits"}
   <div class="page-scroll-host" bind:this={pageScrollHost}>
@@ -1109,87 +1080,5 @@
     border: 1px solid var(--border-default);
     border-radius: 12px;
     box-shadow: var(--shadow-lg);
-  }
-
-  .auth-card-title {
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin: 0 0 8px;
-  }
-
-  .auth-card-desc {
-    font-size: 13px;
-    color: var(--text-muted);
-    margin: 0 0 20px;
-  }
-
-  .auth-card-field {
-    display: flex;
-    gap: 8px;
-  }
-
-  .auth-card-input {
-    flex: 1;
-    height: 34px;
-    padding: 0 12px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-family: var(--font-mono, monospace);
-    color: var(--text-primary);
-    background: var(--bg-inset);
-    border: 1px solid var(--border-muted);
-  }
-
-  .auth-card-input:focus {
-    outline: none;
-    border-color: var(--accent-blue);
-  }
-
-  .auth-card-btn {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--accent-blue-foreground);
-    background: var(--accent-blue);
-    border: none;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .auth-card-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
-  }
-
-  .auth-card-btn:hover:not(:disabled) {
-    opacity: 0.9;
-  }
-
-  .auth-card-error {
-    margin: 0;
-    color: var(--accent-red);
-    font-size: 12px;
-  }
-
-  .auth-card-disconnect {
-    margin-top: 12px;
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    font-size: 12px;
-    cursor: pointer;
-    text-decoration: underline;
-  }
-
-  .auth-card-disconnect:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
-  }
-
-  .auth-card-disconnect:hover:not(:disabled) {
-    color: var(--text-secondary);
   }
 </style>

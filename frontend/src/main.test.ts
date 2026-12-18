@@ -11,12 +11,16 @@ afterEach(() => {
 });
 
 function start(read: () => Promise<unknown>) {
-  // Observe the target at module evaluation, when the archive stores capture it.
+  // App starts its first archive reads at mount.
   const opened = vi.fn();
   vi.doMock("./App.svelte", async () => {
     const { getGeneratedBase, getAuthToken } = await import("./lib/api/runtime.js");
-    opened(getGeneratedBase(), getAuthToken());
-    return { default: () => ({}) };
+    return {
+      default: () => {
+        opened(getGeneratedBase(), getAuthToken());
+        return {};
+      },
+    };
   });
   const invoke = vi.fn(async (command: string) => {
     if (command === "read_desktop_preferences") return null;

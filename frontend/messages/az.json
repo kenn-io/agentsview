@@ -2279,8 +2279,6 @@
   "settings_remote_connected_version": "Əlaqə quruldu (v{version})",
   "settings_remote_server_returned": "Server {status} qaytardı",
   "settings_remote_connection_failed": "Əlaqə qurmaq mümkün olmadı",
-  "settings_remote_connected_reloading": "Əlaqə quruldu. Yenidən yüklənir...",
-  "settings_remote_disconnected_reloading": "Əlaqə kəsildi. Yenidən yüklənir...",
   "settings_remote_title": "Uzaqdan giriş",
   "settings_remote_description": "Uzaq agentsview serverinə qoşulun və ya bu nüsxə üçün uzaqdan girişi aktivləşdirin.",
   "settings_remote_require_auth": "Kimliyi təsdiqləmə tokenini tələb et",

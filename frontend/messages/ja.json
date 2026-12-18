@@ -2261,8 +2261,6 @@
   "settings_remote_connected_version": "接続済み (v{version})",
   "settings_remote_server_returned": "サーバーが {status} を返しました",
   "settings_remote_connection_failed": "接続に失敗しました",
-  "settings_remote_connected_reloading": "接続されました。再読み込み中...",
-  "settings_remote_disconnected_reloading": "切断されました。再読み込み中...",
   "settings_remote_title": "リモートアクセス",
   "settings_remote_description": "リモート AgentView サーバーに接続するか、このインスタンスのリモート アクセスを有効にします。",
   "settings_remote_require_auth": "認証トークンが必要",

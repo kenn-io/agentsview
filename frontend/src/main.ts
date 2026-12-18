@@ -1,4 +1,5 @@
 import { mount, unmount } from "svelte";
+import App from "./App.svelte";
 import "./fonts.css";
 import "@kenn-io/kit-ui/theme.css";
 // kit-ui's named themes. Inert until <html> carries data-kit-theme, which
@@ -11,7 +12,7 @@ import { installPerfFetchInstrumentation } from "./lib/stores/perf.svelte.js";
 // Applies saved message colors before the first render.
 import "./lib/stores/messageColors.svelte.js";
 import { restoreDesktopRemoteSelection } from "./lib/api/runtime.js";
-import { restoreDesktopPreferences } from "./lib/api/desktopPreferences.js";
+import { desktopSettings } from "./lib/api/browserHost.js";
 
 const target = document.getElementById("app");
 
@@ -38,11 +39,10 @@ async function chooseArchive(target: HTMLElement): Promise<void> {
   }
 }
 
-// Some stores capture their initial server when the module loads. Don't even
-// import them until the saved choice is known or the user chooses local.
+// Browsers mount synchronously so shortcuts are ready at page load. Desktop
+// must choose the archive before mounting anything that can issue requests.
 initI18n();
-await Promise.all([chooseArchive(target), restoreDesktopPreferences()]);
-const { default: App } = await import("./App.svelte");
+if (desktopSettings()) await chooseArchive(target);
 
 installPerfFetchInstrumentation();
 

@@ -22,8 +22,8 @@ interface RemoteSelection {
   token: string;
 }
 
-// Keep the desktop choice together in memory. Mirroring it in per-port storage
-// could split the URL and token when the WebView runs out of space.
+// A desktop page uses one archive for its lifetime. Saves change the next
+// page's selection, never the destination of requests from the current UI.
 let desktopSelection: RemoteSelection | null = null;
 let localTokenInMemory: string | undefined;
 
@@ -109,35 +109,32 @@ export async function restoreDesktopRemoteSelection(): Promise<void> {
   desktopSelection = null;
   const host = desktopSettings();
   if (!host) return;
-  desktopSelection = await host.invoke<RemoteSelection | null>("read_remote_selection");
-  if (desktopSelection) {
-    forgetLegacySelection();
-    return;
+  const saved = await host.invoke<RemoteSelection | null>("read_remote_selection");
+  if (saved) {
+    desktopSelection = saved;
+  } else {
+    // Migrate once, including a local start. Otherwise reusing an old port
+    // later could silently select a stale remote.
+    const serverUrl = localStorage.getItem(SERVER_URL_KEY) ?? "";
+    const token = serverUrl ? (localStorage.getItem(authTokenKey(serverUrl)) ?? "") : "";
+    desktopSelection = { serverUrl, token };
+    try {
+      await commitRemoteSelection(desktopSelection);
+    } catch (error) {
+      // Keep the current origin intact so migration can be retried.
+      console.warn("Could not migrate the desktop remote server:", error);
+      return;
+    }
   }
-
-  // If migration cannot be saved, keep using this origin's existing choice.
-  try {
-    const serverUrl = localStorage.getItem(SERVER_URL_KEY);
-    if (!serverUrl) return;
-    const token = localStorage.getItem(authTokenKey(serverUrl)) ?? "";
-    const selection = { serverUrl, token };
-    await host.invoke("persist_remote_selection", { selection });
-    desktopSelection = selection;
-    forgetLegacySelection();
-  } catch (error) {
-    console.warn("Could not migrate the desktop remote server:", error);
-  }
+  forgetLegacySelection();
 }
 
 export async function commitRemoteSelection(selection: RemoteSelection): Promise<void> {
   const host = desktopSettings();
+  if (host) return host.invoke<void>("persist_remote_selection", { selection });
+
   const previous = getServerUrl();
-  if (host) {
-    await host.invoke("persist_remote_selection", { selection });
-    desktopSelection = selection;
-    forgetLegacySelection();
-    if (previous !== selection.serverUrl) window.dispatchEvent(new Event(SERVER_URL_CHANGE_EVENT));
-  } else if (selection.serverUrl) {
+  if (selection.serverUrl) {
     // Publish the URL only after its token fits, including on older desktops.
     const oldToken = getAuthToken(selection.serverUrl);
     writeToken(selection.serverUrl, selection.token);
@@ -160,11 +157,6 @@ export async function commitAuthToken(token: string): Promise<void> {
   const serverUrl = getServerUrl();
   if (serverUrl) return commitRemoteSelection({ serverUrl, token });
   setAuthToken(token, true);
-}
-
-export async function resetAuthentication(): Promise<void> {
-  if (isRemoteConnection()) return commitRemoteSelection({ serverUrl: "", token: "" });
-  setAuthToken("");
 }
 
 export function isRemoteConnection(): boolean {

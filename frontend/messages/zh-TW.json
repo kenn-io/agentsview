@@ -2197,8 +2197,6 @@
   "settings_remote_connected_version": "已連線 (v{version})",
   "settings_remote_server_returned": "伺服器返回 {status}",
   "settings_remote_connection_failed": "連線失敗",
-  "settings_remote_connected_reloading": "已連線。正在重新載入...",
-  "settings_remote_disconnected_reloading": "已中斷連線。正在重新載入...",
   "settings_remote_title": "遠端存取",
   "settings_remote_description": "連線至遠端 agentsview 伺服器，或啟用此主機的遠端存取功能。",
   "settings_remote_require_auth": "需要認證 token",

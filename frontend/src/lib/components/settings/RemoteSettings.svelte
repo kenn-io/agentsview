@@ -3,12 +3,7 @@
   import { onDestroy } from "svelte";
   import { m } from "../../i18n/index.js";
   import { settings } from "../../stores/settings.svelte.js";
-  import {
-    ApiError,
-    getServerUrl,
-    commitRemoteSelection,
-    isRemoteConnection,
-  } from "../../api/runtime.js";
+  import { ApiError, getServerUrl, isRemoteConnection } from "../../api/runtime.js";
   import { remoteChange } from "../../stores/remoteChange.svelte.js";
   import { MetadataService } from "../../api/generated/index.js";
   import { LIVE_SESSION_API_VERSION, supportsLiveSessionUpdates } from "../../api/remoteVersion.js";
@@ -18,7 +13,6 @@
   let tokenInput = $state("");
   let testing: boolean = $state(false);
   let testResults: { tone: "success" | "warning" | "error"; message: string }[] = $state([]);
-  let saveMsg: string | null = $state(null);
   let authError: string | null = $state(null);
   let remoteToggling: boolean = $state(false);
   let pendingRequireAuth: boolean = $state(settings.requireAuth);
@@ -36,7 +30,7 @@
     const signal = versionRead.begin();
     testResults = [];
     try {
-      const base = serverUrl.replace(/\/+$/, "");
+      const base = serverUrl.trim().replace(/\/+$/, "");
       const headers: Record<string, string> = {};
       if (tokenInput.trim()) {
         headers["Authorization"] = `Bearer ${tokenInput.trim()}`;
@@ -71,21 +65,9 @@
 
   onDestroy(() => versionRead.cancel());
 
-  /** Saves the choice, then announces it and reloads into it, still holding the lock. */
-  async function applySelection(serverUrl: string, token: string, message: string) {
-    if (!(await remoteChange.save(() => commitRemoteSelection({ serverUrl, token })))) return;
-    saveMsg = message;
-    setTimeout(() => window.location.reload(), 500);
-  }
-
   function handleConnect() {
-    if (!serverUrl.trim()) return;
-    const url = serverUrl.replace(/\/+$/, "");
-    void applySelection(url, tokenInput.trim(), m.settings_remote_connected_reloading());
-  }
-
-  function handleDisconnect() {
-    void applySelection("", "", m.settings_remote_disconnected_reloading());
+    const url = serverUrl.trim().replace(/\/+$/, "");
+    if (url) void remoteChange.connect(url, tokenInput.trim());
   }
 
   async function handleToggleRemote(requireAuth: boolean) {
@@ -172,7 +154,7 @@
           tone="danger"
           surface="solid"
           disabled={remoteChange.pending}
-          onclick={handleDisconnect}
+          onclick={remoteChange.reset}
         >
           {m.settings_remote_disconnect()}
         </Button>
@@ -226,13 +208,6 @@
           {result.message}
         </p>
       {/each}
-    {/if}
-
-    {#if remoteChange.error}
-      <p class="msg error control-offset" role="alert">{remoteChange.error}</p>
-    {/if}
-    {#if saveMsg}
-      <p class="msg success control-offset">{saveMsg}</p>
     {/if}
   </div>
 </div>
