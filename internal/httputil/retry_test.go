@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseRetryAfter(t *testing.T) {
@@ -30,12 +31,12 @@ func TestParseRetryAfter(t *testing.T) {
 		{"Fri, 31 Dec 9999 23:59:59 GMT", 0, ErrRetryAfterRange},
 	} {
 		got, err := ParseRetryAfter(tt.value)
-		assert.ErrorIs(t, err, tt.wantErr, tt.value)
+		require.ErrorIs(t, err, tt.wantErr, tt.value)
 		assert.Equal(t, tt.want, got, tt.value)
 	}
 	future := time.Now().Add(5 * time.Second).UTC().Format(http.TimeFormat)
 	got, err := ParseRetryAfter(future)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.InDelta(t, 5*time.Second, got, float64(time.Second))
 }
 
