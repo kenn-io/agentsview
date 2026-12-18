@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -107,8 +108,14 @@ func TestFrictionGroupsFromCodexPatchWallTime(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
 	// Model a pre-grouping archive that considered both failed patches completed.
-	// Backfill must recover the failures from the stored results alone.
+	// The parser now stores these failures as errored, so rewrite the stored
+	// status the way an older parser left it. Backfill must recover the
+	// failures from the stored results alone.
 	const oldVersion = "friction-v2"
+	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE tool_result_events SET status = 'completed' WHERE status = 'errored'")
+		return err
+	}))
 	for i, id := range ids {
 		require.NoError(t, archive.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
 			RulesVersion: oldVersion, Hash: db.FrictionHash(nil, oldVersion),
