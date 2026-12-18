@@ -778,9 +778,9 @@ it("clears the rejected local token before retrying Settings and leaves the next
     const input = () => screen.queryByLabelText<HTMLInputElement>("Paste auth token");
     await vi.waitFor(() => expect(input()?.value).toBe("rejected-local"));
     screen.getByRole("button", { name: "Disconnect and reset" }).click();
-    await vi.waitFor(() => expect(settingsService.getApiV1Settings).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(input()?.value).toBe(""));
+    expect(settingsService.getApiV1Settings).toHaveBeenCalledTimes(2);
     expect(getAuthToken()).toBe("");
-    expect(input()?.value).toBe("");
     expect(invoke).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
   } finally {
