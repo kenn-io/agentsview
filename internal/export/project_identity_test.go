@@ -106,6 +106,36 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "scp path starting with at-sign",
+			raw:  "git@example.com:@scope/pkg.git",
+			want: "example.com/@scope/pkg",
+			ok:   true,
+		},
+		{
+			name: "scp first path component containing at-sign",
+			raw:  "git@example.com:repo@release.git",
+			want: "example.com/repo@release",
+			ok:   true,
+		},
+		{
+			name: "scp first path component containing at-sign and colon",
+			raw:  "git@example.com:repo@2026:v1.git",
+			want: "example.com/repo@2026:v1",
+			ok:   true,
+		},
+		{
+			name: "scp sanitized host with at-sign and colon in first path component",
+			raw:  "example.com:repo@2026:v1.git",
+			want: "example.com/repo@2026:v1",
+			ok:   true,
+		},
+		{
+			name: "scp token userinfo with at-sign and colon in first path component",
+			raw:  "user:token@example.com:repo@2026:v1.git",
+			want: "example.com/repo@2026:v1",
+			ok:   true,
+		},
+		{
 			name: "scp host without user and path containing at-sign",
 			raw:  "github.com:acme/@scope/pkg.git",
 			want: "github.com/acme/@scope/pkg",
@@ -212,6 +242,26 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			want: "github.com:acme/@scope/pkg.git",
 		},
 		{
+			name: "scp first path component starting with at-sign",
+			raw:  "git@example.com:@scope/pkg.git",
+			want: "example.com:@scope/pkg.git",
+		},
+		{
+			name: "scp first path component with at-sign",
+			raw:  "git@example.com:repo@release.git",
+			want: "example.com:repo@release.git",
+		},
+		{
+			name: "scp first path component with at-sign and colon",
+			raw:  "git@example.com:repo@2026:v1.git",
+			want: "example.com:repo@2026:v1.git",
+		},
+		{
+			name: "scp token userinfo with at-sign and colon in first path component",
+			raw:  "user:token@example.com:repo@2026:v1.git",
+			want: "example.com:repo@2026:v1.git",
+		},
+		{
 			name: "scp query with at-sign",
 			raw:  "git@example.com:acme/app.git?user=alice@example.com",
 			want: "example.com:acme/app.git",
@@ -231,6 +281,53 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, SanitizeGitRemoteForStorage(tt.raw))
+		})
+	}
+}
+
+func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testing.T) {
+	scope := IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt", MachineID: "machine"}
+	for _, tc := range []struct {
+		raw            string
+		wantSanitized  string
+		wantNormalized string
+	}{
+		{
+			raw:            "git@example.com:@scope/pkg.git",
+			wantSanitized:  "example.com:@scope/pkg.git",
+			wantNormalized: "example.com/@scope/pkg",
+		},
+		{
+			raw:            "git@example.com:repo@release.git",
+			wantSanitized:  "example.com:repo@release.git",
+			wantNormalized: "example.com/repo@release",
+		},
+		{
+			raw:            "git@example.com:repo@2026:v1.git",
+			wantSanitized:  "example.com:repo@2026:v1.git",
+			wantNormalized: "example.com/repo@2026:v1",
+		},
+		{
+			raw:            "user:token@example.com:repo@2026:v1.git",
+			wantSanitized:  "example.com:repo@2026:v1.git",
+			wantNormalized: "example.com/repo@2026:v1",
+		},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			sanitized := SanitizeGitRemoteForStorage(tc.raw)
+			assert.Equal(t, tc.wantSanitized, sanitized)
+
+			storedFromRaw := BuildStoredProjectIdentity(ProjectIdentityInput{GitRemote: tc.raw})
+			storedFromSanitized := BuildStoredProjectIdentity(ProjectIdentityInput{GitRemote: sanitized})
+			assert.Equal(t, tc.wantNormalized, storedFromRaw.NormalizedRemote)
+			assert.Equal(t, storedFromRaw, storedFromSanitized)
+
+			refFromRaw := ResolveProjectReference(ProjectIdentityInput{GitRemote: tc.raw}, scope)
+			refFromStored := ResolveProjectReference(ProjectIdentityInput{GitRemote: sanitized}, scope)
+			require.NotNil(t, refFromRaw.Identity)
+			require.NotNil(t, refFromStored.Identity)
+			assert.Equal(t, tc.wantNormalized, refFromRaw.Identity.NormalizedRemote)
+			assert.Equal(t, refFromRaw.Identity.Key, refFromStored.Identity.Key)
 		})
 	}
 }

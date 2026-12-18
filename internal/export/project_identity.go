@@ -788,23 +788,56 @@ func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
 	if idx := strings.IndexAny(raw, "/\\?#"); idx >= 0 {
 		prefix = raw[:idx]
 	}
-	if at := strings.LastIndexByte(prefix, '@'); at >= 0 {
-		afterAt := prefix[at+1:]
-		colon := strings.IndexByte(afterAt, ':')
-		if colon <= 0 {
-			return "", "", false
-		}
-		hostEnd := at + 1 + colon
-		if hostEnd == len(raw)-1 {
-			return "", "", false
-		}
-		return raw[at+1 : hostEnd], raw[hostEnd+1:], true
-	}
-	colon := strings.IndexByte(prefix, ':')
-	if colon <= 0 || colon == len(raw)-1 {
+	firstColon := strings.IndexByte(prefix, ':')
+	if firstColon <= 0 {
 		return "", "", false
 	}
-	return raw[:colon], raw[colon+1:], true
+	before := prefix[:firstColon]
+	after := prefix[firstColon+1:]
+
+	// Standard [user@]host:path form: '@' appears in the authority before the
+	// first ':', so any '@' or ':' inside repoPath is left untouched.
+	if at := strings.LastIndexByte(before, '@'); at >= 0 {
+		h := before[at+1:]
+		if h == "" || firstColon == len(raw)-1 {
+			return "", "", false
+		}
+		return h, raw[firstColon+1:], true
+	}
+
+	// Token-shaped user:token@host:path form (no '.' in the login prefix).
+	if !strings.Contains(before, ".") {
+		if nextColon := strings.IndexByte(after, ':'); nextColon >= 0 {
+			if at := strings.LastIndexByte(after[:nextColon], '@'); at > 0 {
+				candHost := after[at+1 : nextColon]
+				if candHost != "" && hasASCIILetterOrDot(candHost) {
+					hostEnd := firstColon + 1 + nextColon
+					if hostEnd == len(raw)-1 {
+						return "", "", false
+					}
+					return candHost, raw[hostEnd+1:], true
+				}
+			}
+		} else if strings.IndexByte(after, '@') > 0 {
+			// Looks like user:token@host without a ':repoPath' suffix.
+			return "", "", false
+		}
+	}
+
+	if firstColon == len(raw)-1 {
+		return "", "", false
+	}
+	return before, raw[firstColon+1:], true
+}
+
+func hasASCIILetterOrDot(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeWindowsDriveRootPath(raw string) string {
