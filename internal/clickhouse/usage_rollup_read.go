@@ -576,6 +576,9 @@ func (s *Store) visitRollupDailyUsageGroups(
 	if err != nil || !present {
 		return false, err
 	}
+	if rollup.includeCursor && !s.usageCaptureStable(ctx, "cursor_usage_events", "cursor_usage_conversations") {
+		return false, nil
+	}
 	for _, r := range groups {
 		if err := visit(r); err != nil {
 			return true, err
