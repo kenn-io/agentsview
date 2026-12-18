@@ -13,11 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func writeCodeBuddyJSONL(t testing.TB, path string, lines ...string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+func writeCodeBuddyJSONL(tb testing.TB, path string, lines ...string) {
+	tb.Helper()
+	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o755))
 	body := strings.Join(lines, "\n") + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	require.NoError(tb, os.WriteFile(path, []byte(body), 0o600))
 }
 
 func writeCodeBuddyCatalogDB(t *testing.T, home string, stmts ...string) string {

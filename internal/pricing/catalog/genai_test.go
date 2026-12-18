@@ -24,7 +24,7 @@ func TestParseGenAIRatePriceSign(t *testing.T) {
 			// The sign is checked before rounding, even below half a microdollar.
 			for _, price := range []string{"-1", "-0.0000005", "-0.0000004", "-1e-9"} {
 				_, err := parseGenAIRate(jsontext.Value(fmt.Sprintf(tt.format, price)))
-				assert.ErrorContains(t, err, "must be non-negative", "price %s", price)
+				require.ErrorContains(t, err, "must be non-negative", "price %s", price)
 			}
 			for _, tc := range []struct {
 				price string
