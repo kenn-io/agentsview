@@ -19,56 +19,58 @@ import (
 )
 
 // Each nonempty chunk must consume a prefix of the remaining text.
-func checkMessageBody(t testing.TB, ts *toolset, in getMessagesIn, want, gap string, next *int) {
-	t.Helper()
+func checkMessageBody(tb testing.TB, ts *toolset, in getMessagesIn, want, gap string, next *int) {
+	tb.Helper()
 	fullLength := utf8.RuneCountInString(want)
 	for {
-		_, page, err := ts.getMessages(t.Context(), nil, in)
-		require.NoError(t, err)
+		_, page, err := ts.getMessages(tb.Context(), nil, in)
+		require.NoError(tb, err)
 		// Measure with the MCP SDK's encoder independently of fitsResponse.
 		wire, err := json.Marshal(page)
-		require.NoError(t, err)
-		assert.LessOrEqual(t, len(wire), 12_000)
-		require.Len(t, page.Messages, 1)
+		require.NoError(tb, err)
+		assert.LessOrEqual(tb, len(wire), 12_000)
+		require.Len(tb, page.Messages, 1)
 		if in.BodyCursor == "" {
-			require.NotEmpty(t, page.TranscriptRevision)
-			in = getMessagesIn{SessionID: in.SessionID, MaxCharsPerMessage: in.MaxCharsPerMessage,
-				ExpectedRevision: page.TranscriptRevision}
+			require.NotEmpty(tb, page.TranscriptRevision)
+			in = getMessagesIn{
+				SessionID: in.SessionID, MaxCharsPerMessage: in.MaxCharsPerMessage,
+				ExpectedRevision: page.TranscriptRevision,
+			}
 		} else {
-			assert.Equal(t, in.ExpectedRevision, page.TranscriptRevision)
+			assert.Equal(tb, in.ExpectedRevision, page.TranscriptRevision)
 		}
 		item := page.Messages[0]
-		assert.Equal(t, 1, item.Ordinal)
-		assert.True(t, item.HasToolUse)
-		assert.Equal(t, gap, item.Gap)
-		require.NotEmpty(t, item.Content)
-		assert.LessOrEqual(t, utf8.RuneCountInString(item.Content), in.MaxCharsPerMessage)
-		require.True(t, strings.HasPrefix(want, item.Content), "unexpected body chunk")
+		assert.Equal(tb, 1, item.Ordinal)
+		assert.True(tb, item.HasToolUse)
+		assert.Equal(tb, gap, item.Gap)
+		require.NotEmpty(tb, item.Content)
+		require.True(tb, utf8.ValidString(item.Content), "body chunk splits a rune")
+		assert.LessOrEqual(tb, utf8.RuneCountInString(item.Content), in.MaxCharsPerMessage)
+		require.True(tb, strings.HasPrefix(want, item.Content), "unexpected body chunk")
 		want = want[len(item.Content):]
 		if item.Truncated || in.BodyCursor != "" {
-			assert.Equal(t, fullLength, item.FullLength)
+			assert.Equal(tb, fullLength, item.FullLength)
 		}
 		if want == "" {
-			assert.False(t, item.Truncated)
-			assert.Empty(t, item.BodyCursor)
-			assert.Equal(t, next, page.NextFrom)
+			assert.False(tb, item.Truncated)
+			assert.Empty(tb, item.BodyCursor)
+			assert.Equal(tb, next, page.NextFrom)
 			return
 		}
-		require.True(t, item.Truncated)
-		require.NotEmpty(t, item.BodyCursor)
-		assert.Nil(t, page.NextFrom)
+		require.True(tb, item.Truncated)
+		require.NotEmpty(tb, item.BodyCursor)
+		assert.Nil(tb, page.NextFrom)
 		in.BodyCursor = item.BodyCursor
 	}
 }
 
-func TestGetMessages_BodyCursorTextMode(t *testing.T) {
+func TestGetMessages_BodyCursorOverMaxCharsAndBytes(t *testing.T) {
 	ts, d := newTestToolset(t)
 	const id = "body-mode"
-	visible := strings.Repeat("界", 9000)
 	stored := strings.Repeat("界", maxMaxCharsPerMessage+5)
 	dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
 		dbtest.UserMsg(id, 0, "before"),
-		{SessionID: id, Ordinal: 1, Role: "assistant", Content: stored, DialogueText: &visible, HasToolUse: true},
+		{SessionID: id, Ordinal: 1, Role: "assistant", Content: stored, HasToolUse: true},
 	}, dbtest.WithMessageCounts(2, 1))
 	checkMessageBody(t, ts, getMessagesIn{
 		SessionID: id, From: new(1), MaxCharsPerMessage: maxMaxCharsPerMessage,
@@ -76,9 +78,6 @@ func TestGetMessages_BodyCursorTextMode(t *testing.T) {
 	checkMessageBody(t, ts, getMessagesIn{
 		SessionID: id, Around: new(1), Before: new(0), MaxCharsPerMessage: maxMaxCharsPerMessage,
 	}, stored, "", new(2))
-	checkMessageBody(t, ts, getMessagesIn{
-		SessionID: id, From: new(1), Limit: 1, TextMode: "visible", MaxCharsPerMessage: 10000,
-	}, visible, "", new(2))
 }
 
 func TestGetMessages_BodyCursorVisibleFallback(t *testing.T) {

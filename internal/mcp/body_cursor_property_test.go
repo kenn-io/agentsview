@@ -35,8 +35,10 @@ func TestGetMessages_BodyCursorRoundTrip(t *testing.T) {
 		} else {
 			limit = hegel.Draw(ht, hegel.Integers(1, utf8.RuneCountInString(unit)-1))
 		}
-		in := getMessagesIn{SessionID: id, MaxCharsPerMessage: limit,
-			TextMode: hegel.Draw(ht, hegel.SampledFrom([]string{"stored", "visible"}))}
+		in := getMessagesIn{
+			SessionID: id, MaxCharsPerMessage: limit,
+			TextMode: hegel.Draw(ht, hegel.SampledFrom([]string{"stored", "visible"})),
+		}
 		next := new(2)
 		switch hegel.Draw(ht, hegel.SampledFrom([]string{"asc", "desc", "around", "end"})) {
 		case "asc":
@@ -53,8 +55,10 @@ func TestGetMessages_BodyCursorRoundTrip(t *testing.T) {
 		stored := "[Thinking] private\n" + body
 		require.NoError(ht, d.ReplaceSessionMessages(ht.Context(), id, []db.Message{
 			dbtest.UserMsg(id, 0, "before"),
-			{SessionID: id, Ordinal: 1, Role: "assistant", Content: stored,
-				ThinkingText: "private", DialogueText: &body, HasToolUse: true},
+			{
+				SessionID: id, Ordinal: 1, Role: "assistant", Content: stored,
+				ThinkingText: "private", DialogueText: &body, HasToolUse: true,
+			},
 		}))
 		want := stored
 		if in.TextMode == "visible" {

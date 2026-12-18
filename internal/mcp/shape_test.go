@@ -19,8 +19,10 @@ func FuzzFitText(f *testing.F) {
 			t.Skip()
 		}
 		encode := func(s string) any {
-			return messageOut{Role: "assistant", Content: s, HasToolUse: true,
-				Truncated: true, FullLength: 100, BodyCursor: "cursor"}
+			return messageOut{
+				Role: "assistant", Content: s, HasToolUse: true,
+				Truncated: true, FullLength: 100, BodyCursor: "cursor",
+			}
 		}
 		// Measure every prefix with encoding/json's wire escaping. One byte
 		// below each exact fit, the previous rune boundary must win.
