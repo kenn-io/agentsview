@@ -702,6 +702,7 @@ func WithInsightLogDrainTimeouts(drain, stopWait time.Duration) Option {
 type IngestionFreshness interface {
 	EnsureFresh(context.Context) bool
 	RefreshSessionDuringStartupCatchup(context.Context, string)
+	QueueRestoredSession(context.Context, string)
 	Pending() bool
 	// FlushChanges syncs what the file watchers collected. It reports false
 	// when only a full discovery pass can bring the archive up to date.

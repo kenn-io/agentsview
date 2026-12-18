@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -251,6 +254,33 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	}
 	if !d.paused && d.watchers != nil {
 		d.watchers.openDispatch()
+	}
+}
+
+// QueueRestoredSession feeds a restored local Claude source through the watcher.
+func (d *daemonIngestion) QueueRestoredSession(ctx context.Context, id string) {
+	if host, _ := parser.StripHostPrefix(id); host != "" {
+		return
+	}
+	def, ok := parser.AgentByPrefix(id)
+	if !ok || def.Type != parser.AgentClaude {
+		return
+	}
+	path := d.database.GetSessionFilePath(ctx, id)
+	if !filepath.IsAbs(path) || path != filepath.Clean(path) {
+		return
+	}
+	for _, root := range d.engine.ReconciliationRootsForAgent(string(parser.AgentClaude)) {
+		if !filepath.IsAbs(root) || !pathWithinRoot(path, filepath.Clean(root)) {
+			continue
+		}
+		// Discovery supports symlinked project directories, but do not follow
+		// a symlinked session file or queue a missing source for deletion.
+		info, err := os.Lstat(path)
+		if err == nil && info.Mode().IsRegular() {
+			d.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{path}})
+		}
+		return
 	}
 }
 
