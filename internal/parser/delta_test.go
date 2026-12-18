@@ -32,12 +32,7 @@ func newDeltaFakeCLI(t *testing.T) *deltaFakeCLI {
 		t.Skip("the fake delta CLI is a POSIX shell script")
 	}
 	root := t.TempDir()
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, deltaCurrentUserFile), []byte("user_test\n"), 0o644,
-	))
-	storeDir := filepath.Join(root, "user_test")
-	require.NoError(t, os.MkdirAll(storeDir, 0o755))
-	store := filepath.Join(storeDir, deltaStoreDBName)
+	store := filepath.Join(root, deltaStoreDBName)
 	require.NoError(t, os.WriteFile(store, []byte("store"), 0o644))
 	fixtures := filepath.Join(root, "fixtures")
 	require.NoError(t, os.MkdirAll(fixtures, 0o755))
@@ -88,24 +83,35 @@ watch)
     while [ $i -lt 400 ]; do echo "delta: noisy $i" >&2; i=$((i+1)); sleep 0.005; done
     exit 3
   fi
+  if [ -f "$dir/moving-watch-$id" ]; then
+    cat "$dir/watch-$id.jsonl"
+    if [ -f "$dir/moving-tick-$id" ]; then
+      touch -t 3001010001 "$DELTA_FAKE_ROOT/data.sqlite"
+    else
+      touch -t 3001010002 "$DELTA_FAKE_ROOT/data.sqlite"
+      : > "$dir/moving-tick-$id"
+    fi
+    printf '{"type":"live"}\n'
+    exit 0
+  fi
   if [ -f "$dir/stale-watch-$id" ]; then
     cat "$dir/stale-watch-$id.items"
     mv "$dir/stale-show-$id.json" "$dir/show-$id.json"
     mv "$dir/stale-watch-$id.items.next" "$dir/watch-$id.jsonl"
-    touch -t 3001010000 "$DELTA_FAKE_ROOT/user_test/data.sqlite"
+    touch -t 3001010000 "$DELTA_FAKE_ROOT/data.sqlite"
     rm -f "$dir/stale-watch-$id"
     printf '{"type":"live"}\n'
     exit 0
   fi
   if [ -f "$dir/gone-watch-$id" ]; then
     printf '[]' > "$dir/list.json"
-    touch -t 3001010000 "$DELTA_FAKE_ROOT/user_test/data.sqlite"
+    touch -t 3001010000 "$DELTA_FAKE_ROOT/data.sqlite"
     echo "delta: thread \"$id\" not found" >&2
     exit 1
   fi
   if [ -f "$dir/drop-watch-$id" ]; then
     printf '[]' > "$dir/list.json"
-    touch -t 3001010000 "$DELTA_FAKE_ROOT/user_test/data.sqlite"
+    touch -t 3001010000 "$DELTA_FAKE_ROOT/data.sqlite"
   fi
   if [ -f "$dir/watch-$id.jsonl" ]; then cat "$dir/watch-$id.jsonl"; else echo "delta: thread \"$id\" not found" >&2; exit 1; fi ;;
 *)
@@ -392,17 +398,10 @@ func TestDeltaRelationshipType(t *testing.T) {
 }
 
 func TestDeltaStorePathResolution(t *testing.T) {
-	t.Run("current user marker", func(t *testing.T) {
+	t.Run("unified store at the data directory root", func(t *testing.T) {
 		fake := newDeltaFakeCLI(t)
 		assert.Equal(t, fake.store, deltaStorePath(fake.root))
-	})
-
-	t.Run("single account without marker", func(t *testing.T) {
-		root := t.TempDir()
-		store := filepath.Join(root, "user_only", deltaStoreDBName)
-		require.NoError(t, os.MkdirAll(filepath.Dir(store), 0o755))
-		require.NoError(t, os.WriteFile(store, []byte("store"), 0o644))
-		assert.Equal(t, store, deltaStorePath(root))
+		assert.Equal(t, fake.root, deltaDataDir(fake.store))
 	})
 
 	t.Run("no store", func(t *testing.T) {
@@ -410,24 +409,12 @@ func TestDeltaStorePathResolution(t *testing.T) {
 		assert.Empty(t, deltaStorePath(""))
 	})
 
-	t.Run("marker without store", func(t *testing.T) {
+	t.Run("store only in an account subdirectory is not the active store", func(t *testing.T) {
 		root := t.TempDir()
-		require.NoError(t, os.WriteFile(
-			filepath.Join(root, deltaCurrentUserFile), []byte("user_missing"), 0o644,
-		))
-		assert.Empty(t, deltaStorePath(root))
-	})
-
-	t.Run("marker naming a non-account directory", func(t *testing.T) {
-		root := t.TempDir()
-		require.NoError(t, os.WriteFile(
-			filepath.Join(root, deltaCurrentUserFile), []byte("foo\n"), 0o644,
-		))
-		store := filepath.Join(root, "foo", deltaStoreDBName)
+		store := filepath.Join(root, "user_only", deltaStoreDBName)
 		require.NoError(t, os.MkdirAll(filepath.Dir(store), 0o755))
 		require.NoError(t, os.WriteFile(store, []byte("store"), 0o644))
-		assert.Empty(t, deltaStorePath(root),
-			"only an account directory the store path lookups accept can be selected")
+		assert.Empty(t, deltaStorePath(root))
 	})
 }
 

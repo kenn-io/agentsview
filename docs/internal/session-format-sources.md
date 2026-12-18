@@ -6133,13 +6133,13 @@ schemas keep their existing ordering behavior.
 
 ## Delta (`delta`)
 
-- **Format:** One replicated CRDT conversation store per account at
-  `<data dir>/user_<id>/data.sqlite`; the `current-user` marker names the active
-  account directory. The store is a versioned node/root database, not a
-  row-per-conversation schema, so Agentsview reads conversations through the
-  `delta` CLI rather than querying the file. Every invocation passes
-  `--database-dir <data dir>` so the CLI answers for the same account store the
-  provider keyed on. `delta thread list --json` enumerates threads,
+- **Format:** One replicated CRDT conversation store per data directory at
+  `<data dir>/data.sqlite`; the `current-user` marker names the signed-in
+  account inside that store, and `delta db users` reports the store as unified.
+  The store is a versioned node/root database, not a row-per-conversation
+  schema, so Agentsview reads conversations through the `delta` CLI rather than
+  querying the file. Every invocation passes `--database-dir <data dir>` so the
+  CLI answers for the same store the provider keyed on. `delta thread list --json` enumerates threads,
   `delta thread search --local -n all --json` supplies each thread's
   `repositories`
   (used as the session project), `delta thread tree <id> --json` returns the
@@ -6178,10 +6178,11 @@ schemas keep their existing ordering behavior.
 - **Evidence:** `documentation`.
 - **Upstream:** The `delta` CLI's own help (`delta thread show --help`,
   `delta thread watch --help`, `delta db --help`) and its JSON output on a local
-  desktop installation were checked 2026-12-16. Delta publishes no public
-  repository or format documentation for the store or the recording contract;
-  `delta thread contract` reports recording-output contract versions 8 through
-  13.
+  desktop installation were checked 2026-12-19; `delta db users` reports a
+  unified store at `<data dir>/data.sqlite` for the current account. Delta
+  publishes no public repository or format documentation for the store or the
+  recording contract; `delta thread contract` reports recording-output contract
+  versions 8 through 13.
 - **Usage and cost:** Aggregate token usage and one model identity live in the
   replicated data tree, reachable only through the debug command
   `delta thread data`, which emits the whole tree (multiple megabytes per

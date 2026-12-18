@@ -776,6 +776,37 @@ func TestDeltaProviderStaleReplayIsReRead(t *testing.T) {
 	assert.Equal(t, fresh.MTimeNS, result.Session.File.Mtime)
 }
 
+// A live Delta app can write the store throughout a read, so exhausting the
+// retries returns the last read rather than failing the session. The details
+// were read before the replay, so the next pass still sees the newer store and
+// reparses instead of skipping it.
+func TestDeltaProviderContinuouslyMovingStoreStillParses(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setTranscript("thread-1",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	fake.setWatch("thread-1",
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"hi"}`),
+	)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "moving-watch-thread-1"), nil, 0o644,
+	))
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: members[0], Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	result := outcome.Results[0].Result
+	require.NotEmpty(t, result.Messages)
+	assert.Equal(t, "hi", result.Messages[0].Content)
+}
+
 // A context that expires during the thread search abandons the snapshot instead
 // of caching it as an account with no project attribution.
 func TestDeltaProviderCancellationDuringSearchPropagates(t *testing.T) {

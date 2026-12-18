@@ -1040,8 +1040,8 @@ var Registry = []AgentDef{
 	{
 		// Delta keeps every conversation (root threads, agent-spawned
 		// subagents, and forked threads) as its own thread inside one
-		// replicated CRDT store per account
-		// (<data dir>/user_<id>/data.sqlite). Like Zed, each thread is
+		// replicated CRDT store per data directory
+		// (<data dir>/data.sqlite). Like Zed, each thread is
 		// addressed by a virtual path (storePath#threadID); the store is read
 		// through the `delta` CLI rather than queried directly.
 		Type:        AgentDelta,

@@ -31,12 +31,7 @@ func newDeltaTestStore(t *testing.T) *deltaTestStore {
 		t.Skip("the fake delta CLI is a POSIX shell script")
 	}
 	root := t.TempDir()
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "current-user"), []byte("user_test\n"), 0o644,
-	))
-	storeDir := filepath.Join(root, "user_test")
-	require.NoError(t, os.MkdirAll(storeDir, 0o755))
-	store := filepath.Join(storeDir, "data.sqlite")
+	store := filepath.Join(root, "data.sqlite")
 	require.NoError(t, os.WriteFile(store, []byte("store"), 0o644))
 	fixtures := filepath.Join(root, "fixtures")
 	require.NoError(t, os.MkdirAll(fixtures, 0o755))

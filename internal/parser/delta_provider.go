@@ -13,8 +13,8 @@ import (
 )
 
 // Delta keeps every conversation (root threads, agent-spawned subagents, and
-// forked threads) as its own thread inside one replicated store per account
-// (<data dir>/<account>/data.sqlite). The store is a versioned CRDT database,
+// forked threads) as its own thread inside one replicated store per data
+// directory (<data dir>/data.sqlite). The store is a versioned CRDT database,
 // so this provider reads threads through the `delta` CLI and exposes them as a
 // multi-session container: each thread is a virtual source
 // ("<store>#<threadID>") of the store it lives in, matching how Zed and
@@ -43,65 +43,30 @@ func newDeltaProviderFactory(def AgentDef) ProviderFactory {
 	)
 }
 
-// deltaStorePath returns the active account's conversation store under one
-// Delta root. The current-user marker names the account directory the app is
-// using; a root without it resolves only when exactly one account exists.
+// deltaStorePath returns the conversation store under one Delta data
+// directory. Delta keeps a single unified store at <data dir>/data.sqlite;
+// the current-user marker names the signed-in account inside that store rather
+// than a directory holding it.
 func deltaStorePath(root string) string {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return ""
 	}
-	if user := deltaCurrentUser(root); user != "" {
-		store := filepath.Join(root, user, deltaStoreDBName)
-		if IsRegularFile(store) {
-			return store
-		}
+	store := filepath.Join(root, deltaStoreDBName)
+	if !IsRegularFile(store) {
 		return ""
 	}
-	matches, err := filepath.Glob(
-		filepath.Join(root, "user_*", deltaStoreDBName),
-	)
-	if err != nil || len(matches) != 1 {
-		return ""
-	}
-	if !IsRegularFile(matches[0]) {
-		return ""
-	}
-	return matches[0]
+	return store
 }
 
-// deltaCurrentUser reads the account marker that names the active account
-// directory under a Delta root. Path-like, empty, and non-account values are
-// rejected, matching the `user_*` account directories the store lookups accept.
-func deltaCurrentUser(root string) string {
-	raw, err := os.ReadFile(filepath.Join(root, deltaCurrentUserFile))
-	if err != nil {
-		return ""
-	}
-	user := strings.TrimSpace(string(raw))
-	if !strings.HasPrefix(user, "user_") ||
-		strings.ContainsAny(user, `/\`) {
-		return ""
-	}
-	return user
-}
-
-// deltaStoreUnderRoot reports whether path is the conversation store of an
-// account directory directly under root.
+// deltaStoreUnderRoot reports whether path is the conversation store directly
+// under root.
 func deltaStoreUnderRoot(root, path string) bool {
 	rel, ok := relUnder(filepath.Clean(root), filepath.Clean(path))
 	if !ok {
 		return false
 	}
-	parts := strings.Split(filepath.ToSlash(rel), "/")
-	if len(parts) != 2 || parts[1] != deltaStoreDBName ||
-		!strings.HasPrefix(parts[0], "user_") {
-		return false
-	}
-	if user := deltaCurrentUser(root); user != "" && parts[0] != user {
-		return false
-	}
-	return true
+	return rel == deltaStoreDBName
 }
 
 func deltaDiscoverContainers(root string) []string {
@@ -748,8 +713,12 @@ type deltaThreadRead struct {
 }
 
 // deltaThreadReadAttempts bounds how often one thread read retries while the
-// store keeps moving underneath it.
-const deltaThreadReadAttempts = 5
+// store keeps moving underneath it. A live Delta app writes continuously while
+// a turn streams, so exhausting the attempts returns the last completed read
+// instead of failing the session: the details were read before the replay, so
+// a write during the read leaves the stored digest older than the session and
+// the next pass reparses it rather than skipping newer content.
+const deltaThreadReadAttempts = 2
 
 // deltaReadThread replays a thread's transcript and resolves the metadata and
 // freshness digest that describe the same store state. Reading them separately
@@ -760,6 +729,7 @@ const deltaThreadReadAttempts = 5
 func deltaReadThread(
 	ctx context.Context, store, dataDir, threadID string,
 ) (deltaThreadRead, error) {
+	var last deltaThreadRead
 	for attempt := 0; attempt < deltaThreadReadAttempts; attempt++ {
 		details, err := deltaThreadDetailsFor(ctx, store, threadID)
 		if err != nil {
@@ -785,16 +755,15 @@ func deltaReadThread(
 			}
 			return deltaThreadRead{}, err
 		}
+		last = deltaThreadRead{items: items, details: details}
 		if deltaStoreVersion(store) == details.version {
-			return deltaThreadRead{items: items, details: details}, nil
+			return last, nil
 		}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return deltaThreadRead{}, ctxErr
 	}
-	return deltaThreadRead{}, fmt.Errorf(
-		"delta store changed while reading thread %s", threadID,
-	)
+	return last, nil
 }
 
 // deltaThreadStampCached resolves one thread's watermark against a store

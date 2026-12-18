@@ -33,11 +33,7 @@ func placeDeltaFuzzInput(t *testing.T, root string, data []byte) {
 		t.Skip("the fake delta CLI is a POSIX shell script")
 	}
 	require.NoError(t, os.WriteFile(
-		filepath.Join(root, deltaCurrentUserFile), []byte("user_fuzz\n"), 0o644,
-	))
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "user_fuzz"), 0o755))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "user_fuzz", deltaStoreDBName), []byte("store"), 0o644,
+		filepath.Join(root, deltaStoreDBName), []byte("store"), 0o644,
 	))
 	fixtures := filepath.Join(root, "fixtures")
 	require.NoError(t, os.MkdirAll(fixtures, 0o755))

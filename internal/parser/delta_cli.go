@@ -16,7 +16,7 @@ import (
 )
 
 // Delta persists every agent conversation in one replicated CRDT database per
-// account (<data dir>/user_<id>/data.sqlite). That database is a versioned node
+// data directory (<data dir>/data.sqlite). That database is a versioned node
 // store, not a row-per-conversation schema AgentsView can query, so this
 // provider reads conversations through the `delta` CLI's JSON transcript
 // contract instead of decoding the store directly. Only conversation content
@@ -28,13 +28,9 @@ const (
 	// thread IDs, which the CLI accepts as selectors.
 	deltaIDPrefix = "delta:"
 
-	// deltaStoreDBName is the replicated conversation database inside each
-	// per-account Delta data directory.
+	// deltaStoreDBName is the replicated conversation database at the root of
+	// each Delta data directory.
 	deltaStoreDBName = "data.sqlite"
-
-	// deltaCurrentUserFile names the active account's data directory relative
-	// to a Delta root.
-	deltaCurrentUserFile = "current-user"
 
 	// DeltaCLIEnvVar points this provider at an alternate `delta`
 	// executable for tests and for installations outside PATH.
@@ -69,9 +65,10 @@ var (
 var errDeltaCLITimeout = errors.New("delta CLI request timed out")
 
 // deltaDataDir returns the Delta data directory that owns a conversation
-// store. Stores always live at <data dir>/<account>/data.sqlite.
+// store. The active store always lives directly under it as
+// <data dir>/data.sqlite.
 func deltaDataDir(storePath string) string {
-	return filepath.Dir(filepath.Dir(storePath))
+	return filepath.Dir(storePath)
 }
 
 // deltaCLIPath resolves the executable used to read Delta threads.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Stand-in delta CLI for the parsed-output digest corpus: serves fixed JSON
-# for the single account store in this directory, so the Delta provider can be
+# for the unified store in this directory, so the Delta provider can be
 # digested without the Delta application.
 set -e
 dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/fixtures"

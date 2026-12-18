@@ -1,0 +1,9 @@
+{
+  "version": 234,
+  "digest": "9eb22a29cc9cf90812b517523a03adce28485f87c48950ad61964e360ab0060c",
+  "providers": {
+    "delta": {
+      "data.sqlite": "c50ea28a414e058a07f2efa57f13830edaea9ed93a8b4f62144d7cf77cf937f5"
+    }
+  }
+}
