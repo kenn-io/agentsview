@@ -69,6 +69,10 @@ func TestModelSourceCodexTurnAndEverySplit(t *testing.T) {
 		testjsonl.CodexMsgJSON("user", "question", tsEarlyS1),
 		testjsonl.CodexMsgJSON("assistant", "no own context", tsEarlyS1),
 		testjsonl.CodexTurnContextJSON("model-a", tsEarlyS1),
+		strings.ReplaceAll(testjsonl.CodexFunctionCallJSON("shell", "echo idless", tsEarlyS5), "call_test", "call_idless"),
+		`{"type":"turn_context","payload":{"model":"model-a","turn_id":"other"}}`,
+		strings.ReplaceAll(testjsonl.CodexFunctionCallJSON("shell", "echo mismatched", tsEarlyS5), "call_test", "call_mismatched"),
+		testjsonl.CodexTurnContextJSON("model-a", tsEarlyS5, "one"),
 		testjsonl.CodexMsgJSON("assistant", "own context", tsEarlyS5),
 		testjsonl.CodexFunctionCallJSON("shell", "echo fixture", tsLate),
 		`{"type":"event_msg","payload":{"type":"task_complete"}}`,
@@ -77,8 +81,8 @@ func TestModelSourceCodexTurnAndEverySplit(t *testing.T) {
 	}
 	_, full, err := parseCodexTestSession(t, createTestFile(t, "full.jsonl", testjsonl.JoinJSONL(lines...)), "local", false)
 	require.NoError(t, err)
-	require.Len(t, full, 6)
-	for i, want := range []string{"inherited", "", "inherited", "turn", "turn", "inherited"} {
+	require.Len(t, full, 8)
+	for i, want := range []string{"inherited", "", "inherited", "inherited", "inherited", "turn", "turn", "inherited"} {
 		assert.Equal(t, want, full[i].ModelSource, "message %d", i)
 	}
 	clearOrigins := func(msgs []ParsedMessage) []ParsedMessage {
@@ -115,11 +119,11 @@ func TestModelSourceCodexTurnAndEverySplit(t *testing.T) {
 }
 
 func TestModelSourceCodexCheckpoint(t *testing.T) {
-	state := codexCursorState{model: "model-a", modelFromTurn: true, lastTaskEvent: "task_started"}
+	state := codexCursorState{model: "model-a", modelFromTurn: true, lastTaskEvent: "task_started", activeTurnID: "one"}
 	data, err := state.MarshalBinary()
 	require.NoError(t, err)
 	var restored codexCursorState
-	data[0] = 11
+	data[0] = 12
 	assert.Error(t, restored.UnmarshalBinary(data))
 }
 
