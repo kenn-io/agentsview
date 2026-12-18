@@ -21,7 +21,8 @@ func TestGzipMiddlewareCompressesAPIResponse(t *testing.T) {
 	}))
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/sessions/sidebar-index", nil)
-	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Add("Accept-Encoding", "br")
+	req.Header.Add("Accept-Encoding", "gzip")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -37,6 +38,20 @@ func TestGzipMiddlewareCompressesAPIResponse(t *testing.T) {
 	got, err := io.ReadAll(gr)
 	require.NoError(t, err)
 	require.Equal(t, body, string(got))
+}
+
+func TestGzipMiddlewareHonorsGzipExclusion(t *testing.T) {
+	body := strings.Repeat("plain response ", 80)
+	handler := gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, body)
+	}))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/sessions", nil)
+	req.Header.Set("Accept-Encoding", "br, gzip;q=0")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	assert.Empty(t, w.Header().Get("Content-Encoding"))
+	assert.Equal(t, body, w.Body.String())
 }
 
 func TestGzipMiddlewareCompressesMultiWriteAPIResponse(t *testing.T) {

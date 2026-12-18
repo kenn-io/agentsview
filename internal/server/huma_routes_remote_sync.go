@@ -8,14 +8,13 @@ import (
 	"errors"
 	"io"
 	"log"
-	"mime"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/klauspost/compress/zstd"
+	"go.kenn.io/kit/httpencoding"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/remotesync"
@@ -183,7 +182,7 @@ func (s *Server) remoteSyncArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 	archiveWriter := &streamErrorAwareResponseWriter{ResponseWriter: w}
 	out := io.Writer(archiveWriter)
 	var compressor io.WriteCloser
-	encoding := remoteSyncArchiveEncoding(r.Header)
+	encoding := httpencoding.Select(r.Header, "zstd", "gzip")
 	switch encoding {
 	case "zstd":
 		encoder, _ := remoteSyncZstdPool.Get().(*zstd.Encoder)
@@ -227,29 +226,6 @@ func (s *Server) remoteSyncArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Del("Content-Encoding")
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-// remoteSyncArchiveEncoding prefers zstd when the client's weights are equal.
-// headerContainsToken ignores weights; Huma's negotiator can select q=0 on a tie.
-func remoteSyncArchiveEncoding(header http.Header) string {
-	best, bestWeight := "", 0.0
-	for part := range strings.SplitSeq(strings.Join(header.Values("Accept-Encoding"), ","), ",") {
-		encoding, params, err := mime.ParseMediaType(part)
-		if err != nil || (encoding != "zstd" && encoding != "gzip") {
-			continue
-		}
-		weight := 1.0
-		if value, ok := params["q"]; ok {
-			weight, err = strconv.ParseFloat(value, 64)
-			if err != nil {
-				continue
-			}
-		}
-		if weight > 0 && weight <= 1 && (weight > bestWeight || weight == bestWeight && encoding == "zstd") {
-			best, bestWeight = encoding, weight
-		}
-	}
-	return best
 }
 
 type streamErrorAwareResponseWriter struct {
