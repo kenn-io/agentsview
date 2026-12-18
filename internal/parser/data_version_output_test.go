@@ -47,7 +47,11 @@ func storedFields(v reflect.Value, root string) any {
 			if field.Name == "ModelSource" && v.Field(i).Len() == 0 {
 				continue
 			}
-			// Sessions without launched runs keep their earlier digests.
+			// Images holds bytes until publication; Content contains the stored references.
+			if field.Name == "Images" && v.Type() == reflect.TypeFor[db.Message]() {
+				continue
+			}
+			// Sessions without launched runs keep the digests recorded before the field existed.
 			if field.Name == "LaunchedRuns" && v.Field(i).Len() == 0 {
 				continue
 			}

@@ -217,3 +217,27 @@ func TestSeedFallbackPricing_UpgradesExistingDBWithMuseWonderRow(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("20.00"), row.OutputPerMTok)
 	assert.Equal(t, money.MustParseDollars("0.20"), row.CacheReadPerMTok)
 }
+
+// TestSeedFallbackPricing_UpgradesExistingDBWithAmazonErgoRow proves
+// databases seeded before the Amazon Ergo row gain it on startup without a
+// resync.
+func TestSeedFallbackPricing_UpgradesExistingDBWithAmazonErgoRow(t *testing.T) {
+	database := newTestDB(t)
+	require.NoError(t, pricingrefresh.SeedFallback(database))
+	require.NoError(t, database.DeleteModelPricing([]string{"amazon/ergo-1.0"}))
+	require.NoError(t, database.SetPricingMeta("_fallback_version",
+		pricing.FallbackVersion+"+supplemental-7"))
+	row, err := database.GetModelPricing("amazon/ergo-1.0")
+	require.NoError(t, err)
+	require.Nil(t, row)
+
+	require.NoError(t, pricingrefresh.SeedFallback(database))
+
+	row, err = database.GetModelPricing("amazon/ergo-1.0")
+	require.NoError(t, err)
+	require.NotNil(t, row, "amazon/ergo-1.0 must be seeded after the version bump")
+	assert.Equal(t, money.MustParseDollars("1.00"), row.InputPerMTok)
+	assert.Equal(t, money.MustParseDollars("3.00"), row.OutputPerMTok)
+	assert.Equal(t, money.MustParseDollars("1.25"), row.CacheCreationPerMTok)
+	assert.Equal(t, money.MustParseDollars("0.03"), row.CacheReadPerMTok)
+}

@@ -179,7 +179,7 @@ when every chunk records the same nonempty model. Codex rollout fixtures
 (including `data-version-corpus/codex/2026/11/16`) establish task/context order;
 a context before any task start or from a previous task is inherited. Codex
 Cloud thread metadata and Pi's previous model or `model_change` are inherited.
-Other providers remain unknown. Data version 232 reparses these parser families;
+Other providers remain unknown. Data version 234 reparses these parser families;
 retained rows without a reparse keep an empty source. Completion that fills or
 conflicts with an assistant model records `inherited` while retaining the
 existing model-selection rule. User and flush-time orphan rows have no source.
@@ -706,7 +706,11 @@ fixtures retain this field; missing identities remain source-local.
   `attachment.type=queued_command` are written mid-stream, in file order
   between consecutive `assistant` records that share one `message.id`, so a
   queued command can fall inside a streaming run that straddles an incremental
-  sync boundary. Reverified 2026-07-23 against the transcript shape reported
+  sync boundary. Reverified 2026-12-17 against local transcripts: pasted
+  images are `type=image` blocks with `source.type=base64` and
+  `source.data` in `message.content`. A queued prompt with a pasted image
+  uses the same content blocks in the `attachment.prompt` array.
+  Reverified 2026-07-23 against the transcript shape reported
   in [#1238](https://github.com/kenn-io/agentsview/issues/1238): Claude Code
   for VS Code writes standalone `user` records wrapped in `ide_opened_file` or
   `ide_selection` tags for editor context rather than operator prompts.
@@ -1571,6 +1575,20 @@ fixtures retain this field; missing identities remain source-local.
   `TestCodexForkParentTurnsCombinesPages`, `BenchmarkCodexForkParentTurns`,
   `TestCodexRevertPageRebuildPreservesDeletionState`,
   `TestProviderParserHostedParseMatchesLocalCodexForkLineage`.
+
+- **Prompt images (2026-12-17):** A local Codex CLI 0.177.4
+  `codex exec -i` rollout recorded an `input_image` block with a base64
+  data URL in the user message's `content` array. The CLI surrounded the
+  block with two `input_text` markers, `<image name=... path=...>` and
+  `</image>`, separate from the typed prompt. The
+  [Codex protocol](https://github.com/openai/codex/blob/rust-v0.115.0/codex-rs/protocol/src/models.rs)
+  also defines a bare `<image>` opening marker. The archive drops these
+  markers when they bracket an image block and puts the image before the
+  typed text so a code example cannot swallow it. Older Codex rollouts
+  [injected nested `view_image` results as user messages](https://github.com/openai/codex/pull/12948).
+  Skip user image records without an `input_text` block when no `input_image`
+  block has a `detail` field, so these tool results don't count as prompts.
+  Image wrappers count as text blocks for this check.
 
 - **Tool-result image check (2026-09-08):** Reverified the pinned
   [output payload types and array tests](https://github.com/openai/codex/blob/406dc9239492aff6d295cca5eebe2a548548d42f/codex-rs/protocol/src/models.rs).
@@ -6441,6 +6459,16 @@ schemas keep their existing ordering behavior.
   `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
   of the `kiro`, `cursor`, `grok`, `muse`, `opencode`, and `pi` drivers is
   unverified against recorded data. Evidence remains `no-public-source`.
+
+- **T3 Code prompt screenshots (checked 2026-12-17):** The server's
+  `attachmentPrompt.ts` emits `[Attached image "name" is saved at: PATH]` for
+  prompt images. Its message projection stores attachment IDs in
+  `orchestration_v2_projection_messages.payload_json` under `attachments`;
+  files are named for those IDs in the `userdata/attachments` directory.
+  Local Claude, Codex, and Antigravity CLI sessions capture matching files
+  only when the thread belongs to that session. Missing, oversized, non-image,
+  and symlinked files remain as text. Images already in the prompt suppress
+  matching path lines when there are enough images for all matching lines.
 
 - **T3 Code thread lookup (checked 2026-12-10):** Verified against T3 Code
   0.1.13 and a local `userdata/statev2.sqlite` (11,337 provider-thread rows).

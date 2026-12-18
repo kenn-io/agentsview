@@ -1433,7 +1433,10 @@ func (t *toolset) searchContent(
 		ExcludeSessionIDs:  excludeSessions,
 		ExcludeActiveSince: cutoff,
 	}
-	if listing {
+	// A listing reads messages, unless failed or tool asks for tool rows,
+	// which the tool filters pick as sources themselves.
+	listMessages := listing && !in.Failed && in.Tool == ""
+	if listMessages {
 		req.Sources = []string{"messages"}
 	}
 	ctx, cancel := service.ContentSearchContext(ctx, t.svc, req)
@@ -1444,7 +1447,7 @@ func (t *toolset) searchContent(
 	}
 	ctx, cancelFollowups := service.ContentSearchFollowupContext(ctx, t.svc, req)
 	defer cancelFollowups()
-	if listing {
+	if listMessages {
 		if err := t.expandListingMessages(ctx, res); err != nil {
 			return nil, searchContentOut{}, err
 		}

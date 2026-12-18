@@ -88,6 +88,38 @@ it("shows an unpin failure for the clicked card", async () => {
   }
 });
 
+it("hides attachment lines in previews and lets image-only pins expand", async () => {
+  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
+  const image = "![image](data:image/gif;base64,R0lGODlh)";
+  pins.pins = [
+    {
+      id: 1,
+      session_id: "session-1",
+      message_id: 10,
+      ordinal: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      role: "user",
+      content: image,
+    },
+  ];
+  const component = mount(PinnedPage, { target: document.body });
+  try {
+    await tick();
+    const imageOnly = document.querySelector(".pin-card");
+    expect(imageOnly?.querySelector(".pin-content-preview")?.textContent).toBe("");
+    imageOnly!.querySelector<HTMLButtonElement>(".expand-btn")!.click();
+    await tick();
+    expect(imageOnly!.querySelector(".pin-content-full img")?.getAttribute("src")).toBe(
+      "data:image/gif;base64,R0lGODlh",
+    );
+  } finally {
+    await unmount(component);
+    pins.pins = [];
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  }
+});
+
 it("shows a file link in an expanded pin as code", async () => {
   vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
   pins.pins = [

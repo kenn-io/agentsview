@@ -66,7 +66,7 @@ func TestAssetResolverAdapterCopiesThroughParserBoundary(t *testing.T) {
 	srcPath, ok := resolver.Resolve("sediment://file_deadbeef")
 	require.True(t, ok)
 
-	ref, err := resolver.Copy(srcPath)
+	ref, err := resolver.Copy(srcPath, true)
 	require.NoError(t, err)
 	assert.Contains(t, ref, "asset://")
 	assert.Contains(t, ref, ".png")
@@ -81,7 +81,7 @@ func TestAssetResolverAdapterCopiesThroughParserBoundary(t *testing.T) {
 	assert.Len(t, entries, 1)
 
 	// A second reference to the same image reuses the stored object.
-	ref2, err := resolver.Copy(srcPath)
+	ref2, err := resolver.Copy(srcPath, true)
 	require.NoError(t, err)
 	assert.Equal(t, ref, ref2)
 	entries, err = os.ReadDir(assetsDir)
@@ -110,7 +110,7 @@ func TestAssetResolverAdapterCopiesDatUploads(t *testing.T) {
 	srcPath, ok := resolver.Resolve("sediment://file_0000000000000000000000000000abcd")
 	require.True(t, ok)
 
-	ref, err := resolver.Copy(srcPath)
+	ref, err := resolver.Copy(srcPath, true)
 	require.NoError(t, err)
 	assert.True(t, strings.HasSuffix(ref, ".png"), ref)
 	stored, err := os.ReadFile(filepath.Join(assetsDir, strings.TrimPrefix(ref, "asset://")))

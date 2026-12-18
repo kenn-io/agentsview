@@ -16,6 +16,9 @@
   import { ui } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { searchStore } from "../../stores/search.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
+  import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
+  import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
     formatRelativeTime,
@@ -126,6 +129,17 @@
   // Combined results: server search results once the query is long enough,
   // else recent sessions
   let showSearchResults = $derived(isServerSearchQuery(inputValue));
+
+  // A bounded Full text search sends the browser timezone. A server known to
+  // predate local-day filtering ignores it and filters by UTC; the search still
+  // runs, so only warn. An unknown version (not yet loaded) stays quiet.
+  let utcDateFilter = $derived(
+    showSearchResults &&
+      searchStore.mode === "fulltext" &&
+      !(searchStore.range.mode === "relative" && searchStore.range.days === 0) &&
+      sync.serverVersion !== null &&
+      !supportsLocalDateSearch(sync.serverVersion.api_version),
+  );
 
   let totalItems = $derived(
     showSearchResults
@@ -444,6 +458,12 @@
       {/if}
     </div>
 
+    {#if utcDateFilter}
+      <div class="palette-date-note">
+        <StateNotice role="status" description={m.command_palette_local_date_unsupported()} />
+      </div>
+    {/if}
+
     <!-- Always mounted and outside the busy results, so screen readers
          announce "Searching..." when the text appears. -->
     <div class="kit-sr-only palette-search-status" role="status">
@@ -621,6 +641,12 @@
 
 <style>
   .meaning-hint { padding: 8px 16px; }
+  .palette-date-note {
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--border-default);
+    font-size: 12px;
+  }
+  .palette-date-note :global(.state-notice__body) { font-size: 12px; }
   .palette-overlay {
     position: fixed;
     /* kit-ui-check-ignore: top-aligned command-palette overlay with palette-owned focus handling; kit-ui Modal's centered dialog chrome does not apply — adopting kit-ui CommandPalette wholesale is tracked as a follow-up */

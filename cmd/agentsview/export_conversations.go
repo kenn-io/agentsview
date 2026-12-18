@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -22,6 +23,7 @@ func newExportConversationsCommand() *cobra.Command {
 			"Use cursor to continue an unfinished walk, or checkpoint only after a walk completes. " +
 			"Then request message chunks using the returned session ID, message ID, revision, and database ID; keep the same text mode. " +
 			"To export a whole session from one archive snapshot, use session. " +
+			"Use --images with message or session to list stored images, and image SHA256 to retrieve their bytes. " +
 			"These commands emit their own JSON documents without --json. " +
 			"Exit 4: archive reconciliation required. Exit 5: message revision changed.",
 		Example: "  agentsview export conversations changes --text-mode stored --limit 100\n" +
@@ -30,7 +32,7 @@ func newExportConversationsCommand() *cobra.Command {
 			"  agentsview export conversations session <session-id> --text-mode visible",
 		Args: cobra.NoArgs, SilenceUsage: true,
 	}
-	command.AddCommand(newConversationChangesCommand(), newConversationMessageCommand(), newConversationSessionCommand())
+	command.AddCommand(newConversationChangesCommand(), newConversationMessageCommand(), newConversationSessionCommand(), newConversationImageCommand())
 	return command
 }
 
@@ -106,6 +108,7 @@ func newConversationMessageCommand() *cobra.Command {
 	command.Flags().StringVar(&options.DatabaseID, "database-id", "", "Expected archive generation from the changes listing")
 	command.Flags().Int64Var(&options.Offset, "offset", 0, "Starting UTF-8 byte offset from the previous chunk")
 	command.Flags().IntVar(&options.MaxBytes, "max-bytes", 64*1024, "Maximum message text bytes in this chunk")
+	command.Flags().BoolVar(&options.Images, "images", false, "Include stored image metadata")
 	command.Flags().BoolVar(&options.RevealSecrets, "reveal", false, "Show full secret values (unredacted)")
 	return command
 }
@@ -152,6 +155,7 @@ func newConversationSessionCommand() *cobra.Command {
 	command.Flags().BoolVar(&options.Repositories, "repositories", false, "Include repositories in first-touch order (requires --tool-summaries)")
 	command.Flags().BoolVar(&options.Machines, "machines", false, "Include the session's originating machine_id and this archive's local_machine_id in the header (requires --text-mode visible)")
 	command.Flags().BoolVar(&options.DisplayNames, "display-names", false, "Include the session's display_name in the header (requires --text-mode visible)")
+	command.Flags().BoolVar(&options.Images, "images", false, "Include stored image metadata")
 	command.Flags().BoolVar(&options.RevealSecrets, "reveal", false, "Show full secret values (unredacted)")
 	return command
 }
@@ -287,6 +291,7 @@ func openConversationExportDB(command *cobra.Command) (*db.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open local archive: %w", err)
 	}
+	database.SetAssetsDir(filepath.Join(appConfig.DataDir, "assets"))
 	database.SetReportingMachine(appConfig.LocalSessionMachine())
 	return database, nil
 }
@@ -330,4 +335,22 @@ func conversationUpgradeHint(command *cobra.Command, cause error) error {
 		return appendDaemonRestartUpgradeHint(cause)
 	}
 	return appendReadOnlyUpgradeHint(command.Context(), cfg, cause)
+}
+
+func newConversationImageCommand() *cobra.Command {
+	return &cobra.Command{
+		Use: "image SHA256", Short: "Write a stored image to standard output", Args: cobra.ExactArgs(1), SilenceUsage: true,
+		RunE: func(command *cobra.Command, args []string) error {
+			cfg, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+			body, _, err := db.ReadConversationImage(command.Context(), filepath.Join(cfg.DataDir, "assets"), args[0])
+			if err != nil {
+				return fmt.Errorf("reading image: %w", err)
+			}
+			_, err = command.OutOrStdout().Write(body)
+			return err
+		},
+	}
 }

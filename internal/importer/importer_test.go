@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -2690,4 +2691,132 @@ func TestChatGPTSyncDoesNotRestoreRecapOverFreshAnswer(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestImportChatGPTKeepToDropPromptImageReimport(t *testing.T) {
+	for _, grow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("grow=%t", grow), func(t *testing.T) {
+			d := testDB(t)
+			d.SetToolResultImages(config.ToolResultImagesKeep)
+			dir := t.TempDir()
+			assetsDir := filepath.Join(t.TempDir(), "assets")
+			path := filepath.Join(dir, "conversations-000.json")
+			withImage := func(conv string) string {
+				return strings.Replace(conv, `"content":{"content_type":"text","parts":["Hello"]}`, `"content":{"content_type":"multimodal_text","parts":["Hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_0000000000000000000000000000abcd"}]}`, 1)
+			}
+			require.NoError(t, os.WriteFile(path, []byte(withImage(testChatGPTConv)), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "file_0000000000000000000000000000abcd.dat"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+			stats, err := ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, stats.Imported)
+			before, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+			require.NoError(t, err)
+			require.Len(t, before, 1)
+			require.Contains(t, before[0].Content, "asset://")
+			d.SetToolResultImages(config.ToolResultImagesDrop)
+			if grow {
+				require.NoError(t, os.WriteFile(path, []byte(withImage(testChatGPTConvWithAppend())), 0o644))
+			}
+			stats, err = ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+			require.NoError(t, err)
+			require.Empty(t, stats.Refusals)
+			if grow {
+				assert.Equal(t, 1, stats.Updated)
+			} else {
+				assert.Equal(t, 1, stats.Skipped)
+			}
+			after, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+			require.NoError(t, err)
+			if grow {
+				require.Len(t, after, 2)
+				assert.Contains(t, after[1].Content, "A newly appended answer")
+			} else {
+				require.Len(t, after, 1)
+			}
+			assert.Equal(t, before[0], after[0])
+		})
+	}
+}
+
+func TestImportChatGPTDropPromptImageOnReimport(t *testing.T) {
+	d := testDB(t)
+	d.SetToolResultImages(config.ToolResultImagesDrop)
+	dir := t.TempDir()
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	conv := strings.Replace(testChatGPTConv,
+		`"content":{"content_type":"text","parts":["Hello"]}`,
+		`"content":{"content_type":"multimodal_text","parts":["Hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_0000000000000000000000000000abcd"}]}`,
+		1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file_0000000000000000000000000000abcd.dat"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+	for i := range 2 {
+		stats, err := ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+		require.NoError(t, err)
+		assert.Zero(t, stats.Errors)
+		if i == 0 {
+			assert.Equal(t, 1, stats.Imported)
+		} else {
+			assert.Equal(t, 1, stats.Skipped)
+		}
+		messages, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+		require.NoError(t, err)
+		require.Len(t, messages, 1)
+		assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
+		assert.NoDirExists(t, assetsDir)
+	}
+}
+
+func TestImportChatGPTDropPromptImageAlreadyStored(t *testing.T) {
+	d := testDB(t)
+	d.SetToolResultImages(config.ToolResultImagesDrop)
+	dir := t.TempDir()
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	conv := strings.Replace(testChatGPTConv,
+		`"content":{"content_type":"text","parts":["Hello"]}`,
+		`"content":{"content_type":"multimodal_text","parts":["Hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_0000000000000000000000000000abcd"}]}`,
+		1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o644))
+	source := filepath.Join(dir, "file_0000000000000000000000000000abcd.dat")
+	require.NoError(t, os.WriteFile(source, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644))
+	ref, err := assets.CopyAsset(source, assetsDir)
+	require.NoError(t, err)
+
+	stats, err := ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	messages, err := d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Contains(t, messages[0].Content, "Hello")
+	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
+	assert.NotContains(t, messages[0].Content, ref)
+	assert.FileExists(t, filepath.Join(assetsDir, strings.TrimPrefix(ref, "asset://")))
+}
+
+func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
+	d := testDB(t)
+	d.SetToolResultImages(config.ToolResultImagesDrop)
+	dir := t.TempDir()
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	conv := `[{"id":"images","conversation_id":"images","current_node":"tool","mapping":{
+ "user":{"id":"user","parent":null,"children":["assistant"],"message":{"id":"u","author":{"role":"user"},"content":{"content_type":"multimodal_text","parts":[{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_user"}]}}},
+ "assistant":{"id":"assistant","parent":"user","children":["tool"],"message":{"id":"a","author":{"role":"assistant"},"content":{"content_type":"multimodal_text","parts":[{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_assistant"}]}}},
+ "tool":{"id":"tool","parent":"assistant","children":[],"message":{"id":"t","author":{"role":"tool","name":"dalle"},"content":{"content_type":"multimodal_text","parts":[{"content_type":"image_asset_pointer","asset_pointer":"sediment://file_tool"}]}}}
+ }}]`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o644))
+	for i, name := range []string{"user", "assistant", "tool"} {
+		data := append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), byte(i))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "file_"+name+".dat"), data, 0o644))
+	}
+	stats, err := ImportChatGPT(t.Context(), d, dir, assetsDir, nil)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Errors)
+	entries, err := os.ReadDir(assetsDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 2)
+	messages, err := d.GetAllMessages(t.Context(), "chatgpt:images")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
+	assert.Equal(t, 2, strings.Count(messages[1].Content, "asset://"))
 }

@@ -46,6 +46,12 @@ func (c *Config) validateSections() error {
 		validate func() error
 	}{
 		{ScopeLocal, "cursor_max_transcript_mb", c.applyCursorMaxTranscriptMB},
+		{ScopeLocal, "assets_max_mb", func() error {
+			if c.AssetsMaxMB < 0 || int64(c.AssetsMaxMB) > (1<<63-1)/(1<<20) {
+				return fmt.Errorf("invalid assets_max_mb: %d", c.AssetsMaxMB)
+			}
+			return nil
+		}},
 		{ScopeServer, "proxy", func() error { return normalizeProxyConfig(&c.Proxy) }},
 		// The public URL joins the allowed origins, so one bad value is one warning.
 		{ScopeServer, "public_url/public_origins", c.resolvePublicConfig},

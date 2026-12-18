@@ -508,7 +508,7 @@ describe("ToolImageCleanup", () => {
     expect(dialog?.textContent).toContain("alpha");
     expect(dialog?.textContent).toContain("2025-01-10");
     expect(dialog?.textContent).toContain("keeps its size until you compact it");
-    expect(dialog?.textContent).toMatch(/moved.*files.*remain/i);
+    expect(dialog?.textContent).toContain("Unused image files are deleted");
 
     unmount(component);
     vi.useRealTimers();

@@ -26808,6 +26808,9 @@ type GetAPIV1SearchQuery struct {
 	// DateTo Filter sessions active on or before this date
 	DateTo *runtime.Date `json:"date_to,omitempty"`
 
+	// Timezone IANA timezone for calendar-date filters; defaults to UTC
+	Timezone *string `json:"timezone,omitempty"`
+
 	// Q Search query
 	Q string `json:"q" validate:"required"`
 

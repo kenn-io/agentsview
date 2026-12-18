@@ -78,6 +78,7 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 		if err != nil {
 			return err
 		}
+		c.Messages = db.PublishUserImages(c.Messages, "")
 		if slices.Contains(parsed.Outcome.ExcludedSessionIDs, c.Session.ID) {
 			continue
 		}

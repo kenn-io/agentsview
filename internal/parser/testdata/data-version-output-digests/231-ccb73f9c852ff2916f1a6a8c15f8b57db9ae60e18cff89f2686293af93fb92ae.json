@@ -1,0 +1,12 @@
+{
+  "version": 231,
+  "digest": "ccb73f9c852ff2916f1a6a8c15f8b57db9ae60e18cff89f2686293af93fb92ae",
+  "providers": {
+    "claude": {
+      "project/edcdb046-2ad0-4c69-8c2b-3b26490991ec.jsonl": "9f9a6b455ce2fa8efb201f4c46983937ffbf2c67e2b4ccf9b41211902a663aef"
+    },
+    "codex": {
+      "2026/01/07/rollout-2026-01-07T12-00-00-841ab5e1-c64b-4578-ae82-f15620d2a60c.jsonl": "5c94e553cc38e7ef1b798d20ffb709a9abbab880fdbf08a63917fa23aaaf54f2"
+    }
+  }
+}

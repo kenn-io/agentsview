@@ -2,22 +2,33 @@
 <!-- ABOUTME: Each preview opens the image at full size in a dialog. -->
 <script lang="ts">
   import { onDestroy } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { Modal } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { assetImageSource, loadAssetImages } from "../../utils/markdown.js";
+  import { IMAGE_UNAVAILABLE } from "../../utils/messages.js";
   import { ui } from "../../stores/ui.svelte.js";
 
   interface Props {
     /** Inline data URIs or asset:// references, in result order. */
     sources: string[];
-    alt: string;
+    alt?: string;
   }
 
-  let { sources, alt }: Props = $props();
+  let { sources, alt = "" }: Props = $props();
   let openIndex: number | null = $state(null);
   // Offloaded images arrive as asset:// references, which only the loader can fetch.
   let imageSources = $derived(sources.map(assetImageSource));
   let openSource = $derived(openIndex === null ? null : (imageSources[openIndex] ?? null));
+  const missingSources = new SvelteSet<string>();
+
+  function watchMissing(src: string) {
+    return (image: HTMLImageElement) => {
+      const markMissing = () => missingSources.add(src);
+      image.addEventListener("assetmissing", markMissing);
+      return () => image.removeEventListener("assetmissing", markMissing);
+    };
+  }
 
   // The app-wide modal slot lets Escape close this dialog without also
   // leaving the session, and pauses transcript shortcuts while it is open.
@@ -46,24 +57,28 @@
 
 <div class="tool-images" use:loadAssetImages={imageSources.join("\n")}>
   {#each imageSources as src, index (index)}
-    <button
-      type="button"
-      class="tool-image"
-      aria-label={m.tool_block_image_open()}
-      title={m.tool_block_image_open()}
-      onclick={(event) => {
-        event.stopPropagation();
-        openIndex = index;
-        ui.activeModal = "toolImage";
-      }}
-    >
-      <img {src} {alt} loading="lazy" decoding="async" />
-    </button>
+    {#if missingSources.has(src)}
+      <div class="image-unavailable">{IMAGE_UNAVAILABLE}</div>
+    {:else}
+      <button
+        type="button"
+        class="tool-image"
+        aria-label={m.tool_block_image_open()}
+        title={m.tool_block_image_open()}
+        onclick={(event) => {
+          event.stopPropagation();
+          openIndex = index;
+          ui.activeModal = "toolImage";
+        }}
+      >
+        <img {src} {alt} loading="lazy" decoding="async" {@attach watchMissing(src)} />
+      </button>
+    {/if}
   {/each}
 </div>
 {#if openSource !== null}
   <div {@attach attachToBody}>
-    <Modal ariaLabel={alt} closable={false} maxWidth="calc(100vw - 32px)" onclose={close}>
+    <Modal ariaLabel={alt || m.tool_block_image_open()} closable={false} maxWidth="calc(100vw - 32px)" onclose={close}>
       <button
         type="button"
         class="tool-image-full"
@@ -84,6 +99,11 @@
     gap: 8px;
     padding: 8px 14px 10px;
     border-top: 1px solid var(--border-muted);
+  }
+  .image-unavailable {
+    flex-basis: 100%;
+    font-size: 13px;
+    color: var(--text-muted);
   }
   .tool-image {
     display: block;

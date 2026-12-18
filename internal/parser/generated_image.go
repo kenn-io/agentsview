@@ -21,17 +21,8 @@ const generatedImageCallName = "image_generation"
 // the session viewer read. It reports false unless the payload is strict
 // base64 of a PNG, JPEG, WebP, or GIF image.
 func generatedImageResult(payload string) (string, bool) {
-	decoder := base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(payload))
-	head := make([]byte, 512)
-	n, err := io.ReadFull(decoder, head)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return "", false
-	}
-	mediaType := http.DetectContentType(head[:n])
-	if _, ok := assets.ExtForMediaType(mediaType); !ok {
-		return "", false
-	}
-	if _, err := io.Copy(io.Discard, decoder); err != nil {
+	mediaType, ok := decodePassiveImage(payload, io.Discard)
+	if !ok {
 		return "", false
 	}
 	block, err := json.Marshal([]map[string]string{{
@@ -42,6 +33,28 @@ func generatedImageResult(payload string) (string, bool) {
 		return "", false
 	}
 	return string(block), true
+}
+
+// decodePassiveImage validates the entire payload and checks the format from
+// its bytes. Generated images only need validation; prompt images keep bytes.
+func decodePassiveImage(payload string, dst io.Writer) (string, bool) {
+	decoder := base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(payload))
+	head := make([]byte, 512)
+	n, err := io.ReadFull(decoder, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", false
+	}
+	mediaType := http.DetectContentType(head[:n])
+	if _, ok := assets.ExtForMediaType(mediaType); !ok {
+		return "", false
+	}
+	if _, err := dst.Write(head[:n]); err != nil {
+		return "", false
+	}
+	if _, err := io.Copy(dst, decoder); err != nil {
+		return "", false
+	}
+	return mediaType, true
 }
 
 // jsonWithoutField returns a JSON object without one top-level field, so a

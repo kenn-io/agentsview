@@ -2228,6 +2228,47 @@ func TestSearchContent_ListSessionMessages(t *testing.T) {
 	assert.Equal(t, "reply", oneShot.Matches[1].Snippet)
 }
 
+func TestSearchContent_ListSessionToolFilters(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "tools", "project-a", func(s *db.Session) {
+		s.MessageCount = 3
+		s.UserMessageCount = 1
+		s.EndedAt = new("2024-06-15T11:59:00Z")
+	})
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		dbtest.UserMsg("tools", 0, "build it"),
+		{
+			SessionID: "tools", Ordinal: 1, Role: "assistant", Content: "running", ContentLength: len("running"), HasToolUse: true,
+			ToolCalls: []db.ToolCall{
+				{
+					ToolName: "Bash", Category: "Bash", ToolUseID: "bash", InputJSON: `{"command":"make"}`,
+					ResultEvents: []db.ToolResultEvent{{ToolUseID: "bash", Source: "stdout", Status: "errored", Content: "make: no rule"}},
+				},
+				{ToolName: "Read", Category: "Read", ToolUseID: "read", InputJSON: `{"file_path":"go.mod"}`, ResultContent: "module demo"},
+			},
+		},
+		dbtest.AsstMsg("tools", 2, "the build failed"),
+	}))
+
+	_, failed, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "tools", Failed: true})
+	require.NoError(t, err)
+	require.Len(t, failed.Matches, 1)
+	assert.Equal(t, "tool_result", failed.Matches[0].Location)
+	assert.Equal(t, 1, failed.Matches[0].Ordinal)
+	assert.Equal(t, "make: no rule", failed.Matches[0].Snippet)
+
+	_, read, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "tools", Tool: "Read"})
+	require.NoError(t, err)
+	got := make([]string, 0, len(read.Matches))
+	for _, m := range read.Matches {
+		got = append(got, m.Location+": "+m.Snippet)
+	}
+	assert.ElementsMatch(t, []string{
+		`tool_input: {"file_path":"go.mod"}`,
+		"tool_result: module demo",
+	}, got)
+}
+
 func TestSearchContent_RejectedBeforeService(t *testing.T) {
 	for _, tc := range []struct {
 		name string

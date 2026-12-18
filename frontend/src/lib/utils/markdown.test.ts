@@ -1115,6 +1115,37 @@ describe("renderMarkdown", () => {
       }
     });
 
+    it("replaces a deleted asset image with the unavailable text", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 404 })));
+      const root = parseHTML(renderMarkdown("![Image](asset://gone.png)"));
+      const image = root.querySelector("img")!;
+      const missing = vi.fn();
+      image.addEventListener("assetmissing", missing);
+      const handle = loadAssetImages(root);
+
+      await vi.waitFor(() => expect(missing).toHaveBeenCalledTimes(1));
+
+      expect(image.hasAttribute("src")).toBe(false);
+      expect(image.alt).toBe("[image unavailable]");
+      handle.destroy();
+    });
+
+    it("retries an asset image after an error other than not found", async () => {
+      const fetchMock = vi.fn().mockRejectedValue(new TypeError("offline"));
+      vi.stubGlobal("fetch", fetchMock);
+      const root = parseHTML(renderMarkdown("![Image](asset://abc.png)"));
+      const image = root.querySelector("img")!;
+      const handle = loadAssetImages(root);
+
+      await vi.waitFor(() => expect(image.dataset.agentsviewAsset).toBeUndefined());
+      handle.update();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+      expect(image.hasAttribute("src")).toBe(true);
+      expect(image.alt).toBe("Image");
+      handle.destroy();
+    });
+
     it("returns empty string for empty input", () => {
       expect(renderMarkdown("")).toBe("");
     });

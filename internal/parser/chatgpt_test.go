@@ -588,7 +588,7 @@ func TestAssembleContent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := assembleContent(tt.c, nil, false, nil)
+			got, _ := assembleContent(tt.c, nil, false, false, nil)
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -614,7 +614,7 @@ func TestAssembleContent_ImageAsset(t *testing.T) {
 		copyRef: "asset://abc123.png",
 	}
 
-	got, _ := assembleContent(c, resolver, false, nil)
+	got, _ := assembleContent(c, resolver, false, false, nil)
 	assert.Contains(t, got, "Here is an image:")
 	assert.Contains(t, got, "![image](asset://abc123.png)")
 }
@@ -631,7 +631,7 @@ func TestAssembleContent_ImageAsset_NilResolver(t *testing.T) {
 		},
 	}
 
-	got, _ := assembleContent(c, nil, false, nil)
+	got, _ := assembleContent(c, nil, false, false, nil)
 	assert.Equal(t, "[image unavailable]", got)
 }
 
@@ -767,7 +767,7 @@ func (m *mockAssetResolver) Resolve(
 	return p, ok
 }
 
-func (m *mockAssetResolver) Copy(string) (string, error) {
+func (m *mockAssetResolver) Copy(string, bool) (string, error) {
 	return m.copyRef, nil
 }
 

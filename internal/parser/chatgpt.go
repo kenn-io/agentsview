@@ -17,7 +17,7 @@ import (
 // AssetResolver resolves and copies image assets from exports.
 type AssetResolver interface {
 	Resolve(pointer string) (path string, ok bool)
-	Copy(srcPath string) (assetRef string, err error)
+	Copy(srcPath string, userMessage bool) (assetRef string, err error)
 }
 
 type chatGPTConversation struct {
@@ -285,7 +285,7 @@ func buildChatGPTMessages(
 		}
 		msg := node.Message
 		role := msg.Author.Role
-		content, prior := assembleContent(msg.Content, assets, role == "assistant", msg.Metadata.ContentReferences)
+		content, prior := assembleContent(msg.Content, assets, role == "assistant", role == "user", msg.Metadata.ContentReferences)
 
 		if msg.Metadata.ModelSlug != "" {
 			lastModel = msg.Metadata.ModelSlug
@@ -429,11 +429,12 @@ func assembleContent(
 	c chatGPTContent,
 	assets AssetResolver,
 	markup bool,
+	userMessage bool,
 	refs []jsontext.Value,
 ) (content, prior string) {
 	switch c.ContentType {
 	case "text", "multimodal_text":
-		return assembleTextParts(c.Parts, assets, markup, refs)
+		return assembleTextParts(c.Parts, assets, markup, userMessage, refs)
 
 	case "code":
 		return "```" + c.Language + "\n" + c.Text + "\n```", ""
@@ -478,6 +479,7 @@ func assembleTextParts(
 	parts []jsontext.Value,
 	assets AssetResolver,
 	markup bool,
+	userMessage bool,
 	refs []jsontext.Value,
 ) (content, prior string) {
 	var out, before, run []string
@@ -515,7 +517,7 @@ func assembleTextParts(
 
 		if obj.ContentType == "image_asset_pointer" {
 			flush()
-			image := resolveImageAsset(obj.AssetPointer, assets)
+			image := resolveImageAsset(obj.AssetPointer, assets, userMessage)
 			before = append(before, image)
 			if markup {
 				out = append(out, image)
@@ -556,6 +558,7 @@ const ImageUnavailable = "[image unavailable]"
 func resolveImageAsset(
 	pointer string,
 	assets AssetResolver,
+	userMessage bool,
 ) string {
 	if assets == nil {
 		return ImageUnavailable
@@ -566,7 +569,7 @@ func resolveImageAsset(
 		return ImageUnavailable
 	}
 
-	ref, err := assets.Copy(srcPath)
+	ref, err := assets.Copy(srcPath, userMessage)
 	if err != nil {
 		return ImageUnavailable
 	}

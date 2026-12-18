@@ -977,3 +977,19 @@ func TestProjectSessionPushImagesFollowsLinksInsideAssets(t *testing.T) {
 	_, err = ProjectSessionPushImages(t.Context(), []Message{message}, dir, 1<<20)
 	require.Error(t, err, "a link leaving the asset directory is refused")
 }
+
+func TestProjectSessionPushImagesEvicted(t *testing.T) {
+	dir := t.TempDir()
+	ref, _, err := assets.Put(dir, "image/png", []byte{0, 1, 2})
+	require.NoError(t, err)
+	_, err = assets.EvictOldest(t.Context(), dir, 1, nil)
+	require.NoError(t, err)
+	block := fmt.Sprintf(`[{"type":"agentsview_image","version":1,"image_ref":%q,"media_type":"image/png","byte_size":3,"text":"image"}]`, ref)
+	message := Message{Role: "user", Content: "question ![image](" + ref + ") end", ToolCalls: []ToolCall{{ResultContent: block}}}
+	out, err := ProjectSessionPushImages(t.Context(), []Message{message}, dir, 1<<20)
+	require.NoError(t, err)
+	assert.Contains(t, out[0].Content, "[image unavailable]")
+	assert.Contains(t, out[0].Content, "question")
+	assert.Contains(t, out[0].ToolCalls[0].ResultContent, "[image unavailable]")
+	assert.NotContains(t, out[0].ToolCalls[0].ResultContent, "image_ref")
+}

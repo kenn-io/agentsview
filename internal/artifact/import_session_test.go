@@ -146,7 +146,19 @@ func TestDowngradeImportedAssetReferencesKeepsInlineImages(t *testing.T) {
 		}},
 	}}}}
 
+	ref := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
+	const inline, prompt = "![image](data:image/gif;base64,R0lGODlh)", "Review this screenshot."
+	text := inline + "\n" + ref + "\n[image unavailable]\n\n" + prompt
+	messages = append(messages, db.Message{
+		Role: "user", Content: text, ContentLength: len(text), DialogueText: new(prompt),
+	})
+
 	downgradeImportedAssetReferences(messages)
+
+	want := inline + "\n[image unavailable]\n[image unavailable]\n\n" + prompt
+	assert.Equal(t, want, messages[1].Content)
+	assert.Equal(t, len(want), messages[1].ContentLength)
+	assert.Equal(t, new(prompt), messages[1].DialogueText)
 
 	call := messages[0].ToolCalls[0]
 	assert.Contains(t, call.ResultContent, "data:image/png;base64,AAEC")

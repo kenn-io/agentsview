@@ -246,3 +246,20 @@ func TestClickHouseHybridLongKeywordPreview(t *testing.T) {
 	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
 	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
 }
+
+func TestClickHousePromptImageSearch(t *testing.T) {
+	local, target := seedFixture(t)
+	dbtest.SeedDialogueSearch(t, local)
+	messages, err := local.GetAllMessages(t.Context(), "dialogue-search")
+	require.NoError(t, err)
+	messages[0].Content = "![image](asset://uniqueimagehash.png)\n\ntypedpromptword"
+	messages[0].DialogueText = new("typedpromptword")
+	require.NoError(t, local.ReplaceSessionMessages(t.Context(), "dialogue-search", messages))
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	dbtest.AssertPromptImageSearch(t, store, "dialogue-search")
+}

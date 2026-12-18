@@ -888,6 +888,9 @@ func (b *httpBackend) Search(
 		}
 		q.DateTo = &runtime.Date{Time: parsedDateTo}
 	}
+	if req.Timezone != "" {
+		q.Timezone = new(req.Timezone)
+	}
 	if req.Sort != "" {
 		q.Sort = new(apiclient.GetAPIV1SearchQuerySort(req.Sort))
 	}

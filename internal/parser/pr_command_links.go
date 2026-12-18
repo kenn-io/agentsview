@@ -2,12 +2,16 @@ package parser
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/spf13/pflag"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -83,34 +87,101 @@ func quotedValue(word *syntax.Word) bool {
 	return true
 }
 
-// gh flags differ by subcommand, including short flags that take a value in
-// one command and are boolean in another. Unknown flags are ambiguous.
-func prCommandFlag(command, flag string) (takesValue, ok bool) {
-	flags := map[string][2]string{
-		"view":          {"-q --jq --json -t --template", "-c --comments -w --web"},
-		"checkout":      {"-b --branch --worktree", "--detach -f --force --recurse-submodules"},
-		"edit":          {"--add-assignee --add-label --add-project --add-reviewer --attach -B --base -b --body -F --body-file -m --milestone --remove-assignee --remove-label --remove-project --remove-reviewer -t --title", "--remove-milestone"},
-		"diff":          {"--color -e --exclude", "--allow-escape-sequences --name-only --patch -w --web"},
-		"checks":        {"-i --interval -q --jq --json -t --template", "--fail-fast --required --watch -w --web"},
-		"comment":       {"--attach -b --body -F --body-file", "--create-if-none --delete-last --edit-last -e --editor -w --web --yes"},
-		"review":        {"-b --body -F --body-file", "-a --approve -c --comment -r --request-changes"},
-		"ready":         {"", "--undo"},
-		"merge":         {"-A --author-email -b --body -F --body-file --match-head-commit -t --subject", "--admin --auto -d --delete-branch --disable-auto -m --merge -r --rebase -s --squash"},
-		"close":         {"-c --comment", "-d --delete-branch"},
-		"reopen":        {"-c --comment", ""},
-		"update-branch": {"", "--rebase"},
-		"lock":          {"-r --reason", ""},
-		"unlock":        {"", ""},
-		"revert":        {"-b --body -F --body-file -t --title", "-d --draft"},
-	}
-	for kind, list := range flags[command] {
-		for name := range strings.FieldsSeq(list) {
-			if flag == name {
-				return kind == 0, true
-			}
+// Mirror flag names, shorthands and argument counts from GitHub CLI. Only
+// the repository and selector matter here, so other values stay opaque.
+// See the NewCmd* constructors registered by
+// https://github.com/cli/cli/blob/v2.106.0/pkg/cmd/pr/pr.go
+// and the shared flags in pkg/cmdutil/{repo_override,json_flags}.go.
+func prCommandFlags(command string, repo *string) *pflag.FlagSet {
+	fs := pflag.NewFlagSet(command, pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVarP(repo, "repo", "R", "", "")
+	switch command {
+	case "view", "checks":
+		fs.String("json", "", "")
+		fs.StringP("jq", "q", "", "")
+		fs.StringP("template", "t", "", "")
+		fs.BoolP("web", "w", false, "")
+		if command == "view" {
+			fs.BoolP("comments", "c", false, "")
+		} else {
+			fs.StringP("interval", "i", "", "")
+			fs.Bool("fail-fast", false, "")
+			fs.Bool("required", false, "")
+			fs.Bool("watch", false, "")
 		}
+	case "checkout", "co":
+		fs.StringP("branch", "b", "", "")
+		fs.String("worktree", "", "")
+		fs.Bool("detach", false, "")
+		fs.BoolP("force", "f", false, "")
+		fs.Bool("recurse-submodules", false, "")
+	case "edit":
+		fs.StringP("base", "B", "", "")
+		fs.StringP("milestone", "m", "", "")
+		fs.Bool("remove-milestone", false, "")
+		for _, field := range []string{"assignee", "label", "project", "reviewer"} {
+			fs.String("add-"+field, "", "")
+			fs.String("remove-"+field, "", "")
+		}
+	case "diff":
+		fs.String("color", "", "")
+		fs.StringP("exclude", "e", "", "")
+		fs.Bool("allow-escape-sequences", false, "")
+		fs.Bool("name-only", false, "")
+		fs.Bool("patch", false, "")
+		fs.BoolP("web", "w", false, "")
+	case "comment":
+		fs.Bool("create-if-none", false, "")
+		fs.Bool("delete-last", false, "")
+		fs.Bool("edit-last", false, "")
+		fs.BoolP("editor", "e", false, "")
+		fs.BoolP("web", "w", false, "")
+		fs.Bool("yes", false, "")
+	case "review":
+		fs.BoolP("approve", "a", false, "")
+		fs.BoolP("comment", "c", false, "")
+		fs.BoolP("request-changes", "r", false, "")
+	case "ready":
+		fs.Bool("undo", false, "")
+	case "merge":
+		fs.StringP("author-email", "A", "", "")
+		fs.String("match-head-commit", "", "")
+		fs.StringP("subject", "t", "", "")
+		fs.Bool("admin", false, "")
+		fs.Bool("auto", false, "")
+		fs.BoolP("delete-branch", "d", false, "")
+		fs.Bool("disable-auto", false, "")
+		fs.BoolP("merge", "m", false, "")
+		fs.BoolP("rebase", "r", false, "")
+		fs.BoolP("squash", "s", false, "")
+	case "close", "reopen":
+		fs.StringP("comment", "c", "", "")
+		if command == "close" {
+			fs.BoolP("delete-branch", "d", false, "")
+		}
+	case "update-branch":
+		fs.Bool("rebase", false, "")
+	case "lock": // pkg/cmd/issue/lock/lock.go
+		fs.StringP("reason", "r", "", "")
+	case "unlock":
+	case "revert":
+		fs.BoolP("draft", "d", false, "")
+	default:
+		return nil
 	}
-	return false, false
+	switch command {
+	case "edit", "comment", "review", "merge", "revert":
+		fs.StringP("body", "b", "", "")
+		fs.StringP("body-file", "F", "", "")
+	}
+	if command == "edit" || command == "comment" {
+		fs.String("attach", "", "") // internal/attachments/flags.go
+	}
+	if command == "edit" || command == "revert" {
+		fs.StringP("title", "t", "", "")
+	}
+	return fs
 }
 
 // unwrapPRCommand removes execution wrappers whose arguments have fixed roles.
@@ -288,83 +359,8 @@ func analyzePRCommand(ctx context.Context, command string, hostUnknown bool, dep
 			links = append(links, found)
 			continue
 		}
-		args = ghPRArgs(args)
-		if args == nil {
-			continue
-		}
-		words, literal := shellWords(args)
-		if len(words) < 4 || !literal[0] || !literal[1] || !literal[2] || words[0] != "gh" || words[1] != "pr" {
-			continue
-		}
-		if words[2] == "co" {
-			words[2] = "checkout"
-		}
-		switch words[2] {
-		case "view", "checkout", "edit", "diff", "checks", "comment", "review", "ready", "merge", "close", "reopen", "update-branch", "lock", "unlock", "revert":
-		default:
-			continue
-		}
-		selector, repo := "", ""
-		specified, invalid := false, false
-		for i := 3; i < len(words); i++ {
-			if !literal[i] {
-				// An attached, quoted value cannot add shell arguments.
-				if len(args[i].Parts) > 1 && quotedValue(args[i]) {
-					if prefix, ok := args[i].Parts[0].(*syntax.Lit); ok {
-						flag, _, attached := strings.Cut(prefix.Value, "=")
-						takesValue, known := prCommandFlag(words[2], flag)
-						if attached && known && takesValue {
-							continue
-						}
-					}
-				}
-				invalid = true
-				continue
-			}
-			word := words[i]
-			switch {
-			case word == "-R" || word == "--repo":
-				specified = true
-				if i+1 >= len(words) || !literal[i+1] {
-					invalid = true
-					continue
-				}
-				i++
-				repo = words[i]
-			case strings.HasPrefix(word, "--repo="):
-				specified = true
-				repo = strings.TrimPrefix(word, "--repo=")
-			case strings.HasPrefix(word, "-R") && len(word) > 2:
-				specified = true
-				repo = strings.TrimPrefix(word[2:], "=")
-			case strings.HasPrefix(word, "-"):
-				flag, _, attached := strings.Cut(word, "=")
-				if !strings.HasPrefix(flag, "--") && len(flag) > 2 {
-					flag, attached = flag[:2], true
-				}
-				takesValue, ok := prCommandFlag(words[2], flag)
-				if !ok && selector != "" {
-					// An unknown option may consume a later repository flag.
-					for j := i + 1; j < len(words); j++ {
-						if !literal[j] || words[j] == "--repo" || strings.HasPrefix(words[j], "--repo=") || strings.HasPrefix(words[j], "-R") {
-							invalid = true
-						}
-					}
-					i = len(words)
-				} else if !ok || (attached && !takesValue) {
-					invalid = true
-				} else if takesValue && !attached {
-					if i+1 >= len(words) || (!literal[i+1] && !quotedValue(args[i+1])) {
-						invalid = true
-					} else {
-						i++
-					}
-				}
-			case selector == "":
-				selector = word
-			}
-		}
-		if invalid {
+		selector, repo := prCommandTarget(ghPRArgs(args))
+		if selector == "" {
 			continue
 		}
 		if strings.HasPrefix(selector, "https://") || strings.HasPrefix(selector, "http://") {
@@ -379,7 +375,7 @@ func analyzePRCommand(ctx context.Context, command string, hostUnknown bool, dep
 		if err != nil || number <= 0 {
 			continue
 		}
-		if !specified {
+		if repo == "" {
 			continue
 		}
 		explicitHost, repo, valid := splitPRRepository(repo)
@@ -398,6 +394,83 @@ func analyzePRCommand(ctx context.Context, command string, hostUnknown bool, dep
 		}
 	}
 	return CombinePRLinks(links...), nil
+}
+
+// Parse literal runs together. At a shell expansion, pflag tells us whether
+// the preceding flag requires a value. Only a single quoted argument is safe.
+func prCommandTarget(args []*syntax.Word) (selector, repo string) {
+	if len(args) < 4 {
+		return "", ""
+	}
+	command, _ := shellLiteral(args[2].Parts)
+	fs := prCommandFlags(command, &repo)
+	if fs == nil {
+		return "", ""
+	}
+	args = args[3:]
+	words, literal := shellWords(args)
+	start := 0
+	for i := 0; i <= len(words); i++ {
+		if i < len(words) && literal[i] {
+			continue
+		}
+		err := fs.Parse(words[start:i])
+		if selector == "" {
+			selector = fs.Arg(0)
+		}
+		if i == len(words) {
+			if err == nil || selector != "" && safeUnknownFlag(fs, err, words[start:i]) {
+				return selector, repo
+			}
+			return "", ""
+		}
+		if fs.ArgsLenAtDash() >= 0 || !quotedValue(args[i]) {
+			return "", ""
+		}
+		if err != nil {
+			missing, ok := errors.AsType[*pflag.ValueRequiredError](err)
+			if !ok || missing.GetFlag().Name == "repo" {
+				return "", ""
+			}
+		} else if !attachedValueFlag(fs, args[i]) {
+			return "", ""
+		}
+		start = i + 1
+	}
+	return "", ""
+}
+
+// Parse the literal prefix alone. If the expansion is empty, -ab"$BODY"
+// could consume the next word, while -ab="$BODY" still has a value.
+func attachedValueFlag(fs *pflag.FlagSet, word *syntax.Word) bool {
+	prefix, ok := word.Parts[0].(*syntax.Lit)
+	if !ok {
+		return false
+	}
+	attached := false
+	err := fs.ParseAll([]string{prefix.Value}, func(flag *pflag.Flag, _ string) error {
+		attached = flag.NoOptDefVal == "" && flag.Name != "repo"
+		return nil
+	})
+	return err == nil && attached
+}
+
+// A future flag after the selector is safe only if pflag got past every
+// possible repository override. Reparse through the last candidate without
+// setting flags again. A missing value at that cut is expected for -R repo.
+func safeUnknownFlag(fs *pflag.FlagSet, err error, words []string) bool {
+	if _, unknown := errors.AsType[*pflag.NotExistError](err); !unknown {
+		return false
+	}
+	for i, word := range slices.Backward(words) {
+		if word == "--repo" || strings.HasPrefix(word, "--repo=") ||
+			(strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--") && strings.ContainsRune(word, 'R')) {
+			err := fs.ParseAll(words[:i+1], func(*pflag.Flag, string) error { return nil })
+			_, missing := errors.AsType[*pflag.ValueRequiredError](err)
+			return err == nil || missing
+		}
+	}
+	return true
 }
 
 // splitPRRepository separates an explicit host from a -R repository and
