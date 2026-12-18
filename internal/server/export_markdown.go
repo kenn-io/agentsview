@@ -74,6 +74,13 @@ func (s *Server) loadExportSessionTree(
 	if err != nil {
 		return nil, err
 	}
+	// GetAllMessages returns owned data; compare before secrets are masked.
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			tc := &msgs[i].ToolCalls[j]
+			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
+		}
+	}
 	tree := &exportSessionTree{
 		Session:          sess,
 		Messages:         exportMessages(msgs, reveal),
