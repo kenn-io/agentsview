@@ -653,9 +653,10 @@ func toolCallParseDiffFingerprintTwin(msgs []db.Message) string {
 			skill := db.SanitizeUTF8(tc.SkillName)
 			sub := db.SanitizeUTF8(tc.SubagentSessionID)
 			fp := db.SanitizeUTF8(tc.FilePath)
+			start := db.SanitizeUTF8(tc.StartedAt)
 			sum := sha256.Sum256([]byte(db.SanitizeUTF8(tc.InputJSON)))
 			fmt.Fprintf(&b,
-				"%d|%d:%s|%d:%s|%d:%s|%x|%d:%s|%d:%s|%d|%d:%s;",
+				"%d|%d:%s|%d:%s|%d:%s|%x|%d:%s|%d:%s|%d|%d:%s|%d:%s;",
 				m.Ordinal,
 				len(toolName), toolName,
 				len(category), category,
@@ -665,6 +666,7 @@ func toolCallParseDiffFingerprintTwin(msgs []db.Message) string {
 				len(sub), sub,
 				tc.ResultContentLength,
 				len(fp), fp,
+				len(start), start,
 			)
 		}
 	}
@@ -1005,6 +1007,8 @@ func toolCallDiff(stored, parsed db.ToolCall) string {
 		return fmt.Sprintf(
 			"file_path %q -> %q", stored.FilePath, parsed.FilePath,
 		)
+	case db.SanitizeUTF8(stored.StartedAt) != db.SanitizeUTF8(parsed.StartedAt):
+		return fmt.Sprintf("started_at %q -> %q", stored.StartedAt, parsed.StartedAt)
 	default:
 		return ""
 	}

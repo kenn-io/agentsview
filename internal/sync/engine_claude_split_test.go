@@ -691,26 +691,29 @@ func TestModelSourceClaudeEmptyTailEverySplit(t *testing.T) {
 
 func TestClaudeIntervalReusedIDAppend(t *testing.T) {
 	t.Parallel()
-	env, dir := newClaudeSplitTestEnv(t, claudeSplitFactory(t), config.ArchiveContentFull)
+	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 	path := filepath.Join(dir, "proj", "interval.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	lines := claudeParallelToolShape.lines
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:3], "\n")+"\n"), 0o644))
-	env.engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
 	second := strings.ReplaceAll(lines[4], `"t2"`, `"t1"`)
 	second = strings.ReplaceAll(second, `"r1"`, `"a1"`)
 	second = strings.ReplaceAll(second, `"id":"m"`, `"id":"m2"`)
 	result := strings.ReplaceAll(lines[5], `"t2"`, `"t1"`)
 	appendClaudeSplitLines(t, path, second, result)
-	env.engine.SyncPaths([]string{path})
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
 	msgs := fetchMessages(t, env.db, "interval")
 	var calls []db.ToolCall
 	for _, m := range msgs {
 		calls = append(calls, m.ToolCalls...)
 	}
 	require.Len(t, calls, 2)
+	counter.full.Store(0)
 	appendClaudeSplitLines(t, path, `{"type":"progress","timestamp":"2024-01-01T10:00:05Z","parentToolUseID":"t1","data":{"type":"agent_progress","agentId":"child"}}`)
-	env.engine.SyncPaths([]string{path})
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	assert.Equal(t, int64(1), counter.full.Load(), "progress with a reused call ID requires a replacing full parse")
 }
 
 func TestClaudeSplitSuffixReusedIDFallsBack(t *testing.T) {

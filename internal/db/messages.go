@@ -3910,7 +3910,7 @@ func (db *DB) MessageFlagsFingerprint(ctx context.Context, sessionID string) (st
 // ToolCallParseDiffFingerprint returns an exact ordered fingerprint of a
 // session's parser-owned tool_call columns: tool_name, category,
 // tool_use_id, a SHA-256 over input_json, skill_name,
-// subagent_session_id, result_content_length, and file_path. The
+// subagent_session_id, result_content_length, file_path, and started_at. The
 // database-assigned id/message_id/session_id columns are excluded, and
 // result_content (the possibly blocked body) is represented only by its
 // length, mirroring the sizes-not-bodies rule the message content
@@ -3928,7 +3928,7 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 	rows, err := db.getReader().Query(ctx,
 		`SELECT m.ordinal, tc.tool_name, tc.category, tc.tool_use_id,
 			tc.input_json, tc.skill_name, tc.subagent_session_id,
-			tc.result_content_length, COALESCE(tc.file_path, '')
+			tc.result_content_length, COALESCE(tc.file_path, ''), COALESCE(tc.started_at, '')
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ?
@@ -3944,12 +3944,12 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 	for rows.Next() {
 		var ordinal int
 		var resultLen sql.NullInt64
-		var toolName, category, filePath string
+		var toolName, category, filePath, startedAt string
 		var toolUseID, inputJSON, skillName, subagentSessionID sql.NullString
 		if err := rows.Scan(
 			&ordinal, &toolName, &category, &toolUseID,
 			&inputJSON, &skillName, &subagentSessionID, &resultLen,
-			&filePath,
+			&filePath, &startedAt,
 		); err != nil {
 			return "", err
 		}
@@ -3959,9 +3959,10 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 		skill := SanitizeUTF8(skillName.String)
 		sub := SanitizeUTF8(subagentSessionID.String)
 		fp := SanitizeUTF8(filePath)
+		start := SanitizeUTF8(startedAt)
 		sum := sha256.Sum256([]byte(SanitizeUTF8(inputJSON.String)))
 		fmt.Fprintf(&b,
-			"%d|%d:%s|%d:%s|%d:%s|%x|%d:%s|%d:%s|%d|%d:%s;",
+			"%d|%d:%s|%d:%s|%d:%s|%x|%d:%s|%d:%s|%d|%d:%s|%d:%s;",
 			ordinal,
 			len(toolName), toolName,
 			len(category), category,
@@ -3971,6 +3972,7 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 			len(sub), sub,
 			int(resultLen.Int64),
 			len(fp), fp,
+			len(start), start,
 		)
 	}
 	return b.String(), rows.Err()

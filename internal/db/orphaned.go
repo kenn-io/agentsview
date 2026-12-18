@@ -2680,6 +2680,11 @@ func reconcileTranscriptRevisionsTx(
 		oldModelSource = "''"
 	}
 
+	oldStartedAt := "COALESCE(tc.started_at, '')"
+	if !oldDBHasColumn(ctx, tx, "tool_calls", "started_at") {
+		oldStartedAt = "''"
+	}
+
 	_, err := tx.ExecContext(ctx, fmt.Sprintf(`
 		UPDATE main.sessions AS current
 		SET transcript_revision = (
@@ -2721,14 +2726,14 @@ func reconcileTranscriptRevisionsTx(
 				AND NOT EXISTS (
 					SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 						tc.tool_use_id, tc.input_json, tc.skill_name,
-						tc.result_content, tc.subagent_session_id, tc.file_path
+						tc.result_content, tc.subagent_session_id, tc.file_path, COALESCE(tc.started_at, '')
 					FROM main.tool_calls tc
 					JOIN main.messages m ON m.id = tc.message_id
 					WHERE tc.session_id = current.id
 					EXCEPT
 					SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 						tc.tool_use_id, tc.input_json, tc.skill_name,
-						tc.result_content, tc.subagent_session_id, tc.file_path
+						tc.result_content, tc.subagent_session_id, tc.file_path, %s
 					FROM old_db.tool_calls tc
 					JOIN old_db.messages m ON m.id = tc.message_id
 					WHERE tc.session_id = current.id
@@ -2736,14 +2741,14 @@ func reconcileTranscriptRevisionsTx(
 				AND NOT EXISTS (
 					SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 						tc.tool_use_id, tc.input_json, tc.skill_name,
-						tc.result_content, tc.subagent_session_id, tc.file_path
+						tc.result_content, tc.subagent_session_id, tc.file_path, %s
 					FROM old_db.tool_calls tc
 					JOIN old_db.messages m ON m.id = tc.message_id
 					WHERE tc.session_id = current.id
 					EXCEPT
 					SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 						tc.tool_use_id, tc.input_json, tc.skill_name,
-						tc.result_content, tc.subagent_session_id, tc.file_path
+						tc.result_content, tc.subagent_session_id, tc.file_path, COALESCE(tc.started_at, '')
 					FROM main.tool_calls tc
 					JOIN main.messages m ON m.id = tc.message_id
 					WHERE tc.session_id = current.id
@@ -2778,7 +2783,7 @@ func reconcileTranscriptRevisionsTx(
 		)
 		WHERE EXISTS (
 			SELECT 1 FROM old_db.sessions AS old WHERE old.id = current.id
-		)`, oldReasoningEffort, oldModelSource, oldReasoningEffort, oldModelSource))
+		)`, oldReasoningEffort, oldModelSource, oldReasoningEffort, oldModelSource, oldStartedAt, oldStartedAt))
 	return err
 }
 
