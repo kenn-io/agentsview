@@ -211,6 +211,10 @@ func (s *Store) searchContentSubstringPG(
 			return db.ContentSearchPage{}, err
 		}
 		branches = append(branches, branch)
+		if f.Mode == "" || f.Mode == "substring" {
+			predicate := fmt.Sprintf("it.text ILIKE %s ESCAPE E'\\\\'", pb.add("%"+escapedPat+"%"))
+			branches = append(branches, pgPromptImageBranch(f, predicate, "snippet", ""))
+		}
 	}
 	if pgHasSource(f, "thinking") {
 		branch, err := pgThinkingBranch(f, escapedPat, pb)
@@ -603,6 +607,7 @@ func (s *Store) pgRegexCandidateRows(
 	var branches []string
 	if pgHasSource(f, "messages") {
 		branches = append(branches, pgMessagesCandidateBranch(f, lit, pb))
+		branches = append(branches, pgPromptImageBranch(f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking"))
 	}
 	if pgHasSource(f, "thinking") {
 		branches = append(branches, pgThinkingCandidateBranch(f, lit, pb))
@@ -995,4 +1000,14 @@ func pgWordMatches(
 			SELECT word_candidates.*, %s AS n
 			FROM word_candidates WHERE %s%s
 		)`, materialized, candidates, rawWhere, order, materialized, n, regex, window)
+}
+
+func pgPromptImageBranch(f db.ContentSearchFilter, predicate, body, extra string) string {
+	system := "TRUE"
+	if f.ExcludeSystem {
+		system = "m.is_system = FALSE AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
+	}
+	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal,m.timestamp AS ts,it.text AS %s,7 AS src,0::bigint AS row_id%s,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts
+ FROM image_text it JOIN messages m ON m.session_id=it.session_id AND m.ordinal=it.message_ordinal JOIN sessions s ON s.id=m.session_id JOIN scoped sc ON sc.id=m.session_id
+ WHERE it.source_kind='message' AND %s AND %s AND %s`, body, extra, predicate, system, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
 }

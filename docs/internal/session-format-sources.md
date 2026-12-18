@@ -2237,7 +2237,7 @@ fixtures retain this field; missing identities remain source-local.
   records standalone invocations on a hidden `skill_event` system carrier so
   they appear in skill analytics without copying skill bodies into visible
   transcript prose or distorting user-turn, timing, velocity, or tool-health
-  metrics. Data version 234 reparses available Copilot CLI sources in place.
+  metrics. Data version 235 reparses available Copilot CLI sources in place.
 
 - **Subagent usage:** Store rows identify the child by `agent_id`. Requests
   without a matching child and shutdown-only totals stay on the parent.

@@ -813,11 +813,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (231: separate Copilot CLI subagent transcripts and usage.)
 // (232: store images from user prompts.)
 // (233: capture T3 Code prompt screenshots.)
-// (234: extract Copilot CLI skill tool names and standalone skill.invoked /
+// (234: older builds cannot maintain prompt-image text.)
+// (235: extract Copilot CLI skill tool names and standalone skill.invoked /
 // skill.invoked_ref events; reparse Copilot CLI sources in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 234
+	dataVersion                         = 235
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -3093,6 +3094,7 @@ func legacySchemaColumnMigrations() []schemaColumnMigration {
 
 func schemaColumnMigrations() []schemaColumnMigration {
 	return []schemaColumnMigration{
+		{"image_text_occurrences", "message_id", "ALTER TABLE image_text_occurrences ADD COLUMN message_id INTEGER"},
 		{"commit_trailers", "origin", "ALTER TABLE commit_trailers ADD COLUMN origin TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_polled_at", "ALTER TABLE cursor_usage_events ADD COLUMN account_polled_at TEXT NOT NULL DEFAULT ''"},

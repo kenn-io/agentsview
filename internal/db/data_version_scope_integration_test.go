@@ -1694,10 +1694,10 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	source := filepath.Join(root, "session-state", "skills.jsonl")
-	// Pre-234 parser ignored skill.invoked* and left skill_name empty on skill
+	// Pre-235 parser ignored skill.invoked* and left skill_name empty on skill
 	// tool calls. Seed the archive with a transcript without the skill events
-	// first so stored ordinals match data version 233, pin the second identical
-	// prompt, then restore the full transcript and upgrade 233 -> 234 in place.
+	// first so stored ordinals match data version 234, pin the second identical
+	// prompt, then restore the full transcript and upgrade 234 -> 235 in place.
 	oldBody := strings.Join([]string{
 		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skills-up"}}`,
 		`{"type":"user.message","id":"e2","parentId":"e0","timestamp":"2026-12-02T10:00:08Z","data":{"content":"Continue"}}`,
@@ -1759,7 +1759,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	_, err = database.PinMessage(ctx, parent, secondContinue.ID, new("Pinned second prompt"))
 	require.NoError(t, err)
 
-	// Simulate an existing v233 archive whose source already contains fullBody
+	// Simulate an existing v234 archive whose source already contains fullBody
 	// while its stored fingerprint matches the source on disk.
 	dbtest.WriteTestFile(t, source, []byte(fullBody))
 	info, err := os.Stat(source)
@@ -1768,10 +1768,10 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = NULL`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET file_size = ?, file_mtime = ?, data_version = 233`, info.Size(), info.ModTime().UnixNano()); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET file_size = ?, file_mtime = ?, data_version = 234`, info.Size(), info.ModTime().UnixNano()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 233`)
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 234`)
 		return err
 	}))
 
@@ -1781,7 +1781,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.False(t, database.NeedsResync())
-	assert.Equal(t, 233, database.GetSessionDataVersion(ctx, parent))
+	assert.Equal(t, 234, database.GetSessionDataVersion(ctx, parent))
 
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)

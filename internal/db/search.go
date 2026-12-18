@@ -852,7 +852,7 @@ func (db *DB) searchAttempt(
 		 LEFT JOIN tool_result_events e ON e.id=o.event_id
 		 LEFT JOIN tool_calls tc ON tc.id=o.call_id
 		 LEFT JOIN messages cm ON cm.id=tc.message_id
-		 JOIN messages im ON im.session_id=o.session_id AND im.ordinal=COALESCE(e.tool_call_message_ordinal,cm.ordinal)`
+		 JOIN messages im ON im.session_id=o.session_id AND im.ordinal=COALESCE(e.tool_call_message_ordinal,cm.ordinal,(SELECT ordinal FROM messages WHERE id=o.message_id))`
 	imageVisibilitySQL := `im.is_system = 0 AND ` + SystemPrefixSQL("im.content", "im.role")
 	imageCandidateClause := ""
 	nameSource := "sessions s"
