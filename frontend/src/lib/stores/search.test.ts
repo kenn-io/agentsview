@@ -291,6 +291,7 @@ describe("SearchStore", () => {
         sort: "recency",
         date_from: "2026-07-01",
         date_to: "2026-07-07",
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         cursor: 30,
       },
       expect.objectContaining({ signal: expect.anything() }),
