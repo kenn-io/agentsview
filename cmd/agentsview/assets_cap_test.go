@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -38,23 +39,15 @@ func TestAssetsCapJob(t *testing.T) {
 		{SessionID: "cap", Ordinal: 0, Role: "user", Timestamp: "2020-01-01T00:00:00Z", Content: "![image](" + older + ")"},
 		{SessionID: "cap", Ordinal: 1, Role: "user", Timestamp: "2021-01-01T00:00:00Z", Content: "![image](" + newer + ")"},
 	}))
-	engine := &sync.Engine{}
-	release, err := engine.HoldExclusiveCtx(t.Context())
-	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	job := assetsCapJob(dir, 1, database, engine)
-	err = job.Run(ctx)
-	release()
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.False(t, assets.Evicted(assetDir, older))
-	require.False(t, assets.Evicted(assetDir, newer))
+	srv := server.New(config.Config{DataDir: dir}, database, nil)
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(t.Context())) })
+	job := assetsCapJob(dir, 1, database, srv)
 	require.NoError(t, job.Run(t.Context()))
 	require.True(t, assets.Evicted(assetDir, older))
 	require.False(t, assets.Evicted(assetDir, newer))
 	_, _, err = assets.Put(assetDir, "image/png", olderBody)
 	require.NoError(t, err)
-	require.NoError(t, assetsCapJob(dir, 1, database, nil).Run(t.Context()))
+	require.NoError(t, job.Run(t.Context()))
 	require.True(t, assets.Evicted(assetDir, older))
 	require.False(t, assets.Evicted(assetDir, newer))
 }
@@ -80,4 +73,31 @@ func TestAssetsCapDirectSyncAndPrePush(t *testing.T) {
 			require.True(t, assets.Evicted(dir, ref))
 		})
 	}
+}
+
+func TestAssetsCapJobSerializesWithoutSync(t *testing.T) {
+	dir := t.TempDir()
+	database, err := db.Open(t.Context(), filepath.Join(dir, "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	srv := server.New(config.Config{DataDir: dir}, database, nil)
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(t.Context())) })
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.SerializeArchiveWrite(t.Context(), func() error { close(started); <-release; return nil })
+	}()
+	<-started
+	jobDone := make(chan error, 1)
+	go func() { jobDone <- assetsCapJob(dir, 1, database, srv).Run(t.Context()) }()
+	select {
+	case err := <-jobDone:
+		close(release)
+		require.NoError(t, <-done)
+		t.Fatalf("cap ran while archive write was held: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-done)
+	require.NoError(t, <-jobDone)
 }

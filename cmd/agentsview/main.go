@@ -648,9 +648,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	if !database.ReadOnly() {
 		jobs = append(jobs, conversationPruneJob(database, idleTracker), launchParentJob(cfg.DataDir, database, emitter, idleTracker))
-		if cfg.AssetsMaxMB > 0 {
-			jobs = append(jobs, assetsCapJob(cfg.DataDir, cfg.AssetsMaxMB, database, engine))
-		}
 		if engine != nil && ingestion != nil && !cfg.NoSync && !archiveOnly {
 			jobs = append(jobs,
 				codexRetryLogJob(engine, idleTracker, ingestion.Active),
@@ -658,16 +655,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			)
 		}
 	}
-	scheduler := poller.Start(ctx, jobs...)
-	codexCloudTrigger.scheduler.Store(scheduler)
-	defer func() {
-		requestRestart(nil)
-		scheduler.Wait()
-		// After the jobs stop, so no discovery run adds a join; each
-		// joined thread flushes its buffered token records.
-		codexCloudMonitor.CloseAll()
-	}()
-
 	var restartExplicitPort *int
 	if cfg.PortExplicit {
 		restartExplicitPort = new(cfg.Port)
@@ -827,6 +814,19 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		srvOpts = append(srvOpts, server.WithIngestionFreshness(ingestion))
 	}
 	srv = server.New(cfg, database, engine, srvOpts...)
+	if !hosted && !database.ReadOnly() && cfg.AssetsMaxMB > 0 {
+		jobs = append(jobs, assetsCapJob(cfg.DataDir, cfg.AssetsMaxMB, database, srv))
+	}
+	scheduler := poller.Start(ctx, jobs...)
+	codexCloudTrigger.scheduler.Store(scheduler)
+	defer func() {
+		requestRestart(nil)
+		scheduler.Wait()
+		// After the jobs stop, so no discovery run adds a join; each
+		// joined thread flushes its buffered token records.
+		codexCloudMonitor.CloseAll()
+	}()
+
 	waitFriction := func() {}
 	if !hosted {
 		waitFriction = startLocalFrictionReview(ctx, cfg, database, srv, idleTracker)

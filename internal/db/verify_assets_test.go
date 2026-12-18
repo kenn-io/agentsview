@@ -104,10 +104,17 @@ func TestAssetReferenceTimes(t *testing.T) {
 	assert.Equal(t, map[string]time.Time{
 		names[0]: parse("2024-01-01T00:00:00Z"),
 		names[1]: parse("2021-01-01T00:00:00Z"),
-		names[2]: parse("2023-01-01T00:00:00Z"),
+		names[2]: parse("2021-01-01T00:00:00Z"),
 		names[3]: parse("2021-01-01T00:00:00Z"),
 		names[4]: parse(start),
 		names[5]: {},
 		names[7]: parse(end),
 	}, times)
+}
+
+func TestProjectMarkdownAssetImagesDeleted(t *testing.T) {
+	content := "before ![caption](asset://image.png) after"
+	got, err := projectMarkdownAssetImages(content, func(string) (string, error) { return "", nil })
+	require.NoError(t, err)
+	assert.Equal(t, "before [image unavailable] after", got)
 }

@@ -285,7 +285,7 @@ func (d *DB) AssetReferenceTimes(ctx context.Context) (map[string]time.Time, err
  FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=m.session_id
  WHERE instr(tc.result_content,'asset://')>0
  UNION ALL
- SELECT e.content, COALESCE(NULLIF(e.timestamp,''),NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at,''), 1
+ SELECT e.content, COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at,''), 1
  FROM tool_result_events e JOIN sessions s ON s.id=e.session_id LEFT JOIN messages m ON m.session_id=e.session_id AND m.ordinal=e.tool_call_message_ordinal
  WHERE instr(e.content,'asset://')>0`)
 	if err != nil {
