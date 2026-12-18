@@ -56,7 +56,7 @@
   // Starting widths for columns nobody resized. The project column takes a
   // quarter of the list up to 220px; the file column fills what is left.
   const DEFAULT_WIDTHS: Record<string, number> = { edits: 84, time: 104 };
-  const STACKED_WIDTHS: Record<string, number> = { edits: 52, time: 92 };
+  const STACKED_WIDTHS: Record<string, number> = { edits: 52, time: 76 };
   // Widths the user set by dragging or fitting a column edge, kept across
   // visits. The file column fills, so a stored file width is ignored.
   let keptWidths = loadColumnWidths();
@@ -338,7 +338,7 @@
               </td>
               <td class="re-num"><span class="re-count">{formatCount(f.call_count)}</span></td>
               <td class="re-num">
-                <span class="re-time">
+                <span class="re-when">
                   {#if f.last_outcome === "errored"}
                     {@const label = m.recent_edits_latest_failed({ completion: completion(f) })}
                     <span class="re-failed" role="img" title={label} aria-label={label}>
@@ -346,10 +346,10 @@
                     </span>
                   {:else if f.last_outcome === "unknown"}
                     {@const label = m.recent_edits_no_outcome()}
-                    <span role="img" title={label} aria-label={label}>?</span>
+                    <span class="re-unknown" role="img" title={label} aria-label={label}>?</span>
                   {/if}
                   {#if f.last_activity_at}
-                    {formatRelativeTime(f.last_activity_at)}
+                    <span class="re-time">{formatRelativeTime(f.last_activity_at)}</span>
                   {/if}
                 </span>
               </td>
@@ -532,6 +532,7 @@
   }
 
   .re-count,
+  .re-when,
   .re-time {
     font-size: 12px;
     color: var(--text-muted);
@@ -562,6 +563,14 @@
 
     .re-project {
       margin-bottom: 2px;
+    }
+
+    /* The Last edit column stays narrow so the file name keeps its width, so
+       the outcome marker sits above the time instead of beside it. */
+    .re-when {
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
     }
   }
 
@@ -610,7 +619,7 @@
     color: var(--text-muted);
   }
 
-  .re-time,
+  .re-when,
   .re-failed {
     display: inline-flex;
     align-items: center;
