@@ -595,21 +595,18 @@ const (
 	replyUnclear
 )
 
-// replyState reports whether a session has a user to answer it. A subagent
-// with a parent or spawn record, even one since deleted, a roborev or non-interactive run, and a
-// session its tool marks as automated have none. A parentless Claude sdk-cli
-// session may be a worker or a person relaying a conversation, and the
-// parser calls both subagents, so it stays unclear.
+// replyState reports whether a session has a user to answer it. Claude's
+// parser distinguishes sdk-cli workers from relayed human prompts, so a
+// subagent can be trusted even without a parent. An automation pattern
+// alone can also match a human prompt.
 func replyState(s db.Session) int {
 	switch {
-	case s.RelationshipType == string(parser.RelSubagent) &&
-		!db.SessionRelationshipInferred(s),
+	case s.RelationshipType == string(parser.RelSubagent),
 		s.SpawnLinked(),
 		db.IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint),
 		s.SessionKind == parser.SessionKindNonInteractive:
 		return nobodyCanReply
-	case s.Entrypoint == "sdk-cli" &&
-		(s.IsAutomated || db.SessionRelationshipInferred(s)):
+	case s.Entrypoint == "sdk-cli" && s.IsAutomated:
 		return replyUnclear
 	}
 	return userCanReply
