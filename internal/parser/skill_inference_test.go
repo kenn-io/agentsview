@@ -876,6 +876,44 @@ func TestSkillNameFromPathValidatesFrontmatterAndRetries(t *testing.T) {
 	assert.Equal(t, "scrub-private-data", skillNameFromPath(t.Context(), path, ""))
 }
 
+func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T) {
+	path := writeTestSkill(t, "foo", "foo")
+
+	readCmds := []string{
+		"sed -n '1,200p;201q' " + path,
+		`rg "alpha|beta" ` + path,
+		"grep -E 'foo||bar' " + path,
+		"cat 2>&1 " + path,
+		"cat >&2 " + path,
+		"cat &>/dev/null " + path,
+	}
+	for _, cmd := range readCmds {
+		t.Run("read/"+cmd, func(t *testing.T) {
+			got := inferCodexSkillName(t.Context(),
+				"exec_command",
+				`{"cmd":`+quoteJSON(t, cmd)+`}`,
+			)
+			assert.Equal(t, "foo", got)
+		})
+	}
+
+	ignoredCmds := []string{
+		`echo "hello && cat ` + path + `"`,
+		"echo 'hello; cat " + path + "'",
+		`grep "a; cat ` + path + ` extra" /tmp/notes.txt`,
+		`printf "x | head -n 5 ` + path + `"`,
+	}
+	for _, cmd := range ignoredCmds {
+		t.Run("ignore/"+cmd, func(t *testing.T) {
+			got := inferCodexSkillName(t.Context(),
+				"exec_command",
+				`{"cmd":`+quoteJSON(t, cmd)+`}`,
+			)
+			assert.Empty(t, got)
+		})
+	}
+}
+
 func writeTestSkill(t *testing.T, folder, name string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "skills", folder)

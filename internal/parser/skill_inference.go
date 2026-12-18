@@ -22,7 +22,6 @@ const maxSkillFrontmatterSize = 64 << 10
 var (
 	skillNameByPath sync.Map
 	skillPathRE     = regexp.MustCompile(`(?:"([^"]*[/\\]SKILL\.md)"|'([^']*[/\\]SKILL\.md)'|(\S*[/\\]SKILL\.md)|(?:^|[\s"'])(SKILL\.md))`)
-	shellSegmentRE  = regexp.MustCompile(`\s*(?:&&|\|\||;|&|\|)\s*`)
 	skillNameRE     = regexp.MustCompile(`^[\pL\pN][\pL\pN._:-]*$`)
 	bareVersionRE   = regexp.MustCompile(`^\d+(\.\d+)+$`)
 )
@@ -91,10 +90,63 @@ func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallb
 // ignored, and a grep/rg search pattern is not mistaken for a file.
 func skillPathsFromCommand(cmd string) []string {
 	var paths []string
-	for _, seg := range shellSegmentRE.Split(cmd, -1) {
+	for _, seg := range splitShellSegments(cmd) {
 		paths = append(paths, skillPathsFromSegment(seg)...)
 	}
 	return paths
+}
+
+// splitShellSegments splits a shell command on unquoted control operators
+// (&&, ||, |&, ;, &, |), leaving quoted text intact and keeping fd/combined
+// redirections (2>&1, >&2, <&, &>, >|) attached to their command segment.
+// Backslashes are treated literally to match tokenizeCommand and preserve
+// Windows paths.
+func splitShellSegments(cmd string) []string {
+	var segs []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case ';':
+			segs = append(segs, cmd[start:i])
+			start = i + 1
+		case '&':
+			if i+1 < len(cmd) && cmd[i+1] == '&' {
+				segs = append(segs, cmd[start:i])
+				i++
+				start = i + 1
+				continue
+			}
+			if (i > 0 && (cmd[i-1] == '>' || cmd[i-1] == '<')) || (i+1 < len(cmd) && cmd[i+1] == '>') {
+				continue
+			}
+			segs = append(segs, cmd[start:i])
+			start = i + 1
+		case '|':
+			if i+1 < len(cmd) && (cmd[i+1] == '|' || cmd[i+1] == '&') {
+				segs = append(segs, cmd[start:i])
+				i++
+				start = i + 1
+				continue
+			}
+			if i > 0 && cmd[i-1] == '>' {
+				continue
+			}
+			segs = append(segs, cmd[start:i])
+			start = i + 1
+		}
+	}
+	segs = append(segs, cmd[start:])
+	return segs
 }
 
 func skillPathsFromSegment(seg string) []string {
