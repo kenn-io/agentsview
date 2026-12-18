@@ -878,6 +878,7 @@ func TestSkillNameFromPathValidatesFrontmatterAndRetries(t *testing.T) {
 
 func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T) {
 	path := writeTestSkill(t, "foo", "foo")
+	ampPath := writeTestSkill(t, "foo&bar", "foo")
 
 	readCmds := []string{
 		"sed -n '1,200p;201q' " + path,
@@ -886,6 +887,11 @@ func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T
 		"cat 2>&1 " + path,
 		"cat >&2 " + path,
 		"cat &>/dev/null " + path,
+		"cat " + path + "&>/dev/null",
+		"cat " + path + "&>>/tmp/out.log",
+		`cat "` + path + `"&>/dev/null`,
+		`cat "` + path + `"&>>/tmp/out.log`,
+		`cat "` + ampPath + `"`,
 		"rg 2>&1 pattern " + path,
 		"rg &>/dev/null pattern " + path,
 		"rg 0<&3 pattern " + path,

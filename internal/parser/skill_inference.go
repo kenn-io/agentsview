@@ -255,6 +255,21 @@ func tokenizeCommand(seg string) []string {
 			hadQuote = true
 		case ' ', '\t', '\n', '\r':
 			flush()
+		case '&':
+			if i+1 < len(seg) && seg[i+1] == '>' {
+				// Unquoted '&>' or '&>>' starts a combined output redirect:
+				// emit any preceding token (such as a filename adjoining '&>'),
+				// consume the full operator, and skip the redirect target.
+				flush()
+				i++
+				if i+1 < len(seg) && seg[i+1] == '>' {
+					i++
+				}
+				skipNext = true
+				continue
+			}
+			cur.WriteByte(c)
+			inToken = true
 		case '>':
 			discardRedirectPrefix()
 			if i+1 < len(seg) && (seg[i+1] == '>' || seg[i+1] == '|' || seg[i+1] == '&') {
@@ -280,9 +295,6 @@ func tokenizeCommand(seg string) []string {
 }
 
 func isRedirectPrefix(s string) bool {
-	if s == "&" {
-		return true
-	}
 	if s == "" {
 		return false
 	}
