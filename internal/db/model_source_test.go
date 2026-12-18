@@ -67,7 +67,8 @@ func TestModelSourceMigrationDefaultsLegacyRows(t *testing.T) {
 	t.Cleanup(func() { migrated.Close() })
 
 	var columnCount int
-	require.NoError(t, migrated.getReader().QueryRow(t.Context(),
+	require.NoError(t, migrated.getReader().QueryRow(
+		t.Context(),
 		`SELECT count(*) FROM pragma_table_info('messages')
 		 WHERE name = 'model_source'`,
 	).Scan(&columnCount))
@@ -123,6 +124,8 @@ func TestModelSourceDiffReplaceAndCompletion(t *testing.T) {
 			write.Messages[0].Model = tc.incoming
 			before, err := d.GetSession(t.Context(), "model-source")
 			require.NoError(t, err)
+			seedArtifactOrigin(t, d)
+			clearArtifactExportQueue(t, d)
 			var completedRevision *string
 			for attempt := range 2 {
 				_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
@@ -134,10 +137,14 @@ func TestModelSourceDiffReplaceAndCompletion(t *testing.T) {
 				assert.Equal(t, tc.wantSource, got[0].ModelSource)
 				session, err := d.GetSession(t.Context(), "model-source")
 				require.NoError(t, err)
-				if tc.stored == tc.wantModel {
+				if tc.stored == tc.wantModel && tc.source == tc.wantSource {
 					assert.Equal(t, before.TranscriptRevision, session.TranscriptRevision)
 				}
 				if attempt == 0 {
+					if tc.stored != tc.wantModel || tc.source != tc.wantSource {
+						assert.NotEqual(t, before.TranscriptRevision, session.TranscriptRevision)
+						assert.Equal(t, []string{write.Session.ID}, artifactExportQueueIDs(t, d))
+					}
 					completedRevision = session.TranscriptRevision
 				} else {
 					assert.Equal(t, completedRevision, session.TranscriptRevision)
@@ -179,31 +186,51 @@ func TestModelSourceOrphanCopy(t *testing.T) {
 	assert.Equal(t, "entry", got[0].ModelSource)
 }
 
-func TestModelSourceReparseKeepsTranscriptRevision(t *testing.T) {
-	d := testDB(t)
-	write := messageCountWrite("source-reparse", 1)
-	write.Messages[0].Role = "assistant"
-	write.Session.UserMessageCount = 0
-	write.Messages[0].Model = "model-a"
-	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
-	require.NoError(t, err)
-	before, err := d.GetSession(t.Context(), write.Session.ID)
-	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `CREATE TRIGGER reject_source_text_rewrite BEFORE UPDATE OF content, dialogue_text ON messages BEGIN SELECT RAISE(ABORT, 'text rewritten'); END`)
-	require.NoError(t, err)
-	write.Messages[0].ModelSource = "entry"
-	_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
-	require.NoError(t, err)
-	after, err := d.GetSession(t.Context(), write.Session.ID)
-	require.NoError(t, err)
-	assert.Equal(t, before.TranscriptRevision, after.TranscriptRevision)
-	got, err := d.GetAllMessages(t.Context(), write.Session.ID)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, "entry", got[0].ModelSource)
+func TestModelSourceReparseAdvancesTranscriptRevision(t *testing.T) {
+	for _, path := range []string{"batch", "messages", "content"} {
+		t.Run(path, func(t *testing.T) {
+			d := testDB(t)
+			seedArtifactOrigin(t, d)
+			write := messageCountWrite("source-reparse", 1)
+			write.Messages[0].Role = "assistant"
+			write.Session.UserMessageCount = 0
+			write.Messages[0].Model = "model-a"
+			_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+			require.NoError(t, err)
+			_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET transcript_revision = '7', local_modified_at = '2000-01-01T00:00:00Z' WHERE id = ?`, write.Session.ID)
+			require.NoError(t, err)
+			clearArtifactExportQueue(t, d)
+			write.Messages[0].ModelSource = "entry"
+			reparse := func() error {
+				switch path {
+				case "messages":
+					return d.ReplaceSessionMessages(t.Context(), write.Session.ID, write.Messages)
+				case "content":
+					return d.ReplaceSessionContent(t.Context(), write.Session.ID, write.Messages, SessionSignalUpdate{}, nil)
+				default:
+					_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+					return err
+				}
+			}
+			require.NoError(t, reparse())
+			after, err := d.GetSession(t.Context(), write.Session.ID)
+			require.NoError(t, err)
+			assert.Equal(t, "8", *after.TranscriptRevision)
+			assert.NotEqual(t, "2000-01-01T00:00:00Z", after.LocalModifiedAt)
+			assert.Equal(t, []string{write.Session.ID}, artifactExportQueueIDs(t, d))
+			require.NoError(t, reparse())
+			after, err = d.GetSession(t.Context(), write.Session.ID)
+			require.NoError(t, err)
+			assert.Equal(t, "8", *after.TranscriptRevision)
+			got, err := d.GetAllMessages(t.Context(), write.Session.ID)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "entry", got[0].ModelSource)
+		})
+	}
 }
 
-func TestModelSourceStagedPublishesOncePerSession(t *testing.T) {
+func TestModelSourceStagedAdvancesTranscriptRevision(t *testing.T) {
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
 	insertSession(t, d, "staged-many", "proj")
@@ -214,10 +241,6 @@ func TestModelSourceStagedPublishesOncePerSession(t *testing.T) {
 	staged := newScratchStagedResults(t)
 	require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "staged-many", msgs, staged, nil, nil))
 	before, err := d.GetSession(t.Context(), "staged-many")
-	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), `CREATE TABLE source_touches (id INTEGER); CREATE TRIGGER count_source_touches AFTER UPDATE OF local_modified_at ON sessions BEGIN INSERT INTO source_touches VALUES (1); END`)
-	require.NoError(t, err)
-	original, err := d.GetAllMessages(t.Context(), "staged-many")
 	require.NoError(t, err)
 	claims, err := d.PendingArtifactExports(t.Context(), 1)
 	require.NoError(t, err)
@@ -230,10 +253,7 @@ func TestModelSourceStagedPublishesOncePerSession(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionContentStaged(t.Context(), "staged-many", msgs, staged, nil, nil))
 	after, err := d.GetSession(t.Context(), "staged-many")
 	require.NoError(t, err)
-	assert.Equal(t, before.TranscriptRevision, after.TranscriptRevision)
-	var count int
-	require.NoError(t, d.getWriter().QueryRow(t.Context(), `SELECT count(*) FROM source_touches`).Scan(&count))
-	assert.Equal(t, 1, count)
+	assert.NotEqual(t, before.TranscriptRevision, after.TranscriptRevision)
 	pending, err := d.PendingArtifactExports(t.Context(), 1)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
@@ -242,8 +262,7 @@ func TestModelSourceStagedPublishesOncePerSession(t *testing.T) {
 	got, err := d.GetAllMessages(t.Context(), "staged-many")
 	require.NoError(t, err)
 	require.Len(t, got, 70)
-	for i, m := range got {
-		assert.Equal(t, original[i].ID, m.ID)
+	for _, m := range got {
 		assert.Equal(t, "turn", m.ModelSource)
 	}
 }

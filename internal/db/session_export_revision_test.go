@@ -153,7 +153,6 @@ func TestSessionSummaryExportTranscriptRevisionSurvivesResync(t *testing.T) {
 				message.TokenUsage = []byte(`{"input_tokens":50,"output_tokens":20}`)
 				want = "8"
 			}
-			message.ModelSource = "entry"
 			insertMessages(t, rebuilt, message)
 			_, err = rebuilt.CopyOrphanedDataFrom(t.Context(), source.Path())
 			require.NoError(t, err)

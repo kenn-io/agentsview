@@ -1658,7 +1658,7 @@ archives skip derived PR-link backfill.
 
 ### Transcript usage identity
 
-Token usage, Claude message/request identities, and source UUID participate in
+Token usage, model source, Claude message/request identities, and source UUID participate in
 transcript revision equality. Finalizing a streamed message can therefore bump
 `transcript_revision` and `local_modified_at`, invalidate secret-scan freshness,
 mark the session updated for read-progress/UI purposes, and enqueue the normal

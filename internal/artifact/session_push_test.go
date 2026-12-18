@@ -1122,6 +1122,26 @@ func TestSessionPushModelSourceReceipt(t *testing.T) {
 	assert.Equal(t, before.PayloadHash, encode().PayloadHash)
 }
 
+func TestSessionPushModelSourceReparse(t *testing.T) {
+	d := testDB(t)
+	write := db.SessionBatchWrite{Session: db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, Messages: []db.Message{{SessionID: "sample", Ordinal: 0, Role: "assistant", Content: "answer", Model: "model-a"}}, ReplaceMessages: true}
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	first, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	require.NoError(t, err)
+	before, _, err := DecodeSessionPush(first)
+	require.NoError(t, err)
+	write.Messages[0].ModelSource = "entry"
+	_, err = d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	second, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	require.NoError(t, err)
+	after, decoded, err := DecodeSessionPush(second)
+	require.NoError(t, err)
+	assert.NotEqual(t, before.PayloadHash, after.PayloadHash)
+	assert.Equal(t, "entry", decoded.Messages[0].ModelSource)
+}
+
 func TestSegmentModelSourceValidation(t *testing.T) {
 	for _, source := range []string{"entry", "turn", "inherited", "unknown"} {
 		t.Run(source, func(t *testing.T) {

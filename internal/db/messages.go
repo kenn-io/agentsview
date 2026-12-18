@@ -2344,11 +2344,6 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	} else if err := replaceSessionMessagesTx(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if !transcriptChanged {
-		if err := touchModelSourceChangeTx(tx, sessionID, stored, msgs); err != nil {
-			return err
-		}
-	}
 	if transcriptChanged {
 		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
@@ -2744,11 +2739,6 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 	} else {
 		if err := replaceSessionMessagesTx(tx, sessionID, msgs); err != nil {
-			return err
-		}
-	}
-	if !transcriptChanged {
-		if err := touchModelSourceChangeTx(tx, sessionID, stored, msgs); err != nil {
 			return err
 		}
 	}
