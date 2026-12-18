@@ -179,7 +179,7 @@ when every chunk records the same nonempty model. Codex rollout fixtures
 (including `data-version-corpus/codex/2026/11/16`) establish task/context order;
 a context before any task start or from a previous task is inherited. Codex
 Cloud thread metadata and Pi's previous model or `model_change` are inherited.
-Other providers remain unknown. Data version 234 reparses these parser families;
+Other providers remain unknown. Data version 235 reparses these parser families;
 retained rows without a reparse keep an empty source. Completion that fills or
 conflicts with an assistant model records `inherited` while retaining the
 existing model-selection rule. User and flush-time orphan rows have no source.
