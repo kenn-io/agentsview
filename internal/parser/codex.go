@@ -113,6 +113,7 @@ type codexSessionBuilder struct {
 	// Calls beyond the persisted cursor's capacity remain parse-local until
 	// enough results arrive to fit the bounded checkpoint again.
 	overflowPendingCalls map[string]codexPendingToolCall
+	answeredCalls        map[string]codexPendingToolCall
 	// Once overlapping calls lose their identity, later outputs cannot settle it.
 	ambiguousCallIDs map[string]bool
 }
@@ -304,6 +305,9 @@ func (b *codexSessionBuilder) incrementalSeed() codexIncrementalSeed {
 }
 
 func (b *codexSessionBuilder) toolCallPosition(id string) (*ParsedToolCallPosition, bool) {
+	if pending, ok := b.answeredCalls[id]; ok && pending.positionKnown {
+		return &ParsedToolCallPosition{MessageOrdinal: pending.messageOrdinal, CallIndex: pending.callIndex}, true
+	}
 	if pending, ok := b.overflowPendingCalls[id]; ok {
 		if !pending.positionKnown {
 			return nil, false
@@ -324,6 +328,7 @@ func (b *codexSessionBuilder) rememberToolCall(
 	if id == "" || name == "" {
 		return false
 	}
+	delete(b.answeredCalls, id)
 	b.forgetToolCall(id)
 	if b.codexCursorState.rememberToolCall(id, name, position) {
 		return true
@@ -341,9 +346,7 @@ func (b *codexSessionBuilder) rememberToolCall(
 	return true
 }
 
-// retainedToolCall keeps the latest occurrence of each ID until session end
-// or replacement by a later occurrence. The cursor carries the same table
-// so continuation preserves occurrence coordinates after output.
+// retainedToolCall returns only calls that have not received output.
 func (b *codexSessionBuilder) retainedToolCall(id string) (*codexPendingToolCall, bool) {
 	for i := range b.pendingCallCount {
 		if b.pendingCalls[i].id == id {
@@ -363,7 +366,7 @@ func (b *codexSessionBuilder) forgetToolCall(id string) {
 		if int(b.pendingCallCount) == codexCursorMaxPendingCalls {
 			break
 		}
-		b.pendingCalls = append(b.pendingCalls, pending)
+		b.pendingCalls[b.pendingCallCount] = pending
 		b.pendingCallCount++
 		delete(b.overflowPendingCalls, key)
 	}
@@ -1179,8 +1182,8 @@ func (b *codexSessionBuilder) handleFunctionCall(
 			toolCalls[i].StartedAt = ts
 		}
 	}
-	pending, exists := b.retainedToolCall(callID)
-	if callID != "" && exists && !pending.answered {
+	_, exists := b.retainedToolCall(callID)
+	if callID != "" && exists {
 		if b.ambiguousCallIDs == nil {
 			b.ambiguousCallIDs = make(map[string]bool)
 		}
@@ -1299,13 +1302,13 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	if callID == "" {
 		return
 	}
-	// Output is an observation, not proof that the process has finished.
 	if pending, ok := b.retainedToolCall(callID); ok {
-		pending.answered = true
-		if _, overflow := b.overflowPendingCalls[callID]; overflow {
-			b.overflowPendingCalls[callID] = *pending
+		if b.answeredCalls == nil {
+			b.answeredCalls = make(map[string]codexPendingToolCall)
 		}
+		b.answeredCalls[callID] = *pending
 	}
+	defer b.forgetToolCall(callID)
 
 	output, raw := parseCodexFunctionOutput(payload, b.agent)
 	// A call can report several results; its launch is judged on all of them.
@@ -1425,6 +1428,9 @@ func (b *codexSessionBuilder) appendToolResultEvent(ctx context.Context,
 }
 
 func (b *codexSessionBuilder) toolCallNameForOutput(callID string) string {
+	if pending, ok := b.answeredCalls[callID]; ok {
+		return pending.name
+	}
 	if pending, ok := b.overflowPendingCalls[callID]; ok {
 		return pending.name
 	}

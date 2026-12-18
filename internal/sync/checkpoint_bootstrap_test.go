@@ -80,13 +80,11 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 			"2024-01-01T10:00:14Z", 240, 60, 160,
 		),
 	)
-	// Late output can now apply incrementally to its retained occurrence.
-	// Revise the prefix too so this adoption check still requires an
-	// authoritative replacing parse rather than relying on a forgotten call.
-	content, err := os.ReadFile(path)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
-	revised := strings.Replace(string(content), "running", "running updated", 1)
-	require.NoError(t, os.WriteFile(path, []byte(revised+appended), 0o644))
+	_, err = f.WriteString(appended)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
 
 	stats := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, stats.Failed)

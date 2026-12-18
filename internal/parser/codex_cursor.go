@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
 
@@ -19,12 +18,10 @@ import (
 const (
 	codexCursorCacheMaxEntries = 256
 	codexCursorCacheMaxBytes   = 2 << 20
-	codexCursorMaxPendingCalls = 1 << 20
+	codexCursorMaxPendingCalls = 8
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
-	// Version 15 uses a variable call table and a uint32 count.
-	// Version 14 retains whether each pending call has received output.
 	// Version 13 persists the active task ID for model provenance.
 	// Version 12 persists whether the current model came from this turn.
 	// Version 11 persists whether the active turn was imported.
@@ -44,17 +41,17 @@ const (
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 15
+	codexCursorCheckpointVersion   = 13
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
 	// allocator overhead that are not represented by the variable-length path
-	// and cursor strings below. Each retained call contributes string headers,
-	// occurrence coordinates, and flags, counted with its strings. The cache is
+	// and cursor strings below. The fixed pending-call array contributes two
+	// string headers, occurrence coordinates, and flags per slot. The cache is
 	// intentionally an estimate rather
 	// than a heap profiler, but this conservative allowance keeps its retained
 	// memory bounded near the configured byte limit.
-	codexCursorEntryOverheadBytes = 256
+	codexCursorEntryOverheadBytes = 256 + codexCursorMaxPendingCalls*64
 )
 
 type codexPendingToolCall struct {
@@ -63,7 +60,6 @@ type codexPendingToolCall struct {
 	messageOrdinal int
 	callIndex      int
 	positionKnown  bool
-	answered       bool
 }
 
 // codexCursorState is the compact state needed to make a tail parse behave as
@@ -100,14 +96,15 @@ type codexCursorState struct {
 	forkGate                           codexForkGate
 	activeTurnID                       string
 	lastTaskEvent                      string
-	pendingCalls                       []codexPendingToolCall
-	pendingCallCount                   uint32
+	pendingCalls                       [codexCursorMaxPendingCalls]codexPendingToolCall
+	pendingCallCount                   uint8
 	pendingCallsOverflow               bool
 }
 
 // MarshalBinary encodes the compact continuation state for persistence.
 // The encoding is versioned and intentionally bounded: strings are
-// length-prefixed and capped on decode, as is the retained-call count.
+// length-prefixed and capped on decode, and the pending-call array is
+// fixed-size.
 func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	if s.pendingCallsOverflow {
 		return nil, fmt.Errorf(
@@ -208,9 +205,6 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	}
 	for i := range s.pendingCallCount {
 		pending := s.pendingCalls[i]
-		if err := write(pending.answered); err != nil {
-			return nil, err
-		}
 		if err := writeStr(pending.id); err != nil {
 			return nil, err
 		}
@@ -342,16 +336,19 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	if s.activeTurnID, err = readStr(); err != nil {
 		return err
 	}
-	s.pendingCalls, err = readCodexCallTable(r)
-	if err != nil {
+	var count uint8
+	if err := read(&count); err != nil {
 		return err
 	}
-	s.pendingCallCount = uint32(len(s.pendingCalls))
-	for i := range s.pendingCalls {
+	if count > codexCursorMaxPendingCalls {
+		return fmt.Errorf(
+			"codex cursor pending call count %d exceeds bound %d",
+			count, codexCursorMaxPendingCalls,
+		)
+	}
+	s.pendingCallCount = count
+	for i := range count {
 		pending := &s.pendingCalls[i]
-		if err := read(&pending.answered); err != nil {
-			return err
-		}
 		if pending.id, err = readStr(); err != nil {
 			return err
 		}
@@ -394,7 +391,7 @@ func (s *codexCursorState) rememberToolCall(
 	// A repeated ID replaces the previous call in Codex's message index.
 	// Preserve that latest-call rule in persisted continuation state too.
 	s.forgetToolCall(id)
-	if int(s.pendingCallCount) >= codexCursorMaxPendingCalls {
+	if int(s.pendingCallCount) >= len(s.pendingCalls) {
 		s.pendingCallsOverflow = true
 		return false
 	}
@@ -404,7 +401,7 @@ func (s *codexCursorState) rememberToolCall(
 		pending.callIndex = position.CallIndex
 		pending.positionKnown = true
 	}
-	s.pendingCalls = append(s.pendingCalls, pending)
+	s.pendingCalls[s.pendingCallCount] = pending
 	s.pendingCallCount++
 	return true
 }
@@ -451,7 +448,6 @@ func (s *codexCursorState) forgetToolCall(id string) {
 		last := int(s.pendingCallCount) - 1
 		copy(s.pendingCalls[i:last], s.pendingCalls[i+1:last+1])
 		s.pendingCalls[last] = codexPendingToolCall{}
-		s.pendingCalls = s.pendingCalls[:last]
 		s.pendingCallCount--
 		return
 	}
@@ -702,7 +698,7 @@ func (c *codexCursorCache) Get(
 		return codexCursorState{}, false
 	}
 	c.recent.MoveToFront(elem)
-	return cloneCodexCursorState(elem.Value.(codexCursorEntry).state), true
+	return elem.Value.(codexCursorEntry).state, true
 }
 
 // Put stages one exact cursor version. It returns false when the entry cannot
@@ -732,7 +728,7 @@ func (c *codexCursorCache) Put(
 	defer c.mu.Unlock()
 	if elem, ok := c.entries[key]; ok {
 		entry := elem.Value.(codexCursorEntry)
-		if reflect.DeepEqual(entry.state, state) {
+		if entry.state == state {
 			c.recent.MoveToFront(elem)
 			return true
 		}
@@ -785,7 +781,6 @@ func newCodexCursorKey(
 }
 
 func cloneCodexCursorState(state codexCursorState) codexCursorState {
-	state.pendingCalls = append([]codexPendingToolCall(nil), state.pendingCalls...)
 	state.model = strings.Clone(state.model)
 	state.reasoningEffort = strings.Clone(state.reasoningEffort)
 	state.serviceTierProviderID = strings.Clone(state.serviceTierProviderID)
@@ -828,23 +823,7 @@ func estimateCodexCursorEntryBytes(
 func codexPendingCallStringBytes(state codexCursorState) int {
 	total := 0
 	for i := range state.pendingCallCount {
-		total += 64 + len(state.pendingCalls[i].id) + len(state.pendingCalls[i].name)
+		total += len(state.pendingCalls[i].id) + len(state.pendingCalls[i].name)
 	}
 	return total
-}
-
-// readCodexCallTable bounds the variable-sized allocation by the wire payload.
-func readCodexCallTable(r *bytes.Reader) ([]codexPendingToolCall, error) {
-	var count uint32
-	if err := binary.Read(r, binary.LittleEndian, &count); err != nil {
-		return nil, err
-	}
-	// Each entry has at least 22 bytes of flags, lengths, and coordinates.
-	if count > codexCursorMaxPendingCalls || uint64(count)*22 > uint64(r.Len()) {
-		return nil, fmt.Errorf("codex cursor pending call count %d exceeds payload or bound %d", count, codexCursorMaxPendingCalls)
-	}
-	if count == 0 {
-		return nil, nil
-	}
-	return make([]codexPendingToolCall, count), nil
 }

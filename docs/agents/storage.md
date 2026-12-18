@@ -2100,6 +2100,3 @@ enforcing those interval eligibility rules.
 When an answered timed call's ID is reused, another result could belong to
 either occurrence; both are marked unresolved.
 A timestamp with a zero fraction is stored without the fraction.
-
-Parser data version 236 reparses the interval providers in place, preserving
-source and session identities; model provenance remains transcript content.

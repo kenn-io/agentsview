@@ -316,18 +316,3 @@ func TestCodexCursorFullParseSeedBoundaries(t *testing.T) {
 		assert.False(t, ok)
 	})
 }
-
-func TestCodexCursorCacheRetainedCallsAreIsolated(t *testing.T) {
-	cache := newCodexCursorCache(4, 4096)
-	var state codexCursorState
-	require.True(t, state.rememberToolCall("call", "exec_command", &ParsedToolCallPosition{MessageOrdinal: 1}))
-	require.True(t, cache.Put("rollout.jsonl", 10, 1, 2, state))
-	state.pendingCalls[0].answered = true
-	got, ok := cache.Get("rollout.jsonl", 10, 1, 2)
-	require.True(t, ok)
-	require.False(t, got.pendingCalls[0].answered)
-	got.pendingCalls[0].answered = true
-	again, ok := cache.Get("rollout.jsonl", 10, 1, 2)
-	require.True(t, ok)
-	require.False(t, again.pendingCalls[0].answered)
-}
