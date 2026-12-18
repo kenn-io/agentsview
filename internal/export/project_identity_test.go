@@ -160,10 +160,9 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
-			name: "scp dotted login short host folderless repo strips credentials",
+			name: "scp ambiguous dotted login short host folderless repo rejected",
 			raw:  "user.name:secret@forge:Repo.git",
-			want: "forge/Repo",
-			ok:   true,
+			ok:   false,
 		},
 		{
 			name: "scp ambiguous dotted login with slash in password rejected",
@@ -171,10 +170,35 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   false,
 		},
 		{
-			name: "scp short host password containing slash strips credentials",
+			name: "scp ambiguous short host password containing slash rejected",
 			raw:  "user:pa/ss@forge:Org/Repo.git",
-			want: "forge/Org/Repo",
+			ok:   false,
+		},
+		{
+			name: "scp password ending in .git before fragment hash strips credentials",
+			raw:  "user:secret.git#suffix@example.com:Org/Repo.git",
+			want: "example.com/Org/Repo",
 			ok:   true,
+		},
+		{
+			name: "scp credentials with empty repo path rejected",
+			raw:  "user:secret@example.com:",
+			ok:   false,
+		},
+		{
+			name: "scp credentials with query-only repo path rejected",
+			raw:  "user:secret@example.com:?x=1",
+			ok:   false,
+		},
+		{
+			name: "scp ambiguous short host path with tag colon rejected",
+			raw:  "forge:org/repo@tag:v1.git",
+			ok:   false,
+		},
+		{
+			name: "scp ambiguous dotted host folderless path with tag colon rejected",
+			raw:  "github.com:repo@tag:v1.git",
+			ok:   false,
 		},
 		{
 			name: "scp password with colon without repo path colon ignored",
@@ -429,9 +453,9 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			want: "example.com:Repo.git",
 		},
 		{
-			name: "scp dotted login short host folderless repo",
+			name: "scp ambiguous dotted login short host folderless repo rejected",
 			raw:  "user.name:secret@forge:Repo.git",
-			want: "forge:Repo.git",
+			want: "",
 		},
 		{
 			name: "scp ambiguous dotted login password with slash rejected",
@@ -439,9 +463,29 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "scp short host password with slash",
+			name: "scp ambiguous short host password with slash rejected",
 			raw:  "user:pa/ss@forge:Org/Repo.git",
-			want: "forge:Org/Repo.git",
+			want: "",
+		},
+		{
+			name: "scp password ending in .git before fragment hash",
+			raw:  "user:secret.git#suffix@example.com:Org/Repo.git",
+			want: "example.com:Org/Repo.git",
+		},
+		{
+			name: "scp credentials with empty repo path rejected",
+			raw:  "user:secret@example.com:",
+			want: "",
+		},
+		{
+			name: "scp ambiguous short host path with tag colon rejected",
+			raw:  "forge:org/repo@tag:v1.git",
+			want: "",
+		},
+		{
+			name: "scp ambiguous dotted host folderless path with tag colon rejected",
+			raw:  "github.com:repo@tag:v1.git",
+			want: "",
 		},
 		{
 			name: "scp ambiguous email login with password rejected",
@@ -585,9 +629,9 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 			wantNormalized: "example.com/Repo",
 		},
 		{
-			raw:            "user.name:secret@forge:Repo.git",
-			wantSanitized:  "forge:Repo.git",
-			wantNormalized: "forge/Repo",
+			raw:            "user:secret.git#suffix@example.com:Org/Repo.git",
+			wantSanitized:  "example.com:Org/Repo.git",
+			wantNormalized: "example.com/Org/Repo",
 		},
 		{
 			raw:            "user:secret#suffix@example.com:Org/Repo.git",

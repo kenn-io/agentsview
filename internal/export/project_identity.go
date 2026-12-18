@@ -835,7 +835,7 @@ func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
 	// When user@host: is already established and a path separator precedes '@',
 	// a dotted suffix like git@example.com:org/repo@release.dev is a repo path.
 	if beforeAt, afterAt, found := strings.CutLast(rest, "@"); found && beforeAt != "" &&
-		!isAfterGitQueryOrFragment(rest, len(beforeAt)) &&
+		!isAfterGitQueryOrFragment(rest, hasAt, len(beforeAt)) &&
 		!strings.Contains(afterAt, ":") {
 		if hasAt {
 			if !strings.ContainsAny(beforeAt, `/\?#`) && isDottedHostname(afterAt) {
@@ -865,21 +865,14 @@ func inspectSCPAuthorityAfterColon(rest string, hasAt, beforeIsDotted bool) (hos
 			}
 			at := len(beforeAt)
 			search = beforeAt
-			if isAfterGitQueryOrFragment(rest, at) {
+			if isAfterGitQueryOrFragment(rest, hasAt, at) {
 				continue
 			}
 			candHost, candPath, hasColon := strings.Cut(rest[at+1:], ":")
-			if !hasColon || candHost == "" || candPath == "" {
+			if !hasColon || candHost == "" {
 				continue
 			}
-			cleanPath := candPath
-			if suffix := strings.IndexAny(cleanPath, "?#"); suffix >= 0 {
-				cleanPath = cleanPath[:suffix]
-			}
-			if cleanPath == "" {
-				continue
-			}
-			matched := false
+			var matched bool
 			if requireDot {
 				matched = isDottedHostname(candHost)
 			} else {
@@ -888,17 +881,28 @@ func inspectSCPAuthorityAfterColon(rest string, hasAt, beforeIsDotted bool) (hos
 			if !matched {
 				continue
 			}
+			cleanPath := candPath
+			if suffix := strings.IndexAny(cleanPath, "?#"); suffix >= 0 {
+				cleanPath = cleanPath[:suffix]
+			}
+			// Reject credentials whose repository path is empty (e.g.
+			// user:secret@example.com: or user:secret@example.com:?x=1).
+			if cleanPath == "" {
+				return "", "", scpAuthorityReject
+			}
 			// Fail closed when '?' query parameters without a '.git' boundary
 			// precede '@host:path' (ambiguous between forge:repo?next=git@host:p
 			// and user:pass?k=v@host:p).
 			if hasAmbiguousQueryBeforeAt(beforeAt) {
 				return "", "", scpAuthorityReject
 			}
-			// Fail closed on double-authority forms where '@' already appeared
-			// before the first ':' (ambiguous between email-login credentials
-			// and repo path punctuation) or where a dotted prefix is followed
-			// by a '/' before '@host:path'.
-			if hasAt || (beforeIsDotted && strings.ContainsAny(beforeAt, `/\`)) {
+			// Fail closed on ambiguous double-authority forms:
+			// - '@' already appeared before the first ':'
+			// - a dotted prefix has '/' before '@host:path'
+			// - a short replacement host follows a dotted prefix or '/'
+			if hasAt ||
+				(beforeIsDotted && (!requireDot || strings.ContainsAny(beforeAt, `/\`))) ||
+				(!requireDot && strings.ContainsAny(beforeAt, `/\`)) {
 				return "", "", scpAuthorityReject
 			}
 			return candHost, candPath, scpAuthorityStrip
@@ -907,10 +911,21 @@ func inspectSCPAuthorityAfterColon(rest string, hasAt, beforeIsDotted bool) (hos
 	return "", "", scpAuthorityNone
 }
 
-func isAfterGitQueryOrFragment(rest string, at int) bool {
+func isAfterGitQueryOrFragment(rest string, hasAt bool, at int) bool {
 	prefix := rest[:at]
 	for i := range len(prefix) {
-		if (prefix[i] == '?' || prefix[i] == '#') && strings.HasSuffix(strings.ToLower(prefix[:i]), ".git") {
+		if prefix[i] != '?' && prefix[i] != '#' {
+			continue
+		}
+		pre := prefix[:i]
+		if !strings.HasSuffix(strings.ToLower(pre), ".git") {
+			continue
+		}
+		// Only treat ".git?" / ".git#" as a repository query/fragment boundary
+		// after an established user@host: prefix or a preceding @host:path,
+		// so passwords like user:secret.git#suffix@example.com:Org/Repo.git
+		// are never mistaken for repository paths.
+		if hasAt || strings.Contains(pre, "@") {
 			return true
 		}
 	}
