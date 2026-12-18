@@ -784,18 +784,27 @@ func looksWindowsDrivePath(path string) bool {
 }
 
 func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
-	if _, rest, found := strings.CutLast(raw, "@"); found {
-		colon := strings.Index(rest, ":")
-		if colon <= 0 || colon == len(rest)-1 {
+	prefix := raw
+	if idx := strings.IndexAny(raw, "/\\?#"); idx >= 0 {
+		prefix = raw[:idx]
+	}
+	if at := strings.LastIndexByte(prefix, '@'); at >= 0 {
+		afterAt := prefix[at+1:]
+		colon := strings.IndexByte(afterAt, ':')
+		if colon <= 0 {
 			return "", "", false
 		}
-		return rest[:colon], rest[colon+1:], true
+		hostEnd := at + 1 + colon
+		if hostEnd == len(raw)-1 {
+			return "", "", false
+		}
+		return raw[at+1 : hostEnd], raw[hostEnd+1:], true
 	}
-	before, after, ok := strings.Cut(raw, ":")
-	if !ok {
+	colon := strings.IndexByte(prefix, ':')
+	if colon <= 0 || colon == len(raw)-1 {
 		return "", "", false
 	}
-	return before, after, true
+	return raw[:colon], raw[colon+1:], true
 }
 
 func normalizeWindowsDriveRootPath(raw string) string {

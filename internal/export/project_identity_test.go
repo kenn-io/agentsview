@@ -100,6 +100,51 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "scp path containing at-sign",
+			raw:  "git@github.com:acme/@scope/pkg.git",
+			want: "github.com/acme/@scope/pkg",
+			ok:   true,
+		},
+		{
+			name: "scp host without user and path containing at-sign",
+			raw:  "github.com:acme/@scope/pkg.git",
+			want: "github.com/acme/@scope/pkg",
+			ok:   true,
+		},
+		{
+			name: "scp query containing at-sign",
+			raw:  "git@example.com:acme/app.git?user=alice@example.com",
+			want: "example.com/acme/app",
+			ok:   true,
+		},
+		{
+			name: "scp path containing at-sign and colon",
+			raw:  "git@example.com:org/repo@2026:v1.git",
+			want: "example.com/org/repo@2026:v1",
+			ok:   true,
+		},
+		{
+			name: "scp absolute path after colon",
+			raw:  "git@git.corp.com:/srv/git/app.git",
+			want: "git.corp.com/srv/git/app",
+			ok:   true,
+		},
+		{
+			name: "relative local path with colon ignored",
+			raw:  "./repo:1",
+			ok:   false,
+		},
+		{
+			name: "nested local path with colon ignored",
+			raw:  "dir/sub:repo",
+			ok:   false,
+		},
+		{
+			name: "userinfo without repo path colon ignored",
+			raw:  "user:token@example.com",
+			ok:   false,
+		},
+		{
 			name: "file remote ignored",
 			raw:  "file:///tmp/repo.git",
 			ok:   false,
@@ -160,6 +205,16 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			name: "scp query credential",
 			raw:  "git@example.com:Org/Repo.git?token=secret",
 			want: "example.com:Org/Repo.git",
+		},
+		{
+			name: "scp path with at-sign",
+			raw:  "git@github.com:acme/@scope/pkg.git",
+			want: "github.com:acme/@scope/pkg.git",
+		},
+		{
+			name: "scp query with at-sign",
+			raw:  "git@example.com:acme/app.git?user=alice@example.com",
+			want: "example.com:acme/app.git",
 		},
 		{
 			name: "scp fragment credential",
