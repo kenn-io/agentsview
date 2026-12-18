@@ -648,6 +648,42 @@ func TestSessionPushRejectMalformed(t *testing.T) {
 		_, _, err = DecodeSessionPush(data)
 		require.ErrorContains(t, err, "invalid tool call coordinate")
 	})
+	for _, tc := range []struct {
+		name, started, want string
+		version             int
+	}{
+		{"malformed start", "invalid", "invalid call started_at", 8},
+		{"legacy start", "2026-01-01T00:00:00Z", "interval call requires segment v8", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := adversarialSessionPushPacket(t, db.Session{ID: "selected", Agent: "claude", Machine: "source", MessageCount: 1}, []db.Message{{Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultEvents: []db.ToolResultEvent{{EventIndex: 0, Content: "first"}, {EventIndex: 1, Content: "second"}}}}}})
+			_, _, err := DecodeSessionPush(data)
+			require.NoError(t, err, "the unmodified graph must be valid")
+			var envelope SessionPushEnvelope
+			require.NoError(t, json.Unmarshal(data, &envelope))
+			var segments []sessionPushSegment
+			require.NoError(t, json.Unmarshal(envelope.Segments, &segments))
+			var record segmentMessage
+			require.NoError(t, json.Unmarshal([]byte(segments[0].NDJSON), &record))
+			record.ToolCalls[0].StartedAt = tc.started
+			record.Version = tc.version
+			body, err := canonicalJSON(record)
+			require.NoError(t, err)
+			segments[0].NDJSON, segments[0].SHA256 = string(body), hashHex(body)
+			var m manifest
+			require.NoError(t, json.Unmarshal(envelope.Manifest, &m))
+			m.Segments[0] = segments[0].SHA256
+			envelope.Manifest, err = json.Marshal(m)
+			require.NoError(t, err)
+			envelope.Segments, err = json.Marshal(segments)
+			require.NoError(t, err)
+			data, err = json.Marshal(envelope)
+			require.NoError(t, err)
+			_, write, err := DecodeSessionPush(data)
+			require.ErrorContains(t, err, tc.want)
+			require.Empty(t, write)
+		})
+	}
 }
 
 func TestSessionPushRejectsUnresolvedAssetReference(t *testing.T) {

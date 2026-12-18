@@ -28,4 +28,11 @@ func TestIntervalPushPrecision(t *testing.T) {
 		require.Equal(t, want, start.UTC().Format(time.RFC3339Nano))
 	}
 	require.NoError(t, rows.Err())
+	messages, err := store.GetAllMessages(ctx, "interval")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 2)
+	require.Equal(t, "2026-01-01T00:00:00.123456789Z", messages[0].ToolCalls[0].StartedAt)
+	require.Equal(t, "2026-01-01T00:00:01Z", messages[0].ToolCalls[1].StartedAt)
+
 }

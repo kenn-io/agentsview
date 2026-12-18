@@ -62,9 +62,13 @@ func PairToolResultsContext(
 		for j := range message.ToolCalls {
 			call := &message.ToolCalls[j]
 			if call.StartedAt != "" && call.ToolUseID != "" {
-				for k := range groups[call.ToolUseID].timed {
-					if groups[call.ToolUseID].timed[k].call == call {
-						groups[call.ToolUseID].timed[k].seen = true
+				group, ok := groups[call.ToolUseID]
+				if !ok {
+					continue
+				}
+				for k := range group.timed {
+					if group.timed[k].call == call {
+						group.timed[k].seen = true
 					}
 				}
 			}

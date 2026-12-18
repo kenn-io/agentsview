@@ -189,15 +189,8 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 		if err := validateSegmentToolCallIndexes(record.ToolCalls, true); err != nil {
 			return nil, fmt.Errorf("decoding message segment: %w", err)
 		}
-		for _, call := range record.ToolCalls {
-			if call.StartedAt != "" {
-				if _, err := time.Parse(time.RFC3339Nano, call.StartedAt); err != nil {
-					return nil, fmt.Errorf("invalid call started_at: %w", err)
-				}
-			}
-			if (call.StartedAt != "") && record.Version < messageSegmentFormatVersion {
-				return nil, errors.New("interval call requires segment v8")
-			}
+		if err := validateSegmentToolCallTimes(record); err != nil {
+			return nil, err
 		}
 		if err := validateSegmentModelSource(record); err != nil {
 			return nil, err
@@ -509,6 +502,20 @@ func validateSegmentModelSource(record segmentMessage) error {
 	}
 	if record.ModelSource != "" && record.Version < 7 {
 		return errors.New("model_source requires segment v7")
+	}
+	return nil
+}
+
+func validateSegmentToolCallTimes(record segmentMessage) error {
+	for _, call := range record.ToolCalls {
+		if call.StartedAt != "" {
+			if _, err := time.Parse(time.RFC3339Nano, call.StartedAt); err != nil {
+				return fmt.Errorf("invalid call started_at: %w", err)
+			}
+		}
+		if (call.StartedAt != "") && record.Version < messageSegmentFormatVersion {
+			return errors.New("interval call requires segment v8")
+		}
 	}
 	return nil
 }

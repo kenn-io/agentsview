@@ -286,6 +286,9 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 			if err := json.Unmarshal(record, &message, json.RejectUnknownMembers(true)); err != nil {
 				return zero, noWrite, err
 			}
+			if err := validateSegmentToolCallTimes(message); err != nil {
+				return zero, noWrite, err
+			}
 			if err := validateSegmentModelSource(message); err != nil {
 				return zero, noWrite, err
 			}
