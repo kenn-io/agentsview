@@ -78,11 +78,24 @@ func TestModelSourceCodexTurnAndEverySplit(t *testing.T) {
 		`{"type":"event_msg","payload":{"type":"task_complete"}}`,
 		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"two"}}`,
 		testjsonl.CodexMsgJSON("assistant", "second task carries model", tsLateS5),
+		testjsonl.CodexTurnContextJSON("model-a", tsLateS5, "two"),
+		testjsonl.CodexMsgJSON("assistant", "matching context before abort", tsLateS5),
+		`{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"two"}}`,
+		testjsonl.CodexMsgJSON("assistant", "after abort without context", tsLateS5),
+		testjsonl.CodexTurnContextJSON("model-a", tsLateS5, "two"),
+		strings.ReplaceAll(testjsonl.CodexFunctionCallJSON("shell", "echo after abort stale context", tsLateS5), "call_test", "call_abort"),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"two"}}`,
+		testjsonl.CodexTurnContextJSON("model-a", tsLateS5, "two"),
+		testjsonl.CodexMsgJSON("assistant", "matching context before restart", tsLateS5),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"three"}}`,
+		testjsonl.CodexMsgJSON("assistant", "after restart without context", tsLateS5),
+		testjsonl.CodexTurnContextJSON("model-a", tsLateS5, "two"),
+		strings.ReplaceAll(testjsonl.CodexFunctionCallJSON("shell", "echo after restart stale context", tsLateS5), "call_test", "call_restart"),
 	}
 	_, full, err := parseCodexTestSession(t, createTestFile(t, "full.jsonl", testjsonl.JoinJSONL(lines...)), "local", false)
 	require.NoError(t, err)
-	require.Len(t, full, 8)
-	for i, want := range []string{"inherited", "", "inherited", "inherited", "inherited", "turn", "turn", "inherited"} {
+	require.Len(t, full, 14)
+	for i, want := range []string{"inherited", "", "inherited", "inherited", "inherited", "turn", "turn", "inherited", "turn", "inherited", "inherited", "turn", "inherited", "inherited"} {
 		assert.Equal(t, want, full[i].ModelSource, "message %d", i)
 	}
 	clearOrigins := func(msgs []ParsedMessage) []ParsedMessage {
