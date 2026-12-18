@@ -299,3 +299,39 @@ func TestFromMessageReportsRecordedCost(t *testing.T) {
 		})
 	}
 }
+
+func TestParseTokenUsageScientificAndDecimalNumbers(t *testing.T) {
+	t.Run("scientific and exact decimal counters", func(t *testing.T) {
+		raw := `{"input_tokens":1e6,"output_tokens":1.5e3,"reasoning_tokens":100.0,` +
+			`"cache_creation_input_tokens":1e4,` +
+			`"cache_creation":{"ephemeral_1h_input_tokens":5e3},` +
+			`"recorded_cost_microdollars":1e6}`
+		got := ParseTokenUsage(raw)
+		assert.Equal(t, int64(1_000_000), got.InputTokens)
+		assert.Equal(t, int64(1500), got.OutputTokens)
+		assert.Equal(t, int64(100), got.ReasoningTokens)
+		assert.Equal(t, int64(10_000), got.CacheCreationTokens)
+		assert.Equal(t, int64(5000), got.CacheCreation1hTokens)
+		require.NotNil(t, got.RecordedCostMicrodollars)
+		assert.Equal(t, int64(1_000_000), *got.RecordedCostMicrodollars)
+	})
+
+	t.Run("fractional non-integer rejected without breaking later fields", func(t *testing.T) {
+		got := ParseTokenUsage(`{"input_tokens":1.5,"output_tokens":50}`)
+		assert.Equal(t, int64(0), got.InputTokens)
+		assert.Equal(t, int64(50), got.OutputTokens)
+	})
+
+	t.Run("negative and overflowing scientific values clamped", func(t *testing.T) {
+		got := ParseTokenUsage(`{"input_tokens":-1e3,"output_tokens":1e30,"cache_read_input_tokens":1e1000000000}`)
+		assert.Equal(t, int64(0), got.InputTokens)
+		assert.Equal(t, int64(MaxPlausibleTokens), got.OutputTokens)
+		assert.Equal(t, int64(MaxPlausibleTokens), got.CacheReadTokens)
+	})
+
+	t.Run("stringified scientific notation", func(t *testing.T) {
+		got := ParseTokenUsage(`{"input_tokens":"2e3","output_tokens":"100.0"}`)
+		assert.Equal(t, int64(2000), got.InputTokens)
+		assert.Equal(t, int64(100), got.OutputTokens)
+	})
+}
