@@ -45,27 +45,58 @@ func TestRedactMasksPrivateKeyWithoutEndLine(t *testing.T) {
 	lines := fakeKeyLines(4)
 	body := strings.Join(lines, "\n")
 	open := pemLine("BEGIN", "RSA PRIVATE KEY") + "\n" + body
-	tests := map[string]string{
-		"cut after a full line": open + "\n(output truncated)",
-		"cut mid line":          open + "\n" + fakeSecret(200, 30, testBase64),
-		"crlf line ends":        strings.ReplaceAll(open+"\n", "\n", "\r\n"),
-		"legacy headers": pemLine("BEGIN", "RSA PRIVATE KEY") + "\nProc-Type: 4,ENCRYPTED\n" +
-			"DEK-Info: AES-128-CBC,0123456789ABCDEF\n\n" + body,
-		"escaped in a cut-off JSON line": `{"key": "` + strings.ReplaceAll(open, "\n", `\n`) + `"`,
+	tests := map[string]struct {
+		text string
+		want string
+	}{
+		"cut after a full line": {
+			text: open + "\n(output truncated)",
+			want: "[redacted private key block]\n(output truncated)",
+		},
+		"cut mid line 30 chars": {
+			text: open + "\n" + fakeSecret(200, 30, testBase64),
+			want: "[redacted private key block]",
+		},
+		"cut mid line 1 char": {
+			text: open + "\n" + fakeSecret(202, 1, testBase64),
+			want: "[redacted private key block]",
+		},
+		"cut mid line 10 chars with trailing text": {
+			text: open + "\n" + fakeSecret(203, 10, testBase64) + "\n(output truncated)",
+			want: "[redacted private key block]\n(output truncated)",
+		},
+		"cut mid line 15 chars with padding": {
+			text: open + "\n" + fakeSecret(204, 13, testAlnum) + "==",
+			want: "[redacted private key block]",
+		},
+		"crlf line ends": {
+			text: strings.ReplaceAll(open+"\n", "\n", "\r\n"),
+			want: "[redacted private key block]\r\n",
+		},
+		"legacy headers": {
+			text: pemLine("BEGIN", "RSA PRIVATE KEY") + "\nProc-Type: 4,ENCRYPTED\n" +
+				"DEK-Info: AES-128-CBC,0123456789ABCDEF\n\n" + body,
+			want: "[redacted private key block]",
+		},
+		"escaped in a cut-off JSON line": {
+			text: `{"key": "` + strings.ReplaceAll(open+"\n"+fakeSecret(205, 8, testBase64), "\n", `\n`) + `"`,
+			want: `{"key": "[redacted private key block]"`,
+		},
+		"prose after unclosed block is not consumed as short tail": {
+			text: open + "\nthen the body follows on the next lines.",
+			want: "[redacted private key block]\nthen the body follows on the next lines.",
+		},
 	}
-	for name, text := range tests {
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			got := Redact(text)
+			got := Redact(tc.text)
+			assert.Equal(t, tc.want, got)
 			for _, line := range lines {
 				assert.NotContains(t, got, line, "Redact leaked a line of the key")
 			}
 			assert.Contains(t, got, "[redacted private key block]")
 		})
 	}
-
-	got := Redact(open + "\n(output truncated)")
-	assert.Equal(t, "[redacted private key block]\n(output truncated)", got,
-		"text after the cut should survive")
 }
 
 func TestRedactJSONMasksPrivateKeyWithoutEndLine(t *testing.T) {
@@ -137,10 +168,20 @@ func TestRedactMasksURLPasswordsTheBasicAuthRuleReadsShort(t *testing.T) {
 
 func TestRedactMasksAWSKeyJoinedByUnderscore(t *testing.T) {
 	const key = "AKIA" + "7QHWN2DKR4FYPLJM"
-	for _, text := range []string{"aws_" + key, key + "_old", "creds_" + key + "_backup.csv"} {
+	const secondKey = "ASIA" + "9MNOP3QRS5TUV6WX"
+	for _, text := range []string{
+		"aws_" + key,
+		key + "_old",
+		"creds_" + key + "_backup.csv",
+		key + "_" + secondKey,
+	} {
 		got := Redact(text)
 		assert.NotContains(t, got, key, "Redact leaked the key in %q", text)
 		assert.Contains(t, got, key[:4]+"…"+key[16:])
+		if strings.Contains(text, secondKey) {
+			assert.NotContains(t, got, secondKey, "Redact leaked adjacent key in %q", text)
+			assert.Contains(t, got, secondKey[:4]+"…"+secondKey[16:])
+		}
 	}
 	for _, text := range []string{"x" + key, key + "x9"} {
 		assert.Equal(t, text, Redact(text), "a longer run of letters and digits is not a key")
@@ -152,6 +193,7 @@ func TestRedactMasksOpaqueBearerToken(t *testing.T) {
 	tail := fakeSecret(8, 30, testAlnum)
 	for _, text := range []string{
 		"Authorization: Bearer " + token,
+		"Authorization: bEaReR " + token,
 		`curl -H "authorization: bearer ` + fakeSecret(7, 6, testAlnum) + "+x/" + tail + `=="`,
 	} {
 		got := Redact(text)

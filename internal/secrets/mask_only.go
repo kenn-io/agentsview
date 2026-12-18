@@ -26,8 +26,10 @@ var maskOnlyRules = []rule{
 		// body with no closing marker, and an OpenPGP export ends its label in
 		// "PRIVATE KEY BLOCK". The match runs from the BEGIN line over the
 		// armor headers and every full line of base64 that follows, and takes
-		// the END line when there is one. A body line needs 16 characters, so
-		// prose that quotes the BEGIN marker is left alone.
+		// the END line when there is one. A line needs at least 16 base64
+		// characters, and scanMaskOnly extends an unclosed block over a short
+		// truncated tail (1-15 chars) ending at a line end or closing quote.
+		// openPrivateKeyBody gates the final span after any tail extension.
 		name:       "private-key-open",
 		confidence: ConfidenceCandidate,
 		prefilters: []string{"-----BEGIN"},
@@ -39,8 +41,7 @@ var maskOnlyRules = []rule{
 				`(?:(?:` + pemLineBreaks + `[A-Za-z0-9+/]{1,15}={0,2})?` +
 				`(?:` + pemLineBreaks + `=[A-Za-z0-9+/]{4})?` +
 				pemLineBreaks + `-----END ` + pemLabelTail + `)?`),
-		validate: openPrivateKeyBody,
-		mask:     func(string) string { return "[redacted private key block]" },
+		mask: func(string) string { return "[redacted private key block]" },
 	},
 	{
 		// basic-auth-url-userinfo: the password of a URL the basic-auth-url
@@ -57,23 +58,23 @@ var maskOnlyRules = []rule{
 	{
 		// aws-access-key-joined: an access key ID with "_" on either side, as
 		// in "aws_AKIA…" or "AKIA…_old". "_" is a word character, so the
-		// aws-access-key rule's \b does not hold there.
+		// aws-access-key rule's \b does not hold there. The pattern does not
+		// consume boundary underscores so adjacent "AKIA…_AKIA…" keys both
+		// match; scanMaskOnly checks boundary chars directly.
 		name:       "aws-access-key-joined",
 		confidence: ConfidenceDefinite,
 		prefilters: []string{"AKIA", "ASIA"},
-		re:         regexp.MustCompile(`(?:\b|_)((?:AKIA|ASIA)[0-9A-Z]{16})(?:\b|_)`),
-		group:      1,
-		validate:   notAWSPlaceholder,
+		re:         regexp.MustCompile(`(?:AKIA|ASIA)[0-9A-Z]{16}`),
 		mask:       func(s string) string { return maskKeepEnds(s, 4, 4) },
 	},
 	{
 		// bearer-token: an opaque token after "Bearer". A token with a vendor
 		// prefix or a JWT's shape has a rule of its own; this takes the ones
 		// with no shape to anchor on. The value needs a letter, a digit, and a
-		// random-looking body, which leaves prose and placeholders alone.
+		// random-looking body, which leaves prose and placeholders alone. No
+		// case-sensitive prefilter is used so mixed-case headers still match.
 		name:       "bearer-token",
 		confidence: ConfidenceCandidate,
-		prefilters: []string{"Bearer", "bearer", "BEARER"},
 		re:         regexp.MustCompile(`(?i)\bbearer[ \t]+([A-Za-z0-9._~+/\-]{20,}={0,2})`),
 		group:      1,
 		validate:   opaqueTokenValue,
@@ -85,13 +86,120 @@ var maskOnlyRules = []rule{
 // in the order redactSpans needs.
 func scanMaskable(text string) []Match {
 	raw := scanRaw(text)
-	extra := scanRulesRaw(text, maskOnlyRules)
+	extra := scanMaskOnly(text)
 	if len(extra) == 0 {
 		return raw
 	}
 	raw = append(raw, extra...)
 	sortMatches(raw)
 	return raw
+}
+
+func scanMaskOnly(text string) []Match {
+	raw := scanRulesRaw(text, maskOnlyRules)
+	if len(raw) == 0 {
+		return nil
+	}
+	kept := raw[:0]
+	for _, m := range raw {
+		switch m.Rule {
+		case "private-key-open":
+			if !strings.HasSuffix(text[m.Start:m.End], "-----") {
+				m.End = extendOpenPrivateKeyTail(text, m.End)
+			}
+			if !openPrivateKeyBody(text[m.Start:m.End]) {
+				continue
+			}
+		case "aws-access-key-joined":
+			if !joinedAWSKeyValid(text, m.Start, m.End) {
+				continue
+			}
+		}
+		kept = append(kept, m)
+	}
+	return kept
+}
+
+func isASCIIAlnum(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
+func joinedAWSKeyValid(text string, start, end int) bool {
+	if start > 0 && isASCIIAlnum(text[start-1]) {
+		return false
+	}
+	if end < len(text) && isASCIIAlnum(text[end]) {
+		return false
+	}
+	joined := (start > 0 && text[start-1] == '_') || (end < len(text) && text[end] == '_')
+	return joined && notAWSPlaceholder(text[start:end])
+}
+
+// extendOpenPrivateKeyTail extends an unclosed private-key-open match to cover
+// a short truncated base64 line (1-15 chars plus optional "=" padding) when
+// that line is cleanly terminated by EOF, a line break, or a closing quote.
+func extendOpenPrivateKeyTail(text string, end int) int {
+	i := end
+	sawBreak := false
+	for i < len(text) {
+		j := i
+		for j < len(text) && (text[j] == ' ' || text[j] == '\t') {
+			j++
+		}
+		if j < len(text) && text[j] == '\r' {
+			j++
+		}
+		if j < len(text) && text[j] == '\n' {
+			sawBreak = true
+			i = j + 1
+			continue
+		}
+		break
+	}
+	if !sawBreak {
+		return end
+	}
+	for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	base64Len := 0
+	for i < len(text) && base64Len < 15 && isBase64DataByte(text[i]) {
+		i++
+		base64Len++
+	}
+	if base64Len == 0 {
+		return end
+	}
+	eq := 0
+	for i < len(text) && eq < 2 && text[i] == '=' {
+		i++
+		eq++
+	}
+	if !isSafeOpenTailEnd(text, i) {
+		return end
+	}
+	return i
+}
+
+func isBase64DataByte(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/'
+}
+
+func isSafeOpenTailEnd(text string, pos int) bool {
+	if pos >= len(text) {
+		return true
+	}
+	switch text[pos] {
+	case '\r', '\n', '"', '\'':
+		return true
+	case ' ', '\t':
+		for pos < len(text) && (text[pos] == ' ' || text[pos] == '\t') {
+			pos++
+		}
+		return pos >= len(text) || text[pos] == '\r' || text[pos] == '\n'
+	default:
+		return false
+	}
 }
 
 // sortMatches orders ms by Start ascending, then End descending.
@@ -119,7 +227,7 @@ func openPrivateKeyBody(s string) bool {
 		rest = rest[:end]
 	}
 	n := 0
-	for _, line := range strings.Split(rest, "\n") {
+	for line := range strings.SplitSeq(rest, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.Contains(line, ":") {
 			continue // an armor header

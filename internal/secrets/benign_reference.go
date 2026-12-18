@@ -33,8 +33,9 @@ func isRepositoryReference(text string, m Match) bool {
 	if !strings.Contains(v, "/") || strings.ContainsAny(v, "+=") {
 		return false
 	}
+	isGitHost := afterGitHost(text, m.Start)
 	key := strings.ToLower(assignmentKey(text, m.Start))
-	if namesSecret(key) {
+	if !isGitHost && namesSecret(key) {
 		return false
 	}
 	if rest, ok := strings.CutPrefix(text[m.End:], ".git"); ok && (rest == "" || !isKeyByte(rest[0])) {
@@ -44,7 +45,7 @@ func isRepositoryReference(text string, m Match) bool {
 	if !repoOwnerRe.MatchString(owner) || !repoNameRe.MatchString(name) {
 		return false
 	}
-	if afterGitHost(text, m.Start) {
+	if isGitHost {
 		return true
 	}
 	for _, suffix := range repositoryKeySuffixes {
@@ -140,10 +141,14 @@ func assignmentKey(text string, valueStart int) string {
 		i--
 	}
 	end := i
-	for i > 0 && isKeyByte(text[i-1]) {
+	for i > 0 && isAssignmentKeyByte(text[i-1]) {
 		i--
 	}
 	return text[i:end]
+}
+
+func isAssignmentKeyByte(c byte) bool {
+	return isKeyByte(c) || c == '-' || c == '.'
 }
 
 func isKeyByte(c byte) bool {

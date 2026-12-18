@@ -10,6 +10,7 @@ import (
 func TestRedactKeepsRepositoryReferences(t *testing.T) {
 	for _, text := range []string{
 		"origin\tgit@example.invalid:octo-org-20261207/sample-service.git (fetch)",
+		"origin\tgit@auth.example.invalid:octo-org-20261207/sample-service.git (fetch)",
 		"git clone git@example.invalid:octo-org-20261207/sample-service",
 		"GH_REPO=octo-org-20261207/sample-service",
 		"repository: octo-org-20261207/sample-service",
@@ -36,6 +37,8 @@ func TestRedactKeepsHashesNamedByTheirKey(t *testing.T) {
 	for _, text := range []string{
 		"signing_key=" + sha256,
 		"token_sha256=" + sha256,
+		"token-sha256=" + sha256,
+		"token.sha256=" + sha256,
 		"image_sha256=" + sha256,
 		"password_md5=" + fakeSecret(17, 32, hexDigits),
 		"sha256:" + sha256[:60],
@@ -53,7 +56,10 @@ func TestRedactStillMasksSecretsShapedLikeRepositoryPaths(t *testing.T) {
 	for _, text := range []string{
 		"REPO_TOKEN=" + value,
 		"DEPLOY_TOKEN_REPO=octo-org-20261207/" + fakeSecret(18, 16, testAlnum),
+		"secret-repo=octo-org-20261207/" + fakeSecret(19, 16, testAlnum),
+		"secret.repo=octo-org-20261207/" + fakeSecret(20, 16, testAlnum),
 		"api_key=" + value + ".git",
+		"api-key=" + value + ".git",
 		"alice@example.invalid:" + value,
 		"deploy_key: " + value,
 		"password=" + value + ".github",
