@@ -1478,7 +1478,7 @@ func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 				t.Helper()
 				return t.TempDir(), filepath.Join(t.TempDir(), "missing")
 			},
-			wantBoundedOpens: false,
+			wantBoundedOpens: true,
 		},
 		{
 			name: "sessions dir not yet created",
