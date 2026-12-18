@@ -139,11 +139,10 @@ func RefuseRedirects(req *http.Request, _ []*http.Request) error {
 }
 
 // transientError marks a failure worth retrying: network errors, timeouts,
-// rate limits, and server errors. RetryAfter carries the server's requested
-// delay, zero when it gave none.
+// rate limits, and server errors.
 type transientError struct {
 	err        error
-	retryAfter time.Duration
+	retryAfter string
 }
 
 func (e *transientError) Error() string { return e.err.Error() }
@@ -369,8 +368,10 @@ func (c *Client) distillWithRecovery(
 		if attempt+1 >= maxAttempts {
 			break
 		}
-		delay := transient.retryAfter
-		if delay <= 0 {
+		delay, parseErr := httputil.ParseRetryAfter(transient.retryAfter)
+		if errors.Is(parseErr, httputil.ErrRetryAfterRange) {
+			delay = maxRetryDelay
+		} else if parseErr != nil {
 			delay = c.retryBackoff() << attempt
 		}
 		if delay > maxRetryDelay {
@@ -547,10 +548,8 @@ func (c *Client) distill(
 		)
 		if httputil.IsTransientStatus(response.StatusCode) {
 			return nil, Usage{}, &transientError{
-				err: statusErr,
-				retryAfter: httputil.ParseRetryAfter(
-					response.Header.Get("Retry-After"),
-				),
+				err:        statusErr,
+				retryAfter: response.Header.Get("Retry-After"),
 			}
 		}
 		return nil, Usage{}, &requestStatusError{

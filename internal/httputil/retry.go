@@ -1,29 +1,43 @@
 package httputil
 
 import (
+	"errors"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// ParseRetryAfter reads a Retry-After header in either the delay-seconds or
-// HTTP-date form, returning zero for absent or unparseable values.
-func ParseRetryAfter(value string) time.Duration {
+var (
+	ErrMissingRetryAfter = errors.New("missing Retry-After header")
+	ErrInvalidRetryAfter = errors.New("invalid Retry-After header")
+	ErrRetryAfterRange   = errors.New("Retry-After delay exceeds time.Duration")
+)
+
+// ParseRetryAfter reads a delay in seconds or an HTTP date. Zero seconds
+// and dates in the past are valid and require no additional wait.
+func ParseRetryAfter(value string) (time.Duration, error) {
 	if value == "" {
-		return 0
+		return 0, ErrMissingRetryAfter
 	}
-	if seconds, err := strconv.Atoi(value); err == nil {
-		if seconds > 0 {
-			return time.Duration(seconds) * time.Second
+	// Validate all digits first. ParseUint can overflow before an invalid suffix.
+	if strings.TrimLeft(value, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || seconds > math.MaxInt64/uint64(time.Second) {
+			return 0, ErrRetryAfterRange
 		}
-		return 0
+		return time.Duration(seconds) * time.Second, nil
 	}
-	if when, err := http.ParseTime(value); err == nil {
-		if delay := time.Until(when); delay > 0 {
-			return delay
-		}
+	when, err := http.ParseTime(value)
+	if err != nil {
+		return 0, ErrInvalidRetryAfter
 	}
-	return 0
+	now := time.Now()
+	if when.After(now.Add(math.MaxInt64)) {
+		return 0, ErrRetryAfterRange
+	}
+	return max(0, when.Sub(now)), nil
 }
 
 // IsTransientStatus reports whether a request may succeed if retried.
