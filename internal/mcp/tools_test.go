@@ -574,6 +574,28 @@ func TestGetSessionOverview_Status(t *testing.T) {
 	}
 }
 
+// A session stored without start or end times is judged by when it was first
+// stored, as search_sessions does when it excludes active sessions.
+func TestGetSessionOverview_StatusWithoutSessionTimes(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "fresh", "proj")
+	for _, tc := range []struct {
+		name   string
+		age    time.Duration
+		status string
+	}{
+		{"just stored", 0, "possibly_working"},
+		{"stored two hours ago", 2 * time.Hour, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts.now = func() time.Time { return time.Now().Add(tc.age) }
+			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "fresh"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, out.Status)
+		})
+	}
+}
+
 // A worker a launcher once linked to a parent still has nobody to reply after
 // the parent is deleted and a later sync rewrites it parentless.
 func TestGetSessionOverview_StatusWorkerOfDeletedParent(t *testing.T) {
