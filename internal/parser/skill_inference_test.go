@@ -886,6 +886,9 @@ func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T
 		"cat 2>&1 " + path,
 		"cat >&2 " + path,
 		"cat &>/dev/null " + path,
+		"rg 2>&1 pattern " + path,
+		"rg &>/dev/null pattern " + path,
+		"rg 0<&3 pattern " + path,
 	}
 	for _, cmd := range readCmds {
 		t.Run("read/"+cmd, func(t *testing.T) {
@@ -902,6 +905,15 @@ func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T
 		"echo 'hello; cat " + path + "'",
 		`grep "a; cat ` + path + ` extra" /tmp/notes.txt`,
 		`printf "x | head -n 5 ` + path + `"`,
+		"cat >| " + path,
+		"cat >|" + path,
+		"cat >& " + path,
+		"cat >&" + path,
+		"cat &>> " + path,
+		"cat 2> " + path,
+		"rg 2>&1 " + path + " /tmp/notes.txt",
+		"rg &>/dev/null " + path + " /tmp/notes.txt",
+		"rg 0<&3 " + path + " /tmp/notes.txt",
 	}
 	for _, cmd := range ignoredCmds {
 		t.Run("ignore/"+cmd, func(t *testing.T) {

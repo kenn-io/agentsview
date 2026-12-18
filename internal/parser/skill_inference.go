@@ -199,17 +199,20 @@ func sedWritesInPlace(args []string) bool {
 // Unlike a full shell lexer it treats backslash literally, preserving
 // Windows paths such as C:\skills\foo\SKILL.md.
 //
-// An unquoted output redirection (>, >>, 2>, ...) is dropped together
-// with its target token, because that target is written, not read.
-// Doing this during tokenization, rather than over the token slice
-// afterward, is what keeps a quoted ">" (a literal search pattern) from
-// being mistaken for a redirect operator once the quotes are stripped.
+// Unquoted redirections (>, >>, >|, >&, &>, &>>, 2>, 2>&1, <&3, ...)
+// are dropped together with any unquoted fd/'&' prefix and their target
+// token, so output destinations and fd numbers are neither mistaken for
+// read targets nor shifted into search-pattern slots. Doing this during
+// tokenization, rather than over the token slice afterward, is what
+// keeps a quoted ">" (a literal search pattern) from being mistaken for
+// a redirect operator once the quotes are stripped.
 func tokenizeCommand(seg string) []string {
 	var tokens []string
 	var cur strings.Builder
 	inToken := false
+	hadQuote := false
 	skipNext := false
-	var quote rune
+	var quote byte
 	flush := func() {
 		if !inToken {
 			return
@@ -221,32 +224,74 @@ func tokenizeCommand(seg string) []string {
 		}
 		cur.Reset()
 		inToken = false
+		hadQuote = false
 	}
-	for _, r := range seg {
-		switch {
-		case quote != 0:
-			if r == quote {
+	discardRedirectPrefix := func() {
+		if !inToken {
+			return
+		}
+		if !hadQuote && isRedirectPrefix(cur.String()) {
+			cur.Reset()
+			inToken = false
+			skipNext = false
+			return
+		}
+		flush()
+	}
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if quote != 0 {
+			if c == quote {
 				quote = 0
 			} else {
-				cur.WriteRune(r)
+				cur.WriteByte(c)
 			}
-		case r == '\'' || r == '"':
-			quote = r
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
 			inToken = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			hadQuote = true
+		case ' ', '\t', '\n', '\r':
 			flush()
-		case r == '>':
-			// Unquoted '>' starts an output redirect: emit any preceding
-			// source token, then drop the redirect target that follows.
-			flush()
+		case '>':
+			discardRedirectPrefix()
+			if i+1 < len(seg) && (seg[i+1] == '>' || seg[i+1] == '|' || seg[i+1] == '&') {
+				i++
+			}
 			skipNext = true
+		case '<':
+			if i+1 < len(seg) && seg[i+1] == '&' {
+				discardRedirectPrefix()
+				i++
+				skipNext = true
+				continue
+			}
+			cur.WriteByte(c)
+			inToken = true
 		default:
-			cur.WriteRune(r)
+			cur.WriteByte(c)
 			inToken = true
 		}
 	}
 	flush()
 	return tokens
+}
+
+func isRedirectPrefix(s string) bool {
+	if s == "&" {
+		return true
+	}
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // commandVerb returns the lowercased base name of a command token,
