@@ -24,12 +24,17 @@ type discoveryAttempt struct {
 	// roots are the source roots the call lists. pending only counts the call
 	// while one of them is still configured.
 	roots []string
-	// pre is the container-state snapshot the call was configured with. A
-	// finished result is only reusable by a pass that captured the same one.
-	pre     map[string]parser.SQLiteContainerState
-	done    chan struct{}
-	sources []parser.SourceRef
-	err     error
+	scope []string
+	done  chan struct{}
+	discoveryResult
+}
+
+type discoveryResult struct {
+	pre        map[string]parser.SQLiteContainerState
+	provider   parser.Provider
+	sources    []parser.SourceRef
+	forceParse map[string]struct{}
+	err        error
 }
 
 // discoveryGuard keeps provider discovery from holding the sync lock hostage.
@@ -97,69 +102,96 @@ func (g *discoveryGuard) pending(agent parser.AgentType, configured []string) bo
 	return false
 }
 
-// discover returns provider.Discover's result, waiting at most
-// providerDiscoveryStallTimeout. roots and sourceMachines name what the
-// provider was built from; pre is the container-state snapshot of those roots
-// the pass captured. When an earlier call with the same identity finished since the
-// last pass and saw the same snapshot, its result is returned instead of
-// starting a new one. A finished result from a different snapshot is dropped:
-// it could mark a database verified that changed after it was listed.
+type discoveryPlan struct {
+	scope   []string
+	capture func() map[string]parser.SQLiteContainerState
+	prepare func(map[string]parser.SQLiteContainerState) error
+	list    func(context.Context, *discoveryResult)
+}
+
+// discover gives all source I/O one deadline. Only the sync owner may
+// prepare archive verification, between capture and listing. A late capture
+// alone is never a listing; a late listing needs a matching fresh snapshot.
 func (g *discoveryGuard) discover(
 	ctx context.Context,
-	provider parser.Provider,
 	agent parser.AgentType,
 	roots []string,
 	sourceMachines string,
-	pre map[string]parser.SQLiteContainerState,
-) ([]parser.SourceRef, error) {
+	plan discoveryPlan,
+) (discoveryResult, error) {
 	key := string(agent) + "\x00" + strings.Join(roots, "\x00") +
 		"\x01" + sourceMachines
 	g.mu.Lock()
 	g.init()
-	a := g.inflight[key]
-	if a != nil {
+	prior := g.inflight[key]
+	if prior != nil {
 		select {
-		case <-a.done:
-			delete(g.inflight, key)
-			if maps.Equal(a.pre, pre) {
-				g.mu.Unlock()
-				return a.sources, a.err
-			}
+		case <-prior.done:
 		default:
 			g.mu.Unlock()
-			return nil, stalledDiscoveryError(agent, "an earlier pass is still waiting on it")
+			return discoveryResult{err: stalledDiscoveryError(agent, "an earlier pass is still waiting on it")}, nil
 		}
 	}
-	a = &discoveryAttempt{
+	a := &discoveryAttempt{
 		agent: agent,
 		roots: slices.Clone(roots),
-		pre:   maps.Clone(pre),
+		scope: slices.Clone(plan.scope),
 		done:  make(chan struct{}),
 	}
 	g.inflight[key] = a
 	g.mu.Unlock()
 
-	go func() {
-		a.sources, a.err = provider.Discover(g.ctx)
-		close(a.done)
-	}()
-
-	timer := time.NewTimer(providerDiscoveryStallTimeout)
-	defer timer.Stop()
-	select {
-	case <-a.done:
+	finish := func() {
 		g.mu.Lock()
 		if g.inflight[key] == a {
 			delete(g.inflight, key)
 		}
 		g.mu.Unlock()
-		return a.sources, a.err
-	case <-timer.C:
-		return nil, stalledDiscoveryError(
-			agent, fmt.Sprintf("no result after %s", providerDiscoveryStallTimeout),
-		)
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	}
+	wait, cancel := context.WithTimeout(ctx, providerDiscoveryStallTimeout)
+	defer cancel()
+	interrupted := func() discoveryResult {
+		if ctx.Err() != nil {
+			return discoveryResult{err: ctx.Err()}
+		}
+		return discoveryResult{err: stalledDiscoveryError(agent, fmt.Sprintf("no result after %s", providerDiscoveryStallTimeout))}
+	}
+	if plan.capture != nil {
+		captured := make(chan map[string]parser.SQLiteContainerState)
+		go func() {
+			states := plan.capture()
+			select {
+			case captured <- states:
+			case <-wait.Done():
+				close(a.done)
+			}
+		}()
+		select {
+		case a.pre = <-captured:
+			if err := plan.prepare(a.pre); err != nil {
+				close(a.done)
+				finish()
+				return discoveryResult{}, err
+			}
+		case <-wait.Done():
+			return interrupted(), nil
+		}
+	}
+	if prior != nil && prior.provider != nil && slices.Equal(prior.scope, a.scope) && maps.Equal(prior.pre, a.pre) {
+		close(a.done)
+		finish()
+		return prior.discoveryResult, nil
+	}
+	go func() {
+		plan.list(g.ctx, &a.discoveryResult)
+		close(a.done)
+	}()
+	select {
+	case <-a.done:
+		finish()
+		return a.discoveryResult, nil
+	case <-wait.Done():
+		return interrupted(), nil
 	}
 }
 

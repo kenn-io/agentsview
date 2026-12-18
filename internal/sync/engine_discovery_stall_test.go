@@ -2,14 +2,75 @@ package sync
 
 import (
 	"context"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+type summaryScanFactory struct {
+	parser.ProviderFactory
+	observe func()
+}
+
+func (f summaryScanFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return summaryScanProvider{f.ProviderFactory.NewProvider(cfg), cfg.Roots[0], f.observe}
+}
+
+type summaryScanProvider struct {
+	parser.Provider
+	root    string
+	observe func()
+}
+
+func (p summaryScanProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
+	_, err := parser.AntigravitySummaryDigests(parser.WithSharedContainerScanObserver(ctx, p.observe), p.root)
+	return nil, err
+}
+
+func TestStalledCLISummaryDoesNotBlockEditorSync(t *testing.T) {
+	old := providerDiscoveryStallTimeout
+	providerDiscoveryStallTimeout = time.Second
+	t.Cleanup(func() { providerDiscoveryStallTimeout = old })
+	editor, cli := t.TempDir(), t.TempDir()
+	dbtest.WriteAntigravityTitleTranscript(t, editor, "hello")
+	testjsonl.WriteAntigravitySummaries(t, cli, nil)
+	archive := openTestDB(t)
+	e := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{
+		parser.AgentAntigravity: {editor}, parser.AgentAntigravityCLI: {cli},
+	}, Machine: "host-a"})
+	t.Cleanup(e.Close)
+	started, release := make(chan struct{}), make(chan struct{})
+	factories := e.sources().providerFactories
+	factories[parser.AgentAntigravityCLI] = summaryScanFactory{factories[parser.AgentAntigravityCLI], func() { close(started); <-release }}
+	done := make(chan SyncStats, 1)
+	go func() { done <- e.SyncAll(t.Context(), nil) }()
+	select {
+	case stats := <-done:
+		close(release)
+		require.Eventually(t, func() bool { return !e.discovery.pending(parser.AgentAntigravityCLI, []string{cli}) }, 5*time.Second, 10*time.Millisecond)
+		require.Equal(t, 1, stats.Synced)
+		require.Equal(t, 1, stats.providerFailures)
+	case <-time.After(5 * time.Second):
+		close(release)
+		<-done
+		require.FailNow(t, "editor sync waited for CLI summary read")
+	}
+	select {
+	case <-started:
+	default:
+		require.FailNow(t, "CLI did not read its summary store")
+	}
+	session, err := archive.GetSession(t.Context(), "antigravity:"+dbtest.AntigravityTitleID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+}
 
 // stalledDiscoveryProviderFactory builds providers whose Discover blocks in a
 // way context cancellation cannot interrupt, like os.ReadDir on a wedged
@@ -90,7 +151,8 @@ func runDiscoveryPass(t *testing.T, e *Engine) discoveryPass {
 	t.Helper()
 	done := make(chan discoveryPass, 1)
 	go func() {
-		files, failures, _ := e.discoverProviderSources(t.Context(), nil, nil)
+		files, failures, _, err := e.discoverProviderSources(t.Context(), nil, make(map[string]parser.SQLiteContainerState))
+		assert.NoError(t, err)
 		done <- discoveryPass{files, failures}
 	}()
 	select {
@@ -201,15 +263,53 @@ func TestNativeTitleInvalidationSkipsRootListingWhileDiscoveryPending(t *testing
 	assert.EqualValues(t, 1, listed.Load())
 }
 
-func TestContainerStatesWithinKeepsOnlyProviderRoots(t *testing.T) {
-	states := map[string]parser.SQLiteContainerState{
-		"/mine/a/opencode.db":  {DBSize: 1},
-		"/other/b/opencode.db": {DBSize: 2},
+func TestStalledOpenCodeCaptureDoesNotBlockSync(t *testing.T) {
+	path, _ := newCompositeContainerTestDB(t)
+	roots := []string{filepath.Dir(path)}
+	e := NewEngine(t.Context(), openTestDB(t), EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: roots}, Machine: "host-a",
+	})
+	t.Cleanup(e.Close)
+	old, stat := providerDiscoveryStallTimeout, statSQLiteContainerState
+	t.Cleanup(func() { providerDiscoveryStallTimeout, statSQLiteContainerState = old, stat })
+	providerDiscoveryStallTimeout = time.Second
+	release := make(chan struct{})
+	var calls atomic.Int32
+	statSQLiteContainerState = func(path string) (parser.SQLiteContainerState, bool) {
+		calls.Add(1)
+		<-release
+		return stat(path)
 	}
-	got := containerStatesWithin(states, []string{"/mine"})
-	assert.Equal(t, map[string]parser.SQLiteContainerState{
-		"/mine/a/opencode.db": {DBSize: 1},
-	}, got, "another agent's database must not invalidate this provider's result")
+	done := make(chan SyncStats, 1)
+	go func() { done <- e.SyncAll(t.Context(), nil) }()
+	select {
+	case stats := <-done:
+		assert.Equal(t, 1, stats.providerFailures)
+		assert.Len(t, runDiscoveryPass(t, e).failures, 1)
+		assert.EqualValues(t, 1, calls.Load())
+	case <-time.After(5 * time.Second):
+		close(release)
+		<-done
+		require.FailNow(t, "full sync waited for the container snapshot")
+	}
+	close(release)
+	require.Eventually(t, func() bool { return !e.discovery.pending(parser.AgentOpenCode, roots) }, 5*time.Second, 10*time.Millisecond)
+	require.Empty(t, runDiscoveryPass(t, e).failures)
+	assert.EqualValues(t, 2, calls.Load(), "a late capture is not a completed listing")
+}
+
+func discoverForTest(t *testing.T, g *discoveryGuard, p parser.Provider, root string, pre map[string]parser.SQLiteContainerState) ([]parser.SourceRef, error) {
+	t.Helper()
+	result, err := g.discover(t.Context(), parser.AgentClaude, []string{root}, "", discoveryPlan{
+		capture: func() map[string]parser.SQLiteContainerState { return pre },
+		prepare: func(map[string]parser.SQLiteContainerState) error { return nil },
+		list: func(ctx context.Context, result *discoveryResult) {
+			result.provider = p
+			result.sources, result.err = p.Discover(ctx)
+		},
+	})
+	require.NoError(t, err)
+	return result.sources, result.err
 }
 
 func newStalledGuardProvider(
@@ -233,14 +333,14 @@ func TestDiscoveryGuardDoesNotShareAcrossRootSets(t *testing.T) {
 	t.Cleanup(g.close)
 	p := newStalledGuardProvider(release, calls)
 
-	_, err := g.discover(t.Context(), p, parser.AgentClaude, []string{"/stalled"}, "", nil)
+	_, err := discoverForTest(t, &g, p, "/stalled", nil)
 	require.ErrorContains(t, err, "blocked")
-	_, err = g.discover(t.Context(), p, parser.AgentClaude, []string{"/stalled"}, "", nil)
+	_, err = discoverForTest(t, &g, p, "/stalled", nil)
 	require.ErrorContains(t, err, "blocked")
 	require.EqualValues(t, 1, calls.Load(), "same roots must not repeat the call")
 
 	// A different root set must get its own call, not the stalled one's fate.
-	_, err = g.discover(t.Context(), p, parser.AgentClaude, []string{"/replacement"}, "", nil)
+	_, err = discoverForTest(t, &g, p, "/replacement", nil)
 	require.ErrorContains(t, err, "blocked")
 	assert.EqualValues(t, 2, calls.Load(),
 		"a replaced folder must not wait behind a stalled one")
@@ -259,7 +359,7 @@ func TestDiscoveryGuardDropsLateResultFromOlderContainerSnapshot(t *testing.T) {
 	before := map[string]parser.SQLiteContainerState{"/db": {DBSize: 1}}
 	after := map[string]parser.SQLiteContainerState{"/db": {DBSize: 2}}
 
-	_, err := g.discover(t.Context(), p, parser.AgentClaude, []string{"/r"}, "", before)
+	_, err := discoverForTest(t, &g, p, "/r", before)
 	require.ErrorContains(t, err, "blocked")
 	close(release)
 	require.Eventually(t, func() bool { return !g.pending(parser.AgentClaude, []string{"/r"}) },
@@ -267,7 +367,7 @@ func TestDiscoveryGuardDropsLateResultFromOlderContainerSnapshot(t *testing.T) {
 
 	// The database changed while discovery was stalled: the late listing is
 	// stale for this pass, so it is discovered again.
-	got, err := g.discover(t.Context(), p, parser.AgentClaude, []string{"/r"}, "", after)
+	got, err := discoverForTest(t, &g, p, "/r", after)
 	require.NoError(t, err)
 	assert.Len(t, got, 1)
 	assert.EqualValues(t, 2, calls.Load())

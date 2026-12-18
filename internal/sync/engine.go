@@ -7034,19 +7034,16 @@ func (e *Engine) syncAllLocked(
 		Detail: "Discovering sessions",
 	})
 
-	// Container states must be captured BEFORE discovery lists any session
-	// rows, so a promoted state can never be newer than the discovered
-	// session set (see captureSQLiteContainerStates).
-	preContainerStates := e.captureSQLiteContainerStates(nil)
-	if err := e.prepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
-		return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
-	}
-
+	// Each provider captures its own containers before listing rows.
+	preContainerStates := make(map[string]parser.SQLiteContainerState)
 	var all []parser.DiscoveredFile
 	counts := make(map[parser.AgentType]int)
-	providerFound, providerFailureList, providerPermDenials := e.discoverProviderSources(
+	providerFound, providerFailureList, providerPermDenials, discoveryErr := e.discoverProviderSources(
 		ctx, scope, preContainerStates,
 	)
+	if discoveryErr != nil {
+		return SyncStats{Aborted: true, Warnings: []string{discoveryErr.Error()}}
+	}
 	for _, file := range providerFound {
 		counts[file.Agent]++
 	}
