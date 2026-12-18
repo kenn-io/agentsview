@@ -17,7 +17,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
@@ -165,13 +164,6 @@ func TestImageTextPassKeepsRetryCutoff(t *testing.T) {
 		requests := 0
 		client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
 			requests++
-			content := fmt.Sprintf(`[{"type":"input_image","image_url":"data:image/png;base64,%s"}]`, base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\ninserted")))
-			if !assert.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "one", Ordinal: 2, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}})) {
-				return
-			}
-			if !assert.NoError(t, d.BackfillImageTextOccurrences(ctx)) {
-				return
-			}
 			w.Header().Set("Content-Type", "application/json")
 			time.Sleep(2500 * time.Millisecond)
 			fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"example"}]]}`, glmocr.DefaultDeploymentFingerprint)
@@ -193,8 +185,7 @@ func TestImageTextPassKeepsRetryCutoff(t *testing.T) {
 		require.Equal(t, 1, requests)
 		pending, err := d.PendingImageText(ctx, client.Identity().Fingerprint, time.Now(), 20)
 		require.NoError(t, err)
-		require.Len(t, pending, 2)
-		require.Contains(t, pending, hashes[0])
+		require.Equal(t, []string{hashes[0]}, pending)
 	})
 }
 
@@ -459,34 +450,4 @@ func TestImageTextImageSizeLimit(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestImageTextEvictedRestores(t *testing.T) {
-	ctx := t.Context()
-	d := imageTextTestDB(t)
-	dir := t.TempDir()
-	d.SetAssetsDir(dir)
-	png := []byte("\x89PNG\r\n\x1a\nimage")
-	ref, _, err := assets.Put(dir, "image/png", png)
-	require.NoError(t, err)
-	content := fmt.Sprintf(`[{"type":"agentsview_image","version":1,"image_ref":%q,"media_type":"image/png","byte_size":%d}]`, ref, len(png))
-	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "evicted", Project: "demo", Agent: "test"}))
-	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "evicted", Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
-	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
-	hash := db.RetainedToolResultImages(content)[0].SHA256
-	client := localOCRClient(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"model":"glm-ocr","deployment_fingerprint":%q,"json_result":[[{"index":0,"label":"text","content":"new text"}]]}`, glmocr.DefaultDeploymentFingerprint)
-	})
-	_, err = assets.EvictOldest(ctx, dir, 1, nil)
-	require.NoError(t, err)
-	manager := Manager{DB: d, Client: client}
-	require.NoError(t, manager.Run(ctx))
-	var text string
-	require.ErrorIs(t, d.Reader().QueryRowContext(ctx, `SELECT text FROM image_text_cache WHERE image_hash=?`, hash).Scan(&text), sql.ErrNoRows)
-	_, _, err = assets.Put(dir, "image/png", png)
-	require.NoError(t, err)
-	require.NoError(t, manager.Run(ctx))
-	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT text FROM image_text_cache WHERE image_hash=?`, hash).Scan(&text))
-	require.Equal(t, "new text", text)
 }

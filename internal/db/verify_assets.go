@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/assets"
+	sessionparser "go.kenn.io/agentsview/internal/parser"
 
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/parser"
@@ -167,13 +168,26 @@ func retainedMarkdownImage(ref string, index int) (RetainedImage, bool) {
 	return RetainedImage{Index: index, MediaType: mediaType, Size: new(size), SHA256: hex.EncodeToString(hash.Sum(nil))}, ok
 }
 
+type imageEdit struct {
+	start, end int
+	text       string
+}
+
+// newImageEdit replaces a parsed image destination. An empty value means the
+// image was deleted: the whole image is replaced when its syntax can be bounded
+// by text search, and only the link is emptied otherwise.
+func newImageEdit(content string, start, stop int, value string) imageEdit {
+	open := strings.LastIndex(content[:start], "![")
+	if value == "" && open >= 0 && strings.Index(content[open:start], "](") == start-open-2 &&
+		strings.HasPrefix(content[stop:], ")") {
+		return imageEdit{open, stop + 1, sessionparser.ImageUnavailable}
+	}
+	return imageEdit{start, stop, value}
+}
+
 // projectMarkdownAssetImages replaces only parsed image destinations.
 func projectMarkdownAssetImages(content string, resolve func(string) (string, error)) (string, error) {
-	type edit struct {
-		start, end int
-		text       string
-	}
-	var edits []edit
+	var edits []imageEdit
 	seen := map[int]bool{}
 	err := ast.Walk(parseAssetMarkdown(nil, content), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		image, ok := node.(*ast.Image)
@@ -196,7 +210,7 @@ func projectMarkdownAssetImages(content string, resolve func(string) (string, er
 			return ast.WalkStop, err
 		}
 		seen[pos.Start] = true
-		edits = append(edits, edit{pos.Start, pos.Stop, value})
+		edits = append(edits, newImageEdit(content, pos.Start, pos.Stop, value))
 		return ast.WalkContinue, nil
 	})
 	if err != nil {
@@ -316,31 +330,4 @@ func (d *DB) AssetReferenceTimes(ctx context.Context) (map[string]time.Time, err
 		}
 	}
 	return times, rows.Err()
-}
-
-// replaceEvictedMarkdownImage rewrites one parsed image without touching code examples.
-func replaceEvictedMarkdownImage(content, ref, replacement string) string {
-	start, end := -1, -1
-	_ = ast.Walk(parseAssetMarkdown(nil, content), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-		image, ok := node.(*ast.Image)
-		if !ok || !entering || image.Destination.Value([]byte(content)) != ref || image.Destination.IsOwned() {
-			return ast.WalkContinue, nil
-		}
-		pos := image.Destination.Index()
-		prefix := content[:pos.Start]
-		i := strings.LastIndex(prefix, "![")
-		if i < 0 || !strings.HasSuffix(prefix, "](") {
-			return ast.WalkContinue, nil
-		}
-		j := pos.Stop
-		if j < len(content) && content[j] == ')' {
-			start, end = i, j+1
-			return ast.WalkStop, nil
-		}
-		return ast.WalkContinue, nil
-	})
-	if start < 0 {
-		return content
-	}
-	return content[:start] + replacement + content[end:]
 }

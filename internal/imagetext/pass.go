@@ -27,6 +27,8 @@ type Manager struct {
 // passBudget bounds when a pass starts requests; Docbank's request timeout bounds the one in flight.
 var passBudget = 2 * time.Minute
 
+const pageSize = 20
+
 func (m *Manager) Run(ctx context.Context) error {
 	if err := m.DB.BackfillImageTextOccurrences(ctx); err != nil {
 		return err
@@ -36,30 +38,25 @@ func (m *Manager) Run(ctx context.Context) error {
 	if m.Processor != "" {
 		identity.Fingerprint = m.Processor
 	}
-	pending, err := m.DB.PendingImageText(ctx, identity.Fingerprint, time.Now(), -1)
-	if err != nil {
-		return err
-	}
-	for _, hash := range pending {
-		if !time.Now().Before(deadline) {
-			return nil
-		}
-		if err := m.processImage(ctx, identity, hash); err != nil {
-			if errors.Is(err, errImageEvicted) {
-				continue
-			}
+	cutoff := time.Now()
+	for {
+		pending, err := m.DB.PendingImageText(ctx, identity.Fingerprint, cutoff, pageSize)
+		if err != nil || len(pending) == 0 {
 			return err
 		}
+		for _, hash := range pending {
+			if !time.Now().Before(deadline) {
+				return nil
+			}
+			if err := m.processImage(ctx, identity, hash); err != nil {
+				return err
+			}
+		}
 	}
-	return nil
 }
-
-var errImageEvicted = errors.New("image evicted")
 
 func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash string) error {
 	lastErr := errors.New("no retained source")
-	onlyEvicted := true
-	sawSource := false
 	for offset := 0; ; offset++ {
 		items, err := m.DB.ImageTextSources(ctx, hash, offset, 1)
 		if err != nil {
@@ -69,7 +66,6 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			break
 		}
 		item := items[0]
-		sawSource = true
 		body, err := db.ReadRetainedImage(ctx, item.Content, item.Index, m.DB.AssetsDir(), glmocr.MaxDocumentBytes)
 		if errors.Is(err, db.ErrImageTooLarge) {
 			log.Printf("image text: skipping %s: %v", hash, err)
@@ -77,9 +73,6 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 		}
 		sum := sha256.Sum256(body)
 		if err != nil || hex.EncodeToString(sum[:]) != hash {
-			if !errors.Is(err, db.ErrImageEvicted) {
-				onlyEvicted = false
-			}
 			if err == nil {
 				err = errors.New("content hash mismatch")
 			}
@@ -109,9 +102,6 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			parts = append(parts, unit.Text)
 		}
 		return m.DB.SaveImageText(ctx, hash, identity, strings.TrimSpace(strings.Join(parts, "\n")), false)
-	}
-	if sawSource && onlyEvicted {
-		return errImageEvicted
 	}
 	log.Printf("image text: no readable copy of %s (%v); retrying with backoff", hash, lastErr)
 	return m.DB.SaveImageText(ctx, hash, identity, "", true)

@@ -94,8 +94,8 @@ func TestAssetsCapJobSerializesWithoutSync(t *testing.T) {
 	case err := <-jobDone:
 		close(release)
 		require.NoError(t, <-done)
-		t.Fatalf("cap ran while archive write was held: %v", err)
-	case <-time.After(100 * time.Millisecond):
+		require.Fail(t, "cap ran while archive write was held", "%v", err)
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held archive write keeps the cap job waiting
 	}
 	close(release)
 	require.NoError(t, <-done)

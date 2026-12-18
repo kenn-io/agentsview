@@ -815,9 +815,6 @@ func retainedInlineFile(raw jsontext.Value, index int, body io.Writer) (Retained
 // ErrImageTooLarge identifies an image whose retained size exceeds the limit.
 var ErrImageTooLarge = errors.New("image exceeds size limit")
 
-// ErrImageEvicted identifies a retained asset removed by the storage cap.
-var ErrImageEvicted = errors.New("image evicted")
-
 // ReadRetainedImage reads the indexed retained image with a bounded byte limit.
 func ReadRetainedImage(ctx context.Context, content string, index int, assetsDir string, limit int64) ([]byte, error) {
 	var found jsontext.Value
@@ -854,9 +851,6 @@ func ReadRetainedImage(ctx context.Context, content string, index int, assetsDir
 	}
 	body := buf.Bytes()
 	if p, ok := parseOffloadedImagePlaceholder(found); ok {
-		if assets.Evicted(assetsDir, p.ImageRef) {
-			return nil, ErrImageEvicted
-		}
 		if p.ByteSize > limit {
 			return nil, fmt.Errorf("retained image %d exceeds %d bytes: %w", index, limit, ErrImageTooLarge)
 		}
@@ -946,17 +940,6 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 		return "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(body), nil
 	}
 	markdown := func(content string) (string, error) {
-		var refs []string
-		_ = walkMarkdownImages(nil, content, func(ref string) error {
-			if assets.Evicted(dir, ref) {
-				refs = append(refs, ref)
-			}
-			return nil
-		})
-		for _, ref := range refs {
-			// Destination offsets come from parsed images, so code examples stay intact.
-			content = replaceEvictedMarkdownImage(content, ref, parser.ImageUnavailable)
-		}
 		return projectMarkdownAssetImages(content, func(ref string) (string, error) {
 			if assets.Evicted(dir, ref) {
 				return "", nil
