@@ -27,6 +27,7 @@ func TestParseRetryAfterOverflow(t *testing.T) {
 	assert.Equal(t, time.Duration(math.MaxInt64), ParseRetryAfter("9223372037"))
 	assert.Equal(t, time.Duration(math.MaxInt64), ParseRetryAfter("18446744074"))
 	assert.Equal(t, time.Duration(math.MaxInt64), ParseRetryAfter("99999999999999999999"))
+	assert.Equal(t, time.Duration(0), ParseRetryAfter("99999999999999999999x"))
 	assert.Equal(t, time.Duration(0), ParseRetryAfter("-99999999999999999999"))
 }
 

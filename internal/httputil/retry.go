@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -12,6 +13,7 @@ const maxRetryAfterSeconds = math.MaxInt64 / int64(time.Second)
 
 // ParseRetryAfter reads a Retry-After header in either the delay-seconds or
 // HTTP-date form, returning zero for absent or unparseable values.
+// Delays that exceed the range of time.Duration saturate at its maximum.
 func ParseRetryAfter(value string) time.Duration {
 	if value == "" {
 		return 0
@@ -25,7 +27,9 @@ func ParseRetryAfter(value string) time.Duration {
 		}
 		return time.Duration(seconds) * time.Second
 	} else if errors.Is(err, strconv.ErrRange) {
-		if seconds > 0 {
+		// ParseInt can report overflow before reading a malformed suffix.
+		digits := strings.TrimPrefix(value, "+")
+		if seconds > 0 && strings.TrimLeft(digits, "0123456789") == "" {
 			return time.Duration(math.MaxInt64)
 		}
 		return 0
