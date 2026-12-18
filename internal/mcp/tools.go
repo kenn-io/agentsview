@@ -1106,9 +1106,10 @@ func (t *toolset) getMessageBodyContinuation(
 	zero := 0
 	// A cursor that carries the cited text's hash checks that text below, so
 	// messages appended to a running session leave it valid. A legacy cursor
-	// without the hash still requires the transcript revision it was issued at.
+	// without the hash, or a request that names expected_revision, still
+	// requires the transcript revision the cursor was issued at.
 	expected := cursor.Revision
-	if cursor.BodyHash != "" {
+	if cursor.BodyHash != "" && in.ExpectedRevision == "" {
 		expected = ""
 	}
 	res, err := t.svc.Messages(ctx, in.SessionID, service.MessageFilter{
@@ -1135,6 +1136,8 @@ func (t *toolset) getMessageBodyContinuation(
 		return nil, getMessagesOut{}, fmt.Errorf("%w: cited body changed", service.ErrSourceChanged)
 	}
 	cursor.BodyHash = hash
+	// The next cursor matches the revision this response reports.
+	cursor.Revision = cmp.Or(res.TranscriptRevision, cursor.Revision)
 	runes := []rune(text)
 	if cursor.Offset >= len(runes) {
 		return nil, getMessagesOut{}, errors.New("invalid body_cursor offset")

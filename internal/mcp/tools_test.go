@@ -923,6 +923,52 @@ func TestGetMessages_BodyCursorSurvivesAppendedMessages(t *testing.T) {
 	}
 }
 
+func TestGetMessages_BodyCursorHonorsExpectedRevision(t *testing.T) {
+	for _, mode := range []string{"", "visible"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			const id = "pinned"
+			dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+				dbtest.UserMsg(id, 0, "abcdefghij"),
+			}, dbtest.WithMessageCounts(1, 1))
+			read := func(cursor, revision string) (getMessagesOut, error) {
+				_, out, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+					SessionID: id, TextMode: mode, MaxCharsPerMessage: 4,
+					BodyCursor: cursor, ExpectedRevision: revision,
+				})
+				return out, err
+			}
+
+			first, err := read("", "")
+			require.NoError(t, err)
+			require.Len(t, first.Messages, 1)
+			cursor := first.Messages[0].BodyCursor
+			require.NotEmpty(t, cursor)
+			same, err := read(cursor, first.TranscriptRevision)
+			require.NoError(t, err)
+			require.Len(t, same.Messages, 1)
+			assert.Equal(t, "efgh", same.Messages[0].Content)
+
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{dbtest.UserMsg(id, 1, "next turn")}))
+
+			_, err = read(cursor, first.TranscriptRevision)
+			require.ErrorIs(t, err, service.ErrSourceChanged)
+
+			// Without the revision the read continues, and its next cursor
+			// works with the revision it reports.
+			second, err := read(cursor, "")
+			require.NoError(t, err)
+			require.Len(t, second.Messages, 1)
+			assert.Equal(t, "efgh", second.Messages[0].Content)
+			require.NotEqual(t, first.TranscriptRevision, second.TranscriptRevision)
+			last, err := read(second.Messages[0].BodyCursor, second.TranscriptRevision)
+			require.NoError(t, err)
+			require.Len(t, last.Messages, 1)
+			assert.Equal(t, "ij", last.Messages[0].Content)
+		})
+	}
+}
+
 func TestGetMessages_VisibleBodyCursorRejectsDialogueOnlyChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
