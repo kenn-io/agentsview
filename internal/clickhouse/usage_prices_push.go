@@ -139,7 +139,7 @@ func usagePricingRawSQL(scope usagePriceScope) (string, []any) {
 func usagePricingCTE(scope usagePriceScope) (string, []any) {
 	rawSQL, args := usagePricingRawSQL(scope)
 	return chUsageCTEFromRawSource(db.UsageFilter{Timezone: "UTC"}, rawSQL, args,
-		false, false, false, chUsageStoredNormSource(), "")
+		chUsageCTENormalized, chUsageStoredNormSource(), "")
 }
 
 // unpricedUsageSQL renders the distinct pricing inputs of a scope that have
