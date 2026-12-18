@@ -124,11 +124,13 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	226:                    {parser.AgentGrok},                                                                                                                                                                                               // Verify Grok worktree repositories.
 	227:                    {parser.AgentClaude, parser.AgentCodex, parser.AgentGrok},                                                                                                                                                        // Verify checkout roots recorded through symlinks.
 	228:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
-	229:                    {parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI},                                                                                                       // Mark local repository touches and subfolder sessions.
-	230:                    {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent},                                                   // Count usage entries.
-	231:                    {parser.AgentCopilot},                                                                                                                                                     // Separate Copilot CLI subagent transcripts and usage.
-	232:                    {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter}, // Store images from user prompts.
-	233:                    {parser.AgentCopilot},                                                                                                                                                     // Extract Copilot CLI skill tool names and standalone skill invocation events.
+	229:                    {parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI},                                                     // Mark local repository touches and subfolder sessions.
+	230:                    {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent}, // Count usage entries.
+	231:                    {parser.AgentCopilot},                                                                                                   // Separate Copilot CLI subagent transcripts and usage.
+
+	232: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter}, // Store images from user prompts.
+	233: {parser.AgentAntigravityCLI, parser.AgentClaude, parser.AgentCodex},                                                                                                       // Capture T3 Code prompt screenshots.
+	234: {parser.AgentCopilot},                                                                                                                                                     // Extract Copilot CLI skill tool names and standalone skill invocation events.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

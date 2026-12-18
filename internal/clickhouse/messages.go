@@ -145,14 +145,9 @@ func (s *Store) queryCallRows(ctx context.Context, sessionID string) ([]db.CallR
 		) AS completed ON completed.tool_call_message_ordinal = tc.message_ordinal
 			AND completed.call_index = tc.call_index
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
-		JOIN (
-			SELECT ordinal, source_subtype
-			FROM messages
-			WHERE session_id = ?
-		) AS m ON m.ordinal = tc.message_ordinal
 		WHERE tc.session_id = ?
-			AND `+db.ExcludeSkillEventSQL("m.source_subtype")+`
-		ORDER BY tc.message_id, tc.call_index`, sessionID, sessionID, sessionID, sessionID)
+			AND `+db.ExcludeSkillEventSQL("tc.category")+`
+		ORDER BY tc.message_id, tc.call_index`, sessionID, sessionID, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("querying clickhouse timing calls: %w", err)
 	}

@@ -155,10 +155,9 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 		  ,s_sub.started_at
 		  ,s_sub.ended_at
 		FROM tool_calls tc
-		JOIN messages m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal
 		`+subagentJoin+`
 		WHERE tc.session_id = $1
-		  AND `+db.ExcludeSkillEventSQL("m.source_subtype")+`
+		  AND `+db.ExcludeSkillEventSQL("tc.category")+`
 		ORDER BY tc.message_ordinal, tc.call_index, tc.id
 	`, sessionID)
 	if err != nil {

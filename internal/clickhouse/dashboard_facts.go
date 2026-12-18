@@ -64,8 +64,10 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		if m.HasThinking {
 			f.thinkingMessages++
 		}
-		if m.SourceSubtype != parser.SourceSubtypeSkillEvent {
-			f.toolCalls += len(m.ToolCalls)
+		for _, tc := range m.ToolCalls {
+			if tc.Category != parser.SourceSubtypeSkillEvent {
+				f.toolCalls++
+			}
 		}
 		if parser.IsNonConversationalSubtype(m.SourceSubtype) {
 			continue

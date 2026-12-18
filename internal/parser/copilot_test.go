@@ -1186,7 +1186,7 @@ func TestParseCopilotSession_SkillUsageAndDeduplication(t *testing.T) {
 	require.Len(t, carrier.ToolCalls, 1)
 	assert.Equal(t, "e1", carrier.ToolCalls[0].ToolUseID)
 	assert.Equal(t, "skill", carrier.ToolCalls[0].ToolName)
-	assert.Equal(t, "Tool", carrier.ToolCalls[0].Category)
+	assert.Equal(t, SourceSubtypeSkillEvent, carrier.ToolCalls[0].Category)
 	assert.Empty(t, carrier.ToolCalls[0].InputJSON, "carrier must not store synthetic tool input JSON")
 	assert.Equal(t, "triage-mail", carrier.ToolCalls[0].SkillName)
 

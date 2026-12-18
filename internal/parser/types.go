@@ -1589,7 +1589,10 @@ const SourceSubtypeCodexPatchEvent = "codex_patch_event"
 
 // SourceSubtypeSkillEvent marks a hidden system carrier for a standalone skill
 // invocation event (such as a Copilot CLI user-invoked slash command), not a
-// user prompt or model-executed tool call.
+// user prompt or model-executed tool call. The parser sets this value on both
+// the carrier message's SourceSubtype and its ParsedToolCall.Category so tool
+// execution queries can exclude non-execution skill rows without joining
+// messages.
 const SourceSubtypeSkillEvent = "skill_event"
 
 // IsNonConversationalSubtype reports whether a message subtype is an imported

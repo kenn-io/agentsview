@@ -312,7 +312,7 @@ func (db *DB) fillDashboardMessageParts(ctx context.Context, f AnalyticsFilter, 
 }
 
 func (db *DB) fillDashboardToolParts(ctx context.Context, ph string, args []any, parts map[string]kept.Part[dashboardPart]) error {
-	rows, err := db.getReader().QueryContext(ctx, `SELECT tc.session_id, COUNT(*) FROM tool_calls tc JOIN messages m ON m.id = tc.message_id WHERE tc.session_id IN `+ph+` AND `+ExcludeSkillEventSQL("m.source_subtype")+` GROUP BY tc.session_id`, args...)
+	rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, COUNT(*) FROM tool_calls WHERE session_id IN `+ph+` AND `+ExcludeSkillEventSQL("category")+` GROUP BY session_id`, args...)
 	if err != nil {
 		return err
 	}

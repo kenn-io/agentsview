@@ -323,6 +323,7 @@ func accumulateToolMix(
 	q := `SELECT session_id, category, COUNT(*)
 		FROM tool_calls
 		WHERE session_id IN ` + ph + `
+			AND ` + ExcludeSkillEventSQL("category") + `
 		GROUP BY session_id, category`
 	rows, err := reader.QueryContext(ctx, q, args...)
 	if err != nil {

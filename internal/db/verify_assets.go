@@ -13,8 +13,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/assets"
+	sessionparser "go.kenn.io/agentsview/internal/parser"
 
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/parser"
@@ -58,7 +60,7 @@ func (d *DB) VerifyAssets(ctx context.Context, directory string) error {
 				return fmt.Errorf("opening required assets: %w", err)
 			}
 		}
-		if !assets.IsCompleteObject(root, name, -1, want) {
+		if !assets.IsCompleteObject(root, name, -1, want) && !assets.Evicted(directory, ref) {
 			return fmt.Errorf("required asset %s is missing, corrupt, or has an unsupported file type", name)
 		}
 		seen[ref] = true
@@ -71,34 +73,33 @@ func (d *DB) VerifyAssets(ctx context.Context, directory string) error {
 		if err := rows.Scan(&content, &toolResult); err != nil {
 			return err
 		}
-		if toolResult {
-			var checkErr error
-			scanSummarySections(content, func(_, _ int, raw jsontext.Value) {
-				var blocks []jsontext.Value
-				if json.Unmarshal(raw, &blocks) != nil {
-					return
-				}
-				for _, block := range blocks {
-					if checkErr != nil {
-						return
-					}
-					placeholder, ok := parseOffloadedImagePlaceholder(block)
-					if ok {
-						checkErr = check(placeholder.ImageRef)
-					}
-				}
-			})
-			if checkErr != nil {
-				return checkErr
-			}
-			continue
-		}
-		// Parse actual image nodes; examples inside code are not dependencies.
-		if err := walkMarkdownImages(markdown, content, check); err != nil {
+		if err := walkAssetReferences(markdown, content, toolResult, check); err != nil {
 			return err
 		}
 	}
 	return rows.Err()
+}
+
+func walkAssetReferences(markdown parser.Parser, content string, toolResult bool, visit func(string) error) error {
+	if !toolResult {
+		return walkMarkdownImages(markdown, content, visit)
+	}
+	var visitErr error
+	scanSummarySections(content, func(_, _ int, raw jsontext.Value) {
+		var blocks []jsontext.Value
+		if json.Unmarshal(raw, &blocks) != nil {
+			return
+		}
+		for _, block := range blocks {
+			if visitErr != nil {
+				return
+			}
+			if placeholder, ok := parseOffloadedImagePlaceholder(block); ok {
+				visitErr = visit(placeholder.ImageRef)
+			}
+		}
+	})
+	return visitErr
 }
 
 func walkMarkdownImages(markdown parser.Parser, content string, visit func(string) error) error {
@@ -126,17 +127,19 @@ func assetReferenceDigest(ref string) (string, string, bool) {
 	if !strings.HasPrefix(ref, "asset://") {
 		return "", "", false
 	}
-	name := strings.TrimPrefix(ref, "asset://")
-	ext := filepath.Ext(name)
-	digest := strings.TrimSuffix(name, ext)
-	decoded, err := hex.DecodeString(digest)
-	return digest, ext, err == nil && len(decoded) == sha256.Size && filepath.Base(name) == name
+	return assets.NameDigest(strings.TrimPrefix(ref, "asset://"))
 }
 
 func assetImageDigest(ref string) (string, string, bool) {
-	digest, ext, valid := assetReferenceDigest(ref)
-	_, image := assets.MediaTypeForExt(ext)
-	return digest, ext, valid && digest == strings.ToLower(digest) && image
+	if !strings.HasPrefix(ref, "asset://") {
+		return "", "", false
+	}
+	name := strings.TrimPrefix(ref, "asset://")
+	if !assets.ImageName(name) {
+		return "", "", false
+	}
+	ext := filepath.Ext(name)
+	return strings.TrimSuffix(name, ext), ext, true
 }
 
 // MarkdownAssetImages excludes links and code examples by walking image nodes.
@@ -165,13 +168,26 @@ func retainedMarkdownImage(ref string, index int) (RetainedImage, bool) {
 	return RetainedImage{Index: index, MediaType: mediaType, Size: new(size), SHA256: hex.EncodeToString(hash.Sum(nil))}, ok
 }
 
+type imageEdit struct {
+	start, end int
+	text       string
+}
+
+// newImageEdit replaces a parsed image destination. An empty value means the
+// image was deleted: the whole image is replaced when its syntax can be bounded
+// by text search, and only the link is emptied otherwise.
+func newImageEdit(content string, start, stop int, value string) imageEdit {
+	open := strings.LastIndex(content[:start], "![")
+	if value == "" && open >= 0 && strings.Index(content[open:start], "](") == start-open-2 &&
+		strings.HasPrefix(content[stop:], ")") {
+		return imageEdit{open, stop + 1, sessionparser.ImageUnavailable}
+	}
+	return imageEdit{start, stop, value}
+}
+
 // projectMarkdownAssetImages replaces only parsed image destinations.
 func projectMarkdownAssetImages(content string, resolve func(string) (string, error)) (string, error) {
-	type edit struct {
-		start, end int
-		text       string
-	}
-	var edits []edit
+	var edits []imageEdit
 	seen := map[int]bool{}
 	err := ast.Walk(parseAssetMarkdown(nil, content), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		image, ok := node.(*ast.Image)
@@ -194,7 +210,7 @@ func projectMarkdownAssetImages(content string, resolve func(string) (string, er
 			return ast.WalkStop, err
 		}
 		seen[pos.Start] = true
-		edits = append(edits, edit{pos.Start, pos.Stop, value})
+		edits = append(edits, newImageEdit(content, pos.Start, pos.Stop, value))
 		return ast.WalkContinue, nil
 	})
 	if err != nil {
@@ -266,3 +282,52 @@ func (d *DB) removeUnreferencedAssets(ctx context.Context) error {
 }
 
 var assetMention = regexp.MustCompile(`asset://[a-f0-9]{64}\.(?:png|jpeg|jpg|webp|gif)`)
+
+// AssetReferenceTimes returns the newest reference time for each stored image.
+func (d *DB) AssetReferenceTimes(ctx context.Context) (map[string]time.Time, error) {
+	release, err := d.acquireBulkRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	rows, err := d.getReader().QueryContext(ctx, `
+ SELECT m.content, COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at,''), 0
+ FROM messages m JOIN sessions s ON s.id=m.session_id
+ WHERE instr(m.content,'asset://')>0
+ UNION ALL
+ SELECT tc.result_content, COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at,''), 1
+ FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=m.session_id
+ WHERE instr(tc.result_content,'asset://')>0
+ UNION ALL
+ SELECT e.content, COALESCE(NULLIF(m.timestamp,''),NULLIF(s.ended_at,''),s.started_at,''), 1
+ FROM tool_result_events e JOIN sessions s ON s.id=e.session_id LEFT JOIN messages m ON m.session_id=e.session_id AND m.ordinal=e.tool_call_message_ordinal
+ WHERE instr(e.content,'asset://')>0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	times := make(map[string]time.Time)
+	markdown := parser.New()
+	for rows.Next() {
+		var content, timestamp string
+		var toolResult bool
+		if err := rows.Scan(&content, &timestamp, &toolResult); err != nil {
+			return nil, err
+		}
+		when, _ := time.Parse(time.RFC3339Nano, timestamp)
+		err = walkAssetReferences(markdown, content, toolResult, func(ref string) error {
+			if _, _, valid := assetReferenceDigest(ref); !valid {
+				return nil
+			}
+			name := strings.TrimPrefix(ref, "asset://")
+			if old, ok := times[name]; !ok || when.After(old) {
+				times[name] = when
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return times, rows.Err()
+}

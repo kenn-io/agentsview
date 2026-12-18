@@ -409,7 +409,7 @@ func (s *Store) getModelScopedToolCallCounts(
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
 			WHERE tc.session_id IN `+placeholders+`
-				AND `+db.ExcludeSkillEventSQL("m.source_subtype")+`
+				AND `+db.ExcludeSkillEventSQL("tc.category")+`
 			GROUP BY tc.session_id, m.model,
 				COALESCE(TO_CHAR(m.timestamp AT TIME ZONE 'UTC',
 					'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')`,
@@ -1054,16 +1054,20 @@ func (s *Store) mergeActivityToolCalls(
 	ph := pgInPlaceholders(chunk, pb)
 	preds := []string{
 		"tc.session_id IN " + ph,
-		db.ExcludeSkillEventSQL("m.source_subtype"),
+		db.ExcludeSkillEventSQL("tc.category"),
 	}
 	preds = appendPGAnalyticsCSVFilter(
 		preds, "m.model", model, pb,
 	)
 	q := `SELECT tc.session_id, COUNT(*)
-		FROM tool_calls tc
+		FROM tool_calls tc`
+	if model != "" {
+		q += `
 		JOIN messages m
 			ON m.session_id = tc.session_id
-			AND m.ordinal = tc.message_ordinal
+			AND m.ordinal = tc.message_ordinal`
+	}
+	q += `
 		WHERE ` + strings.Join(preds, " AND ") + `
 		GROUP BY tc.session_id`
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
@@ -1832,7 +1836,10 @@ func (s *Store) analyticsToolRows(
 	ctx context.Context, f db.AnalyticsFilter,
 ) ([]db.ToolAnalyticsRow, error) {
 	pb := &paramBuilder{}
-	predicates := db.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { return pb.add(value) })
+	predicates := append(
+		[]string{db.ExcludeSkillEventSQL("tc.category")},
+		db.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { return pb.add(value) })...,
+	)
 	q := pgAnalyticsCallsSQL(s.sessionDialect(), f, pb, ", agent, project, quality_signal_version",
 		`, tc.category,
 			TRIM(tc.tool_name) AS tool_name, m.ordinal, s.quality_signal_version, tc.observed_outcome, tc.observed_repeat, tc.sequence_ending`, predicates...) + `,
@@ -2198,14 +2205,11 @@ func (s *Store) loadAnalyticsVelocity(
 			func(chunk []string) error {
 				chunkPB := &paramBuilder{}
 				ph := pgInPlaceholders(chunk, chunkPB)
-				q := `SELECT tc.session_id, COUNT(*)
-					FROM tool_calls tc
-					JOIN messages m
-						ON m.session_id = tc.session_id
-						AND m.ordinal = tc.message_ordinal
-					WHERE tc.session_id IN ` + ph + `
-						AND ` + db.ExcludeSkillEventSQL("m.source_subtype") + `
-					GROUP BY tc.session_id`
+				q := `SELECT session_id, COUNT(*)
+					FROM tool_calls
+					WHERE session_id IN ` + ph + `
+						AND ` + db.ExcludeSkillEventSQL("category") + `
+					GROUP BY session_id`
 				rows, qErr := s.pg.QueryContext(
 					ctx, q, chunkPB.args...,
 				)

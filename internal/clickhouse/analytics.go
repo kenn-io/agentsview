@@ -163,10 +163,11 @@ func (s analyticsSQL) ToolCountsSQL(idSet string, args []any) (string, []any) {
 	return `
 			SELECT tc.session_id, m.model, m.timestamp, toInt64(COUNT(*))
 			FROM tool_calls tc
-			JOIN (` + chAnalyticsToolCallMessagesSQL + idSet + ` AND ` + db.ExcludeSkillEventSQL("source_subtype") + `) m
+			JOIN (` + chAnalyticsToolCallMessagesSQL + idSet + `) m
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
 			WHERE tc.session_id IN ` + idSet + `
+				AND ` + db.ExcludeSkillEventSQL("tc.category") + `
 			GROUP BY tc.session_id, m.model, m.timestamp`, slices.Concat(args, args)
 }
 
@@ -369,23 +370,17 @@ func (s analyticsSQL) VelocityToolCounts(ctx context.Context, _ []string, f db.A
 
 	out := make(map[string]int)
 	sessionIn, args := unknown.in("session_id")
-	tcSessionIn, tcArgs := unknown.in("tc.session_id")
 	rows, err := s.QueryContext(ctx, `
 		SELECT s.id, s.fact_tool_calls
 		FROM sessions s
 		WHERE `+known+` AND s.fact_tool_calls > 0
 		UNION ALL
-		SELECT tc.session_id, toInt64(COUNT(*))
-		FROM tool_calls tc
-		JOIN (
-			SELECT session_id, ordinal
-			FROM messages
-			WHERE `+sessionIn+`
-				AND `+db.ExcludeSkillEventSQL("source_subtype")+`
-		) m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal
-		WHERE `+tcSessionIn+`
-		GROUP BY tc.session_id`,
-		slices.Concat(knownArgs, args, tcArgs)...,
+		SELECT session_id, toInt64(COUNT(*))
+		FROM tool_calls
+		WHERE `+sessionIn+`
+			AND `+db.ExcludeSkillEventSQL("category")+`
+		GROUP BY session_id`,
+		slices.Concat(knownArgs, args)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying clickhouse velocity tool calls: %w", err)

@@ -2237,7 +2237,7 @@ fixtures retain this field; missing identities remain source-local.
   records standalone invocations on a hidden `skill_event` system carrier so
   they appear in skill analytics without copying skill bodies into visible
   transcript prose or distorting user-turn, timing, velocity, or tool-health
-  metrics. Data version 233 reparses available Copilot CLI sources in place.
+  metrics. Data version 234 reparses available Copilot CLI sources in place.
 
 - **Subagent usage:** Store rows identify the child by `agent_id`. Requests
   without a matching child and shutdown-only totals stay on the parent.
@@ -6465,6 +6465,16 @@ schemas keep their existing ordering behavior.
   `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
   of the `kiro`, `cursor`, `grok`, `muse`, `opencode`, and `pi` drivers is
   unverified against recorded data. Evidence remains `no-public-source`.
+
+- **T3 Code prompt screenshots (checked 2026-12-17):** The server's
+  `attachmentPrompt.ts` emits `[Attached image "name" is saved at: PATH]` for
+  prompt images. Its message projection stores attachment IDs in
+  `orchestration_v2_projection_messages.payload_json` under `attachments`;
+  files are named for those IDs in the `userdata/attachments` directory.
+  Local Claude, Codex, and Antigravity CLI sessions capture matching files
+  only when the thread belongs to that session. Missing, oversized, non-image,
+  and symlinked files remain as text. Images already in the prompt suppress
+  matching path lines when there are enough images for all matching lines.
 
 - **T3 Code thread lookup (checked 2026-12-10):** Verified against T3 Code
   0.1.13 and a local `userdata/statev2.sqlite` (11,337 provider-thread rows).

@@ -48,10 +48,11 @@ func ExcludeNonConversationalSQL(subtypeColumn string) string {
 	return subtypeColumn + " NOT IN " + nonConversationalSubtypeSQL
 }
 
-// ExcludeSkillEventSQL excludes hidden standalone skill_event carriers from
-// tool-execution timing call queries.
-func ExcludeSkillEventSQL(subtypeColumn string) string {
-	return subtypeColumn + " <> '" + parser.SourceSubtypeSkillEvent + "'"
+// ExcludeSkillEventSQL excludes hidden standalone skill_event carriers (by
+// messages.source_subtype or tool_calls.category) from execution totals,
+// timing, and activity interval pairing.
+func ExcludeSkillEventSQL(col string) string {
+	return col + " <> '" + parser.SourceSubtypeSkillEvent + "'"
 }
 
 const (

@@ -1317,6 +1317,9 @@ type Config struct {
 	// Zero means parser.DefaultCursorMaxTranscriptMB.
 	CursorMaxTranscriptMB int `json:"-" toml:"cursor_max_transcript_mb"`
 
+	// AssetsMaxMB caps stored image bytes in MiB; zero disables eviction.
+	AssetsMaxMB int `json:"-" toml:"assets_max_mb"`
+
 	// AgentDirs maps each AgentType to its configured
 	// directories. Single-dir agents store a one-element
 	// slice; unconfigured agents use nil.
@@ -2204,6 +2207,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		CursorAdminEmail               string                 `toml:"cursor_admin_email"`
 		CursorAdminUserID              string                 `toml:"cursor_admin_user_id"`
 		CursorMaxTranscriptMB          int                    `toml:"cursor_max_transcript_mb"`
+		AssetsMaxMB                    int                    `toml:"assets_max_mb"`
 		Host                           string                 `toml:"host"`
 		Port                           int                    `toml:"port"`
 		ChartPalette                   ChartPalette           `toml:"chart_palette"`
@@ -2341,6 +2345,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	if file.CursorAdminUserID != "" && c.CursorAdminUserID == "" {
 		c.CursorAdminUserID = file.CursorAdminUserID
 	}
+	c.AssetsMaxMB = file.AssetsMaxMB
 	if file.CursorMaxTranscriptMB != 0 {
 		c.CursorMaxTranscriptMB = file.CursorMaxTranscriptMB
 	}

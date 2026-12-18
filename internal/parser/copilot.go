@@ -359,7 +359,7 @@ func (b *copilotSessionBuilder) handleSkillInvoked(
 		ToolCalls: []ParsedToolCall{{
 			ToolUseID: clonedID,
 			ToolName:  "skill",
-			Category:  NormalizeToolCategory("skill"),
+			Category:  SourceSubtypeSkillEvent,
 			SkillName: name,
 		}},
 	})

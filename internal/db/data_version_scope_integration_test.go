@@ -1694,10 +1694,10 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	source := filepath.Join(root, "session-state", "skills.jsonl")
-	// Pre-233 parser ignored skill.invoked* and left skill_name empty on skill
+	// Pre-234 parser ignored skill.invoked* and left skill_name empty on skill
 	// tool calls. Seed the archive with a transcript without the skill events
-	// first so stored ordinals match data version 232, pin the second identical
-	// prompt, then restore the full transcript and upgrade 232 -> 233 in place.
+	// first so stored ordinals match data version 233, pin the second identical
+	// prompt, then restore the full transcript and upgrade 233 -> 234 in place.
 	oldBody := strings.Join([]string{
 		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skills-up"}}`,
 		`{"type":"user.message","id":"e2","parentId":"e0","timestamp":"2026-12-02T10:00:08Z","data":{"content":"Continue"}}`,
@@ -1759,7 +1759,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	_, err = database.PinMessage(ctx, parent, secondContinue.ID, new("Pinned second prompt"))
 	require.NoError(t, err)
 
-	// Simulate an existing v232 archive whose source already contains fullBody
+	// Simulate an existing v233 archive whose source already contains fullBody
 	// while its stored fingerprint matches the source on disk.
 	dbtest.WriteTestFile(t, source, []byte(fullBody))
 	info, err := os.Stat(source)
@@ -1768,10 +1768,10 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = NULL`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET file_size = ?, file_mtime = ?, data_version = 232`, info.Size(), info.ModTime().UnixNano()); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET file_size = ?, file_mtime = ?, data_version = 233`, info.Size(), info.ModTime().UnixNano()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 232`)
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 233`)
 		return err
 	}))
 
@@ -1781,7 +1781,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.False(t, database.NeedsResync())
-	assert.Equal(t, 232, database.GetSessionDataVersion(ctx, parent))
+	assert.Equal(t, 233, database.GetSessionDataVersion(ctx, parent))
 
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)
@@ -1848,12 +1848,74 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, stats.Temporal.HourlyUTC, 1)
 	assert.Equal(t, 2, stats.Temporal.HourlyUTC[0].UserMessages, "hidden skill_event must not inflate hourly_utc user prompts")
+	assert.Equal(t, 3, stats.ToolMix.TotalCalls, "tool_mix counts parent skill+task + child skill, excluding hidden skill_event")
+	assert.Equal(t, map[string]int{"Task": 1, "Tool": 2}, stats.ToolMix.ByCategory)
+
+	// Tool Usage excludes hidden skill_event (2 real calls on parent).
+	tools, err := database.GetAnalyticsTools(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"})
+	require.NoError(t, err)
+	assert.Equal(t, 2, tools.TotalCalls)
 
 	// Child session retains its identity and second sync is idempotent.
 	childSess, err := database.GetSessionFull(ctx, child)
 	require.NoError(t, err)
 	require.NotNil(t, childSess)
 	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+}
+
+func TestCopilotStandaloneSkillCountsOneSkillZeroToolExecutions(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	source := filepath.Join(root, "session-state", "slash-only.jsonl")
+	body := strings.Join([]string{
+		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"slash-only"}}`,
+		`{"type":"skill.invoked","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"name":"triage-mail","source":"custom","trigger":"user-invoked","content":"Body"}}`,
+		`{"type":"user.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:02Z","data":{"content":"Summarize inbox"}}`,
+		`{"type":"assistant.message","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:04Z","data":{"model":"gpt-5.4","outputTokens":4,"content":"All clear."}}`,
+	}, "\n") + "\n"
+	dbtest.WriteTestFile(t, source, []byte(body))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+	skills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
+	require.NoError(t, err)
+	require.Len(t, skills.BySkill, 1)
+	assert.Equal(t, "triage-mail", skills.BySkill[0].SkillName)
+	assert.Equal(t, 1, skills.BySkill[0].CallCount)
+
+	// Tool Usage (both cold and cached tools-parts), ToolMix, and Timing all report 0 executions.
+	for range 2 {
+		tools, err := database.GetAnalyticsTools(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"})
+		require.NoError(t, err)
+		assert.Zero(t, tools.TotalCalls)
+		assert.Empty(t, tools.ByCategory)
+	}
+
+	stats, err := database.GetSessionStats(ctx, db.StatsFilter{Since: "2026-12-02", Until: "2026-12-03", Agent: "copilot"})
+	require.NoError(t, err)
+	assert.Zero(t, stats.ToolMix.TotalCalls)
+	assert.Empty(t, stats.ToolMix.ByCategory)
+
+	timing, err := database.GetSessionTiming(ctx, "copilot:slash-only")
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	assert.Zero(t, timing.ToolCallCount)
+	assert.Empty(t, timing.ByCategory)
+
+	// ConversationToolSummary preserves the skill use while reporting 0 execution categories.
+	exported, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{ToolSummaries: true})
+	require.NoError(t, err)
+	var toolSummary *db.ConversationToolSummary
+	for _, change := range exported.Changes {
+		if change.SessionID == "copilot:slash-only" && change.ToolSummary != nil {
+			toolSummary = change.ToolSummary
+		}
+	}
+	require.NotNil(t, toolSummary)
+	assert.Empty(t, toolSummary.Categories)
+	assert.Equal(t, []db.ConversationSkillUse{{Name: "triage-mail", Calls: 1}}, toolSummary.Skills)
 }
 
 func TestCopilotSkillLiveGrowthNoDuplicateCount(t *testing.T) {

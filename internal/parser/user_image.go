@@ -51,6 +51,19 @@ func (p *promptImages) appendTo(msg *ParsedMessage) {
 	msg.Images = p.images
 }
 
+// AddUserImages adds captured images to the leading prompt image paragraph.
+func AddUserImages(msg *ParsedMessage, images []MessageImage) {
+	if len(images) == 0 {
+		return
+	}
+	lines := make([]string, 0, len(images))
+	for _, image := range images {
+		lines = append(lines, "![image]("+image.Reference+")")
+	}
+	p := promptImages{lines: lines, images: images}
+	p.appendTo(msg)
+}
+
 // PrependUserImageLines keeps attachment lines in their own Markdown paragraph.
 func PrependUserImageLines(text, lines string) string {
 	if lines == "" || text == "" {

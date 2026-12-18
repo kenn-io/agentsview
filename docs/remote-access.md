@@ -141,6 +141,7 @@ the receiver reports a conflict even when the transcript is unchanged.
 A changed transcript or an existing session with the same ID returns a conflict;
 there is no force replacement. Finish recording a session before pushing it.
 A retry while the session is in Trash returns a conflict; restore it before retrying.
+If `assets_max_mb` has since deleted an image from a pushed session, pushing it again reports a conflict; the receiver keeps its first copy, images included.
 Permanently deleting a pushed session keeps its receipt, so that ID cannot be
 accepted again, even if the transcript is unchanged.
 There is no command or API to release that receipt.

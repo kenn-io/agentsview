@@ -272,9 +272,12 @@ If an asset write fails during ingestion or copied-session resync, AgentsView
 keeps the original inline content. Restore access to the asset directory, then
 move the images again from Settings or with `db migrate --images`. A failed
 database transaction can leave complete unreferenced assets on disk, and a
-retry reuses matching files. There is no automatic cleanup of unreferenced
-assets. Both CLI image commands report
-sessions committed before a later failure.
+retry reuses matching files. Unreferenced assets aren't cleaned up
+automatically unless `assets_max_mb` is set; over the cap, they're deleted
+first. Both CLI image commands report sessions committed before a later
+failure.
+
+Set `assets_max_mb` in `config.toml` to limit the image files in `assets/`, then restart the daemon. The default, `0`, disables the limit. Tool-result images stored in the database under the default `tool_result_images = "keep"` aren't counted or deleted. When image bytes exceed the limit, AgentsView deletes images whose newest referencing message is oldest until usage is at most 90% of the limit. The daemon checks once a minute, so usage can exceed the limit between checks. Deleted images show `[image unavailable]`; their text remains. Empty markers left for deleted images do not count toward the limit. A sync or resync can restore an image until the next cleanup deletes it again. An image reused by a newer message is kept as new.
 
 Back up `assets/` alongside the database. A separate local serving host needs
 both. PostgreSQL and CockroachDB retain the references, though they cannot
