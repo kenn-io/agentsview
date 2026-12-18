@@ -1605,7 +1605,15 @@ that exchange's messages, and joins bodies only for the page. When the index
 lists no term, the session prefilter finds the sessions where each term occurs
 and the query groups every message of those sessions into exchanges. Both
 queries must return the same rows; `TestSearchContentTermsAnchorMatchesScan`
-compares them.
+compares them. ASCII terms use SQLite `LIKE`; terms containing non-ASCII text
+use Go's Unicode lowercase matching. Term de-duplication uses the same lowercase
+mapping and keeps the first spelling unless a later one is non-ASCII, so the
+matcher never depends on term order. The trigram tokenizer and `LIKE` do not
+share all of Go's Unicode case mappings, including dotted I, Kelvin sign, and
+case pairs newer than SQLite's fold table. An ASCII term indexes every trigram;
+any other term indexes only runs of runes whose whole Go case class SQLite folds
+to one token (`termsTrigramSafe`, checked against SQLite for every rune), and
+scans when it has no such run.
 
 Triggers keep both tables current on message insert, delete, and edits to
 `content`, `dialogue_text`, or `thinking_text`. Bulk session deletes remove a

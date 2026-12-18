@@ -992,7 +992,7 @@ func (db *DB) termsIndexQueries(ctx context.Context, q recallQueryRower, f Conte
 	}
 	indexed := make(map[string]termsIndexEntry, len(terms))
 	for _, term := range terms {
-		query, ok := substringIndexQuery(term)
+		query, ok := termsIndexQuery(term)
 		if !ok {
 			continue
 		}
