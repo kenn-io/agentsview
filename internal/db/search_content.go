@@ -699,6 +699,11 @@ func substringUnion(
 			args = append(args, eventArgs...)
 		}
 	}
+	if hasSource(f, "messages") && (f.Mode == "" || f.Mode == "substring") {
+		branches = append(branches, promptImageSearchBranch(f, scope, "c.text LIKE ? ESCAPE '\\'", false))
+		args = append(args, like)
+		args = append(args, scopeArgs...)
+	}
 	if hasSource(f, "tool_result") && f.imageTextBranches() {
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, "c.text LIKE ? ESCAPE '\\'", false, callSQL, eventSQL)...)
 		args = append(args, like)
@@ -1359,6 +1364,10 @@ func regexCandidateRows(
 			WHERE %s AND tre.%s%s`, wEv, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, eventArgs...)
+	}
+	if hasSource(f, "messages") {
+		branches = append(branches, promptImageSearchBranch(f, scope, prefilterClause("c.text"), true))
+		args = append(args, scopeArgs...)
 	}
 	if hasSource(f, "tool_result") && f.imageTextBranches() {
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, prefilterClause("c.text"), true, callSQL, eventSQL)...)
@@ -2920,4 +2929,18 @@ func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, pred
  FROM tool_result_events tre JOIN sessions s ON s.id=tre.session_id %s %s
  WHERE o.event_id=tre.id AND %s AND tre.%s%s`, legacy, eventAnchorJoin, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventFilter)
 	return []string{call, event}
+}
+
+func promptImageSearchBranch(f ContentSearchFilter, scope, predicate string, regex bool) string {
+	body, extra := "snippet", ""
+	if regex {
+		body, extra = "body", ", 0 AS legacy_thinking"
+	}
+	system := "1=1"
+	if f.ExcludeSystem {
+		system = "m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
+	}
+	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal,COALESCE(m.timestamp,'') AS ts,c.text AS %s,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,7 AS src,m.id AS row_id%s
+ FROM messages m JOIN sessions s ON s.id=m.session_id JOIN image_text_occurrences o ON o.message_id=m.id AND o.session_id=m.session_id JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1
+ WHERE %s AND m.%s AND %s`, body, extra, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), system)
 }

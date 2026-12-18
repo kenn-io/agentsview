@@ -66,7 +66,12 @@ func (m *Manager) processImage(ctx context.Context, identity ocr.Identity, hash 
 			break
 		}
 		item := items[0]
-		body, err := db.ReadRetainedImage(ctx, item.Content, item.Index, m.DB.AssetsDir(), glmocr.MaxDocumentBytes)
+		var body []byte
+		if item.MessageID != 0 {
+			body, err = db.ReadPromptImage(ctx, item.Content, item.Index, m.DB.AssetsDir(), glmocr.MaxDocumentBytes)
+		} else {
+			body, err = db.ReadRetainedImage(ctx, item.Content, item.Index, m.DB.AssetsDir(), glmocr.MaxDocumentBytes)
+		}
 		if errors.Is(err, db.ErrImageTooLarge) {
 			log.Printf("image text: skipping %s: %v", hash, err)
 			return m.DB.SaveImageText(ctx, hash, identity, "", false)

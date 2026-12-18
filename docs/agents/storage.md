@@ -2061,9 +2061,10 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images using the configured local GLM-OCR service. It
-caches normalized text by decoded image hash and processor identity, and tracks
-current occurrences in the same transaction as tool results. The first enabled
+and offloaded tool-result images and prompt screenshots using the configured local GLM-OCR service.
+Data version 234 prevents older builds from modifying archives whose prompt-image text they cannot maintain.
+It caches normalized text by decoded image hash and processor identity, and tracks
+current occurrences in the same transaction as messages and tool results. The first enabled
 pass builds occurrences for existing archives. Extraction passes start requests
 for two minutes; each request stops after Docbank's timeout. Each image is read
 from a copy whose bytes match its hash, and its type is detected from those
@@ -2076,9 +2077,9 @@ cached text and mirror matches; re-enabling extracts it again. Usage-only
 archives do not store image text.
 
 Successful text is published to PostgreSQL and ClickHouse as session-owned
-`image_text` rows keyed by the tool call or result event, image index, and
+`image_text` rows keyed by the message, tool call, or result event, image index, and
 processor, with the image hash, provider, model, and revision. A new extraction
 advances the session's `sync_marker`, so the next incremental push sends it
 without changing the transcript revision. Global keyword search and substring
-and regex `tool_result` searches match this text in every backend, anchored to
-the message holding the tool call.
+and regex `messages` and `tool_result` searches match this text in every backend,
+anchored to the prompt or the message holding the tool call.

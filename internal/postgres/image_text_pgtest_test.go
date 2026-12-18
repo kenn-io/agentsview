@@ -281,3 +281,42 @@ func TestPGImageTextPendingSessionVersion(t *testing.T) {
 	require.NoError(t, pg.QueryRowContext(ctx, `SELECT count(*) FROM image_text WHERE session_id='pending'`).Scan(&count))
 	require.Zero(t, count)
 }
+
+func TestPGPromptImageTextPushAndSearch(t *testing.T) {
+	t.Parallel()
+	syncer, local, _, ctx := newSessionProvenancePushSync(t, "agentsview")
+	image := "![image](data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nprompt")) + ")\nquestion"
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "prompt", Project: "proj", Machine: "workstation", Agent: "claude", MessageCount: 1, UserMessageCount: 1, CreatedAt: "2026-01-01T00:00:00Z"}))
+	require.NoError(t, local.InsertMessages(ctx, []db.Message{{SessionID: "prompt", Ordinal: 0, Role: "user", Content: image}}))
+	require.NoError(t, local.BackfillImageTextOccurrences(ctx))
+	hash := db.MarkdownAssetImages(image)[0].SHA256
+	require.NoError(t, local.SaveImageText(ctx, hash, ocr.Identity{Fingerprint: "proc", Provider: "glm-ocr", Model: "glm-ocr", Revision: "r1"}, "port 8080 occupied", false))
+	push := func() {
+		t.Helper()
+		result, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Zero(t, result.Errors)
+	}
+	push()
+	store, err := NewStore(ctx, testPGURL(t), syncer.schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	check := func(want int) {
+		t.Helper()
+		page, err := store.Search(ctx, db.SearchFilter{Query: "occupied"})
+		require.NoError(t, err)
+		require.Len(t, page.Results, want)
+		for _, mode := range []string{"substring", "regex"} {
+			page, err := store.SearchContent(ctx, db.ContentSearchFilter{Pattern: "8080 occupied", Mode: mode, Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, want)
+			if want > 0 {
+				require.Equal(t, 0, page.Matches[0].Ordinal)
+				require.Equal(t, "message", page.Matches[0].Location)
+			}
+		}
+	}
+	check(1)
+	require.NoError(t, store.SoftDeleteSession(ctx, "prompt"))
+	check(0)
+}
