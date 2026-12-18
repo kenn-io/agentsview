@@ -721,11 +721,23 @@ func (s *Store) prepareUsageDelta(ctx context.Context, changed []usageSnapshotKe
 	return out, snapshot.catalog.digest, nil
 }
 
+// withUsageChangedSessions attaches ids as the chUsageChangedSessionsTable
+// external table for one delta query.
+func withUsageChangedSessions(ctx context.Context, ids []string) (context.Context, error) {
+	table, err := usageSessionListTable(chUsageChangedSessionsTable, ids)
+	if err != nil {
+		return nil, err
+	}
+	return chdriver.Context(ctx, chdriver.WithExternalTable(table)), nil
+}
+
 // usageSnapshotRevisions reads the current snapshot revision of each id.
 func (s *Store) usageSnapshotRevisions(ctx context.Context, ids []string) (map[string]string, error) {
-	rows, err := s.queryContext(chdriver.Context(ctx, chdriver.WithParameters(chdriver.Parameters{
-		"usage_changed_sessions": chStringArrayLiteral(ids),
-	})), `SELECT id, toString(revision) FROM usage_session_snapshots s WHERE `+chUsageChangedSessionsWhere)
+	queryCtx, err := withUsageChangedSessions(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.queryContext(queryCtx, `SELECT id, toString(revision) FROM usage_session_snapshots s WHERE `+chUsageChangedSessionsWhere)
 	if err != nil {
 		return nil, fmt.Errorf("reading changed usage snapshots: %w", err)
 	}
@@ -748,9 +760,11 @@ func (s *Store) usageSnapshotRevisions(ctx context.Context, ids []string) (map[s
 // by session.
 func (s *Store) readUsageDeltaRows(ctx context.Context, snapshot *pricingSnapshot, changed []string) (map[string][][]any, error) {
 	resolver := export.NewPricingResolver(snapshot.catalog.rows)
-	rows, err := s.queryContext(chdriver.Context(ctx, chdriver.WithParameters(chdriver.Parameters{
-		"usage_changed_sessions": chStringArrayLiteral(changed),
-	})), chPreparedUsageDeltaRowsSQL())
+	queryCtx, err := withUsageChangedSessions(ctx, changed)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.queryContext(queryCtx, chPreparedUsageDeltaRowsSQL())
 	if err != nil {
 		return nil, fmt.Errorf("querying changed usage rows: %w", err)
 	}

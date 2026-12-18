@@ -566,8 +566,8 @@ func TestSessionUsageReadsMessagesOfInterruptedPush(t *testing.T) {
 	require.Equal(t, fresh, after)
 }
 
-// Session ids reach the changed-session query as an Array(String) query
-// parameter; ClickHouse must parse back exactly the ids that were sent.
+// String lists reach ClickHouse Array(String) query parameters through
+// chStringArrayLiteral; ClickHouse must parse back every character verbatim.
 func TestChangedSessionParameterKeepsIDs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -578,6 +578,53 @@ func TestChangedSessionParameterKeepsIDs(t *testing.T) {
 		"ids": chStringArrayLiteral(ids),
 	})), "SELECT {ids:Array(String)}").Scan(&got))
 	require.Equal(t, ids, got)
+}
+
+// Changed-session delta reads pass session ids through an external table and
+// must preserve special-character ids, filter out untouched sessions, and
+// coexist with an outer external table already attached to ctx (such as
+// activity_candidate_ids during Activity reports).
+func TestUsageDeltaExternalTableReadsExactSessions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, _, store := newPreparedUsageStore(t)
+	execPreparedUsage(t, store, "SYSTEM STOP VIEW prepare_usage")
+
+	specialIDs := []string{"delta-plain", `delta-quote'd`, `delta-back\slash`, "delta-tab\tnewline\n"}
+	untouchedID := "delta-untouched"
+	for i, id := range append(slices.Clone(specialIDs), untouchedID) {
+		pushVer := uint64(100 + i)
+		_, err := store.DB().ExecContext(ctx, `INSERT INTO usage_session_snapshots
+			(id, machine, project, agent, started_at, data_version, push_version, usage_messages)
+			VALUES (?, 'bench', 'proj', 'claude', toDateTime64('2026-04-01 00:00:00', 6, 'UTC'), 1, ?,
+				[(0, 'assistant', toDateTime64('2026-04-01 00:00:00', 6, 'UTC'), 'claude-test', '',
+					'{"input_tokens":15,"output_tokens":7}', ?, ?, '')])`,
+			id, pushVer, fmt.Sprintf("msg-%d", i), fmt.Sprintf("req-%d", i))
+		require.NoError(t, err)
+	}
+
+	outerTable, err := usageSessionListTable("activity_candidate_ids", []string{untouchedID})
+	require.NoError(t, err)
+	outerCtx := chdriver.Context(ctx, chdriver.WithExternalTable(outerTable))
+
+	snapshot, err := store.pricingSnapshot(outerCtx)
+	require.NoError(t, err)
+	gotRows, err := store.readUsageDeltaRows(outerCtx, snapshot, specialIDs)
+	require.NoError(t, err)
+	require.Len(t, gotRows, len(specialIDs))
+	require.NotContains(t, gotRows, untouchedID)
+	for _, id := range specialIDs {
+		require.Len(t, gotRows[id], 1, "expected one delta row for %q", id)
+	}
+
+	gotRevs, err := store.usageSnapshotRevisions(outerCtx, specialIDs)
+	require.NoError(t, err)
+	require.Len(t, gotRevs, len(specialIDs))
+	require.NotContains(t, gotRevs, untouchedID)
+	for i, id := range specialIDs {
+		wantRev := fmt.Sprintf("%d", uint64(100+i)*2+1)
+		require.Equal(t, wantRev, gotRevs[id], "revision mismatch for %q", id)
+	}
 }
 
 // A delta that reuses the kept rows of an earlier changed snapshot and
@@ -1415,9 +1462,9 @@ func TestPreparedUsageBehindCountMatchesDeltaRows(t *testing.T) {
 
 	var behind, delta uint64
 	require.NoError(t, store.DB().QueryRowContext(ctx, chPreparedUsageBehindSQL()).Scan(&behind))
-	require.NoError(t, store.DB().QueryRowContext(chdriver.Context(ctx, chdriver.WithParameters(chdriver.Parameters{
-		"usage_changed_sessions": chStringArrayLiteral([]string{mixedID, trashedID, usagePriceRoundID}),
-	})), `SELECT count() FROM (`+chPreparedUsageDeltaRowsSQL()+`)`).Scan(&delta))
+	deltaCtx, err := withUsageChangedSessions(ctx, []string{mixedID, trashedID, usagePriceRoundID})
+	require.NoError(t, err)
+	require.NoError(t, store.DB().QueryRowContext(deltaCtx, `SELECT count() FROM (`+chPreparedUsageDeltaRowsSQL()+`)`).Scan(&delta))
 	// One message and one event of the mixed session, and the one message
 	// the round session was republished with.
 	require.EqualValues(t, 3, delta)
