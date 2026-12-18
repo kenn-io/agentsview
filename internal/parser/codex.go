@@ -113,6 +113,8 @@ type codexSessionBuilder struct {
 	// Calls beyond the persisted cursor's capacity remain parse-local until
 	// enough results arrive to fit the bounded checkpoint again.
 	overflowPendingCalls map[string]codexPendingToolCall
+	// Once overlapping calls lose their identity, later outputs cannot settle it.
+	ambiguousCallIDs map[string]bool
 }
 
 // codexForkGate drops replayed parent history at the top of a Codex
@@ -1139,12 +1141,23 @@ func (b *codexSessionBuilder) handleFunctionCall(
 	}
 
 	if name != "apply_patch" {
-		toolCalls[0].StartedAt = ts
+		for i := range toolCalls {
+			toolCalls[i].StartedAt = ts
+		}
 	}
 	_, pending := b.toolCallName(callID)
 	_, overflow := b.overflowPendingCalls[callID]
+	if callID != "" && (pending || overflow) {
+		if b.ambiguousCallIDs == nil {
+			b.ambiguousCallIDs = make(map[string]bool)
+		}
+		b.ambiguousCallIDs[callID] = true
+		// This process-only ambiguity must be reconstructed from the transcript
+		// rather than lost in a persisted continuation checkpoint.
+		b.checkpointUnsafe = true
+	}
 	for i := range toolCalls {
-		toolCalls[i].PairingUnresolved = callID != "" && (pending || overflow)
+		toolCalls[i].PairingUnresolved = b.ambiguousCallIDs[callID]
 	}
 
 	messageOrdinal := b.sink.AppendMessage(ParsedMessage{

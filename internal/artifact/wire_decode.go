@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -189,8 +190,13 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 			return nil, fmt.Errorf("decoding message segment: %w", err)
 		}
 		for _, call := range record.ToolCalls {
+			if call.StartedAt != "" {
+				if _, err := time.Parse(time.RFC3339Nano, call.StartedAt); err != nil {
+					return nil, fmt.Errorf("invalid call started_at: %w", err)
+				}
+			}
 			if (call.StartedAt != "" || call.PairingUnresolved) && record.Version < messageSegmentFormatVersion {
-				return nil, fmt.Errorf("interval call requires segment v8")
+				return nil, errors.New("interval call requires segment v8")
 			}
 		}
 		if err := validateSegmentModelSource(record); err != nil {

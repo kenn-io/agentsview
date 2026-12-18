@@ -213,7 +213,7 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 		"resuming the captured state must reproduce the full-file hash")
 }
 
-func TestCodexProviderIncrementalTargetsLatestDuplicateCallIDOccurrence(t *testing.T) {
+func TestCodexProviderIncrementalDeclinesAmbiguousDuplicateCallID(t *testing.T) {
 	const (
 		uuid   = "019eb791-cf7d-75c1-8439-9ed74c122d01"
 		callID = "reused-call"
@@ -245,7 +245,7 @@ func TestCodexProviderIncrementalTargetsLatestDuplicateCallIDOccurrence(t *testi
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
 	checkpoint := outcome.Results[0].Result.Checkpoint
-	require.NotEmpty(t, checkpoint)
+	require.Empty(t, checkpoint)
 
 	tail := testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON(
 		callID, "second result", "2026-08-02T09:00:06Z",
@@ -264,15 +264,9 @@ func TestCodexProviderIncrementalTargetsLatestDuplicateCallIDOccurrence(t *testi
 		},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, IncrementalApplied, status)
-	require.Len(t, incOutcome.ToolCallUpdates, 1)
-	update := incOutcome.ToolCallUpdates[0]
-	assert.Equal(t, callID, update.ToolUseID)
-	assert.True(t, update.TargetKnown)
-	assert.Equal(t, 2, update.MessageOrdinal)
-	assert.Equal(t, 0, update.CallIndex)
-	require.Len(t, update.ResultEvents, 1)
-	assert.Equal(t, "second result", update.ResultEvents[0].Content)
+	assert.Equal(t, IncrementalNeedsFullParse, status)
+	assert.True(t, incOutcome.ForceReplace)
+	require.Empty(t, incOutcome.ToolCallUpdates)
 }
 
 func TestCodexCheckpointRecoversAfterPendingCallBurst(t *testing.T) {

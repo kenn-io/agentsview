@@ -22,9 +22,6 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-// IntervalResultSources are transcript records that finish a call.
-var IntervalResultSources = []string{"tool_result", "function_call_output", "custom_tool_call_output"}
-
 var claudeHookSubtypeSQL = "('" + strings.Join(parser.ClaudeHookSubtypes(), "', '") + "')"
 
 // CountsAsPromptSQL excludes tool results and harness deliveries from the
@@ -4636,18 +4633,26 @@ func DecodeStoredTokenUsage(raw string) jsontext.Value {
 	return v
 }
 
-// ToolUseIDCounts counts occurrences only for the changed tail's IDs.
-func (db *DB) ToolUseIDCounts(ctx context.Context, sessionID string, ids []string) (map[string]int, error) {
+// ToolUseIDCounts counts calls in the retained prefix, excluding a replaced tail.
+func (db *DB) ToolUseIDCounts(ctx context.Context, sessionID string, ids []string, beforeOrdinal int) (map[string]int, error) {
 	counts := make(map[string]int, len(ids))
-	for _, id := range ids {
-		if _, ok := counts[id]; ok || id == "" {
-			continue
-		}
+	if len(ids) == 0 {
+		return counts, nil
+	}
+	placeholders, args := InPlaceholders(ids)
+	args = append([]any{sessionID, beforeOrdinal}, args...)
+	rows, err := db.getReader().QueryContext(ctx, `SELECT tc.tool_use_id, count(*) FROM tool_calls tc JOIN messages m ON m.id=tc.message_id WHERE tc.session_id=? AND m.ordinal < ? AND tc.tool_use_id IN `+placeholders+` GROUP BY tc.tool_use_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
 		var count int
-		if err := db.getReader().QueryRowContext(ctx, `SELECT count(*) FROM tool_calls WHERE session_id=? AND tool_use_id=?`, sessionID, id).Scan(&count); err != nil {
+		if err := rows.Scan(&id, &count); err != nil {
 			return nil, err
 		}
 		counts[id] = count
 	}
-	return counts, nil
+	return counts, rows.Err()
 }

@@ -3044,6 +3044,8 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		toolCallCols = append(toolCallCols, column)
 		if oldDBHasColumn(ctx, tx, "tool_calls", column) {
 			toolCallSelect = append(toolCallSelect, "otc."+column)
+		} else if column == "pairing_unresolved" {
+			toolCallSelect = append(toolCallSelect, "0")
 		} else {
 			toolCallSelect = append(toolCallSelect, "NULL")
 		}

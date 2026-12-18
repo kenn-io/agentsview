@@ -1,9 +1,10 @@
 package parser
 
 import (
-	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestClaudeIntervalMergedChunks(t *testing.T) {
@@ -16,6 +17,17 @@ func TestClaudeIntervalMergedChunks(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first, merged.callStarts["a"])
 	require.Equal(t, second, merged.callStarts["b"])
+	merged.entryType = "assistant"
+	full, _, _, err := extractMessagesContext(t.Context(), []dagEntry{merged})
+	require.NoError(t, err)
+	tail, _, _, err := extractMessagesFrom(t.Context(), []dagEntry{merged}, 3)
+	require.NoError(t, err)
+	for _, msgs := range [][]ParsedMessage{full, tail} {
+		require.Len(t, msgs, 1)
+		require.Len(t, msgs[0].ToolCalls, 2)
+		require.Equal(t, first, msgs[0].ToolCalls[0].StartedAt)
+		require.Equal(t, second, msgs[0].ToolCalls[1].StartedAt)
+	}
 }
 
 func TestPiIntervalResultSources(t *testing.T) {
@@ -24,9 +36,9 @@ func TestPiIntervalResultSources(t *testing.T) {
 		sources       []string
 	}{
 		{"single", `{"type":"message","id":"r","message":{"role":"toolResult","toolCallId":"x","content":[{"type":"text","text":"done"}]},"timestamp":"2026-01-01T00:00:01.234Z"}`, []string{"tool_result"}},
-		{"blank", `{"type":"message","id":"r","message":{"role":"toolResult","toolCallId":"x","content":[{"type":"text","text":" "}]},"timestamp":"2026-01-01T00:00:01.234Z"}`, []string{""}},
+		{"blank", `{"type":"message","id":"r","message":{"role":"toolResult","toolCallId":"x","content":[{"type":"text","text":" "}]},"timestamp":"2026-01-01T00:00:01.234Z"}`, []string{"tool_result"}},
 		{"repeated", `{"type":"message","id":"r","message":{"role":"toolResult","toolCallId":"x","content":[{"type":"text","text":"done"}]},"timestamp":"2026-01-01T00:00:01.234Z"}
-{"type":"message","id":"r2","message":{"role":"toolResult","toolCallId":"x","content":[]},"timestamp":"2026-01-01T00:00:02.234Z"}`, []string{"", ""}},
+{"type":"message","id":"r2","message":{"role":"toolResult","toolCallId":"x","content":[]},"timestamp":"2026-01-01T00:00:02.234Z"}`, []string{"tool_result", "tool_result"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, msgs := runPiParserTest(t, `{"type":"session","id":"interval","cwd":"/workspace"}
@@ -60,4 +72,15 @@ func TestCodexIntervalSequentialReuse(t *testing.T) {
 		require.Equal(t, time.Date(2026, 1, 1, 0, 0, 2*i+1, 123000000, time.UTC), c.ResultEvents[0].Timestamp)
 	}
 	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 2)
+}
+
+func TestCodexIntervalOverlapRemainsUnresolved(t *testing.T) {
+	_, msgs := runCodexParserTest(t, "interval.jsonl", `{"type":"session_meta","payload":{"id":"interval","cwd":"/workspace"}}
+{"timestamp":"2026-01-01T00:00:00.123Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"x","arguments":"{}"}}
+{"timestamp":"2026-01-01T00:00:01.123Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"x","arguments":"{}"}}
+{"timestamp":"2026-01-01T00:00:02.123Z","type":"response_item","payload":{"type":"function_call_output","call_id":"x","output":"first"}}
+{"timestamp":"2026-01-01T00:00:03.123Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"x","arguments":"{}"}}
+{"timestamp":"2026-01-01T00:00:04.123Z","type":"response_item","payload":{"type":"function_call_output","call_id":"x","output":"second"}}`, false)
+	require.Len(t, msgs, 3)
+	require.True(t, msgs[2].ToolCalls[0].PairingUnresolved)
 }

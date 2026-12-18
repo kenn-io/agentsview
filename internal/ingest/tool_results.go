@@ -38,10 +38,15 @@ func PairAndFilterContext(
 func PairToolResultsContext(
 	ctx context.Context, messages []db.Message, blocked map[string]bool,
 ) error {
-	calls := make(map[string]*db.ToolCall)
-	all := map[string][]*db.ToolCall{}
-	earlier := map[string][]*db.ToolCall{}
-	answered := map[*db.ToolCall]bool{}
+	type occurrence struct {
+		call           *db.ToolCall
+		seen, answered bool
+	}
+	type callGroup struct {
+		latest *db.ToolCall
+		timed  []occurrence
+	}
+	groups := map[string]*callGroup{}
 	for i := range messages {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -49,9 +54,14 @@ func PairToolResultsContext(
 		for j := range messages[i].ToolCalls {
 			call := &messages[i].ToolCalls[j]
 			if call.ToolUseID != "" {
-				calls[call.ToolUseID] = call
+				group := groups[call.ToolUseID]
+				if group == nil {
+					group = &callGroup{}
+					groups[call.ToolUseID] = group
+				}
+				group.latest = call
 				if call.StartedAt != "" {
-					all[call.ToolUseID] = append(all[call.ToolUseID], call)
+					group.timed = append(group.timed, occurrence{call: call})
 				}
 			}
 		}
@@ -59,45 +69,58 @@ func PairToolResultsContext(
 	for _, message := range messages {
 		for j := range message.ToolCalls {
 			call := &message.ToolCalls[j]
-			if call.StartedAt != "" {
-				earlier[call.ToolUseID] = append(earlier[call.ToolUseID], call)
+			if call.StartedAt != "" && call.ToolUseID != "" {
+				for k := range groups[call.ToolUseID].timed {
+					if groups[call.ToolUseID].timed[k].call == call {
+						groups[call.ToolUseID].timed[k].seen = true
+					}
+				}
 			}
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		for _, result := range message.ToolResults {
-			call, ok := calls[result.ToolUseID]
-			if !ok {
+			group := groups[result.ToolUseID]
+			if group == nil {
 				continue
 			}
-			if timed := all[result.ToolUseID]; len(timed) > 0 {
-				seen := earlier[result.ToolUseID]
-				waiting := []*db.ToolCall{}
-				for _, c := range seen {
-					if !answered[c] {
-						waiting = append(waiting, c)
+			call := group.latest
+			if len(group.timed) > 0 {
+				var seen, waiting int
+				chosen := -1
+				for k, c := range group.timed {
+					if c.seen {
+						seen++
+						chosen = k
+						if !c.answered {
+							waiting++
+						}
 					}
 				}
 				switch {
-				case len(waiting) == 1:
-					call = waiting[0]
-				case len(seen) == 1:
-					call = seen[0]
-				case len(seen) == 0 && len(timed) == 1:
-					call = timed[0]
-				case len(seen) == 0:
-					for _, c := range timed {
-						c.PairingUnresolved = true
+				case waiting == 1:
+					for k, c := range group.timed {
+						if c.seen && !c.answered {
+							chosen = k
+							break
+						}
 					}
-					continue
+				case seen == 1:
+				case seen == 0 && len(group.timed) == 1:
+					chosen = 0
 				default:
-					call = seen[len(seen)-1]
-					for _, c := range seen {
-						c.PairingUnresolved = true
+					for k := range group.timed {
+						if seen == 0 || group.timed[k].seen {
+							group.timed[k].call.PairingUnresolved = true
+						}
+					}
+					if seen == 0 {
+						continue
 					}
 				}
-				answered[call] = true
+				group.timed[chosen].answered = true
+				call = group.timed[chosen].call
 			}
 			needDecode := result.Source != "" || !blocked[call.Category]
 			var decoded string
@@ -109,6 +132,11 @@ func PairToolResultsContext(
 					ToolUseID: result.ToolUseID, Source: result.Source,
 					Status: result.Status, Content: decoded,
 					Timestamp: message.Timestamp, EventIndex: len(call.ResultEvents),
+				}
+				// Pi carriers replace the previous output even when blank.
+				// Keep that display rule while retaining every result timestamp.
+				if message.SourceType == "toolResult" {
+					event.SummaryParticipates = new(true)
 				}
 				event.ContentLength = db.ResolveResultContentLength(event.Content, result.ContentLength)
 				db.PrepareToolResultEvent(&event)

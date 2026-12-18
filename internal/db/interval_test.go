@@ -1,8 +1,9 @@
 package db
 
 import (
-	"github.com/stretchr/testify/require"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestIntervalPersistenceAndFingerprint(t *testing.T) {
@@ -48,4 +49,32 @@ func TestIntervalStagedDigest(t *testing.T) {
 		require.NotEqual(t, before, after)
 		before = after
 	}
+}
+
+func TestIntervalOrphanLegacyColumns(t *testing.T) {
+	source, dest := testDB(t), testDB(t)
+	ctx := t.Context()
+	insertSession(t, source, "legacy-interval", "project")
+	insertMessages(t, source, Message{SessionID: "legacy-interval", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "x"}}})
+	for _, column := range []string{"started_at", "pairing_unresolved"} {
+		_, err := source.getWriter().ExecContext(ctx, "ALTER TABLE tool_calls DROP COLUMN "+column)
+		require.NoError(t, err)
+	}
+	_, err := dest.CopyOrphanedDataFrom(ctx, source.Path())
+	require.NoError(t, err)
+	msgs, err := dest.GetAllMessages(ctx, "legacy-interval")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Empty(t, msgs[0].ToolCalls[0].StartedAt)
+	require.False(t, msgs[0].ToolCalls[0].PairingUnresolved)
+}
+
+func TestIntervalToolUseCountsRetainedPrefix(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "counts", "project")
+	insertMessages(t, d, Message{SessionID: "counts", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "x"}, {ToolName: "Bash", ToolUseID: "y"}}}, Message{SessionID: "counts", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "x"}}})
+	counts, err := d.ToolUseIDCounts(ctx, "counts", []string{"x", "y", "x"}, 1)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"x": 1, "y": 1}, counts)
 }

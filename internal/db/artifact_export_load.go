@@ -72,7 +72,7 @@ const artifactToolCallRawBytesSQL = `
 	length(CAST(COALESCE(result_content, '') AS BLOB)) +
 	length(CAST(COALESCE(subagent_session_id, '') AS BLOB)) +
 	length(CAST(COALESCE(file_path, '') AS BLOB)) +
-	length(CAST(COALESCE(repository_touches, '') AS BLOB)) + length(CAST(COALESCE(started_at, '') AS BLOB)) + 1`
+	length(CAST(COALESCE(repository_touches, '') AS BLOB)) + length(CAST(COALESCE(started_at, '') AS BLOB)) + CASE WHEN pairing_unresolved THEN 1 ELSE 0 END`
 
 const artifactResultEventRawBytesSQL = `
 	length(CAST(COALESCE(tool_use_id, '') AS BLOB)) +

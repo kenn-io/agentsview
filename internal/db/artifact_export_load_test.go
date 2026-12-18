@@ -341,13 +341,13 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 			}},
 		}}))
 		limits := smallArtifactExportLoadLimits()
-		limits.MessageBytes = 13
+		limits.MessageBytes = 12
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
 		require.Len(t, data.Messages, 1)
 		assert.Len(t, data.Messages[0].ToolCalls, 1)
 
-		limits.MessageBytes = 12
+		limits.MessageBytes = 11
 		_, err = database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
 	})
@@ -363,14 +363,14 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 			}},
 		}}))
 		limits := smallArtifactExportLoadLimits()
-		limits.MessageBytes = 9
+		limits.MessageBytes = 8
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
 		require.Len(t, data.Messages, 1)
 		require.Len(t, data.Messages[0].ToolCalls, 1)
 		assert.Len(t, data.Messages[0].ToolCalls[0].ResultEvents, 1)
 
-		limits.MessageBytes = 8
+		limits.MessageBytes = 7
 		_, err = database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
 	})
@@ -387,14 +387,14 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 			}},
 		}}))
 		limits := smallArtifactExportLoadLimits()
-		limits.MessageBytes = 21
+		limits.MessageBytes = 20
 		data, err := database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.NoError(t, err)
 		require.Len(t, data.Messages, 1)
 		require.Len(t, data.Messages[0].ToolCalls, 1)
 		assert.Len(t, data.Messages[0].ToolCalls[0].ResultEvents, 1)
 
-		limits.MessageBytes = 20
+		limits.MessageBytes = 19
 		_, err = database.LoadArtifactExportData(t.Context(), "session", limits)
 		require.ErrorIs(t, err, ErrArtifactExportLimit)
 	})

@@ -1,9 +1,10 @@
 package artifact
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
-	"testing"
 )
 
 func TestIntervalSegmentVersionAndRoundTrip(t *testing.T) {
@@ -40,4 +41,18 @@ func TestIntervalSessionPushIdentity(t *testing.T) {
 	unresolved, err := canonicalJSON(sessionPushIdentity(m))
 	require.NoError(t, err)
 	require.NotEqual(t, string(after), string(unresolved))
+}
+
+func TestIntervalSegmentRejectsInvalidStart(t *testing.T) {
+	for _, value := range []string{`"bad"`, `123`} {
+		_, err := decodeSegment([]byte(`{"v":8,"ordinal":0,"role":"assistant","tool_calls":[{"tool_name":"Bash","started_at":` + value + `}]}`))
+		require.Error(t, err)
+	}
+}
+
+func TestIntervalSegmentRejectsInvalidPairingFlag(t *testing.T) {
+	for _, value := range []string{`"true"`, `1`, `{}`} {
+		_, err := decodeSegment([]byte(`{"v":8,"ordinal":0,"role":"assistant","tool_calls":[{"tool_name":"Bash","pairing_unresolved":` + value + `}]}`))
+		require.Error(t, err)
+	}
 }

@@ -2086,5 +2086,8 @@ the message holding the tool call.
 Pi-family and Codex calls other than `apply_patch`; other and legacy calls keep
 NULL. `pairing_unresolved` marks ambiguous reused IDs and is never cleared by
 result pairing. An interval requires a start and an earliest result event from
-`db.IntervalResultSources`, both with fractional seconds, in chronological
-order, and resolved pairing. Other event sources do not establish completion.
+`tool_result`, `function_call_output`, or `custom_tool_call_output`, both with
+fractional seconds, in chronological order, and resolved pairing.
+The stored interval records what the transcript recorded and is not proof the
+command finished: background calls can return early.
+A timestamp with a zero fraction is stored without the fraction.

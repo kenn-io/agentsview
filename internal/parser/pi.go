@@ -304,21 +304,6 @@ func parsePiLikeSessionContext(
 		}
 	}
 
-	counts := map[string]int{}
-	for _, m := range messages {
-		for _, r := range m.ToolResults {
-			counts[r.ToolUseID]++
-		}
-	}
-	for i := range messages {
-		for j := range messages[i].ToolResults {
-			r := &messages[i].ToolResults[j]
-			if counts[r.ToolUseID] == 1 && strings.TrimSpace(DecodedToolResultContent(r.ContentText, r.ContentRaw)) != "" {
-				r.Source = "tool_result"
-			}
-		}
-	}
-
 	if err := lr.Err(); err != nil {
 		return nil, nil, fmt.Errorf("reading pi %s: %w", path, err)
 	}
@@ -791,6 +776,7 @@ func parsePiToolResultMessage(
 		ToolResults: []ParsedToolResult{
 			{
 				ToolUseID:     toolUseID,
+				Source:        "tool_result",
 				ContentLength: contentLen,
 				ContentRaw:    content.Raw,
 			},
