@@ -103,6 +103,11 @@
       "matchPackageNames": ["kenn-io/**", "github.com/kenn-io/**", "go.kenn.io/**", "@kenn-io/**"],
       "groupName": "kenn-io dependencies",
       "groupSlug": "kenn-io-dependencies"
+    },
+    {
+      "matchPackageNames": ["j178/prek"],
+      "groupName": "prek",
+      "groupSlug": "prek"
     }
   ]
 }

@@ -7,19 +7,19 @@ This README and the [documentation](https://agentsview.io/docs/) follow `main`.
 The latest release is **v0.52.0**. Check the
 [changelog](https://agentsview.io/docs/changelog/) for what it includes.
 
-Version 0.52 adds
-Git branch filtering and grouping across sessions,
+Version 0.52 adds Git branch filtering and grouping across sessions,
 [Activity](https://agentsview.io/docs/activity/), and
-[Usage](https://agentsview.io/docs/token-usage/#usage-dashboard),
-Granite 30M as the built-in
-[semantic search](https://agentsview.io/docs/semantic-search/) model,
+[Usage](https://agentsview.io/docs/token-usage/#usage-dashboard), Granite 30M as
+the built-in [semantic search](https://agentsview.io/docs/semantic-search/)
+model,
 [daemon-managed hosted raw capture and upload](https://agentsview.io/docs/hosted-raw-sync/#laptop-raw-watch-daemon),
 [saved default remote hub routing](https://agentsview.io/docs/configuration/#default-remote-reads),
 Codex and retained-archive
 [`agentsview session materialize`](https://agentsview.io/docs/commands/#agentsview-session),
-in-app setup for [Recall extraction](https://agentsview.io/docs/recall/#turn-on-extraction-in-settings)
-and [Chrome Sync](https://agentsview.io/docs/chat-import/),
-Usage hidden-spend callouts, model filtering on session lists, selective
+in-app setup for
+[Recall extraction](https://agentsview.io/docs/recall/#turn-on-extraction-in-settings)
+and [Chrome Sync](https://agentsview.io/docs/chat-import/), Usage hidden-spend
+callouts, model filtering on session lists, selective
 [`--fields` and `--start-folder` session exports](https://agentsview.io/docs/session-export/),
 and major search and sidebar speedups.
 
@@ -779,8 +779,8 @@ ______________________________________________________________________
 
 ## Development
 
-Building requires Go 1.27.5+ (CGO) and Bun 1.4.5. Frontend unit and
-end-to-end tests also require Node.js (26.12.1 in CI).
+Building requires Go 1.27.5+ (CGO) and Bun 1.4.5. Frontend unit and end-to-end
+tests also require Node.js (26.12.1 in CI).
 
 ```bash
 make dev            # Go server (dev mode)
@@ -808,8 +808,8 @@ non-default socket, export `DOCKER_HOST` for that socket before running the
 benchmark.
 
 Pre-commit and pre-push hooks via [prek](https://github.com/j178/prek): run
-`make lint-tools` and `make install-hooks` after cloning (requires `prek` 0.5.7
-or newer and `uv`).
+`make lint-tools` and `make install-hooks` after cloning (requires `uv` and a
+`prek` version that meets the minimum in [prek.toml](prek.toml)).
 
 ### Shared Go build cache
 
