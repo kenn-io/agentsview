@@ -1,6 +1,7 @@
 package httputil
 
 import (
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -19,6 +20,14 @@ func TestParseRetryAfter(t *testing.T) {
 	}
 	future := time.Now().Add(5 * time.Second).UTC().Format(http.TimeFormat)
 	assert.InDelta(t, 5*time.Second, ParseRetryAfter(future), float64(time.Second))
+}
+
+func TestParseRetryAfterOverflow(t *testing.T) {
+	assert.Equal(t, time.Duration(9223372036)*time.Second, ParseRetryAfter("9223372036"))
+	assert.Equal(t, time.Duration(math.MaxInt64), ParseRetryAfter("9223372037"))
+	assert.Equal(t, time.Duration(math.MaxInt64), ParseRetryAfter("18446744074"))
+	assert.Equal(t, time.Duration(math.MaxInt64), ParseRetryAfter("99999999999999999999"))
+	assert.Equal(t, time.Duration(0), ParseRetryAfter("-99999999999999999999"))
 }
 
 func TestIsTransientStatus(t *testing.T) {

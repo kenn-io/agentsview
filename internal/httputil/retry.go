@@ -1,10 +1,14 @@
 package httputil
 
 import (
+	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
 )
+
+const maxRetryAfterSeconds = math.MaxInt64 / int64(time.Second)
 
 // ParseRetryAfter reads a Retry-After header in either the delay-seconds or
 // HTTP-date form, returning zero for absent or unparseable values.
@@ -12,9 +16,17 @@ func ParseRetryAfter(value string) time.Duration {
 	if value == "" {
 		return 0
 	}
-	if seconds, err := strconv.Atoi(value); err == nil {
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+		if seconds <= 0 {
+			return 0
+		}
+		if seconds > maxRetryAfterSeconds {
+			return time.Duration(math.MaxInt64)
+		}
+		return time.Duration(seconds) * time.Second
+	} else if errors.Is(err, strconv.ErrRange) {
 		if seconds > 0 {
-			return time.Duration(seconds) * time.Second
+			return time.Duration(math.MaxInt64)
 		}
 		return 0
 	}
