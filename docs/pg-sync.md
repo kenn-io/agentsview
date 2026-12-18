@@ -497,6 +497,13 @@ even if an older generation is still active locally. While another process holds
 watcher keeps pushing sessions, logs that embeddings have not started, and
 starts them on the first push after the lock frees.
 
+Both modes honor the local
+[`[vector.embed] settle_after`](/docs/semantic-search/#enabling-vector) even
+when they adopt a published recipe. Sessions still push immediately. One
+pending document can delay the entire vector export for the selected sessions.
+Run `pg push --embed` again after the wait, or let watch mode build the settled
+documents and push them on a later interval.
+
 A one-shot `pg push --embed` checks for a published recipe before it syncs, so a
 missing or ambiguous recipe fails before any session work. It then pushes
 sessions, builds embeddings with progress output, and pushes vectors in the same

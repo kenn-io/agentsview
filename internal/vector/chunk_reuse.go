@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	kitvec "go.kenn.io/kit/vector"
@@ -22,8 +23,28 @@ const (
 
 type reuseCompletingStore struct {
 	*repairQueueCompletingStore
-	ix      *Index
-	ordinal int64
+	ix       *Index
+	ordinal  int64
+	deferred map[string]bool
+}
+
+// Fill treats an empty result as exhaustion. Advance past pages containing
+// only deferred keys without stamping them or hiding later eligible work.
+func (s *reuseCompletingStore) PendingForGeneration(
+	ctx context.Context, gen string, after *string, limit int,
+) ([]kitvec.Pending[string], error) {
+	for {
+		page, err := s.repairQueueCompletingStore.PendingForGeneration(ctx, gen, after, limit)
+		if err != nil || len(page) == 0 || len(s.deferred) == 0 {
+			return page, err
+		}
+		last := page[len(page)-1].Doc
+		page = slices.DeleteFunc(page, func(p kitvec.Pending[string]) bool { return s.deferred[p.Doc] })
+		if len(page) > 0 {
+			return page, nil
+		}
+		after = &last
+	}
 }
 
 func (s *reuseCompletingStore) SaveVectors(ctx context.Context, gen, doc string, revision any, vectors []kitvec.ChunkVector) error {
