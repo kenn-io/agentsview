@@ -121,7 +121,9 @@ export async function restoreDesktopRemoteSelection(): Promise<void> {
     try {
       await commitRemoteSelection(desktopSelection);
     } catch (error) {
-      // Keep the current origin intact so migration can be retried.
+      // A legacy remote remains usable on this origin. With no such record,
+      // let the user retry or explicitly open local for this page only.
+      if (!serverUrl) throw error;
       console.warn("Could not migrate the desktop remote server:", error);
       return;
     }

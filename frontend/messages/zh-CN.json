@@ -33,7 +33,7 @@
   "app_auth_placeholder": "粘贴 auth token",
   "app_auth_authenticate": "验证",
   "app_auth_disconnect_reset": "断开并重置",
-  "app_remote_restore_failed": "无法读取已保存的服务器设置",
+  "app_remote_restore_failed": "无法恢复服务器设置",
   "app_remote_restore_help": "尚未打开任何数据库。你可以重试，也可以临时使用本地数据库，已保存的连接不会改变。",
   "app_remote_use_local_once": "本次使用本地数据库",
   "app_auth_save_failed": "无法保存服务器选择，设置未更改。请重试。",

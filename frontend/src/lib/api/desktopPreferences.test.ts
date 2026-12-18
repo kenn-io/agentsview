@@ -65,10 +65,7 @@ it("restores the UI on a fresh port without depending on successful local storag
 });
 
 it("restores sidebar grouping and saves the next choice with browser storage full", async () => {
-  const invoke = vi
-    .fn()
-    .mockResolvedValueOnce({ groupMode: "agent" })
-    .mockResolvedValue(undefined);
+  const invoke = vi.fn().mockResolvedValueOnce({ groupMode: "agent" }).mockResolvedValue(undefined);
   desktop(invoke);
   const { mount, tick, unmount } = await import("svelte");
   const { default: SessionList } = await import("../components/sidebar/SessionList.svelte");

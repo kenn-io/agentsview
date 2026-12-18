@@ -95,17 +95,17 @@ describe("RemoteSettings", () => {
     });
     expect((view.getByLabelText("Auth token") as HTMLInputElement).value).toBe("");
     await fireEvent.input(view.getByLabelText("Auth token"), { target: { value: "remote-token" } });
-    const connect = view.getByRole<HTMLButtonElement>("button", { name: "Connect" });
+    const connect = view.getByRole("button", { name: "Connect" });
     await fireEvent.click(connect);
     expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
       selection: { serverUrl: "https://remote.example.test", token: "remote-token" },
     });
-    expect(connect.disabled).toBe(true);
+    expect(connect.matches(":disabled")).toBe(true);
     expect(reload).not.toHaveBeenCalled();
 
     finishSave();
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    expect(connect.disabled).toBe(true);
+    expect(connect.matches(":disabled")).toBe(true);
     expect(getServerUrl()).toBe("");
     expect(getAuthToken()).toBe("local-token");
   });
@@ -115,7 +115,7 @@ describe("RemoteSettings", () => {
     const { invoke, reload } = stubPendingDesktopSave();
     invoke.mockRejectedValue(new Error("disk full"));
     const view = render(RemoteSettings);
-    const disconnect = view.getByRole<HTMLButtonElement>("button", { name: "Disconnect" });
+    const disconnect = view.getByRole("button", { name: "Disconnect" });
     await fireEvent.click(disconnect);
     await waitFor(() =>
       expect(getFlashes()[0]).toMatchObject({
@@ -123,7 +123,7 @@ describe("RemoteSettings", () => {
         message: "Couldn't save the server choice, so nothing changed. Try again.",
       }),
     );
-    expect(disconnect.disabled).toBe(false);
+    expect(disconnect.matches(":disabled")).toBe(false);
     expect(getServerUrl()).toBe("https://remote.example.test");
     expect(reload).not.toHaveBeenCalled();
   });

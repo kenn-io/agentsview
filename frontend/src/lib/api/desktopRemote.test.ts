@@ -36,9 +36,12 @@ afterEach(async () => {
   await restore();
 });
 
-it("does not adopt a stale remote when a later launch reuses an old port", async () => {
-  desktop();
+it("requires a retry if the initial local choice cannot be saved", async () => {
+  const invoke = desktop();
+  invoke.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("disk full"));
+  await expect(restore()).rejects.toThrow("disk full");
   await restore();
+  // A successful retry must pin local even when a later launch reuses an old port.
   localStorage.setItem(SERVER_URL_KEY, remote.serverUrl);
   localStorage.setItem(remoteKey, remote.token);
   await restore();
