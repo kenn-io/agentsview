@@ -9,37 +9,35 @@ import (
 	"time"
 )
 
-const maxRetryAfterSeconds = math.MaxInt64 / int64(time.Second)
+var (
+	ErrMissingRetryAfter = errors.New("missing Retry-After header")
+	ErrInvalidRetryAfter = errors.New("invalid Retry-After header")
+	ErrRetryAfterRange   = errors.New("Retry-After delay exceeds time.Duration")
+)
 
-// ParseRetryAfter reads a Retry-After header in either the delay-seconds or
-// HTTP-date form, returning zero for absent or unparseable values.
-// Delays that exceed the range of time.Duration saturate at its maximum.
-func ParseRetryAfter(value string) time.Duration {
+// ParseRetryAfter reads a delay in seconds or an HTTP date. Zero seconds
+// and dates in the past are valid and require no additional wait.
+func ParseRetryAfter(value string) (time.Duration, error) {
 	if value == "" {
-		return 0
+		return 0, ErrMissingRetryAfter
 	}
-	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
-		if seconds <= 0 {
-			return 0
+	// Validate all digits first. ParseUint can overflow before an invalid suffix.
+	if strings.TrimLeft(value, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || seconds > math.MaxInt64/uint64(time.Second) {
+			return 0, ErrRetryAfterRange
 		}
-		if seconds > maxRetryAfterSeconds {
-			return time.Duration(math.MaxInt64)
-		}
-		return time.Duration(seconds) * time.Second
-	} else if errors.Is(err, strconv.ErrRange) {
-		// ParseInt can report overflow before reading a malformed suffix.
-		digits := strings.TrimPrefix(value, "+")
-		if seconds > 0 && strings.TrimLeft(digits, "0123456789") == "" {
-			return time.Duration(math.MaxInt64)
-		}
-		return 0
+		return time.Duration(seconds) * time.Second, nil
 	}
-	if when, err := http.ParseTime(value); err == nil {
-		if delay := time.Until(when); delay > 0 {
-			return delay
-		}
+	when, err := http.ParseTime(value)
+	if err != nil {
+		return 0, ErrInvalidRetryAfter
 	}
-	return 0
+	now := time.Now()
+	if when.After(now.Add(math.MaxInt64)) {
+		return 0, ErrRetryAfterRange
+	}
+	return max(0, when.Sub(now)), nil
 }
 
 // IsTransientStatus reports whether a request may succeed if retried.

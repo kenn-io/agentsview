@@ -1,7 +1,6 @@
 package httputil
 
 import (
-	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -11,24 +10,33 @@ import (
 
 func TestParseRetryAfter(t *testing.T) {
 	for _, tt := range []struct {
-		value string
-		want  time.Duration
+		value   string
+		want    time.Duration
+		wantErr error
 	}{
-		{"2", 2 * time.Second}, {"120", 2 * time.Minute}, {"0", 0}, {"-3", 0}, {"", 0}, {"garbage", 0}, {"Mon, 02 Jan 2006 15:04:05 GMT", 0},
+		{"2", 2 * time.Second, nil},
+		{"120", 2 * time.Minute, nil},
+		{"0", 0, nil},
+		{"Mon, 02 Jan 2006 15:04:05 GMT", 0, nil},
+		{"", 0, ErrMissingRetryAfter},
+		{"-3", 0, ErrInvalidRetryAfter},
+		{"garbage", 0, ErrInvalidRetryAfter},
+		{"9223372036", 9223372036 * time.Second, nil},
+		{"9223372037", 0, ErrRetryAfterRange},
+		{"18446744074", 0, ErrRetryAfterRange},
+		{"99999999999999999999", 0, ErrRetryAfterRange},
+		{"99999999999999999999x", 0, ErrInvalidRetryAfter},
+		{"-99999999999999999999", 0, ErrInvalidRetryAfter},
+		{"Fri, 31 Dec 9999 23:59:59 GMT", 0, ErrRetryAfterRange},
 	} {
-		assert.Equal(t, tt.want, ParseRetryAfter(tt.value), tt.value)
+		got, err := ParseRetryAfter(tt.value)
+		assert.ErrorIs(t, err, tt.wantErr, tt.value)
+		assert.Equal(t, tt.want, got, tt.value)
 	}
 	future := time.Now().Add(5 * time.Second).UTC().Format(http.TimeFormat)
-	assert.InDelta(t, 5*time.Second, ParseRetryAfter(future), float64(time.Second))
-}
-
-func TestParseRetryAfterOverflow(t *testing.T) {
-	assert.Equal(t, time.Duration(9223372036)*time.Second, ParseRetryAfter("9223372036"))
-	assert.Equal(t, time.Duration(math.MaxInt64), ParseRetryAfter("9223372037"))
-	assert.Equal(t, time.Duration(math.MaxInt64), ParseRetryAfter("18446744074"))
-	assert.Equal(t, time.Duration(math.MaxInt64), ParseRetryAfter("99999999999999999999"))
-	assert.Equal(t, time.Duration(0), ParseRetryAfter("99999999999999999999x"))
-	assert.Equal(t, time.Duration(0), ParseRetryAfter("-99999999999999999999"))
+	got, err := ParseRetryAfter(future)
+	assert.NoError(t, err)
+	assert.InDelta(t, 5*time.Second, got, float64(time.Second))
 }
 
 func TestIsTransientStatus(t *testing.T) {

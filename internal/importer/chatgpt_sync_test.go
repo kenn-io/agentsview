@@ -805,6 +805,7 @@ func TestSyncChatGPTLongRetryAfterKeepsEarlierWrites(t *testing.T) {
 		wantRequests int
 	}{
 		{"429 long retry after", 429, "120", 1},
+		{"429 overflowing retry after", 429, "99999999999999999999", 1},
 		{"503 long retry after", 503, "120", 1},
 		{"429 retries exhausted", 429, "0", 5},
 	} {

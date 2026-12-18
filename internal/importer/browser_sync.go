@@ -225,12 +225,15 @@ func fetchBrowser(ctx context.Context, platform BrowserPlatform, fetch BrowserFe
 		}
 		delay := time.Duration(1<<attempt) * time.Second
 		attempt++
-		if retryAfter := httputil.ParseRetryAfter(response.RetryAfter); retryAfter > 0 {
-			if platform.StopOnRateLimit && retryAfter > 60*time.Second {
+		retryAfter, parseErr := httputil.ParseRetryAfter(response.RetryAfter)
+		if errors.Is(parseErr, httputil.ErrRetryAfterRange) || retryAfter > 60*time.Second {
+			if platform.StopOnRateLimit {
 				httpErr.rateLimited = true
 				return nil, backoff.Permanent(httpErr)
 			}
-			delay = min(retryAfter, 60*time.Second)
+			delay = 60 * time.Second
+		} else if parseErr == nil {
+			delay = retryAfter
 		}
 		return nil, backoff.RetryAfter(delay, httpErr)
 	}, backoff.WithMaxTries(5), backoff.WithMaxElapsedTime(0))
