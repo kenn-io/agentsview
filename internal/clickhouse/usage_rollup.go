@@ -186,8 +186,8 @@ func chUsageRollupAggregatesSQL(build, format string) (string, []any) {
 		FROM prepared_usage p
 		WHERE (p.session_id, ` + chUsageRollupBucketSQL("p."+chPreparedUsageKeyColumn) + `) NOT IN (` +
 		chUsageRollupOpenUnitsSQL(build) + `)`
-	cte, args := chUsageCTEFromRawSource(db.UsageFilter{}, rawSQL, nil, true, chPreparedUsageNormSource(), "")
-	pricedSQL, pricedArgs := chUsagePricedCTE(chUsageSource{storedPricesDigest: chUsageRollupStoredDigest}, chUsageRollupStoredDigest)
+	cte, args := chUsageCTEFromRawSource(db.UsageFilter{}, rawSQL, nil, chUsageCTEDeduplicated, chPreparedUsageNormSource(false), "")
+	pricedSQL, pricedArgs := chUsagePricedCTE(chUsageSource{storedPricesDigest: chUsageRollupStoredDigest, deferSessions: true}, chUsageRollupStoredDigest)
 	args = append(args, pricedArgs...)
 	bucket := chUsageRollupBucketSQL("ifNull(ts, toDateTime64(0, 6, 'UTC'))")
 	return `INSERT INTO ` + build + ` (rollup_key, row_kind, sort_key, bucket_key, ts_null,
