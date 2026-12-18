@@ -591,10 +591,7 @@ func parseDecimalIntLiteral(value string) (int64, bool) {
 		const expCap int64 = 1 << 50
 		for i < len(value) && value[i] >= '0' && value[i] <= '9' {
 			if exp < expCap {
-				exp = exp*10 + int64(value[i]-'0')
-				if exp > expCap {
-					exp = expCap
-				}
+				exp = min(exp*10+int64(value[i]-'0'), expCap)
 			}
 			i++
 		}
