@@ -61,17 +61,19 @@ func TestSkillEventCarriersExcludedFromFriction(t *testing.T) {
 	msgs := []RawMessage{
 		{Ordinal: 0, Role: "user", IsSystem: true, SourceSubtype: parser.SourceSubtypeSkillEvent},
 		{Ordinal: 1, Role: "user", IsSystem: true, SourceSubtype: parser.SourceSubtypeSkillEvent},
-		{Ordinal: 2, Role: "user", IsSystem: true, SourceSubtype: parser.SourceSubtypeSkillEvent},
-		{Ordinal: 3, Role: "user", Content: "Check inbox"},
-		{Ordinal: 4, Role: "assistant", Content: "Done"},
+		{Ordinal: 2, Role: "user", IsSystem: true, IsCompactBoundary: true},
+		{Ordinal: 3, Role: "user", IsSystem: true, SourceSubtype: parser.SourceSubtypeSkillEvent},
+		{Ordinal: 4, Role: "user", Content: "Check inbox"},
+		{Ordinal: 5, Role: "assistant", Content: "Done"},
 	}
 	calls := []RawToolCall{
-		{MessageOrdinal: 0, ToolName: "skill", Category: "Tool", InputJSON: `{"skill":"triage-mail"}`},
-		{MessageOrdinal: 1, ToolName: "skill", Category: "Tool", InputJSON: `{"skill":"triage-mail"}`},
-		{MessageOrdinal: 2, ToolName: "skill", Category: "Tool", InputJSON: `{"skill":"triage-mail"}`},
+		{MessageOrdinal: 0, ToolName: "skill", Category: "Tool"},
+		{MessageOrdinal: 1, ToolName: "skill", Category: "Tool"},
+		{MessageOrdinal: 3, ToolName: "skill", Category: "Tool"},
 	}
 	in := BuildSessionInput("s1", Dims{Agent: "copilot"}, false, msgs, calls, BuildOptions{})
 	assert.Empty(t, in.Patterns.Calls)
+	assert.Zero(t, in.Patterns.MidTaskCompactions)
 	assert.Empty(t, DetectPatterns("s1", false, in.Patterns))
 	for _, m := range in.Messages {
 		assert.NotEqual(t, "tool", m.Role)

@@ -218,9 +218,15 @@ func chActivityBucketsFromFactsSQL(where, localDate, bucketExpr string) string {
 			SELECT ` + bucketExpr + ` AS bucket, toInt64(COUNT(*)) AS tool_calls
 			FROM filtered_sessions fs
 			JOIN (
-				SELECT session_id
-				FROM tool_calls
-				WHERE session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)
+				SELECT tc.session_id
+				FROM tool_calls tc
+				JOIN (
+					SELECT session_id, ordinal
+					FROM messages
+					WHERE session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)
+						AND ` + db.ExcludeSkillEventSQL("source_subtype") + `
+				) m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal
+				WHERE tc.session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)
 			) tc ON tc.session_id = fs.id
 			GROUP BY bucket
 		)

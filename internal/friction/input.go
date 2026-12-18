@@ -131,6 +131,11 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 			msgTime[m.Ordinal] = m.Timestamp
 		}
 	}
+	if len(skillEvents) > 0 {
+		calls = slices.DeleteFunc(calls, func(c RawToolCall) bool {
+			return skillEvents[c.MessageOrdinal]
+		})
+	}
 	callTime := func(c RawToolCall) time.Time {
 		if !c.Timestamp.IsZero() {
 			return c.Timestamp
@@ -140,9 +145,6 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 
 	in := SessionInput{SubjectID: subjectID, Dims: dims, IsSubAgent: isSubAgent}
 	emitCall := func(c RawToolCall) {
-		if skillEvents[c.MessageOrdinal] {
-			return
-		}
 		text := c.ResultContent
 		if c.EventStatus != "" && c.LastEventContent != "" {
 			text = c.LastEventContent
@@ -205,9 +207,6 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 	}
 
 	for _, c := range calls {
-		if skillEvents[c.MessageOrdinal] {
-			continue
-		}
 		in.Patterns.Calls = append(in.Patterns.Calls, c.rowFor(patchEvents))
 		in.Patterns.CallTimes = append(in.Patterns.CallTimes, callTime(c))
 		if patchEvents[c.MessageOrdinal] {

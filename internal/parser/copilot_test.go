@@ -1158,7 +1158,11 @@ func TestParseCopilotSession_SkillUsageAndDeduplication(t *testing.T) {
 		`{"type":"skill.invoked_ref","id":"e15","parentId":"e14","timestamp":"2026-12-02T10:00:05.500Z","data":{"name":"orphan-agent","trigger":"agent-invoked","contentId":"cid-x","contentLength":10}}`,
 		// Standalone user-invoked reference event (metadata only, no content body).
 		`{"type":"skill.invoked_ref","id":"e16","parentId":"e15","timestamp":"2026-12-02T10:00:06Z","data":{"name":"ship-notes","source":"plugin","trigger":"user-invoked","contentId":"cid-2","contentLength":90}}`,
-		`{"type":"assistant.message","id":"e17","parentId":"e16","timestamp":"2026-12-02T10:00:07Z","data":{"model":"gpt-5.4","content":"Done."}}`,
+		// Failed skill tool call followed by a user-invoked skill parented to it must not swallow the user invocation.
+		`{"type":"assistant.message","id":"e16b","parentId":"e16","timestamp":"2026-12-02T10:00:06.100Z","data":{"model":"gpt-5.4","toolRequests":[{"toolCallId":"tc-fail","name":"skill","arguments":{"skill":"missing-skill"}}]}}`,
+		`{"type":"tool.execution_complete","id":"e16c","parentId":"e16b","timestamp":"2026-12-02T10:00:06.200Z","data":{"toolCallId":"tc-fail","success":false,"result":{"content":"not found"}}}`,
+		`{"type":"skill.invoked","id":"e16d","parentId":"e16c","timestamp":"2026-12-02T10:00:06.300Z","data":{"name":"slash-after-fail","source":"custom","trigger":"user-invoked","content":"Body"}}`,
+		`{"type":"assistant.message","id":"e17","parentId":"e16d","timestamp":"2026-12-02T10:00:07Z","data":{"model":"gpt-5.4","content":"Done."}}`,
 	)
 
 	sess, msgs, _, err := parseCopilotTestSession(t, path, "local")
@@ -1167,7 +1171,7 @@ func TestParseCopilotSession_SkillUsageAndDeduplication(t *testing.T) {
 
 	assert.Equal(t, "Check messages", sess.FirstMessage)
 	assert.Equal(t, 1, sess.UserMessageCount)
-	assert.Equal(t, []string{"triage-mail", "plan-check", "plan-check", "mcp-docs", "ship-notes"}, collectSkillNames(msgs))
+	assert.Equal(t, []string{"triage-mail", "plan-check", "plan-check", "mcp-docs", "ship-notes", "missing-skill", "slash-after-fail"}, collectSkillNames(msgs))
 
 	// First message is the hidden system carrier for triage-mail.
 	carrier := msgs[0]
@@ -1183,8 +1187,20 @@ func TestParseCopilotSession_SkillUsageAndDeduplication(t *testing.T) {
 	assert.Equal(t, "e1", carrier.ToolCalls[0].ToolUseID)
 	assert.Equal(t, "skill", carrier.ToolCalls[0].ToolName)
 	assert.Equal(t, "Tool", carrier.ToolCalls[0].Category)
-	assert.Equal(t, `{"skill":"triage-mail"}`, carrier.ToolCalls[0].InputJSON)
+	assert.Empty(t, carrier.ToolCalls[0].InputJSON, "carrier must not store synthetic tool input JSON")
 	assert.Equal(t, "triage-mail", carrier.ToolCalls[0].SkillName)
+
+	// Verify MCP URI skill call was backfilled directly on the original ParsedToolCall.
+	var mcpCall *ParsedToolCall
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			if msgs[i].ToolCalls[j].ToolUseID == "tc-3" {
+				mcpCall = &msgs[i].ToolCalls[j]
+			}
+		}
+	}
+	require.NotNil(t, mcpCall)
+	assert.Equal(t, "mcp-docs", mcpCall.SkillName)
 
 	// Skill body never leaks into transcript message content.
 	for _, m := range msgs {

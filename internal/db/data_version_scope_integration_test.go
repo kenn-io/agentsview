@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -1811,10 +1812,23 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, map[string]int{"plan-check": 1, "review-helper": 1, "triage-mail": 1}, allCounts)
 
 	// Hidden skill_event at 10:00:00Z must NOT distort velocity (first response
-	// is 10:00:08Z -> 10:00:10Z = 2s, not 10s), timing tool counts, or hourly_utc.
+	// is 10:00:08Z -> 10:00:10Z = 2s, not 10s; 2 real tool calls in 8s active =
+	// 15.0 calls/min, not 22.5), activity report duration (8s, not 16s),
+	// timing tool counts, or hourly_utc.
 	vel, err := database.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"})
 	require.NoError(t, err)
 	assert.InDelta(t, 2.0, vel.Overall.FirstResponseSec.P50, 0.01)
+	assert.InDelta(t, 15.0, vel.Overall.ToolCallsPerActiveMin, 0.01)
+
+	actQuery, err := activity.ResolveQuery(activity.QueryInput{
+		Preset:   "day",
+		Date:     "2026-12-02",
+		Timezone: "UTC",
+	}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	actReport, err := database.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"}, actQuery)
+	require.NoError(t, err)
+	assert.InDelta(t, 8.0/60.0, actReport.Totals.ActiveMinutes, 0.001, "hidden skill_event before first prompt must not add 8s of activity")
 
 	timing, err := database.GetSessionTiming(ctx, parent)
 	require.NoError(t, err)
@@ -1853,20 +1867,44 @@ func TestCopilotSkillLiveGrowthNoDuplicateCount(t *testing.T) {
 	stage1 := strings.Join([]string{
 		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"live-skill"}}`,
 		`{"type":"user.message","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:01Z","data":{"content":"Check plan"}}`,
-		`{"type":"assistant.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:02Z","data":{"model":"gpt-5.4","toolRequests":[{"toolCallId":"tc-1","name":"skill","arguments":{"skill":"plan-check"}}]}}`,
+		`{"type":"assistant.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:02Z","data":{"model":"gpt-5.4","toolRequests":[{"toolCallId":"tc-1","name":"skill","arguments":{"skill":"plan-check"}},{"toolCallId":"tc-2","name":"skill","arguments":{"server":"mcp-srv","uri":"skill://docs/SKILL.md"}}]}}`,
 	}, "\n") + "\n"
-	stage2 := stage1 + `{"type":"tool.execution_complete","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:03Z","data":{"toolCallId":"tc-1","success":true,"result":{"content":"loaded"}}}` + "\n"
-	stage3 := stage2 + `{"type":"skill.invoked","id":"e4","parentId":"e3","timestamp":"2026-12-02T10:00:03.100Z","data":{"name":"plan-check","trigger":"agent-invoked","content":"Body"}}` + "\n"
+	stage2 := stage1 +
+		`{"type":"tool.execution_complete","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:03Z","data":{"toolCallId":"tc-1","success":true,"result":{"content":"loaded"}}}` + "\n" +
+		`{"type":"tool.execution_complete","id":"e3b","parentId":"e3","timestamp":"2026-12-02T10:00:03.050Z","data":{"toolCallId":"tc-2","success":true,"result":{"content":"loaded"}}}` + "\n"
+	stage3 := stage2 +
+		`{"type":"skill.invoked","id":"e4","parentId":"e3","timestamp":"2026-12-02T10:00:03.100Z","data":{"name":"plan-check","trigger":"agent-invoked","content":"Body"}}` + "\n" +
+		`{"type":"skill.invoked","id":"e5","parentId":"e3b","timestamp":"2026-12-02T10:00:03.150Z","data":{"name":"mcp-docs","trigger":"agent-invoked","content":"Body"}}` + "\n"
 
-	for i, body := range []string{stage1, stage2, stage3} {
-		dbtest.WriteTestFile(t, source, []byte(body))
-		require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	skillCounts := func() map[string]int {
 		skills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
 		require.NoError(t, err)
-		require.Len(t, skills.BySkill, 1, "stage %d must have exactly one skill", i+1)
-		assert.Equal(t, "plan-check", skills.BySkill[0].SkillName)
-		assert.Equal(t, 1, skills.BySkill[0].CallCount, "stage %d must never double-count", i+1)
+		counts := make(map[string]int, len(skills.BySkill))
+		for _, s := range skills.BySkill {
+			counts[s.SkillName] = s.CallCount
+		}
+		return counts
 	}
+
+	dbtest.WriteTestFile(t, source, []byte(stage1))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, map[string]int{"plan-check": 1}, skillCounts())
+
+	dbtest.WriteTestFile(t, source, []byte(stage2))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	msgs2, err := database.GetAllMessages(ctx, "copilot:live-skill")
+	require.NoError(t, err)
+	require.Len(t, msgs2[1].ToolCalls, 2)
+	require.Len(t, msgs2[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "completed", msgs2[1].ToolCalls[0].ResultEvents[0].Status)
+	assert.Equal(t, map[string]int{"plan-check": 1}, skillCounts())
+
+	dbtest.WriteTestFile(t, source, []byte(stage3))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, map[string]int{"mcp-docs": 1, "plan-check": 1}, skillCounts())
+	msgs3, err := database.GetAllMessages(ctx, "copilot:live-skill")
+	require.NoError(t, err)
+	assert.Equal(t, "mcp-docs", msgs3[1].ToolCalls[1].SkillName)
 }
 
 func TestCopilotShutdownIncludesChildOutput(t *testing.T) {

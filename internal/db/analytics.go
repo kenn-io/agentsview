@@ -1317,6 +1317,7 @@ func (db *DB) getModelScopedToolCallCounts(
 				ON m.session_id = tc.session_id
 				AND m.id = tc.message_id
 			WHERE tc.session_id IN `+ph+`
+				AND `+ExcludeSkillEventSQL("m.source_subtype")+`
 			GROUP BY tc.session_id, m.model, COALESCE(m.timestamp, '')`,
 			args...,
 		)
@@ -1613,14 +1614,11 @@ func (db *DB) mergeActivityToolCalls(
 ) error {
 	ph, args := InPlaceholders(chunk)
 	q := `SELECT tc.session_id, COUNT(*)
-		FROM tool_calls tc`
-	if model != "" {
-		q += `
+		FROM tool_calls tc
 		JOIN messages m
-			ON m.session_id = tc.session_id AND m.id = tc.message_id`
-	}
-	q += `
-		WHERE tc.session_id IN ` + ph
+			ON m.session_id = tc.session_id AND m.id = tc.message_id
+		WHERE tc.session_id IN ` + ph + `
+			AND ` + ExcludeSkillEventSQL("m.source_subtype")
 	if modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 		"m.model", model,
 	); modelPred != "" {
@@ -3825,10 +3823,12 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 		err = queryChunked(sessionIDs,
 			func(chunk []string) error {
 				ph, chunkArgs := InPlaceholders(chunk)
-				q := `SELECT session_id, COUNT(*)
-					FROM tool_calls
-					WHERE session_id IN ` + ph + `
-					GROUP BY session_id`
+				q := `SELECT tc.session_id, COUNT(*)
+					FROM tool_calls tc
+					JOIN messages m ON m.id = tc.message_id
+					WHERE tc.session_id IN ` + ph + `
+						AND ` + ExcludeSkillEventSQL("m.source_subtype") + `
+					GROUP BY tc.session_id`
 				rows, qErr := db.getReader().QueryContext(
 					ctx, q, chunkArgs...,
 				)

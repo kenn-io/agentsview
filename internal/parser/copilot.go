@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"os"
@@ -91,8 +90,6 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 	data := gjson.Get(line, "data")
 	kind := gjson.Get(line, "type").Str
 	agentID := gjson.Get(line, "agentId").Str
-	eventID := gjson.Get(line, "id").Str
-	parentID := gjson.Get(line, "parentId").Str
 	// Receipts and shutdowns describe one ledger for the entire file. Choose
 	// its source once, before assigning requests to individual conversations.
 	if kind == copilotEventSubagentStarted && agentID != "" {
@@ -120,9 +117,9 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 	case copilotEventToolStart:
 		b.handleToolStart(data, ts)
 	case copilotEventToolComplete:
-		b.handleToolComplete(eventID, data, ts)
+		b.handleToolComplete(gjson.Get(line, "id").Str, data, ts)
 	case copilotEventSkillInvoked, copilotEventSkillInvokedRef:
-		b.handleSkillInvoked(eventID, parentID, data, ts)
+		b.handleSkillInvoked(gjson.Get(line, "id").Str, gjson.Get(line, "parentId").Str, data, ts)
 	case copilotEventAssistantReason:
 		b.handleAssistantReasoning()
 	case copilotEventModelChange:
@@ -305,7 +302,7 @@ func (b *copilotSessionBuilder) handleToolComplete(
 		status = "errored"
 	}
 	call := b.appendToolExecutionEvent(toolCallID, status, content, ts)
-	if call != nil && call.ToolName == "skill" && eventID != "" {
+	if call != nil && call.ToolName == "skill" && status == "completed" && eventID != "" {
 		if b.skillCompleteEvents == nil {
 			b.skillCompleteEvents = make(map[string]string)
 		}
@@ -334,7 +331,8 @@ func (b *copilotSessionBuilder) handleSkillInvoked(
 	if name == "" {
 		return
 	}
-	if parentID != "" {
+	trigger := data.Get("trigger").Str
+	if trigger != "user-invoked" && parentID != "" {
 		if toolCallID, ok := b.skillCompleteEvents[parentID]; ok {
 			delete(b.skillCompleteEvents, parentID)
 			if call := b.findToolCall(toolCallID); call != nil && call.SkillName == "" {
@@ -345,17 +343,11 @@ func (b *copilotSessionBuilder) handleSkillInvoked(
 	}
 	// Agent-invoked skill events follow a skill tool call; do not fabricate a
 	// second invocation when no matching completion was recorded.
-	if data.Get("trigger").Str == "agent-invoked" {
+	if trigger == "agent-invoked" {
 		return
 	}
 
 	clonedID := strings.Clone(eventID)
-	inputJSON, err := json.Marshal(struct {
-		Skill string `json:"skill"`
-	}{Skill: name})
-	if err != nil {
-		return
-	}
 	b.messages = append(b.messages, ParsedMessage{
 		Ordinal:       b.ordinal,
 		Role:          RoleUser,
@@ -368,7 +360,6 @@ func (b *copilotSessionBuilder) handleSkillInvoked(
 			ToolUseID: clonedID,
 			ToolName:  "skill",
 			Category:  NormalizeToolCategory("skill"),
-			InputJSON: string(inputJSON),
 			SkillName: name,
 		}},
 	})
