@@ -535,130 +535,28 @@ func parseTokenInt(input string, i int) (int64, int, bool) {
 
 func parseTokenIntLiteral(value string) (int64, bool) {
 	if !strings.ContainsAny(value, ".eE") {
-		parsed, err := strconv.ParseInt(value, 10, 64)
-		if err == nil {
-			return parsed, true
-		}
-		if errors.Is(err, strconv.ErrRange) {
-			if strings.HasPrefix(value, "-") {
-				return math.MinInt64, true
-			}
-			return math.MaxInt64, true
-		}
+		n, err := strconv.ParseInt(value, 10, 64)
+		return n, err == nil || errors.Is(err, strconv.ErrRange)
+	}
+
+	// ParseFloat also accepts non-JSON forms such as "1_000.0".
+	if end, ok := skipJSONNumber(value, 0); !ok || end != len(value) {
 		return 0, false
 	}
-	return parseDecimalIntLiteral(value)
-}
-
-func parseDecimalIntLiteral(value string) (int64, bool) {
-	i := 0
-	neg := false
-	if i < len(value) && value[i] == '-' {
-		neg = true
-		i++
-	}
-	intStart := i
-	for i < len(value) && value[i] >= '0' && value[i] <= '9' {
-		i++
-	}
-	if i == intStart {
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
 		return 0, false
 	}
-	intPart := value[intStart:i]
-
-	var fracPart string
-	if i < len(value) && value[i] == '.' {
-		i++
-		fracStart := i
-		for i < len(value) && value[i] >= '0' && value[i] <= '9' {
-			i++
-		}
-		if i == fracStart {
-			return 0, false
-		}
-		fracPart = value[fracStart:i]
-	}
-
-	var exp int64
-	if i < len(value) && (value[i] == 'e' || value[i] == 'E') {
-		i++
-		expNeg := false
-		if i < len(value) && (value[i] == '+' || value[i] == '-') {
-			expNeg = value[i] == '-'
-			i++
-		}
-		expStart := i
-		const expCap int64 = 1 << 50
-		for i < len(value) && value[i] >= '0' && value[i] <= '9' {
-			if exp < expCap {
-				exp = min(exp*10+int64(value[i]-'0'), expCap)
-			}
-			i++
-		}
-		if i == expStart {
-			return 0, false
-		}
-		if expNeg {
-			exp = -exp
-		}
-	}
-	if i != len(value) {
+	if n != math.Trunc(n) {
 		return 0, false
 	}
-
-	digitAt := func(k int) byte {
-		if k < len(intPart) {
-			return intPart[k]
-		}
-		return fracPart[k-len(intPart)]
+	if n >= math.MaxInt64 {
+		return math.MaxInt64, true
 	}
-	lo, hi := 0, len(intPart)+len(fracPart)
-	for lo < hi && digitAt(lo) == '0' {
-		lo++
+	if n <= math.MinInt64 {
+		return math.MinInt64, true
 	}
-	if lo == hi {
-		return 0, true
-	}
-	scale := exp - int64(len(fracPart))
-	for hi > lo && digitAt(hi-1) == '0' {
-		hi--
-		scale++
-	}
-	if scale < 0 {
-		return 0, false
-	}
-
-	limit := uint64(math.MaxInt64)
-	if neg {
-		limit = 1 << 63
-	}
-	var acc uint64
-	for k := lo; k < hi; k++ {
-		digit := uint64(digitAt(k) - '0')
-		if acc > (limit-digit)/10 {
-			if neg {
-				return math.MinInt64, true
-			}
-			return math.MaxInt64, true
-		}
-		acc = acc*10 + digit
-	}
-	for range scale {
-		if acc > limit/10 {
-			if neg {
-				return math.MinInt64, true
-			}
-			return math.MaxInt64, true
-		}
-		acc *= 10
-	}
-	if neg {
-		if acc == 1<<63 {
-			return math.MinInt64, true
-		}
-		return -int64(acc), true
-	}
-	return int64(acc), true
+	return int64(n), true
 }
 
 func skipJSONSpace(input string, i int) int {
