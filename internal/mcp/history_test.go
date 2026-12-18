@@ -665,6 +665,34 @@ func TestGetToolCalls_BudgetOversized(t *testing.T) {
 	}
 }
 
+// Calls cut to the response budget page through to the last one, which has no
+// page after it even though it was cut too.
+func TestGetToolCalls_BudgetOversizedLastCallEndsPaging(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "large-calls", "proj")
+	input := `{"command":"` + strings.Repeat("<", 9985) + `z"}`
+	dbtest.SeedMessages(t, d,
+		toolCallMsg("large-calls", 0, db.ToolCall{ToolName: "Bash", Category: "Bash", InputJSON: input}),
+		toolCallMsg("large-calls", 1, db.ToolCall{ToolName: "Bash", Category: "Bash", InputJSON: input}),
+	)
+
+	_, first, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "large-calls", MaxInputChars: 10000})
+	require.NoError(t, err)
+	require.Len(t, first.ToolCalls, 1)
+	assert.Equal(t, 0, first.ToolCalls[0].Ordinal)
+	require.NotNil(t, first.NextCursor)
+	assert.Equal(t, 1, *first.NextCursor)
+
+	_, last, err := ts.toolCalls(t.Context(), nil, toolCallsIn{
+		SessionID: "large-calls", MaxInputChars: 10000, Cursor: *first.NextCursor,
+	})
+	require.NoError(t, err)
+	require.Len(t, last.ToolCalls, 1)
+	assert.Equal(t, 1, last.ToolCalls[0].Ordinal)
+	assert.True(t, last.ToolCalls[0].InputTruncated)
+	assert.Nil(t, last.NextCursor)
+}
+
 func TestGetToolCalls_BudgetShortEvents(t *testing.T) {
 	for _, tc := range []struct {
 		name, session, input, result     string
