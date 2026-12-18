@@ -807,95 +807,94 @@ func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
 		return "", "", false
 	}
 
-	// If a path separator appears before any '?' or '#', treat '?'/'#' as
-	// repository query/fragment delimiters; otherwise allow '#'/'?' inside a
-	// password before '@host:path' (e.g. user:secret#suffix@example.com:Org/Repo.git).
-	credScan := rest
-	if qIdx := strings.IndexAny(rest, "?#"); qIdx >= 0 {
-		if sIdx := strings.IndexAny(rest, `/\`); sIdx >= 0 && sIdx < qIdx {
-			credScan = rest[:qIdx]
-		}
-	}
+	_, hostAfterAt, hasAt := strings.CutLast(before, "@")
+	beforeIsDotted := !hasAt && isDottedHostname(before)
 
-	// First-segment prefix before any path separator or query/fragment.
-	after := rest
-	if idx := strings.IndexAny(rest, `/\?#`); idx >= 0 {
-		after = rest[:idx]
-	}
-
-	// Standard [user@]host:path form: '@' appears before the first ':'.
-	// Guard against email-shaped logins with a password such as
-	// alice@example.net:secret@example.com:Org/Repo.git or incomplete
-	// alice@example.net:secret@example.com.
-	if _, h, hasAt := strings.CutLast(before, "@"); hasAt {
-		if candHost, candPath, matched := splitSCPCredentialAuthority(rest, credScan, true, true); matched {
-			return candHost, candPath, true
-		}
-		if beforeAt, afterAt, found := strings.CutLast(after, "@"); found && beforeAt != "" && !strings.Contains(afterAt, ":") && isDottedHostname(afterAt) {
-			return "", "", false
-		}
-		if h == "" {
-			return "", "", false
-		}
-		return h, rest, true
-	}
-
-	// Token-shaped user:token@host:path form, including dotted logins and
-	// passwords containing ':', '/', or '#'. Before a path separator, allow
-	// short hostnames (e.g. forge); past a path separator, require a real
-	// dotted hostname (or non-dotted host when before is not dotted and path
-	// has '/') so repo paths like github.com:acme/repo@tag:v1.git stay intact.
-	if candHost, candPath, matched := splitSCPCredentialAuthority(rest, credScan, false, isDottedHostname(before)); matched {
+	// Detect credential-bearing userinfo before '@host:path', including
+	// email logins (alice@example.net:secret@forge:Org/Repo.git) and
+	// passwords containing ':', '/', or '#'
+	// (user:pa/ss#suffix@example.com:Org/Repo.git).
+	if candHost, candPath, matched := splitSCPCredentialAuthority(rest, hasAt, beforeIsDotted); matched {
 		return candHost, candPath, true
 	}
 
-	// Reject incomplete credential-only forms like user:token@example.com,
-	// user:pa:ss@example.com, or user:pa/ss@example.com without ':repoPath'.
-	if beforeAt, afterAt, found := strings.CutLast(after, "@"); found && beforeAt != "" && !strings.Contains(afterAt, ":") {
-		return "", "", false
-	}
-	if beforeAt, afterAt, found := strings.CutLast(credScan, "@"); found && beforeAt != "" && !strings.Contains(afterAt, ":") && isDottedHostname(afterAt) {
-		return "", "", false
+	// Reject incomplete credential-only forms without ':repoPath' such as
+	// user:token@example.com, user:pa/ss@example.com,
+	// user:pa/ss#suffix@example.com, or alice@example.net:secret@example.com.
+	if beforeAt, afterAt, found := strings.CutLast(rest, "@"); found && beforeAt != "" &&
+		!isInsideQueryOrFragment(rest, hasAt, beforeIsDotted, len(beforeAt)) &&
+		!strings.Contains(afterAt, ":") {
+		if isDottedHostname(afterAt) || (!hasAt && !strings.ContainsAny(beforeAt, `/\?#`) && !strings.ContainsAny(afterAt, `/\?#`)) {
+			return "", "", false
+		}
 	}
 
+	if hasAt {
+		if hostAfterAt == "" {
+			return "", "", false
+		}
+		return hostAfterAt, rest, true
+	}
 	return before, rest, true
 }
 
-func splitSCPCredentialAuthority(rest, scan string, requireDottedHost, beforeIsDottedHost bool) (host, repoPath string, ok bool) {
-	firstSlash := strings.IndexAny(scan, `/\`)
-	passes := []bool{true}
-	if !requireDottedHost {
-		passes = append(passes, false)
-	}
-	for _, requireDot := range passes {
-		search := scan
+func splitSCPCredentialAuthority(rest string, hasAt, beforeIsDotted bool) (host, repoPath string, ok bool) {
+	for _, requireDot := range []bool{true, false} {
+		search := rest
 		for {
 			beforeAt, _, found := strings.CutLast(search, "@")
 			if !found || beforeAt == "" {
 				break
 			}
 			at := len(beforeAt)
-			pastSlash := firstSlash >= 0 && at > firstSlash
-			afterAt := scan[at+1:]
-			if candHost, _, hasColon := strings.Cut(afterAt, ":"); hasColon {
-				hostEnd := at + 1 + len(candHost)
-				if hostEnd < len(rest)-1 {
-					candPath := rest[hostEnd+1:]
-					if requireDot {
-						if isDottedHostname(candHost) {
-							return candHost, candPath, true
-						}
-					} else if isValidShortSCPHost(candHost) {
-						if !pastSlash || (!beforeIsDottedHost && strings.ContainsAny(candPath, `/\`)) {
-							return candHost, candPath, true
-						}
-					}
+			search = beforeAt
+			if isInsideQueryOrFragment(rest, hasAt, beforeIsDotted, at) {
+				continue
+			}
+			candHost, candPath, hasColon := strings.Cut(rest[at+1:], ":")
+			if !hasColon || candHost == "" || candPath == "" {
+				continue
+			}
+			cleanPath := candPath
+			if suffix := strings.IndexAny(cleanPath, "?#"); suffix >= 0 {
+				cleanPath = cleanPath[:suffix]
+			}
+			if cleanPath == "" {
+				continue
+			}
+			pastSlash := strings.ContainsAny(beforeAt, `/\`)
+			candPathHasSlash := strings.ContainsAny(cleanPath, `/\`)
+			if requireDot {
+				if isDottedHostname(candHost) && (!pastSlash || candPathHasSlash) {
+					return candHost, candPath, true
+				}
+			} else if isValidShortSCPHost(candHost) {
+				if candPathHasSlash || (!hasAt && !pastSlash && !beforeIsDotted) {
+					return candHost, candPath, true
 				}
 			}
-			search = beforeAt
 		}
 	}
 	return "", "", false
+}
+
+func isInsideQueryOrFragment(rest string, hasAt, beforeIsDotted bool, at int) bool {
+	prefix := rest[:at]
+	for i := range len(prefix) {
+		if prefix[i] != '?' && prefix[i] != '#' {
+			continue
+		}
+		pre := prefix[:i]
+		between := prefix[i+1:]
+		if strings.HasSuffix(strings.ToLower(pre), ".git") {
+			return true
+		}
+		if (hasAt || beforeIsDotted) && strings.Contains(between, "=") &&
+			(prefix[i] == '?' || strings.ContainsAny(pre, `/\`)) {
+			return true
+		}
+	}
+	return false
 }
 
 func isValidShortSCPHost(host string) bool {
@@ -903,6 +902,10 @@ func isValidShortSCPHost(host string) bool {
 		return false
 	}
 	return hasASCIILetterOrDot(host)
+}
+
+func isHostnameLabelChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
 }
 
 func isDottedHostname(host string) bool {
@@ -922,8 +925,7 @@ func isDottedHostname(host string) bool {
 			return false
 		}
 		for i := range len(label) {
-			c := label[i]
-			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+			if !isHostnameLabelChar(label[i]) {
 				return false
 			}
 		}

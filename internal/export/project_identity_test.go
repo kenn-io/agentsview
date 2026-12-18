@@ -182,6 +182,12 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "scp email login with short host password strips credentials",
+			raw:  "alice@example.net:secret@forge:Org/Repo.git",
+			want: "forge/Org/Repo",
+			ok:   true,
+		},
+		{
 			name: "scp email login with password without repo path colon ignored",
 			raw:  "alice@example.net:secret@example.com",
 			ok:   false,
@@ -193,9 +199,44 @@ func TestNormalizeRemote(t *testing.T) {
 			ok:   true,
 		},
 		{
+			name: "scp password containing slash and fragment hash strips credentials",
+			raw:  "user:pa/ss#suffix@example.com:Org/Repo.git",
+			want: "example.com/Org/Repo",
+			ok:   true,
+		},
+		{
+			name: "scp password containing slash and fragment hash without repo path ignored",
+			raw:  "user:pa/ss#suffix@example.com",
+			ok:   false,
+		},
+		{
 			name: "scp password containing fragment hash with trailing query strips both",
 			raw:  "user:secret#suffix@example.com:Org/Repo.git?token=abc#ref",
 			want: "example.com/Org/Repo",
+			ok:   true,
+		},
+		{
+			name: "scp path with dotted at-sign and colon preserved",
+			raw:  "git@example.com:org/repo@release.example:v1.git",
+			want: "example.com/org/repo@release.example:v1",
+			ok:   true,
+		},
+		{
+			name: "scp path with release.dev at-sign and colon preserved",
+			raw:  "git@example.com:org/repo@release.dev:v1.git",
+			want: "example.com/org/repo@release.dev:v1",
+			ok:   true,
+		},
+		{
+			name: "scp single-segment path with query containing scp remote preserved",
+			raw:  "git@example.com:repo.git?next=git@example.net:Org/Other.git",
+			want: "example.com/repo",
+			ok:   true,
+		},
+		{
+			name: "scp credentials with dotted at-sign and colon in repo path",
+			raw:  "user:token@example.com:org/repo@release.example:v1.git",
+			want: "example.com/org/repo@release.example:v1",
 			ok:   true,
 		},
 		{
@@ -399,14 +440,44 @@ func TestSanitizeGitRemoteForStorageStripsUserInfo(t *testing.T) {
 			want: "example.com:Org/Repo.git",
 		},
 		{
+			name: "scp email login with short host password",
+			raw:  "alice@example.net:secret@forge:Org/Repo.git",
+			want: "forge:Org/Repo.git",
+		},
+		{
 			name: "scp password with fragment hash",
 			raw:  "user:secret#suffix@example.com:Org/Repo.git",
 			want: "example.com:Org/Repo.git",
 		},
 		{
+			name: "scp password with slash and fragment hash",
+			raw:  "user:pa/ss#suffix@example.com:Org/Repo.git",
+			want: "example.com:Org/Repo.git",
+		},
+		{
+			name: "scp incomplete password with slash and fragment hash rejected",
+			raw:  "user:pa/ss#suffix@example.com",
+			want: "",
+		},
+		{
 			name: "scp password with fragment hash and query suffix",
 			raw:  "user:secret#suffix@example.com:Org/Repo.git?token=abc#ref",
 			want: "example.com:Org/Repo.git",
+		},
+		{
+			name: "scp path with dotted at-sign and colon",
+			raw:  "git@example.com:org/repo@release.example:v1.git",
+			want: "example.com:org/repo@release.example:v1.git",
+		},
+		{
+			name: "scp path with release.dev at-sign and colon",
+			raw:  "git@example.com:org/repo@release.dev:v1.git",
+			want: "example.com:org/repo@release.dev:v1.git",
+		},
+		{
+			name: "scp single-segment path with query containing scp remote",
+			raw:  "git@example.com:repo.git?next=git@example.net:Org/Other.git",
+			want: "example.com:repo.git",
 		},
 		{
 			name: "scp incomplete password with slash rejected",
@@ -510,9 +581,44 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 			wantNormalized: "example.com/Org/Repo",
 		},
 		{
+			raw:            "alice@example.net:secret@forge:Org/Repo.git",
+			wantSanitized:  "forge:Org/Repo.git",
+			wantNormalized: "forge/Org/Repo",
+		},
+		{
 			raw:            "user:secret#suffix@example.com:Org/Repo.git",
 			wantSanitized:  "example.com:Org/Repo.git",
 			wantNormalized: "example.com/Org/Repo",
+		},
+		{
+			raw:            "user:pa/ss#suffix@example.com:Org/Repo.git",
+			wantSanitized:  "example.com:Org/Repo.git",
+			wantNormalized: "example.com/Org/Repo",
+		},
+		{
+			raw:            "user:pa/ss#suffix@example.com:Org/Repo.git?next=git@example.net:Org/Other.git",
+			wantSanitized:  "example.com:Org/Repo.git",
+			wantNormalized: "example.com/Org/Repo",
+		},
+		{
+			raw:            "git@example.com:org/repo@release.example:v1.git",
+			wantSanitized:  "example.com:org/repo@release.example:v1.git",
+			wantNormalized: "example.com/org/repo@release.example:v1",
+		},
+		{
+			raw:            "git@example.com:org/repo@release.dev:v1.git",
+			wantSanitized:  "example.com:org/repo@release.dev:v1.git",
+			wantNormalized: "example.com/org/repo@release.dev:v1",
+		},
+		{
+			raw:            "git@example.com:repo.git?next=git@example.net:Org/Other.git",
+			wantSanitized:  "example.com:repo.git",
+			wantNormalized: "example.com/repo",
+		},
+		{
+			raw:            "user:token@example.com:org/repo@release.example:v1.git",
+			wantSanitized:  "example.com:org/repo@release.example:v1.git",
+			wantNormalized: "example.com/org/repo@release.example:v1",
 		},
 		{
 			raw:            "user:token@example.com:repo@2026:v1.git",
@@ -525,12 +631,16 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 			assert.Equal(t, tc.wantSanitized, sanitized)
 			assert.Equal(t, tc.wantSanitized, SanitizeGitRemoteForStorage(sanitized))
 			assert.NotContains(t, sanitized, "token")
+			assert.NotContains(t, sanitized, "secret")
+			assert.NotContains(t, sanitized, "pa/ss")
 
 			storedFromRaw := BuildStoredProjectIdentity(ProjectIdentityInput{GitRemote: tc.raw})
 			storedFromSanitized := BuildStoredProjectIdentity(ProjectIdentityInput{GitRemote: sanitized})
 			assert.Equal(t, tc.wantNormalized, storedFromRaw.NormalizedRemote)
 			assert.Equal(t, storedFromRaw, storedFromSanitized)
 			assert.NotContains(t, storedFromRaw.NormalizedRemote, "token")
+			assert.NotContains(t, storedFromRaw.NormalizedRemote, "secret")
+			assert.NotContains(t, storedFromRaw.NormalizedRemote, "pa/ss")
 
 			refFromRaw := ResolveProjectReference(ProjectIdentityInput{GitRemote: tc.raw}, scope)
 			refFromStored := ResolveProjectReference(ProjectIdentityInput{GitRemote: sanitized}, scope)
@@ -539,6 +649,8 @@ func TestStoredProjectIdentityPreservesSCPFirstPathComponentAtAndColon(t *testin
 			assert.Equal(t, tc.wantNormalized, refFromRaw.Identity.NormalizedRemote)
 			assert.Equal(t, refFromRaw.Identity.Key, refFromStored.Identity.Key)
 			assert.NotContains(t, marshalProjectJSON(t, refFromRaw), "token")
+			assert.NotContains(t, marshalProjectJSON(t, refFromRaw), "secret")
+			assert.NotContains(t, marshalProjectJSON(t, refFromRaw), "pa/ss")
 		})
 	}
 }
