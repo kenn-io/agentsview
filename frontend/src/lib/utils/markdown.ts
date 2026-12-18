@@ -13,6 +13,8 @@ import { LRUCache } from "./cache.js";
 import { replaceFileLinks } from "./file-links.js";
 import { escapeHtml as escapeHTML } from "@kenn-io/kit-ui";
 import { AssetsService } from "../api/generated/index.js";
+import { isNotFoundError } from "../api/runtime.js";
+import { IMAGE_UNAVAILABLE } from "./messages.js";
 
 const KNOWN_HTML_TAGS = new Set([
   "a",
@@ -840,7 +842,14 @@ export function loadAssetImages(node: HTMLElement, _content = "") {
           }
           image.src = blobURL;
           blobURLs.add(blobURL);
-        } catch {
+        } catch (error) {
+          if (isNotFoundError(error)) {
+            // The stored file is gone for good, so keep the marker and don't retry.
+            image.removeAttribute("src");
+            image.alt = IMAGE_UNAVAILABLE;
+            image.dispatchEvent(new CustomEvent("assetmissing"));
+            return;
+          }
           delete image.dataset.agentsviewAsset;
         }
       }),

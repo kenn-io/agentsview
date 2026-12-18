@@ -3530,3 +3530,30 @@ func TestCursorMaxTranscriptMBSetsParserCap(t *testing.T) {
 		})
 	}
 }
+
+func TestAssetsMaxMB(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		value   any
+		want    int
+		invalid bool
+	}{
+		{name: "default"}, {name: "configured", value: 2048, want: 2048}, {name: "negative", value: -1, invalid: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := setupTestEnv(t)
+			data := map[string]any{}
+			if tt.value != nil {
+				data["assets_max_mb"] = tt.value
+			}
+			writeConfig(t, dir, data)
+			cfg, err := loadConfigFromFlags(t)
+			if tt.invalid {
+				require.ErrorContains(t, err, "assets_max_mb")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.AssetsMaxMB)
+		})
+	}
+}

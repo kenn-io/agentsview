@@ -3,6 +3,7 @@ package assets
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -161,6 +162,9 @@ func writeObject(assetsDir, destPath string, fill func(*os.File) error) error {
 	}
 	if err := atomicfile.Replace(tmpPath, destPath); err != nil {
 		return fmt.Errorf("publishing asset: %w", err)
+	}
+	if err := os.Remove(destPath + ".evicted"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("removing eviction marker: %w", err)
 	}
 	return nil
 }

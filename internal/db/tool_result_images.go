@@ -165,6 +165,10 @@ func parseOffloadedImagePlaceholder(raw jsontext.Value) (offloadedImagePlacehold
 }
 
 func stripOffloadedImagePlaceholder(raw jsontext.Value) (jsontext.Value, bool) {
+	return rewriteOffloadedImagePlaceholder(raw, "")
+}
+
+func rewriteOffloadedImagePlaceholder(raw jsontext.Value, replacement string) (jsontext.Value, bool) {
 	placeholder, ok := parseOffloadedImagePlaceholder(raw)
 	if !ok {
 		return nil, false
@@ -180,9 +184,10 @@ func stripOffloadedImagePlaceholder(raw jsontext.Value) (jsontext.Value, bool) {
 			delete(fields, key)
 		}
 	}
-	textValue, err := json.Marshal(fmt.Sprintf(
-		"[Image: %s, %d bytes]", placeholder.MediaType, placeholder.ByteSize,
-	))
+	if replacement == "" {
+		replacement = fmt.Sprintf("[Image: %s, %d bytes]", placeholder.MediaType, placeholder.ByteSize)
+	}
+	textValue, err := json.Marshal(replacement)
 	if err != nil {
 		return nil, false
 	}
@@ -935,7 +940,12 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 		return "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(body), nil
 	}
 	markdown := func(content string) (string, error) {
-		return projectMarkdownAssetImages(content, func(ref string) (string, error) { return resolve(ref, nil) })
+		return projectMarkdownAssetImages(content, func(ref string) (string, error) {
+			if assets.Evicted(dir, ref) {
+				return "", nil
+			}
+			return resolve(ref, nil)
+		})
 	}
 	tool := func(content string) (string, error) {
 		var out strings.Builder
@@ -964,6 +974,16 @@ func ProjectSessionPushImages(ctx context.Context, messages []Message, dir strin
 				if media != p.MediaType || (p.Version != nil && *p.Version != 1) {
 					resultErr = errors.New("invalid image asset media type")
 					return
+				}
+				if assets.Evicted(dir, p.ImageRef) {
+					var ok bool
+					blocks[i], ok = rewriteOffloadedImagePlaceholder(block, parser.ImageUnavailable)
+					if !ok {
+						resultErr = errors.New("invalid image placeholder")
+						return
+					}
+					changed = true
+					continue
 				}
 				uri, err := resolve(p.ImageRef, &p.ByteSize)
 				if err != nil {
