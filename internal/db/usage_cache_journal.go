@@ -398,7 +398,7 @@ func (cache *usageCache) refreshJournaledUsageWindow(ctx context.Context, snapsh
 	refresh.CursorHighWater = snapshot.CursorHighWater
 	if len(refreshIDs) > 0 || refresh.CursorHighWater > 0 {
 		report("Checking the usage cache for this report")
-		return cache.fillAndRollupUsageWindow(ctx, &refresh, snapshot, func(string) {})
+		return cache.fillAndRollupUsageWindow(ctx, &refresh, snapshot, usageFillShardMinSessions, func(string) {})
 	}
 	return nil, usageRollupRequestTimings{}, nil
 }

@@ -235,7 +235,7 @@ func (db *DB) prepareUsageWindow(ctx context.Context, filter UsageFilter, kind u
 		}
 	}
 	timings.sweep = time.Since(sweepStarted)
-	installs, measured, err := cache.fillAndRollupUsageWindow(ctx, &snapshot, &snapshot, report)
+	installs, measured, err := cache.fillAndRollupUsageWindow(ctx, &snapshot, &snapshot, usageFillShardMinSessions, report)
 	if err != nil {
 		return usagePreparedWindow{}, err
 	}
@@ -304,14 +304,14 @@ func (cache *usageCache) usageRefreshReady(
 	return found && installed >= cursorHighWater, err
 }
 
-func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot, window *usageQuerySnapshot, report func(string)) (map[string]usageRollupInstall, usageRollupRequestTimings, error) {
+func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot, window *usageQuerySnapshot, batchSize int, report func(string)) (map[string]usageRollupInstall, usageRollupRequestTimings, error) {
 	timings := usageRollupRequestTimings{candidates: len(snapshot.Versions)}
 	fillStarted := time.Now()
 	report(fmt.Sprintf("Preparing usage data for %d sessions in this report", timings.candidates))
 	var fills map[string]usageFillResult
 	var err error
 	checkpoint, warming := ctx.Value(usageWarmCheckpointKey{}).(func())
-	if cache.fill.archive.usageSource != nil && len(snapshot.Versions) > usageFillShardMinSessions {
+	if cache.fill.archive.usageSource != nil && len(snapshot.Versions) > batchSize {
 		// Install each batch before extracting the next so an interrupted warm
 		// pass can reuse both its facts and daily totals.
 		fills = make(map[string]usageFillResult, len(snapshot.Versions))
@@ -320,14 +320,14 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 			sessions[session.ID] = session
 		}
 		resolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
-		for start := 0; start < len(snapshot.Versions); start += usageFillShardMinSessions {
+		for start := 0; start < len(snapshot.Versions); start += batchSize {
 			if warming && start > 0 {
 				checkpoint()
 				if err := ctx.Err(); err != nil {
 					return nil, timings, err
 				}
 			}
-			end := min(start+usageFillShardMinSessions, len(snapshot.Versions))
+			end := min(start+batchSize, len(snapshot.Versions))
 			batch := *snapshot
 			batch.Versions = slices.Clone(snapshot.Versions[start:end])
 			batch.Sessions = make([]usageQuerySession, 0, len(batch.Versions))
@@ -368,7 +368,7 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 		if warming {
 			checkpoint()
 		}
-		fills, err = cache.fillUsageWindow(ctx, snapshot)
+		fills, err = cache.fillUsageWindow(ctx, snapshot, batchSize)
 	}
 	if err != nil {
 		return nil, timings, err
@@ -399,15 +399,15 @@ func (cache *usageCache) fillAndRollupUsageWindow(ctx context.Context, snapshot,
 
 // fillUsageWindow brings the facts of every snapshot session up to date,
 // splitting large windows across the bulk-read slots.
-func (cache *usageCache) fillUsageWindow(ctx context.Context, snapshot *usageQuerySnapshot) (map[string]usageFillResult, error) {
-	shards := max(1, min(bulkReadSlots, len(snapshot.Versions)/usageFillShardMinSessions))
+func (cache *usageCache) fillUsageWindow(ctx context.Context, snapshot *usageQuerySnapshot, batchSize int) (map[string]usageFillResult, error) {
+	shards := max(1, min(bulkReadSlots, len(snapshot.Versions)/batchSize))
 	remote := cache.fill.archive.usageSource != nil
 	if remote {
 		shards = 1
 	}
 	var fills map[string]usageFillResult
 	var err error
-	if shards == 1 && (!remote || len(snapshot.Versions) <= usageFillShardMinSessions) {
+	if shards == 1 && (!remote || len(snapshot.Versions) <= batchSize) {
 		fills, err = cache.fill.Ensure(ctx, snapshot.Versions, snapshot.CursorHighWater)
 	} else {
 		fills = make(map[string]usageFillResult, len(snapshot.Versions))
@@ -415,7 +415,7 @@ func (cache *usageCache) fillUsageWindow(ctx context.Context, snapshot *usageQue
 		var mu sync.Mutex
 		// Units smaller than a shard let one worker install its facts while
 		// the others extract theirs.
-		units := slices.Collect(slices.Chunk(snapshot.Versions, usageFillShardMinSessions))
+		units := slices.Collect(slices.Chunk(snapshot.Versions, batchSize))
 		var next atomic.Int64
 		for range shards {
 			wait.Go(func() {

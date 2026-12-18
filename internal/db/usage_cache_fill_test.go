@@ -1093,7 +1093,9 @@ func testUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
 func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	database := testDB(t)
 	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
-	const sessions = 2*usageFillShardMinSessions + 5
+	const batchSize = 3
+	const previouslyFilled = 1
+	const sessions = 2*batchSize + 2
 	_, err := database.getWriter().ExecContext(t.Context(), `
 		WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n < ?-1)
 		INSERT INTO sessions (id, project, machine, agent, message_count, started_at, ended_at)
@@ -1115,9 +1117,13 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	// A session can already be cached before the reader starts.
+	_, err = cache.fill.Ensure(ctx, snapshot.Versions[sessions-previouslyFilled:], 0)
+	require.NoError(t, err)
 	extracted := make(map[string]usageSourceVersion)
 	var started int
 	barrier := make(chan struct{})
+	tailStarted := make(chan struct{})
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
@@ -1132,6 +1138,9 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 		hold := started == 2
 		if started == 2 {
 			close(barrier)
+		}
+		if started == 3 {
+			close(tailStarted)
 		}
 		mu.Unlock()
 		// The first extraction waits for a second one to start.
@@ -1148,7 +1157,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		installs, _, err := cache.fillAndRollupUsageWindow(ctx, &snapshot, &snapshot, func(string) {})
+		installs, _, err := cache.fillAndRollupUsageWindow(ctx, &snapshot, &snapshot, batchSize, func(string) {})
 		if err == nil && len(installs) != sessions {
 			err = fmt.Errorf("got %d installs, want %d", len(installs), sessions)
 		}
@@ -1156,8 +1165,14 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	}()
 	<-barrier
 	require.Eventually(t, func() bool {
-		return usageCacheCount(t, cache, "usage_cached_sessions") > 0
+		return usageCacheCount(t, cache, "usage_cached_sessions") > previouslyFilled
 	}, 10*time.Second, 10*time.Millisecond)
+	// Keep the competing reader from filling the remaining tail session first.
+	select {
+	case <-tailStarted:
+	case <-ctx.Done():
+		require.FailNow(t, "last batch did not start")
+	}
 	select {
 	case err := <-done:
 		require.FailNow(t, "partial request returned before all shards finished", "%v", err)
@@ -1169,12 +1184,12 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 	second, err := secondManager.Generation(ctx, snapshot.DatabaseID)
 	require.NoError(t, err)
 	copySnapshot := snapshot
-	installs, _, err := second.fillAndRollupUsageWindow(ctx, &copySnapshot, &copySnapshot, func(string) {})
+	installs, _, err := second.fillAndRollupUsageWindow(ctx, &copySnapshot, &copySnapshot, batchSize, func(string) {})
 	require.NoError(t, err)
 	require.Len(t, installs, sessions)
 	unblock()
 	require.NoError(t, <-done)
-	assert.ElementsMatch(t, snapshot.Versions, slices.Collect(maps.Values(extracted)))
+	assert.ElementsMatch(t, snapshot.Versions[:sessions-previouslyFilled], slices.Collect(maps.Values(extracted)))
 }
 
 func TestUsageFillCoordinatorDoesNotJoinOlderSourceVersion(t *testing.T) {
