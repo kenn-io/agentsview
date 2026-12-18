@@ -130,7 +130,8 @@ func (c Catalog) Reconcile(
 		candidates[i] = p.ModelPattern
 	}
 	dropped := CoveredPatterns(covering, candidates)
-	prices = c.LiteLLM
+	prices = make([]ModelPricing, len(c.LiteLLM), len(c.LiteLLM)+len(c.OpenRouter))
+	copy(prices, c.LiteLLM)
 	for _, p := range c.OpenRouter {
 		if slices.Contains(dropped, p.ModelPattern) {
 			continue
