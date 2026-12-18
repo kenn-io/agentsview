@@ -13,6 +13,9 @@ import (
 	"go.kenn.io/kit/atomicfile"
 )
 
+// MaxImageBytes limits an individual stored prompt image.
+const MaxImageBytes = 20 << 20
+
 // allowedImageExts is the set of passive image formats safe to serve inline.
 // Active content (svg, html, js) is rejected to prevent stored XSS.
 var allowedImageExts = map[string]bool{

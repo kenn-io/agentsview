@@ -173,6 +173,7 @@ type SecretFindingList struct {
 type SearchRequest struct {
 	DateFrom string `json:"date_from,omitempty"`
 	DateTo   string `json:"date_to,omitempty"`
+	Timezone string `json:"timezone,omitempty"`
 	Query    string `json:"query"`
 	Project  string `json:"project,omitempty"`
 	// ProjectKey selects one project by its opaque key instead of Project.

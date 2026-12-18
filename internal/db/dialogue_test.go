@@ -435,3 +435,55 @@ func TestRepairMessageFTSWaitsForWriter(t *testing.T) {
 		assert.True(t, d.HasFTS(t.Context()))
 	})
 }
+
+func TestPromptImageFTSUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "source")
+	insertSession(t, d, "legacy", "project")
+	content := "![image](asset://uniqueimagehash.png)\n\ntypedpromptword"
+	insertMessages(t, d, Message{SessionID: "legacy", Role: "user", Content: content, DialogueText: new("typedpromptword")})
+	_, err := d.getWriter().Exec(t.Context(), `DROP TRIGGER messages_ai; DROP TRIGGER messages_ad; DROP TRIGGER messages_au;
+ DROP VIEW message_search_content;
+ CREATE VIEW message_search_content AS SELECT id, session_id, content AS rendered, COALESCE(dialogue_text, content) AS content FROM messages
+ UNION ALL SELECT id, NULL, text, '' FROM image_text_cache;
+ INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+ UPDATE stats SET value='1' WHERE key='message_search_corpus_version';`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	d, err = OpenWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	page, err := d.Search(t.Context(), SearchFilter{Query: "uniqueimagehash"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Results)
+	_, err = d.getWriter().Exec(t.Context(), `UPDATE messages SET content = content || ' changed' WHERE session_id='legacy';
+ INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1)`)
+	require.NoError(t, err)
+	page, err = d.Search(t.Context(), SearchFilter{Query: "typedpromptword"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.NotContains(t, page.Results[0].Snippet, "asset://")
+}
+
+func TestDialogueDedupePreservesOlderFTSTrigger(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "legacy", "project")
+	insertMessages(t, d, Message{SessionID: "legacy", Role: "user", Content: "![image](asset://oldimage.png)\n\nlegacy prompt", DialogueText: new("legacy prompt")})
+	const oldTrigger = `CREATE TRIGGER messages_au AFTER UPDATE OF content, dialogue_text ON messages
+ BEGIN
+ INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
+ INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, new.content, COALESCE(new.dialogue_text, new.content));
+ END`
+	_, err := d.getWriter().Exec(t.Context(), `DROP TRIGGER messages_au; DROP VIEW message_search_content;
+ CREATE VIEW message_search_content AS SELECT id, session_id, content AS rendered, COALESCE(dialogue_text, content) AS content FROM messages
+ UNION ALL SELECT id, NULL, text, '' FROM image_text_cache;
+ INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+ INSERT INTO stats(key, value) VALUES('dialogue_dedupe_cursor', 0);`+oldTrigger)
+	require.NoError(t, err)
+	done, err := dedupeDialogueBatchLocked(t.Context(), d.getWriter())
+	require.NoError(t, err)
+	require.True(t, done)
+	_, err = d.getWriter().Exec(t.Context(), `UPDATE messages SET content = 'updated prompt' WHERE session_id='legacy';
+ INSERT INTO messages_fts(messages_fts, rank) VALUES('integrity-check', 1);`)
+	require.NoError(t, err)
+}

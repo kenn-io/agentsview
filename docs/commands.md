@@ -1276,8 +1276,9 @@ ______________________________________________________________________
 ### `agentsview db strip --images`
 
 Replace supported inline images and offloaded image references in stored tool
-results with text descriptions. You must pass `--images` and confirm the
-prompt. Provider source files and standalone image files stay untouched. To
+results with text descriptions, and replace pasted prompt images with `[image unavailable]`.
+Unused image files are deleted across the archive. You must pass `--images` and confirm the
+prompt. Provider source files stay untouched. To
 measure reclaimed SQLite file space, run `db compact` separately. Changed
 sessions are automatically rescanned for secrets so detections match the
 remaining content.
@@ -1334,8 +1335,8 @@ images in the same asset directory, set `tool_result_images = "offload"` and
 restart the daemon. With `keep`, a later reparse or full resync can restore
 inline images from provider source files; with `drop`, ingestion and full
 resync replace images with text descriptions. `db strip --images` also removes
-offloaded references from selected results, though neither operation deletes
-asset files. You must pass `--images`, and the command never modifies provider
+offloaded references and prompt images from selected sessions, then deletes unused
+asset files across the archive. You must pass `--images`, and the command never modifies provider
 source files. A separate serving host needs the matching `{dataDir}/assets`
 directory along with the copied database. Run `db compact` separately to
 measure SQLite file-space reclamation after migration, and back up
@@ -2394,7 +2395,8 @@ agentsview export conversations changes --text-mode visible --machines --display
 agentsview export conversations changes --include-locality
 agentsview export conversations message SESSION_ID MESSAGE_ID \
   --database-id DATABASE_ID --revision REVISION
-agentsview export conversations session SESSION_ID --text-mode visible
+agentsview export conversations session SESSION_ID --text-mode visible --images
+agentsview export conversations image SHA256 > image.png
 ```
 
 `session` exports one complete session from a single archive snapshot as JSON
@@ -2409,6 +2411,7 @@ On `changes`, pass `--include-locality` to report whether each session is
 and `--display-names` to `changes` or `session` to include each session's
 originating machine ID and display name; see
 [Session context in visible exports](/docs/conversation-export/#session-context-in-visible-exports).
+Pass `--images` to `message` or `session` to list stored image metadata, and use `image SHA256` to retrieve its bytes; see [Images](/docs/conversation-export/#images).
 `message` and `session` mask detected secrets by default and mark redacted
 bodies with `redacted: true`; pass `--reveal` to return the stored text
 unchanged. Existing session summary and activity exports stay content-free.

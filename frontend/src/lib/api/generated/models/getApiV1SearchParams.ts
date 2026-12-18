@@ -13,6 +13,10 @@ export type GetApiV1SearchParams = {
    */
   date_to?: string;
   /**
+   * IANA timezone for calendar-date filters; defaults to UTC
+   */
+  timezone?: string;
+  /**
    * Search query
    */
   q: string;

@@ -1,7 +1,7 @@
 {
   "version": 232,
   "bump": true,
-  "digest": "7f518885b76a73d911190885c9efe73644d353e32e5e8e01305f29bd23a3cb43",
+  "digest": "63bbea375ebdd75ba21ee52ed2a28bd6176117068ec091ea696f0d543dff756b",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -37,6 +37,7 @@
       "project/channel_messages.jsonl": "b9d2c762181d92d693a96864a106eed1229802c9cb1c3dc74b63653bfe4fc6bc",
       "project/channel_rewind.jsonl": "4706e5d79405464611fc79c58b0bff63b35209c3d470c051b65a33ec29daaf94",
       "project/cost_state.jsonl": "b5fbd38bbbf8e8d2941f62a8cca5ddf266198b6e8fe4ec810ffcd71e2ccc34d6",
+      "project/edcdb046-2ad0-4c69-8c2b-3b26490991ec.jsonl": "4c5488321ff077216715b959fb03cebe5e13054962a1e6f289270dbaad9f78c7",
       "project/harness_messages.jsonl": "fe45fd19f50b0be69c56217051102ba416037c7d59085c84306139931d4c94fa",
       "project/launched_fork.jsonl": "38b2c404175acd693c345c465174b4d1e896975b8118302f18fed2a380e6d332",
       "project/launched_run.jsonl": "0d31d028f6397f556f73d284584f184c93b4b6f65f6a8660666d592b842265f9",
@@ -69,6 +70,7 @@
       "2025/01/01/rollout-2025-01-01T00-00-00-22222222-2222-4222-8222-222222222222.jsonl": "b833fcfc47d9ddd124bbfc8348a3b287d463b78edda5a1d7121729d6b850abad",
       "2025/01/01/rollout-2025-01-01T00-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl": "fb9f69308c445f70d8ce1edb3bfb4a02c2a51d5c23ae830a8f1354b35fcf9fce",
       "2026/01/01/rollout-2026-01-01T10-00-00-aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl": "d1e14e86ac892c7c87929b14d5365b944ace2ea4a6242817a5455768b6e4b534",
+      "2026/01/07/rollout-2026-01-07T12-00-00-841ab5e1-c64b-4578-ae82-f15620d2a60c.jsonl": "48024d544411d308ea7f29caa092187dd3a354f5ae0e06699cb7929591e4369b",
       "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "1c0e8b5bd1a02c2583cbcab93a3a785c2663f494334adecc295d06d3db05970b",
       "2026/09/01/rollout-2026-09-01T10-00-00-11111111-1111-4111-8111-111111111111.jsonl": "45bdddb07affd32ba53db27feb566797066b6049b73dd030f6f5619832f0aff9",
       "2026/09/01/rollout-2026-09-01T10-00-00-44444444-4444-4444-8444-444444444444.jsonl": "121e613ed2541b7d6e3043e4de326b00303d9ef7a747636cf511c4c3551c8171",
@@ -88,8 +90,7 @@
     },
     "copilot": {
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
-      "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
-      "session-state/skills.jsonl": "fa569b0b8f214b022039efe47340d0c38db756795db705d438b33ff36d0ccb75"
+      "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff"
     },
     "cortex": {
       "11111111-2222-3333-4444-555555555555.json": "511fb67333293e651619a8a3a496c74fc6e58add833328d8481d1ad24bfb6e20"

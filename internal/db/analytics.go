@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -5021,7 +5022,8 @@ func signalReason(signal string) string {
 }
 
 func normalizeEvidenceText(content string) string {
-	lower := strings.ToLower(strings.TrimSpace(content))
+	text, _ := parser.SplitUserImageLines(content)
+	lower := strings.ToLower(strings.TrimSpace(text))
 	return spaceReplacer(lower)
 }
 

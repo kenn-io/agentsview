@@ -237,7 +237,7 @@ describe("SessionPromptPicker", () => {
 
   it("lists only typed prompts, by their first line", async () => {
     serve([
-      prompt(0, "Set up the repo\nwith details"),
+      prompt(0, "![image](data:image/gif;base64,R0lGODlh)\n\nSet up the repo\nwith details"),
       msg({ ordinal: 1, source_subtype: "tool_result", content: "output" }),
       msg({ ordinal: 2, content: "<bash-stdout>ok</bash-stdout>" }),
       prompt(3, "Ship it"),

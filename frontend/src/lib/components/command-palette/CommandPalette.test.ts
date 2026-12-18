@@ -8,6 +8,7 @@ const {
   mockUi,
   mockSessions,
   mockSearchStore,
+  mockSync,
   mockRouter,
   mockClipboardWriteText,
   mockEmbeddingsService,
@@ -53,12 +54,15 @@ const {
     retry: vi.fn(),
     setMode: vi.fn(),
     setSort: vi.fn(),
-    range: { mode: "relative" as const, days: 0 },
+    range: { mode: "relative", days: 0 } as { mode: string; days?: number },
     setRange: vi.fn(),
     resetRange: vi.fn(),
     endSession: vi.fn(),
     retain: vi.fn(),
     restore: vi.fn((): { query: string; project: string; selectedIndex: number } | null => null),
+  },
+  mockSync: {
+    serverVersion: null as { api_version: number } | null,
   },
   mockRouter: {
     navigateToSession: vi.fn(),
@@ -80,6 +84,10 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
 
 vi.mock("../../stores/search.svelte.js", () => ({
   searchStore: mockSearchStore,
+}));
+
+vi.mock("../../stores/sync.svelte.js", () => ({
+  sync: mockSync,
 }));
 
 vi.mock("../../stores/router.svelte.js", () => ({
@@ -193,6 +201,8 @@ describe("CommandPalette", () => {
     mockSearchStore.error = null;
     mockSearchStore.mode = "fulltext";
     mockSearchStore.sort = "relevance";
+    mockSearchStore.range = { mode: "relative", days: 0 };
+    mockSync.serverVersion = null;
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockReset();
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockImplementation(() => new Promise(() => {}));
     mockEmbeddingsService.postApiV1EmbeddingsBuild.mockReset();
@@ -1269,6 +1279,33 @@ describe("CommandPalette", () => {
     expect(snippet?.querySelector("img")).toBeNull();
 
     unmount(component);
+  });
+
+  it("warns about UTC date filtering only for bounded full-text search on a pre-79 server", async () => {
+    const note = ".palette-date-note";
+    const cases: Array<{
+      api: number | null;
+      range: { mode: string; days?: number };
+      mode: "fulltext" | "semantic";
+      warns: boolean;
+    }> = [
+      { api: 78, range: { mode: "relative", days: 7 }, mode: "fulltext", warns: true },
+      { api: 79, range: { mode: "relative", days: 7 }, mode: "fulltext", warns: false },
+      { api: null, range: { mode: "relative", days: 7 }, mode: "fulltext", warns: false },
+      { api: 78, range: { mode: "relative", days: 0 }, mode: "fulltext", warns: false },
+      { api: 78, range: { mode: "relative", days: 7 }, mode: "semantic", warns: false },
+    ];
+    for (const c of cases) {
+      mockSync.serverVersion = c.api === null ? null : { api_version: c.api };
+      mockSearchStore.range = c.range;
+      mockSearchStore.mode = c.mode;
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      const el = document.querySelector(note);
+      expect(el !== null, JSON.stringify(c)).toBe(c.warns);
+      if (c.warns) expect(el?.textContent).toContain("filters dates in UTC");
+      unmount(component);
+    }
   });
 
   it("preserves sanitized full-text mark highlighting", async () => {

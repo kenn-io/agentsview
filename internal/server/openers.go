@@ -149,6 +149,25 @@ var (
 	openerCacheTTL = 60 * time.Second
 )
 
+var plutilPath = "/usr/bin/plutil"
+
+func codexDesktopApp(dirs []string) string {
+	// This shared lookup is cached and must not depend on one request's lifetime.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, dir := range dirs {
+		for _, name := range []string{"ChatGPT.app", "Codex.app"} {
+			app := filepath.Join(dir, name)
+			plist := filepath.Join(app, "Contents", "Info.plist")
+			out, err := consolewindow.CommandContext(ctx, plutilPath, "-extract", "CFBundleIdentifier", "raw", "-o", "-", plist).Output()
+			if err == nil && strings.TrimSpace(string(out)) == "com.openai.codex" {
+				return app
+			}
+		}
+	}
+	return ""
+}
+
 func detectOpeners() []Opener {
 	openerCacheMu.Lock()
 	defer openerCacheMu.Unlock()
@@ -158,6 +177,18 @@ func detectOpeners() []Opener {
 	}
 
 	result := findOpeners(openerCandidatesFor(runtime.GOOS))
+	// Like Claude Desktop, the session menu opens Codex through a URL link.
+	if runtime.GOOS == "darwin" {
+		dirs := []string{"/Applications"}
+		if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs, filepath.Join(home, "Applications"))
+		}
+		if app := codexDesktopApp(dirs); app != "" {
+			result = append(result, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action", Bin: app})
+		}
+	} else {
+		result = append(result, Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
+	}
 
 	openerCache = result
 	openerCacheAt = time.Now()

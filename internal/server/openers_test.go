@@ -148,15 +148,7 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	}
 	t.Setenv("PATH", t.TempDir())
 
-	openerCacheMu.Lock()
-	previous, previousTime := openerCache, openerCacheAt
-	openerCache, openerCacheAt = nil, time.Time{}
-	openerCacheMu.Unlock()
-	t.Cleanup(func() {
-		openerCacheMu.Lock()
-		openerCache, openerCacheAt = previous, previousTime
-		openerCacheMu.Unlock()
-	})
+	resetOpenerCache(t)
 
 	var explorer *Opener
 	for _, o := range detectOpeners() {
@@ -167,6 +159,19 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	}
 	require.NotNil(t, explorer, "Explorer should be found under SystemRoot")
 	assert.Equal(t, "files", explorer.Kind)
+}
+
+func resetOpenerCache(t *testing.T) {
+	t.Helper()
+	openerCacheMu.Lock()
+	previous, previousTime := openerCache, openerCacheAt
+	openerCache, openerCacheAt = nil, time.Time{}
+	openerCacheMu.Unlock()
+	t.Cleanup(func() {
+		openerCacheMu.Lock()
+		openerCache, openerCacheAt = previous, previousTime
+		openerCacheMu.Unlock()
+	})
 }
 
 func TestFindOpenersMacEditorBundles(t *testing.T) {
@@ -308,6 +313,52 @@ func TestLaunchXcodeUsesDetectedDeveloperDirectory(t *testing.T) {
 	require.NoError(t, launchOpener(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
 	t.Setenv("FAIL_XED", "1")
 	assert.Error(t, launchOpener(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
+}
+
+func TestCodexDesktopApp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	previousPath := plutilPath
+	plutilPath = filepath.Join(root, "plutil")
+	t.Cleanup(func() { plutilPath = previousPath })
+	require.NoError(t, os.WriteFile(plutilPath, []byte("#!/bin/sh\ncat \"$6\"\n"), 0o755))
+
+	for _, tc := range []struct {
+		name string
+		apps map[string]string
+		want string
+	}{
+		{"ChatGPT app", map[string]string{"first/ChatGPT.app": "com.openai.codex"}, "first/ChatGPT.app"},
+		{"Codex app", map[string]string{"first/Codex.app": "com.openai.codex"}, "first/Codex.app"},
+		{"chat app", map[string]string{"first/ChatGPT.app": "com.openai.chat"}, ""},
+		{"no apps", nil, ""},
+		{"second directory", map[string]string{"second/Codex.app": "com.openai.codex"}, "second/Codex.app"},
+		{"first directory wins", map[string]string{"first/Codex.app": "com.openai.codex", "second/ChatGPT.app": "com.openai.codex"}, "first/Codex.app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for app, id := range tc.apps {
+				plist := filepath.Join(dir, app, "Contents", "Info.plist")
+				require.NoError(t, os.MkdirAll(filepath.Dir(plist), 0o755))
+				require.NoError(t, os.WriteFile(plist, []byte(id), 0o644))
+			}
+			want := ""
+			if tc.want != "" {
+				want = filepath.Join(dir, tc.want)
+			}
+			assert.Equal(t, want, codexDesktopApp([]string{filepath.Join(dir, "first"), filepath.Join(dir, "second")}))
+		})
+	}
+}
+
+func TestDetectOpenersCodexDesktop(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("non-macOS behavior")
+	}
+	resetOpenerCache(t)
+	assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {

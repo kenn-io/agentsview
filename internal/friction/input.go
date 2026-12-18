@@ -186,9 +186,8 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		case m.IsSystem || m.SourceSubtype == "tool_result":
 			// System and tool-result rows do not enter the correction stream.
 		case m.Role == "user":
-			in.Messages = append(in.Messages, Message{
-				Ordinal: m.Ordinal, Role: m.Role, Text: m.Content, Timestamp: m.Timestamp,
-			})
+			text, _ := parser.SplitUserImageLines(m.Content)
+			in.Messages = append(in.Messages, Message{Ordinal: m.Ordinal, Role: m.Role, Text: text, Timestamp: m.Timestamp})
 			in.Patterns.UserOrdinals = append(in.Patterns.UserOrdinals, m.Ordinal)
 		case m.Role == "assistant":
 			in.Messages = append(in.Messages, Message{

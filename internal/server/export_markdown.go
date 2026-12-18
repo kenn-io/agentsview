@@ -644,6 +644,7 @@ func markdownAgentDisplay(agent string) string {
 }
 
 func parseMarkdownSegments(msg db.Message) []markdownSegment {
+	msg.Content = exportMessageContent(msg)
 	if exportHookLabel(msg) != "" {
 		return []markdownSegment{{Type: markdownSegmentText, Content: msg.Content}}
 	}

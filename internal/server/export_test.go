@@ -79,6 +79,25 @@ func assertContextCancelled(t *testing.T, err error) {
 	}
 }
 
+func TestSessionExportsReplacePromptImageAssets(t *testing.T) {
+	session := &db.Session{Project: "project-a", Agent: "claude"}
+	ref := "asset://" + strings.Repeat("a", 64) + ".png"
+	embedded := "data:image/png;base64,AAEC"
+	example := "![image](data:image/png;base64,AQID)"
+	msgs := []db.Message{{Role: "user", Content: "![image](" + ref + ")\n![image](" + embedded + ")\n\nReview this screenshot.\n\n" + example}}
+	for _, out := range []string{
+		generateExportHTML(session, msgs),
+		generateExportMarkdown(session, msgs, exportMarkdownOptions{}),
+	} {
+		assert.Contains(t, out, "[image unavailable]")
+		assert.Contains(t, out, "Review this screenshot.")
+		assert.NotContains(t, out, ref)
+		assert.NotContains(t, out, embedded)
+		assert.Contains(t, out, "data:image/png;base64,AQID")
+		assert.Equal(t, 2, strings.Count(out, "[image unavailable]"))
+	}
+}
+
 func TestFormatTimestamp(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

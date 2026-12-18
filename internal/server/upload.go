@@ -212,6 +212,8 @@ func sessionBatchWriteFromParsed(
 			Ordinal:           m.Ordinal,
 			Role:              string(m.Role),
 			Content:           m.Content,
+			DialogueText:      m.DialogueText,
+			Images:            m.Images,
 			Timestamp:         timeutil.Format(m.Timestamp),
 			HasThinking:       m.HasThinking,
 			HasToolUse:        m.HasToolUse,

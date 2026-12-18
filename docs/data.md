@@ -189,7 +189,7 @@ the SQLite file are separate steps.
 | What you want                                | What to use                                                                                                                                       |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Keep images outside SQLite                   | Set `tool_result_images = "offload"` for future imports. Move stored images in Settings or with `db migrate --images`. Back up `assets/`.         |
-| Keep image descriptions without image access | Set `tool_result_images = "drop"` for future imports. Run `db strip --images` for stored results. Neither deletes asset files.                    |
+| Keep image descriptions without image access | Set `tool_result_images = "drop"` for future imports. Run `db strip --images` for stored results and prompts; it deletes unused asset files.                    |
 | Omit results from selected tool categories   | Choose tool categories in **Settings > Privacy & storage**, restart, then run `sync --full`. Full Resync removes results only from sessions read again from source files; copied sessions retain them.                                                     |
 | Keep transcripts or reporting metadata only  | Choose a content level in **Settings > Privacy & storage**, restart the daemon, then run `sync --full`. The rebuild also applies the policy to copied sessions whose sources are gone. |
 | Reclaim SQLite free space after cleanup      | Use **Compact archive** in Settings or run `db compact`. It keeps stored sessions and messages and does not change retention settings.            |
@@ -203,11 +203,11 @@ removed content.
 ### Remove archived images
 
 Use the image cleanup control in **Settings > Privacy & storage** to preview
-and remove images from stored tool results. You can filter by project or a
+and remove images from stored tool results and prompts. You can filter by project or a
 cutoff date. The date uses each session's end time, falling back to its start
 time and then its creation time when earlier fields are missing. Selected
 sessions can include parents, trashed sessions, and sessions whose sources are
-gone. Provider transcripts and standalone image files stay unchanged.
+gone. Provider transcripts stay unchanged. Unused image files are deleted across the archive.
 
 ![Stored tool-result image cleanup preview](/docs/assets/generated/screenshots/settings-image-cleanup.png)
 
@@ -228,7 +228,7 @@ Cleanup replaces supported inline images and offloaded image references with
 readable text descriptions that keep the media type and decoded byte size. New
 placeholders use version `1` and an empty `sha256` unless a hash was already
 present. Removing an offloaded reference clears `image_ref` and preserves its
-hash, without deleting the asset file.
+hash. Prompt images become `[image unavailable]`. Cleanup deletes image files no archive content references.
 
 The daemon exposes preview and apply at `POST /api/v1/data/strip-images/preview`
 and `POST /api/v1/data/strip-images`. Both routes require localhost and accept

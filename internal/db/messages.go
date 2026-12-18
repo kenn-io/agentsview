@@ -616,6 +616,8 @@ type Message struct {
 	IsCompactBoundary bool           `json:"is_compact_boundary,omitempty"`
 
 	legacyPinOrdinal *int
+
+	Images []parser.MessageImage `json:"-"` // transient prompt image bytes
 }
 
 type ModelCount struct {
@@ -1231,6 +1233,7 @@ func (r *unitReducer) closeRun() error {
 
 // userUnit builds the single-member "user" unit for an embeddable user row.
 func userUnit(row unitRow) EmbeddableUnit {
+	text, _ := parser.SplitUserImageLines(row.content)
 	return EmbeddableUnit{
 		SessionID:   row.sessionID,
 		Kind:        "user",
@@ -1238,7 +1241,7 @@ func userUnit(row unitRow) EmbeddableUnit {
 		Ordinal:     row.ordinal,
 		OrdinalEnd:  row.ordinal,
 		Subordinate: row.subordinateSession || row.sidechain,
-		Content:     row.content,
+		Content:     text,
 	}
 }
 
@@ -2242,6 +2245,8 @@ type savedPin struct {
 	sourceIdentityRank  int
 	legacyIdentityCount int
 	legacyIdentityRank  int
+	promptIdentityCount int
+	promptIdentityRank  int
 	messageFound        int
 	note                *string
 	createdAt           string
@@ -3163,6 +3168,23 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 					AND legacy_rank.is_system = 0
 					AND legacy_rank.ordinal <= m.ordinal
 			),
+			(
+				SELECT COUNT(*)
+				FROM %[1]s.messages prompt
+				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND m.is_system = 0
+					AND prompt.session_id = m.session_id
+					AND prompt.role = 'user' AND prompt.is_system = 0
+					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
+			),
+			(
+				SELECT COUNT(*)
+				FROM %[1]s.messages prompt
+				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND m.is_system = 0
+					AND prompt.session_id = m.session_id
+					AND prompt.role = 'user' AND prompt.is_system = 0
+					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
+					AND prompt.ordinal <= m.ordinal
+			),
 			p.note, p.created_at
 		FROM %[1]s.pinned_messages p
 		LEFT JOIN %[1]s.messages m ON m.id = p.message_id
@@ -3181,6 +3203,7 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 			&sp.messageFound, &sp.sourceUUIDCount,
 			&sp.sourceIdentityCount, &sp.sourceIdentityRank,
 			&sp.legacyIdentityCount, &sp.legacyIdentityRank,
+			&sp.promptIdentityCount, &sp.promptIdentityRank,
 			&sp.note, &sp.createdAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning pin: %w", err)
@@ -3309,10 +3332,32 @@ func restorePinBySourceUUIDTx(
 // the saved ordinal instead could attach the pin to an earlier equal
 // message that shifted into its place. A changed group size — or an
 // edit to the pinned message itself — means the pinned message can no
-// longer be identified and the pin is dropped.
+// longer be identified and the pin is dropped. For a prompt without an
+// attachment, match by text and rank if the prompt group retains its size.
 func restoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
+	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
+		_, err := tx.Exec(`
+			WITH prompts AS (
+				SELECT id, ordinal, content, agentsview_prompt_pin_text(content) AS text
+				FROM messages WHERE session_id = ? AND role = 'user' AND is_system = 0
+			), matching AS (
+				SELECT id, ordinal, content,
+					COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
+				FROM prompts WHERE text = ?
+			)
+			INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
+			SELECT ?, id, ordinal, ?, ? FROM matching
+			WHERE size = ? AND rank = ?`,
+			sessionID, promptPinText(sp.content), sessionID, sp.note, sp.createdAt,
+			sp.promptIdentityCount, sp.promptIdentityRank,
+		)
+		if err != nil {
+			return fmt.Errorf("restoring image prompt pin ord=%d: %w", sp.ordinal, err)
+		}
+		return nil
+	}
 	_, err := tx.Exec(`
 		INSERT OR IGNORE INTO pinned_messages
 			(session_id, message_id, ordinal, note, created_at)
@@ -3348,6 +3393,18 @@ func restoreLegacyPinByRankTx(
 		)
 	}
 	return nil
+}
+
+func promptPinText(content string) string {
+	if text, images := parser.SplitUserImageLines(content); images != "" {
+		return text
+	}
+	return parser.StripLegacyCodexImageWrappers(content)
+}
+
+func hasPromptImages(content string) bool {
+	_, lines := parser.SplitUserImageLines(content)
+	return lines != ""
 }
 
 // attachToolCalls loads tool_calls for the given messages

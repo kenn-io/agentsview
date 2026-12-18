@@ -5,7 +5,6 @@
   import type { KeyMinutes, Report } from "../../api/types.js";
   import { formatMoney, moneyFromMicrodollars } from "../../money.js";
   import { PROJECT_MAPPING_WORKSPACE_ENABLED } from "../../feature-flags.js";
-  import { branchFilterToken, branchLabel } from "../../branchFilters.js";
 
   interface Props {
     report: Report;
@@ -20,24 +19,22 @@
   type Metric = "minutes" | "cost";
   let metric = $state<Metric>("minutes");
 
-  type BreakdownRow = KeyMinutes & { displayLabel?: string };
-
-  function rowValue(row: BreakdownRow): number {
+  function rowValue(row: KeyMinutes): number {
     return metric === "cost" ? row.cost.microdollars : row.agent_minutes;
   }
 
   // Each session belongs to one class, so the three segments sum to the row.
-  function interactiveValue(row: BreakdownRow): number {
+  function interactiveValue(row: KeyMinutes): number {
     return metric === "cost"
       ? row.interactive_cost.microdollars
       : row.interactive_agent_minutes;
   }
 
-  function subagentValue(row: BreakdownRow): number {
+  function subagentValue(row: KeyMinutes): number {
     return metric === "cost" ? row.subagent_cost.microdollars : row.subagent_agent_minutes;
   }
 
-  function automatedValue(row: BreakdownRow): number {
+  function automatedValue(row: KeyMinutes): number {
     return metric === "cost" ? row.automated_cost.microdollars : row.automated_agent_minutes;
   }
 
@@ -45,7 +42,7 @@
   // cost-only row contributes nothing to the minutes view (and would otherwise
   // render as an empty "0" bar), and a zero-cost row drops from the cost view.
   // The backend pre-sorts by minutes, so re-sort for the cost view.
-  function rankedRows(arr: BreakdownRow[]): BreakdownRow[] {
+  function rankedRows(arr: KeyMinutes[]): KeyMinutes[] {
     return arr
       .filter((r) => rowValue(r) > 0)
       .sort((a, b) => rowValue(b) - rowValue(a));
@@ -54,92 +51,39 @@
   const byProject = $derived(rankedRows(report.by_project));
   const byModel = $derived(rankedRows(report.by_model));
   const byAgent = $derived(rankedRows(report.by_agent));
-  const BRANCH_ROW_LIMIT = 40;
-  const OTHER_BRANCHES_KEY = "__activity_other_branches__";
-  // Tokenizing branch rows depends only on the report, not the metric, so
-  // keep it out of the rankedRows derived: flipping minutes/cost re-ranks
-  // without re-allocating every row of an uncapped (project, branch) list.
-  const branchRows = $derived(
-    (report.by_branch ?? []).map((b) => ({
-      ...b,
-      key: branchFilterToken(b.project_key, b.branch),
-      displayLabel: branchLabel(b.project, b.branch, m.shared_no_branch()),
-    })),
-  );
-  const byBranch = $derived.by(() => {
-    const ranked = rankedRows(branchRows);
-    if (ranked.length <= BRANCH_ROW_LIMIT) return ranked;
-
-    const visible = ranked.slice(0, BRANCH_ROW_LIMIT - 1);
-    const omitted = ranked.slice(BRANCH_ROW_LIMIT - 1);
-    const sum = (value: (row: BreakdownRow) => number) =>
-      omitted.reduce((total, row) => total + value(row), 0);
-    return [
-      ...visible,
-      {
-        key: OTHER_BRANCHES_KEY,
-        displayLabel: m.shared_other(),
-        agent_minutes: sum((row) => row.agent_minutes),
-        cost: moneyFromMicrodollars(sum((row) => row.cost.microdollars)),
-        interactive_agent_minutes: sum(
-          (row) => row.interactive_agent_minutes,
-        ),
-        subagent_agent_minutes: sum((row) => row.subagent_agent_minutes),
-        automated_agent_minutes: sum((row) => row.automated_agent_minutes),
-        interactive_cost: moneyFromMicrodollars(
-          sum((row) => row.interactive_cost.microdollars),
-        ),
-        subagent_cost: moneyFromMicrodollars(sum((row) => row.subagent_cost.microdollars)),
-        automated_cost: moneyFromMicrodollars(
-          sum((row) => row.automated_cost.microdollars),
-        ),
-      },
-    ];
-  });
 
   interface Panel {
     title: string;
-    rows: BreakdownRow[];
+    rows: KeyMinutes[];
     projectRows: boolean;
-    label?: (row: BreakdownRow) => string;
-    /** Give labels half the panel and clip them only where they overflow.
-     *  A project/branch label cut at a fixed length hides the branch. */
-    wideLabels?: boolean;
   }
 
   const panels = $derived.by((): Panel[] => [
     { title: m.activity_project(), rows: byProject, projectRows: true },
     { title: m.activity_model(), rows: byModel, projectRows: false },
     { title: m.activity_agent(), rows: byAgent, projectRows: false },
-    {
-      title: m.activity_branch(),
-      rows: byBranch,
-      projectRows: false,
-      label: (row) => row.displayLabel ?? row.key,
-      wideLabels: true,
-    },
   ]);
 
-  function rowIdentity(row: BreakdownRow, projectRows: boolean): string {
+  function rowIdentity(row: KeyMinutes, projectRows: boolean): string {
     return projectRows ? (row.project_key || row.key) : row.key;
   }
 
-  function projectKeyOf(row: BreakdownRow): string {
+  function projectKeyOf(row: KeyMinutes): string {
     return row.project_key || row.key;
   }
 
-  function projectHref(row: BreakdownRow): string {
+  function projectHref(row: KeyMinutes): string {
     return router.buildHref("data", { project_key: projectKeyOf(row) });
   }
 
-  function openInData(event: MouseEvent, row: BreakdownRow) {
+  function openInData(event: MouseEvent, row: KeyMinutes) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
       return;
     event.preventDefault();
     router.navigate("data", { project_key: projectKeyOf(row) });
   }
 
-  function maxValue(rows: BreakdownRow[]): number {
+  function maxValue(rows: KeyMinutes[]): number {
     if (rows.length === 0) return 1;
     const m = Math.max(...rows.map(rowValue));
     // Fall back to 1 only when the max is non-positive, so the largest bar
@@ -177,19 +121,19 @@
   }
 
   // The hover tooltip and the bar's accessible name share this text.
-  function rowSummary(row: BreakdownRow, total: number, label: string): string {
+  function rowSummary(row: KeyMinutes, total: number): string {
     const pct = total > 0 ? Math.round((rowValue(row) / total) * 100) : 0;
     const unit = metric === "cost" ? "" : m.activity_min_unit();
     const split = m.activity_class_split({ int: fmtSeg(interactiveValue(row)), sub: fmtSeg(subagentValue(row)), auto: fmtSeg(automatedValue(row)) });
-    return `${label} · ${fmtValue(row)}${unit} · ${pct}% · ${split}`;
+    return `${row.key} · ${fmtValue(row)}${unit} · ${pct}% · ${split}`;
   }
 
-  function showTip(e: MouseEvent, row: BreakdownRow, total: number, label: string) {
+  function showTip(e: MouseEvent, row: KeyMinutes, total: number) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
-      text: rowSummary(row, total, label),
+      text: rowSummary(row, total),
     };
   }
 
@@ -245,11 +189,10 @@
         {#if panel.rows.length > 0}
           <div class="bar-list" role="list">
             {#each panel.rows as row (rowIdentity(row, panel.projectRows))}
-              {@const label = panel.label?.(row) ?? row.key}
               <div
                 class="bar-row"
                 role="listitem"
-                onmouseenter={(e) => showTip(e, row, total, label)}
+                onmouseenter={(e) => showTip(e, row, total)}
                 onmouseleave={hideTip}
               >
                 {#if panel.projectRows && projectWorkspaceEnabled}
@@ -262,11 +205,11 @@
                     {truncate(row.key, 22)}
                   </a>
                 {:else}
-                  <span class="bar-label" class:wide={panel.wideLabels} title={label}>
-                    {panel.wideLabels ? label : truncate(label, 22)}
+                  <span class="bar-label" title={row.key}>
+                    {truncate(row.key, 22)}
                   </span>
                 {/if}
-                <div class="bar-track" role="img" aria-label={rowSummary(row, total, label)}>
+                <div class="bar-track" role="img" aria-label={rowSummary(row, total)}>
                   <div
                     class="bar-seg interactive"
                     style="width: {barWidth(interactiveValue(row), max)}%"
@@ -436,11 +379,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .bar-label.wide {
-    width: 50%;
-    min-width: 96px;
   }
 
   a.bar-label {

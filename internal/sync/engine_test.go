@@ -12723,16 +12723,25 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 	require.False(t, stats.AuthoritativeDiscoveryComplete())
 }
 
-func TestChunkHasRealUserPromptCodex(t *testing.T) {
-	row := parser.ParsedMessage{Role: parser.RoleUser, Content: "orphan result", SourceSubtype: parser.SourceSubtypeToolResult}
-	assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
-	row.SourceSubtype = ""
-	row.Content = "<system-reminder>context</system-reminder>"
-	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
-	row.CodexImported = true
-	assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
-	row.Content += " repair"
-	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+func TestChunkHasRealUserPrompt(t *testing.T) {
+	t.Run("Codex", func(t *testing.T) {
+		row := parser.ParsedMessage{Role: parser.RoleUser, Content: "orphan result", SourceSubtype: parser.SourceSubtypeToolResult}
+		assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+		row.SourceSubtype = ""
+		row.Content = "<system-reminder>context</system-reminder>"
+		assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+		row.CodexImported = true
+		assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+		row.Content += " repair"
+		assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+	})
+	t.Run("Claude", func(t *testing.T) {
+		attachment := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
+		row := parser.ParsedMessage{Role: parser.RoleUser, Content: attachment}
+		assert.False(t, chunkHasRealUserPrompt(parser.AgentClaude, []parser.ParsedMessage{row}))
+		row.Content += "\n\nReview this screenshot"
+		assert.True(t, chunkHasRealUserPrompt(parser.AgentClaude, []parser.ParsedMessage{row}))
+	})
 }
 
 func TestInlineStartupQueuesFailedFileRetry(t *testing.T) {

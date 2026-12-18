@@ -11,6 +11,8 @@ import (
 	"log"
 	"slices"
 	"strconv"
+
+	"go.kenn.io/agentsview/internal/config"
 )
 
 // StagedToolResults is the publish-side handle for tool-result rows staged
@@ -418,6 +420,12 @@ func (db *DB) replaceSessionContentStaged(
 			ctx, sessionID, msgs, update, findings, cp, blobs,
 		)
 	}
+
+	assetsDir := db.AssetsDir()
+	if db.ToolResultImages() == config.ToolResultImagesDrop {
+		assetsDir = ""
+	}
+	msgs = PublishUserImages(msgs, assetsDir)
 
 	db.mu.Lock()
 	defer db.mu.Unlock()
