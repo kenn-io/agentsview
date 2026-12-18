@@ -239,6 +239,7 @@ func TestSnapshotFingerprintTracksModelSource(t *testing.T) {
 	snapshot.Messages[0].ModelSource = "entry"
 	first := fingerprint()
 	assert.NotEqual(t, legacy.content, first.content)
+	assert.NotEqual(t, legacy.full, first.full)
 	before, err := messageRowsFingerprints(snapshot.Messages, nil, 2)
 	require.NoError(t, err)
 	snapshot.Messages[0].ModelSource = "inherited"

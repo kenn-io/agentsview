@@ -31,6 +31,7 @@ func TestCodexCursorStateCheckpointRoundTrip(t *testing.T) {
 			parentResolved:  true,
 		},
 		lastTaskEvent: "task_complete",
+		activeTurnID:  "turn-one",
 	}
 	seed.rememberToolCall("call_1", "exec_command", &ParsedToolCallPosition{MessageOrdinal: 1, CallIndex: 0})
 	seed.pendingCalls[0].answered = true
@@ -53,8 +54,8 @@ func TestCodexCursorStateCheckpointRejectsBadPayloads(t *testing.T) {
 	// Wrong version.
 	blob, err := state.MarshalBinary()
 	require.NoError(t, err)
-	blob[0] = 9
-	require.Error(t, state.UnmarshalBinary(blob))
+	blob[0] = 13
+	require.ErrorContains(t, state.UnmarshalBinary(blob), "unsupported codex cursor version 13")
 
 	// Truncated payload.
 	blob, err = state.MarshalBinary()

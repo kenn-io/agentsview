@@ -291,10 +291,10 @@ func TestRestrictedArchiveKeepsOnlySourceFreeCheckpoints(t *testing.T) {
 }
 
 // codexCursorBytes encodes a Codex cursor (codexCursorState.MarshalBinary,
-// version 13) with only a model and no pending tool calls.
+// version 14) with only a model and no pending tool calls.
 func codexCursorBytes(t *testing.T) []byte {
 	t.Helper()
-	b := []byte{13}
+	b := []byte{14}
 	for _, str := range []string{"gpt-5.4", "", "", "", ""} {
 		b = binary.LittleEndian.AppendUint32(b, uint32(len(str)))
 		b = append(b, str...)
@@ -311,6 +311,7 @@ func codexCursorBytes(t *testing.T) []byte {
 	b = binary.LittleEndian.AppendUint32(b, 0)  // last usage record response ID
 	b = binary.LittleEndian.AppendUint32(b, 0)  // pending usage record response ID
 	b = binary.LittleEndian.AppendUint32(b, 0)  // last task event
+	b = binary.LittleEndian.AppendUint32(b, 0)  // active turn ID
 	b = append(b, 0)                            // pending call count
 	require.True(t, parser.IsCodexCursor(b), "update to the current cursor encoding")
 	return b

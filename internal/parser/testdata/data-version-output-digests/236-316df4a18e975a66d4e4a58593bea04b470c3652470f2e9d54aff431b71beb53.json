@@ -1,7 +1,7 @@
 {
-  "version": 235,
+  "version": 236,
   "bump": true,
-  "digest": "7393d5eb224da05794525bbb91afab150d4516586d965889258093a3a1e94905",
+  "digest": "316df4a18e975a66d4e4a58593bea04b470c3652470f2e9d54aff431b71beb53",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -26,7 +26,7 @@
       "implicit/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.pb": "7f6d331122aaf30389116a1ca3690224c1a236ec6e6f59fa58c9de008105238e"
     },
     "augure-code": {
-      "2026/09/07/rollout-2026-09-07T14-02-01-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "857bfd7767ccc7106ee57ec745855f629cf2e2ef229dd0689933e538bd8116e9"
+      "2026/09/07/rollout-2026-09-07T14-02-01-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "898bcdb03e2dec9682985fafa8e8c200aa409340067e5a9f6d521a622ff65df6"
     },
     "augure-desktop": {
       "state.db#20260910_075655_ca54ab": "e987e2afd33234732c2ab2ce8fd525628a9137464ad36e580a3e34b5a41f471a"
@@ -40,7 +40,7 @@
       "project/edcdb046-2ad0-4c69-8c2b-3b26490991ec.jsonl": "4c5488321ff077216715b959fb03cebe5e13054962a1e6f289270dbaad9f78c7",
       "project/harness_messages.jsonl": "fe45fd19f50b0be69c56217051102ba416037c7d59085c84306139931d4c94fa",
       "project/launched_fork.jsonl": "38b2c404175acd693c345c465174b4d1e896975b8118302f18fed2a380e6d332",
-      "project/launched_run.jsonl": "0d31d028f6397f556f73d284584f184c93b4b6f65f6a8660666d592b842265f9",
+      "project/launched_run.jsonl": "e3d1eb27fcd4d4adb58a7ff6f93eb76c3c7440307a6d894ffade3e90604ca9be",
       "project/lineage_child.jsonl": "3b66c28cc0405c6393a848ae2c1f725642dabbbef52f5334a62f2a389d51daf9",
       "project/lineage_fork.jsonl": "ee27c2de2cf7a86c3c8092ddac8fdfc70365507881cb908e8ec1934f253933b5",
       "project/peer_nonmeta_rewind.jsonl": "7ff470fefdb08288ae3733dcb72398f972e06e1192a2c3deb0d72793c430eb43",
@@ -50,12 +50,12 @@
       "project/recorded_fork_parent.jsonl": "101c9fa48bc65e8c5650fbcb0925c3fcb1d6e5255b8d2b61a058927d19cec4f1",
       "project/stop_sequence.jsonl": "5dede89f07a12db02ab55c14ac81f3f4a2d99d8ae99e326a9f771981cfade4c9",
       "project/system_messages.jsonl": "bb77fe4045180a8971a3fff177bc77f1d2cda12bfc33bd2dc89d27b2af5abcb8",
-      "project/tool_call_pending.jsonl": "625696140f43673250ad098cf1addaf558736ac0f94d188774982811d80d8f3b",
+      "project/tool_call_pending.jsonl": "18d1277a0655babf51098b6a4dfcc8cf733af525bb5f93cb9921df73a2ab0805",
       "project/usage_peer_conversation.jsonl": "147a16d9e29943f44cdf9aed854d894ad7f1c531a4a3d584cacac5b3b152b8c5",
       "project/usage_probe.jsonl": "579cfd986159667a5a6cec957bf0fd8339598b47cfbff08a6ee1542986c4b78e",
-      "project/valid_session.jsonl": "967124e5628b983c47071b914113e42af8e0cd72e0983837b76543545a9fa535",
+      "project/valid_session.jsonl": "c08da8d89464c6b99c5fef6c65e4204459dd1c644b8d5fc5f0d5e705f9bdc639",
       "project/valid_session/subagents/agent-meta.jsonl": "9b00520bf88427288559e96db6aaaa17ed67abe796aefa72aefc2321330886ca",
-      "project/websearch.jsonl": "db5a4e951e9240da3220bc907bbc3627bb2a97318208e83aac47e189ab9bd500"
+      "project/websearch.jsonl": "8d31f01bb0668858316f3376d88ed1361663024abf0872e82175c1fc76ac42c7"
     },
     "cline": {
       "data/sessions/sample_session/sample_session.json": "f58023d55b90f0e392c03d6a2d191d2b0809c5fb01610b68db49525a15cabf22"
@@ -67,20 +67,21 @@
       "project/chats/2026-07-15T20-01-32.065Z/chat-messages.json": "64a290f73d24613d951030daaf8c6d06ae92c77b62ebd3aafe9e9b226883d5a5"
     },
     "codex": {
-      "2025/01/01/rollout-2025-01-01T00-00-00-22222222-2222-4222-8222-222222222222.jsonl": "b833fcfc47d9ddd124bbfc8348a3b287d463b78edda5a1d7121729d6b850abad",
+      "2025/01/01/rollout-2025-01-01T00-00-00-22222222-2222-4222-8222-222222222222.jsonl": "7c72930b979fac5aa8c5cad7b15b39f6c102a3bf45166aa5716e447c7ba61f6b",
       "2025/01/01/rollout-2025-01-01T00-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl": "fb9f69308c445f70d8ce1edb3bfb4a02c2a51d5c23ae830a8f1354b35fcf9fce",
       "2026/01/01/rollout-2026-01-01T10-00-00-aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl": "d1e14e86ac892c7c87929b14d5365b944ace2ea4a6242817a5455768b6e4b534",
       "2026/01/07/rollout-2026-01-07T12-00-00-841ab5e1-c64b-4578-ae82-f15620d2a60c.jsonl": "48024d544411d308ea7f29caa092187dd3a354f5ae0e06699cb7929591e4369b",
       "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "1c0e8b5bd1a02c2583cbcab93a3a785c2663f494334adecc295d06d3db05970b",
       "2026/09/01/rollout-2026-09-01T10-00-00-11111111-1111-4111-8111-111111111111.jsonl": "45bdddb07affd32ba53db27feb566797066b6049b73dd030f6f5619832f0aff9",
       "2026/09/01/rollout-2026-09-01T10-00-00-44444444-4444-4444-8444-444444444444.jsonl": "121e613ed2541b7d6e3043e4de326b00303d9ef7a747636cf511c4c3551c8171",
-      "2026/09/01/rollout-2026-09-01T10-00-00-66666666-6666-4666-8666-666666666666.jsonl": "75a4377a88d377d623aa9fa7665d45be499336d0c831d79b27e1704469ee501b",
-      "2026/09/02/rollout-2026-09-02T10-01-00-88888888-8888-4888-8888-888888888888.jsonl": "2bc90cb960c95af420d8d03fd3264f9aab7786e3a5212907de294c6088d9ccbf",
+      "2026/09/01/rollout-2026-09-01T10-00-00-66666666-6666-4666-8666-666666666666.jsonl": "f95ff1baae3a021a053cc6555a256c778a9dbac14b1f416d607b9a189fa690ab",
+      "2026/09/02/rollout-2026-09-02T10-01-00-88888888-8888-4888-8888-888888888888.jsonl": "66397b9f7985d1e650f0e072cc03f95c325875723d9cb9e659b4bd765588cdc4",
       "2026/11/16/rollout-2026-11-16T09-00-00-99999999-9999-4999-8999-999999999999.jsonl": "9dd2a3e8119ca06337011629b977672654fa21bdc6ef8a469971e77243c1f0b9",
       "2026/12/01/rollout-2026-12-01T10-00-00-0198c0de-0000-7000-8000-00000000c0de.jsonl": "49d73e572695f13a06840fb9c4b54d7521d034b0a525f511f39191f404b3d4cc",
-      "2026/12/13/rollout-2026-12-13T10-00-00-0198c0de-0000-7000-8000-000000000225.jsonl": "8184927907c5b9b002916023c0faeb1906288f7518778cdfd058fc20b302e403",
+      "2026/12/13/rollout-2026-12-13T10-00-00-0198c0de-0000-7000-8000-000000000225.jsonl": "eb5b56fc00ed7034bcb448b62adae1c330bd3f41fad78099e8f3debfa3e762e9",
       "experiment/case/.codex-run-v1-fixture/sessions/2026/01/01/rollout-2026-01-01T10-00-00-77777777-7777-4777-8777-777777777777.jsonl": "275b260de063c554d8e1ded9d548b4a091e3e2689f11085c8647a259f42a3ddc",
-      "old/case/.codex-run-v1-corpus/sessions/2026/09/01/rollout-2026-09-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl": "2652f7f6aa67c0f8c3e5c0985b06c291ced921ae96d52aa8a093f4534937d18c"
+      "old/case/.codex-run-v1-corpus/sessions/2026/09/01/rollout-2026-09-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl": "2652f7f6aa67c0f8c3e5c0985b06c291ced921ae96d52aa8a093f4534937d18c",
+      "2026/12/01/rollout-2026-12-01T16-00-00-0198c0de-0000-7000-8000-00000000c0df.jsonl": "b3cb1958c7bd255a4cef56c45d87abb5a4de8674d5185331112510c53b99de9b"
     },
     "codex-cloud": {
       "account-key/thread-a.jsonl.zstd": "393af57990610027320fb64b45985721a13714273757f56ff3d9083fdbfb56ba"
@@ -208,13 +209,13 @@
       "chat.db": "0aefd83443a881af0b7804f55f73a3892ffeaba3c6de39bbfb0ba1550a010970"
     },
     "omo": {
-      "encoded-cwd/session-123.jsonl": "e165367f9ced8a843a10a5a9939566dcd8d9a76fca34b1a3418f162af3d9b9f4"
+      "encoded-cwd/session-123.jsonl": "9e5cab2b3cba9a849a61f4c5205a05fa78edec1e419c2ac2044f7378f6c47d2b"
     },
     "omp": {
-      "encoded-cwd/session-omp.jsonl": "c16d43692f0a94a2e3124975d5d4f4bea235d8939cef5a14cd0cbe70412303ee"
+      "encoded-cwd/session-omp.jsonl": "0e56e40a6c721c6a53c564d15f377af35768568b553ba8757e81658eb1cd4aac"
     },
     "open-interpreter": {
-      "2026/11/05/rollout-2026-11-05T19-12-21-01a1ad20-5c4f-7010-9529-8716a3356361.jsonl": "4bc3293af9579a6c9b6ae05575e49f4aff4df6497e90378cad5b4bdbe6eb6ee8"
+      "2026/11/05/rollout-2026-11-05T19-12-21-01a1ad20-5c4f-7010-9529-8716a3356361.jsonl": "54ab0dc79f642bdc1d88e3ad4ef0ab3ca5a989919ff44b65b8722119d7e8a68a"
     },
     "openclaude": {
       "project/blank_thinking_usage.jsonl": "c003a18e2e9a7e81c437589643362b9d9df0ae688b27ab3339576e2799b46eb2",
@@ -241,8 +242,8 @@
       "086c7ecf6cb746b69fbcb900358d1247": "d47d051566ae5b0bc3e3edea9cf3f72fae2b21905056a653d2e1078654543076"
     },
     "pi": {
-      "encoded-cwd/session-123.jsonl": "fb941dc53cca35caf5b4ad11122ba28af90f5f70dc36fad1cf07786575c87bce",
-      "encoded-cwd/session-cache-warm.jsonl": "e63063801889d6a1c8521c6841f98965ae4e18493460d24c5edad7482307f758",
+      "encoded-cwd/session-123.jsonl": "c243f0184aed4ca40e20bb033288af07c40f1747dc260dc6a95aca08c339981e",
+      "encoded-cwd/session-cache-warm.jsonl": "bfb48818ab7a437f565dbc9e252ddbd8db048538f731946264ab420ecf381f82",
       "encoded-cwd/session-skill.jsonl": "3f408839419310df1d64a367baa9e32e10c69687f7fc15230b63485d97144927"
     },
     "piebald": {
@@ -264,7 +265,7 @@
     },
     "prime-agent": {
       "019c1111-file.jsonl": "455908a7b72fdabbcdc8a25f1e6591bf0badf4165c47acf8a0b3e6a6fafff691",
-      "session.jsonl": "47bc978100dfb7e541742e3da2df6761f017c5e4d61712ca2b76e9a32725ab7f"
+      "session.jsonl": "d2a20f4b8707f8a6edb730cc6b8c4ab84041fc7ccea26c6e4ed26da7fccfb7b0"
     },
     "qclaw": {
       "main/sessions/abc-123.jsonl": "38b8266acaa70febc66beccc7f634f263f6805bfb1eefc1dface44252f4125da"
@@ -288,7 +289,7 @@
       "shelley.db": "480f1eda54f9a9a4e24efcb08e940310f961437fe0a0003283720532b6155e69"
     },
     "stepcode": {
-      "project/2026-09-01T12-00-00-000Z_0199e4c2-1111-2222-3333-444455556666.jsonl": "8ed1823600ff0470c722ad388b83e481380e4a70db2e2eb23ebf81beb44524bd"
+      "project/2026-09-01T12-00-00-000Z_0199e4c2-1111-2222-3333-444455556666.jsonl": "f20b0f6349cfe015aa0a8fe8a943b027b55214437a2171e9b11aa53784171e5d"
     },
     "tau": {
       "project/session.jsonl": "7760982353ca4b327dfcbd9aa7d710e0ec8ced3966aeed1b6682479f0205c432"
@@ -298,7 +299,7 @@
     },
     "traex": {
       "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "5c9a38a8eea6ec5dfe85bfe2730ca1ba4bbf640833d409a79ef66adfaf5fa258",
-      "2026/08/01/rollout-2026-08-01T18-07-04-019fbcca-9fd4-7d20-83dc-0762b2f839b3.jsonl": "9f995915d13647518a2abd9d699ad092e302d488e19d0627ba408ee71302ab67"
+      "2026/08/01/rollout-2026-08-01T18-07-04-019fbcca-9fd4-7d20-83dc-0762b2f839b3.jsonl": "d4039d320276b95459653bed3c314b2cfad378dd600aa96dadcd755368bccbe2"
     },
     "vibe": {
       "session_20260613_123456_abc123def/messages.jsonl": "c0b9d13fc7856e84441a0fdd10b65e1588d7661c480298a11739c7d987134486"

@@ -457,7 +457,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		}
 		b.importedTurn = false
 		b.model = strings.Clone(payload.Get("model").Str)
-		b.modelFromTurn = b.lastTaskEvent == "task_started"
+		b.modelFromTurn = b.lastTaskEvent == "task_started" && b.activeTurnID != "" && payload.Get("turn_id").Str == b.activeTurnID
 		b.reasoningEffort = strings.Clone(payload.Get("effort").Str)
 	case codexTypeResponseItem:
 		if b.suppresses(codexTypeResponseItem, payload) {
@@ -864,6 +864,9 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 	case "task_started", "task_complete", "turn_aborted":
 		b.importedTurn = eventType == "task_started" && strings.HasPrefix(payload.Get("turn_id").Str, "external-import-turn-")
 		b.observeTaskEvent(eventType)
+		if eventType == "task_started" {
+			b.activeTurnID = strings.Clone(payload.Get("turn_id").Str)
+		}
 	case "token_count":
 		b.handleTokenCountEvent(payload)
 	case "item_completed", "patch_apply_end":

@@ -231,22 +231,20 @@ type MetadataPin struct {
 }
 
 type segmentMessage struct {
-	Version           int      `json:"v"`
-	Ordinal           int      `json:"ordinal"`
-	Role              string   `json:"role"`
-	Content           string   `json:"content"`
-	DialogueText      *string  `json:"dialogue_text,omitzero"`
-	DialogueIsContent bool     `json:"dialogue_is_content,omitzero"`
-	DialogueRanges    [][2]int `json:"dialogue_ranges,omitzero"`
-	ThinkingText      string   `json:"thinking_text,omitempty"`
-	Timestamp         string   `json:"timestamp,omitempty"`
-	HasThinking       bool     `json:"has_thinking,omitzero"`
-	HasToolUse        bool     `json:"has_tool_use,omitzero"`
-	ContentLength     int      `json:"content_length,omitzero"`
-	Model             string   `json:"model,omitempty"`
-	ReasoningEffort   string   `json:"reasoning_effort,omitempty"`
-	// ModelSource requires segment v7.
-	ModelSource       string            `json:"model_source,omitempty"`
+	Version           int               `json:"v"`
+	Ordinal           int               `json:"ordinal"`
+	Role              string            `json:"role"`
+	Content           string            `json:"content"`
+	DialogueText      *string           `json:"dialogue_text,omitzero"`
+	DialogueIsContent bool              `json:"dialogue_is_content,omitzero"`
+	DialogueRanges    [][2]int          `json:"dialogue_ranges,omitzero"`
+	ThinkingText      string            `json:"thinking_text,omitempty"`
+	Timestamp         string            `json:"timestamp,omitempty"`
+	HasThinking       bool              `json:"has_thinking,omitzero"`
+	HasToolUse        bool              `json:"has_tool_use,omitzero"`
+	ContentLength     int               `json:"content_length,omitzero"`
+	Model             string            `json:"model,omitempty"`
+	ReasoningEffort   string            `json:"reasoning_effort,omitempty"`
 	ProviderID        string            `json:"provider_id,omitempty"`
 	TokenUsage        jsontext.Value    `json:"token_usage,omitempty"`
 	ContextTokens     int               `json:"context_tokens,omitzero"`
@@ -264,6 +262,9 @@ type segmentMessage struct {
 	SourceParentUUID  string            `json:"source_parent_uuid,omitempty"`
 	IsSidechain       bool              `json:"is_sidechain,omitzero"`
 	IsCompactBoundary bool              `json:"is_compact_boundary,omitzero"`
+
+	// ModelSource requires segment v7.
+	ModelSource string `json:"model_source,omitempty"`
 }
 
 type segmentToolCall struct {
