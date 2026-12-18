@@ -634,7 +634,7 @@ func (s openClawSourceSet) FindSource(
 func (s openClawSourceSet) findSQLiteMember(
 	ctx context.Context, rawID string,
 ) (SourceRef, bool, error) {
-	var firstErr error
+	var lookupErr error
 	for _, root := range s.sqlite.roots {
 		if err := ctx.Err(); err != nil {
 			return SourceRef{}, false, err
@@ -646,9 +646,7 @@ func (s openClawSourceSet) findSQLiteMember(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return SourceRef{}, false, ctxErr
 			}
-			if firstErr == nil {
-				firstErr = err
-			}
+			lookupErr = errors.Join(lookupErr, err)
 			continue
 		}
 		if found {
@@ -658,7 +656,7 @@ func (s openClawSourceSet) findSQLiteMember(
 	if err := ctx.Err(); err != nil {
 		return SourceRef{}, false, err
 	}
-	return SourceRef{}, false, firstErr
+	return SourceRef{}, false, lookupErr
 }
 
 func (s openClawSourceSet) Fingerprint(

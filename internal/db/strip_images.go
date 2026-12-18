@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
@@ -45,7 +46,7 @@ type stripImageSession struct {
 func (db *DB) PreviewStripToolImages(
 	ctx context.Context, filter StripImagesFilter,
 ) (StripImagesReport, error) {
-	return db.scanToolImages(ctx, filter, countStrippable, nil)
+	return db.scanToolImages(ctx, filter, countStrippable, true, nil)
 }
 
 // StripToolImages transforms selected sessions one at a time. The caller owns
@@ -56,7 +57,7 @@ func (db *DB) StripToolImages(
 	if err := db.requireWritable(); err != nil {
 		return StripImagesReport{}, err
 	}
-	return db.scanToolImages(ctx, filter, countStrippable, func(
+	report, err := db.scanToolImages(ctx, filter, countStrippable, true, func(
 		ctx context.Context, session stripImageSession,
 	) (bool, error) {
 		changed, err := db.stripStoredToolResultRows(ctx, session.id)
@@ -67,6 +68,12 @@ func (db *DB) StripToolImages(
 		}
 		return changed, nil
 	})
+	if err != nil {
+		return report, err
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	return report, db.removeUnreferencedAssets(ctx)
 }
 
 // StripToolImagesForSessions projects only the supplied copied sessions during
@@ -76,7 +83,7 @@ func (db *DB) StripToolImagesForSessions(ctx context.Context, sessionIDs []strin
 		return err
 	}
 	for _, id := range sessionIDs {
-		stats, err := db.toolImageStats(ctx, id, countStrippable)
+		stats, err := db.toolImageStats(ctx, id, countStrippable, true)
 		if err != nil {
 			return err
 		}
@@ -102,7 +109,7 @@ func (db *DB) stripStoredToolResultRows(
 	return db.rewriteStoredToolResultRows(ctx, sessionID, func(content string) (string, error) {
 		projected, _ := StripToolResultImages(content)
 		return projected, nil
-	})
+	}, true)
 }
 
 func soleProjectedToolResultContent(contents []string) (string, bool) {
@@ -124,7 +131,7 @@ func soleProjectedToolResultContent(contents []string) (string, bool) {
 // coordinates and metadata. The projection is called once per stored content
 // string; a projection error closes the open Rows and aborts the transaction.
 func (db *DB) rewriteStoredToolResultRows(
-	ctx context.Context, sessionID string, project storedToolResultProjection,
+	ctx context.Context, sessionID string, project storedToolResultProjection, stripPrompts bool,
 ) (bool, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -271,7 +278,42 @@ func (db *DB) rewriteStoredToolResultRows(
 		}
 	}
 
-	if len(calls) == 0 && len(events) == 0 {
+	type promptUpdate struct {
+		id      int64
+		message Message
+	}
+	prompts := make([]promptUpdate, 0)
+	if stripPrompts {
+		err := func() error {
+			rows, err := tx.QueryContext(ctx, `SELECT id, content, dialogue_text FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var update promptUpdate
+				update.message.Role = "user"
+				if err := rows.Scan(&update.id, &update.message.Content, &update.message.DialogueText); err != nil {
+					return err
+				}
+				projected, _ := stripUserMessageImage(update.message)
+				if projected.Content != update.message.Content || projected.DialogueText != update.message.DialogueText {
+					update.message = projected
+					prompts = append(prompts, update)
+				}
+			}
+			return rows.Err()
+		}()
+		if err != nil {
+			return false, err
+		}
+	}
+	for _, update := range prompts {
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = ?, content_length = ?, dialogue_text = ? WHERE id = ?`, update.message.Content, update.message.ContentLength, update.message.DialogueText, update.id); err != nil {
+			return false, err
+		}
+	}
+	if len(calls) == 0 && len(events) == 0 && len(prompts) == 0 {
 		return false, nil
 	}
 	for _, update := range calls {
@@ -293,6 +335,17 @@ func (db *DB) rewriteStoredToolResultRows(
 	for _, update := range events {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tool_call_occurrence_agent_state WHERE session_id=? AND message_ordinal=? AND call_index=?`, sessionID, update.key.messageOrdinal, update.key.callIndex); err != nil {
 			return false, fmt.Errorf("invalidating tool result coordinates: %w", err)
+		}
+	}
+	if len(prompts) > 0 {
+		active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+		if err != nil {
+			return false, err
+		}
+		if active {
+			if err := refreshConversationMessagesFromArchiveTx(ctx, tx, "session_id = ?", sessionID); err != nil {
+				return false, err
+			}
 		}
 	}
 	if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
@@ -350,9 +403,10 @@ func (db *DB) scanToolImages(
 	ctx context.Context,
 	filter StripImagesFilter,
 	count func(string) ToolImageStats,
+	prompts bool,
 	apply func(context.Context, stripImageSession) (bool, error),
 ) (StripImagesReport, error) {
-	sessions, err := db.stripImageSessions(ctx, filter)
+	sessions, err := db.stripImageSessions(ctx, filter, prompts)
 	if err != nil {
 		return StripImagesReport{}, err
 	}
@@ -364,7 +418,7 @@ func (db *DB) scanToolImages(
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		stats, err := db.toolImageStats(ctx, session.id, count)
+		stats, err := db.toolImageStats(ctx, session.id, count, prompts)
 		if err != nil {
 			return report, err
 		}
@@ -407,7 +461,7 @@ func (db *DB) scanToolImages(
 }
 
 func (db *DB) stripImageSessions(
-	ctx context.Context, filter StripImagesFilter,
+	ctx context.Context, filter StripImagesFilter, prompts bool,
 ) ([]stripImageSession, error) {
 	if filter.Before != "" {
 		if _, err := time.Parse("2006-01-02", filter.Before); err != nil {
@@ -425,6 +479,9 @@ func (db *DB) stripImageSessions(
 		WHERE ev.session_id = s.id
 		  AND ev.content IS NOT NULL
 		  AND ev.content <> ''))`
+	if prompts {
+		where = "(" + where + " OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user' AND (m.content LIKE '![image](asset://%' OR m.content LIKE '![image](data:image/%' OR m.content LIKE '[image unavailable]%' OR m.dialogue_text LIKE '![image](asset://%' OR m.dialogue_text LIKE '![image](data:image/%' OR m.dialogue_text LIKE '[image unavailable]%')))"
+	}
 	args := []any{}
 	if filter.Project != "" {
 		where += ` AND s.project LIKE ? ESCAPE '\'`
@@ -455,7 +512,7 @@ func (db *DB) stripImageSessions(
 }
 
 func (db *DB) toolImageStats(
-	ctx context.Context, sessionID string, count func(string) ToolImageStats,
+	ctx context.Context, sessionID string, count func(string) ToolImageStats, prompts bool,
 ) (ToolImageStats, error) {
 	var stats ToolImageStats
 	rows, err := db.getReader().QueryContext(ctx, `
@@ -483,6 +540,29 @@ func (db *DB) toolImageStats(
 	if err := rows.Err(); err != nil {
 		return ToolImageStats{}, fmt.Errorf("iterating tool result bytes: %w", err)
 	}
+	if prompts {
+		rows, err := db.getReader().QueryContext(ctx, `SELECT content, dialogue_text FROM messages WHERE session_id = ? AND role = 'user'`, sessionID)
+		if err != nil {
+			return ToolImageStats{}, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var content string
+			var dialogue *string
+			if err := rows.Scan(&content, &dialogue); err != nil {
+				return ToolImageStats{}, err
+			}
+			_, count := parser.StripUserImageLines(content)
+			if count == 0 && dialogue != nil {
+				content = *dialogue
+				_, count = parser.StripUserImageLines(content)
+			}
+			stats.Payloads += int64(count)
+		}
+		if err := rows.Err(); err != nil {
+			return ToolImageStats{}, err
+		}
+	}
 	return stats, nil
 }
 
@@ -493,14 +573,15 @@ func countStrippable(content string) ToolImageStats {
 
 // ProjectToolImagesForSessions rewrites copied sessions before replacement publication.
 func (db *DB) ProjectToolImagesForSessions(ctx context.Context, sessionIDs []string) error {
+	if db.ToolResultImages() == config.ToolResultImagesDrop {
+		return db.StripToolImagesForSessions(ctx, sessionIDs)
+	}
 	if db.ArchiveContent().OmitsToolContent() {
 		return nil
 	}
 	switch db.ToolResultImages() {
-	case config.ToolResultImagesKeep:
+	case config.ToolResultImagesKeep, config.ToolResultImagesDrop:
 		return nil
-	case config.ToolResultImagesDrop:
-		return db.StripToolImagesForSessions(ctx, sessionIDs)
 	case config.ToolResultImagesOffload:
 		if err := db.requireWritable(); err != nil {
 			return err
@@ -508,7 +589,7 @@ func (db *DB) ProjectToolImagesForSessions(ctx context.Context, sessionIDs []str
 		for _, id := range sessionIDs {
 			if _, err := db.rewriteStoredToolResultRows(ctx, id, func(content string) (string, error) {
 				return ProjectToolResultImageContent(content, db.ToolResultImages(), db.AssetsDir()), nil
-			}); err != nil {
+			}, false); err != nil {
 				return err
 			}
 		}

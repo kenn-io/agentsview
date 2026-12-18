@@ -10,6 +10,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLaunchResumeDarwinMissingWorkspace(t *testing.T) {
+	workspace := "/__agentsview_test_missing__/work"
+	proc := launchResumeDarwin(t.Context(), Opener{ID: "terminal"}, "antigravity-cli", "agy --conversation abc", workspace)
+	require.NotNil(t, proc)
+	assert.Contains(t, proc.Args[2], workspace)
+}
+
+func TestLaunchResumeDarwinCursorMissingWorkspace(t *testing.T) {
+	workspace := "/__agentsview_test_missing__/work"
+	proc := launchResumeDarwin(t.Context(), Opener{ID: "terminal"}, "cursor", "cursor agent --resume abc", workspace)
+	require.NotNil(t, proc)
+	assert.Contains(t, proc.Args[2], "cursor agent --resume abc")
+	assert.NotContains(t, proc.Args[2], workspace)
+}
+
 func TestLaunchResumeDarwinGhosttyDirectCli(t *testing.T) {
 	cwd := t.TempDir()
 	proc := launchResumeDarwin(t.Context(),
@@ -19,7 +34,7 @@ func TestLaunchResumeDarwinGhosttyDirectCli(t *testing.T) {
 			Kind: "terminal",
 			Bin:  "/usr/local/bin/ghostty",
 		},
-		"cursor agent --resume chat-1",
+		"cursor", "cursor agent --resume chat-1",
 		cwd,
 	)
 	require.NotNil(t, proc, "launchResumeDarwin returned nil")
@@ -39,7 +54,7 @@ func TestLaunchResumeDarwinGhosttyAppBundle(t *testing.T) {
 			Kind: "terminal",
 			Bin:  "/Applications/Ghostty.app",
 		},
-		"cursor agent --resume chat-1",
+		"cursor", "cursor agent --resume chat-1",
 		cwd,
 	)
 	require.NotNil(t, proc, "launchResumeDarwin returned nil")
@@ -61,7 +76,7 @@ func TestLaunchResumeDarwinGhosttyNoCwd(t *testing.T) {
 			Kind: "terminal",
 			Bin:  "/usr/local/bin/ghostty",
 		},
-		"cursor agent --resume chat-1",
+		"cursor", "cursor agent --resume chat-1",
 		"",
 	)
 	require.NotNil(t, proc, "launchResumeDarwin returned nil")

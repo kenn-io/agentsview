@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/search/rrf"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -65,10 +66,14 @@ type conceptMember struct {
 
 // searchContentConcepts runs one semantic search per concept and keeps the
 // sessions every concept found, even when different messages carry the
-// evidence. Results rank by the mean of each concept's best score; the legs
-// share one vector generation, so their scores are comparable. truncated
-// reports that a full candidate window, the candidate fetch cap, or the
-// limit may have hidden sessions.
+// evidence. Results rank by the mean of each concept's best score. The legs
+// run concurrently and each pins the active vector generation during its own
+// preparation, so they usually share one generation and their scores are
+// comparable. If a generation switch lands between two legs' preparation, this
+// request mixes scores from two generations and its ranking may be skewed;
+// requests that start after the switch pin the new generation on every leg.
+// truncated reports that a full candidate window, the candidate fetch cap, or
+// the limit may have hidden sessions.
 func (b *directBackend) searchContentConcepts(
 	ctx context.Context, f db.ContentSearchFilter, concepts []string,
 ) (page db.ContentSearchPage, truncated bool, err error) {
@@ -79,23 +84,32 @@ func (b *directBackend) searchContentConcepts(
 	candidateLimit := min(limit*5, maxConceptCandidates)
 	best := make([][]db.ContentMatch, len(concepts))
 	legs := make([]rrf.GroupLeg[string, conceptMember], len(concepts))
+	pages := make([]db.ContentSearchPage, len(concepts))
+	candidates := make([]db.VectorCandidates, len(concepts))
+	group, groupCtx := errgroup.WithContext(ctx)
 	for i, concept := range concepts {
-		legFilter := f
-		legFilter.Pattern = concept
-		legFilter.Limit = candidateLimit
-		legFilter.Cursor = 0
-		legFilter.Candidates = &db.VectorCandidates{}
-		legPage, err := b.db.SearchContent(ctx, legFilter)
-		if err != nil {
-			return db.ContentSearchPage{}, false, err
-		}
+		group.Go(func() error {
+			legFilter := f
+			legFilter.Pattern = concept
+			legFilter.Limit = candidateLimit
+			legFilter.Cursor = 0
+			legFilter.Candidates = &candidates[i]
+			var err error
+			pages[i], err = b.db.SearchContent(groupCtx, legFilter)
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return db.ContentSearchPage{}, false, err
+	}
+	for i := range concepts {
 		// A short leg is complete only when its search ran out of vector
 		// candidates; one stopped by the fetch cap may have missed sessions.
-		if len(legPage.Matches) >= candidateLimit || legPage.NextCursor > 0 ||
-			!legFilter.Candidates.Exhausted {
+		if len(pages[i].Matches) >= candidateLimit || pages[i].NextCursor > 0 ||
+			!candidates[i].Exhausted {
 			truncated = true
 		}
-		best[i] = bestMatchPerSession(legPage.Matches)
+		best[i] = bestMatchPerSession(pages[i].Matches)
 		groups := make([]rrf.Group[string, conceptMember], len(best[i]))
 		for j, match := range best[i] {
 			groups[j] = rrf.Group[string, conceptMember]{

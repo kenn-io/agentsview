@@ -43,6 +43,11 @@ func validateProviderOutcome(
 			return err
 		}
 	}
+	for _, sessionID := range outcome.EmptyPlaceholderSessionIDs {
+		if err := validateProviderSessionID(def, sessionID, "empty placeholder session id"); err != nil {
+			return err
+		}
+	}
 	for _, sourceErr := range outcome.SourceErrors {
 		if err := validateProviderSessionID(def, sourceErr.SessionID, "diagnostic session id"); err != nil {
 			return err
@@ -80,7 +85,7 @@ type providerResultAdmission struct {
 	codexIdentities bool
 
 	kept []parser.ParseResult
-	// emitted holds only Session.ID and Session.File.Path of every admitted result.
+	// emitted holds Session.ID, IsTruncated, and Session.File.Path of every admitted result.
 	emitted                []parser.ParseResult
 	retries                []retryCause
 	firstHash              string
@@ -106,8 +111,9 @@ func (a *providerResultAdmission) admit(r parser.ParseResultOutcome) error {
 		a.firstHash = r.Result.Session.File.Hash
 	}
 	a.emitted = append(a.emitted, parser.ParseResult{Session: parser.ParsedSession{
-		ID:   r.Result.Session.ID,
-		File: parser.FileInfo{Path: r.Result.Session.File.Path},
+		ID:          r.Result.Session.ID,
+		IsTruncated: r.Result.Session.IsTruncated,
+		File:        parser.FileInfo{Path: r.Result.Session.File.Path},
 	}})
 	if r.DataVersion == parser.DataVersionNeedsRetry {
 		a.retries = append(a.retries, retryCause{

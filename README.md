@@ -4,19 +4,24 @@ Browse, search, and track costs across your AI coding agents. Your session
 archive stays on your machine unless you choose a feature that shares it.
 
 This README and the [documentation](https://agentsview.io/docs/) follow `main`.
-The latest release is **v0.50.0**. Check the
+The latest release is **v0.52.0**. Check the
 [changelog](https://agentsview.io/docs/changelog/) for what it includes.
 
-Version 0.50 adds
-[scan folder and sync timing controls in Settings](https://agentsview.io/docs/usage/#settings),
-[moving tool-result images to files and compacting the archive from Settings](https://agentsview.io/docs/data/#storage-maintenance),
-CodeBuddy 5.x support,
-[worktree mapping rules](https://agentsview.io/docs/data/#rules) that group
-every worktree under its repository, one-click
-[Friction Log](https://agentsview.io/docs/quality/#friction-log) activation,
-commit-to-session links from full `Agent-Session` trailers with
-[`agentsview why --origin`](https://agentsview.io/docs/commands/#agentsview-why),
-remote-host sync failures in the status bar, and faster startup and search.
+Version 0.52 adds
+Git branch filtering and grouping across sessions,
+[Activity](https://agentsview.io/docs/activity/), and
+[Usage](https://agentsview.io/docs/token-usage/#usage-dashboard),
+Granite 30M as the built-in
+[semantic search](https://agentsview.io/docs/semantic-search/) model,
+[daemon-managed hosted raw capture and upload](https://agentsview.io/docs/hosted-raw-sync/#laptop-raw-watch-daemon),
+[saved default remote hub routing](https://agentsview.io/docs/configuration/#default-remote-reads),
+Codex and retained-archive
+[`agentsview session materialize`](https://agentsview.io/docs/commands/#agentsview-session),
+in-app setup for [Recall extraction](https://agentsview.io/docs/recall/#turn-on-extraction-in-settings)
+and [Chrome Sync](https://agentsview.io/docs/chat-import/),
+Usage hidden-spend callouts, model filtering on session lists, selective
+[`--fields` and `--start-folder` session exports](https://agentsview.io/docs/session-export/),
+and major search and sidebar speedups.
 
 <p align="center">
   <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">
@@ -55,6 +60,12 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   -e CLAUDE_PROJECTS_DIR=/agents/claude \
   -e FORGE_DIR=/agents/forge \
   ghcr.io/kenn-io/agentsview:latest
+```
+
+Or install the CLI from [PyPI](https://pypi.org/project/agentsview/):
+
+```bash
+uv tool install agentsview   # or: pip install agentsview
 ```
 
 ## Quick Start
@@ -268,11 +279,11 @@ cache economics, tool/model/agent mix, and a temporal hourly breakdown. The
 `--format json` output follows a versioned v1 schema (`schema_version: 1`)
 suitable for downstream consumers.
 
-By default, `stats` only reads the local SQLite archive. Git-derived outcome
-metrics are opt-in because they can be slow or brittle on large/missing repos:
-use `--include-git-outcomes` for commits/LOC/files changed, and
-`--include-github-outcomes` for GitHub PR counts via `gh` (this also enables git
-outcomes).
+`stats` reads the configured default remote, or the local SQLite archive when no
+remote is configured. Git-derived outcome metrics are opt-in because they can be
+slow or brittle on large/missing repos: use `--include-git-outcomes` for
+commits/LOC/files changed, and `--include-github-outcomes` for GitHub PR counts
+via `gh` (this also enables git outcomes).
 
 ```bash
 # Human-readable summary over the last 28 days
@@ -327,7 +338,7 @@ agentsview report stats --include-git-outcomes
   knowledge and jump from entries to their supporting transcript evidence
 - **Conversation memory** -- Claude Code and Codex setup lets agents search past
   decisions and cite source messages; see
-  [MCP memory setup](https://agentsview.io/docs/mcp/#focused-memory-profile)
+  [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route)
 - **Eight interface languages** -- Azerbaijani, English, French, Japanese,
   Korean, Spanish, Simplified Chinese, and Traditional Chinese
 - **Live updates** via SSE as active sessions receive new messages
@@ -366,11 +377,12 @@ local Amp thread JSON files.
 | DeepSeek Harness      | `~/.dsh/sessions/` (or `$DSH_HOME/sessions/`)                                                                                                                                                                                                        |
 | Factory Droid         | `~/.factory/sessions/`                                                                                                                                                                                                                               |
 | Forge                 | `~/.forge/`                                                                                                                                                                                                                                          |
+| Freebuff Desktop      | `~/.config/freebuff-desktop/projects/<project>/desktop-v2.db` (one SQLite store per project)                                                                                                                                                         |
 | Gemini CLI            | `~/.gemini/`                                                                                                                                                                                                                                         |
 | Goose                 | `~/.local/share/goose/sessions/` (macOS and Linux), `%APPDATA%\\Block\\goose\\data\\sessions\\` (Windows)                                                                                                                                            |
 | Crush                 | `~/.local/share/crush/projects.json` registry pointing at per-project `~/<project>/.crush/crush.db` stores (macOS and Linux), `%LOCALAPPDATA%\\crush\\projects.json` (Windows)                                                                       |
 | gptme                 | `~/.local/share/gptme/logs/`                                                                                                                                                                                                                         |
-| Grok                  | `~/.grok/sessions/`                                                                                                                                                                                                                                  |
+| Grok                  | `~/.grok/agent-host/sessions/`, `~/.grok/sessions/`                                                                                                                                                                                                  |
 | Hermes Agent          | `~/.hermes/sessions/` (macOS and Linux), `~/AppData/Local/hermes/sessions/` (Windows)                                                                                                                                                                |
 | iFlow                 | `~/.iflow/projects/`                                                                                                                                                                                                                                 |
 | Junie                 | `~/.junie/sessions/` (CLI `SessionStore`; IDE-only conversations are not exposed by current JetBrains artifacts)                                                                                                                                     |
@@ -420,14 +432,10 @@ local Amp thread JSON files.
 | Zed                   | `~/Library/Application Support/Zed/` (macOS)                                                                                                                                                                                                         |
 | Zencoder              | `~/.zencoder/sessions/`                                                                                                                                                                                                                              |
 
-Grok sessions are read from `summary.json` (title, timestamps, project),
-optional `signals.json` (token counters), and `chat_history.jsonl` when present
-for the full transcript (user turns, assistant replies, thinking, and tool
-calls). Grok trims `chat_history.jsonl` each time it compacts a session, so
-AgentsView rebuilds the turns before each compaction from `updates.jsonl` and
-marks each compaction in the transcript. If `chat_history.jsonl` is missing,
-AgentsView falls back to summary-only mode. Set `GROK_DIR` or `agents.grok.dirs`
-to override the default directory.
+AgentsView imports Grok CLI 2.x transcripts and usage alongside legacy 1.x
+sessions. Keep both directories configured to import usage from before a
+migration. Set `GROK_HOME` to relocate both defaults, or `GROK_DIR` /
+`agents.grok.dirs` to select session directories.
 
 Goose sessions are read from its shared SQLite `sessions.db`, including
 transcript content, thinking, tool calls and results, session relationships,
@@ -443,6 +451,13 @@ not available. The project registry lives at
 `%LOCALAPPDATA%\crush\projects.json` (Windows). Set `CRUSH_DIR` or
 `agents.crush.dirs` to one or more Crush data directories, `.crush` directories,
 or `crush.db` files.
+
+Freebuff Desktop sessions are read from each project's SQLite `desktop-v2.db`,
+including transcript content, thinking, tool calls, and per-turn token counters.
+Tool results are retained only for each thread's recent window, so older tool
+calls can appear without output. Set `FREEBUFF_DESKTOP_DIR` or
+`agents.freebuff-desktop.dirs` to the projects directory, one project directory,
+or a `desktop-v2.db` file.
 
 Cline support covers the CLI, not the VS Code extension. Augure Code is tracked
 separately from Codex and resumes through the Augure CLI; its proprietary models
@@ -764,17 +779,20 @@ ______________________________________________________________________
 
 ## Development
 
-Requires Go 1.27.4+ (CGO), Node.js 24.22.1+.
+Building requires Go 1.27.5+ (CGO) and Bun 1.4.5. Frontend unit and
+end-to-end tests also require Node.js (26.12.1 in CI).
 
 ```bash
 make dev            # Go server (dev mode)
 make frontend-dev   # Vite+ dev server (run alongside make dev)
 make build          # build binary with embedded frontend
+make build-go       # build Go binary without rebuilding frontend
 make install        # install to ~/.local/bin
 ```
 
 ```bash
 make test           # Go tests (CGO_ENABLED=1 -tags "fts5")
+make test-frontend  # Vitest through Vite+ on Node.js
 make bench-backends # compare SQLite and PostgreSQL store reads
 make lint           # golangci-lint + NilAway
 make nilaway        # NilAway through custom golangci-lint

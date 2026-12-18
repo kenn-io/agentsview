@@ -484,6 +484,52 @@ func TestLocalSourceReportingMachineOwnership(t *testing.T) {
 	}
 }
 
+func TestLocalSourceNestedRootOwnership(t *testing.T) {
+	// A project folder configured as its own root for another machine stays
+	// that machine's, even inside a root this machine owns, matching
+	// ingestion; the parent's other files stay reachable.
+	const (
+		foreignID = "11111111-1111-4111-8111-111111111111"
+		ownID     = "22222222-2222-4222-8222-222222222222"
+	)
+	root := t.TempDir()
+	nested := filepath.Join(root, "foreign-project")
+	cfg := config.Config{
+		InstallationID:   "0123456789abcdef0123456789abcdef",
+		LocalMachineName: "workstation",
+		AgentDirs:        map[parser.AgentType][]string{parser.AgentClaude: {root, nested}},
+		SourceMachines:   map[parser.AgentType]map[string]string{parser.AgentClaude: {root: "machine-a", nested: "machine-b"}},
+	}
+	write := func(name, id string) string {
+		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
+		require.NoError(t, os.WriteFile(name, []byte("{\"type\":\"user\",\"sessionId\":\""+id+"\",\"message\":{\"content\":\"fixture\"}}\n"), 0o600))
+		return name
+	}
+	foreign := write(filepath.Join(nested, foreignID+".jsonl"), foreignID)
+	own := write(filepath.Join(root, "own-project", ownID+".jsonl"), ownID)
+	stale := filepath.Join(root, "own-project", "gone.jsonl")
+	for _, tc := range []struct{ name, machine, id, stored, want string }{
+		{name: "stored path under foreign nested root", machine: "machine-a", id: foreignID, stored: foreign},
+		{name: "discovered under foreign nested root", machine: "machine-a", id: foreignID, stored: stale},
+		{name: "stored path under parent", machine: "machine-a", id: ownID, stored: own, want: own},
+		{name: "discovered under parent", machine: "machine-a", id: ownID, stored: stale, want: own},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "project")
+			stored := tc.stored
+			s := &db.Session{ID: tc.id, Agent: "claude", Machine: tc.machine, FilePath: &stored}
+			res, err := Materialize(t.Context(), cfg, s, t.TempDir())
+			if tc.want == "" {
+				require.ErrorContains(t, err, "native resume requires the original transcript")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, res.Source)
+		})
+	}
+}
+
 func TestMaterializeParentSource(t *testing.T) {
 	const selected = "12345678-1234-1234-1234-123456789abc"
 	const parent = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -559,6 +605,72 @@ func TestMaterializeLinkedClaudeSources(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMaterializeClaudeProjectLinkedAcrossMachineRoots(t *testing.T) {
+	// Ingestion attributes a file to the longest labeled root containing its
+	// path as discovered, without resolving symlinks, so a project linked
+	// into another machine's root stays this root's session.
+	const id = "12345678-1234-1234-1234-123456789abc"
+	rootA, rootB := t.TempDir(), t.TempDir()
+	target := filepath.Join(rootB, "target-project")
+	require.NoError(t, os.MkdirAll(target, 0o700))
+	project := filepath.Join(rootA, "project")
+	if err := os.Symlink(target, project); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	original := `{"type":"user","sessionId":"` + id + `","message":{"role":"user","content":"linked across roots"}}` + "\n"
+	linked := filepath.Join(project, id+".jsonl")
+	require.NoError(t, os.WriteFile(linked, []byte(original), 0o600))
+	cfg := config.Config{
+		InstallationID:   "local",
+		LocalMachineName: "laptop",
+		AgentDirs:        map[parser.AgentType][]string{parser.AgentClaude: {rootA, rootB}},
+		SourceMachines:   map[parser.AgentType]map[string]string{parser.AgentClaude: {rootA: "machine-a", rootB: "machine-b"}},
+	}
+	for _, tc := range []struct{ name, machine, stored, want string }{
+		{name: "archived link path", machine: "machine-a", stored: linked, want: linked},
+		{name: "discovered link path", machine: "machine-a", stored: filepath.Join(rootA, "gone", id+".jsonl"), want: linked},
+		{name: "target root owner", machine: "machine-b", stored: filepath.Join(target, id+".jsonl"), want: filepath.Join(target, id+".jsonl")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", home)
+			t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "fixture")
+			stored := tc.stored
+			session := &db.Session{ID: id, Agent: "claude", Machine: tc.machine, FilePath: &stored}
+			result, err := Materialize(t.Context(), cfg, session, t.TempDir())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Source)
+			got, err := os.ReadFile(filepath.Join(home, "projects", "fixture", id+".jsonl"))
+			require.NoError(t, err)
+			assert.Equal(t, original, string(got))
+		})
+	}
+}
+
+func TestMaterializeClaudeStoredPathHoldsAnotherSession(t *testing.T) {
+	// An archived path naming another session's transcript falls back to
+	// discovering this session's own transcript.
+	const (
+		id    = "12345678-1234-1234-1234-123456789abc"
+		other = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	)
+	root, home := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "fixture")
+	write := func(name, sessionID string) string {
+		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
+		require.NoError(t, os.WriteFile(name, []byte(`{"type":"user","sessionId":"`+sessionID+`","message":{"content":"fixture"}}`+"\n"), 0o600))
+		return name
+	}
+	stored := write(filepath.Join(root, "old-project", other+".jsonl"), other)
+	own := write(filepath.Join(root, "new-project", id+".jsonl"), id)
+	cfg := config.Config{InstallationID: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+	session := &db.Session{ID: id, Agent: "claude", Machine: "local", FilePath: &stored}
+	result, err := Materialize(t.Context(), cfg, session, t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, own, result.Source)
 }
 
 func TestReadFileBudgetAndInvalidCompanionPath(t *testing.T) {

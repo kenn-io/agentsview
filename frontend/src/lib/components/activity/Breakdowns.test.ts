@@ -74,6 +74,7 @@ function makeReport(): Report {
     ],
     by_model: [],
     by_agent: [],
+    by_branch: [],
     by_session: [],
     sessions_total: 0,
     projects: {},
@@ -382,5 +383,35 @@ describe("Breakdowns", () => {
     expect(navigate).not.toHaveBeenCalled();
     unmount(component);
     navigate.mockRestore();
+  });
+
+  it("renders only the Project, Model, and Agent breakdown panels", async () => {
+    const report = makeReport();
+    report.by_branch = [
+      {
+        project_key: "pl1:sha256:alpha",
+        project: "alpha",
+        branch: "main",
+        agent_minutes: 12,
+        cost: testMoney(1),
+        interactive_agent_minutes: 12,
+        subagent_agent_minutes: 0,
+        automated_agent_minutes: 0,
+        interactive_cost: testMoney(1),
+        subagent_cost: testMoney(0),
+        automated_cost: testMoney(0),
+      },
+    ];
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    const component = mount(Breakdowns, { target, props: { report } });
+    await tick();
+
+    const titles = Array.from(target.querySelectorAll(".breakdown-panel .panel-title")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(titles).toEqual(["Project", "Model", "Agent"]);
+    unmount(component);
+    target.remove();
   });
 });

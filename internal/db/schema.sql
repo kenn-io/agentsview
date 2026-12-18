@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- those read-side stores, and any copy that drops it degrades to
     -- the conservative NULL verdict (full parse re-derives it).
     claude_linear_parse INTEGER,
+    -- SQLite-only split of a migrated Grok summary's turn count.
+    grok_legacy_turns INTEGER NOT NULL DEFAULT 0,
     file_inode  INTEGER,
     file_device INTEGER,
     file_hash   TEXT,
@@ -82,6 +84,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     pr_links TEXT NOT NULL DEFAULT '',
     structured_pr_links TEXT NOT NULL DEFAULT '',
     source_session_id TEXT NOT NULL DEFAULT '',
+    forked_from_session_id TEXT NOT NULL DEFAULT '',
     source_version TEXT NOT NULL DEFAULT '',
     group_key TEXT NOT NULL DEFAULT '',
     transcript_fidelity TEXT NOT NULL DEFAULT '',
@@ -260,6 +263,8 @@ END;
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_sessions_ended
     ON sessions(ended_at DESC, id);
+CREATE INDEX IF NOT EXISTS idx_sessions_search_recency
+    ON sessions(julianday(COALESCE(ended_at, started_at)) DESC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_sessions_project
     ON sessions(project);
 CREATE INDEX IF NOT EXISTS idx_sessions_machine
@@ -831,6 +836,17 @@ CREATE TABLE IF NOT EXISTS session_labels (
     PRIMARY KEY (session_id, label)
 );
 
+-- Keep number untyped so JSON text and numeric values compare as before.
+CREATE TABLE IF NOT EXISTS session_pr_links (
+    session_id TEXT NOT NULL,
+    host,
+    repository,
+    number
+);
+CREATE INDEX IF NOT EXISTS idx_session_pr_links_session ON session_pr_links(session_id);
+CREATE INDEX IF NOT EXISTS idx_session_pr_links_repo_number_host ON session_pr_links(repository, number, host);
+CREATE INDEX IF NOT EXISTS idx_session_pr_links_number ON session_pr_links(number);
+
 -- Launcher-supplied parent links. Linking passes recompute them from current
 -- evidence: a link is the session's parent only while the transcript gives
 -- none, no tool-call spawn edge claims the session, and the link's chain
@@ -854,6 +870,32 @@ CREATE TABLE IF NOT EXISTS excluded_sessions (
     file_path  TEXT,
     include_codex_pages INTEGER NOT NULL DEFAULT 0
 );
+-- Local Codex diagnostics can arrive before their rollout. They survive
+-- transcript replacement and source log retention, but not permanent deletion.
+CREATE TABLE IF NOT EXISTS codex_retry_events (
+    session_id  TEXT NOT NULL,
+    event_key   TEXT NOT NULL,
+    turn_id     TEXT NOT NULL,
+    event_at_ns INTEGER NOT NULL,
+    retries     INTEGER NOT NULL,
+    max_retries INTEGER NOT NULL,
+    wait_ns     INTEGER NOT NULL,
+    reason      TEXT NOT NULL,
+    PRIMARY KEY (session_id, event_key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_codex_retry_time ON codex_retry_events (event_at_ns DESC);
+CREATE INDEX IF NOT EXISTS idx_codex_retry_session_time ON codex_retry_events (session_id, event_at_ns DESC);
+CREATE TABLE IF NOT EXISTS codex_retry_cursors (
+    source_key TEXT PRIMARY KEY,
+    row_id     INTEGER NOT NULL,
+    ts         INTEGER NOT NULL,
+    ts_nanos   INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS codex_retry_session_excluded AFTER INSERT ON excluded_sessions
+BEGIN
+    DELETE FROM codex_retry_events WHERE session_id = NEW.id;
+END;
+
 -- Skipped files cache: persists skip decisions for files that
 -- produced no session (non-interactive, parse errors) so they
 -- survive process restarts without re-parsing.
@@ -1023,6 +1065,7 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     normalized_remote  TEXT NOT NULL DEFAULT '',
     key_source         TEXT NOT NULL DEFAULT '',
     key                TEXT NOT NULL DEFAULT '',
+    path_exact         INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -1030,6 +1073,16 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence
     ON session_project_identity_snapshots(
         machine, root_path, git_remote, observed_at DESC, session_id
     );
+
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
+    ON session_project_identity_snapshots(
+        machine, root_path, observed_at DESC
+    ) WHERE root_path != '';
+
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
+    ON session_project_identity_snapshots(
+        machine, repository_path, observed_at DESC
+    ) WHERE repository_path != '';
 
 CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_remote
     ON session_project_identity_snapshots(normalized_remote);
@@ -1458,6 +1511,7 @@ CREATE TABLE IF NOT EXISTS friction_findings (
     evidence        TEXT NOT NULL DEFAULT '',
     title           TEXT NOT NULL,
     fingerprint     TEXT NOT NULL,
+    error_group_key TEXT,
     occurred_at     TEXT,
     seq             INTEGER NOT NULL,
     rules_version   TEXT NOT NULL,

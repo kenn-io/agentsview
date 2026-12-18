@@ -10,6 +10,10 @@ on a non-loopback address or put the server behind a proxy, and require a bearer
 token for API access. In current releases, `require_auth` controls bearer-token
 auth.
 
+To use a server as the default for supported CLI reads, configure a
+[default remote read target](/docs/configuration/#default-remote-reads).
+Use `--local` when a supported read should use this workstation instead.
+
 ## Quick setup
 
 For a one-off background server, enable auth in `~/.agentsview/config.toml`:
@@ -162,6 +166,22 @@ Use the normal bearer-authenticated listener. The optional restricted signed
 listener does not permit session ingest; configuring a request-signing key
 does not grant that permission or widen its 4 MiB request limit.
 
+## Reports from a hub
+
+Health, projects, usage daily, activity report, and stats use the saved remote.
+Pass `--server` or `--server-token-file` to choose a target explicitly, or
+`--local` to read the workstation archive. An unreachable hub is an error;
+reports do not fall back to local data. For usage daily and activity,
+`--offline` selects the local archive when a remote is saved and prints a note
+to stderr; an explicit `--server` takes precedence. `--no-sync` has no effect
+on remote reads. `usage statusline` always reads the local archive.
+
+Remote stats require a server that advertises session stats. Remote stats use
+the workstation timezone for reporting buckets when `--timezone` is omitted. On
+both the hub and the local archive, a `YYYY-MM-DD` `--since` or `--until` names
+a UTC day. GitHub outcome enrichment uses the hub's credentials. Export and
+token-use remain local and print a notice to stderr when a remote is configured.
+
 ## HTTP remote sync
 
 A `[[remote_hosts]]` entry syncs a remote machine over either HTTP, described
@@ -242,7 +262,8 @@ stop them.
 Run `agentsview source sync` on the collector to sync local sessions and every
 configured host. To have a running collector daemon sync a host periodically,
 set `interval` on its `[[remote_hosts]]` entry; omit `interval` or set it to
-`0s` for manual sync only. See
+`0s` for manual sync only. A PostgreSQL push watcher that owns the archive also
+collects scheduled hosts at startup and on their intervals. See
 [`agentsview source sync`](/docs/commands/#agentsview-sync) for single-host
 selection and failure behavior.
 
@@ -370,6 +391,8 @@ AgentsView reports that as a failure instead of skipping the host.
 
 - Remotes must run Linux or macOS on amd64 or arm64. Windows remotes are not
   supported.
+- The remote account needs `sh`, `tar`, `gzip`, `mktemp`, `find`, and `uname`
+  on its `PATH`.
 - Release Linux binaries link against glibc. On a remote with an older glibc,
   the check after install fails and the error shows its output.
 - Discovery sees the environment of a non-interactive SSH session. Variables set

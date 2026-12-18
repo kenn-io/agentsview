@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestStatsCanonicalSessionCountPreservesOtherTotals(t *testing.T) {
+func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	stats, err := d.GetStats(ctx, false, false)
@@ -26,8 +26,9 @@ func TestStatsCanonicalSessionCountPreservesOtherTotals(t *testing.T) {
 		{"automated", "project-b", "machine-b", "2026-01-02T00:00:00Z", "", nil, 4, 1, true, nil},
 		{"automated-multi", "project-b", "machine-c", "2026-01-01T00:00:00Z", "", nil, 6, 3, true, nil},
 		{"empty", "excluded", "excluded", "2025-01-01T00:00:00Z", "", nil, 0, 0, false, nil},
-		{"fork", "excluded", "excluded", "2025-01-01T00:00:00Z", "fork", nil, 100, 50, false, nil},
-		{"orphan", "excluded", "excluded", "2025-01-01T00:00:00Z", "subagent", new("missing-parent"), 100, 50, false, nil},
+		{"fork", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "fork", nil, 100, 50, false, nil},
+		{"orphan", "orphan-project", "orphan-machine", "2025-01-01T00:00:00Z", "subagent", new("missing-parent"), 100, 50, false, nil},
+		{"orphan-one-shot", "orphan-one-shot-project", "orphan-one-shot-machine", "2026-01-01T00:00:00Z", "subagent", new("missing-parent"), 3, 1, false, nil},
 		{"parented-child", "excluded", "excluded", "2025-01-01T00:00:00Z", "subagent", new("human"), 100, 50, false, nil},
 		{"continuation", "project-a", "machine-a", "2026-01-05T00:00:00Z", "continuation", new("human"), 2, 2, false, nil},
 		{"deleted", "excluded", "excluded", "2025-01-01T00:00:00Z", "", nil, 100, 50, false, new("2026-02-01T00:00:00Z")},
@@ -45,24 +46,24 @@ func TestStatsCanonicalSessionCountPreservesOtherTotals(t *testing.T) {
 		want               Stats
 	}{
 		{"all", false, false, Stats{
-			SessionCount: 6, MessageCount: 25,
-			ProjectCount: 2, MachineCount: 3,
-			EarliestSession: new("2026-01-01T00:00:00Z"),
+			SessionCount: 7, MessageCount: 228,
+			ProjectCount: 4, MachineCount: 5,
+			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
 		{"exclude one-shot", true, false, Stats{
-			SessionCount: 5, MessageCount: 22,
-			ProjectCount: 2, MachineCount: 3,
-			EarliestSession: new("2026-01-01T00:00:00Z"),
+			SessionCount: 5, MessageCount: 222,
+			ProjectCount: 3, MachineCount: 4,
+			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
 		{"exclude automated", false, true, Stats{
-			SessionCount: 4, MessageCount: 15,
-			ProjectCount: 1, MachineCount: 2,
-			EarliestSession: new("2026-01-03T00:00:00Z"),
+			SessionCount: 5, MessageCount: 218,
+			ProjectCount: 3, MachineCount: 4,
+			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
 		{"exclude both", true, true, Stats{
-			SessionCount: 3, MessageCount: 12,
-			ProjectCount: 1, MachineCount: 1,
-			EarliestSession: new("2026-01-04T00:00:00Z"),
+			SessionCount: 3, MessageCount: 212,
+			ProjectCount: 2, MachineCount: 2,
+			EarliestSession: new("2025-01-01T00:00:00Z"),
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

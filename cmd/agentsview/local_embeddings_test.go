@@ -20,9 +20,30 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 )
 
+func TestLocalEncoderPrepareDuringFailedInstall(t *testing.T) {
+	oldEndpoint, oldInstall, oldInspect := localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings
+	t.Cleanup(func() {
+		localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings = oldEndpoint, oldInstall, oldInspect
+	})
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+		return embedlocal.Status{Installing: true, DownloadBytes: 63_000_000}, nil
+	}
+	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
+	installErr := errors.New("download failed")
+	installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		return embedlocal.Installation{}, installErr
+	}
+	cfg, err := config.Default()
+	require.NoError(t, err)
+	encoder := lazyLocalEncoder(cfg.Vector.Embeddings, "", config.VectorEmbeddingsServerConfig{}, "", false)
+	require.ErrorIs(t, encoder.Prepare(t.Context()), installErr)
+}
+
 func TestLocalEmbeddingsBuildConsent(t *testing.T) {
-	oldEndpoint, oldInstall := localEmbeddingEndpoint, installLocalEmbeddings
-	t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings = oldEndpoint, oldInstall })
+	oldEndpoint, oldInstall, oldInspect := localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings
+	t.Cleanup(func() {
+		localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings = oldEndpoint, oldInstall, oldInspect
+	})
 	for _, daemon := range []bool{false, true} {
 		for _, state := range []string{"declined", "approved", "running", "full rebuild"} {
 			if daemon && state == "running" {
@@ -33,7 +54,7 @@ func TestLocalEmbeddingsBuildConsent(t *testing.T) {
 				dir := testDataDir(t)
 				writeTestConfig(t, dir, "[vector]\nenabled = true\n")
 				seedEmbeddableArchive(t, dir)
-				stub := newEmbeddingsStubServer(t, 768)
+				stub := newEmbeddingsStubServer(t, 384)
 				t.Cleanup(stub.Close)
 				installed, dispatched, starting := state == "running", false, false
 				localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
@@ -47,6 +68,12 @@ func TestLocalEmbeddingsBuildConsent(t *testing.T) {
 						starting = false
 					}
 					return stub.URL + "/v1", nil
+				}
+				inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+					if installed {
+						return embedlocal.Status{}, nil
+					}
+					return embedlocal.Status{DownloadBytes: 290_000_000}, nil
 				}
 				installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 					require.False(t, installed, "a running server needs no installation")
@@ -189,6 +216,35 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		}
 		_, err = encoders.ByName["shared"].Encode(t.Context(), []string{"hello"})
 		require.ErrorIs(t, err, cause)
+	})
+	t.Run("prepare fails on a missing model before any encode", func(t *testing.T) {
+		oldInspect := inspectLocalEmbeddings
+		t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
+		var missingBytes int64
+		inspectLocalEmbeddings = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+			assert.True(t, opts.SkipOllama)
+			return embedlocal.Status{DownloadBytes: missingBytes}, nil
+		}
+		discoveries := 0
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+			discoveries++
+			return "", embedlocal.ErrNotFound
+		}
+		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			_, err := opts.Confirm(ctx, missingBytes)
+			return embedlocal.Installation{}, err
+		}
+		encoders, err := vectorDocumentEncoderSet(c)
+		require.NoError(t, err)
+		prepare := encoders.ByName["shared"].Prepare
+		require.NotNil(t, prepare)
+
+		require.NoError(t, prepare(t.Context()))
+		assert.Zero(t, discoveries, "installed files must not start a server before a batch encodes")
+
+		missingBytes = 290_000_000
+		require.ErrorIs(t, prepare(t.Context()), errLocalDownloadNotApproved)
+		assert.Equal(t, 1, discoveries)
 	})
 	t.Run("cancellation does not wait for another discovery", func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})

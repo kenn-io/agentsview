@@ -19,6 +19,82 @@ import (
 // user prompt.
 type PRLink = parser.PRLink
 
+const sessionPRLinksDataVersion = 211
+
+// Full rebuilds retain the source version, so read-only workers use this
+// transactional marker to distinguish a backfilled index from an empty one.
+const sessionPRLinksReadyKey = "session_pr_links_index_ready"
+
+// Install these after column migrations, since old archives may lack pr_links.
+const sessionPRLinksTriggersSQL = `
+CREATE TRIGGER IF NOT EXISTS session_pr_links_insert AFTER INSERT ON sessions BEGIN
+    INSERT INTO session_pr_links(session_id, host, repository, number)
+    SELECT NEW.id, lower(json_extract(value, '$.host')), lower(json_extract(value, '$.repository')), json_extract(value, '$.number')
+    FROM json_each(CASE WHEN json_valid(NEW.pr_links) THEN CASE WHEN json_type(NEW.pr_links) = 'array' THEN NEW.pr_links ELSE '[]' END ELSE '[]' END)
+    WHERE type = 'object';
+END;
+CREATE TRIGGER IF NOT EXISTS session_pr_links_update AFTER UPDATE OF pr_links ON sessions
+WHEN OLD.pr_links IS NOT NEW.pr_links BEGIN
+    DELETE FROM session_pr_links WHERE session_id = OLD.id;
+    INSERT INTO session_pr_links(session_id, host, repository, number)
+    SELECT NEW.id, lower(json_extract(value, '$.host')), lower(json_extract(value, '$.repository')), json_extract(value, '$.number')
+    FROM json_each(CASE WHEN json_valid(NEW.pr_links) THEN CASE WHEN json_type(NEW.pr_links) = 'array' THEN NEW.pr_links ELSE '[]' END ELSE '[]' END)
+    WHERE type = 'object';
+END;
+CREATE TRIGGER IF NOT EXISTS session_pr_links_delete AFTER DELETE ON sessions BEGIN
+    DELETE FROM session_pr_links WHERE session_id = OLD.id;
+END;
+`
+
+func sessionPRLinksIndexReady(ctx context.Context, conn interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+},
+) (bool, error) {
+	var ready bool
+	err := conn.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		AND (SELECT count(*) FROM sqlite_master WHERE type = 'trigger'
+			AND name IN ('session_pr_links_insert', 'session_pr_links_update', 'session_pr_links_delete')) = 3`, sessionPRLinksReadyKey).Scan(&ready)
+	return ready, err
+}
+
+func installSessionPRLinksTriggersTx(ctx context.Context, tx *sql.Tx) error {
+	ready, err := sessionPRLinksIndexReady(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("checking session PR link index: %w", err)
+	}
+	if !ready {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, sessionPRLinksReadyKey); err != nil {
+			return fmt.Errorf("invalidating session PR link index: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, sessionPRLinksTriggersSQL); err != nil {
+		return fmt.Errorf("installing session PR link triggers: %w", err)
+	}
+	return nil
+}
+
+func backfillSessionPRLinksTx(ctx context.Context, tx *sql.Tx) error {
+	ready, err := sessionPRLinksIndexReady(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("checking session PR link index: %w", err)
+	}
+	if ready {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM session_pr_links;
+		INSERT INTO session_pr_links(session_id, host, repository, number)
+		SELECT sessions.id, lower(json_extract(link.value, '$.host')), lower(json_extract(link.value, '$.repository')), json_extract(link.value, '$.number')
+		FROM sessions, json_each(CASE WHEN json_valid(sessions.pr_links) THEN CASE WHEN json_type(sessions.pr_links) = 'array' THEN sessions.pr_links ELSE '[]' END ELSE '[]' END) link
+		WHERE link.type = 'object'`); err != nil {
+		return fmt.Errorf("backfilling session PR links: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key, value) VALUES (?, 1)`, sessionPRLinksReadyKey); err != nil {
+		return fmt.Errorf("marking session PR links ready: %w", err)
+	}
+	return nil
+}
+
 // EncodePRLinks returns the stored text form of links: a JSON array, or
 // the empty string when there are none.
 func EncodePRLinks(links []PRLink) string {
@@ -343,6 +419,11 @@ const (
 	prLinksBackfillScopeAll   = "all"
 	prLinksBackfillScopeTools = "tools"
 	prLinksBackfillBatchSize  = 256
+
+	// This versions derived links independently of provider parser output.
+	// Increment it to queue a refresh from retained prompts and tool calls.
+	prLinksDerivationVersionKey = "pr_links_derivation_version"
+	prLinksDerivationVersion    = 2
 )
 
 func formatPRLinksBackfillState(scope, cursor string) string {
@@ -381,6 +462,11 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 	version, _, err := readUserVersion(ctx, tx)
 	if err != nil {
 		return err
+	}
+	if !db.usageOnlyStorage() {
+		if err := queueRetainedPRLinkBackfillTx(ctx, tx); err != nil {
+			return err
+		}
 	}
 	needPushLinks := version < 195 && !db.ArchiveContent().OmitsToolContent()
 	needToolPRLinks := version < toolPRLinksDataVersion
@@ -446,6 +532,38 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 	}
 	if err != nil {
 		return fmt.Errorf("queueing PR link backfill: %w", err)
+	}
+	return nil
+}
+
+// Queue the new derivation and record its version in the same transaction.
+// Restart the old cursor, whose earlier batches used the old derivation, but
+// leave the new cursor alone on subsequent opens.
+func queueRetainedPRLinkBackfillTx(ctx context.Context, tx *sql.Tx) error {
+	result, err := tx.ExecContext(ctx,
+		`INSERT INTO stats(key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value
+		 WHERE stats.value < excluded.value`,
+		prLinksDerivationVersionKey, prLinksDerivationVersion,
+	)
+	if err != nil {
+		return fmt.Errorf("recording PR link derivation version: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("checking PR link derivation version: %w", err)
+	}
+	if changed == 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO stats(key, value)
+		 SELECT ?, ? WHERE EXISTS(SELECT 1 FROM sessions)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		prLinksBackfillStateKey, formatPRLinksBackfillState(prLinksBackfillScopeAll, ""),
+	)
+	if err != nil {
+		return fmt.Errorf("queueing retained PR link backfill: %w", err)
 	}
 	return nil
 }

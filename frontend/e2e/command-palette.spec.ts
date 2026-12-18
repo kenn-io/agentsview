@@ -13,7 +13,7 @@ async function openSearch(page: Page, query: string) {
 }
 
 test.describe("mobile search", () => {
-  test.use({ timezoneId: "UTC" });
+  test.use({ timezoneId: "UTC", hasTouch: true, isMobile: true });
 
   test("keeps the full date visible with a long project", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 900 });
@@ -24,6 +24,7 @@ test.describe("mobile search", () => {
           results: [
             {
               ...searchResults[0],
+              session_id: "codex:0123456789abcdef",
               project: "mmmmmmmmmmmmmmmmmmmm",
               session_ended_at: "2024-01-15T12:00:00Z",
             },
@@ -55,7 +56,70 @@ test.describe("mobile search", () => {
     });
     expect(bounds.dateLeft).toBeGreaterThanOrEqual(bounds.containerLeft);
     expect(bounds.dateRight).toBeLessThanOrEqual(bounds.containerRight);
+    await expect(page.locator(".item-id .kit-copy-value__icon").first()).toBeVisible();
+    const idValue = page.locator(".item-id .kit-copy-value__value").first();
+    await expect(idValue).toHaveText("codex:0123456789abcdef");
+    expect(
+      await idValue.evaluate((element) => element.getBoundingClientRect().width),
+    ).toBeGreaterThan(50);
+    expect(await idOverlapsDate(page)).toBe(0);
   });
+});
+
+// The ID box, with its copy icon showing, must stay clear of the result's
+// date in every state that shows the icon.
+async function idOverlapsDate(page: Page): Promise<number> {
+  const row = page.locator(".palette-row").first();
+  await expect(row.locator(".item-date")).toBeVisible();
+  return row.evaluate((el) => {
+    const date = el.querySelector(".item-date")!.getBoundingClientRect();
+    const id = el.querySelector(".item-id .kit-copy-value")!.getBoundingClientRect();
+    const vertical = Math.min(date.bottom, id.bottom) - Math.max(date.top, id.top);
+    if (vertical <= 0) return 0;
+    return Math.max(0, Math.min(date.right, id.right) - Math.max(date.left, id.left));
+  });
+}
+
+const datedResult = {
+  ...searchResults[0],
+  session_id: "codex:0123456789abcdef",
+  project: "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+  session_ended_at: "2024-01-15T06:00:00Z",
+};
+
+test("a keyboard-selected result ID leaves the date uncovered", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("agentsview-always-show-year", "true"));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (text: string) => {
+          (window as Window & { copiedId?: string }).copiedId = text;
+          return Promise.resolve();
+        },
+      },
+      configurable: true,
+    });
+  });
+  await page.route("**/api/v1/search?**", (route) =>
+    route.fulfill({ json: { results: [datedResult] } }),
+  );
+  await page.goto("/usage");
+  await openSearch(page, "first");
+  await expect(page.locator(".palette-row")).toHaveCount(1);
+  await page.keyboard.press("ArrowRight");
+  const activeId = await page.locator(".palette-input").getAttribute("aria-activedescendant");
+  expect(activeId).toBeTruthy();
+  await expect(page.locator(`[id="${activeId}"]`)).toHaveAccessibleName(
+    "Copy session ID codex:0123456789abcdef",
+  );
+  await expect(page.locator(".item-id.active .kit-copy-value__icon")).toBeVisible();
+  expect(await idOverlapsDate(page)).toBe(0);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => (window as Window & { copiedId?: string }).copiedId))
+    .toBe(datedResult.session_id);
+  await expect(page.locator('.item-id [role="status"]')).toHaveText("Copied!");
+  await expect(page.locator('.item-id [role="button"]')).toHaveAttribute("tabindex", "-1");
 });
 
 for (const theme of ["light", "dark"] as const) {

@@ -5,18 +5,34 @@ package friction
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/signals"
 )
 
-// RulesVersion identifies the detector rule set. Bump it whenever a
-// detector's output can change for the same input.
-const RulesVersion = "friction-v2"
+// RulesVersion identifies the finding rule set. Bump it whenever the
+// persisted output can change for the same input.
+const RulesVersion = "friction-v4"
 
 // SkippedRulesVersion marks a session over the review budget: current, so
 // backfill leaves it alone, but never reviewed.
 const SkippedRulesVersion = RulesVersion + ":skipped"
+
+// RulesVersionCurrent reports whether a session stamped with version needs no
+// review by these rules: it was reviewed or skipped under these or newer
+// friction-vN rules, so a build never overwrites findings it cannot read.
+func RulesVersionCurrent(version string) bool {
+	return rulesNumber(version) >= rulesNumber(RulesVersion)
+}
+
+// rulesNumber returns N from friction-vN, with or without the :skipped tag,
+// and 0 for an empty version.
+func rulesNumber(version string) int {
+	n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(version, "friction-v"), ":skipped"))
+	return n
+}
 
 // Kind is a friction signal kind (jilog signal.rs:60-68).
 type Kind string
@@ -125,8 +141,9 @@ type Message struct {
 // pattern detectors.
 type PatternInput struct {
 	Calls              []signals.ToolCallRow
-	CallTimes          []time.Time // parallel to Calls
-	UserOrdinals       []int       // real user turns reset iteration runaway
+	IterationExcluded  map[int]bool // indexes in Calls that are derived events
+	CallTimes          []time.Time  // parallel to Calls
+	UserOrdinals       []int        // real user turns reset iteration runaway
 	CompactBoundaries  []int
 	BoundaryTimes      []time.Time
 	MidTaskCompactions int

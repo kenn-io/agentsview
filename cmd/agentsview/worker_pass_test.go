@@ -365,6 +365,7 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 	) (workerResult, error) {
 		mode := request.Mode
 		assert.Equal(t, "sync", mode)
+		assert.True(t, request.Startup)
 		return workerResult{
 			Status: "ok", Synced: 3, DiscoveryComplete: true,
 			Stats: &workerStats,
@@ -385,12 +386,9 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 		"last-sync state must reflect the worker-backed pass")
 	assert.Equal(t, stats, engine.LastSyncStats())
 	assert.True(t, engine.StartupReconciled())
-	select {
-	case scope := <-em.scopes:
-		assert.Equal(t, "sync", scope)
-	default:
-		require.FailNow(t, "a worker-backed sync with changes must emit the sync event")
-	}
+	require.Len(t, em.scopes, 2)
+	assert.Equal(t, "sessions", <-em.scopes)
+	assert.Equal(t, "sync", <-em.scopes)
 }
 
 func TestRunForegroundWorkerSyncPassRejectsBusyEngineBeforeWorkerLaunch(
@@ -519,8 +517,9 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 			t.Cleanup(engine.Close)
 			launched := false
 			sentinel := errors.New("build stopped")
-			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
+			restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				launched = true
+				assert.False(t, request.Startup)
 				return workerResult{}, sentinel
 			})
 			defer restore()
@@ -537,7 +536,7 @@ func TestRunWorkerResyncBuildHonorsRequiredOnly(t *testing.T) {
 	}
 }
 
-func TestStartupRebuildFailureReleasesWriter(t *testing.T) {
+func TestStartupRebuildFailurePassesStartupAndReleasesWriter(t *testing.T) {
 	for _, outcome := range []string{"failed", "aborted", "unlaunchable"} {
 		t.Run(outcome, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
@@ -557,6 +556,7 @@ func TestStartupRebuildFailureReleasesWriter(t *testing.T) {
 			}
 			defer stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				assert.Equal(t, "resync-build", request.Mode)
+				assert.True(t, request.Startup)
 				<-release
 				return workerResult{Status: outcome}, sentinel
 			})()
@@ -810,7 +810,7 @@ func TestRunWorkerSyncPassWorkerFailureStillRecords(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	reconciled := make(chan error, 1)
-	em := &scopedEmitter{scopes: make(chan string, 1)}
+	em := &scopedEmitter{scopes: make(chan string, 2)}
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		Emitter: em,
 		OnStartupReconciled: func(_ sync.SyncStats, err error) {
@@ -837,12 +837,9 @@ func TestRunWorkerSyncPassWorkerFailureStillRecords(t *testing.T) {
 		"an incomplete worker pass must surface as aborted stats")
 	assert.Equal(t, stats, engine.LastSyncStats(),
 		"the failed pass must reach last-sync bookkeeping")
-	select {
-	case scope := <-em.scopes:
-		assert.Equal(t, "sync", scope)
-	default:
-		require.FailNow(t, "committed worker tombstones must emit despite a later failure")
-	}
+	require.Len(t, em.scopes, 2)
+	assert.Equal(t, "sessions", <-em.scopes)
+	assert.Equal(t, "sync", <-em.scopes)
 	select {
 	case cbErr := <-reconciled:
 		require.ErrorIs(t, cbErr, workerErr,
@@ -931,6 +928,7 @@ func TestRunWorkerSyncPassLockHeldRecheckSkipsDuplicate(t *testing.T) {
 		_, ran, err := runWorkerSyncPassExclusive(
 			t.Context(), t.Context(), cfg, engine, database, lock, true, nil,
 			func(work func() error) error { close(exclusiveEntered); return engine.RunExclusive(work) },
+			nil,
 		)
 		deferred <- passOutcome{ran: ran, err: err}
 	}()
@@ -1426,20 +1424,62 @@ func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
 	defer unsubscribe()
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Emitter: broadcaster})
 	defer engine.Close()
+	sessions := 0
 	restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, _ syncWorkerRequest, onLine func(workerLine)) (workerResult, error) {
 		onLine(workerLine{SessionsChanged: true})
 		select {
 		case event := <-events:
 			assert.Equal(t, "sessions", event.Scope)
+			sessions++
 		default:
 			assert.Fail(t, "open subscriber did not receive the committed batch refresh")
 		}
-		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+		return workerResult{Status: "ok", DiscoveryComplete: true, Stats: &sync.SyncStats{TitlesUpdated: 1}}, nil
 	})
 	defer restore()
 	_, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
 	require.NoError(t, err)
 	assert.True(t, ran)
+	for len(events) > 0 {
+		if (<-events).Scope == "sessions" {
+			sessions++
+		}
+	}
+	assert.Equal(t, 1, sessions)
+}
+
+func TestWorkerFileRetryReleasesStartupConsumers(t *testing.T) {
+	for _, queued := range []bool{true, false} {
+		t.Run(fmt.Sprintf("retry queued=%v", queued), func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			database, lock := openTestWriteDB(t, cfg)
+			var admitted bool
+			var retries []sync.WatchBatch
+			engineCfg := sync.EngineConfig{OnStartupReconciled: func(stats sync.SyncStats, err error) {
+				admitted = err == nil && stats.ProcessingCompleteOrRetrying()
+			}}
+			if queued {
+				engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { retries = append(retries, batch); return true }
+			}
+			engine := sync.NewEngine(t.Context(), database, engineCfg)
+			defer engine.Close()
+			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
+				return workerResult{Status: "failed", Failed: 1, OnlyFileFailures: true, DiscoveryComplete: true, FileRetry: sync.WatchBatch{Paths: []string{"failed"}}}, &workerReportedError{detail: "file failed"}
+			})
+			defer restore()
+			stats, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
+			require.Error(t, err)
+			assert.True(t, ran)
+			assert.False(t, stats.ProcessingComplete())
+			assert.Equal(t, queued, admitted)
+			assert.Equal(t, queued, stats.ProcessingCompleteOrRetrying())
+			if queued {
+				require.Len(t, retries, 1)
+				assert.Equal(t, []string{"failed"}, retries[0].Paths)
+				assert.False(t, retries[0].FullSync)
+			}
+		})
+	}
 }
 
 func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {

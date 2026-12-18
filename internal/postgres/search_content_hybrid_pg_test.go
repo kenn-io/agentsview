@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -147,6 +148,34 @@ func TestPGHybridVectorOnlyAndKeywordOnlyBothAppear(t *testing.T) {
 	assert.ElementsMatch(t, []string{"kw-only", "vec-only"}, ids)
 }
 
+// TestPGHybridFillsPastDeletedMessages matches the SQLite contract: a vector
+// hit on a message the store no longer holds gives its place to the next
+// unit, as it does in semantic mode, instead of leaving the page short.
+func TestPGHybridFillsPastDeletedMessages(t *testing.T) {
+	t.Parallel()
+	f := &hybridFakeSearcher{hits: []db.VectorHit{
+		{SessionID: "a", Ordinal: 7, OrdinalStart: 7, OrdinalEnd: 7, Score: 0.9, Snippet: "deleted message"},
+		{SessionID: "b", Ordinal: 0, Score: 0.8, Snippet: "notes for b"},
+		{SessionID: "c", Ordinal: 0, Score: 0.7, Snippet: "notes for c"},
+		{SessionID: "d", Ordinal: 0, Score: 0.6, Snippet: "notes for d"},
+	}}
+	store := wireHybrid(t, f)
+	for _, id := range []string{"a", "b", "c", "d"} {
+		insertCSSession(t, store, id, "proj", "claude", hybridStart, hybridEnd)
+		insertCSUnitMessage(t, store, id, 0, "user", "notes for "+id, false, false)
+	}
+
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: "absentword", Mode: "hybrid", Limit: 2,
+	})
+	require.NoError(t, err, "SearchContent hybrid")
+	var ids []string
+	for _, m := range page.Matches {
+		ids = append(ids, m.SessionID)
+	}
+	assert.Equal(t, []string{"b", "c"}, ids)
+}
+
 // TestPGHybridKeywordHitOutsideUniverseKeepsMessageGranularity pins the
 // no-unit escape hatch: a keyword hit on a message with no containing mirror
 // unit survives fusion under its own message-granularity key with its own
@@ -265,7 +294,7 @@ func TestPGHybridRRFOrderParity(t *testing.T) {
 	kwRanked := []db.RankedUnit{
 		{Key: db.UnitFusionKey("both", 0)}, {Key: db.MessageFusionKey("kw", 0)},
 	}
-	merged := db.RRFMerge([][]db.RankedUnit{vecRanked, kwRanked}, 50)
+	merged := db.RRFMerge([][]db.RankedUnit{vecRanked, kwRanked})
 	keyToSession := map[string]string{
 		db.UnitFusionKey("both", 0):  "both",
 		db.UnitFusionKey("vec", 0):   "vec",
@@ -323,4 +352,19 @@ func TestPGHybridSnippetUsesDialogue(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPGHybridLongKeywordPreview(t *testing.T) {
+	t.Parallel()
+	store := wireHybrid(t, &hybridFakeSearcher{})
+	insertCSSession(t, store, "preview", "proj", "claude", hybridStart, hybridEnd)
+	prefix := "startmarker " + strings.Repeat("padding ", 80)
+	body := prefix + "needle " + strings.Repeat("padding ", 80) + "target" + strings.Repeat(" padding", 80) + " endmarker"
+	insertCSUnitMessage(t, store, "preview", 0, "user", body, false, false)
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid"})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "needle")
+	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
+	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
 }

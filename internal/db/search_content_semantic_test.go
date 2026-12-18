@@ -529,3 +529,35 @@ func TestSearchContentSemanticAndHybridMarkSystemAnchors(t *testing.T) {
 		})
 	}
 }
+
+type projectConceptTestSearcher struct {
+	fakeVectorSearcher
+	projectCalls int
+}
+
+func (s *projectConceptTestSearcher) PrepareProjectConceptSearch(ctx context.Context, query string) (VectorSearchPage, int, error) {
+	s.projectCalls++
+	return s.PrepareSemanticSearch(ctx, query)
+}
+
+func TestSelectSurvivingVectorHitsProjectConcept(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		project    string
+		candidates *VectorCandidates
+		want       int
+	}{
+		{name: "project concept", project: "project-a", candidates: &VectorCandidates{}, want: 1},
+		{name: "concept without project", candidates: &VectorCandidates{}},
+		{name: "project semantic search", project: "project-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			searcher := &projectConceptTestSearcher{}
+			filter := ContentSearchFilter{Project: tc.project, Candidates: tc.candidates, Limit: 1}
+			allow := func(context.Context, ContentSearchFilter, []string) (map[string]bool, error) { return nil, nil }
+			_, err := SelectSurvivingVectorHits(t.Context(), filter, searcher, 1, allow)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, searcher.projectCalls)
+		})
+	}
+}

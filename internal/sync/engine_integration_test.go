@@ -1095,41 +1095,41 @@ func (f openCodeStorageParseCountingFactory) NewProvider(
 	return f.provider
 }
 
-type crushParseCountingProvider struct {
+type parseCountingProvider struct {
 	parser.Provider
 	parseCalls atomic.Int64
 }
 
-func (p *crushParseCountingProvider) Parse(
+func (p *parseCountingProvider) Parse(
 	ctx context.Context, req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
 	p.parseCalls.Add(1)
 	return p.Provider.Parse(ctx, req)
 }
 
-func (p *crushParseCountingProvider) DiscoverEach(
+func (p *parseCountingProvider) DiscoverEach(
 	ctx context.Context, yield func(parser.SourceRef) error,
 ) error {
 	discoverer, ok := p.Provider.(parser.StreamingDiscoverer)
 	if !ok {
-		return errors.New("Crush provider does not support streaming discovery")
+		return errors.New("provider does not support streaming discovery")
 	}
 	return discoverer.DiscoverEach(ctx, yield)
 }
 
-type crushParseCountingFactory struct {
-	provider *crushParseCountingProvider
+type parseCountingFactory struct {
+	provider *parseCountingProvider
 }
 
-func (f crushParseCountingFactory) Definition() parser.AgentDef {
+func (f parseCountingFactory) Definition() parser.AgentDef {
 	return f.provider.Definition()
 }
 
-func (f crushParseCountingFactory) Capabilities() parser.Capabilities {
+func (f parseCountingFactory) Capabilities() parser.Capabilities {
 	return f.provider.Capabilities()
 }
 
-func (f crushParseCountingFactory) NewProvider(
+func (f parseCountingFactory) NewProvider(
 	parser.ProviderConfig,
 ) parser.Provider {
 	return f.provider
@@ -1185,7 +1185,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 		Roots:   []string{root},
 		Machine: "local",
 	})
-	counting := &crushParseCountingProvider{Provider: inner}
+	counting := &parseCountingProvider{Provider: inner}
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1193,7 +1193,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 		},
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
-			crushParseCountingFactory{provider: counting},
+			parseCountingFactory{provider: counting},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentCrush: parser.ProviderMigrationProviderAuthoritative,
@@ -3720,7 +3720,7 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	require.NoError(t, err, "ListProjectIdentityObservations")
 	require.Len(t, observations, 1)
 	assert.Equal(t, "canonical_app", observations[0].Project)
-	assert.Equal(t, filepath.ToSlash(sessionCwd), observations[0].RootPath)
+	assert.Equal(t, sessionCwd, observations[0].RootPath)
 
 	snapshots, err := env.db.ListSessionProjectIdentitySnapshots(
 		t.Context(),
@@ -3729,7 +3729,7 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "mapped-worktree", snapshots[0].SessionID)
 	assert.Equal(t, "feature_login", snapshots[0].Project)
-	assert.Equal(t, filepath.ToSlash(sessionCwd), snapshots[0].RootPath)
+	assert.Equal(t, sessionCwd, snapshots[0].RootPath)
 }
 
 func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
@@ -12836,6 +12836,43 @@ func TestSyncPathsVSCodeCopilotPersistsUsageEvents(t *testing.T) {
 	assert.Equal(t, "claude-opus-4-8", events[0].Model)
 }
 
+func TestCopilotRetriesInterruptedSplit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "delegated.jsonl"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "delegated.jsonl"), body)
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_child BEFORE INSERT ON sessions
+			WHEN NEW.id = 'copilot:delegated:subagent:worker' BEGIN SELECT RAISE(FAIL, 'child write failed'); END`)
+		return err
+	}))
+	engine := sync.NewEngine(ctx, database, cfg)
+	failed := engine.SyncAll(ctx, nil)
+	engine.Close()
+	require.Equal(t, 1, failed.Failed)
+	parent, err := database.GetSession(ctx, "copilot:delegated")
+	require.NoError(t, err)
+	require.NotNil(t, parent)
+	assert.Less(t, parent.DataVersion, db.CurrentDataVersion())
+
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP TRIGGER fail_child`)
+		return err
+	}))
+	restarted := sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(restarted.Close)
+	require.Zero(t, restarted.SyncAll(ctx, nil).Failed)
+	messages := fetchMessages(t, database, "copilot:delegated:subagent:worker")
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Looks good", messages[1].Content)
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, parent.ID))
+	assert.Zero(t, restarted.SyncAll(ctx, nil).Synced)
+}
+
 func TestSyncPathsCopilotUsesAssistantOutputFallback(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -15351,6 +15388,37 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 	assert.Equal(t, 2, sess.NextOrdinal)
 	assert.Equal(t, 2, sess.MessageCount)
 	assert.Equal(t, 1, sess.UserMessageCount)
+}
+
+func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", tsEarly),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+	)
+	path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview.jsonl", initial)
+	env.engine.SyncAll(t.Context(), nil)
+	appendAndSync := func(content string) {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", content, tsEarlyS5)))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		env.engine.SyncPaths([]string{path})
+	}
+	appendAndSync("<system-reminder>context</system-reminder>")
+	sess, err := env.db.GetSessionFull(t.Context(), "codex:preview")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Nil(t, sess.FirstMessage)
+	assert.True(t, sess.LastWriteIncremental)
+	appendAndSync("<system-reminder>context</system-reminder> repair the build")
+	sess, err = env.db.GetSessionFull(t.Context(), "codex:preview")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, new("repair the build"), sess.FirstMessage)
+	assert.False(t, sess.LastWriteIncremental)
 }
 
 func TestSyncPathsCodexSameStatInPlaceRewriteRejectedByCheckpoint(t *testing.T) {
@@ -19005,5 +19073,49 @@ func syncAppendWhileRetentionIsHeld(
 		releaseAll, err := sync.HoldParseRetention(cancelled, engine, -1)
 		require.NoError(t, err, "the append lease must be released after sync")
 		releaseAll()
+	}
+}
+
+func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
+	for _, tc := range []struct{ name, prompt string }{
+		{"imported continuation", "This session is being continued from a previous conversation"},
+		{"imported wrapper", "<system-reminder>context</system-reminder>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+			initial := testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON("preview-restart", "/tmp/proj", "codex_cli_rs", tsEarly),
+				`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+				testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+				`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-1"}}`,
+			)
+			path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview-restart.jsonl", initial)
+			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			appendText := func(value string) {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+				require.NoError(t, err)
+				_, err = f.WriteString(value)
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			}
+			appendText(testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-2"}}`))
+			env.engine.SyncPaths([]string{path})
+			before, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			assert.True(t, before.LastWriteIncremental)
+			assert.Nil(t, before.FirstMessage)
+			env.engine.Close()
+			restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {env.codexDir}}, Machine: "local"})
+			t.Cleanup(restarted.Close)
+			appendText(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", tc.prompt, tsEarlyS5)))
+			restarted.SyncPaths([]string{path})
+			after, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			assert.Nil(t, after.FirstMessage)
+			assert.True(t, after.LastWriteIncremental)
+			assert.Equal(t, 2, after.UserMessageCount)
+		})
 	}
 }

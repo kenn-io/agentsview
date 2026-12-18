@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - 'desktop/**'
+      - 'scripts/lib/go-toolchain.sh'
       - 'frontend/**'
       - 'go.mod'
       - 'go.sum'

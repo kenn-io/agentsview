@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/url"
@@ -65,6 +66,32 @@ type fxFrame struct {
 type fxText struct {
 	Text string `json:"text"`
 }
+
+// FXCompleteFileResultSourcePrefix, followed by the tool name, identifies a
+// local file result with an explicit outcome and complete provider payload.
+const FXCompleteFileResultSourcePrefix = "fx_complete_file_result:"
+
+type fxToolResult struct {
+	ID             string         `json:"call_id"`
+	Name           string         `json:"tool_name"`
+	Status         string         `json:"status"`
+	Preview        jsontext.Value `json:"preview"`
+	ArtifactRef    string         `json:"artifact_ref"`
+	StoredBytes    int64          `json:"stored_bytes"`
+	OutputBytes    int64          `json:"output_bytes"`
+	Completeness   string         `json:"completeness"`
+	ProviderNative *bool          `json:"provider_native"`
+}
+
+func (r fxToolResult) completeFileResult(text string) bool {
+	// Shell operations can succeed while a process is still running, and
+	// their output may be clipped within the result envelope.
+	return (r.Name == "read_file" || r.Name == "edit_file") &&
+		r.ProviderNative != nil && !*r.ProviderNative && r.Completeness == "complete" &&
+		r.StoredBytes == r.OutputBytes && r.OutputBytes == int64(len(text)) &&
+		strings.TrimSpace(text) != "" && stringutil.SanitizeUTF8(text) == text
+}
+
 type fxEvent struct {
 	User      *fxText `json:"user"`
 	Steering  *fxText `json:"steering"`
@@ -78,17 +105,13 @@ type fxEvent struct {
 		} `json:"provider_replay"`
 	} `json:"assistant"`
 	ToolCall *struct {
-		ID        string `json:"call_id"`
-		Name      string `json:"tool_name"`
-		Arguments string `json:"arguments_json"`
+		ID                string `json:"call_id"`
+		Name              string `json:"tool_name"`
+		Arguments         string `json:"arguments_json"`
+		ArgumentIntegrity string `json:"argument_integrity"`
+		FinalIdentity     string `json:"final_identity"`
 	} `json:"tool_call"`
-	ToolResult *struct {
-		ID          string         `json:"call_id"`
-		Status      string         `json:"status"`
-		Preview     jsontext.Value `json:"preview"`
-		ArtifactRef string         `json:"artifact_ref"`
-		StoredBytes int64          `json:"stored_bytes"`
-	} `json:"tool_result"`
+	ToolResult *fxToolResult `json:"tool_result"`
 	Checkpoint *struct {
 		Summary string `json:"summary"`
 	} `json:"context_checkpoint"`
@@ -263,6 +286,13 @@ func parseFxSession(ctx context.Context, filePath, machine string) (*ParsedSessi
 	}
 	var messages []ParsedMessage
 	var latestEventTime time.Time
+	cert := newFxCertifier()
+	fullOutput := func(result *fxToolResult, previewLen int) (string, bool) {
+		if !fxArtifactRefValid(result.ArtifactRef) {
+			return "", false
+		}
+		return fxFullToolOutput(filepath.Join(dir, "tool-results"), result.ArtifactRef, result.StoredBytes, previewLen)
+	}
 	reader := newLineReaderContext(ctx, f, maxLineSize)
 	defer releaseLineReader(reader)
 	for {
@@ -306,7 +336,9 @@ func parseFxSession(ctx context.Context, filePath, machine string) (*ParsedSessi
 		if timestamp.After(session.EndedAt) {
 			session.EndedAt = timestamp
 		}
-		fxAppendEvent(&messages, frame.Event, timestamp, dir)
+		event := frame.Event
+		fxAppendEvent(&messages, event, timestamp, fullOutput)
+		cert.observe(event)
 	}
 	if err := reader.Err(); err != nil {
 		return nil, nil, fmt.Errorf("read fx events: %w", err)
@@ -317,17 +349,8 @@ func parseFxSession(ctx context.Context, filePath, machine string) (*ParsedSessi
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	for i := range messages {
-		messages[i].Ordinal, messages[i].ContentLength = i, len(messages[i].Content)
-	}
-	firstMessage, userCount, err := firstMessageAndUserCountContext(ctx, messages)
-	if err != nil {
+	if err := fxFinishSession(ctx, session, messages, cert); err != nil {
 		return nil, nil, err
-	}
-	session.FirstMessage, session.UserMessageCount = firstMessage, userCount
-	session.MessageCount = len(messages)
-	if session.SessionName == "" {
-		session.SessionName = session.FirstMessage
 	}
 	session.UsageEvents = fxUsageEvents(dir, rawID, session.ID, latestEventTime, session.StartedAt)
 	// Cumulative session usage cannot establish a per-request context peak.
@@ -375,12 +398,7 @@ func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) []Pa
 			return skip("duplicate model entry")
 		}
 		seen[model.Model] = true
-		event := ParsedUsageEvent{
-			SessionID: sessionID, Source: "session", Model: model.Model,
-			DedupKey: "session:" + sessionID + "|" + model.Model, OccurredAt: occurredAt,
-			InputTokens: max(0, int(model.Input)-int(model.CacheRead)-int(model.CacheWrite)), OutputTokens: int(model.Output),
-			CacheReadInputTokens: int(model.CacheRead), CacheCreationInputTokens: int(model.CacheWrite), ReasoningTokens: int(model.Reasoning),
-		}
+		event := fxUsageEvent(model, sessionID, occurredAt)
 		// fx reports a cost only once every billable request has its gateway
 		// record ("complete"); earlier totals can be missing charges.
 		if usage.Snapshot.Billing == "complete" && model.TotalCost != nil && *model.TotalCost >= 0 {
@@ -395,42 +413,151 @@ func fxUsageEvents(dir, rawID, sessionID string, latest, started time.Time) []Pa
 	return events
 }
 
-// fxFullToolOutput reads a .txt result file larger than the preview; any failure keeps the preview.
-func fxFullToolOutput(dir, ref string, storedBytes int64, previewLen int) (string, bool) {
-	if !fxArtifactRefValid(ref) || storedBytes <= int64(previewLen) {
-		return "", false
+// fxUsageEvent maps fx cumulative totals to the shared usage fields.
+func fxUsageEvent(model *fxUsageModel, sessionID, occurredAt string) ParsedUsageEvent {
+	return ParsedUsageEvent{
+		SessionID: sessionID, Source: "session", Model: model.Model,
+		DedupKey: "session:" + sessionID + "|" + model.Model, OccurredAt: occurredAt,
+		InputTokens: max(0, int(model.Input)-int(model.CacheRead)-int(model.CacheWrite)), OutputTokens: int(model.Output),
+		CacheReadInputTokens: int(model.CacheRead), CacheCreationInputTokens: int(model.CacheWrite), ReasoningTokens: int(model.Reasoning),
 	}
-	resultsDir := filepath.Join(dir, "tool-results")
-	info, err := os.Lstat(resultsDir)
+}
+
+// fxReadRegularFile reads the regular file name inside the real directory dir
+// without following links, up to one byte past limit.
+func fxReadRegularFile(dir, name string, limit int64) ([]byte, bool) {
+	info, err := os.Lstat(dir)
 	if err != nil || info.Mode().Type() != os.ModeDir {
-		return "", false
+		return nil, false
 	}
-	resultPath := filepath.Join(resultsDir, ref)
-	info, err = os.Lstat(resultPath)
+	path := filepath.Join(dir, name)
+	info, err = os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", false
+		return nil, false
 	}
-	f, err := openNoFollow(resultPath)
+	f, err := openNoFollow(path)
 	if err != nil {
-		return "", false
+		return nil, false
 	}
 	defer f.Close()
 	openedInfo, err := f.Stat()
 	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+		return nil, false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	return b, err == nil
+}
+
+// fxFullToolOutput reads a result file larger than the preview from dir;
+// the caller validates name. Any failure keeps the preview.
+func fxFullToolOutput(dir, name string, storedBytes int64, previewLen int) (string, bool) {
+	if storedBytes <= int64(previewLen) {
 		return "", false
 	}
-	b, err := readPersistedToolResultBytes(f)
-	if err != nil || !utf8.Valid(stringutil.SafeTruncate(b, maxPersistedToolResultSize)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
+	b, ok := fxReadRegularFile(dir, name, maxPersistedToolResultSize)
+	if !ok || !utf8.Valid(stringutil.SafeTruncate(b, maxPersistedToolResultSize)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
 		return "", false
 	}
 	return markTruncatedPersistedToolResult(string(b)), true
+}
+
+// fxCertChange is one id's certification state before an event changed it.
+type fxCertChange struct {
+	id      string
+	call    string
+	hadCall bool
+	results int
+}
+
+// fxCertifier decides which file-tool results are the only answer to a call
+// fx made locally, so only those keep their certified source. It logs each
+// change so a stale turn's can be undone.
+type fxCertifier struct {
+	fileCalls      map[string]string
+	resultsPerCall map[string]int
+	log            []fxCertChange
+}
+
+func newFxCertifier() *fxCertifier {
+	return &fxCertifier{fileCalls: make(map[string]string), resultsPerCall: make(map[string]int)}
+}
+
+// record logs id's current state for rollback.
+func (c *fxCertifier) record(id string) {
+	call, had := c.fileCalls[id]
+	c.log = append(c.log, fxCertChange{id: id, call: call, hadCall: had, results: c.resultsPerCall[id]})
+}
+
+func (c *fxCertifier) observe(event *fxEvent) {
+	if call := event.ToolCall; call != nil {
+		c.record(call.ID)
+		name := ""
+		if _, seen := c.fileCalls[call.ID]; !seen && c.resultsPerCall[call.ID] == 0 &&
+			call.ID != "" && stringutil.SanitizeUTF8(call.ID) == call.ID &&
+			call.ArgumentIntegrity == "valid" && call.FinalIdentity == "valid" &&
+			strings.HasPrefix(strings.TrimSpace(call.Arguments), "{") && jsontext.Value(call.Arguments).IsValid() &&
+			stringutil.SanitizeUTF8(call.Arguments) == call.Arguments {
+			name = call.Name
+		}
+		c.fileCalls[call.ID] = name
+	}
+	if result := event.ToolResult; result != nil {
+		c.record(result.ID)
+		c.resultsPerCall[result.ID]++
+		if c.fileCalls[result.ID] != result.Name {
+			c.fileCalls[result.ID] = ""
+		}
+	}
+}
+
+// mark returns a point rollback can return to.
+func (c *fxCertifier) mark() int { return len(c.log) }
+
+func (c *fxCertifier) rollback(mark int) {
+	for len(c.log) > mark {
+		change := c.log[len(c.log)-1]
+		c.log = c.log[:len(c.log)-1]
+		if change.hadCall {
+			c.fileCalls[change.id] = change.call
+		} else {
+			delete(c.fileCalls, change.id)
+		}
+		c.resultsPerCall[change.id] = change.results
+	}
+}
+
+// fxFinishSession numbers the messages, downgrades certified results that
+// aren't a call's only answer, and fills the fields derived from them.
+func fxFinishSession(ctx context.Context, session *ParsedSession, messages []ParsedMessage, cert *fxCertifier) error {
+	for i := range messages {
+		messages[i].Ordinal, messages[i].ContentLength = i, len(messages[i].Content)
+		for j := range messages[i].ToolResults {
+			result := &messages[i].ToolResults[j]
+			if strings.HasPrefix(result.Source, FXCompleteFileResultSourcePrefix) &&
+				(cert.resultsPerCall[result.ToolUseID] != 1 || cert.fileCalls[result.ToolUseID] == "") {
+				result.Source = "tool_result"
+			}
+		}
+	}
+	firstMessage, userCount, err := firstMessageAndUserCountContext(ctx, messages)
+	if err != nil {
+		return err
+	}
+	session.FirstMessage, session.UserMessageCount = firstMessage, userCount
+	session.MessageCount = len(messages)
+	if session.SessionName == "" {
+		session.SessionName = session.FirstMessage
+	}
+	return nil
 }
 
 func fxArtifactRefValid(ref string) bool {
 	return strings.HasSuffix(ref, ".txt") && filepath.Base(ref) == ref && !strings.ContainsAny(ref, `/\`)
 }
 
-func fxAppendEvent(messages *[]ParsedMessage, event *fxEvent, timestamp time.Time, dir string) {
+// fxAppendEvent adds one event to messages. fullOutput returns a result's
+// complete body when it is stored outside the log.
+func fxAppendEvent(messages *[]ParsedMessage, event *fxEvent, timestamp time.Time, fullOutput func(*fxToolResult, int) (string, bool)) {
 	message := ParsedMessage{Timestamp: timestamp}
 	switch {
 	case event.User != nil:
@@ -481,10 +608,15 @@ func fxAppendEvent(messages *[]ParsedMessage, event *fxEvent, timestamp time.Tim
 		if preview.Type != gjson.Null {
 			toolResult.ContentRaw = preview.Raw
 		}
-		if full, ok := fxFullToolOutput(dir, result.ArtifactRef, result.StoredBytes, len(preview.Str)); ok {
+		if full, ok := fullOutput(result, len(preview.Str)); ok {
 			if raw, err := json.Marshal(full); err == nil {
 				toolResult.ContentLength, toolResult.ContentRaw = len(full), string(raw)
 			}
+		}
+		// Certify inline text only. The artifact reader may return display
+		// text with an AgentsView truncation notice.
+		if status != "" && preview.Type == gjson.String && result.completeFileResult(preview.Str) {
+			toolResult.Source = FXCompleteFileResultSourcePrefix + result.Name
 		}
 		message.ToolResults = []ParsedToolResult{toolResult}
 	case event.Checkpoint != nil:

@@ -210,7 +210,7 @@ func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
 							paths:     []string{deferredPath},
 							deferOnly: true,
 						},
-						nil, nil, true, false,
+						nil, nil, true, false, 0,
 					)
 				}
 				return nil
@@ -221,7 +221,7 @@ func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
 		w.Start()
 		t.Cleanup(w.Stop)
 
-		w.eventSink.RetainAuthoritative(backendLifecycleToken{gate: gate, generation: 7})
+		w.eventSink.RetainAuthoritative(backendLifecycleToken{gate: gate, generation: 7}, 0)
 
 		first := receiveWatchBatch(t, calls)
 		assert.True(t, first.FullSync)
@@ -244,11 +244,11 @@ func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
 				paths:     []string{"/tmp/deferred.jsonl"},
 				deferOnly: true,
 			},
-			nil, nil, false, false,
+			nil, nil, false, false, 0,
 		)
 		rootErr := watchBatchReconciliationError(
 			errors.New("root discovery failed"),
-			nil, []string{"/tmp/root"}, false, false,
+			nil, []string{"/tmp/root"}, false, false, 0,
 		)
 		composed := composeWatchBatchErrors(pathErr, rootErr)
 		assert.False(t, watchBatchDeferOnlyError(composed),
@@ -661,7 +661,7 @@ func TestDeferOnlyLostEventsRetryClearsLostEventsFlag(t *testing.T) {
 		overflow:  true,
 		deferOnly: true,
 	}
-	err := watchBatchReconciliationError(cause, nil, []string{root}, true, true)
+	err := watchBatchReconciliationError(cause, nil, []string{root}, true, true, 0)
 	var retry interface{ WatchRetryBatch() WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	assert.False(t, retry.WatchRetryBatch().LostEvents,
@@ -676,7 +676,7 @@ func TestDeferOnlyLostEventsRetryClearsLostEventsFlag(t *testing.T) {
 		overflow:  true,
 		deferOnly: false,
 	}
-	hardErr := watchBatchReconciliationError(hardCause, nil, []string{root}, true, true)
+	hardErr := watchBatchReconciliationError(hardCause, nil, []string{root}, true, true, 0)
 	require.ErrorAs(t, hardErr, &retry)
 	assert.True(t, retry.WatchRetryBatch().LostEvents,
 		"non-defer-only failure must keep LostEvents=true for retry")

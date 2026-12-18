@@ -1,0 +1,10 @@
+{
+  "version": 231,
+  "digest": "09d37077a70866de38f7c1f3741cf2ce2a1638fb058c0492b3a6ff90f428e700",
+  "providers": {
+    "fx": {
+      "v2/continuation/log.jsonl": "b81fb6118e5c8b281a37e1252c40207fb4b0c8e4aa6e20a013e69c24119bc8de",
+      "v2/parent-v2/log.jsonl": "7e1f9a153d851c5c603a8fac147529fdaedc4f55deb91784d3610b4ef810f37d"
+    }
+  }
+}

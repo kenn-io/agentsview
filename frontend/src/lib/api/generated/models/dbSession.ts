@@ -28,6 +28,7 @@ export interface DbSession {
   final_failure_streak: number;
   /** @nullable */
   first_message: string | null;
+  forked_from_session_id?: string;
   git_branch?: string;
   group_key?: string;
   has_peak_context_tokens: boolean;
@@ -42,6 +43,7 @@ export interface DbSession {
   machine: string;
   message_count: number;
   mid_task_compaction_count: number;
+  models?: string[];
   outcome: string;
   outcome_confidence: string;
   parent_session_id?: string;

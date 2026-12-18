@@ -67,8 +67,8 @@ not download screenshots and other large media.
   from the published site.
 - `zensical.toml`: Zensical site configuration and navigation.
 - `pyproject.toml` and `uv.lock`: pinned docs toolchain.
-- `vercel.json` and `vercel-build.sh`: Vercel project configuration, including
-  the legacy-URL redirect table.
+- `vercel.json`: runtime Vercel serving configuration, including `trailingSlash`
+  and the legacy-URL redirect table.
 - `zensical-docs.sh`: builds from a temporary public-docs copy so maintainer
   files are excluded, then assembles the website tier, Markdown twins,
   `llms.txt`, and root sitemap into `site/`. It then runs
@@ -172,32 +172,9 @@ bash docs/assets/update-static-assets-branch.sh --push
 
 ## Publishing
 
-The `agentsview.io` Vercel project uses `docs/` as its root, and `vercel.json`
-supplies these settings:
-
-| Setting          | Value                                    |
-| ---------------- | ---------------------------------------- |
-| Install command  | `uv sync --frozen --no-dev`              |
-| Build command    | `uv run --frozen bash ./vercel-build.sh` |
-| Output directory | `site`                                   |
-
-Link `docs/` once (add `--scope <team>` if you belong to several teams):
-
-```bash
-(cd docs && vercel link --project agentsview.io)
-```
-
-Deploy committed docs changes with:
-
-```bash
-scripts/update-docs.sh --source /managed/attempts/request-1-attempt-1/run-1/capture/assets
-```
-
-Create a Vercel preview/staging deployment before production with:
-
-```bash
-make docs-deploy-staging
-```
-
-Use `make docs-deploy` directly only when the asset branches and local build
-state are already correct.
+Production deploys of <https://agentsview.io> run through the external
+publishing pipeline, which installs the docs toolchain, hydrates assets from the
+tips of `docs-assets` and `docs-generated-assets`, runs `make docs-check`, and
+publishes the prebuilt `docs/site/` output with `docs/vercel.json`. There is no
+local deploy command in this repository. Push accepted screenshots and static
+assets to their branches before publishing.

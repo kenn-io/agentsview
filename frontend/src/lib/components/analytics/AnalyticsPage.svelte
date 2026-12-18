@@ -1,6 +1,6 @@
 <script lang="ts">
   import { modelPickerItems } from "../../utils/model-groups.js";
-  import { Card, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { Card, LoadError, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { onMount, onDestroy, untrack } from "svelte";
   import RangePicker from "../shared/RangePicker.svelte";
   import {
@@ -52,6 +52,7 @@
   import { exportAnalyticsCSV } from "../../utils/csv-export.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
   import { m } from "../../i18n/index.js";
+  import { errorTelemetry } from "../../utils/error-telemetry.js";
 
   interface Props {
     suppressSessionDateRestore?: boolean;
@@ -244,6 +245,16 @@
     });
   }
 
+  // One message replaces the dashboard only when no part of it has anything
+  // to show: every chart failed alike, and the GitHub totals are empty or
+  // failed the same way. Otherwise each part keeps its own error box.
+  const loadFailed = $derived(
+    analytics.allPanelsFailed && outcomeTotals.stats === null &&
+    (outcomeTotals.error === null ||
+      (outcomeTotals.error === analytics.errors.summary &&
+        outcomeTotals.errorCode === analytics.errorCodes.summary)),
+  );
+
   async function refreshAnalytics(): Promise<void> {
     cancelInitialLoad();
     const refresh = analytics.fetchAll();
@@ -359,7 +370,7 @@
   // because the GitHub half of the aggregation shells out once per repository
   // and must never be pulled into the page's normal refresh.
   const outcomeFiltersUnsupported = $derived(Boolean(
-    analytics.machine || analytics.model || analytics.termination ||
+    analytics.branch || analytics.machine || analytics.model || analytics.termination ||
     analytics.minUserMessages > 0 || analytics.recentlyActive ||
     analytics.selectedDow !== null || analytics.selectedHour !== null,
   ));
@@ -419,6 +430,7 @@
     if (sessions.machineFilterPending) return;
     const headerProject = sessions.filters.project;
     const headerMachine = sessions.filters.machine;
+    const headerBranch = sessions.filters.branch;
     const headerAgent = sessions.filters.agent;
     const headerTermination = sessions.filters.termination;
     const headerRecentlyActive = sessions.filters.recentlyActive;
@@ -431,6 +443,7 @@
 
     const curProject = untrack(() => analytics.project);
     const curMachine = untrack(() => analytics.machine);
+    const curBranch = untrack(() => analytics.branch);
     const curAgent = untrack(() => analytics.agent);
     const curTermination = untrack(() => analytics.termination);
     const curRecentlyActive = untrack(
@@ -456,6 +469,10 @@
     }
     if (curMachine !== headerMachine) {
       analytics.machine = headerMachine;
+      changed = true;
+    }
+    if (curBranch !== headerBranch) {
+      analytics.branch = headerBranch;
       changed = true;
     }
     if (curAgent !== headerAgent) {
@@ -699,83 +716,111 @@
       <div class="query-progress" aria-hidden="true"></div>
     {/if}
 
-    <SummaryCards />
-
-    <div class="chart-grid">
-      <Card level="default" padding="none" class="chart-panel wide">
-        <Heatmap />
-      </Card>
-
-      <Card level="default" padding="none" class="chart-panel">
-        <div class="chart-header">
-          <h3 class="chart-title">
-            {m.analytics_activity_by_day_hour()}
-            <span class="tz-label">
-              {shortTz(analytics.timezone)}
-            </span>
-          </h3>
-        </div>
-        <ActivityTimeline
-          deferInitialFetch={initialLoadDeferred}
-          onRangeSelect={handleActivityRangeSelect}
-          onRangeClear={handleActivityRangeClear}
+    {#if loadFailed && (analytics.isQuerying || outcomeTotals.loading)}
+      <div class="analytics-retrying" role="status">
+        <Spinner size={24} label={m.analytics_loading()} />
+      </div>
+    {:else if loadFailed}
+      {@const code = analytics.errorCodes.summary}
+      <div
+        class="analytics-unavailable"
+        {@attach errorTelemetry("analytics", analytics.errors.summary)}
+      >
+        <LoadError
+          title={m.analytics_load_failed()}
+          code={typeof code === "number" ? code : undefined}
+          unreachable={code === "network"}
+          message={analytics.errors.summary ?? undefined}
+          onretry={refreshAnalytics}
+          retryLabel={m.shared_try_again()}
+          copyLabel={m.shared_copy_details()}
+          copiedLabel={m.common_copied()}
+          failedLabel={m.common_copy_failed()}
+          codeLabel={m.shared_error_code()}
+          unreachableLabel={m.shared_unreachable()}
+          networkLabel={m.shared_error_network()}
+          unknownLabel={m.shared_error_unknown()}
         />
-        <div class="chart-divider"></div>
-        <HourOfWeekHeatmap />
-      </Card>
+      </div>
+    {:else}
+      <SummaryCards />
 
-      <Card level="default" padding="none" class="chart-panel">
-        <TopSessions />
-      </Card>
+      <div class="chart-grid">
+        <Card level="default" padding="none" class="chart-panel wide">
+          <Heatmap />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <ProjectBreakdown />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel">
+          <div class="chart-header">
+            <h3 class="chart-title">
+              {m.analytics_activity_by_day_hour()}
+              <span class="tz-label">
+                {shortTz(analytics.timezone)}
+              </span>
+            </h3>
+          </div>
+          <ActivityTimeline
+            deferInitialFetch={initialLoadDeferred}
+            onRangeSelect={handleActivityRangeSelect}
+            onRangeClear={handleActivityRangeClear}
+          />
+          <div class="chart-divider"></div>
+          <HourOfWeekHeatmap />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel">
-        <SessionShape />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel">
+          <TopSessions />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <ToolUsage />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <ProjectBreakdown />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <TopSkills />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel">
+          <SessionShape />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <SkillTrend />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <ToolUsage />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <VelocityMetrics />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <TopSkills />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <AgentComparison />
-      </Card>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <SkillTrend />
+        </Card>
 
-      <Card level="default" padding="none" class="chart-panel wide">
-        <OutcomeTotals
-          stats={outcomeTotals.stats}
-          loading={outcomeTotals.loading}
-          unavailable={outcomeFiltersUnsupported}
-          backendAvailable={sync.serverVersion?.session_stats_available}
-          githubConfigured={settings.githubConfigured}
-          error={outcomeTotals.error}
-          includePullRequests={outcomeTotals.includePullRequests}
-          onIncludePullRequests={() => {
-            if (outcomeWindow) void outcomeTotals.loadWithPullRequests(outcomeWindow);
-          }}
-          onRetry={() => {
-            if (outcomeWindow) void outcomeTotals.retry(outcomeWindow);
-          }}
-        />
-      </Card>
-    </div>
+        <Card level="default" padding="none" class="chart-panel wide">
+          <VelocityMetrics />
+        </Card>
 
-    <SessionHealthSection />
+        <Card level="default" padding="none" class="chart-panel wide">
+          <AgentComparison />
+        </Card>
+
+        <Card level="default" padding="none" class="chart-panel wide">
+          <OutcomeTotals
+            stats={outcomeTotals.stats}
+            loading={outcomeTotals.loading}
+            unavailable={outcomeFiltersUnsupported}
+            backendAvailable={sync.serverVersion?.session_stats_available}
+            githubConfigured={settings.githubConfigured}
+            error={outcomeTotals.error}
+            includePullRequests={outcomeTotals.includePullRequests}
+            onIncludePullRequests={() => {
+              if (outcomeWindow) void outcomeTotals.loadWithPullRequests(outcomeWindow);
+            }}
+            onRetry={() => {
+              if (outcomeWindow) void outcomeTotals.retry(outcomeWindow);
+            }}
+          />
+        </Card>
+      </div>
+
+      <SessionHealthSection />
+    {/if}
   </div>
 </div>
 
@@ -833,6 +878,18 @@
 
   .analytics-content.querying {
     opacity: 0.88;
+  }
+
+  .analytics-unavailable {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .analytics-retrying {
+    flex: 1;
+    display: grid;
+    place-items: center;
   }
 
   .query-progress {

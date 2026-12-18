@@ -144,15 +144,15 @@ func (b *httpBackend) SignalSessions(
 	return response.JSON200, nil
 }
 
-// ActivityReport fetches the report, then follows the daemon's session
-// cursor so BySession holds every row, matching the direct backend.
+// ActivityReport requests every session, following the cursor when an older
+// daemon returns a paginated report.
 func (b *httpBackend) ActivityReport(
 	ctx context.Context, req service.ActivityReportRequest,
 ) (*activity.Report, error) {
 	if _, _, err := service.BuildActivityReportSelection(req, time.Now()); err != nil {
 		return nil, err
 	}
-	q := &apiclient.GetAPIV1ActivityReportQuery{}
+	q := &apiclient.GetAPIV1ActivityReportQuery{AllSessions: new(true)}
 	if req.Preset != "" {
 		q.Preset = new(apiclient.GetAPIV1ActivityReportQueryPreset(req.Preset))
 	}

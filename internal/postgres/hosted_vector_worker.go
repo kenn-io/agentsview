@@ -47,19 +47,7 @@ func EmbedBatch(ctx context.Context, pg *sql.DB, generation storage.VectorGenera
 	if err != nil {
 		return fmt.Errorf("hosted embeddings require pgvector and hosted-provision: %w", err)
 	}
-	tx, err := pg.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	ids, err := existingChunkGenerationsTx(ctx, tx)
-	rollbackErr := tx.Rollback()
-	if err != nil {
-		return err
-	}
-	if rollbackErr != nil {
-		return rollbackErr
-	}
-	scope := vectorPushScope{gen: vectorGeneration{id: id}, genIDs: ids, chunks: chunks}
+	scope := vectorPushScope{gen: vectorGeneration{id: id}, chunks: chunks}
 	var failedSessions int
 	var failures []string
 	cursor := ""
@@ -197,28 +185,8 @@ func writeHostedVectors(ctx context.Context, pg *sql.DB, scope vectorPushScope, 
 	if current != revision {
 		return nil
 	}
-	changed, changedKeys, err := hostedDocumentMetadataChanged(ctx, tx, id, append(slices.Clone(docs), covered...))
-	if err != nil {
-		return err
-	}
-	if len(changedKeys) > 0 {
-		for _, generationID := range scope.genIDs {
-			if generationID == scope.gen.id {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM `+vectorChunkTable(generationID)+` WHERE doc_key = ANY($1)`, changedKeys); err != nil {
-				return err
-			}
-		}
-	}
 	stamp := revision + "|" + strconv.FormatBool(automated)
-	outcome, err := writeSessionVectorsKeeping(ctx, tx, scope, id, stamp, docs, covered, loadChunks)
-	if err != nil {
-		return err
-	}
-	if outcome.deleted > 0 || changed {
-		_, err = tx.ExecContext(ctx, `DELETE FROM vector_push_state WHERE session_id=$1 AND generation_id<>$2`, id, scope.gen.id)
-	}
+	_, err = writeSessionVectorsKeeping(ctx, tx, scope, id, stamp, docs, covered, loadChunks)
 	if err != nil {
 		return err
 	}
@@ -273,39 +241,34 @@ func coveredHostedDocuments(ctx context.Context, pg *sql.DB, generation int64, s
 	return covered, pending, nil
 }
 
-// Shared document metadata is read by every generation's searcher.
-func hostedDocumentMetadataChanged(ctx context.Context, tx *sql.Tx, sessionID string, docs []storage.VectorPushDoc) (bool, []string, error) {
-	desired := make(map[string]storage.VectorPushDoc, len(docs))
+// changedVectorDocuments identifies changes to the document set and content.
+func changedVectorDocuments(ctx context.Context, tx *sql.Tx, sessionID string, docs []storage.VectorPushDoc) (bool, []string, error) {
+	desired := make(map[string]string, len(docs))
 	for _, doc := range docs {
-		desired[doc.DocKey] = doc
+		desired[doc.DocKey] = doc.ContentHash
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT doc_key,session_id,source_uuid,ordinal,ordinal_end,subordinate,offsets,content,content_hash FROM vector_documents WHERE session_id=$1 AND ordinal>=0`, sessionID)
+	rows, err := tx.QueryContext(ctx, `SELECT doc_key,content_hash FROM vector_documents WHERE session_id=$1`, sessionID)
 	if err != nil {
 		return false, nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var changedKeys []string
+	removed := false
 	for rows.Next() {
-		var existing storage.VectorPushDoc
-		if err := rows.Scan(&existing.DocKey, &existing.SessionID, &existing.SourceUUID, &existing.Ordinal, &existing.OrdinalEnd, &existing.Subordinate, &existing.OffsetsJSON, &existing.Content, &existing.ContentHash); err != nil {
+		var key, hash string
+		if err := rows.Scan(&key, &hash); err != nil {
 			return false, nil, err
 		}
-		doc, ok := desired[existing.DocKey]
+		desiredHash, ok := desired[key]
 		if !ok {
-			changedKeys = append(changedKeys, existing.DocKey)
-			continue
+			removed = true
+		} else if hash != desiredHash {
+			changedKeys = append(changedKeys, key)
 		}
-		delete(desired, existing.DocKey)
-		offsets := doc.OffsetsJSON
-		if offsets == "" {
-			offsets = "[]"
-		}
-		if existing.SessionID != doc.SessionID || existing.SourceUUID != sanitizePG(doc.SourceUUID) || existing.Ordinal != doc.Ordinal || existing.OrdinalEnd != doc.OrdinalEnd || existing.Subordinate != doc.Subordinate || existing.OffsetsJSON != sanitizePG(offsets) || existing.Content != sanitizePG(doc.Content) || existing.ContentHash != doc.ContentHash {
-			changedKeys = append(changedKeys, existing.DocKey)
-		}
+		delete(desired, key)
 	}
 	if err := rows.Err(); err != nil {
 		return false, nil, err
 	}
-	return len(changedKeys) > 0 || len(desired) > 0, changedKeys, nil
+	return removed || len(changedKeys) > 0 || len(desired) > 0, changedKeys, nil
 }

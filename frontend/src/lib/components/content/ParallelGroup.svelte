@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { DbToolCall as ToolCall } from "../../api/generated/index.js";
   import type { DbCallTiming as CallTiming } from "../../api/generated/index.js";
   import ToolBlock from "./ToolBlock.svelte";
@@ -13,6 +14,8 @@
     callTimingByID?: Map<string, CallTiming>;
     isRunning?: boolean;
     searchOrdinal?: number;
+    /** Controls for the first call's header row; see ToolBlock. */
+    headerActions?: Snippet;
   }
 
   let {
@@ -20,6 +23,7 @@
     callTimingByID,
     isRunning = false,
     searchOrdinal,
+    headerActions,
   }: Props = $props();
 
 </script>
@@ -43,6 +47,7 @@
         label={displayToolName(toolCall)}
         durationLabel={dur}
         inGroup={true}
+        headerActions={i === 0 ? headerActions : undefined}
         searchScope={searchOrdinal === undefined ? undefined : { ordinal: searchOrdinal, callIdx: i }}
       />
     {/each}

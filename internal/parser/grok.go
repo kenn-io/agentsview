@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 
@@ -194,19 +195,20 @@ func ParseGrokSummary(
 
 	result := ParseResult{
 		Session: ParsedSession{
-			ID:                 "grok:" + rawID,
-			Project:            project,
-			Machine:            machine,
-			Agent:              AgentGrok,
-			SessionKind:        sessionKind,
-			ParentSessionID:    parentSessionID,
-			RelationshipType:   relationshipType,
-			Cwd:                cwd,
-			GitBranch:          summary.HeadBranch,
-			SourceSessionID:    rawID,
-			SourceVersion:      sourceVersion,
-			TranscriptFidelity: transcriptFidelity,
-			MalformedLines:     malformed,
+			ID:               "grok:" + rawID,
+			Project:          project,
+			Machine:          machine,
+			Agent:            AgentGrok,
+			SessionKind:      sessionKind,
+			ParentSessionID:  parentSessionID,
+			RelationshipType: relationshipType,
+			Cwd:              cwd, SourceRootPath: grokSourceRoot(summary),
+			SourceRepositoryPath: grokSourceRepository(summary),
+			GitBranch:            summary.HeadBranch,
+			SourceSessionID:      rawID,
+			SourceVersion:        sourceVersion,
+			TranscriptFidelity:   transcriptFidelity,
+			MalformedLines:       malformed,
 			FirstMessage: truncate(
 				strings.ReplaceAll(firstPrompt, "\n", " "),
 				300,
@@ -1254,13 +1256,13 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 			strings.TrimSpace(root.Get("worktreeLabel").String()),
 			strings.TrimSpace(root.Get("worktree_label").String()),
 		),
-		GitRootDir: firstNonEmptyJSONLString(
-			strings.TrimSpace(root.Get("git_root_dir").String()),
-			strings.TrimSpace(root.Get("gitRootDir").String()),
+		GitRootDir: firstPath(
+			root.Get("git_root_dir").String(),
+			root.Get("gitRootDir").String(),
 		),
-		Cwd: firstNonEmptyJSONLString(
-			strings.TrimSpace(root.Get("info.cwd").String()),
-			strings.TrimSpace(root.Get("cwd").String()),
+		Cwd: firstPath(
+			root.Get("info.cwd").String(),
+			root.Get("cwd").String(),
 		),
 		HeadBranch: firstNonEmptyJSONLString(
 			strings.TrimSpace(root.Get("head_branch").String()),
@@ -1270,26 +1272,43 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 		ParentSessionID: strings.TrimSpace(
 			root.Get("parent_session_id").String(),
 		),
-		SourceWorkspaceDir: strings.TrimSpace(
-			root.Get("source_workspace_dir").String(),
-		),
+		SourceWorkspaceDir: firstPath(root.Get("source_workspace_dir").String()),
 		ProducerSessionKind: strings.TrimSpace(
 			root.Get("session_kind").String(),
 		),
 	}
 }
 
+// grokSourceRoot returns the recorded git root only when it is an absolute
+// path with exact bytes. The producer converts paths with to_string_lossy, so
+// a replacement character marks bytes that cannot be recovered. A worktree
+// fork records no git root, so its cwd, the worktree Grok created, stands in.
+func grokSourceRoot(summary grokSummaryFields) string {
+	root := firstPath(summary.GitRootDir, summary.Cwd)
+	if !grokExactPath(root) || root != summary.GitRootDir && summary.ProducerSessionKind != "worktree" {
+		return ""
+	}
+	return root
+}
+
+func grokExactPath(path string) bool {
+	return filepath.IsAbs(path) && utf8.ValidString(path) && !strings.ContainsRune(path, utf8.RuneError)
+}
+
+func grokSourceRepository(summary grokSummaryFields) string {
+	root := grokSourceRoot(summary)
+	source := summary.SourceWorkspaceDir
+	if summary.ProducerSessionKind != "worktree" || root == "" || !grokExactPath(source) {
+		return ""
+	}
+	return source
+}
+
 func grokProjectAndCwd(
 	ctx context.Context, summary grokSummaryFields, projectHint string,
 ) (project, cwd string) {
-	cwd = firstNonEmptyJSONLString(
-		strings.TrimSpace(summary.Cwd),
-		strings.TrimSpace(summary.GitRootDir),
-	)
-	projectCwd := firstNonEmptyJSONLString(
-		strings.TrimSpace(summary.SourceWorkspaceDir),
-		cwd,
-	)
+	cwd = firstPath(summary.Cwd, summary.GitRootDir)
+	projectCwd := firstPath(summary.SourceWorkspaceDir, cwd)
 	if projectCwd != "" {
 		if p := ExtractProjectFromCwdWithBranchContext(ctx, projectCwd, summary.HeadBranch); p != "" {
 			return p, cwd

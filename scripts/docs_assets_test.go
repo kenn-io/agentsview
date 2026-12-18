@@ -663,6 +663,7 @@ func minimalDocsHTML(route string, ids []string) string {
 	b.WriteString(`<meta property="og:image" content="https://agentsview.io/docs/assets/static/og-image.png">`)
 	b.WriteString(`<meta property="og:image:width" content="1200">`)
 	b.WriteString(`<meta property="og:image:height" content="630">`)
+	b.WriteString(`<meta property="og:image:alt" content="AgentsView. Browse, search, and analyze your AI coding sessions.">`)
 	b.WriteString(`<meta property="og:type" content="website">`)
 	b.WriteString(`<meta property="og:site_name" content="AgentsView">`)
 	b.WriteString(`<meta name="twitter:card" content="summary_large_image">`)
@@ -705,6 +706,7 @@ func writeStaticAssets(t *testing.T, dir, content string) {
 	files := []string{
 		"architecture.svg",
 		"og-image.png",
+		"og-image-square.png",
 	}
 	writeAssetFiles(t, dir, files, content)
 }

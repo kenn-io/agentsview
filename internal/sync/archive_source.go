@@ -22,11 +22,12 @@ func (e *Engine) sessionArchiveProvenance(session *db.Session, native string) (*
 
 // Check every unreserved member before staging freshness or session writes.
 func (e *Engine) validateSourceSessionOwnership(ctx context.Context, res processResult) (map[string]bool, error) {
-	ids := make([]string, 0, len(res.results)+len(res.excludedSessionIDs)+1)
+	ids := make([]string, 0, len(res.results)+len(res.excludedSessionIDs)+len(res.emptyPlaceholderSessionIDs)+1)
 	for _, result := range res.results {
 		ids = append(ids, applyIDPrefixToID(e.idPrefix, result.Session.ID))
 	}
 	ids = append(ids, e.applyIDPrefixToSessionIDs(res.excludedSessionIDs)...)
+	ids = append(ids, e.applyIDPrefixToSessionIDs(res.emptyPlaceholderSessionIDs)...)
 	if res.incremental != nil {
 		ids = append(ids, applyIDPrefixToID(e.idPrefix, res.incremental.sessionID))
 	}
@@ -84,7 +85,7 @@ func (e *Engine) validateSourceSessionOwnership(ctx context.Context, res process
 }
 
 func (e *Engine) writeAttachedStaged(ctx context.Context, prepared preparedSessionWrite, pw pendingWrite, provenance *db.ArchiveSessionProvenance) error {
-	observation, hasObservation := e.projectIdentityObservationForWrite(pw, prepared.Session)
+	observation, hasObservation := e.projectIdentityObservationForFullParse(ctx, pw, prepared.Session)
 	snapshotProject := e.snapshotProjectForWrite(ctx, pw, prepared.Session)
 	write := db.SessionBatchWrite{
 		CodexForkState: prepared.codexForkState, StagedToolKeys: prepared.stagedToolKeys,

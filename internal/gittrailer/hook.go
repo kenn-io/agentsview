@@ -8,19 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/shellquote"
+	"go.kenn.io/kit/atomicfile"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
 const (
-	prepareHookLine   = `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi`
-	prepareHookScript = "#!/bin/sh\n" + prepareHookLine + "\n"
-	hookLine          = `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi`
-	hookScript        = "#!/bin/sh\n" + hookLine + "\n"
-	// mergedHookLine ends an existing commit-msg hook. It stamps after the
-	// hook's own edits, then restores the previous command's status without
-	// exiting, so a fall-through keeps that status and a final exit still runs.
-	// The AND-list keeps set -e from treating the restored failure as an error.
-	mergedHookLine = `agentsview_status=$?; if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi; (exit "$agentsview_status") && :`
+	legacyPrepareScript = "#!/bin/sh\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi` + "\n"
+	legacyHookScript    = "#!/bin/sh\n" + `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi` + "\n"
 )
 
 func hookPath(repoDir, name string) (string, error) {
@@ -40,21 +35,24 @@ func hookPath(repoDir, name string) (string, error) {
 	return filepath.Join(dir, name), nil
 }
 
-// Install adds template tracking and session trailers without replacing hooks.
+// Install adds template tracking and session trailers without replacing custom hooks.
 // The hooks only work as a pair, so it writes nothing when either needs manual
 // integration and explains how to set up both.
-func Install(repoDir string) error {
+func Install(repoDir, binary string) error {
+	binary = shellquote.POSIX(binary)
+	prepareHookLine := fmt.Sprintf(`if command -v %[1]s >/dev/null 2>&1; then %[1]s git-trailer-prepare "$@" || :; fi`, binary)
+	hookLine := fmt.Sprintf(`if command -v %[1]s >/dev/null 2>&1; then %[1]s git-trailer "$1" || :; fi`, binary)
+	// Restore the existing hook's status, including under set -e.
+	mergedHookLine := `agentsview_status=$?; ` + hookLine + `; (exit "$agentsview_status") && :`
 	type hookSpec struct {
-		name, line, script, path string
-		// placement says where line goes in an existing hook.
-		placement  string
-		state      hookState
-		executable bool
+		name, line, script, legacy, path, placement string
+		state                                       hookState
+		executable                                  bool
 	}
 	hooks := []hookSpec{
 		// The prepare step must save the template before other hooks edit it.
-		{name: "prepare-commit-msg", line: prepareHookLine, script: prepareHookScript, placement: "right after its first line, before any other commands"},
-		{name: "commit-msg", line: mergedHookLine, script: hookScript, placement: "as its last line, before any final exit"},
+		{name: "prepare-commit-msg", legacy: legacyPrepareScript, line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", placement: "right after its first line, before any other commands"},
+		{name: "commit-msg", legacy: legacyHookScript, line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", placement: "as its last line, before any final exit"},
 	}
 	conflict := false
 	for i := range hooks {
@@ -63,7 +61,7 @@ func Install(repoDir string) error {
 			return err
 		}
 		hooks[i].path = path
-		if hooks[i].state, hooks[i].executable, err = existingHook(path, hooks[i].script); err != nil {
+		if hooks[i].state, hooks[i].executable, err = existingHook(path, hooks[i].script, hooks[i].legacy); err != nil {
 			return err
 		}
 		conflict = conflict || hooks[i].state == hookOther
@@ -73,8 +71,8 @@ func Install(repoDir string) error {
 		b.WriteString("existing Git hooks need manual integration; nothing was installed")
 		for _, hook := range hooks {
 			switch hook.state {
-			case hookOther:
-				fmt.Fprintf(&b, "\nadd this line to %s %s:\n%s", hook.path, hook.placement, hook.line)
+			case hookOther, hookLegacy:
+				b.WriteString(integrationInstructions(hook.state, hook.path, hook.placement, hook.line, hook.script))
 			case hookMissing:
 				fmt.Fprintf(&b, "\ncreate executable %s containing:\n%s", hook.path, strings.TrimSuffix(hook.script, "\n"))
 				continue
@@ -87,11 +85,52 @@ func Install(repoDir string) error {
 		return errors.New(b.String())
 	}
 	for _, hook := range hooks {
-		if err := installHook(hook.path, hook.script); err != nil {
+		var err error
+		if hook.state == hookLegacy {
+			err = upgradeHook(hook.path, hook.legacy, hook.script)
+		} else {
+			err = installHook(hook.path, hook.script)
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func integrationInstructions(state hookState, path, placement, line, script string) string {
+	if state == hookLegacy {
+		return fmt.Sprintf("\nreplace the contents of %s with:\n%s", path, strings.TrimSuffix(script, "\n"))
+	}
+	return fmt.Sprintf("\nadd this line to %s %s, replacing any existing agentsview call there:\n%s", path, placement, line)
+}
+
+func upgradeHook(path, legacy, script string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if string(data) != legacy {
+		return fmt.Errorf("%s changed during installation", path)
+	}
+	return writeHook(path, script)
+}
+
+func writeHook(path, script string) error {
+	perm, err := hookPerm(path)
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(path, []byte(script), atomicfile.WithPerm(perm), atomicfile.WithFollowLink())
+}
+
+// hookPerm keeps the hook's mode bits and ensures its owner can run it.
+func hookPerm(path string) (os.FileMode, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	return info.Mode().Perm() | 0o100, nil
 }
 
 type hookState int
@@ -99,6 +138,7 @@ type hookState int
 const (
 	hookMissing hookState = iota
 	hookInstalled
+	hookLegacy
 	hookOther
 )
 
@@ -108,14 +148,18 @@ func installHook(path, script string) error {
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
 	if errors.Is(err, os.ErrExist) {
-		state, _, err := existingHook(path, script)
+		state, _, err := existingHook(path, script, "")
 		if err != nil {
 			return err
 		}
 		if state != hookInstalled {
 			return fmt.Errorf("%s changed during installation", path)
 		}
-		return os.Chmod(path, 0o755)
+		perm, err := hookPerm(path)
+		if err != nil {
+			return err
+		}
+		return os.Chmod(path, perm)
 	}
 	if err != nil {
 		return err
@@ -125,7 +169,7 @@ func installHook(path, script string) error {
 }
 
 // existingHook reports whether the hook matches script and whether Git can run it.
-func existingHook(path, script string) (hookState, bool, error) {
+func existingHook(path, script, legacy string) (hookState, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return hookMissing, false, nil
@@ -136,6 +180,8 @@ func existingHook(path, script string) (hookState, bool, error) {
 	state := hookOther
 	if string(data) == script {
 		state = hookInstalled
+	} else if legacy != "" && string(data) == legacy {
+		state = hookLegacy
 	}
 	return state, executable(path), nil
 }

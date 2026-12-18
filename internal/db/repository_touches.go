@@ -10,7 +10,46 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
+
+// IsRepositoryTouchAgent reports whether sync observes repository touches for agent.
+func IsRepositoryTouchAgent(agent string) bool {
+	switch agent {
+	case string(parser.AgentClaude), string(parser.AgentCodex), string(parser.AgentAntigravityCLI):
+		return true
+	default:
+		return false
+	}
+}
+
+// IsReadOnlyRepositoryTouchCall reports whether a tool call only inspects files
+// or directories without modifying a repository or executing commands.
+func IsReadOnlyRepositoryTouchCall(category, toolName string) bool {
+	if category == "" && toolName != "" {
+		category = parser.NormalizeToolCategory(toolName)
+	}
+	switch category {
+	case "Read", "Grep", "Glob":
+		return true
+	}
+	switch toolName {
+	case "view_image", "list_dir", "find_by_name":
+		return true
+	}
+	return false
+}
+
+func markRepositoryTouchesReadOnly(refs []export.ProjectReference) []export.ProjectReference {
+	if len(refs) == 0 {
+		return refs
+	}
+	marked := slices.Clone(refs)
+	for i := range marked {
+		marked[i].ReadOnly = true
+	}
+	return marked
+}
 
 // repositoryTouchOrderSQL keeps first-touch order consistent across exports.
 // Both callers join messages as m; the tool-call alias is supplied by the caller.
@@ -40,9 +79,14 @@ func decodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	return refs, nil
 }
 
-// decodeArtifactRepositoryTouches removes local root keys from remote references.
+// decodeArtifactRepositoryTouches removes local root keys from remote references
+// and withholds the rest of their local evidence.
 func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	refs, err := decodeRepositoryTouches(raw)
+	for i := range refs {
+		refs[i].PathExact = false
+	}
+	export.WithholdLocalTouchEvidence(refs)
 	for i := range refs {
 		refs[i].Identity = export.ProjectCatalogIdentity(refs[i].Identity)
 		refs[i].LocalAncestorRootKeys = nil
@@ -51,8 +95,7 @@ func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, err
 }
 
 func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, error) {
-	id, salt, err := reportingArchiveScope(ctx, db.getReader())
-	return export.IdentityScope{ArchiveID: id, ArchiveSalt: salt}, err
+	return loadExportArchiveScope(ctx, db.getReader())
 }
 
 // LoadCodexForkRepositoryTouches restores evidence only for retained fork history.
@@ -239,6 +282,9 @@ func attachRepositoryTouchCalls(saved []repositoryTouchCall, msgs []Message) {
 				refs = byID[key]
 			}
 			if refs != nil {
+				if call.usageTouchReadOnly {
+					refs = markRepositoryTouchesReadOnly(refs)
+				}
 				call.RepositoryTouches = MergeRepositoryTouchEvidence(refs, call.RepositoryTouches)
 			}
 		}
@@ -302,6 +348,20 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 	return mergeOrderedRepositoryTouches(saved, observed, matched, replaced)
 }
 
+// distrustReplacedCheckout marks fresh evidence unknown when it names another
+// remote than the saved one at its root, or one no fresh evidence matched: the
+// folder was found on disk later, and nothing shows the transcript recorded it.
+func distrustReplacedCheckout(saved []export.ProjectReference, replaced []bool, match int, fresh export.ProjectReference) export.ProjectReference {
+	for i, old := range saved {
+		same := i == match-1 && old.Identity.RootKey == fresh.Identity.RootKey
+		moved := match == 0 && !replaced[i] && old.Identity != nil && old.Identity.RootKey != "" && fresh.Identity.Kind == export.ProjectKindGitRemote
+		if i == match-1 && old.Resolution == export.ProjectResolutionUnknown || (same || moved) && old.Identity.Kind == export.ProjectKindGitRemote && old.Identity.Key != fresh.Identity.Key {
+			fresh.Resolution = export.ProjectResolutionUnknown
+		}
+	}
+	return fresh
+}
+
 func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, matched []int, replaced []bool) []export.ProjectReference {
 	var result []export.ProjectReference
 	next := 0
@@ -323,7 +383,7 @@ func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, ma
 				}
 				next++
 			}
-			result = append(result, fresh)
+			result = append(result, distrustReplacedCheckout(saved, replaced, matched[i], fresh))
 		}
 	}
 	for ; next < len(saved); next++ {
@@ -353,7 +413,7 @@ type usageTouchCopy struct {
 	oldID, toolName, category, subagent, sessionID, newID, oldRaw, newRaw, role string
 	rowID                                                                       int64
 	index, oldCount, oldPositionCount, ordinal                                  int
-	sameOrdinal                                                                 bool
+	sameOrdinal, newReadOnly                                                    bool
 }
 
 func copyUsageRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
@@ -364,12 +424,12 @@ func copyUsageRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
 	if len(calls) == 0 {
 		return removeUsageRebuildTouches(ctx, tx)
 	}
-	_, salt, err := reportingArchiveScope(ctx, tx)
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
 	for _, call := range calls {
-		if err := restoreUsageTouchCandidates(ctx, tx, salt, call); err != nil {
+		if err := restoreUsageTouchCandidates(ctx, tx, scope.ArchiveSalt, call); err != nil {
 			return err
 		}
 	}
@@ -400,14 +460,14 @@ func loadSavedUsageTouches(ctx context.Context, tx *sql.Tx) ([]usageTouchCopy, e
 
 func restoreUsageTouchCandidates(ctx context.Context, tx *sql.Tx, salt string, call usageTouchCopy) error {
 	id := usageTouchCopyID(call, salt)
-	rows, err := tx.QueryContext(ctx, `SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),newmsg.ordinal=?
+	rows, err := tx.QueryContext(ctx, `SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),new.category=?,newmsg.ordinal=?
  FROM tool_calls new JOIN messages newmsg ON newmsg.id=new.message_id
  WHERE new.session_id=? AND new.tool_use_id=? AND new.tool_use_id<>'' AND COALESCE(new.call_index,0)=? AND newmsg.role=?
  UNION ALL
- SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),1
+ SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),new.category=?,1
  FROM messages newmsg JOIN tool_calls new ON new.message_id=newmsg.id
  WHERE newmsg.session_id=? AND newmsg.ordinal=? AND newmsg.role=? AND COALESCE(new.call_index,0)=? AND (?='' OR COALESCE(new.tool_use_id,'')='')`,
-		call.ordinal, call.sessionID, id, call.index, call.role, call.sessionID, call.ordinal, call.role, call.index, id)
+		usageRebuildReadOnlyCategory, call.ordinal, call.sessionID, id, call.index, call.role, usageRebuildReadOnlyCategory, call.sessionID, call.ordinal, call.role, call.index, id)
 	if err != nil {
 		return err
 	}
@@ -416,7 +476,7 @@ func restoreUsageTouchCandidates(ctx context.Context, tx *sql.Tx, salt string, c
 	matchedID := false
 	for rows.Next() {
 		candidate := call
-		if err := rows.Scan(&candidate.rowID, &candidate.newID, &candidate.newRaw, &candidate.sameOrdinal); err != nil {
+		if err := rows.Scan(&candidate.rowID, &candidate.newID, &candidate.newRaw, &candidate.newReadOnly, &candidate.sameOrdinal); err != nil {
 			return err
 		}
 		matchedID = matchedID || (id != "" && candidate.newID == id)
@@ -450,6 +510,9 @@ func removeUsageRebuildTouches(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_calls WHERE tool_name='' AND repository_touches IS NULL`); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET category='' WHERE category=?`, usageRebuildReadOnlyCategory); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE messages SET has_tool_use=0 WHERE has_tool_use<>0 AND NOT EXISTS(SELECT 1 FROM tool_calls WHERE message_id=messages.id)`)
 	return err
 }
@@ -471,7 +534,7 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 			return nil
 		}
 	}
-	value, err := mergeRepositoryTouchValues(call.oldRaw, call.newRaw)
+	value, err := mergeRepositoryTouchValues(call.oldRaw, call.newRaw, call.newReadOnly || IsReadOnlyRepositoryTouchCall(call.category, call.toolName))
 	if err != nil {
 		return err
 	}
@@ -480,10 +543,13 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 }
 
 // mergeRepositoryTouchValues merges stored evidence with a fresh observation.
-func mergeRepositoryTouchValues(savedRaw, observedRaw string) (any, error) {
+func mergeRepositoryTouchValues(savedRaw, observedRaw string, savedReadOnly bool) (any, error) {
 	saved, err := decodeRepositoryTouches(savedRaw)
 	if err != nil {
 		return nil, err
+	}
+	if savedReadOnly {
+		saved = markRepositoryTouchesReadOnly(saved)
 	}
 	observed, err := decodeRepositoryTouches(observedRaw)
 	if err != nil {
@@ -512,7 +578,7 @@ func copyRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
 		if err := rows.Scan(&id, &oldRaw, &newRaw); err != nil {
 			return err
 		}
-		changes[id], err = mergeRepositoryTouchValues(oldRaw, newRaw)
+		changes[id], err = mergeRepositoryTouchValues(oldRaw, newRaw, false)
 		if err != nil {
 			return err
 		}
@@ -536,10 +602,11 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	_, salt, err := reportingArchiveScope(ctx, tx)
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
+	salt := scope.ArchiveSalt
 	type key struct {
 		session, id, role string
 		index             int
@@ -614,7 +681,7 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 		if !ok {
 			continue
 		}
-		value, err := mergeRepositoryTouchValues(old.oldRaw, item.raw)
+		value, err := mergeRepositoryTouchValues(old.oldRaw, item.raw, false)
 		if err != nil {
 			return err
 		}
@@ -623,87 +690,4 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
-}
-
-// promoteIncrementalRepositoryTouches upgrades saved local touches when newly
-// appended calls observe the same checkout.
-func promoteIncrementalRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
-	var observed []export.ProjectReference
-	var roots []string
-	for _, msg := range msgs {
-		for _, call := range msg.ToolCalls {
-			for _, ref := range call.RepositoryTouches {
-				if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindGitRemote && ref.Identity.RootKey != "" {
-					observed = append(observed, ref)
-					roots = append(roots, ref.Identity.RootKey)
-				}
-			}
-		}
-	}
-	if len(observed) == 0 {
-		return nil
-	}
-	rootJSON, err := json.Marshal(roots)
-	if err != nil {
-		return err
-	}
-	rows, err := tx.Query(`SELECT id,repository_touches FROM tool_calls WHERE session_id=? AND repository_touches IS NOT NULL AND EXISTS (
-		SELECT 1 FROM json_each(repository_touches) touch JOIN json_each(?) root ON root.value=json_extract(touch.value,'$.identity.root_key')
-		WHERE json_extract(touch.value,'$.resolution')='resolved' AND json_extract(touch.value,'$.identity.kind')='machine_root'
-	)`, sessionID, string(rootJSON))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	changes := map[int64]any{}
-	for rows.Next() {
-		var id int64
-		var raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			return err
-		}
-		saved, err := decodeRepositoryTouches(raw)
-		if err != nil {
-			return err
-		}
-		if !promoteRepositoryTouchReferences(saved, observed) {
-			continue
-		}
-		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: saved})
-		if err != nil {
-			return err
-		}
-		changes[id] = value
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for id, value := range changes {
-		if _, err := tx.Exec(`UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, id); err != nil {
-			return err
-		}
-	}
-	if len(changes) > 0 {
-		return enqueueArtifactExportTx(tx, sessionID)
-	}
-	return nil
-}
-
-func promoteRepositoryTouchReferences(saved, observed []export.ProjectReference) bool {
-	changed := false
-	for i, old := range saved {
-		if old.Resolution != export.ProjectResolutionResolved || old.Identity == nil || old.Identity.Kind != export.ProjectKindMachineRoot {
-			continue
-		}
-		for _, fresh := range observed {
-			if fresh.Identity != nil && fresh.Identity.RootKey == old.Identity.RootKey {
-				saved[i], changed = fresh, true
-				break
-			}
-		}
-	}
-	return changed
 }

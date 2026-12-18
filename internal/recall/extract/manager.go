@@ -139,6 +139,8 @@ type Status struct {
 	// never extracted, pending, partial, failed, or done with writes past
 	// their coverage stamp.
 	EligibleBacklog int `json:"eligible_backlog"`
+	// ProjectExcludedSessions counts otherwise eligible sessions outside the filter.
+	ProjectExcludedSessions int `json:"project_excluded_sessions"`
 }
 
 // NewManager validates the configuration and computes its fingerprint.
@@ -470,7 +472,7 @@ func (m *Manager) passSessions(
 		if session == nil {
 			return nil, fmt.Errorf("session %s not found", opts.SessionID)
 		}
-		if err := extractableSession(opts.SessionID, session); err != nil {
+		if err := m.extractableSession(opts.SessionID, session); err != nil {
 			return nil, err
 		}
 		if err := m.refuseSecretFindings(ctx, opts.SessionID); err != nil {
@@ -599,6 +601,16 @@ func extractableSession(id string, s *db.Session) error {
 	return nil
 }
 
+func (m *Manager) extractableSession(id string, s *db.Session) error {
+	if err := extractableSession(id, s); err != nil {
+		return err
+	}
+	if !m.cfg.DB.ExtractProjectAllowed(s.Project) {
+		return fmt.Errorf("session %s is excluded by the project filter", id)
+	}
+	return nil
+}
+
 // currentScanVersion reports whether version is the current *full* secret-scan
 // rules version. The definite-only inline sync scan does not qualify: it never
 // looks for candidate-confidence secrets, so a session it cleared may still
@@ -676,7 +688,7 @@ func (m *Manager) extractSession(
 			err: fmt.Errorf("session %s not found", sessionID),
 		}
 	}
-	if err := extractableSession(sessionID, session); err != nil {
+	if err := m.extractableSession(sessionID, session); err != nil {
 		return outcome, &ineligibleSessionError{err: err}
 	}
 	// The quiet period is rechecked here, not only at selection: the
@@ -901,11 +913,11 @@ func (m *Manager) extractSession(
 			return outcome, err
 		}
 		// Eligibility can be lost while earlier units distill — a trash, an
-		// automation flag, a secret scan landing findings — so it is
-		// re-validated before every model call and again before persisting
-		// the call's output. Losing it fails closed: this pass's generated
-		// entries are discarded and coverage restarts from scratch if the
-		// session ever becomes eligible again.
+		// automation flag, a secret scan landing findings, a move out of the
+		// project filter — so it is re-validated before every model call and
+		// again before persisting the call's output. Losing it fails closed:
+		// this pass's generated entries are discarded and coverage restarts
+		// from scratch if the session ever becomes eligible again.
 		eligible, unchanged, err := m.recheckExtraction(ctx, sessionID, session)
 		if err != nil {
 			return outcome, err
@@ -1052,11 +1064,11 @@ func (m *Manager) extractSession(
 }
 
 // recheckExtraction re-reads the session mid-extraction and reports whether
-// it is still eligible (present, extractable, and free of secret findings of
-// any confidence) and whether its snapshot still matches the bracket's first
-// read. The findings query is separate because a scan under an unchanged
-// rules version can land candidate findings without touching any snapshot
-// field.
+// it is still eligible (present, extractable, inside the project filter, and
+// free of secret findings of any confidence) and whether its snapshot still
+// matches the bracket's first read. The findings query is separate because a
+// scan under an unchanged rules version can land candidate findings without
+// touching any snapshot field.
 func (m *Manager) recheckExtraction(
 	ctx context.Context, sessionID string, before *db.Session,
 ) (eligible, unchanged bool, err error) {
@@ -1064,7 +1076,7 @@ func (m *Manager) recheckExtraction(
 	if err != nil {
 		return false, false, err
 	}
-	if recheck == nil || extractableSession(sessionID, recheck) != nil {
+	if recheck == nil || m.extractableSession(sessionID, recheck) != nil {
 		return false, false, nil //nolint:nilerr // An ineligible session is a normal extraction outcome; read errors propagate above.
 	}
 	findings, err := m.cfg.DB.SessionSecretFindings(ctx, sessionID)
@@ -1389,18 +1401,22 @@ func (m *Manager) Status(ctx context.Context) (Status, error) {
 	}
 	status.Stats = stats
 	now := time.Now()
+	quietCutoff := now.Add(-m.cfg.QuietPeriod)
+	scanVersions := []string{secrets.RulesVersion()}
 	backlog, err := m.cfg.DB.ExtractCandidates(ctx, db.ExtractCandidateQuery{
 		Fingerprint:       m.fingerprint,
-		QuietCutoff:       now.Add(-m.cfg.QuietPeriod),
+		QuietCutoff:       quietCutoff,
 		FailedRetryCutoff: now.Add(-m.cfg.FailureBackoff),
-		ScanVersions:      []string{secrets.RulesVersion()},
+		ScanVersions:      scanVersions,
 		IncludeDone:       true,
 	})
 	if err != nil {
 		return status, err
 	}
 	status.EligibleBacklog = len(backlog)
-	return status, nil
+	status.ProjectExcludedSessions, err = m.cfg.DB.CountExtractProjectExcludedSessions(
+		ctx, scanVersions, quietCutoff)
+	return status, err
 }
 
 func (m *Manager) generation(

@@ -499,12 +499,20 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{fullParseReason: "cwd filter"}, false
 	}
 
-	// Existing rows from an older parser lack new metadata
-	// columns. Force a full parse so the rewrite picks them
-	// up rather than appending new rows on top of stale ones.
+	// Existing rows from an older parser (or preserved after a truncated
+	// rewrite) cannot safely append from the stored offset. Force a full
+	// replacing parse so the rewrite replaces stale rows rather than appending
+	// on top of them.
 	if e.db.GetSessionDataVersion(ctx, inc.ID) <
 		db.CurrentDataVersion() {
-		return processResult{fullParseReason: "parser upgrade"}, false
+		return processResult{forceReplace: true, fullParseReason: "parser upgrade"}, false
+	}
+
+	// A stored truncated full parse recorded the raw file size including its
+	// unfinished final line. Appending from that offset would start mid-line
+	// and skip the completed record, so force a full replacing parse.
+	if inc.IsTruncated {
+		return processResult{forceReplace: true, fullParseReason: "stored session truncated"}, false
 	}
 
 	currentSize := info.Size()
@@ -887,25 +895,10 @@ func (e *Engine) tryIncrementalJSONL(
 		}
 	}
 
-	// Claude-only: an empty stored preview means no real user prompt
-	// has been parsed yet (a session that starts with injected IDE
-	// context, a continuation record, /clear, or /effort). When this
-	// chunk carries the first real prompt, fall back to a full parse
-	// so first_message is re-derived from the whole file. Chunks
-	// without one — streamed assistant work after an auto-compact
-	// continuation, or more injected IDE context — stay incremental
-	// so per-event work is bounded by the appended bytes rather than
-	// the transcript size.
-	//
-	// Other agents can legitimately have an empty first_message
-	// alongside real user rows — for example Codex inserts orphan
-	// subagent notifications as Role=user messages that bypass
-	// firstMessage — so this fall-through is gated on Claude. Usage-only
-	// archives deliberately discard every preview; their incremental
-	// automation classifier consumes the raw appended rows instead.
+	// Reparse when the first title arrives; usage-only archives discard previews.
 	if !e.db.ArchiveContent().UsageOnly() &&
-		agent == parser.AgentClaude && inc.FirstMessage == "" &&
-		chunkHasRealUserPrompt(newMsgs) {
+		(agent == parser.AgentClaude || isCodexFormatAgent(agent)) && inc.FirstMessage == "" &&
+		chunkHasRealUserPrompt(agent, newMsgs) {
 		lease.Release()
 		return processResult{fullParseReason: "first real prompt after empty preview"}, false
 	}
@@ -1031,7 +1024,7 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 		len(toolCallUpdates) > 0 || len(messageUsageUpdates) > 0 {
 		return nil, nil
 	}
-	if inc.FirstMessage == "" && chunkHasRealUserPrompt(suffix) {
+	if inc.FirstMessage == "" && chunkHasRealUserPrompt(file.Agent, suffix) {
 		return nil, nil
 	}
 	return &incrementalUpdate{

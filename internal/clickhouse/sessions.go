@@ -29,7 +29,7 @@ const sessionCols = `id, project, project_assigned, machine, agent,
 	missing_success_criteria_count, missing_verification_count,
 	duplicate_prompt_count, no_code_context_count, runaway_tool_loop_count,
 	data_version,
-	cwd, git_branch, source_session_id, source_version, group_key, transcript_fidelity,
+	cwd, git_branch, source_session_id, forked_from_session_id, source_version, group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
 	secret_leak_count, secrets_rules_version,
 	deleted_at, deletion_cause, termination_status, transcript_revision,
@@ -83,7 +83,7 @@ func scanSessionProjection(
 		&s.NoCodeContextCount, &s.RunawayToolLoopCount,
 		&s.DataVersion,
 		&s.Cwd, &s.GitBranch,
-		&s.SourceSessionID, &s.SourceVersion, &s.GroupKey, &s.TranscriptFidelity,
+		&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion, &s.GroupKey, &s.TranscriptFidelity,
 		&s.ParserMalformedLines, &s.IsTruncated,
 		&s.SecretLeakCount, &s.SecretsRulesVersion,
 		&deletedAt, &s.DeletionCause, &s.TerminationStatus, &s.TranscriptRevision,
@@ -197,6 +197,78 @@ func (s *Store) FindSessionIDsByRawSuffix(ctx context.Context, raw string, limit
 	return ids, nil
 }
 
+// chChildUsageBatchSize bounds parent_session_id IN (...) chunks on ClickHouse.
+// Each chunk is inlined twice in the two-stage query (inner final=0 candidate
+// subquery and outer final=1 check), so 256 keeps query text well below
+// ClickHouse's 256 KiB max_query_size and keeps bloom_filter false positives
+// low. Overridable in tests to exercise multi-chunk boundaries.
+var chChildUsageBatchSize = 256
+
+const chChildUsageCols = `id, ifNull(parent_session_id, ''), relationship_type, agent,
+	user_message_count, total_output_tokens, peak_context_tokens,
+	has_total_output_tokens, has_peak_context_tokens`
+
+// GetChildSessionsForUsage returns the lightweight usage fields of direct
+// non-deleted children for every supplied parent session ID, grouped by
+// parent_session_id and ordered by COALESCE(started_at, created_at) ASC, id ASC.
+//
+// The inner query collects candidate child IDs without FINAL so the
+// parent_session_id bloom_filter skips non-matching granules and reads only
+// id and parent_session_id. The outer query then fetches only those candidate
+// IDs by primary key with FINAL and re-checks parent_session_id and deleted_at
+// against the current row version.
+func (s *Store) GetChildSessionsForUsage(
+	ctx context.Context, parentIDs []string,
+) (map[string][]db.UsageDescendant, error) {
+	unique := db.UniqueNonEmptyStrings(parentIDs)
+	out := make(map[string][]db.UsageDescendant, len(unique))
+	if len(unique) == 0 {
+		return out, ctx.Err()
+	}
+	err := db.QueryChunkedSize(unique, chChildUsageBatchSize, func(chunk []string) error {
+		ph, inArgs := db.InPlaceholders(chunk)
+		args := make([]any, 0, len(inArgs)*2)
+		args = append(args, inArgs...)
+		args = append(args, inArgs...)
+		query := "SELECT " + chChildUsageCols + ` FROM sessions
+			WHERE id IN (
+				SELECT id FROM sessions
+				WHERE parent_session_id IN ` + ph + `
+				SETTINGS final = 0
+			)
+			  AND parent_session_id IN ` + ph + `
+			  AND deleted_at IS NULL
+			ORDER BY COALESCE(started_at, created_at) ASC, id ASC`
+		rows, err := s.pageQueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("querying clickhouse child sessions for usage: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var child db.UsageDescendant
+			if err := rows.Scan(
+				&child.ID,
+				&child.ParentSessionID,
+				&child.RelationshipType,
+				&child.Agent,
+				&child.UserMessageCount,
+				&child.TotalOutputTokens,
+				&child.PeakContextTokens,
+				&child.HasTotalOutputTokens,
+				&child.HasPeakContextTokens,
+			); err != nil {
+				return fmt.Errorf("scanning clickhouse child session for usage: %w", err)
+			}
+			out[child.ParentSessionID] = append(out[child.ParentSessionID], child)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func scanIDs(rows *sql.Rows) ([]string, error) {
 	var ids []string
 	for rows.Next() {
@@ -211,6 +283,7 @@ func scanIDs(rows *sql.Rows) ([]string, error) {
 
 func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (db.Stats, error) {
 	count, args := db.StatsRootCountSQL(db.ClickHouseQueryDialect(), excludeOneShot, excludeAutomated)
+	filter := sessionWhere(db.StatsTotalsRootWhere(db.ClickHouseQueryDialect()), excludeOneShot, excludeAutomated)
 	query := `
 		SELECT
 			` + count + `,
@@ -220,7 +293,7 @@ func (s *Store) GetStats(ctx context.Context, excludeOneShot, excludeAutomated b
 			MIN(COALESCE(started_at, created_at)),
 			(SELECT MIN(occurred_at) FROM cursor_usage_events)
 		FROM sessions
-		WHERE ` + rootSessionWhere(excludeOneShot, excludeAutomated)
+		WHERE ` + filter
 	var stats db.Stats
 	var earliest any
 	var earliestAccount any
@@ -322,10 +395,60 @@ func (s *Store) GetBranches(ctx context.Context, excludeOneShot, excludeAutomate
 	return out, rows.Err()
 }
 
+// SearchBranchNames mirrors db.DB.SearchBranchNames for ClickHouse.
+func (s *Store) SearchBranchNames(ctx context.Context, query db.BranchQuery) (db.BranchResult, error) {
+	query = db.NormalizeBranchQuery(query)
+	q := `SELECT git_branch FROM sessions
+		WHERE message_count > 0
+		  AND deleted_at IS NULL`
+	args := []any{}
+	if query.Scope == db.BranchScopeRoots {
+		q += " AND relationship_type NOT IN ('subagent', 'fork')"
+	}
+	if query.ExcludeOneShot {
+		if !query.ExcludeAutomated {
+			q += " AND (user_message_count > 1 OR is_automated = true)"
+		} else {
+			q += " AND user_message_count > 1"
+		}
+	}
+	if query.ExcludeAutomated {
+		q += " AND is_automated = false"
+	}
+	if len(query.Projects) > 0 {
+		placeholders, projectArgs := db.InPlaceholders(query.Projects)
+		q += " AND project IN " + placeholders
+		args = append(args, projectArgs...)
+	}
+	if len(query.ExcludeProjects) > 0 {
+		placeholders, projectArgs := db.InPlaceholders(query.ExcludeProjects)
+		q += " AND project NOT IN " + placeholders
+		args = append(args, projectArgs...)
+	}
+	if query.Search != "" {
+		q += " AND git_branch ILIKE ?"
+		args = append(args, "%"+db.EscapeLikePattern(query.Search)+"%")
+	}
+	q += ` GROUP BY git_branch
+		ORDER BY MAX(` + sessionActivityExpr + `) DESC NULLS LAST, git_branch
+		LIMIT ?`
+	args = append(args, query.Limit+1)
+	// The picker is an interactive page read, so it uses the page pool and
+	// does not wait behind usage or dashboard scans.
+	rows, err := s.pageQueryContext(ctx, q, args...)
+	if err != nil {
+		return db.BranchResult{}, fmt.Errorf("querying clickhouse branch names: %w", err)
+	}
+	defer rows.Close()
+	return db.ScanBranchResult(rows, query)
+}
+
 func rootSessionWhere(excludeOneShot, excludeAutomated bool) string {
-	filter := `message_count > 0
-		AND relationship_type NOT IN ('subagent', 'fork')
-		AND deleted_at IS NULL`
+	return sessionWhere("relationship_type NOT IN ('subagent', 'fork')", excludeOneShot, excludeAutomated)
+}
+
+func sessionWhere(relationshipFilter string, excludeOneShot, excludeAutomated bool) string {
+	filter := `message_count > 0 AND deleted_at IS NULL AND ` + relationshipFilter
 	if excludeOneShot {
 		if !excludeAutomated {
 			filter += " AND (user_message_count > 1 OR is_automated = true)"

@@ -5,7 +5,11 @@ or frontend dependencies. Use the `Makefile` as the command reference.
 
 ## CI path filters
 
-Update the CI path filters when adding a reader of files in another lane.
+Update the CI path filters when adding a reader of files in another lane. Pushes
+to `main` compare against the last passing `main` push run (falling back to all
+lanes when unavailable or on forced pushes), so frontend-only and docs-only
+merges skip unchanged Go and Windows shards without hiding an earlier failing or
+cancelled push.
 
 ## Merge queue checks
 
@@ -27,11 +31,11 @@ records, and two `dataVersionScopes` entries for one version do not compile.
 
 Merge groups skip `test-extended` (Windows, macOS, the x86-64-v2 startup check,
 and the simulator), the isolated Windows suites, the race detector, the
-PostgreSQL, CockroachDB, and ClickHouse integration suites, WebKit e2e, Node 26
-frontend tests, desktop unit tests, and the released-command check. PostgreSQL
-and ClickHouse schema changes therefore rely on the integration suites that run
-on every PR and on `main`. A break that only a skipped suite catches surfaces in
-`main` CI after the merge.
+PostgreSQL, CockroachDB, and ClickHouse integration suites, WebKit e2e, desktop
+unit tests, and the released-command check. PostgreSQL and ClickHouse schema
+changes therefore rely on the integration suites that run on every PR and on
+`main`. A break that only a skipped suite catches surfaces in `main` CI after
+the merge.
 
 When you add a job, decide which group it belongs to. A job skips merge groups
 when its `if` includes `github.event_name != 'merge_group'`. A matrix cannot
@@ -56,16 +60,14 @@ which disables workload access to Namespace features and APIs; GitHub fork
 approvals, token permissions, and secrets remain separate controls.
 
 Use the local `go-cache-restore` and `go-cache-save` actions for Go caches and
-disable the built-in cache in `actions/setup-go`. Use npm caching in
-`actions/setup-node`. Set `cache-dependency-path` to the lockfiles for the
-packages the job installs. Desktop jobs cache Rust dependencies through
-`Swatinem/rust-cache` with the GitHub cache backend. Pull-request workflow
-callers set `cache-mode: read` so jobs can restore caches without saving copies.
-Cache owners opt in with `owner: true` to keep build entries used during the run
-and outputs referenced by fresh action records when refreshing a daily cache.
-Module caches stay on their existing restore and save paths, with all modules
-retained. Playwright jobs run browsers in Microsoft's public MCR image through a
-remote server.
+disable the built-in cache in `actions/setup-go`. Use `oven-sh/setup-bun` for
+Bun. Desktop jobs cache Rust dependencies through `Swatinem/rust-cache` with the
+GitHub cache backend. Pull-request workflow callers set `cache-mode: read` so
+jobs can restore caches without saving copies. Cache owners opt in with
+`owner: true` to keep build entries used during the run and outputs referenced
+by fresh action records when refreshing a daily cache. Module caches stay on
+their existing restore and save paths, with all modules retained. Playwright
+jobs run browsers in Microsoft's public MCR image through a remote server.
 
 `desktop-artifacts.yml` builds the frontend once on Linux and packages those
 assets in its Windows, Linux, and Linux ARM64 desktop builds.
@@ -90,18 +92,20 @@ ancestor permissions satisfy their checks.
   that needs a newer CPU at startup fails CI. Check a new cgo or prebuilt
   native library against that baseline before adding it.
 - Keep the Makefile's release-only link settings out of test and e2e builds.
-- The Linux test steps in `ci.yml` add `-DSQLITE_NO_SYNC` to `CGO_CFLAGS`, which
-  turns SQLite's fsync calls into no-ops. Add it only where every build is a
-  test build, never where a job or step builds a binary someone runs, such as
-  the x86-64-v2 startup check. It does not speed up macOS, where `fsync`
-  returns without flushing the disk cache.
+- The Linux and Windows test steps in `ci.yml` add `-DSQLITE_NO_SYNC` to
+  `CGO_CFLAGS`, which turns SQLite's `fsync` and `FlushFileBuffers` calls into
+  no-ops. Restate `-O2 -g` on Windows, where `CGO_CFLAGS` is otherwise unset
+  and setting it replaces Go's default. Add the flag only where every build is
+  a test build, never where a job or step builds a binary someone runs, such
+  as the x86-64-v2 startup check or desktop sidecar. It does not speed up
+  macOS, where `fsync` returns without flushing the disk cache.
 - Keep the flag out of the race detector job. Slow checkpoints make other
   connections hit busy retries and cancellation while SQLite holds its lock,
   and the race detector can only check code paths that run.
 - The flag changes the cache key of every cgo package and the packages that
   import them. A cache owner whose tests use the flag must also build with the
-  default flags before saving, as the Other packages shard does, or jobs that
-  restore its cache rebuild SQLite.
+  default flags before saving, as the Linux Other packages and Windows test
+  shards do, or jobs that restore its cache rebuild SQLite.
 - `DISTRIBUTION` identifies who ships the binary. Official direct downloads use
   `kenn` and keep self-updating, like builds with no value. Any other value
   names a package manager: those builds refuse `agentsview update` installs
@@ -155,12 +159,14 @@ run starts cold.
 
 ## Frontend
 
-- The embedded Svelte frontend requires Node.js and the frontend toolchain. Read
-  `frontend/AGENTS.md` before working in that directory.
+- Bun installs dependencies and builds the embedded Svelte frontend. Run
+  `make test-frontend` for Vitest through Vite+ and `make e2e` for Playwright.
+  Both test runners use Node.js (26.12.1 in CI). Read `frontend/AGENTS.md`
+  before working in that directory.
 - `@kenn-io/kit-ui` is a public git dependency pinned to a commit in
   `frontend/package.json`.
-- The lockfile records the GitHub dependency as an SSH URL because npm uses that
-  canonical form. npm still fetches it anonymously over HTTPS. Do not rewrite
-  the lockfile URL.
+- Use `bun install --frozen-lockfile` in `frontend/` and `desktop/`. Both
+  packages require a seven-day release age for newly resolved versions.
 - To update kit-ui, change the commit hash in `frontend/package.json` and run
-  `npm install`.
+  `bun install` in `frontend/`. Keep Git dependencies direct. CI checks the
+  frontend lockfile because Bun lacks npm's `allow-git=root` setting.

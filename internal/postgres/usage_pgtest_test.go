@@ -212,14 +212,27 @@ func TestStoreGetDailyUsageWithBreakdowns(t *testing.T) {
 			 '{"input_tokens":500000,"output_tokens":250000}')`)
 	require.NoError(t, err, "insert messages")
 
-	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+	withoutBranches, err := store.GetDailyUsage(ctx, db.UsageFilter{
 		From:       "2026-03-12",
 		To:         "2026-03-12",
 		Timezone:   "UTC",
 		Breakdowns: true,
 	})
+	require.NoError(t, err, "GetDailyUsage without branch breakdowns")
+	require.Len(t, withoutBranches.Daily, 1)
+	assert.Empty(t, withoutBranches.Daily[0].BranchBreakdowns)
+	assert.NotEmpty(t, withoutBranches.Daily[0].ProjectBreakdowns)
+
+	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+		From:             "2026-03-12",
+		To:               "2026-03-12",
+		Timezone:         "UTC",
+		Breakdowns:       true,
+		BranchBreakdowns: true,
+	})
 	require.NoError(t, err, "GetDailyUsage")
 	require.Len(t, result.Daily, 1)
+	assert.Equal(t, withoutBranches.Totals, result.Totals)
 	day := result.Daily[0]
 	assert.Equal(t, 1500000, day.InputTokens)
 	assert.Equal(t, 750000, day.OutputTokens)
@@ -764,6 +777,16 @@ func TestStoreSessionUsageRollupParity(t *testing.T) {
 	require.Equal(t, 1, rollup.SubagentCount)
 	require.True(t, rollup.HasCost)
 	assert.Equal(t, money.MustParseDollars("0.021"), rollup.Cost)
+
+	byParent, err := store.GetChildSessionsForUsage(ctx, []string{"pg-rollup-root", "pg-rollup-continuation", "pg-rollup-missing", "pg-rollup-root"})
+	require.NoError(t, err)
+	require.Len(t, byParent["pg-rollup-root"], 1)
+	assert.Equal(t, "pg-rollup-continuation", byParent["pg-rollup-root"][0].ID)
+	assert.Equal(t, "continuation", byParent["pg-rollup-root"][0].RelationshipType)
+	require.Len(t, byParent["pg-rollup-continuation"], 1)
+	assert.Equal(t, "pg-rollup-child", byParent["pg-rollup-continuation"][0].ID)
+	assert.Equal(t, "subagent", byParent["pg-rollup-continuation"][0].RelationshipType)
+	assert.Empty(t, byParent["pg-rollup-missing"])
 }
 
 func TestStoreSessionUsageRollupUsesCopilotReportedSessionCost(t *testing.T) {
@@ -1782,6 +1805,20 @@ func TestStoreGetSessionUsage_CopilotReportedCost(t *testing.T) {
 		"authoritative reported cost must surface in pricing provenance")
 	assert.Equal(t, export.CostSourceComputed,
 		daily.Pricing.Models["gpt-4"].CostSource)
+
+	branchOnly, err := store.GetDailyUsage(ctx, db.UsageFilter{
+		From: "2026-03-12", To: "2026-03-13", Timezone: "UTC",
+		BranchBreakdowns: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, branchOnly.Daily, 2)
+	for _, day := range branchOnly.Daily {
+		assert.Empty(t, day.AgentBreakdowns,
+			"branch-only requests do not populate agent breakdowns")
+		assert.NotEmpty(t, day.BranchBreakdowns)
+	}
+	assert.InDelta(t, 2.75, branchOnly.Totals.CopilotAICredits, 1e-9,
+		"branch-only credits derive from the agent-keyed usage accumulator")
 }
 
 func TestStoreGetSessionUsage_CopilotCostOnlyReported(t *testing.T) {
@@ -2001,4 +2038,70 @@ func TestStoreGetSessionUsage_CodebuffCostOnlyReported(t *testing.T) {
 		"the reported cost must flow through unchanged")
 	assert.Equal(t, []string{"base2-deepseek"}, u.Models,
 		"the parser-attributed template name must surface in Models")
+}
+
+// TestStoreGetDailyUsageBranchBreakdowns guards the (project, branch)
+// accumulator against a real Postgres server.
+func TestStoreGetDailyUsageBranchBreakdowns(t *testing.T) {
+	_, store := prepareUsageSchema(t, "agentsview_usage_branch_test")
+
+	ctx := t.Context()
+	_, err := store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (
+			id, machine, project, agent, git_branch, started_at,
+			message_count, user_message_count
+		) VALUES
+			('usage-branch-001', 'test-machine', 'proj-a', 'claude', 'main',
+			 '2026-03-12T10:00:00Z'::timestamptz, 1, 1),
+			('usage-branch-002', 'test-machine', 'proj-a', 'claude', 'feature-x',
+			 '2026-03-12T10:05:00Z'::timestamptz, 1, 1),
+			('usage-branch-003', 'test-machine', 'proj-b', 'claude', 'main',
+			 '2026-03-12T10:10:00Z'::timestamptz, 1, 1),
+			('usage-branch-004', 'test-machine', 'proj-a', 'claude', '',
+			 '2026-03-12T10:15:00Z'::timestamptz, 1, 1)`)
+	require.NoError(t, err, "insert sessions")
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO messages (
+			session_id, ordinal, role, content, timestamp, content_length,
+			model, token_usage
+		) VALUES
+			('usage-branch-001', 0, 'assistant', 'one',
+			 '2026-03-12T10:00:00Z'::timestamptz, 3, 'test-model-a',
+			 '{"input_tokens":100000}'),
+			('usage-branch-002', 0, 'assistant', 'two',
+			 '2026-03-12T10:05:00Z'::timestamptz, 3, 'test-model-a',
+			 '{"input_tokens":200000}'),
+			('usage-branch-003', 0, 'assistant', 'three',
+			 '2026-03-12T10:10:00Z'::timestamptz, 3, 'test-model-a',
+			 '{"input_tokens":300000}'),
+			('usage-branch-004', 0, 'assistant', 'four',
+			 '2026-03-12T10:15:00Z'::timestamptz, 3, 'test-model-a',
+			 '{"input_tokens":400000}')`)
+	require.NoError(t, err, "insert messages")
+
+	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
+		From:             "2026-03-12",
+		To:               "2026-03-12",
+		Timezone:         "UTC",
+		Breakdowns:       true,
+		BranchBreakdowns: true,
+	})
+	require.NoError(t, err, "GetDailyUsage")
+	require.Len(t, result.Daily, 1)
+
+	byKey := map[db.BranchInfo]db.BranchBreakdown{}
+	for _, b := range result.Daily[0].BranchBreakdowns {
+		byKey[db.BranchInfo{Project: b.Project, Branch: b.Branch}] = b
+	}
+	require.Len(t, byKey, 4, "one bucket per distinct (project, branch)")
+	assert.Equal(t, 100000,
+		byKey[db.BranchInfo{Project: "proj-a", Branch: "main"}].InputTokens)
+	assert.Equal(t, 200000,
+		byKey[db.BranchInfo{Project: "proj-a", Branch: "feature-x"}].InputTokens)
+	assert.Equal(t, 300000,
+		byKey[db.BranchInfo{Project: "proj-b", Branch: "main"}].InputTokens,
+		"proj-b/main is distinct from proj-a/main")
+	assert.Equal(t, 400000,
+		byKey[db.BranchInfo{Project: "proj-a", Branch: ""}].InputTokens,
+		"empty branch bucket")
 }

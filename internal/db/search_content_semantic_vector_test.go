@@ -27,7 +27,7 @@ type vectorIndexSearcher struct {
 func (s vectorIndexSearcher) PrepareSemanticSearch(
 	ctx context.Context, query string,
 ) (db.VectorSearchPage, int, error) {
-	search, err := s.ix.PrepareSearch(ctx, s.enc, query)
+	search, err := s.ix.PrepareSearch(ctx, s.enc, query, false)
 	if err != nil {
 		return nil, 0, err
 	}

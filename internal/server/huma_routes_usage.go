@@ -24,6 +24,7 @@ func (s *Server) registerUsageRoutes() {
 	// totals. Its lifetime is the request context, not the normal write limit.
 	s.getLong(group, "/summary", "Get usage summary", s.humaUsageSummary)
 	s.stream(group, http.MethodGet, "/summary/stream", "Get usage summary with progress", s.humaUsageSummaryStream)
+	s.getLong(group, "/hourly", "Get hourly usage", s.humaUsageHourly)
 	s.getLong(group, "/comparison", "Get usage comparison", s.humaUsageComparison)
 	s.getLong(group, "/pairwise-comparison",
 		"Get usage pairwise comparison", s.humaUsagePairwiseComparison,
@@ -52,7 +53,8 @@ type UsageFilterInput struct {
 	Project           string `query:"project" doc:"Filter by project"`
 	ProjectKey        string `query:"project_key" doc:"Filter by an opaque project key"`
 	Machine           string `query:"machine" doc:"Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400."`
-	GitBranch         string `query:"git_branch" doc:"Filter by git branch; opaque (project, branch) tokens from the /branches endpoint"`
+	GitBranch         string `query:"git_branch" doc:"Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted"`
+	SelectedGitBranch string `query:"selected_git_branch" doc:"Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys"`
 	ExcludeProject    string `query:"exclude_project" doc:"Exclude a project"`
 	ExcludeProjectKey string `query:"exclude_project_key" doc:"Exclude an opaque project key"`
 	ExcludeAgent      string `query:"exclude_agent" doc:"Exclude an agent"`
@@ -65,12 +67,59 @@ type UsageFilterInput struct {
 	IncludeAutomated  bool   `query:"include_automated" doc:"Include automated sessions"`
 	NoDefaultRange    bool   `query:"no_default_range" doc:"Preserve omitted from/to without applying default range"`
 	Breakdowns        bool   `query:"breakdowns" default:"true" doc:"Include per-model, per-project, and per-agent breakdowns"`
+	BranchBreakdowns  bool   `query:"branch_breakdowns" default:"false" doc:"Include per-project branch breakdowns"`
 	SessionCounts     bool   `query:"session_counts" default:"true" doc:"Include distinct session counts"`
 }
 
 type UsageSummaryInput struct {
 	GroupModels bool `query:"group_models" doc:"Group model aliases in report rows"`
 	UsageFilterInput
+}
+
+type UsageHourlyInput struct {
+	From              string `query:"from" format:"date" doc:"Range start date (defaults to to, or today in timezone when both omitted)"`
+	To                string `query:"to" format:"date" doc:"Range end date (defaults to from, or today in timezone when both omitted; max 31 days inclusive)"`
+	Timezone          string `query:"timezone" doc:"IANA timezone name"`
+	Agent             string `query:"agent" doc:"Filter by agent"`
+	Project           string `query:"project" doc:"Filter by project"`
+	ProjectKey        string `query:"project_key" doc:"Filter by an opaque project key"`
+	Machine           string `query:"machine" doc:"Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400."`
+	GitBranch         string `query:"git_branch" doc:"Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted"`
+	SelectedGitBranch string `query:"selected_git_branch" doc:"Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys"`
+	ExcludeProject    string `query:"exclude_project" doc:"Exclude a project"`
+	ExcludeProjectKey string `query:"exclude_project_key" doc:"Exclude an opaque project key"`
+	ExcludeAgent      string `query:"exclude_agent" doc:"Exclude an agent"`
+	ExcludeModel      string `query:"exclude_model" doc:"Exclude a model"`
+	Model             string `query:"model" doc:"Filter by model"`
+	MinUserMessages   int    `query:"min_user_messages" minimum:"0" doc:"Minimum user message count"`
+	ActiveSince       string `query:"active_since" format:"date-time" doc:"Filter sessions active since this RFC3339 timestamp"`
+	Termination       string `query:"termination" doc:"Filter by termination status"`
+	IncludeOneShot    bool   `query:"include_one_shot" default:"true" doc:"Include one-shot sessions"`
+	IncludeAutomated  bool   `query:"include_automated" doc:"Include automated sessions"`
+}
+
+func usageHourlyRequestFromInput(in UsageHourlyInput) service.UsageRequest {
+	return service.UsageRequest{
+		From:              in.From,
+		To:                in.To,
+		Timezone:          in.Timezone,
+		Agent:             in.Agent,
+		Project:           in.Project,
+		ProjectKey:        in.ProjectKey,
+		Machine:           in.Machine,
+		GitBranch:         in.GitBranch,
+		SelectedGitBranch: in.SelectedGitBranch,
+		ExcludeProject:    in.ExcludeProject,
+		ExcludeProjectKey: in.ExcludeProjectKey,
+		ExcludeAgent:      in.ExcludeAgent,
+		ExcludeModel:      in.ExcludeModel,
+		Model:             in.Model,
+		MinUserMessages:   in.MinUserMessages,
+		ActiveSince:       in.ActiveSince,
+		Termination:       in.Termination,
+		IncludeOneShot:    in.IncludeOneShot,
+		IncludeAutomated:  in.IncludeAutomated,
+	}
 }
 
 type usagePartialSummaryInput struct {
@@ -118,6 +167,7 @@ func usageRequestFromInput(in UsageFilterInput) service.UsageRequest {
 		ProjectKey:        in.ProjectKey,
 		Machine:           in.Machine,
 		GitBranch:         in.GitBranch,
+		SelectedGitBranch: in.SelectedGitBranch,
 		ExcludeProject:    in.ExcludeProject,
 		ExcludeProjectKey: in.ExcludeProjectKey,
 		ExcludeAgent:      in.ExcludeAgent,
@@ -130,6 +180,7 @@ func usageRequestFromInput(in UsageFilterInput) service.UsageRequest {
 		IncludeAutomated:  in.IncludeAutomated,
 		NoDefaultRange:    in.NoDefaultRange,
 		Breakdowns:        &in.Breakdowns,
+		BranchBreakdowns:  &in.BranchBreakdowns,
 		SessionCounts:     &in.SessionCounts,
 	}
 }
@@ -186,6 +237,20 @@ func (s *Server) usageFilterFromInput(
 		return db.UsageFilter{}, usageInputAPIError(ue)
 	}
 	return db.UsageFilter{}, err
+}
+
+func (s *Server) humaUsageHourly(
+	ctx context.Context,
+	in *UsageHourlyInput,
+) (*jsonOutput[UsageHourlyResponse], error) {
+	req := usageHourlyRequestFromInput(*in)
+	res, err := s.sessions.UsageHourly(ctx, req)
+	if err != nil {
+		return nil, usageSummaryAPIError(err)
+	}
+	return &jsonOutput[UsageHourlyResponse]{
+		Body: usageHourlyResponseFromService(res),
+	}, nil
 }
 
 func (s *Server) humaUsageSummary(
@@ -346,6 +411,7 @@ func (s *Server) computeUsageComparison(
 	priorFilter.ProjectLabels = slices.Clone(f.ProjectLabels)
 	priorFilter.ExcludeProjectLabels = slices.Clone(f.ExcludeProjectLabels)
 	priorFilter.Breakdowns = false
+	priorFilter.BranchBreakdowns = false
 	priorFilter.SkipSessionCounts = true
 	priorResult, err := s.db.GetDailyUsage(ctx, priorFilter)
 	if err != nil {
@@ -377,6 +443,7 @@ func (s *Server) humaUsageTopSessions(
 	}
 	f.TopSessionsByGroup = in.GroupBy == "group"
 	f.Breakdowns = false
+	f.BranchBreakdowns = false
 	switch strings.ToLower(strings.TrimSpace(in.Sort)) {
 	case "", db.TopSessionsSortCost:
 		f.TopSessionsSort = db.TopSessionsSortCost

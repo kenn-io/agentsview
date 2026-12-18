@@ -68,10 +68,13 @@ const (
 	// price a row only when the catalog cannot.
 	// Version 24 separates snapshot ranking from billed output and stores priced
 	// totals for external account rows that cannot deduplicate against other usage.
-	usageCacheFormatVersion = 24
-	// Formats 21 through 23 are audited sources for format 24.
+	// Version 25 adds partial and timestamp indexes on authoritative rollup
+	// installs and Cursor usage facts so daily-total and hourly reads avoid
+	// full-table scans.
+	usageCacheFormatVersion = 25
+	// Formats 21 through 24 are audited sources for format 25.
 	usageCacheUpgradeFrom               = 21
-	usageCacheUpgradeTo                 = 24
+	usageCacheUpgradeTo                 = 25
 	usageCacheApplicationID             = 0x41565543
 	usageCacheKind                      = "agentsview-usage-facts"
 	usageCacheRetirementProtocolVersion = 1
@@ -244,6 +247,7 @@ CREATE TABLE cursor_usage_facts (
 );
 CREATE INDEX cursor_usage_facts_dedup_key
     ON cursor_usage_facts (dedup_key);
+` + usageCacheCursorTimestampIndexSQL + `
 CREATE TABLE usage_rollup_timezones (
     id INTEGER PRIMARY KEY,
     timezone_key TEXT NOT NULL UNIQUE,
@@ -291,6 +295,7 @@ CREATE TABLE usage_rollup_installs (
 );
 CREATE INDEX usage_rollup_installs_changes
     ON usage_rollup_installs (timezone_id, install_revision, source_change_revision);
+` + usageCacheAuthoritativeInstallsIndexSQL + `
 CREATE TABLE usage_rollup_invalidations (
     timezone_id INTEGER NOT NULL REFERENCES usage_rollup_timezones(id) ON DELETE CASCADE,
     session_id TEXT NOT NULL REFERENCES usage_cached_sessions(session_id) ON DELETE CASCADE,
@@ -399,6 +404,13 @@ const usageCacheClaudeIdentityIndexSQL = `CREATE INDEX usage_facts_claude_identi
     ON usage_facts (claude_message_id, claude_request_id)
     WHERE claude_message_id != '';`
 
+const usageCacheAuthoritativeInstallsIndexSQL = `CREATE INDEX usage_rollup_installs_authoritative
+    ON usage_rollup_installs (timezone_id, id)
+    WHERE has_authoritative = 1;`
+
+const usageCacheCursorTimestampIndexSQL = `CREATE INDEX cursor_usage_facts_timestamp
+    ON cursor_usage_facts (timestamp_ms, source_id);`
+
 const usageCacheAccountTotalsSQL = `CREATE TABLE usage_rollup_account_totals (
     rollup_install_id INTEGER NOT NULL REFERENCES usage_rollup_installs(id)
         ON DELETE CASCADE,
@@ -433,6 +445,7 @@ const usageCacheAccountTotalsSQL = `CREATE TABLE usage_rollup_account_totals (
 
 type usageCache struct {
 	db         *sql.DB
+	writer     *sql.DB
 	path       string
 	temporary  bool
 	databaseID string
@@ -445,6 +458,24 @@ type usageCache struct {
 	users       int
 	retiring    bool
 	retired     chan struct{}
+}
+
+func (cache *usageCache) writeDB() *sql.DB {
+	if cache.writer != nil {
+		return cache.writer
+	}
+	return cache.db
+}
+
+func (cache *usageCache) closeHandles() error {
+	var writerErr, dbErr error
+	if cache.writer != nil {
+		writerErr = cache.writer.Close()
+	}
+	if cache.db != nil {
+		dbErr = cache.db.Close()
+	}
+	return errors.Join(writerErr, dbErr)
 }
 
 type usageCacheProbe struct {
@@ -645,6 +676,34 @@ func (m *usageCacheManager) acquireGeneration(
 	return cache, release, nil
 }
 
+// acquireExistingGeneration returns an already-open generation for databaseID
+// without creating or opening any cache files on disk.
+func (m *usageCacheManager) acquireExistingGeneration(
+	databaseID string,
+) (*usageCache, func(), bool) {
+	if m == nil {
+		return nil, nil, false
+	}
+	databaseID = strings.TrimSpace(databaseID)
+	if databaseID == "" {
+		return nil, nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, nil, false
+	}
+	cache := m.generations[databaseID]
+	if cache == nil {
+		return nil, nil, false
+	}
+	release, ok := cache.acquire()
+	if !ok {
+		return nil, nil, false
+	}
+	return cache, release, true
+}
+
 func (cache *usageCache) acquire() (func(), bool) {
 	cache.lifecycleMu.Lock()
 	defer cache.lifecycleMu.Unlock()
@@ -793,7 +852,7 @@ func publishUsageCache(
 		_ = removeUsageCacheFiles(temporaryPath)
 		return nil, false, err
 	}
-	if err := cache.db.Close(); err != nil {
+	if err := cache.closeHandles(); err != nil {
 		_ = removeUsageCacheFiles(temporaryPath)
 		return nil, false, err
 	}
@@ -895,9 +954,13 @@ func initializeUsageCache(
 	if err := os.Chmod(path, 0o600); err != nil {
 		return nil, fmt.Errorf("securing usage cache: %w", err)
 	}
+	writer, err := openUsageCacheWriter(ctx, path)
+	if err != nil {
+		return nil, err
+	}
 	failed = false
 	return &usageCache{
-		db: database, path: path, temporary: temporary, databaseID: databaseID,
+		db: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
 	}, nil
 }
 
@@ -912,8 +975,13 @@ func openUsageCache(
 		_ = database.Close()
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)
 	}
+	writer, err := openUsageCacheWriter(ctx, path)
+	if err != nil {
+		_ = database.Close()
+		return nil, err
+	}
 	return &usageCache{
-		db: database, path: path, temporary: temporary, databaseID: databaseID,
+		db: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
 	}, nil
 }
 
@@ -927,6 +995,24 @@ func openUsageCacheDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if err := database.PingContext(ctx); err != nil {
 		_ = database.Close()
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)
+	}
+	return database, nil
+}
+
+// openUsageCacheWriter returns a single-connection pool that serializes
+// in-process usage cache writes in Go so writers queue cleanly with context
+// cancellation instead of racing on SQLite's busy timeout or occupying reader
+// pool slots.
+func openUsageCacheWriter(ctx context.Context, path string) (*sql.DB, error) {
+	database, err := sql.Open(sqliteUsageDriverName, makeDSN(path, false))
+	if err != nil {
+		return nil, fmt.Errorf("opening usage cache writer %s: %w", path, err)
+	}
+	database.SetMaxOpenConns(1)
+	database.SetMaxIdleConns(1)
+	if err := database.PingContext(ctx); err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("opening usage cache writer %s: %w", path, err)
 	}
 	return database, nil
 }
@@ -1117,9 +1203,11 @@ func usageCacheSchemaComplete(ctx context.Context, database *sql.DB) (bool, erro
 		}
 	}
 	for _, index := range []string{
-		"usage_rollup_installs_changes", "usage_daily_rollups_window", "usage_rollup_exceptions_window",
+		"usage_rollup_installs_changes", "usage_rollup_installs_authoritative",
+		"usage_daily_rollups_window", "usage_rollup_exceptions_window",
 		"usage_facts_claude_identity", "usage_facts_source_uuid",
 		"usage_facts_usage_dedup_key", "cursor_usage_facts_dedup_key",
+		"cursor_usage_facts_timestamp",
 	} {
 		var exists bool
 		if err := database.QueryRowContext(ctx,
@@ -1255,9 +1343,8 @@ func retireUsageCaches(
 		if cache.fill != nil {
 			cache.fill.Close()
 		}
-		var closeErr error
-		if cache.db != nil {
-			closeErr = cache.db.Close()
+		closeErr := cache.closeHandles()
+		if closeErr != nil {
 			errs = append(errs, closeErr)
 		}
 		var leaseErr error

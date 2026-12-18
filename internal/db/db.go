@@ -761,9 +761,59 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // token_count.total_token_usage diverge. Re-parse Codex-format sessions whose
 // transcripts contain token_usage_record in place; source and session
 // identities are unchanged.)
+// (210: remove leading control wrappers and injected text from imported Codex
+// session titles.
+// Re-parse Codex, TraeX, Augure Code, and Open Interpreter sources in place;
+// source and session identities are unchanged.)
+// (212: skip empty Antigravity CLI implicit/*.pb placeholders that have no
+// messages or usage events. Re-parse zero-message antigravity-cli implicit
+// rows in place so existing placeholders are removed while non-empty sessions
+// keep their identities unchanged.)
+// (213: observe repository touches for Antigravity CLI tool calls and Codex
+// code-mode exec tool calls. Re-parse Codex and Antigravity CLI sources in
+// place; source and session identities are unchanged.)
+// (214: mark the Antigravity CLI no-tool-call runner nudge as a system row so
+// it no longer counts as a user turn. Re-parse Antigravity CLI sources in
+// place; source and session identities are unchanged.)
+// (215: keep the cost OpenCode v2 assistant rows record and the usage of
+// completed v2 compactions. Re-parse OpenCode-family sources in place; source
+// and session identities are unchanged.)
+// (216: decode URI escapes in VS Code workspace folder names so a folder
+// like "My Project" no longer shows as "My%20Project". Re-parse VS Code
+// Copilot, Positron, Windsurf, and Trae sources in place; source and session
+// identities are unchanged.)
+// (217: populate thinking_text on OpenCode v1 and v2 reasoning parts while
+// keeping inline [Thinking] markers unchanged. Re-parse OpenCode-family
+// sources in place; source and session identities are unchanged.)
+// (218: resolve stored parent paths through StoredPathResolver in Pi-family
+// parsers so legacy remote imports link cross-directory parents by header ID.
+// Re-parse Pi, OMP, OMO, StepCode, and Prime Agent sources in place; source
+// and session identities are unchanged.)
+// (219: drop a marked Claude fork's copied lead-in and link subprocess
+// launchers; reparse Claude in place.)
+// (220: mark stop-hook replies and T3 Code deliveries with source_subtype
+// harness_message so Activity message counts skip them. Re-parse Claude and
+// Codex sources in place; source and session identities are unchanged.)
+// (221: keep the fork source of a launched Claude fork in
+// forked_from_session_id; reparse Claude in place.)
+// (222: preserve evidence of complete local file-tool results in fx. Re-parse
+// fx sources in place; source and session identities are unchanged.)
+// (223: tag accepted Claude plan prompts; reparse Claude, Cowork, Qoder, and
+// Icodemate in place.)
+// (224: a Claude transcript ending in a "<synthetic>" stop_sequence marks
+// the session awaiting_user; reparse Claude in place.)
+// (225: reparse all available sources to recover exact project paths.)
+// (226: verify Grok worktree repositories.)
+// (227: verify checkout roots recorded through symlinks.)
+// (228: add an Edit call per file a Codex code-mode script patches; reparse
+// the Codex parser's providers in place.)
+// (230: count Pi usage entries, such as cache warms, as hidden usage rows.
+// Re-parse Pi-family sources whose transcripts hold a usage entry in place;
+// source and session identities are unchanged.)
+// (231: separate Copilot CLI subagent transcripts and usage.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 209
+	dataVersion                         = 232
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -771,6 +821,10 @@ const archiveOnlyVersionBase = 1 << 20
 const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
+
+const toolCallReadFilePathBackfillStatsKey = "tool_call_read_file_path_backfill_v1"
+
+const sessionGitBranchBackfillStatsKey = "session_git_branch_backfill_v1"
 
 // Bump this key when new work is added to deferred archive maintenance.
 const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
@@ -782,10 +836,12 @@ const (
 	walCheckpointAttempts    = 3
 	walCheckpointRetryDelay  = 250 * time.Millisecond
 	sqliteCacheSizeKiB       = -8 * 1024
-	readerMaxOpenConns       = 8
 	bulkReadSlots            = 3
 	quickReadReserve         = 2
-	ftsSearchSlots           = readerMaxOpenConns - bulkReadSlots - quickReadReserve
+	ftsSearchSlots           = 3
+	contentScanSlots         = 3
+	readAheadSlots           = 16
+	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
 	usageCacheReaderConns    = 4
 	readerConnMaxIdleTime    = 5 * time.Minute
 )
@@ -834,17 +890,17 @@ var schemaSQL string
 const messagesADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
+        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
 END;
 `
 
 const messagesAUTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_au
-AFTER UPDATE OF content, dialogue_text ON messages
-WHEN old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text BEGIN
+AFTER UPDATE OF role, content, dialogue_text ON messages
+WHEN old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, new.content, COALESCE(new.dialogue_text, new.content));
+        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
 END;
 `
 
@@ -859,14 +915,14 @@ CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ad
 AFTER DELETE ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
+        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
 END;
 `
 
-// Each row indexes its full transcript in rendered and its dialogue in content.
+// User prompts index typed dialogue; other rows index the full transcript in rendered.
 const schemaMessageSearchView = `
 CREATE VIEW IF NOT EXISTS message_search_content AS
-SELECT id, session_id, content AS rendered,
+SELECT id, session_id, CASE WHEN role = 'user' THEN COALESCE(dialogue_text, content) ELSE content END AS rendered,
     COALESCE(dialogue_text, content) AS content FROM messages
 UNION ALL SELECT id, NULL, text, '' FROM image_text_cache;
 `
@@ -880,7 +936,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 );
 
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, new.content, COALESCE(new.dialogue_text, new.content));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
 END;
 ` + messagesADTriggerDDL + messagesAUTriggerDDL + `
 CREATE TRIGGER IF NOT EXISTS image_text_ai AFTER INSERT ON image_text_cache BEGIN
@@ -921,16 +977,16 @@ END;
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ai
 AFTER INSERT ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, new.content, COALESCE(new.dialogue_text, new.content));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
 END;
 ` + messagesCJKADTriggerDDL + `
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_au
-AFTER UPDATE OF content, dialogue_text ON main.messages
-WHEN (old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text)
+AFTER UPDATE OF role, content, dialogue_text ON main.messages
+WHEN (old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text)
  AND ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, new.content, COALESCE(new.dialogue_text, new.content));
+        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
 END;
 
 -- The persistent BEFORE triggers mark a session pending without consulting
@@ -1033,6 +1089,7 @@ type DB struct {
 	dashboardMemo        dashboardPartsMemo
 	usageKept            kept.Memo[DailyUsageResult]
 	usageFlights         kept.Flights[DailyUsageResult]
+	heldFills            readerLane // analytics fills running past their requests
 	sessionStatsFacts    *sessionStatsFactsMemo
 	frustrationMemo      FrustrationMarkerMemo
 	usageRollupMu        sync.Mutex
@@ -1048,6 +1105,7 @@ type DB struct {
 	// background backfill (the daemon lifecycle). Reopen restarts a pass
 	// only then, so CLI resyncs never trigger an unrequested archive scan.
 	usageBackfillEnabled bool
+	prewarmZones         prewarmZones
 	usageNotifyWork      func() (func(), bool)
 	mu                   sync.Mutex // serializes writes
 	compactMu            sync.Mutex // serializes staged archive compactions
@@ -1063,6 +1121,8 @@ type DB struct {
 	readOnly              bool
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
+	blockedResultFilter   func([]Message) []Message
+	importedSignals       func(Session, []Message) SessionSignalUpdate
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
@@ -1093,6 +1153,7 @@ type DB struct {
 	// finding blocks) until then, so read-only tools and archives without
 	// extraction keep the strict boundary.
 	extractAllowCandidateFindings atomic.Bool
+	extractProjects               atomic.Pointer[extractProjectScope]
 
 	cursorMu     sync.RWMutex
 	cursorSecret []byte
@@ -1124,8 +1185,10 @@ type DB struct {
 
 	cjkFTSUnavailableLog sync.Once
 
-	bulkReads   readerLane
-	ftsSearches readerLane
+	bulkReads    readerLane
+	ftsSearches  readerLane
+	contentScans readerLane
+	readAheads   readerLane
 
 	// memberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
 	// calls so tests can pin how many pages a sync pass reads. Serving readers
@@ -1158,6 +1221,12 @@ type Reader interface {
 	QueryRowContext(
 		ctx context.Context, query string, args ...any,
 	) *sql.Row
+}
+
+// BeginReadTx borrows a guarded reader connection for a coherent read.
+// The caller must close the transaction before the database is reopened.
+func (db *DB) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	return db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
 type readerHandle struct {
@@ -1277,6 +1346,16 @@ func (r *readerHandle) Conn(ctx context.Context) (*sql.Conn, error) {
 	}
 	defer unlock()
 	return pool.Conn(ctx)
+}
+
+// tryConn returns nil during a swap instead of waiting for it to end.
+func (r *readerHandle) tryConn(ctx context.Context) (*sql.Conn, error) {
+	r.owner.connMu.RLock()
+	defer r.owner.connMu.RUnlock()
+	if r.owner.readPause.Load() != nil {
+		return nil, nil
+	}
+	return r.current().Conn(ctx)
 }
 
 func (w *writerHandle) current() (*sql.DB, error) {
@@ -1529,7 +1608,7 @@ func configureReaderPool(reader *sql.DB) {
 	// Keep burst readers warm. The database/sql default retains only two,
 	// which makes concurrent sync checks repeatedly reopen SQLite and parse
 	// the full schema.
-	reader.SetMaxIdleConns(readerMaxOpenConns)
+	reader.SetMaxIdleConns(readerMaxOpenConns - readAheadSlots)
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 
@@ -1595,22 +1674,42 @@ func (lane *readerLane) acquire(ctx context.Context, size int, recordWait bool) 
 	if release, ok := lane.tryAcquire(size); ok {
 		return release, nil
 	}
-	if recordWait {
-		started := time.Now()
-		defer func() {
-			waited := time.Since(started)
+	started := time.Now()
+	defer func() {
+		waited := time.Since(started)
+		if budget, ok := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget); ok && budget != nil {
+			budget.mu.Lock()
+			budget.wait += waited
+			budget.mu.Unlock()
+		}
+		if recordWait {
 			lane.waitMu.Lock()
 			lane.waitCount++
 			lane.waitDuration += waited
 			lane.waitMu.Unlock()
-		}()
-	}
+		}
+	}()
 	select {
 	case lane.slots <- struct{}{}:
 		return func() { <-lane.slots }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// holdFill grants a place to an analytics fill whose requests timed out. One
+// bulk read place stays free of held fills for requests still being waited on.
+// A read pause means the pools are about to close, so nothing is held then.
+func (db *DB) holdFill() (func(), bool) {
+	if db.readPause.Load() != nil {
+		return nil, false
+	}
+	return db.heldFills.tryAcquire(bulkReadSlots - 1)
+}
+
+// cancelHeldFills stops held fills so they release their connections.
+func (db *DB) cancelHeldFills() {
+	db.analyticsKept.CancelHeld()
 }
 
 func (db *DB) tryAcquireBulkRead() (func(), bool) {
@@ -1623,6 +1722,15 @@ func (db *DB) acquireBulkRead(ctx context.Context) (func(), error) {
 
 func (db *DB) acquireFTSLane(ctx context.Context) (func(), error) {
 	return db.ftsSearches.acquire(ctx, ftsSearchSlots, false)
+}
+
+func (db *DB) acquireContentScanLane(ctx context.Context) (func(), error) {
+	return db.contentScans.acquire(ctx, contentScanSlots, true)
+}
+
+// TryHoldContentScanSlotForTest holds a content scan slot until released.
+func (db *DB) TryHoldContentScanSlotForTest() (func(), bool) {
+	return db.contentScans.tryAcquire(contentScanSlots)
 }
 
 // Open creates or opens a SQLite database at the given path.
@@ -1761,6 +1869,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.getWriter().ExecContext(ctx, toolsGenerationSchemaSQL)
 	}
 	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, sessionPRLinksTriggersSQL)
+	}
+	if err == nil {
 		_, err = d.getWriter().ExecContext(ctx, sessionClassificationJournalTriggerSQL)
 	}
 	if err == nil {
@@ -1768,6 +1879,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 	}
 	if err == nil {
 		_, err = d.getWriter().ExecContext(ctx, dashboardGenerationTriggerSQL)
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, secretScanCandidateIndexSQL)
 	}
 	if err == nil {
 		err = ensureConversationSchemaLocked(ctx, d.getWriter())
@@ -1965,6 +2079,13 @@ func open(
 	}
 
 	if dataStale || schemaRepairNeeded {
+		// The old archive stays readable during a full rebuild, so its PR
+		// index must be ready even while its data version remains unchanged.
+		if err := d.Update(ctx, func(tx *sql.Tx) error {
+			return backfillSessionPRLinksTx(ctx, tx)
+		}); err != nil {
+			return closeOnError(fmt.Errorf("backfilling session PR links: %w", err))
+		}
 		d.dataStale.Store(true)
 		log.Printf(
 			"database upgrade requires full resync",
@@ -2240,6 +2361,7 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     normalized_remote  TEXT NOT NULL DEFAULT '',
     key_source         TEXT NOT NULL DEFAULT '',
     key                TEXT NOT NULL DEFAULT '',
+    path_exact         INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -2247,6 +2369,14 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence
     ON session_project_identity_snapshots(
         machine, root_path, git_remote, observed_at DESC, session_id
     );
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
+    ON session_project_identity_snapshots(
+        machine, root_path, observed_at DESC
+    ) WHERE root_path != '';
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
+    ON session_project_identity_snapshots(
+        machine, repository_path, observed_at DESC
+    ) WHERE repository_path != '';
 
 CREATE TABLE IF NOT EXISTS background_migrations (
     name            TEXT PRIMARY KEY,
@@ -2278,6 +2408,7 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 	{"project_identity_observations", "remote_resolution", "ALTER TABLE project_identity_observations ADD COLUMN remote_resolution TEXT NOT NULL DEFAULT 'unknown'"},
 	{"project_identity_observations", "remote_candidate_count", "ALTER TABLE project_identity_observations ADD COLUMN remote_candidate_count INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "recorded_git_remote", "ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''"},
+	{"session_project_identity_snapshots", "path_exact", "ALTER TABLE session_project_identity_snapshots ADD COLUMN path_exact INTEGER NOT NULL DEFAULT 0"},
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
@@ -2519,6 +2650,7 @@ var readOnlyRequiredTables = []string{
 	"worktree_project_mappings",
 	"session_project_assignments",
 	"session_labels",
+	"session_pr_links",
 	"session_external_parents",
 	"session_push_receipts",
 	"archive_metadata",
@@ -2638,20 +2770,24 @@ func tableColumns(ctx context.Context, conn *sql.DB, tables []string) (map[strin
 }
 
 // SchemaUpgradeRequiredError reports that a read-only open failed because the
-// on-disk archive is missing a column the current binary's schema defines. The
+// on-disk archive needs a schema or data upgrade. The
 // file is not corrupt: it was written by an older agentsview version and has
 // not been migrated yet. Read-only opens never run migrations, so the archive
 // can only be upgraded by a writable process (the daemon). Callers can detect
 // this with IsSchemaUpgradeRequired and point the user at restarting the daemon
-// so the migration runs. The Error text preserves the historical
-// "schema missing <table>.<column>" wording so existing diagnostics still match.
+// so the migration runs. Missing columns keep the historical
+// "schema missing <table>.<column>" wording.
 type SchemaUpgradeRequiredError struct {
-	Table  string
-	Column string
-	Index  string
+	Table       string
+	Column      string
+	Index       string
+	DataVersion int
 }
 
 func (e *SchemaUpgradeRequiredError) Error() string {
+	if e.DataVersion != 0 {
+		return fmt.Sprintf("opening read-only database: archive needs data version %d", e.DataVersion)
+	}
 	if e.Index != "" {
 		return "opening read-only database: schema missing index " + e.Index
 	}
@@ -2716,6 +2852,13 @@ func checkReadOnlySchemaCompatibility(ctx context.Context, conn *sql.DB) error {
 		if !present {
 			return &SchemaUpgradeRequiredError{Index: index}
 		}
+	}
+	ready, err := sessionPRLinksIndexReady(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("checking session PR link index: %w", err)
+	}
+	if !ready {
+		return &SchemaUpgradeRequiredError{DataVersion: sessionPRLinksDataVersion}
 	}
 	return nil
 }
@@ -3283,6 +3426,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE sessions ADD COLUMN source_session_id TEXT NOT NULL DEFAULT ''",
 		},
 		{
+			"sessions", "forked_from_session_id",
+			"ALTER TABLE sessions ADD COLUMN forked_from_session_id TEXT NOT NULL DEFAULT ''",
+		},
+		{
 			"sessions", "source_version",
 			"ALTER TABLE sessions ADD COLUMN source_version TEXT NOT NULL DEFAULT ''",
 		},
@@ -3349,6 +3496,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE sessions ADD COLUMN claude_linear_parse INTEGER",
 		},
 		{
+			"sessions", "grok_legacy_turns",
+			"ALTER TABLE sessions ADD COLUMN grok_legacy_turns INTEGER NOT NULL DEFAULT 0",
+		},
+		{
 			"messages", "thinking_text",
 			"ALTER TABLE messages ADD COLUMN thinking_text TEXT NOT NULL DEFAULT ''",
 		},
@@ -3379,6 +3530,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"sessions", "friction_hash",
 			"ALTER TABLE sessions ADD COLUMN friction_hash TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"friction_findings", "error_group_key",
+			"ALTER TABLE friction_findings ADD COLUMN error_group_key TEXT",
 		},
 		{
 			"recall_extract_progress", "content_stamped_at",
@@ -3509,6 +3664,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''",
 		},
 		{
+			"session_project_identity_snapshots", "path_exact",
+			"ALTER TABLE session_project_identity_snapshots ADD COLUMN path_exact INTEGER NOT NULL DEFAULT 0",
+		},
+		{
 			// These follow the columns their backfills read. Backfill once
 			// when the column is added; later writes compute it.
 			"sessions", "relationship_inferred",
@@ -3622,6 +3781,8 @@ BEGIN
 END;
 `
 
+const secretScanCandidateIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_secret_scan_version ON sessions(COALESCE(secrets_rules_version, ''))`
+
 func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress OpenProgressFunc) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
@@ -3646,6 +3807,12 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 		progress,
 	); err != nil {
 		return err
+	}
+	if err := installSessionPRLinksTriggersTx(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, secretScanCandidateIndexSQL); err != nil {
+		return fmt.Errorf("installing secret scan candidate index: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, trendsGenerationSchemaSQL); err != nil {
 		return fmt.Errorf("installing trends generation triggers: %w", err)
@@ -3710,10 +3877,63 @@ func applyColumnMigrations(
 					m.table, m.column, err,
 				)
 			}
+			if m.table == "session_project_identity_snapshots" && m.column == "path_exact" {
+				if err := republishPathEvidenceMigration(queryRow, exec); err != nil {
+					return err
+				}
+			}
 			log.Printf(
 				"migration: added column %s.%s",
 				m.table, m.column,
 			)
+		}
+	}
+	return nil
+}
+
+// pathEvidenceRepublishSQL republishes session paths and all tool summaries.
+var pathEvidenceRepublishSQL = []string{
+	`INSERT INTO archive_metadata(key, value) VALUES ('conversation_publication_revision', '0') ON CONFLICT(key) DO NOTHING`,
+	`INSERT INTO conversation_session_changes(session_id, revision, deleted)
+	 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id), s.deleted_at IS NOT NULL
+	 FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id, archive_metadata m
+	 WHERE m.key = 'conversation_publication_revision'
+	 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision, deleted = excluded.deleted`,
+	`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
+	 (SELECT count(*) FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id)
+	 WHERE key = 'conversation_publication_revision'`,
+	`INSERT INTO archive_metadata(key, value) VALUES ('` + conversationToolRevisionKey + `', '0') ON CONFLICT(key) DO NOTHING`,
+	`INSERT INTO conversation_tool_changes(session_id, revision)
+	 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id)
+	 FROM sessions s, archive_metadata m
+	 WHERE m.key = '` + conversationToolRevisionKey + `'
+	 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision`,
+	`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
+	 (SELECT count(*) FROM sessions s)
+	 WHERE key = '` + conversationToolRevisionKey + `'`,
+}
+
+// republishPathEvidenceMigration refreshes active conversation exports when
+// previously published paths become unverified. Each session gets a revision.
+func republishPathEvidenceMigration(queryRow func(string, ...any) rowScanner, exec func(string, ...any) (sql.Result, error)) error {
+	var tables int
+	if err := queryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('archive_metadata', 'conversation_session_changes', 'conversation_tool_changes')`).Scan(&tables); err != nil {
+		return fmt.Errorf("checking conversation export tables: %w", err)
+	}
+	if tables < 2 {
+		return nil
+	}
+	var active bool
+	if err := queryRow(`SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key = 'conversation_export_initialized')`).Scan(&active); err != nil {
+		return fmt.Errorf("checking conversation export state: %w", err)
+	}
+	if !active {
+		return nil
+	}
+	// Without the tool journal, its schema later journals every session.
+	for _, query := range pathEvidenceRepublishSQL[:(tables-1)*3] {
+		if _, err := exec(query); err != nil {
+			return fmt.Errorf("republishing path evidence: %w", err)
 		}
 	}
 	return nil
@@ -4015,6 +4235,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := db.backfillToolCallFieldsLocked(ctx, w); err != nil {
 			return err
 		}
+		if err := backfillToolCallReadFilePathsLocked(ctx, w); err != nil {
+			return err
+		}
 		if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
 			return err
 		}
@@ -4160,12 +4383,21 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			normalized_remote  TEXT NOT NULL DEFAULT '',
 			key_source         TEXT NOT NULL DEFAULT '',
 			key                TEXT NOT NULL DEFAULT '',
+			path_exact         INTEGER NOT NULL DEFAULT 0,
 			FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 		);
 		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence
 			ON session_project_identity_snapshots(
 				machine, root_path, git_remote, observed_at DESC, session_id
 			);
+		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
+			ON session_project_identity_snapshots(
+				machine, root_path, observed_at DESC
+			) WHERE root_path != '';
+		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
+			ON session_project_identity_snapshots(
+				machine, repository_path, observed_at DESC
+			) WHERE repository_path != '';
 	`); err != nil {
 		return fmt.Errorf(
 			"creating project identity metadata: %w", err,
@@ -4224,6 +4456,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := db.markTokenCoverageRepairDoneLocked(ctx, w); err != nil {
 			return err
 		}
+	}
+	if err := db.backfillSessionGitBranchFromSnapshotsLocked(ctx, w); err != nil {
+		return err
 	}
 	return db.markDeferredMaintenanceDoneLocked(ctx, w)
 }
@@ -4791,16 +5026,9 @@ func ensureIndexColumnsWithHookLocked(ctx context.Context,
 	// Read the columns and table together so a concurrent rebuild cannot
 	// drop the index between the two reads.
 	var columns, table sql.NullString
-	if err := w.QueryRow(ctx, fmt.Sprintf(`
-		SELECT
-			(SELECT group_concat(name, ',')
-			 FROM (
-				SELECT name
-				FROM pragma_index_info('%s')
-				ORDER BY seqno
-			 )),
-			(SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?)`,
-		name), name).Scan(&columns, &table); err != nil {
+	if err := w.QueryRow(ctx, `SELECT `+indexColumnsSQL+`,
+		(SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?)`,
+		name, name).Scan(&columns, &table); err != nil {
 		return fmt.Errorf("probing index %s: %w", name, err)
 	}
 	if columns.String != strings.Join(want, ",") {
@@ -4944,6 +5172,81 @@ func (db *DB) backfillIsAutomatedLocked(ctx context.Context, w *writerHandle) er
 		return fmt.Errorf(
 			"storing classifier hash: %w", err,
 		)
+	}
+	return nil
+}
+
+// The original field backfill covered only edits and writes. Recover reads
+// from archived input even when the provider's recording is gone.
+func backfillToolCallReadFilePathsLocked(ctx context.Context, w *writerHandle) error {
+	var done bool
+	if err := w.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM stats WHERE key = ? AND value = 1)`,
+		toolCallReadFilePathBackfillStatsKey).Scan(&done); err != nil {
+		return fmt.Errorf("checking read path backfill: %w", err)
+	}
+	if done {
+		return nil
+	}
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning read path backfill: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := repairReadPathsTx(ctx, tx, ""); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, toolCallReadFilePathBackfillStatsKey); err != nil {
+		return fmt.Errorf("marking read path backfill: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing read path backfill: %w", err)
+	}
+	return nil
+}
+
+// A replacement archive runs migrations before it has any sessions. Repair
+// each batch of preserved sessions in its copy transaction, independently
+// of the archive-wide completion marker.
+func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
+	var scope string
+	if tempIDsTable != "" {
+		scope = " AND session_id IN (SELECT id FROM " + tempIDsTable + ")"
+	}
+	// Match parser.ResolveFilePathFromJSON. Keep the exact repair set for
+	// both updates, excluding calls without a usable path.
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TEMP TABLE read_path_repairs AS
+		WITH paths AS MATERIALIZED (
+			SELECT id, session_id, (
+				SELECT value FROM json_each(input_json)
+				WHERE type = 'text' AND value <> ''
+				  AND key IN ('file_path','path','filePath','file','dir_path')
+				ORDER BY CASE key WHEN 'file_path' THEN 1 WHEN 'path' THEN 2
+					WHEN 'filePath' THEN 3 WHEN 'file' THEN 4 ELSE 5 END
+				LIMIT 1
+			) AS path
+			FROM tool_calls
+			WHERE category = 'Read' AND (file_path IS NULL OR file_path = '')
+			  AND input_json IS NOT NULL
+			  AND CASE WHEN json_valid(input_json) THEN json_type(input_json) = 'object' END`+scope+`
+		)
+		SELECT id, session_id, path FROM paths WHERE path IS NOT NULL;
+		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
+		WHERE tool_calls.id = r.id`); err != nil {
+		return fmt.Errorf("backfilling read paths: %w", err)
+	}
+	// Advance the mirror cursor even for same-millisecond or future markers.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions SET local_modified_at = MAX(
+			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+			COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', sync_marker, '+0.001 seconds'), ''),
+			COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', local_modified_at, '+0.001 seconds'), '')
+		) WHERE id IN (SELECT DISTINCT session_id FROM read_path_repairs);
+		DROP TABLE temp.read_path_repairs`); err != nil {
+		return fmt.Errorf("marking sessions with repaired read paths: %w", err)
 	}
 	return nil
 }
@@ -5229,11 +5532,100 @@ func loadAutomatedSignalRefreshesTx(
 
 func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHandle) (bool, error) {
 	var needed bool
-	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1) OR EXISTS (SELECT 1 FROM stats WHERE key = ?) OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?)) OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time') OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')`,
-		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
+	if err := w.QueryRow(ctx, `SELECT
+		NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR EXISTS (SELECT 1 FROM stats WHERE key = ?)
+		OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?))
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
+		OR NOT `+reportingHourIndexesPresent,
+		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
+		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
-	return needed, nil
+	if needed {
+		return true, nil
+	}
+	wide, err := indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_sessions_message_count", sessionMessageCountIndexColumns)
+	return !wide, err
+}
+
+func (db *DB) backfillSessionGitBranchFromSnapshotsLocked(ctx context.Context,
+	w *writerHandle,
+) error {
+	var done int
+	if err := w.QueryRow(ctx,
+		`SELECT count(*)
+		 FROM stats
+		 WHERE key = ? AND value != 0`,
+		sessionGitBranchBackfillStatsKey,
+	).Scan(&done); err != nil {
+		return fmt.Errorf("probing session git_branch backfill marker: %w", err)
+	}
+	if done != 0 {
+		return nil
+	}
+
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning session git_branch backfill: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Only backfill branchless providers: branch-emitting providers own
+	// sessions.git_branch directly from their parser. Bump local_modified_at so
+	// sync_marker advances and replica push targets (PostgreSQL and ClickHouse)
+	// re-select the backfilled sessions.
+	supportedAgents := parser.GitBranchSupportingAgents()
+	args := make([]any, 0, len(supportedAgents))
+	agentExclusion := ""
+	if len(supportedAgents) > 0 {
+		placeholders := make([]string, len(supportedAgents))
+		for i, a := range supportedAgents {
+			placeholders[i] = "?"
+			args = append(args, string(a))
+		}
+		agentExclusion = " AND agent NOT IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET git_branch = (
+				SELECT snap.git_branch
+				FROM session_project_identity_snapshots snap
+				WHERE snap.session_id = sessions.id
+			),
+			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE git_branch = ''`+agentExclusion+`
+		  AND EXISTS (
+			SELECT 1
+			FROM session_project_identity_snapshots snap
+			WHERE snap.session_id = sessions.id
+			  AND snap.git_branch != ''
+		  )`, args...)
+	if err != nil {
+		return fmt.Errorf("backfilling session git_branch from snapshots: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		sessionGitBranchBackfillStatsKey,
+	); err != nil {
+		return fmt.Errorf("storing session git_branch backfill marker: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing session git_branch backfill: %w", err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		log.Printf("migration: backfilled git_branch from project identity snapshots (%d sessions)", n)
+	}
+	return nil
 }
 
 func (db *DB) markDeferredMaintenanceDoneLocked(ctx context.Context, w *writerHandle) error {
@@ -5679,6 +6071,7 @@ func openAndInitDSN(
 		activityKept:       newActivityKeptMemo(),
 		sessionStatsFacts:  newSessionStatsFactsMemo(),
 	}
+	db.analyticsKept.Hold = db.holdFill
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.openReaderDSN(readerDSN)
@@ -6103,6 +6496,9 @@ func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfil
 		if err := db.upgradePRLinksOptionsTx(ctx, tx, deferPRLinksBackfill); err != nil {
 			return err
 		}
+		if err := backfillSessionPRLinksTx(ctx, tx); err != nil {
+			return err
+		}
 		return advanceDataVersionForArchive(ctx, tx, dataVersion, db.usageOnlyStorage())
 	})
 }
@@ -6230,6 +6626,7 @@ func (db *DB) CloseContext(ctx context.Context) error {
 		defer cancel()
 	}
 	db.StopUsageCacheBackfill()
+	db.cancelHeldFills()
 	var cacheErr error
 	if db.usageCache != nil {
 		cacheErr = db.usageCache.Close()
@@ -6407,6 +6804,7 @@ func (db *DB) CloseConnections(ctx context.Context) error {
 // Keeping that lock held is important for staged database replacement: no
 // writer can reopen a fresh pool between the close and the file swap.
 func (db *DB) closeConnectionsLocked(ctx context.Context) error {
+	db.cancelHeldFills()
 	db.connMu.Lock()
 
 	// Close the writer last: SQLite checkpoints and removes the WAL when

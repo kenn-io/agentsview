@@ -102,7 +102,7 @@ describe("SettingsPage", () => {
       await tick();
       const nav = document.querySelector(".kit-settings__nav")!;
       const button = [...nav.querySelectorAll("button")].find((item) =>
-        item.textContent?.includes("Tool-result images"),
+        item.textContent?.includes("Privacy & storage"),
       )!;
       button.click();
       await tick();
@@ -112,12 +112,15 @@ describe("SettingsPage", () => {
     }
   });
 
-  it("follows browser navigation between settings panels", async () => {
+  it("follows browser navigation and shows image and cleanup controls", async () => {
     window.history.replaceState(null, "", "/settings?panel=appearance");
     window.dispatchEvent(new PopStateEvent("popstate"));
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
+      archive_content: "full",
+      result_content_blocked_categories: ["Read", "Glob"],
+      sync_include_cwd_prefixes: [],
       github_configured: false,
       host: "127.0.0.1",
       port: 8080,
@@ -133,8 +136,10 @@ describe("SettingsPage", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
       await tick();
       expect(document.querySelector(".settings-panel:not([hidden])")?.textContent).toContain(
-        "Tool-result images",
+        "Session content",
       );
+      const panel = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
+      expect(panel.querySelector(".tool-image-cleanup")).not.toBeNull();
     } finally {
       unmount(component);
     }
@@ -309,15 +314,10 @@ describe("SettingsPage", () => {
     const providers = dataGroup.findIndex((label) => label?.startsWith("Session providers"));
     expect(dataGroup[providers + 1]).toMatch(/^Sync/);
 
-    // Every destination carries an icon so the list scans by shape.
-    const navItems = Array.from(nav!.querySelectorAll<HTMLElement>(".kit-settings__nav-item"));
-    expect(navItems).toHaveLength(8);
-    for (const item of navItems) {
-      expect(
-        item.querySelector(".kit-settings__nav-icon svg"),
-        item.textContent ?? "",
-      ).not.toBeNull();
-    }
+    // Categories are plain names, and panel cards carry a title only.
+    expect(nav!.querySelectorAll(".kit-settings__nav-item")).toHaveLength(9);
+    expect(nav!.querySelector(".kit-settings__nav-icon, .kit-settings__nav-summary")).toBeNull();
+    expect(document.body.querySelector(".kit-settings-section__description")).toBeNull();
 
     const visiblePanel = () =>
       document.body.querySelector<HTMLElement>(".settings-panel:not([hidden])");
@@ -486,7 +486,7 @@ describe("SettingsPage", () => {
     restoredSearch.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
 
-    expect(restoredNav.querySelectorAll("button")).toHaveLength(8);
+    expect(restoredNav.querySelectorAll("button")).toHaveLength(9);
     expect(
       document.body.querySelector(".settings-page")?.classList.contains("settings-no-results"),
     ).toBe(false);
@@ -495,7 +495,42 @@ describe("SettingsPage", () => {
     unmount(component);
   });
 
-  it("keeps the image ingest policy and the image cleanup in one section", async () => {
+  it("finds Privacy & storage by its search keywords", async () => {
+    settingsService.getApiV1Settings.mockResolvedValue({
+      agent_dirs: {},
+      chart_palette: "agentsview",
+      github_configured: false,
+      host: "127.0.0.1",
+      port: 8080,
+      read_only: false,
+      require_auth: false,
+      terminal: { mode: "auto" },
+      tool_result_images: "keep",
+    });
+    const component = mount(SettingsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    // The words that found the image and archive settings find this panel.
+    const nav = document.body.querySelector('nav[aria-label="Settings"]')!;
+    const search = document.body.querySelector<HTMLInputElement>(
+      'input[type="search"][aria-label="Search settings"]',
+    )!;
+    for (const word of ["archive", "retention", "placeholders", "images", "folders"]) {
+      search.value = word;
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+      const labels = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent ?? "");
+      expect(
+        labels.some((label) => label.includes("Privacy & storage")),
+        word,
+      ).toBe(true);
+    }
+
+    unmount(component);
+  });
+
+  it("lists Recall after Search by meaning and finds it by keyword", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",
@@ -512,36 +547,24 @@ describe("SettingsPage", () => {
     await tick();
 
     const nav = document.body.querySelector('nav[aria-label="Settings"]')!;
-    expect(nav.textContent).not.toContain("Archive content");
+    const labels = () =>
+      Array.from(nav.querySelectorAll<HTMLElement>(".kit-settings__nav-item")).map(
+        (item) =>
+          item.querySelector(".kit-settings__nav-label")?.textContent?.trim() ??
+          item.textContent?.trim() ??
+          "",
+      );
+    const all = labels();
+    const meaning = all.findIndex((label) => label.startsWith("Search by meaning"));
+    expect(all[meaning + 1]).toMatch(/^Recall/);
 
-    // The words that used to find the Archive content section find this one.
     const search = document.body.querySelector<HTMLInputElement>(
       'input[type="search"][aria-label="Search settings"]',
     )!;
-    for (const word of ["archive", "retention", "storage", "placeholders"]) {
-      search.value = word;
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-      await tick();
-      const labels = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent ?? "");
-      expect(
-        labels.some((label) => label.includes("Tool-result images")),
-        word,
-      ).toBe(true);
-    }
-
-    search.value = "";
+    search.value = "ollama";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
-    Array.from(nav.querySelectorAll<HTMLButtonElement>("button"))
-      .find((button) => button.textContent?.includes("Tool-result images"))!
-      .click();
-    await tick();
-
-    const panel = document.body.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
-    expect(
-      panel.querySelector('[role="radiogroup"][aria-label="Tool-result images"]'),
-    ).not.toBeNull();
-    expect(panel.querySelector(".tool-image-cleanup")).not.toBeNull();
+    expect(labels().some((label) => label.startsWith("Recall"))).toBe(true);
 
     unmount(component);
   });
@@ -683,7 +706,7 @@ describe("SettingsPage", () => {
 
     const nav = document.body.querySelector('nav[aria-label="Paramètres"]')!;
     expect(nav.querySelectorAll("button")).toHaveLength(1);
-    expect(nav.textContent).toContain("Langue");
+    expect(nav.textContent).toContain("Général");
 
     unmount(component);
   });

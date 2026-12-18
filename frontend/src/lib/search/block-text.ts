@@ -1,9 +1,9 @@
 /** Collect the searchable text blocks rendered by one transcript message. */
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 import { LRUCache } from "../utils/cache.js";
-import { enrichSegments, parseContent } from "../utils/content-parser.js";
+import { enrichSegments, parseMessageContent } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
-import { isSystemMessage } from "../utils/messages.js";
+import { delegationSubtype, isSystemMessage } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
 import { domText } from "./dom-text.js";
 import { resolveToolInputText, toolMetaTags } from "./tool-input.js";
@@ -12,6 +12,7 @@ export { resolveToolInputText } from "./tool-input.js";
 
 export type SearchBlockKind =
   | "text"
+  | "system"
   | "thinking"
   | "code"
   | "skill"
@@ -43,7 +44,9 @@ function renderedText(content: string, options: MarkdownRenderOptions): string {
   const cache = markdownText[options.renderUnknownXmlBlocksAsPreformatted ? 1 : 0]!;
   const cached = cache.get(content);
   if (cached !== undefined) return cached;
-  const root = new DOMParser().parseFromString(renderMarkdown(content, options), "text/html");
+  // Text and skill blocks render file links as text, so index the same output.
+  const html = renderMarkdown(content, { ...options, fileLinksAsText: true });
+  const root = new DOMParser().parseFromString(html, "text/html");
   const text = domText(root.body);
   cache.set(content, text);
   return text;
@@ -63,17 +66,20 @@ export function collectSearchBlocks(
   if (cached) return cached;
   const blocks: SearchBlock[] = [];
   cache.set(message, blocks);
-  if (
-    isSystemMessage(message) ||
-    message.is_compact_boundary ||
-    (message.is_system && message.source_subtype && message.source_subtype !== "compact_boundary")
-  )
+  if (message.is_compact_boundary) return blocks;
+  if (message.is_system) {
+    if (delegationSubtype(message) === "peer_message") {
+      blocks.push({
+        key: blockKey(message.ordinal, "system", 0),
+        ordinal: message.ordinal,
+        kind: "system",
+        text: message.content,
+      });
+    }
     return blocks;
-
-  const segments = enrichSegments(
-    parseContent(message.content, message.has_tool_use, message.id, message.content_length),
-    message.tool_calls,
-  );
+  }
+  if (isSystemMessage(message)) return blocks;
+  const segments = enrichSegments(parseMessageContent(message), message.tool_calls);
   const add = (kind: SearchBlockKind, index: number | string, text: string, label?: string) => {
     if (!text) return;
     blocks.push({
@@ -85,7 +91,7 @@ export function collectSearchBlocks(
     });
   };
   segments.forEach((segment, index) => {
-    if (segment.type === "tool") return;
+    if (segment.type === "tool" || segment.type === "xml-fold") return;
     const text =
       segment.type === "text" || segment.type === "skill"
         ? renderedText(segment.content, options)

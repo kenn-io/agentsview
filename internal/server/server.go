@@ -38,6 +38,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/rawsync"
+	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/service"
@@ -78,7 +79,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 54
+	APIVersion = 79
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -88,6 +89,9 @@ const (
 	ArchiveWatchPushAPIVersion = 27
 	// KataAPIVersion is the first daemon API that serves /api/v1/kata/status.
 	KataAPIVersion = 14
+	// FrictionRunDateAPIVersion is the first daemon API whose settings update
+	// accepts friction_run_date.
+	FrictionRunDateAPIVersion = 64
 	// FrictionAPIVersion is the first daemon API that serves
 	// /api/v1/friction digests, findings, patterns and runs.
 	FrictionAPIVersion = 13
@@ -116,11 +120,15 @@ const (
 
 // Server is the HTTP server that serves the SPA and REST API.
 type Server struct {
-	instanceID           uuid.UUID
-	modelGroups          service.ModelGroups
-	mu                   gosync.RWMutex
-	cfg                  config.Config
-	activeDisabledAgents []parser.AgentType
+	instanceID              uuid.UUID
+	modelGroups             service.ModelGroups
+	mu                      gosync.RWMutex
+	cfg                     config.Config
+	activeDisabledAgents    []parser.AgentType
+	activeArchiveContent    config.ArchiveContent
+	activeRecallExtract     config.RecallExtractConfig
+	activeCwdPrefixes       []string
+	activeBlockedCategories []string
 	// ingestionReloader applies saved provider settings to the running
 	// daemon; settingsApplyMu keeps saves and their reloads in order.
 	ingestionReloader IngestionReloader
@@ -257,6 +265,7 @@ type Server struct {
 	rawSyncDeviceAuth RawSyncDeviceAuth
 	rawSyncCustody    RawSyncCustody
 	rawSyncStatus     RawSyncStatusReader
+	rawCaptureStatus  *rawwatch.StatusBoard
 	codexCloudStatus  *codexcloud.StatusBoard
 	rawSyncSchemaOnly bool
 	rawSyncUploads    RawSyncUploads
@@ -305,11 +314,14 @@ func New(
 	modelGroups := service.NewModelGroups(cfg.ModelAliases)
 	backendOptions := []service.DirectBackendOption{
 		service.WithModelGroups(modelGroups), service.WithConfiguredDocbank(cfg),
+		service.WithLocalMachine(cfg.LocalSessionMachine()),
 	}
 	var sessions service.SessionService
 	if local, ok := database.(*db.DB); ok {
 		local.SetArchiveContent(cfg.ArchiveContent)
-		sessions = service.NewDirectBackend(local, engine, backendOptions...)
+		sessions = service.NewDirectBackend(
+			local, engine, append(backendOptions, service.WithT3Code(cfg.T3StateDB))...,
+		)
 	} else {
 		sessions = service.NewReadOnlyBackend(database, backendOptions...)
 	}
@@ -319,6 +331,10 @@ func New(
 		cfg:                       cfg,
 		modelGroups:               modelGroups,
 		activeDisabledAgents:      append([]parser.AgentType(nil), cfg.DisabledAgents...),
+		activeArchiveContent:      cfg.ArchiveContent,
+		activeRecallExtract:       cloneRecallExtract(cfg.Recall.Extract),
+		activeCwdPrefixes:         append([]string{}, cfg.SyncIncludeCwdPrefixes...),
+		activeBlockedCategories:   append([]string{}, cfg.ResultContentBlockedCategories...),
 		db:                        database,
 		activityReports:           newActivityReportCache(),
 		activityReportFlights:     &kept.Flights[activity.CandidateArtifacts]{},
@@ -403,11 +419,20 @@ func (s *Server) insightDefaultAgent() string {
 // selection as the running daemon applies it. Without an IngestionReloader,
 // settings updates are persisted and reflected by GET immediately, but the
 // running local engine, watchers, and polling keep the startup provider set.
+// Privacy settings remain at their startup values until restart.
 // Remote import and export ignore DisabledAgents.
 func (s *Server) ingestionConfig() config.Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.ingestionConfigLocked()
+}
+
+// ingestionConfigLocked returns the running settings while s.mu is held.
+func (s *Server) ingestionConfigLocked() config.Config {
 	cfg := s.cfg
+	cfg.ArchiveContent = s.activeArchiveContent
+	cfg.SyncIncludeCwdPrefixes = append([]string(nil), s.activeCwdPrefixes...)
+	cfg.ResultContentBlockedCategories = append([]string(nil), s.activeBlockedCategories...)
 	cfg.DisabledAgents = append(
 		[]parser.AgentType(nil), s.activeDisabledAgents...,
 	)
@@ -1046,7 +1071,7 @@ func (s *Server) Handler() http.Handler {
 // Archive probes report readiness rather than archive results.
 func archiveFreshnessProbe(path string) bool {
 	switch path {
-	case "/api/ping", "/api/v1/version", "/api/v1/sync/status":
+	case "/api/ping", "/api/v1/version", "/api/v1/sync/status", "/api/v1/daemon/raw-sync":
 		return true
 	}
 	return false
@@ -1980,6 +2005,12 @@ func WithRawSyncTenant(tenant string) Option { return func(s *Server) { s.rawSyn
 // WithDaemonPersistence installs the writable local daemon's lifetime publisher.
 func WithDaemonPersistence(publish func() error) Option {
 	return func(s *Server) { s.persistDaemon = publish }
+}
+
+// WithChromeSetup installs the Chrome setup that the Import window runs. It
+// writes Chrome's files and returns the extension folder.
+func WithChromeSetup(setup func() (folder string, err error)) Option {
+	return func(s *Server) { s.chrome.setup = setup }
 }
 
 // WithDaemonRestart installs the background daemon's restart launcher.

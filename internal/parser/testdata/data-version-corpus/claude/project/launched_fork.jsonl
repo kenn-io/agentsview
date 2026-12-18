@@ -1,0 +1,4 @@
+{"type":"derived-from","v":1,"sessions":[{"id":"fork_source","via":"fork"},{"id":"fork_launcher","via":"subprocess","started":"launched_fork"}]}
+{"type":"user","uuid":"f1","sessionId":"launched_fork","forkedFrom":{"sessionId":"fork_source"},"timestamp":"2026-09-03T10:00:00Z","message":{"role":"user","content":"Pick a retry limit"}}
+{"type":"user","uuid":"f2","parentUuid":"f1","sessionId":"launched_fork","timestamp":"2026-09-03T10:01:00Z","message":{"role":"user","content":"Apply the retry limit"}}
+{"type":"assistant","uuid":"f3","parentUuid":"f2","sessionId":"launched_fork","timestamp":"2026-09-03T10:01:01Z","message":{"role":"assistant","content":[{"type":"text","text":"Applied."}]}}

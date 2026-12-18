@@ -234,16 +234,18 @@
   <p class="msg muted unavailable">{m.settings_image_cleanup_needs_local()}</p>
 {:else}
 <div class="tool-image-cleanup">
-  <p class="intro">{m.settings_image_cleanup_intro()}</p>
-
-  <div class="control-offset">
-    <SegmentedControl
-      options={MODE_OPTIONS}
-      value={mode}
-      ariaLabel={m.settings_image_cleanup_action_label()}
-      disabled={phase === "applying" || compactBusy}
-      onchange={onModeChange}
-    />
+  <div class="setting-row option-row">
+    <span class="setting-label">{m.settings_images_stored()}</span>
+    <div class="cleanup-choice">
+      <SegmentedControl
+        options={MODE_OPTIONS}
+        value={mode}
+        ariaLabel={m.settings_images_stored()}
+        disabled={phase === "applying" || compactBusy}
+        onchange={onModeChange}
+      />
+      <p class="intro">{m.settings_image_cleanup_intro()}</p>
+    </div>
   </div>
 
   <div class="filter-rows">
@@ -469,6 +471,14 @@
     font-size: 12px;
     color: var(--text-secondary);
     margin: 0;
+  }
+
+  .cleanup-choice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    min-width: 0;
   }
 
   /* Filter rows use the shared settings grid from SettingsPage, so the

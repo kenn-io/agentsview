@@ -24,16 +24,19 @@ concurrency, and the search path, see
 
 Semantic search is off by default. To turn it on in the UI, open **Settings →
 Search by meaning** and select **Turn on**, or select it from the search
-palette. AgentsView asks for the required download through that button, shows
-download and indexing progress, and starts semantic search without a restart.
-Full-text search stays available while indexing runs.
+palette. AgentsView shows an estimated download size and indexing progress, and
+starts semantic search without a restart. If installation needs a larger
+download than the estimate, approve the revised amount to retry. Full-text
+search stays available while indexing runs.
 
 To set it up from the CLI, run `agentsview index embeddings build` while a
-writable daemon is running. AgentsView uses a running Ollama server with Nomic
-or Kit's shared local server. If the local server needs files, the CLI asks
-before downloading them. Searches and automatic builds reuse installed files,
-and they point you to the CLI when a download needs approval. If you decline,
-the download and build stop.
+writable daemon is running. AgentsView uses Kit's shared local server by
+default; an explicit Nomic recipe can also use a running Ollama server. If the
+local server needs installation, the CLI asks before downloading its files. A
+running shared server can download a missing text model on its first request.
+Outside the default model migration, an automatic build that needs a server
+installation points you to the CLI to approve the download. If you decline, the
+download and build stop.
 
 ### Turned on in another app
 
@@ -56,13 +59,16 @@ assumes it accepts the field until the next start. Restart AgentsView after the
 server recovers if it rejects the field. A shared server that leaves AgentsView
 off its list, or that AgentsView can't read, changes nothing.
 
-The default recipe uses `nomic-embed-text` with 768 dimensions, 4,000 input
-characters, 2,048 context tokens, `search_query: ` for queries, and
-`search_document: ` for documents. Explicit model recipes keep their own
-settings, including empty prefixes. Only untagged `nomic-embed-text` uses
-automatic discovery without a server table. Tagged recipes such as
-`nomic-embed-text:latest` and `nomic-embed-text:v1.5` need a named server with
-`endpoint` or `local = true`.
+The default recipe uses Granite 30M with 384 dimensions, 1,500 input characters,
+512 context tokens, and empty query and document prefixes. The model download is
+about 63 MB. Users of the default Nomic recipe get Granite 30M in the
+background; keyword search remains available while the new index builds. Besides
+the model, this automatic migration may download the local server and, on
+supported NVIDIA machines, a GPU pack of up to about 825 MB. Configs that name a
+model or customize the recipe keep their settings, including empty prefixes.
+Granite 30M and untagged `nomic-embed-text` use automatic discovery without a
+server table. Tagged recipes such as `nomic-embed-text:latest` and
+`nomic-embed-text:v1.5` need a named server with `endpoint` or `local = true`.
 
 To use an explicit model or endpoint, configure the recipe and named servers in
 `config.toml`:
@@ -91,9 +97,10 @@ default_server = "local"          # server used for query encoding and unnamed b
 endpoint = "http://localhost:11434/v1"  # OpenAI-compatible base URL; "/embeddings" is appended
 api_key_env = "OPENAI_API_KEY"    # name of an env var holding the key; omit for anonymous access
 # api_key_file = "~/.config/agentsview/embeddings-key" # or a private file holding it
-batch_size = 32                   # inputs per HTTP call (default 32; 8 for a built-in server)
+# batch_size = 32                 # inputs per HTTP call (default 32; 8 for a built-in server or a loopback Ollama)
 max_batch_tokens = 120000         # optional provider cap across all inputs in one call
-concurrency = 4                   # documents embedded in parallel during a build (default 4; 1 for a built-in server)
+# concurrency = 4                 # documents embedded in parallel during a build (default 4; 1 for a built-in server or a loopback Ollama)
+                                   # see "Built-in defaults" for a GPU Ollama and ollama_cpu_fallback
 timeout = "30s"                   # per-HTTP-call timeout (default "30s"; "5m" for a built-in server)
 max_retries = 3                   # attempts on 408/5xx/network errors; other 4xx fail fast (default 3)
                                    # document builds retry a 429 until it clears (or the daemon
@@ -105,8 +112,18 @@ max_retries = 3                   # attempts on 408/5xx/network errors; other 4x
 run_after_sync = true             # build within ~30s of the first sync on AC
                                    # when no other build runs (default true)
 recall = false                    # default; set true to permit automatic Recall embedding
-backstop_interval = "24h"         # periodic full reconciliation scan; negative disables (default "24h")
+backstop_interval = "24h"         # periodic full reconciliation scan; "off" disables (default "24h")
 ```
+
+`run_after_sync = false` stops only automatic session-message builds after each
+sync. The backstop still runs a full reconciliation every `backstop_interval`,
+which on a large archive can keep a local GPU busy for hours. To stop automatic
+session-message embedding builds on this machine, set both
+`run_after_sync = false` and `backstop_interval = "off"`. Automatic Recall
+embedding builds are controlled separately by `[vector.embed] recall` (default
+`false`); while `recall = true`, daemon startup and Recall entry changes still
+queue builds. Manual runs with `agentsview index embeddings build` (and
+`--store recall`) remain available.
 
 For English and code sessions, the 4,000-character cap usually fits inside
 `nomic-embed-text`'s 2,048-token window in Ollama. If your sessions contain
@@ -153,14 +170,14 @@ Pass `--api kit` for a Kit embedding server; the default is `--api openai`. Pass
 `--reset-recipe` to clear the saved `query_prefix`, `document_prefix`, and
 `input_suffix` before the model's defaults apply, even when the model stays the
 same. A default fills only a setting that is not set. `nomic-embed-text`,
-`nomic-embed-text:latest`, `nomic-embed-text:v1.5`, `nomic-embed-text-v1.5`, and
-`nomic-ai/nomic-embed-text-v1.5` get the default recipe's prefixes, and on a
-model change its input limits. `gemini-embedding-2` and
-`gemini-embedding-2-preview` get `task: search result | query: ` and
-`title: none | text: `.
+`nomic-embed-text:latest`, `nomic-embed-text:v1.5`, `nomic-embed-text-v1.5`,
+`nomic-ai/nomic-embed-text-v1.5`, and `nomic-ai/nomic-embed-text-v1.5-GGUF:F16`
+get Nomic's prefixes, and on a model change its input limits.
+`maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M` gets `query: ` and `passage: `.
+`gemini-embedding-2` and `gemini-embedding-2-preview` get
+`task: search result | query: ` and `title: none | text: `.
 
-To use Kit's local server while Ollama stays running, keep your explicit Nomic
-recipe and add a named server:
+To use Kit's local server while Ollama stays running, add a named server:
 
 ```toml
 [vector.embeddings.servers.shared]
@@ -175,12 +192,12 @@ when adding the server table:
 enabled = true
 
 [vector.embeddings]
-model = "nomic-embed-text"
-dimension = 768
-max_input_chars = 4000
-model_context_tokens = 2048
-query_prefix = "search_query: "
-document_prefix = "search_document: "
+model = "bartowski/granite-embedding-30m-english-GGUF:F16"
+dimension = 384
+max_input_chars = 1500
+model_context_tokens = 512
+query_prefix = ""
+document_prefix = ""
 default_server = "shared"
 
 [vector.embeddings.servers.shared]
@@ -191,7 +208,7 @@ Set `default_server = "shared"` under `[vector.embeddings]` for searches and
 scheduled builds, or run `agentsview index embeddings build --using shared` for
 a single build. To reuse the active generation so only new or changed content
 needs embedding, keep your existing model, dimensions, prefixes, suffix, and
-input cap. `local = true` supports `nomic-embed-text`,
+input cap. `local = true` supports Granite 30M and `nomic-embed-text`,
 `nomic-embed-text:latest`, and `nomic-embed-text:v1.5`, and it cannot be
 combined with `endpoint`. Keep the same model spelling when you switch servers,
 because changing model identity requires rebuilding the index.
@@ -216,7 +233,7 @@ preventing the 128,000-token request that four truncated inputs could produce.
 `max_batch_tokens` must be at least `model_context_tokens`, and setting it
 requires `model_context_tokens`. `max_batch_tokens` defaults to zero (disabled).
 `model_context_tokens` also defaults to zero in an explicit model recipe, while
-the default recipe (only `[vector] enabled = true`) sets it to 2048. Because
+the default recipe (only `[vector] enabled = true`) sets it to 512. Because
 `max_batch_tokens` is zero by default, servers keep document-count batching
 until you set it. These settings only shape build and repair requests; they do
 not alter input text or the vector-generation fingerprint.
@@ -293,19 +310,51 @@ can take roughly `batch_size × concurrency ×` the time for one input.
 A built-in server has no `endpoint`; it uses either automatic discovery or a
 server with `local = true`. It runs one of two programs:
 
-- **Kit's shared local server.** Runs `nomic-embed-text` with ONNX Runtime on
-  the CPU and has no GPU support yet. Because it embeds one input at a time
-  across all requests, `batch_size` and `concurrency` do not change its
-  throughput; they only change how long each request waits. A full 2,048-token
-  chunk can take a few seconds on a laptop CPU.
-- **Ollama.** When automatic discovery finds Ollama running, it uses a GPU when
-  one is available, such as Metal on Apple Silicon. It can process several
-  inputs in one request together, so larger batches help it.
+- **Kit's shared local server.** Runs Granite 30M or `nomic-embed-text` with
+  llama.cpp. On the CPU, it embeds one input at a time across all requests, so
+  `batch_size` and `concurrency` change how long each request waits. A full
+  Nomic 2,048-token chunk can take a few seconds on a laptop CPU.
+- **Ollama.** When automatic discovery finds Ollama serving Nomic, it uses a GPU
+  when one is available, such as Metal on Apple Silicon. It can process
+  several inputs in one request together, so larger batches help it.
 
 #### Built-in defaults
 
 A built-in server defaults to `batch_size = 8`, `concurrency = 1`, and
 `timeout = "5m"`. A server with an `endpoint` defaults to 32, 4, and `"30s"`.
+
+A loopback Ollama endpoint (`localhost` or a loopback IP address such as
+`127.0.0.1` or `[::1]`, on port 11434) that sets none of `batch_size`,
+`concurrency`, or `ollama_cpu_fallback` also fills 8 inputs per call, one
+request at a time. On a CPU, that keeps a search question from waiting behind a
+queue of large requests. With automatic Recall embedding on, the Recall fill
+runs on its own and may send another 8-input request to the same Ollama while
+the message index fills, so a search question can also wait behind one Recall
+batch. On a GPU, it makes builds slower, because Ollama can embed bigger batches
+together. `ollama_cpu_fallback` exists only for Ollama on Apple Metal, so a
+server with `ollama_cpu_fallback = true` keeps the endpoint defaults of 32 and
+4\. If your Ollama uses a GPU without that option, write both values on its
+server to restore the endpoint defaults:
+
+```toml
+[vector.embeddings.servers.ollama]
+endpoint = "http://localhost:11434/v1"
+batch_size = 32
+concurrency = 4
+```
+
+Writing only one of them keeps the endpoint default for the other.
+
+An Ollama on another port or host keeps the endpoint defaults (32 and 4). If
+that Ollama runs on a CPU, set `batch_size = 8` and `concurrency = 1` on its
+server to get the same CPU-sized fill:
+
+```toml
+[vector.embeddings.servers.ollama-cpu]
+endpoint = "http://localhost:11435/v1"
+batch_size = 8
+concurrency = 1
+```
 
 The built-in defaults are sized for Kit's server on a CPU. A request of 8 full
 chunks takes about 20 seconds on a recent laptop, so a 5-minute timeout leaves
@@ -317,8 +366,8 @@ Those defaults come with a few trade-offs:
 
 - **Ollama runs slower than it could.** Automatic discovery may pick up Ollama
   instead of Kit's server, and the built-in defaults leave its GPU underused.
-  To get the endpoint defaults, configure Ollama as a named server with
-  `endpoint = "http://localhost:11434/v1"`.
+  A named server at `http://localhost:11434/v1` gets the same 8 and 1 unless
+  it sets `batch_size` and `concurrency`, as shown above.
 - **A hung server takes a long time to fail.** The 5-minute timeout applies to
   each attempt, and retries and batch splits add more attempts. A search makes
   up to `max_retries` attempts (3 by default), so it can wait about 15
@@ -581,6 +630,25 @@ max_input_chars = 4000
 endpoint = "http://localhost:11434/v1"
 ollama_cpu_fallback = true
 ```
+
+After the first successful query embedding, AgentsView checks the loopback
+Ollama model right away. If the observed retention is at least four minutes and
+50 seconds, AgentsView treats it as Ollama's default five minutes or longer and
+checks every four minutes after that. If an embedding finishes during a check,
+AgentsView keeps the previous classification and checks again later. If a check
+finds shorter retention, including `OLLAMA_KEEP_ALIVE=0s`, AgentsView leaves the
+setting unchanged and skips warm requests. While retention is classified as
+short, each later successful query triggers another check. At Ollama's default
+five minutes, AgentsView refreshes the loaded model before it expires without
+sending its own `keep_alive`, so the model unloads within five minutes after
+AgentsView exits. A longer setting stays in effect. After AgentsView restarts,
+another successful query starts the checks again.
+
+The checks read Ollama's `/api/ps`. If another server on that loopback port,
+such as LM Studio or llama-swap, answers with anything other than Ollama's
+reply, AgentsView stops checking until the endpoint or model changes or
+AgentsView restarts. Connection failures and server errors are retried at the
+next check.
 
 The encoder POSTs `{"model": ..., "input": [...]}` to `<endpoint>/embeddings`
 and expects `{"data": [{"index": 0, "embedding": [...]}]}` in response. That
@@ -852,6 +920,11 @@ semantic and FTS5 rankings. Both modes show the highest-ranked match from each
 session, with at most one result per session, and remember your selected mode
 across palette openings and browser sessions.
 
+**Hybrid** excludes automated sessions such as automated code reviews by
+default. To include them, enable **Include automated sessions** in the sidebar
+before opening the palette. Changing this filter reruns a saved Hybrid search
+when you reopen the palette.
+
 After you enter a query, the project selector shows the current project scope.
 Choose **All Projects** to search across projects without changing the sidebar.
 
@@ -862,10 +935,11 @@ selected when you switch search modes. When you open the palette after closing
 it on a picked result, it reopens that search with the same query, project,
 selected result, and date range. Any other close, such as pressing Escape or
 clicking outside, clears the search and resets the range to **All time**, and
-the next open starts with the sidebar project filter. Semantic and Hybrid
-interpret dates in your browser's timezone, whereas Full text uses UTC. Dates
-filter session activity rather than individual message timestamps, so a match
-from a session that overlaps the range can contain an earlier or later message.
+the next open starts with the sidebar project filter. Semantic and Hybrid use
+your browser's timezone. Full text also uses your browser's timezone when the
+server supports it; older remote servers still use UTC and need an update for
+Full text to use local days. Dates filter session activity, so a match from a
+session that overlaps the range can contain an earlier or later message.
 
 Semantic and Hybrid depend on the enabled `[vector]` configuration and active
 embeddings index described above. If `[vector]` is not configured, the palette
@@ -1115,13 +1189,18 @@ meaning** or the search palette enables semantic search, installs missing shared
 server files, and starts indexing. Replica servers have no local setup control.
 
 `GET /api/v1/embeddings/status` includes `setup` when browser setup is
-available. `POST /api/v1/embeddings/setup` accepts `approved_bytes`, the
-download size disclosed to the user. It returns `202` with `{"started":true}`
-when setup is accepted, or `409` if another setup is already running.
+available. `setup.recall_auto_enabled` (API version 76 or later) reports the
+configured value of `[vector.embed] recall`; `setup.enabled` reports whether
+vector search is on. `POST /api/v1/embeddings/setup` accepts `approved_bytes`,
+the download size disclosed to the user. It returns `202` with
+`{"started":true}` when setup is accepted, or `409` if another setup is already
+running.
 
-Approval covers at most `approved_bytes`. If installation verifies that a larger
-download is needed, it declines the download and reports the verified size in
-`setup.missing_bytes`. A retry must disclose and approve that amount.
+The initial estimate covers pinned files and may omit the text model. Installer
+approval covers at most `approved_bytes`. If installation needs a larger
+download, it declines and reports a larger estimate in `setup.missing_bytes`. A
+retry must disclose and approve that amount. A running shared server can fetch a
+missing text model on its first request.
 
 ## Error taxonomy
 
@@ -1133,8 +1212,8 @@ the errors below.
 | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[vector]` not enabled                                                                                          | `vector search is not enabled: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on` (from `agentsview index embeddings ...`)                             |
 | No `VectorSearcher` wired (index never built, or a PG or ClickHouse replica with no matching pushed generation) | `semantic search not available: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on`                                                                     |
-| Only a building generation exists                                                                               | same message, plus `: index is building: N% complete`                                                                                                                                         |
-| Active generation's fingerprint no longer matches config (model, dimension, or chunking changed)                | same message, plus `: index is stale (embedding config changed): run 'agentsview index embeddings build --full-rebuild'`                                                                      |
+| Only a building generation exists, or the active one is stale and its replacement is building                   | same message, plus `: index is building: N% complete`                                                                                                                                         |
+| Active generation's fingerprint no longer matches config (model, dimension, or chunking changed)                | same message, plus `: index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'`                                               |
 | Index was built by an incompatible agentsview version (mirror schema mismatch)                                  | same message, plus `` : vector index was built by an incompatible version: run `agentsview index embeddings build` ``                                                                         |
 | `--scope` with a lexical mode (or without `--semantic`/`--hybrid`)                                              | CLI: `--scope requires --semantic or --hybrid`; HTTP and MCP accept scope with substring, regex, terms, semantic, and hybrid                                                                  |
 | An unattended search or build needs a first local download                                                      | `local embeddings: run agentsview index embeddings build to approve the first download`; run `agentsview index embeddings build` in the CLI and approve the download.                         |
@@ -1227,6 +1306,10 @@ configured machine pushes them again. If `pg serve` starts before a workstation
 pushes its first generation, restart `pg serve` after that push to enable
 semantic search.
 
+After the default-model migration, an adopting PostgreSQL replica needs its
+deployment endpoint to serve Granite 30M and the old Nomic generation removed
+with `agentsview replica pg vectors drop <id>`.
+
 If no generation matches, `pg serve` still starts normally. Semantic search
 returns the 501 "not available" error, and CLI and MCP hybrid searches return
 keyword matches with the mismatch reason in a note. That reason lists the
@@ -1244,6 +1327,26 @@ host with the matching fingerprint searches the union. Coverage is partial by
 construction: a session becomes semantically searchable only after the machine
 that owns it pushes its embeddings, so a freshly pushed session's text can match
 lexically through the hybrid keyword leg before its vectors arrive.
+
+When a push changes a document's text, its vectors in other generations are
+removed so searches cannot match old embeddings to the updated text. Unchanged
+documents stay searchable. Adding a document also clears other generations'
+session state so they can retry missing embeddings, while preserving their
+existing vectors for unchanged documents. An affected generation recovers on its
+next generation-wide push under its own configuration. For
+`pg push --watch --embed`, that is the
+[interval push](/docs/pg-sync/#automatic-push-watcher), not a change-triggered
+push.
+
+Documents already stale from earlier pushes with different configurations are
+not invalidated retroactively and can still return old matches. To repair them,
+run `pg push --full --embed` under each affected generation's configuration. A
+plain push skips sessions whose local aggregate matches the saved push state.
+
+Generations sharing a PostgreSQL database should use the same `agents` and
+`roles` settings. As before, different document sets can cause pushes to remove
+one another's documents and search coverage. Each affected generation recovers
+on its next generation-wide push.
 
 In memory status and search responses, PostgreSQL semantic coverage reports
 `ready` with `counts_unavailable`, omits `embedded` and `missing`, and cannot
@@ -1266,7 +1369,9 @@ Semantic search degrades cleanly when the extension is absent or too old.
 fails, for example on CockroachDB (which has no pgvector), on a database where
 the extension package is not installed, or with a role lacking `CREATE`
 privilege, schema setup logs a one-line notice, continues, and skips the vector
-phase. Semantic search needs pgvector 0.8.0 or newer. Because
+phase. Semantic search needs pgvector 0.8.0 or newer (managed PostgreSQL
+versions with extra numeric revision components such as `0.8.1.3` are accepted
+when their base version is 0.8.0 or later). Because
 `CREATE EXTENSION IF NOT EXISTS` never upgrades an existing extension object,
 when an older version is installed `pg push` attempts
 `ALTER EXTENSION vector UPDATE` (healing servers whose pgvector package was
@@ -1293,11 +1398,31 @@ Both backends fuse the same two legs with the same reciprocal-rank merge, but
 their keyword legs rank differently. For natural-language queries, both backends
 rank keyword matches by how many query words a message matches first. SQLite
 then orders by BM25 through FTS5, while PostgreSQL orders by recency (newest
-first). Explicit FTS expressions on PostgreSQL, and all queries on CockroachDB,
-use an `ILIKE` scan ordered by recency. The vector leg, RRF fusion,
-subordinate-unit penalty, scope filtering, and hit anchoring are identical, so
-top results usually agree, though the keyword-leg input order and fusion ties
-broken by keyword rank can differ between the backends.
+first). PostgreSQL uses a GIN word index for natural queries when available.
+CockroachDB and explicit PostgreSQL expressions use literal matching, with
+optional PGroonga support for Chinese, Japanese and Korean on PostgreSQL. The
+vector leg, RRF fusion, subordinate-unit penalty, scope filtering, and hit
+anchoring are identical, so top results usually agree, though the keyword-leg
+input order and fusion ties broken by keyword rank can differ between the
+backends.
+
+### Chinese, Japanese and Korean keyword search on PostgreSQL
+
+On `main` (not yet released), ask the database owner to enable the
+[PGroonga extension](https://pgroonga.github.io/) in the target database. Set
+`AGENTSVIEW_PG_CJK=1` on the process that prepares the mirror, for example:
+
+```bash
+AGENTSVIEW_PG_CJK=1 agentsview replica pg push
+```
+
+The same setting works during `pg serve` background maintenance. Creating the
+additional index takes time and disk space. AgentsView checks for an installed
+extension and leaves installation to the database owner. Readers automatically
+use the index once it is valid, including readers started before the build.
+Without it, CJK searches still use literal matching. Leaving the variable unset
+skips creation and retains any existing index. Explicit `terms` and substring
+searches keep their literal matching rules.
 
 ## ClickHouse
 
@@ -1427,6 +1552,6 @@ The recall text is adapted from `obra/episodic-memory` at pinned commit
 `7e06519357777badd7a115d2014a7ef845904310` under the MIT License; see the
 [adaptation record](https://github.com/kenn-io/agentsview/blob/main/docs/internal/episodic-memory-adaptation.md).
 The native AgentsView Memory package bundles these recall artifacts with the
-[focused MCP profile](/docs/mcp/#focused-memory-profile), a SessionStart
-lifecycle hook, and readiness diagnostics through `agentsview doctor memory`.
-Use one installation route per client to avoid duplicate skills.
+AgentsView MCP server, a SessionStart lifecycle hook, and readiness diagnostics
+through `agentsview doctor memory`. Use one installation route per client to
+avoid duplicate skills.

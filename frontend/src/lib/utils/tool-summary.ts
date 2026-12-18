@@ -147,6 +147,10 @@ function isTaskCall(name: string, cat: string | undefined): boolean {
  * input_json and reads result_content; never throws.
  */
 export function summarizeToolCall(toolCall: ToolCall): string | null {
+  // A code-mode script has no JSON params; its commands name the call.
+  const command = toolCall.commands?.[0];
+  if (command) return `$ ${firstLine(command)}`;
+
   const p = parseParams(toolCall);
   if (!p) return null;
 

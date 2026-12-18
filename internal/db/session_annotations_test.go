@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,6 +51,12 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	insertSession(t, d, "other-host", "proj", func(s *Session) {
 		s.PRLinks = []PRLink{{URL: "https://gitlab.com/owner/repo/-/merge_requests/12", Host: "gitlab.com", Repository: "owner/repo", Number: 12}}
 	})
+	insertSession(t, d, "special", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: `owner/a%_\b`, Number: 120}}
+	})
+	insertSession(t, d, "wildcards", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/a%_b", Number: 120}}
+	})
 
 	got, err := d.GetSession(t.Context(), "with-prs")
 	require.NoError(t, err)
@@ -76,6 +83,10 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 		{filter: "forge.example::owner/repo#12", want: []string{}},
 		{filter: "github.com::owner/repo#3", want: []string{}},
 		{filter: "owner/repo#13", want: []string{}},
+		{filter: "owner/repo#120", want: []string{}},
+		{filter: `owner/a%_\b#120`, want: []string{"special"}},
+		{filter: "owner/a%_b#120", want: []string{"wildcards"}},
+		{filter: "owner/axxqb#120", want: []string{}},
 
 		{filter: "owner/missing", want: []string{}},
 	}
@@ -92,6 +103,22 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	got, err = d.GetSession(t.Context(), "with-prs")
 	require.NoError(t, err)
 	assert.Empty(t, got.PRLinks)
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"other-host"}, listSortedIDs(t, d, SessionFilter{PR: pr}))
+}
+
+func TestSessionPRLinksFilterPreservesNumberTypes(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "text-number", "proj")
+	insertSession(t, d, "real-number", "proj")
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":"12"}]' WHERE id = 'text-number'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":12.0}]' WHERE id = 'real-number'`)
+	require.NoError(t, err)
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"real-number"}, listSortedIDs(t, d, SessionFilter{PR: pr}))
 }
 
 func TestSessionLabelsLifecycle(t *testing.T) {
@@ -204,6 +231,165 @@ func TestMalformedStoredPRLinksPreserveSessionReads(t *testing.T) {
 	links, err := d.GetSessionPRLinkURLs(t.Context(), "worker")
 	require.NoError(t, err)
 	assert.Empty(t, links)
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	for _, raw := range []string{`{"repository":"owner/repo","number":12}`, `["plain text"]`, `null`} {
+		_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET pr_links = ? WHERE id = 'worker'", raw)
+		require.NoError(t, err)
+		assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	}
+}
+
+func TestSessionPRLinksUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "pr-links-upgrade")
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	insertSession(t, d, "malformed", "proj")
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '["plain text"]' WHERE id = 'malformed'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	execRawSQLite(t, path, `DROP TRIGGER session_pr_links_insert; DROP TRIGGER session_pr_links_update; DROP TRIGGER session_pr_links_delete; DROP TABLE session_pr_links; DELETE FROM stats WHERE key = 'session_pr_links_index_ready'; PRAGMA user_version = 210`)
+	_, err = OpenReadOnly(t.Context(), path)
+	require.Error(t, err)
+	assert.True(t, IsSchemaUpgradeRequired(err))
+	// A failed writable open may have created the table before backfilling it.
+	execRawSQLite(t, path, `CREATE TABLE session_pr_links(session_id TEXT NOT NULL, host, repository, number)`)
+	_, err = OpenReadOnly(t.Context(), path)
+	require.Error(t, err)
+	assert.True(t, IsSchemaUpgradeRequired(err))
+	// Trigger installation and backfill use separate transactions.
+	execRawSQLite(t, path, sessionPRLinksTriggersSQL)
+	_, err = OpenReadOnly(t.Context(), path)
+	require.Error(t, err)
+	assert.True(t, IsSchemaUpgradeRequired(err))
+	migrated, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, migrated, SessionFilter{PR: pr}))
+}
+
+func TestSessionPRLinksDuringFullRebuild(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "pr-links-rebuild")
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	require.NoError(t, d.Close())
+	execRawSQLite(t, path, `DROP TRIGGER session_pr_links_insert; DROP TRIGGER session_pr_links_update; DROP TRIGGER session_pr_links_delete; DROP TABLE session_pr_links; DELETE FROM stats WHERE key = 'session_pr_links_index_ready'; PRAGMA user_version = 129`)
+	stale, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, stale.Close()) })
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, stale, SessionFilter{PR: pr}))
+	readonly, err := OpenReadOnly(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, readonly, SessionFilter{PR: pr}))
+	insertSession(t, stale, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 13}}
+	})
+	updated, err := ParsePRFilter("owner/repo#13")
+	require.NoError(t, err)
+	assert.Empty(t, listSortedIDs(t, readonly, SessionFilter{PR: pr}))
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, readonly, SessionFilter{PR: updated}))
+}
+
+func TestFreshIsolatedSessionPRLinks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	d, err := OpenFreshIsolatedContext(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 13}}
+	})
+	assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	updated, err := ParsePRFilter("owner/repo#13")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, d, SessionFilter{PR: updated}))
+	insertSession(t, d, "worker", "proj")
+	assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: updated}))
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	require.NoError(t, d.DeleteSession(t.Context(), "worker"))
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'`).Scan(&count))
+	assert.Zero(t, count)
+}
+
+func TestSessionPRLinksRepairMissingTriggers(t *testing.T) {
+	for _, version := range []int{129, 211} {
+		for _, tc := range []struct {
+			name, change   string
+			want12, want13 []string
+		}{
+			{"insert", `INSERT INTO sessions(id, project, message_count, user_message_count, pr_links) VALUES ('new-worker', 'proj', 1, 2, '[{"host":"github.com","repository":"owner/repo","number":12}]')`, []string{"worker", "new-worker"}, []string{}},
+			{"update", `UPDATE sessions SET pr_links = '[{"host":"github.com","repository":"owner/repo","number":13}]' WHERE id = 'worker'`, []string{}, []string{"worker"}},
+			{"delete", `DELETE FROM sessions WHERE id = 'worker'`, []string{}, []string{}},
+		} {
+			t.Run(fmt.Sprintf("version-%d/%s", version, tc.name), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "archive.db")
+				d := testDBAtPath(t, path, "pr-links-trigger-repair")
+				insertSession(t, d, "worker", "proj", func(s *Session) {
+					s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+				})
+				require.NoError(t, d.Close())
+				execRawSQLite(t, path, fmt.Sprintf(`PRAGMA user_version = %d;
+					CREATE TABLE pr_index_writes (n INTEGER NOT NULL);
+					INSERT INTO pr_index_writes VALUES (0);
+					CREATE TRIGGER pr_index_insert AFTER INSERT ON session_pr_links BEGIN UPDATE pr_index_writes SET n = n + 1; END;
+					CREATE TRIGGER pr_index_delete AFTER DELETE ON session_pr_links BEGIN UPDATE pr_index_writes SET n = n + 1; END;`, version))
+				reopened, err := Open(t.Context(), path)
+				require.NoError(t, err)
+				var writes int
+				require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
+				assert.Zero(t, writes, "a ready index needs no backfill on reopen")
+				require.NoError(t, reopened.Close())
+				execRawSQLite(t, path, `DROP TRIGGER session_pr_links_`+tc.name+`; `+tc.change)
+				_, err = OpenReadOnly(t.Context(), path)
+				require.Error(t, err)
+				assert.True(t, IsSchemaUpgradeRequired(err))
+				if version == 211 && tc.name == "update" {
+					conn, err := sql.Open("sqlite3", path)
+					require.NoError(t, err)
+					tx, err := conn.BeginTx(t.Context(), nil)
+					require.NoError(t, err)
+					require.NoError(t, installSessionPRLinksTriggersTx(t.Context(), tx))
+					require.NoError(t, tx.Commit())
+					require.NoError(t, conn.Close())
+					_, err = OpenReadOnly(t.Context(), path)
+					require.Error(t, err)
+					assert.True(t, IsSchemaUpgradeRequired(err))
+				}
+				repaired, err := Open(t.Context(), path)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, repaired.Close()) })
+				pr12, err := ParsePRFilter("owner/repo#12")
+				require.NoError(t, err)
+				pr13, err := ParsePRFilter("owner/repo#13")
+				require.NoError(t, err)
+				assert.ElementsMatch(t, tc.want12, listSortedIDs(t, repaired, SessionFilter{PR: pr12}))
+				assert.ElementsMatch(t, tc.want13, listSortedIDs(t, repaired, SessionFilter{PR: pr13}))
+				require.NoError(t, repaired.getReader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
+				assert.Positive(t, writes, "repair rebuilds the index")
+			})
+		}
+	}
 }
 
 func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
@@ -211,7 +397,9 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			insertSession(t, d, "worker", "proj")
+			insertSession(t, d, "worker", "proj", func(s *Session) {
+				s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+			})
 			insertSession(t, d, "manager", "proj")
 			for _, id := range []string{"worker", "pending"} {
 				_, err := d.SetSessionLabels(ctx, id, []string{"nightly"})
@@ -249,6 +437,9 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 				require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT group_concat(session_id) FROM "+table).Scan(&ids))
 				assert.Equal(t, "pending", ids)
 			}
+			var remaining int
+			require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'").Scan(&remaining))
+			assert.Zero(t, remaining)
 		})
 	}
 }

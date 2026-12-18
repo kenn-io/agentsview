@@ -126,7 +126,7 @@ SELECT EXISTS (
 	mu.Lock()
 	calls = nil
 	mu.Unlock()
-	require.NoError(t, wireReplicaVectorSearch(t.Context(), container, pgReplica{}, store, "pg serve"))
+	require.NoError(t, wireReplicaVectorSearch(t.Context(), container, pgReplica{}, store, "pg serve", nil))
 
 	// The seeded single-message sessions are one-shots, which the default
 	// search scope hides.

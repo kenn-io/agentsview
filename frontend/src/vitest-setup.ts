@@ -4,7 +4,6 @@
 // component tests using render() would otherwise leak mounted DOM between
 // cases. cleanup() is idempotent, so tests that unmount manually are unharmed.
 import "@testing-library/svelte/vitest";
-import { initI18n } from "./lib/i18n/index.js";
 
 export function installFallbackResizeObserver(): void {
   if (typeof globalThis.ResizeObserver !== "undefined") return;
@@ -71,4 +70,6 @@ Object.defineProperty(globalThis, "localStorage", {
 installFallbackResizeObserver();
 installFallbackPointerCapture();
 installFallbackMatchMedia();
+// kit-ui imports Svelte's window reactivity at module load, which needs matchMedia.
+const { initI18n } = await import("./lib/i18n/index.js");
 initI18n();

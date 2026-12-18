@@ -202,6 +202,7 @@ type Index struct {
 	// _txlock even when BeginTx requests a read-only transaction.
 	readDB    *sql.DB
 	readStore *sqlitevec.Store[string, string]
+	changeDB  *sql.Conn
 	spec      IndexSpec
 	split     kitvec.SplitOptions
 	readOnly  bool
@@ -387,12 +388,21 @@ CREATE TABLE IF NOT EXISTS `+spec.repairQueueTable()+` (
 			return nil, err
 		}
 	}
+	changeDB, err := readDB.Conn(ctx)
+	if err != nil {
+		if readDB != db {
+			readDB.Close()
+		}
+		db.Close()
+		return nil, fmt.Errorf("opening vectors.db change connection: %w", err)
+	}
 	overlap := ChunkOverlap(maxInputChars)
 	return &Index{
 		db:              db,
 		store:           store,
 		readDB:          readDB,
 		readStore:       readStore,
+		changeDB:        changeDB,
 		spec:            spec,
 		split:           kitvec.SplitOptions{MaxRunes: maxInputChars, Overlap: overlap},
 		readOnly:        readOnly,
@@ -530,10 +540,11 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 
 // Close closes the underlying vectors.db connection.
 func (ix *Index) Close() error {
+	changeErr := ix.changeDB.Close()
 	if ix.readDB != nil && ix.readDB != ix.db {
-		return errors.Join(ix.readDB.Close(), ix.db.Close())
+		return errors.Join(changeErr, ix.readDB.Close(), ix.db.Close())
 	}
-	return ix.db.Close()
+	return errors.Join(changeErr, ix.db.Close())
 }
 
 // requireWritable rejects generation-mutating calls on an Index opened
@@ -652,6 +663,28 @@ func (ix *Index) ActiveFingerprint(ctx context.Context) (string, bool, error) {
 		return "", false, err
 	}
 	return active.Key, ok, nil
+}
+
+// HasLiveModel reports whether a non-retired generation uses model, without
+// reading coverage from the document mirror.
+func (ix *Index) HasLiveModel(ctx context.Context, model string) (bool, error) {
+	generations, err := ix.store.Generations(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list generations: %w", err)
+	}
+	for _, generation := range generations {
+		if generation.State == sqlitevec.StateRetired {
+			continue
+		}
+		built, ok, err := ix.metaGet(ctx, "gen_model:"+generation.Key)
+		if err != nil {
+			return false, err
+		}
+		if ok && built == model {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // BuildingFingerprint returns the fingerprint of the oldest generation in the

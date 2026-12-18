@@ -13,6 +13,7 @@ func TestPrepareSidecarRestoresPricingSnapshotBeforeBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "desktop/scripts/prepare-sidecar.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeDesktopDevWorkspace(t, root)
 	stubs := installUnixBuildStubs(t, root)
 
@@ -26,7 +27,7 @@ func TestPrepareSidecarRestoresPricingSnapshotBeforeBuild(t *testing.T) {
 	require.NoError(t, err, "%s", out)
 
 	assertEventOrder(t, stubs.events(t),
-		"npm run build",
+		"bun run build",
 		"go run ./internal/pricing/cmd/litellm-snapshot -restore",
 		"go build -tags fts5",
 	)
@@ -44,6 +45,7 @@ func TestPrepareSidecarStopsWhenPricingSnapshotRestoreFails(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "desktop/scripts/prepare-sidecar.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeDesktopDevWorkspace(t, root)
 	stubs := installUnixBuildStubs(t, root)
 
@@ -73,6 +75,7 @@ func TestPrepareSidecarTrimpath(t *testing.T) {
 			}
 			root := t.TempDir()
 			installRepoFile(t, root, "desktop/scripts/prepare-sidecar.sh", 0o755)
+			installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 			writeDesktopDevWorkspace(t, root)
 			stubs := installUnixBuildStubs(t, root)
 

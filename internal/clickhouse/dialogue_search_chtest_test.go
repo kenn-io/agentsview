@@ -224,3 +224,42 @@ func TestClickHouseLongRequiredTextToolResults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, page.Matches)
 }
+
+func TestClickHouseHybridLongKeywordPreview(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	messages, err := local.GetAllMessages(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	prefix := "startmarker " + strings.Repeat("padding ", 80)
+	body := prefix + "needle " + strings.Repeat("padding ", 80) + "target" + strings.Repeat(" padding", 80) + " endmarker"
+	messages[0].Content = body
+	messages[0].DialogueText = new(body)
+	require.NoError(t, local.ReplaceSessionMessages(ctx, fixtureAlphaID, messages))
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store.SetVectorSearcher(&activityVectorSearcher{})
+	page, err := store.SearchContent(ctx, db.ContentSearchFilter{Pattern: "needle target", Mode: "hybrid", IncludeOneShot: true})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "needle")
+	assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
+	assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
+}
+
+func TestClickHousePromptImageSearch(t *testing.T) {
+	local, target := seedFixture(t)
+	dbtest.SeedDialogueSearch(t, local)
+	messages, err := local.GetAllMessages(t.Context(), "dialogue-search")
+	require.NoError(t, err)
+	messages[0].Content = "![image](asset://uniqueimagehash.png)\n\ntypedpromptword"
+	messages[0].DialogueText = new("typedpromptword")
+	require.NoError(t, local.ReplaceSessionMessages(t.Context(), "dialogue-search", messages))
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	dbtest.AssertPromptImageSearch(t, store, "dialogue-search")
+}

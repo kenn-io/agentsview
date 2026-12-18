@@ -3,7 +3,20 @@
   "addLabels": ["dependencies"],
   "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
   "timezone": "America/New_York",
-  "enabledManagers": ["github-actions", "gomod", "npm"],
+  "enabledManagers": ["dockerfile", "github-actions", "gomod", "bun", "custom.regex"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["# renovate: datasource=docker\\s+image=\"(?<depName>[^:\"\\s]+):(?<currentValue>[^@\"\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "bun": {
+    "lockFileMaintenance": {
+      "enabled": true
+    }
+  },
   "osvVulnerabilityAlerts": true,
   "prCreation": "not-pending",
   "constraints": {
@@ -11,7 +24,12 @@
   },
   "packageRules": [
     {
-      "matchManagers": ["github-actions"],
+      "matchManagers": ["dockerfile"],
+      "groupName": "Dockerfile dependencies",
+      "groupSlug": "dockerfile-dependencies"
+    },
+    {
+      "matchManagers": ["github-actions", "custom.regex"],
       "groupName": "GitHub Actions dependencies",
       "groupSlug": "github-actions-dependencies",
       "separateMajorMinor": false,
@@ -26,15 +44,15 @@
       "postUpdateOptions": ["gomodUpdateImportPaths", "gomodTidy"]
     },
     {
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "groupName": "JavaScript dependencies",
       "groupSlug": "javascript-dependencies"
     },
     {
       "description": [
-        "Update Vite+, its Vite alias, and Vitest together so npm can regenerate the lockfile."
+        "Update Vite+, its Vite alias, and Vitest together so Bun can regenerate the lockfile."
       ],
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "matchPackageNames": [
         "vite-plus",
         "@voidzero-dev/vite-plus-core",
@@ -48,7 +66,7 @@
       "description": [
         "Vite+ selects these bundled versions. Update direct pins to match Vite+ toolchain upgrades, never independently."
       ],
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "matchPackageNames": [
         "vite",
         "rolldown",
@@ -60,7 +78,7 @@
       "enabled": false
     },
     {
-      "matchManagers": ["npm"],
+      "matchManagers": ["bun"],
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7"
     },

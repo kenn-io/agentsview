@@ -40,9 +40,10 @@ func ValidateTermsFilter(f ContentSearchFilter) error {
 	return ValidateContentSearchScope(f.Scope)
 }
 
-// termsSQLFragments holds the SQL that differs between the backends that
-// implement terms mode. Everything else in the query is shared so the
-// exchange definition cannot drift between them.
+// termsSQLFragments holds the dialect-specific SQL of the SQLite terms
+// queries. PostgreSQL builds its own query (BuildTermsSearchSQLPG) on the
+// same exchange definition; the backend parity tests hold the two to the
+// same rows.
 type termsSQLFragments struct {
 	systemPrefix               func(contentCol, roleCol string) string
 	messageText, prefilterText string
@@ -63,18 +64,26 @@ var termsSQLByDialect = map[string]termsSQLFragments{
 		sessionSort:   "COALESCE(s.ended_at, s.started_at, s.created_at)",
 		orderBySort:   "julianday(sort_ts) DESC",
 	},
-	"postgres": {
-		systemPrefix:  PostgresSystemPrefixSQL,
-		messageText:   "COALESCE(m.dialogue_text, m.content)",
-		prefilterText: "content",
-		bodyAgg:       `STRING_AGG(content, E'\n' ORDER BY ordinal)`,
-		timestamp:     "m.timestamp",
-		sessionSort:   "COALESCE(s.ended_at, s.started_at, s.created_at)",
-		orderBySort:   "sort_ts DESC NULLS LAST",
-	},
 }
 
-// BuildTermsSearchSQL renders the terms-mode query for a dialect. It groups
+// termsScopeSQL renders the sessions WHERE clause that scopes a terms search,
+// with its bind arguments.
+func termsScopeSQL(f ContentSearchFilter, dialect QueryDialect) (string, []any) {
+	sf := ContentSessionFilter(f)
+	sf.ChildExemptOneShot = true
+	where, scopeArgs := BuildSessionBaseFilterSQL(sf, dialect)
+	b := NewQueryBuilder(dialect, len(scopeArgs))
+	if ids := NormalizeExcludeSessionIDs(f.ExcludeSessionIDs); len(ids) > 0 {
+		phs := make([]string, len(ids))
+		for i, id := range ids {
+			phs[i] = b.Add(id)
+		}
+		where += " AND id NOT IN (" + strings.Join(phs, ",") + ")"
+	}
+	return where, append(scopeArgs, b.Args()...)
+}
+
+// buildTermsSearchSQL renders the SQLite terms-mode query. It groups
 // embeddable user/assistant rows into a transient exchange: one user message
 // and the following assistant run on the same sidechain branch. Every term
 // must occur literally somewhere in that exchange. Tool and system content
@@ -95,35 +104,8 @@ var termsSQLByDialect = map[string]termsSQLFragments{
 // start_ordinal, timestamp, body, end_ordinal, relationship_type,
 // parent_session_id, is_sidechain, subordinate, machine, display_name.
 // ScanTermsMatches reads them.
-func BuildTermsSearchSQL(
-	f ContentSearchFilter, terms []string, dialect QueryDialect,
-) (string, []any, error) {
-	return buildTermsSearchSQL(f, terms, dialect, nil)
-}
-
-// termsScopeSQL renders the sessions WHERE clause that scopes a terms search,
-// with its bind arguments.
-func termsScopeSQL(f ContentSearchFilter, dialect QueryDialect) (string, []any) {
-	sf := ContentSessionFilter(f)
-	sf.ChildExemptOneShot = true
-	where, scopeArgs := BuildSessionBaseFilterSQL(sf, dialect)
-	b := NewQueryBuilder(dialect, len(scopeArgs))
-	if ids := NormalizeExcludeSessionIDs(f.ExcludeSessionIDs); len(ids) > 0 {
-		phs := make([]string, len(ids))
-		for i, id := range ids {
-			phs[i] = b.Add(id)
-		}
-		where += " AND id NOT IN (" + strings.Join(phs, ",") + ")"
-	}
-	return where, append(scopeArgs, b.Args()...)
-}
-
-// buildTermsSearchSQL renders the terms query. indexed holds the SQLite
-// substring index query for each term the index should prefilter; the
-// session prefilter then reads only the messages the index lists.
 func buildTermsSearchSQL(
 	f ContentSearchFilter, terms []string, dialect QueryDialect,
-	indexed map[string]string,
 ) (string, []any, error) {
 	frag, ok := termsSQLByDialect[dialect.name]
 	if !ok {
@@ -146,15 +128,10 @@ func buildTermsSearchSQL(
 	}
 	var prefilter strings.Builder
 	for _, term := range terms {
-		listed := ""
-		if query, ok := indexed[term]; ok {
-			listed = "id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH " +
-				b.Add(query) + ")\n\t\t\t\t  AND "
-		}
 		prefilter.WriteString(`
 			  AND m.session_id IN (
 				SELECT session_id FROM messages
-				WHERE ` + listed + `session_id IN (SELECT id FROM scoped)
+				WHERE session_id IN (SELECT id FROM scoped)
 				  AND ` + b.ContainsPredicate(frag.prefilterText, term) + ")")
 	}
 	predicates := make([]string, 0, len(terms)+1)
@@ -236,7 +213,7 @@ func buildTermsSearchSQL(
 	return query, append(scopeArgs, b.Args()...), nil
 }
 
-// ScanTermsMatches reads BuildTermsSearchSQL rows into a page. The timestamp
+// ScanTermsMatches reads terms query rows into a page. The timestamp
 // column's Go type differs per backend, so the caller supplies its scan
 // destination and a formatter that reads the value scanned for the current
 // row.
@@ -244,7 +221,15 @@ func ScanTermsMatches(
 	rows *sql.Rows, f ContentSearchFilter, terms []string,
 	timestampDest any, timestamp func() string,
 ) (ContentSearchPage, error) {
-	matches := make([]ContentMatch, 0, f.Limit+1)
+	matches, err := scanTermsMatches(rows, f, terms, timestampDest, timestamp)
+	if err != nil {
+		return ContentSearchPage{}, err
+	}
+	return f.Page(matches), nil
+}
+
+func scanTermsMatches(rows *sql.Rows, f ContentSearchFilter, terms []string, timestampDest any, timestamp func() string) ([]ContentMatch, error) {
+	matches := make([]ContentMatch, 0, min(f.Limit, 255)+1)
 	for rows.Next() {
 		var match ContentMatch
 		var body string
@@ -256,7 +241,7 @@ func ScanTermsMatches(
 			&match.Relationship, &match.ParentSessionID, &match.Sidechain,
 			&match.Subordinate, &match.Machine, &match.DisplayName,
 		); err != nil {
-			return ContentSearchPage{}, fmt.Errorf("scan terms match: %w", err)
+			return nil, fmt.Errorf("scan terms match: %w", err)
 		}
 		match.Timestamp = timestamp()
 		match.OrdinalRange = [2]int{match.Ordinal, endOrdinal}
@@ -264,9 +249,9 @@ func ScanTermsMatches(
 		matches = append(matches, match)
 	}
 	if err := rows.Err(); err != nil {
-		return ContentSearchPage{}, fmt.Errorf("iterate terms matches: %w", err)
+		return nil, fmt.Errorf("iterate terms matches: %w", err)
 	}
-	return f.Page(matches), nil
+	return matches, nil
 }
 
 // TermsSnippet returns redacted context around the first occurrence of every

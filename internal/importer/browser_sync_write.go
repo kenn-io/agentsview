@@ -32,8 +32,9 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 	if err != nil {
 		return importUpdated, err
 	}
-	if sameMessages(archived, storedFormMessages(store, msgs)) {
-		status, err := upsertConversation(ctx, store, result, nil, claudeAIMessages)
+	same := sameClaudeAIMessages(store)
+	if same(archived, storedFormMessages(store, msgs)) {
+		status, err := upsertConversation(ctx, store, result, nil, claudeAIMessages, same)
 		if refusalReason(err) == RefusalShorterExport {
 			// Stored messages already match; update the selected branch's counts
 			// without replacing rows that may have pins.
@@ -48,7 +49,13 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 		}
 		return status, err
 	}
-	return replaceSyncedConversation(ctx, store, result, msgs, false)
+	status, err := replaceSyncedConversation(ctx, store, result, msgs, false)
+	if errors.Is(err, db.ErrReplaceUnchanged) {
+		// The replace guard ignores result lengths, which are all the
+		// transcripts policy keeps of a result that gained output.
+		err = rewriteSessionMessages(ctx, store, importedSession(result.Session), msgs)
+	}
+	return status, err
 }
 
 // replaceSyncedConversation replaces a chat's messages. keepCopy keeps the
@@ -72,14 +79,13 @@ func replaceSyncedConversation(ctx context.Context, store db.Store, result parse
 // after the archived rows load.
 func syncKeepingHistory(ctx context.Context, store db.Store, result parser.ParseResult, adjust func(msgs, archived []db.Message)) (importStatus, error) {
 	id := result.Session.ID
-	msgs := identityMessages(id, result.Messages)
 	existing, err := store.GetSessionFull(ctx, id)
 	if err != nil {
 		return importNew, err
 	}
 	if existing == nil {
 		_, err := store.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
-			Session: importedSession(result.Session), Messages: msgs,
+			Session: importedSession(result.Session), Messages: identityMessages(id, result.Messages),
 			SkipSignalUpdates: true,
 		}})
 		if errors.Is(err, db.ErrSessionExcluded) {
@@ -91,6 +97,8 @@ func syncKeepingHistory(ctx context.Context, store db.Store, result parser.Parse
 	if err != nil {
 		return importUpdated, err
 	}
+	result = alignChatGPTLegacyReplies(store, result, archived)
+	msgs := identityMessages(id, result.Messages)
 	if adjust != nil {
 		adjust(msgs, archived)
 	}
@@ -109,7 +117,7 @@ func syncKeepingHistory(ctx context.Context, store db.Store, result parser.Parse
 		if storeArchiveContent(store).UsageOnly() {
 			return refreshSyncedTimestamp(ctx, store, importedSession(result.Session))
 		}
-		return upsertConversation(ctx, store, result, nil, identityMessages)
+		return upsertConversation(ctx, store, result, nil, identityMessages, sameMessages)
 	}
 	// Appends and completed replies keep stored rows, their IDs, and pins. The
 	// fill indices count stored-form rows, which usage-only storage thins, so

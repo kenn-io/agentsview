@@ -1,0 +1,3 @@
+[install]
+# Match the shared Renovate seven-day release age.
+minimumReleaseAge = 604800

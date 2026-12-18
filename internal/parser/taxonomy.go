@@ -260,6 +260,20 @@ func NormalizeToolCategory(rawName string) string {
 	case "spawn_agents":
 		return "Task"
 
+	// Freebuff Desktop tools (excluding names already handled above:
+	// read_files/list_directory->Read, glob->Glob, code_search->Grep,
+	// write_file->Write, str_replace->Edit, run_terminal_command->Bash,
+	// read_url/write_todos/web_search->Tool).
+	case "suggest_prompts", "ask_questions", "register_preview",
+		"run_file_change_hooks",
+		"preview_open", "preview_status", "preview_close", "preview_click",
+		"preview_type", "preview_press", "preview_scroll", "preview_wait",
+		"preview_resize", "preview_snapshot", "preview_screenshot",
+		"preview_navigate", "preview_evaluate", "preview_logs",
+		"preview_set_color_scheme", "preview_recording_start",
+		"preview_recording_stop", "browser_check":
+		return "Tool"
+
 	// ChatGPT tools
 	case "code_interpreter":
 		return "Bash"

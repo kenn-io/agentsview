@@ -29,11 +29,17 @@ runs:
         INCLUDE_GO_CACHE: ${{ inputs.include-go-cache }}
         GO_SUM: ${{ hashFiles('go.sum') }}
       run: |
-        # One key per group and day: main refreshes it daily instead of freezing on go.sum.
+        # One key per group, Go toolchain version, and day: main refreshes it daily instead of freezing on go.sum.
+        GO_VERSION="$(go env GOVERSION)"
+        GO_VERSION="${GO_VERSION%$'\r'}"
+        if [ -z "$GO_VERSION" ]; then
+          echo "go env GOVERSION must be nonempty" >&2
+          exit 1
+        fi
         {
-          echo "GO_CACHE_KEY=go-${GROUP}-${GO_SUM}-$(date -u +%Y-%m-%d)"
-          echo "GO_CACHE_PREFIX=go-${GROUP}-${GO_SUM}-"
-          echo "GO_CACHE_GROUP_PREFIX=go-${GROUP}-"
+          echo "GO_CACHE_KEY=go-${GROUP}-${GO_VERSION}-${GO_SUM}-$(date -u +%Y-%m-%d)"
+          echo "GO_CACHE_PREFIX=go-${GROUP}-${GO_VERSION}-${GO_SUM}-"
+          echo "GO_CACHE_GROUP_PREFIX=go-${GROUP}-${GO_VERSION}-"
           echo "GO_CACHE_PATHS<<EOF"
           if [ "$INCLUDE_GO_CACHE" = 'true' ]; then
             go env GOCACHE

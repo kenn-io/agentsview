@@ -433,6 +433,7 @@ func (c *lockOrderCleanupError) RetryCleanup() error {
 }
 
 func TestRunRemoteSyncRequestHTTPPathsAcquireCleanupBeforeEngine(t *testing.T) {
+	t.Setenv("T3CODE_HOME", t.TempDir())
 	f := newSyncRouteFixture(t)
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	owner := &lockOrderCleanupError{
@@ -1763,6 +1764,21 @@ func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
 	detail := decodeRecorder[service.SessionDetail](t, w)
 	assert.Equal(t, "claude", detail.Agent)
 	assertFirstMessageContains(t, detail.FirstMessage, "no sync route")
+}
+
+// Sync by an ID the archive hasn't stored leaves a --no-sync archive
+// unchanged and answers 409 with code session_not_found.
+func TestHumaSyncSessionUnindexedID(t *testing.T) {
+	const id = "4d5e6f7a-8b9c-4d0e-8f1a-3b4c5d6e7f80"
+	f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
+	f.writeClaudeSession(t, "proj/"+id+".jsonl", "started minutes ago")
+
+	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", service.SyncInput{ID: id})
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"code":"`+service.SessionNotFoundCode+`"`)
+	stored, err := f.db.GetSession(t.Context(), id)
+	require.NoError(t, err)
+	assert.Nil(t, stored)
 }
 
 func TestHumaSyncSessionRouteIsNotWriteTimeoutWrapped(t *testing.T) {

@@ -21,6 +21,7 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 		AgentAntigravityCLI: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
+			SkipCacheFreshWithoutStoredRow:      true,
 		},
 		AgentClaude: {
 			FingerprintHashInCacheKey:           true,
@@ -94,6 +95,10 @@ func TestProviderSyncSemanticsDeclarations(t *testing.T) {
 			FingerprintHashRequiredForFreshness: true,
 		},
 		AgentCrush: {
+			FingerprintHashInCacheKey:           true,
+			FingerprintHashRequiredForFreshness: true,
+		},
+		AgentFreebuffDesktop: {
 			FingerprintHashInCacheKey:           true,
 			FingerprintHashRequiredForFreshness: true,
 		},

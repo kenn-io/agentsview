@@ -83,7 +83,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 	}
 }
 
-func TestReaderPoolRetainsConfiguredBurstConnections(t *testing.T) {
+func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -106,8 +106,8 @@ func TestReaderPoolRetainsConfiguredBurstConnections(t *testing.T) {
 		require.NoError(t, conn.Close())
 	}
 	stats := reader.Stats()
-	assert.Equal(t, readerMaxOpenConns, stats.Idle)
-	assert.Zero(t, stats.MaxIdleClosed)
+	assert.Equal(t, readerMaxOpenConns-readAheadSlots, stats.Idle)
+	assert.EqualValues(t, readAheadSlots, stats.MaxIdleClosed)
 }
 
 func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
@@ -117,7 +117,11 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 	for _, lane := range []struct {
 		slots   int
 		acquire func(context.Context) (func(), error)
-	}{{bulkReadSlots, database.acquireBulkRead}, {ftsSearchSlots, database.acquireFTSLane}} {
+	}{
+		{bulkReadSlots, database.acquireBulkRead},
+		{ftsSearchSlots, database.acquireFTSLane},
+		{contentScanSlots, database.acquireContentScanLane},
+	} {
 		for range lane.slots {
 			release, err := lane.acquire(t.Context())
 			require.NoError(t, err)

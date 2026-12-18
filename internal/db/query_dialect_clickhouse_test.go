@@ -1,6 +1,7 @@
 package db
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +28,18 @@ func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 	assert.Contains(t, normalized,
 		"COALESCE(root_session.started_at, root_session.created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
 	assert.Equal(t, []any{"p", "2026-07-01T00:00:00Z"}, args)
+}
+
+func TestClickHouseRecentFileActivityCategoryAndSessionCounts(t *testing.T) {
+	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
+	query := BuildRecentFileActivityQuery(NormalizeRecentFileActivityParams(RecentFileActivityParams{
+		Category: "Read", Project: "proj", Search: "src/", Limit: 1, Offset: 2,
+	}), b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal")
+
+	assert.Contains(t, query, "tc.category = ?")
+	assert.NotContains(t, query, "tc.category IN")
+	assert.Contains(t, normalizeSQL(query), "toInt64(uniqExact(session_id)) AS session_count FROM ranked GROUP BY project, file_path")
+	assert.Equal(t, []any{"Read", "proj", "%src/%", 2, 2, 20}, b.Args())
 }
 
 func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {
@@ -62,4 +75,26 @@ func TestRegexLiteralFilter(t *testing.T) {
 	assert.Empty(t, b.RegexLiteralFilter("body", nil))
 	assert.Equal(t, "AND body ILIKE ? AND body ILIKE ?", normalizeSQL(b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}})))
 	assert.Equal(t, []any{`%a\%\_\\b%`, "%fold%"}, b.Args())
+}
+
+func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
+	got, args := BuildSessionFilterSQL(
+		SessionFilter{Model: "m", Project: "p", IncludeChildren: true}, ClickHouseQueryDialect())
+	normalized := normalizeSQL(got)
+
+	for _, table := range []string{"messages m", "usage_events ue"} {
+		assert.Regexp(t, `FROM `+table+` WHERE session_id IN \(WITH RECURSIVE tree`, normalized)
+	}
+	// Placeholders are positional: each tree copy carries the project, and
+	// each model lookup its own model, in text order.
+	assert.Len(t, args, strings.Count(normalized, "?"))
+	assert.Equal(t, []any{"p", "p", "m", "p", "m"}, args)
+}
+
+func TestClickHouseFlatModelLookupBindsLabelBeforeModel(t *testing.T) {
+	_, args := BuildSessionFilterSQL(
+		SessionFilter{Model: "m", Labels: []string{"skip"}, IncludeChildren: true, Flat: true},
+		ClickHouseQueryDialect())
+
+	assert.Equal(t, []any{"skip", "m", "skip", "m", "skip"}, args)
 }

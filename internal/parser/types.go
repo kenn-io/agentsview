@@ -108,6 +108,16 @@ const AgentDeepSeekHarness AgentType = "deepseek-harness"
 
 const AgentCodexCloud AgentType = "codex-cloud"
 
+const AgentFreebuffDesktop AgentType = "freebuff-desktop"
+
+// HasConversationContext reports whether consecutive assistant context-token
+// measurements belong to one growing conversation transcript. Direct API
+// sessions log independent stateless calls in one stream, so prompt-size drops
+// between calls do not indicate context compaction.
+func (a AgentType) HasConversationContext() bool {
+	return a != AgentDirectAPI
+}
+
 // AgentDef describes a supported coding agent's filesystem
 // layout, configuration keys, and session ID conventions.
 type AgentDef struct {
@@ -883,13 +893,17 @@ var Registry = []AgentDef{
 		RemoteSyncExcluded: true,
 	},
 	{
-		Type:        AgentGrok,
-		DisplayName: "Grok",
-		EnvVar:      "GROK_DIR",
-		ConfigKey:   "grok_dirs",
-		DefaultDirs: []string{".grok/sessions"},
-		IDPrefix:    "grok:",
-		FileBased:   true,
+		Type:              AgentGrok,
+		DisplayName:       "Grok",
+		EnvVar:            "GROK_DIR",
+		DefaultRootEnvVar: "GROK_HOME",
+		ConfigKey:         "grok_dirs",
+		DefaultDirs: []string{
+			".grok/agent-host/sessions",
+			".grok/sessions",
+		},
+		IDPrefix:  "grok:",
+		FileBased: true,
 	},
 	{
 		Type:        AgentFactory,
@@ -1274,6 +1288,20 @@ var Registry = []AgentDef{
 		},
 	},
 	{
+		// Freebuff Desktop keeps one WAL-mode SQLite store per project under
+		// ~/.config/freebuff-desktop/projects/<project>/desktop-v2.db. The root
+		// is the projects directory so auth material in state.json one level up
+		// stays outside discovery and raw capture.
+		Type:              AgentFreebuffDesktop,
+		DisplayName:       "Freebuff Desktop",
+		EnvVar:            "FREEBUFF_DESKTOP_DIR",
+		ConfigKey:         "freebuff_desktop_dirs",
+		DefaultDirs:       []string{".config/freebuff-desktop/projects"},
+		IDPrefix:          "freebuff-desktop:",
+		FileBased:         false,
+		PeriodicReconcile: true,
+	},
+	{
 		// Charm Crush keeps one SQLite store per project at
 		// <project>/.crush/crush.db and records the project list in
 		// ~/.local/share/crush/projects.json; the provider expands that
@@ -1556,6 +1584,14 @@ const (
 // tool output can recognize them.
 const SourceSubtypeToolResult = "tool_result"
 
+// SourceSubtypeCodexPatchEvent marks a completed patch event, not a model response.
+const SourceSubtypeCodexPatchEvent = "codex_patch_event"
+
+// SourceSubtypeAcceptedPlan marks the prompt Claude Code writes when a person
+// accepts a plan with the context cleared. It stays on the stored message so
+// the session keeps its provider-owned session kind.
+const SourceSubtypeAcceptedPlan = "accepted_plan"
+
 // Transcript fidelity values for ParsedSession.TranscriptFidelity. Empty
 // is treated as full (no degradation signalled).
 const (
@@ -1628,15 +1664,25 @@ type ParsedSession struct {
 	RelationshipType RelationshipType
 	Cwd              string
 	// StartCwd is the first recorded working folder; empty means unknown.
-	StartCwd  string
-	GitBranch string
+	StartCwd string
+	// SourceRootPath is the git root the source recorded as exact bytes; empty
+	// means the source recorded none or only a lossy spelling.
+	SourceRootPath string
+	// SourceRepositoryPath is the main checkout of SourceRootPath as recorded by the source.
+	SourceRepositoryPath string
+	GitBranch            string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
-	GitRemote          string
-	SourceSessionID    string
-	SourceVersion      string
-	GroupKey           string `json:"group_key,omitempty"`
-	KeepStoredGroupKey bool   `json:"keep_stored_group_key,omitempty"`
+	GitRemote       string
+	SourceSessionID string
+	SourceVersion   string
+	// ForkedFromSessionID is the session this one was forked from, set when
+	// ParentSessionID names the agent that launched it instead.
+	ForkedFromSessionID string
+	GroupKey            string            `json:"group_key,omitempty"`
+	KeepStoredGroupKey  bool              `json:"keep_stored_group_key,omitempty"`
+	GrokMissingUsage    *GrokMissingUsage `json:"grok_missing_usage,omitempty"`
+	GrokLegacyTurns     int               `json:"grok_legacy_turns,omitzero"`
 	// TranscriptFidelity classifies how complete a stored transcript is
 	// relative to the agent's full session data: "full" when the
 	// high-resolution source was used, "summary" for a degraded/fallback
@@ -1850,10 +1896,18 @@ type ParsedToolResultEvent struct {
 // the transcript hides it while usage and cost count its tokens. Build that row
 // with usageOnlyMessage.
 type ParsedMessage struct {
+	Images []MessageImage `json:"-"`
+
 	CodexOrigin   CodexMessageOrigin `json:"-"`
+	CodexImported bool               `json:"-"`
 	Ordinal       int
 	Role          RoleType
 	Content       string
+	// PriorContent is the text an earlier version of this parser stored for
+	// the message, set only when it differs from Content. A re-import may
+	// then update an archived row in place instead of refusing it as changed
+	// history. It is never stored.
+	PriorContent  string `json:"-"`
 	DialogueText  *string
 	ThinkingText  string // concatenated text of all thinking blocks; "" if none
 	Timestamp     time.Time
@@ -2252,6 +2306,9 @@ type ParseResult struct {
 	Session     ParsedSession
 	Messages    []ParsedMessage
 	UsageEvents []ParsedUsageEvent
+	// ChatGPTOmittedReplies retain original ordinals so re-import can align
+	// with empty replies that earlier parsers stored.
+	ChatGPTOmittedReplies []ParsedMessage `json:"-"`
 	// Checkpoint is opaque provider continuation state (a parser
 	// checkpoint) that the sync engine persists after this result's
 	// session rows commit, so later appends can resume without rescanning

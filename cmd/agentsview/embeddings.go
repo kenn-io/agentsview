@@ -95,7 +95,8 @@ func newEmbeddingsSwitchCommand() *cobra.Command {
 		Use:   "switch <endpoint>",
 		Short: "Switch the embedding server and rebuild the index",
 		Long: "Switch to one embedding server and rebuild the session index. Before saving, the command sends one sample query and checks the returned vector dimension. The same model keeps its recipe unless you pass --reset-recipe; a new model starts from its defaults. The command waits for Recall builds and rebuilds Recall when its embedding index is enabled.\n\n" +
-			"For nomic-embed-text, nomic-embed-text:latest, nomic-embed-text:v1.5, nomic-embed-text-v1.5, and nomic-ai/nomic-embed-text-v1.5, queries use \"search_query: \" and documents use \"search_document: \". A model change also caps input at 4000 characters and sets a 2048-token context.\n\n" +
+			"For nomic-embed-text, nomic-embed-text:latest, nomic-embed-text:v1.5, nomic-embed-text-v1.5, nomic-ai/nomic-embed-text-v1.5, and nomic-ai/nomic-embed-text-v1.5-GGUF:F16, queries use \"search_query: \" and documents use \"search_document: \". A model change also caps input at 4000 characters and sets a 2048-token context.\n\n" +
+			"For maternion/Nemotron-3.5-Embed-8B-GGUF:Q4_K_M, queries use \"query: \" and documents use \"passage: \".\n\n" +
 			"For gemini-embedding-2 and gemini-embedding-2-preview, queries use \"task: search result | query: \" and documents use \"title: none | text: \".",
 		Example: "  agentsview index embeddings switch https://host/v1 --model embeddinggemma --dimension 768 --api-key-file ~/.config/agentsview/api-key\n" +
 			"  agentsview index embeddings switch http://127.0.0.1:8080 --api kit --model gemini-embedding-2 --dimension 3072 --reset-recipe",
@@ -581,7 +582,10 @@ func vectorSpace(c config.VectorEmbeddingsConfig, gen kitvec.Generation) embedmo
 }
 
 type vectorEncoder struct {
-	Encode   kitvec.EncodeFunc
+	Encode kitvec.EncodeFunc
+	// Prepare, when set, fails before a build scans its source if the
+	// encoder cannot run; see vector.ManagedEncoder.Prepare.
+	Prepare  func(context.Context) error
 	Endpoint func(context.Context) (string, error)
 }
 
@@ -606,11 +610,18 @@ func newVectorEncoder(
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
+	var warmClient *http.Client
+	if !server.Local && server.EmbedDeployment().API != embedconfig.APIKit {
+		if endpoint, endpointErr := server.EmbedDeployment().Canonical(); endpointErr == nil {
+			warmClient = warmEmbeddingClient(endpoint, c.Model, transport.ApplyDefaults().Timeout)
+		}
+	}
 	enc, err := vector.NewEncoder(vector.EncoderConfig{
 		Model:               c.EmbedModel(),
 		Roles:               c.EmbedRoles(),
 		Deployment:          server.EmbedDeployment(),
 		Transport:           transport,
+		HTTP:                warmClient,
 		APIKey:              apiKey,
 		OllamaMetalRecovery: server.OllamaCPUFallback,
 		MaxRetries:          server.MaxRetries,
@@ -637,9 +648,8 @@ func newVectorQueryEncoder(
 // rather than aborting the whole build.
 func newVectorDocumentEncoder(
 	c config.VectorEmbeddingsConfig, serverName string,
-) (kitvec.EncodeFunc, error) {
-	encoder, err := newVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
-	return encoder.Encode, err
+) (vectorEncoder, error) {
+	return newVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
 }
 
 // vectorDocumentEncoderSet builds one document encoder per available
@@ -660,13 +670,15 @@ func vectorDocumentEncoderSet(c config.VectorEmbeddingsConfig) (vector.EncoderSe
 		if err != nil {
 			return vector.EncoderSet{}, err
 		}
+		batchSize, concurrency := server.FillShape()
 		set.ByName[name] = vector.ManagedEncoder{
-			Encode: enc,
+			Encode:  enc.Encode,
+			Prepare: enc.Prepare,
 			Settings: vector.EncodeSettings{
-				BatchSize:          server.BatchSize,
+				BatchSize:          batchSize,
 				ModelContextTokens: c.ModelContextTokens,
 				MaxBatchTokens:     server.MaxBatchTokens,
-				Concurrency:        server.Concurrency,
+				Concurrency:        concurrency,
 			},
 		}
 	}

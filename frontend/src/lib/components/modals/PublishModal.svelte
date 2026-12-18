@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { onDestroy } from "svelte";
-  import { Button, Modal, Spinner } from "@kenn-io/kit-ui";
+  import { Button, CopyValue, Modal, Spinner } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -14,7 +14,6 @@
     isAbortError,
   } from "../../api/runtime.js";
   import type { PublishResponse } from "../../api/generated/index.js";
-  import { copyToClipboard } from "../../utils/clipboard.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { reportTelemetry } from "../../utils/telemetry.js";
 
@@ -205,46 +204,19 @@
 
   {:else if view === "success" && result}
     <div class="success-view">
-      <div class="url-field">
-        <label class="url-label" for="publish-view-url">
-          {m.publish_view_url()}
-        </label>
-        <div class="url-row">
-          <input
-            id="publish-view-url"
-            class="url-input"
-            type="text"
-            readonly
-            value={result.view_url}
-          />
-          <Button
-            class="btn-copy"
-            label={m.publish_copy()}
-            size="sm"
-            onclick={() => copyToClipboard(result!.view_url)}
+      {#each [{ label: m.publish_view_url(), url: result.view_url }, { label: m.publish_gist_url(), url: result.gist_url }] as field (field.label)}
+        <div class="url-field">
+          <span class="url-label">{field.label}</span>
+          <CopyValue
+            value={field.url}
+            label={field.label}
+            ariaLabel={m.publish_copy_url({ label: field.label, url: field.url })}
+            wrap
+            copiedLabel={m.common_copied()}
+            failedLabel={m.common_copy_failed()}
           />
         </div>
-      </div>
-      <div class="url-field">
-        <label class="url-label" for="publish-gist-url">
-          {m.publish_gist_url()}
-        </label>
-        <div class="url-row">
-          <input
-            id="publish-gist-url"
-            class="url-input"
-            type="text"
-            readonly
-            value={result.gist_url}
-          />
-          <Button
-            class="btn-copy"
-            label={m.publish_copy()}
-            size="sm"
-            onclick={() => copyToClipboard(result!.gist_url)}
-          />
-        </div>
-      </div>
+      {/each}
     </div>
 
   {:else if view === "error"}
@@ -322,28 +294,6 @@
     color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: 0.5px;
-  }
-
-  .url-row {
-    display: flex;
-    gap: 4px;
-  }
-
-  .url-input {
-    flex: 1;
-    height: 28px;
-    padding: 0 8px;
-    background: var(--bg-inset);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    font-size: 11px;
-    font-family: var(--font-mono);
-    color: var(--text-secondary);
-    min-width: 0;
-  }
-
-  .url-row :global(.btn-copy) {
-    flex-shrink: 0;
   }
 
   .modal-error-text {

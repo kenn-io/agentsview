@@ -36,6 +36,16 @@ func TestProviderCapabilitiesS3DiscoveryMatchConsumers(t *testing.T) {
 	}
 }
 
+func TestDirectAPIDoesNotAdvertiseRawCapture(t *testing.T) {
+	for _, factory := range ProviderFactories() {
+		if factory.Definition().Type == AgentDirectAPI {
+			assert.Equal(t, RawCaptureCapabilities{}, factory.Capabilities().RawCapture)
+			return
+		}
+	}
+	require.Fail(t, "Direct API provider not registered")
+}
+
 func TestProviderCapabilitiesAppOwnedStorePaths(t *testing.T) {
 	for _, agent := range []AgentType{AgentHermes, AgentAugureDesktop, AgentPi, AgentClaude, AgentType("unknown")} {
 		for _, path := range []string{"state.db", "state.db#one", "profile#one/state.db#two", "sessions/one.jsonl", "session_one.json", ""} {
@@ -469,4 +479,44 @@ func (p *watchRootCapabilityTestProvider) Parse(
 	ParseRequest,
 ) (ParseOutcome, error) {
 	return ParseOutcome{}, nil
+}
+
+func TestProviderSupportsGitBranch(t *testing.T) {
+	t.Parallel()
+
+	for _, agent := range []AgentType{
+		AgentClaude,
+		AgentCodex,
+		AgentVibe,
+		AgentGrok,
+		AgentCodebuff,
+		AgentFreebuff,
+		AgentFreebuffDesktop,
+		AgentPiebald,
+	} {
+		assert.True(t, ProviderSupportsGitBranch(agent), "expected %s to support GitBranch", agent)
+	}
+
+	for _, agent := range []AgentType{
+		AgentAntigravityCLI,
+		AgentOpenCode,
+		AgentPi,
+		AgentGemini,
+		AgentType("unknown-agent"),
+	} {
+		assert.False(t, ProviderSupportsGitBranch(agent), "expected %s not to support GitBranch", agent)
+	}
+
+	supportedSet := make(map[AgentType]bool)
+	for _, agent := range GitBranchSupportingAgents() {
+		supportedSet[agent] = true
+		assert.True(t, ProviderSupportsGitBranch(agent), "listed agent %s should support GitBranch", agent)
+	}
+	assert.True(t, supportedSet[AgentGrok])
+	assert.True(t, supportedSet[AgentCodebuff])
+	assert.True(t, supportedSet[AgentFreebuff])
+	for _, factory := range ProviderFactories() {
+		agent := factory.Definition().Type
+		assert.Equal(t, ProviderSupportsGitBranch(agent), supportedSet[agent], "mismatch for %s", agent)
+	}
 }

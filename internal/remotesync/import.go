@@ -54,6 +54,7 @@ func (im Importer) ImportExtracted(
 		engineStats = engine.SyncAll(ctx, hostProgress(im.Host, im.Progress))
 	}
 	stats.SessionsSynced = engineStats.Synced + engineStats.TitlesUpdated
+	stats.ArchiveChanged = engineStats.ChangedArchive()
 	stats.SessionsTotal = engineStats.TotalSessions
 	stats.Skipped = engineStats.Skipped
 	stats.Failed = engineStats.Failed
@@ -65,12 +66,17 @@ func (im Importer) ImportExtracted(
 	if err := ctx.Err(); err != nil {
 		return stats, err
 	}
-	if im.RequireComplete {
+	if im.RequireComplete && !tolerableFileFailures(engineStats) {
 		if err := requireCompleteProcessing(engineStats); err != nil {
 			return stats, err
 		}
 	}
 	return stats, nil
+}
+
+func tolerableFileFailures(stats syncpkg.SyncStats) bool {
+	return stats.Deferred == 0 && stats.OnlyFileFailures() &&
+		stats.AuthoritativeDiscoveryComplete() && stats.Synced > 0
 }
 
 func requireCompleteProcessing(stats syncpkg.SyncStats) error {

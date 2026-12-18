@@ -16,6 +16,11 @@ import (
 // long-lived Sync already does.
 var ensuredSchemas sync.Map
 
+type ensuredSchema struct {
+	state                  string
+	deferredContentIndexes bool
+}
+
 // pgSchemaStateSQL summarizes the push schema: every relation with its
 // columns or index definition, constraints, triggers, functions, and the
 // installed extensions. Object IDs are part of it, so a schema that was
@@ -71,7 +76,12 @@ func (s *Sync) schemaUnchangedSinceEnsuredLocked(ctx context.Context) bool {
 		return false
 	}
 	current, err := readSchemaState(ctx, s.pg, s.schema)
-	return err == nil && current == recorded
+	cached := recorded.(ensuredSchema)
+	if err != nil || current != cached.state {
+		return false
+	}
+	s.deferredContentIndexes = cached.deferredContentIndexes
+	return true
 }
 
 // recordEnsuredSchemaLocked records s's target schema as prepared by this
@@ -87,7 +97,7 @@ func (s *Sync) recordEnsuredSchemaLocked(ctx context.Context) {
 		log.Printf("pg schema: the next push will check the schema again: %v", err)
 		return
 	}
-	ensuredSchemas.Store(s.targetFingerprint, state)
+	ensuredSchemas.Store(s.targetFingerprint, ensuredSchema{state: state, deferredContentIndexes: s.deferredContentIndexes})
 }
 
 // forgetEnsuredSchemaLocked makes the next schema check on s's target, in

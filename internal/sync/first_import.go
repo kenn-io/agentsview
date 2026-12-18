@@ -136,7 +136,11 @@ func (e *Engine) firstImportSelect(ctx context.Context, files []parser.Discovere
 }
 
 func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncScope, visit func(parser.DiscoveredFile), done func(parser.AgentType, error)) error {
-	for _, agent := range []parser.AgentType{parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush} {
+	for _, agent := range []parser.AgentType{
+		parser.AgentWarp, parser.AgentForge, parser.AgentPiebald,
+		parser.AgentZCode, parser.AgentGoose, parser.AgentCrush,
+		parser.AgentFreebuffDesktop,
+	} {
 		var roots []string
 		for _, root := range e.sources().agentDirs[agent] {
 			if root != "" && scope.includes(root) {
@@ -163,7 +167,9 @@ func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncSc
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			log.Printf("sync %s first import discovery: %v", agent, err)
+			if _, permErr, otherErr := parser.SplitDiscoveryPermissionErrors(err); otherErr != nil || permErr == nil {
+				log.Printf("sync %s first import discovery: %v", agent, err)
+			}
 		}
 	}
 	return nil

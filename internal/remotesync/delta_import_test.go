@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -796,6 +798,61 @@ func TestImporterHermesSkipsUnchangedSessionFromNewExtractionRoot(t *testing.T) 
 			require.Equal(t, 1, importFrom())
 			assert.Zero(t, importFrom(),
 				"identical content from a new extraction root must not resync")
+		})
+	}
+}
+
+func TestDeltaPartialImportOutcomes(t *testing.T) {
+	for _, failure := range []string{"cleanup", "partial", "only failed"} {
+		t.Run(failure, func(t *testing.T) {
+			t.Setenv("TMPDIR", t.TempDir())
+			database := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			const hermesDir = "/srv/hermes/sessions"
+			const qwenDir = "/srv/qwen"
+			localHermes := remappedRemotePath(root, hermesDir)
+			require.NoError(t, os.MkdirAll(localHermes, 0o755))
+			state := filepath.Join(filepath.Dir(localHermes), "state.db")
+			writeHermesImportStateDB(t, state)
+			transcript := filepath.Join(localHermes, "standalone.jsonl")
+			require.NoError(t, os.WriteFile(transcript, []byte(`{"role":"user","content":"hello","timestamp":"2026-05-14T14:00:10Z"}`+"\n"), 0o600))
+			broken := filepath.Join(remappedRemotePath(root, qwenDir), "default", "sessions", "broken.json")
+			require.NoError(t, os.MkdirAll(filepath.Dir(broken), 0o755))
+			require.NoError(t, os.WriteFile(broken, []byte("{broken"), 0o600))
+			targets := TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentHermes: {hermesDir}, parser.AgentQwenPaw: {qwenDir}}}
+			importer := Importer{Host: "remote", DB: database, Root: root, Targets: targets}
+			var entries []MirrorChangeEntry
+			paths := []string{transcript, broken, state}
+			if failure == "only failed" {
+				paths = []string{broken}
+			}
+			for _, path := range paths {
+				relative, err := mirrorRelativeLocalChangePath(root, path)
+				require.NoError(t, err)
+				entries = append(entries, MirrorChangeEntry{Path: relative, InvalidateCache: true})
+			}
+			slices.SortFunc(entries, func(a, b MirrorChangeEntry) int { return strings.Compare(a.Path, b.Path) })
+			pending, err := importer.PreparePending(t.Context(), DeltaImportRequest{Journal: MirrorChangeJournal{Version: mirrorJournalVersion, Entries: entries}})
+			require.NoError(t, err)
+			ctx := t.Context()
+			sentinel := errors.New("cache cleanup failed")
+			if failure == "cleanup" {
+				ctx = parser.WithDiscoveryDiskMapCleanupError(ctx, sentinel)
+			}
+			stats, err := pending.Execute(ctx)
+			switch failure {
+			case "cleanup":
+				require.ErrorIs(t, err, sentinel)
+				assert.Positive(t, stats.SessionsSynced)
+			case "partial":
+				require.NoError(t, err)
+				assert.Positive(t, stats.SessionsSynced)
+			case "only failed":
+				require.Error(t, err)
+				assert.Zero(t, stats.SessionsSynced)
+			}
+			assert.Positive(t, stats.Failed)
+			assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
 		})
 	}
 }

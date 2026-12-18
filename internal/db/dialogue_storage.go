@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 )
 
 // StoredDialogue returns the dialogue_text value every backend writes for a
@@ -16,10 +17,9 @@ import (
 // treats a NULL dialogue beside thinking text as a legacy row whose content
 // still contains the thinking.
 //
-// The SQLite archive records isContent in messages.dialogue_is_content and
-// the hosted raw dialogue table in raw_message_dialogue.is_content, so their
-// readers restore the projection. The mirrors only search the column and keep
-// no marker.
+// SQLite and PostgreSQL record isContent in messages.dialogue_is_content,
+// and the hosted raw archive also records it in raw_message_dialogue.is_content.
+// Their readers use the marker to distinguish known copies from unclassified rows.
 func StoredDialogue(content, thinking string, dialogue *string) (stored *string, isContent bool) {
 	if dialogue != nil && thinking == "" && *dialogue == content {
 		return nil, true
@@ -102,14 +102,14 @@ func addDialogueIsContent(ctx context.Context, w *writerHandle, progress OpenPro
 		return fmt.Errorf("starting dialogue storage migration: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var hadUpdateTrigger bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master
-		WHERE type = 'trigger' AND name = 'messages_au')`).Scan(&hadUpdateTrigger); err != nil {
+	var updateTrigger string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sql FROM sqlite_master
+		WHERE type = 'trigger' AND name = 'messages_au'), '')`).Scan(&updateTrigger); err != nil {
 		return fmt.Errorf("probing message update FTS trigger: %w", err)
 	}
-	var hadCJKUpdateTrigger bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_temp_master
-		WHERE type = 'trigger' AND name = 'messages_cjk_au')`).Scan(&hadCJKUpdateTrigger); err != nil {
+	var cjkUpdateTrigger string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sql FROM sqlite_temp_master
+		WHERE type = 'trigger' AND name = 'messages_cjk_au'), '')`).Scan(&cjkUpdateTrigger); err != nil {
 		return fmt.Errorf("probing CJK update FTS trigger: %w", err)
 	}
 	for _, statement := range []string{
@@ -130,13 +130,13 @@ func addDialogueIsContent(ctx context.Context, w *writerHandle, progress OpenPro
 	if err != nil {
 		return fmt.Errorf("counting deduplicated dialogue: %w", err)
 	}
-	if hadUpdateTrigger {
-		if _, err := tx.ExecContext(ctx, messagesAUTriggerDDL); err != nil {
+	if updateTrigger != "" {
+		if _, err := tx.ExecContext(ctx, updateTrigger); err != nil {
 			return fmt.Errorf("restoring message update FTS trigger: %w", err)
 		}
 	}
-	if hadCJKUpdateTrigger {
-		if _, err := tx.ExecContext(ctx, schemaCJKFTSTriggers); err != nil {
+	if cjkUpdateTrigger != "" {
+		if _, err := tx.ExecContext(ctx, strings.Replace(cjkUpdateTrigger, "CREATE TRIGGER", "CREATE TEMP TRIGGER", 1)); err != nil {
 			return fmt.Errorf("restoring CJK update FTS trigger: %w", err)
 		}
 	}
@@ -176,14 +176,14 @@ func dedupeDialogueBatchLocked(ctx context.Context, w *writerHandle) (bool, erro
 		}
 		return true, tx.Commit()
 	}
-	var hadUpdateTrigger bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master
-		WHERE type = 'trigger' AND name = 'messages_au')`).Scan(&hadUpdateTrigger); err != nil {
+	var updateTrigger string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sql FROM sqlite_master
+		WHERE type = 'trigger' AND name = 'messages_au'), '')`).Scan(&updateTrigger); err != nil {
 		return false, fmt.Errorf("probing message update FTS trigger: %w", err)
 	}
-	var hadCJKUpdateTrigger bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_temp_master
-		WHERE type = 'trigger' AND name = 'messages_cjk_au')`).Scan(&hadCJKUpdateTrigger); err != nil {
+	var cjkUpdateTrigger string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT sql FROM sqlite_temp_master
+		WHERE type = 'trigger' AND name = 'messages_cjk_au'), '')`).Scan(&cjkUpdateTrigger); err != nil {
 		return false, fmt.Errorf("probing CJK update FTS trigger: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS messages_au"); err != nil {
@@ -196,13 +196,13 @@ func dedupeDialogueBatchLocked(ctx context.Context, w *writerHandle) (bool, erro
 		WHERE id > ? AND id <= ? AND dialogue_text = content AND thinking_text = ''`, cursor, maxID); err != nil {
 		return false, fmt.Errorf("deduplicating dialogue text batch: %w", err)
 	}
-	if hadUpdateTrigger {
-		if _, err := tx.ExecContext(ctx, messagesAUTriggerDDL); err != nil {
+	if updateTrigger != "" {
+		if _, err := tx.ExecContext(ctx, updateTrigger); err != nil {
 			return false, fmt.Errorf("restoring message update FTS trigger: %w", err)
 		}
 	}
-	if hadCJKUpdateTrigger {
-		if _, err := tx.ExecContext(ctx, schemaCJKFTSTriggers); err != nil {
+	if cjkUpdateTrigger != "" {
+		if _, err := tx.ExecContext(ctx, strings.Replace(cjkUpdateTrigger, "CREATE TRIGGER", "CREATE TEMP TRIGGER", 1)); err != nil {
 			return false, fmt.Errorf("restoring CJK update FTS trigger: %w", err)
 		}
 	}

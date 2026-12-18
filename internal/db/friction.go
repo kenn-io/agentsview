@@ -29,9 +29,19 @@ type FrictionFinding struct {
 	Evidence       string
 	Title          string
 	Fingerprint    string
+	ErrorGroupKey  *string
 	OccurredAt     *time.Time
 	Seq            int
 	RulesVersion   string
+	// Retry is resolved on the findings read path from archived tool results.
+	Retry *FrictionRetry
+}
+
+// FrictionRetry is the first later, explicitly successful same-input call
+// in the finding's session.
+type FrictionRetry struct {
+	MessageOrdinal int `json:"message_ordinal"`
+	CallIndex      int `json:"call_index"`
 }
 
 // SessionFrictionUpdate is a session's complete friction output. It rides
@@ -75,6 +85,15 @@ func FrictionHash(
 		write(f.Fingerprint)
 		write(formatFrictionTime(f.OccurredAt))
 		write(strconv.Itoa(f.Seq))
+	}
+	// Keep legacy fingerprints for rows without a group key. The numbered
+	// extension distinguishes a missing key from one on a neighboring finding.
+	for i, f := range findings {
+		if f.ErrorGroupKey != nil {
+			write("error-group")
+			write(strconv.Itoa(i))
+			write(*f.ErrorGroupKey)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -151,26 +170,26 @@ func replaceSessionFrictionRowsTx(
 			return false, fmt.Errorf("deleting friction findings for %s: %w", sessionID, err)
 		}
 	}
-	// Fourteen parameters per row keep each statement below 999 variables.
-	const rowsPerStmt = 70
+	// Keep each statement below SQLite's historical 999-variable limit.
+	const columns, rowsPerStmt = 15, 999 / 15
 	sessionArg, rulesArg := any(sessionID), any(u.RulesVersion)
 	for start := 0; start < len(u.Findings); start += rowsPerStmt {
 		batch := u.Findings[start:min(start+rowsPerStmt, len(u.Findings))]
-		args := make([]any, 0, len(batch)*14)
+		args := make([]any, 0, len(batch)*columns)
 		for i := range batch {
 			f := &batch[i]
 			args = append(args,
 				sessionArg, f.Kind, f.Detector, f.MessageOrdinal, f.CallIndex,
 				f.ToolName, f.Label, f.Text, f.Evidence, f.Title, f.Fingerprint,
-				frictionTimeArg(f.OccurredAt), f.Seq, rulesArg,
+				frictionTimeArg(f.OccurredAt), f.Seq, rulesArg, f.ErrorGroupKey,
 			)
 		}
 		if _, err := tx.Exec(`
 			INSERT INTO friction_findings (
 				session_id, kind, detector, message_ordinal, call_index,
 				tool_name, label, text, evidence, title, fingerprint,
-				occurred_at, seq, rules_version
-			) VALUES `+multiRowPlaceholders(len(batch), 14), args...,
+				occurred_at, seq, rules_version, error_group_key
+			) VALUES `+multiRowPlaceholders(len(batch), columns), args...,
 		); err != nil {
 			return false, fmt.Errorf("inserting friction finding for %s: %w", sessionID, err)
 		}
@@ -287,7 +306,7 @@ func (db *DB) SessionFrictionFindings(
 	rows, err := db.getReader().QueryContext(ctx, `
 		SELECT session_id, kind, detector, message_ordinal, call_index,
 		       tool_name, label, text, evidence, title, fingerprint,
-		       occurred_at, seq, rules_version
+		       occurred_at, seq, rules_version, error_group_key
 		FROM friction_findings
 		WHERE session_id = ?
 		ORDER BY seq, id`, sessionID)
@@ -301,7 +320,7 @@ func (db *DB) SessionFrictionFindings(
 		if err := rows.Scan(
 			&f.SessionID, &f.Kind, &f.Detector, &f.MessageOrdinal,
 			&f.CallIndex, &f.ToolName, &f.Label, &f.Text, &f.Evidence,
-			&f.Title, &f.Fingerprint, &occurred, &f.Seq, &f.RulesVersion,
+			&f.Title, &f.Fingerprint, &occurred, &f.Seq, &f.RulesVersion, &f.ErrorGroupKey,
 		); err != nil {
 			return nil, fmt.Errorf("scanning friction finding: %w", err)
 		}
@@ -318,7 +337,9 @@ func (db *DB) SessionFrictionFindings(
 }
 
 // StaleFrictionSessions returns up to limit sessions whose findings predate
-// the current rules. A session skipped under those rules counts as current.
+// the current rules. A session reviewed or skipped under these or newer rules
+// counts as current, so an older build never overwrites a newer one's
+// findings.
 func (db *DB) StaleFrictionSessions(ctx context.Context, limit int) ([]string, error) {
 	rows, err := db.getReader().QueryContext(ctx, staleFrictionSessionsSQL,
 		friction.RulesVersion, friction.SkippedRulesVersion, limit)
@@ -329,10 +350,13 @@ func (db *DB) StaleFrictionSessions(ctx context.Context, limit int) ([]string, e
 }
 
 // Separate version ranges let SQLite seek the version index past current
-// sessions instead of scanning the archive.
-const staleFrictionSessionsWhere = `friction_rules_version < ?1
+// sessions instead of scanning the archive. Versions compare as text, so
+// friction-v10 sorts below friction-v3; the last clause compares their numbers,
+// as friction.RulesVersionCurrent does. CAST stops at a :skipped tag.
+const staleFrictionSessionsWhere = `(friction_rules_version < ?1
 	   OR (friction_rules_version > ?1 AND friction_rules_version < ?2)
-	   OR friction_rules_version > ?2`
+	   OR friction_rules_version > ?2)
+	   AND CAST(substr(friction_rules_version, 11) AS INTEGER) < CAST(substr(?1, 11) AS INTEGER)`
 
 const staleFrictionSessionsSQL = `SELECT id FROM sessions
 	WHERE ` + staleFrictionSessionsWhere + `

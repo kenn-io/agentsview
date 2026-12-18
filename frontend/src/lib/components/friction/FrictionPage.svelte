@@ -13,6 +13,7 @@
   import FrictionHeadline from "./FrictionHeadline.svelte";
   import FrictionMarkdownPanel from "./FrictionMarkdownPanel.svelte";
   import FrictionReviewSummaryPanel from "./FrictionReviewSummaryPanel.svelte";
+  import FrictionSessionRef from "./FrictionSessionRef.svelte";
   import FrictionSignalSection from "./FrictionSignalSection.svelte";
   import FrictionSummaryStrip from "./FrictionSummaryStrip.svelte";
   import { groupSignals } from "./frictionView.js";
@@ -20,6 +21,7 @@
   const DOCS_URL = "https://agentsview.io/docs/configuration/#friction-log";
 
   const digest = $derived(friction.digest);
+  const skipped = $derived(digest?.sessions_skipped ?? []);
   const sections = $derived(groupSignals(digest?.signals ?? []));
   // Kata issues by fingerprint, for the finding rows.
   const issues = $derived(
@@ -313,6 +315,17 @@
         </p>
       </section>
 
+      {#if skipped.length > 0}
+        <section class="digest-meta">
+          <h2>{m.friction_skipped_budget({ count: skipped.length })}</h2>
+          <ul>
+            {#each skipped as id (id)}
+              <li><FrictionSessionRef subjectId={id} sessions={digest.sessions} /></li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
       {#if flagged}
         <FrictionSummaryStrip {sections} />
 
@@ -333,7 +346,7 @@
             <FrictionSignalSection {section} sessions={digest.sessions} {issues} diagnostics={digest.diagnostics} />
           {/if}
         {/each}
-      {:else}
+      {:else if digest.sessions_scanned > 0 || skipped.length === 0}
         <EmptyState
           align="top"
           title={m.friction_clean_title()}

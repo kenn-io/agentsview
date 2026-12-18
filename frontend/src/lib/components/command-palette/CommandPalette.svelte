@@ -2,6 +2,8 @@
   import { m } from "../../i18n/index.js";
   import {
     Button,
+    CopyValue,
+    EmptyState,
     IconButton,
     KbdBadge,
     overlayScrollbars,
@@ -14,6 +16,9 @@
   import { ui } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { searchStore } from "../../stores/search.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
+  import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
+  import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
     formatRelativeTime,
@@ -21,7 +26,6 @@
     sanitizeSnippet, highlightTerms,
   } from "../../utils/format.js";
   import { agentInk, agentLabel } from "../../utils/agents.js";
-  import { copyToClipboard } from "../../utils/clipboard.js";
   import { stripIdPrefix } from "../../utils/resume.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
   import { EmbeddingsService, type VectorBuildStatus } from "../../api/generated/index.js";
@@ -61,7 +65,7 @@
   ];
   // An open after a picked result reopens that search, with the picked
   // result selected. Any other open starts from the sidebar's project.
-  const restored = searchStore.restore();
+  const restored = searchStore.restore(sessions.filters.includeAutomated);
   let project = $state(restored?.project ?? sessions.filters.project);
   let selectedIndex: number = $state(restored?.selectedIndex ?? 0);
   // 0: the result itself; 1: its copy-session-ID cell.
@@ -125,6 +129,17 @@
   // Combined results: server search results once the query is long enough,
   // else recent sessions
   let showSearchResults = $derived(isServerSearchQuery(inputValue));
+
+  // A bounded Full text search sends the browser timezone. A server known to
+  // predate local-day filtering ignores it and filters by UTC; the search still
+  // runs, so only warn. An unknown version (not yet loaded) stays quiet.
+  let utcDateFilter = $derived(
+    showSearchResults &&
+      searchStore.mode === "fulltext" &&
+      !(searchStore.range.mode === "relative" && searchStore.range.days === 0) &&
+      sync.serverVersion !== null &&
+      !supportsLocalDateSearch(sync.serverVersion.api_version),
+  );
 
   let totalItems = $derived(
     showSearchResults
@@ -218,16 +233,21 @@
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (activeColumn === 1) {
-        const result = searchStore.results[selectedIndex];
-        if (result) copySessionId(result);
+        document
+          .getElementById(cellId(selectedIndex, 1))
+          ?.querySelector<HTMLElement>('[role="button"]')
+          ?.click();
       } else {
         selectCurrent();
       }
     }
   }
 
-  function copySessionId(r: PaletteSearchResult) {
-    copyToClipboard(r.session_id);
+  // The copy control inside a cell stays out of the tab order, like the
+  // cells themselves: the input drives the grid.
+  function untabbable(cell: HTMLElement) {
+    const button = cell.querySelector<HTMLElement>('[role="button"]');
+    if (button) button.tabIndex = -1;
   }
 
   // The range picker claims Escape at document level. Handle the outer
@@ -438,6 +458,12 @@
       {/if}
     </div>
 
+    {#if utcDateFilter}
+      <div class="palette-date-note">
+        <StateNotice role="status" description={m.command_palette_local_date_unsupported()} />
+      </div>
+    {/if}
+
     <!-- Always mounted and outside the busy results, so screen readers
          announce "Searching..." when the text appears. -->
     <div class="kit-sr-only palette-search-status" role="status">
@@ -495,14 +521,19 @@
             </div>
           </div>
         {:else if searchStore.results.length === 0}
-          <div class="palette-empty">{m.command_palette_no_results()}</div>
+          <EmptyState
+            align="top"
+            class="palette-empty"
+            title={m.command_palette_no_results()}
+            description={m.command_palette_no_results_hint()}
+          />
         {:else}
           <!-- Cells are virtual-focus targets of the input (aria-activedescendant),
                so they stay out of the tab order and keep focus in the input
                when pressed. -->
           <div role="grid" id={gridId} aria-label={m.command_palette_search_results()}>
             {#each searchStore.results as result, i}
-              {@const shortId = stripIdPrefix(result.session_id, result.agent).slice(0, 8)}
+              {@const displayId = stripIdPrefix(result.session_id, result.agent)}
               <div class="palette-row" role="row">
                 <button
                   type="button"
@@ -540,20 +571,29 @@
                     {#if result.timestamp}<span class="item-date">{'\u00a0· '}{formatRelativeTime(result.timestamp, ui.alwaysShowYear)}</span>{/if}
                   </span>
                 </button>
-                <button
-                  type="button"
+                <!-- Shows the eight characters after any agent prefix and copies
+                     the canonical ID; the indent scrolls the prefix out of view. -->
+                <div
                   role="gridcell"
                   id={cellId(i, 1)}
                   tabindex="-1"
                   class="item-id"
                   class:active={i === selectedIndex && activeColumn === 1}
                   aria-selected={i === selectedIndex && activeColumn === 1}
-                  aria-label={m.command_palette_copy_session_id_value({ id: shortId })}
-                  title={m.command_palette_copy_session_id()}
+                  aria-label={m.command_palette_copy_session_id_value({ id: result.session_id })}
+                  style:--id-prefix="{result.session_id.length - displayId.length}ch"
                   onmousedown={(e) => e.preventDefault()}
-                  onclick={() => copySessionId(result)}
                   onmouseenter={() => (selectedIndex = i)}
-                >{shortId}</button>
+                  {@attach untabbable}
+                >
+                  <CopyValue
+                    value={result.session_id}
+                    label={m.command_palette_copy_session_id()}
+                    ariaLabel={m.command_palette_copy_session_id_value({ id: result.session_id })}
+                    copiedLabel={m.common_copied()}
+                    failedLabel={m.common_copy_failed()}
+                  />
+                </div>
               </div>
             {/each}
           </div>
@@ -601,6 +641,12 @@
 
 <style>
   .meaning-hint { padding: 8px 16px; }
+  .palette-date-note {
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--border-default);
+    font-size: 12px;
+  }
+  .palette-date-note :global(.state-notice__body) { font-size: 12px; }
   .palette-overlay {
     position: fixed;
     /* kit-ui-check-ignore: top-aligned command-palette overlay with palette-owned focus handling; kit-ui Modal's centered dialog chrome does not apply — adopting kit-ui CommandPalette wholesale is tracked as a follow-up */
@@ -659,7 +705,9 @@
      scroll-padding keeps keyboard selection out of it. */
   .palette-results {
     --palette-fade: 28px;
-    --palette-id-width: 72px;
+    /* The eight-character ID box with its copy icon showing (touch screens
+       and the keyboard-selected cell). */
+    --palette-id-width: 90px;
     overflow-y: auto;
     flex: 1;
     padding: 4px 0 var(--palette-fade);
@@ -750,8 +798,7 @@
   }
 
   /* Muted ink sits just under 4.5:1 on the stronger dark selection tint. */
-  :global(:root.dark) .palette-item.selected .item-snippet,
-  :global(:root.dark) .palette-row:has(.palette-item.selected) .item-id {
+  :global(:root.dark) .palette-item.selected .item-snippet {
     color: var(--text-secondary);
   }
 
@@ -889,11 +936,9 @@
     }
   }
 
-  .palette-empty {
-    padding: 16px;
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 13px;
+  /* The meaning-search hint follows, so kit-ui's page-sized top gap is too big. */
+  :global(.kit-empty-state.palette-empty) {
+    padding: var(--space-6) var(--space-4);
   }
 
   .palette-error {
@@ -965,24 +1010,25 @@
 
   .item-id {
     position: absolute;
-    top: 8px;
+    top: 5px;
     right: 14px;
-    width: var(--palette-id-width);
-    text-align: right;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    flex-shrink: 0;
-    cursor: pointer;
-    padding: 1px 3px;
-    border-radius: var(--radius-sm);
+    display: flex;
+    justify-content: flex-end;
+    min-width: var(--palette-id-width);
   }
 
-  .item-id:hover,
-  .item-id.active {
-    background: var(--bg-inset);
-    color: var(--text-primary);
+  .item-id :global(.kit-copy-value__value) {
+    max-width: 8ch;
+    text-overflow: clip;
+    text-indent: calc(-1 * var(--id-prefix, 0ch));
+  }
+
+  .item-id.active :global(.kit-copy-value) {
+    background: var(--bg-surface-hover);
+  }
+
+  .item-id.active :global(.kit-copy-value__icon) {
+    visibility: visible;
   }
 
   /* Phones: the agent, metadata, and ID would leave the title and snippet

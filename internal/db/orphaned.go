@@ -10,11 +10,115 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 type sqlContextExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// reconcileRebuiltGitBranchesTx preserves historical checkout_state/git_branch
+// across live-remote-rename snapshot skips, keeps parser-supplied branches on
+// rebuilt snapshots for branch-emitting providers, and aligns
+// main.sessions.git_branch with restored snapshots for branchless providers.
+func reconcileRebuiltGitBranchesTx(ctx context.Context, tx *sql.Tx) error {
+	type branchFix struct {
+		sessionID string
+		state     export.CheckoutState
+		branch    string
+	}
+
+	querySnapFixes := func() ([]branchFix, error) {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT m.session_id, s.agent, s.git_branch,
+			       m.checkout_state, m.git_branch,
+			       o.checkout_state, o.git_branch
+			FROM main.session_project_identity_snapshots m
+			JOIN main.sessions s ON s.id = m.session_id
+			JOIN old_db.session_project_identity_snapshots o
+				ON o.session_id = COALESCE((SELECT source_id FROM _codex_page_metadata WHERE target_id = m.session_id LIMIT 1), m.session_id)
+			WHERE (o.checkout_state NOT IN ('', 'unknown')
+				   AND (m.checkout_state != o.checkout_state OR m.git_branch != o.git_branch))
+			   OR (s.git_branch != ''
+				   AND (m.checkout_state != 'branch' OR m.git_branch != s.git_branch))`)
+		if err != nil {
+			return nil, fmt.Errorf("querying rebuilt snapshot checkout branches: %w", err)
+		}
+		defer rows.Close()
+		var fixes []branchFix
+		for rows.Next() {
+			var sessionID, agent, curBranch, mainBranch, oldBranch string
+			var mainState, oldState export.CheckoutState
+			if err := rows.Scan(&sessionID, &agent, &curBranch, &mainState, &mainBranch, &oldState, &oldBranch); err != nil {
+				return nil, fmt.Errorf("scanning rebuilt snapshot checkout branches: %w", err)
+			}
+			var wantState export.CheckoutState
+			var wantBranch string
+			switch {
+			case parser.ProviderSupportsGitBranch(parser.AgentType(agent)) && curBranch != "":
+				wantState, wantBranch = export.CheckoutBranch, curBranch
+			case oldState != "" && oldState != export.CheckoutUnknown:
+				wantState, wantBranch = oldState, oldBranch
+			default:
+				continue
+			}
+			if mainState != wantState || mainBranch != wantBranch {
+				fixes = append(fixes, branchFix{sessionID: sessionID, state: wantState, branch: wantBranch})
+			}
+		}
+		return fixes, rows.Err()
+	}
+
+	snapFixes, err := querySnapFixes()
+	if err != nil {
+		return err
+	}
+	for _, fix := range snapFixes {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE main.session_project_identity_snapshots SET checkout_state = ?, git_branch = ? WHERE session_id = ?`,
+			fix.state, fix.branch, fix.sessionID); err != nil {
+			return fmt.Errorf("restoring historical snapshot checkout branch %s: %w", fix.sessionID, err)
+		}
+	}
+
+	querySessFixes := func() ([]branchFix, error) {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT s.id, s.agent, snap.git_branch
+			FROM main.sessions s
+			JOIN main.session_project_identity_snapshots snap ON snap.session_id = s.id
+			WHERE s.git_branch != snap.git_branch
+			  AND snap.checkout_state NOT IN ('', 'unknown')`)
+		if err != nil {
+			return nil, fmt.Errorf("querying rebuilt session git branches: %w", err)
+		}
+		defer rows.Close()
+		var fixes []branchFix
+		for rows.Next() {
+			var sessionID, agent, targetBranch string
+			if err := rows.Scan(&sessionID, &agent, &targetBranch); err != nil {
+				return nil, fmt.Errorf("scanning rebuilt session git branches: %w", err)
+			}
+			if parser.ProviderSupportsGitBranch(parser.AgentType(agent)) {
+				continue
+			}
+			fixes = append(fixes, branchFix{sessionID: sessionID, branch: targetBranch})
+		}
+		return fixes, rows.Err()
+	}
+
+	sessFixes, err := querySessFixes()
+	if err != nil {
+		return err
+	}
+	for _, fix := range sessFixes {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE main.sessions SET git_branch = ?, local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
+			fix.branch, fix.sessionID); err != nil {
+			return fmt.Errorf("syncing rebuilt session git_branch %s: %w", fix.sessionID, err)
+		}
+	}
+	return nil
 }
 
 // execWithoutCancel runs cleanup SQL even if the operation context was canceled.
@@ -251,6 +355,9 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 		); err != nil {
 			return nil, fmt.Errorf("sanitizing orphaned data: %w", err)
 		}
+		if err := repairReadPathsTx(ctx, tx, "_orphaned_ids"); err != nil {
+			return nil, fmt.Errorf("repairing orphaned read paths: %w", err)
+		}
 		if !oldDBHasColumn(ctx, tx, "sessions", "structured_pr_links") {
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET structured_pr_links=pr_links WHERE id IN (SELECT id FROM _orphaned_ids)`); err != nil {
 				return nil, err
@@ -423,6 +530,9 @@ func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]stri
 	); err != nil {
 		return nil, fmt.Errorf("sanitizing trashed data: %w", err)
 	}
+	if err := repairReadPathsTx(ctx, tx, "_trashed_ids"); err != nil {
+		return nil, fmt.Errorf("repairing trashed read paths: %w", err)
+	}
 	if !oldDBHasColumn(ctx, tx, "sessions", "structured_pr_links") {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET structured_pr_links=pr_links WHERE id IN (SELECT id FROM _trashed_ids)`); err != nil {
 			return nil, err
@@ -580,6 +690,11 @@ func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
 
 	if err := copyAttachedArchiveStateTx(ctx, tx); err != nil {
 		return err
+	}
+	if !d.ArchiveContent().OmitsToolContent() {
+		if err := copyCodexRetryStateTx(ctx, tx); err != nil {
+			return err
+		}
 	}
 
 	headRevisionExpr := "0"
@@ -1334,6 +1449,24 @@ func (d *DB) CopyExcludedSessionsFrom(
 	return nil
 }
 
+const keepRebuiltLinkedWorktreeSQL = `NOT (
+	session_project_identity_snapshots.path_exact = 1
+	AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
+	AND session_project_identity_snapshots.machine = excluded.machine
+	AND excluded.worktree_relationship = 'unknown'
+	AND excluded.remote_resolution != 'ambiguous'
+	AND excluded.normalized_remote IN ('', session_project_identity_snapshots.normalized_remote)
+	AND (
+		(session_project_identity_snapshots.root_path = excluded.root_path
+			AND excluded.repository_path IN ('', excluded.root_path)
+			AND excluded.worktree_root_path IN ('', excluded.root_path))
+		OR (NOT excluded.path_exact
+			AND excluded.normalized_remote = '' AND trim(excluded.git_remote) = '' AND trim(excluded.recorded_git_remote) = ''
+			AND excluded.repository_path = '' AND excluded.worktree_root_path IN ('', excluded.root_path)
+			AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path))
+	)
+)`
+
 // CopySessionMetadataFrom merges user-managed data from the
 // source DB into sessions that were re-synced into this DB.
 // This preserves display_name, deleted_at, starred_sessions, pinned_messages,
@@ -1719,6 +1852,10 @@ func (d *DB) CopySessionMetadataFrom(
                 SELECT 1 FROM old_db.sessions old_s JOIN main.sessions new_s ON new_s.id = old_s.id
                 WHERE old_s.id = old_m.session_id AND old_s.agent IN ('vscode-copilot', 'positron')
                   AND new_s.agent = old_s.agent)`
+			if err := copyLegacyPromptImagePinsTx(ctx, tx); err != nil {
+				return err
+			}
+			legacyOnly += ` AND NOT (old_m.role = 'user' AND ` + rebuiltSessionHasPromptImages + `)`
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO main.pinned_messages
@@ -1899,6 +2036,10 @@ func (d *DB) CopySessionMetadataFrom(
 
 	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&
 		oldDBHasTable(ctx, tx, "session_project_identity_snapshots") {
+		pathExact := "0"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "path_exact") {
+			pathExact = "path_exact"
+		}
 		recordedRemote := "''"
 		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
 			recordedRemote = "recorded_git_remote"
@@ -1912,14 +2053,14 @@ func (d *DB) CopySessionMetadataFrom(
 				git_remote_name, recorded_git_remote, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, path_exact
 			)
 			SELECT COALESCE(mapped.target_id, snapshot.session_id),
 				project, machine, root_path, git_remote,
 				git_remote_name, `+recordedRemote+`, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, `+pathExact+`
 			FROM old_db.session_project_identity_snapshots snapshot
 			LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
 			WHERE COALESCE(mapped.target_id, snapshot.session_id) IN (SELECT id FROM main.sessions)
@@ -1929,24 +2070,79 @@ func (d *DB) CopySessionMetadataFrom(
 				root_path = excluded.root_path,
 				git_remote = excluded.git_remote,
 				git_remote_name = excluded.git_remote_name,
-				recorded_git_remote = COALESCE(NULLIF(session_project_identity_snapshots.recorded_git_remote, ''),
-					excluded.recorded_git_remote),
+				recorded_git_remote = COALESCE(NULLIF(excluded.recorded_git_remote, ''),
+					session_project_identity_snapshots.recorded_git_remote),
 				repository_path = excluded.repository_path,
 				worktree_name = excluded.worktree_name,
 				worktree_root_path = excluded.worktree_root_path,
 				worktree_relationship = excluded.worktree_relationship,
-				checkout_state = excluded.checkout_state,
-				git_branch = excluded.git_branch,
+				checkout_state = CASE
+					WHEN excluded.checkout_state IN ('', 'unknown')
+						AND session_project_identity_snapshots.checkout_state NOT IN ('', 'unknown')
+					THEN session_project_identity_snapshots.checkout_state
+					ELSE excluded.checkout_state END,
+				git_branch = CASE
+					WHEN excluded.checkout_state IN ('', 'unknown')
+						AND session_project_identity_snapshots.checkout_state NOT IN ('', 'unknown')
+					THEN session_project_identity_snapshots.git_branch
+					ELSE excluded.git_branch END,
 				remote_resolution = excluded.remote_resolution,
 				remote_candidate_count = excluded.remote_candidate_count,
 					observed_at = excluded.observed_at,
 					normalized_remote = excluded.normalized_remote,
 					key_source = excluded.key_source,
-					key = excluded.key
-			WHERE NOT (
+					key = excluded.key,
+					-- A rebuilt row the source verified keeps that proof when the
+					-- archived row holds the same root.
+					path_exact = CASE
+						WHEN session_project_identity_snapshots.path_exact = 1
+							AND session_project_identity_snapshots.machine = excluded.machine
+							AND session_project_identity_snapshots.root_path = excluded.root_path
+							AND session_project_identity_snapshots.repository_path = excluded.repository_path
+							AND excluded.worktree_root_path IN ('', session_project_identity_snapshots.worktree_root_path)
+						THEN 1 ELSE excluded.path_exact END
+			WHERE `+keepRebuiltLinkedWorktreeSQL+` AND NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
 			) AND NOT (
+				-- A source URL supersedes checkout evidence when the old path is unverified or the new one is verified.
+				(session_project_identity_snapshots.path_exact = 1 OR NOT excluded.path_exact)
+				AND session_project_identity_snapshots.recorded_git_remote != ''
+				AND (excluded.recorded_git_remote = '' OR excluded.recorded_git_remote = session_project_identity_snapshots.recorded_git_remote)
+			) AND NOT (
+				-- Preserve a freshly discovered live checkout remote on the
+				-- same checkout when the repository was renamed or gained a
+				-- remote since the old snapshot was written.
+				trim(excluded.recorded_git_remote) = ''
+				AND trim(session_project_identity_snapshots.git_remote_name) != ''
+				AND session_project_identity_snapshots.remote_resolution = 'resolved'
+				AND trim(session_project_identity_snapshots.git_remote) != ''
+				AND excluded.remote_resolution = 'resolved'
+				AND excluded.normalized_remote != session_project_identity_snapshots.normalized_remote
+				AND NOT (session_project_identity_snapshots.path_exact = 1
+					AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
+					AND excluded.worktree_relationship = 'unknown'
+					AND excluded.root_path = session_project_identity_snapshots.root_path)
+				AND excluded.machine = session_project_identity_snapshots.machine
+				AND (
+					(trim(excluded.root_path) != '' AND excluded.root_path = session_project_identity_snapshots.root_path)
+					OR (trim(excluded.repository_path) != '' AND excluded.repository_path = session_project_identity_snapshots.repository_path)
+					OR (
+						trim(excluded.root_path) != '' AND trim(session_project_identity_snapshots.root_path) != ''
+						AND substr(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/'), 1, length(replace(rtrim(excluded.root_path, '/\'), '\', '/')) + 1)
+							= replace(rtrim(excluded.root_path, '/\'), '\', '/') || '/'
+						AND EXISTS (
+							SELECT 1 FROM main.sessions s
+							WHERE s.id = session_project_identity_snapshots.session_id
+							  AND (
+								replace(rtrim(s.cwd, '/\'), '\', '/') = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')
+								OR substr(replace(rtrim(s.cwd, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
+									= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+							  )
+						)
+					)
+				)
+			) AND NOT (`+sourceRootKeepsArchivedCwdSQL+`) AND NOT (
 				-- An old placeholder with no identity key and no recorded root
 				-- carries no historical evidence, so it never replaces a
 				-- publishable identity the rebuild just recorded.
@@ -1956,6 +2152,9 @@ func (d *DB) CopySessionMetadataFrom(
 					OR trim(session_project_identity_snapshots.worktree_root_path) != '')
 			)`); err != nil {
 			return fmt.Errorf("copying session project identity snapshots: %w", err)
+		}
+		if err := reconcileRebuiltGitBranchesTx(ctx, tx); err != nil {
+			return err
 		}
 	}
 
@@ -2116,11 +2315,18 @@ func (d *DB) CopySessionMetadataFrom(
 		// A removed checkout can change the discovered root to a nested cwd.
 		// Match recovered evidence by session, then rebuild the old key from
 		// surviving snapshots under their current project assignments.
+		oldRecordedRemote := "''"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
+			oldRecordedRemote = "old.recorded_git_remote"
+		}
+		oldPathExact := "0"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "path_exact") {
+			oldPathExact = "old.path_exact"
+		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT project, machine, root_path
+			SELECT project, machine, root_path, git_remote
 			FROM main.project_identity_observations
-			WHERE git_remote = ''
-			  AND EXISTS (
+			WHERE EXISTS (
 				SELECT 1 FROM old_db.session_project_identity_snapshots old
 				JOIN old_db.sessions previous ON previous.id = old.session_id
 				LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old.session_id
@@ -2128,19 +2334,22 @@ func (d *DB) CopySessionMetadataFrom(
 				  ON fresh.session_id = COALESCE(mapped.target_id, old.session_id)
 				WHERE old.machine = main.project_identity_observations.machine
 				  AND old.root_path = main.project_identity_observations.root_path
-				  AND old.git_remote = ''
+				  AND old.git_remote = main.project_identity_observations.git_remote
 				  AND main.project_identity_observations.project IN (old.project, previous.project)
 				  AND fresh.recorded_git_remote != '' AND fresh.remote_resolution = 'resolved'
 				  AND fresh.git_remote != ''
+				  AND (old.git_remote = '' OR ((fresh.path_exact = 1 OR NOT `+oldPathExact+`) AND fresh.git_remote != old.git_remote
+					AND (`+oldRecordedRemote+` = '' OR `+oldRecordedRemote+` = fresh.recorded_git_remote)))
 			  )`)
 		if err != nil {
 			return fmt.Errorf("listing recovered project identity roots: %w", err)
 		}
 		defer rows.Close()
-		var roots []ProjectIdentityRootKey
+		type oldIdentity struct{ project, machine, root, remote string }
+		var roots []oldIdentity
 		for rows.Next() {
-			var root ProjectIdentityRootKey
-			if err := rows.Scan(&root.Project, &root.Machine, &root.RootPath); err != nil {
+			var root oldIdentity
+			if err := rows.Scan(&root.project, &root.machine, &root.root, &root.remote); err != nil {
 				rows.Close()
 				return fmt.Errorf("scanning recovered project identity root: %w", err)
 			}
@@ -2155,7 +2364,7 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 		for _, root := range roots {
 			if err := reconcileProjectIdentityAggregateKeyExec(
-				ctx, tx, root.Machine, root.RootPath, "", []string{root.Project},
+				ctx, tx, root.machine, root.root, root.remote, []string{root.project},
 			); err != nil {
 				return fmt.Errorf("reconciling recovered project identity root: %w", err)
 			}
@@ -2244,7 +2453,90 @@ func (d *DB) CopySessionMetadataFrom(
 	if err := copyRepositoryTouchEvidence(ctx, tx, d.usageOnlyStorage()); err != nil {
 		return fmt.Errorf("copying repository touches: %w", err)
 	}
+	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&
+		oldDBHasTable(ctx, tx, "session_project_identity_snapshots") {
+		if err := reconcileRebuiltCheckoutRemotesTx(ctx, tx); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// reconcileRebuiltCheckoutRemotesTx aligns restored non-source-recorded
+// snapshots, touches, and aggregates with freshly discovered live checkout
+// remotes when a repository was renamed between archives.
+func reconcileRebuiltCheckoutRemotesTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT fresh.session_id, fresh.project, fresh.machine, fresh.root_path, fresh.repository_path,
+			fresh.git_remote, fresh.git_remote_name, fresh.normalized_remote,
+			fresh.key_source, fresh.key, fresh.observed_at,
+			old.project, s.project, old.root_path, old.repository_path, old.git_remote, old.normalized_remote
+		FROM old_db.session_project_identity_snapshots old
+		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old.session_id
+		JOIN main.session_project_identity_snapshots fresh
+		  ON fresh.session_id = COALESCE(mapped.target_id, old.session_id)
+		JOIN main.sessions s ON s.id = fresh.session_id
+		WHERE old.remote_resolution = 'resolved' AND fresh.git_remote != ''
+		  AND fresh.git_remote_name != '' AND fresh.recorded_git_remote = ''
+		  AND fresh.normalized_remote != '' AND fresh.normalized_remote != old.normalized_remote`)
+	if err != nil {
+		return fmt.Errorf("listing rebuilt checkout remote updates: %w", err)
+	}
+	defer rows.Close()
+
+	type rebuiltUpdate struct {
+		obs                                                                     export.ProjectIdentityObservation
+		oldProject, sessionProject, oldRoot, oldRepoPath, oldRemote, oldNormRem string
+	}
+	var updates []rebuiltUpdate
+	for rows.Next() {
+		var u rebuiltUpdate
+		var obsAt string
+		if err := rows.Scan(
+			&u.obs.SessionID, &u.obs.Project, &u.obs.Machine, &u.obs.RootPath, &u.obs.RepositoryPath,
+			&u.obs.GitRemote, &u.obs.GitRemoteName, &u.obs.NormalizedRemote,
+			&u.obs.KeySource, &u.obs.Key, &obsAt,
+			&u.oldProject, &u.sessionProject, &u.oldRoot, &u.oldRepoPath, &u.oldRemote, &u.oldNormRem,
+		); err != nil {
+			return fmt.Errorf("scanning rebuilt checkout remote update: %w", err)
+		}
+		if t, parseErr := time.Parse(time.RFC3339Nano, obsAt); parseErr == nil {
+			u.obs.ObservedAt = t
+		}
+		u.obs.RemoteResolution = export.ProjectResolutionResolved
+		updates = append(updates, u)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating rebuilt checkout remote updates: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("closing rebuilt checkout remote updates: %w", err)
+	}
+	type rebuiltSiblingKey struct {
+		machine, root, repo, oldRemote string
+	}
+	reconciledSiblings := make(map[rebuiltSiblingKey]bool)
+	for _, u := range updates {
+		exactCheckout := (u.oldRoot != "" && u.oldRoot == u.obs.RootPath) ||
+			(u.oldRepoPath != "" && u.oldRepoPath == u.obs.RepositoryPath)
+		if exactCheckout {
+			key := rebuiltSiblingKey{u.obs.Machine, u.obs.RootPath, u.obs.RepositoryPath, u.oldNormRem}
+			if !reconciledSiblings[key] {
+				reconciledSiblings[key] = true
+				if err := reconcileSiblingCheckoutSnapshotsTx(
+					ctx, tx, u.obs, u.obs.Machine, u.obs.RootPath, u.obs.RepositoryPath, u.oldNormRem,
+				); err != nil {
+					return fmt.Errorf("reconciling rebuilt sibling checkout snapshots: %w", err)
+				}
+			}
+		}
+		if err := reconcileProjectIdentityAggregateKeyExec(
+			ctx, tx, u.obs.Machine, u.oldRoot, u.oldRemote, []string{u.oldProject, u.sessionProject},
+		); err != nil {
+			return fmt.Errorf("reconciling superseded project identity remote: %w", err)
+		}
+	}
+	return nil
 }
 
 // oldDBHasTable checks if a table exists in old_db.
@@ -2327,8 +2619,9 @@ func orphanSessionCols(ctx context.Context, tx *sql.Tx) string {
 		"duplicate_prompt_count", "no_code_context_count",
 		"runaway_tool_loop_count",
 		"cwd", "start_cwd", "git_branch", "pr_links", "structured_pr_links", "source_session_id",
+		"forked_from_session_id",
 		"source_version", "group_key", "transcript_fidelity", "parser_malformed_lines",
-		"is_truncated", "last_write_incremental",
+		"is_truncated", "last_write_incremental", "grok_legacy_turns",
 		"termination_status", "transcript_revision",
 		"secret_leak_count", "secrets_rules_version",
 		"friction_count", "friction_rules_version", "friction_hash",
@@ -2742,13 +3035,15 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		toolCallCols = append(toolCallCols, "file_path")
 		toolCallSelect = append(toolCallSelect, "NULL")
 	}
+	// A rebuild can run before the old archive's call_index backfill.
+	// Match its zero-based insertion order within each message.
+	callIndex := `(SELECT COUNT(*) FROM old_db.tool_calls earlier
+		WHERE earlier.message_id = otc.message_id AND earlier.id < otc.id)`
 	if oldDBHasColumn(ctx, tx, "tool_calls", "call_index") {
-		toolCallCols = append(toolCallCols, "call_index")
-		toolCallSelect = append(toolCallSelect, "otc.call_index")
-	} else {
-		toolCallCols = append(toolCallCols, "call_index")
-		toolCallSelect = append(toolCallSelect, "NULL")
+		callIndex = "COALESCE(otc.call_index, " + callIndex + ")"
 	}
+	toolCallCols = append(toolCallCols, "call_index")
+	toolCallSelect = append(toolCallSelect, callIndex)
 	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches"} {
 		toolCallCols = append(toolCallCols, column)
 		if oldDBHasColumn(ctx, tx, "tool_calls", column) {
@@ -2834,15 +3129,19 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		}
 	}
 	if oldDBHasTable(ctx, tx, "friction_findings") {
+		groupKey := "NULL"
+		if oldDBHasColumn(ctx, tx, "friction_findings", "error_group_key") {
+			groupKey = "error_group_key"
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO friction_findings
 				(session_id, kind, detector, message_ordinal, call_index,
 				 tool_name, label, text, evidence, title, fingerprint,
-				 occurred_at, seq, rules_version, created_at)
+				 occurred_at, seq, rules_version, created_at, error_group_key)
 			SELECT
 				session_id, kind, detector, message_ordinal, call_index,
 				tool_name, label, text, evidence, title, fingerprint,
-				occurred_at, seq, rules_version, created_at
+				occurred_at, seq, rules_version, created_at, `+groupKey+`
 			FROM old_db.friction_findings
 			WHERE session_id IN (
 				SELECT source_id FROM `+tempIDsTable+` WHERE id = source_id
@@ -2903,19 +3202,23 @@ func removeGeneratedIdentitySnapshotsWithoutSource(
 	// archived evidence after removing the insert trigger's placeholder.
 	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&
 		oldDBHasTable(ctx, tx, "session_project_identity_snapshots") {
+		pathExact := "0"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "path_exact") {
+			pathExact = "old_snapshot.path_exact"
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.session_project_identity_snapshots (
 				session_id, project, machine, root_path, git_remote,
 				git_remote_name, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, path_exact
 			)
 			SELECT copied.id, project, machine, root_path, git_remote,
 				git_remote_name, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, `+pathExact+`
 			FROM old_db.session_project_identity_snapshots old_snapshot
 			JOIN `+tempIDsTable+` copied ON copied.source_id = old_snapshot.session_id
 			WHERE copied.id != copied.source_id`); err != nil {
@@ -3506,6 +3809,53 @@ func excludeLegacyCodexPagesByFileName(ctx context.Context, conn *sql.Conn) erro
 	return nil
 }
 
+const rebuiltSessionHasPromptImages = `EXISTS (
+	SELECT 1 FROM main.messages prompt
+	WHERE prompt.session_id = COALESCE(mapped.target_id, old_m.session_id)
+		AND prompt.role = 'user' AND prompt.is_system = 0 AND agentsview_has_prompt_images(prompt.content)
+)`
+
+// Use the same exact-content and attachment-aware rank checks as a scoped
+// reparse when a rebuilt transcript contains prompt images.
+func copyLegacyPromptImagePinsTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT old_m.session_id, COALESCE(mapped.target_id, old_m.session_id)
+		FROM old_db.pinned_messages p
+		JOIN old_db.messages old_m ON old_m.id = p.message_id
+		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old_m.session_id
+		WHERE COALESCE(old_m.source_uuid, '') = '' AND old_m.role = 'user' AND old_m.is_system = 0
+			AND `+rebuiltSessionHasPromptImages)
+	if err != nil {
+		return fmt.Errorf("listing legacy image prompt pin sessions: %w", err)
+	}
+	defer rows.Close()
+	var sessions [][2]string
+	for rows.Next() {
+		var pair [2]string
+		if err := rows.Scan(&pair[0], &pair[1]); err != nil {
+			return fmt.Errorf("scanning legacy image prompt pin sessions: %w", err)
+		}
+		sessions = append(sessions, pair)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterating legacy image prompt pin sessions: %w", err)
+	}
+	for _, pair := range sessions {
+		pins, err := savePinsFromSchemaTx(tx, "old_db", pair[0], math.MinInt)
+		if err != nil {
+			return err
+		}
+		for _, pin := range pins {
+			if pin.sourceUUID == "" && pin.role == "user" && pin.legacyIdentityRank > 0 {
+				if err := restoreLegacyPinByRankTx(tx, pair[1], pin); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // copyLegacyVSCodePinsTx restores UUID-less pins through the shared request
 // matcher before applying the ordinary legacy-content fallback.
 func copyLegacyVSCodePinsTx(ctx context.Context, tx *sql.Tx) error {
@@ -3548,3 +3898,19 @@ func copyLegacyVSCodePinsTx(ctx context.Context, tx *sql.Tx) error {
 	}
 	return nil
 }
+
+// sourceRootKeepsArchivedCwdSQL keeps a rebuilt git root the source proved
+// over an archived unverified row that only recorded a cwd at or inside that
+// root and had no remote evidence.
+const sourceRootKeepsArchivedCwdSQL = `
+	session_project_identity_snapshots.path_exact = 1
+	AND session_project_identity_snapshots.repository_path = session_project_identity_snapshots.root_path
+	AND session_project_identity_snapshots.machine = excluded.machine
+	AND excluded.remote_resolution = 'unknown'
+	AND trim(excluded.git_remote) = ''
+	AND trim(excluded.recorded_git_remote) = ''
+	AND excluded.repository_path = ''
+	AND excluded.worktree_root_path IN ('', excluded.root_path)
+	AND NOT excluded.path_exact
+	AND trim(session_project_identity_snapshots.root_path) != ''
+	AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)`

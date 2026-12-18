@@ -178,6 +178,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     parent_session_id  TEXT,
     parser_parent_session_id TEXT,
     external_parent_session_id TEXT,
+    forked_from_session_id TEXT NOT NULL DEFAULT '',
     parser_relationship_type TEXT,
     relationship_inferred BOOLEAN NOT NULL DEFAULT FALSE,
     spawn_linked       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -233,6 +234,7 @@ CREATE TABLE IF NOT EXISTS messages (
     content        TEXT NOT NULL,
     thinking_text  TEXT NOT NULL DEFAULT '',
     dialogue_text  TEXT,
+    dialogue_is_content BOOLEAN NOT NULL DEFAULT FALSE,
     timestamp      TIMESTAMPTZ,
     has_thinking   BOOLEAN NOT NULL DEFAULT FALSE,
     has_tool_use   BOOLEAN NOT NULL DEFAULT FALSE,
@@ -1165,15 +1167,24 @@ func migrateAccountUsageCountersPG(ctx context.Context, db pgProjectIdentityExec
 func EnsureSchema(
 	ctx context.Context, db *sql.DB, schema string,
 ) error {
-	_, err := ensureSchemaPG(ctx, db, schema)
+	_, err := ensureSchemaPG(ctx, db, schema, nil)
 	return err
+}
+
+func deferContentIndexesPG(ctx context.Context, db *sql.DB) (bool, error) {
+	version, err := sessionVersionColumnPG(ctx, db)
+	if err != nil || version == "crdb_internal_mvcc_timestamp" {
+		return false, err
+	}
+	hasRows, err := pgTableHasRows(ctx, db, "messages")
+	return !hasRows, err
 }
 
 // ensureSchemaPG is EnsureSchema that also reports whether every optional
 // setup step succeeded. A step that failed, for example for lack of a
 // privilege, may succeed on a later push.
 func ensureSchemaPG(
-	ctx context.Context, db *sql.DB, schema string,
+	ctx context.Context, db *sql.DB, schema string, deferred *bool,
 ) (optional bool, err error) {
 	start := time.Now()
 	optional = true
@@ -1322,9 +1333,18 @@ func ensureSchemaPG(
 		time.Since(step).Round(time.Millisecond),
 	)
 	step = time.Now()
-	if err := createContentSearchIndexesPG(ctx, db); err != nil {
-		optional = false
-		log.Printf("pg schema: content search indexes unavailable, search will scan: %v", err)
+	if deferred != nil {
+		*deferred, err = deferContentIndexesPG(ctx, db)
+		if err != nil {
+			return false, err
+		}
+	}
+	if deferred == nil || !*deferred {
+		optional = ensureKeywordIndexes(ctx, db, schema) && optional
+		if err := createContentSearchIndexesPG(ctx, db); err != nil {
+			optional = false
+			log.Printf("pg schema: content search indexes unavailable, search will scan: %v", err)
+		}
 	}
 	log.Printf(
 		"pg schema: content search index step completed in %s",
@@ -1454,6 +1474,12 @@ func pgTrgmSchema(ctx context.Context, pg hostedQuerier) (string, error) {
 	return quoteIdentifier(schema)
 }
 
+var contentSearchIndexesPG = []struct{ name, expression string }{
+	{"idx_messages_content_trgm", "content"},
+	{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
+	{"idx_messages_thinking_trgm", "thinking_text"},
+}
+
 // createContentSearchIndexesPG accelerates content, dialogue, and thinking
 // substring searches. Callers decide whether unavailable pg_trgm is fatal.
 // The opclass is qualified because the extension can live outside search_path.
@@ -1470,11 +1496,7 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 		return err
 	}
 	// Disable the pending list so continuous ingest cannot grow it unbounded.
-	for _, index := range []struct{ name, expression string }{
-		{"idx_messages_content_trgm", "content"},
-		{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
-		{"idx_messages_thinking_trgm", "thinking_text"},
-	} {
+	for _, index := range contentSearchIndexesPG {
 		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.expression, quotedExt)); err != nil {
 			return err
 		}
@@ -1665,16 +1687,16 @@ func runSchemaDataRepairsPG(ctx context.Context, db *sql.DB) error {
 
 // dedupeStoredDialoguePG applies db.StoredDialogue to rows pushed before it:
 // a dialogue_text that repeats content on a message without thinking text
-// becomes NULL, which search already reads as content. The marker and the
-// UPDATE share one statement, so the rewrite runs once and a failure retries
-// it whole.
+// becomes a marked NULL, which search already reads as content. Rows already
+// deduped by an older release have no classification evidence. The migration
+// key and UPDATE share one statement so any failure retries the whole rewrite.
 func dedupeStoredDialoguePG(ctx context.Context, pg pgSessionExecer) error {
 	_, err := pg.ExecContext(ctx, `
 		WITH migration AS (
 			INSERT INTO sync_metadata (key, value) VALUES ($1, '1')
 			ON CONFLICT (key) DO NOTHING RETURNING key
 		)
-		UPDATE messages SET dialogue_text = NULL
+		UPDATE messages SET dialogue_text = NULL, dialogue_is_content = TRUE
 		WHERE dialogue_text = content AND thinking_text = ''
 		  AND EXISTS (SELECT 1 FROM migration)`, dialogueDedupeMetadataKey)
 	if err != nil {
@@ -2517,7 +2539,7 @@ func CheckSchemaCompat(
 	}
 
 	_, err = db.ExecContext(ctx,
-		`SELECT session_id, ordinal, role, content, thinking_text, dialogue_text,
+		`SELECT session_id, ordinal, role, content, thinking_text, dialogue_text, dialogue_is_content,
 			timestamp, has_thinking, has_tool_use,
 			content_length, is_system, model, reasoning_effort, token_usage,
 			context_tokens, output_tokens, provider_id,
@@ -2792,6 +2814,9 @@ func checkPushSchemaCompat(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf(
 			"sessions table missing friction columns: %w", err)
+	}
+	if _, err = db.ExecContext(ctx, `SELECT error_group_key FROM friction_findings LIMIT 0`); err != nil {
+		return fmt.Errorf("friction_findings table missing error group key: %w", err)
 	}
 	if _, err = db.ExecContext(ctx, `SELECT origin FROM commit_links LIMIT 0`); err != nil {
 		return fmt.Errorf("commit_links table missing origin column: %w", err)

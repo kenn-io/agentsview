@@ -11,6 +11,7 @@ describe("buildUsageUrlParams", () => {
       excludedProjects: "p1",
       excludedProjectKeys: "pk1",
       excludedAgents: "a1",
+      selectedGitBranch: "",
       excludedModels: "m1",
     });
     expect(params).toEqual({
@@ -29,6 +30,7 @@ describe("buildUsageUrlParams", () => {
       excludedProjects: "",
       excludedProjectKeys: "",
       excludedAgents: "",
+      selectedGitBranch: "",
       excludedModels: "",
     });
     expect(params).toEqual({
@@ -46,6 +48,7 @@ describe("buildUsageUrlParams", () => {
       excludedProjects: "",
       excludedProjectKeys: "",
       excludedAgents: "",
+      selectedGitBranch: "",
       excludedModels: "",
     });
     expect(params).toEqual({});
@@ -60,6 +63,7 @@ describe("buildUsageUrlParams", () => {
       excludedProjects: "",
       excludedProjectKeys: "",
       excludedAgents: "",
+      selectedGitBranch: "",
       excludedModels: "",
     });
     expect(params).toEqual({});
@@ -74,6 +78,7 @@ describe("buildUsageUrlParams", () => {
       excludedProjects: "",
       excludedProjectKeys: "",
       excludedAgents: "",
+      selectedGitBranch: "",
       excludedModels: "",
     });
     expect(params).toEqual({ window_days: "7" });
@@ -88,6 +93,7 @@ describe("buildUsageUrlParams", () => {
       excludedProjects: "",
       excludedProjectKeys: "",
       excludedAgents: "",
+      selectedGitBranch: "",
       excludedModels: "",
     });
     expect(params).toEqual({

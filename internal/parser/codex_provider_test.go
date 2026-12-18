@@ -742,7 +742,7 @@ func TestCodexProviderIncrementalRejectsFingerprintIdentityMismatch(t *testing.T
 	assert.Empty(t, outcome.Messages)
 }
 
-func TestCodexProviderIncrementalFirstGenuinePromptNeedsFullParse(t *testing.T) {
+func TestCodexProviderIncrementalFirstGenuinePrompt(t *testing.T) {
 	const childID = "019c9c96-6ee7-77c0-ba4c-380f844289d5"
 	orphanNotification := "<subagent_notification>\n" +
 		`{"agent_id":"` + childID +
@@ -753,106 +753,101 @@ func TestCodexProviderIncrementalFirstGenuinePromptNeedsFullParse(t *testing.T) 
 			"user", "first genuine request", tsLate,
 		),
 	)
-
-	for _, mode := range []string{"warm", "cold"} {
-		t.Run(mode, func(t *testing.T) {
-			root := t.TempDir()
-			uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f4"
-			prefix := testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON(
-					uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
-				),
-				testjsonl.CodexMsgJSON(
-					"user", orphanNotification, tsEarlyS1,
-				),
-			)
-			content := prefix
-			if mode == "cold" {
-				content += tail
-			}
-			path := writeCodexProviderSessionContent(
-				t, root, uuid, content,
-			)
-			provider, ok := NewProvider(
-				AgentCodex, ProviderConfig{Roots: []string{root}},
-			)
-			require.True(t, ok)
-			concrete, ok := provider.(*codexProvider)
-			require.True(t, ok)
-			source := requireCodexProviderSource(t, provider, uuid)
-
-			if mode == "warm" {
-				prefixFingerprint, err := provider.Fingerprint(
-					t.Context(), source,
-				)
-				require.NoError(t, err)
-				full, err := provider.Parse(
-					t.Context(),
-					ParseRequest{
-						Source: source, Fingerprint: prefixFingerprint,
-					},
-				)
-				require.NoError(t, err)
-				require.Len(t, full.Results, 1)
-				assert.Empty(t, full.Results[0].Result.Session.FirstMessage)
-				require.Len(t, full.Results[0].Result.Messages, 1)
-				assert.Equal(t,
-					"Orphan task finished",
-					full.Results[0].Result.Messages[0].Content,
-				)
-				appendCodexProviderContent(t, path, tail)
-			}
-
-			fingerprint, err := provider.Fingerprint(
-				t.Context(), source,
-			)
-			require.NoError(t, err)
-			inode, device := fingerprint.Inode, fingerprint.Device
-			prefixOffset := int64(len(prefix))
-			_, oldBefore := concrete.cursorCache.Get(
-				path, prefixOffset, inode, device,
-			)
-
-			outcome, status, err := provider.ParseIncremental(
-				t.Context(),
-				IncrementalRequest{
-					Source:       source,
-					Fingerprint:  fingerprint,
-					SessionID:    "codex:" + uuid,
-					Offset:       prefixOffset,
-					StartOrdinal: 1,
-				},
-			)
-
-			require.NoError(t, err)
-			assert.Equal(t, IncrementalNeedsFullParse, status)
-			assert.True(t, outcome.ForceReplace)
-			assert.Empty(t, outcome.Messages)
-			_, oldAfter := concrete.cursorCache.Get(
-				path, prefixOffset, inode, device,
-			)
-			_, newAfter := concrete.cursorCache.Get(
-				path, fingerprint.Size, inode, device,
-			)
-			assert.Equal(t, oldBefore, oldAfter)
-			assert.False(t, newAfter)
-			if mode == "cold" {
-				assert.False(t, oldAfter)
-			}
-
-			full, err := provider.Parse(
-				t.Context(),
-				ParseRequest{Source: source, Fingerprint: fingerprint},
-			)
-			require.NoError(t, err)
-			require.Len(t, full.Results, 1)
-			assert.Equal(t,
-				"first genuine request",
-				full.Results[0].Result.Session.FirstMessage,
-			)
-			require.Len(t, full.Results[0].Result.Messages, 2)
-		})
+	prefixes := []struct {
+		name        string
+		text        string
+		wantContent string
+		imported    bool
+	}{
+		{"orphan notification", orphanNotification, "Orphan task finished", false},
+		{
+			"slash command",
+			"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>",
+			"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>",
+			true,
+		},
+		{"native wrapper", "<system-reminder>context</system-reminder>", "<system-reminder>context</system-reminder>", false},
 	}
+
+	for _, pf := range prefixes {
+		for _, mode := range []string{"warm", "cold"} {
+			t.Run(pf.name+"/"+mode, func(t *testing.T) {
+				testCodexIncrementalFirstGenuinePrompt(t, pf.text, pf.wantContent, tail, mode, pf.imported)
+			})
+		}
+	}
+}
+
+func testCodexIncrementalFirstGenuinePrompt(
+	t *testing.T, prefixText, wantPrefixContent, tail, mode string, imported bool,
+) {
+	t.Helper()
+	root := t.TempDir()
+	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f4"
+	lines := []string{testjsonl.CodexSessionMetaJSON(
+		uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+	)}
+	if imported {
+		lines = append(lines, `{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`)
+	}
+	lines = append(lines, testjsonl.CodexMsgJSON("user", prefixText, tsEarlyS1))
+	prefix := testjsonl.JoinJSONL(lines...)
+	content := prefix
+	if mode == "cold" {
+		content += tail
+	}
+	path := writeCodexProviderSessionContent(
+		t, root, uuid, content,
+	)
+	provider, ok := NewProvider(
+		AgentCodex, ProviderConfig{Roots: []string{root}},
+	)
+	require.True(t, ok)
+	source := requireCodexProviderSource(t, provider, uuid)
+
+	if mode == "warm" {
+		prefixFingerprint, err := provider.Fingerprint(
+			t.Context(), source,
+		)
+		require.NoError(t, err)
+		full, err := provider.Parse(
+			t.Context(),
+			ParseRequest{
+				Source: source, Fingerprint: prefixFingerprint,
+			},
+		)
+		require.NoError(t, err)
+		require.Len(t, full.Results, 1)
+		require.Len(t, full.Results[0].Result.Messages, 1)
+		assert.Equal(t,
+			wantPrefixContent,
+			full.Results[0].Result.Messages[0].Content,
+		)
+		appendCodexProviderContent(t, path, tail)
+	}
+
+	fingerprint, err := provider.Fingerprint(
+		t.Context(), source,
+	)
+	require.NoError(t, err)
+	prefixOffset := int64(len(prefix))
+
+	outcome, status, err := provider.ParseIncremental(
+		t.Context(),
+		IncrementalRequest{
+			Source:       source,
+			Fingerprint:  fingerprint,
+			SessionID:    "codex:" + uuid,
+			Offset:       prefixOffset,
+			StartOrdinal: 1,
+		},
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, IncrementalApplied, status)
+	assert.False(t, outcome.ForceReplace)
+	require.Len(t, outcome.Messages, 1)
+	assert.Equal(t, "first genuine request", outcome.Messages[0].Content)
 }
 
 func TestCodexProviderIncrementalCustomToolOutputUpdatesStoredCall(t *testing.T) {
@@ -1380,7 +1375,12 @@ func TestCodexProviderParseIncrementalNoLifecycleMarker(t *testing.T) {
 func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) {
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229eb"
-	path := writeCodexProviderSession(t, root, uuid, "initial request")
+	path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/work/project", "codex_cli_rs", tsEarly),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+		`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-1"}}`,
+	))
 	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
@@ -1393,7 +1393,7 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 
 	tail := testjsonl.JoinJSONL(
 		testjsonl.CodexTurnContextJSON("gpt-5.6", "2024-01-01T10:00:04Z"),
-		codexEventMsgJSON("task_started", "2024-01-01T10:00:05Z"),
+		`{"timestamp":"2024-01-01T10:00:05Z","type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-2"}}`,
 	)
 	appendCodexProviderContent(t, path, tail)
 	currentFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1430,6 +1430,21 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 	require.True(t, staged)
 	assert.Equal(t, "gpt-5.6", seed.model)
 	assert.Equal(t, "task_started", seed.lastTaskEvent)
+	assert.True(t, seed.importedTurn)
+	require.NotEmpty(t, outcome.NextCursor)
+	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<system-reminder>context</system-reminder> repair", tsEarlyS5)))
+	nextFingerprint, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	for _, cursor := range [][]byte{outcome.NextCursor, nil} {
+		fresh, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+		require.True(t, ok)
+		next, status, err := fresh.ParseIncremental(t.Context(), IncrementalRequest{Source: source, Fingerprint: nextFingerprint, SessionID: "codex:" + uuid, Offset: currentFingerprint.Size, StartOrdinal: 1, Seed: cursor})
+		require.NoError(t, err)
+		require.Equal(t, IncrementalApplied, status)
+		require.Len(t, next.Messages, 1)
+		assert.True(t, next.Messages[0].CodexImported)
+		assert.Equal(t, "repair", CodexPreviewText(next.Messages[0].Content, next.Messages[0].CodexImported))
+	}
 }
 
 func TestCodexProviderParseIncrementalNoDataAndTruncation(t *testing.T) {

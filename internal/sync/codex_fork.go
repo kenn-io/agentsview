@@ -187,7 +187,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			m.ContextTokens, m.OutputTokens = 0, 0
 			m.HasContextTokens, m.HasOutputTokens = false, false
 		}
-		incoming = append(incoming, entry{message: m, provenance: db.CodexForkMessage{Origin: origin, Provisional: provisional, PendingUsage: pendingUsage, TurnContext: turnContext}, source: i})
+		incoming = append(incoming, entry{message: m, provenance: db.CodexForkMessage{Origin: origin, Imported: c.Parsed.Messages[i].CodexImported, Provisional: provisional, PendingUsage: pendingUsage, TurnContext: turnContext}, source: i})
 	}
 
 	// Occurrence queues preserve repeated identical messages. Legacy rows lack
@@ -539,9 +539,13 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	}
 	retainCodexForkContexts(state)
 	c.Session.FirstMessage = nil
-	for _, m := range c.Messages {
-		if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult && strings.TrimSpace(m.Content) != "" {
-			c.Session.FirstMessage = new(stringutil.TruncateRunes(strings.TrimSpace(strings.ReplaceAll(m.Content, "\n", " ")), 300, "..."))
+	for i, m := range c.Messages {
+		if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
+			preview := parser.CodexPreviewText(m.Content, state.Messages[i].Imported)
+			if preview == "" {
+				continue
+			}
+			c.Session.FirstMessage = new(stringutil.TruncateRunes(strings.ReplaceAll(preview, "\n", " "), 300, "..."))
 			break
 		}
 	}

@@ -27,19 +27,46 @@ type metaHarnessRoot struct {
 	Subpath string
 }
 
-var defaultMetaHarnessRoots = []metaHarnessRoot{
-	{
-		// T3 Code launches Antigravity ACP (`agy acp`) with an isolated
-		// `--gemini-dir <stateDir>/providers/antigravity/<sha256(instanceId)>`
-		// and `--app-data-dir antigravity-acp`, where `<stateDir>` defaults to
-		// `$T3CODE_HOME/userdata` (or `~/.t3/userdata`). Keeping the stable
-		// providers container as a default root lets `antigravity-cli` discover
-		// and watch instances created after startup without restarting.
-		Agent:       parser.AgentAntigravityCLI,
-		EnvVar:      "T3CODE_HOME",
-		HomeRelBase: ".t3",
-		Subpath:     "userdata/providers/antigravity",
-	},
+var t3CodeRoot = metaHarnessRoot{
+	// T3 Code launches Antigravity ACP (`agy acp`) with an isolated
+	// `--gemini-dir <stateDir>/providers/antigravity/<sha256(instanceId)>`
+	// and `--app-data-dir antigravity-acp`, where `<stateDir>` defaults to
+	// `$T3CODE_HOME/userdata` (or `~/.t3/userdata`). Keeping the stable
+	// providers container as a default root lets `antigravity-cli` discover
+	// and watch instances created after startup without restarting.
+	Agent:       parser.AgentAntigravityCLI,
+	EnvVar:      "T3CODE_HOME",
+	HomeRelBase: ".t3",
+	Subpath:     "userdata/providers/antigravity",
+}
+
+var defaultMetaHarnessRoots = []metaHarnessRoot{t3CodeRoot}
+
+// base returns the meta-harness base directory: the environment override when
+// it is absolute, else HomeRelBase under home.
+func (r metaHarnessRoot) base(home string) string {
+	if r.EnvVar != "" {
+		if envVal := os.Getenv(r.EnvVar); envVal != "" && filepath.IsAbs(envVal) {
+			return envVal
+		}
+	}
+	return filepath.Join(home, filepath.FromSlash(r.HomeRelBase))
+}
+
+// T3StateDBPath returns T3 Code's state database, or "" when no home
+// directory resolves.
+func T3StateDBPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return T3CodeStateDB(home)
+}
+
+// T3CodeStateDB returns the path of T3 Code's state database, which holds the
+// thread-to-session mapping. T3CODE_HOME, when absolute, replaces ~/.t3.
+func T3CodeStateDB(home string) string {
+	return filepath.Join(t3CodeRoot.base(home), "userdata", "statev2.sqlite")
 }
 
 func resolveMetaHarnessDefaultDirs(agent parser.AgentType, home string) []string {
@@ -48,16 +75,7 @@ func resolveMetaHarnessDefaultDirs(agent parser.AgentType, home string) []string
 		if entry.Agent != agent {
 			continue
 		}
-		base := ""
-		if entry.EnvVar != "" {
-			if envVal := os.Getenv(entry.EnvVar); envVal != "" && filepath.IsAbs(envVal) {
-				base = envVal
-			}
-		}
-		if base == "" {
-			base = filepath.Join(home, filepath.FromSlash(entry.HomeRelBase))
-		}
-		dir := filepath.Join(base, filepath.FromSlash(entry.Subpath))
+		dir := filepath.Join(entry.base(home), filepath.FromSlash(entry.Subpath))
 		if !slices.Contains(dirs, dir) {
 			dirs = append(dirs, dir)
 		}

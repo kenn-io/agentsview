@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { Button, TextInput, Toggle } from "@kenn-io/kit-ui";
+  import { Button, CopyValue, TextInput, Toggle } from "@kenn-io/kit-ui";
   import { onDestroy } from "svelte";
   import { m } from "../../i18n/index.js";
-  import { copyToClipboard } from "../../utils/clipboard.js";
   import { settings } from "../../stores/settings.svelte.js";
   import {
     ApiError,
@@ -27,7 +26,6 @@
   let pendingRequireAuth: boolean = $state(settings.requireAuth);
 
   let isRemote: boolean = $derived(isRemoteConnection());
-  let copied: boolean = $state(false);
   const versionRead = new LatestRead();
 
   $effect(() => {
@@ -109,14 +107,6 @@
     }
   }
 
-  function handleCopyToken() {
-    if (!settings.authToken) return;
-    // Fire-and-forget like the previous navigator.clipboard call: the
-    // copied indicator flips immediately regardless of the async result.
-    void copyToClipboard(settings.authToken);
-    copied = true;
-    setTimeout(() => (copied = false), 2000);
-  }
 </script>
 
 <div class="remote-settings">
@@ -149,12 +139,7 @@
 
         <div class="setting-row">
           <span class="setting-label">{m.settings_remote_auth_token()}</span>
-          <div class="token-row">
-            <code class="token-value">{settings.authToken}</code>
-            <Button onclick={handleCopyToken}>
-              {copied ? m.settings_remote_copied() : m.settings_remote_copy()}
-            </Button>
-          </div>
+          <CopyValue value={settings.authToken} label={m.settings_remote_auth_token()} ariaLabel={m.settings_remote_copy_token({ token: settings.authToken })} copiedLabel={m.settings_remote_copied()} failedLabel={m.common_copy_failed()} />
         </div>
 
         <div class="setting-row">
@@ -283,28 +268,6 @@
   /* Notes, actions, and messages start on the control column's edge. */
   .control-offset {
     padding-left: calc(var(--setting-label-width, 222px) + 12px);
-  }
-
-  .token-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-  }
-
-  .token-value {
-    font-size: 11px;
-    font-family: var(--font-mono, monospace);
-    color: var(--text-primary);
-    background: var(--bg-inset);
-    padding: 4px 8px;
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex: 1;
-    min-width: 0;
   }
 
   .info-value {

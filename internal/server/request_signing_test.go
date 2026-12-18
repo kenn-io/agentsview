@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,14 +42,14 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 	require.NoError(t, err)
 	dir := testutil.PrivateTempDir(t)
 	keyFile := filepath.Join(dir, "key")
-	require.NoError(t, os.WriteFile(keyFile, []byte(base64.StdEncoding.EncodeToString(key)), 0o600))
+	testutil.WritePrivateFile(t, keyFile, base64.StdEncoding.EncodeToString(key))
 	replayPath := filepath.Join(dir, "replay.db")
 	require.NoError(t, requestsign.InitReplay(t.Context(), replayPath))
 	policyPath := filepath.Join(dir, "policy.json")
 	policy := requestsign.Policy{ExternalURL: ts.URL + externalPrefix, ReplayDB: replayPath, Keys: []requestsign.PolicyKey{{ID: "reader-key", File: keyFile, Grant: "reader"}}}
 	data, err := json.Marshal(policy)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(policyPath, data, 0o600))
+	testutil.WritePrivateFile(t, policyPath, string(data))
 	handler, closeState, err := srv.RestrictedHandler(t.Context(), policyPath)
 	require.NoError(t, err)
 	defer closeState()
@@ -97,6 +96,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 		{"POST", "/api/v1/shutdown", "test-bearer", "{}", 403},
 		{"POST", "/api/v1/sessions/sync", "test-bearer", "{}", 403},
 		{"GET", "/api/v1/sessions/session/directory", "test-bearer", "", 403},
+		{"GET", "/api/v1/friction/groups", "test-bearer", "", 403},
 		{"GET", "/debug/pprof/", "test-bearer", "", 403},
 		{"OPTIONS", "/api/v1/version", "test-bearer", "", 403},
 		{"GET", "/api/v1/search/content?pattern=test&reveal=true", "test-bearer", "", 403},
@@ -241,7 +241,7 @@ func TestContributorGrantWithoutAuthTokenForbidsReaderRequest(t *testing.T) {
 	}
 	data, err := json.Marshal(policy)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(policyPath, data, 0o600))
+	testutil.WritePrivateFile(t, policyPath, string(data))
 
 	var closeState func() error
 	handler, closeState, err = srv.RestrictedHandler(t.Context(), policyPath)

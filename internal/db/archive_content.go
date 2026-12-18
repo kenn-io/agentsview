@@ -16,7 +16,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const repositoryTouchKeyPrefix = "touch:"
+const (
+	repositoryTouchKeyPrefix     = "touch:"
+	usageRebuildReadOnlyCategory = "read_only_rebuild_touch"
+)
 
 // PrepareUsageRepositoryTouchKey replaces the source call ID with an opaque,
 // archive-scoped key before the usage-only storage projection.
@@ -31,6 +34,13 @@ func PrepareUsageRepositoryTouchKey(call *ToolCall, sessionID, salt string) {
 // KeepUsageRebuildTouch keeps an opaque call until rebuild evidence is copied.
 func KeepUsageRebuildTouch(call *ToolCall) {
 	call.usageRebuildTouch = true
+}
+
+// MarkUsageRepositoryTouchReadOnly preserves read-only classification across
+// usage-only projection so carried touches keep the flag even when a checkout
+// no longer exists on disk.
+func MarkUsageRepositoryTouchReadOnly(call *ToolCall) {
+	call.usageTouchReadOnly = true
 }
 
 func usageRepositoryTouchKey(id, sessionID, salt string) string {
@@ -123,6 +133,9 @@ func (db *DB) sessionAndMessagesForStorage(
 func ProjectSessionForStoragePolicy(
 	session Session, messages []Message, policy config.ArchiveContent,
 ) (Session, []Message) {
+	if IsAcceptedPlanSession(messages) {
+		session.SetAcceptedPlanPrompt(true)
+	}
 	switch policy {
 	case config.ArchiveContentUsage:
 		// Some importers do not precompute IsAutomated. Classify from the raw
@@ -131,7 +144,7 @@ func ProjectSessionForStoragePolicy(
 			IsAutomatedTranscript(
 				session.UserMessageCount, messages, session.FirstMessage,
 			)
-		return sessionForStoragePolicy(session, policy), usageOnlyMessages(messages, usageBoundaryAgent(session.Agent), codexUsageAgent(session.Agent))
+		return sessionForStoragePolicy(session, policy), usageOnlyMessages(messages, session.Agent, false)
 	case config.ArchiveContentTranscripts:
 		return session, transcriptMessages(messages)
 	default:
@@ -183,7 +196,7 @@ func (db *DB) messagesForStorage(ctx context.Context, messages []Message) []Mess
 }
 
 func repositoryTouchAgent(agent string) bool {
-	return agent == string(parser.AgentClaude) || agent == string(parser.AgentCodex)
+	return IsRepositoryTouchAgent(agent)
 }
 
 func codexUsageAgent(agent string) bool {
@@ -202,7 +215,7 @@ func (db *DB) usageMessagesForStorage(ctx context.Context, messages []Message) [
 	err := db.getReader().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, messages[0].SessionID).Scan(&agent)
 	// Preserve attribution if the session cannot yet be read; the write still
 	// validates its context and session in its own transaction.
-	return usageOnlyMessages(messages, err != nil || usageBoundaryAgent(agent), codexUsageAgent(agent))
+	return usageOnlyMessages(messages, agent, err != nil)
 }
 
 func (db *DB) subagentLinksForStorage(
@@ -370,13 +383,18 @@ func transcriptSubagentLinks(
 	return stored
 }
 
-func usageOnlyMessages(messages []Message, keepBoundaries, keepCodexType bool) []Message {
+func usageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Message {
 	if messages == nil {
 		return nil
 	}
+	keepBoundaries := unknownAgent || usageBoundaryAgent(agent)
+	keepCodexType := codexUsageAgent(agent)
 	stored := make([]Message, 0, len(messages))
 	for _, message := range messages {
-		if projected, ok := usageOnlyMessage(message, keepBoundaries, keepCodexType); ok {
+		// Grok's content-addressed prompt IDs distinguish replayed prompts
+		// from new turns after compaction. Legacy Grok has no blob IDs.
+		grokBlob := agent == string(parser.AgentGrok) && message.SourceUUID != ""
+		if projected, ok := usageOnlyMessage(message, keepBoundaries, keepCodexType, grokBlob); ok {
 			stored = append(stored, projected)
 		}
 	}
@@ -386,9 +404,17 @@ func usageOnlyMessages(messages []Message, keepBoundaries, keepCodexType bool) [
 const usageReplyBoundarySource = "usage_reply_boundary"
 
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
-func usageOnlyMessage(message Message, keepBoundaries, keepCodexType bool) (Message, bool) {
-	if keepBoundaries && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
-		return Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}, true
+func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob bool) (Message, bool) {
+	if (keepBoundaries || grokBlob) && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
+		boundary := Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}
+		if grokBlob {
+			boundary.SourceUUID = message.SourceUUID
+		}
+		// Activity must keep telling harness deliveries from typed prompts.
+		if message.SourceSubtype == parser.SourceSubtypeHarnessMessage {
+			boundary.SourceSubtype = parser.SourceSubtypeHarnessMessage
+		}
+		return boundary, true
 	}
 	if !usageOnlyMessageRequired(message) {
 		return Message{}, false
@@ -401,20 +427,22 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType bool) (Mess
 	if !keepCodexType {
 		message.HasThinking = false
 		message.HasToolUse = len(message.ToolCalls) > 0
-		message.IsSystem = false
+		message.IsSystem = grokBlob && message.IsCompactBoundary
 	}
 	message.ContentLength = 0
 	message.SourceType = ""
-	message.SourceSubtype = ""
+	if !keepCodexType || message.SourceSubtype != parser.SourceSubtypeCodexPatchEvent {
+		message.SourceSubtype = ""
+	}
 	message.PromptSource = ""
 	message.SourceParentUUID = ""
 	message.IsSidechain = false
-	message.IsCompactBoundary = false
+	message.IsCompactBoundary = grokBlob && message.IsCompactBoundary
 	return message, true
 }
 
 func isUsageReplyBoundary(message Message) bool {
-	return message.Role == "user" && message.Content == "" && message.SourceUUID == "" && message.Model == "" && (message.SourceType == usageReplyBoundarySource || message.Timestamp == "")
+	return message.Role == "user" && message.Content == "" && message.Model == "" && (message.SourceType == usageReplyBoundarySource || (message.SourceUUID == "" && message.Timestamp == ""))
 }
 
 func usageOnlyMessageRequired(message Message) bool {
@@ -456,12 +484,19 @@ func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
 	if !subagent && len(call.RepositoryTouches) == 0 && !opaque {
 		return ToolCall{}, false
 	}
-	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: call.RepositoryTouches, usageTouchCandidate: opaque, usageRebuildTouch: call.usageRebuildTouch}
+	readOnly := call.usageTouchReadOnly || IsReadOnlyRepositoryTouchCall(call.Category, call.ToolName)
+	touches := call.RepositoryTouches
+	if len(touches) > 0 && readOnly {
+		touches = markRepositoryTouchesReadOnly(touches)
+	}
+	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: touches, usageTouchCandidate: opaque, usageRebuildTouch: call.usageRebuildTouch, usageTouchReadOnly: readOnly}
 	if opaque || subagent {
 		item.ToolUseID = call.ToolUseID
 	}
 	if subagent {
 		item.ToolName, item.Category, item.SubagentSessionID = "subagent", "Task", call.SubagentSessionID
+	} else if call.usageRebuildTouch && readOnly {
+		item.Category = usageRebuildReadOnlyCategory
 	}
 	return item, true
 }
@@ -772,19 +807,19 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 	if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET body=NULL,digest='',text_bytes=0,gap='archive_content_excluded' WHERE session_id`+inCopied); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,session_id,COALESCE(tool_use_id,'') FROM tool_calls WHERE session_id`+inCopied+` AND repository_touches IS NOT NULL AND tool_name<>'' AND COALESCE(subagent_session_id,'')='' AND category<>'Task' AND tool_name NOT LIKE '%subagent%'`)
+	rows, err := tx.QueryContext(ctx, `SELECT id,session_id,COALESCE(tool_use_id,''),tool_name,category,repository_touches FROM tool_calls WHERE session_id`+inCopied+` AND repository_touches IS NOT NULL AND tool_name<>'' AND COALESCE(subagent_session_id,'')='' AND category<>'Task' AND tool_name NOT LIKE '%subagent%'`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	type copiedCall struct {
-		id                int64
-		sessionID, callID string
+		id                                         int64
+		sessionID, callID, toolName, category, raw string
 	}
 	var calls []copiedCall
 	for rows.Next() {
 		var call copiedCall
-		if err := rows.Scan(&call.id, &call.sessionID, &call.callID); err != nil {
+		if err := rows.Scan(&call.id, &call.sessionID, &call.callID, &call.toolName, &call.category, &call.raw); err != nil {
 			return err
 		}
 		calls = append(calls, call)
@@ -792,12 +827,30 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(calls) == 0 {
 		return err
 	}
-	_, salt, err := reportingArchiveScope(ctx, tx)
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
 	for _, call := range calls {
-		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET tool_use_id=? WHERE id=?`, nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, salt)), call.id); err != nil {
+		key := nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, scope.ArchiveSalt))
+		if IsReadOnlyRepositoryTouchCall(call.category, call.toolName) {
+			refs, err := decodeRepositoryTouches(call.raw)
+			if err != nil {
+				return err
+			}
+			encoded, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: markRepositoryTouchesReadOnly(refs)})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET tool_use_id=?,repository_touches=? WHERE id=?`, key, encoded, call.id); err != nil {
+				return err
+			}
+			continue
+		}
+		if key == nil {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET tool_use_id=? WHERE id=?`, key, call.id); err != nil {
 			return err
 		}
 	}
@@ -813,7 +866,8 @@ func compactCopiedSessionsForUsageTx(
 		agents = append(agents, "'"+string(agent)+"'")
 	}
 	codexSessions := `SELECT id FROM sessions WHERE agent IN (` + strings.Join(agents, ",") + `)`
-	boundarySessions := `SELECT id FROM sessions WHERE agent = 'claude' OR agent IN (` + strings.Join(agents, ",") + `)`
+	grokBlob := `(source_uuid != '' AND session_id IN (SELECT id FROM sessions WHERE agent = 'grok'))`
+	boundarySessions := `SELECT id FROM sessions WHERE agent IN ('` + string(parser.AgentClaude) + `','` + string(parser.AgentAntigravityCLI) + `') OR agent IN (` + strings.Join(agents, ",") + `)`
 	if err := prepareCopiedUsageTouches(ctx, tx, inCopied); err != nil {
 		return err
 	}
@@ -846,7 +900,7 @@ func compactCopiedSessionsForUsageTx(
 			    (length(token_usage) > 0 AND model != ''
 			       AND model != '<synthetic>')
 			    OR (role = 'assistant' AND model != '<synthetic>')
-			    OR (role = 'user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (` + boundarySessions + `))
+			    OR (role = 'user' AND is_system=0 AND source_subtype!='tool_result' AND (session_id IN (` + boundarySessions + `) OR ` + grokBlob + `))
 			    OR EXISTS (SELECT 1 FROM tool_calls tc
 			               WHERE tc.message_id = messages.id))`},
 		{"message payloads", `
@@ -854,11 +908,12 @@ func compactCopiedSessionsForUsageTx(
 			SET content = '', dialogue_text = NULL, dialogue_is_content = 0, thinking_text = '',
 			    has_thinking = CASE WHEN session_id IN (` + codexSessions + `) THEN has_thinking ELSE 0 END,
 			    has_tool_use = CASE WHEN session_id IN (` + codexSessions + `) THEN has_tool_use ELSE EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id = messages.id) END,
-			    content_length = 0, is_system = CASE WHEN session_id IN (` + codexSessions + `) THEN is_system ELSE 0 END,
-			    source_uuid = CASE WHEN role='user' THEN '' ELSE source_uuid END,
-			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (` + boundarySessions + `) THEN 'usage_reply_boundary' ELSE '' END, source_subtype = '', prompt_source = '',
+			    content_length = 0, is_system = CASE WHEN session_id IN (` + codexSessions + `) THEN is_system WHEN ` + grokBlob + ` THEN is_compact_boundary ELSE 0 END,
+			    source_uuid = CASE WHEN role='user' AND NOT ` + grokBlob + ` THEN '' ELSE source_uuid END,
+			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND (session_id IN (` + boundarySessions + `) OR ` + grokBlob + `) THEN 'usage_reply_boundary' ELSE '' END,
+			    source_subtype = CASE WHEN source_subtype='` + parser.SourceSubtypeHarnessMessage + `' AND role='user' AND is_system=0 AND session_id IN (` + boundarySessions + `) THEN source_subtype WHEN source_subtype='` + parser.SourceSubtypeCodexPatchEvent + `' AND session_id IN (` + codexSessions + `) THEN source_subtype ELSE '' END, prompt_source = '',
 			    source_parent_uuid = '', is_sidechain = 0,
-			    is_compact_boundary = 0
+			    is_compact_boundary = CASE WHEN ` + grokBlob + ` THEN is_compact_boundary ELSE 0 END
 			WHERE session_id` + inCopied},
 		{"session titles", `
 			UPDATE sessions

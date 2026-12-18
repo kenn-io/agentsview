@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
+import { ui } from "../../stores/ui.svelte.js";
 import { mount, tick, unmount } from "svelte";
 import type { DbMessage as Message } from "../../api/generated/index.js";
 // @ts-ignore
@@ -33,7 +34,37 @@ function makeToolMessage(ordinal: number): Message {
   };
 }
 
+function makeParallelMessage(ordinal: number, calls: number): Message {
+  const message = makeToolMessage(ordinal);
+  message.tool_calls = Array.from({ length: calls }, (_, i) => ({
+    call_index: i,
+    tool_use_id: `call-${ordinal}-${i}`,
+    category: "",
+    tool_name: "bash",
+  }));
+  return message;
+}
+
+function shownOrdinals(): number[] {
+  return [...document.querySelectorAll<HTMLElement>("[data-message-ordinal]")].map((el) =>
+    Number(el.dataset.messageOrdinal),
+  );
+}
+
+function footerButtons(): string[] {
+  return [...document.querySelectorAll<HTMLButtonElement>(".group-more button")].map((button) =>
+    button.textContent!.trim(),
+  );
+}
+
+function clickFooter(label: string) {
+  [...document.querySelectorAll<HTMLButtonElement>(".group-more button")]
+    .find((button) => button.textContent!.trim() === label)!
+    .click();
+}
+
 afterEach(() => {
+  ui.selectedOrdinal = null;
   sessionTiming.reset();
   document.body.innerHTML = "";
 });
@@ -167,6 +198,184 @@ describe("ToolCallGroup", () => {
     expect(divider?.textContent).toContain("New messages");
     expect(document.querySelector('[data-message-ordinal="2"]')).not.toBeNull();
 
+    unmount(component);
+  });
+
+  it("shows the first 8 calls of a long group and pages through the rest", async () => {
+    const messages = Array.from({ length: 12 }, (_, i) => makeToolMessage(i));
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    expect(shownOrdinals()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(document.querySelector(".group-label")?.textContent).toBe("12 tool calls");
+    expect(footerButtons()).toEqual(["show 4 more calls", "show all 12 calls"]);
+
+    clickFooter("show 4 more calls");
+    await tick();
+    expect(shownOrdinals()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(footerButtons()).toEqual(["show fewer"]);
+
+    clickFooter("show fewer");
+    await tick();
+    expect(shownOrdinals()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+
+    clickFooter("show all 12 calls");
+    await tick();
+    expect(shownOrdinals()).toHaveLength(12);
+    unmount(component);
+  });
+
+  it("pages the newest calls first when sorted newest first", async () => {
+    const messages = Array.from({ length: 10 }, (_, i) => makeToolMessage(i));
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp, sortNewestFirst: true },
+    });
+    await tick();
+    expect(shownOrdinals()).toEqual([9, 8, 7, 6, 5, 4, 3, 2]);
+    unmount(component);
+  });
+
+  it("keeps a parallel batch whole when it crosses the limit", async () => {
+    const messages = [1, 2, 3, 4].map((ordinal) => makeParallelMessage(ordinal, 3));
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    // 3 + 3 + 3 = 9 calls shown: the third batch is not split at 8.
+    expect(shownOrdinals()).toEqual([1, 2, 3]);
+    expect(document.querySelectorAll(".tool-block")).toHaveLength(9);
+    expect(footerButtons()).toEqual(["show 3 more calls", "show all 12 calls"]);
+    unmount(component);
+  });
+
+  it("shows no footer for a group at the limit", async () => {
+    const messages = Array.from({ length: 8 }, (_, i) => makeToolMessage(i));
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    expect(shownOrdinals()).toHaveLength(8);
+    expect(document.querySelector(".group-more")).toBeNull();
+    unmount(component);
+  });
+
+  it("reveals a selected message past the limit", async () => {
+    const messages = Array.from({ length: 12 }, (_, i) => makeToolMessage(i));
+    ui.selectedOrdinal = 10;
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    expect(shownOrdinals()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(footerButtons()).toEqual(["show 1 more call", "show all 12 calls", "show fewer"]);
+    unmount(component);
+  });
+
+  it("puts each member's link button in its first tool row", async () => {
+    const messages = [makeToolMessage(1), makeParallelMessage(2, 2)];
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    for (const ordinal of [1, 2]) {
+      const rows = document.querySelectorAll(
+        `[data-message-ordinal="${ordinal}"] .tool-header-row`,
+      );
+      expect(rows[0]!.querySelectorAll('[aria-label="Copy link to message"]')).toHaveLength(1);
+      expect(
+        document.querySelectorAll(
+          `[data-message-ordinal="${ordinal}"] [aria-label="Copy link to message"]`,
+        ),
+      ).toHaveLength(1);
+    }
+    unmount(component);
+  });
+
+  it("offers show fewer after a partial expansion of a very long group", async () => {
+    const messages = Array.from({ length: 20 }, (_, i) => makeToolMessage(i));
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    clickFooter("show 8 more calls");
+    await tick();
+    expect(shownOrdinals()).toHaveLength(16);
+    expect(footerButtons()).toEqual(["show 4 more calls", "show all 20 calls", "show fewer"]);
+    clickFooter("show fewer");
+    await tick();
+    expect(shownOrdinals()).toHaveLength(8);
+    unmount(component);
+  });
+
+  it("collapses a group held open by a selected call and drops that selection", async () => {
+    const messages = Array.from({ length: 12 }, (_, i) => makeToolMessage(i));
+    ui.selectedOrdinal = 10;
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    clickFooter("show fewer");
+    await tick();
+    expect(ui.selectedOrdinal).toBeNull();
+    expect(shownOrdinals()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    unmount(component);
+  });
+
+  it("keeps a selection on the first page when collapsing", async () => {
+    const messages = Array.from({ length: 12 }, (_, i) => makeToolMessage(i));
+    ui.selectedOrdinal = 3;
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    clickFooter("show all 12 calls");
+    await tick();
+    clickFooter("show fewer");
+    await tick();
+    expect(ui.selectedOrdinal).toBe(3);
+    unmount(component);
+  });
+
+  it("shows every call of the group holding the latest message while following", async () => {
+    const messages = Array.from({ length: 12 }, (_, i) => makeToolMessage(i));
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp, revealLatest: true },
+    });
+    await tick();
+    expect(shownOrdinals()).toHaveLength(12);
+    expect(footerButtons()).toEqual(["show fewer"]);
+    unmount(component);
+  });
+
+  it("keeps footer clicks from reaching the row's selection handler", async () => {
+    const messages = Array.from({ length: 12 }, (_, i) => makeToolMessage(i));
+    // Svelte delegates clicks to the mount target, so mount below the
+    // listener the way MessageList's row sits above the group.
+    const rowClick = vi.fn();
+    document.body.addEventListener("click", rowClick);
+    const host = document.body.appendChild(document.createElement("div"));
+    const component = mount(ToolCallGroup, {
+      target: host,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    clickFooter("show 4 more calls");
+    await tick();
+    expect(rowClick).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>('[data-message-ordinal="0"] .tool-header')!.click();
+    expect(rowClick).toHaveBeenCalledTimes(1);
+    document.body.removeEventListener("click", rowClick);
     unmount(component);
   });
 });

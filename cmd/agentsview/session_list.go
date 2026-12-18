@@ -28,6 +28,8 @@ const machineFilterHelp = "Exact machine IDs or aliases (comma-separated), or on
 func newSessionListCommand() *cobra.Command {
 	var (
 		project, excludeProject, machine, agent string
+		branch                                  string
+		projectKey                              string
 		date, dateFrom, dateTo, activeSince     string
 		since                                   string
 		minMessages, maxMessages                int
@@ -39,7 +41,7 @@ func newSessionListCommand() *cobra.Command {
 		minToolFailures                         int
 		hasSecret                               bool
 		labels                                  []string
-		pr                                      string
+		pr, model                               string
 		cursor                                  string
 		limit                                   int
 		sort                                    string
@@ -66,10 +68,17 @@ func newSessionListCommand() *cobra.Command {
 			}
 			activeSince = resolvedActiveSince
 
+			gitBranch, err := projectBranchFilter(project, projectKey, branch)
+			if err != nil {
+				return err
+			}
+
 			f := service.ListFilter{
 				Project:            project,
+				ProjectKey:         projectKey,
 				ExcludeProject:     excludeProject,
 				Machine:            machine,
+				GitBranch:          gitBranch,
 				Agent:              agent,
 				Date:               date,
 				DateFrom:           dateFrom,
@@ -88,6 +97,7 @@ func newSessionListCommand() *cobra.Command {
 				HealthGrade:        healthGrade,
 				HasSecret:          hasSecret,
 				Labels:             labels,
+				Model:              model,
 				PR:                 pr,
 				Cursor:             cursor,
 				Limit:              limit,
@@ -131,7 +141,7 @@ func newSessionListCommand() *cobra.Command {
 			}
 			f.OrderBy = db.FormatSortSpec(keys)
 
-			svc, cleanup, err := resolveService(cmd)
+			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
 				return err
 			}
@@ -179,10 +189,14 @@ func newSessionListCommand() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVar(&project, "project", "",
 		"Filter by project name")
+	flags.StringVar(&projectKey, "project-key", "",
+		"Filter by project key from 'agentsview project resolve' (cannot be combined with --project)")
 	flags.StringVar(&excludeProject, "exclude-project", "",
 		"Exclude sessions from the given project")
 	flags.StringVar(&machine, "machine", "",
 		machineFilterHelp)
+	flags.StringVar(&branch, "branch", "",
+		"Filter by git branch name (requires --project or --project-key)")
 	flags.StringVar(&agent, "agent", "",
 		"Filter by agent (claude, codex, cursor, ...)")
 	flags.StringVar(&date, "date", "",
@@ -217,6 +231,8 @@ func newSessionListCommand() *cobra.Command {
 		"Minimum tool-failure signal count (0 is a valid filter)")
 	flags.BoolVar(&hasSecret, "has-secret", false,
 		"Only sessions with detected secret leaks")
+	flags.StringVar(&model, "model", "",
+		"Only sessions with a message or usage event recorded under this exact model name (any time in the session; date filters select by session activity)")
 	flags.StringArrayVar(&labels, "label", nil,
 		"Only sessions carrying this exact label (repeat to require several)")
 	flags.StringVar(&pr, "pr", "",
@@ -330,14 +346,14 @@ func printSessionListHuman(
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "\tID\tAGE\tAGENT\tPROJECT\tBRANCH\tMSGS\tNAME\tCWD")
+	fmt.Fprintln(tw, "\tID\tAGE\tAGENT\tPROJECT\tBRANCH\tMSGS\tMODELS\tNAME\tCWD")
 	for _, s := range list.Sessions {
 		marker := ""
 		if isSessionRecentlyActive(s, now) {
 			marker = activeMarker
 		}
 		name := truncName(sessionDisplayName(s), sessionNameWidth)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
 			marker,
 			sanitizeTerminal(s.ID),
 			humanizeSessionAge(s, now),
@@ -345,6 +361,7 @@ func printSessionListHuman(
 			sanitizeTerminal(orEmDash(s.Project)),
 			sanitizeTerminal(orEmDash(s.GitBranch)),
 			s.MessageCount,
+			sanitizeTerminal(sessionModelsCell(s.Models, !list.ModelsAvailable)),
 			sanitizeTerminal(name),
 			sanitizeTerminal(collapseHome(s.Cwd, home)),
 		)

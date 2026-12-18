@@ -257,7 +257,7 @@ func seedExportGoldenArchive(t *testing.T, database *db.DB) {
 		},
 	}), "seed golden pricing")
 	seedGoldenExportSession(t, database, goldenExportSessionSpec{
-		id: "path-current", project: "path-project", agent: "claude",
+		id: "path-current", project: "path-project", agent: "grok",
 		startedAt: "2026-07-03T11:00:00Z",
 		endedAt:   "2026-07-03T11:10:00Z",
 		model:     goldenReportedModel,
@@ -299,21 +299,22 @@ func seedGoldenProjectIdentities(t *testing.T, database *db.DB) {
 	t.Helper()
 
 	ctx := t.Context()
-	for _, sessionID := range []string{"remote-current", "remote-yesterday"} {
+	for _, session := range []struct{ id, cwd string }{
+		{"remote-current", "/fixtures/remote-project/worktrees/feature/app"},
+		{"remote-yesterday", "/fixtures/remote-project/worktrees/feature/cli"},
+	} {
 		require.NoError(t, database.UpsertProjectIdentityObservation(ctx,
 			export.ProjectIdentityObservation{
-				SessionID:            sessionID,
+				SessionID:            session.id,
 				Project:              "remote-project",
 				Machine:              "golden-host",
-				RootPath:             "/fixtures/remote-project/worktrees/feature",
+				RootPath:             session.cwd,
 				GitRemote:            "https://github.com/acme/remote-project.git",
-				GitRemoteName:        "origin",
-				RepositoryPath:       "/fixtures/remote-project",
-				WorktreeName:         "feature",
-				WorktreeRootPath:     "/fixtures/remote-project/worktrees/feature",
-				WorktreeRelationship: export.WorktreeLinked,
+				SourceRecorded:       true,
+				WorktreeRelationship: export.WorktreeUnknown,
 				CheckoutState:        export.CheckoutBranch,
 				GitBranch:            "feature/golden",
+				PathExact:            true,
 				ObservedAt:           goldenFixtureNow,
 			}), "seed remote project identity")
 	}
@@ -324,9 +325,9 @@ func seedGoldenProjectIdentities(t *testing.T, database *db.DB) {
 			Machine:              "golden-host",
 			RootPath:             "/fixtures/path-project",
 			RepositoryPath:       "/fixtures/path-project",
-			WorktreeRootPath:     "/fixtures/path-project",
-			WorktreeRelationship: export.WorktreeMain,
+			WorktreeRelationship: export.WorktreeUnknown,
 			CheckoutState:        export.CheckoutUnknown,
+			PathExact:            true,
 			ObservedAt:           goldenFixtureNow,
 		}), "seed path project identity")
 	require.NoError(t, database.UpsertProjectIdentityObservation(ctx,
@@ -664,9 +665,6 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 		t.Skip("requires the Windows local timezone resolver")
 	}
 	t.Setenv("TZ", "")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	expected, err := tzlocal.LocalTZ()
 	require.NoError(t, err)
 	require.NotEmpty(t, expected)
@@ -693,7 +691,7 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 
 	base, err := fetchHTTPDailyUsage(t.Context(), transport{URL: ts.URL}, "",
 		dailyUsageQuery{Filter: db.UsageFilter{
-			Timezone: time.Now().Location().String(),
+			Timezone: time.FixedZone("Eastern Standard Time", -5*60*60).String(),
 		}, NoDefaultRange: true})
 	assert.Equal(t, dailyUsageReport{}, base)
 	require.EqualError(t, err,
@@ -717,11 +715,8 @@ func TestUsageDateForTimezoneFallsBackToUTC(t *testing.T) {
 	assert.Equal(t, "2026-07-04", usageDateForTimezone(now, "not/a-zone"))
 }
 
-func TestRunUsageDailyDefaultsToMappedLocalTimezone(t *testing.T) {
+func TestRunUsageDailyDefaultsToTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	dataDir := newAgentDataDir(t)
 	var gotTimezone string
 	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -736,11 +731,8 @@ func TestRunUsageDailyDefaultsToMappedLocalTimezone(t *testing.T) {
 	assert.Equal(t, "America/New_York", gotTimezone)
 }
 
-func TestRunUsageStatuslineDefaultsToMappedLocalTimezone(t *testing.T) {
+func TestRunUsageStatuslineDefaultsToTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	dataDir := newAgentDataDir(t)
 	var gotTimezone string
 	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -755,11 +747,8 @@ func TestRunUsageStatuslineDefaultsToMappedLocalTimezone(t *testing.T) {
 	assert.Equal(t, "America/New_York", gotTimezone)
 }
 
-func TestCursorUsageWindowUsesMappedLocalTimezone(t *testing.T) {
+func TestCursorUsageWindowUsesTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 
 	loc := timeutil.LocalLocation()
 	assert.Equal(t, "America/New_York", loc.String())

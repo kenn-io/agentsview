@@ -332,6 +332,11 @@ func schemaColumnMigrations() []columnMigration {
 			"adding sessions.source_session_id",
 		},
 		{
+			"sessions", "forked_from_session_id",
+			`forked_from_session_id TEXT NOT NULL DEFAULT ''`,
+			"adding sessions.forked_from_session_id",
+		},
+		{
 			"sessions", "source_version",
 			`source_version TEXT NOT NULL DEFAULT ''`,
 			"adding sessions.source_version",
@@ -402,6 +407,11 @@ func schemaColumnMigrations() []columnMigration {
 			"adding messages.dialogue_text",
 		},
 		{
+			"messages", "dialogue_is_content",
+			`dialogue_is_content BOOLEAN NOT NULL DEFAULT FALSE`,
+			"adding messages.dialogue_is_content",
+		},
+		{
 			"sessions", "termination_status",
 			`termination_status TEXT`,
 			"adding sessions.termination_status",
@@ -430,6 +440,11 @@ func schemaColumnMigrations() []columnMigration {
 			"sessions", "friction_hash",
 			`friction_hash TEXT NOT NULL DEFAULT ''`,
 			"adding sessions.friction_hash",
+		},
+		{
+			"friction_findings", "error_group_key",
+			`error_group_key TEXT`,
+			"adding friction_findings.error_group_key",
 		},
 		{
 			"sessions", "session_name",

@@ -579,3 +579,34 @@ func TestLoadSessionPushDataCarriesStructuredPRLinks(t *testing.T) {
 	require.Len(t, session.PRLinks, 1)
 	assert.Equal(t, "https://github.com/o/r/pull/1", session.PRLinks[0].URL)
 }
+
+func TestSessionPushKeepsAcceptedPlanVisible(t *testing.T) {
+	const prompt = "Implement the following plan:\n\n# Plan\n- step"
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		for _, tc := range []struct {
+			name      string
+			subtype   string
+			automated bool
+		}{
+			{"accepted", parser.SourceSubtypeAcceptedPlan, false},
+			{"pasted", "", true},
+		} {
+			t.Run(string(policy)+"/"+tc.name, func(t *testing.T) {
+				d := testDB(t)
+				d.SetArchiveContent(policy)
+				receipt, write := sessionPushFixture("snapshot")
+				write.Session.FirstMessage = Ptr(prompt)
+				write.Messages[0].Content = prompt
+				write.Messages[0].ContentLength = len(prompt)
+				write.Messages[0].SourceSubtype = tc.subtype
+				created, err := d.ApplySessionPush(t.Context(), receipt, write)
+				require.NoError(t, err)
+				require.True(t, created)
+				stored, err := d.GetSession(t.Context(), "snapshot")
+				require.NoError(t, err)
+				require.NotNil(t, stored)
+				assert.Equal(t, tc.automated, stored.IsAutomated)
+			})
+		}
+	}
+}

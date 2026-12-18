@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"os"
-	"sync"
 )
 
 // Antigravity CLI conversations are AES-encrypted on disk.
@@ -34,54 +33,37 @@ import (
 // Follow-up: probe libsecret / KWallet on Linux and the macOS
 // Keychain via `security find-generic-password`. Tracked.
 
-var (
-	agKeyOnce sync.Once
-	agKeyVal  []byte
-	errAGKey  error
-)
-
 // loadAntigravityKey returns the AES key (16, 24, or 32 bytes)
-// or an error explaining why no key was found. Cached for the
-// life of the process — agents only re-resolve the key on
-// restart.
+// or an error explaining why no key was found.
 func loadAntigravityKey() ([]byte, error) {
-	agKeyOnce.Do(func() {
-		raw := os.Getenv("ANTIGRAVITY_KEY")
-		if raw == "" {
-			errAGKey = errors.New(
-				"ANTIGRAVITY_KEY env var not set; set it " +
-					"to the base64-encoded key to decrypt " +
-					"Antigravity CLI conversations",
-			)
-			return
-		}
-		key, err := base64.StdEncoding.DecodeString(raw)
-		if err != nil {
-			errAGKey = errors.New(
-				"ANTIGRAVITY_KEY is not valid base64",
-			)
-			return
-		}
-		switch len(key) {
-		case 16, 24, 32:
-			agKeyVal = key
-		default:
-			errAGKey = errors.New(
-				"ANTIGRAVITY_KEY decodes to an unsupported " +
-					"AES key length (need 16/24/32 bytes)",
-			)
-		}
-	})
-	if errAGKey != nil {
-		return nil, errAGKey
+	raw := os.Getenv("ANTIGRAVITY_KEY")
+	if raw == "" {
+		return nil, errors.New(
+			"ANTIGRAVITY_KEY env var not set; set it " +
+				"to the base64-encoded key to decrypt " +
+				"Antigravity CLI conversations",
+		)
 	}
-	return agKeyVal, nil
+	key, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, errors.New(
+			"ANTIGRAVITY_KEY is not valid base64",
+		)
+	}
+	switch len(key) {
+	case 16, 24, 32:
+		return key, nil
+	default:
+		return nil, errors.New(
+			"ANTIGRAVITY_KEY decodes to an unsupported " +
+				"AES key length (need 16/24/32 bytes)",
+		)
+	}
 }
 
-// hasAntigravityKey reports whether decryption is currently
-// possible. Callers use this to decide between full transcript
-// mode and the brain/+history.jsonl fallback.
-func hasAntigravityKey() bool {
+// HasAntigravityKey reports whether ANTIGRAVITY_KEY is configured with a
+// valid AES key length so in-process .pb decryption is available.
+func HasAntigravityKey() bool {
 	_, err := loadAntigravityKey()
 	return err == nil
 }

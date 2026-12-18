@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/rawclient"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
@@ -24,8 +25,8 @@ func newRawSyncServerStatusCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "server-status",
 		Short: "Show hosted raw-sync status",
-		Long: "Show hosted raw-sync status. The device credential is read only from " +
-			"AGENTSVIEW_RAW_SYNC_CREDENTIAL; it cannot be passed as an argument. " +
+		Long: "Show hosted raw-sync status. The device credential is read from " +
+			"AGENTSVIEW_RAW_SYNC_CREDENTIAL or [raw_sync] credential_file; it cannot be passed as an argument. " +
 			"An HTTP 404 is an error; use 'source raw status' for local state.",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
@@ -49,18 +50,24 @@ func runRawSyncServerStatus(
 	cfg rawSyncServerStatusConfig,
 	out io.Writer,
 ) error {
-	cfg.Server = firstNonempty(cfg.Server, os.Getenv("AGENTSVIEW_RAW_SYNC_URL"))
-	cfg.DeviceID = firstNonempty(
-		cfg.DeviceID, os.Getenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID"),
-	)
-	credential := os.Getenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL")
-	if err := validateRawSyncConnection(
-		cfg.Server, cfg.DeviceID, credential, cfg.AllowInsecureHTTP,
-	); err != nil {
+	appCfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
+	if errors.Is(err, config.ErrRawSyncHostedEnv) || errors.Is(err, config.ErrRawSyncConfig) {
 		return err
 	}
+	if err != nil {
+		// server-status stays locally independent of unrelated config.toml
+		// errors when flags or environment variables supply connection settings.
+		appCfg = config.Config{}
+	}
+	conn, err := resolveRawSyncConnection(
+		appCfg, cfg.Server, cfg.DeviceID, cfg.AllowInsecureHTTP,
+	)
+	if err != nil {
+		return err
+	}
+	credential := conn.Credential
 	client, err := rawclient.NewStatusClient(rawclient.Config{
-		BaseURL: cfg.Server, DeviceID: cfg.DeviceID, Credential: credential,
+		BaseURL: conn.Server, DeviceID: conn.DeviceID, Credential: credential,
 	})
 	if err != nil {
 		return fmt.Errorf("creating server status client: %w", err)

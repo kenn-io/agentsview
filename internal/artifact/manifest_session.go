@@ -58,6 +58,7 @@ type manifestSession struct {
 	GitBranch            string      `json:"git_branch,omitempty"`
 	PRLinks              []db.PRLink `json:"pr_links,omitempty"`
 	SourceSessionID      string      `json:"source_session_id,omitempty"`
+	ForkedFromSessionID  string      `json:"forked_from_session_id,omitempty"`
 	SourceVersion        string      `json:"source_version,omitempty"`
 	GroupKey             string      `json:"group_key,omitempty"`
 	TranscriptFidelity   string      `json:"transcript_fidelity,omitempty"`
@@ -133,6 +134,7 @@ func manifestSessionFromDB(s db.Session) manifestSession {
 		GitBranch:            s.GitBranch,
 		PRLinks:              s.PRLinks,
 		SourceSessionID:      s.SourceSessionID,
+		ForkedFromSessionID:  s.ForkedFromSessionID,
 		SourceVersion:        s.SourceVersion,
 		GroupKey:             s.GroupKey,
 		TranscriptFidelity:   s.TranscriptFidelity,
@@ -196,6 +198,7 @@ func (m manifestSession) dbSession() db.Session {
 		GitBranch:            m.GitBranch,
 		PRLinks:              m.PRLinks,
 		SourceSessionID:      m.SourceSessionID,
+		ForkedFromSessionID:  m.ForkedFromSessionID,
 		SourceVersion:        m.SourceVersion,
 		GroupKey:             m.GroupKey,
 		TranscriptFidelity:   m.TranscriptFidelity,

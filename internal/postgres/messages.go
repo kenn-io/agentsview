@@ -56,7 +56,7 @@ func (s *Store) GetMessages(
 	return msgs, nil
 }
 
-const pgMessageCols = `session_id, ordinal, role, content, thinking_text,
+const pgMessageBaseCols = `session_id, ordinal, role, content, thinking_text,
 	timestamp, has_thinking, has_tool_use,
 	content_length, is_system, model, reasoning_effort, token_usage,
 	context_tokens, output_tokens, provider_id,
@@ -65,6 +65,8 @@ const pgMessageCols = `session_id, ordinal, role, content, thinking_text,
 	source_type, source_subtype, prompt_source, source_uuid,
 	source_parent_uuid, is_sidechain,
 	is_compact_boundary`
+
+const pgMessageCols = pgMessageBaseCols + `, dialogue_text, dialogue_is_content`
 
 // pgRevisionCol selects the session transcript revision as a window
 // statement's first column. It binds $1, which every window statement
@@ -264,7 +266,7 @@ func (s *Store) SearchSession(
 		WHERE m.session_id = $1
 			AND m.is_system = FALSE
 			AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
-			AND (m.content ILIKE $2
+			AND ((CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END) ILIKE $2
 				OR tc.result_content ILIKE $2
 				OR tre.content ILIKE $2)
 		ORDER BY m.ordinal ASC`,
@@ -414,7 +416,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 	dateBuilder := db.NewQueryBuilder(db.PostgresQueryDialect(), argIdx-1)
 	var msgProjectClauseSb402 strings.Builder
 	var nameProjectClauseSb402 strings.Builder
-	for _, pred := range dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, "", func(col string) string { return "s." + col }) {
+	for _, pred := range dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col }) {
 		msgProjectClauseSb402.WriteString(" AND " + pred)
 		nameProjectClauseSb402.WriteString(" AND " + pred)
 	}
@@ -445,7 +447,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				m.session_id,
 				COALESCE(s.ended_at, s.started_at) AS session_ended_at,
 				m.ordinal,
-				POSITION(LOWER($2) IN LOWER(m.content)) AS match_pos,
+				POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) AS match_pos,
 				'message' AS kind,
 				NULL::text AS source_kind, NULL::integer AS call_index,
 				NULL::integer AS event_index, NULL::integer AS image_index, NULL::text AS processor
@@ -457,7 +459,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
 				%s
 			ORDER BY m.session_id,
-				POSITION(LOWER($2) IN LOWER(m.content)) ASC,
+				POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) ASC,
 				m.ordinal ASC
 		),
 		-- Image text matches sessions without a message match. It ranks with
@@ -519,7 +521,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 		%s
 		)
 		%s`,
-		termPredicate("m.content"), msgProjectClause,
+		termPredicate("(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"), msgProjectClause,
 		termPredicate("it.text"), nameProjectClause, nameProjectClause,
 		outerOrderBy, limit, tail)
 	return query, args
@@ -535,11 +537,11 @@ func searchRowsTail(orderBy string) string {
 					WHEN s.first_message ILIKE '%' || $1 || '%' ESCAPE E'\\'
 					THEN COALESCE(s.first_message, '')
 					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '') END
-			ELSE CASE WHEN POSITION(LOWER($2) IN LOWER(COALESCE(m.content, it.text))) > 100
-				THEN '...' || SUBSTRING(COALESCE(m.content, it.text)
-					FROM GREATEST(1, POSITION(LOWER($2) IN LOWER(COALESCE(m.content, it.text))) - 50) FOR 200) || '...'
-				ELSE SUBSTRING(COALESCE(m.content, it.text) FROM 1 FOR 200)
-					|| CASE WHEN LENGTH(COALESCE(m.content, it.text)) > 200 THEN '...' ELSE '' END
+			ELSE CASE WHEN POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) > 100
+				THEN '...' || SUBSTRING(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text)
+					FROM GREATEST(1, POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) - 50) FOR 200) || '...'
+				ELSE SUBSTRING(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text) FROM 1 FOR 200)
+					|| CASE WHEN LENGTH(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text)) > 200 THEN '...' ELSE '' END
 			END END AS snippet, 1.0 AS rank, p.match_pos
 		FROM page p
 		JOIN sessions s ON s.id = p.session_id
@@ -808,6 +810,7 @@ func scanPGMessages(rows db.MessageRows) ([]db.Message, error) {
 		var m db.Message
 		var ts *time.Time
 		var tokenUsage string
+		var dialogueIsContent bool
 		if err := rows.Scan(
 			&m.SessionID, &m.Ordinal, &m.Role,
 			&m.Content, &m.ThinkingText, &ts, &m.HasThinking,
@@ -819,13 +822,16 @@ func scanPGMessages(rows db.MessageRows) ([]db.Message, error) {
 			&m.ClaudeMessageID, &m.ClaudeRequestID,
 			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
 			&m.SourceParentUUID, &m.IsSidechain,
-			&m.IsCompactBoundary,
+			&m.IsCompactBoundary, &m.DialogueText, &dialogueIsContent,
 		); err != nil {
 			return nil, fmt.Errorf(
 				"scanning message: %w", err,
 			)
 		}
 		m.ID = int64(m.Ordinal)
+		if m.DialogueText == nil && dialogueIsContent {
+			m.DialogueText = new(m.Content)
+		}
 		if ts != nil {
 			m.Timestamp = FormatISO8601(*ts)
 		}

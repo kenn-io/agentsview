@@ -85,6 +85,7 @@ func TestPGSearchContentWordBoundariesCLocale(t *testing.T) {
 					{"partial-count", "invoice中 rounding", "invoice rounding absentword", 1},
 					{"punctuation", "invoice—rounding", "invoice rounding absentword", 2},
 					{"underscore", "invoice_rounding", "invoice rounding absentword", 2},
+					{"unicode", "ошибка", "ошибка absentword", 1},
 					{"phrase-punctuation", "policy quarterly—forecast", `policy "quarterly forecast"`, 3},
 				} {
 					t.Run(tc.name, func(t *testing.T) {
@@ -1370,18 +1371,22 @@ func TestSearch_DateRange(t *testing.T) {
 		require.NoError(t, err)
 	}
 	for _, tc := range []struct {
-		name, from, to string
-		want           []string
+		name, from, to, timezone string
+		want                     []string
 	}{
-		{"omitted", "", "", []string{"early", "boundary", "late", "spanning"}},
-		{"lower only", "2024-06-02", "", []string{"boundary", "late", "spanning"}},
-		{"upper only", "", "2024-06-02", []string{"early", "boundary", "spanning"}},
-		{"same day", "2024-06-02", "2024-06-02", []string{"boundary", "spanning"}},
-		{"no matches", "2024-06-04", "2024-06-04", []string{}},
+		{"omitted", "", "", "", []string{"early", "boundary", "late", "spanning"}},
+		{"lower only", "2024-06-02", "", "", []string{"boundary", "late", "spanning"}},
+		{"upper only", "", "2024-06-02", "", []string{"early", "boundary", "spanning"}},
+		{"same day", "2024-06-02", "2024-06-02", "", []string{"boundary", "spanning"}},
+		{"local day", "2024-06-02", "2024-06-02", "America/Los_Angeles", []string{"boundary", "late", "spanning"}},
+		{"no matches", "2024-06-04", "2024-06-04", "", []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, query := range []string{"message", "name"} {
-				filter := db.SearchFilter{Query: query, Project: "project-a", DateFrom: tc.from, DateTo: tc.to, Limit: 1}
+				filter := db.SearchFilter{
+					Query: query, Project: "project-a", Limit: 1,
+					DateFrom: tc.from, DateTo: tc.to, Timezone: tc.timezone,
+				}
 				var ids []string
 				for range len(fixtures) + 1 {
 					out, err := store.Search(t.Context(), filter)
@@ -1498,4 +1503,77 @@ func TestPGToolSearchScopedInputWork(t *testing.T) {
 			require.Less(t, nodes(raw[0].Plan), 1000.0, "scoped search should not read every tool call")
 		})
 	}
+}
+
+func TestPGKeywordIndexes(t *testing.T) {
+	t.Setenv("AGENTSVIEW_PG_CJK", "1")
+	store := setupContentSearch(t)
+	if store.cockroach {
+		t.Skip("PostgreSQL only")
+	}
+	ctx := t.Context()
+	pg := store.DB()
+	insertCSSession(t, store, "keywords", "project", "claude", "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+	for i, body := range []string{"color correction", "discoloration", "数据库搜索 foo.bar xa検索by", "東京都", "한국어검색 हिन्दीinvoice"} {
+		insertCSMessage(t, store, "keywords", i, "user", body, "2026-05-01T10:00:00Z", false)
+	}
+	check := func(pattern string, ordinal int) {
+		t.Helper()
+		page, err := store.SearchContent(ctx, db.ContentSearchFilter{Mode: "fts", Pattern: pattern, Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 1, pattern)
+		assert.Equal(t, ordinal, page.Matches[0].Ordinal, pattern)
+	}
+	check("color", 0)
+	check("invoice", 4)
+	check("搜索", 2)
+	_, err := pg.ExecContext(ctx, `INSERT INTO messages(session_id, ordinal, role, content)
+		SELECT 'keywords', 5, 'user', string_agg(md5(i::text),' ') || ' tailkeyword'
+		FROM generate_series(1,40000) i`)
+	require.NoError(t, err)
+	check("tailkeyword", 5)
+	_, err = pg.ExecContext(ctx, "DROP INDEX idx_messages_keyword_fts")
+	require.NoError(t, err)
+	check("tailkeyword", 5)
+	syncer := newCacheTestSync(t, testPGURL(t), contentSearchSchema, openResumeArchive(t))
+	require.NoError(t, syncer.EnsureSchema(ctx))
+	_, words, _ := db.RouteContentWords(db.ContentSearchFilter{Mode: "fts", Pattern: "color correction"})
+	ready, err := store.wordIndexReady(ctx, words)
+	require.NoError(t, err)
+	require.True(t, ready)
+	check("tailkeyword", 5)
+	t.Run("PGroonga", func(t *testing.T) {
+		var available bool
+		require.NoError(t, pg.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_available_extensions WHERE name='pgroonga')").Scan(&available))
+		if !available {
+			t.Skip("PGroonga is not available on this server")
+		}
+		_, err := pg.ExecContext(ctx, "CREATE EXTENSION IF NOT EXISTS pgroonga WITH SCHEMA public")
+		require.NoError(t, err)
+		require.True(t, ensureKeywordIndexes(ctx, pg, contentSearchSchema))
+		op, err := store.cjkOperator(ctx, "搜索")
+		require.NoError(t, err)
+		require.NotEmpty(t, op)
+		check("搜索", 2)
+		check("索", 2)
+		check(`"搜索" AND "o.b"`, 2)
+		check(`"a検索b"`, 2)
+		hits, err := store.fetchHybridKeywordBatchPG(ctx, db.ContentSearchFilter{
+			Mode: "hybrid", Pattern: `"搜索" NOT "absent"`,
+		}, db.ContentWords{}, false, 10, 0)
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		assert.Equal(t, 2, hits[0].ordinal)
+		check("京都", 3)
+		check("검색", 4)
+		page, err := store.SearchContent(ctx, db.ContentSearchFilter{Mode: "substring", Pattern: "color", Sources: []string{"messages"}})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 2)
+		_, err = pg.ExecContext(ctx, "DROP INDEX idx_messages_dialogue_pgroonga")
+		require.NoError(t, err)
+		op, err = store.cjkOperator(ctx, "搜索")
+		require.NoError(t, err)
+		require.Empty(t, op)
+		check("搜索", 2)
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -683,6 +684,29 @@ func TestPiProviderOMPSubagentUsesV1ParentFilenameID(t *testing.T) {
 	assert.Equal(t, RelSubagent, child.RelationshipType)
 }
 
+func TestPiProviderKeepsReadableV1ParentAheadOfStructuralRecovery(t *testing.T) {
+	root := t.TempDir()
+	childPath := filepath.Join(root, "project", "structural-parent", "task", "run-0", "session.jsonl")
+	structuralParent := filepath.Join(root, "project", "structural-parent.jsonl")
+	explicitParent := filepath.Join(root, "explicit", "structural-parent.jsonl")
+	writeSourceFile(t, structuralParent, `{"type":"session","id":"structural-header"}`+"\n")
+	writeSourceFile(t, explicitParent, `{"type":"session"}`+"\n")
+	writeSourceFile(t, childPath, `{"type":"session","id":"child","parentSession":`+strconv.Quote(explicitParent)+"}\n")
+
+	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: childPath})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+
+	session := outcome.Results[0].Result.Session
+	assert.Equal(t, "pi:structural-parent", session.ParentSessionID)
+	assert.Equal(t, RelSubagent, session.RelationshipType)
+}
+
 func TestPiProviderOMPSubagentFollowsSymlinkedParent(t *testing.T) {
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")
@@ -809,6 +833,7 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 		name            string
 		parentReference string
 		branchedFrom    string
+		sibling         string
 		wantParent      string
 	}{
 		{
@@ -860,12 +885,28 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 			branchedFrom:    "/previous/project/branch-source.jsonl",
 			wantParent:      "omp:branch-source",
 		},
+		{
+			name:            "readable sibling wins over a structural parent spelled with another case",
+			parentReference: "/previous/project/Structural-Parent.jsonl",
+			sibling:         "Structural-Parent.jsonl",
+			wantParent:      "omp:sibling-id",
+		},
+		{
+			name:            "exact structural reference precedes a sibling of the same name",
+			parentReference: "../structural-parent.jsonl",
+			sibling:         "structural-parent.jsonl",
+			wantParent:      "omp:structural-id",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			projectDir := filepath.Join(root, "project")
 			childPath := filepath.Join(projectDir, "structural-parent", "Worker.jsonl")
+			if tt.sibling != "" {
+				writeSourceFile(t, filepath.Join(filepath.Dir(childPath), tt.sibling),
+					`{"type":"session","version":3,"id":"sibling-id","cwd":"/repos/example"}`+"\n")
+			}
 			writeSourceFile(t, filepath.Join(projectDir, "structural-parent.jsonl"),
 				`{"type":"session","version":3,"id":"structural-id","cwd":"/repos/example"}`+"\n")
 			writeSourceFile(t, filepath.Join(projectDir, "alternate.jsonl"), strings.Join([]string{
@@ -1042,6 +1083,59 @@ func TestParsePiSession_MessageLineageContinuity(t *testing.T) {
 	assert.Equal(t, "a3", msgs[5].SourceUUID)
 	assert.Equal(t, "a2", msgs[5].SourceParentUUID)
 	assert.Equal(t, "assistant", msgs[5].SourceType)
+}
+
+// TestParsePiSession_UsageEntries checks that Pi usage entries, such as cache
+// warms, keep their tokens as hidden usage rows without breaking lineage.
+func TestParsePiSession_UsageEntries(t *testing.T) {
+	content := strings.Join([]string{
+		`{"type":"session","version":3,"id":"usage-sess","timestamp":"2026-12-14T10:00:00.000Z","cwd":"/tmp/project"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-14T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`,
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-14T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"x"}],"provider":"p","model":"m","usage":{"input":10,"output":20,"cacheRead":30,"cacheWrite":40,"totalTokens":100,"cost":{"total":0.5}}}}`,
+		`{"type":"usage","id":"w1","parentId":"a1","timestamp":"2026-12-14T10:05:00.000Z","kind":"cache_warm","provider":"p","model":"m2","usage":{"input":2,"output":1,"cacheRead":0,"cacheWrite":7000,"totalTokens":7003,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0.25,"total":0.25}}}`,
+		`{"type":"usage","id":"w2","parentId":"w1","timestamp":"2026-12-14T10:09:30.000Z","kind":"future_kind","provider":"p","model":"m2","usage":{"input":0,"output":1,"cacheRead":7000,"cacheWrite":0,"totalTokens":7001,"cost":{"total":0.01}}}`,
+		`{"type":"message","id":"u2","parentId":"w2","timestamp":"2026-12-14T10:10:00.000Z","message":{"role":"user","content":[{"type":"text","text":"again"}]}}`,
+		"",
+	}, "\n")
+
+	sess, msgs := runPiParserTest(t, content)
+
+	require.Len(t, msgs, 5)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	assert.Equal(t, 22, sess.TotalOutputTokens)
+
+	warm := msgs[2]
+	assert.Equal(t, "w1", warm.SourceUUID)
+	assert.Equal(t, "a1", warm.SourceParentUUID)
+	assert.Equal(t, RoleAssistant, warm.Role)
+	assert.True(t, warm.IsSystem)
+	assert.Empty(t, warm.Content)
+	assert.Equal(t, "m2", warm.Model)
+	assert.Equal(t, time.Date(2026, 12, 14, 10, 5, 0, 0, time.UTC), warm.Timestamp)
+	for field, want := range map[string]int64{
+		"input_tokens":                2,
+		"output_tokens":               1,
+		"cache_read_input_tokens":     0,
+		"cache_creation_input_tokens": 7000,
+	} {
+		assert.Equal(t, want, gjson.GetBytes(warm.TokenUsage, field).Int(), field)
+	}
+	assert.Equal(t, 1, warm.OutputTokens)
+	assert.Equal(t, 7002, warm.ContextTokens)
+	cost, ok := warm.RecordedCost()
+	require.True(t, ok)
+	assert.Equal(t, int64(250_000), cost.Microdollars)
+
+	unknownKind := msgs[3]
+	assert.Equal(t, "w2", unknownKind.SourceUUID)
+	assert.Equal(t, "a1", unknownKind.SourceParentUUID)
+	assert.True(t, unknownKind.IsSystem)
+	assert.Equal(t, 7000, unknownKind.ContextTokens)
+
+	assert.Equal(t, "u2", msgs[4].SourceUUID)
+	assert.Equal(t, "a1", msgs[4].SourceParentUUID,
+		"hidden usage rows bridge to the nearest visible ancestor")
+	assert.Equal(t, 4, msgs[4].Ordinal)
 }
 
 // TestPiProviderParsesIOError verifies that I/O errors encountered after the

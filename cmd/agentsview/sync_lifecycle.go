@@ -20,6 +20,10 @@ func syncLifecycleOutcome(ctx context.Context, err error) string {
 	return "completed"
 }
 
+type startupReconciler interface {
+	ReconcileStartupWatchRoots(context.Context, []string, bool) error
+}
+
 // completeWorkerStartupReconciliation closes the worker-to-watcher event gap
 // and acknowledges the worker result. The callbacks keep this orchestration
 // testable while preserving the engine's existing lock and dispatch behavior.
@@ -28,8 +32,8 @@ func completeWorkerStartupReconciliation(
 	roots []string,
 	workerStats syncpkg.SyncStats,
 	retainLinks func(bool),
-	reconcile func(context.Context, []string, bool) error,
-	queueRetry func(syncpkg.WatchBatch),
+	reconciler startupReconciler,
+	queueRetry func(syncpkg.WatchBatch) bool,
 	record func(syncpkg.SyncStats, error),
 ) {
 	started := time.Now()
@@ -41,13 +45,17 @@ func completeWorkerStartupReconciliation(
 	workerStats.LinksPending = false
 	var gapErr error
 	if len(roots) > 0 {
-		gapErr = reconcile(ctx, roots, false)
+		gapErr = reconciler.ReconcileStartupWatchRoots(ctx, roots, false)
 	}
 	if gapErr != nil && ctx.Err() == nil {
 		// Hand the failed gap reconciliation to the watcher's retry queue before
 		// dispatch opens, as the original inline startup path did.
-		queueRetry(gapReconciliationRetryBatch(gapErr))
-		if deferred, ok := gapErr.(interface{ ReconciliationRetryDeferOnly() bool }); ok && deferred.ReconciliationRetryDeferOnly() {
+		retained := queueRetry(gapReconciliationRetryBatch(gapErr))
+		if deferred, ok := gapErr.(interface{ ReconciliationRetryDeferOnly() bool }); ok && retained && deferred.ReconciliationRetryDeferOnly() {
+			gapErr = nil
+		} else if files, ok := gapErr.(interface{ ReconciliationRetryFileOnly() bool }); ok && retained && files.ReconciliationRetryFileOnly() {
+			gapErr = nil
+		} else if yielded, ok := gapErr.(interface{ ReconciliationRetryYieldOnly() bool }); ok && retained && yielded.ReconciliationRetryYieldOnly() {
 			gapErr = nil
 		}
 	}

@@ -58,7 +58,7 @@ func attachReplicaServeWatch(startup *replicaServeStartup, stop context.CancelFu
 		if store.HasSemantic() {
 			return
 		}
-		if err := wireReplicaVectorSearch(ctx, startup.cfg, backend, store, "pg serve"); err != nil {
+		if err := wireReplicaVectorSearch(ctx, startup.cfg, backend, store, "pg serve", startup.warmer); err != nil {
 			log.Printf("pg serve: refreshing semantic search after push: %v", err)
 		}
 	}

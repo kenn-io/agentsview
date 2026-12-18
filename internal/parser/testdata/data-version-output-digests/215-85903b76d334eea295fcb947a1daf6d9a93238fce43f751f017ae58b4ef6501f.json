@@ -1,0 +1,9 @@
+{
+  "version": 215,
+  "digest": "85903b76d334eea295fcb947a1daf6d9a93238fce43f751f017ae58b4ef6501f",
+  "providers": {
+    "vscode-copilot": {
+      "workspaceStorage/encoded-workspace/chatSessions/session.json": "d14680c62788a4e8f88345f8fcc70f66a646598979a1becc797eb5d2ade85552"
+    }
+  }
+}

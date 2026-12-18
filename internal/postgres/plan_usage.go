@@ -28,7 +28,7 @@ func (s *Sync) replacePlanUsage(
 	}
 	p, err := s.local.GetSessionPlanUsage(ctx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("reading local plan usage for %s: %w", sessionID, err)
+		return false, fmt.Errorf("%w: reading local plan usage for %s: %w", errLocalPushRead, sessionID, err)
 	}
 	if p == nil {
 		return deleted > 0, nil

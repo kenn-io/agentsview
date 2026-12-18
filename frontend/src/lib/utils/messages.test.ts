@@ -3,12 +3,35 @@ import type { DbMessage as Message } from "../api/generated/index.js";
 import {
   isPromptMessage,
   isSkillInvocationMessage,
-  isSystemBoundaryMessage,
+  systemBoundarySubtype,
   isSystemMessage,
   normalizeMessagePreview,
   previewMessage,
 } from "./messages.js";
 import { msg } from "./test-messages.js";
+
+describe("delegation messages", () => {
+  const envelope =
+    "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=hello";
+
+  it("classifies delegation rows from both Antigravity sources", () => {
+    const dbRow = msg({ role: "user", is_system: true, content: envelope });
+    const brainRow = msg({
+      role: "system",
+      is_system: true,
+      source_type: "SYSTEM_MESSAGE",
+      source_subtype: "DONE",
+      content: envelope,
+    });
+    for (const row of [dbRow, brainRow]) {
+      expect(isSystemMessage(row)).toBe(false);
+      expect(systemBoundarySubtype(row)).toBe("peer_message");
+    }
+    const incomplete = { ...brainRow, content: "[Message] sender=agent" };
+    expect(isSystemMessage(incomplete)).toBe(true);
+    expect(systemBoundarySubtype(incomplete)).toBe("DONE");
+  });
+});
 
 describe("isSystemMessage", () => {
   it("returns true when is_system flag is set", () => {
@@ -157,6 +180,15 @@ describe("normalizeMessagePreview", () => {
 });
 
 describe("previewMessage", () => {
+  it("drops leading attachments with or without typed text", () => {
+    const attachments = "![image](data:image/gif;base64,R0lGODlh)\n[image unavailable]";
+    expect(previewMessage(attachments)).toEqual({ text: "", isShell: false });
+    expect(previewMessage(attachments + "\n\nReview this screenshot.")).toEqual({
+      text: "Review this screenshot.",
+      isShell: false,
+    });
+  });
+
   it("returns empty text and isShell=false for nullish input", () => {
     expect(previewMessage(null)).toEqual({ text: "", isShell: false });
     expect(previewMessage(undefined)).toEqual({ text: "", isShell: false });
@@ -290,7 +322,7 @@ describe("skill invocation rows", () => {
   it("is visible, not a boundary card, and not a prompt", () => {
     expect(isSkillInvocationMessage(skillRow)).toBe(true);
     expect(isSystemMessage(skillRow)).toBe(false);
-    expect(isSystemBoundaryMessage(skillRow)).toBe(false);
+    expect(systemBoundarySubtype(skillRow)).toBeUndefined();
     expect(isPromptMessage(skillRow)).toBe(false);
   });
 

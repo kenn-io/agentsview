@@ -306,6 +306,14 @@ func (reader *UsageCacheReader) GetDailyUsage(ctx context.Context, filter UsageF
 	return result, reader.deferred(filter, err)
 }
 
+func (reader *UsageCacheReader) GetHourlyUsage(ctx context.Context, filter UsageFilter) (HourlyUsageResult, error) {
+	if reader.DeferRead(filter) {
+		return HourlyUsageResult{}, ErrUsageCacheWarming
+	}
+	result, err := reader.engine.getHourlyUsageUncached(reader.readContext(ctx), filter)
+	return result, reader.deferred(filter, err)
+}
+
 func (reader *UsageCacheReader) GetTopSessionsByCost(ctx context.Context, filter UsageFilter, limit int) ([]TopSessionEntry, error) {
 	if reader.DeferRead(filter) {
 		return nil, ErrUsageCacheWarming
@@ -474,9 +482,9 @@ func (reader *UsageCacheReader) flushWarmRequests(parent context.Context) {
 	}
 	for timezone, stamp := range requests {
 		writeErr := err
-		if writeErr == nil {
+		if writeErr == nil && cache != nil {
 			identity := usageTimezoneIdentityFor((UsageFilter{Timezone: timezone}).Location(), nil)
-			writeErr = insertUsageTimezone(ctx, cache.db, identity, stamp) //nolint:nilaway // Successful acquisition returns a cache.
+			writeErr = insertUsageTimezone(ctx, cache.writeDB(), identity, stamp)
 			if writeErr == nil {
 				writeErr = cache.recordUsageTimezoneRequestAt(ctx, identity, stamp)
 			}
@@ -776,7 +784,7 @@ func (c *usageFillCoordinator) replaceExternalAccounts(ctx context.Context, targ
 	if err := spoolTx.Commit(); err != nil {
 		return err
 	}
-	tx, err := c.cache.db.Conn(ctx)
+	tx, err := c.cache.writeDB().Conn(ctx)
 	if err != nil {
 		return err
 	}

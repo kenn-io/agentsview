@@ -550,25 +550,21 @@ func (db *DB) readChangeStreamSessionsTx(
 		return sessions, usage, nil
 	}
 
-	snapshots, err := db.listSessionProjectIdentitySnapshotsFrom(ctx, tx, live)
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return nil, nil, err
 	}
-	salt, err := sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt")
+	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
+	refs, err := loadExportProjectReferences(ctx, tx, live, scope, memo)
 	if err != nil {
 		return nil, nil, err
 	}
-	salt, err = validateArchiveSalt(salt)
-	if err != nil {
-		return nil, nil, err
-	}
-	scope := export.IdentityScope{ArchiveID: heads.archiveID, ArchiveSalt: salt}
 	for _, id := range live {
-		obs, ok := snapshots[id]
+		ref, ok := refs[id]
 		if !ok {
-			obs = observations[id]
+			ref = resolveExportProjectRef(observations[id], scope, memo)
 		}
-		sessions[index[id]].Project = new(export.ResolveProjectReferenceFromObservation(obs, scope))
+		sessions[index[id]].Project = &ref
 	}
 
 	var misses []string

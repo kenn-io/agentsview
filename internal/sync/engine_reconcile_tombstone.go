@@ -62,7 +62,8 @@ func (e *Engine) tombstoneMissingWatchSourcesLocked(
 			})
 		}
 	}
-	return e.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
+	deleted, _, err := e.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
+	return deleted, err
 }
 
 func deduplicateStoredSourceHintScopes(
@@ -117,13 +118,15 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 	ctx context.Context,
 	scopes []reconciliationProviderScope,
 	spool reconciliationSpoolStore,
-) (deleted int, retErr error) {
+) (deleted int, withheldRoots []string, retErr error) {
 	if e.pathRewriter != nil {
 		// Remote imports rewrite extraction paths to canonical stored paths in
 		// one direction only. Without a stored-to-local inverse, stat and
 		// provider lookup cannot authoritatively prove source loss.
-		return 0, nil
+		return 0, nil, nil
 	}
+	state := handoffPassFrom(ctx)
+
 	var agents []parser.AgentType
 	scopesByAgent := make(map[parser.AgentType][]reconciliationProviderScope)
 	for _, scope := range scopes {
@@ -136,18 +139,24 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 	// machines the archive holds, which is independent of its session count.
 	archiveMachines, err := e.db.GetMachines(ctx, false, false)
 	if err != nil {
-		return 0, fmt.Errorf("list archive machines for watch reconciliation: %w", err)
+		return 0, nil, fmt.Errorf("list archive machines for watch reconciliation: %w", err)
 	}
 	for _, agent := range agents {
 		agentScopes := scopesByAgent[agent]
+		providerWithheld := false
 		var provider parser.Provider
 		var replacementIndex reconciliationSpoolStore
-		ownsReplacementIndex := false
+		var ownedReplacementIndex reconciliationSpoolStore
+		defer func() {
+			if ownedReplacementIndex != nil {
+				retErr = errors.Join(retErr, ownedReplacementIndex.CloseAndRemove(ctx))
+			}
+		}()
 		hasNonAuthoritativeScopes := false
 		if spool != nil {
 			hasNonAuthoritativeScopes, err = spool.HasNonAuthoritativeScopes(ctx, agent)
 			if err != nil {
-				return deleted, fmt.Errorf(
+				return deleted, withheldRoots, fmt.Errorf(
 					"query %s non-authoritative reconciliation scopes: %w", agent, err,
 				)
 			}
@@ -166,6 +175,21 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 			continue
 		}
 		for _, scope := range agentScopes {
+			withhold := func() {
+				if !providerWithheld {
+					for _, agentScope := range agentScopes {
+						withheldRoots = append(withheldRoots, agentScope.roots...)
+					}
+					providerWithheld = true
+				}
+			}
+			withholdIfYielded := func() bool {
+				if spool == nil || state == nil || !state.yielded.Load() {
+					return false
+				}
+				withhold()
+				return true
+			}
 			ownershipScopes := storedSourceDBHintScopes(scope.proofScopes)
 			if len(ownershipScopes) == 0 {
 				continue
@@ -192,16 +216,19 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 				for queryIndex < len(ownershipMachines) {
 					ownershipMachine := ownershipMachines[queryIndex]
 					if err := ctx.Err(); err != nil {
-						return deleted, err
+						return deleted, withheldRoots, err
 					}
 					page, err := e.db.ListActiveSessionSourceOwnershipScopesPage(
 						ctx, ownershipMachine, agentStr,
 						ownershipScopes, cursor,
 					)
 					if err != nil {
-						return deleted, fmt.Errorf(
+						return deleted, withheldRoots, fmt.Errorf(
 							"list %s watch source ownership: %w", agent, err,
 						)
+					}
+					if state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0 && e.handoffLive(ctx) {
+						replacementIndex = nil
 					}
 					if len(page) == 0 {
 						queryIndex++
@@ -215,7 +242,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 								ctx, spool, provider, scope, ownership,
 							)
 							if err != nil {
-								return deleted, fmt.Errorf(
+								return deleted, withheldRoots, fmt.Errorf(
 									"query %s non-authoritative source %q: %w",
 									agent, ownership.FilePath, err,
 								)
@@ -264,9 +291,12 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 									),
 							)
 							if checkErr != nil {
-								return deleted, checkErr
+								return deleted, withheldRoots, checkErr
 							}
 							if !gone {
+								continue
+							}
+							if withholdIfYielded() {
 								continue
 							}
 							if !allProviderRootsCovered {
@@ -278,7 +308,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 									ctx, provider, ownership.ID, ownership.FilePath,
 								)
 								if err != nil {
-									return deleted, err
+									return deleted, withheldRoots, err
 								}
 								if relocated {
 									continue
@@ -292,7 +322,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 								ownership.ID, ownership.FilePath,
 							)
 							if err != nil {
-								return deleted, fmt.Errorf(
+								return deleted, withheldRoots, fmt.Errorf(
 									"tombstone %s session %s after watch reconciliation: %w",
 									agent, ownership.ID, err,
 								)
@@ -309,13 +339,16 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						// UUID can exist as both a live dated copy and a flat
 						// archived copy sharing one discovery identity. Both resolve
 						// through a bounded per-source index lookup: the streamed
-						// pass's spool when it covers every configured root, else a
-						// lazily built disk-backed index (at most one per pass).
+						// pass's spool when it covers every configured root, or
+						// a fresh disk-backed index when there is no spool.
 						replacementIdentity := reconciliationReplacementIdentity(
 							agent, ownership.FilePath,
 						)
 						if replacementIdentity != "" && provider != nil {
 							if replacementIndex == nil {
+								if withholdIfYielded() {
+									continue
+								}
 								if spool != nil {
 									if !allProviderRootsCovered {
 										// A scoped pass cannot prove that a same-identity
@@ -332,7 +365,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 										ctx, provider, e.sources().agentDirs[agent],
 									)
 									if err != nil {
-										return deleted, fmt.Errorf(
+										return deleted, withheldRoots, fmt.Errorf(
 											"index %s reconciliation replacements: %w", agent, err,
 										)
 									}
@@ -340,21 +373,14 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 										reconciliationRuntimeMetricsFor(ctx).
 											codexReplacementIndexBuild()
 									}
-									ownsReplacementIndex = true
-									defer func() {
-										if ownsReplacementIndex {
-											retErr = errors.Join(
-												retErr, replacementIndex.CloseAndRemove(ctx),
-											)
-										}
-									}()
+									ownedReplacementIndex = replacementIndex
 								}
 							}
 							replacement, found, lookupErr := replacementIndex.Candidate(
 								ctx, agent, replacementIdentity,
 							)
 							if lookupErr != nil {
-								return deleted, fmt.Errorf(
+								return deleted, withheldRoots, fmt.Errorf(
 									"lookup %s reconciliation replacement: %w", agent, lookupErr,
 								)
 							}
@@ -397,7 +423,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 										canonicalReconciliationSourceIdentity(ownership.FilePath),
 									)
 									if lookupErr != nil {
-										return deleted, fmt.Errorf(
+										return deleted, withheldRoots, fmt.Errorf(
 											"lookup %s persistent member %s: %w",
 											agent, ownership.FilePath, lookupErr,
 										)
@@ -415,13 +441,16 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 											canonicalReconciliationSourceIdentity(physicalPath),
 										)
 										if lookupErr != nil {
-											return deleted, fmt.Errorf(
+											return deleted, withheldRoots, fmt.Errorf(
 												"lookup %s persistent container %s: %w",
 												agent, physicalPath, lookupErr,
 											)
 										}
 									}
 									if present {
+										continue
+									}
+									if withholdIfYielded() {
 										continue
 									}
 									persistentMemberContainerExists = true
@@ -432,7 +461,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 								ctx, statPath, "",
 							)
 							if err != nil {
-								return deleted, fmt.Errorf(
+								return deleted, withheldRoots, fmt.Errorf(
 									"validate %s source %s during watch reconciliation: %w",
 									agent, statPath, err,
 								)
@@ -469,12 +498,15 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 									identity,
 								)
 								if lookupErr != nil {
-									return deleted, fmt.Errorf(
+									return deleted, withheldRoots, fmt.Errorf(
 										"lookup %s virtual member %s: %w",
 										agent, ownership.FilePath, lookupErr,
 									)
 								}
 								if present {
+									continue
+								}
+								if withholdIfYielded() {
 									continue
 								}
 							}
@@ -502,7 +534,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 									ctx, provider, ownership.ID, ownership.FilePath,
 								)
 								if err != nil {
-									return deleted, err
+									return deleted, withheldRoots, err
 								}
 								if relocated {
 									continue
@@ -514,7 +546,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 							ownership.ID, ownership.FilePath,
 						)
 						if err != nil {
-							return deleted, fmt.Errorf(
+							return deleted, withheldRoots, fmt.Errorf(
 								"tombstone %s session %s after watch reconciliation: %w",
 								agent, ownership.ID, err,
 							)
@@ -532,7 +564,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 			}
 		}
 	}
-	return deleted, nil
+	return deleted, withheldRoots, nil
 }
 
 // canonicalProviderStatHashAgent maps an AgentType key to the canonical

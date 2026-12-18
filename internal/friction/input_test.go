@@ -1,6 +1,7 @@
 package friction
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,17 @@ import (
 )
 
 var inputTestStart = time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC)
+
+func TestBuildSessionInputUserImages(t *testing.T) {
+	t.Parallel()
+	image := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
+	in := BuildSessionInput("s1", Dims{}, false, []RawMessage{
+		{Ordinal: 1, Role: "user", Content: image + "\nPlease fix this"},
+		{Ordinal: 2, Role: "user", Content: image},
+	}, nil, BuildOptions{})
+	assert.Equal(t, []Message{{Ordinal: 1, Role: "user", Text: "Please fix this"}, {Ordinal: 2, Role: "user"}}, in.Messages)
+	assert.Equal(t, []int{1, 2}, in.Patterns.UserOrdinals)
+}
 
 func inputAt(minutes int) time.Time { return inputTestStart.Add(time.Duration(minutes) * time.Minute) }
 
@@ -122,6 +134,38 @@ func messageOrdinals(msgs []Message) []int {
 		ordinals = append(ordinals, m.Ordinal)
 	}
 	return ordinals
+}
+
+func TestBuildSessionInputCodexPatchOutcome(t *testing.T) {
+	t.Parallel()
+	const custom = "custom_tool_call_output"
+	const failed = "Exit code: 1\nWall time: 0.03 seconds\nOutput:\nFailed to write file /workspace/sample.txt"
+	const succeeded = "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nM sample.txt"
+	for _, tt := range []struct {
+		name, agent, tool, source, status, text string
+		failed                                  bool
+	}{
+		{"native failure", "codex", "apply_patch", custom, "completed", failed, true},
+		{"verification failure", "codex", "apply_patch", custom, "completed", "apply_patch verification failed: Failed to find expected lines in /workspace/sample.txt:\nabsent", true},
+		{"success", "codex", "apply_patch", custom, "completed", succeeded, false},
+		{"explicit failure", "codex", "apply_patch", custom, "errored", "could not apply patch", true},
+		{"quoted diagnostic", "codex", "apply_patch", custom, "completed", "quoted output:\n" + failed, false},
+		{"header alone", "codex", "apply_patch", custom, "completed", "Exit code: 1", false},
+		{"different source", "codex", "apply_patch", "function_call_output", "completed", failed, false},
+		{"different tool", "codex", "other_tool", custom, "completed", failed, false},
+		{"different provider", "claude", "apply_patch", custom, "completed", failed, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			in := BuildSessionInput("s1", Dims{Agent: tt.agent}, false, nil, []RawToolCall{{
+				ToolName: tt.tool, Category: "Edit", EventStatus: tt.status,
+				LastEventSource: tt.source, LastEventContent: tt.text,
+			}}, BuildOptions{})
+			require.Len(t, in.Messages, 1)
+			assert.Equal(t, tt.text, in.Messages[0].Text)
+			assert.Equal(t, tt.failed, in.Messages[0].Failed)
+		})
+	}
 }
 
 func TestBuildSessionInputToolResults(t *testing.T) {

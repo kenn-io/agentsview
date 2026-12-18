@@ -12,6 +12,32 @@ import type { UsageSummaryResponse } from "../../api/generated/index";
 import { MetadataService, UsageService } from "../../api/generated/index";
 import UsagePage from "./UsagePage.svelte";
 
+vi.mock("../../virtual/createVirtualizer.svelte.js", () => ({
+  createVirtualizer: (
+    options: () => {
+      count: number;
+      estimateSize: (index: number) => number;
+      getItemKey?: (index: number) => string | number;
+    },
+  ) => ({
+    get instance() {
+      const opts = options();
+      const size = opts.estimateSize(0);
+      return {
+        getTotalSize: () => opts.count * size,
+        getVirtualItems: () =>
+          Array.from({ length: opts.count }, (_, index) => ({
+            index,
+            key: opts.getItemKey?.(index) ?? index,
+            start: index * size,
+            size,
+            end: (index + 1) * size,
+          })),
+      };
+    },
+  }),
+}));
+
 async function flushEffects() {
   await tick();
   await Promise.resolve();
@@ -37,6 +63,7 @@ function usageSummaryWithUnsupported(kind?: string): UsageSummaryResponse {
     projectTotals: [],
     modelTotals: [],
     agentTotals: [],
+    branchTotals: [],
     sessionCounts: {
       total: 0,
       byProject: {},
@@ -97,6 +124,7 @@ function tenModelUsageSummary(): UsageSummaryResponse {
         projectBreakdowns: [],
         agentBreakdowns: [],
         machineBreakdowns: [],
+        branchBreakdowns: [],
       },
     ],
     from: "2026-07-01",
@@ -128,6 +156,10 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
   usage.backToProjects();
   usage.selectedProjectKey = "";
+  usage.selectedGitBranch = "";
+  usage.focusedBranch = null;
+  usage.excludedProjects = "";
+  usage.excludedProjectKeys = "";
   usage.selectedModel = "";
   usage.attributionSummary = null;
   usage.summary = null;
@@ -157,6 +189,8 @@ afterEach(() => {
   sync.stats = null;
   settings.chartPalette = "agentsview";
   sessions.projects = [];
+  sessions.filters.includeOneShot = true;
+  sessions.filters.includeAutomated = false;
   yokedDates.setEnabled(false);
   localStorage.clear();
 });
@@ -257,7 +291,14 @@ describe("UsagePage refresh behavior", () => {
       deltaPct: 0,
     });
     router.route = "usage";
-    return vi.spyOn(UsageService, "getApiV1UsageSummary");
+    // The hidden-spend total-only read has its own tests; count the page reads.
+    const reads = vi.fn<typeof UsageService.getApiV1UsageSummary>();
+    vi.spyOn(UsageService, "getApiV1UsageSummary").mockImplementation((params, options) =>
+      params?.breakdowns === false
+        ? Promise.resolve(usageSummaryWithUnsupported())
+        : reads(params, options),
+    );
+    return reads;
   }
 
   async function mountLiveUsage() {
@@ -452,7 +493,9 @@ describe("UsagePage refresh behavior", () => {
       }
       await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
 
-      expect(requests.mock.calls.map(([params]) => params?.machine)).toEqual(["id-a"]);
+      // Leave out the total-only hidden-spend read; only page reads are counted.
+      const pageReads = requests.mock.calls.filter(([params]) => params?.breakdowns !== false);
+      expect(pageReads.map(([params]) => params?.machine)).toEqual(["id-a"]);
     } finally {
       if (component) await unmount(component);
       component = undefined;
@@ -989,7 +1032,7 @@ describe("UsagePage refresh behavior", () => {
     expect(document.body.textContent).toContain("Copilot sessions matched this range");
   });
 
-  it("shares full-universe model colors across Usage panels and palette changes", async () => {
+  it("shares model colors across Usage panels and repaints on theme and palette changes", async () => {
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     router.route = "usage";
@@ -1008,6 +1051,22 @@ describe("UsagePage refresh behavior", () => {
     const firstDot = () => document.querySelector<HTMLElement>(".list-dot");
     expect(firstMark()?.getAttribute("fill")).toBe("var(--accent-blue)");
     expect(firstDot()?.style.background).toBe("var(--accent-blue)");
+
+    const root = document.documentElement;
+    const previousName = root.getAttribute("data-kit-theme");
+    const previousColor = root.style.getPropertyValue("--accent-blue");
+    const previousPriority = root.style.getPropertyPriority("--accent-blue");
+    try {
+      root.style.setProperty("--accent-blue", "#3b82f6");
+      root.setAttribute("data-kit-theme", "quiet");
+      await flushEffects();
+      expect(firstMark()?.getAttribute("fill")).toBe("#4e85e0");
+    } finally {
+      if (previousColor) root.style.setProperty("--accent-blue", previousColor, previousPriority);
+      else root.style.removeProperty("--accent-blue");
+      if (previousName === null) root.removeAttribute("data-kit-theme");
+      else root.setAttribute("data-kit-theme", previousName);
+    }
 
     settings.chartPalette = "matplotlib";
     await tick();
@@ -1035,6 +1094,114 @@ describe("UsagePage refresh behavior", () => {
     await flushEffects();
 
     expect(loadAgents).toHaveBeenCalled();
+  });
+
+  it("searches branches with the active usage session filters", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    const searchBranches = vi
+      .spyOn(MetadataService, "getApiV1BranchNames")
+      .mockResolvedValue({ branches: [], has_more: false });
+    router.route = "usage";
+    router.params = {
+      include_one_shot: "false",
+      include_automated: "true",
+    };
+
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    document.querySelector<HTMLButtonElement>('button[title="Branch"]')?.click();
+
+    await vi.waitFor(() =>
+      expect(searchBranches).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include_one_shot: false,
+          include_automated: true,
+          scope: "all",
+        }),
+      ),
+    );
+  });
+
+  it("shows the focused project and branch on the branch chip", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    router.route = "usage";
+    router.params = {};
+
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    const trigger = document.querySelector<HTMLButtonElement>('button[title="Branch"]')!;
+
+    // A name matches the branch in every project, so it stands alone.
+    usage.selectedGitBranch = "main";
+    await flushEffects();
+    expect(trigger.textContent?.trim()).toBe("main");
+
+    usage.focusedBranch = {
+      token: "pl1:sha256:alpha\u001fmain",
+      projectKey: "pl1:sha256:alpha",
+      label: "alpha/main",
+    };
+    await flushEffects();
+    expect(trigger.textContent?.trim()).toBe("alpha/main");
+  });
+
+  it("sends the page's project scope to the branch search", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(usage, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    const searchBranches = vi
+      .spyOn(MetadataService, "getApiV1BranchNames")
+      .mockResolvedValue({ branches: [], has_more: false });
+    router.route = "usage";
+    router.params = { exclude_project: "gamma" };
+
+    component = mount(UsagePage, { target: document.body });
+    await flushEffects();
+    usage.excludedProjectKeys = "pl1:sha256:beta";
+    sessions.filters.hideUnknownProject = true;
+    await flushEffects();
+    document.querySelector<HTMLButtonElement>('button[title="Branch"]')?.click();
+
+    await vi.waitFor(() =>
+      expect(searchBranches).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          exclude_projects: ["gamma", "unknown"],
+          exclude_project_key: "pl1:sha256:beta",
+        }),
+      ),
+    );
+
+    // Changing the scope while the picker is open searches again.
+    const searches = searchBranches.mock.calls.length;
+    usage.excludedProjectKeys = "";
+    await vi.waitFor(() => expect(searchBranches.mock.calls.length).toBeGreaterThan(searches));
+    expect(searchBranches.mock.lastCall?.[0]?.exclude_project_key).toBeUndefined();
+    sessions.filters.hideUnknownProject = false;
   });
 
   it("keeps billing-only agents available after filtering and deselects them", async () => {

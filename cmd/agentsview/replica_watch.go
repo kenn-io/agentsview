@@ -29,6 +29,7 @@ type replicaPusher struct {
 	displayName string
 	session     archivepush.ReplicaSession
 	vectors     vectorReconcile
+	onProgress  func(storage.PushProgress)
 }
 
 // push copies the archive to the replica. Local sync runs separately, so the
@@ -51,7 +52,7 @@ func (p *replicaPusher) push(
 				}
 				return nil
 			}
-			res, err := p.session.Push(ctx, opts, nil)
+			res, err := p.session.Push(ctx, opts, p.onProgress)
 			if err == nil {
 				return res, nil
 			}

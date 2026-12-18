@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // HeuristicMessage is the message subset needed by deterministic
@@ -237,13 +239,14 @@ func userPrompts(msgs []HeuristicMessage) []promptInfo {
 		if m.Role != "user" {
 			continue
 		}
-		normalized := normalizePrompt(m.Content)
+		text, _ := parser.SplitUserImageLines(m.Content)
+		normalized := normalizePrompt(text)
 		if normalized == "" {
 			continue
 		}
 		firstAfterAssistant := !userSinceLastAssistant
 		prompts = append(prompts, promptInfo{
-			Content:                     m.Content,
+			Content:                     text,
 			Normalized:                  normalized,
 			Tokens:                      promptTokens(normalized),
 			Index:                       len(prompts),

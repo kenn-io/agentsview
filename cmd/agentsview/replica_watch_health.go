@@ -20,6 +20,10 @@ import (
 // replicaWatchErrorLimit bounds the push error kept in the health record.
 const replicaWatchErrorLimit = 500
 
+// replicaWatchProgressWriteInterval throttles health-file rewrites while a
+// long push streams progress updates.
+const replicaWatchProgressWriteInterval = 2 * time.Second
+
 // replicaWatchRecord is what a replica watcher last did, persisted so
 // `<backend> status --max-stale` can tell a stalled watcher from a working
 // one. It records the outcome of each push the watcher ran instead of
@@ -37,7 +41,13 @@ type replicaWatchRecord struct {
 	IntervalSeconds int64 `json:"interval_seconds"`
 	// PushStartedAt is set while a push runs and cleared when it finishes.
 	PushStartedAt time.Time `json:"push_started_at,omitzero"`
-	LastSuccessAt time.Time `json:"last_success_at,omitzero"`
+	// LastProgressAt records when the active push last reported progress.
+	// Cleared when the push finishes.
+	LastProgressAt time.Time `json:"last_progress_at,omitzero"`
+	PushPhase      string    `json:"push_phase,omitempty"`
+	SessionsDone   int       `json:"sessions_done,omitempty"`
+	SessionsTotal  int       `json:"sessions_total,omitempty"`
+	LastSuccessAt  time.Time `json:"last_success_at,omitzero"`
 	// FailingSince is the first failure after the last success. It is zero
 	// while pushes succeed.
 	FailingSince  time.Time `json:"failing_since,omitzero"`
@@ -48,10 +58,11 @@ type replicaWatchRecord struct {
 // replicaWatchHealth writes the health record for the watcher that holds the
 // backend's watch lock. A nil *replicaWatchHealth records nothing.
 type replicaWatchHealth struct {
-	path string
-	now  func() time.Time
-	mu   sync.Mutex
-	rec  replicaWatchRecord
+	path      string
+	now       func() time.Time
+	mu        sync.Mutex
+	rec       replicaWatchRecord
+	lastWrite time.Time
 }
 
 func replicaWatchHealthPath(dataDir, backend string) string {
@@ -95,6 +106,10 @@ func newReplicaWatchHealth(
 		h.rec = prev
 		if started := prev.PushStartedAt; !started.IsZero() {
 			h.rec.PushStartedAt = time.Time{}
+			h.rec.LastProgressAt = time.Time{}
+			h.rec.PushPhase = ""
+			h.rec.SessionsDone = 0
+			h.rec.SessionsTotal = 0
 			if h.rec.FailingSince.IsZero() {
 				h.rec.FailingSince = started
 			}
@@ -117,7 +132,45 @@ func (h *replicaWatchHealth) start() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.rec.PushStartedAt = h.now().UTC()
+	h.rec.LastProgressAt = time.Time{}
+	h.rec.PushPhase = ""
+	h.rec.SessionsDone = 0
+	h.rec.SessionsTotal = 0
+	h.lastWrite = time.Time{}
 	h.writeLocked()
+}
+
+func (h *replicaWatchHealth) progress(p storage.PushProgress) {
+	if h == nil {
+		return
+	}
+	switch p.Phase {
+	case storage.PushPhaseWaiting, storage.PushPhaseRebuilt, storage.PushPhaseWaitingForSync:
+		return
+	}
+	done, total := p.SessionsDone, p.SessionsTotal
+	phase := p.Phase
+	if phase == "vectors" {
+		done, total = p.VectorSessionsDone, p.VectorSessionsTotal
+	}
+	if phase == "" && done == 0 && total == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.rec.PushStartedAt.IsZero() {
+		return
+	}
+	now := h.now().UTC()
+	phaseChanged := h.rec.LastProgressAt.IsZero() || h.rec.PushPhase != phase
+	h.rec.LastProgressAt = now
+	h.rec.PushPhase = phase
+	h.rec.SessionsDone = done
+	h.rec.SessionsTotal = total
+	if phaseChanged || now.Sub(h.lastWrite) >= replicaWatchProgressWriteInterval {
+		h.lastWrite = now
+		h.writeLocked()
+	}
 }
 
 func (h *replicaWatchHealth) finish(err error) {
@@ -128,6 +181,11 @@ func (h *replicaWatchHealth) finish(err error) {
 	defer h.mu.Unlock()
 	now := h.now().UTC()
 	h.rec.PushStartedAt = time.Time{}
+	h.rec.LastProgressAt = time.Time{}
+	h.rec.PushPhase = ""
+	h.rec.SessionsDone = 0
+	h.rec.SessionsTotal = 0
+	h.lastWrite = time.Time{}
 	if err == nil {
 		h.rec.LastSuccessAt = now
 		h.rec.FailingSince = time.Time{}
@@ -175,11 +233,23 @@ func loadReplicaWatchRecord(path string) (replicaWatchRecord, error) {
 // watcher, or one whose pushes wait on a local sync that never finishes,
 // does not.
 func replicaWatchStall(rec replicaWatchRecord, now time.Time, limit time.Duration) string {
-	if !rec.PushStartedAt.IsZero() && now.Sub(rec.PushStartedAt) > limit {
-		return fmt.Sprintf(
-			"the push that started %s has not finished; it is stuck or the watcher stopped mid-push",
-			agoText(rec.PushStartedAt, now),
-		)
+	if !rec.PushStartedAt.IsZero() {
+		if !rec.LastProgressAt.IsZero() {
+			if now.Sub(rec.LastProgressAt) > limit {
+				return fmt.Sprintf(
+					"the push that started %s has not made progress since %s; it is stuck or the watcher stopped mid-push",
+					agoText(rec.PushStartedAt, now), agoText(rec.LastProgressAt, now),
+				)
+			}
+			// Actively making progress; do not alarm on a prior failure streak.
+			return ""
+		}
+		if now.Sub(rec.PushStartedAt) > limit {
+			return fmt.Sprintf(
+				"the push that started %s has not finished; it is stuck or the watcher stopped mid-push",
+				agoText(rec.PushStartedAt, now),
+			)
+		}
 	}
 	if !rec.FailingSince.IsZero() && now.Sub(rec.FailingSince) > limit {
 		return fmt.Sprintf(
@@ -214,17 +284,48 @@ func replicaWatchRows(rec replicaWatchRecord, now time.Time) []storage.StatusRow
 	}
 	rows := []storage.StatusRow{{Label: "Watcher last success:", Value: success}}
 	if !rec.PushStartedAt.IsZero() {
+		running := "since " + agoText(rec.PushStartedAt, now)
+		if summary := replicaWatchProgressSummary(rec); summary != "" {
+			running += " (" + summary + ")"
+		}
 		rows = append(rows, storage.StatusRow{
-			Label: "Watcher push running:", Value: "since " + agoText(rec.PushStartedAt, now),
+			Label: "Watcher push running:", Value: running,
 		})
 	}
 	if !rec.FailingSince.IsZero() {
-		rows = append(rows,
-			storage.StatusRow{Label: "Watcher failing since:", Value: agoText(rec.FailingSince, now)},
-			storage.StatusRow{Label: "Watcher last error:", Value: rec.LastError},
-		)
+		if !rec.PushStartedAt.IsZero() && !rec.LastProgressAt.IsZero() {
+			if rec.LastError != "" {
+				rows = append(rows, storage.StatusRow{
+					Label: "Watcher previous error:", Value: rec.LastError,
+				})
+			}
+		} else {
+			rows = append(rows,
+				storage.StatusRow{Label: "Watcher failing since:", Value: agoText(rec.FailingSince, now)},
+				storage.StatusRow{Label: "Watcher last error:", Value: rec.LastError},
+			)
+		}
 	}
 	return rows
+}
+
+func replicaWatchProgressSummary(rec replicaWatchRecord) string {
+	if rec.LastProgressAt.IsZero() {
+		return ""
+	}
+	label := "pushing"
+	switch rec.PushPhase {
+	case "preparing":
+		label = "preparing"
+	case "backfilling":
+		label = "backfilling"
+	case "vectors":
+		label = "pushing vectors"
+	}
+	if rec.SessionsTotal > 0 {
+		return fmt.Sprintf("%s %d/%d sessions", label, rec.SessionsDone, rec.SessionsTotal)
+	}
+	return label
 }
 
 // agoText renders t with its age, for example

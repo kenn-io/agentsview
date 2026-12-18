@@ -195,12 +195,15 @@ func fixtureMessage(
 	}
 }
 
-// newTestSync runs EnsureSchema so tests can push immediately.
+// newTestSync runs EnsureSchema so tests can push immediately. Its pushes
+// refresh prepared usage whenever too many rows are behind, however recent
+// the last refresh; tests of the spacing set preparedUsageSpacing.
 func newTestSync(t *testing.T, local *db.DB, target Target, opts storage.PusherOptions) *Sync {
 	t.Helper()
 	ctx := t.Context()
 	s, err := New(ctx, target, local, fixtureMachine, opts)
 	require.NoError(t, err)
+	s.preparedUsageSpacing = 0
 	require.NoError(t, s.EnsureSchema(ctx))
 	t.Cleanup(func() { s.Close() })
 	return s

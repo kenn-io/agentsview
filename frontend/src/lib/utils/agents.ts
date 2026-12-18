@@ -124,6 +124,11 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   { name: "codebuff", color: "var(--accent-amber)", label: "Codebuff" },
   { name: "freebuff", color: "var(--accent-sky)", label: "Freebuff" },
   {
+    name: "freebuff-desktop",
+    color: "var(--accent-pink)",
+    label: "Freebuff Desktop",
+  },
+  {
     name: "crush",
     color: "var(--accent-coral)",
     label: "Charm Crush",

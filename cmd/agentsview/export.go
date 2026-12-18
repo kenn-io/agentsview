@@ -1,14 +1,20 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -35,6 +41,7 @@ func (f *exportSessionsFormat) Set(v string) error {
 func (*exportSessionsFormat) Type() string { return "json|ndjson" }
 
 type exportSessionsConfig struct {
+	StartFolderFilter  []string
 	Project            string
 	ExcludeProject     string
 	Machine            string
@@ -62,6 +69,8 @@ type exportSessionsConfig struct {
 	All                bool
 	StartFolders       bool
 	Locality           bool
+	Fields             string
+	fieldList          []string
 	Wait               bool
 	MinToolFailuresSet bool
 }
@@ -115,6 +124,11 @@ func newExportCommandWithDeps(deps exportReportingDeps) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmd.Help()
 		},
+	}
+	cmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		if cmd.Name() != "export" {
+			noticeLocalArchive(cmd)
+		}
 	}
 	cmd.AddCommand(newExportSessionsCommand())
 	cmd.AddCommand(newExportConversationsCommand())
@@ -171,9 +185,7 @@ func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, er
 	if appCfg.HostedRawMode() || !db.IsSchemaUpgradeRequired(err) {
 		return nil, fmt.Errorf("open local archive: %w", err)
 	}
-	if upgradeErr := db.UpgradeExportSchemaInPlace(ctx,
-		appCfg.DBPath, err,
-	); upgradeErr != nil {
+	if upgradeErr := upgradeExportSchemaOwned(ctx, appCfg, err); upgradeErr != nil {
 		return nil, fmt.Errorf(
 			"upgrade local archive schema for export: %w\n\n%w", upgradeErr, err)
 	}
@@ -182,6 +194,21 @@ func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, er
 		return nil, fmt.Errorf("reopen upgraded local archive: %w", err)
 	}
 	return database, nil
+}
+
+func upgradeExportSchemaOwned(ctx context.Context, cfg config.Config, cause error) (retErr error) {
+	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
+		return err
+	}
+	lock, err := acquireWriteOwnerLock(ctx, writeLockDataDir(cfg))
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, lock.Close()) }()
+	if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+		return fmt.Errorf("recovering interrupted archive compaction: %w", err)
+	}
+	return db.UpgradeExportSchemaInPlace(ctx, cfg.DBPath, cause)
 }
 
 func newExportSessionsCommand() *cobra.Command {
@@ -205,7 +232,23 @@ func newExportSessionsCommand() *cobra.Command {
 				}
 				cfg.Format = exportSessionsFormat("json")
 			}
-			return runExportSessions(cmd, cfg)
+			if err := runExportSessions(cmd, cfg); err != nil {
+				return err
+			}
+			// Warn after success so stdout stays one document and a failure's
+			// diagnostic stays the only stderr output.
+			for _, opt := range []struct{ flag, field string }{
+				{"start-folders", "start_folder"}, {"include-locality", "locality"},
+			} {
+				if cmd.Flags().Changed(opt.flag) {
+					if _, err := fmt.Fprintf(cmd.ErrOrStderr(),
+						"warning: '--%s' is deprecated; add %s to --fields instead\n", opt.flag, opt.field,
+					); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		},
 	}
 	profile = bindExportProfile(cmd)
@@ -213,6 +256,8 @@ func newExportSessionsCommand() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVar(&cfg.Project, "project", "",
 		"Filter by project name")
+	flags.StringArrayVar(&cfg.StartFolderFilter, "start-folder", nil,
+		"Filter local root sessions by exact starting folder (repeatable); --include-children also includes their children")
 	flags.StringVar(&cfg.ExcludeProject, "exclude-project", "",
 		"Exclude sessions from the given project")
 	flags.StringVar(&cfg.Machine, "machine", "",
@@ -262,8 +307,11 @@ func newExportSessionsCommand() *cobra.Command {
 		"Emit JSON output (alias for --format json)")
 	flags.BoolVar(&cfg.Wait, "wait", false, "Wait for project identification")
 	flags.BoolVar(&cfg.StartFolders, "start-folders", false,
-		"Include local Claude Code and Codex starting folders")
-	flags.BoolVar(&cfg.Locality, "include-locality", false, "Include each session's locality")
+		"Deprecated: add start_folder to --fields. Include local Claude Code and Codex starting folders")
+	flags.BoolVar(&cfg.Locality, "include-locality", false,
+		"Deprecated: add locality to --fields. Include each session's locality")
+	flags.StringVar(&cfg.Fields, "fields", "",
+		"Comma-separated session fields to write, such as id,start_folder,last_activity_at (default excludes start_folder, project_root, locality)")
 	flags.BoolVar(&cfg.All, "all", false,
 		"Export every page as one output stream")
 	return cmd
@@ -298,6 +346,22 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	if slices.Contains(cfg.StartFolderFilter, "") {
+		return errors.New("--start-folder cannot be empty")
+	}
+	if cmd.Flags().Changed("fields") {
+		for _, opt := range []struct{ flag, field string }{
+			{"start-folders", "start_folder"}, {"include-locality", "locality"},
+		} {
+			if cmd.Flags().Changed(opt.flag) {
+				return fmt.Errorf("--fields cannot be combined with --%s; list %s in --fields instead", opt.flag, opt.field)
+			}
+		}
+		var err error
+		if cfg.fieldList, err = db.ParseSessionExportFields(cfg.Fields); err != nil {
+			return err
+		}
+	}
 	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
 		return errors.New("--all cannot be combined with --schema-version 8")
 	}
@@ -322,9 +386,13 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	defer func() { _ = database.Close() }()
 
 	ctx := cmd.Context()
-	backfill, err := database.ProjectIdentityBackfillStatus(ctx)
-	if err != nil {
-		return fmt.Errorf("checking project identity evidence: %w", err)
+	// Both project fields use the stored project identity evidence.
+	needsProjects := cfg.fieldList == nil || slices.Contains(cfg.fieldList, "project") || slices.Contains(cfg.fieldList, "project_root")
+	backfill := db.BackgroundMigrationStatus{State: "not_needed"}
+	if needsProjects {
+		if backfill, err = database.ProjectIdentityBackfillStatus(ctx); err != nil {
+			return fmt.Errorf("checking project identity evidence: %w", err)
+		}
 	}
 	if backfill.State != "not_needed" && backfill.State != "completed" {
 		archiveOnly, err := database.IsArchiveOnly(ctx)
@@ -359,9 +427,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		database = reopened
 	}
 	database.SetReportingMachine(appCfg.LocalSessionMachine())
-	if err := ensureExportSessionsPricing(ctx, database, appCfg); err != nil {
-		return err
-	}
+	applyEmptyCatalogPricing(database, appCfg.CustomModelPricing)
 	databaseID, err := database.GetDatabaseID(ctx)
 	if err != nil {
 		if errors.Is(err, db.ErrDatabaseIDMissing) {
@@ -380,28 +446,249 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		return err
 	}
 
-	output := buildExportSessionsOutput(pages)
-	enc := jsontext.NewEncoder(cmd.OutOrStdout())
-	if cfg.Format == "ndjson" {
-		if err := json.MarshalEncode(enc, exportSessionsMetaOutput{
-			Type:          "meta",
-			SchemaVersion: output.SchemaVersion,
-			ArchiveID:     output.ArchiveID,
-			DatabaseID:    output.DatabaseID,
-			Cursor:        output.Cursor,
-			Pricing:       output.Pricing,
-			Projects:      output.Projects,
-		}); err != nil {
+	bw := bufio.NewWriterSize(cmd.OutOrStdout(), 256*1024)
+	enc := jsontext.NewEncoder(bw)
+	if cfg.fieldList != nil {
+		if err := writeExportSessionsFields(bw, enc, pages, cfg); err != nil {
 			return err
 		}
-		for _, row := range output.Sessions {
-			if err := json.MarshalEncode(enc, row); err != nil {
+		return bw.Flush()
+	}
+	if cfg.Format == "ndjson" {
+		if err := json.MarshalEncode(enc, buildExportSessionsMeta(pages)); err != nil {
+			return err
+		}
+		if err := writeExportSessionNDJSONPages(bw, enc, pages, encodeExportSessionRow); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}
+	output := buildExportSessionsOutput(pages)
+	if err := json.MarshalEncode(enc, output); err != nil {
+		return err
+	}
+	return bw.Flush()
+}
+
+const exportNDJSONBatchRows = 256
+
+// writeExportSessionNDJSONPages encodes session rows directly from pages using
+// a bounded parallel batch pipeline and buffer pool so large --all NDJSON
+// exports stay parallel without copying rows or holding the full output in RAM.
+func writeExportSessionNDJSONPages(
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult,
+	encodeRow exportSessionRowEncoder,
+) error {
+	return writeExportSessionNDJSONPagesWith(
+		bw, enc, pages, 1000, min(runtime.GOMAXPROCS(0), 8), exportNDJSONBatchRows, encodeRow,
+	)
+}
+
+type exportSessionRowEncoder func(*jsontext.Encoder, *db.SessionSummaryRow) error
+
+func encodeExportSessionRow(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
+	return json.MarshalEncode(enc, row)
+}
+
+// writeExportSessionsFields writes only the requested row fields. The pricing
+// and projects metadata describe model_usage and project, so they appear only
+// when those fields are requested.
+func writeExportSessionsFields(
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult, cfg exportSessionsConfig,
+) error {
+	meta, err := json.Marshal(buildExportSessionsMeta(pages))
+	if err != nil {
+		return err
+	}
+	keepMeta := func(name string) bool {
+		switch name {
+		case "pricing":
+			return slices.Contains(cfg.fieldList, "model_usage")
+		case "projects":
+			return slices.Contains(cfg.fieldList, "project")
+		case "type":
+			return cfg.Format == "ndjson"
+		}
+		return true
+	}
+	encodeRow := func(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
+		return db.EncodeSessionSummaryFields(enc, row, cfg.fieldList)
+	}
+	if cfg.Format == "ndjson" {
+		if err := writeJSONObjectMembers(enc, meta, keepMeta); err != nil {
+			return err
+		}
+		return writeExportSessionNDJSONPages(bw, enc, pages, encodeRow)
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := copyJSONObjectMembers(enc, meta, keepMeta); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String("sessions")); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err
+	}
+	for i := range pages {
+		for j := range pages[i].Rows {
+			if err := encodeRow(enc, &pages[i].Rows[j]); err != nil {
 				return err
+			}
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+// writeJSONObjectMembers writes object as a JSON object holding only the
+// members keep accepts.
+func writeJSONObjectMembers(enc *jsontext.Encoder, object []byte, keep func(string) bool) error {
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := copyJSONObjectMembers(enc, object, keep); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+// copyJSONObjectMembers copies the members of object that keep accepts into
+// the object enc is writing.
+func copyJSONObjectMembers(enc *jsontext.Encoder, object []byte, keep func(string) bool) error {
+	dec := jsontext.NewDecoder(bytes.NewReader(object))
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	for dec.PeekKind() != '}' {
+		token, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		// The token is only valid until the next read.
+		name := token.String()
+		if !keep(name) {
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+			continue
+		}
+		value, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		if err := enc.WriteToken(jsontext.String(name)); err != nil {
+			return err
+		}
+		if err := enc.WriteValue(value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeExportSessionNDJSONPagesWith(
+	bw *bufio.Writer,
+	enc *jsontext.Encoder,
+	pages []db.SessionExportResult,
+	parallelThreshold, workers, batchRows int,
+	encodeRow exportSessionRowEncoder,
+) error {
+	totalRows := 0
+	for i := range pages {
+		totalRows += len(pages[i].Rows)
+	}
+	if totalRows < parallelThreshold || workers <= 1 {
+		for i := range pages {
+			for j := range pages[i].Rows {
+				if err := encodeRow(enc, &pages[i].Rows[j]); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
 	}
-	return json.MarshalEncode(enc, output)
+
+	type encodedBatch struct {
+		buf *bytes.Buffer
+		err error
+	}
+	type batchJob struct {
+		rows []db.SessionSummaryRow
+		done chan encodedBatch
+	}
+
+	bufPool := sync.Pool{
+		New: func() any {
+			b := new(bytes.Buffer)
+			b.Grow(batchRows * 1400)
+			return b
+		},
+	}
+
+	inFlight := workers * 2
+	jobs := make(chan batchJob, inFlight)
+	ordered := make(chan chan encodedBatch, inFlight)
+
+	var workerWG sync.WaitGroup
+	for range workers {
+		workerWG.Go(func() {
+			for job := range jobs {
+				buf := bufPool.Get().(*bytes.Buffer)
+				buf.Reset()
+				batchEnc := jsontext.NewEncoder(buf)
+				var encodeErr error
+				for j := range job.rows {
+					if err := encodeRow(batchEnc, &job.rows[j]); err != nil {
+						encodeErr = err
+						break
+					}
+				}
+				job.done <- encodedBatch{buf: buf, err: encodeErr}
+			}
+		})
+	}
+
+	stop := make(chan struct{})
+	go func() {
+		defer close(ordered)
+		defer close(jobs)
+		for i := range pages {
+			rows := pages[i].Rows
+			for start := 0; start < len(rows); start += batchRows {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				end := min(start+batchRows, len(rows))
+				done := make(chan encodedBatch, 1)
+				ordered <- done
+				jobs <- batchJob{rows: rows[start:end], done: done}
+			}
+		}
+	}()
+
+	var writeErr error
+	for done := range ordered {
+		res := <-done
+		if writeErr == nil {
+			if res.err != nil {
+				writeErr = res.err
+				close(stop)
+			} else if _, err := bw.Write(res.buf.Bytes()); err != nil {
+				writeErr = err
+				close(stop)
+			}
+		}
+		bufPool.Put(res.buf)
+	}
+	workerWG.Wait()
+	return writeErr
 }
 
 func unknownExportBackfillState(state string) error {
@@ -515,28 +802,10 @@ func waitForExportBackfill(ctx context.Context, progress io.Writer, cfg *config.
 	}
 }
 
-// ensureExportSessionsPricing installs embedded fallback plus custom pricing
-// for archives whose model_pricing table was never seeded (fresh sync-only
-// archives, before serve or usage commands run). The read-only export cannot
-// seed the table, and the overlay would override newer fetched rows, so it is
-// gated on the table being empty.
-func ensureExportSessionsPricing(
-	ctx context.Context, database *db.DB, appCfg config.Config,
-) error {
-	seeded, err := database.HasModelPricingRows(ctx)
-	if err != nil {
-		return fmt.Errorf("checking export pricing: %w", err)
-	}
-	if seeded {
-		return nil
-	}
-	applyFallbackPricing(database, appCfg.CustomModelPricing)
-	return nil
-}
-
 func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 	for _, name := range []string{
 		"project",
+		"start-folder",
 		"exclude-project",
 		"machine",
 		"git-branch",
@@ -574,6 +843,7 @@ func collectExportSessionPages(
 		Filter:          exportSessionsFilter(cfg),
 		StartFolders:    cfg.StartFolders,
 		Locality:        cfg.Locality,
+		Fields:          cfg.fieldList,
 		Cursor:          cfg.Cursor,
 		UseCursorFilter: cfg.Cursor != "",
 		Limit:           cfg.Limit,
@@ -599,6 +869,7 @@ func collectExportSessionPages(
 
 func exportSessionsFilter(cfg exportSessionsConfig) db.SessionFilter {
 	filter := db.SessionFilter{
+		StartFolders:     cfg.StartFolderFilter,
 		Project:          cfg.Project,
 		ExcludeProject:   cfg.ExcludeProject,
 		Machine:          cfg.Machine,
@@ -638,77 +909,132 @@ func splitExportSessionsCSV(s string) []string {
 	return out
 }
 
-func buildExportSessionsOutput(
+func buildExportSessionsMeta(
 	pages []db.SessionExportResult,
-) exportSessionsOutput {
+) exportSessionsMetaOutput {
+	if len(pages) == 1 {
+		page := pages[0]
+		schemaVersion := export.SessionSummarySchemaVersion
+		if page.SchemaVersion != 0 {
+			schemaVersion = page.SchemaVersion
+		}
+		var pricing any = map[string]any{}
+		if page.Pricing != nil {
+			pricing = page.Pricing
+		}
+		projects := page.Projects
+		if projects == nil {
+			projects = map[string]export.ProjectMapEntry{}
+		}
+		return exportSessionsMetaOutput{
+			Type:          "meta",
+			SchemaVersion: schemaVersion,
+			ArchiveID:     page.ArchiveID,
+			DatabaseID:    page.DatabaseID,
+			Cursor:        exportSessionsOutputCursor{Next: page.NextCursor},
+			Pricing:       pricing,
+			Projects:      projects,
+		}
+	}
 	var pricing *export.PricingBlock
-	output := exportSessionsOutput{
+	meta := exportSessionsMetaOutput{
+		Type:          "meta",
 		SchemaVersion: export.SessionSummarySchemaVersion,
 		Cursor:        exportSessionsOutputCursor{},
 		Pricing:       map[string]any{},
 		Projects:      map[string]export.ProjectMapEntry{},
-		Sessions:      []db.SessionSummaryRow{},
 	}
 	for _, page := range pages {
-		output.ArchiveID = page.ArchiveID
-		output.DatabaseID = page.DatabaseID
-		if output.SchemaVersion == export.SessionSummarySchemaVersion &&
+		meta.ArchiveID = page.ArchiveID
+		meta.DatabaseID = page.DatabaseID
+		if meta.SchemaVersion == export.SessionSummarySchemaVersion &&
 			page.SchemaVersion != 0 {
-			output.SchemaVersion = page.SchemaVersion
+			meta.SchemaVersion = page.SchemaVersion
 		}
-		output.Sessions = append(output.Sessions, page.Rows...)
-		output.Cursor.Next = page.NextCursor
+		meta.Cursor.Next = page.NextCursor
 		if page.Pricing != nil {
-			pricing = mergeExportSessionsPricing(pricing, page.Pricing)
+			pricing = mergeExportSessionsPricingInPlace(pricing, page.Pricing)
 		}
 		if page.Projects != nil {
 			for key, next := range page.Projects {
-				if existing, ok := output.Projects[key]; ok {
-					output.Projects[key] = db.MergeSessionProjectCatalogEntry(
+				if existing, ok := meta.Projects[key]; ok {
+					meta.Projects[key] = db.MergeSessionProjectCatalogEntry(
 						existing, next,
 					)
 					continue
 				}
-				output.Projects[key] = next
+				meta.Projects[key] = next
 			}
 		}
 	}
 	if pricing != nil {
-		output.Pricing = pricing
+		meta.Pricing = pricing
 	}
-	return output
+	return meta
 }
 
-func mergeExportSessionsPricing(
-	base, next *export.PricingBlock,
+func buildExportSessionsOutput(
+	pages []db.SessionExportResult,
+) exportSessionsOutput {
+	meta := buildExportSessionsMeta(pages)
+	var sessions []db.SessionSummaryRow
+	if len(pages) == 1 {
+		sessions = pages[0].Rows
+		if sessions == nil {
+			sessions = []db.SessionSummaryRow{}
+		}
+	} else {
+		totalRows := 0
+		for i := range pages {
+			totalRows += len(pages[i].Rows)
+		}
+		sessions = make([]db.SessionSummaryRow, 0, totalRows)
+		for i := range pages {
+			sessions = append(sessions, pages[i].Rows...)
+		}
+	}
+	return exportSessionsOutput{
+		SchemaVersion: meta.SchemaVersion,
+		ArchiveID:     meta.ArchiveID,
+		DatabaseID:    meta.DatabaseID,
+		Cursor:        meta.Cursor,
+		Pricing:       meta.Pricing,
+		Projects:      meta.Projects,
+		Sessions:      sessions,
+	}
+}
+
+// mergeExportSessionsPricingInPlace merges next into dst without deep-cloning
+// dst on every page, avoiding quadratic work across multi-page --all exports.
+func mergeExportSessionsPricingInPlace(
+	dst, next *export.PricingBlock,
 ) *export.PricingBlock {
 	if next == nil {
-		return cloneExportSessionsPricing(base)
+		return dst
 	}
-	if base == nil {
+	if dst == nil {
 		return cloneExportSessionsPricing(next)
 	}
-
-	merged := cloneExportSessionsPricing(base)
-	if merged.Models == nil {
-		merged.Models = map[string]export.ModelPricingProvenance{}
+	baseSource := exportSessionsPricingMergeCostSource(dst)
+	if dst.Models == nil {
+		dst.Models = map[string]export.ModelPricingProvenance{}
 	}
 	for model, provenance := range next.Models {
-		if existing, ok := merged.Models[model]; ok {
-			provenance = mergeExportSessionsModelProvenance(
+		if existing, ok := dst.Models[model]; ok {
+			provenance = mergeExportSessionsModelProvenanceInPlace(
 				existing, provenance)
 		} else {
 			provenance = cloneExportSessionsModelProvenance(provenance)
 		}
-		merged.Models[model] = provenance
+		dst.Models[model] = provenance
 	}
-	merged.Fallback.Models = mergeExportSessionsStringSets(
-		merged.Fallback.Models, next.Fallback.Models)
-	merged.Fallback.Used = len(merged.Fallback.Models) > 0
-	merged.CostSource = mergeExportSessionsMergedCostSource(
-		exportSessionsPricingMergeCostSource(base),
+	dst.Fallback.Models = mergeExportSessionsStringSets(
+		dst.Fallback.Models, next.Fallback.Models)
+	dst.Fallback.Used = len(dst.Fallback.Models) > 0
+	dst.CostSource = mergeExportSessionsMergedCostSource(
+		baseSource,
 		exportSessionsPricingMergeCostSource(next))
-	return merged
+	return dst
 }
 
 func exportSessionsPricingMergeCostSource(
@@ -781,10 +1107,9 @@ type exportSessionsModelResolutionKey struct {
 	hasMatchedPattern bool
 }
 
-func mergeExportSessionsModelProvenance(
-	base, next export.ModelPricingProvenance,
+func mergeExportSessionsModelProvenanceInPlace(
+	merged, next export.ModelPricingProvenance,
 ) export.ModelPricingProvenance {
-	merged := cloneExportSessionsModelProvenance(base)
 	merged.CostSource = mergeExportSessionsCostSource(
 		merged.CostSource, next.CostSource)
 	positions := make(map[exportSessionsModelResolutionKey]int,
@@ -792,35 +1117,38 @@ func mergeExportSessionsModelProvenance(
 	for i, rate := range merged.Resolutions {
 		positions[exportSessionsModelRateKey(rate)] = i
 	}
+	added := false
 	for _, rate := range next.Resolutions {
 		key := exportSessionsModelRateKey(rate)
 		if i, ok := positions[key]; ok {
-			merged.Resolutions[i] = mergeExportSessionsModelRate(
+			merged.Resolutions[i] = mergeExportSessionsModelRateInPlace(
 				merged.Resolutions[i], rate)
 			continue
 		}
 		positions[key] = len(merged.Resolutions)
 		merged.Resolutions = append(merged.Resolutions,
 			cloneExportSessionsModelRate(rate))
+		added = true
 	}
-	sort.Slice(merged.Resolutions, func(i, j int) bool {
-		left := exportSessionsModelRateKey(merged.Resolutions[i])
-		right := exportSessionsModelRateKey(merged.Resolutions[j])
-		if left.pricedModel != right.pricedModel {
-			return left.pricedModel < right.pricedModel
-		}
-		if left.hasMatchedPattern != right.hasMatchedPattern {
-			return !left.hasMatchedPattern
-		}
-		return left.matchedPattern < right.matchedPattern
-	})
+	if added {
+		sort.Slice(merged.Resolutions, func(i, j int) bool {
+			left := exportSessionsModelRateKey(merged.Resolutions[i])
+			right := exportSessionsModelRateKey(merged.Resolutions[j])
+			if left.pricedModel != right.pricedModel {
+				return left.pricedModel < right.pricedModel
+			}
+			if left.hasMatchedPattern != right.hasMatchedPattern {
+				return !left.hasMatchedPattern
+			}
+			return left.matchedPattern < right.matchedPattern
+		})
+	}
 	return merged
 }
 
-func mergeExportSessionsModelRate(
-	base, next export.EffectiveModelRate,
+func mergeExportSessionsModelRateInPlace(
+	merged, next export.EffectiveModelRate,
 ) export.EffectiveModelRate {
-	merged := cloneExportSessionsModelRate(base)
 	if merged.MatchedPattern == nil && next.MatchedPattern != nil {
 		pattern := *next.MatchedPattern
 		merged.MatchedPattern = &pattern
@@ -905,19 +1233,10 @@ func mergeExportSessionsStringSets(a, b []string) []string {
 			set[value] = struct{}{}
 		}
 	}
-	return sortedStringSet(set)
-}
-
-func sortedStringSet(set map[string]struct{}) []string {
 	if len(set) == 0 {
 		return []string{}
 	}
-	values := make([]string, 0, len(set))
-	for value := range set {
-		values = append(values, value)
-	}
-	sort.Strings(values)
-	return values
+	return slices.Sorted(maps.Keys(set))
 }
 
 func isExportSessionsCursorReset(err error) bool {

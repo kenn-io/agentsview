@@ -203,14 +203,14 @@ func TestFilterMatrixTermination(t *testing.T) {
 	}
 }
 
-func TestFilterMatrixRecentEdits(t *testing.T) {
+func TestFilterMatrixRecentFileActivity(t *testing.T) {
 	normalize := func(sql string) string { return strings.Join(strings.Fields(sql), " ") }
 	for _, d := range filterMatrixDialects {
 		t.Run(d.name, func(t *testing.T) {
-			for _, raw := range []RecentEditsParams{{}, {Project: "team,tools", Search: `  a%_\b  `, Limit: 5, Offset: 3, MaxEditsPerFile: 2}, {Limit: 201, Offset: -1, MaxEditsPerFile: -1}} {
-				p := NormalizeRecentEditsParams(raw)
+			for _, raw := range []RecentFileActivityParams{{}, {Project: "team,tools", Search: `  a%_\b  `, Limit: 5, Offset: 3, MaxCallsPerFile: 2}, {Limit: 201, Offset: -1, MaxCallsPerFile: -1}} {
+				p := NormalizeRecentFileActivityParams(raw)
 				b := NewQueryBuilder(d.dialect, 2)
-				got := normalize(BuildRecentEditsQuery(p, b, d.join))
+				got := normalize(BuildRecentFileActivityQuery(p, b, d.join))
 				filters, wantArgs := "", []any{}
 				if raw.Project != "" {
 					filters += " AND s.project = ?"

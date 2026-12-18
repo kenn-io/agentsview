@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { analytics } from "../../stores/analytics.svelte.js";
 import { outcomeTotals } from "../../stores/outcomeTotals.svelte.js";
@@ -11,12 +11,15 @@ import { settings } from "../../stores/settings.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { yokedDates } from "../../stores/yokedDates.svelte.js";
+import { branchFilterToken } from "../../branchFilters.js";
 // @ts-ignore
 import AnalyticsPage from "./AnalyticsPage.svelte";
 // @ts-ignore
 import QualityPage from "../quality/QualityPage.svelte";
 import { requestUrl } from "../../test-support/request-url.js";
-import { MetadataService } from "../../api/generated/index.js";
+import { AnalyticsService, MetadataService } from "../../api/generated/index.js";
+import { ApiError, TransportError } from "../../api/runtime.js";
+import { m, setLocale } from "../../i18n/index.js";
 
 async function flushEffects() {
   await tick();
@@ -79,6 +82,8 @@ afterEach(() => {
   sessions.filters.dateFrom = "";
   sessions.filters.dateTo = "";
   sessions.filters.machine = "";
+  sessions.filters.branch = "";
+  analytics.branch = "";
   yokedDates.setEnabled(false);
   analyticsPageDates.clear();
   ui.sidebarOpen = true;
@@ -214,12 +219,48 @@ describe("AnalyticsPage outcome window", () => {
     settings.githubConfigured = false;
     await flushEffects();
     expect(document.querySelector(".outcome-container")?.textContent).toContain(
-      "Configure GitHub in Settings",
+      "Add a GitHub token",
     );
     expect(document.querySelector(".outcome-load-prs")).toBeNull();
     settings.githubConfigured = true;
     await flushEffects();
     expect(document.querySelector(".outcome-load-prs")).not.toBeNull();
+  });
+
+  it("sends one pull-request request when the token arrives and totals load", async () => {
+    const load = await start();
+    load.mockRestore();
+    settings.githubConfigured = false;
+    await flushEffects();
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+      Response.json({
+        outcome_stats: {
+          repos_active: 1,
+          commits: 2,
+          loc_added: 3,
+          loc_removed: 0,
+          files_changed: 1,
+          ...(requestUrl(url).includes("include_github_outcomes=true")
+            ? { prs_opened: 7, prs_merged: 5 }
+            : {}),
+        },
+      }),
+    );
+
+    settings.githubConfigured = true;
+    await flushEffects();
+    document.querySelector<HTMLButtonElement>(".outcome-load-prs")!.click();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector(".outcome-container")?.textContent).toContain(
+        "Pull requests opened",
+      ),
+    );
+    expect(
+      fetch.mock.calls
+        .map(([url]) => requestUrl(url))
+        .filter((url) => url.includes("include_github_outcomes=true")),
+    ).toHaveLength(1);
   });
 
   it.each([
@@ -367,6 +408,7 @@ describe("AnalyticsPage outcome window", () => {
   });
 
   it.each([
+    ["branch", branchFilterToken("pl1:sha256:alpha", "main"), ""],
     ["machine", "demo-machine", ""],
     ["model", "demo-model", ""],
     ["termination", "completed", ""],
@@ -382,7 +424,7 @@ describe("AnalyticsPage outcome window", () => {
       Object.assign(analytics, { [key]: value });
       await flushEffects();
       expect(document.querySelector(".outcome-empty")?.textContent).toContain(
-        "Clear machine, model",
+        "Clear branch, machine, model",
       );
       expect(load).not.toHaveBeenCalled();
 
@@ -836,6 +878,32 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(analytics.windowDays).toBe(7);
   });
 
+  it("mirrors the sidebar branch filter into the analytics store", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+
+    sessions.filters.branch = "proj-amain";
+    await flushEffects();
+
+    expect(analytics.branch).toBe("proj-amain");
+
+    sessions.filters.branch = "";
+    await flushEffects();
+
+    expect(analytics.branch).toBe("");
+  });
+
   it("uses an Activity brush as a Sessions filter without replacing the chart window", async () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
     vi.stubGlobal(
@@ -1015,5 +1083,233 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(panels).toHaveBeenCalledTimes(beforeRefresh + 2);
     expect(statsRequests).toHaveLength(1);
     expect(showsOpenedPRs()).toBe(true);
+  });
+});
+
+describe("AnalyticsPage failed load", () => {
+  const panels = [
+    "Summary",
+    "Activity",
+    "Heatmap",
+    "Projects",
+    "HourOfWeek",
+    "Sessions",
+    "Velocity",
+    "Tools",
+    "Skills",
+    "TopSessions",
+    "Signals",
+  ] as const;
+  // Bound before start() replaces fetchAll with a spy.
+  const readAll = analytics.fetchAll.bind(analytics);
+
+  afterEach(() => {
+    for (const key of Object.keys(analytics.errors) as (keyof typeof analytics.errors)[]) {
+      analytics[key] = null;
+      analytics.errors[key] = null;
+    }
+  });
+
+  async function start() {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const refetch = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    return refetch;
+  }
+
+  /** Reads the GitHub totals through their store, failing the request with the error. */
+  async function failTotals(error: Error) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        if (error instanceof ApiError) {
+          return Response.json({ error: error.message }, { status: error.status });
+        }
+        throw error.cause;
+      }),
+    );
+    await outcomeTotals.load({ since: "2026-03-01", until: "2026-03-31" });
+  }
+
+  function rejectPanels(error: Error) {
+    for (const panel of panels) {
+      vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(error);
+    }
+  }
+
+  /** Fails every dashboard read, and the GitHub totals, the same way. */
+  async function reject(error: Error) {
+    rejectPanels(error);
+    await failTotals(error);
+  }
+
+  async function fail(error: Error = new ApiError(500, "boom")) {
+    await reject(error);
+    await readAll();
+    await flushEffects();
+  }
+
+  const message = () => document.querySelector(".analytics-unavailable");
+  const tryAgain = () =>
+    [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Try again",
+    )!;
+
+  it("keeps the charts when two panels fail while the rest still load", async () => {
+    await start();
+    const pending = Promise.withResolvers<never>();
+    onTestFinished(async () => {
+      analytics.cancelInFlightReads();
+      pending.reject(new DOMException("Aborted", "AbortError"));
+      await reading;
+    });
+    for (const panel of panels) {
+      vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockReturnValue(
+        pending.promise as never,
+      );
+    }
+    for (const panel of ["Velocity", "Tools"] as const) {
+      vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(
+        new ApiError(500, "boom"),
+      );
+    }
+    const reading = readAll();
+    await vi.waitFor(() => expect(analytics.errors.tools).toBe("boom"));
+    await flushEffects();
+
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
+  });
+
+  it.each([
+    [new ApiError(500, "boom"), "Error code: 500"],
+    [
+      new TransportError(new TypeError("offline")),
+      "Couldn't reach the server. Error code: network",
+    ],
+  ])("replaces the charts with one message and retries", async (error, code) => {
+    const refetch = await start();
+    await fail(error);
+
+    expect(message()?.textContent).toContain("Can't load analytics");
+    expect(message()?.textContent).toContain(code);
+    expect(document.querySelector(".chart-grid")).toBeNull();
+
+    refetch.mockClear();
+    tryAgain().click();
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it("shows loading while the totals or the message's retry are pending", async () => {
+    const refetch = await start();
+    await fail();
+    const totals = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(totals.promise));
+    const reading = outcomeTotals.load({ since: "2026-03-01", until: "2026-03-31" });
+    await flushEffects();
+    expect(message()).toBeNull();
+    expect(document.querySelector(".analytics-retrying")).not.toBeNull();
+
+    totals.resolve(Response.json({ error: "boom" }, { status: 500 }));
+    await reading;
+    await flushEffects();
+    const pending = Promise.withResolvers<never>();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockReturnValue(pending.promise);
+    refetch.mockImplementation(readAll);
+    onTestFinished(async () => {
+      analytics.cancelInFlightReads();
+      pending.reject(new DOMException("Aborted", "AbortError"));
+      await refetch.mock.results.at(-1)?.value;
+    });
+
+    tryAgain().click();
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    const spinner = document.querySelector(".analytics-retrying");
+    expect(spinner?.querySelector('[aria-label="Loading analytics..."]')).not.toBeNull();
+    expect(spinner?.textContent?.trim()).toBe("");
+  });
+
+  it.each([
+    ["HTTP status", new ApiError(503, "boom")],
+    ["failure type", new TransportError(new TypeError("boom"))],
+    ["error text", new ApiError(500, "gateway timeout")],
+  ])("keeps each panel when one failure has a different %s", async (_what, other) => {
+    await start();
+    await reject(new ApiError(500, "boom"));
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsTools").mockRejectedValue(other);
+    await readAll();
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
+  });
+
+  it.each([
+    ["status", new ApiError(503, "boom")],
+    ["error text", new ApiError(500, "gh timed out")],
+  ])("keeps the charts when the GitHub totals fail with another %s", async (_what, other) => {
+    await start();
+    rejectPanels(new ApiError(500, "boom"));
+    await failTotals(other);
+    await readAll();
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
+  });
+
+  it("says when the details couldn't be copied, in the app's language", async () => {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const execCommand = document.execCommand;
+    onTestFinished(() => {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      document.execCommand = execCommand;
+      setLocale("en");
+    });
+    setLocale("fr");
+    await start();
+    await fail();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+    });
+    document.execCommand = () => false;
+
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent?.includes(m.shared_copy_details()))!
+      .click();
+
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll('[role="status"]')].map((el) => el.textContent),
+      ).toContain(m.common_copy_failed()),
+    );
+  });
+
+  it("keeps the charts when a refresh fails over loaded data", async () => {
+    await start();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockResolvedValue({
+      entries: [],
+      entries_from: "2026-03-01",
+      levels: { l1: 1, l2: 2, l3: 3, l4: 4 },
+      metric: "messages",
+    });
+    await analytics.fetchHeatmap();
+    await fail();
+
+    expect(analytics.errors.heatmap).toBe("boom");
+    expect(message()).toBeNull();
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
   });
 });

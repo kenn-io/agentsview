@@ -71,6 +71,20 @@ type dagEntry struct {
 	timestamp  time.Time
 	// outputs holds the saved tool outputs that blocks of line name by index.
 	outputs *claudeSavedOutputs
+	// hidden marks copied ancestry a marked fork keeps only as branch
+	// history, whatever the row's own type or origin.
+	hidden bool
+}
+
+// firstOwnCwd returns the working directory of the first row that is not
+// hidden ancestry.
+func firstOwnCwd(entries []dagEntry) string {
+	for _, e := range entries {
+		if !e.hidden {
+			return e.cwd
+		}
+	}
+	return ""
 }
 
 // claudeAttachment carries one Claude Code attachment that the parser
@@ -85,6 +99,7 @@ type dagEntry struct {
 // collect them out of band and splice them into the message stream by
 // timestamp after DAG processing completes.
 type claudeAttachment struct {
+	images       promptImages
 	prompt       string
 	promptSource string
 	timestamp    time.Time
@@ -128,15 +143,20 @@ func claudeParseFile(
 
 	sessionID := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 
-	// Background-fork lineage: when the transcript records the session
-	// it forked from, or is a bg-marked fork that replays a sibling,
-	// drop the replayed prefix and link the fork to its parent.
+	// Background-fork lineage: when the transcript marks its copied
+	// prefix (forkedFrom), records the session it forked from, or is a
+	// bg-marked fork that replays a sibling, drop the replayed prefix
+	// and link the fork to its parent.
 	// Whether the fork is still an exact copy of the parent is decided
 	// after parsing: uuid-less fork-own records (a prompt queued at
 	// handoff) can carry the fork's only message.
 	var lineage *claudeLineagePlan
-	if opts.siblingLineage {
-		lineage, err = claudeResolveSiblingLineage(ctx, path)
+	recordedLineage := opts.siblingLineage || opts.recordedLineage
+	if recordedLineage {
+		lineage, err = claudeResolveMarkedForkLineage(ctx, path)
+		if lineage == nil && err == nil && opts.siblingLineage {
+			lineage, err = claudeResolveSiblingLineage(ctx, path)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -150,6 +170,8 @@ func claudeParseFile(
 
 	// First pass: collect all valid lines with metadata.
 	attachmentParents := make(map[string]string)
+	var launcherSessionID string
+	var lineageRecords [][]byte
 	var (
 		entries          = make([]dagEntry, 0)
 		savedOutputs     = newClaudeSavedOutputs()
@@ -193,6 +215,27 @@ func claudeParseFile(
 		parentSessionID = lineage.parentSessionID
 	}
 
+	// noteUploadEvidence records the identity an uploaded transcript's
+	// message rows state. Rows a lineage plan drops still count: a pure copy
+	// has no other row to name its session.
+	noteUploadEvidence := func(lineBytes []byte) {
+		sid := gjson.GetBytes(lineBytes, "sessionId").Str
+		if sid == "" || !isValidClaudeUploadIdentity(sid) ||
+			(uploadSessionID != "" && uploadSessionID != sid) {
+			uploadEvidence = false
+		} else if uploadSessionID == "" {
+			uploadSessionID = strings.Clone(sid)
+		}
+		marker := gjson.GetBytes(lineBytes, "isSidechain")
+		if marker.Type != gjson.True && marker.Type != gjson.False {
+			uploadEvidence = false
+		} else if marker.Bool() {
+			uploadSidechain = true
+		} else {
+			uploadRoot = true
+		}
+	}
+
 	lr := newLineReaderContext(ctx, f, maxLineSize)
 	defer releaseLineReader(lr)
 	lastLineFailed := false
@@ -213,19 +256,32 @@ func claudeParseFile(
 		}
 		lastLineFailed = false
 
+		entryType := gjson.GetBytes(lineBytes, "type").Str
+		// kept marks copied ancestry retained as hidden structure only: it
+		// supplies no session metadata or bounds.
+		kept := false
+
 		// Drop the contiguous leading replay region of a background
 		// fork before any metadata, timestamp, or attachment
 		// collection: replayed records belong to the parent session.
-		if lineage != nil &&
-			gjson.GetBytes(lineBytes, "uuid").Str != "" {
-			ordinal := uuidLineOrdinal
-			uuidLineOrdinal++
-			if ordinal < lineage.dropCount {
-				continue
+		if lineage != nil {
+			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
+				ordinal := uuidLineOrdinal
+				uuidLineOrdinal++
+				if ordinal < lineage.dropCount {
+					if _, kept = lineage.keep[uuid]; !kept {
+						if opts.uploadIdentity && (entryType == "user" || entryType == "assistant") {
+							noteUploadEvidence(lineBytes)
+						}
+						continue
+					}
+				}
 			}
 		}
 
-		entryType := gjson.GetBytes(lineBytes, "type").Str
+		if recordedLineage && entryType == "derived-from" {
+			lineageRecords = append(lineageRecords, bytes.Clone(lineBytes))
+		}
 		if opts.compatibleTitleEvents || opts.aiTitleFallback {
 			if opts.compatibleTitleEvents && compatibleName == "" {
 				compatibleName = strings.Clone(strings.TrimSpace(
@@ -265,7 +321,7 @@ func claudeParseFile(
 
 		// Track global timestamps from all lines for session
 		// bounds, including non-message events.
-		if ts := extractTimestampBytes(lineBytes); !ts.IsZero() {
+		if ts := extractTimestampBytes(lineBytes); !ts.IsZero() && !kept {
 			if globalStart.IsZero() || ts.Before(globalStart) {
 				globalStart = ts
 			}
@@ -319,7 +375,7 @@ func claudeParseFile(
 			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
 				attachmentParents[strings.Clone(uuid)] = strings.Clone(gjson.GetBytes(lineBytes, "parentUuid").Str)
 			}
-			if qc, ok := extractQueuedCommand(string(lineBytes)); ok {
+			if qc, ok := extractQueuedCommand(ctx, string(lineBytes)); ok {
 				qc.prompt = strings.Clone(qc.prompt)
 				attachments = append(attachments, qc)
 			} else if hook, ok := extractClaudeHookAttachment(
@@ -385,21 +441,7 @@ func claudeParseFile(
 			continue
 		}
 		if opts.uploadIdentity {
-			sid := gjson.GetBytes(lineBytes, "sessionId").Str
-			if sid == "" || !isValidClaudeUploadIdentity(sid) ||
-				(uploadSessionID != "" && uploadSessionID != sid) {
-				uploadEvidence = false
-			} else if uploadSessionID == "" {
-				uploadSessionID = strings.Clone(sid)
-			}
-			marker := gjson.GetBytes(lineBytes, "isSidechain")
-			if marker.Type != gjson.True && marker.Type != gjson.False {
-				uploadEvidence = false
-			} else if marker.Bool() {
-				uploadSidechain = true
-			} else {
-				uploadRoot = true
-			}
+			noteUploadEvidence(lineBytes)
 		}
 		line, err := resolveClaudePersistedToolResultsContext(
 			ctx, path, compactClaudeEntry(lineBytes),
@@ -412,10 +454,10 @@ func claudeParseFile(
 		// Collect subagent links and cwd/gitBranch from user entries.
 		if entryType == "user" {
 			collectToolResultAgentID(line, savedOutputs, subagentMap)
-			if cwd == "" {
+			if cwd == "" && !kept {
 				cwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
 			}
-			if gitBranch == "" {
+			if gitBranch == "" && !kept {
 				gitBranch = strings.Clone(gjson.GetBytes(lineBytes, "gitBranch").Str)
 			}
 		}
@@ -427,7 +469,9 @@ func claudeParseFile(
 			if sid := gjson.GetBytes(lineBytes, "sessionId").Str; sid != "" {
 				foundParentSID = true
 				sourceSessionID = strings.Clone(sid)
-				if sid != sessionID {
+				// A lineage plan names the parent; the fork's own rows then
+				// carry its ID, which is no parent.
+				if sid != sessionID && (lineage == nil || parentSessionID == "") {
 					parentSessionID = strings.Clone(sid)
 				}
 			}
@@ -461,6 +505,7 @@ func claudeParseFile(
 			line:       line,
 			timestamp:  ts,
 			outputs:    savedOutputs,
+			hidden:     kept,
 		})
 		lineIndex++
 	}
@@ -474,6 +519,19 @@ func claudeParseFile(
 		if parentSessionID == sessionID {
 			parentSessionID = ""
 		}
+	}
+
+	var recordedForkParent string
+	for _, record := range lineageRecords {
+		if id := claudeDerivedFromLauncher(record, sessionID); id != "" {
+			launcherSessionID = id
+		}
+		if id := claudeDerivedFromForkParent(record); id != "" && id != sessionID {
+			recordedForkParent = id
+		}
+	}
+	if launcherSessionID != "" {
+		parentSessionID = launcherSessionID
 	}
 
 	// Detect truncation: last line is non-empty, invalid JSON,
@@ -546,6 +604,14 @@ func claudeParseFile(
 			parentSessionID, fileInfo, subagentMap,
 			globalStart, globalEnd, meta,
 		)
+		if lineage != nil && !hasAnyUUID {
+			// A trim that left no uuid rows says nothing about linearity:
+			// later own branches may hang off a copied ancestor, so keep
+			// fork detection on for appends.
+			for i := range results {
+				results[i].Session.ClaudeLinearParse = new(false)
+			}
+		}
 	}
 	if parseErr != nil {
 		return nil, nil, parseErr
@@ -594,6 +660,15 @@ func claudeParseFile(
 	if lineage != nil && len(results) > 0 {
 		results[0].Session.RelationshipType = RelContinuation
 	}
+	// A launcher takes the parent link, so keep the fork source apart.
+	if launcherSessionID != "" && len(results) > 0 {
+		switch {
+		case recordedForkParent != "":
+			results[0].Session.ForkedFromSessionID = recordedForkParent
+		case lineage != nil:
+			results[0].Session.ForkedFromSessionID = lineage.parentSessionID
+		}
+	}
 
 	// Classify termination status for each result. All forks
 	// from a single file share lastLineFailed because a
@@ -602,6 +677,11 @@ func claudeParseFile(
 	// "awaiting_user" can be distinguished from a generic clean
 	// termination.
 	for i := range results {
+		// Every session cut from a subprocess transcript, in-file forks
+		// included, is delegated work.
+		if launcherSessionID != "" {
+			results[i].Session.RelationshipType = RelSubagent
+		}
 		results[i].Session.RelationshipType = PromoteParentlessWorker(
 			results[i].Session.ParentSessionID, results[i].Session.RelationshipType,
 			claudeWorkerMessages(results[i].Session.Entrypoint, results[i].Session.SessionKind, results[i].Messages),
@@ -611,7 +691,7 @@ func claudeParseFile(
 		}
 		results[i].Session.TerminationStatus = Classify(
 			results[i].Messages,
-			lastAssistantStopReason(results[i].Messages),
+			opts.stopReason(results[i].Messages),
 			lastLineFailed,
 		)
 		results[i].Session.claudeRenameSeen = renameSeen
@@ -629,16 +709,18 @@ func claudeParseFile(
 	// enter the archive. A background fork whose trimmed result holds
 	// no messages of its own is still an exact copy of its parent and
 	// is excluded the same way, retiring any previously stored
-	// untrimmed row.
+	// untrimmed row. Defer exclusion while IsTruncated is set so a
+	// partial rewrite stopped inside the next prompt reaches archive
+	// preservation instead of deleting the stored session.
 	kept := results[:0]
 	var excluded []string
 	for _, r := range results {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		if isUsageProbeSession(r.Messages) ||
-			(lineage != nil && r.Session.ID == sessionID &&
-				len(r.Messages) == 0) {
+		if !r.Session.IsTruncated && (isUsageProbeSession(r.Messages) ||
+			(lineage != nil && !lineage.marked &&
+				r.Session.ID == sessionID && len(r.Messages) == 0)) {
 			excluded = append(excluded, r.Session.ID)
 			continue
 		}
@@ -676,7 +758,7 @@ type claudeCompactField struct {
 // claudeCompactEntry holds the fields compactClaudeEntry keeps from one line:
 // some top-level fields, and some fields of four nested objects.
 type claudeCompactEntry struct {
-	top           [10]claudeCompactField
+	top           [11]claudeCompactField
 	snapshot      [1]claudeCompactField
 	message       [5]claudeCompactField
 	toolUseResult [3]claudeCompactField
@@ -699,6 +781,7 @@ func newClaudeCompactEntry() claudeCompactEntry {
 			{name: "promptSource"},
 			{name: "turnOrigin"},
 			{name: "effort"},
+			{name: "planContent"},
 		},
 		snapshot: [...]claudeCompactField{{name: "timestamp"}},
 		message: [...]claudeCompactField{
@@ -902,20 +985,45 @@ func writeClaudeCompactSeparator(b *strings.Builder, first *bool) {
 	b.WriteByte(',')
 }
 
+// lastAssistantMessage returns the most recent non-system assistant message.
+func lastAssistantMessage(messages []ParsedMessage) ParsedMessage {
+	for _, m := range slices.Backward(messages) {
+		if !m.IsSystem && m.Role == RoleAssistant {
+			return m
+		}
+	}
+	return ParsedMessage{}
+}
+
 // lastAssistantStopReason returns the StopReason of the most
 // recent assistant message in the slice, or "" when there is
 // none. Used by Classify to decide between awaiting_user and
 // clean for sessions that ended without an orphan tool_use.
 func lastAssistantStopReason(messages []ParsedMessage) string {
-	for _, v := range slices.Backward(messages) {
-		if v.IsSystem {
-			continue
-		}
-		if v.Role == RoleAssistant {
-			return v.StopReason
-		}
+	m := lastAssistantMessage(messages)
+	return m.StopReason
+}
+
+// stopReason reads how the last turn stopped. Other agents share this
+// transcript format, so Claude Code's own notices count only for it.
+func (o claudeParseOptions) stopReason(messages []ParsedMessage) string {
+	if o.claudeCode {
+		return claudeStopReason(messages)
 	}
-	return ""
+	return lastAssistantStopReason(messages)
+}
+
+// claudeStopReason is lastAssistantStopReason for Claude Code transcripts.
+// Claude Code ends a run it can't continue, such as one that isn't logged in,
+// with a message it writes itself: model "<synthetic>", stop_reason
+// "stop_sequence". That counts as a finished turn. A real model's
+// stop_sequence doesn't.
+func claudeStopReason(messages []ParsedMessage) string {
+	m := lastAssistantMessage(messages)
+	if m.Model == "<synthetic>" && m.StopReason == "stop_sequence" {
+		return "end_turn"
+	}
+	return m.StopReason
 }
 
 // claudeParseSessionFrom parses only new lines from a Claude JSONL
@@ -1091,7 +1199,7 @@ func claudeParseSessionFrom(
 				return
 			}
 			if entryType == "attachment" {
-				if qc, ok := extractQueuedCommand(line); ok {
+				if qc, ok := extractQueuedCommand(ctx, line); ok {
 					attachments = append(attachments, qc)
 				} else if hook, ok := extractClaudeHookAttachment(line, false); ok {
 					attachments = append(attachments, hook)
@@ -1323,8 +1431,15 @@ func claudeParseSessionFrom(
 // first-non-empty-wins, so a field whose stored value is already set can
 // never be changed by an append; gating on the stored values keeps routine
 // appends incremental even though real CLI transcripts carry a top-level
-// entrypoint on most message lines.
+// entrypoint on most message lines. A derived-from record names the
+// session's launcher, so it always counts.
 func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool {
+	// A fork's copied lead-in can still be arriving when an earlier sync
+	// stored the file; only the full parser trims copied rows.
+	if gjson.Get(line, "type").Str == "derived-from" ||
+		gjson.Get(line, "forkedFrom.sessionId").Str != "" {
+		return true
+	}
 	if stored.agentLabel == "" &&
 		strings.TrimSpace(gjson.Get(line, "agentSetting").Str) != "" {
 		return true
@@ -1335,6 +1450,19 @@ func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool 
 	}
 	return stored.sessionKind == "" &&
 		strings.TrimSpace(gjson.Get(line, "sessionKind").Str) != ""
+}
+
+// claudeAcceptedPlanSubtype tags the prompt Claude Code writes when a person
+// accepts a plan with the context cleared, which it marks with planContent.
+func claudeAcceptedPlanSubtype(e dagEntry) string {
+	if e.entryType != "user" {
+		return ""
+	}
+	plan := gjson.Get(e.line, "planContent")
+	if plan.Type != gjson.String || plan.Str == "" {
+		return ""
+	}
+	return SourceSubtypeAcceptedPlan
 }
 
 func isHiddenClaudeMeta(line string) bool {
@@ -1590,6 +1718,10 @@ func extractMessagesFrom(
 		content := gjson.Get(e.line, "message.content")
 		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
 		originalContent := text
+		var images promptImages
+		if e.entryType == "user" {
+			images = claudePromptImages(content)
+		}
 
 		// Convert command/skill invocation XML into readable
 		// text (e.g. "/roborev-fix 450"). If the content
@@ -1603,7 +1735,7 @@ func extractMessagesFrom(
 			}
 		}
 
-		if strings.TrimSpace(text) == "" && len(trs) == 0 {
+		if strings.TrimSpace(text) == "" && len(trs) == 0 && images.empty() {
 			if msg, ok := claudeBlankUsageMessage(e, ordinal); ok {
 				messages = append(messages, msg)
 				ordinal++
@@ -1652,7 +1784,7 @@ func extractMessagesFrom(
 				}
 				messages = append(messages, hidden)
 				ordinal++
-				if remainder == "" {
+				if remainder == "" && images.empty() {
 					continue
 				}
 				text = remainder
@@ -1680,6 +1812,7 @@ func extractMessagesFrom(
 			ToolCalls:          tcs,
 			ToolResults:        trs,
 			SourceType:         e.entryType,
+			SourceSubtype:      claudeAcceptedPlanSubtype(e),
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
@@ -1687,6 +1820,11 @@ func extractMessagesFrom(
 			tokenPresenceKnown: e.entryType == "assistant",
 
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
+		}
+
+		images.appendTo(&msg)
+		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
+			msg.SourceSubtype = SourceSubtypeHarnessMessage
 		}
 
 		if e.entryType == "assistant" {
@@ -1787,9 +1925,7 @@ func parseLinear(
 		ClaudeLinearParse: &linear,
 	}
 	meta.applyTo(&sess)
-	if len(entries) > 0 {
-		sess.StartCwd = entries[0].cwd
-	}
+	sess.StartCwd = firstOwnCwd(entries)
 	sess.LaunchedRuns = launchedRuns(messages)
 	if err := accumulateMessageTokenUsageContext(ctx, &sess, messages); err != nil {
 		return nil, err
@@ -2023,7 +2159,7 @@ func parseDAG(
 		}
 		meta.applyTo(&sess)
 		sess.LaunchedRuns = launchedRuns(messages)
-		sess.StartCwd = entries[b.indices[0]].cwd
+		sess.StartCwd = firstOwnCwd(branchEntries)
 		if err := accumulateMessageTokenUsageContext(
 			ctx, &sess, messages,
 		); err != nil {
@@ -2105,18 +2241,21 @@ func extractToolResultAgentIDLink(
 // types (e.g. task_reminder) return ok=false. Whitespace-only or
 // empty prompts also return false to match the parser's general
 // "skip empty user content" behavior.
-func extractQueuedCommand(line string) (claudeAttachment, bool) {
+func extractQueuedCommand(ctx context.Context, line string) (claudeAttachment, bool) {
 	if gjson.Get(line, "attachment.type").Str != "queued_command" {
 		return claudeAttachment{}, false
 	}
-	prompt := gjson.Get(line, "attachment.prompt").Str
+	content := gjson.Get(line, "attachment.prompt")
+	prompt, _, _, _, _, _, _ := ExtractTextContent(ctx, content)
+	images := claudePromptImages(content)
 	var skip bool
 	prompt, skip = preprocessClaudeUserText(prompt)
-	if skip || strings.TrimSpace(prompt) == "" {
+	if skip || (strings.TrimSpace(prompt) == "" && images.empty()) {
 		return claudeAttachment{}, false
 	}
 	return claudeAttachment{
 		prompt:       strings.Clone(prompt),
+		images:       images,
 		promptSource: strings.Clone(gjson.Get(line, "promptSource").Str),
 		timestamp:    extractTimestamp(line),
 	}, true
@@ -2315,15 +2454,24 @@ func queuedCommandMessage(
 			PromptSource:  q.promptSource,
 		}
 	}
-	return ParsedMessage{
+	subtype := "queued_command"
+	if isHarnessMessage(q.prompt) {
+		subtype = SourceSubtypeHarnessMessage
+	}
+	msg := ParsedMessage{
 		Role:          RoleUser,
 		Content:       q.prompt,
 		Timestamp:     q.timestamp,
 		ContentLength: len(q.prompt),
 		SourceType:    "user",
-		SourceSubtype: "queued_command",
+		SourceSubtype: subtype,
 		PromptSource:  q.promptSource,
 	}
+	if !q.images.empty() {
+		msg.DialogueText = new(q.prompt)
+	}
+	q.images.appendTo(&msg)
+	return msg
 }
 
 // mergeClaudeAssistantMessageChunksContext merges consecutive assistant
@@ -3044,6 +3192,9 @@ func extractMessagesContext(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, time.Time{}, time.Time{}, err
 		}
+		if e.hidden {
+			continue
+		}
 		if !e.timestamp.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = e.timestamp
@@ -3086,6 +3237,10 @@ func extractMessagesContext(
 		content := gjson.Get(e.line, "message.content")
 		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
 		originalContent := text
+		var images promptImages
+		if e.entryType == "user" {
+			images = claudePromptImages(content)
+		}
 
 		// Convert command/skill invocation XML into readable
 		// text (e.g. "/roborev-fix 450"). If the content
@@ -3099,7 +3254,7 @@ func extractMessagesContext(
 			}
 		}
 
-		if strings.TrimSpace(text) == "" && len(trs) == 0 {
+		if strings.TrimSpace(text) == "" && len(trs) == 0 && images.empty() {
 			if msg, ok := claudeBlankUsageMessage(e, ordinal); ok {
 				messages = append(messages, msg)
 				ordinal++
@@ -3148,7 +3303,7 @@ func extractMessagesContext(
 				}
 				messages = append(messages, hidden)
 				ordinal++
-				if remainder == "" {
+				if remainder == "" && images.empty() {
 					continue
 				}
 				text = remainder
@@ -3174,6 +3329,7 @@ func extractMessagesContext(
 			ToolCalls:          tcs,
 			ToolResults:        trs,
 			SourceType:         e.entryType,
+			SourceSubtype:      claudeAcceptedPlanSubtype(e),
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
@@ -3182,6 +3338,11 @@ func extractMessagesContext(
 			tokenPresenceKnown: e.entryType == "assistant",
 
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
+		}
+
+		images.appendTo(&msg)
+		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
+			msg.SourceSubtype = SourceSubtypeHarnessMessage
 		}
 
 		if e.entryType == "assistant" {
@@ -3581,9 +3742,8 @@ func firstMessageAndUserCountContext(
 			continue
 		}
 		userCount++
-		if firstMsg == "" &&
-			!IsSkippablePreviewCommand(m.Content) {
-			preview := m.Content
+		preview, _ := SplitUserImageLines(m.Content)
+		if firstMsg == "" && !IsSkippablePreviewCommand(preview) {
 			if m.claudeChannelOrigin {
 				preview = claudeChannelPreview(preview)
 			}

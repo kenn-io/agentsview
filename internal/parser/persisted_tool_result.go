@@ -10,10 +10,6 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-func readPersistedToolResultBytes(reader io.Reader) ([]byte, error) {
-	return io.ReadAll(io.LimitReader(reader, maxPersistedToolResultSize+1))
-}
-
 // readPersistedToolResultText reads a saved tool output from f and returns it
 // as markTruncatedPersistedToolResult cuts it. The file is read straight into
 // the string, which is sized from the file's length, so an output of several

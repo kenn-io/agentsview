@@ -73,6 +73,10 @@ func withWriteTimeout(d time.Duration) setupOption {
 	return func(c *config.Config) { c.WriteTimeout = d }
 }
 
+func withT3StateDB(path string) setupOption {
+	return func(c *config.Config) { c.T3StateDB = path }
+}
+
 type readOnlyTestStore struct {
 	db.Store
 }
@@ -1540,6 +1544,21 @@ type projectListResponse struct {
 	Projects []db.ProjectInfo `json:"projects"`
 }
 
+type branchPickerItem struct {
+	Branch  string  `json:"branch"`
+	Project *string `json:"project"`
+	Token   *string `json:"token"`
+}
+
+type branchPickerResponse struct {
+	Branches []branchPickerItem `json:"branches"`
+	HasMore  bool               `json:"has_more"`
+}
+
+type branchListResponse struct {
+	Branches []db.BranchInfo `json:"branches"`
+}
+
 type syncStatusResponse struct {
 	StartupPending bool           `json:"startup_pending"`
 	LastSync       string         `json:"last_sync"`
@@ -1957,6 +1976,51 @@ func TestSessionDateFilterUsesRequestedTimezoneAndDefaultsToUTC(t *testing.T) {
 	assertBodyContains(t, w, "invalid timezone: Fake/Zone")
 }
 
+func TestSearchDateRangeUsesRequestedTimezone(t *testing.T) {
+	te := setup(t)
+	te.requireFTS(t)
+	for _, slot := range []struct{ id, minute string }{
+		{"634", "2026-12-02T01:01"},
+		{"633", "2026-12-02T09:01"},
+		{"632", "2026-12-03T01:01"},
+	} {
+		te.seedSession(t, slot.id, "project", 4, func(s *db.Session) {
+			s.StartedAt = new(slot.minute + ":00Z")
+			s.EndedAt = new(slot.minute + ":03Z")
+			s.SessionName = new("maplefield " + slot.id)
+			s.UserMessageCount = 2
+		})
+		te.seedMessages(t, slot.id, 4, func(i int, m *db.Message) {
+			m.Timestamp = fmt.Sprintf("%s:%02dZ", slot.minute, i)
+			if m.Role == "user" {
+				m.Content = "alderfield " + slot.id
+				m.ContentLength = len(m.Content)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, params string
+		want         []string
+	}{
+		{"UTC default", "", []string{"634", "633"}},
+		{"Los Angeles", "&timezone=America%2FLos_Angeles", []string{"633", "632"}},
+		{"Los Angeles recency", "&timezone=America%2FLos_Angeles&sort=recency", []string{"633", "632"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, query := range []string{"alderfield", "maplefield"} {
+				w := te.get(t, "/api/v1/search?q="+query+"&date_from=2026-12-02&date_to=2026-12-02"+tc.params)
+				assertStatus(t, w, http.StatusOK)
+				var ids []string
+				for _, hit := range decode[searchResponse](t, w).Results {
+					ids = append(ids, hit.SessionID)
+				}
+				assert.ElementsMatch(t, tc.want, ids, "query %s", query)
+			}
+		})
+	}
+}
+
 func TestContentSearchDateFilterUsesRequestedTimezone(t *testing.T) {
 	te := setup(t)
 	te.seedSession(t, "search-new-york-previous-day", "my-app", 2, func(s *db.Session) {
@@ -2141,6 +2205,25 @@ func TestGetMessages_AscDefault(t *testing.T) {
 	}
 }
 
+func TestGetMessages_OptInDialogue(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "dialogue", "my-app", 3)
+	dbtest.SeedMessages(t, te.db,
+		db.Message{SessionID: "dialogue", Ordinal: 0, Role: "user", Content: "question", DialogueText: new("question")},
+		db.Message{SessionID: "dialogue", Ordinal: 1, Role: "assistant", Content: "[Bash] tool", DialogueText: new("")},
+		db.Message{SessionID: "dialogue", Ordinal: 2, Role: "assistant", Content: "unknown"},
+	)
+	const path = "/api/v1/sessions/dialogue/messages"
+	stored := te.get(t, path)
+	assertStatus(t, stored, http.StatusOK)
+	assert.NotContains(t, stored.Body.String(), `"dialogue_text"`)
+	withDialogue := te.get(t, path+"?include_dialogue=true")
+	assertStatus(t, withDialogue, http.StatusOK)
+	got := decode[service.MessageList](t, withDialogue)
+	assert.Equal(t, map[int]string{0: "question", 1: ""}, got.DialogueText)
+	assert.Equal(t, decode[service.MessageList](t, stored).Messages, got.Messages)
+}
+
 func TestGetMessages_DescDefault(t *testing.T) {
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 10)
@@ -2285,6 +2368,36 @@ func TestSearch_InvalidParams(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := te.get(t, tt.path)
 			assertStatus(t, w, http.StatusBadRequest)
+		})
+	}
+}
+
+// A query that starts with a quote reaches FTS5 as written, so a malformed one
+// is the caller's mistake, as it is in content search, not a server failure.
+func TestSearch_MalformedQuotedQueryIsBadRequest(t *testing.T) {
+	te := setup(t)
+	te.requireFTS(t)
+	te.seedSession(t, "s1", "my-app", 1)
+	te.seedMessages(t, "s1", 1, func(_ int, m *db.Message) {
+		m.Role = "user"
+		m.Content = "fix the invoice rounding"
+		m.ContentLength = len(m.Content)
+	})
+
+	tests := []struct {
+		name  string
+		query string
+	}{
+		{"UnclosedQuote", "q=%22invoice"},
+		{"UnclosedQuoteNewestFirst", "q=%22invoice&sort=recency"},
+		{"DanglingAnd", "q=%22invoice%22%20AND"},
+		{"UnclosedGroup", "q=%22invoice%22%20OR%20("},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?"+tt.query)
+			assertStatus(t, w, http.StatusBadRequest)
+			assert.Contains(t, w.Body.String(), "invalid FTS query")
 		})
 	}
 }
@@ -2597,6 +2710,105 @@ func TestSessionStats_DefaultVisibilityMatchesListDefaults(t *testing.T) {
 	resp = decode[db.SessionStats](t, w)
 	assert.Equal(t, 3, resp.Totals.SessionsAll, "include_all sessions_all")
 	assert.Equal(t, 21, resp.Totals.MessagesTotal, "include_all messages_total")
+}
+
+func TestListBranchesPreservesQualifiedTokenContract(t *testing.T) {
+	te := setup(t)
+	seed := func(id, project, branch string) {
+		te.seedSession(t, id, project, 5, func(s *db.Session) {
+			s.GitBranch = branch
+			s.UserMessageCount = 5
+		})
+	}
+
+	seed("alpha-main", "alpha", "main")
+	seed("beta-main", "beta", "main")
+	seed("alpha-empty", "alpha", "")
+
+	w := te.get(t, "/api/v1/branches")
+	assertStatus(t, w, http.StatusOK)
+	resp := decode[branchListResponse](t, w)
+	assert.Equal(t, []db.BranchInfo{
+		{Project: "alpha", Branch: "", Token: "alpha\x1f"},
+		{Project: "alpha", Branch: "main", Token: "alpha\x1fmain"},
+		{Project: "beta", Branch: "main", Token: "beta\x1fmain"},
+	}, resp.Branches)
+}
+
+func TestSearchBranchNamesFiltersDeduplicatesAndPaginates(t *testing.T) {
+	te := setup(t)
+	seed := func(id, project, branch, endedAt string) {
+		te.seedSession(t, id, project, 5, func(s *db.Session) {
+			s.GitBranch = branch
+			s.UserMessageCount = 5
+			s.EndedAt = new(endedAt)
+		})
+	}
+
+	seed("selected-old", "alpha", "feature-old", "2026-06-13T10:00:00Z")
+	seed("selected-last", "beta", "feature-last", "2026-06-11T10:00:00Z")
+	seed("selected-shared-a", "alpha", "feature-shared", "2026-06-10T10:00:00Z")
+	seed("selected-shared-b", "beta", "feature-shared", "2026-06-09T10:00:00Z")
+	seed("unselected-shared", "gamma", "feature-shared", "2026-06-20T10:00:00Z")
+	seed("search-miss", "beta", "bugfix", "2026-06-30T10:00:00Z")
+
+	w := te.get(t, "/api/v1/branch-names?projects=alpha&projects=beta&search=FEATURE&limit=2")
+	assertStatus(t, w, http.StatusOK)
+	resp := decode[branchPickerResponse](t, w)
+	require.Len(t, resp.Branches, 2)
+	assert.Equal(t, []string{"feature-old", "feature-last"}, []string{
+		resp.Branches[0].Branch,
+		resp.Branches[1].Branch,
+	})
+	assert.True(t, resp.HasMore)
+	for _, branch := range resp.Branches {
+		assert.Nil(t, branch.Project, "picker results are not project-qualified")
+		assert.Nil(t, branch.Token, "picker results do not expose filter tokens")
+	}
+}
+
+// The usage page scopes projects by opaque key and by exclusion. The search
+// must apply that scope before it deduplicates names.
+func TestSearchBranchNamesAppliesProjectKeyScope(t *testing.T) {
+	te := setup(t)
+	seed := func(id, project, branch, endedAt string) {
+		te.seedSession(t, id, project, 5, func(s *db.Session) {
+			s.GitBranch = branch
+			s.UserMessageCount = 5
+			s.EndedAt = new(endedAt)
+		})
+	}
+	seed("alpha-own", "alpha", "only-alpha", "2026-06-10T10:00:00Z")
+	seed("alpha-shared", "alpha", "shared", "2026-06-09T10:00:00Z")
+	seed("beta-own", "beta", "only-beta", "2026-06-12T10:00:00Z")
+	seed("beta-shared", "beta", "shared", "2026-06-11T10:00:00Z")
+	seed("gamma-own", "gamma", "only-gamma", "2026-06-13T10:00:00Z")
+
+	catalog, err := te.db.BuildProjectIdentityMap(t.Context(), []string{"beta"})
+	require.NoError(t, err)
+	betaKey := catalog["beta"].ProjectKey
+	require.NotEmpty(t, betaKey)
+
+	names := func(query string) []string {
+		t.Helper()
+		w := te.get(t, "/api/v1/branch-names?"+query)
+		assertStatus(t, w, http.StatusOK)
+		out := []string{}
+		for _, branch := range decode[branchPickerResponse](t, w).Branches {
+			out = append(out, branch.Branch)
+		}
+		return out
+	}
+	key := url.QueryEscape(betaKey)
+	assert.Equal(t, []string{"only-alpha", "shared"},
+		names("exclude_project_key="+key+"&exclude_projects=gamma"),
+		"shared stays through alpha; names used only in excluded projects go")
+	assert.Equal(t, []string{"only-beta", "shared"}, names("project_key="+key))
+	assert.Empty(t, names("project_key="+key+"&projects=alpha"),
+		"a key naming none of the listed projects matches nothing")
+
+	w := te.get(t, "/api/v1/branch-names?exclude_project_key=pl1:sha256:missing")
+	assertStatus(t, w, http.StatusBadRequest)
 }
 
 func TestListMachines_ExcludeOneShotDefault(t *testing.T) {
@@ -3701,6 +3913,9 @@ func TestReadOnlySettingsAcceptDisplayPreferences(t *testing.T) {
 		{"zoom level", `{"zoom_level":125}`, http.StatusOK},
 		{"disabled agents", `{"disabled_agents":["codex"]}`, http.StatusNotImplemented},
 		{"tool result images", `{"tool_result_images":"drop"}`, http.StatusNotImplemented},
+		{"archive content", `{"archive_content":"usage"}`, http.StatusNotImplemented},
+		{"project folders", `{"sync_include_cwd_prefixes":[]}`, http.StatusNotImplemented},
+		{"blocked categories", `{"result_content_blocked_categories":[]}`, http.StatusNotImplemented},
 		{"require auth", `{"require_auth":true}`, http.StatusNotImplemented},
 		{"display mixed with ingestion", `{"chart_palette":"matplotlib","disabled_agents":["codex"]}`, http.StatusNotImplemented},
 	}
@@ -3932,6 +4147,49 @@ func TestSettingsRestartRequired(t *testing.T) {
 	check(true)
 	te.db.SetToolResultImages(config.ToolResultImagesKeep)
 	check(false)
+	initial := decode[map[string]any](t, te.get(t, "/api/v1/settings"))
+	restoreBody, err := json.Marshal(map[string]any{"archive_content": initial["archive_content"], "sync_include_cwd_prefixes": initial["sync_include_cwd_prefixes"], "result_content_blocked_categories": initial["result_content_blocked_categories"]})
+	require.NoError(t, err)
+	folder := filepath.Join(t.TempDir(), "project")
+	folderBody, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{folder}})
+	require.NoError(t, err)
+	for _, body := range []string{`{"archive_content":"usage"}`, string(folderBody), `{"result_content_blocked_categories":["Bash"]}`} {
+		assertStatus(t, te.put(t, "/api/v1/settings", body), http.StatusOK)
+		check(true)
+		// Each case starts from the running defaults.
+		assertStatus(t, te.put(t, "/api/v1/settings", string(restoreBody)), http.StatusOK)
+		check(false)
+	}
+	type privacySettings struct {
+		ArchiveContent                 string   `json:"archive_content"`
+		SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
+		ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
+	}
+	initialPrivacy := decode[privacySettings](t, te.get(t, "/api/v1/settings"))
+	assert.Equal(t, "full", initialPrivacy.ArchiveContent)
+	privacyFolder := filepath.Join(t.TempDir(), "project")
+	body, err := json.Marshal(map[string]any{"archive_content": "transcripts", "sync_include_cwd_prefixes": []string{privacyFolder}, "result_content_blocked_categories": []string{}})
+	require.NoError(t, err)
+	w := te.put(t, "/api/v1/settings", string(body))
+	assertStatus(t, w, http.StatusOK)
+	updated := decode[privacySettings](t, w)
+	assert.Equal(t, "transcripts", updated.ArchiveContent)
+	assert.Equal(t, []string{privacyFolder}, updated.SyncIncludeCwdPrefixes)
+	assert.Equal(t, []string{}, updated.ResultContentBlockedCategories)
+	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":["relative"]}`), http.StatusBadRequest)
+	assertStatus(t, te.put(t, "/api/v1/settings", `{"sync_include_cwd_prefixes":[""]}`), http.StatusBadRequest)
+	t.Run("reordered project folders", func(t *testing.T) {
+		root := t.TempDir()
+		first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+		te := setup(t, func(cfg *config.Config) {
+			cfg.SyncIncludeCwdPrefixes = []string{first, second, first}
+		})
+		body, err := json.Marshal(map[string]any{"sync_include_cwd_prefixes": []string{second, first}})
+		require.NoError(t, err)
+		w := te.put(t, "/api/v1/settings", string(body))
+		assertStatus(t, w, http.StatusOK)
+		assert.Equal(t, false, decode[map[string]any](t, w)["restart_required"])
+	})
 }
 
 func TestSettingsInsightDefaultAgent(t *testing.T) {
@@ -6188,6 +6446,52 @@ func TestSettingsScanDirsAndIntervals(t *testing.T) {
 
 func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	t.Parallel()
+	t.Run("privacy settings", func(t *testing.T) {
+		previousFolder, nextFolder := t.TempDir(), t.TempDir()
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) {
+			return config.Config{}, errors.New("reload failed")
+		})}, func(cfg *config.Config) {
+			require.NoError(t, cfg.SaveSettings(map[string]any{
+				"archive_content":                   config.ArchiveContentFull,
+				"sync_include_cwd_prefixes":         []string{previousFolder},
+				"result_content_blocked_categories": []string{"Read"},
+				"tool_result_images":                config.ToolResultImagesDrop,
+			}))
+		})
+		body, err := json.Marshal(map[string]any{
+			"disabled_agents":                   []string{"gemini"},
+			"archive_content":                   "usage",
+			"sync_include_cwd_prefixes":         []string{nextFolder},
+			"result_content_blocked_categories": []string{"Bash"},
+			"tool_result_images":                "offload",
+		})
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusInternalServerError)
+		saved, err := config.LoadReadOnlyAt(te.dataDir)
+		require.NoError(t, err)
+		assert.Equal(t, config.ArchiveContentFull, saved.ArchiveContent)
+		assert.Equal(t, []string{previousFolder}, saved.SyncIncludeCwdPrefixes)
+		assert.Equal(t, []string{"Read"}, saved.ResultContentBlockedCategories)
+		assert.Equal(t, config.ToolResultImagesDrop, saved.ToolResultImages)
+		w = httptest.NewRecorder()
+		te.handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil))
+		assertStatus(t, w, http.StatusOK)
+		var response struct {
+			ArchiveContent                 string   `json:"archive_content"`
+			SyncIncludeCwdPrefixes         []string `json:"sync_include_cwd_prefixes"`
+			ResultContentBlockedCategories []string `json:"result_content_blocked_categories"`
+			ToolResultImages               string   `json:"tool_result_images"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		assert.Equal(t, "full", response.ArchiveContent)
+		assert.Equal(t, []string{previousFolder}, response.SyncIncludeCwdPrefixes)
+		assert.Equal(t, []string{"Read"}, response.ResultContentBlockedCategories)
+		assert.Equal(t, "drop", response.ToolResultImages)
+	})
 	for _, tc := range []struct {
 		name                             string
 		initial                          string
@@ -6332,15 +6636,17 @@ func TestFrictionEnableCapability(t *testing.T) {
 		restart   bool
 		runner    bool
 		enabled   bool
+		remote    bool
 		want      bool
 		putStatus int
 	}{
-		{"full", config.ArchiveContentFull, true, false, false, true, http.StatusOK},
-		{"transcripts", config.ArchiveContentTranscripts, true, false, false, true, http.StatusOK},
-		{"usage", config.ArchiveContentUsage, true, false, false, false, http.StatusNotImplemented},
-		{"no restart", config.ArchiveContentFull, false, false, false, false, http.StatusNotImplemented},
-		{"runner active", config.ArchiveContentFull, true, true, true, false, http.StatusOK},
-		{"enabled, no runner", config.ArchiveContentFull, true, false, true, true, http.StatusOK},
+		{"full", config.ArchiveContentFull, true, false, false, false, true, http.StatusOK},
+		{"transcripts", config.ArchiveContentTranscripts, true, false, false, false, true, http.StatusOK},
+		{"usage", config.ArchiveContentUsage, true, false, false, false, false, http.StatusNotImplemented},
+		{"no restart", config.ArchiveContentFull, false, false, false, false, false, http.StatusNotImplemented},
+		{"runner active", config.ArchiveContentFull, true, true, true, false, false, http.StatusOK},
+		{"enabled, no runner", config.ArchiveContentFull, true, false, true, false, true, http.StatusOK},
+		{"remote caller without auth", config.ArchiveContentFull, true, false, false, true, false, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var opts []server.Option
@@ -6360,12 +6666,18 @@ func TestFrictionEnableCapability(t *testing.T) {
 				cfg.Friction.Enabled = tc.enabled
 			})
 			runner.Store = te.db
-			versionResponse := te.get(t, "/api/v1/version")
+			versionReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/version", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":true}`))
+			req.Header.Set("Content-Type", "application/json")
+			if tc.remote {
+				versionReq.RemoteAddr = "203.0.113.9:4000"
+				req.RemoteAddr = "203.0.113.9:4000"
+			}
+			versionResponse := httptest.NewRecorder()
+			te.handler.ServeHTTP(versionResponse, versionReq)
 			assertStatus(t, versionResponse, http.StatusOK)
 			version := decode[server.VersionInfo](t, versionResponse)
 			assert.Equal(t, tc.want, version.FrictionCanEnable)
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":true}`))
-			req.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
 			te.handler.ServeHTTP(w, req)
 			assertStatus(t, w, tc.putStatus)
@@ -6381,6 +6693,27 @@ func TestFrictionEnableCapability(t *testing.T) {
 			}
 		})
 	}
+	t.Run("run date is checked before saving", func(t *testing.T) {
+		past := time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)
+		for _, tc := range []struct {
+			name, body string
+			status     int
+		}{
+			{"after tomorrow", `{"friction_enabled":true,"friction_run_date":"` + time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly) + `"}`, http.StatusBadRequest},
+			{"complete day", `{"friction_enabled":true,"friction_run_date":"` + past + `"}`, http.StatusOK},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				te := setupWithServerOpts(t, []server.Option{restart})
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(tc.body))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				te.handler.ServeHTTP(w, req)
+				assertStatus(t, w, tc.status)
+				_, err := os.Stat(filepath.Join(te.dataDir, "config.toml"))
+				assert.Equal(t, tc.status == http.StatusOK, err == nil)
+			})
+		}
+	})
 	t.Run("false is rejected", func(t *testing.T) {
 		te := setupWithServerOpts(t, []server.Option{restart})
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":false}`))
@@ -6391,4 +6724,28 @@ func TestFrictionEnableCapability(t *testing.T) {
 		_, err := os.Stat(filepath.Join(te.dataDir, "config.toml"))
 		assert.True(t, os.IsNotExist(err))
 	})
+}
+
+func TestSearchLongTokenSnippet(t *testing.T) {
+	te := setup(t)
+	te.requireFTS(t)
+	te.seedSession(t, "long-snippet", "project", 2)
+	te.seedMessages(t, "long-snippet", 2, func(i int, m *db.Message) {
+		if i == 1 {
+			m.Content = "quartzmark " + strings.Repeat("x", 100000) + " tailmarker"
+			m.ContentLength = len(m.Content)
+		}
+	})
+	for _, query := range []string{"quartzmark", "tailmarker"} {
+		t.Run(query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?q="+query+"&limit=1")
+			assertStatus(t, w, http.StatusOK)
+			resp := decode[searchResponse](t, w)
+			require.Len(t, resp.Results, 1)
+			hit := resp.Results[0]
+			assert.LessOrEqual(t, len(hit.Snippet), 512)
+			assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
+			assert.Equal(t, 1, hit.Ordinal)
+		})
+	}
 }

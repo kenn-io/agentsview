@@ -54,6 +54,9 @@ func applyIDPrefixToParsedResult(
 	result.Session.SourceSessionID = applyIDPrefixToID(
 		prefix, result.Session.SourceSessionID,
 	)
+	result.Session.ForkedFromSessionID = applyIDPrefixToID(
+		prefix, result.Session.ForkedFromSessionID,
+	)
 	result.Session.LaunchedRuns = applyIDPrefixToIDs(prefix, result.Session.LaunchedRuns)
 	for i := range result.Messages {
 		for j := range result.Messages[i].ToolCalls {
@@ -600,17 +603,18 @@ func (e *Engine) parseMaterializedS3Source(
 		// An oversized source holds nothing this pass can ingest. Treat it
 		// as a skip so the first pass counts it and the skip cache keeps
 		// the object from being fetched again while it is unchanged.
-		skip:                     outcome.SkipReason == parser.SkipOversized && !outcome.ForceReplace,
-		results:                  parseOutcomeResults(outcome.Results),
-		excludedSessionIDs:       append([]string(nil), outcome.ExcludedSessionIDs...),
-		forceReplace:             outcome.ForceReplace,
-		retrySessionIDs:          retrySessionIDs,
-		suppressPresenceSweep:    skipSuppressesPresenceSweep(outcome.SkipReason) || !outcome.ResultSetComplete,
-		providerFailureCount:     providerFailureCount,
-		providerWideFailureCount: providerWideFailureCount,
-		noCacheSkip:              !providerOutcomeAllowsCleanSkipCache(outcome),
-		deferredCount:            deferredCount,
-		retryCauses:              retryCauses,
+		skip:                       outcome.SkipReason == parser.SkipOversized && !outcome.ForceReplace,
+		results:                    parseOutcomeResults(outcome.Results),
+		excludedSessionIDs:         append([]string(nil), outcome.ExcludedSessionIDs...),
+		emptyPlaceholderSessionIDs: append([]string(nil), outcome.EmptyPlaceholderSessionIDs...),
+		forceReplace:               outcome.ForceReplace,
+		retrySessionIDs:            retrySessionIDs,
+		suppressPresenceSweep:      skipSuppressesPresenceSweep(outcome.SkipReason) || !outcome.ResultSetComplete,
+		providerFailureCount:       providerFailureCount,
+		providerWideFailureCount:   providerWideFailureCount,
+		noCacheSkip:                !providerOutcomeAllowsCleanSkipCache(outcome),
+		deferredCount:              deferredCount,
+		retryCauses:                retryCauses,
 	}
 	for i := range res.results {
 		res.results[i].Session.File.Path = file.Path

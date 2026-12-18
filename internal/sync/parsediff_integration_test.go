@@ -3,6 +3,7 @@ package sync_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -2546,4 +2547,114 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 		assert.False(t, report.HasFailures(),
 			"a CWD-preserved fork must not trip --fail-on-change")
 	})
+}
+
+func TestParseDiffCheckoutDiscoveredGitBranchIsIdentical(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+
+	root := t.TempDir()
+	linkedWorktree := filepath.Join(root, "t3-worktree")
+	linkedGit := filepath.Join(root, "repo", ".git", "worktrees", "t3-worktree")
+	require.NoError(t, os.MkdirAll(linkedGit, 0o755))
+	require.NoError(t, os.MkdirAll(linkedWorktree, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedWorktree, ".git"), []byte("gitdir: "+linkedGit+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "commondir"), []byte("../..\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "HEAD"), []byte("ref: refs/heads/feat/t3-checkout-branch\n"), 0o644))
+
+	id := "44444444-5555-6666-7777-888888888888"
+	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	require.NoError(t, os.MkdirAll(convDir, 0o755))
+	historyBytes, err := json.Marshal(map[string]any{
+		"conversationId": id, "workspace": linkedWorktree, "timestamp": 1716244800000, "display": "Worktree prompt",
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(env.antigravityCLIDir, "history.jsonl"), append(historyBytes, '\n'), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(convDir, id+".pb"), []byte("dummy-pb"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(convDir, id+".trajectory.json"), []byte(`{"trajectoryId":"`+id+`","steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"STATUS_COMPLETED","metadata":{"createdAt":"2026-05-20T22:40:00Z"},"userInput":{"userResponse":"Check branch"}},{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"STATUS_COMPLETED","metadata":{"createdAt":"2026-05-20T22:40:05Z"},"plannerResponse":{"response":"On it."}}]}`), 0o644))
+
+	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+
+	sessionID := "antigravity-cli:" + id
+	sess, err := env.db.GetSession(t.Context(), sessionID)
+	require.NoError(t, err)
+	assert.Equal(t, "feat/t3-checkout-branch", sess.GitBranch)
+
+	// Checkout-discovered branch matches the stored snapshot even after HEAD moves.
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
+	report := runParseDiff(t, env, sync.ParseDiffOptions{})
+	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1}, report.Totals)
+	assert.False(t, report.HasFailures())
+
+	// Tampered or unhealed-blank sessions.git_branch still fail as FieldGitBranch drift.
+	for _, mutated := range []string{"tampered-branch", ""} {
+		mutateDB(t, env, "UPDATE sessions SET git_branch = ? WHERE id = ?", mutated, sessionID)
+		drifted := runParseDiff(t, env, sync.ParseDiffOptions{})
+		assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1}, drifted.Totals, "mutated=%q", mutated)
+		assert.Equal(t, 1, drifted.FieldCounts[sync.FieldGitBranch], "mutated=%q", mutated)
+		assert.True(t, drifted.HasFailures(), "mutated=%q", mutated)
+	}
+}
+
+func TestParseDiffBranchEmittingParserRegressionIsNotMaskedBySnapshot(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	vibeDir := t.TempDir()
+	repoRoot := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repoRoot, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repoRoot, ".git", "HEAD"), []byte("ref: refs/heads/feat/live-checkout\n"), 0o644))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {vibeDir}}, Machine: "local"}
+	engine := sync.NewEngine(t.Context(), database, cfg)
+
+	sessionID := "11112222-3333-4444-5555-666677778888"
+	sessionDir := filepath.Join(vibeDir, "session_20260616_083518_branch")
+	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "messages.jsonl"), []byte(`{"role":"user","content":"hello vibe"}`+"\n"), 0o644))
+	metaBytes, err := json.Marshal(map[string]any{
+		"session_id":  sessionID,
+		"title":       "Branch check",
+		"model":       "mistral-medium-3.5",
+		"environment": map[string]any{"working_directory": repoRoot},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "meta.json"), append(metaBytes, '\n'), 0o644))
+
+	runSyncAndAssert(t, engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+
+	// A branch-emitting provider whose source file omits git_branch inside a
+	// named checkout leaves sessions.git_branch empty so parse-diff sees no
+	// false drift.
+	storedID := "vibe:" + sessionID
+	sess, err := database.GetSession(t.Context(), storedID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Empty(t, sess.GitBranch)
+
+	diffEngine := sync.NewDiffEngine(t.Context(), database, cfg)
+	t.Cleanup(diffEngine.Close)
+	unchanged, err := diffEngine.ParseDiff(t.Context(), sync.ParseDiffOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1}, unchanged.Totals)
+	assert.False(t, unchanged.HasFailures())
+
+	// If a stored session previously held a parser-supplied branch and the
+	// parser stops emitting it, parse-diff still flags FieldGitBranch drift.
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET git_branch = 'feat/vibe-branch' WHERE id = ?`, storedID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots SET checkout_state = 'branch', git_branch = 'feat/vibe-branch' WHERE session_id = ?`, storedID)
+		return err
+	}))
+
+	report, err := diffEngine.ParseDiff(t.Context(), sync.ParseDiffOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1}, report.Totals)
+	assert.Equal(t, 1, report.FieldCounts[sync.FieldGitBranch])
+	assert.True(t, report.HasFailures())
 }

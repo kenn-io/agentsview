@@ -244,6 +244,10 @@ func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 		_, err := readonly.DeleteParserExcludedSessions(t.Context(), nil)
 		return err
 	})
+	requireReadOnlyOp(t, "DeleteEmptyPlaceholderSessions", func() error {
+		_, err := readonly.DeleteEmptyPlaceholderSessions(t.Context(), nil)
+		return err
+	})
 	requireReadOnlyOp(t, "DeleteSessions", func() error {
 		_, err := readonly.DeleteSessions(t.Context(), nil)
 		return err

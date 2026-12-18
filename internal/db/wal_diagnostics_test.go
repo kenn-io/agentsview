@@ -15,79 +15,145 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBulkReadWaitDiagnostics(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		cancel    bool
-		wait      time.Duration
-		wantLog   bool
-		crossTick bool
-	}{
-		{"admitted wait", false, 2 * time.Second, true, false},
-		{"canceled wait", true, 2 * time.Second, true, false},
-		{"below threshold", true, 500 * time.Millisecond, false, false}, //nolint:kennlint // deadlinetest: the case advances only the synctest clock to check absence of a wait diagnostic
-		{"admitted wait crosses tick", false, 2 * time.Second, true, true},
-		{"canceled wait crosses tick", true, 2 * time.Second, true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
-			var output bytes.Buffer
-			previous := log.Writer()
-			log.SetOutput(&output)
-			defer log.SetOutput(previous)
-			var diag walDiagnostics
-			synctest.Test(t, func(t *testing.T) {
-				var releases []func()
-				for range bulkReadSlots {
-					release, err := d.acquireBulkRead(t.Context())
-					require.NoError(t, err)
-					releases = append(releases, release)
+func TestReaderLaneWaitDiagnostics(t *testing.T) {
+	type waitCase struct {
+		name          string
+		cancel        bool
+		wait          time.Duration
+		wantLog       bool
+		crossTick     bool
+		checkDuration bool
+	}
+	type waitLane struct {
+		name    string
+		slots   int
+		acquire func(*DB, context.Context) (func(), error)
+		lane    func(*DB) *readerLane
+		stats   func(*walDiagnostics) *sql.DBStats
+		cases   []waitCase
+	}
+	lanes := []waitLane{
+		{
+			name:  "bulk read",
+			slots: bulkReadSlots,
+			acquire: func(d *DB, ctx context.Context) (func(), error) {
+				return d.acquireBulkRead(ctx)
+			},
+			lane:  func(d *DB) *readerLane { return &d.bulkReads },
+			stats: func(diag *walDiagnostics) *sql.DBStats { return &diag.bulkStats },
+			cases: []waitCase{
+				{"admitted wait", false, 2 * time.Second, true, false, true},
+				{"canceled wait", true, 2 * time.Second, true, false, true},
+				{"below threshold", true, 500 * time.Millisecond, false, false, true}, //nolint:kennlint // deadlinetest: the case advances only the synctest clock to check absence of a wait diagnostic
+				{"admitted wait crosses tick", false, 2 * time.Second, true, true, true},
+				{"canceled wait crosses tick", true, 2 * time.Second, true, true, true},
+			},
+		},
+		{
+			name:  "content scan",
+			slots: contentScanSlots,
+			acquire: func(d *DB, ctx context.Context) (func(), error) {
+				return d.acquireContentScanLane(ctx)
+			},
+			lane:  func(d *DB) *readerLane { return &d.contentScans },
+			stats: func(diag *walDiagnostics) *sql.DBStats { return &diag.contentStats },
+			cases: []waitCase{{"canceled wait", true, 2 * time.Second, true, false, false}},
+		},
+		{
+			name:  "fts search",
+			slots: ftsSearchSlots,
+			acquire: func(d *DB, ctx context.Context) (func(), error) {
+				return d.acquireFTSLane(ctx)
+			},
+			lane:  func(d *DB) *readerLane { return &d.ftsSearches },
+			cases: []waitCase{{"admitted wait", false, 2 * time.Second, false, false, false}},
+		},
+	}
+	for _, lane := range lanes {
+		for _, tc := range lane.cases {
+			t.Run(lane.name+"/"+tc.name, func(t *testing.T) {
+				d := testDB(t)
+				var output bytes.Buffer
+				previous := log.Writer()
+				log.SetOutput(&output)
+				defer log.SetOutput(previous)
+				var diag walDiagnostics
+				synctest.Test(t, func(t *testing.T) {
+					var releases []func()
+					for range lane.slots {
+						release, err := lane.acquire(d, t.Context())
+						require.NoError(t, err)
+						releases = append(releases, release)
+					}
+					defer func() {
+						for _, release := range releases {
+							release()
+						}
+					}()
+					ctx := t.Context()
+					if lane.name != "bulk read" {
+						ctx = WithContentScanBudget(ctx)
+					}
+					ctx, cancel := context.WithCancel(ctx)
+					defer cancel()
+					done := make(chan error, 1)
+					go func() {
+						release, err := lane.acquire(d, ctx)
+						if release != nil {
+							release()
+						}
+						done <- err
+					}()
+					synctest.Wait()
+					time.Sleep(tc.wait)
+					if tc.crossTick {
+						d.walMaintenanceTick(t.Context(), &diag)
+						stats := lane.stats(&diag)
+						assert.Zero(t, stats.WaitCount)
+						assert.Zero(t, stats.WaitDuration)
+						assert.NotContains(t, output.String(), lane.name+" slots")
+						output.Reset()
+					}
+					if tc.cancel {
+						cancel()
+						require.ErrorIs(t, <-done, context.Canceled)
+					} else {
+						releases[0]()
+						releases = releases[1:]
+						require.NoError(t, <-done)
+					}
+					if lane.name != "bulk read" {
+						assert.Equal(t, tc.wait, ContentScanWait(ctx))
+					}
+					activeLane := lane.lane(d)
+					activeLane.waitMu.Lock()
+					waitCount, waitDuration := activeLane.waitCount, activeLane.waitDuration
+					activeLane.waitMu.Unlock()
+					if lane.name != "fts search" {
+						assert.EqualValues(t, 1, waitCount)
+					}
+					if tc.checkDuration {
+						assert.Equal(t, tc.wait, waitDuration)
+					}
+				})
+				d.walMaintenanceTick(t.Context(), &diag)
+				slotDescription := fmt.Sprintf("one of %d %s slots", lane.slots, lane.name)
+				if tc.wantLog {
+					assert.Contains(t, output.String(), "sqlite reader pool: 1 requests waited")
+					assert.Contains(t, output.String(), slotDescription)
+					if tc.checkDuration {
+						assert.Contains(t, output.String(), tc.wait.Round(time.Millisecond).String())
+					}
+				} else if lane.name != "fts search" {
+					assert.NotContains(t, output.String(), slotDescription)
 				}
-				defer func() {
-					for _, release := range releases {
-						release()
-					}
-				}()
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				done := make(chan error, 1)
-				go func() {
-					release, err := d.acquireBulkRead(ctx)
-					if release != nil {
-						release()
-					}
-					done <- err
-				}()
-				synctest.Wait()
-				time.Sleep(tc.wait)
-				if tc.crossTick {
-					d.walMaintenanceTick(t.Context(), &diag)
-					assert.Zero(t, diag.bulkStats.WaitCount)
-					assert.Zero(t, diag.bulkStats.WaitDuration)
-					assert.NotContains(t, output.String(), "bulk read slots")
+				if lane.name == "bulk read" {
 					output.Reset()
+					d.walMaintenanceTick(t.Context(), &diag)
+					assert.NotContains(t, output.String(), slotDescription)
 				}
-				if tc.cancel {
-					cancel()
-					require.ErrorIs(t, <-done, context.Canceled)
-				} else {
-					releases[0]()
-					releases = releases[1:]
-					require.NoError(t, <-done)
-				}
-				assert.EqualValues(t, 1, d.bulkReads.waitCount)
-				assert.Equal(t, tc.wait, d.bulkReads.waitDuration)
 			})
-			d.walMaintenanceTick(t.Context(), &diag)
-			if tc.wantLog {
-				assert.Contains(t, output.String(), fmt.Sprintf("sqlite reader pool: 1 requests waited 2s in total for one of %d bulk read slots", bulkReadSlots))
-			} else {
-				assert.NotContains(t, output.String(), "bulk read slots")
-			}
-			output.Reset()
-			d.walMaintenanceTick(t.Context(), &diag)
-			assert.NotContains(t, output.String(), "bulk read slots")
-		})
+		}
 	}
 }
 

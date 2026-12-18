@@ -11,6 +11,8 @@ import (
 	"log"
 	"slices"
 	"strconv"
+
+	"go.kenn.io/agentsview/internal/config"
 )
 
 // StagedToolResults is the publish-side handle for tool-result rows staged
@@ -419,6 +421,12 @@ func (db *DB) replaceSessionContentStaged(
 		)
 	}
 
+	assetsDir := db.AssetsDir()
+	if db.ToolResultImages() == config.ToolResultImagesDrop {
+		assetsDir = ""
+	}
+	msgs = PublishUserImages(msgs, assetsDir)
+
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
@@ -687,7 +695,7 @@ func replaceSessionMessagesTxStaged(
 				SubagentSessionID: m.ToolCalls[callIdx].SubagentSessionID,
 				FilePath:          m.ToolCalls[callIdx].FilePath,
 				CallIndex:         ResolvedToolCallIndex(callIdx, m.ToolCalls[callIdx]),
-				RepositoryTouches: m.ToolCalls[callIdx].RepositoryTouches, usageTouchCandidate: m.ToolCalls[callIdx].usageTouchCandidate, usageRebuildTouch: m.ToolCalls[callIdx].usageRebuildTouch,
+				RepositoryTouches: m.ToolCalls[callIdx].RepositoryTouches, usageTouchCandidate: m.ToolCalls[callIdx].usageTouchCandidate, usageRebuildTouch: m.ToolCalls[callIdx].usageRebuildTouch, usageTouchReadOnly: m.ToolCalls[callIdx].usageTouchReadOnly,
 			}
 			occurrence := callOccurrences[tc.ToolUseID]
 			callOccurrences[tc.ToolUseID] = occurrence + 1

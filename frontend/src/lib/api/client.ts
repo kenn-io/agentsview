@@ -12,6 +12,7 @@ import {
   SessionsService,
   InsightsService,
   ImportService,
+  MetadataService,
   FrictionService,
   type DbSessionTiming as SessionTiming,
   type ImporterImportStats as ImportStats,
@@ -33,6 +34,43 @@ import type { BrowserHost } from "./browserHost.js";
 export interface SyncHandle {
   abort: () => void;
   done: Promise<SyncStats>;
+}
+
+export interface BranchSearchParams {
+  projects?: string[];
+  /** Usage page scope: one opaque project key to stay within. */
+  projectKey?: string;
+  excludeProjects?: string[];
+  /** Comma-separated opaque project keys to leave out. */
+  excludeProjectKey?: string;
+  search?: string;
+  limit?: number;
+  includeOneShot?: boolean;
+  includeAutomated?: boolean;
+  scope?: "roots" | "all";
+}
+
+export interface BranchSearchResponse {
+  branches: Array<{ branch: string }>;
+  has_more: boolean;
+}
+
+export async function searchBranches(params: BranchSearchParams): Promise<BranchSearchResponse> {
+  const response = await MetadataService.getApiV1BranchNames({
+    projects: params.projects,
+    project_key: params.projectKey || undefined,
+    exclude_projects: params.excludeProjects?.length ? params.excludeProjects : undefined,
+    exclude_project_key: params.excludeProjectKey || undefined,
+    search: params.search || undefined,
+    limit: params.limit ?? 100,
+    include_one_shot: params.includeOneShot,
+    include_automated: params.includeAutomated,
+    scope: params.scope,
+  });
+  return {
+    branches: (response.branches ?? []) as Array<{ branch: string }>,
+    has_more: response.has_more,
+  };
 }
 
 export async function consumeEvents<T>(

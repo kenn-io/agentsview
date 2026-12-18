@@ -134,6 +134,8 @@ func TestRawCapturedSourcesReachHostedWorker(t *testing.T) {
 				require.NoError(t, err)
 				for i := range want {
 					want[i].SessionID = resolved.SessionID
+					// Hosted raw projection persists the shared finding fields, not the grouping key.
+					want[i].ErrorGroupKey = nil
 				}
 				got := pgFrictionFindings(t, &Sync{pg: pg}, resolved.SessionID)
 				assert.Equal(t, want, got, "friction findings for %s", id)

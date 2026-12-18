@@ -389,6 +389,19 @@ func (c *Client) distillWithRecovery(
 	)
 }
 
+// routeURL joins route onto the parsed endpoint path so query parameters
+// (Azure-style ?api-version=...) survive.
+func (c *Client) routeURL(route string) (*url.URL, error) {
+	endpoint, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"invalid endpoint %s", config.RedactedEndpoint(c.BaseURL))
+	}
+	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + route
+	endpoint.RawPath = ""
+	return endpoint, nil
+}
+
 func (c *Client) distill(
 	ctx context.Context, systemPrompt, text string, types []string,
 ) ([]Entry, Usage, error) {
@@ -421,12 +434,10 @@ func (c *Client) distill(
 	// The route joins the parsed endpoint path so query parameters
 	// (Azure-style ?api-version=...) survive; string concatenation would
 	// land the route inside the query value.
-	endpoint, err := url.Parse(c.BaseURL)
+	endpoint, err := c.routeURL("/chat/completions")
 	if err != nil {
-		return nil, Usage{}, fmt.Errorf(
-			"invalid endpoint %s", config.RedactedEndpoint(c.BaseURL))
+		return nil, Usage{}, err
 	}
-	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/chat/completions"
 	request, err := http.NewRequestWithContext(
 		ctx, http.MethodPost, endpoint.String(), bytes.NewReader(body),
 	)
@@ -472,11 +483,10 @@ func (c *Client) distill(
 		// parsed before CheckRedirect runs and echoed raw by its parse
 		// error, and a malformed HTTP response is quoted verbatim — so
 		// the detail is withheld for credentialed endpoints and
-		// control-stripped and bounded otherwise. Classification needs
-		// nothing from the chain here: everything but a redirect
+		// control-stripped and bounded otherwise. Everything but a redirect
 		// refusal is transient.
 		return nil, Usage{}, &transientError{err: fmt.Errorf(
-			"posting distill request to %s: %s",
+			"%w: posting distill request to %s: %s", ErrModelServerUnreachable,
 			config.RedactedEndpoint(endpoint.String()),
 			c.transportErrorDetail(cause))}
 	}

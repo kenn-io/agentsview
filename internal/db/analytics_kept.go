@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+
+	"go.kenn.io/agentsview/internal/kept"
 )
 
 type analyticsReport interface {
@@ -62,6 +64,11 @@ func keptAnalyticsWithIdentity[T analyticsReport](ctx context.Context, db *DB, p
 			return load(ctx, f, id)
 		}
 		version = fmt.Sprintf("%s|%d|%d", id, revision, analyticsRevision)
+	}
+	// "Recently active" sends a new time on every load, so no reload can
+	// match a fill held for it.
+	if f.ActiveSince != "" {
+		ctx = kept.NoHold(ctx)
 	}
 	result, err := db.analyticsKept.DoSaved(ctx, &db.trendsDisk, slot, version, savedVersion, func(value any) ([]byte, error) {
 		return json.Marshal(value, json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))

@@ -36,4 +36,82 @@ func TestComputeSessionFrictionBoundsErrorFindingText(t *testing.T) {
 	assert.Equal(t, wantTitle, finding.Title)
 	titleHash := sha256.Sum256([]byte(wantTitle))
 	assert.Equal(t, "fl1:"+hex.EncodeToString(titleHash[:]), finding.Fingerprint)
+	require.NotNil(t, finding.ErrorGroupKey, "the archive retains the full text")
+	assert.Equal(t, friction.ErrorGroupKey("claude", "Bash", "", longError), *finding.ErrorGroupKey)
+	assert.NotEqual(t, friction.ErrorGroupKey("claude", "Bash", "", longError+"different tail"), *finding.ErrorGroupKey)
+}
+
+func TestErrorGroupNeedsReadableFailureBody(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		summary  string
+		terminal db.ToolResultEvent
+	}{
+		{"withheld", "", db.ToolResultEvent{Status: "errored", ContentLength: 80}},
+		{"body omitted from final event", "prior running output", db.ToolResultEvent{Status: "errored"}},
+		{"excerpt marker", "", db.ToolResultEvent{Status: "errored", Content: "shared prefix" + friction.TruncatedMarker}},
+		{"known incomplete body", "", db.ToolResultEvent{Status: "errored", Content: "shared prefix", ContentLength: 90}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			u, err := ComputeSessionFriction(db.Session{ID: "s", Agent: "claude"}, []db.Message{{
+				Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+					ToolName: "Read", ResultContent: tt.summary, ResultEvents: []db.ToolResultEvent{tt.terminal},
+				}},
+			}}, nil, FrictionOptions{})
+			require.NoError(t, err)
+			require.Len(t, u.Findings, 1)
+			assert.Nil(t, u.Findings[0].ErrorGroupKey, "keep the finding as a singleton")
+		})
+	}
+}
+
+func TestErrorGroupUsesStoredCallIndex(t *testing.T) {
+	t.Parallel()
+	const body = "command failed"
+	u, err := ComputeSessionFriction(db.Session{ID: "s", Agent: "claude"}, []db.Message{{
+		Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{
+			{CallIndex: 2, ToolName: "Bash", ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: body}}},
+			{CallIndex: 5, ToolName: "Read", ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: body}}},
+		},
+	}}, nil, FrictionOptions{})
+	require.NoError(t, err)
+	require.Len(t, u.Findings, 2)
+
+	groups := make(map[int]string)
+	for _, finding := range u.Findings {
+		require.NotNil(t, finding.MessageOrdinal)
+		assert.Equal(t, 1, *finding.MessageOrdinal)
+		require.NotNil(t, finding.CallIndex)
+		require.NotNil(t, finding.ErrorGroupKey)
+		groups[*finding.CallIndex] = *finding.ErrorGroupKey
+	}
+	assert.Equal(t, map[int]string{
+		2: friction.ErrorGroupKey("claude", "Bash", "", body),
+		5: friction.ErrorGroupKey("claude", "Read", "", body),
+	}, groups)
+}
+
+func TestErrorGroupUsesSameProjectedBodyAcrossEventShapes(t *testing.T) {
+	t.Parallel()
+	const text = "bash: tsc: command not found"
+	var keys []string
+	for _, events := range [][]db.ToolResultEvent{
+		nil,
+		{{Content: text, Status: "errored"}},
+		{{Content: "running"}, {Content: text, Status: "errored"}},
+		{{Content: "running"}, {Content: text}},
+	} {
+		u, err := ComputeSessionFriction(db.Session{ID: "s", Agent: "traex"}, []db.Message{{
+			Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+				ToolName: "exec_command", Category: "Bash", ResultContent: text, ResultEvents: events,
+			}},
+		}}, nil, FrictionOptions{})
+		require.NoError(t, err)
+		require.Len(t, u.Findings, 1)
+		require.NotNil(t, u.Findings[0].ErrorGroupKey)
+		keys = append(keys, *u.Findings[0].ErrorGroupKey)
+	}
+	assert.Equal(t, []string{keys[0], keys[0], keys[0], keys[0]}, keys)
 }

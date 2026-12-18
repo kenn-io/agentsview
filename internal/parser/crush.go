@@ -64,13 +64,13 @@ func readCrushProjects(registryPath string) ([]string, map[string]string, error)
 	dirs := make([]string, 0, len(pf.Projects))
 	mapping := make(map[string]string, len(pf.Projects))
 	for _, project := range pf.Projects {
-		dir := strings.TrimSpace(project.DataDir)
-		if dir == "" {
+		dir := project.DataDir
+		if strings.TrimSpace(dir) == "" {
 			continue
 		}
 		dirs = append(dirs, filepath.Clean(dir))
-		path := strings.TrimSpace(project.Path)
-		if path == "" {
+		path := project.Path
+		if strings.TrimSpace(path) == "" {
 			continue
 		}
 		mapping[filepath.Clean(dir)] = filepath.Clean(path)

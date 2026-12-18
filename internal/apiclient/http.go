@@ -2,6 +2,7 @@ package apiclient
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,8 +13,17 @@ import (
 )
 
 // NewHTTPClient connects the generated API to the selected daemon transport.
+// Redirects are restricted to baseURL's scheme and host so credentials never
+// downgrade or cross origins.
 func NewHTTPClient(baseURL, token string, client *http.Client) (*Client, error) {
-	client, err := requestsign.ClientFromEnvironment(baseURL, client)
+	if client == nil {
+		client = &http.Client{}
+	}
+	copied := *client
+	if copied.CheckRedirect == nil {
+		copied.CheckRedirect = SameOriginCheckRedirect(baseURL)
+	}
+	client, err := requestsign.ClientFromEnvironment(baseURL, &copied)
 	if err != nil {
 		return nil, err
 	}
@@ -102,5 +112,25 @@ func ObserveArchiveFreshness(ctx context.Context, response *http.Response) {
 		if response.Header.Get(item.header) == "true" && item.seen.CompareAndSwap(false, true) && freshness.onWarning != nil {
 			freshness.onWarning(item.warning)
 		}
+	}
+}
+
+var errRedirectRefused = errors.New("redirect to another origin refused")
+
+// SameOriginCheckRedirect returns a CheckRedirect policy that follows at most
+// ten redirects, each on base's exact scheme and host without userinfo.
+func SameOriginCheckRedirect(base string) func(*http.Request, []*http.Request) error {
+	origin, err := url.Parse(base)
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if err != nil || origin == nil || origin.Scheme == "" || origin.Host == "" ||
+			req.URL.User != nil ||
+			!strings.EqualFold(req.URL.Scheme, origin.Scheme) ||
+			!strings.EqualFold(req.URL.Host, origin.Host) {
+			return errRedirectRefused
+		}
+		return nil
 	}
 }

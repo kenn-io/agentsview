@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
+	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -81,7 +82,7 @@ type sessionFilterInput struct {
 	Project          string            `query:"project" doc:"Filter by project"`
 	ExcludeProject   string            `query:"exclude_project" doc:"Exclude a project"`
 	Machine          string            `query:"machine" doc:"Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400."`
-	GitBranch        string            `query:"git_branch" doc:"Filter by git branch; opaque (project, branch) tokens from the /branches endpoint"`
+	GitBranch        string            `query:"git_branch" doc:"Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted"`
 	Agent            string            `query:"agent" doc:"Filter by agent"`
 	Date             string            `query:"date" format:"date" doc:"Filter sessions active on this YYYY-MM-DD date"`
 	DateFrom         string            `query:"date_from" format:"date" doc:"Filter sessions active on or after this date"`
@@ -118,8 +119,10 @@ type listSessionsInput struct {
 	Flat            bool              `query:"flat" doc:"Match child sessions individually when include_children is true"`
 	ExclusionCounts optionalBoolParam `query:"exclusion_counts" doc:"Include default-exclusion counts; true also samples hidden children, false counts only one-shot and automated sessions. First page only."`
 	SessionListFilters
-	IDs    string `query:"ids" doc:"Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply."`
-	IDsSet bool
+	ProjectKey string `query:"project_key" doc:"Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project"`
+	Model      string `query:"model" doc:"Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index"`
+	IDs        string `query:"ids" doc:"Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply."`
+	IDsSet     bool
 }
 
 func (in *listSessionsInput) Resolve(ctx huma.Context) []error {
@@ -161,6 +164,7 @@ func parseSessionIDs(raw string) ([]string, error) {
 }
 
 type messageListInput struct {
+	IncludeDialogue  bool             `query:"include_dialogue" doc:"Include classified dialogue text keyed by message ordinal"`
 	CompactBoundary  bool             `query:"compact_boundary" doc:"Only compact boundary messages"`
 	ID               string           `path:"id" required:"true" doc:"Session ID"`
 	Limit            int              `query:"limit" minimum:"0" doc:"Maximum number of messages"`
@@ -306,6 +310,8 @@ func (s *Server) humaListSessions(
 		return nil, err
 	}
 	filter.Flat = in.Flat
+	filter.Model = in.Model
+	filter.ProjectKey = in.ProjectKey
 	filter.ExclusionCounts = optionalBoolValue(in.ExclusionCounts)
 	if in.IDsSet {
 		filter.IDs, err = parseSessionIDs(in.IDs)
@@ -319,6 +325,9 @@ func (s *Server) humaListSessions(
 			return nil, apiError(http.StatusBadRequest, "invalid cursor")
 		}
 		if errors.Is(err, db.ErrInvalidPRFilter) || errors.Is(err, db.ErrSessionLabelsInvalid) {
+			return nil, apiError(http.StatusBadRequest, err.Error())
+		}
+		if _, ok := errors.AsType[*service.ProjectFilterError](err); ok {
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
 		return nil, serverError(err)
@@ -448,6 +457,14 @@ func (s *Server) humaGetMessages(
 		}
 		return nil, serverError(err)
 	}
+	if in.IncludeDialogue {
+		list.DialogueText = make(map[int]string)
+		for _, m := range list.Messages {
+			if m.DialogueText != nil {
+				list.DialogueText[m.Ordinal] = *m.DialogueText
+			}
+		}
+	}
 	return &jsonOutput[*service.MessageList]{Body: list}, nil
 }
 
@@ -553,7 +570,7 @@ func collectSessionToolSequences(ctx context.Context, store db.Store, id string)
 	if err != nil || session == nil {
 		return nil, err
 	}
-	response := buildSessionToolSequences(session, ingest.ExtractToolCallRows(messages))
+	response := buildSessionToolSequences(session, signals.ProviderCalls(ingest.ExtractToolCallRows(messages)))
 	// The checked read guarantees a revision; returning it lets the client tell these sequences from the transcript it shows.
 	response.TranscriptRevision = *session.TranscriptRevision
 	return &response, nil
@@ -1894,8 +1911,14 @@ func (s *Server) humaResumeSession(
 				session.Agent, "auto", runtime.GOOS, launchDir,
 			)
 		}
+		termCmd := launchCmd
+		if windowsDefaultTerminal(runtime.GOOS, termCfg) {
+			termCmd = claudeMessagePointWindowsScript(
+				promptPath, req.SkipPermissions, launchDir,
+			)
+		}
 		termBin, termArgs, termName, termErr := detectTerminal(
-			launchCmd, detectCwd, termCfg,
+			termCmd, detectCwd, termCfg,
 		)
 		if termErr != nil {
 			log.Printf("resume: terminal detection failed: %v", termErr)
@@ -1948,6 +1971,9 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume identity", err)
 		}
 	}
+	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
+		return nil, err
+	}
 	if s.db.ReadOnly() && !req.CommandOnly {
 		return nil, apiError(http.StatusNotImplemented,
 			"session launch not available in remote mode")
@@ -1968,31 +1994,45 @@ func (s *Server) humaResumeSession(
 			resumeTarget = strings.TrimPrefix(resumeTarget, host+":")
 		}
 	}
-	cmd := resumeCommand(session.Agent, tmpl, resumeTarget, model)
-	if session.Agent == "claude" {
-		if req.SkipPermissions {
-			cmd += " --dangerously-skip-permissions"
-		}
-		if req.ForkSession {
-			cmd += " --fork-session"
-		}
-	}
 	var launchDir, workspaceDir string
 	if host != "" {
 		launchDir = session.Cwd
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
 	}
-	if session.Agent == "cursor" && workspaceDir != "" {
-		cmd += " --workspace " + shellQuote(workspaceDir)
+	buildCmd := func(quote func(string) string) string {
+		cmd := resumeCommandQuoted(session.Agent, tmpl, resumeTarget, model, quote)
+		if session.Agent == "claude" {
+			if req.SkipPermissions {
+				cmd += " --dangerously-skip-permissions"
+			}
+			if req.ForkSession {
+				cmd += " --fork-session"
+			}
+		}
+		if session.Agent == "cursor" && workspaceDir != "" {
+			cmd += " --workspace " + quote(workspaceDir)
+		}
+		return cmd
 	}
+	cmd := buildCmd(shellQuote)
+	// Users paste the copied command on the recording machine, so it uses that machine's shell.
 	responseCmd := cmd
+	sourcePath := ""
+	if session.FilePath != nil {
+		sourcePath = strings.TrimPrefix(*session.FilePath, host+":")
+	}
+	if windowsPath(launchDir) || windowsPath(sourcePath) {
+		responseCmd = buildCmd(powerShellArg)
+	}
 	switch session.Agent {
+	case "antigravity-cli":
+		responseCmd = commandWithDir(responseCmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {
-			responseCmd = commandWithDir(cmd, launchDir)
+			responseCmd = commandWithDir(responseCmd, launchDir)
 		} else {
-			responseCmd = commandWithCwd(cmd, launchDir)
+			responseCmd = commandWithCwd(responseCmd, launchDir)
 		}
 	}
 	if req.CommandOnly {
@@ -2005,7 +2045,7 @@ func (s *Server) humaResumeSession(
 		}, nil
 	}
 	if req.OpenerID != "" {
-		return s.humaResumeWithOpener(ctx, session, rawID, cmd, responseCmd, launchDir, req.OpenerID)
+		return s.humaResumeWithOpener(ctx, session, rawID, cmd, responseCmd, launchDir, req)
 	}
 	s.mu.RLock()
 	termCfg := s.cfg.Terminal
@@ -2025,7 +2065,11 @@ func (s *Server) humaResumeSession(
 			session.Agent, "auto", runtime.GOOS, launchDir,
 		)
 	}
-	termBin, termArgs, termName, termErr := detectTerminal(cmd, detectCwd, termCfg)
+	termCmd := cmd
+	if windowsDefaultTerminal(runtime.GOOS, termCfg) {
+		termCmd = buildCmd(shellquote.PowerShell)
+	}
+	termBin, termArgs, termName, termErr := detectTerminal(termCmd, detectCwd, termCfg)
 	if termErr != nil {
 		log.Printf("resume: terminal detection failed: %v", termErr)
 		return &jsonOutput[resumeResponse]{
@@ -2070,14 +2114,35 @@ func (s *Server) humaResumeSession(
 	}, nil
 }
 
+func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy bool) error {
+	if session.Agent != "antigravity-cli" {
+		return nil
+	}
+	if parser.IsAntigravityCLIImplicitID(rawID) {
+		return apiError(http.StatusBadRequest, "implicit Antigravity CLI sessions do not support resume")
+	}
+	if session.Cwd == "" || (host == "" && !mirrorCopy && !isDir(session.Cwd)) {
+		return apiError(http.StatusConflict, "session workspace is unavailable")
+	}
+	if session.FilePath != nil && *session.FilePath != "" {
+		path := filepath.FromSlash(strings.ReplaceAll(*session.FilePath, `\`, "/"))
+		root, ok := parser.AntigravityCLISessionRoot(path)
+		if !ok || !strings.HasSuffix(filepath.ToSlash(root), "/.gemini/antigravity-cli") {
+			return apiError(http.StatusConflict, "resuming Antigravity CLI sessions from isolated profiles is unsupported")
+		}
+	}
+	return nil
+}
+
 func (s *Server) humaResumeWithOpener(ctx context.Context,
 	session *db.Session,
 	rawID string,
 	cmd string,
 	responseCmd string,
 	launchDir string,
-	openerID string,
+	req resumeRequest,
 ) (*jsonOutput[resumeResponse], error) {
+	openerID := req.OpenerID
 	openers := detectOpeners()
 	var opener *Opener
 	for i := range openers {
@@ -2126,7 +2191,31 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	proc := launchResumeInOpener(context.WithoutCancel(ctx), *opener, cmd, openerCwd)
+	if opener.ID == rexOpenerID {
+		// The Rex server owns the window, so no process outlives this request.
+		err := resumeInRex(ctx, runCommand, opener.Bin,
+			resumeCLISessionID(session.Agent, rawID), cmd, openerCwd, req.ForkSession)
+		if err != nil {
+			log.Printf("resume: Rex launch failed: %v", err)
+			return &jsonOutput[resumeResponse]{
+				Body: resumeResponse{
+					Launched: false,
+					Command:  responseCmd,
+					Cwd:      launchDir,
+					Error:    "terminal_launch_failed",
+				},
+			}, nil
+		}
+		return &jsonOutput[resumeResponse]{
+			Body: resumeResponse{
+				Launched: true,
+				Terminal: opener.Name,
+				Command:  responseCmd,
+				Cwd:      launchDir,
+			},
+		}, nil
+	}
+	proc := launchResumeInOpener(context.WithoutCancel(ctx), *opener, session.Agent, cmd, openerCwd)
 	if proc == nil {
 		return &jsonOutput[resumeResponse]{
 			Body: resumeResponse{

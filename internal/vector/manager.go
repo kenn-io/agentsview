@@ -139,6 +139,8 @@ type BuildRequest struct {
 type SetupStatus struct {
 	Enabled  bool   `json:"enabled"`
 	Provider string `json:"provider"`
+	// RecallAutoEnabled reports whether automatic Recall indexing is configured.
+	RecallAutoEnabled bool `json:"recall_auto_enabled"`
 	// Server is the host and port of the shared embedding server in use, if any.
 	Server          string `json:"server,omitempty"`
 	Action          string `json:"action"`
@@ -199,7 +201,11 @@ type EncodeSettings struct {
 // ManagedEncoder pairs one embeddings server's encoder with the encode
 // settings tuned for that server.
 type ManagedEncoder struct {
-	Encode   kitvec.EncodeFunc
+	Encode kitvec.EncodeFunc
+	// Prepare, when set, checks that the encoder can run before a build
+	// reads its source, so missing setup fails the build without a corpus
+	// scan.
+	Prepare  func(context.Context) error
 	Settings EncodeSettings
 }
 
@@ -562,6 +568,11 @@ func (m *Manager) runBuild(
 			err = fmt.Errorf("build panicked: %v", r)
 		}
 	}()
+	if me.Prepare != nil {
+		if err := me.Prepare(ctx); err != nil {
+			return BuildResult{}, err
+		}
+	}
 	target, err := m.resolveTarget(ctx)
 	if err != nil {
 		return BuildResult{}, err

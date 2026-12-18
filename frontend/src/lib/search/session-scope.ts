@@ -60,6 +60,8 @@ function kindVisible(
   kind: SearchBlockKind,
 ): boolean {
   switch (kind) {
+    case "system":
+      return isVisible("system");
     case "thinking":
       return isVisible("thinking");
     case "code":

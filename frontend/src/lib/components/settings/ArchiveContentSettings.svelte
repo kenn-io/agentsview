@@ -1,7 +1,6 @@
 <script lang="ts">
   import { SegmentedControl } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
-  import RestartAction from "./RestartAction.svelte";
   import {
     settings,
     type ToolResultImagesPolicy,
@@ -15,30 +14,24 @@
     ]);
 </script>
 
-<!-- The ingest policy heads the Tool-result images section, so its row
-     shares the label column with the cleanup rows below it. The notes sit
-     under the control in the same cell. -->
 <div class="archive-content-settings">
   <div class="setting-row option-row">
-    <span class="setting-label">{m.settings_tool_result_images()}</span>
+    <span class="setting-label">{m.settings_images_when_saving()}</span>
     <div class="control-stack">
       <SegmentedControl
         options={TOOL_RESULT_IMAGE_OPTIONS}
         value={settings.toolResultImages}
-        ariaLabel={m.settings_tool_result_images()}
+        ariaLabel={m.settings_images_when_saving()}
         disabled={settings.saving || settings.readOnly}
         onchange={async (value) => {
           if (value !== "keep" && value !== "drop" && value !== "offload") return;
           if (value === settings.toolResultImages) return;
           // The server reports whether the saved policy still waits for a
-          // restart, so the notice survives a reload.
+          // restart; the panel shows the one restart notice.
           await settings.save({ tool_result_images: value });
         }}
       />
       <p class="setting-hint">{m.settings_tool_result_images_hint()}</p>
-      {#if settings.restartRequired}
-        <RestartAction notice={m.settings_tool_result_images_restart_notice()} />
-      {/if}
     </div>
   </div>
 </div>

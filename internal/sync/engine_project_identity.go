@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type projectIdentityCacheEntry struct {
@@ -24,7 +26,17 @@ type projectIdentityCacheEntry struct {
 	worktreeName     string
 	worktreeRootPath string
 	worktreeKind     export.WorktreeRelationship
+	discoveredAt     time.Time
 	expiresAt        time.Time
+}
+
+type projectIdentityWrittenEntry struct {
+	fingerprint    string
+	machine        string
+	rootPath       string
+	repositoryPath string
+	gitRemote      string
+	observedAt     time.Time
 }
 
 type localGitIdentity struct {
@@ -50,18 +62,25 @@ func (e *Engine) projectIdentityObservation(
 ) (export.ProjectIdentityObservation, bool) {
 	project := strings.TrimSpace(s.Project)
 	machine := strings.TrimSpace(s.Machine)
-	rootPath := strings.TrimSpace(s.Cwd)
+	rootPath := s.Cwd
+	if strings.TrimSpace(rootPath) == "" {
+		rootPath = ""
+	}
 	if project == "" || machine == "" {
 		return export.ProjectIdentityObservation{}, false
 	}
 
 	cached := e.cachedProjectIdentity(machine, rootPath)
+	observedAt := cached.discoveredAt
+	if observedAt.IsZero() {
+		observedAt = time.Now().UTC()
+	}
 	obs := export.ProjectIdentityObservation{
 		SessionID:  s.ID,
 		Project:    project,
 		Machine:    machine,
 		RootPath:   cached.rootPath,
-		ObservedAt: time.Now().UTC(),
+		ObservedAt: observedAt,
 	}
 	obs.GitRemoteName = cached.gitRemoteName
 	obs.GitRemote = cached.gitRemote
@@ -98,7 +117,150 @@ func (e *Engine) projectIdentityObservationForWrite(
 	}
 	// The source records the repository at session time. A checkout may
 	// since have disappeared or changed remotes, so prefer that evidence.
-	return export.WithRecordedGitRemote(obs, pw.sess.GitRemote), true
+	obs = export.WithRecordedGitRemote(obs, pw.sess.GitRemote)
+	e.invalidateWrittenIdentityForCheckout(obs)
+	return obs, true
+}
+
+// Worktree associations are verified when the session file is parsed; when the checkout can't be verified then, the relationship stays unknown until the file changes or a full resync.
+func (e *Engine) projectIdentityObservationForFullParse(ctx context.Context, pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
+	obs, ok := e.projectIdentityObservationForWrite(pw, s)
+	if ok && !obs.OriginImported {
+		obs = e.withSourceRecordedRoot(obs, pw, s)
+		if strings.TrimSpace(s.GitBranch) == "" && s.ID != "" {
+			if reader, ok := e.archiveStore.(interface {
+				ListSessionProjectIdentitySnapshotsByID(context.Context, []string) (map[string]export.ProjectIdentityObservation, error)
+			}); ok {
+				if snaps, err := reader.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID}); err == nil {
+					if oldSnap, ok := snaps[s.ID]; ok && oldSnap.CheckoutState != "" && oldSnap.CheckoutState != export.CheckoutUnknown {
+						obs.CheckoutState = oldSnap.CheckoutState
+						obs.GitBranch = oldSnap.GitBranch
+					}
+				}
+			}
+		}
+	}
+	return obs, ok
+}
+
+// withSourceRecordedRoot marks the observation's root verified when the
+// source recorded that same folder, or for Claude, Codex, and Antigravity CLI
+// a folder inside it. With no checkout on disk, the root the
+// source recorded stands in for the repository. A Grok linked worktree keeps
+// its link only when its recorded root and checkout are the ones on disk.
+func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
+	root, repo, exact := sourceRecordedRoot(pw, s)
+	if parser.AgentType(s.Agent) == parser.AgentGrok && obs.WorktreeRelationship == export.WorktreeLinked {
+		if exact && pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRepositoryPath) {
+			source, sourceErr := evalSymlinks(pw.sess.SourceRepositoryPath)
+			worktree, rootErr := evalSymlinks(root)
+			if sourceErr == nil && rootErr == nil && obs.WorktreeRootPath == worktree && obs.RepositoryPath == source {
+				obs.PathExact = true
+				return obs
+			}
+		}
+		obs.RepositoryPath, obs.WorktreeRelationship = "", export.WorktreeUnknown
+	}
+	if obs.RepositoryPath == "" {
+		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, repo
+		obs.WorktreeName = filepath.Base(root)
+	}
+	obs.PathExact = exact && filepath.Clean(obs.RootPath) == filepath.Clean(root)
+	if exact && !obs.PathExact && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, obs.RootPath) {
+		recorded, recordedErr := evalSymlinks(root)
+		discovered, discoveredErr := evalSymlinks(obs.RootPath)
+		obs.PathExact = recordedErr == nil && discoveredErr == nil &&
+			(recorded == discovered || parser.AgentType(s.Agent) != parser.AgentGrok && lexicalPathContains(discovered, recorded))
+	}
+	return obs
+}
+
+// sourceRecordedRoot returns the root the source recorded for the stored cwd,
+// the repository it names, and whether the source proves that root. Grok
+// records the git root holding the cwd. Claude, Codex, and Antigravity CLI
+// record only the cwd, which can sit inside a checkout, so it stands as the
+// root. Antigravity CLI's cwd is recorded only when its source resolved it; a
+// folder guessed from history is not.
+func sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact bool) {
+	agent := parser.AgentType(s.Agent)
+	recorded := pw.sourceCwdResolution.State == parser.SourceCwdUnspecified
+	if agent == parser.AgentAntigravityCLI {
+		recorded = pw.sourceCwdResolution.State == parser.SourceCwdResolved && pw.sourceCwdResolution.Path == s.Cwd
+	}
+	if !recorded || pw.sess.Cwd != s.Cwd {
+		return s.Cwd, "", false
+	}
+	switch agent {
+	case parser.AgentGrok:
+		root = pw.sess.SourceRootPath
+		rel, err := filepath.Rel(root, s.Cwd)
+		if root != "" && err == nil && filepath.IsAbs(s.Cwd) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return root, root, true
+		}
+	case parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI:
+		_, exact = export.NormalizeStoredRootPath(s.Cwd)
+	default:
+	}
+	return s.Cwd, "", exact
+}
+
+func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentityObservation) {
+	if obs.SessionID == "" && obs.RootPath == "" && obs.RepositoryPath == "" {
+		return
+	}
+	e.projectIdentityMu.Lock()
+	defer e.projectIdentityMu.Unlock()
+	if obs.SessionID != "" {
+		delete(e.projectIdentityWritten, obs.SessionID)
+	}
+	e.recordCheckoutRemoteLocked("", obs)
+}
+
+// recordCheckoutRemoteLocked tracks the last observed remote per checkout and
+// invalidates conflicting cache entries only when a checkout's remote changes,
+// keeping unchanged observations O(1) while handling post-batch transitions.
+func (e *Engine) recordCheckoutRemoteLocked(skipSessionKey string, obs export.ProjectIdentityObservation) {
+	if obs.SourceRecorded || (obs.RootPath == "" && obs.RepositoryPath == "") {
+		return
+	}
+	if e.projectIdentityCheckoutRemote == nil {
+		e.projectIdentityCheckoutRemote = make(map[string]string)
+	}
+	changed := false
+	for _, p := range []string{obs.RootPath, obs.RepositoryPath} {
+		if p == "" {
+			continue
+		}
+		k := obs.Machine + "\x00" + p
+		if prev, ok := e.projectIdentityCheckoutRemote[k]; ok && prev != obs.GitRemote {
+			changed = true
+		}
+		e.projectIdentityCheckoutRemote[k] = obs.GitRemote
+	}
+	if !changed {
+		return
+	}
+	sameCheckout := func(root, repo string) bool {
+		return (obs.RootPath != "" && root == obs.RootPath) ||
+			(obs.RepositoryPath != "" && repo == obs.RepositoryPath)
+	}
+	for key, entry := range e.projectIdentityWritten {
+		if key == skipSessionKey || entry.machine != obs.Machine || entry.gitRemote == obs.GitRemote {
+			continue
+		}
+		if sameCheckout(entry.rootPath, entry.repositoryPath) {
+			delete(e.projectIdentityWritten, key)
+		}
+	}
+	prefix := obs.Machine + "\x00"
+	for key, entry := range e.projectIdentityCache {
+		if !strings.HasPrefix(key, prefix) || entry.gitRemote == obs.GitRemote {
+			continue
+		}
+		if sameCheckout(entry.rootPath, entry.repositoryPath) {
+			delete(e.projectIdentityCache, key)
+		}
+	}
 }
 
 // mayDiscoverLocalProject reports whether path may be probed on the local
@@ -172,6 +334,7 @@ func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentity
 		identity.worktreeRootPath = identity.rootPath
 		identity.worktreeKind = export.WorktreeUnknown
 	}
+	identity.discoveredAt = now.UTC()
 	identity.expiresAt = now.Add(projectIdentityCacheTTL)
 	e.projectIdentityCache[cacheKey] = identity
 	return identity
@@ -200,26 +363,43 @@ func (e *Engine) writeProjectIdentityObservationWithSnapshotProject(
 	obs = export.WithRecordedGitRemote(obs, recordedRemote)
 	snapshot := obs
 	snapshot.Project = snapshotProject
+	sessionKey := obs.SessionID
+	if sessionKey == "" {
+		sessionKey = obs.Project + "\x00" + obs.Machine + "\x00" + obs.RootPath
+	}
 	fingerprint := projectIdentityObservationFingerprint(obs) + "\x00" +
 		projectIdentityObservationFingerprint(snapshot)
 	e.projectIdentityMu.Lock()
 	if e.projectIdentityWritten == nil {
-		e.projectIdentityWritten = make(map[string]struct{})
+		e.projectIdentityWritten = make(map[string]projectIdentityWrittenEntry)
 	}
-	if _, ok := e.projectIdentityWritten[fingerprint]; ok {
+	prev, hadPrev := e.projectIdentityWritten[sessionKey]
+	if hadPrev && prev.fingerprint == fingerprint && !obs.ObservedAt.After(prev.observedAt) {
 		e.projectIdentityMu.Unlock()
 		return nil
 	}
 	e.projectIdentityMu.Unlock()
 
-	if err := e.db.UpsertProjectIdentityObservationWithSnapshotProject(
+	applied, err := e.db.UpsertProjectIdentityObservationWithSnapshotProjectApplied(
 		ctx, obs, snapshotProject,
-	); err != nil {
+	)
+	if err != nil {
 		return err
+	}
+	if !applied {
+		return nil
 	}
 
 	e.projectIdentityMu.Lock()
-	e.projectIdentityWritten[fingerprint] = struct{}{}
+	e.projectIdentityWritten[sessionKey] = projectIdentityWrittenEntry{
+		fingerprint:    fingerprint,
+		machine:        obs.Machine,
+		rootPath:       obs.RootPath,
+		repositoryPath: obs.RepositoryPath,
+		gitRemote:      obs.GitRemote,
+		observedAt:     obs.ObservedAt,
+	}
+	e.recordCheckoutRemoteLocked(sessionKey, obs)
 	e.projectIdentityMu.Unlock()
 	return nil
 }
@@ -296,8 +476,7 @@ func discoverLocalGitIdentity(
 }
 
 func safeLocalAbsolutePath(p string) bool {
-	p = strings.TrimSpace(p)
-	if p == "" || strings.Contains(p, "://") {
+	if strings.TrimSpace(p) == "" || strings.Contains(p, "://") {
 		return false
 	}
 	if looksWindowsDrivePath(p) {
@@ -441,6 +620,17 @@ func repositoryPathForGitContext(
 	return filepath.Clean(repositoryPath)
 }
 
+const maxGitHEADBytes = 4 << 10
+
+func hasASCIIControlByte(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func readGitCheckout(
 	gitDir string, mayProbe func(string) bool,
 ) (export.CheckoutState, string) {
@@ -453,17 +643,26 @@ func readGitCheckout(
 	if !mayProbe(headPath) {
 		return export.CheckoutUnknown, ""
 	}
-	data, err := os.ReadFile(headPath)
+	f, err := os.Open(headPath)
 	if err != nil {
+		return export.CheckoutUnknown, ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxGitHEADBytes+1))
+	if err != nil || len(data) > maxGitHEADBytes {
 		return export.CheckoutUnknown, ""
 	}
 	head := strings.TrimSpace(string(data))
 	const branchPrefix = "ref: refs/heads/"
 	if after, ok := strings.CutPrefix(head, branchPrefix); ok {
+		if hasASCIIControlByte(after) {
+			return export.CheckoutUnknown, ""
+		}
 		branch := strings.TrimSpace(after)
 		if branch != "" {
 			return export.CheckoutBranch, branch
 		}
+		return export.CheckoutUnknown, ""
 	}
 	if head != "" {
 		return export.CheckoutDetached, ""

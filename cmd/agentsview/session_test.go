@@ -885,7 +885,7 @@ func TestPGReadServiceClosesStoreWhenOpenFailsAfterCleanupProvided(t *testing.T)
 	_, _, err := newPGReadService(t.Context(), config.Config{}, config.PGConfig{
 		URL:    "postgres://example.test/agentsview",
 		Schema: "agentsview",
-	})
+	}, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "opening pg store")
 	assert.True(t, closed, "expected cleanup on error-after-open path")

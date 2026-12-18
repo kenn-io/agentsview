@@ -634,19 +634,19 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 			if err != nil {
 				return stats, err
 			}
-			if applyErr := p.applyOriginMetadata(ctx, p.sync.DB, stats.ProcessingComplete()); applyErr != nil {
-				log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, applyErr)
-			}
+			p.applyActiveOriginMetadata(ctx, &stats, stats.ProcessingComplete())
 			return stats, nil
 		}
-		if applyErr := p.applyOriginMetadata(ctx, p.sync.DB, true); applyErr != nil {
-			log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, applyErr)
-		}
-		return SyncStats{}, nil
+		var stats SyncStats
+		p.applyActiveOriginMetadata(ctx, &stats, true)
+		return stats, nil
 	}
 	stats, err := p.mirrorImport.pending.Execute(ctx)
 	p.mirrorImport.outcome = stats.JournalOutcome
 	if err != nil || !stats.ProcessingComplete() {
+		if err == nil {
+			p.applyActiveOriginMetadata(ctx, &stats, false)
+		}
 		p.reportDeltaImport(stats)
 		return stats, err
 	}
@@ -656,9 +656,7 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 		p.reportDeltaImport(stats)
 		return stats, ctxErr
 	}
-	if applyErr := p.applyOriginMetadata(ctx, p.sync.DB, !p.mirrorImport.deferredFileScopedRefresh); applyErr != nil {
-		log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, applyErr)
-	}
+	p.applyActiveOriginMetadata(ctx, &stats, !p.mirrorImport.deferredFileScopedRefresh)
 	retireStart := time.Now()
 	if err := p.persistAntigravityTitleStates(); err != nil {
 		log.Printf("Antigravity title verification: %v", err)
@@ -681,14 +679,22 @@ func (p *PreparedRemote) reportDeltaImport(stats SyncStats) {
 	if p.mirrorImport != nil {
 		p.mirrorImport.reported = true
 	}
-	p.sync.reportProgressDetail(fmt.Sprintf(
-		"Synced %d sessions from %s (%d unchanged, %d error-suppressed)",
+	detail := fmt.Sprintf(
+		"Synced %d sessions from %s (%d unchanged, %d error-suppressed",
 		stats.SessionsSynced, p.sync.Host, stats.Skipped, stats.ErrorSuppressed,
-	))
+	)
+	if stats.Failed > 0 {
+		detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+	}
+	p.sync.reportProgressDetail(detail + ")")
 	if stats.JournalOutcome != JournalRetired {
-		p.sync.reportProgressDetail(fmt.Sprintf(
+		detail = fmt.Sprintf(
 			"Pending import from %s %s", p.sync.Host, stats.JournalOutcome,
-		))
+		)
+		if stats.Failed > 0 {
+			detail += fmt.Sprintf(", %d files skipped", stats.Failed)
+		}
+		p.sync.reportProgressDetail(detail)
 	}
 	log.Printf(
 		"remote sync delta import: host=%s pending_paths=%d pending_new=%d pending_rearmed=%d pending_replayed=%d armed_paths=%d exact_sources=%d fallback_providers=%d fallback_sources=%d files_discovered=%d files_processed=%d prune_exact_scopes=%d prune_provider_scopes=%d prune_host_wide_scope=%t pruned_exact=%d pruned_provider=%d pruned_host_wide=%d sessions_synced=%d sessions_total=%d skipped=%d error_suppressed=%d failed=%d full_reason=%s journal_outcome=%s planning_duration=%s pruning_duration=%s processing_duration=%s cache_persist_duration=%s retirement_duration=%s",
@@ -762,7 +768,7 @@ func (p *PreparedRemote) RebuildContributor(
 		// historical metadata runs after this and can restore an older
 		// unresolved snapshot over an identity applied here, so the next
 		// sync asks for every identity again and applies it in place.
-		if err := p.applyOriginMetadata(ctx, database, false); err != nil {
+		if _, err := p.applyOriginMetadata(ctx, database, false); err != nil {
 			log.Printf("remote sync (%s): apply origin metadata during rebuild: %v", p.sync.Host, err)
 		}
 		if p.mirrorImport == nil {
@@ -1219,8 +1225,8 @@ func (hs RemoteSync) prepareMirror(
 		return nil, err
 	}
 	dataRebuildRequested := hs.forceFullParseAfterCacheRequested()
-	scopedProviders := db.ScopedDataVersionProviders(
-		importedDataVersion, currentDataVersion,
+	scopedProviders := db.ScopedDataVersionProvidersForArchive(
+		importedDataVersion, currentDataVersion, hs.DB.ArchiveContent().UsageOnly(),
 	)
 	if bootstrap || hs.Full || fullReason != "" || journal.FullImport {
 		scopedProviders = nil
@@ -1420,13 +1426,30 @@ func (p *PreparedRemote) originMetadataProvider() syncpkg.OriginMetadataProvider
 	return newOriginMetadataLookup(p.originMetadata.Sessions)
 }
 
+// applyActiveOriginMetadata applies origin identities to the active archive
+// and marks stats changed when a session's project details changed, so an
+// otherwise idle pull still queues a replica push. A failure is logged: the
+// transcripts it follows are already committed.
+func (p *PreparedRemote) applyActiveOriginMetadata(
+	ctx context.Context, stats *SyncStats, advanceCursor bool,
+) {
+	updated, err := p.applyOriginMetadata(ctx, p.sync.DB, advanceCursor)
+	if err != nil {
+		log.Printf("remote sync (%s): apply origin metadata: %v", p.sync.Host, err)
+	}
+	if updated > 0 {
+		stats.ArchiveChanged = true
+	}
+}
+
+// applyOriginMetadata returns how many sessions' project details changed.
 func (p *PreparedRemote) applyOriginMetadata(
 	ctx context.Context,
 	database *db.DB,
 	advanceCursor bool,
-) error {
+) (int, error) {
 	if p == nil || p.originMetadata == nil || !p.originMetadata.Available || database == nil {
-		return nil
+		return 0, nil
 	}
 	resp := *p.originMetadata
 	cursorUnchanged := resp.DatabaseID != "" &&
@@ -1434,9 +1457,9 @@ func (p *PreparedRemote) applyOriginMetadata(
 		resp.Revision == p.originMetadataCursor.Revision &&
 		p.originTargetDirs == p.originMetadataCursor.TargetDirs
 	if database == p.sync.DB && len(resp.Sessions) == 0 && (cursorUnchanged || !advanceCursor) {
-		return nil
+		return 0, nil
 	}
-	_, err := database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, db.RemoteOriginMetadataSnapshot{
+	return database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, db.RemoteOriginMetadataSnapshot{
 		Available:  resp.Available,
 		DatabaseID: resp.DatabaseID,
 		Revision:   resp.Revision,
@@ -1444,7 +1467,6 @@ func (p *PreparedRemote) applyOriginMetadata(
 		Sessions:   resp.Sessions,
 		TargetDirs: p.originTargetDirs,
 	}, advanceCursor)
-	return err
 }
 
 // originTargetDirsKey identifies the set of directories a remote serves.

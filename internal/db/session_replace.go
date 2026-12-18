@@ -176,6 +176,7 @@ func sessionCopyWrite(src Session, copyID string, msgs []Message) SessionBatchWr
 		Session:           sess,
 		Messages:          rows,
 		SkipSignalUpdates: true,
+		ResultsFiltered:   true,
 	}
 }
 

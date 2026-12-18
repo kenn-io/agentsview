@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { ui } from "../../stores/ui.svelte.js";
+import { m } from "../../i18n/index.js";
 // @ts-ignore
 import PublishModal from "./PublishModal.svelte";
 
@@ -123,6 +124,11 @@ describe("PublishModal", () => {
     [null, "gist"],
     [{ kind: "insight" as const, id: 42 }, "insight_gist"],
   ])("reports export_run when publishing %o", async (target, format) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     reportTelemetry.mockClear();
     if (target) ui.setPublishTarget(target);
     ui.activeModal = "publish";
@@ -131,6 +137,18 @@ describe("PublishModal", () => {
     await flushAsync();
 
     expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format });
+    const baseUrl = `https://gist.github.com/${target ? "insight" : "session"}`;
+    for (const [label, url] of [
+      [m.publish_view_url(), `${baseUrl}/view`],
+      [m.publish_gist_url(), baseUrl],
+    ] as const) {
+      const copy = document.querySelector<HTMLElement>(
+        `[role="button"][aria-label="${m.publish_copy_url({ label, url })}"]`,
+      );
+      expect(copy).not.toBeNull();
+      copy!.click();
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(url));
+    }
   });
 
   it("does not publish the active session after an insight publish closes during setup", async () => {

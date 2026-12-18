@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
@@ -53,7 +54,7 @@ type SessionBatchWrite struct {
 	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
-	// CompleteStoredRows lets an append write complete stored rows at stored ordinals: it sets results on stored calls that are still empty, replaces stored text with longer text that starts with it (IsTextExtension), and fills a missing model or source identity. Rows keep their IDs; other stored rows are untouched.
+	// CompleteStoredRows lets an append write complete stored rows at stored ordinals: it sets results on stored calls that are still empty, replaces stored text with text that completes it (CompletesStoredText), and fills a missing model or source identity. Rows keep their IDs; other stored rows are untouched.
 	// Results come from ToolCall.ResultContent and ResultContentLength; result events are not written.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
@@ -65,6 +66,8 @@ type SessionBatchWrite struct {
 	ClaudeSubagentSources []string
 	// ToolResultImages overrides the DB policy for this sync-engine write.
 	ToolResultImages *config.ToolResultImages
+	// ResultsFiltered marks messages already filtered by the sync engine.
+	ResultsFiltered bool
 }
 
 func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
@@ -72,8 +75,26 @@ func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
 	if write.ToolResultImages != nil {
 		policy = *write.ToolResultImages
 	}
-	projected, _ := db.ProjectToolResultImagesWithPolicy(write.Messages, policy)
+	messages := write.Messages
+	if !write.ResultsFiltered {
+		messages = db.FilterBlockedResults(messages)
+	}
+	projected, _ := db.ProjectToolResultImagesWithPolicy(messages, policy)
 	return projected
+}
+
+// SetBlockedResultFilter sets the startup policy and imported-session signal calculation.
+func (db *DB) SetBlockedResultFilter(filter func([]Message) []Message, signals func(Session, []Message) SessionSignalUpdate) {
+	db.blockedResultFilter = filter
+	db.importedSignals = signals
+}
+
+// FilterBlockedResults applies the configured result filter to messages.
+func (db *DB) FilterBlockedResults(messages []Message) []Message {
+	if db.blockedResultFilter == nil {
+		return messages
+	}
+	return db.blockedResultFilter(messages)
 }
 
 // storageSessionBatchWrite applies the archive's image, content, and usage-only policies to a sanitized write before the transaction writes it.
@@ -98,6 +119,8 @@ func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionB
 		write.Signals = SessionSignalUpdate{}
 		write.Findings = nil
 		write.SkipSignalUpdates = false
+	} else if !db.usageOnlyStorage() && db.importedSignals != nil {
+		write.Signals = db.importedSignals(write.Session, write.Messages)
 	}
 	return write
 }
@@ -950,7 +973,7 @@ func fillEmptyToolResultsTx(
 	return filled, nil
 }
 
-// completeStoredMessagesTx extends text and fills missing models and source identities at stored
+// completeStoredMessagesTx updates text and fills missing models and source identities at stored
 // ordinals up to maxOrd, preserving message IDs and unrelated fields.
 func completeStoredMessagesTx(
 	tx transactionQueries, sessionID string, msgs []Message, maxOrd int,
@@ -982,13 +1005,13 @@ func completeStoredMessagesTx(
 				sessionID, m.Ordinal, err,
 			)
 		}
-		extended := IsTextExtension(stored, m.Content)
+		replaceText := CompletesStoredText(stored, m)
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !extended && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+		if !replaceText && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
 			continue
 		}
-		if extended {
+		if replaceText {
 			stored, contentLength = m.Content, m.ContentLength
 			dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
 		}
@@ -1024,6 +1047,18 @@ func messagesAfterOrdinal(msgs []Message, maxOrd int) []Message {
 func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) (sessionUpsertResult, error) {
 	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, write); err != nil {
 		return sessionUpsertResult{}, err
+	}
+
+	if strings.TrimSpace(write.Session.GitBranch) == "" {
+		fallbackBranch := ""
+		if write.IdentityObservation.Project != "" &&
+			(write.IdentitySnapshotProject == nil || strings.TrimSpace(*write.IdentitySnapshotProject) != "") {
+			fallbackBranch = strings.TrimSpace(write.IdentityObservation.GitBranch)
+		}
+		var err error
+		if write.Session.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, write.Session.ID, write.Session.Agent, fallbackBranch); err != nil {
+			return sessionUpsertResult{}, err
+		}
 	}
 
 	upsertResult, err := upsertSessionExec(
@@ -1064,18 +1099,16 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 		write.IdentityObservation = normalized
 	}
 	if write.IdentityObservation.Project != "" {
-		var err error
-		if write.IdentitySnapshotProject == nil {
-			err = db.upsertProjectIdentityObservationTxContext(
-				ctx, tx, write.IdentityObservation,
-			)
-		} else {
-			err = db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
-				ctx, tx, write.IdentityObservation,
-				*write.IdentitySnapshotProject,
-				upsertResult.inserted, true, write.Session.RecordedProject,
-			)
+		snapshotProject := write.IdentityObservation.Project
+		allowCorrection := false
+		if write.IdentitySnapshotProject != nil {
+			snapshotProject = *write.IdentitySnapshotProject
+			allowCorrection = true
 		}
+		_, err := db.upsertProjectIdentityObservationWithSnapshotProjectTxContext(
+			ctx, tx, write.IdentityObservation, snapshotProject,
+			upsertResult.inserted, allowCorrection, write.Session.RecordedProject,
+		)
 		if err != nil {
 			return err
 		}

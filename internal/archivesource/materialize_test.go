@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -73,7 +75,7 @@ func TestSelectedInventoryAuthorityAndScope(t *testing.T) {
 			_, err = conn.ExecContext(t.Context(), `DELETE FROM raw_archive_files WHERE path=? AND sha256=?`, primary, strings.Repeat("a", 64))
 			require.NoError(t, err)
 			_, err = selectedInventory(t.Context(), conn, "root", bound, "project/id/")
-			require.ErrorContains(t, err, "saved transcript does not match snapshot")
+			require.ErrorContains(t, err, "saved transcript does not match selected archive")
 			insert("root", primary, strings.Repeat("a", 64), true)
 			_, err = conn.ExecContext(t.Context(), `INSERT INTO raw_archive_files VALUES(?,?,?,?,?,?)`, "root", "project/id/subagents/corrupt.json", strings.Repeat("a", 64), 1, 1, 2)
 			require.NoError(t, err)
@@ -157,6 +159,175 @@ func TestMaterializeSnapshotCaptureLayouts(t *testing.T) {
 	}
 }
 
+func TestReadCodexSnapshotUsesAcceptedOriginal(t *testing.T) {
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122e02"
+	inputs := t.TempDir()
+	root := filepath.Join(inputs, "codex", "sessions")
+	name := "rollout-2026-01-01T00-00-00-" + id + ".jsonl"
+	parent := "rollout-20240115-11111111-1111-4111-8111-111111111111.jsonl"
+	unrelated := "rollout-20240115-22222222-2222-4222-8222-222222222222.jsonl"
+	conflicted := "rollout-20240115-33333333-3333-4333-8333-333333333333.jsonl"
+	unsafeName := "../rollout-20240115-44444444-4444-4444-8444-444444444444.jsonl"
+	original := testjsonl.NewSessionBuilder().AddCodexMeta("2026-01-01T00:00:00Z", id, "/workspace/project-a", "codex_cli_rs").AddCodexMessage("2026-01-01T00:00:01Z", "user", "saved Codex question").String()
+	dbtest.WriteTestFile(t, filepath.Join(root, name), []byte(original))
+	dbtest.WriteTestFile(t, filepath.Join(filepath.Dir(root), "archived_sessions", parent), []byte("parent bytes"))
+	dbtest.WriteTestFile(t, filepath.Join(filepath.Dir(root), "archived_sessions", conflicted), []byte("conflict bytes"))
+	other := filepath.Join(inputs, "other", "sessions")
+	dbtest.WriteTestFile(t, filepath.Join(other, unrelated), []byte("unrelated bytes"))
+	archiveRoot := filepath.Join(filepath.Dir(root), "archived_sessions")
+	roots := []rawarchive.RootSpec{{Provider: "codex", Path: root}, {Provider: "codex", Path: archiveRoot}, {Provider: "codex", Path: other}}
+	source := backupSourceRoots(t, inputs, roots)
+	changed := testjsonl.NewSessionBuilder().AddCodexMeta("2026-01-01T00:00:00Z", id, "/workspace/project-a", "codex_cli_rs").AddCodexMessage("2026-01-01T00:00:01Z", "user", "later question").String()
+	dbtest.WriteTestFile(t, filepath.Join(root, name), []byte(changed))
+	dbtest.WriteTestFile(t, filepath.Join(filepath.Dir(root), "archived_sessions", conflicted), []byte("later conflict bytes"))
+	ctx := t.Context()
+	capture := filepath.Join(inputs, "capture-next")
+	settings := rawarchive.RecoverySettings{LocalMachineName: "retired-desktop"}
+	_, err := rawarchive.Capture(ctx, rawarchive.CaptureOptions{DataDir: filepath.Join(inputs, "application"), Destination: capture, IdentityFrom: filepath.Join(inputs, "capture", "capture.json"), Roots: roots, Settings: settings})
+	require.NoError(t, err)
+	spec, err := rawarchive.LoadImportSpec(ctx, filepath.Join(capture, "capture.json"))
+	require.NoError(t, err)
+	database, err := db.OpenIsolatedContext(ctx, filepath.Join(inputs, "seed", "sessions.db"))
+	require.NoError(t, err)
+	databaseOpen := true
+	t.Cleanup(func() {
+		if databaseOpen {
+			assert.NoError(t, database.Close())
+		}
+	})
+	archive, err := rawarchive.Open(ctx, database, filepath.Join(inputs, "seed"), nil)
+	require.NoError(t, err)
+	archiveOpen := true
+	t.Cleanup(func() {
+		if archiveOpen {
+			assert.NoError(t, archive.Close())
+		}
+	})
+	_, err = archive.Import(ctx, spec)
+	require.NoError(t, err)
+	selectedRoot := ""
+	// Model two accepted manifests retaining different versions of this page.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		var originalHome string
+		var countSources int
+		err := tx.QueryRowContext(ctx, `SELECT count(*) FROM raw_archive_sources s JOIN raw_archive_roots r ON r.id=s.root_id WHERE s.source_key=? AND s.original_path=? AND r.provider=?`, "codex:"+id, filepath.Join(root, name), "codex").Scan(&countSources)
+		if err != nil {
+			return err
+		}
+		require.Equal(t, 1, countSources)
+		err = tx.QueryRowContext(ctx, `SELECT s.root_id,r.original_path FROM raw_archive_sources s JOIN raw_archive_roots r ON r.id=s.root_id WHERE s.source_key=? AND s.original_path=? AND r.provider=?`, "codex:"+id, filepath.Join(root, name), "codex").Scan(&selectedRoot, &originalHome)
+		if err != nil {
+			return err
+		}
+		var sameHome int
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM raw_archive_roots WHERE provider='codex' AND original_path=?`, originalHome).Scan(&sameHome)
+		if err != nil {
+			return err
+		}
+		require.Equal(t, 2, sameHome)
+		// A sibling root's inventory must never be substituted into this source.
+		_, err = tx.ExecContext(ctx, `INSERT INTO raw_archive_files(root_id,path,sha256,size,mod_time_ns,covered)
+			SELECT r.id,?,f.sha256,f.size,f.mod_time_ns,0 FROM raw_archive_roots r JOIN raw_archive_files f ON f.root_id=? AND f.path LIKE ?
+			WHERE r.original_path=? AND r.id<>? LIMIT 1`, "sibling-only.jsonl", selectedRoot, "%"+parent, originalHome, selectedRoot)
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE raw_archive_files SET covered=1 WHERE path LIKE ?`, "%"+conflicted)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		require.NoError(t, err)
+		require.EqualValues(t, 4, count)
+		_, err = tx.ExecContext(ctx, `INSERT INTO raw_archive_files(root_id,path,sha256,size,mod_time_ns,covered)
+			SELECT root_id,?,sha256,size,mod_time_ns,0 FROM raw_archive_files WHERE root_id=? AND path LIKE ? LIMIT 1`, unsafeName, selectedRoot, "%"+parent)
+		return err
+	}))
+	report, err := archive.Backup(ctx, source.Repository, settings, "test")
+	require.NoError(t, err)
+	source.Snapshot = report.SnapshotID
+	require.NoError(t, archive.Close())
+	archiveOpen = false
+	require.NoError(t, database.Close())
+	databaseOpen = false
+	require.NoError(t, os.RemoveAll(inputs))
+	index, err := OpenIndex(t.Context(), source, t.TempDir(), nil)
+	require.NoError(t, err)
+	defer index.Close()
+	sources, err := index.Sources(t.Context(), "", 10)
+	require.NoError(t, err)
+	var owner db.ArchiveSessionProvenance
+	matches := 0
+	for _, item := range sources {
+		if item.Root.Provider == "codex" && item.RootID == selectedRoot && item.SourceKey == "codex:"+id && item.OriginalPath == filepath.Join(root, name) {
+			matches++
+			owner = db.ArchiveSessionProvenance{ArchiveSourceProvenance: index.provenance(item), NativeSessionID: "codex:" + id}
+		}
+	}
+	require.Equal(t, 1, matches)
+	require.NotEmpty(t, owner.ManifestID)
+	selected, err := ReadCodexSnapshot(t.Context(), []config.ArchiveSource{source}, []db.ArchiveSessionProvenance{owner}, 512<<20, func(_ map[string]bool, names, _ []string, read func(context.Context, string, int64) ([]byte, error), _ CodexAncestry) error {
+		require.Len(t, names, 4)
+		for _, candidate := range names {
+			if path.Base(candidate) == conflicted || candidate == unsafeName {
+				continue
+			}
+			data, err := read(t.Context(), candidate, 512<<20)
+			require.NoError(t, err)
+			switch path.Base(candidate) {
+			case name:
+				assert.Contains(t, string(data), "saved Codex question")
+				assert.NotContains(t, string(data), "later question")
+			case parent:
+				assert.Equal(t, "parent bytes", string(data))
+			default:
+				require.FailNowf(t, "unexpected candidate", "%q", candidate)
+			}
+		}
+		for _, candidate := range names {
+			if path.Base(candidate) == conflicted {
+				_, err := read(t.Context(), candidate, 512<<20)
+				require.ErrorContains(t, err, "conflicting saved file versions")
+			}
+		}
+		_, err := read(t.Context(), unsafeName, 512<<20)
+		require.ErrorContains(t, err, "entry path: invalid raw logical path")
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, source.Snapshot, selected)
+}
+
+func TestReadCodexSnapshotPreservesCompressedLegacyBytes(t *testing.T) {
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122e02"
+	inputs := t.TempDir()
+	root := filepath.Join(inputs, "custom")
+	name := "rollout-20240115-" + id + ".jsonl.zst"
+	data := []byte(testjsonl.NewSessionBuilder().AddCodexMeta("2024-01-15T00:00:00Z", id, "/workspace/project-a", "codex_cli_rs").AddCodexMessage("2024-01-15T00:00:01Z", "user", "saved question").String())
+	encoder, err := zstd.NewWriter(nil)
+	require.NoError(t, err)
+	compressed := encoder.EncodeAll(data, nil)
+	encoder.Close()
+	dbtest.WriteTestFile(t, filepath.Join(root, name), compressed)
+	source := backupSourceRoots(t, inputs, []rawarchive.RootSpec{{Provider: "codex", Path: root}})
+	index, err := OpenIndex(t.Context(), source, t.TempDir(), nil)
+	require.NoError(t, err)
+	defer index.Close()
+	sources, err := index.Sources(t.Context(), "", 10)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	owner := db.ArchiveSessionProvenance{ArchiveSourceProvenance: index.provenance(sources[0]), NativeSessionID: "codex:" + id}
+	_, err = ReadCodexSnapshot(t.Context(), []config.ArchiveSource{source}, []db.ArchiveSessionProvenance{owner}, 512<<20, func(_ map[string]bool, names, _ []string, read func(context.Context, string, int64) ([]byte, error), _ CodexAncestry) error {
+		require.Len(t, names, 1)
+		assert.Equal(t, name, filepath.Base(names[0]))
+		got, err := read(t.Context(), names[0], 512<<20)
+		require.NoError(t, err)
+		assert.Equal(t, compressed, got)
+		return nil
+	})
+	require.NoError(t, err)
+}
+
 func TestMaterializeSnapshotEquivalentCandidates(t *testing.T) {
 	const id = "019eb791-cf7d-75c1-8439-9ed74c122e02"
 	inputs := t.TempDir()
@@ -212,10 +383,10 @@ func TestMaterializeSnapshotEquivalentCandidates(t *testing.T) {
 		change func(*db.ArchiveSessionProvenance)
 		want   string
 	}{
-		{"archive", func(p *db.ArchiveSessionProvenance) { p.Source.ArchiveID = "wrong" }, "snapshot archive identity differs"},
-		{"root", func(p *db.ArchiveSessionProvenance) { p.Source.RootID = "wrong" }, "snapshot source ownership"},
-		{"manifest", func(p *db.ArchiveSessionProvenance) { p.ManifestID = "wrong" }, "snapshot source ownership"},
-		{"unbound unknown native id", func(p *db.ArchiveSessionProvenance) { p.NativeSessionID = "wrong" }, "snapshot transcript source differs"},
+		{"archive", func(p *db.ArchiveSessionProvenance) { p.Source.ArchiveID = "wrong" }, "saved archive identity differs"},
+		{"root", func(p *db.ArchiveSessionProvenance) { p.Source.RootID = "wrong" }, "saved source ownership"},
+		{"manifest", func(p *db.ArchiveSessionProvenance) { p.ManifestID = "wrong" }, "saved source ownership"},
+		{"unbound unknown native id", func(p *db.ArchiveSessionProvenance) { p.NativeSessionID = "wrong" }, "saved transcript source differs"},
 		{"repository", func(p *db.ArchiveSessionProvenance) { p.Attachment.RepositoryID = "wrong" }, "owning snapshot is not configured"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -271,7 +442,8 @@ func TestMaterializeSnapshotEquivalentCandidates(t *testing.T) {
 		directory := owner
 		directory.Attachment.SnapshotID = "directory:fixture"
 		refused, path, attachment, err := MaterializeSnapshot(t.Context(), nil, []db.ArchiveSessionProvenance{directory}, "claude", 512<<20)
-		require.ErrorContains(t, err, "directory captures cannot")
+		require.EqualError(t, err, "owning snapshot is not configured")
+		require.ErrorIs(t, err, ErrSnapshotUnavailable)
 		assert.Nil(t, refused)
 		assert.Empty(t, path)
 		assert.Empty(t, attachment)
@@ -281,11 +453,22 @@ func TestMaterializeSnapshotEquivalentCandidates(t *testing.T) {
 
 func TestSnapshotPrimaryWindowsCoordinates(t *testing.T) {
 	entry := rawsync.Entry{Path: "project/id.jsonl", Type: "file"}
-	bound, primary, err := snapshotPrimaryPath(`C:\agent\projects\project\id.jsonl`, `C:\agent`, "id", []rawsync.Entry{entry})
+	bound, primary, err := snapshotPrimaryPath(`C:\agent\projects\project\id.jsonl`, `C:\agent\projects\project\id.jsonl`, `C:\agent`, "id", []rawsync.Entry{entry})
 	require.NoError(t, err)
 	assert.Equal(t, entry, bound)
 	assert.Equal(t, "projects/project/id.jsonl", primary)
-	_, _, err = snapshotPrimaryPath(`D:\elsewhere\project\id.jsonl`, `C:\agent`, "id", []rawsync.Entry{entry})
+	_, _, err = snapshotPrimaryPath(`D:\elsewhere\project\id.jsonl`, `D:\elsewhere\project\id.jsonl`, `C:\agent`, "id", []rawsync.Entry{entry})
+	require.ErrorContains(t, err, "outside capture root")
+
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122e02"
+	codexEntry := rawsync.Entry{Path: "sessions/rollout-20260101-" + id + ".jsonl", Type: "file"}
+	original := `C:\agent\sessions\rollout-20260101-` + id + `.jsonl`
+	_, primary, err = snapshotPrimaryPath("codex:"+id, original, `C:\agent`, "codex:"+id, []rawsync.Entry{codexEntry})
+	require.NoError(t, err)
+	assert.Equal(t, codexEntry.Path, primary)
+	_, _, err = snapshotPrimaryPath("codex:11111111-1111-4111-8111-111111111111", original, `C:\agent`, "codex:"+id, []rawsync.Entry{codexEntry})
+	require.ErrorContains(t, err, "source differs")
+	_, _, err = snapshotPrimaryPath("codex:"+id, `D:\outside\`+codexEntry.Path, `C:\agent`, "codex:"+id, []rawsync.Entry{codexEntry})
 	require.ErrorContains(t, err, "outside capture root")
 }
 
@@ -440,7 +623,7 @@ func TestMaterializeSnapshotSavedSessionBinding(t *testing.T) {
 			t.Setenv("TEMP", scratch)
 			tree, path, _, err := MaterializeSnapshot(ctx, []config.ArchiveSource{source}, []db.ArchiveSessionProvenance{owner}, "claude", 512<<20)
 			if conflict {
-				require.ErrorContains(t, err, "snapshot session ownership differs")
+				require.ErrorContains(t, err, "saved session ownership differs")
 				assert.Nil(t, tree)
 				assert.Empty(t, path)
 			} else {
@@ -457,4 +640,24 @@ func TestMaterializeSnapshotSavedSessionBinding(t *testing.T) {
 			assert.Empty(t, remaining)
 		})
 	}
+}
+
+func TestCodexCompanionsRespectRootAndExactAliases(t *testing.T) {
+	const rootID = "11111111-1111-4111-8111-111111111111"
+	const parentID = "22222222-2222-4222-8222-222222222222"
+	rootName := "rollout-2026-01-01T00-00-00-" + rootID + ".jsonl"
+	parentName := "rollout-2024-01-01T00-00-00-" + parentID + ".jsonl"
+	ref := rawsync.ObjectRef{SHA256: strings.Repeat("a", 64), Length: 4}
+	other := rawsync.ObjectRef{SHA256: strings.Repeat("b", 64), Length: 4}
+	entries := []rawsync.Entry{
+		{Path: "root/" + rootName, Length: 4, Objects: []rawsync.ObjectRef{ref}},
+		{Path: "first/" + parentName, Length: 4, Objects: []rawsync.ObjectRef{ref}},
+		{Path: "alias/" + parentName, Length: 4, Objects: []rawsync.ObjectRef{ref}},
+		{Path: "different/" + parentName, Length: 4, Objects: []rawsync.ObjectRef{other}},
+	}
+	byPath := map[string]rawsync.Entry{rootName: entries[0]}
+	ancestors := codexCompanions(entries, []string{rootName}, byPath)
+	require.Equal(t, []string{"first/" + parentName, "different/" + parentName}, ancestors)
+	assert.Equal(t, entries[1], byPath[ancestors[0]])
+	assert.Equal(t, entries[3], byPath[ancestors[1]])
 }

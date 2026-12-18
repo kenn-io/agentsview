@@ -20,9 +20,9 @@
   import SyncSettings from "./SyncSettings.svelte";
   import DateRangeSettings from "./DateRangeSettings.svelte";
   import TerminalSettings from "./TerminalSettings.svelte";
-  import ArchiveContentSettings from "./ArchiveContentSettings.svelte";
   import EmbeddingsSettings from "./EmbeddingsSettings.svelte";
-  import ToolImageCleanup from "./ToolImageCleanup.svelte";
+  import RecallSettings from "./RecallSettings.svelte";
+  import PrivacyStorageSettings from "./PrivacyStorageSettings.svelte";
   import GithubSettings from "./GithubSettings.svelte";
   import LanguageSettings from "./LanguageSettings.svelte";
   import RemoteSettings from "./RemoteSettings.svelte";
@@ -57,9 +57,7 @@
       .map((panel) => ({
         id: panel.id,
         label: panel.label,
-        icon: panel.icon,
         group: panel.group,
-        summary: panel.description,
       }));
   });
   const layoutCategories: SettingsCategory[] = $derived.by(() => {
@@ -70,7 +68,6 @@
           id: activePanel.id,
           label: activePanel.label,
           group: activePanel.group,
-          summary: activePanel.description,
         }]
       : [];
   });
@@ -202,7 +199,7 @@
       {#snippet panel(activeId)}
         {#each panels as meta (meta.id)}
           <div class="settings-panel" hidden={meta.id !== activeId}>
-            <SettingsSection title={meta.title} description={meta.description}>
+            <SettingsSection title={meta.title}>
               {#if meta.id === "appearance"}
                 <AppearanceSettings />
               {:else if meta.id === "general"}
@@ -216,14 +213,11 @@
               {:else if meta.id === "sync"}
                 <SyncSettings />
               {:else if meta.id === "tool-result-images"}
-                <!-- What ingestion keeps from new tool results, then the
-                     cleanup of images already stored. -->
-                <div class="panel-stack">
-                  <ArchiveContentSettings />
-                  <ToolImageCleanup />
-                </div>
+                <PrivacyStorageSettings />
               {:else if meta.id === "embeddings"}
                 <EmbeddingsSettings />
+              {:else if meta.id === "recall"}
+                <RecallSettings />
               {:else if meta.id === "github"}
                 <GithubSettings />
               {:else if meta.id === "remote-access"}
@@ -299,8 +293,8 @@
     display: none;
   }
 
-  /* Local overrides of kit-ui SettingsLayout: readable nav summaries and
-     the app-wide neutral selected state. */
+  /* Local overrides of kit-ui SettingsLayout: the app-wide neutral
+     selected state. */
   @media (min-width: 761px) {
     .settings-page :global(.kit-settings .kit-settings__sidebar) {
       width: 236px;
@@ -315,9 +309,6 @@
       gap: var(--space-4);
     }
 
-    /* A few pixels between items and between each name and its
-       description separate the entries; the tighter group-title margin and
-       description line height pay for them so the nav still fits. */
     .settings-page :global(.kit-settings .kit-settings__nav) {
       gap: var(--space-1);
       padding-bottom: var(--space-2);
@@ -326,29 +317,6 @@
     .settings-page :global(.kit-settings .kit-settings__nav-item) {
       padding-block: var(--space-2);
     }
-
-    .settings-page :global(.kit-settings .kit-settings__nav-text) {
-      gap: var(--space-2);
-    }
-
-    .settings-page :global(.kit-settings .kit-settings__group-title) {
-      padding-top: var(--space-3);
-      padding-bottom: var(--space-1);
-    }
-
-    .settings-page :global(.kit-settings .kit-settings__group-title:not(:first-child)) {
-      margin-top: var(--space-1);
-    }
-  }
-
-  /* Descriptions stay clearly below the item names, which use primary
-     ink at a heavier weight. Muted ink keeps them above 4.5:1 on the
-     selected row's fill as well as the nav surface. */
-  .settings-page :global(.kit-settings .kit-settings__nav-summary) {
-    font-size: 11px;
-    font-weight: 400;
-    line-height: 1.2;
-    color: var(--text-muted);
   }
 
   .settings-page :global(.kit-settings__nav-item) {
@@ -369,8 +337,8 @@
      space-between rows so controls start on a shared edge everywhere.
      Rows with a single child (checkboxes, notes) span both columns. */
   .settings-page :global(.kit-settings__panel) {
-    /* Panels with their own row grids (providers, remote access, tool-result
-       images) read the same label width. */
+    /* Panels with their own row grids (providers, remote access, privacy
+       and storage) read the same label width. */
     --setting-label-width: 222px;
     /* One control height for every settings control: buttons, inputs, and
        typeahead triggers read this through kit-ui. */

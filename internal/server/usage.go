@@ -50,6 +50,18 @@ type AgentTotal struct {
 	Cost                money.Money `json:"cost"`
 }
 
+// BranchTotal holds range-wide token and cost totals per (project, branch).
+type BranchTotal struct {
+	ProjectKey          string      `json:"project_key"`
+	Project             string      `json:"project"`
+	Branch              string      `json:"branch"`
+	InputTokens         int         `json:"inputTokens"`
+	OutputTokens        int         `json:"outputTokens"`
+	CacheCreationTokens int         `json:"cacheCreationTokens"`
+	CacheReadTokens     int         `json:"cacheReadTokens"`
+	Cost                money.Money `json:"cost"`
+}
+
 // CacheStats summarizes cache hit/miss for the period.
 type CacheStats struct {
 	CacheReadTokens     int         `json:"cacheReadTokens"`
@@ -62,6 +74,33 @@ type CacheStats struct {
 
 type UnsupportedUsage struct {
 	Kind string `json:"kind"`
+}
+
+// UsageHourlyResponse is the public OpenAPI schema for GET /api/v1/usage/hourly.
+type UsageHourlyResponse struct {
+	SchemaVersion int                   `json:"schema_version,omitempty,omitzero"`
+	Pricing       *export.PricingBlock  `json:"pricing,omitempty"`
+	From          string                `json:"from"`
+	To            string                `json:"to"`
+	Timezone      string                `json:"timezone"`
+	Totals        db.UsageTotals        `json:"totals"`
+	Hourly        []db.HourlyUsageEntry `json:"hourly"`
+	AgentTotals   []AgentTotal          `json:"agentTotals"`
+}
+
+func usageHourlyResponseFromService(
+	res *service.UsageHourlyResult,
+) UsageHourlyResponse {
+	return UsageHourlyResponse{
+		SchemaVersion: res.SchemaVersion,
+		Pricing:       res.Pricing,
+		From:          res.From,
+		To:            res.To,
+		Timezone:      res.Timezone,
+		Totals:        res.Totals,
+		Hourly:        res.Hourly,
+		AgentTotals:   agentTotalsFromService(res.AgentTotals),
+	}
 }
 
 // UsageSummaryResponse preserves the public OpenAPI schema for
@@ -79,6 +118,7 @@ type UsageSummaryResponse struct {
 	ProjectTotals    []ProjectTotal                    `json:"projectTotals"`
 	ModelTotals      []ModelTotal                      `json:"modelTotals"`
 	AgentTotals      []AgentTotal                      `json:"agentTotals"`
+	BranchTotals     []BranchTotal                     `json:"branchTotals"`
 	SessionCounts    db.UsageSessionCounts             `json:"sessionCounts"`
 	CacheStats       CacheStats                        `json:"cacheStats"`
 	UnsupportedUsage *UnsupportedUsage                 `json:"unsupportedUsage,omitempty"`
@@ -108,6 +148,7 @@ func usageSummaryResponseFromService(
 		ProjectTotals:          projectTotalsFromService(res.ProjectTotals),
 		ModelTotals:            modelTotalsFromService(res.ModelTotals),
 		AgentTotals:            agentTotalsFromService(res.AgentTotals),
+		BranchTotals:           branchTotalsFromService(res.BranchTotals),
 		SessionCounts:          res.SessionCounts,
 		CacheStats:             cacheStatsFromService(res.CacheStats),
 		UnsupportedUsage:       unsupportedUsageFromService(res.UnsupportedUsage),
@@ -162,6 +203,23 @@ func agentTotalsFromService(in []service.AgentTotal) []AgentTotal {
 	for _, total := range in {
 		out = append(out, AgentTotal{
 			Agent:               total.Agent,
+			InputTokens:         total.InputTokens,
+			OutputTokens:        total.OutputTokens,
+			CacheCreationTokens: total.CacheCreationTokens,
+			CacheReadTokens:     total.CacheReadTokens,
+			Cost:                total.Cost,
+		})
+	}
+	return out
+}
+
+func branchTotalsFromService(in []service.BranchTotal) []BranchTotal {
+	out := make([]BranchTotal, 0, len(in))
+	for _, total := range in {
+		out = append(out, BranchTotal{
+			ProjectKey:          total.ProjectKey,
+			Project:             total.Project,
+			Branch:              total.Branch,
 			InputTokens:         total.InputTokens,
 			OutputTokens:        total.OutputTokens,
 			CacheCreationTokens: total.CacheCreationTokens,

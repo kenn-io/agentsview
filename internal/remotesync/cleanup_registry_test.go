@@ -1,6 +1,7 @@
 package remotesync
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -189,4 +190,28 @@ func assertClosed(t *testing.T, ch <-chan struct{}) {
 	default:
 		assert.Fail(t, "channel remains open")
 	}
+}
+
+func TestCleanupRegistryCancelledWaitDoesNotRun(t *testing.T) {
+	var registry CleanupRegistry
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = registry.Run(func() (SyncStats, error) {
+			close(started)
+			<-release
+			return SyncStats{}, nil
+		})
+	}()
+	<-started
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	called := false
+	_, err := registry.RunCtx(ctx, func() (SyncStats, error) { called = true; return SyncStats{}, nil })
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, called)
+	close(release)
+	<-finished
 }

@@ -10,10 +10,10 @@
   interface Props {
     /** Inline data URIs or asset:// references, in result order. */
     sources: string[];
-    alt: string;
+    alt?: string;
   }
 
-  let { sources, alt }: Props = $props();
+  let { sources, alt = "" }: Props = $props();
   let openIndex: number | null = $state(null);
   // Offloaded images arrive as asset:// references, which only the loader can fetch.
   let imageSources = $derived(sources.map(assetImageSource));
@@ -63,7 +63,7 @@
 </div>
 {#if openSource !== null}
   <div {@attach attachToBody}>
-    <Modal ariaLabel={alt} closable={false} maxWidth="calc(100vw - 32px)" onclose={close}>
+    <Modal ariaLabel={alt || m.tool_block_image_open()} closable={false} maxWidth="calc(100vw - 32px)" onclose={close}>
       <button
         type="button"
         class="tool-image-full"

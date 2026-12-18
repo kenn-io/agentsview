@@ -2,8 +2,7 @@
   import { formatCount } from "../../utils/format.js";
   import { m } from "../../i18n/index.js";
   import { router } from "../../stores/router.svelte.js";
-  import type { Report } from "../../api/types.js";
-  import type { ActivityKeyMinutes } from "../../api/generated/index";
+  import type { KeyMinutes, Report } from "../../api/types.js";
   import { formatMoney, moneyFromMicrodollars } from "../../money.js";
   import { PROJECT_MAPPING_WORKSPACE_ENABLED } from "../../feature-flags.js";
 
@@ -20,22 +19,22 @@
   type Metric = "minutes" | "cost";
   let metric = $state<Metric>("minutes");
 
-  function rowValue(row: ActivityKeyMinutes): number {
+  function rowValue(row: KeyMinutes): number {
     return metric === "cost" ? row.cost.microdollars : row.agent_minutes;
   }
 
   // Each session belongs to one class, so the three segments sum to the row.
-  function interactiveValue(row: ActivityKeyMinutes): number {
+  function interactiveValue(row: KeyMinutes): number {
     return metric === "cost"
       ? row.interactive_cost.microdollars
       : row.interactive_agent_minutes;
   }
 
-  function subagentValue(row: ActivityKeyMinutes): number {
+  function subagentValue(row: KeyMinutes): number {
     return metric === "cost" ? row.subagent_cost.microdollars : row.subagent_agent_minutes;
   }
 
-  function automatedValue(row: ActivityKeyMinutes): number {
+  function automatedValue(row: KeyMinutes): number {
     return metric === "cost" ? row.automated_cost.microdollars : row.automated_agent_minutes;
   }
 
@@ -43,7 +42,7 @@
   // cost-only row contributes nothing to the minutes view (and would otherwise
   // render as an empty "0" bar), and a zero-cost row drops from the cost view.
   // The backend pre-sorts by minutes, so re-sort for the cost view.
-  function rankedRows(arr: ActivityKeyMinutes[]): ActivityKeyMinutes[] {
+  function rankedRows(arr: KeyMinutes[]): KeyMinutes[] {
     return arr
       .filter((r) => rowValue(r) > 0)
       .sort((a, b) => rowValue(b) - rowValue(a));
@@ -55,8 +54,8 @@
 
   interface Panel {
     title: string;
-    rows: ActivityKeyMinutes[];
-	projectRows: boolean;
+    rows: KeyMinutes[];
+    projectRows: boolean;
   }
 
   const panels = $derived.by((): Panel[] => [
@@ -65,26 +64,26 @@
     { title: m.activity_agent(), rows: byAgent, projectRows: false },
   ]);
 
-  function rowIdentity(row: ActivityKeyMinutes, projectRows: boolean): string {
-	return projectRows ? (row.project_key || row.key) : row.key;
+  function rowIdentity(row: KeyMinutes, projectRows: boolean): string {
+    return projectRows ? (row.project_key || row.key) : row.key;
   }
 
-  function projectKeyOf(row: ActivityKeyMinutes): string {
+  function projectKeyOf(row: KeyMinutes): string {
     return row.project_key || row.key;
   }
 
-  function projectHref(row: ActivityKeyMinutes): string {
+  function projectHref(row: KeyMinutes): string {
     return router.buildHref("data", { project_key: projectKeyOf(row) });
   }
 
-  function openInData(event: MouseEvent, row: ActivityKeyMinutes) {
+  function openInData(event: MouseEvent, row: KeyMinutes) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
       return;
     event.preventDefault();
     router.navigate("data", { project_key: projectKeyOf(row) });
   }
 
-  function maxValue(rows: ActivityKeyMinutes[]): number {
+  function maxValue(rows: KeyMinutes[]): number {
     if (rows.length === 0) return 1;
     const m = Math.max(...rows.map(rowValue));
     // Fall back to 1 only when the max is non-positive, so the largest bar
@@ -100,7 +99,7 @@
     return formatCount(Math.round(v));
   }
 
-  function fmtValue(row: ActivityKeyMinutes): string {
+  function fmtValue(row: KeyMinutes): string {
     return metric === "cost" ? formatMoney(row.cost) : fmtMinutes(row.agent_minutes);
   }
 
@@ -115,21 +114,21 @@
 
   let tooltip = $state<{ x: number; y: number; text: string } | null>(null);
 
-  function sumValue(rows: ActivityKeyMinutes[]): number {
+  function sumValue(rows: KeyMinutes[]): number {
     let total = 0;
     for (const r of rows) total += rowValue(r);
     return total;
   }
 
   // The hover tooltip and the bar's accessible name share this text.
-  function rowSummary(row: ActivityKeyMinutes, total: number): string {
+  function rowSummary(row: KeyMinutes, total: number): string {
     const pct = total > 0 ? Math.round((rowValue(row) / total) * 100) : 0;
     const unit = metric === "cost" ? "" : m.activity_min_unit();
     const split = m.activity_class_split({ int: fmtSeg(interactiveValue(row)), sub: fmtSeg(subagentValue(row)), auto: fmtSeg(automatedValue(row)) });
     return `${row.key} · ${fmtValue(row)}${unit} · ${pct}% · ${split}`;
   }
 
-  function showTip(e: MouseEvent, row: ActivityKeyMinutes, total: number) {
+  function showTip(e: MouseEvent, row: KeyMinutes, total: number) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,

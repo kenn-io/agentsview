@@ -87,9 +87,10 @@ func TestHostedVectorPermanentRejectionWaitsForChange(t *testing.T) {
 	_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,provenance_kind,raw_content_revision,message_count,user_message_count) VALUES('session','p','m','codex','raw','rev1',2,2),('session-later','p','m','codex','raw','rev1',1,1); INSERT INTO messages(session_id,ordinal,role,content) VALUES('session',0,'user','good'),('session',1,'user','poison'),('session-later',0,'user','later')`)
 	require.NoError(t, err)
 	var calls []string
+	rejectPoison := true
 	encode := func(_ context.Context, texts []string) ([][]float32, error) {
 		calls = append(calls, texts...)
-		if slices.Contains(texts, "poison") {
+		if rejectPoison && slices.Contains(texts, "poison") {
 			return nil, &embedclient.APIError{StatusCode: 400, Reason: embedclient.ReasonInputTooLong}
 		}
 		out := make([][]float32, len(texts))
@@ -116,7 +117,20 @@ func TestHostedVectorPermanentRejectionWaitsForChange(t *testing.T) {
 	calls = nil
 	require.NoError(t, EmbedBatch(t.Context(), f.runtime, gen, encode, 128, 1, false))
 	assert.Equal(t, []string{"poison"}, calls)
+	// A second generation accepts the previously rejected document. The first
+	// generation must retry it even though the source revision is unchanged.
+	rejectPoison = false
 	calls = nil
 	require.NoError(t, EmbedBatch(t.Context(), f.runtime, next, encode, 128, 1, false))
 	assert.Contains(t, calls, "poison")
+	calls = nil
+	require.NoError(t, EmbedBatch(t.Context(), f.runtime, gen, encode, 128, 1, false))
+	assert.Equal(t, []string{"poison"}, calls)
+	page, err = store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "search", Mode: "semantic", IncludeOneShot: true, Limit: 10})
+	require.NoError(t, err)
+	snippets = nil
+	for _, match := range page.Matches {
+		snippets = append(snippets, match.Snippet)
+	}
+	assert.ElementsMatch(t, []string{"good", "poison", "later"}, snippets)
 }

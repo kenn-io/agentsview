@@ -247,3 +247,58 @@ func TestBuildBuckets_CalendarWeekISOMonday(t *testing.T) {
 	require.Len(t, ws, 2)
 	assert.Equal(t, mustRFC3339(t, "2026-06-22T00:00:00Z"), ws[0].End)
 }
+
+func TestResolveQuery_MidnightDSTSpringForward(t *testing.T) {
+	now := mustRFC3339(t, "2030-01-01T00:00:00Z")
+
+	t.Run("negative offset day and week (America/Havana 2025-03-09)", func(t *testing.T) {
+		dayQ, err := ResolveQuery(QueryInput{Preset: "day", Date: "2025-03-09", Timezone: "America/Havana"}, now)
+		require.NoError(t, err)
+		assert.Equal(t, mustRFC3339(t, "2025-03-09T05:00:00Z"), dayQ.RangeStart)
+		assert.Equal(t, mustRFC3339(t, "2025-03-10T04:00:00Z"), dayQ.RangeEnd)
+		assert.Equal(t, 23*time.Hour, dayQ.RangeEnd.Sub(dayQ.RangeStart))
+
+		weekQ, err := ResolveQuery(QueryInput{Preset: "week", Date: "2025-03-09", Timezone: "America/Havana"}, now)
+		require.NoError(t, err)
+		assert.Equal(t, mustRFC3339(t, "2025-03-03T05:00:00Z"), weekQ.RangeStart)
+		assert.Equal(t, mustRFC3339(t, "2025-03-10T04:00:00Z"), weekQ.RangeEnd)
+	})
+
+	t.Run("positive offset day (Africa/Cairo 2025-04-25)", func(t *testing.T) {
+		dayQ, err := ResolveQuery(QueryInput{Preset: "day", Date: "2025-04-25", Timezone: "Africa/Cairo"}, now)
+		require.NoError(t, err)
+		assert.Equal(t, mustRFC3339(t, "2025-04-24T22:00:00Z"), dayQ.RangeStart)
+		assert.Equal(t, mustRFC3339(t, "2025-04-25T21:00:00Z"), dayQ.RangeEnd)
+		assert.Equal(t, 23*time.Hour, dayQ.RangeEnd.Sub(dayQ.RangeStart))
+	})
+}
+
+func TestBuildBuckets_CalendarDayAcrossMidnightDST(t *testing.T) {
+	now := mustRFC3339(t, "2030-01-01T00:00:00Z")
+
+	t.Run("America/Havana March 2025 keeps 31 calendar-day buckets", func(t *testing.T) {
+		q, err := ResolveQuery(QueryInput{Preset: "month", Date: "2025-03-10", Timezone: "America/Havana"}, now)
+		require.NoError(t, err)
+		ws, err := BuildBuckets(q.RangeStart, q.RangeEnd, q.Bucket, q.Loc)
+		require.NoError(t, err)
+		require.Len(t, ws, 31)
+		assert.Equal(t, 24*time.Hour, ws[7].End.Sub(ws[7].Start), "Mar 8 is a normal 24h day")
+		assert.Equal(t, mustRFC3339(t, "2025-03-09T05:00:00Z"), ws[8].Start, "Mar 9 starts at 01:00 CDT")
+		assert.Equal(t, 23*time.Hour, ws[8].End.Sub(ws[8].Start), "Mar 9 is 23h")
+		assert.Equal(t, mustRFC3339(t, "2025-03-10T04:00:00Z"), ws[9].Start, "Mar 10 resumes at 00:00 CDT")
+		assert.Equal(t, 24*time.Hour, ws[30].End.Sub(ws[30].Start), "Mar 31 is a full 24h day")
+	})
+
+	t.Run("Africa/Cairo April 2025 keeps 30 calendar-day buckets without 01:00 drift", func(t *testing.T) {
+		q, err := ResolveQuery(QueryInput{Preset: "month", Date: "2025-04-10", Timezone: "Africa/Cairo"}, now)
+		require.NoError(t, err)
+		ws, err := BuildBuckets(q.RangeStart, q.RangeEnd, q.Bucket, q.Loc)
+		require.NoError(t, err)
+		require.Len(t, ws, 30)
+		assert.Equal(t, 24*time.Hour, ws[23].End.Sub(ws[23].Start), "Apr 24 is a normal 24h day")
+		assert.Equal(t, mustRFC3339(t, "2025-04-24T22:00:00Z"), ws[24].Start, "Apr 25 starts at 01:00 EEST")
+		assert.Equal(t, 23*time.Hour, ws[24].End.Sub(ws[24].Start), "Apr 25 is 23h")
+		assert.Equal(t, mustRFC3339(t, "2025-04-25T21:00:00Z"), ws[25].Start, "Apr 26 resumes at 00:00 EEST")
+		assert.Equal(t, 24*time.Hour, ws[29].End.Sub(ws[29].Start), "Apr 30 is a full 24h day")
+	})
+}

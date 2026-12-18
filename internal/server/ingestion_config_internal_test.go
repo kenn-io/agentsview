@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -12,9 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
@@ -201,4 +205,74 @@ func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 	saved, err := config.LoadReadOnlyAt(dataDir)
 	require.NoError(t, err)
 	assert.Equal(t, []string{root}, saved.SavedAgentDirs(parser.AgentGemini))
+}
+
+func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
+	dataDir, root, startupFolder, savedFolder, excluded := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	startup := config.Config{
+		DataDir:                        dataDir,
+		AgentDirs:                      map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		ArchiveContent:                 config.ArchiveContentTranscripts,
+		SyncIncludeCwdPrefixes:         []string{startupFolder},
+		ResultContentBlockedCategories: []string{"Read"},
+	}
+	database := dbtest.OpenTestDB(t)
+	s := New(startup, database, nil, WithIngestionReloader(func(context.Context) (config.Config, error) {
+		loaded, err := config.LoadReadOnlyAt(dataDir)
+		loaded.AgentDirs = startup.AgentDirs
+		return loaded, err
+	}))
+	content := "usage"
+	folders := []string{savedFolder}
+	categories := []string{"Bash"}
+	disabled := []string{"gemini"}
+	_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{
+		ArchiveContent: &content, SyncIncludeCwdPrefixes: &folders,
+		ResultContentBlockedCategories: &categories, DisabledAgents: &disabled,
+	}})
+	require.NoError(t, err)
+	got := s.ingestionConfig()
+	assert.Equal(t, startup.ArchiveContent, got.ArchiveContent)
+	assert.Equal(t, startup.SyncIncludeCwdPrefixes, got.SyncIncludeCwdPrefixes)
+	assert.Equal(t, startup.ResultContentBlockedCategories, got.ResultContentBlockedCategories)
+	assert.Equal(t, []parser.AgentType{parser.AgentGemini}, got.DisabledAgents)
+	got.SyncIncludeCwdPrefixes[0] = savedFolder
+	got.ResultContentBlockedCategories[0] = "Bash"
+	again := s.ingestionConfig()
+	assert.Equal(t, startup.SyncIncludeCwdPrefixes, again.SyncIncludeCwdPrefixes)
+	assert.Equal(t, startup.ResultContentBlockedCategories, again.ResultContentBlockedCategories)
+
+	for _, session := range []struct{ id, cwd string }{
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e1", savedFolder},
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e2", startupFolder},
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e3", excluded},
+	} {
+		path := filepath.Join(root, "2026", "08", "31", "rollout-2026-08-31T10-00-00-"+session.id+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(session.id, session.cwd, "codex_cli_rs", "2026-08-31T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "example prompt", "2026-08-31T10:00:01Z"),
+		)), 0o600))
+	}
+	engine := s.syncEngineForLocal(t.Context(), database)
+	t.Cleanup(func() { assert.NoError(t, s.Shutdown(context.WithoutCancel(t.Context()))) })
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, startupFolder, page.Sessions[0].Cwd)
+
+	loaded, err := config.LoadReadOnlyAt(dataDir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{savedFolder}, loaded.SyncIncludeCwdPrefixes)
+	require.NoError(t, s.Shutdown(t.Context()))
+	loaded.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
+	restarted := New(loaded, database, nil)
+	t.Cleanup(func() { assert.NoError(t, restarted.Shutdown(context.WithoutCancel(t.Context()))) })
+	engine = restarted.syncEngineForLocal(t.Context(), database)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	page, err = database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	assert.ElementsMatch(t, []string{savedFolder, startupFolder}, []string{page.Sessions[0].Cwd, page.Sessions[1].Cwd})
 }

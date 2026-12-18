@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func signingKey(t *testing.T) Key {
@@ -113,7 +114,7 @@ func TestSignerPinsDestinationAndRejectsAmbiguity(t *testing.T) {
 }
 
 func TestClientFromEnvironmentSelectsSigningByOrigin(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "key")
+	file := filepath.Join(testutil.PrivateTempDir(t), "key")
 	require.NoError(t, GenerateSecretFile(file))
 	t.Setenv("AGENTSVIEW_SIGNING_URL", "https://history.example.com/native")
 	t.Setenv("AGENTSVIEW_SIGNING_KEY_ID", "reader-key")
@@ -152,6 +153,10 @@ func TestClientFromEnvironmentSelectsSigningByOrigin(t *testing.T) {
 		assert.Nil(t, got, target)
 		assert.False(t, SignsFromEnvironment(target), target)
 	}
+	// A loopback signing host gets no exemption from the downgrade rule.
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "https://127.0.0.1:8443/native")
+	_, err := ClientFromEnvironment("http://127.0.0.1:8443/native", nil)
+	require.ErrorContains(t, err, "downgrade")
 }
 
 func TestSignerCanonicalizesOriginSpelling(t *testing.T) {

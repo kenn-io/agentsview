@@ -22,6 +22,7 @@ const (
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
+	// Version 11 persists whether the active turn was imported.
 	// Version 10 persists pendingUsageRecordTotal so an incremental resume
 	// split between a compaction token_usage_record and its compacted line can
 	// still exclude the compaction's tokens from recordTotalSinceTokenCount.
@@ -38,7 +39,7 @@ const (
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 10
+	codexCursorCheckpointVersion   = 11
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
@@ -70,6 +71,7 @@ type codexCursorState struct {
 	agentPath                  string
 	firstUserDigest            [sha256.Size]byte
 	firstUserSeen              bool
+	importedTurn               bool
 	sawUserTurnAfterFirst      bool
 	mayReplayFirstUserPrompt   bool
 	lastTokenUsageDigest       [sha256.Size]byte // previous token_count full-info key
@@ -128,7 +130,7 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	if err := write(s.firstUserDigest); err != nil {
 		return nil, err
 	}
-	flags := uint8(0)
+	flags := uint16(0)
 	if s.firstUserSeen {
 		flags |= 1 << 0
 	}
@@ -152,6 +154,9 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	}
 	if s.pendingUsageRecordThreadTotalKnown {
 		flags |= 1 << 7
+	}
+	if s.importedTurn {
+		flags |= 1 << 8
 	}
 	if err := write(flags); err != nil {
 		return nil, err
@@ -274,7 +279,7 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	if err := read(&s.firstUserDigest); err != nil {
 		return err
 	}
-	var flags uint8
+	var flags uint16
 	if err := read(&flags); err != nil {
 		return err
 	}
@@ -286,6 +291,7 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	s.lastTokenCountSeen = flags&(1<<5) != 0
 	s.lastTokenCountTotalKnown = flags&(1<<6) != 0
 	s.pendingUsageRecordThreadTotalKnown = flags&(1<<7) != 0
+	s.importedTurn = flags&(1<<8) != 0
 	if err := read(&s.lastTokenUsageDigest); err != nil {
 		return err
 	}
@@ -434,25 +440,24 @@ func (s *codexCursorState) forgetToolCall(id string) {
 }
 
 // observeUserPrompt advances the first-user replay state using only a digest
-// of the full normalized prompt. first reports the initial genuine prompt;
-// replay reports the one positively identified post-abort re-emission that the
-// caller must suppress.
-func (s *codexCursorState) observeUserPrompt(content string) (first, replay bool) {
+// of the full normalized prompt. replay reports the one positively identified
+// post-abort re-emission of the initial prompt that the caller must suppress.
+func (s *codexCursorState) observeUserPrompt(content string) (replay bool) {
 	digest := sha256.Sum256([]byte(content))
 	if !s.firstUserSeen {
 		s.firstUserDigest = digest
 		s.firstUserSeen = true
-		return true, false
+		return false
 	}
 	if digest == s.firstUserDigest &&
 		!s.sawUserTurnAfterFirst &&
 		s.mayReplayFirstUserPrompt {
 		s.mayReplayFirstUserPrompt = false
-		return false, true
+		return true
 	}
 	s.sawUserTurnAfterFirst = true
 	s.mayReplayFirstUserPrompt = false
-	return false, false
+	return false
 }
 
 func (s *codexCursorState) markFirstUserReplayPossible() {

@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
 const sseWriteTimeout = 3 * time.Second
+
+var sseDataBreaks = strings.NewReplacer("\r\n", "\ndata: ", "\r", "\ndata: ", "\n", "\ndata: ")
 
 // SSEStream manages a Server-Sent Events connection.
 type SSEStream struct {
@@ -37,6 +40,9 @@ func (s *SSEStream) send(event, data string, id *string) bool {
 	prefix := ""
 	if id != nil {
 		prefix = fmt.Sprintf("id: %s\n", *id)
+	}
+	if strings.ContainsAny(data, "\r\n") {
+		data = sseDataBreaks.Replace(data)
 	}
 	if _, err := fmt.Fprintf(s.w, "%sevent: %s\ndata: %s\n\n", prefix, event, data); err != nil {
 		log.Printf("SSE write error for %q: %v", event, err)

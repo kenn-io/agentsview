@@ -34,16 +34,17 @@ func TestRewriteManifestForImportClearsLocalStateAndPrefixesRelationships(
 		Session: manifestSession{
 			ID: "session", Project: "project", Machine: contractOrigin,
 			Agent: "claude", ParentSessionID: &parent,
-			SourceSessionID: "source",
-			GroupKey:        "job-a",
-			SecretLeakCount: 4,
-			FilePath:        &filePath,
-			FileSize:        &fileSize,
-			FileMtime:       &fileMtime,
-			FileInode:       &fileInode,
-			FileDevice:      &fileDevice,
-			FileHash:        &fileHash,
-			CreatedAt:       "2026-07-28T00:00:00Z",
+			SourceSessionID:     "source",
+			ForkedFromSessionID: "original",
+			GroupKey:            "job-a",
+			SecretLeakCount:     4,
+			FilePath:            &filePath,
+			FileSize:            &fileSize,
+			FileMtime:           &fileMtime,
+			FileInode:           &fileInode,
+			FileDevice:          &fileDevice,
+			FileHash:            &fileHash,
+			CreatedAt:           "2026-07-28T00:00:00Z",
 		},
 		UsageEvents: []artifactUsageEvent{{
 			Source: "provider", Model: "model",
@@ -87,6 +88,7 @@ func TestRewriteManifestForImportClearsLocalStateAndPrefixesRelationships(
 	assert.Zero(t, write.Session.SecretLeakCount)
 	assert.Empty(t, write.Session.SecretsRulesVersion)
 	assert.Equal(t, contractOrigin+"~source", write.Session.SourceSessionID)
+	assert.Equal(t, contractOrigin+"~original", write.Session.ForkedFromSessionID)
 	require.NotNil(t, write.Session.ParentSessionID)
 	assert.Equal(t, contractOrigin+"~parent", *write.Session.ParentSessionID)
 	assert.True(t, write.Session.HasToolCalls)
@@ -144,7 +146,19 @@ func TestDowngradeImportedAssetReferencesKeepsInlineImages(t *testing.T) {
 		}},
 	}}}}
 
+	ref := "![image](asset://" + strings.Repeat("a", 64) + ".png)"
+	const inline, prompt = "![image](data:image/gif;base64,R0lGODlh)", "Review this screenshot."
+	text := inline + "\n" + ref + "\n[image unavailable]\n\n" + prompt
+	messages = append(messages, db.Message{
+		Role: "user", Content: text, ContentLength: len(text), DialogueText: new(prompt),
+	})
+
 	downgradeImportedAssetReferences(messages)
+
+	want := inline + "\n[image unavailable]\n[image unavailable]\n\n" + prompt
+	assert.Equal(t, want, messages[1].Content)
+	assert.Equal(t, len(want), messages[1].ContentLength)
+	assert.Equal(t, new(prompt), messages[1].DialogueText)
 
 	call := messages[0].ToolCalls[0]
 	assert.Contains(t, call.ResultContent, "data:image/png;base64,AAEC")

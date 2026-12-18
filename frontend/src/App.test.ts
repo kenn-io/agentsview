@@ -934,6 +934,20 @@ describe("App session URL date state", () => {
   });
 });
 
+it("dismisses the undo popup without restoring", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  const restore = vi.spyOn(sessions, "restoreRecentlyDeleted");
+  sessions.recentlyDeleted = [{ key: 1, ids: ["gone"], timer: setTimeout(() => {}, 0) }];
+  onTestFinished(() => sessions.clearRecentlyDeleted());
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  document.querySelector<HTMLButtonElement>('.undo-toast button[aria-label="Dismiss"]')!.click();
+  await flushEffects();
+  expect(document.querySelector(".undo-toast")).toBeNull();
+  expect(restore).not.toHaveBeenCalled();
+});
+
 describe("App root Sessions landing", () => {
   function setRootUrl(params: Record<string, string> = {}) {
     const query = new URLSearchParams(params).toString();

@@ -346,8 +346,9 @@ On the machine that owns the sessions, go to **Settings â†’ Search by meaning â†
 Turn on** to approve the download and build the local index without restarting.
 To set it up from the CLI instead, follow these steps:
 
-1. Build the local index. AgentsView discovers Ollama with Nomic or uses Kit's
-   shared local server. For other providers, see
+1. Build the local index. AgentsView uses Kit's shared local server with
+   Granite 30M by default; an explicit Nomic recipe can also use a running
+   Ollama server. For other providers, see
    [Enabling `[vector]`](/docs/semantic-search/#enabling-vector). The CLI asks
    before the first download, and declining stops the download and build.
    Passing `--yes` skips rebuild confirmation but does not approve this
@@ -503,7 +504,11 @@ Supported service managers:
 The generated unit runs `agentsview replica clickhouse push --watch`, pins
 `AGENTSVIEW_DATA_DIR` to the data directory used at install time, and writes
 logs to `~/.agentsview/clickhouse-watch.log` unless you changed the data
-directory.
+directory. On Homebrew installations, `install` records the stable Homebrew
+symlink path (`<prefix>/bin/agentsview` or
+`<prefix>/opt/<formula>/bin/agentsview`) instead of a versioned Cellar path so
+the service keeps running across `brew upgrade` and cleanup. Reinstall services
+created before this change to update their unit file.
 
 If you run your own collector service, install with
 `agentsview replica clickhouse service install --no-start-daemon`. The push
@@ -817,7 +822,8 @@ The mirror is designed for MergeTree rather than copied from PostgreSQL SQL.
   rebuild themselves. A rebuild rewrites the whole table, so a push rebuilds
   it, or starts the `prepare_usage` view's refresh, only when the table is
   empty, prices changed, or the rows reads compute themselves reach
-  one-fiftieth of the stored rows. Other pushes write nothing to the table.
+  one-fiftieth of the stored rows and the last rebuild or refresh is at least
+  an hour old. Other pushes write nothing to the table.
   Where the view exists, it also refreshes the table once a day, at midnight
   in the ClickHouse server's time zone, for a push that ended with errors or
   whose refresh request failed. Rows of deleted sessions stay in the table

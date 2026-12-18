@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vite-plus/test";
-import { buildResumeCommand, formatResumeResponseCommand, supportsResume } from "./resume.js";
+import {
+  buildResumeCommand,
+  canResumeSession,
+  formatResumeResponseCommand,
+  supportsResume,
+} from "./resume.js";
 
 describe("supportsResume", () => {
   it("returns true for supported agents", () => {
@@ -11,6 +16,7 @@ describe("supportsResume", () => {
     expect(supportsResume("copilot")).toBe(true);
     expect(supportsResume("cursor")).toBe(true);
     expect(supportsResume("gemini")).toBe(true);
+    expect(supportsResume("antigravity-cli")).toBe(true);
     expect(supportsResume("opencode")).toBe(true);
     expect(supportsResume("amp")).toBe(true);
     expect(supportsResume("kiro")).toBe(true);
@@ -139,6 +145,15 @@ describe("buildResumeCommand", () => {
     expect(buildResumeCommand("gemini", "gemini:sess-2")).toBe("gemini --resume sess-2");
   });
 
+  it.each([
+    ["antigravity-cli:abc-123", true],
+    ["antigravity-cli:implicit-abc", false],
+    ["host~antigravity-cli:implicit-abc", false],
+    ["antigravity-cli:implicit-abc~cohort", false],
+  ])("checks Antigravity session %s", (id, expected) => {
+    expect(canResumeSession({ agent: "antigravity-cli", id, cwd: "/work" })).toBe(expected);
+  });
+
   it("returns null for cursor (server-only resume)", () => {
     expect(buildResumeCommand("cursor", "cursor:chat-7")).toBeNull();
   });
@@ -172,6 +187,9 @@ describe("buildResumeCommand", () => {
   });
 
   it("generates copilot resume command", () => {
+    expect(buildResumeCommand("copilot", "copilot:parent:subagent:worker")).toBe(
+      "copilot --resume=parent",
+    );
     expect(buildResumeCommand("copilot", "copilot:a108ddbe-acdb-42f4-a35e-6c2938bf038b")).toBe(
       "copilot --resume=a108ddbe-acdb-42f4-a35e-6c2938bf038b",
     );
@@ -298,6 +316,18 @@ describe("formatResumeResponseCommand", () => {
     ).toBe(
       "cd '/tmp/project dir/frontend' && " +
         "cursor agent --resume chat-7 --workspace '/tmp/project dir'",
+    );
+  });
+
+  it("enters a Windows cursor cwd with PowerShell", () => {
+    expect(
+      formatResumeResponseCommand("cursor", {
+        command: "cursor agent --resume chat-7 --workspace 'C:\\work'",
+        cwd: "C:\\work\\it's",
+      }),
+    ).toBe(
+      "Set-Location -LiteralPath 'C:\\work\\it''s' -ErrorAction Stop; " +
+        "cursor agent --resume chat-7 --workspace 'C:\\work'",
     );
   });
 

@@ -20,7 +20,8 @@ type SessionsBackend interface {
 	StarredSessionIDsSQL() (string, []any)
 	PinnedMessagesSQL(string, string) (string, []any)
 	TrashedSessionsSQL(string) string
-	ChildSessionsSQL(string) string
+	ChildSessionsSQL(string, string) (string, []any)
+	SessionTreeMarkerSQL(string) (string, []any)
 	AllMessagesSQL() string
 	SessionVersionColumns() string
 	GetMachineMetadataSQL(prefix string) (string, []any)
@@ -114,6 +115,9 @@ func (s Sessions) ListSessions(ctx context.Context, f db.SessionFilter) (db.Sess
 	}
 	exclusions.LoadChildren(ctx, s.backend, f, dialect, total)
 	page := db.BuildSessionPage(sessions, total, f, rs, s.backend.EncodeCursor)
+	if err := db.LoadSessionModels(ctx, s.backend, dialect, page.Sessions); err != nil {
+		return db.SessionPage{}, err
+	}
 	page.ExclusionCounts = exclusions
 	return page, nil
 }
@@ -192,7 +196,8 @@ func (s Sessions) ListTrashedSessions(ctx context.Context) ([]db.Session, error)
 }
 
 func (s Sessions) GetChildSessions(ctx context.Context, parentID string) ([]db.Session, error) {
-	rows, err := s.backend.QueryContext(ctx, s.backend.ChildSessionsSQL(s.backend.SessionColumns(false)), parentID) //nolint:kennlint // rowserrcheck: ScanSessions checks rows.Err().
+	query, args := s.backend.ChildSessionsSQL(s.backend.SessionColumns(false), parentID)
+	rows, err := s.backend.QueryContext(ctx, query, args...) //nolint:kennlint // rowserrcheck: ScanSessions checks rows.Err().
 	if err != nil {
 		return nil, fmt.Errorf("querying %s child sessions: %w", s.backend.MemoryBackendName(), err)
 	}
@@ -334,7 +339,8 @@ func (s Sessions) getSidebarSessionIndexPage(ctx context.Context, f db.SessionFi
 
 // GetSessionTreeMarker reads the parent and its direct children together.
 func (s Sessions) GetSessionTreeMarker(ctx context.Context, id string) (db.SessionTreeSnapshot, error) {
-	rows, err := s.backend.QueryContext(ctx, "SELECT id, "+s.backend.SessionVersionColumns()+" FROM sessions WHERE id = ? OR (parent_session_id = ? AND deleted_at IS NULL)", id, id)
+	query, args := s.backend.SessionTreeMarkerSQL(id)
+	rows, err := s.backend.QueryContext(ctx, query, args...)
 	if err != nil {
 		return db.SessionTreeSnapshot{}, err
 	}

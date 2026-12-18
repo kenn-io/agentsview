@@ -23,7 +23,7 @@ func Job(r *Runner, exclusive func(func() error) error) poller.Job {
 		Cooldown:   10 * time.Minute,
 		RunAtStart: true,
 		Run: func(ctx context.Context) error {
-			return errors.Join(r.catchUp(ctx, exclusive, nil), r.runAfterCatchUp(ctx))
+			return errors.Join(r.catchUp(ctx, exclusive, nil, nil), r.runAfterCatchUp(ctx))
 		},
 	}
 }

@@ -2,7 +2,7 @@
 <script lang="ts">
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { onDestroy } from "svelte";
-  import { Chip, CopyButton, overlayScrollbars, Tooltip } from "@kenn-io/kit-ui";
+  import { Chip, CopyValue, overlayScrollbars } from "@kenn-io/kit-ui";
   import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
   import { liveTick } from "../../stores/liveTick.svelte.js";
   import { getApiV1SessionsByIdTiming as fetchSessionTiming } from "../../api/generated/sessions/sessions.js";
@@ -350,18 +350,16 @@
               <div class="context-label">
                 {m.session_vitals_repository()}
               </div>
-              <div class="context-value" title={session.project}>
-                {session.project}
-              </div>
+              <CopyValue
+                value={session.project}
+                label={m.session_vitals_repository()}
+                ariaLabel={m.session_vitals_copy_repository({ value: session.project })}
+                mono={false}
+                wrap
+                copiedLabel={m.common_copied()}
+                failedLabel={m.common_copy_failed()}
+              />
             </div>
-            <CopyButton
-              text={session.project}
-              revealOnHover
-              ariaLabel={m.session_vitals_copy_repository()}
-              copiedAriaLabel={m.session_vitals_repository_copied()}
-              title={m.session_vitals_copy_repository()}
-              copiedTitle={m.session_vitals_repository_copied()}
-            />
           </div>
           <div class="context-row">
             <div class="context-text">
@@ -369,32 +367,19 @@
                 {m.session_vitals_worktree()}
               </div>
               {#if session.cwd}
-                <div class="context-tooltip">
-                  <Tooltip
-                    text={session.cwd}
-                    focusable
-                    align="end"
-                    class="worktree-path-tooltip"
-                  >
-                    <div class="context-value context-value--path">
-                      <bdi dir="ltr">{session.cwd}</bdi>
-                    </div>
-                  </Tooltip>
-                </div>
+                <CopyValue
+                  value={session.cwd}
+                  label={m.session_vitals_worktree()}
+                  ariaLabel={m.session_vitals_copy_worktree({ value: session.cwd })}
+                  mono={false}
+                  wrap
+                  copiedLabel={m.common_copied()}
+                  failedLabel={m.common_copy_failed()}
+                />
               {:else}
                 <div class="context-value">—</div>
               {/if}
             </div>
-            {#if session.cwd}
-              <CopyButton
-                text={session.cwd}
-                revealOnHover
-                ariaLabel={m.session_vitals_copy_worktree()}
-                copiedAriaLabel={m.session_vitals_worktree_copied()}
-                title={m.session_vitals_copy_worktree()}
-                copiedTitle={m.session_vitals_worktree_copied()}
-              />
-            {/if}
           </div>
           {#if prLinks.length > 0}
             <div class="context-row">
@@ -894,20 +879,13 @@
   }
 
   .context-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 26px;
-    align-items: center;
-    gap: 4px;
     min-width: 0;
   }
 
   .context-text {
     min-width: 0;
-  }
-
-  .context-row:hover :global(.kit-copy-btn--reveal),
-  .context-row:focus-within :global(.kit-copy-btn--reveal) {
-    opacity: 1;
+    font-size: 12px;
+    line-height: 1.35;
   }
 
   /* Labels and values read as sans text: the repository, worktree, and
@@ -927,15 +905,6 @@
     line-height: 1.35;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .context-value--path {
-    direction: rtl;
-    text-align: left;
-  }
-
-  .context-tooltip {
-    min-width: 0;
   }
 
   .context-list {
@@ -977,16 +946,6 @@
 
   .context-chips :global(.kit-chip) {
     max-width: 100%;
-  }
-
-  .context-tooltip :global(.kit-tooltip-trigger) {
-    display: flex;
-    width: 100%;
-  }
-
-  .context-tooltip :global(.worktree-path-tooltip) {
-    max-width: min(50vw, calc(100vw - 32px));
-    overflow-wrap: anywhere;
   }
 
   /* Stat grid */

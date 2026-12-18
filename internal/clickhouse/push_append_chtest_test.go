@@ -4,6 +4,7 @@ package clickhouse
 
 import (
 	"database/sql"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 // A session that only grew keeps its stored message rows; the push writes the
@@ -38,11 +40,21 @@ func TestPushAppendsMessagesToGrownSession(t *testing.T) {
 	require.Len(t, grown, 2)
 	require.Equal(t, msgs[0].ID, grown[0].ID, "the archive keeps the earlier message's row")
 
+	start := mirrorClock(t, conn)
 	res, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.SessionsPushed)
 	assert.Equal(t, 1, res.SessionsAppended)
 	assert.Equal(t, 1, res.MessagesPushed, "only the new message is written")
+	// Each DELETE rewrites every part of its table even when it matches
+	// nothing, and an append leaves no rows behind.
+	dependents := make([]string, 0, len(dependentTables)+1)
+	for _, table := range append(slices.Clone(dependentTables), "usage_messages") {
+		dependents = append(dependents, "currentDatabase() || '."+table+"'")
+	}
+	assert.Zero(t, mirrorQueriesSince(t, conn, start,
+		"query_kind = 'Delete' AND hasAny(tables, ["+strings.Join(dependents, ", ")+"])"),
+		"an append deletes nothing from the dependent tables")
 
 	after := readPushVersions(t, conn, fixtureBetaID)
 	assert.Greater(t, after.published, before.published)
@@ -465,4 +477,41 @@ func TestPushRowOnlyWriteKeepsSnapshotUsage(t *testing.T) {
 		usageSessionSnapshotTable+" WHERE id = ?", fixtureAlphaID).Scan(&name, &events))
 	assert.Equal(t, title, name)
 	assert.Equal(t, 1, events, "the push sends the session's usage events")
+}
+
+// A full batch of session IDs checks and deletes rows left behind within
+// ClickHouse's default max_query_size, and removes only the rows of the
+// sessions it names.
+func TestDeleteVanishedRowsFullBatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	conn := s.conn
+	messages := func(id string) int {
+		t.Helper()
+		var n int
+		require.NoError(t, conn.QueryRowContext(ctx,
+			"SELECT count() FROM messages WHERE session_id = ? SETTINGS final = 0", id).Scan(&n))
+		return n
+	}
+	require.NotZero(t, messages(fixtureBetaID))
+	require.NotZero(t, messages(fixtureAlphaID))
+
+	ids := make([]string, 0, idBatchSize)
+	ids = append(ids, fixtureBetaID)
+	kept := map[string]int{}
+	for i := 1; i < idBatchSize; i++ {
+		id := fmt.Sprintf("codex:%08x-1111-4222-8333-%012x", i, i)
+		ids = append(ids, id)
+		kept[id] = i
+	}
+	// A version above every stored row leaves no row of the beta session
+	// current, so all of its rows count as left behind.
+	tables := slices.Concat(dependentTables, []string{"usage_messages"})
+	require.NoError(t, s.deleteVanishedRows(ctx, ids, tables, kept, newPushVersion()))
+	assert.Zero(t, messages(fixtureBetaID), "the named session's leftover rows are deleted")
+	assert.NotZero(t, messages(fixtureAlphaID), "a session the batch does not name keeps its rows")
 }

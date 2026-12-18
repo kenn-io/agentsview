@@ -10,23 +10,24 @@ to handle a data-version change.
 
 Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 
-Dashboard analytics, report, and search scans, change stream reads, and other
-multi-second scans over message or usage rows, take the lane; the list and
-sidebar reads every page loads (session list, stats, project list) and reads
-scoped to one session stay outside. The lane uses `acquireBulkRead`, using at
-most three reader connections. Each holder uses one reader connection at a time.
-Validate input before acquiring a permit. Release it before waiting for another
-bulk reader or doing host git/GitHub lookups.
+Dashboard analytics and report scans, change stream reads, and other
+multi-second scans over message or usage rows use the bulk lane. Page-level
+reads such as session lists, stats, project lists, and sidebar reads stay
+outside it, as do reads scoped to one session. The lane uses `acquireBulkRead`
+and allows at most three reader connections. Each holder uses one reader
+connection at a time. Validate input before acquiring a permit. Release it
+before waiting for another bulk reader or doing host git/GitHub lookups.
 
-`DB.Search` and archive-wide content searches in FTS or hybrid mode share an
-FTS lane capped at three concurrent searches. The three FTS slots and three
-bulk-read slots leave two of the eight reader connections available for quick
-reads.
+`DB.Search` and archive-wide content searches in FTS or hybrid mode share an FTS
+lane capped at three concurrent searches. Archive-wide substring, terms, and
+regex content scans share a separate lane capped at three concurrent scans. The
+three FTS slots, three content-scan slots, and three bulk-read slots leave two
+of the eleven reader connections available for quick reads.
 
 The archive writer and its serving reader pool cache up to 64 prepared SQL
 statements per connection. This avoids compiling repeated import, project
 attribution, session, and transcript queries. The cache stays in memory and
-closes with its connection. The serving pool retains at most eight connections.
+closes with its connection. The serving pool retains at most eleven connections.
 Cold read-only opens and standalone schema probes use their existing uncached
 connections.
 
@@ -91,14 +92,14 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - To reparse only some sessions, add a SQL condition over stored rows to
   `dataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change.
-- Use `transcriptContains(text)` only when the text must appear in the
-  session's own transcript file. Sources the scanner cannot cover remain
-  eligible for reparse. Codex transcripts naming a parent remain eligible
-  because their output can depend on the parent file. Codex sessions also stay
-  eligible when title or run-label sidecars exist. Use a provider-wide scope
-  when a bump changes titles or labels, including labels derived from source
-  paths. The text matches raw bytes: use plain ASCII without JSON escape
-  characters, and test encoded forms the provider may write.
+- Use `transcriptContains(text)` only when the text must appear in the session's
+  own transcript file. Sources the scanner cannot cover remain eligible for
+  reparse. Codex transcripts naming a parent remain eligible because their
+  output can depend on the parent file. Codex sessions also stay eligible when
+  title or run-label sidecars exist. Use a provider-wide scope when a bump
+  changes titles or labels, including labels derived from source paths. The
+  text matches raw bytes: use plain ASCII without JSON escape characters, and
+  test encoded forms the provider may write.
 - Declare only versions from 131. Released binaries treated earlier versions as
   full rebuilds, and their retry rows cannot be told apart from complete rows.
   `TestValidateDataVersionScopes` enforces these limits.
@@ -419,11 +420,13 @@ content still contains the thinking.
   because the indexed text does not change.
 - Hosted `raw_message_dialogue` stores an empty `dialogue_text` with
   `is_content` set, and payload loads restore it from the payload's content.
-- PostgreSQL and ClickHouse replicas keep no marker. They rewrite existing
-  copies once from schema setup, guarded by the `dialogue_dedupe_v1` and
-  `agentsview_dialogue_deduplicated` metadata keys. The ClickHouse mutation
-  must write `''` beneath the NULL; an UPDATE to plain NULL keeps the old
-  string under the null mask.
+- PostgreSQL sets `messages.dialogue_is_content` for known copies. Schema setup
+  rewrites explicit copies once, guarded by `dialogue_dedupe_v1`. Rows already
+  deduplicated without a marker stay unclassified until the next push restores
+  matching copies from SQLite in a targeted pass per scope.
+- ClickHouse keeps no row marker. Schema setup rewrites copies once, guarded by
+  `agentsview_dialogue_deduplicated`. The mutation must write `''` beneath the
+  NULL; an UPDATE to plain NULL keeps the old string under the null mask.
 
 Data version 146 reparses providers with dialogue classification in place,
 including the shared Codex parser. Retained sources that cannot be reparsed keep
@@ -478,6 +481,31 @@ separate wiring. `internal/sync/engine.go`'s `reconcileProviderHistoryContext`
 checks cheaply, over the parsed messages and before any store read, whether
 anything is flagged before loading the archived session. Rebuilds read the old
 archive, and S3 Claude sessions follow the same rule.
+
+### Claude truncated rewrites
+
+When a Claude-format `.jsonl` reparse reports `IsTruncated` (a non-empty invalid
+trailing line without a terminating newline), `ingest.ReconcileProviderHistory`
+preserves the archived session if the parsed messages form an unchanged prefix
+that would discard stored messages, or if a shorter file (`file_size` below the
+archived size) stopped inside the tail message or trailing `tool_result` line
+(matching the tail message or its `claude_message_id`). Comparisons project both
+sides under the active `archive_content` policy (`transcripts` or `usage`)
+without modifying the candidate, and allow `web_search_requests <= archived`
+because response-wide search counts come from later `tool_result` lines.
+Complete edits (`IsTruncated` false), diverged prefixes, valid branch changes,
+longer parses, and equal-length parses whose file grew replace the archive as
+usual.
+
+Preserving a truncated rewrite marks the live archived session stale
+(`data_version` below current) without modifying its messages, search index, or
+usage totals. That forces the next sync to perform a full replacing parse even
+if the rewritten file later grows past the stored `file_size` on the same inode,
+preventing stale-offset appends from splicing two transcript versions together.
+Incremental appends also decline and force a full replacing parse whenever a
+stored session has `is_truncated` set, because a truncated full parse records
+the raw file size including its unfinished final line. While a Claude parse
+reports truncation, omitted fork branches are not tombstoned as source-missing.
 
 ### Codex deletion scope
 
@@ -561,6 +589,24 @@ older archives without it scan prompts. Under the usage-only policy, Signals
 counts retained prompts but does not save new counts. The rows stay local and
 are not mirrored.
 
+### Codex retry diagnostics
+
+The local archive saves warnings from Codex's rolling `logs_2.sqlite` in
+`codex_retry_events`, separate from the rollout transcript. The daemon reads the
+store once a minute and at the end of each full sync, with SQLite `mode=ro`, not
+`immutable`. Do not watch it: Codex keeps about an hour of rows, and a reader
+creates WAL events of its own. With a workspace allowlist, only the archived
+root session (`codex:<thread>`) supplies the thread's working directory. Until
+that root is archived, the warning stays in the source and its log page pins the
+cursor. Later log pages still save events for admitted threads. Writes commit
+event keys and cursor advances together. If the cursor row has aged out or the
+source was replaced, replay the retained window using those keys to avoid
+duplicates. The archive keeps already collected rows when the source deletes
+them and copies those rows through archive rebuilds. Permanent session
+exclusions remove them and prevent later reimport. Restricted-content archives
+do not collect or display retry diagnostics. The rows stay in local SQLite and
+are not part of transcript exports or replicas.
+
 ### Codex incremental import state
 
 Four SQLite-only tables support local Codex imports: `parser_checkpoints` holds
@@ -601,11 +647,12 @@ ordinary text, metadata, block order, unsupported shapes, and future
 placeholders. Combined summaries project labeled and anonymous sections using
 JSON boundaries, so blank lines inside arrays do not split them. Late result
 writes also project the rebuilt summary when older events predate drop mode.
-`db strip --images` applies the projection to existing rows one session at a
+Drop mode also replaces pasted prompt images with `[image unavailable]`.
+`db strip --images` replaces stored prompt images and applies the projection to existing rows one session at a
 time. The command updates `tool_calls.result_content` and
 `tool_result_events.content` directly in one transaction per session,
 recalculates their stored lengths, and keeps every event coordinate and metadata
-column unchanged. Each changed session also gets a full secret scan of its
+column unchanged. Afterward it deletes asset files unreferenced anywhere in the archive. Each changed session also gets a full secret scan of its
 projected transcript inside that transaction, preserving findings with their
 current offsets and rule version. A changed session gets the normal transcript
 revision, Recall, signal, artifact export, usage notification, and post-commit
@@ -795,7 +842,7 @@ their backend.
    verbs (like `pg vectors`) are the `extra` commands. A background service
    needs a `serviceKind` entry in `pg_service_manager.go`.
 1. Regenerate the OpenAPI document and clients with
-   `cd frontend && npm run generate:api`, then add the backend's generated
+   `cd frontend && bun run generate:api`, then add the backend's generated
    daemon operation to `replicaPushOperations` in
    `cmd/agentsview/daemon_push.go`. The daemon route `/api/v1/push/<name>`
    comes from the registry; `internal/server` needs no change.
@@ -1312,14 +1359,49 @@ overwritten without reconciling its pins, image text, and commit links. The last
 batch also checks that no exclusion applies to any of the sessions' tombstone
 IDs, as the sequential path does after its upsert.
 
-Sessions PostgreSQL already has, sessions an exclusion may apply to, and
-usage-only archives keep the sequential path. If any batched statement fails, or
-a session's upsert does not create its row, the transaction rolls back and is
-rewritten one statement at a time, which applies the usual per-session error
-handling; a session that fails this way is retried alone, batched and then
-sequentially. The batch's writers report zero affected rows for every statement,
-which is the true count only because nothing exists to delete for a new session;
-do not queue writes for sessions PostgreSQL already has.
+Sessions with changed transcripts or usage events, sessions an exclusion or
+ownership conflict may apply to, explicit transcript rewrites (`--full`), and
+usage-only archives keep the sequential path. Existing owned sessions whose
+transcripts and usage events already match PostgreSQL use `existingSessionBatch`
+(`internal/postgres/push_existing_session_batch.go`): batch preload queries
+pipeline over pgx (`runPGBatchQueries`), child tables are compared in Go against
+preloaded PostgreSQL rows rather than relying on `RowsAffected`, and only the
+session upsert plus differing child-table writes are queued. `finish` verifies
+the trailing batch exclusion check and re-checks ownership for any zero-affected
+upsert before commit. If any batched statement or verification fails, the
+transaction rolls back and is rewritten one statement at a time, which applies
+the usual per-session error handling; a session that fails this way is retried
+alone, batched and then sequentially. The batch's writers report zero affected
+rows for every queued statement, so `newSessionBatch` queues only new sessions
+and `existingSessionBatch` derives child-table changes from preloaded state
+rather than affected-row counts.
+
+Incremental pushes checkpoint committed session fingerprint hashes every 15
+seconds and on early exit (`pg_incremental_push_progress_v1`, pinned to
+`database_id` and scoped per target and project filter) so an interrupted
+multi-batch pass resumes from persisted progress rather than restarting from
+zero, and clears the checkpoint atomically in `savePushState`. `pushBatch`
+retries transient dropped-connection errors (`57P01`, `57P02`, `57P03`, `53300`,
+Class `08`, `pgconn.ErrConnClosed`, `pgconn.Timeout`, PG-read `EOF`,
+`ECONNRESET`, `driver.ErrBadConn`) with exponential backoff up to 90 seconds
+while `ctx` stays active instead of failing the run or splitting into
+single-session retries. Local SQLite read errors and JSON decode errors are
+never classified as transient PG connection errors.
+
+### PostgreSQL upgrade backfills
+
+Do not force a full PostgreSQL push (`applyBackfillRequirement`) to populate new
+columns or metadata tables after an upgrade. Existing sessions currently use
+per-session reconciliation statements, so forcing a full push on a
+50,000-session archive over a remote link blocks incremental pushes for hours.
+
+Instead, add a targeted pass in `internal/postgres/push_backfill.go` that runs
+after the incremental push finishes (so new and changed sessions reach the hub
+first), updates only owned in-scope rows with batched SQL, respects project
+filters and exclusions, and records its own completion marker. Keep
+`fullPushBackfillKeys` frozen to the existing legacy keys unless a change cannot
+be expressed without full archive reconciliation, and add a differential
+`pgtest` proving parity between a forced full push and the targeted pass.
 
 ### PostgreSQL schema step reuse
 
@@ -1478,26 +1560,32 @@ they hold only message IDs per three-character sequence, about a fifth of the
 indexed text. Each field gets its own table because a `detail='none'` table
 cannot filter by column; `detail='column'` measured nearly three times larger.
 
-The index only narrows candidates. A search intersects the listed IDs for the
-pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
-each row. Regex search intersects index lists for required literals and filters
-every source with NUL-safe `instr`; Go's regex engine decides the final match.
-The filter folds case only for case-insensitive literals. Alternation branches
-keep scanning when no literal outside them is required. The tokenizer folds case
-for every script while `LIKE` and `lower()` fold only ASCII, so the index
-returns a superset and results stay identical to a scan. Patterns shorter than
-three characters and single-session searches keep the scan. Message and thinking
+Candidate selection and body checks share one snapshot. The message and thinking
+branches keep candidate lists of up to 16,384 IDs in temporary tables. Above
+1,024 IDs, `+m.id IN` directs SQLite to read each session batch before testing
+the candidate list. Larger lists use a `+m.id IN` index subquery if they contain
+at most a quarter of scoped messages; otherwise the branch scans. Tool branches
+use lists with at most 4 million IDs and at most a quarter of their scoped
+source rows. A fill may include one extra ID to detect overflow. The index only
+narrows candidates. A search intersects the listed IDs for the pattern's
+sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
+Regex search intersects index lists for required literals and filters every
+source with NUL-safe `instr`; Go's regex engine decides the final match. The
+filter folds case only for case-insensitive literals. Alternation branches keep
+scanning when no literal outside them is required. The tokenizer folds case for
+every script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
 branches also scan when their index lists more than a quarter of the messages in
 the scope's sessions. A capped count of the listed IDs makes that choice; it
-stops as soon as the share is passed. Single-word substring search also indexes
-tool input, call result, and result-event text in separate contentless-delete
-trigram tables. It caps each table's global candidate count at a quarter of the
-source rows in scope, then scans if the count exceeds that share. Each field is
-judged separately. Regex search continues to scan tool text.
+stops as soon as the share is passed. Substring search also indexes tool input,
+call result, and result-event text in separate contentless-delete trigram
+tables. Each field scans when its global candidate count exceeds 4 million or a
+quarter of the source rows in scope. Regex search continues to scan tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its
-next-page row. The first batch holds sessions totaling 16,384 messages and each
+next-page row. The first batch holds sessions totaling 2,048 messages and each
 later batch doubles that. Results sort by session recency, then session ID, then
 position, so a session's rows never split across batches and the batches
 together return the same rows in the same order as one query. A walk that
@@ -1579,6 +1667,29 @@ artifact, recall, and PostgreSQL refreshes. Full resync reconciliation must
 compare the same fields so incremental and resync paths agree. A no-op message
 replacement preserves existing secret findings; changed transcript content
 clears them for a fresh scan.
+
+### PostgreSQL content search
+
+PostgreSQL uses a GIN index on the dialogue text for natural keyword searches.
+The query combines word forms in a single `tsquery`. The shared word and phrase
+checks still determine the matches and ranking. PostgreSQL limits a `tsvector`
+to 1 MiB. The index assigns messages over 256 KiB a marker that every query
+includes, so those messages reach the word checks in full. Queries that need
+Unicode word boundaries, mirrors without a valid index and roles subject to row
+security keep the existing word search.
+
+With `AGENTSVIEW_PG_CJK=1`, schema setup also builds an index for Chinese,
+Japanese and Korean when PGroonga is installed. Readers check for a valid index
+and use the extension schema's `&@` operator for CJK operands. The index
+expression differs from the literal search expression because a default PGroonga
+index can hide partial Latin matches from `ILIKE`.
+
+For explicit `terms` searches, PostgreSQL and CockroachDB visit sessions in page
+order, with top-level exchanges first. A window inside each session assigns
+messages to the preceding eligible user turn on the same branch. Each exchange
+must contain every literal. Only the requested page needs assembled dialogue. A
+search with too few hits can visit the full scope. `TestPGTermsSearchParity`
+compares exchange boundaries, scope and paging with SQLite.
 
 ### PostgreSQL usage change journal
 
@@ -1759,8 +1870,10 @@ own metadata, which is why the docs below call the database a mirror.
   write `FINAL` in query text. One exception: a lookup may collect sort keys
   in an `IN` subquery with `SETTINGS final = 0` and let the outer read apply
   FINAL, because a skipping index loses most of its effect under FINAL (see
-  [Raw session ID lookups](#raw-session-id-lookups)). `clickhouse serve` keeps
-  a separate 4-connection pool for the session list, sidebar filters, and
+  [Raw session ID lookups](#raw-session-id-lookups); `sessions` uses the same
+  two-stage pattern with its `parent_session_id` bloom filter skipping index
+  for child-session and tree-marker lookups). `clickhouse serve` keeps a
+  separate 4-connection pool for the session list, sidebar filters, and
   one-session reads (`pageQueryContext`); dashboard, Usage, report, and search
   scans use the main pool (`queryContext`), sized by the URL's
   `max_open_conns` (default 12). `OpenForAdmin` bootstraps through the server

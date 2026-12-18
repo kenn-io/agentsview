@@ -103,8 +103,9 @@ func TestDiscoverProviderSourcesThreadsS3TranscriptMetadata(t *testing.T) {
 	})
 	t.Cleanup(e.Close)
 
-	files, failures := e.discoverProviderSources(t.Context(), nil, nil)
-	require.Zero(t, failures)
+	files, failures, permDenials := e.discoverProviderSources(t.Context(), nil, nil)
+	require.Empty(t, failures)
+	require.Empty(t, permDenials)
 	require.Len(t, files, 1)
 	assert.Equal(t, int64(2048), files[0].TranscriptSize)
 	assert.Equal(t, int64(1779012020000)*1_000_000, files[0].TranscriptMtime)

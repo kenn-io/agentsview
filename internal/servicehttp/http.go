@@ -39,7 +39,7 @@ var errHTTPNotImplemented = errors.New("http: not implemented")
 // notImplementedBodyError wraps errHTTPNotImplemented with the 501 response's
 // error message, so callers that need cause-specific detail — e.g.
 // SearchContent's "index is building: N% complete" or "index is stale ...
-// --full-rebuild" remediation — can recover it instead of seeing only the
+// index embeddings build" remediation — can recover it instead of seeing only the
 // bare sentinel. errors.Is(err, errHTTPNotImplemented) still holds for every
 // caller that only cares about the status.
 type notImplementedBodyError struct {
@@ -106,9 +106,10 @@ const recallNonRecordingAPIVersion = 4
 // HTTPServerCapabilities is the subset of version metadata needed to expose
 // client features safely for an explicitly selected daemon.
 type HTTPServerCapabilities struct {
-	ReadOnly           bool `json:"read_only"`
-	APIVersion         int  `json:"api_version"`
-	NonRecordingRecall bool
+	SessionStatsAvailable bool
+	ReadOnly              bool `json:"read_only"`
+	APIVersion            int  `json:"api_version"`
+	NonRecordingRecall    bool
 	// FrictionReadable is set when the server's store serves friction reads.
 	FrictionReadable bool
 	DocbankEnabled   bool `json:"docbank_enabled"`
@@ -192,7 +193,7 @@ func probeHTTPServerCapabilities(ctx context.Context, api *apiclient.Client) (HT
 		return HTTPServerCapabilities{},
 			fmt.Errorf("probing server capabilities: %w", err)
 	}
-	return HTTPServerCapabilities{DocbankEnabled: response.JSON200.DocbankEnabled != nil && *response.JSON200.DocbankEnabled, ReadOnly: response.JSON200.ReadOnly != nil && *response.JSON200.ReadOnly, APIVersion: int(response.JSON200.APIVersion), NonRecordingRecall: response.HTTPResponse.Header.Get("X-Agentsview-Recall-Queries") == "non-recording", FrictionReadable: response.JSON200.FrictionReadable != nil && *response.JSON200.FrictionReadable}, nil
+	return HTTPServerCapabilities{SessionStatsAvailable: response.JSON200.SessionStatsAvailable, DocbankEnabled: response.JSON200.DocbankEnabled != nil && *response.JSON200.DocbankEnabled, ReadOnly: response.JSON200.ReadOnly != nil && *response.JSON200.ReadOnly, APIVersion: int(response.JSON200.APIVersion), NonRecordingRecall: response.HTTPResponse.Header.Get("X-Agentsview-Recall-Queries") == "non-recording", FrictionReadable: response.JSON200.FrictionReadable != nil && *response.JSON200.FrictionReadable}, nil
 }
 
 func (b *httpBackend) SupportsRecallQueries() bool { return b.recallQueries }
@@ -370,10 +371,19 @@ func (b *httpBackend) requireRawLookup(ctx context.Context) error {
 func (b *httpBackend) List(
 	ctx context.Context, f service.ListFilter,
 ) (*service.SessionList, error) {
-	if len(f.Labels) > 0 || f.PR != "" {
+	// An older server would ignore the model filter and return every session.
+	// The model API also includes annotations, so a combined filter probes once.
+	if f.Model != "" {
+		if err := b.requireAPIVersion(ctx, service.SessionModelFilterAPIVersion, "the session model filter"); err != nil {
+			return nil, err
+		}
+	} else if f.RequireLabels || len(f.Labels) > 0 || f.PR != "" {
 		if err := b.requireAPIVersion(ctx, service.SessionAnnotationsAPIVersion, "session labels, parent links, or their filters"); err != nil {
 			return nil, err
 		}
+	}
+	if err := b.requireProjectKey(ctx, f.ProjectKey); err != nil {
+		return nil, err
 	}
 	q, err := filterToQuery(f)
 	if err != nil {
@@ -382,7 +392,7 @@ func (b *httpBackend) List(
 	if f.IDs != nil && len(f.IDs) == 0 {
 		// Empty IDs selects no sessions at the service layer. Keep it local so
 		// the HTTP endpoint's non-empty CSV validation remains unchanged.
-		return &service.SessionList{Sessions: []db.Session{}}, nil
+		return &service.SessionList{Sessions: []db.Session{}, ModelsAvailable: true}, nil
 	}
 	api, err := b.apiClient(b.client)
 	if err != nil {
@@ -418,6 +428,9 @@ func filterToQuery(f service.ListFilter) (*apiclient.GetAPIV1SessionsQuery, erro
 	}
 	if f.Project != "" {
 		q.Project = new(f.Project)
+	}
+	if f.ProjectKey != "" {
+		q.ProjectKey = new(f.ProjectKey)
 	}
 	if f.ExcludeProject != "" {
 		q.ExcludeProject = new(f.ExcludeProject)
@@ -507,6 +520,9 @@ func filterToQuery(f service.ListFilter) (*apiclient.GetAPIV1SessionsQuery, erro
 	if len(f.Labels) > 0 {
 		q.Label = f.Labels
 	}
+	if f.Model != "" {
+		q.Model = new(f.Model)
+	}
 	if f.PR != "" {
 		q.Pr = new(f.PR)
 	}
@@ -546,10 +562,15 @@ func encodeSessionIDs(ids []string) (string, error) {
 	return strings.TrimSuffix(encoded.String(), "\n"), nil
 }
 
+const messageDialogueAPIVersion = 72
+
 func (b *httpBackend) Messages(
 	ctx context.Context, id string, f service.MessageFilter,
 ) (*service.MessageList, error) {
 	q := &apiclient.GetAPIV1SessionsIDMessagesQuery{}
+	if f.IncludeDialogue && (b.apiVersion == 0 || b.apiVersion >= messageDialogueAPIVersion) {
+		q.IncludeDialogue = new(true)
+	}
 	if f.CompactBoundaryOnly {
 		q.CompactBoundary = new(true)
 	}
@@ -600,6 +621,14 @@ func (b *httpBackend) Messages(
 		}
 		return nil, err
 	}
+	if out != nil && len(out.DialogueText) > 0 {
+		for i := range out.Messages {
+			m := &out.Messages[i]
+			if text, ok := out.DialogueText[m.Ordinal]; ok {
+				m.DialogueText = &text
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -646,14 +675,20 @@ func (b *httpBackend) ChildSessions(
 	return children, nil
 }
 
-func (b *httpBackend) RecentEdits(
-	ctx context.Context, f service.RecentEditsFilter,
-) (*db.RecentEditsResult, error) {
+func (b *httpBackend) RecentFileActivity(
+	ctx context.Context, f service.RecentFileActivityFilter,
+) (*db.RecentFileActivityResult, error) {
+	if err := b.requireAPIVersion(ctx, service.FileActivityAPIVersion, "recent file activity"); err != nil {
+		return nil, err
+	}
 	// Clamp like the direct backend so out-of-range paging is not rejected.
-	p := db.NormalizeRecentEditsParams(db.RecentEditsParams{
-		Project: f.Project, Search: f.Search, Limit: f.Limit, Offset: f.Offset,
+	p := db.NormalizeRecentFileActivityParams(db.RecentFileActivityParams{
+		Project: f.Project, Search: f.Search, Category: f.Category, Limit: f.Limit, Offset: f.Offset,
 	})
 	q := &apiclient.GetAPIV1RecentEditsQuery{Limit: new(int64(p.Limit))}
+	if p.Category != "" {
+		q.Category = new(p.Category)
+	}
 	if p.Project != "" {
 		q.Project = new(p.Project)
 	}
@@ -704,16 +739,19 @@ func (b *httpBackend) Sync(
 		return nil, err
 	}
 	detail := response.JSON200
-	if response.StatusCode == http.StatusNotImplemented {
-		return nil, fmt.Errorf("sync: daemon at %s: %w", b.baseURL, db.ErrReadOnly)
-	}
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
+		if response.StatusCode == http.StatusNotImplemented || response.StatusCode == http.StatusForbidden {
+			return nil, fmt.Errorf("%w: %w", db.ErrReadOnly, err)
+		}
 		if response.StatusCode == http.StatusConflict {
 			var body struct {
 				Code string `json:"code"`
 			}
 			if json.Unmarshal(response.Body, &body) == nil && body.Code == service.SessionRefreshNotStartedCode {
 				return nil, &sessionRefreshNotStartedError{err}
+			}
+			if body.Code == service.SessionNotFoundCode {
+				return nil, fmt.Errorf("%w: %w", service.ErrSessionNotFound, err)
 			}
 		}
 		return nil, err
@@ -825,10 +863,16 @@ func (b *httpBackend) Stats(
 func (b *httpBackend) Search(
 	ctx context.Context, req service.SearchRequest,
 ) (*service.SessionSearchResult, error) {
+	if err := b.requireProjectKey(ctx, req.ProjectKey); err != nil {
+		return nil, err
+	}
 	q := &apiclient.GetAPIV1SearchQuery{}
 	q.Q = req.Query
 	if req.Project != "" {
 		q.Project = new(req.Project)
+	}
+	if req.ProjectKey != "" {
+		q.ProjectKey = new(req.ProjectKey)
 	}
 	if req.DateFrom != "" {
 		parsedDateFrom, err := time.Parse(time.DateOnly, req.DateFrom)
@@ -843,6 +887,9 @@ func (b *httpBackend) Search(
 			return nil, err
 		}
 		q.DateTo = &runtime.Date{Time: parsedDateTo}
+	}
+	if req.Timezone != "" {
+		q.Timezone = new(req.Timezone)
 	}
 	if req.Sort != "" {
 		q.Sort = new(apiclient.GetAPIV1SearchQuerySort(req.Sort))
@@ -885,6 +932,17 @@ func (b *httpBackend) SearchContent(
 	ctx context.Context, req service.ContentSearchRequest,
 ) (*service.ContentSearchResult, error) {
 	q := &apiclient.GetAPIV1SearchContentQuery{}
+	if req.FailedOnly || req.Tool != "" {
+		if err := b.requireAPIVersion(ctx, service.ToolSearchFilterAPIVersion, "failed or tool search filters"); err != nil {
+			return nil, err
+		}
+		if req.FailedOnly {
+			q.FailedOnly = new(true)
+		}
+		if req.Tool != "" {
+			q.Tool = new(req.Tool)
+		}
+	}
 	if req.KeywordFallback {
 		q.AllowKeywordFallback = new(true)
 	}
@@ -906,6 +964,12 @@ func (b *httpBackend) SearchContent(
 	}
 	if req.Project != "" {
 		q.Project = new(req.Project)
+	}
+	if req.ProjectKey != "" {
+		if err := b.requireProjectKey(ctx, req.ProjectKey); err != nil {
+			return nil, err
+		}
+		q.ProjectKey = new(req.ProjectKey)
 	}
 	if req.ExcludeProject != "" {
 		q.ExcludeProject = new(req.ExcludeProject)
@@ -1028,8 +1092,8 @@ func (b *httpBackend) SearchContent(
 // wrapSemanticUnavailable turns a search/content 501 response's error
 // message into an error wrapping ErrSemanticUnavailable, preserving
 // whatever cause-specific remediation text the server attached (e.g. "index
-// is building: N% complete" or "... run 'agentsview embeddings build
-// --full-rebuild'") instead of discarding it for the bare sentinel.
+// is building: N% complete" or "... run 'agentsview index embeddings
+// build'") instead of discarding it for the bare sentinel.
 // errors.Is(result, ErrSemanticUnavailable) always holds. When message is
 // empty or is exactly the sentinel's own text (no extra cause), the bare
 // sentinel is returned rather than duplicating it.
@@ -1066,69 +1130,31 @@ func wrapSemanticTransient(message string) error {
 func (b *httpBackend) UsageSummary(
 	ctx context.Context, req service.UsageRequest,
 ) (*service.UsageSummaryResult, error) {
-	q := &apiclient.GetAPIV1UsageSummaryQuery{}
+	// An older server would ignore the request and return empty branch totals.
+	if req.BranchBreakdowns != nil && *req.BranchBreakdowns {
+		if err := b.requireAPIVersion(ctx, service.UsageBranchBreakdownsAPIVersion, "usage totals by branch"); err != nil {
+			return nil, err
+		}
+	}
+	from, to, activeSince, err := parseUsageRequestBounds(req)
+	if err != nil {
+		return nil, err
+	}
+	q := &apiclient.GetAPIV1UsageSummaryQuery{
+		From: from, To: to, Timezone: optString(req.Timezone),
+		Agent: optString(req.Agent), Project: optString(req.Project),
+		Machine: optString(req.Machine), GitBranch: optString(req.GitBranch),
+		SelectedGitBranch: optString(req.SelectedGitBranch),
+		ExcludeProject:    optString(req.ExcludeProject), ProjectKey: optString(req.ProjectKey),
+		ExcludeProjectKey: optString(req.ExcludeProjectKey), ExcludeAgent: optString(req.ExcludeAgent),
+		ExcludeModel: optString(req.ExcludeModel), Model: optString(req.Model),
+		ActiveSince: activeSince, Termination: optString(req.Termination),
+		MinUserMessages: optPositiveInt64(req.MinUserMessages),
+		// include_one_shot defaults to true on the server, so send both explicitly.
+		IncludeOneShot: new(req.IncludeOneShot), IncludeAutomated: new(req.IncludeAutomated),
+	}
 	if req.GroupModels {
 		q.GroupModels = new(true)
-	}
-	if req.From != "" {
-		parsedFrom, err := time.Parse(time.DateOnly, req.From)
-		if err != nil {
-			return nil, err
-		}
-		q.From = &runtime.Date{Time: parsedFrom}
-	}
-	if req.To != "" {
-		parsedTo, err := time.Parse(time.DateOnly, req.To)
-		if err != nil {
-			return nil, err
-		}
-		q.To = &runtime.Date{Time: parsedTo}
-	}
-	if req.Timezone != "" {
-		q.Timezone = new(req.Timezone)
-	}
-	if req.Agent != "" {
-		q.Agent = new(req.Agent)
-	}
-	if req.Project != "" {
-		q.Project = new(req.Project)
-	}
-	if req.Machine != "" {
-		q.Machine = new(req.Machine)
-	}
-	if req.GitBranch != "" {
-		q.GitBranch = new(req.GitBranch)
-	}
-	if req.ExcludeProject != "" {
-		q.ExcludeProject = new(req.ExcludeProject)
-	}
-	if req.ProjectKey != "" {
-		q.ProjectKey = new(req.ProjectKey)
-	}
-	if req.ExcludeProjectKey != "" {
-		q.ExcludeProjectKey = new(req.ExcludeProjectKey)
-	}
-	if req.ExcludeAgent != "" {
-		q.ExcludeAgent = new(req.ExcludeAgent)
-	}
-	if req.ExcludeModel != "" {
-		q.ExcludeModel = new(req.ExcludeModel)
-	}
-	if req.Model != "" {
-		q.Model = new(req.Model)
-	}
-	if req.ActiveSince != "" {
-		parsedActiveSince, err := time.Parse(time.RFC3339, req.ActiveSince)
-		if err != nil {
-			return nil, err
-		}
-		q.ActiveSince = &parsedActiveSince
-	}
-	if req.Termination != "" {
-		q.Termination = new(req.Termination)
-	}
-	if req.MinUserMessages > 0 {
-		q.MinUserMessages = new(int64(req.MinUserMessages))
 	}
 	if req.NoDefaultRange {
 		q.NoDefaultRange = new(true)
@@ -1136,15 +1162,12 @@ func (b *httpBackend) UsageSummary(
 	if req.Breakdowns != nil {
 		q.Breakdowns = new(*req.Breakdowns)
 	}
+	if req.BranchBreakdowns != nil {
+		q.BranchBreakdowns = new(*req.BranchBreakdowns)
+	}
 	if req.SessionCounts != nil {
 		q.SessionCounts = new(*req.SessionCounts)
 	}
-	// include_one_shot defaults to true on the server, so it must be sent
-	// explicitly to transmit a false value; include_automated defaults to
-	// false. Send both explicitly so the round-trip matches the direct
-	// backend regardless of the daemon's defaults.
-	q.IncludeOneShot = new(req.IncludeOneShot)
-	q.IncludeAutomated = new(req.IncludeAutomated)
 
 	api, err := b.apiClient(b.longRunningClient)
 	if err != nil {
@@ -1170,6 +1193,7 @@ func (b *httpBackend) UsageSummary(
 		Pricing: wire.Pricing, Projects: wire.Projects, From: wire.From, To: wire.To,
 		Totals: wire.Totals, Daily: wire.Daily, ProjectTotals: wire.ProjectTotals,
 		ModelTotals: wire.ModelTotals, AgentTotals: wire.AgentTotals,
+		BranchTotals:  wire.BranchTotals,
 		SessionCounts: wire.SessionCounts, CacheStats: wire.CacheStats,
 		UnsupportedUsage: wire.UnsupportedUsage,
 		ModelAliases:     wire.ModelAliases,
@@ -1179,6 +1203,93 @@ func (b *httpBackend) UsageSummary(
 	}
 	if wire.PartlyCapturedSessions != nil {
 		out.PartlyCapturedSessions = int(*wire.PartlyCapturedSessions)
+	}
+	if wire.SchemaVersion != nil {
+		out.SchemaVersion = int(*wire.SchemaVersion)
+	}
+	return out, nil
+}
+
+func optString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return new(s)
+}
+
+func optPositiveInt64(n int) *int64 {
+	if n <= 0 {
+		return nil
+	}
+	return new(int64(n))
+}
+
+func parseUsageRequestBounds(req service.UsageRequest) (from, to *runtime.Date, activeSince *time.Time, err error) {
+	if req.From != "" {
+		t, err := time.Parse(time.DateOnly, req.From)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		from = &runtime.Date{Time: t}
+	}
+	if req.To != "" {
+		t, err := time.Parse(time.DateOnly, req.To)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		to = &runtime.Date{Time: t}
+	}
+	if req.ActiveSince != "" {
+		t, err := time.Parse(time.RFC3339, req.ActiveSince)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		activeSince = &t
+	}
+	return from, to, activeSince, nil
+}
+
+func (b *httpBackend) UsageHourly(
+	ctx context.Context, req service.UsageRequest,
+) (*service.UsageHourlyResult, error) {
+	if err := b.requireAPIVersion(ctx, service.UsageHourlyAPIVersion, "hourly usage"); err != nil {
+		return nil, err
+	}
+	from, to, activeSince, err := parseUsageRequestBounds(req)
+	if err != nil {
+		return nil, err
+	}
+	q := &apiclient.GetAPIV1UsageHourlyQuery{
+		From: from, To: to, Timezone: optString(req.Timezone),
+		Agent: optString(req.Agent), Project: optString(req.Project),
+		Machine: optString(req.Machine), GitBranch: optString(req.GitBranch),
+		SelectedGitBranch: optString(req.SelectedGitBranch),
+		ExcludeProject:    optString(req.ExcludeProject), ProjectKey: optString(req.ProjectKey),
+		ExcludeProjectKey: optString(req.ExcludeProjectKey), ExcludeAgent: optString(req.ExcludeAgent),
+		ExcludeModel: optString(req.ExcludeModel), Model: optString(req.Model),
+		ActiveSince: activeSince, Termination: optString(req.Termination),
+		MinUserMessages: optPositiveInt64(req.MinUserMessages),
+		IncludeOneShot:  new(req.IncludeOneShot), IncludeAutomated: new(req.IncludeAutomated),
+	}
+	api, err := b.apiClient(b.longRunningClient)
+	if err != nil {
+		return nil, err
+	}
+	response, err := api.GetAPIV1UsageHourlyWithResponse(ctx, &apiclient.GetAPIV1UsageHourlyRequestOptions{Query: q})
+	if response == nil {
+		return nil, err
+	}
+	err = serviceResponseError(response.HTTPResponse, response.Body, err)
+	if errors.Is(err, errHTTPNotImplemented) {
+		return nil, fmt.Errorf("usage hourly: daemon at %s: %w", b.baseURL, db.ErrReadOnly)
+	}
+	if err != nil {
+		return nil, err
+	}
+	wire := response.JSON200
+	out := &service.UsageHourlyResult{
+		Pricing: wire.Pricing, From: wire.From, To: wire.To, Timezone: wire.Timezone,
+		Totals: wire.Totals, Hourly: wire.Hourly, AgentTotals: wire.AgentTotals,
 	}
 	if wire.SchemaVersion != nil {
 		out.SchemaVersion = int(*wire.SchemaVersion)
@@ -1301,6 +1412,9 @@ func (b *httpBackend) UsagePairwiseComparison(
 	}
 	if req.GitBranch != "" {
 		q.GitBranch = new(req.GitBranch)
+	}
+	if req.SelectedGitBranch != "" {
+		q.SelectedGitBranch = new(req.SelectedGitBranch)
 	}
 	if req.ExcludeProject != "" {
 		q.ExcludeProject = new(req.ExcludeProject)

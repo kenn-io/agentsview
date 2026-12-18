@@ -49,6 +49,7 @@ func (e *Engine) applyRemoteRewritesContext(
 		p := applyIDPrefixToID(e.idPrefix, *s.ParserParentSessionID)
 		s.ParserParentSessionID = &p
 	}
+	s.ForkedFromSessionID = applyIDPrefixToID(e.idPrefix, s.ForkedFromSessionID)
 	s.LaunchedRuns = applyIDPrefixToIDs(e.idPrefix, s.LaunchedRuns)
 	for i := range msgs {
 		if err := ctx.Err(); err != nil {
@@ -150,20 +151,24 @@ func postFilterCountsContext(
 	return len(msgs), user, ctx.Err()
 }
 
-// chunkHasRealUserPrompt reports whether msgs contains a message the
-// Claude parser would use as first_message (mirroring the firstMsg
-// rule in firstMessageAndUserCount): role user, not system-injected,
-// non-empty content, and not a bare slash command. Promoted system
-// records (IDE context, continuation, stop-hook), tool-result-only
-// rows, and preview-skipped commands like /clear do not qualify —
-// a full parse triggered by those would leave first_message empty
-// and the next append would full-parse again.
-func chunkHasRealUserPrompt(msgs []parser.ParsedMessage) bool {
+// chunkHasRealUserPrompt reports whether a chunk can supply a session preview.
+func chunkHasRealUserPrompt(agent parser.AgentType, msgs []parser.ParsedMessage) bool {
 	for _, m := range msgs {
-		if m.Role == parser.RoleUser && !m.IsSystem &&
-			m.SourceSubtype != parser.SourceSubtypeToolResult && m.Content != "" &&
-			!parser.IsSkippablePreviewCommand(m.Content) {
-			return true
+		if m.Role != parser.RoleUser || m.IsSystem || m.SourceSubtype == parser.SourceSubtypeToolResult {
+			continue
+		}
+		if isCodexFormatAgent(agent) {
+			if parser.CodexPreviewText(m.Content, m.CodexImported) != "" {
+				return true
+			}
+		} else {
+			text := m.Content
+			if agent == parser.AgentClaude {
+				text, _ = parser.SplitUserImageLines(text)
+			}
+			if text != "" && !parser.IsSkippablePreviewCommand(text) {
+				return true
+			}
 		}
 	}
 	return false

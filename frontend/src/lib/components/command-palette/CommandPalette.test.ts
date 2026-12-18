@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, unmount, tick } from "svelte";
 import { ApiError } from "../../api/runtime.js";
 import { registerShortcuts } from "../../utils/keyboard.js";
@@ -8,8 +8,9 @@ const {
   mockUi,
   mockSessions,
   mockSearchStore,
+  mockSync,
   mockRouter,
-  mockCopyToClipboard,
+  mockClipboardWriteText,
   mockEmbeddingsService,
 } = vi.hoisted(() => ({
   mockUi: {
@@ -34,7 +35,7 @@ const {
       user_message_count: number;
       created_at: string;
     }>,
-    filters: { project: "" },
+    filters: { project: "", includeAutomated: false },
     projects: [{ name: "proj-a", session_count: 2 }],
     deselectSession: vi.fn(),
   },
@@ -53,17 +54,20 @@ const {
     retry: vi.fn(),
     setMode: vi.fn(),
     setSort: vi.fn(),
-    range: { mode: "relative" as const, days: 0 },
+    range: { mode: "relative", days: 0 } as { mode: string; days?: number },
     setRange: vi.fn(),
     resetRange: vi.fn(),
     endSession: vi.fn(),
     retain: vi.fn(),
     restore: vi.fn((): { query: string; project: string; selectedIndex: number } | null => null),
   },
+  mockSync: {
+    serverVersion: null as { api_version: number } | null,
+  },
   mockRouter: {
     navigateToSession: vi.fn(),
   },
-  mockCopyToClipboard: vi.fn(),
+  mockClipboardWriteText: vi.fn(),
   mockEmbeddingsService: {
     getApiV1EmbeddingsStatus: vi.fn(),
     postApiV1EmbeddingsBuild: vi.fn(),
@@ -82,16 +86,16 @@ vi.mock("../../stores/search.svelte.js", () => ({
   searchStore: mockSearchStore,
 }));
 
+vi.mock("../../stores/sync.svelte.js", () => ({
+  sync: mockSync,
+}));
+
 vi.mock("../../stores/router.svelte.js", () => ({
   router: mockRouter,
 }));
 
 vi.mock("../../stores/messages.svelte.js", () => ({
   messages: {},
-}));
-
-vi.mock("../../utils/clipboard.js", () => ({
-  copyToClipboard: mockCopyToClipboard,
 }));
 
 // SemanticSetupHelp (mounted for the semantic-unavailable error kind) probes
@@ -174,9 +178,21 @@ async function enterSearchQuery(value = "match") {
   await tick();
 }
 
+const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
 describe("CommandPalette", () => {
+  afterEach(() => {
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
+    mockClipboardWriteText.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: mockClipboardWriteText },
+    });
     document.body.replaceChildren();
     // jsdom does not implement scrollIntoView
     Element.prototype.scrollIntoView = vi.fn();
@@ -185,6 +201,8 @@ describe("CommandPalette", () => {
     mockSearchStore.error = null;
     mockSearchStore.mode = "fulltext";
     mockSearchStore.sort = "relevance";
+    mockSearchStore.range = { mode: "relative", days: 0 };
+    mockSync.serverVersion = null;
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockReset();
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockImplementation(() => new Promise(() => {}));
     mockEmbeddingsService.postApiV1EmbeddingsBuild.mockReset();
@@ -195,6 +213,7 @@ describe("CommandPalette", () => {
     mockUi.activeModal = "commandPalette";
     mockUi.alwaysShowYear = false;
     mockSessions.filters.project = "";
+    mockSessions.filters.includeAutomated = false;
     mockSessions.sessions = [makeSession("s1", "cursor"), makeSession("s2", "unknown")];
   });
 
@@ -346,6 +365,7 @@ describe("CommandPalette", () => {
 
   it("reopens a retained search with its query selected and its pick highlighted", async () => {
     mockSessions.filters.project = "";
+    mockSessions.filters.includeAutomated = true;
     mockSearchStore.restore.mockReturnValueOnce({
       query: "configuration",
       project: "proj-a",
@@ -358,6 +378,7 @@ describe("CommandPalette", () => {
     const component = mount(CommandPalette, { target: document.body });
     try {
       await tick();
+      expect(mockSearchStore.restore).toHaveBeenCalledWith(true);
       const input = document.querySelector<HTMLInputElement>(".palette-input")!;
       expect(input.value).toBe("configuration");
       expect([input.selectionStart, input.selectionEnd]).toEqual([0, "configuration".length]);
@@ -429,48 +450,24 @@ describe("CommandPalette", () => {
     }
   });
 
-  it("copies canonical session_id to clipboard, not stripped display ID", async () => {
-    // Prefixed ID: stripIdPrefix("codex:abc123def456", "codex") → "abc123def456"
-    // Display shows first 8 chars: "abc123de"
-    // Copy must use the full canonical "codex:abc123def456"
-    mockSearchStore.results = [
-      makeSearchResult({
-        session_id: "codex:abc123def456",
-        project: "test-proj",
-        ordinal: 0,
-        snippet: "some matching text",
-      }),
-    ];
-
-    const component = mount(CommandPalette, { target: document.body });
-    await tick();
-
-    await enterSearchQuery("abc");
-
-    const badge = await tickUntil(".item-id");
-    expect(badge.textContent?.trim()).toBe("abc123de");
-
-    badge.click();
-    await tick();
-
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("codex:abc123def456");
-
-    unmount(component);
-  });
-
   it("copies a session ID on click without opening the result or closing", async () => {
-    mockSearchStore.results = [makeSearchResult()];
+    mockSearchStore.results = [makeSearchResult({ session_id: "codex:abc123def456" })];
     const component = mount(CommandPalette, { target: document.body });
     await enterSearchQuery();
 
-    const copy = await tickUntil(".item-id");
-    expect(copy.tagName).toBe("BUTTON");
-    expect(copy.closest(".palette-item")).toBeNull();
-    expect(copy.getAttribute("aria-label")).toBe("Copy session ID search12");
+    const cell = await tickUntil(".item-id");
+    expect(cell.style.getPropertyValue("--id-prefix")).toBe("6ch");
+    expect(cell.querySelector(".kit-copy-value__value")?.textContent).toBe("codex:abc123def456");
+    const copy = cell.querySelector<HTMLElement>('[role="button"]')!;
+    expect(cell.closest(".palette-item")).toBeNull();
+    expect(copy.getAttribute("aria-label")).toBe("Copy session ID codex:abc123def456");
+    expect(copy.tabIndex).toBe(-1);
     copy.click();
-    await tick();
+    await vi.waitFor(() =>
+      expect(cell.querySelector('[role="status"]')?.textContent).toBe("Copied!"),
+    );
 
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("codex:search123");
+    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:abc123def456");
     expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
     expect(mockUi.activeModal).toBe("commandPalette");
 
@@ -487,6 +484,19 @@ describe("CommandPalette", () => {
     const id = input.getAttribute("aria-activedescendant");
     return id ? document.getElementById(id) : null;
   }
+
+  it("names the keyboard copy action on the active grid cell", async () => {
+    mockSearchStore.results = [makeSearchResult({ session_id: "codex:abc123def456" })];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery();
+    await tickUntil(".item-id");
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.setSelectionRange(input.value.length, input.value.length);
+    pressOnInput("ArrowRight");
+    await tick();
+    expect(activeCell()?.getAttribute("aria-label")).toBe("Copy session ID codex:abc123def456");
+    unmount(component);
+  });
 
   it("names the dialog and wires the input to the result grid", async () => {
     const component = mount(CommandPalette, { target: document.body });
@@ -582,7 +592,7 @@ describe("CommandPalette", () => {
 
     pressOnInput("Enter");
     await tick();
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("codex:second000000");
+    expect(mockClipboardWriteText).toHaveBeenCalledWith("codex:second000000");
     expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
     expect(mockUi.activeModal).toBe("commandPalette");
 
@@ -941,7 +951,7 @@ describe("CommandPalette", () => {
     pressOnInput("Enter");
     await tick();
     expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:search123");
-    expect(mockCopyToClipboard).not.toHaveBeenCalled();
+    expect(mockClipboardWriteText).not.toHaveBeenCalled();
 
     unmount(component);
   });
@@ -970,7 +980,10 @@ describe("CommandPalette", () => {
       expect(mockSearchStore.search).toHaveBeenLastCalledWith("configuration", "proj-a");
       const trigger = Array.from(
         document.querySelectorAll<HTMLButtonElement>(".palette-controls button"),
-      ).find((button) => button.textContent?.trim() === "proj-a")!;
+      ).find(
+        (button) =>
+          button.querySelector(".kit-typeahead__value-label")?.textContent?.trim() === "proj-a",
+      )!;
       expect(trigger).toBeDefined();
       trigger.click();
       await tick();
@@ -1237,6 +1250,9 @@ describe("CommandPalette", () => {
     const empty = mount(CommandPalette, { target: document.body });
     await enterSearchQuery();
     expect(document.querySelector(".palette-empty")?.textContent).toContain("No results");
+    expect(document.querySelector(".palette-empty")?.textContent).toContain(
+      "Adjust the search or clear filters.",
+    );
     unmount(empty);
 
     mockSearchStore.results = [makeSearchResult({ snippet: "visible result" })];
@@ -1263,6 +1279,33 @@ describe("CommandPalette", () => {
     expect(snippet?.querySelector("img")).toBeNull();
 
     unmount(component);
+  });
+
+  it("warns about UTC date filtering only for bounded full-text search on a pre-79 server", async () => {
+    const note = ".palette-date-note";
+    const cases: Array<{
+      api: number | null;
+      range: { mode: string; days?: number };
+      mode: "fulltext" | "semantic";
+      warns: boolean;
+    }> = [
+      { api: 78, range: { mode: "relative", days: 7 }, mode: "fulltext", warns: true },
+      { api: 79, range: { mode: "relative", days: 7 }, mode: "fulltext", warns: false },
+      { api: null, range: { mode: "relative", days: 7 }, mode: "fulltext", warns: false },
+      { api: 78, range: { mode: "relative", days: 0 }, mode: "fulltext", warns: false },
+      { api: 78, range: { mode: "relative", days: 7 }, mode: "semantic", warns: false },
+    ];
+    for (const c of cases) {
+      mockSync.serverVersion = c.api === null ? null : { api_version: c.api };
+      mockSearchStore.range = c.range;
+      mockSearchStore.mode = c.mode;
+      const component = mount(CommandPalette, { target: document.body });
+      await enterSearchQuery();
+      const el = document.querySelector(note);
+      expect(el !== null, JSON.stringify(c)).toBe(c.warns);
+      if (c.warns) expect(el?.textContent).toContain("filters dates in UTC");
+      unmount(component);
+    }
   });
 
   it("preserves sanitized full-text mark highlighting", async () => {

@@ -4,6 +4,8 @@ import { mount, tick, unmount, type ComponentProps } from "svelte";
 import type { Session } from "../../api/types.js";
 import type { DbMessage as Message } from "../../api/generated/index.js";
 import { setLocale } from "../../i18n/index.js";
+import { collectSearchBlocks } from "../../search/block-text.js";
+import { domText } from "../../search/dom-text.js";
 import { router } from "../../stores/router.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import MessageContent from "./MessageContent.svelte";
@@ -160,12 +162,14 @@ afterEach(async () => {
   sessionTiming.reset();
   setLocale("en");
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
   state.sessions = [];
   state.activeSession = null;
   state.readOnly = false;
   state.remote = false;
   state.isDesktop = false;
   localStorage.removeItem("agentsview-server-url");
+  Reflect.deleteProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__");
   state.searching = false;
   state.hostSessionActionsAvailable = true;
   uiState.showAllBlocks();
@@ -173,6 +177,52 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
+  it("shows pasted prompt images and placeholders in attachment order", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    const asset = `asset://${"a".repeat(64)}.png`;
+    const inline = "data:image/gif;base64,R0lGODlh";
+    const filename = `${"b".repeat(64)}.png`;
+    const example = `![image](asset://${filename})`;
+    const source = message({
+      role: "user",
+      content:
+        `![image](${asset})\n[image unavailable]\n![image](${inline})\n\nReview both screenshots.` +
+        "\n\n```md\n" +
+        example,
+    });
+    const searchText = collectSearchBlocks(source)
+      .map((block) => block.text)
+      .join("\n");
+    expect(searchText).toContain("Review both screenshots.");
+    expect(searchText).toContain(filename);
+    expect(searchText).not.toContain("a".repeat(64));
+    expect(searchText).not.toContain("[image unavailable]");
+    expect(searchText).not.toContain(inline);
+
+    await render(source);
+    const body = document.querySelector(".message-body")!;
+    const images = body.querySelectorAll("img");
+    expect(images).toHaveLength(2);
+    expect(images[1]?.getAttribute("src")).toBe(inline);
+    expect(body.querySelector("code")?.textContent).toContain("![image](");
+    expect(body.querySelector("code")?.textContent).toContain(filename);
+    const placeholder = body.querySelectorAll(".text-content")[1]!;
+    expect(placeholder.textContent).toBe("[image unavailable]");
+    expect(images[0]!.compareDocumentPosition(placeholder)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(placeholder.compareDocumentPosition(images[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("searches the text a file link is shown as", async () => {
+    const source = message({ content: "See [tip.py](/home/me/app/tip.py:12)." });
+    await render(source);
+    const shown = domText(document.querySelector(".text-content")!);
+    expect(shown).toContain("tip.py /home/me/app/tip.py:12");
+    expect(collectSearchBlocks(source)[0]!.text).toBe(shown);
+  });
+
   it("copies a message link without the current session filters", async () => {
     router.navigate("sessions", { project: "project-a", agent: "claude", desktop: "on" });
     try {
@@ -209,6 +259,10 @@ describe("MessageContent", () => {
 
   it("copies a link to the selected remote server", async () => {
     state.isDesktop = true;
+    Object.defineProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__", {
+      value: "host://app/",
+      configurable: true,
+    });
     localStorage.setItem("agentsview-server-url", "https://example.org/archive/");
     const base = document.createElement("base");
     base.href = "/desktop/";
@@ -217,6 +271,34 @@ describe("MessageContent", () => {
       await render(message({ session_id: "session-1", ordinal: 7 }));
       await click('[aria-label="Copy link to message"]');
       expect(copyMock).toHaveBeenCalledWith("https://example.org/archive/sessions/session-1?msg=7");
+    } finally {
+      base.remove();
+    }
+  });
+
+  it("copies a host app link when a host app sets a link base", async () => {
+    Object.defineProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__", {
+      value: "host://app/",
+      configurable: true,
+    });
+    await render(message({ session_id: "codex:session-1", ordinal: 7 }));
+    await click('[aria-label="Copy link to message"]');
+    expect(copyMock).toHaveBeenCalledWith("host://app/sessions/codex/session-1?msg=7");
+  });
+
+  it("copies a host app link", async () => {
+    state.isDesktop = true;
+    Object.defineProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__", {
+      value: "host://app/",
+      configurable: true,
+    });
+    const base = document.createElement("base");
+    base.href = "/app/";
+    document.head.appendChild(base);
+    try {
+      await render(message({ session_id: "codex:session-1", ordinal: 7 }));
+      await click('[aria-label="Copy link to message"]');
+      expect(copyMock).toHaveBeenCalledWith("host://app/sessions/codex/session-1?msg=7");
     } finally {
       base.remove();
     }
@@ -550,6 +632,136 @@ describe("MessageContent", () => {
     expect(text(".code-content")).toContain("A-->SearchTarget");
     expect(text(".code-lang")).toBe("mermaid");
     expect(document.querySelector("mark")).toBeNull();
+  });
+});
+
+describe("MessageContent folded harness envelopes", () => {
+  /** Clicks the summary and waits for the details element's async toggle event. */
+  async function toggleFold(fold: HTMLDetailsElement | null) {
+    const summary = fold?.querySelector("summary");
+    expect(summary).toBeTruthy();
+    const toggled = new Promise((resolve) =>
+      fold?.addEventListener("toggle", resolve, { once: true }),
+    );
+    summary?.click();
+    await toggled;
+    await tick();
+  }
+
+  const instructions = "<t3_code_instructions>\nHarness rules body\n</t3_code_instructions>";
+  const request = "<user_request>\nPlease fix the bug\n</user_request>";
+  const content = `${instructions}\n\n${request}`;
+
+  it("shows the tag folded with the request visible, and expands on click", async () => {
+    await render(message({ role: "user", content }));
+    const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
+    const toggle = fold?.querySelector("summary");
+    expect(fold?.open).toBe(false);
+    expect(toggle?.getAttribute("title")).toBe("Expand <t3_code_instructions>");
+    expect(toggle?.getAttribute("aria-label")).toBe("t3 code instructions");
+    expect(toggle?.textContent).toContain("<t3_code_instructions ... />");
+    expect(document.body.textContent).not.toContain("Harness rules body");
+    expect(text(".text-content")).toContain("Please fix the bug");
+
+    await toggleFold(fold);
+    expect(fold?.open).toBe(true);
+    expect(text(".xml-fold-body")).toBe("Harness rules body");
+    expect(toggle?.getAttribute("title")).toBe("Collapse <t3_code_instructions>");
+    expect(toggle?.getAttribute("aria-label")).toBe("t3 code instructions");
+
+    await toggleFold(fold);
+    expect(fold?.open).toBe(false);
+    expect(document.querySelector(".xml-fold-body")).toBeNull();
+  });
+
+  it("reads <tag ... /> while folded, and <tag> over the text and </tag> while open", async () => {
+    await render(message({ role: "user", content }));
+    const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
+    const tag = () => fold?.querySelector("summary .tag")?.textContent;
+    expect(tag()).toBe("<t3_code_instructions ... />");
+    expect(fold?.textContent).not.toContain("</t3_code_instructions>");
+
+    await toggleFold(fold);
+    expect(tag()).toBe("<t3_code_instructions>");
+    expect(text(".xml-fold .closing")).toBe("</t3_code_instructions>");
+  });
+
+  it("folds the blocks that end a message after the typed request", async () => {
+    const tail =
+      "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+    await render(message({ role: "user", content: `${instructions}\n\n${request}\n\n${tail}` }));
+    const labels = [...document.querySelectorAll("details.xml-fold summary")].map(
+      (summary) => summary.querySelector(".tag")?.textContent,
+    );
+    expect(labels).toEqual([
+      "<t3_code_instructions ... />",
+      "<runtime_info ... />",
+      "<pull_request_linking ... />",
+    ]);
+    expect(text(".text-content")).toContain("Please fix the bug");
+    expect(document.body.textContent).not.toContain("links");
+    const runs = [...document.querySelectorAll(".xml-fold-run")].map(
+      (run) => run.querySelectorAll("details.xml-fold").length,
+    );
+    expect(runs).toEqual([1, 2]);
+  });
+
+  it("keeps an expanded fold out of the find highlights", async () => {
+    state.searching = true;
+    await render(message({ role: "user", content }), { searchOrdinal: 0 });
+    await toggleFold(document.querySelector<HTMLDetailsElement>("details.xml-fold"));
+    expect(text(".xml-fold-body")).toBe("Harness rules body");
+    expect(document.querySelector(".text-content[data-search-block]")).not.toBeNull();
+    expect(document.querySelector(".xml-fold [data-search-block]")).toBeNull();
+  });
+
+  it("hides the folded tag with its turn when the user filter is off", async () => {
+    uiState.hideBlock("user");
+    try {
+      await render(
+        message({
+          role: "user",
+          content: "![image](data:image/gif;base64,R0lGODlh)\n\n" + content,
+        }),
+      );
+      expect(document.querySelector(".xml-fold")).toBeNull();
+      expect(document.querySelector(".tool-images")).toBeNull();
+    } finally {
+      uiState.showAllBlocks();
+    }
+  });
+
+  it("does not fold the same block in an assistant answer", async () => {
+    await render(message({ role: "assistant", content }));
+    expect(document.querySelector(".xml-fold")).toBeNull();
+  });
+
+  it("keeps an instructions example the person typed visible with the system filter off", async () => {
+    uiState.hideBlock("system");
+    try {
+      await render(
+        message({
+          role: "user",
+          content:
+            "<t3_code_instructions>my example</t3_code_instructions>\nPlease explain this element.",
+        }),
+      );
+      expect(document.querySelector(".xml-fold")).toBeNull();
+      expect(text(".text-content")).toContain("my example");
+    } finally {
+      uiState.showAllBlocks();
+    }
+  });
+
+  it("hides the folded tag with the system filter", async () => {
+    uiState.hideBlock("system");
+    try {
+      await render(message({ role: "user", content }));
+      expect(document.querySelector(".xml-fold")).toBeNull();
+      expect(text(".text-content")).toContain("Please fix the bug");
+    } finally {
+      uiState.showAllBlocks();
+    }
   });
 });
 

@@ -1,20 +1,15 @@
-FROM --platform=$BUILDPLATFORM node:24.22.1-bookworm AS frontend-build
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5 AS frontend-build
 
 WORKDIR /src/frontend
 
-COPY frontend/package.json frontend/package-lock.json ./
-
-# @kenn-io/kit-ui is a commit-pinned git dependency
-# (github:kenn-io/kit-ui#<commit> in frontend/package.json); the repository
-# is public, so npm clones it anonymously over HTTPS (git ships in the
-# node:bookworm image).
-RUN npm ci
+COPY frontend/package.json frontend/bun.lock frontend/bunfig.toml ./
+RUN bun install --frozen-lockfile
 
 COPY frontend/ ./
 COPY internal/importer/browser_requests/ /src/internal/importer/browser_requests/
-RUN npm run build
+RUN bun run build
 
-FROM golang:1.27.4-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 
 ENV GOPROXY="https://proxy.golang.org|direct"
 
@@ -55,6 +50,11 @@ RUN CGO_ENABLED=1 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 RUN /out/agentsview --version
 
 FROM debian:bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && ssh -V
 
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN mkdir -p /data /agents

@@ -78,11 +78,11 @@ func TestStoreSessionsMessagesAndSearch(t *testing.T) {
 		}})
 		require.NoError(t, err)
 
-		for _, row := range []struct{ id, relationship, parent string }{
-			{"ch-missing-parent", "subagent", "missing-parent"},
-			{"ch-continuation", "continuation", fixtureAlphaID},
+		for _, row := range []struct{ id, relationship, parent, project string }{
+			{"ch-missing-parent", "subagent", "missing-parent", "gamma"},
+			{"ch-continuation", "continuation", fixtureAlphaID, "alpha"},
 		} {
-			session := fixtureSession(row.id, "alpha", "child first", "2026-01-10T00:07:00.000Z", 1)
+			session := fixtureSession(row.id, row.project, "child first", "2026-01-10T00:07:00.000Z", 1)
 			session.RelationshipType = row.relationship
 			session.ParentSessionID = &row.parent
 			_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
@@ -97,8 +97,8 @@ func TestStoreSessionsMessagesAndSearch(t *testing.T) {
 		stats, err := store.GetStats(ctx, false, false)
 		require.NoError(t, err)
 		assert.Equal(t, 4, stats.SessionCount)
-		assert.Equal(t, 4, stats.MessageCount)
-		assert.Equal(t, 2, stats.ProjectCount)
+		assert.Equal(t, 6, stats.MessageCount)
+		assert.Equal(t, 3, stats.ProjectCount)
 		index, err := store.GetSidebarSessionIndex(ctx, db.SessionFilter{})
 		require.NoError(t, err)
 		assert.Equal(t, index.Total, stats.SessionCount)
@@ -221,7 +221,11 @@ func TestStoreSessionsMessagesAndSearch(t *testing.T) {
 	})
 
 	t.Run("search_and_secrets", func(t *testing.T) {
-		page, err := store.Search(ctx, db.SearchFilter{Query: "secret token", Limit: 5})
+		// The matching message is at 00:01 UTC on January 10, still January 9 in New York.
+		page, err := store.Search(ctx, db.SearchFilter{
+			Query: "secret token", DateFrom: "2026-01-09", DateTo: "2026-01-09",
+			Timezone: "America/New_York", Limit: 5,
+		})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
 		assert.Equal(t, fixtureAlphaID, page.Results[0].SessionID)
@@ -362,6 +366,33 @@ func TestSearchContentExcludeActiveSince(t *testing.T) {
 			assert.Empty(t, page.Matches)
 		})
 	}
+}
+
+// TestHybridFillsPastDeletedMessages matches the SQLite contract: a vector
+// hit on a message the mirror no longer holds gives its place to the next
+// unit, as it does in semantic mode, instead of leaving the page short.
+func TestHybridFillsPastDeletedMessages(t *testing.T) {
+	t.Parallel()
+	store := newClonedReadStore(t)
+	store.SetVectorSearcher(&activityVectorSearcher{hits: []db.VectorHit{
+		{SessionID: fixtureAlphaID, Ordinal: 99, OrdinalStart: 99, OrdinalEnd: 99},
+		{SessionID: fixtureBetaID},
+		{SessionID: fixtureAlphaID},
+		{SessionID: fixtureAlphaID, Ordinal: 1, OrdinalStart: 1, OrdinalEnd: 1},
+	}})
+
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: "absent keyword", Mode: "hybrid", Limit: 2, IncludeOneShot: true,
+	})
+	require.NoError(t, err)
+	got := make([]db.MessageRef, len(page.Matches))
+	for i, m := range page.Matches {
+		got[i] = db.MessageRef{SessionID: m.SessionID, Ordinal: m.Ordinal}
+	}
+	assert.Equal(t, []db.MessageRef{
+		{SessionID: fixtureBetaID, Ordinal: 0},
+		{SessionID: fixtureAlphaID, Ordinal: 0},
+	}, got)
 }
 
 func TestSearchTreatsUnderscoreAsLiteral(t *testing.T) {

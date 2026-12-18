@@ -228,6 +228,63 @@ describe("renderMarkdown", () => {
     });
   });
 
+  describe("file links as text", () => {
+    const source = "[a](tip.py:12) [b](javascript:1) [c](%3Cimg%3E.py)";
+    const targets = (html: string) =>
+      [...parseHTML(html).querySelectorAll("a")].map((a) => a.getAttribute("href"));
+
+    it.each([
+      ["[tip.py](tip.py)", ["tip.py"]],
+      ["[`tip.py`](tip.py)", ["tip.py"]],
+      ["[`tip.py`](/home/me/app/tip.py:12)", ["tip.py", "/home/me/app/tip.py:12"]],
+      ["[x](/sessions/codex/x)", ["x", "/sessions/codex/x"]],
+      ["[x](tip.py:12:5)", ["x", "tip.py:12:5"]],
+      ["[x](tip.py:12-20)", ["x", "tip.py:12-20"]],
+      ["[guide](file+name.py:12)", ["guide", "file+name.py:12"]],
+      ["[x](Makefile:12#L12)", ["x", "Makefile:12#L12"]],
+      ["[C:/a/tip.py](C:/a/tip.py)", ["C:/a/tip.py"]],
+      [String.raw`[C:\a\tip.py](C:\a\tip.py)`, [String.raw`C:\a\tip.py`]],
+      ["[x](file:///home/me/app/tip.py)", ["x", "file:///home/me/app/tip.py"]],
+    ])("shows the file link %s as code", (source, shown) => {
+      const dom = parseHTML(renderMarkdown(`See ${source}.`, { fileLinksAsText: true }));
+      expect(dom.querySelector("a")).toBeNull();
+      expect([...dom.querySelectorAll("code")].map((code) => code.textContent)).toEqual(shown);
+    });
+
+    it.each(["http://host/sessions/claude/abc?msg=3", "?msg=3", "#notes"])(
+      "keeps %s as a link",
+      (target) => {
+        const dom = parseHTML(renderMarkdown(`See [file](${target}).`, { fileLinksAsText: true }));
+        expect(dom.querySelector("a")!.getAttribute("href")).toBe(target);
+      },
+    );
+
+    it("replaces file links with escaped text only when asked", () => {
+      const untouched = [null, null, "%3Cimg%3E.py"];
+      expect(targets(renderMarkdown(source))).toEqual(untouched);
+
+      const dom = parseHTML(renderMarkdown(source, { fileLinksAsText: true }));
+      expect([...dom.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+        "a",
+        "tip.py:12",
+        "c",
+        "<img>.py",
+      ]);
+      expect(dom.querySelector("img")).toBeNull();
+      expect(targets(dom.innerHTML)).toEqual([null]);
+    });
+
+    it("keeps an image in a file link with text", () => {
+      const dom = parseHTML(
+        renderMarkdown("[![logo](a.png) guide](docs/a.md)", { fileLinksAsText: true }),
+      );
+      expect(dom.querySelector("a")).toBeNull();
+      expect(dom.querySelector("code img")?.getAttribute("alt")).toBe("logo");
+      expect(dom.querySelector("code")?.textContent).toBe(" guide");
+      expect(dom.textContent?.trim()).toBe("guide docs/a.md");
+    });
+  });
+
   describe("custom XML-style prompt tags", () => {
     it("preserves non-HTML prompt tags as literal text", () => {
       const dom = parseHTML(

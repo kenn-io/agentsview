@@ -1303,6 +1303,9 @@ func TestGrokProviderWatchPlanIncludesParsedCompanions(t *testing.T) {
 			"updates.jsonl",
 			"prompt_context.json",
 			"meta.json",
+			"usage.json",
+			"session.sqlite",
+			"session.sqlite-wal",
 		},
 		plan.Roots[0].IncludeGlobs,
 	)
@@ -1362,4 +1365,27 @@ func TestGrokProviderCountsOversizedUpdatesRecordOnce(t *testing.T) {
 	assert.Equal(t, 1, result.Session.MalformedLines)
 	require.Len(t, result.UsageEvents, 2)
 	assert.Equal(t, 23, result.Session.TotalOutputTokens)
+}
+
+func TestGrokSourceRepository(t *testing.T) {
+	root := t.TempDir()
+	repository := filepath.Join(root, "repo")
+	base := grokSummaryFields{ProducerSessionKind: "worktree", GitRootDir: filepath.Join(root, "worktree"), Cwd: filepath.Join(root, "worktree"), SourceWorkspaceDir: repository}
+	cases := []struct {
+		name string
+		edit func(*grokSummaryFields)
+		want string
+	}{
+		{"linked", func(*grokSummaryFields) {}, repository},
+		{"subagent", func(s *grokSummaryFields) { s.ProducerSessionKind = "subagent" }, ""},
+		{"relative", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "repo" }, ""},
+		{"lossy", func(s *grokSummaryFields) { s.SourceWorkspaceDir = filepath.Join(root, "\uFFFD") }, ""},
+		{"worktree fork", func(s *grokSummaryFields) { s.GitRootDir = "" }, repository},
+		{"unusable root", func(s *grokSummaryFields) { s.GitRootDir = "relative" }, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { s := base; tc.edit(&s); assert.Equal(t, tc.want, grokSourceRepository(s)) })
+	}
+	base.GitRootDir, base.ProducerSessionKind = "", "main"
+	assert.Empty(t, grokSourceRoot(base))
 }

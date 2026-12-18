@@ -13,6 +13,8 @@
   interface FilterItem {
     id?: string;
     name: string;
+    /** Display label when name is an opaque identity (e.g. branch tokens). */
+    label?: string;
     count?: number;
     description?: string;
   }
@@ -21,8 +23,10 @@
     label: string;
     selectedLabel?: string;
     items: FilterItem[];
-    /** Comma-separated list of excluded item IDs. */
+    /** Separator-joined list of excluded item IDs. */
     excludedCsv: string;
+    /** List separator; branch tokens can contain commas. */
+    separator?: string;
     onToggle: (id: string) => void;
     onSelectAll?: () => void;
     onDeselectAll?: () => void;
@@ -37,6 +41,7 @@
     selectedLabel = "",
     items,
     excludedCsv,
+    separator = ",",
     onToggle,
     onSelectAll,
     onDeselectAll,
@@ -50,7 +55,7 @@
   }
 
   const filterSet = $derived(
-    new Set(excludedCsv ? excludedCsv.split(",") : []),
+    new Set(excludedCsv ? excludedCsv.split(separator) : []),
   );
 
   const listedFilteredCount = $derived(
@@ -70,11 +75,25 @@
     items.length - listedFilteredCount,
   );
 
+  function singleItemLabel(item: FilterItem): string {
+    const display = item.label ?? item.name;
+    const maxLen = 20;
+    if (display.length > maxLen) {
+      return `${label}: ${display.slice(0, maxLen)}...`;
+    }
+    return `${label}: ${display}`;
+  }
+
   const buttonLabel = $derived.by(() => {
     if (selectedLabel) return `${label}: ${selectedLabel}`;
     if (filteredCount === 0) return m.usage_filter_all({ label });
     if (mode === "include") {
-      if (filteredCount === 1) return `${label}: ${excludedCsv}`;
+      if (filteredCount === 1) {
+        // Resolve the display label: the name can be an opaque token
+        // (branch tokens embed a control-character separator).
+        const selected = items.find((item) => filterSet.has(itemId(item)));
+        if (selected) return singleItemLabel(selected);
+      }
       return m.usage_filter_selected({
         label,
         countLabel: formatCount(filteredCount),
@@ -84,13 +103,7 @@
       const visible = items.find(
         (item) => !filterSet.has(itemId(item)),
       );
-      if (visible) {
-        const maxLen = 20;
-        if (visible.name.length > maxLen) {
-          return `${label}: ${visible.name.slice(0, maxLen)}...`;
-        }
-        return `${label}: ${visible.name}`;
-      }
+      if (visible) return singleItemLabel(visible);
     }
     if (visibleCount === 0 && unlistedFilteredCount === 0) {
       return m.usage_filter_none({ label });
@@ -101,6 +114,31 @@
     });
   });
 
+  // Every label the button can show. Hidden copies of the widest few keep
+  // the button as wide as its widest item, so a choice never resizes it.
+  const SIZER_CAP = 32;
+  const sizerLabels = $derived.by(() => {
+    const countLabel = formatCount(items.length);
+    const names = items.map((item) =>
+      item.name.length > 20
+        ? `${label}: ${item.name.slice(0, 20)}...`
+        : `${label}: ${item.name}`,
+    );
+    names.sort((a, b) => b.length - a.length);
+    return [
+      buttonLabel,
+      m.usage_filter_all({ label }),
+      m.usage_filter_none({ label }),
+      m.usage_filter_selected({ label, countLabel }),
+      m.usage_filter_hidden({ label, countLabel }),
+      ...names.slice(0, SIZER_CAP),
+    ];
+  });
+
+  // The open list is at least as wide as the button, and otherwise fits
+  // its own items.
+  let buttonWidth = $state(0);
+
   const dropdownItems = $derived.by((): FilterDropdownItem[] => {
     const mapped = items.map((item): FilterDropdownItem => {
       const id = itemId(item);
@@ -110,7 +148,7 @@
           : !filterSet.has(id);
       return {
         id,
-        label: item.name,
+        label: item.label ?? item.name,
         description: item.description,
         active: included,
         count: item.count,
@@ -135,9 +173,15 @@
   });
 </script>
 
-<div class="filter-chip-dropdown">
+<div class="filter-chip-dropdown" bind:clientWidth={buttonWidth}>
+<span class="sizer" aria-hidden="true">
+  {#each sizerLabels as text, i (i)}
+    <span>{text}</span>
+  {/each}
+</span>
 <FilterDropdown
   label={buttonLabel}
+  minWidth="{buttonWidth}px"
   active={filteredCount > 0 || selectedLabel !== ""}
   showBadge={false}
   sections={[{ items: dropdownItems }]}
@@ -154,8 +198,36 @@
 <style>
   /* Same chip height as the Typeahead filter chips (shared/FilterChip). */
   .filter-chip-dropdown {
-    display: contents;
+    display: inline-grid;
+    min-width: 0;
     --kit-control-height: var(--filter-chip-height);
+  }
+
+  .filter-chip-dropdown > :global(*) {
+    grid-area: 1 / 1;
+  }
+
+  /* Invisible stack of every label the button can show; its widest line
+     sets the button width. The one-sided padding is the button's chrome
+     beside the label: 10px each side, the border, and the chevron with its
+     gap (less its 1px pull-in). */
+  .sizer {
+    display: grid;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    white-space: nowrap;
+    box-sizing: content-box;
+    padding-inline-end: calc(20px + 2px + 5px + 12px - 1px);
+    font-size: var(--kit-control-font-size, var(--font-size-xs));
+    font-weight: var(--font-weight-medium, 500);
+  }
+
+  /* The button fills the width the sizer sets. */
+  .filter-chip-dropdown :global(.kit-filter-dropdown__btn) {
+    width: 100%;
+    box-sizing: border-box;
+    text-align: start;
   }
 
   /* Like the Typeahead chips, these carry no funnel: the "Project:" label

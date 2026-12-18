@@ -79,6 +79,7 @@ describe("agentLabel", () => {
     expect(agentLabel("vscode-copilot")).toBe("VS Code Copilot");
     expect(agentLabel("qwen")).toBe("Qwen Code");
     expect(agentLabel("iflow")).toBe("iFlow");
+    expect(agentLabel("freebuff-desktop")).toBe("Freebuff Desktop");
   });
 
   it("capitalizes simple agent names", () => {

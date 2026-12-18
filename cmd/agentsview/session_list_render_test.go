@@ -311,3 +311,9 @@ func TestPrintSessionListHumanSanitizesUntrustedFields(t *testing.T) {
 	assert.Contains(t, s, "main")
 	assert.Contains(t, s, "/srv/app")
 }
+
+func TestSessionModelsCell(t *testing.T) {
+	assert.Equal(t, "a,b", sessionModelsCell([]string{"a", "b"}, false))
+	assert.Equal(t, emDash, sessionModelsCell(nil, false))
+	assert.Equal(t, "n/a", sessionModelsCell(nil, true))
+}

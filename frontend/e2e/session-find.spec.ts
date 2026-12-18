@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { renderedContrast } from "./helpers/contrast";
+import { settle } from "./helpers/settle";
 import type { DbMessage as Message } from "../src/lib/api/generated/index.js";
 
 const SESSION_ID = "test-session-xlarge-5500";
@@ -694,6 +695,7 @@ test("the selected message stays marked while find is open", async ({ page }) =>
   // Finishing the search can scroll and replace virtual rows. Select a
   // message after that work so the outline probe reads the clicked card.
   await expectCompleteIndex(page);
+  await settle(page);
   await page
     .locator(".virtual-row:not(.selected) p")
     .filter({ hasText: /^Message \d+$/ })

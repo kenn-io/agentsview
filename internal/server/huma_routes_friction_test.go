@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -30,13 +33,15 @@ type testFrictionSignal struct {
 }
 
 type testFrictionDigest struct {
-	Date     string `json:"date"`
-	Revision int    `json:"revision"`
-	WebURL   string `json:"web_url"`
-	Summary  struct {
-		SchemaVersion int                 `json:"schema_version"`
-		Corrections   int                 `json:"corrections"`
-		P0Alerts      map[string][]string `json:"p0_alerts"`
+	Date            string   `json:"date"`
+	Revision        int      `json:"revision"`
+	WebURL          string   `json:"web_url"`
+	SessionsSkipped []string `json:"sessions_skipped"`
+	Summary         struct {
+		SessionsSkipped int                 `json:"sessions_skipped"`
+		SchemaVersion   int                 `json:"schema_version"`
+		Corrections     int                 `json:"corrections"`
+		P0Alerts        map[string][]string `json:"p0_alerts"`
 	} `json:"summary"`
 	Signals     []testFrictionSignal       `json:"signals"`
 	Diagnostics []friction.DiagnosticGroup `json:"diagnostics"`
@@ -67,6 +72,7 @@ func frictionTestSnapshot(date string) review.Snapshot {
 		}},
 		P0Alerts:        map[string][]string{"bash": {"claude:s3", "claude:s1", "claude:s2"}},
 		SessionsScanned: 1,
+		SessionsSkipped: []string{"claude:long"},
 	}
 }
 
@@ -170,9 +176,13 @@ func TestFrictionDigestRoutes(t *testing.T) {
 			s.Agent = "claude"
 			s.FirstMessage = dbtest.Ptr("Fix the flaky login test " + strings.Repeat("x", 400))
 		})
+		dbtest.SeedSession(t, te.db, "claude:long", "project-c", func(s *db.Session) { s.Agent = "claude" })
 		dbtest.SeedSession(t, te.db, "claude:s2", "project-b", func(s *db.Session) { s.Agent = "claude" })
 		require.NoError(t, te.db.RenameSession(t.Context(), "claude:s2", dbtest.Ptr("Renamed session")))
 		got := decode[testFrictionDigest](t, te.get(t, "/base/api/v1/friction/digests/2026-09-14"))
+		assert.Equal(t, []string{"claude:long"}, got.SessionsSkipped)
+		assert.Equal(t, 1, got.Summary.SessionsSkipped)
+		assert.Equal(t, "project-c", got.Sessions["claude:long"].Project)
 		require.Contains(t, got.Sessions, "claude:s1")
 		assert.Equal(t, "project-a", got.Sessions["claude:s1"].Project)
 		assert.True(t, strings.HasPrefix(got.Sessions["claude:s1"].FirstMessage, "Fix the flaky login test"))
@@ -278,9 +288,10 @@ func TestFrictionRunRoute(t *testing.T) {
 	}
 	type runResp struct {
 		Reports []struct {
-			Date    string `json:"date"`
-			Written bool   `json:"written"`
-			Summary struct {
+			Date            string `json:"date"`
+			Written         bool   `json:"written"`
+			SessionsPending int    `json:"sessions_pending"`
+			Summary         struct {
 				Date          string `json:"date"`
 				SchemaVersion int    `json:"schema_version"`
 			} `json:"summary"`
@@ -302,9 +313,31 @@ func TestFrictionRunRoute(t *testing.T) {
 		require.Len(t, got.Reports, 1)
 		assert.False(t, got.Reports[0].Written)
 		assert.Equal(t, "2026-09-14", got.Reports[0].Summary.Date)
+		assert.Contains(t, w.Body.String(), `"sessions_pending":0`)
 		assertStatus(t, te.get(t, "/api/v1/friction/digests/2026-09-14"), http.StatusNotFound)
 	})
+	t.Run("dry_run_reports_pending_sessions", func(t *testing.T) {
+		// A different date from the other subtests: a stale session would
+		// make their real build fail with ErrStaleSubjects.
+		ended := "2026-09-13T10:00:00Z"
+		dbtest.SeedSession(t, te.db, "pending-s", "proj", func(s *db.Session) { s.EndedAt = &ended })
+		require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "pending-s", db.SessionSignalUpdate{
+			Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v0", Hash: "h"},
+		}))
+		w := post(t, `{"date":"2026-09-13","dry_run":true}`, "")
+		assertStatus(t, w, http.StatusOK)
+		got := decode[runResp](t, w)
+		require.Len(t, got.Reports, 1)
+		assert.Equal(t, 1, got.Reports[0].SessionsPending)
+	})
 	t.Run("build_then_read", func(t *testing.T) {
+		ended := "2026-09-14T12:00:00Z"
+		dbtest.SeedSessionWithMessages(t, te.db, "s1", "proj",
+			[]db.Message{
+				dbtest.UserMsg("s1", 0, "run the tests"),
+				dbtest.AsstMsg("s1", 1, "done"),
+			},
+			func(s *db.Session) { s.EndedAt = &ended })
 		w := post(t, `{"date":"2026-09-14"}`, "")
 		assertStatus(t, w, http.StatusOK)
 		got := decode[runResp](t, w)
@@ -356,11 +389,122 @@ func TestVersionFrictionBuildAllowedMatchesRunRoute(t *testing.T) {
 	}
 }
 
-func TestFrictionRunRouteDisabled(t *testing.T) {
-	te := setup(t)
+func TestFrictionRunRouteReportsBuiltDaysWithStaleDay(t *testing.T) {
+	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
+	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
+	te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
+	runner.Store = te.db
+	for id, ended := range map[string]string{"newer": "2026-09-14T12:00:00Z", "b": "2026-09-15T12:00:00Z"} {
+		dbtest.SeedSession(t, te.db, id, "proj", func(s *db.Session) { s.EndedAt = &ended })
+	}
+	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "newer", db.SessionSignalUpdate{
+		Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v10", Hash: "h"},
+	}))
+
 	w := te.post(t, "/api/v1/friction/run", `{}`)
-	assertStatus(t, w, http.StatusServiceUnavailable)
-	assertBodyContains(t, w, "friction review is not enabled")
+
+	assertStatus(t, w, http.StatusConflict)
+	got := decode[struct {
+		Error   string `json:"error"`
+		Reports []struct {
+			Date string `json:"date"`
+		} `json:"reports"`
+	}](t, w)
+	assert.Contains(t, got.Error, "2026-09-14")
+	var dates []string
+	for _, r := range got.Reports {
+		dates = append(dates, r.Date)
+	}
+	assert.Contains(t, dates, "2026-09-15")
+	assert.NotContains(t, dates, "2026-09-14")
+}
+
+// failingDiagnostics fails building one date.
+type failingDiagnostics struct{ failDate string }
+
+func (d failingDiagnostics) DiagnosticSignalsForDate(
+	_ context.Context, date string, _ *time.Location,
+) ([]friction.Signal, error) {
+	if date == d.failDate {
+		return nil, errors.New("secret diagnostic detail")
+	}
+	return nil, nil
+}
+
+func TestFrictionRunRouteReportsSavedDaysOnLaterFailure(t *testing.T) {
+	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
+	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 2}
+	te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
+	runner.Store = te.db
+	runner.Diagnostics = failingDiagnostics{failDate: "2026-09-15"}
+	ended := "2026-09-14T12:00:00Z"
+	dbtest.SeedSession(t, te.db, "s1", "proj", func(s *db.Session) { s.EndedAt = &ended })
+
+	w := te.post(t, "/api/v1/friction/run", `{}`)
+
+	assertStatus(t, w, http.StatusInternalServerError)
+	got := decode[struct {
+		Error   string `json:"error"`
+		Reports []struct {
+			Date string `json:"date"`
+		} `json:"reports"`
+	}](t, w)
+	assert.Equal(t, "internal error", got.Error)
+	require.Len(t, got.Reports, 1)
+	assert.Equal(t, "2026-09-14", got.Reports[0].Date)
+}
+
+func TestFrictionRunRouteDisabled(t *testing.T) {
+	restart := server.WithDaemonRestart(func(context.Context, config.Config) error { return nil })
+	for _, tc := range []struct {
+		name    string
+		content config.ArchiveContent
+		opts    []server.Option
+		want    string
+	}{
+		{"page switch", config.ArchiveContentFull, []server.Option{restart}, "turn it on from the Friction Log page"},
+		{"no restart", config.ArchiveContentFull, nil, "set [friction] enabled = true in config.toml and restart AgentsView"},
+		{"unsupported archive", config.ArchiveContentUsage, []server.Option{restart}, "this archive doesn't support it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := setupWithServerOpts(t, tc.opts, func(cfg *config.Config) { cfg.ArchiveContent = tc.content })
+			te.db.SetArchiveContent(tc.content)
+			w := te.post(t, "/api/v1/friction/run", `{}`)
+			assertStatus(t, w, http.StatusServiceUnavailable)
+			assertBodyContains(t, w, "Friction Log is off; "+tc.want)
+		})
+	}
+}
+
+type oldFrictionStore struct{ db.Store }
+
+func (oldFrictionStore) FrictionErrorGroups(context.Context, string, int) ([]db.FrictionErrorGroup, error) {
+	return nil, db.ErrFrictionGroupsUnavailable
+}
+
+func TestFrictionErrorGroupsRoute(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	for _, tt := range []struct {
+		name, query string
+		store       db.Store
+		wantStatus  int
+		wantBody    string
+	}{
+		{"empty", "", d, http.StatusOK, `"groups":[]`},
+		{"max_limit", "?limit=1000", d, http.StatusOK, `"groups":[]`},
+		{"invalid_limit", "?limit=1001", d, http.StatusBadRequest, "limit must be between 1 and 1000"},
+		{"unsupported_backend", "", readOnlyTestStore{d}, http.StatusNotImplemented, "friction error groups are not available from this backend"},
+		{"old_schema", "", oldFrictionStore{d}, http.StatusNotImplemented, db.ErrFrictionGroupsUnavailable.Error()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir()}
+			app := server.New(cfg, tt.store, nil)
+			te := testEnv{handler: wrapTestHandler(cfg, app.Handler())}
+			w := te.get(t, "/api/v1/friction/groups"+tt.query)
+			assertStatus(t, w, tt.wantStatus)
+			assertBodyContains(t, w, tt.wantBody)
+		})
+	}
 }
 
 func TestVersionReportsFrictionReadsOnArchive(t *testing.T) {

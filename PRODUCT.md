@@ -84,7 +84,12 @@ part of WCAG, so review new controls with a keyboard and a screen reader too.
   `]` move between sessions.
 - **Session transcript:** the header's copy, grade, and usage controls are
   buttons named by their visible text. Long tool previews are focusable
-  scrolling regions with a label.
+  scrolling regions with a label. Folded harness instructions, such as
+  `<t3_code_instructions ... />`, are rows of muted text at the text's own
+  line height, so adjacent folds are shorter than 24px and have no clear space
+  between them. That is a deliberate exception: they are injected noise to
+  read past, and a full-size target would give them the emphasis they exist to
+  drop. Each is still a keyboard-reachable `summary` with an accessible name.
 - **Command palette** (`Ctrl+K` or `Cmd+K`): a modal dialog. The search box is a
   combobox; arrow keys move through the results, Enter opens one, and the
   right arrow reaches its copy-ID button.

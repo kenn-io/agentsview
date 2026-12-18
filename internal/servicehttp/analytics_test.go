@@ -21,6 +21,7 @@ func TestActivityReportRestartsAfterRefresh(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/activity/report":
+			assert.Equal(t, "true", r.URL.Query().Get("all_sessions"))
 			_, _ = w.Write([]byte(`{"report_id":"old","projects":{},"by_session":[{"session_id":"a"}],"sessions_next_cursor":"c1","sessions_total":2}`))
 		case strings.HasSuffix(r.URL.Path, "/old/sessions"):
 			_, _ = w.Write([]byte(`{"report_id":"new","sessions":[{"session_id":"x"}],"total":3,"refresh_required":true,` +

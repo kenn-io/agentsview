@@ -50,6 +50,7 @@ func ConvertSessionContext(
 		session.StartCwd = parsed.StartCwd
 	}
 	db.ApplyParsedSessionIdentity(&session, parsed)
+	session.SetGrokLegacyTurns(parsed.GrokLegacyTurns)
 	if parsed.FirstMessage != "" {
 		session.FirstMessage = &parsed.FirstMessage
 	}
@@ -98,6 +99,7 @@ func ConvertMessagesContext(
 			Role: string(message.Role), Content: message.Content,
 			ThinkingText: message.ThinkingText,
 			DialogueText: message.DialogueText,
+			Images:       message.Images,
 			Timestamp:    timeutil.Format(message.Timestamp),
 			HasThinking:  message.HasThinking, HasToolUse: message.HasToolUse,
 			ContentLength: message.ContentLength, IsSystem: message.IsSystem,

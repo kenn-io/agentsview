@@ -1,6 +1,6 @@
 {
   "name": "agentsview-memory",
-  "version": "0.1.1",
+  "version": "0.1.4",
   "description": "Search and read relevant AgentsView conversation history before guessing.",
   "author": {
     "name": "Kenn Software LLC",
@@ -13,7 +13,7 @@
   "mcpServers": {
     "agentsview": {
       "command": "agentsview",
-      "args": ["mcp", "--profile", "memory"]
+      "args": ["mcp"]
     }
   }
 }

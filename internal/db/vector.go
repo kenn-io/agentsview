@@ -104,6 +104,11 @@ type VectorSearcher interface {
 	ResolveMessageUnits(ctx context.Context, refs []MessageRef) ([]UnitRef, error)
 }
 
+// ProjectConceptSearcher prepares a project-scoped concept search.
+type ProjectConceptSearcher interface {
+	PrepareProjectConceptSearch(context.Context, string) (VectorSearchPage, int, error)
+}
+
 // VectorSearchPage returns exhaustion measured before chunk rollup and hydration.
 type VectorSearchPage func(context.Context, int) ([]VectorHit, bool, error)
 

@@ -11,7 +11,7 @@ import {
   type DbSessionTiming,
   type SessionToolSequencesResponse,
 } from "../../api/generated/index";
-import { ApiError } from "../../api/runtime.js";
+import { ApiError, setServerUrl } from "../../api/runtime.js";
 import { messages } from "../../stores/messages.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
@@ -20,6 +20,7 @@ import { router } from "../../stores/router.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { testMoney } from "../../test/money.js";
+import { matchesWidth, stubMatchMediaWidth } from "../../test/media.js";
 import type { Money } from "../../money.js";
 import { copyToClipboard } from "../../utils/clipboard.js";
 import { formatTimestamp } from "../../utils/format.js";
@@ -414,6 +415,26 @@ afterEach(() => {
 });
 
 describe("SessionBreadcrumb", () => {
+  it("copies the session ID", async () => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    onTestFinished(() => {
+      if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    document.querySelector<HTMLElement>('.session-id [role="button"]')!.click();
+    await flushPromises();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("123456789abcdef");
+    expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain("Copied!");
+  });
+
   it("keeps a rejected rename for retry", async () => {
     const rename = vi
       .spyOn(sessions, "renameSession")
@@ -1030,6 +1051,79 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
+  it("hides Resume when the Antigravity workspace is missing", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent ?? "").not.toContain("Resume");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent ?? "").not.toContain("Copy command");
+    await unmount(component);
+  });
+
+  it("shows failure when an Antigravity workspace has been deleted", async () => {
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new ApiError(409, "workspace unavailable"),
+    );
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "/work/deleted",
+        }),
+        onBack: () => {},
+      },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Copy command"))
+      ?.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
+    );
+    expect(copyToClipboard).not.toHaveBeenCalled();
+    await unmount(component);
+  });
+
+  it("keeps file actions for an implicit Antigravity session without resume actions", async () => {
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:implicit-abc",
+          cwd: "/work/project",
+          file_path: "/work/project/session.jsonl",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent).toContain("Open");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent).toContain("Copy directory path");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Copy command");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Default terminal");
+    await unmount(component);
+  });
+
   it("omits the open/resume menu for a copied archive", async () => {
     vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(false);
     sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "" });
@@ -1050,6 +1144,9 @@ describe("SessionBreadcrumb", () => {
   });
 
   it("offers a Codex Desktop deep link for a local terminal-created session", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [{ id: "codex-desktop", name: "Codex Desktop", kind: "action", bin: "" }],
+    });
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1060,6 +1157,7 @@ describe("SessionBreadcrumb", () => {
       },
     });
 
+    await flushPromises();
     await tick();
     document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
     await tick();
@@ -1078,23 +1176,19 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
-  it("shows the transcript controls beside the title only on wide screens", async () => {
-    ui.isMobileViewport = false;
+  it("hides the Codex Desktop link when the opener is unavailable", async () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,
-      props: { session: makeSession("claude"), onBack: () => {} },
+      props: {
+        session: makeSession("codex", { id: "codex:terminal-session-123" }),
+        onBack: () => {},
+      },
     });
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
     await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
-    expect(
-      document.querySelector('.session-breadcrumb button[aria-label="Follow latest messages"]'),
-    ).not.toBeNull();
-
-    ui.isMobileViewport = true;
-    await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).toBeNull();
-    ui.isMobileViewport = false;
-    unmount(component);
+    expect(document.querySelector('[data-testid="codex-desktop-link"]')).toBeNull();
+    await unmount(component);
   });
 
   it("keeps the transcript controls when the session details are missing", async () => {
@@ -1115,22 +1209,9 @@ describe("SessionBreadcrumb", () => {
   describe("focus order follows the visual rows", () => {
     const original = window.matchMedia;
 
-    function stubWidth(width: number) {
-      window.matchMedia = ((query: string) => {
-        const min = /min-width:\s*(\d+)px/.exec(query);
-        const max = /max-width:\s*(\d+)px/.exec(query);
-        const matches = (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
-        return {
-          matches,
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        } as unknown as MediaQueryList;
-      }) as typeof window.matchMedia;
-    }
-
     afterEach(() => {
       window.matchMedia = original;
+      ui.isMobileViewport = false;
     });
 
     // Document order is the Tab order; return each landmark's position in it.
@@ -1139,60 +1220,76 @@ describe("SessionBreadcrumb", () => {
         ".view-trigger": "view",
         '[aria-label="Copy link to session"]': "actions",
         ".grade-badge": "grade",
-        ".session-id": "id",
+        '.session-id [role="button"]': "id",
       };
-      const all = Array.from(document.querySelectorAll<HTMLElement>(".session-breadcrumb button"));
+      const all = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.session-breadcrumb button, .session-breadcrumb [role="button"]',
+        ),
+      );
       return all.flatMap((element) => {
         const hit = Object.entries(names).find(([selector]) => element.matches(selector));
         return hit ? [hit[1]] : [];
       });
     }
 
-    it("puts the title-row controls before the metadata from 1100px", async () => {
-      stubWidth(1280);
+    it.each([
+      {
+        row: "title-row controls before the metadata",
+        width: 1280,
+        mobile: false,
+        order: ["view", "actions", "grade", "id"],
+      },
+      {
+        row: "actions first and the transcript controls ahead of the metadata",
+        width: 900,
+        mobile: false,
+        order: ["actions", "view", "grade", "id"],
+      },
+      {
+        row: "transcript controls ahead of the actions on a mobile two-row header",
+        width: 700,
+        mobile: true,
+        order: ["view", "actions", "grade", "id"],
+      },
+      {
+        row: "transcript controls ahead of the metadata and actions on a phone",
+        width: 400,
+        mobile: true,
+        order: ["view", "grade", "id", "actions"],
+      },
+    ])("at width $width puts the $row", async ({ width, mobile, order }) => {
+      stubMatchMediaWidth(width);
+      ui.isMobileViewport = mobile;
       mount(SessionBreadcrumb, {
         target: document.body,
         props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
       });
       await tick();
-      expect(tabOrder()).toEqual(["view", "actions", "grade", "id"]);
-    });
+      expect(tabOrder()).toEqual(order);
 
-    it("puts the actions first and the transcript controls ahead of the metadata below 1100px", async () => {
-      stubWidth(900);
-      mount(SessionBreadcrumb, {
-        target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+      const followLatest = ui.followLatest;
+      onTestFinished(() => {
+        ui.followLatest = followLatest;
       });
+      document
+        .querySelector<HTMLButtonElement>(
+          '.session-breadcrumb button[aria-label="Follow latest messages"]',
+        )!
+        .click();
       await tick();
-      expect(tabOrder()).toEqual(["actions", "view", "grade", "id"]);
-    });
-
-    it("keeps the phone strip order with the actions last", async () => {
-      stubWidth(400);
-      ui.isMobileViewport = true;
-      mount(SessionBreadcrumb, {
-        target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
-      });
-      await tick();
-      expect(tabOrder()).toEqual(["grade", "id", "actions"]);
+      expect(ui.followLatest).toBe(!followLatest);
     });
 
     it("keeps the open menu open when the header moves it to the other row", async () => {
       let width = 1280;
       const lists: Array<{ query: string; listeners: Array<(event: Event) => void> }> = [];
-      const matchesWidth = (query: string) => {
-        const min = /min-width:\s*(\d+)px/.exec(query);
-        const max = /max-width:\s*(\d+)px/.exec(query);
-        return (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
-      };
       window.matchMedia = ((query: string) => {
         const entry = { query, listeners: [] as Array<(event: Event) => void> };
         lists.push(entry);
         return {
           get matches() {
-            return matchesWidth(query);
+            return matchesWidth(query, width);
           },
           media: query,
           addEventListener: (_type: string, listener: (event: Event) => void) =>
@@ -1214,7 +1311,7 @@ describe("SessionBreadcrumb", () => {
       });
       await flushPromises();
       // From 641px the actions share the title row, ahead of the metadata.
-      expect(document.querySelector(".breadcrumb-meta .open-group")).toBeNull();
+      expect(document.querySelector(".phone-actions")).toBeNull();
       document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
       await tick();
       expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
@@ -1225,8 +1322,8 @@ describe("SessionBreadcrumb", () => {
       }
       await tick();
 
-      // Below 641px the actions move into the metadata strip.
-      expect(document.querySelector(".breadcrumb-meta .open-group")).toBeTruthy();
+      // Below 641px the actions move to the second row.
+      expect(document.querySelector(".phone-actions .open-group")).toBeTruthy();
       expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
       unmount(component);
     });
@@ -1377,6 +1474,58 @@ describe("SessionBreadcrumb", () => {
     expect(badge?.getAttribute("title")).toBe(badge?.textContent?.trim());
 
     unmount(component);
+  });
+
+  describe("Copy link to session", () => {
+    const flag = "__KIT_UI_HOST_APP_LINK_BASE__";
+
+    const id = "run:123456789abcdef";
+
+    async function copyLink(): Promise<string | undefined> {
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("claude", { id }),
+          onBack: () => {},
+        },
+      });
+      await tick();
+      document
+        .querySelector(".link-btn")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+      unmount(component);
+      return vi.mocked(copyToClipboard).mock.calls.at(-1)?.[0];
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(window, flag);
+      setServerUrl("");
+      router.replace("sessions", {});
+      window.history.replaceState(null, "", "/");
+    });
+
+    it.each([
+      { name: "flag set on this computer", flagged: true, remote: false },
+      { name: "flag missing", flagged: false, remote: false },
+      { name: "flag set with a remote server", flagged: true, remote: true },
+    ])("copies the router href with the host base only for $name", async ({ flagged, remote }) => {
+      if (flagged) {
+        Object.defineProperty(window, flag, {
+          configurable: true,
+          value: "host://app/",
+        });
+      }
+      if (remote) setServerUrl("https://other.example");
+      router.replace("sessions", { project: "app" });
+      const href = router.buildSessionHref(id);
+      expect(href).toBe("/sessions/run/123456789abcdef?project=app");
+      expect(await copyLink()).toBe(
+        flagged && !remote
+          ? "host://app/sessions/run/123456789abcdef?project=app"
+          : window.location.origin + href,
+      );
+    });
   });
 
   describe("copy-link timer", () => {
@@ -1910,6 +2059,50 @@ describe("SessionBreadcrumb", () => {
             id: "claude:abc-123",
           },
           { opener_id: "kitty" },
+        ),
+      );
+    } finally {
+      await unmount(component);
+    }
+  });
+
+  it("offers Windows Terminal under Open in and opens the session folder", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [
+        { id: "windows-terminal", name: "Windows Terminal", kind: "editor", bin: "wt.exe" },
+      ],
+    });
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "C:\\project" });
+    vi.mocked(SessionsService.postApiV1SessionsByIdOpen).mockResolvedValueOnce({
+      launched: true,
+      opener: "Windows Terminal",
+      path: "C:\\project",
+    });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude", { id: "claude:abc-123" }), onBack: () => {} },
+    });
+    try {
+      await flushPromises();
+      document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+      await tick();
+      const section = Array.from(document.querySelectorAll(".open-menu-section")).find(
+        (el) => el.textContent === "Open in",
+      );
+      expect(section).toBeTruthy();
+      expect(
+        Array.from(document.querySelectorAll(".open-menu-item")).filter((el) =>
+          el.textContent?.includes("Windows Terminal"),
+        ),
+      ).toHaveLength(1);
+      const opener = section!.nextElementSibling as HTMLButtonElement;
+      expect(opener.textContent).toContain("Windows Terminal");
+      expect(opener.querySelector("svg")?.classList.contains("lucide-square-terminal")).toBe(true);
+      opener.click();
+      await vi.waitFor(() =>
+        expect(SessionsService.postApiV1SessionsByIdOpen).toHaveBeenCalledWith(
+          { id: "claude:abc-123" },
+          { opener_id: "windows-terminal" },
         ),
       );
     } finally {

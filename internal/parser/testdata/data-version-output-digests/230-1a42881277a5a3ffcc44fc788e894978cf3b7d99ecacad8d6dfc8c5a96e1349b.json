@@ -1,0 +1,9 @@
+{
+  "version": 230,
+  "digest": "1a42881277a5a3ffcc44fc788e894978cf3b7d99ecacad8d6dfc8c5a96e1349b",
+  "providers": {
+    "copilot": {
+      "session-state/delegated.jsonl": "db135628c8171a4ad0f5b0cbe071a0fbc16a03876ad489b3939b184f50037468"
+    }
+  }
+}

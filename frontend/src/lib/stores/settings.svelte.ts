@@ -4,6 +4,7 @@ import {
   HealthService,
   SettingsService,
   type SettingsResponse,
+  type SettingsUpdateRequest,
   type SessionProviderResponse,
   type TerminalResponse,
 } from "../api/generated/index";
@@ -46,13 +47,25 @@ function delay(ms: number, signal: AbortSignal): Promise<boolean> {
   });
 }
 
+export type ArchiveContentPolicy = "full" | "transcripts" | "usage";
+
 export type ToolResultImagesPolicy = "keep" | "drop" | "offload";
 
 type TerminalConfig = TerminalResponse;
 
+/** Recall's saved model server, as Settings reads it. */
+export type RecallExtractSettings = NonNullable<SettingsResponse["recall_extract"]>;
+/** A Recall change; an omitted field keeps its saved value. */
+export type RecallExtractSave = NonNullable<SettingsUpdateRequest["recall_extract"]>;
+
 interface AppSettings extends Omit<
   SettingsResponse,
-  "terminal" | "agent_dirs" | "chart_palette" | "session_providers" | "disabled_agents"
+  | "terminal"
+  | "agent_dirs"
+  | "chart_palette"
+  | "session_providers"
+  | "disabled_agents"
+  | "recall_extract"
 > {
   agent_dirs: Record<string, string[]>;
   session_providers: SessionProvider[];
@@ -65,6 +78,7 @@ interface AppSettings extends Omit<
   friction_enabled?: true;
   terminal: TerminalConfig;
   chart_palette: ChartPalette;
+  recall_extract?: RecallExtractSave;
 }
 
 export interface SessionProvider extends Omit<SessionProviderResponse, "dirs"> {
@@ -109,11 +123,16 @@ class SettingsStore {
   requireAuth: boolean = $state(false);
   readOnly: boolean = $state(false);
   chartPalette: ChartPalette = $state(DEFAULT_CHART_PALETTE);
+  archiveContent: ArchiveContentPolicy | null = $state(null);
+  syncIncludeCwdPrefixes: string[] = $state([]);
+  resultContentBlockedCategories: string[] = $state([]);
   toolResultImages: ToolResultImagesPolicy = $state("keep");
   /** Go duration text, such as "5s" or "10m0s". */
   syncInterval: string = $state("");
   backgroundSyncInterval: string = $state("");
   syncIdleAfter: string = $state("");
+  /** Null when the server predates Recall settings. */
+  recallExtract: RecallExtractSettings | null = $state(null);
   loaded: boolean = $state(false);
   loading: boolean = $state(false);
   saving: boolean = $state(false);
@@ -228,8 +247,10 @@ class SettingsStore {
     this.syncInterval = data.sync_interval ?? "";
     this.backgroundSyncInterval = data.background_sync_interval ?? "";
     this.syncIdleAfter = data.sync_idle_after ?? "";
-    // A response without the field, including every fixture that predates
-    // it, reads as the default keep policy instead of failing the load.
+    this.archiveContent = data.archive_content ?? null;
+    this.recallExtract = data.recall_extract ?? null;
+    this.syncIncludeCwdPrefixes = data.sync_include_cwd_prefixes ?? [];
+    this.resultContentBlockedCategories = data.result_content_blocked_categories ?? [];
     this.toolResultImages =
       data.tool_result_images === "drop" || data.tool_result_images === "offload"
         ? data.tool_result_images
@@ -374,7 +395,8 @@ class SettingsStore {
       this.applySaved(patch, data);
       return true;
     } catch (e) {
-      this.saveError = e instanceof Error ? e.message : m.settings_save_failed();
+      // Every panel and the app-wide error message show this text.
+      this.saveError = (e instanceof Error && e.message) || m.settings_save_failed();
       return false;
     }
   }

@@ -310,6 +310,7 @@ func (pending *PreparedDeltaImport) Execute(
 	}
 	stats.ProcessingDuration = time.Since(processingStart)
 	stats.SessionsSynced = engineStats.Synced + engineStats.TitlesUpdated
+	stats.ArchiveChanged = engineStats.ChangedArchive()
 	stats.SessionsTotal = engineStats.TotalSessions
 	stats.Skipped = engineStats.Skipped
 	stats.Failed = engineStats.Failed
@@ -327,11 +328,18 @@ func (pending *PreparedDeltaImport) Execute(
 		return stats, err
 	}
 	stats.CachePersistDuration += time.Since(cachePersistStart)
+	partial := ctx.Err() == nil && (processErr == nil || changedResult.IncompleteOnly) &&
+		tolerableFileFailures(engineStats)
+	if partial {
+		processErr = nil
+	}
 	switch {
 	case ctx.Err() != nil:
 		stats.JournalOutcome = JournalCancelled
 		processErr = ctx.Err()
 	case processErr != nil:
+		stats.JournalOutcome = JournalProcessingFailures
+	case partial:
 		stats.JournalOutcome = JournalProcessingFailures
 	case deltaImportOutcome(engineStats) != JournalRetired:
 		stats.JournalOutcome = deltaImportOutcome(engineStats)

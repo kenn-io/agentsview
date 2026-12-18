@@ -145,7 +145,7 @@ func TestGetActivityReportAutomatedSubagentPrecedence(t *testing.T) {
 
 func TestActivityReportMessageCounts(t *testing.T) {
 	d := testDB(t)
-	for _, id := range []string{"conversation", "lone", "automated", "subagent", "other-project"} {
+	for _, id := range []string{"conversation", "lone", "delivery-only", "automated", "subagent", "other-project"} {
 		insertSession(t, d, id, "project-a", func(s *Session) {
 			s.StartedAt = Ptr("2026-06-14T09:00:00Z")
 			s.EndedAt = Ptr("2026-06-14T11:00:00Z")
@@ -170,6 +170,7 @@ func TestActivityReportMessageCounts(t *testing.T) {
 		{Role: "assistant", Timestamp: "2026-06-14T10:10:30.500Z"},
 		{Role: "user"},
 		{Role: "user", Timestamp: "2026-06-14T10:01:00Z", SourceSubtype: "tool_result"},
+		{Role: "user", Timestamp: "2026-06-14T10:06:00Z", SourceSubtype: "harness_message"},
 		{Role: "assistant", Timestamp: "2026-06-14T10:02:00Z", IsSystem: true},
 		{Role: "user", Timestamp: "2026-06-14T10:03:00Z", IsSystem: true},
 		{Role: "tool", Timestamp: "2026-06-14T10:04:00Z"},
@@ -182,6 +183,10 @@ func TestActivityReportMessageCounts(t *testing.T) {
 	}
 	insertMessages(t, d, messages...)
 	seedMessage(t, d, "lone", 0, "user", "2026-06-14T10:08:00Z", "")
+	insertMessages(t, d, Message{
+		SessionID: "delivery-only", Ordinal: 0, Role: "user", Content: "message",
+		Timestamp: "2026-06-14T10:06:00Z", SourceSubtype: "harness_message",
+	})
 	seedMessage(t, d, "other-project", 0, "user", "2026-06-14T10:00:00Z", "")
 	for _, id := range []string{"automated", "subagent"} {
 		seedMessage(t, d, id, 0, "user", "2026-06-14T10:00:00Z", "")
@@ -216,6 +221,7 @@ func TestActivityReportMessageCounts(t *testing.T) {
 				activity.SessionPageOptions{BucketRange: &activity.BucketRange{Start: 1, End: 2}})
 			require.NoError(t, err)
 			assert.Contains(t, reportSessionIDs(page.Sessions), "lone")
+			assert.NotContains(t, reportSessionIDs(page.Sessions), "delivery-only")
 			assert.False(t, artifacts.Membership["lone"].Contains(0))
 		})
 	}

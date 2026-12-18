@@ -5098,6 +5098,13 @@ func TestGetAnalyticsSignalSessionsModelFilterKeepsParserUserEvidence(
 	assert.Equal(t, 0, *resp.Sessions[0].MessageOrdinal)
 }
 
+func TestNormalizeEvidenceTextStripsPromptImages(t *testing.T) {
+	attachments := "![image](data:image/gif;base64,R0lGODlh)\n[image unavailable]"
+	assert.Equal(t, "fix bug", normalizeEvidenceText(attachments+"\n\nFix  bug"))
+	assert.Empty(t, normalizeEvidenceText(attachments))
+	assert.Equal(t, "literal [image unavailable]", normalizeEvidenceText("Literal\n[image unavailable]"))
+}
+
 func TestParseEvidenceTimeAcceptsPostgresUTCFormat(t *testing.T) {
 	got, ok := parseEvidenceTime("2024-06-01T12:34:56.123456Z")
 	if !ok {
@@ -5534,5 +5541,43 @@ func TestAnalyticsDateWindowCreatedAtFallback(t *testing.T) {
 			require.Len(t, top.Sessions, 1)
 			assert.Equal(t, "fallback", top.Sessions[0].ID)
 		})
+	}
+}
+
+func TestAnalyticsSkillQueryPlan(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<24)
+		INSERT INTO sessions(id, project, agent, message_count, started_at) SELECT printf('s%04d', i), CASE WHEN i <= 3 THEN 'rare' ELSE 'common' END, 'claude', 2, '2024-06-01T09:00:00Z' FROM n`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<1) INSERT INTO messages(id, session_id, ordinal, role, content) SELECT CAST(substr(s.id, 2) AS INTEGER)*2+n.i, s.id, n.i, 'assistant', '' FROM sessions s CROSS JOIN n`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, skill_name) SELECT id, session_id, 'Tool', 'Tool', CASE WHEN CAST(substr(session_id, 2) AS INTEGER) % 3 = 0 THEN 'review' ELSE NULL END FROM messages WHERE ordinal = 0`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `ANALYZE`)
+	require.NoError(t, err)
+	var query string
+	previousObserver := analyticsQueryObserver
+	analyticsQueryObserver = func(q string) { query = q }
+	t.Cleanup(func() { analyticsQueryObserver = previousObserver })
+	for _, project := range []string{"", "rare"} {
+		f := baseFilter()
+		f.Project = project
+		_, err := d.GetAnalyticsSkills(ctx, f, "week")
+		require.NoError(t, err)
+		_, args := f.buildWhereWithoutDate()
+		_, windowArgs := f.toolSessionWindowSQL("COALESCE(NULLIF(started_at, ''), created_at)", "sessions.id")
+		args = append(args, windowArgs...)
+		from, to := f.messageWindowBoundsUTC()
+		_, windowArgs = analyticsMessageWindowPred("m.timestamp", from, to)
+		args = append(args, windowArgs...)
+		plan := queryPlanOf(t, d, query, args...)
+		assert.Contains(t, plan, "SEARCH m USING")
+		assert.NotContains(t, plan, "USE TEMP B-TREE FOR ORDER BY")
+		if f.Project != "" {
+			require.Contains(t, plan, "SEARCH sessions")
+			require.Contains(t, plan, "idx_tool_calls_session")
+			assert.Less(t, strings.Index(plan, "sessions"), strings.Index(plan, "idx_tool_calls_session"), plan)
+		}
 	}
 }

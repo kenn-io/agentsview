@@ -409,6 +409,8 @@ describe("SessionVitals", () => {
   });
 
   it("shows the repository and worktree recorded by the trace", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
     component = mount(SessionVitals, {
       target: document.body,
       props: { sessionId: traceSession.id, session: traceSession },
@@ -421,14 +423,26 @@ describe("SessionVitals", () => {
     expect(rows[0]?.querySelector(".context-label")?.textContent?.trim()).toBe(
       m.session_vitals_repository(),
     );
-    expect(rows[0]?.querySelector(".context-value")?.textContent?.trim()).toBe(
+    expect(rows[0]?.querySelector(".kit-copy-value__value")?.textContent?.trim()).toBe(
       traceSession.project,
     );
     expect(rows[1]?.querySelector(".context-label")?.textContent?.trim()).toBe(
       m.session_vitals_worktree(),
     );
-    expect(rows[1]?.querySelector(".context-value")?.textContent?.trim()).toBe(traceSession.cwd);
+    expect(rows[1]?.querySelector(".kit-copy-value__value")?.textContent?.trim()).toBe(
+      traceSession.cwd,
+    );
     expect(document.querySelector('[title="agentsview"]')).not.toBeNull();
+    screen
+      .getByRole("button", {
+        name: m.session_vitals_copy_repository({ value: traceSession.project }),
+      })
+      .click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenNthCalledWith(1, traceSession.project));
+    screen
+      .getByRole("button", { name: m.session_vitals_copy_worktree({ value: traceSession.cwd! }) })
+      .click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenNthCalledWith(2, traceSession.cwd));
   });
 
   it("links pull requests in a new tab", async () => {
@@ -473,24 +487,6 @@ describe("SessionVitals", () => {
     }
   });
 
-  it("reveals the full worktree path in a tooltip", async () => {
-    component = mount(SessionVitals, {
-      target: document.body,
-      props: { sessionId: traceSession.id, session: traceSession },
-    });
-    await tick();
-    await tick();
-
-    const worktreeValue = document.querySelector<HTMLElement>(".context-value--path");
-    expect(worktreeValue).not.toBeNull();
-
-    const trigger = worktreeValue!.closest<HTMLElement>(".kit-tooltip-trigger");
-    expect(trigger).not.toBeNull();
-    await fireEvent.mouseEnter(trigger!);
-
-    expect((await screen.findByRole("tooltip")).textContent?.trim()).toBe(traceSession.cwd);
-  });
-
   it("keeps trace context visible when timing fails to load", async () => {
     mocks.fetchSessionTiming.mockRejectedValueOnce(new Error("timing unavailable"));
     component = mount(SessionVitals, {
@@ -506,36 +502,6 @@ describe("SessionVitals", () => {
     expect(document.body.textContent).toContain(traceSession.cwd);
     expect(document.body.textContent).toContain("timing unavailable");
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("session");
-  });
-
-  it("copies repository and worktree values from hover controls", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
-    component = mount(SessionVitals, {
-      target: document.body,
-      props: { sessionId: traceSession.id, session: traceSession },
-    });
-    await tick();
-    await tick();
-
-    const repositoryCopy = document.querySelector<HTMLButtonElement>(
-      `button[aria-label="${m.session_vitals_copy_repository()}"]`,
-    );
-    const worktreeCopy = document.querySelector<HTMLButtonElement>(
-      `button[aria-label="${m.session_vitals_copy_worktree()}"]`,
-    );
-    expect(repositoryCopy).not.toBeNull();
-    expect(worktreeCopy).not.toBeNull();
-    expect(repositoryCopy?.classList).toContain("kit-copy-btn--reveal");
-    expect(worktreeCopy?.classList).toContain("kit-copy-btn--reveal");
-
-    repositoryCopy!.click();
-    await Promise.resolve();
-    expect(writeText).toHaveBeenNthCalledWith(1, traceSession.project);
-
-    worktreeCopy!.click();
-    await Promise.resolve();
-    expect(writeText).toHaveBeenNthCalledWith(2, traceSession.cwd);
   });
 
   it("shows distilled recall and jumps to its transcript evidence", async () => {

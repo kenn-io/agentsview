@@ -13,6 +13,10 @@ import (
 	"go.kenn.io/kit/atomicfile"
 )
 
+// errDestinationDiffers marks an existing destination with other bytes, which
+// materialize never overwrites.
+var errDestinationDiffers = errors.New("destination differs")
+
 type installFile struct {
 	path string
 	data []byte
@@ -96,7 +100,7 @@ func identicalDestination(ctx context.Context, file installFile) (bool, error) {
 		}
 	}
 	if !same {
-		return false, fmt.Errorf("destination differs: %s", file.path)
+		return false, fmt.Errorf("%w: %s", errDestinationDiffers, file.path)
 	}
 	return true, nil
 }

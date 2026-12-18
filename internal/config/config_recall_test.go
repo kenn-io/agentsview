@@ -126,14 +126,15 @@ func TestRecallExtractConfigValidate(t *testing.T) {
 			wantErr: "backstop_interval",
 		},
 		{
-			name: "zero backstop_interval",
-			mutate: func(c *RecallExtractConfig) {
-				c.BackstopInterval = "0s"
-			},
-			wantErr: "backstop_interval must not be zero",
+			name:   "backstop_interval off is valid",
+			mutate: func(c *RecallExtractConfig) { c.BackstopInterval = "off" },
 		},
 		{
-			name: "negative backstop_interval disables and is valid",
+			name:   "zero backstop_interval is valid",
+			mutate: func(c *RecallExtractConfig) { c.BackstopInterval = "0s" },
+		},
+		{
+			name: "negative backstop_interval is valid",
 			mutate: func(c *RecallExtractConfig) {
 				c.BackstopInterval = "-1s"
 			},
@@ -486,6 +487,51 @@ func TestRecallExtractConfigTOMLLoad(t *testing.T) {
 	assert.Equal(t, false, kwargs["enable_thinking"])
 }
 
+func TestRecallExtractProjectFilters(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		projects   []string
+		excluded   []string
+		unknownKey bool
+		wantErr    string
+	}{
+		{name: "unset"},
+		{name: "allow with exact TOML labels", projects: []string{"Alpha", " alpha ", "", "alpha,beta"}},
+		{name: "exclude with empty allow list", projects: []string{}, excluded: []string{"scratch"}},
+		{name: "reject both even when extraction disabled", projects: []string{"alpha"}, excluded: []string{"scratch"}, wantErr: "projects and exclude_projects are mutually exclusive"},
+		{name: "reject misspelled key", unknownKey: true, wantErr: "unknown recall extraction setting recall.extract.exclude_project"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lists := map[string]any{}
+			if tc.projects != nil {
+				lists["projects"] = tc.projects
+			}
+			if tc.excluded != nil {
+				lists["exclude_projects"] = tc.excluded
+			}
+			if tc.unknownKey {
+				lists["exclude_project"] = []string{"scratch"}
+			}
+			file := map[string]any{"recall": map[string]any{"extract": lists}}
+			if tc.wantErr != "" {
+				require.ErrorContains(t, loadMinimalErrWithConfig(t, file), tc.wantErr)
+				return
+			}
+			file["pg"] = lists
+			cfg := loadMinimalWithConfig(t, file)
+			assert.Equal(t, cfg.PG.Projects, cfg.Recall.Extract.Projects)
+			assert.Equal(t, cfg.PG.ExcludeProjects, cfg.Recall.Extract.ExcludeProjects)
+			assert.ElementsMatch(t, tc.projects, cfg.Recall.Extract.Projects)
+			assert.ElementsMatch(t, tc.excluded, cfg.Recall.Extract.ExcludeProjects)
+			require.NoError(t, cfg.SaveSettings(map[string]any{"local_machine_name": "example"}))
+			reloaded, err := LoadMinimal()
+			require.NoError(t, err)
+			assert.Equal(t, cfg.Recall.Extract.Projects, reloaded.Recall.Extract.Projects)
+			assert.Equal(t, cfg.Recall.Extract.ExcludeProjects, reloaded.Recall.Extract.ExcludeProjects)
+		})
+	}
+}
+
 func TestRecallExtractConfigTOMLLoadRejectsZeroConcurrency(t *testing.T) {
 	err := loadMinimalErrWithConfig(t, map[string]any{
 		"recall": map[string]any{
@@ -524,4 +570,23 @@ func TestRecallExtractConfigAllowCandidateFindings(t *testing.T) {
 	assert.False(t, cfg.AllowCandidateFindings())
 	cfg.CandidateFindings = RecallCandidateFindingsAllow
 	assert.True(t, cfg.AllowCandidateFindings())
+}
+
+func TestDisplayEndpointHidesPathQueryAndFragment(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct{ in, want string }{
+		"bare host":            {"http://127.0.0.1:11434", "http://127.0.0.1:11434"},
+		"root path":            {"http://127.0.0.1:11434/", "http://127.0.0.1:11434"},
+		"path token hidden":    {"https://models.example/cap-4bcdefgh1jklmn/v1", "https://models.example/…"},
+		"query hidden":         {"https://models.example?api_key=sekret", "https://models.example/…"},
+		"fragment hidden":      {"https://models.example#access_token=abc", "https://models.example/…"},
+		"userinfo dropped":     {"https://user:pass@models.example:8443/v1", "https://models.example:8443/…"},
+		"invalid fails closed": {"https:/sekret-token/v1", "<invalid endpoint>"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, DisplayEndpoint(tc.in))
+		})
+	}
 }

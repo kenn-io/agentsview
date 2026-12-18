@@ -42,6 +42,9 @@ func TestTranscriptContains(t *testing.T) {
 	require.NoError(t, os.WriteFile(claudeFork, []byte(`{"sessionKind":"bg"}`), 0o600))
 	claudeOutput := filepath.Join(root, "claude-output.jsonl")
 	require.NoError(t, os.WriteFile(claudeOutput, []byte(`{"persistedOutputPath":"/tool-results/output"}`), 0o600))
+	// The first Claude read is 32,787 bytes; the escape spans its end.
+	escapedNeedle := filepath.Join(root, "escaped-needle.jsonl")
+	require.NoError(t, os.WriteFile(escapedNeedle, []byte(strings.Repeat("a", 32780)+`{"plan\u0043ontent":"x"}`), 0o600))
 	escaped := filepath.Join(root, "escaped.jsonl")
 	require.NoError(t, os.WriteFile(escaped, []byte(`{"parent\u0053ession":"parent"}`), 0o600))
 	codexTranscript := filepath.Join(root, ".codex", "sessions", "2026", "01", "rollout.jsonl")
@@ -63,6 +66,7 @@ func TestTranscriptContains(t *testing.T) {
 	}{
 		{"crosses read boundary", parser.AgentCodex, path, needle, true},
 		{"absent", parser.AgentCodex, path, "absent", false},
+		{"escaped needle crosses read boundary", parser.AgentClaude, escapedNeedle, "planContent", true},
 		{"fork parent", parser.AgentCodex, fork, "parent-only-marker", true},
 		{"missing", parser.AgentCodex, filepath.Join(root, "missing.jsonl"), "absent", true},
 		{"directory", parser.AgentCodex, directory, "absent", true},
@@ -151,6 +155,27 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI}, ScopedDataVersionProviders(202, 203))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI}, ScopedDataVersionProviders(205, 206))
 	assert.Empty(t, ScopedDataVersionProviders(206, 207))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravityCLI}, ScopedDataVersionProviders(211, 212))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCodex, parser.AgentAntigravityCLI}, ScopedDataVersionProviders(212, 213))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCodex, parser.AgentAntigravityCLI}, ScopedDataVersionProvidersForArchive(212, 213, false))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI}, ScopedDataVersionProvidersForArchive(212, 213, true))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravityCLI}, ScopedDataVersionProviders(213, 214))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate}, ScopedDataVersionProviders(214, 215))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate}, ScopedDataVersionProviders(216, 217))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(217, 218))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude}, ScopedDataVersionProviders(218, 219))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter}, ScopedDataVersionProviders(219, 220))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude}, ScopedDataVersionProviders(220, 221))
+	assert.Equal(t, []parser.AgentType{parser.AgentFx}, ScopedDataVersionProviders(221, 222))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, ScopedDataVersionProviders(222, 223))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude}, ScopedDataVersionProviders(223, 224))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentCrush, parser.AgentDevin, parser.AgentAntigravityCLI, parser.AgentGrok}, ScopedDataVersionProviders(224, 225))
+	assert.Equal(t, []parser.AgentType{parser.AgentGrok}, ScopedDataVersionProviders(225, 226))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex, parser.AgentGrok}, ScopedDataVersionProviders(226, 227))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter}, ScopedDataVersionProviders(227, 228))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI}, ScopedDataVersionProviders(228, 229))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent}, ScopedDataVersionProviders(229, 230))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentFx}, ScopedDataVersionProviders(220, 222))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -203,9 +228,11 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 
 func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	const legacyVersion = 204
+	// Later scoped versions reparse nothing, so no scope entry decides the result.
+	t.Cleanup(EmptyDataVersionScopesAfterForTest(legacyVersion))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "usage key compatibility")
-	insertSession(t, d, "complete", "project")
+	insertSession(t, d, "complete", "project", func(s *Session) { s.Agent = "gemini" })
 	require.NoError(t, d.SetSessionDataVersion(t.Context(), "complete", legacyVersion))
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		return writeUserVersion(t.Context(), tx, legacyVersion)
@@ -273,6 +300,8 @@ func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 func TestValidateDataVersionScopes(t *testing.T) {
 	require.NoError(t, validateDataVersionScopes(dataVersionScopes),
 		"declared parser upgrades must stay within the scoped-upgrade rules")
+	require.NoError(t, validateDataVersionScopes(dataVersionUsageOnlyProviders),
+		"declared usage-only parser upgrades must stay within the scoped-upgrade rules")
 	tests := []struct {
 		name    string
 		scopes  map[int][]parser.AgentType
@@ -573,4 +602,87 @@ func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
 	skips, err := d.LoadSkippedFiles(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int64{"path?agent=codex": 1}, skips)
+}
+
+func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+
+	rows := []struct {
+		id           string
+		agent        parser.AgentType
+		messageCount int
+		wantVersion  int
+	}{
+		{"antigravity-cli:implicit-empty", parser.AgentAntigravityCLI, 0, 211},
+		{"remote-a~antigravity-cli:implicit-empty", parser.AgentAntigravityCLI, 0, 211},
+		{"antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, 212},
+		{"remote-a~antigravity-cli:implicit-real", parser.AgentAntigravityCLI, 1, 212},
+		{"antigravity-cli:conv-1", parser.AgentAntigravityCLI, 0, 212},
+		{"codex:unrelated", parser.AgentCodex, 1, 212},
+	}
+	for _, row := range rows {
+		insertSession(t, d, row.id, "example", func(s *Session) {
+			s.Agent = string(row.agent)
+			s.MessageCount = row.messageCount
+		})
+		require.NoError(t, d.SetSessionDataVersion(ctx, row.id, 211))
+	}
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 211); err != nil {
+			return err
+		}
+		return advanceDataVersionForArchive(ctx, tx, 212, false)
+	}))
+	for _, row := range rows {
+		assert.Equal(t, row.wantVersion, d.GetSessionDataVersion(ctx, row.id), row.id)
+	}
+}
+
+func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
+	for _, usageOnly := range []bool{false, true} {
+		t.Run("usageOnly="+strconv.FormatBool(usageOnly), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			agents := []parser.AgentType{
+				parser.AgentClaude,
+				parser.AgentCodex,
+				parser.AgentAntigravityCLI,
+				parser.AgentCursor,
+			}
+			for _, agent := range agents {
+				id := string(agent)
+				insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
+				require.NoError(t, d.SetSessionDataVersion(ctx, id, 212))
+			}
+			skips := map[string]int64{
+				"path?agent=claude":          1,
+				"path?agent=codex":           1,
+				"path?agent=antigravity-cli": 1,
+				"path?agent=cursor":          1,
+			}
+			require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				if err := writeUserVersion(ctx, tx, 212); err != nil {
+					return err
+				}
+				return advanceDataVersionForArchive(ctx, tx, 213, usageOnly)
+			}))
+			gotSkips, err := d.LoadSkippedFiles(ctx)
+			require.NoError(t, err)
+			assert.NotContains(t, gotSkips, "path?agent=codex")
+			assert.NotContains(t, gotSkips, "path?agent=antigravity-cli")
+			assert.Contains(t, gotSkips, "path?agent=cursor")
+			if usageOnly {
+				assert.NotContains(t, gotSkips, "path?agent=claude")
+				assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
+			} else {
+				assert.Contains(t, gotSkips, "path?agent=claude")
+				assert.Equal(t, 213, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
+			}
+			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentCodex)))
+			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentAntigravityCLI)))
+			assert.Equal(t, 213, d.GetSessionDataVersion(ctx, string(parser.AgentCursor)))
+		})
+	}
 }

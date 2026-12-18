@@ -14,11 +14,13 @@ import (
 	"log"
 	"mime"
 	"os"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ctxio"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ToolImageStats describes inline image payloads found by the projection.
@@ -626,8 +628,18 @@ func (db *DB) ProjectToolResultImages(messages []Message) ([]Message, ToolImageS
 	return db.ProjectToolResultImagesWithPolicy(messages, db.ToolResultImages())
 }
 
-// ProjectToolResultImagesWithPolicy applies a run policy only to retained tool content.
+// ProjectToolResultImagesWithPolicy applies the image policy to retained content.
 func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy config.ToolResultImages) ([]Message, ToolImageStats) {
+	if !db.usageOnlyStorage() {
+		assetsDir := db.AssetsDir()
+		if policy == config.ToolResultImagesDrop {
+			assetsDir = ""
+		}
+		messages = PublishUserImages(messages, assetsDir)
+	}
+	if policy == config.ToolResultImagesDrop {
+		messages = stripUserMessageImages(messages)
+	}
 	if db.ArchiveContent().OmitsToolContent() {
 		if messages == nil {
 			return []Message{}, ToolImageStats{}
@@ -637,12 +649,88 @@ func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy confi
 	return projectToolResultImages(messages, policy, db.AssetsDir())
 }
 
+// PublishUserImages stores parsed prompt images before rows reference them.
+func PublishUserImages(messages []Message, assetsDir string) []Message {
+	copied := false
+	for i, msg := range messages {
+		if len(msg.Images) == 0 {
+			continue
+		}
+		if !copied {
+			messages = slices.Clone(messages)
+			copied = true
+		}
+		missing := make(map[string]bool)
+		for _, image := range msg.Images {
+			if assetsDir == "" {
+				missing[image.Reference] = true
+				continue
+			}
+			if _, _, err := assets.Put(assetsDir, image.MediaType, image.Body); err != nil {
+				msg.Content = strings.ReplaceAll(msg.Content, "![image]("+image.Reference+")", "![image](data:"+image.MediaType+";base64,"+base64.StdEncoding.EncodeToString(image.Body)+")")
+				msg.ContentLength = len(msg.Content)
+				log.Printf("could not store prompt image: %v", err)
+			}
+		}
+		if len(missing) > 0 {
+			unavailable := func(ref string) bool { return missing[ref] }
+			msg.Content = parser.DowngradeUserImageAssets(msg.Content, unavailable)
+			msg.ContentLength = len(msg.Content)
+		}
+		msg.Images = nil
+		messages[i] = msg
+	}
+	return messages
+}
+
+// stripUserMessageImages also handles inline images received without image bodies.
+func stripUserMessageImages(messages []Message) []Message {
+	var copied bool
+	for i, msg := range messages {
+		msg, changed := stripUserMessageImage(msg)
+		if !changed {
+			continue
+		}
+		if !copied {
+			messages = slices.Clone(messages)
+			copied = true
+		}
+		messages[i] = msg
+	}
+	return messages
+}
+
+func stripUserMessageImage(msg Message) (Message, bool) {
+	if msg.Role != "user" {
+		return msg, false
+	}
+	content, count := parser.StripUserImageLines(msg.Content)
+	var dialogue string
+	var dialogueCount int
+	if msg.DialogueText != nil {
+		dialogue, dialogueCount = parser.StripUserImageLines(*msg.DialogueText)
+	}
+	if count == 0 && dialogueCount == 0 {
+		return msg, false
+	}
+	msg.Content = content
+	msg.ContentLength = len(content)
+	if dialogueCount > 0 {
+		msg.DialogueText = &dialogue
+	}
+	return msg, true
+}
+
 // ProjectToolResultImagesForComparison applies the policy without publishing
 // assets. Content-addressed references still match stored offload rows, so
 // report-only parse-diff runs can compare normalized content without writes.
 func (db *DB) ProjectToolResultImagesForComparison(
 	messages []Message, policy config.ToolResultImages,
 ) ([]Message, ToolImageStats) {
+	if policy == config.ToolResultImagesDrop {
+		messages = PublishUserImages(messages, "")
+		messages = stripUserMessageImages(messages)
+	}
 	if db.ArchiveContent().OmitsToolContent() {
 		if messages == nil {
 			return []Message{}, ToolImageStats{}

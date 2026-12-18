@@ -48,12 +48,39 @@ var errWorkerSpawn = errors.New("sync worker spawn failed")
 // errWorkerSpawn: fall back to the in-process pass or retry later.
 var errWorkerHandoff = errors.New("sync worker handoff failed")
 
+type workerReportedError struct{ detail string }
+
+func (err *workerReportedError) Error() string { return err.detail }
+
 // workerNeverRan reports whether err marks a pass in which no worker process
 // ran: a spawn failure or a pre-launch handoff failure. Daemon call sites gate
 // their in-process fallback on it; a worker that ran and failed is surfaced
 // as-is rather than re-run.
 func workerNeverRan(err error) bool {
 	return errors.Is(err, errWorkerSpawn) || errors.Is(err, errWorkerHandoff)
+}
+
+func workerRetryableResult(result workerResult, err error) bool {
+	// A joined handoff or cache error makes the result untrustworthy.
+	if _, reported := err.(*workerReportedError); err != nil && !reported { //nolint:errorlint // A joined error must remain untrusted.
+		return false
+	}
+	return result.DiscoveryComplete && (result.Status == "ok" || result.Status == "failed") &&
+		(result.Failed == 0 || result.OnlyFileFailures) &&
+		(err == nil || result.Failed > 0 || result.Deferred > 0)
+}
+
+func queueWorkerRetries(ctx context.Context, engine *sync.Engine, database *db.DB, result workerResult, stats *sync.SyncStats, err error, completeUpgrade bool) bool {
+	if !workerRetryableResult(result, err) || !engine.QueueWorkerRetries(stats, result.OnlyFileFailures) {
+		return false
+	}
+	if completeUpgrade && (result.Deferred > 0 || result.OnlyFileFailures) {
+		if upgradeErr := database.CompleteScopedUpgrade(ctx); upgradeErr != nil {
+			log.Printf("persist scoped upgrade completion: %v", upgradeErr)
+			return false
+		}
+	}
+	return true
 }
 
 // launchSyncWorker is the worker-launch seam. Production self-execs the binary;
@@ -171,7 +198,7 @@ func runWorkerSyncPass(
 ) (stats sync.SyncStats, ran bool, err error) {
 	return runWorkerSyncPassExclusive(
 		ctx, recoveryCtx, cfg, engine, database, lock, skipIfReconciled,
-		onLine, engine.RunExclusive,
+		onLine, engine.RunExclusive, nil,
 	)
 }
 
@@ -189,7 +216,7 @@ func runForegroundWorkerSyncPass(
 ) (stats sync.SyncStats, ran bool, err error) {
 	return runWorkerSyncPassExclusive(
 		ctx, recoveryCtx, cfg, engine, database, lock, false, onLine,
-		engine.TryRunExclusive,
+		engine.TryRunExclusive, nil,
 	)
 }
 
@@ -203,6 +230,7 @@ func runWorkerSyncPassExclusive(
 	skipIfReconciled bool,
 	onLine func(workerLine),
 	runExclusive func(func() error) error,
+	afterSync func() error,
 ) (stats sync.SyncStats, ran bool, err error) {
 	recorded := false
 	err = runExclusive(func() error {
@@ -214,7 +242,9 @@ func runWorkerSyncPassExclusive(
 			Detail: "Starting sync worker",
 		})
 		defer engine.FinishProgress()
+		streamedSessions := false
 		relayLine := func(line workerLine) {
+			streamedSessions = streamedSessions || line.SessionsChanged
 			if line.Progress != nil {
 				engine.UpdateProgress(*line.Progress)
 			}
@@ -230,7 +260,19 @@ func runWorkerSyncPassExclusive(
 		}
 		ran = true
 		stats = statsFromWorkerResult(result)
-		engine.RecordStartupReconciledExclusive(stats, workerErr)
+		recordErr := workerErr
+		if queueWorkerRetries(ctx, engine, database, result, &stats, workerErr, true) {
+			recordErr = nil
+		}
+		if afterSync != nil {
+			auditErr := afterSync()
+			recordErr = errors.Join(recordErr, auditErr)
+			workerErr = errors.Join(workerErr, auditErr)
+		}
+		if workerResultHasSessionChanges(result) && !streamedSessions {
+			engine.NotifySessionsChanged()
+		}
+		engine.RecordStartupReconciledExclusive(stats, recordErr)
 		recorded = true
 		return workerErr
 	})
@@ -280,7 +322,7 @@ func workerWritePassLocked(
 		)
 	}
 
-	request := syncWorkerRequest{Mode: mode, LinksPending: engine.PendingSubagentLinksExclusive()}
+	request := syncWorkerRequest{Mode: mode, Startup: mode == "sync" && !engine.StartupReconciled(), LinksPending: engine.PendingSubagentLinksExclusive()}
 	result, workerErr := launchSyncWorker(ctx, cfg, request, func(line workerLine) {
 		if line.SessionsChanged {
 			engine.NotifySessionsChanged()
@@ -414,6 +456,11 @@ func launchSyncWorkerProcess(
 	// the worker marker and the resolved data dir. syncWorkerChildArgs forwards
 	// the parent's serve config flags so CLI overrides also reach the child.
 	cmd.Env = append(os.Environ(), syncWorkerChildEnvVar+"=1")
+	privacy, err := json.Marshal(syncWorkerPrivacy{cfg.ArchiveContent, cfg.SyncIncludeCwdPrefixes, cfg.ResultContentBlockedCategories, cfg.ToolResultImages})
+	if err != nil {
+		return workerResult{}, fmt.Errorf("%w: encoding running privacy policy: %w", errWorkerSpawn, err)
+	}
+	cmd.Env = append(cmd.Env, syncWorkerPrivacyEnvVar+"="+string(privacy))
 	if cfg.DataDir != "" {
 		cmd.Env = append(cmd.Env, "AGENTSVIEW_DATA_DIR="+cfg.DataDir)
 	}
@@ -437,7 +484,7 @@ func launchSyncWorkerProcess(
 		return result, fmt.Errorf("%s worker: %w", mode, parseErr)
 	}
 	if result.Status != "ok" || !result.DiscoveryComplete {
-		return result, fmt.Errorf("%s worker pass reported %s", mode, workerResultDetail(result))
+		return result, &workerReportedError{detail: fmt.Sprintf("%s worker pass reported %s", mode, workerResultDetail(result))}
 	}
 	if waitErr != nil {
 		return result, fmt.Errorf("%s worker process: %w", mode, waitErr)
@@ -533,6 +580,9 @@ func readWorkerResult(
 // normalizes every value to an unambiguous --name=value form.
 func syncWorkerChildArgs(parentArgs []string, request syncWorkerRequest) []string {
 	args := []string{"sync-worker", "--mode", request.Mode}
+	if request.Startup {
+		args = append(args, "--startup")
+	}
 	if request.LinksPending {
 		args = append(args, "--links-pending")
 	}

@@ -1,7 +1,7 @@
 <!-- ABOUTME: Renders a collapsible tool call block with metadata tags and content. -->
 <!-- ABOUTME: Supports Task tool calls with inline subagent conversation expansion. -->
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import type { DbToolCall as ToolCall } from "../../api/generated/index.js";
   import DocbankMatches from "./DocbankMatches.svelte";
   import SubagentInline from "./SubagentInline.svelte";
@@ -21,6 +21,7 @@
   import { CopyButton, overlayScrollbars, SegmentedControl, type SegmentedControlOption } from "@kenn-io/kit-ui";
   import { loadAssetImages, renderMarkdown } from "../../utils/markdown.js";
   import {
+    codeModePrinted,
     displayFormattedToolResult,
     displayToolResult,
     displayToolResultPreview,
@@ -41,11 +42,14 @@
     isRunning?: boolean;
     /** Flatten outer spacing when inside a parallel group. */
     inGroup?: boolean;
+    /** Extra controls at the end of the header row, before the input copy
+     *  button; the tool group puts its message link here. */
+    headerActions?: Snippet;
   }
 
   let { sessionId = "", ordinal = 0, content, label, toolCall, searchScope, durationLabel,
     isSlow = false, isRunning = false,
-    inGroup = false }: Props = $props();
+    inGroup = false, headerActions }: Props = $props();
   let userCollapsed = $state(true);
   let userOutputCollapsed = $state(true);
   let userHistoryCollapsed = $state(true);
@@ -70,7 +74,7 @@
   let metaKeys = $derived((metaTags ?? []).map((_, index) => toolSearchKey(searchScope, "tool-meta", index)));
   // Empty timing marks only carry timestamps; keep each event's raw index so search keys still match.
   let resultEvents = $derived((toolCall?.result_events ?? [])
-    .map((event, rawIndex) => ({ ...event, content: displayToolResult(event.content), rawIndex }))
+    .map((event, rawIndex) => ({ ...event, content: shownResult(event.content), rawIndex }))
     .filter((event) => !(event.source === "tool_execution" && event.content === "" && event.status !== "errored")));
   let historyKeys = $derived(resultEvents.map((event) => toolSearchKey(searchScope, "tool-history", event.rawIndex)));
   let currentInput = $derived(inSessionSearch.isCurrentBlock(inputKey));
@@ -92,9 +96,19 @@
       : currentInput || userContentFullyExpanded,
   );
 
-  let outputContent = $derived(displayToolResult(toolCall?.result_content ?? ""));
+  // A code-mode script's result reads as the text it printed; find shows the
+  // stored blocks it indexed.
+  function printedText(content: string): string | null {
+    const codeMode = toolCall?.tool_name === "exec" || toolCall?.tool_name === "wait";
+    return codeMode && !sourceTextForSearch ? codeModePrinted(content) : null;
+  }
+  function shownResult(content: string): string {
+    return printedText(content) ?? displayToolResult(content);
+  }
+  let outputContent = $derived(shownResult(toolCall?.result_content ?? ""));
   let formattedOutputContent = $derived(
-    displayFormattedToolResult(toolCall?.result_content ?? ""),
+    printedText(toolCall?.result_content ?? "")
+      ?? displayFormattedToolResult(toolCall?.result_content ?? ""),
   );
 
   let imageSources = $derived(toolResultImageSources(toolCall?.result_content ?? ""));
@@ -102,8 +116,11 @@
   // the block is collapsed; other tools show their images when expanded.
   let showImages = $derived(imageSources.length > 0
     && (!collapsed || toolCall?.tool_name === "image_generation"));
+  function previewResult(content: string): string {
+    return printedText(content) ?? displayToolResultPreview(content);
+  }
   let outputPreviewLine = $derived.by(() => {
-    const rc = displayToolResultPreview(toolCall?.result_content ?? "");
+    const rc = previewResult(toolCall?.result_content ?? "");
     if (!rc) return "";
     const nl = rc.indexOf("\n");
     return (nl === -1 ? rc : rc.slice(0, nl)).slice(0, 100);
@@ -112,7 +129,7 @@
     const last = resultEvents[resultEvents.length - 1];
     if (!last) return "";
     const stored = toolCall?.result_events?.[last.rawIndex]?.content ?? "";
-    return `${last.status}: ${displayToolResultPreview(stored).split("\n")[0]}`.slice(0, 100);
+    return `${last.status}: ${previewResult(stored).split("\n")[0]}`.slice(0, 100);
   });
   let inputParams = $derived(parseToolInput(toolCall?.input_json).params);
   let imageAlt = $derived.by(() => {
@@ -141,15 +158,19 @@
   let inputCopyPayload = $derived(inputParams && toolCall
     ? toolCopyText(toolCall.tool_name, toolCall.category, inputParams) : null);
   let inputCopySource = $derived(taskPrompt ?? inputCopyPayload ?? resolvedInput.text);
+  // A code-mode script's commands stand in for it, except during find.
+  let scriptCommands = $derived(!sourceTextForSearch && toolCall?.commands?.length
+    ? toolCall.commands.join("\n") : null);
   // A Bash body built from input_json is the command alone; show it as code.
-  let isCommand = $derived(fallbackContent !== null && inputParams !== null && !!toolCall
-    && ["Bash", "run_command"].includes(toolCall.category || toolCall.tool_name)
-    && bashCommandText(inputParams) !== null);
+  let isCommand = $derived(scriptCommands !== null
+    || (fallbackContent !== null && inputParams !== null && !!toolCall
+      && ["Bash", "run_command"].includes(toolCall.category || toolCall.tool_name)
+      && bashCommandText(inputParams) !== null));
   let commandHtml = $state<string | null>(null);
   let subagentSessionId = $derived(isTask ? toolCall?.subagent_session_id ?? null : null);
   const CONTENT_PREVIEW_LINES = 20;
   let displayContent = $derived.by(() => {
-    const raw = resolvedInput.text;
+    const raw = scriptCommands ?? resolvedInput.text;
     if (!raw) return { text: "", isLong: false };
     const lines = raw.split("\n");
     const isLong = lines.length > CONTENT_PREVIEW_LINES;
@@ -227,6 +248,7 @@
       {:else if collapsed && legacyPreview}<span class="tool-preview">{legacyPreview}</span>{/if}
       {#if durationLabel}<span class="tool-duration" class:slow={isSlow} class:running={isRunning}>{durationLabel}</span>{/if}
     </button>
+    {@render headerActions?.()}
     {#if inputCopySource}
       <CopyButton class="tool-copy input-copy" revealOnHover copied={inputCopied}
         ariaLabel={m.tool_block_copy_input()} copiedAriaLabel={m.tool_block_copied_input()}

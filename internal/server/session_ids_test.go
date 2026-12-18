@@ -78,3 +78,28 @@ func TestListSessionsIDsHTTP(t *testing.T) {
 		assert.Equal(t, `openclaw:main:part,"quoted"`, page.Sessions[0].ID)
 	})
 }
+
+func TestSessionsModelFilterOnListNotSidebarIndex(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "used", "proj", 4)
+	te.seedSession(t, "other", "proj", 4)
+	te.seedMessages(t, "used", 2, func(i int, m *db.Message) {
+		if m.Role == "assistant" {
+			m.Model = "gpt-6.1-sol"
+		}
+	})
+
+	w := te.get(t, "/api/v1/sessions?model=gpt-6.1-sol")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var page db.SessionPage
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "used", page.Sessions[0].ID)
+
+	w = te.get(t, "/api/v1/sessions/sidebar-index?model=gpt-6.1-sol")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var index db.SidebarSessionIndex
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &index))
+	assert.Equal(t, 2, index.Total)
+	assert.ElementsMatch(t, []string{"used", "other"}, sidebarIndexRowIDs(index.Sessions))
+}

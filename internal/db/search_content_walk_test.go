@@ -1,25 +1,34 @@
 package db
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.kenn.io/docbank/document/ocr"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // Substring, word, and regex search read sessions in batches, newest first.
-// Each session here claims 20,000 messages, so the walk reads session a
-// alone, then b and c, then d and e. Sessions a and b end at the same time,
-// so the first batch boundary falls between rows whose recency ties. Session
-// a holds exactly the first page's two matches, so the walk must read past it
+// With the first batch budget set to 16,384 and each session claiming 20,000
+// messages, the walk reads a alone, then b and c, then d and e. Sessions a and
+// b end at the same time, so the first batch boundary falls between rows whose
+// recency ties. Session a holds exactly the first page's two matches, so the walk must read past it
 // to find the row that shows another page follows. Paging two rows at a time
 // stops some walks early and runs others to the end, and every page must
 // continue the order of the one before.
 func TestSearchContentWalksSessionBatchesInOrder(t *testing.T) {
+	oldBatch, oldPage := substringWalkFirstBatch, contentSessionPage
+	substringWalkFirstBatch, contentSessionPage = 16384, 1
+	t.Cleanup(func() { substringWalkFirstBatch, contentSessionPage = oldBatch, oldPage })
 	d := testDB(t)
 	ctx := t.Context()
 	seed := func(id, endedAt string, msgs []Message) {
@@ -224,4 +233,374 @@ func TestSubstringBatchRowsSkipsSentinelBody(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rows)
 	assert.Equal(t, 5, total)
+}
+
+func TestContentSessionsLazyOrderAndSnapshot(t *testing.T) {
+	oldPage := contentSessionPage
+	t.Cleanup(func() { contentSessionPage = oldPage })
+	for _, narrow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("narrow=%t", narrow), func(t *testing.T) {
+			d := testDB(t)
+			seedRecencyOrderSessions(t, d)
+			if narrow {
+				narrowSearchRecencyIndex(t, d)
+				snapshot, err := d.BeginMessageSnapshot(t.Context())
+				require.NoError(t, err)
+				defer snapshot.Close()
+				sessions, err := newContentSessions(t.Context(), snapshot.tx, ContentSearchFilter{IncludeOneShot: true})
+				require.NoError(t, err)
+				assert.True(t, sessions.done)
+				return
+			}
+			for _, page := range []int{1, 2, 3} {
+				contentSessionPage = page
+				for _, f := range []ContentSearchFilter{
+					{IncludeOneShot: true},
+					{Project: "p", Agent: "claude", ExcludeSessionIDs: []string{"tie-a"}, IncludeOneShot: true},
+					{Project: "missing", IncludeOneShot: true},
+				} {
+					want := listScopeIDs(t, d, f)
+					snapshot, err := d.BeginMessageSnapshot(t.Context())
+					require.NoError(t, err)
+					sessions, err := newContentSessions(t.Context(), snapshot.tx, f)
+					require.NoError(t, err)
+					got := make([]string, 0)
+					for i := 0; ; i++ {
+						item, ok, err := sessions.at(t.Context(), i)
+						require.NoError(t, err)
+						if !ok {
+							break
+						}
+						got = append(got, item.id)
+					}
+					assert.Equal(t, want, got)
+					require.NoError(t, snapshot.Close())
+				}
+			}
+		})
+	}
+	t.Run("snapshot", func(t *testing.T) {
+		contentSessionPage = 1
+		d := testDB(t)
+		seedRecencyOrderSessions(t, d)
+		snapshot, err := d.BeginMessageSnapshot(t.Context())
+		require.NoError(t, err)
+		defer snapshot.Close()
+		sessions, err := newContentSessions(t.Context(), snapshot.tx, ContentSearchFilter{IncludeOneShot: true})
+		require.NoError(t, err)
+		_, ok, err := sessions.at(t.Context(), 0)
+		require.NoError(t, err)
+		require.True(t, ok)
+		day := "2024-03-01T10:00:00Z"
+		require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "new", Project: "p", Agent: "claude", StartedAt: &day, MessageCount: 2, UserMessageCount: 2}))
+		for i := 0; ; i++ {
+			_, ok, err := sessions.at(t.Context(), i)
+			require.NoError(t, err)
+			if !ok {
+				break
+			}
+		}
+		assert.Len(t, sessions.items, 6)
+	})
+}
+
+func TestContentSessionsStopsEarly(t *testing.T) {
+	oldPage, oldBatch := contentSessionPage, substringWalkFirstBatch
+	contentSessionPage, substringWalkFirstBatch = 2, 1
+	t.Cleanup(func() { contentSessionPage, substringWalkFirstBatch = oldPage, oldBatch })
+	d := testDB(t)
+	for i := range 10 {
+		seedSearchSession(t, d, fmt.Sprintf("s%02d", i), "p", [][2]string{{"user", "needle first"}, {"user", "needle second"}})
+	}
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count = 2`)
+	require.NoError(t, err)
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	f := ContentSearchFilter{Pattern: "needle", Sources: []string{"messages"}, IncludeOneShot: true}
+	sessions, err := newContentSessions(ctx, snapshot.tx, f)
+	require.NoError(t, err)
+	rows, _, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: sessions}, 1)
+	require.NoError(t, err)
+	require.NotEmpty(t, rows)
+	assert.LessOrEqual(t, len(sessions.items), 2)
+	total, exact, err := sessions.messagesAtLeast(ctx, 1)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, total, int64(1))
+	assert.False(t, exact)
+	assert.LessOrEqual(t, len(sessions.items), 2)
+	total, exact, err = sessions.messagesAtLeast(ctx, 1000)
+	require.NoError(t, err)
+	assert.True(t, exact)
+	assert.Equal(t, int64(20), total)
+}
+
+func TestSubstringSessionNarrowerBranches(t *testing.T) {
+	materialized := substringFilter{sessions: "SELECT session_id FROM messages"}
+	for _, tc := range []struct {
+		name string
+		f    ContentSearchFilter
+		c    substringCandidateFilters
+		want bool
+	}{
+		{"empty", ContentSearchFilter{Sources: []string{"messages"}}, substringCandidateFilters{message: substringFilter{empty: true}}, true},
+		{"materialized", ContentSearchFilter{Sources: []string{"messages"}}, substringCandidateFilters{message: materialized}, true},
+		{"scan", ContentSearchFilter{Sources: []string{"messages"}}, substringCandidateFilters{}, false},
+		{"live match", ContentSearchFilter{Sources: []string{"messages"}}, substringCandidateFilters{message: substringFilter{sql: " AND +m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)", args: []any{"needle"}}}, false},
+		{"missing tool index", ContentSearchFilter{Sources: []string{"messages", "tool_input"}}, substringCandidateFilters{message: materialized}, false},
+		{"too many rows", ContentSearchFilter{Sources: []string{"messages"}}, substringCandidateFilters{message: substringFilter{sessions: "SELECT session_id FROM messages", rows: substringMaterializeLimit + 1}}, false},
+		{"combined rows", ContentSearchFilter{Sources: []string{"messages", "thinking"}}, substringCandidateFilters{message: substringFilter{sessions: "SELECT session_id FROM messages", rows: substringMaterializeLimit}, thinking: substringFilter{sessions: "SELECT session_id FROM messages", rows: 1}}, false},
+		{"failed events only", ContentSearchFilter{Sources: []string{"tool_result"}, FailedOnly: true}, substringCandidateFilters{toolEvent: materialized}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.c.sessionNarrower(tc.f, []string{"needle"}, nil) != nil)
+		})
+	}
+}
+
+func TestSearchContentNarrowsOldSessions(t *testing.T) {
+	oldBatch, oldNarrow := substringWalkFirstBatch, substringWalkNarrowBatches
+	substringWalkFirstBatch, substringWalkNarrowBatches = 1, 2
+	t.Cleanup(func() { substringWalkFirstBatch, substringWalkNarrowBatches = oldBatch, oldNarrow })
+	d := testDB(t)
+	ctx := t.Context()
+	images := `[{"type":"input_image","image_url":"data:image/png;base64,AwQF"}]`
+	for i := range 12 {
+		id := fmt.Sprintf("s%03d", i)
+		ended := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)
+		insertSession(t, d, id, "demo", func(s *Session) { s.StartedAt = &ended; s.EndedAt = &ended })
+		msg := Message{SessionID: id, Role: "assistant", Content: "ordinary", ToolCalls: []ToolCall{{ToolName: "tool", ToolUseID: id, InputJSON: "ordinary", ResultContent: "ordinary"}}}
+		switch i {
+		case 6:
+			msg.Content = "needle message"
+		case 7:
+			msg.ThinkingText = "needle thinking"
+		case 8:
+			msg.ToolCalls[0].InputJSON = "needle input"
+		case 9:
+			msg.ToolCalls[0].ResultContent = "needle result"
+		case 10:
+			msg.ToolCalls[0].ResultEvents = []ToolResultEvent{{ToolUseID: id, Source: "tool", Status: "completed", Content: "needle event"}}
+		case 11:
+			msg.ToolCalls[0].ResultContent = images
+		}
+		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{msg}))
+	}
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+		SELECT id,0,id || '-other','tool','completed','ordinary',8,0 FROM sessions`)
+	require.NoError(t, err)
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	identity, err := ocr.NewIdentity("test", "model", "revision")
+	require.NoError(t, err)
+	require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(images)[0].SHA256, identity, "needle image", false))
+	_, err = d.getWriter().ExecContext(ctx, `
+		INSERT INTO image_text_cache(image_hash,processor,provider,model,revision,text,succeeded)
+		VALUES ('unrelated','processor','provider','model','revision','ordinary image',1);
+		INSERT INTO image_text_occurrences(session_id,image_index,image_hash)
+		VALUES ('s004',0,'missing'), ('s005',0,'unrelated')`)
+	require.NoError(t, err)
+
+	f := ContentSearchFilter{Pattern: "needle", Sources: []string{"messages", "thinking", "tool_input", "tool_result"}, IncludeOneShot: true, IncludeAutomated: true}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{"needle"}, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
+	require.NoError(t, err)
+	require.NotNil(t, candidates.narrow)
+	visitedIDs := []string{"s006", "s007", "s008", "s009", "s010"}
+	kept, narrowed, err := candidates.narrow(ctx, snapshot.tx, visitedIDs)
+	require.NoError(t, err)
+	require.True(t, narrowed)
+	require.Len(t, kept, 1)
+	assert.Equal(t, "s011", kept[0].id)
+	for _, tc := range []struct {
+		literals []string
+		want     bool
+	}{
+		{[]string{"NEEDLE", "image"}, true},
+		{[]string{"needle", "missing"}, false},
+		{[]string{strings.Repeat("x", 50001)}, false},
+	} {
+		narrow := candidates.sessionNarrower(f, tc.literals, d.readAhead)
+		kept, narrowed, err := narrow(ctx, snapshot.tx, visitedIDs)
+		require.NoError(t, err)
+		require.True(t, narrowed)
+		assert.Equal(t, tc.want, len(kept) == 1)
+	}
+	var visited int
+	err = walkContentSessions(ctx, snapshot.tx, candidates, func(_ string, args []any) (bool, error) {
+		var ids []string
+		require.NoError(t, json.Unmarshal([]byte(args[0].(string)), &ids))
+		visited += len(ids)
+		return false, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, (1<<substringWalkNarrowBatches)-1+6, visited)
+	wantErr := errors.New("narrow failed")
+	errorCandidates := substringCandidateFilters{
+		sessions: &contentSessions{items: []contentSession{{id: "a"}, {id: "b"}, {id: "c"}, {id: "d"}}, done: true},
+		narrow:   func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) { return nil, false, wantErr },
+	}
+	err = walkContentSessions(ctx, nil, errorCandidates, func(string, []any) (bool, error) { return false, nil })
+	require.ErrorIs(t, err, wantErr)
+	require.NoError(t, snapshot.Close())
+
+	type pageCase struct {
+		mode   string
+		cursor int
+	}
+	var cases []pageCase
+	var indexed []ContentSearchPage
+	for _, mode := range []string{"substring", "regex"} {
+		for _, cursor := range []int{0, 2, 4} {
+			cases = append(cases, pageCase{mode, cursor})
+			page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: "needle", Mode: mode, Limit: 2, Cursor: cursor, IncludeOneShot: true, IncludeAutomated: true})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 2)
+			indexed = append(indexed, page)
+		}
+	}
+	require.NoError(t, d.DropFTS(ctx))
+	for i, tc := range cases {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: "needle", Mode: tc.mode, Limit: 2, Cursor: tc.cursor, IncludeOneShot: true, IncludeAutomated: true})
+		require.NoError(t, err)
+		assert.Equal(t, indexed[i], page, "%+v", tc)
+	}
+}
+
+func TestRegexSearchCapsNarrowingLiterals(t *testing.T) {
+	oldBatch, oldNarrow := substringWalkFirstBatch, substringWalkNarrowBatches
+	substringWalkFirstBatch, substringWalkNarrowBatches = 1, 1
+	t.Cleanup(func() { substringWalkFirstBatch, substringWalkNarrowBatches = oldBatch, oldNarrow })
+	d := testDB(t)
+	ctx := t.Context()
+	var pattern, body strings.Builder
+	for i := range 240 {
+		word := fmt.Sprintf("word%04d ", i)
+		pattern.WriteString(`\b` + word)
+		body.WriteString(word)
+	}
+	images := `[{"type":"input_image","image_url":"data:image/png;base64,AwQF"}]`
+	for i := range 3 {
+		id := fmt.Sprintf("s%d", i)
+		ended := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)
+		insertSession(t, d, id, "proj", func(s *Session) { s.StartedAt = &ended; s.EndedAt = &ended })
+		content := "ordinary"
+		if i == 2 {
+			content = images
+		}
+		msg := Message{SessionID: id, Role: "assistant", Content: "ordinary", ToolCalls: []ToolCall{{ToolName: "tool", ToolUseID: id, ResultContent: content}}}
+		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{msg}))
+	}
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	identity, err := ocr.NewIdentity("test", "model", "revision")
+	require.NoError(t, err)
+	require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(images)[0].SHA256, identity, body.String(), false))
+	var schemaCount int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&schemaCount))
+	forceReaderLimit(t, d, sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 200)
+	page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: pattern.String(), Mode: "regex", Limit: 10, Sources: []string{"tool_result"}, IncludeOneShot: true, IncludeAutomated: true})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Equal(t, "s2", page.Matches[0].SessionID)
+}
+
+func TestNarrowSessionScopeAndOrder(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for _, tc := range []struct{ id, project, ended string }{
+		{"a", "wanted", "2026-01-02T00:00:00Z"},
+		{"b", "wanted", "2026-01-02T00:00:00Z"},
+		{"c", "wanted", ""},
+		{"d", "other", "2026-01-03T00:00:00Z"},
+	} {
+		insertSession(t, d, tc.id, tc.project, func(s *Session) {
+			if tc.ended != "" {
+				s.StartedAt = &tc.ended
+				s.EndedAt = &tc.ended
+			}
+		})
+		require.NoError(t, d.ReplaceSessionMessages(ctx, tc.id, []Message{{SessionID: tc.id, Role: "user", Content: "needle"}}))
+	}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	f := ContentSearchFilter{Project: "wanted", Sources: []string{"messages"}, IncludeOneShot: true, IncludeAutomated: true}
+	sessions, err := newContentSessions(ctx, snapshot.tx, f)
+	require.NoError(t, err)
+	c := substringCandidateFilters{sessions: sessions, message: substringFilter{sessions: "SELECT session_id FROM messages"}}
+	narrow := c.sessionNarrower(f, nil, nil)
+	got, narrowed, err := narrow(ctx, snapshot.tx, []string{"a"})
+	require.True(t, narrowed)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, "b", got[0].id)
+	assert.Equal(t, "c", got[1].id)
+	got, narrowed, err = narrow(ctx, snapshot.tx, []string{"a", "b", "c", "d"})
+	require.True(t, narrowed)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	f.SessionID = "b"
+	c.sessions, err = newContentSessions(ctx, snapshot.tx, f)
+	require.NoError(t, err)
+	assert.True(t, c.sessions.done)
+	got, narrowed, err = c.sessionNarrower(f, nil, nil)(ctx, snapshot.tx, nil)
+	require.True(t, narrowed)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "b", got[0].id)
+}
+
+func TestImageNarrowingScopeAndLimit(t *testing.T) {
+	oldBatch, oldNarrow, oldLimit := substringWalkFirstBatch, substringWalkNarrowBatches, substringMaterializeLimit
+	substringWalkFirstBatch, substringWalkNarrowBatches, substringMaterializeLimit = 1, 1, 3
+	t.Cleanup(func() {
+		substringWalkFirstBatch, substringWalkNarrowBatches, substringMaterializeLimit = oldBatch, oldNarrow, oldLimit
+	})
+	d := testDB(t)
+	ctx := t.Context()
+	images := `[{"type":"input_image","image_url":"data:image/png;base64,AwQF"}]`
+	for i := range 7 {
+		id := fmt.Sprintf("s%d", i)
+		project := "wanted"
+		if i >= 4 {
+			project = "other"
+		}
+		ended := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)
+		insertSession(t, d, id, project, func(s *Session) { s.StartedAt = &ended; s.EndedAt = &ended })
+		msg := Message{SessionID: id, Role: "assistant", Content: "ordinary", ToolCalls: []ToolCall{{ToolName: "tool", ToolUseID: id, ResultContent: images}}}
+		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{msg}))
+	}
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	identity, err := ocr.NewIdentity("test", "model", "revision")
+	require.NoError(t, err)
+	require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(images)[0].SHA256, identity, "needle image", false))
+
+	f := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, IncludeOneShot: true, IncludeAutomated: true, Limit: 20}
+	page, err := d.SearchContent(ctx, f)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 7)
+	for i, match := range page.Matches {
+		assert.Equal(t, fmt.Sprintf("s%d", i), match.SessionID)
+	}
+
+	f.Project = "wanted"
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{"needle"}, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
+	require.NoError(t, err)
+	require.NotNil(t, candidates.narrow)
+	// Four in-scope images exceed the limit, regardless of unrelated images.
+	_, narrowed, err := candidates.narrow(ctx, snapshot.tx, nil)
+	require.NoError(t, err)
+	assert.False(t, narrowed)
+	substringMaterializeLimit = 4
+	kept, narrowed, err := candidates.narrow(ctx, snapshot.tx, nil)
+	require.NoError(t, err)
+	require.True(t, narrowed)
+	require.Len(t, kept, 4)
+	for i, session := range kept {
+		assert.Equal(t, fmt.Sprintf("s%d", i), session.id)
+	}
 }

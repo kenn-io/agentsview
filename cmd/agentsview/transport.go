@@ -622,7 +622,8 @@ func newService(ctx context.Context,
 		// is handled via the HTTP daemon when one is running.
 		return service.NewDirectBackend(
 			d, nil, service.WithModelGroups(service.NewModelGroups(cfg.ModelAliases)),
-			service.WithConfiguredDocbank(cfg),
+			service.WithConfiguredDocbank(cfg), service.WithT3Code(cfg.T3StateDB),
+			service.WithLocalMachine(cfg.LocalSessionMachine()),
 		), cleanup, nil
 	}
 }
@@ -656,7 +657,7 @@ func appendDaemonCompatibilityHint(tr transport, err error) error {
 // --semantic|--hybrid` and `mcp --pg` get the same semantic search
 // the SQLite direct path wires via installDirectVectorSearcher.
 func newPGReadService(
-	ctx context.Context, cfg config.Config, pgCfg config.PGConfig,
+	ctx context.Context, cfg config.Config, pgCfg config.PGConfig, keepWarm bool,
 ) (service.SessionService, func(), error) {
 	store, cleanup, err := openPGReadStore(ctx, cfg, pgCfg)
 	if err != nil {
@@ -670,7 +671,14 @@ func newPGReadService(
 			priced.SetCustomPricing(cfg.CustomModelPricing)
 		}
 	}
-	wireReplicaReadVectorSearchFn(ctx, cfg, pgReplica{}, store)
+	var warmer *queryWarmer
+	if keepWarm {
+		warmCtx, cancel := context.WithCancel(ctx)
+		warmer = newQueryWarmer(warmCtx)
+		closeStore := cleanup
+		cleanup = func() { cancel(); warmer.wait(); closeStore() }
+	}
+	wireReplicaReadVectorSearchFn(ctx, cfg, pgReplica{}, store, warmer)
 	return service.NewReadOnlyBackend(
 		store, service.WithModelGroups(service.NewModelGroups(cfg.ModelAliases)),
 		service.WithConfiguredDocbank(cfg),

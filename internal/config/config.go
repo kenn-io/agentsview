@@ -273,7 +273,9 @@ type VectorEmbeddingsServerConfig struct {
 	// [vector] section loads. It is the alternative to APIKeyEnv.
 	APIKeyFile string `toml:"api_key_file" json:"api_key_file,omitempty"`
 	// BatchSize is the number of inputs sent per HTTP call. Default 32, or 8
-	// for a built-in server (no endpoint).
+	// for a built-in server (no endpoint). Builds against a loopback Ollama
+	// endpoint (port 11434) with neither this nor Concurrency set use 8
+	// (see FillShape).
 	BatchSize int `toml:"batch_size" json:"batch_size"`
 	// MaxBatchTokens is the provider's maximum total input tokens per HTTP
 	// call. When set with ModelContextTokens, builds reduce BatchSize so the
@@ -283,7 +285,9 @@ type VectorEmbeddingsServerConfig struct {
 	// build against this server. Sequential requests leave a build
 	// round-trip-bound against remote endpoints, so the default is 4;
 	// servers that process one request at a time simply queue the extras.
-	// A built-in server runs on the CPU, so its default is 1.
+	// A built-in server runs on the CPU, so its default is 1, as is a build
+	// against a loopback Ollama endpoint with neither value set (see
+	// FillShape).
 	Concurrency int `toml:"concurrency" json:"concurrency"`
 	// Timeout is a parseable duration string applied to each HTTP
 	// call. Default "30s", or "5m" for a built-in server (no endpoint).
@@ -299,11 +303,29 @@ type VectorEmbeddingsServerConfig struct {
 	// or AGENTSVIEW_EMBEDDINGS_API_KEY_FILE for the deployment server; it
 	// takes precedence over APIKeyEnv.
 	apiKey string
+
+	// cpuFill marks a config-file server on a loopback host at Ollama's port
+	// whose file sets neither batch_size, concurrency, nor
+	// ollama_cpu_fallback.
+	cpuFill bool
+}
+
+// FillShape returns the batch size and concurrency a build uses against this
+// server. A loopback Ollama endpoint with neither value written works one
+// request at a time on the CPU, so it gets the built-in server's 8 and 1;
+// every other server gets BatchSize and Concurrency.
+func (s VectorEmbeddingsServerConfig) FillShape() (batchSize, concurrency int) {
+	if s.cpuFill {
+		return defaultBuiltinEmbeddingsBatchSize, defaultBuiltinEmbeddingsConcurrency
+	}
+	return s.BatchSize, s.Concurrency
 }
 
 const (
+	defaultModel            = embedlocal.Granite30MModel
 	defaultNomicModel       = "nomic-embed-text"
 	nomicMaxInputChars      = 4000
+	graniteMaxInputChars    = 1500
 	nomicModelContextTokens = 2048
 	nomicQueryPrefix        = "search_query: "
 	nomicDocumentPrefix     = "search_document: "
@@ -311,18 +333,31 @@ const (
 	geminiDocumentPrefix    = "title: none | text: "
 )
 
+// BuiltinModel returns the model selected for local discovery.
+func (c VectorEmbeddingsConfig) BuiltinModel() string {
+	if c.Model == "" {
+		return defaultModel
+	}
+	return c.Model
+}
+
+func hasImplicitNomicRecipe(defined func(string) bool) bool {
+	return slices.ContainsFunc([]string{"dimension", "request_dimensions", "max_input_chars", "model_context_tokens", "query_prefix", "document_prefix", "input_suffix"}, defined)
+}
+
 func isNomicModel(model string) bool {
 	return model == defaultNomicModel || model == "nomic-embed-text:latest" || model == "nomic-embed-text:v1.5"
 }
 
 func hasNomicDefaults(model string) bool {
-	return isNomicModel(model) || model == "nomic-embed-text-v1.5" || model == "nomic-ai/nomic-embed-text-v1.5"
+	info, ok := embedlocal.TextInfoFor(model)
+	return isNomicModel(model) || model == "nomic-embed-text-v1.5" || model == "nomic-ai/nomic-embed-text-v1.5" || (ok && info.Name == embedlocal.TextModel)
 }
 
 // ServerNames returns the available server names, including automatic
-// discovery when an untagged Nomic recipe has no configured server table.
+// discovery when a built-in default or untagged Nomic recipe has no server table.
 func (c VectorEmbeddingsConfig) ServerNames() []string {
-	if c.Servers == nil && c.Model == defaultNomicModel {
+	if c.Servers == nil && (c.Model == defaultModel || c.Model == defaultNomicModel) {
 		return []string{"automatic"}
 	}
 	return sortedServerNames(c.Servers)
@@ -349,7 +384,7 @@ func (c VectorEmbeddingsConfig) Server(name string) (string, VectorEmbeddingsSer
 		name = c.ResolvedDefaultServer()
 	}
 	s, ok := c.Servers[name]
-	if !ok && name == "automatic" && c.Servers == nil && c.Model == defaultNomicModel {
+	if !ok && name == "automatic" && c.Servers == nil && (c.Model == defaultModel || c.Model == defaultNomicModel) {
 		return name, normalizedEmbeddingsServers(map[string]VectorEmbeddingsServerConfig{"automatic": {}}, toml.MetaData{})[name], nil
 	}
 	if !ok {
@@ -399,12 +434,17 @@ func normalizedEmbeddingsServers(
 			concurrency = defaultBuiltinEmbeddingsConcurrency
 			timeout = defaultBuiltinEmbeddingsTimeout.String()
 		}
-		if !meta.IsDefined("vector", "embeddings", "servers", name, "batch_size") {
+		batchSet := meta.IsDefined("vector", "embeddings", "servers", name, "batch_size")
+		concurrencySet := meta.IsDefined("vector", "embeddings", "servers", name, "concurrency")
+		if !batchSet {
 			s.BatchSize = batchSize
 		}
-		if !meta.IsDefined("vector", "embeddings", "servers", name, "concurrency") {
+		if !concurrencySet {
 			s.Concurrency = concurrency
 		}
+		s.cpuFill = !batchSet && !concurrencySet && !s.OllamaCPUFallback &&
+			meta.IsDefined("vector", "embeddings", "servers", name) &&
+			isLoopbackOllamaEndpoint(s.Endpoint)
 		if s.Timeout == "" {
 			s.Timeout = timeout
 		}
@@ -414,6 +454,23 @@ func normalizedEmbeddingsServers(
 		out[name] = s
 	}
 	return out
+}
+
+// IsOllamaDefaultPort reports whether endpoint names Ollama's default port.
+func IsOllamaDefaultPort(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && u.Port() == "11434"
+}
+
+// isLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
+// Ollama's default port. Hosts match case-insensitively with one optional
+// trailing dot.
+func isLoopbackOllamaEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || !IsOllamaDefaultPort(endpoint) {
+		return false
+	}
+	return isLoopbackHost(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."))
 }
 
 // sortedServerNames returns the configured server names in sorted order,
@@ -471,9 +528,23 @@ type VectorEmbedConfig struct {
 	// Recall explicitly permits automatic Recall embedding. It defaults to
 	// false because Recall entries may contain distilled private content.
 	Recall bool `toml:"recall" json:"recall"`
-	// BackstopInterval is a parseable duration string for a periodic
-	// full rescan. Default "24h"; a negative duration disables it.
+	// BackstopInterval is how often a periodic full rescan runs, read via
+	// ParseBackstopInterval. Default "24h"; "off" disables it.
 	BackstopInterval string `toml:"backstop_interval" json:"backstop_interval"`
+}
+
+// ParseBackstopInterval reads a backstop_interval setting. "off", zero, or a
+// negative duration disables the periodic pass and returns 0; zero matches
+// what a remote host's interval = "0s" means.
+func ParseBackstopInterval(s string) (time.Duration, error) {
+	if strings.EqualFold(strings.TrimSpace(s), "off") {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, err
+	}
+	return max(d, 0), nil
 }
 
 // DefaultRecallMaxRevisionLag is the default [vector]
@@ -523,13 +594,8 @@ func (c VectorConfig) Validate() error {
 	if err := c.Embeddings.validateServers(); err != nil {
 		return err
 	}
-	backstop, err := time.ParseDuration(c.Embed.BackstopInterval)
-	if err != nil {
+	if _, err := ParseBackstopInterval(c.Embed.BackstopInterval); err != nil {
 		return fmt.Errorf("[vector.embed] invalid backstop_interval %q: %w", c.Embed.BackstopInterval, err)
-	}
-	if backstop == 0 {
-		return errors.New("[vector.embed] backstop_interval must not be zero; " +
-			"use a negative value to disable or omit for the 24h default")
 	}
 	return nil
 }
@@ -649,20 +715,25 @@ func (c VectorEmbeddingsConfig) validateServers() error {
 	}
 	local := c.Servers == nil
 	for _, name := range sortedServerNames(c.Servers) {
-		if c.Servers[name].Local && !isNomicModel(c.Model) {
-			return fmt.Errorf("[vector.embeddings.servers.%s] local requires nomic-embed-text; changing models requires rebuilding the index", name)
+		if _, ok := embedlocal.TextInfoFor(c.Model); c.Servers[name].Local && !ok {
+			return fmt.Errorf("[vector.embeddings.servers.%s] local requires a supported built-in model", name)
 		}
 		local = local || c.Servers[name].Local
 		if err := c.Servers[name].validate(name, c.ModelContextTokens); err != nil {
 			return err
 		}
 	}
-	if local {
+	if local && isNomicModel(c.Model) {
 		if c.Dimension > 768 {
 			return fmt.Errorf("[vector.embeddings] dimension must be at most 768 for local %q, got %d", c.Model, c.Dimension)
 		}
 		if c.Dimension < 768 && !c.RequestDimensions {
 			return errors.New("[vector.embeddings] request_dimensions must be true for local Nomic dimensions below 768")
+		}
+	} else if local {
+		info, ok := embedlocal.TextInfoFor(c.Model)
+		if !ok || c.Dimension != info.Dimensions {
+			return fmt.Errorf("[vector.embeddings] dimension must match the built-in model width for local %q; set model = \"nomic-embed-text\" to keep Nomic", c.Model)
 		}
 	}
 	return nil
@@ -735,8 +806,7 @@ func (c VectorEmbedConfig) RunAfterSyncEnabled() bool {
 
 // AutomatedConfig holds user-supplied additions to the
 // automated-session classifier. Parse-only; all semantic
-// normalization (trim, dedupe, length cap, built-in overlap
-// drop) happens inside the db setters.
+// normalization (trim, dedupe, length cap) happens inside the db setters.
 type AutomatedConfig struct {
 	Prefixes     []string `toml:"prefixes" json:"prefixes,omitempty"`
 	Substrings   []string `toml:"substrings" json:"substrings,omitempty"`
@@ -1180,7 +1250,10 @@ type Config struct {
 	ClaudeAI ClaudeAIConfig `json:"-" toml:"-"`
 	// ChatGPT is the [agents.chatgpt] table of saved Projects, read from
 	// config.toml and written by UpdateChatGPT.
-	ChatGPT              ChatGPTConfig               `json:"-" toml:"-"`
+	ChatGPT ChatGPTConfig `json:"-" toml:"-"`
+	// T3StateDB is the path of T3 Code's state database. Empty turns off
+	// T3 thread lookups.
+	T3StateDB            string                      `json:"-" toml:"-"`
 	Host                 string                      `json:"host" toml:"host"`
 	Port                 int                         `json:"port" toml:"port"`
 	ChartPalette         ChartPalette                `json:"chart_palette" toml:"chart_palette"`
@@ -1470,6 +1543,16 @@ func (c *Config) IsUserConfigured(
 // passed to remote sync. Returns an aggregated error naming every
 // offending entry, or nil when all entries are valid.
 func (c Config) ValidateRemoteHosts() error {
+	return c.validateRemoteHosts(false)
+}
+
+// ValidateAutomaticRemoteHosts validates identities for all hosts and transports
+// only for hosts selected for automatic collection.
+func (c Config) ValidateAutomaticRemoteHosts() error {
+	return c.validateRemoteHosts(true)
+}
+
+func (c Config) validateRemoteHosts(automaticOnly bool) error {
 	var problems []string
 	seen := make(map[string]int, len(c.RemoteHosts))
 	for i, h := range c.RemoteHosts {
@@ -1482,7 +1565,9 @@ func (c Config) ValidateRemoteHosts() error {
 				fmt.Sprintf("entry %d (%q): invalid interval %s",
 					i+1, h.Host, h.Interval))
 		}
-		problems = append(problems, validateRemoteTransport(i+1, h)...)
+		if !automaticOnly || h.Interval > 0 {
+			problems = append(problems, validateRemoteTransport(i+1, h)...)
+		}
 		// Remote sync namespaces sessions and cached state by host.
 		if h.Host != "" {
 			if first, ok := seen[h.Host]; ok {
@@ -1639,6 +1724,7 @@ func Default() (Config, error) {
 	}
 
 	return Config{
+		T3StateDB:                      T3CodeStateDB(home),
 		Host:                           "127.0.0.1",
 		Port:                           8080,
 		ChartPalette:                   DefaultChartPalette,
@@ -2180,6 +2266,10 @@ func (c *Config) applyConfigTOML(data string) error {
 			return fmt.Errorf("unknown archive source setting %s", key.String())
 		case "worktree_mappings":
 			return fmt.Errorf("unknown worktree mapping setting %s", key.String())
+		case "recall":
+			if len(key) == 3 && key[1] == "extract" {
+				return fmt.Errorf("unknown recall extraction setting %s", key.String())
+			}
 		}
 	}
 	c.WorktreeMappings, err = normalizeWorktreeMappings(file.WorktreeMappings)
@@ -2455,22 +2545,30 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Servers = normalizedEmbeddingsServers(file.Vector.Embeddings.Servers, meta)
 	}
-	if c.Vector.Enabled && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
-		c.Vector.Embeddings.Model = defaultNomicModel
+	nomic := hasImplicitNomicRecipe(func(key string) bool { return meta.IsDefined("vector", "embeddings", key) })
+	if (c.Vector.Enabled || nomic) && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
+		c.Vector.Embeddings.Model = defaultModel
+		if nomic {
+			c.Vector.Embeddings.Model = defaultNomicModel
+		}
+		info, _ := embedlocal.TextInfoFor(c.Vector.Embeddings.Model)
 		if !meta.IsDefined("vector", "embeddings", "dimension") {
-			c.Vector.Embeddings.Dimension = 768
+			c.Vector.Embeddings.Dimension = info.Dimensions
 		}
 		if !meta.IsDefined("vector", "embeddings", "max_input_chars") {
-			c.Vector.Embeddings.MaxInputChars = nomicMaxInputChars
+			c.Vector.Embeddings.MaxInputChars = graniteMaxInputChars
+			if nomic {
+				c.Vector.Embeddings.MaxInputChars = nomicMaxInputChars
+			}
 		}
 		if !meta.IsDefined("vector", "embeddings", "model_context_tokens") {
-			c.Vector.Embeddings.ModelContextTokens = nomicModelContextTokens
+			c.Vector.Embeddings.ModelContextTokens = info.MaxTokens
 		}
 		if !meta.IsDefined("vector", "embeddings", "query_prefix") {
-			c.Vector.Embeddings.QueryPrefix = nomicQueryPrefix
+			c.Vector.Embeddings.QueryPrefix = info.QueryPrefix
 		}
 		if !meta.IsDefined("vector", "embeddings", "document_prefix") {
-			c.Vector.Embeddings.DocumentPrefix = nomicDocumentPrefix
+			c.Vector.Embeddings.DocumentPrefix = info.DocumentPrefix
 		}
 	}
 	if file.Vector.Embed.RunAfterSync != nil {
@@ -3766,6 +3864,14 @@ func isReservedPGTargetName(name string) bool {
 	return isReservedMirrorTargetName(name)
 }
 
+// ValidateProjectFilters rejects ambiguous include/exclude project lists.
+func ValidateProjectFilters(projects, excludeProjects []string) error {
+	if len(projects) > 0 && len(excludeProjects) > 0 {
+		return errors.New("projects and exclude_projects are mutually exclusive")
+	}
+	return nil
+}
+
 func parsePGConfigSection(value any) (PGConfig, map[string]PGConfig, error) {
 	return parseNamedTargetSection[PGConfig](
 		"pg", "PG", value, pgConfigKeys, isReservedPGTargetName,
@@ -4302,6 +4408,15 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 	patch = maps.Clone(patch)
 	frictionEnabled, hasFriction := patch["friction_enabled"]
 	delete(patch, "friction_enabled")
+	if value, ok := patch["archive_content"]; ok {
+		policy, ok := value.(ArchiveContent)
+		if !ok {
+			return errors.New("archive_content must use the typed configuration value")
+		}
+		if _, err := ParseArchiveContent(string(policy)); err != nil {
+			return err
+		}
+	}
 	if value, ok := patch["tool_result_images"]; ok {
 		policy, ok := value.(ToolResultImages)
 		if !ok {
@@ -4450,6 +4565,15 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 			if zoom, ok := v.(ZoomLevel); ok {
 				c.ZoomLevel = new(zoom)
 			}
+		}
+		if v, ok := patch["archive_content"].(ArchiveContent); ok {
+			c.ArchiveContent = v
+		}
+		if v, ok := patch["sync_include_cwd_prefixes"].([]string); ok {
+			c.SyncIncludeCwdPrefixes = slices.Clone(v)
+		}
+		if v, ok := patch["result_content_blocked_categories"].([]string); ok {
+			c.ResultContentBlockedCategories = slices.Clone(v)
 		}
 		if v, ok := patch["tool_result_images"]; ok {
 			if policy, ok := v.(ToolResultImages); ok {
@@ -4673,7 +4797,8 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		embeddings, _ := section["embeddings"].(map[string]any)
 		oldModel, _ := embeddings["model"].(string)
 		_, hasServers := embeddings["servers"]
-		preserveDefaultModelConfig := oldModel == "" && !hasServers && model == defaultNomicModel
+		nomic := hasImplicitNomicRecipe(func(key string) bool { _, ok := embeddings[key]; return ok })
+		preserveDefaultModelConfig := oldModel == "" && !hasServers && (model == defaultModel && !nomic || model == defaultNomicModel && nomic)
 		if oldModel == model {
 			servers, _ := embeddings["servers"].(map[string]any)
 			name, _ := embeddings["default_server"].(string)
@@ -4708,6 +4833,13 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 				if oldModel != model {
 					defaults["max_input_chars"] = nomicMaxInputChars
 					defaults["model_context_tokens"] = nomicModelContextTokens
+				}
+			} else if info, ok := embedlocal.TextInfoFor(model); ok {
+				defaults["query_prefix"] = info.QueryPrefix
+				defaults["document_prefix"] = info.DocumentPrefix
+				if model == defaultModel && oldModel != model {
+					defaults["max_input_chars"] = graniteMaxInputChars
+					defaults["model_context_tokens"] = info.MaxTokens
 				}
 			} else if model == "gemini-embedding-2" || model == "gemini-embedding-2-preview" {
 				defaults["query_prefix"] = geminiQueryPrefix

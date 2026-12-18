@@ -4,6 +4,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strconv"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/kit/stacktest"
 )
 
@@ -824,4 +826,285 @@ func TestBulkImportRestoresUsageGenerationInvalidation(t *testing.T) {
 	assert.Equal(t, 36, liveWriteDailyInput(t, database, "project"))
 	appendLiveWriteMessage(t, database, "loaded", day, 1, 13)
 	assert.Equal(t, 49, liveWriteDailyInput(t, database, "project"))
+}
+
+// Reproduces concurrent usage cache write lock contention without sleeps:
+// holding the cache write lock with busy_timeout=0 makes a concurrent fill fail
+// immediately with "locking usage cache for fill: database is locked" unless
+// in-process cache writes serialize through a dedicated single-writer pool.
+func TestUsageCacheFillSerializesBehindHeldCacheWriter(t *testing.T) {
+	database := testDB(t)
+	ctx := t.Context()
+	const day = "2026-08-10T09:00:00Z"
+	seedLiveWriteSession(t, database, "warm", "project", day, 0, 10)
+	seedLiveWriteSession(t, database, "pending", "project", day, 0, 20)
+	filter := UsageFilter{
+		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
+		SkipSessionCounts: true,
+	}
+	warm, err := database.getDailyUsageUncached(ctx, filter)
+	require.NoError(t, err)
+	require.Equal(t, 30, warm.Totals.InputTokens)
+
+	databaseID, err := database.GetDatabaseID(ctx)
+	require.NoError(t, err)
+	cache, err := database.usageCache.Generation(ctx, databaseID)
+	require.NoError(t, err)
+
+	// Append a message so the next GetDailyUsage must run installSpoolBatch.
+	// Disable background notification work so the foreground request owns the fill.
+	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
+	appendLiveWriteMessage(t, database, "pending", "2026-08-10T10:00:00Z", 1, 7)
+
+	// Set busy_timeout=0 on every connection in the pool holding writes so any
+	// unserialized concurrent BEGIN IMMEDIATE fails immediately instead of
+	// masking contention behind a 5-second wall-clock timeout.
+	writePool := cache.writeDB()
+	conns := make([]*sql.Conn, 0, writePool.Stats().MaxOpenConnections)
+	for range max(1, writePool.Stats().MaxOpenConnections) {
+		conn, err := writePool.Conn(ctx)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(ctx, `PRAGMA busy_timeout=0`)
+		require.NoError(t, err)
+		conns = append(conns, conn)
+	}
+	held := conns[0]
+	for _, conn := range conns[1:] {
+		require.NoError(t, conn.Close())
+	}
+	_, err = held.ExecContext(ctx, `BEGIN IMMEDIATE`)
+	require.NoError(t, err)
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			_, _ = held.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+			_ = held.Close()
+		}
+	})
+
+	beforeInstall := make(chan struct{}, 1)
+	cache.fill.observer.beforeInstall = func([]usageSourceVersion) {
+		select {
+		case beforeInstall <- struct{}{}:
+		default:
+		}
+	}
+
+	type dailyOutcome struct {
+		result DailyUsageResult
+		err    error
+	}
+	done := make(chan dailyOutcome, 1)
+	go func() {
+		result, err := database.getDailyUsageUncached(ctx, filter)
+		done <- dailyOutcome{result: result, err: err}
+	}()
+
+	select {
+	case <-beforeInstall:
+	case <-time.After(10 * time.Second):
+		stacktest.Dump(t)
+		require.FailNow(t, "fill did not reach beforeInstall")
+	}
+
+	// Wait until the fill goroutine either blocks on the writer pool or fails.
+	require.Eventually(t, func() bool {
+		if len(done) > 0 {
+			return true
+		}
+		return writePool.Stats().WaitCount > 0
+	}, 5*time.Second, time.Millisecond, "fill neither waited on writer pool nor returned")
+
+	// While the writer is held, reader queries on cache.db must remain unblocked.
+	var cachedCount int
+	require.NoError(t, cache.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM usage_cached_sessions`).Scan(&cachedCount))
+	assert.Equal(t, 2, cachedCount)
+
+	_, err = held.ExecContext(ctx, `COMMIT`)
+	require.NoError(t, err)
+	require.NoError(t, held.Close())
+	released = true
+
+	outcome := <-done
+	require.NoError(t, outcome.err)
+	assert.Equal(t, 37, outcome.result.Totals.InputTokens)
+}
+
+// Reproduces continuous live Codex sync updating a session's rollup between
+// prepareUsageWindow and usageRollupQuery on every attempt.
+func TestUsageSummarySurvivesContinuousLiveSyncBeforeRead(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		journal bool
+	}{
+		{name: "non-journaled unclaimed timezone", journal: false},
+		{name: "warm journaled timezone", journal: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := testDB(t)
+			ctx := t.Context()
+			const day = "2026-08-10T09:00:00Z"
+			started := day
+			for _, id := range []string{"codex:live", "codex:stable"} {
+				insertSession(t, database, id, "project", func(session *Session) {
+					session.StartedAt = &started
+					session.Agent = "codex"
+				})
+				require.NoError(t, database.InsertMessages(ctx, []Message{{
+					SessionID: id, Ordinal: 0, Role: "assistant",
+					Timestamp: day, Model: "model-a",
+					TokenUsage: json.RawMessage(`{"input_tokens":10}`),
+				}}))
+			}
+
+			filter := UsageFilter{
+				From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
+				Agent: "codex", Breakdowns: true,
+			}
+			var cache *usageCache
+			if tc.journal {
+				cache = warmJournaledUsage(t, database, filter)
+			} else {
+				_, err := database.getDailyUsageUncached(ctx, filter)
+				require.NoError(t, err)
+				databaseID, err := database.GetDatabaseID(ctx)
+				require.NoError(t, err)
+				cache, err = database.usageCache.Generation(ctx, databaseID)
+				require.NoError(t, err)
+				_, err = cache.db.ExecContext(ctx, `UPDATE usage_rollup_timezones SET change_revision = NULL`)
+				require.NoError(t, err)
+			}
+
+			// Drive notification fills + rollup refreshes synchronously right
+			// before every usageRollupQuery read, simulating continuous
+			// incremental sync on codex:live across every retry attempt.
+			database.usageBackfillMu.Lock()
+			database.usageBackfillEnabled = true
+			database.usageBackfillMu.Unlock()
+
+			var writes atomic.Int32
+			filter.Progress = func(phase string) {
+				if phase != "Reading cached daily totals" {
+					return
+				}
+				ordinal := int(writes.Add(1))
+				require.NoError(t, database.InsertMessages(ctx, []Message{{
+					SessionID: "codex:live", Ordinal: ordinal, Role: "assistant",
+					Timestamp: "2026-08-10T10:00:00Z", Model: "model-a",
+					TokenUsage: json.RawMessage(`{"input_tokens":5}`),
+				}}))
+				cache.fill.processNotificationBatch(map[string]bool{"codex:live": true}, false)
+			}
+			var journaledRead atomic.Bool
+			database.usageCache.usageWindowObserver.afterRead = func(journaled bool) {
+				journaledRead.Store(journaled)
+			}
+
+			got, err := database.getDailyUsageUncached(ctx, filter)
+			require.NoError(t, err)
+			totalWrites := int(writes.Load())
+			require.GreaterOrEqual(t, totalWrites, 3, "strict attempts should recapture before forward-install fallback")
+			if tc.journal {
+				// The first forward-tolerant attempt must succeed on the fast
+				// journaled path instead of falling back to a full-window scan.
+				assert.Equal(t, 3, totalWrites)
+				assert.True(t, journaledRead.Load(), "warm read should stay journaled")
+			}
+			assert.Equal(t, 20+5*totalWrites, got.Totals.InputTokens)
+		})
+	}
+}
+
+// Forward-install tolerance on retry must still reject delayed installs from
+// older archive snapshots and installs built under a different pricing catalog,
+// and must apply refreshed baked metadata/filter membership from accepted
+// forward installs.
+func TestUsageRollupForwardInstallSafety(t *testing.T) {
+	t.Run("rejects older revision and foreign pricing", func(t *testing.T) {
+		database := testDB(t)
+		ctx := t.Context()
+		const day = "2026-08-10T09:00:00Z"
+		seedLiveWriteSession(t, database, "session-a", "keep", day, 0, 10)
+		filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
+		snapshot, err := database.captureUsageQuery(ctx, filter, usageQueryKindToken)
+		require.NoError(t, err)
+		cache, err := database.usageCache.Generation(ctx, snapshot.DatabaseID)
+		require.NoError(t, err)
+		fills, err := cache.fill.Ensure(ctx, snapshot.Versions, 0)
+		require.NoError(t, err)
+		resolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
+		installs, _, err := cache.rollup.Ensure(ctx, snapshot, fills, resolver)
+		require.NoError(t, err)
+		required := installs["session-a"]
+
+		prepared := usagePreparedWindow{
+			snapshot:             snapshot,
+			installs:             installs,
+			allowForwardInstalls: true,
+		}
+
+		// A delayed install from an older archive revision must be rejected.
+		_, err = cache.db.ExecContext(ctx, `UPDATE usage_rollup_installs
+			SET install_revision = install_revision + 1, source_change_revision = ?
+			WHERE id = ?`, snapshot.ChangeRevision-1, required.ID)
+		require.NoError(t, err)
+		_, err = cache.usageRollupQuery(ctx, prepared, filter, resolver, 0)
+		require.ErrorIs(t, err, errUsageCacheSourceChanged)
+
+		// A forward install under a different pricing catalog must be rejected.
+		_, err = cache.db.ExecContext(ctx, `UPDATE usage_rollup_installs
+			SET source_change_revision = ?, source_pricing = 'other-catalog'
+			WHERE id = ?`, snapshot.ChangeRevision+1, required.ID)
+		require.NoError(t, err)
+		_, err = cache.usageRollupQuery(ctx, prepared, filter, resolver, 0)
+		require.ErrorIs(t, err, errUsageCacheSourceChanged)
+
+		// A forward install with a mismatched pricing hash must be rejected.
+		_, err = cache.db.ExecContext(ctx, `UPDATE usage_rollup_installs
+			SET source_pricing = ?, pricing_hash = 'stale-hash'
+			WHERE id = ?`, snapshot.PricingIdentity, required.ID)
+		require.NoError(t, err)
+		_, err = cache.usageRollupQuery(ctx, prepared, filter, resolver, 0)
+		require.ErrorIs(t, err, errUsageCacheSourceChanged)
+	})
+
+	t.Run("refreshes baked project filter on forward install", func(t *testing.T) {
+		database := testDB(t)
+		ctx := t.Context()
+		const day = "2026-08-10T09:00:00Z"
+		seedLiveWriteSession(t, database, "moving", "keep", day, 0, 10)
+		seedLiveWriteSession(t, database, "steady", "keep", day, 0, 20)
+		filter := UsageFilter{
+			From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
+			Project: "keep", SkipSessionCounts: true,
+		}
+		snapshot, err := database.captureUsageQuery(ctx, filter, usageQueryKindToken)
+		require.NoError(t, err)
+		cache, err := database.usageCache.Generation(ctx, snapshot.DatabaseID)
+		require.NoError(t, err)
+		fills, err := cache.fill.Ensure(ctx, snapshot.Versions, 0)
+		require.NoError(t, err)
+		resolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
+		installs, _, err := cache.rollup.Ensure(ctx, snapshot, fills, resolver)
+		require.NoError(t, err)
+
+		// Move "moving" out of project "keep" and rebuild its rollup at a newer revision.
+		_, err = database.getWriter().ExecContext(ctx, `UPDATE sessions SET project = 'other' WHERE id = 'moving'`)
+		require.NoError(t, err)
+		database.usageBackfillMu.Lock()
+		database.usageBackfillEnabled = true
+		database.usageBackfillMu.Unlock()
+		cache.fill.processNotificationBatch(map[string]bool{"moving": true}, false)
+
+		prepared := usagePreparedWindow{
+			snapshot:             snapshot,
+			installs:             installs,
+			allowForwardInstalls: true,
+		}
+		facts, err := cache.usageRollupQuery(ctx, prepared, filter, resolver, 0)
+		require.NoError(t, err)
+		daily, err := database.assembleDailyUsageFacts(ctx, filter, facts, resolver)
+		require.NoError(t, err)
+		assert.Equal(t, 20, daily.Totals.InputTokens)
+	})
 }

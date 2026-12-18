@@ -28,13 +28,16 @@ The command gathers several categories of data:
   active hour.
 - **Tool, model, and agent mix.** Top tool categories, plus token and session
   mix by model and agent.
-- **Claude-only optional sections.** Cache economics, plan-mode adoption,
-  subagent activity, and skill counts when the window has compatible data.
+- **Cache economics.** Cache hit ratio, spend, and savings against uncached
+  input across every agent whose messages record token usage.
+- **Claude-only adoption.** Plan-mode adoption, subagent activity, and skill
+  counts when the window has Claude Code sessions.
 - **Temporal activity.** Active UTC-hour buckets plus the reporter timezone.
 - **Git outcomes.** Optional, opt-in commit, LOC, file-change, and PR totals
   for repositories enclosing session working directories.
 - **Session outcomes.** Aggregate counts, grade distribution, retry rate,
-  compactions per session, and edit churn. Here AgentsView rolls up the raw
+  compactions per session, and edit churn across every agent's sessions in
+  the window. Here AgentsView rolls up the raw
   [four outcomes](/docs/session-intelligence/#outcome-classification)
   (`completed`, `abandoned`, `errored`, `unknown`) into three buckets:
   `success` for `completed`, `failure` for `abandoned` or `errored`, and
@@ -79,20 +82,23 @@ agentsview report stats --agent claude --include-project my-app
 
 ## Flags
 
-| Flag                        | Default | Description                                                                                                       |
-| --------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
-| `--format`                  | `human` | Output format: `human` or `json`                                                                                  |
-| `--json`                    | `false` | Alias for `--format json`                                                                                         |
-| `--since`                   | `28d`   | Start of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` date, or an RFC3339 timestamp   |
-| `--until`                   | now     | End of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` date, or an RFC3339 timestamp     |
-| `--agent`                   | `all`   | Restrict to one agent, or leave as `all`                                                                          |
-| `--include-project`         |         | Repeatable project allowlist                                                                                      |
-| `--exclude-project`         |         | Repeatable project blocklist                                                                                      |
-| `--include-one-shot`        | `false` | Include one-shot sessions, which are excluded by default                                                          |
-| `--include-automated`       | `false` | Include automated sessions, which are excluded by default                                                         |
-| `--include-git-outcomes`    | `false` | Include git-derived outcome stats (commits, lines, files)                                                         |
-| `--include-github-outcomes` | `false` | Include GitHub pull-request counts; implies `--include-git-outcomes`                                              |
-| `--timezone`                | local   | Timezone used for temporal reporting                                                                              |
+| Flag                        | Default | Description                                                                                                      |
+| --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
+| `--format`                  | `human` | Output format: `human` or `json`                                                                                 |
+| `--json`                    | `false` | Alias for `--format json`                                                                                        |
+| `--since`                   | `28d`   | Start of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` UTC day, or RFC3339 timestamp  |
+| `--until`                   | now     | End of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` UTC day, or an RFC3339 timestamp |
+| `--agent`                   | `all`   | Restrict to one agent, or leave as `all`                                                                         |
+| `--include-project`         |         | Repeatable project allowlist                                                                                     |
+| `--exclude-project`         |         | Repeatable project blocklist                                                                                     |
+| `--include-one-shot`        | `false` | Include one-shot sessions, which are excluded by default                                                         |
+| `--include-automated`       | `false` | Include automated sessions, which are excluded by default                                                        |
+| `--include-git-outcomes`    | `false` | Include git-derived outcome stats (commits, lines, files)                                                        |
+| `--include-github-outcomes` | `false` | Include GitHub pull-request counts; implies `--include-git-outcomes`                                             |
+| `--timezone`                | local   | Timezone for temporal reporting buckets; it does not shift `--since` or `--until` days                           |
+| `--local`                   | `false` | Read the local archive instead of the saved remote                                                               |
+| `--server`                  |         | Remote daemon URL                                                                                                |
+| `--server-token-file`       |         | File containing bearer token for explicit `--server` requests                                                    |
 
 ## Data scope
 
@@ -134,8 +140,9 @@ and the data in the selected window, you may see:
 Some sections are optional. `Outcome stats` appears only when you pass
 `--include-git-outcomes` or `--include-github-outcomes`, and AgentsView also
 omits it when it cannot derive any repositories from the sessions in the
-selected window. Claude-only sections disappear when the window has no
-compatible data.
+selected window. `Cache economics` disappears when no session in the window
+records per-message token usage, and `Adoption` disappears when the window has
+no Claude Code sessions.
 
 When a repository lookup fails, the outcome section lists its path, operation,
 and reason under `Incomplete:`. Multiline reasons keep their continuation lines

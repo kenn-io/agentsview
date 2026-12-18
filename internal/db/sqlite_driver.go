@@ -123,6 +123,12 @@ func (db *DB) openReaderDSN(dsn string) *sql.DB {
 }
 
 func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
+	if err := conn.RegisterFunc("agentsview_prompt_pin_text", promptPinText, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_has_prompt_images", hasPromptImages, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
 		return err
 	}
@@ -133,12 +139,8 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_trend_timestamp", func(message, started, created string) string {
-		for _, value := range []string{message, started, created} {
-			if _, err := time.Parse(time.RFC3339Nano, value); err == nil {
-				return value
-			}
-		}
-		return ""
+		_, value := trendTimestamp(message, started, created)
+		return value
 	}, true); err != nil {
 		return err
 	}
@@ -147,6 +149,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		sqliteTimestampUnixMicro,
 		true,
 	); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_stored_root_within", storedRootWithin, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc(

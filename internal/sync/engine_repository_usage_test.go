@@ -9,12 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
+func TestIncrementalRepositoryTouchKeepsSavedLocalKeys(t *testing.T) {
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -47,8 +49,45 @@ func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
 	var early []export.ProjectReference
 	require.NoError(t, json.Unmarshal([]byte(touches[1]), &early))
 	require.Len(t, early, 2)
-	require.Equal(t, "example.com/team/app", early[0].Identity.NormalizedRemote)
-	require.Equal(t, "example.com/team/lib", early[1].Identity.NormalizedRemote)
+	// A saved local key could stand for another spelling of the folder, so a
+	// remote found later does not claim it.
+	require.Equal(t, export.ProjectKindMachineRoot, early[0].Identity.Kind)
+	require.Equal(t, export.ProjectKindMachineRoot, early[1].Identity.Kind)
 	require.Contains(t, touches[3], "example.com/team/lib")
 	require.Contains(t, touches[5], "example.com/team/app")
+}
+
+// A local repository with no remote keeps an edit and a question in one row,
+// from a subfolder.
+func TestLocalRepositoryUsageStaysTogether(t *testing.T) {
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	cwd := filepath.Join(repo, "src")
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+	require.NoError(t, os.MkdirAll(cwd, 0o755))
+	pw := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentClaude, Machine: "local", Project: "src", Cwd: cwd}}
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	pw.sess.StartedAt, pw.sess.EndedAt = start, start.Add(4*time.Minute)
+	pw.msgs = []parser.ParsedMessage{
+		{Ordinal: 0, Role: parser.RoleUser, Content: "edit", Timestamp: start},
+		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Edit", Category: "Edit", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(cwd, "main.go"))}}},
+		{Ordinal: 2, Role: parser.RoleUser, Content: "question", Timestamp: start.Add(2 * time.Minute)},
+		{Ordinal: 3, Role: parser.RoleAssistant, Content: "answer", Timestamp: start.Add(3 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`)},
+	}
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{pw}, syncWriteDefault, true).failedSessions)
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	require.Len(t, hour.Usage.ByProject, 1, "%+v", hour.Usage.ByProject)
+	row := hour.Usage.ByProject[0]
+	assert.Equal(t, int64(30), row.OutputTokens)
+	assert.Equal(t, export.ProjectResolutionResolved, hour.Joint.Projects[row.ProjectKey].Resolution)
+	for _, entry := range hour.Joint.Projects {
+		assert.NotEqual(t, export.ProjectResolutionUnknown, entry.Resolution, "no row for an unidentified repository")
+	}
 }

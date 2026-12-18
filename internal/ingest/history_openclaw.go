@@ -27,7 +27,7 @@ func reconcileOpenClawSQLiteArchive(
 		return result, ctx.Err()
 	}
 
-	filteredPrior, blockedChanged := applyOpenClawBlockedResultCategories(
+	filteredPrior, blockedChanged := ApplyBlockedResultCategories(
 		prior.Messages, options.BlockedResultCategories,
 	)
 	filteredPrior, imageChanged := dropOpenClawToolResultImages(
@@ -289,7 +289,8 @@ func openClawResultEventsCoverStored(cur, stored []db.ToolResultEvent) bool {
 	return true
 }
 
-func applyOpenClawBlockedResultCategories(
+// ApplyBlockedResultCategories removes result text while retaining its length.
+func ApplyBlockedResultCategories(
 	messages []db.Message, blocked map[string]bool,
 ) ([]db.Message, bool) {
 	if len(messages) == 0 {
@@ -392,4 +393,32 @@ func projectOpenClawToolResultImagesForComparison(
 		messages, options.ToolResultImages, assetsDir,
 	)
 	return projected, stats.Payloads > 0
+}
+
+// BlockedCategorySet converts a slice of category names into a
+// set for O(1) lookup. Returns nil when the slice is empty.
+// Entries retain their spelling and gain uppercase and title-cased forms for parser categories.
+func BlockedCategorySet(cats []string) map[string]bool {
+	if len(cats) == 0 {
+		return nil
+	}
+	m := make(map[string]bool, len(cats))
+	for _, c := range cats {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		m[c], m[strings.ToUpper(c)] = true, true
+		m[strings.ToUpper(c[:1])+strings.ToLower(c[1:])] = true
+	}
+	return m
+}
+
+// BlockedResultFilter creates a filter for the configured categories.
+func BlockedResultFilter(categories []string) func([]db.Message) []db.Message {
+	blocked := BlockedCategorySet(categories)
+	return func(messages []db.Message) []db.Message {
+		filtered, _ := ApplyBlockedResultCategories(messages, blocked)
+		return filtered
+	}
 }

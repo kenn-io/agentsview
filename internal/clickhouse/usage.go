@@ -361,11 +361,7 @@ func chCursorUsageRowsWhere(
 	f db.UsageFilter, b chUsageBounds,
 ) (string, []any, bool) {
 	hasTermFilter := f.Termination != "" && f.Termination != "all"
-	if len(f.ProjectFilterLabels()) > 0 ||
-		len(f.ExcludedProjectFilterLabels()) > 0 ||
-		len(db.CSVFilterValues(f.Machine)) > 0 || f.GitBranch != "" || f.MinUserMessages > 0 ||
-		f.ExcludeOneShot || hasTermFilter ||
-		f.ActiveSince != "" {
+	if f.RequiresSessionScope() || hasTermFilter {
 		return "", nil, false
 	}
 	where := "1"
@@ -534,17 +530,24 @@ func chPreparedUsageRawSelect() string {
 // snapshots. The session lists travel as external tables; see
 // withUsageDeltaTables.
 func chPreparedUsageSourceSQL(state preparedUsageState, where string, whereArgs []any) (string, []any) {
-	query := "SELECT " + chPreparedUsageRowColumns + " FROM prepared_usage WHERE " + where
+	return chPreparedUsageSourceColumnsSQL(state, chPreparedUsageRowColumns, where, whereArgs)
+}
+
+// chPreparedUsageSourceColumnsSQL renders the specified columns of the prepared
+// rows a read may use under where. Callers that do not read stored price
+// columns pass chPreparedUsageColumns to avoid projecting them.
+func chPreparedUsageSourceColumnsSQL(state preparedUsageState, columns, where string, whereArgs []any) (string, []any) {
+	query := "SELECT " + columns + " FROM prepared_usage WHERE " + where
 	args := slices.Clone(whereArgs)
 	if len(state.replaced()) > 0 {
 		query += " AND session_id NOT IN (SELECT id FROM usage_replaced_sessions)"
 	}
 	if len(state.changed) > 0 {
-		query += "\n\t\tUNION ALL\n\t\tSELECT " + chPreparedUsageRowColumns + " FROM usage_delta_rows WHERE " + where
+		query += "\n\t\tUNION ALL\n\t\tSELECT " + columns + " FROM usage_delta_rows WHERE " + where
 		args = append(args, whereArgs...)
 	}
 	if len(state.raw) > 0 {
-		query += "\n\t\tUNION ALL\n\t\tSELECT " + chPreparedUsageRowColumns + " FROM (" + chRawHostUsageRowsSQL() + ") WHERE " + where
+		query += "\n\t\tUNION ALL\n\t\tSELECT " + columns + " FROM (" + chRawHostUsageRowsSQL() + ") WHERE " + where
 		args = append(args, state.pricingDigest)
 		args = append(args, whereArgs...)
 	}
@@ -1595,7 +1598,16 @@ func (s *Store) dailyUsageGroupSQL(
 	if evidence {
 		evidenceSelect = ", groupUniqArrayArray(inexact_models), groupUniqArrayArray(inexact_projects)"
 	}
-	query := cte + pricedSQL + chUsageClassifiedCTE(machineSelect, customPred) + `
+	query := cte + pricedSQL + chUsageClassifiedCTE(machineSelect, customPred) +
+		chUsageGroupSelectCols + evidenceSelect + `
+		FROM usage_classified
+		GROUP BY session_id, local_date, project, agent, group_machine, model, provider_id,
+			explicit_key, group_kind, group_context, group_band
+		` + chUsageGroupOrder(top, "any(usage_dedup_key)")
+	return query, args, nil
+}
+
+const chUsageGroupSelectCols = `
 		SELECT session_id, local_date, project, agent, group_machine, model, provider_id,
 			` + chUsageGroupKeySelect + `,
 			toInt64(count()) AS events,
@@ -1616,13 +1628,7 @@ func (s *Store) dailyUsageGroupSQL(
 			any(billable_cache_creation_1h_tokens), any(billable_cache_read_tokens),
 			toInt64(any(reported_cost_rows)),
 			any(authoritative_cost), toInt64(any(authoritative_cost_rows)),
-			any(recorded_cost_microdollars)` + evidenceSelect + `
-		FROM usage_classified
-		GROUP BY session_id, local_date, project, agent, group_machine, model, provider_id,
-			explicit_key, group_kind, group_context, group_band
-		` + chUsageGroupOrder(top, "any(usage_dedup_key)")
-	return query, args, nil
-}
+			any(recorded_cost_microdollars)`
 
 // chUsageGroupOrder orders usage groups so Go visits each session's rows in
 // time order, and the last Copilot-reported total is the session cost.
@@ -1925,6 +1931,18 @@ func (s *Store) dailyUsageForCatalog(
 		machine    string
 		model      string
 		providerID string
+		// gitBranch stays empty unless branch breakdowns are requested.
+		// branchAttributed separates a session with no recorded branch from
+		// account rows, which have no session to attribute.
+		gitBranch        string
+		branchAttributed bool
+	}
+	var sessionBranches map[string]string
+	if f.BranchBreakdowns {
+		sessionBranches, err = s.usageSessionBranches(ctx, f)
+		if err != nil {
+			return db.DailyUsageResult{}, err
+		}
 	}
 	accum := map[usageAccumKey]*chUsageBucket{}
 	type sessionCost struct {
@@ -1955,6 +1973,10 @@ func (s *Store) dailyUsageForCatalog(
 		key := usageAccumKey{
 			date: r.Date, project: r.Project, agent: r.Agent,
 			machine: r.Machine, model: r.Model, providerID: r.ProviderID,
+		}
+		if f.BranchBreakdowns && r.SessionID != "" {
+			key.gitBranch = sessionBranches[r.SessionID]
+			key.branchAttributed = true
 		}
 		if r.Project != "" {
 			projectLabels[r.Project] = true
@@ -2039,7 +2061,13 @@ func (s *Store) dailyUsageForCatalog(
 				if a.machine != b.machine {
 					return a.machine < b.machine
 				}
-				return a.model < b.model
+				if a.model != b.model {
+					return a.model < b.model
+				}
+				if a.gitBranch != b.gitBranch {
+					return a.gitBranch < b.gitBranch
+				}
+				return !a.branchAttributed && b.branchAttributed
 			})
 			weights := make([]money.Money, len(keys))
 			for i, key := range keys {
@@ -2082,6 +2110,7 @@ func (s *Store) dailyUsageForCatalog(
 		projects  map[string]chUsageBucket
 		agents    map[string]chUsageBucket
 		machines  map[string]chUsageBucket
+		branches  map[[2]string]chUsageBucket // keyed by (project, branch)
 		totalCost money.Money
 	}
 	days := map[string]*dayMaps{}
@@ -2098,6 +2127,7 @@ func (s *Store) dailyUsageForCatalog(
 				projects: map[string]chUsageBucket{},
 				agents:   map[string]chUsageBucket{},
 				machines: map[string]chUsageBucket{},
+				branches: map[[2]string]chUsageBucket{},
 			}
 			days[key.date] = day
 		}
@@ -2117,6 +2147,12 @@ func (s *Store) dailyUsageForCatalog(
 				return db.DailyUsageResult{}, err
 			}
 			if err := addChUsageBucket(day.machines, key.machine, *b); err != nil {
+				return db.DailyUsageResult{}, err
+			}
+		}
+		if f.BranchBreakdowns && key.branchAttributed {
+			branch := [2]string{key.project, key.gitBranch}
+			if err := addChUsageBucket(day.branches, branch, *b); err != nil {
 				return db.DailyUsageResult{}, err
 			}
 		}
@@ -2185,6 +2221,21 @@ func (s *Store) dailyUsageForCatalog(
 				)
 			}
 		}
+		if f.BranchBreakdowns {
+			entry.BranchBreakdowns = make([]db.BranchBreakdown, 0, len(day.branches))
+			for branch, b := range day.branches {
+				entry.BranchBreakdowns = append(entry.BranchBreakdowns, db.BranchBreakdown{
+					Project:             branch[0],
+					Branch:              branch[1],
+					InputTokens:         b.inputTok,
+					OutputTokens:        b.outputTok,
+					CacheCreationTokens: b.cacheCr,
+					CacheReadTokens:     b.cacheRd,
+					Cost:                b.cost,
+				})
+			}
+			db.SortBranchBreakdowns(entry.BranchBreakdowns)
+		}
 		result.Daily = append(result.Daily, entry)
 		result.Totals.InputTokens += entry.InputTokens
 		result.Totals.OutputTokens += entry.OutputTokens
@@ -2236,8 +2287,37 @@ func (s *Store) dailyUsageForCatalog(
 	return result, nil
 }
 
-func addChUsageBucket(
-	m map[string]chUsageBucket, key string, b chUsageBucket,
+// usageSessionBranches maps each session the filter selects to its branch.
+// Daily usage groups are keyed by the session a row is charged to, so a
+// branch breakdown needs only this lookup and leaves the group queries and
+// the rollup unchanged. A session pushed after this read is charged to no
+// branch until the next read.
+func (s *Store) usageSessionBranches(
+	ctx context.Context, f db.UsageFilter,
+) (map[string]string, error) {
+	where, args := appendChUsageSessionFilterClauses("s.deleted_at IS NULL", nil, f, "")
+	rows, err := s.queryContext(ctx,
+		"SELECT s.id, s.git_branch FROM sessions s WHERE "+where+" AND s.git_branch != ''", args...)
+	if err != nil {
+		return nil, fmt.Errorf("querying clickhouse usage session branches: %w", err)
+	}
+	defer rows.Close()
+	branches := map[string]string{}
+	for rows.Next() {
+		var id, branch string
+		if err := rows.Scan(&id, &branch); err != nil {
+			return nil, fmt.Errorf("scanning clickhouse usage session branch: %w", err)
+		}
+		branches[id] = branch
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating clickhouse usage session branches: %w", err)
+	}
+	return branches, nil
+}
+
+func addChUsageBucket[K comparable](
+	m map[K]chUsageBucket, key K, b chUsageBucket,
 ) error {
 	cur := m[key]
 	cur.inputTok += b.inputTok

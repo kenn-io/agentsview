@@ -26,7 +26,7 @@ func commandMoves() []commandMove {
 		{"chrome", "source chrome", newChromeCommand, "agentsview source chrome setup"},
 		{"raw-sync", "source raw", newRawSyncCommand, "agentsview source raw status"},
 		{"projects", "project list", newProjectsCommand, "agentsview project list --json"},
-		{"health", "session health", newHealthCommand, "agentsview session health --limit 10 --json"},
+		{"health", "session health", newSessionHealthCommand, "agentsview session health --limit 10 --json"},
 		{"prune", "session prune", newPruneCommand, "agentsview session prune --project scratch --dry-run"},
 		{"stats", "report stats", newStatsCommand, "agentsview report stats --json"},
 		{"activity", "report activity", newActivityReportCommand, "agentsview report activity --preset week"},
@@ -62,8 +62,9 @@ func groupCommands(root *cobra.Command) {
 				"raw sources. These actions may read source files and write the archive.", groupCore,
 			"agentsview source list --json\nagentsview source sync\nagentsview source import --type chatgpt export.json"),
 		newCommandDomain("project", "Browse projects in the archive",
-			"List projects and their recorded session counts.", groupCore,
-			"agentsview project list --json"),
+			"List projects and their recorded session counts, or resolve a directory\n"+
+				"to the project key that session filters accept.", groupCore,
+			"agentsview project list --json\nagentsview project resolve --json"),
 		newCommandDomain("report", "Report activity, usage, and workspace statistics",
 			"Read activity, costs, and statistics from recorded sessions. Use each\n"+
 				"action's --help for its time window, filters, and output formats.", groupUsage,
@@ -83,7 +84,7 @@ func groupCommands(root *cobra.Command) {
 		"agentsview source cursor sync-usage --since 2026-01-01")
 	source.AddCommand(cursor)
 	addCanonicalCommand(root, "source cursor sync-usage", newUsageCursorCommand())
-	directCLICommand(root, "project").AddCommand(newProjectIdentitiesCommand())
+	directCLICommand(root, "project").AddCommand(newProjectIdentitiesCommand(), newProjectResolveCommand())
 
 	for _, move := range commandMoves() {
 		legacy := directCLICommand(root, move.legacy)

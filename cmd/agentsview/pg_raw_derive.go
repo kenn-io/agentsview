@@ -114,6 +114,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		return replicaServeStartup{}, errors.New("hosted store has no database")
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	warmer := newQueryWarmer(ctx)
 	var runtime *pgRawRuntime
 	var embeddingRuntime *pgRawRuntime
 	var pricingRuntime *poller.Scheduler
@@ -124,6 +125,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	cleanup := func() {
 		once.Do(func() {
 			stop()
+			warmer.wait()
 			if runtime != nil {
 				runtime.Stop()
 			}
@@ -183,7 +185,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 			return fail(err)
 		}
 	}
-	if err = wireReplicaVectorSearch(ctx, app, pgReplica{}, store, "hosted pg serve"); err != nil {
+	if err = wireReplicaVectorSearch(ctx, app, pgReplica{}, store, "hosted pg serve", warmer); err != nil {
 		return fail(err)
 	}
 	if pg.RawDerivation {
@@ -363,12 +365,6 @@ func newPGRawReparseCommand() *cobra.Command {
 }
 
 func hostedRawProjectionOptions(app config.Config, tenant string, retry rawderive.RetryPolicy) postgres.RawProjectionOptions {
-	blocked := make(map[string]bool, len(app.ResultContentBlockedCategories))
-	for _, category := range app.ResultContentBlockedCategories {
-		category = strings.TrimSpace(category)
-		if category != "" {
-			blocked[strings.ToUpper(category[:1])+strings.ToLower(category[1:])] = true
-		}
-	}
+	blocked := ingest.BlockedCategorySet(app.ResultContentBlockedCategories)
 	return postgres.RawProjectionOptions{Tenant: tenant, RetryPolicy: retry, Content: ingest.ContentOptions{ArchiveContent: app.ArchiveContent, ToolResultImages: app.ToolResultImages, BlockedResultCategories: blocked}}
 }

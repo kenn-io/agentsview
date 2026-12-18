@@ -93,6 +93,7 @@ type ConversationExportResult struct {
 }
 
 type ConversationMessageOptions struct {
+	Images     bool
 	TextMode   string
 	DatabaseID string
 	SessionID  string
@@ -107,7 +108,8 @@ type ConversationMessageOptions struct {
 }
 
 type ConversationMessage struct {
-	TextMode string `json:"text_mode,omitempty"`
+	Images   []ConversationImage `json:"images,omitzero"`
+	TextMode string              `json:"text_mode,omitempty"`
 	ConversationChange
 	SchemaVersion int    `json:"schema_version"`
 	ArchiveID     string `json:"archive_id"`
@@ -463,16 +465,14 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	}
 	result.Project, result.Session = changes[0].Project, changes[0].Session
 	result.Offset, result.NextOffset = opts.Offset, opts.Offset
+	content, images, err := db.readConversationMessageBody(ctx, tx, mode, opts.SessionID, &result.ConversationChange, opts.Images)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ConversationMessage{}, ErrConversationRevisionChanged
+	} else if err != nil {
+		return ConversationMessage{}, err
+	}
+	result.Images = images
 	if result.Digest != "" {
-		// The projection holds the digest; the archived message holds the text.
-		var content string
-		err := tx.QueryRowContext(ctx, `SELECT `+conversationBodyColumn(mode)+` FROM conversation_messages c JOIN messages m ON m.session_id = c.session_id AND m.ordinal = c.ordinal
-		 WHERE c.session_id = ? AND c.message_id = ?`, opts.SessionID, opts.MessageID).Scan(&content)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ConversationMessage{}, ErrConversationRevisionChanged
-		} else if err != nil {
-			return ConversationMessage{}, err
-		}
 		text := SanitizeUTF8(content)
 		if sum := sha256.Sum256([]byte(text)); hex.EncodeToString(sum[:]) != result.Digest {
 			return ConversationMessage{}, ErrConversationRevisionChanged
@@ -520,20 +520,17 @@ func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiv
 	if len(ids) == 0 {
 		return nil
 	}
-	snapshots, err := db.listSessionProjectIdentitySnapshotsFrom(ctx, tx, ids)
-	if err != nil {
-		return err
-	}
 	if mode == "visible" {
 		if err := attachConversationSessions(ctx, tx, archiveID, changes, fields); err != nil {
 			return err
 		}
 	}
-	salt, err := sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt")
+	scope, err := loadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
-	salt, err = validateArchiveSalt(salt)
+	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
+	refs, err := loadExportProjectReferences(ctx, tx, ids, scope, memo)
 	if err != nil {
 		return err
 	}
@@ -541,14 +538,16 @@ func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiv
 		if changes[i].Deleted {
 			continue
 		}
-		obs, ok := snapshots[changes[i].SessionID]
+		ref, ok := refs[changes[i].SessionID]
 		if !ok {
+			var obs export.ProjectIdentityObservation
 			if err := tx.QueryRowContext(ctx, `SELECT project, machine FROM sessions WHERE id = ?`, changes[i].SessionID).Scan(&obs.Project, &obs.Machine); err != nil {
 				return err
 			}
-			snapshots[changes[i].SessionID] = obs
+			ref = resolveExportProjectRef(obs, scope, memo)
+			refs[changes[i].SessionID] = ref
 		}
-		changes[i].Project = export.ResolveProjectReferenceFromObservation(obs, export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: salt})
+		changes[i].Project = ref
 	}
 	return nil
 }

@@ -1,9 +1,9 @@
 ---
-# generated-by: agentsview 0.1.1 hash:618eca2811530c654869b47faa407480a5122df54459aacb39f9903f2cc45f04 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.4 hash:ee445f73fbdb71c41f8af084baf481464eda1bbc3389d95b68a79aaebcc85df1 — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
-tools: mcp__plugin_agentsview-memory_agentsview__search_content, mcp__plugin_agentsview-memory_agentsview__get_messages, mcp__agentsview__search_content, mcp__agentsview__get_messages
+tools: mcp__plugin_agentsview-memory_agentsview__search_content, mcp__plugin_agentsview-memory_agentsview__get_messages, mcp__plugin_agentsview-memory_agentsview__resolve_project, mcp__agentsview__search_content, mcp__agentsview__get_messages, mcp__agentsview__resolve_project
 ---
 
 # Search AgentsView conversations
@@ -17,10 +17,15 @@ decision.
 
 1. Choose exactly one server for this task. Use `mcp__plugin_agentsview-memory_agentsview__search_content` when registered; otherwise use `mcp__agentsview__search_content`. Use only the chosen server for every search and message read. Call the chosen search tool with `mode: hybrid`, `scope: all`,
    `limit: 10`, `include_active: true`, `include_one_shot: true`, and
-   `include_automated: true`. When the parent supplies the current session
-   identity, pass it as `current_session_id`. Do not invent a project filter
-   from a display name or directory; apply one only when the exact archived
-   project identifier is known.
+   `include_automated: false`. Set `include_automated: true` only when the parent
+   asks to include automated runs such as automated reviews.
+   When the parent supplies the current session identity, pass it as
+   `current_session_id`. To limit the search to a
+   project, call `resolve_project` on the same server with the absolute working
+   directory the parent supplies, and pass the returned `project_key` to
+   `search_content` when `has_sessions` is true. If `has_sessions` is false, or
+   `resolve_project` is not registered or fails, search without a project
+   filter. Never invent a project filter from a display name.
 2. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
    results once and use the matches without retry. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
    relevance signals, never as truth probabilities.

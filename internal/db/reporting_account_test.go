@@ -184,6 +184,18 @@ func TestCursorAccountReporting(t *testing.T) {
 	assert.Equal(t, "2026-07-29T04:00:00.000000Z", day.Hours[10].CursorPolls[0].PolledAt)
 	assert.NotContains(t, day.Hours[10].Machines, "cursor-account:12")
 	assert.EqualValues(t, 65, day.Hours[10].Usage.Totals.OutputTokens)
+	sessionOpts := opts
+	sessionOpts.SchemaVersion = export.ReportingSessionSchemaVersion
+	sessionDay, err := d.ExportReportingDay(ctx, sessionOpts)
+	require.NoError(t, err)
+	var cursorTokens int64
+	for _, cell := range sessionDay.Hours[10].Joint.Cells {
+		if cell.Agent == "cursor" {
+			assert.Empty(t, cell.SessionID)
+			cursorTokens += cell.Usage.OutputTokens
+		}
+	}
+	assert.EqualValues(t, 65, cursorTokens)
 }
 
 func TestCursorAccountOverlappingArchivesEvidence(t *testing.T) {
@@ -311,7 +323,7 @@ func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
 	tx, err := d.getReader().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil)
+	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, source.cursorEvents, 1)
 	assert.Equal(t, "2026-07-28T10:01:00Z", source.cursorEvents[0].event.At)
@@ -350,7 +362,7 @@ func TestCursorAccountConversationIdentity(t *testing.T) {
 	tx, err := d.getReader().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil)
+	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, source.cursorEvents, 2)
 	for _, row := range source.cursorEvents {

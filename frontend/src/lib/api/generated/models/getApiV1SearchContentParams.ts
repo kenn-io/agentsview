@@ -34,6 +34,14 @@ export type GetApiV1SearchContentParams = {
    */
   exclude_system?: boolean;
   /**
+   * Search only tool results recorded as failed
+   */
+  failed_only?: boolean;
+  /**
+   * Search only tool inputs and results of calls with this exact tool name
+   */
+  tool?: string;
+  /**
    * Return unredacted secret matches for localhost callers
    */
   reveal?: boolean;
@@ -41,6 +49,10 @@ export type GetApiV1SearchContentParams = {
    * Filter by project
    */
   project?: string;
+  /**
+   * Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+   */
+  project_key?: string;
   /**
    * Exclude a project
    */
@@ -50,7 +62,7 @@ export type GetApiV1SearchContentParams = {
    */
   machine?: string;
   /**
-   * Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+   * Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
    */
   git_branch?: string;
   /**

@@ -85,6 +85,9 @@ type ProviderConfig struct {
 	// path (Aider) use it to seed those IDs from the canonical remote path
 	// rather than the changing temp path. Most providers ignore it.
 	PathRewriter func(string) string
+	// StoredPathResolver maps captured client paths to materialized entries.
+	// It is available during discovery and raw plan matching, before Parse.
+	StoredPathResolver func(string) (string, bool)
 	// SQLiteContainerListsWatermarkOnly authorizes a shared SQLite container
 	// at dbPath to use its complete-membership, session/project-watermark
 	// listing for this discovery pass. The caller's container gate decides
@@ -1069,10 +1072,16 @@ type ParseRequest struct {
 type ParseOutcome struct {
 	Results            []ParseResultOutcome
 	ExcludedSessionIDs []string
-	SourceErrors       []SourceError
-	ResultSetComplete  bool
-	ForceReplace       bool
-	SkipReason         SkipReason
+	// EmptyPlaceholderSessionIDs names deterministic session IDs for files
+	// that currently carry no recoverable session data (such as encrypted
+	// Antigravity CLI implicit/*.pb files without companions). Sync deletes
+	// a listed row only after verifying the archived row has no messages,
+	// saved usage, or user curation, without recording a permanent exclusion.
+	EmptyPlaceholderSessionIDs []string
+	SourceErrors               []SourceError
+	ResultSetComplete          bool
+	ForceReplace               bool
+	SkipReason                 SkipReason
 }
 
 // ParseResultOutcome pairs a normalized parse result with per-session retry and
@@ -1314,6 +1323,8 @@ func providerFactoryForDef(def AgentDef) ProviderFactory {
 		return newCommandCodeProviderFactory(def)
 	case AgentCrush:
 		return newCrushProviderFactory(def)
+	case AgentFreebuffDesktop:
+		return newFreebuffDesktopProviderFactory(def)
 	case AgentCodex:
 		return newCodexProviderFactory(def)
 	case AgentTraeX:
@@ -1465,6 +1476,38 @@ func ProviderFactoryByType(t AgentType) (ProviderFactory, bool) {
 		}
 	}
 	return nil, false
+}
+
+// ProviderSupportsGitBranch reports whether the provider's parser extracts
+// git branch metadata directly from its source format.
+func ProviderSupportsGitBranch(t AgentType) bool {
+	factory, ok := ProviderFactoryByType(t)
+	if !ok && t == AgentFreebuff {
+		factory, ok = ProviderFactoryByType(AgentCodebuff)
+	}
+	if !ok || factory == nil {
+		return false
+	}
+	return factory.Capabilities().Content.GitBranch == CapabilitySupported
+}
+
+// GitBranchSupportingAgents returns every agent type whose parser extracts
+// git branch metadata directly from its source format.
+func GitBranchSupportingAgents() []AgentType {
+	var agents []AgentType
+	for _, factory := range ProviderFactories() {
+		if factory == nil {
+			continue
+		}
+		if factory.Capabilities().Content.GitBranch == CapabilitySupported {
+			t := factory.Definition().Type
+			agents = append(agents, t)
+			if t == AgentCodebuff {
+				agents = append(agents, AgentFreebuff)
+			}
+		}
+	}
+	return agents
 }
 
 // NewProvider constructs a config-bound provider for an agent type.

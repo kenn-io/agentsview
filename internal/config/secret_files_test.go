@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/safefileio"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 const fileSecret = "file-secret-value"
@@ -21,23 +21,12 @@ func secretDir(t *testing.T) string {
 	return dir
 }
 
-// writePrivateFile creates a file only the current user can read, which
-// secret files must be on every platform.
-func writePrivateFile(t *testing.T, path, contents string) {
-	t.Helper()
-	file, err := safefileio.CreatePrivateFile(path)
-	require.NoError(t, err)
-	_, err = file.WriteString(contents)
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-}
-
 // writeSecretFile writes a private secret file with a trailing newline, as
 // `echo value > file` would.
 func writeSecretFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(secretDir(t), "secret")
-	writePrivateFile(t, path, fileSecret+"\n")
+	testutil.WritePrivateFile(t, path, fileSecret+"\n")
 	return path
 }
 
@@ -157,7 +146,7 @@ func TestSecretFileSettingsRejectUnusableFiles(t *testing.T) {
 
 	t.Run("empty file", func(t *testing.T) {
 		path := filepath.Join(secretDir(t), "empty")
-		writePrivateFile(t, path, "\n")
+		testutil.WritePrivateFile(t, path, "\n")
 		err := loadMinimalErrWithConfig(t, insights(path))
 		requireErrorContains(t, err, "[insights] api_key_file", path)
 	})
@@ -165,7 +154,7 @@ func TestSecretFileSettingsRejectUnusableFiles(t *testing.T) {
 	t.Run("file others can read", func(t *testing.T) {
 		skipIfNotUnix(t)
 		path := filepath.Join(secretDir(t), "shared")
-		writePrivateFile(t, path, fileSecret)
+		testutil.WritePrivateFile(t, path, fileSecret)
 		require.NoError(t, os.Chmod(path, 0o644))
 		err := loadMinimalErrWithConfig(t, insights(path))
 		requireErrorContains(t, err, "[insights] api_key_file", path)
@@ -206,7 +195,7 @@ func TestSecretFileSettingsRejectUnusableFiles(t *testing.T) {
 		})
 		cfg, err := LoadMinimalFor(ScopeLocal)
 		require.NoError(t, err)
-		writePrivateFile(t, keyPath, fileSecret+"\n")
+		testutil.WritePrivateFile(t, keyPath, fileSecret+"\n")
 		assert.Equal(t, fileSecret, requireAPIKey(t, cfg.Vector.Embeddings.Servers["remote"]))
 		_, err = cfg.Recall.Extract.Servers["remote"].APIKey()
 		requireErrorContains(t, err, "api_key_file", missing)

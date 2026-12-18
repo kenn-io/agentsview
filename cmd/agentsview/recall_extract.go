@@ -46,8 +46,8 @@ func resolveExtractDistillation(
 ) (extractDistillation, error) {
 	var dist extractDistillation
 	if !cfg.Enabled {
-		return dist, errors.New("recall extraction is not enabled; set enabled = true under " +
-			"[recall.extract] and configure a model and server")
+		return dist, errors.New("recall extraction is off; turn it on in AgentsView Settings > Recall, " +
+			"or set enabled = true under [recall.extract]")
 	}
 	if err := cfg.Validate(); err != nil {
 		return dist, err
@@ -65,26 +65,9 @@ func resolveExtractDistillation(
 	if err != nil {
 		return dist, fmt.Errorf("[recall.extract.servers.%s] %w", serverName, err)
 	}
-	profile, err := extract.ResolveProfile(cfg.Prompts.Profile, cfg.Model)
+	recipe, err := extract.ResolveRecipe(cfg)
 	if err != nil {
 		return dist, err
-	}
-	var overrides map[extract.PromptRole]string
-	if cfg.Prompts.Dir != "" {
-		overrides, err = extract.LoadPromptOverrides(cfg.Prompts.Dir)
-		if err != nil {
-			return dist, err
-		}
-	}
-	request := profile.Request
-	if cfg.Request.Temperature != nil {
-		request.Temperature = *cfg.Request.Temperature
-	}
-	if cfg.MaxTokens > 0 {
-		request.MaxTokens = cfg.MaxTokens
-	}
-	if len(cfg.Request.ExtraBody) > 0 {
-		request.ExtraBody = cfg.Request.ExtraBody
 	}
 	quiet, err := time.ParseDuration(cfg.QuietPeriod)
 	if err != nil {
@@ -94,7 +77,7 @@ func resolveExtractDistillation(
 	if err != nil {
 		return dist, fmt.Errorf("parsing failure_backoff: %w", err)
 	}
-	backstop, err := time.ParseDuration(cfg.BackstopInterval)
+	backstop, err := config.ParseBackstopInterval(cfg.BackstopInterval)
 	if err != nil {
 		return dist, fmt.Errorf("parsing backstop_interval: %w", err)
 	}
@@ -108,9 +91,9 @@ func resolveExtractDistillation(
 			APIKey:     apiKey,
 			Model:      cfg.Model,
 			HTTPClient: httpClient,
-			Request:    request,
+			Request:    recipe.Request,
 		},
-		Prompts:   extract.PromptsFor(profile, overrides),
+		Prompts:   recipe.Prompts,
 		Segmenter: extract.TurnsV1{MaxWindowChars: cfg.MaxWindowChars},
 		Identity: extract.ModelIdentity{
 			Model:      cfg.Model,
@@ -121,7 +104,7 @@ func resolveExtractDistillation(
 		Backstop:    backstop,
 		Concurrency: server.Concurrency,
 		Server:      serverName,
-		Profile:     profile.Name,
+		Profile:     recipe.Profile,
 	}, nil
 }
 
@@ -133,6 +116,7 @@ func buildExtractManager(
 	if err != nil {
 		return nil, err
 	}
+	database.SetExtractProjectFilter(cfg.Projects, cfg.ExcludeProjects)
 	return extract.NewManager(extract.ManagerConfig{
 		DB:             database,
 		Client:         dist.Client,
@@ -159,6 +143,7 @@ func setupRecallExtraction(
 	if !cfg.Recall.Extract.Enabled {
 		database.SetExtractCandidateFindingsAllowed(
 			cfg.Recall.Extract.AllowCandidateFindings())
+		database.SetExtractProjectFilter(cfg.Recall.Extract.Projects, cfg.Recall.Extract.ExcludeProjects)
 		return setupExtractReconcileOnly(ctx, database, idle)
 	}
 	dist, err := resolveExtractDistillation(cfg.Recall.Extract)
@@ -216,12 +201,12 @@ const extractReconcileDebounce = 2 * time.Second
 
 // openWritableExtractDB opens the archive read-write for manual extraction
 // commands, refusing while a daemon owns it: there is no extraction HTTP
-// seam yet, and a daemon with [recall.extract] enabled runs passes itself.
+// seam yet, and a daemon with Recall on runs passes itself.
 // The returned lock is the offline writer lock; the caller holds it for the
 // command's lifetime so a multi-step extraction pass cannot overlap another
 // direct writer or a resync swapping the database underneath it.
 func openWritableExtractDB(
-	ctx context.Context, cfg config.Config,
+	ctx context.Context, cfg config.Config, extractionRun bool,
 ) (*db.DB, *writeOwnerLock, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
@@ -231,9 +216,15 @@ func openWritableExtractDB(
 		return nil, nil, err
 	}
 	if tr.Mode == transportHTTP {
-		return nil, nil, errors.New("a local daemon is running and owns the archive; a daemon with " +
-			"[recall.extract] enabled runs extraction passes itself — " +
-			"stop it to run extraction manually")
+		if !extractionRun {
+			return nil, nil, errors.New("the AgentsView daemon owns the archive; run 'agentsview daemon stop' first to run this command")
+		}
+		if cfg.Recall.Extract.Enabled {
+			return nil, nil, errors.New("the AgentsView daemon is running and extracts Recall entries " +
+				"itself; run 'agentsview daemon stop' first to run this command")
+		}
+		return nil, nil, errors.New("extraction is off; turn on Recall in AgentsView Settings > Recall and the " +
+			"running daemon extracts entries itself, or run 'agentsview daemon stop' first to run this command")
 	}
 	if tr.Mode == transportDirect && tr.DirectReadOnly {
 		reason := tr.DirectReason
@@ -324,7 +315,7 @@ func newRecallExtractRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWritableExtractDB(cmd.Context(), cfg)
+			database, lock, err := openWritableExtractDB(cmd.Context(), cfg, true)
 			if err != nil {
 				return err
 			}
@@ -420,6 +411,7 @@ func printExtractStatusHuman(w io.Writer, status extract.Status) {
 		"(%d tracked, %d eligible not started)\n",
 		status.Stats.Done, status.Stats.Partial, status.Stats.Pending,
 		status.Stats.Failed, sessions, status.EligibleBacklog)
+	fmt.Fprintf(w, "Sessions excluded by project filter: %d\n", status.ProjectExcludedSessions)
 	coverage := 0.0
 	if status.Stats.UnitsTotal > 0 {
 		coverage = 100 * float64(status.Stats.UnitsDone) /
@@ -449,7 +441,7 @@ func newRecallExtractActivateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWritableExtractDB(cmd.Context(), cfg)
+			database, lock, err := openWritableExtractDB(cmd.Context(), cfg, false)
 			if err != nil {
 				return err
 			}
@@ -482,7 +474,7 @@ func newRecallExtractRetireCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWritableExtractDB(cmd.Context(), cfg)
+			database, lock, err := openWritableExtractDB(cmd.Context(), cfg, false)
 			if err != nil {
 				return err
 			}
@@ -555,6 +547,8 @@ func newRecallExtractDoctorCommand() *cobra.Command {
 				candidateGate = config.RecallCandidateFindingsAllow
 			}
 			fmt.Fprintf(out, "Candidate findings: %s\n", candidateGate)
+			fmt.Fprintf(out, "projects: %q\n", cfg.Recall.Extract.Projects)
+			fmt.Fprintf(out, "exclude_projects: %q\n", cfg.Recall.Extract.ExcludeProjects)
 			fmt.Fprintf(out, "Fingerprint: %s\n", fingerprint)
 
 			ctx, cancel := context.WithTimeout(cmd.Context(),
@@ -603,7 +597,7 @@ func runRecallExtractPreview(
 	if strings.TrimSpace(sessionID) == "" {
 		return errors.New("recall extract preview requires --session")
 	}
-	svc, cleanup, err := resolveRecallEntryService(cmd)
+	svc, cleanup, err := resolveExplicitRecallEntryService(cmd)
 	if err != nil {
 		return err
 	}

@@ -52,6 +52,7 @@ export class MessagesStore {
   activeSessionUnreadOrdinal: number | null = $state(null);
   hasOlder: boolean = $state(false);
   loadingOlder: boolean = $state(false);
+  beforePrepend: (() => void) | null = null;
   historyComplete: boolean = $state(false);
   /** Why the last transcript or history read failed; null once a read lands. */
   loadError: string | null = $state(null);
@@ -607,6 +608,7 @@ export class MessagesStore {
         return;
       }
       const chunk = [...res.messages].reverse();
+      this.beforePrepend?.();
       this.messages = [...chunk, ...this.messages];
       this.hasOlder = chunk[0]!.ordinal > 0;
       this.historyComplete = !this.hasOlder;

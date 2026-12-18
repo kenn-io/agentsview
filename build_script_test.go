@@ -18,6 +18,7 @@ func TestDevBackendBuildRestoresPricingSnapshotBeforeBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/dev-backend-build.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	stubs := installUnixBuildStubs(t, root)
 
 	out, err := runInWorkspace(t, root, stubs.env(), "bash", "scripts/dev-backend-build.sh")
@@ -36,6 +37,7 @@ func TestDevBackendBuildStopsWhenPricingSnapshotRestoreFails(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/dev-backend-build.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	stubs := installUnixBuildStubs(t, root)
 
 	out, err := runInWorkspace(
@@ -58,6 +60,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeServerBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	fixture := writeFixtureBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -74,7 +77,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeServerBuild(t *testing.T) {
 	assertEventOrder(t, stubs.events(t),
 		"fixture -out",
 		"go run ./internal/pricing/cmd/litellm-snapshot -restore",
-		"npm run build",
+		"bun run build",
 		"go build -tags fts5",
 		"built-binary serve --port 8090 --no-browser",
 	)
@@ -85,6 +88,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeFixtureBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	server := writeServerBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -111,6 +115,7 @@ func TestE2EServerStopsWhenPricingSnapshotRestoreFails(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	fixture := writeFixtureBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -199,9 +204,9 @@ EOS
 fi
 exit 0
 `)
-	writeExecutable(t, filepath.Join(stubs.binDir, "npm"), `#!/bin/sh
+	writeExecutable(t, filepath.Join(stubs.binDir, "bun"), `#!/bin/sh
 set -eu
-printf 'npm %s\n' "$*" >> "$CALL_LOG"
+printf 'bun %s\n' "$*" >> "$CALL_LOG"
 if [ "${1:-}" = "run" ] && [ "${2:-}" = "build" ]; then
   mkdir -p dist
   printf 'ok\n' > dist/index.html
@@ -293,15 +298,15 @@ if "%1"=="build" (
 )
 exit /b 0
 `)
-	writeExecutable(t, filepath.Join(stubs.binDir, "npm.ps1"), `Add-Content -Path $env:CALL_LOG -Value ("npm " + ($args -join " "))
+	writeExecutable(t, filepath.Join(stubs.binDir, "bun.ps1"), `Add-Content -Path $env:CALL_LOG -Value ("bun " + ($args -join " "))
 if ($args.Length -ge 2 -and $args[0] -eq "run" -and $args[1] -eq "build") {
   New-Item -ItemType Directory -Path dist -Force | Out-Null
   Set-Content -Path "dist/index.html" -Value "ok" -NoNewline
 }
 exit 0
 `)
-	writeExecutable(t, filepath.Join(stubs.binDir, "npm.cmd"), `@echo off
-echo npm %*>> "%CALL_LOG%"
+	writeExecutable(t, filepath.Join(stubs.binDir, "bun.cmd"), `@echo off
+echo bun %*>> "%CALL_LOG%"
 if "%1"=="run" if "%2"=="build" (
   if not exist dist mkdir dist
   echo ok>dist\index.html
