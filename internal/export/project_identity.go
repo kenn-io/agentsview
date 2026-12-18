@@ -794,60 +794,102 @@ func looksWindowsDrivePath(path string) bool {
 }
 
 func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
-	prefix := raw
-	if idx := strings.IndexAny(raw, "/\\?#"); idx >= 0 {
-		prefix = raw[:idx]
-	}
-	firstColon := strings.IndexByte(prefix, ':')
+	firstColon := strings.IndexByte(raw, ':')
 	if firstColon <= 0 {
 		return "", "", false
 	}
-	before := prefix[:firstColon]
-	after := prefix[firstColon+1:]
+	before := raw[:firstColon]
+	if strings.ContainsAny(before, `/\?#`) {
+		return "", "", false
+	}
+	rest := raw[firstColon+1:]
+	if rest == "" {
+		return "", "", false
+	}
 
-	// Standard [user@]host:path form: '@' appears in the authority before the
-	// first ':', so any '@' or ':' inside repoPath is left untouched.
-	if _, h, ok := strings.CutLast(before, "@"); ok {
-		if h == "" || firstColon == len(raw)-1 {
+	// If a path separator appears before any '?' or '#', treat '?'/'#' as
+	// repository query/fragment delimiters; otherwise allow '#'/'?' inside a
+	// password before '@host:path' (e.g. user:secret#suffix@example.com:Org/Repo.git).
+	credScan := rest
+	if qIdx := strings.IndexAny(rest, "?#"); qIdx >= 0 {
+		if sIdx := strings.IndexAny(rest, `/\`); sIdx >= 0 && sIdx < qIdx {
+			credScan = rest[:qIdx]
+		}
+	}
+
+	// First-segment prefix before any path separator or query/fragment.
+	after := rest
+	if idx := strings.IndexAny(rest, `/\?#`); idx >= 0 {
+		after = rest[:idx]
+	}
+
+	// Standard [user@]host:path form: '@' appears before the first ':'.
+	// Guard against email-shaped logins with a password such as
+	// alice@example.net:secret@example.com:Org/Repo.git or incomplete
+	// alice@example.net:secret@example.com.
+	if _, h, hasAt := strings.CutLast(before, "@"); hasAt {
+		if candHost, candPath, matched := splitSCPCredentialAuthority(rest, credScan, true, true); matched {
+			return candHost, candPath, true
+		}
+		if beforeAt, afterAt, found := strings.CutLast(after, "@"); found && beforeAt != "" && !strings.Contains(afterAt, ":") && isDottedHostname(afterAt) {
 			return "", "", false
 		}
-		return h, raw[firstColon+1:], true
+		if h == "" {
+			return "", "", false
+		}
+		return h, rest, true
 	}
 
-	// Token-shaped user:token@host:path form (including dotted logins and
-	// passwords containing extra ':' or '/' characters).
-	if host, repoPath, matched := splitSCPCredentialAuthority(raw[firstColon+1:]); matched {
-		return host, repoPath, true
+	// Token-shaped user:token@host:path form, including dotted logins and
+	// passwords containing ':', '/', or '#'. Before a path separator, allow
+	// short hostnames (e.g. forge); past a path separator, require a real
+	// dotted hostname (or non-dotted host when before is not dotted and path
+	// has '/') so repo paths like github.com:acme/repo@tag:v1.git stay intact.
+	if candHost, candPath, matched := splitSCPCredentialAuthority(rest, credScan, false, isDottedHostname(before)); matched {
+		return candHost, candPath, true
 	}
+
+	// Reject incomplete credential-only forms like user:token@example.com,
+	// user:pa:ss@example.com, or user:pa/ss@example.com without ':repoPath'.
 	if beforeAt, afterAt, found := strings.CutLast(after, "@"); found && beforeAt != "" && !strings.Contains(afterAt, ":") {
-		// Looks like user:token@host without a ':repoPath' suffix.
+		return "", "", false
+	}
+	if beforeAt, afterAt, found := strings.CutLast(credScan, "@"); found && beforeAt != "" && !strings.Contains(afterAt, ":") && isDottedHostname(afterAt) {
 		return "", "", false
 	}
 
-	if firstColon == len(raw)-1 {
-		return "", "", false
-	}
-	return before, raw[firstColon+1:], true
+	return before, rest, true
 }
 
-func splitSCPCredentialAuthority(rest string) (host, repoPath string, ok bool) {
-	noQuery := rest
-	if idx := strings.IndexAny(rest, "?#"); idx >= 0 {
-		noQuery = rest[:idx]
+func splitSCPCredentialAuthority(rest, scan string, requireDottedHost, beforeIsDottedHost bool) (host, repoPath string, ok bool) {
+	firstSlash := strings.IndexAny(scan, `/\`)
+	passes := []bool{true}
+	if !requireDottedHost {
+		passes = append(passes, false)
 	}
-	for _, requireDot := range []bool{true, false} {
-		search := noQuery
+	for _, requireDot := range passes {
+		search := scan
 		for {
 			beforeAt, _, found := strings.CutLast(search, "@")
 			if !found || beforeAt == "" {
 				break
 			}
 			at := len(beforeAt)
-			afterAt := noQuery[at+1:]
-			if candHost, _, hasColon := strings.Cut(afterAt, ":"); hasColon && isValidSCPHost(candHost, requireDot) {
+			pastSlash := firstSlash >= 0 && at > firstSlash
+			afterAt := scan[at+1:]
+			if candHost, _, hasColon := strings.Cut(afterAt, ":"); hasColon {
 				hostEnd := at + 1 + len(candHost)
 				if hostEnd < len(rest)-1 {
-					return candHost, rest[hostEnd+1:], true
+					candPath := rest[hostEnd+1:]
+					if requireDot {
+						if isDottedHostname(candHost) {
+							return candHost, candPath, true
+						}
+					} else if isValidShortSCPHost(candHost) {
+						if !pastSlash || (!beforeIsDottedHost && strings.ContainsAny(candPath, `/\`)) {
+							return candHost, candPath, true
+						}
+					}
 				}
 			}
 			search = beforeAt
@@ -856,14 +898,46 @@ func splitSCPCredentialAuthority(rest string) (host, repoPath string, ok bool) {
 	return "", "", false
 }
 
-func isValidSCPHost(host string, requireDot bool) bool {
+func isValidShortSCPHost(host string) bool {
 	if host == "" || strings.ContainsAny(host, `/\?#`+" \t\r\n@:") {
 		return false
 	}
-	if requireDot {
-		return strings.Contains(host, ".")
-	}
 	return hasASCIILetterOrDot(host)
+}
+
+func isDottedHostname(host string) bool {
+	if host == "" || strings.ContainsAny(host, `/\?#`+" \t\r\n@:") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return true
+	}
+	trimmed := strings.TrimSuffix(host, ".")
+	labels := strings.Split(trimmed, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if label == "" || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := range len(label) {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+				return false
+			}
+		}
+	}
+	tld := strings.ToLower(labels[len(labels)-1])
+	if len(tld) < 2 || tld == "git" {
+		return false
+	}
+	for i := range len(tld) {
+		if tld[i] < 'a' || tld[i] > 'z' {
+			return false
+		}
+	}
+	return true
 }
 
 func hasASCIILetterOrDot(s string) bool {
