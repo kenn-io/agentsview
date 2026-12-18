@@ -62,6 +62,11 @@ for project facts, setup, and commands.
 
 ## Build and Checks
 
+Run checks and retries with the inherited `PATH`. If a tool is missing, tell the
+user which command needs it. Do not locate another executable, change `PATH`, or
+source the Go toolchain helper in your shell. The Makefile and test fixtures
+handle their own toolchain setup.
+
 - **Go** (Go 1.27+, `CGO_ENABLED=1`, `-tags fts5`, `-trimpath`): run focused
   tests with
   `make test TEST_PACKAGES=./internal/<pkg> TEST_ARGS='-run <Name>'` (or
