@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -191,7 +192,12 @@ func (e *Engine) discoverProviderSources(
 			continue
 		}
 		tDiscover := time.Now()
-		sources, err := e.discovery.discover(ctx, provider, agentType)
+		sources, err := e.discovery.discover(
+			ctx, provider, agentType,
+			strings.Join(providerRoots, "\x00")+"\x01"+
+				fmt.Sprint(e.sources().sourceMachines[agentType]),
+			preContainerStates,
+		)
 		// Log only providers whose discovery is slow enough to matter, so a
 		// single pathological provider (e.g. a per-source map rebuild) stands
 		// out instead of hiding inside the aggregate discovery timing.

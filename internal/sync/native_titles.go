@@ -209,6 +209,14 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 	for _, source := range nativeTitleSources {
 		configuredRoots := e.sources().agentDirs[source.agent]
 		if paths == nil {
+			if e.discovery.pending(source.agent) {
+				// expandRoots lists the configured roots, which would hang
+				// the sync lock on a volume that is not answering. Nothing
+				// reads these titles until discovery returns (reconcile
+				// skips the agent while it is pending), and cached titles
+				// expire on their own.
+				continue
+			}
 			for _, configuredRoot := range configuredRoots {
 				roots := []string{configuredRoot}
 				if source.expandRoots != nil {

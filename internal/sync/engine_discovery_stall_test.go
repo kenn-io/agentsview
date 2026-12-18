@@ -146,3 +146,103 @@ func TestSlowDiscoveryResultIsKeptForNextPass(t *testing.T) {
 	assert.Len(t, second.files, 1)
 	assert.EqualValues(t, 1, calls.Load())
 }
+
+func TestNativeTitleInvalidationSkipsRootListingWhileDiscoveryPending(t *testing.T) {
+	var listed atomic.Int32
+	for i := range nativeTitleSources {
+		if nativeTitleSources[i].agent != parser.AgentAntigravityCLI {
+			continue
+		}
+		orig := nativeTitleSources[i].expandRoots
+		nativeTitleSources[i].expandRoots = func(root string) ([]string, error) {
+			listed.Add(1)
+			return orig(root)
+		}
+		t.Cleanup(func() { nativeTitleSources[i].expandRoots = orig })
+	}
+	e := NewEngine(t.Context(), openTestDB(t), EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentAntigravityCLI: {t.TempDir()},
+		},
+		Machine: "central",
+	})
+	t.Cleanup(e.Close)
+
+	e.invalidateNativeTitleCache(nil)
+	require.EqualValues(t, 1, listed.Load(),
+		"control: an answering volume is listed")
+
+	e.discovery.mu.Lock()
+	e.discovery.init()
+	e.discovery.inflight["blocked"] = &discoveryAttempt{
+		agent: parser.AgentAntigravityCLI,
+		done:  make(chan struct{}),
+	}
+	e.discovery.mu.Unlock()
+	require.True(t, e.discovery.pending(parser.AgentAntigravityCLI))
+
+	e.invalidateNativeTitleCache(nil)
+	assert.EqualValues(t, 1, listed.Load(),
+		"a root whose discovery is blocked must not be listed under the sync lock")
+}
+
+func newStalledGuardProvider(
+	release chan struct{}, calls *atomic.Int32,
+) parser.Provider {
+	return stalledDiscoveryProviderFactory{
+		s3ParseDiffProviderFactory{uri: "s3://bucket/box/raw/claude/p/s.jsonl"},
+		release, calls,
+	}.NewProvider(parser.ProviderConfig{})
+}
+
+func TestDiscoveryGuardDoesNotShareAcrossRootSets(t *testing.T) {
+	old := providerDiscoveryStallTimeout
+	providerDiscoveryStallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { providerDiscoveryStallTimeout = old })
+
+	release := make(chan struct{})
+	calls := new(atomic.Int32)
+	t.Cleanup(func() { close(release) })
+	var g discoveryGuard
+	t.Cleanup(g.close)
+	p := newStalledGuardProvider(release, calls)
+
+	_, err := g.discover(t.Context(), p, parser.AgentClaude, "/stalled", nil)
+	require.ErrorContains(t, err, "blocked")
+	_, err = g.discover(t.Context(), p, parser.AgentClaude, "/stalled", nil)
+	require.ErrorContains(t, err, "blocked")
+	require.EqualValues(t, 1, calls.Load(), "same roots must not repeat the call")
+
+	// A different root set must get its own call, not the stalled one's fate.
+	_, err = g.discover(t.Context(), p, parser.AgentClaude, "/replacement", nil)
+	require.ErrorContains(t, err, "blocked")
+	assert.EqualValues(t, 2, calls.Load(),
+		"a replaced folder must not wait behind a stalled one")
+}
+
+func TestDiscoveryGuardDropsLateResultFromOlderContainerSnapshot(t *testing.T) {
+	old := providerDiscoveryStallTimeout
+	providerDiscoveryStallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { providerDiscoveryStallTimeout = old })
+
+	release := make(chan struct{})
+	calls := new(atomic.Int32)
+	var g discoveryGuard
+	t.Cleanup(g.close)
+	p := newStalledGuardProvider(release, calls)
+	before := map[string]parser.SQLiteContainerState{"/db": {DBSize: 1}}
+	after := map[string]parser.SQLiteContainerState{"/db": {DBSize: 2}}
+
+	_, err := g.discover(t.Context(), p, parser.AgentClaude, "/r", before)
+	require.ErrorContains(t, err, "blocked")
+	close(release)
+	require.Eventually(t, func() bool { return !g.pending(parser.AgentClaude) },
+		5*time.Second, 5*time.Millisecond)
+
+	// The database changed while discovery was stalled: the late listing is
+	// stale for this pass, so it is discovered again.
+	got, err := g.discover(t.Context(), p, parser.AgentClaude, "/r", after)
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
+	assert.EqualValues(t, 2, calls.Load())
+}

@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"maps"
 	stdsync "sync"
 	"time"
 
@@ -17,6 +18,10 @@ var providerDiscoveryStallTimeout = 5 * time.Minute
 // discoveryAttempt is one Discover call that outlived a sync pass, or is
 // running for the current one.
 type discoveryAttempt struct {
+	agent parser.AgentType
+	// pre is the container-state snapshot the call was configured with. A
+	// finished result is only reusable by a pass that captured the same one.
+	pre     map[string]parser.SQLiteContainerState
 	done    chan struct{}
 	sources []parser.SourceRef
 	err     error
@@ -33,8 +38,10 @@ type discoveryAttempt struct {
 //
 //   - it keeps running, so a slow but progressing discovery finishes and the
 //     next pass consumes its result instead of throwing it away;
-//   - at most one call per agent is ever in flight, so a volume that never
-//     answers costs one goroutine, not one per pass;
+//   - at most one call per agent and root set is ever in flight, so a volume
+//     that never answers costs one goroutine, not one per pass. A pass over
+//     different roots (a scoped sync, a reconfigured source) never inherits
+//     another root set's result or its stall;
 //   - while it runs, the agent's other source reads (retry logs, native
 //     titles) are skipped, so they cannot block on the same root.
 //
@@ -43,14 +50,14 @@ type discoveryGuard struct {
 	mu       stdsync.Mutex
 	ctx      context.Context
 	cancel   context.CancelFunc
-	inflight map[parser.AgentType]*discoveryAttempt
+	inflight map[string]*discoveryAttempt
 }
 
 // init must be called with mu held.
 func (g *discoveryGuard) init() {
 	if g.inflight == nil {
 		g.ctx, g.cancel = context.WithCancel(context.Background())
-		g.inflight = make(map[parser.AgentType]*discoveryAttempt)
+		g.inflight = make(map[string]*discoveryAttempt)
 	}
 }
 
@@ -67,42 +74,56 @@ func (g *discoveryGuard) close() {
 func (g *discoveryGuard) pending(agent parser.AgentType) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	a := g.inflight[agent]
-	if a == nil {
-		return false
+	for _, a := range g.inflight {
+		if a.agent != agent {
+			continue
+		}
+		select {
+		case <-a.done:
+		default:
+			return true
+		}
 	}
-	select {
-	case <-a.done:
-		return false
-	default:
-		return true
-	}
+	return false
 }
 
 // discover returns provider.Discover's result, waiting at most
-// providerDiscoveryStallTimeout. When an earlier call for the agent finished
-// since the last pass, its result is returned instead of starting a new one.
+// providerDiscoveryStallTimeout. identity names what the provider was built
+// from (roots and source machines); pre is the container-state snapshot the
+// pass captured. When an earlier call with the same identity finished since the
+// last pass and saw the same snapshot, its result is returned instead of
+// starting a new one. A finished result from a different snapshot is dropped:
+// it could mark a database verified that changed after it was listed.
 func (g *discoveryGuard) discover(
 	ctx context.Context,
 	provider parser.Provider,
 	agent parser.AgentType,
+	identity string,
+	pre map[string]parser.SQLiteContainerState,
 ) ([]parser.SourceRef, error) {
+	key := string(agent) + "\x00" + identity
 	g.mu.Lock()
 	g.init()
-	a := g.inflight[agent]
+	a := g.inflight[key]
 	if a != nil {
 		select {
 		case <-a.done:
-			delete(g.inflight, agent)
-			g.mu.Unlock()
-			return a.sources, a.err
+			delete(g.inflight, key)
+			if maps.Equal(a.pre, pre) {
+				g.mu.Unlock()
+				return a.sources, a.err
+			}
 		default:
 			g.mu.Unlock()
 			return nil, stalledDiscoveryError(agent, "an earlier pass is still waiting on it")
 		}
 	}
-	a = &discoveryAttempt{done: make(chan struct{})}
-	g.inflight[agent] = a
+	a = &discoveryAttempt{
+		agent: agent,
+		pre:   maps.Clone(pre),
+		done:  make(chan struct{}),
+	}
+	g.inflight[key] = a
 	g.mu.Unlock()
 
 	go func() {
@@ -115,8 +136,8 @@ func (g *discoveryGuard) discover(
 	select {
 	case <-a.done:
 		g.mu.Lock()
-		if g.inflight[agent] == a {
-			delete(g.inflight, agent)
+		if g.inflight[key] == a {
+			delete(g.inflight, key)
 		}
 		g.mu.Unlock()
 		return a.sources, a.err
