@@ -797,8 +797,7 @@ func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
 
 	// Standard [user@]host:path form: '@' appears in the authority before the
 	// first ':', so any '@' or ':' inside repoPath is left untouched.
-	if at := strings.LastIndexByte(before, '@'); at >= 0 {
-		h := before[at+1:]
+	if _, h, ok := strings.CutLast(before, "@"); ok {
 		if h == "" || firstColon == len(raw)-1 {
 			return "", "", false
 		}
@@ -831,7 +830,7 @@ func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
 }
 
 func hasASCIILetterOrDot(s string) bool {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' {
 			return true
