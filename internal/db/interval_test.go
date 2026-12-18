@@ -78,3 +78,16 @@ func TestIntervalToolUseCountsRetainedPrefix(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]int{"x": 1, "y": 1}, counts)
 }
+
+func TestIntervalToolUseCountsLargeBatch(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "counts", "project")
+	insertMessages(t, d, Message{SessionID: "counts", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Bash", ToolUseID: "x"}}})
+	ids := make([]string, 40000)
+	for i := range ids {
+		ids[i] = "x"
+	}
+	counts, err := d.ToolUseIDCounts(t.Context(), "counts", ids, 1)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"x": 1}, counts)
+}

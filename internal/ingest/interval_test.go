@@ -21,7 +21,7 @@ func TestIntervalOccurrencePairing(t *testing.T) {
 		{"overlap answered", "ccrr", []string{"3", "2"}, []bool{true, true}},
 		{"lone updates", "crr", []string{"2"}, []bool{false}},
 		{"late ambiguous", "crcrr", []string{"1", "4"}, []bool{true, true}},
-		{"early ambiguous", "rcc", []string{"", ""}, []bool{true, true}},
+		{"early ambiguous", "rcc", []string{"", "0"}, []bool{true, true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var messages []db.Message

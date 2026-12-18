@@ -41,7 +41,7 @@ func TestModelSourceUpgradeFromPromptImageCompatibilityVersion(t *testing.T) {
 func TestIntervalUpgradePreservesSessions(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	for _, agent := range []string{"claude", "codex", "pi", "cursor"} {
+	for _, agent := range []string{"claude", "codex", "codex-cloud", "pi", "cursor"} {
 		insertSession(t, d, agent, "example", func(s *Session) { s.Agent = agent })
 		require.NoError(t, d.SetSessionDataVersion(ctx, agent, 235))
 	}
@@ -51,7 +51,7 @@ func TestIntervalUpgradePreservesSessions(t *testing.T) {
 		}
 		return advanceDataVersion(ctx, tx, 236)
 	}))
-	for _, agent := range []string{"claude", "codex", "pi", "cursor"} {
+	for _, agent := range []string{"claude", "codex", "codex-cloud", "pi", "cursor"} {
 		session, err := d.GetSession(ctx, agent)
 		require.NoError(t, err)
 		require.NotNil(t, session)

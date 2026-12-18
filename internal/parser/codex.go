@@ -341,6 +341,21 @@ func (b *codexSessionBuilder) rememberToolCall(
 	return true
 }
 
+// retainedToolCall keeps the latest occurrence of each ID until session end
+// or replacement by a later occurrence. The fixed cursor overflow forces a
+// prefix rescan rather than losing occurrence coordinates in a continuation.
+func (b *codexSessionBuilder) retainedToolCall(id string) (*codexPendingToolCall, bool) {
+	for i := range b.pendingCallCount {
+		if b.pendingCalls[i].id == id {
+			return &b.pendingCalls[i], true
+		}
+	}
+	if pending, ok := b.overflowPendingCalls[id]; ok {
+		return &pending, true
+	}
+	return nil, false
+}
+
 func (b *codexSessionBuilder) forgetToolCall(id string) {
 	b.codexCursorState.forgetToolCall(id)
 	delete(b.overflowPendingCalls, id)
@@ -1161,13 +1176,21 @@ func (b *codexSessionBuilder) handleFunctionCall(
 			toolCalls[i].StartedAt = ts
 		}
 	}
-	_, pending := b.toolCallName(callID)
-	_, overflow := b.overflowPendingCalls[callID]
-	if callID != "" && (pending || overflow) {
+	pending, exists := b.retainedToolCall(callID)
+	if callID != "" && exists && !pending.answered {
 		if b.ambiguousCallIDs == nil {
 			b.ambiguousCallIDs = make(map[string]bool)
 		}
 		b.ambiguousCallIDs[callID] = true
+		// Mark all emitted occurrences as well as the new one. A tail parse
+		// falls back below because the earlier occurrence may already be stored.
+		for _, message := range b.sink.Messages() {
+			for i := range message.ToolCalls {
+				if message.ToolCalls[i].ToolUseID == callID {
+					message.ToolCalls[i].PairingUnresolved = true
+				}
+			}
+		}
 		// This process-only ambiguity must be reconstructed from the transcript
 		// rather than lost in a persisted continuation checkpoint.
 		b.checkpointUnsafe = true
@@ -1273,7 +1296,13 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	if callID == "" {
 		return
 	}
-	defer b.forgetToolCall(callID)
+	// Output is an observation, not proof that the process has finished.
+	if pending, ok := b.retainedToolCall(callID); ok {
+		pending.answered = true
+		if _, overflow := b.overflowPendingCalls[callID]; overflow {
+			b.overflowPendingCalls[callID] = *pending
+		}
+	}
 
 	output, raw := parseCodexFunctionOutput(payload, b.agent)
 	// A call can report several results; its launch is judged on all of them.

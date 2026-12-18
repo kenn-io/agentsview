@@ -33,6 +33,7 @@ func TestCodexCursorStateCheckpointRoundTrip(t *testing.T) {
 		lastTaskEvent: "task_complete",
 	}
 	seed.rememberToolCall("call_1", "exec_command", &ParsedToolCallPosition{MessageOrdinal: 1, CallIndex: 0})
+	seed.pendingCalls[0].answered = true
 	seed.rememberToolCall("call_2", "apply_patch", &ParsedToolCallPosition{MessageOrdinal: 2, CallIndex: 0})
 
 	blob, err := seed.MarshalBinary()
@@ -269,7 +270,7 @@ func TestCodexProviderIncrementalDeclinesAmbiguousDuplicateCallID(t *testing.T) 
 	require.Empty(t, incOutcome.ToolCallUpdates)
 }
 
-func TestCodexCheckpointRecoversAfterPendingCallBurst(t *testing.T) {
+func TestCodexCheckpointRetainsAnsweredCallBurst(t *testing.T) {
 	for _, outputs := range []int{0, 1, 8, 9} {
 		t.Run(strconv.Itoa(outputs), func(t *testing.T) {
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a09"
@@ -302,11 +303,9 @@ func TestCodexCheckpointRecoversAfterPendingCallBurst(t *testing.T) {
 				require.Len(t, msg.ToolCalls[0].ResultEvents, 1)
 				assert.Equal(t, "done", msg.ToolCalls[0].ResultEvents[0].Content)
 			}
-			if outputs == 0 {
-				assert.Empty(t, result.Checkpoint)
-				return
-			}
-			require.NotEmpty(t, result.Checkpoint)
+			// Outputs do not retire calls. Nine distinct IDs still exceed the
+			// checkpoint bound even after all nine have answered.
+			require.Empty(t, result.Checkpoint)
 			if outputs == 8 {
 				appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("8", "last result", tsLateS5)))
 				fingerprint, err := provider.Fingerprint(ctx, source)

@@ -4686,20 +4686,23 @@ func (db *DB) ToolUseIDCounts(ctx context.Context, sessionID string, ids []strin
 	if len(ids) == 0 {
 		return counts, nil
 	}
-	placeholders, args := InPlaceholders(ids)
-	args = append([]any{sessionID, beforeOrdinal}, args...)
-	rows, err := db.getReader().QueryContext(ctx, `SELECT tc.tool_use_id, count(*) FROM tool_calls tc JOIN messages m ON m.id=tc.message_id WHERE tc.session_id=? AND m.ordinal < ? AND tc.tool_use_id IN `+placeholders+` GROUP BY tc.tool_use_id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var count int
-		if err := rows.Scan(&id, &count); err != nil {
-			return nil, err
+	err := queryChunked(ids, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		args = append([]any{sessionID, beforeOrdinal}, args...)
+		rows, err := db.getReader().QueryContext(ctx, `SELECT tc.tool_use_id, count(*) FROM tool_calls tc JOIN messages m ON m.id=tc.message_id WHERE tc.session_id=? AND m.ordinal < ? AND tc.tool_use_id IN `+placeholders+` GROUP BY tc.tool_use_id`, args...)
+		if err != nil {
+			return err
 		}
-		counts[id] = count
-	}
-	return counts, rows.Err()
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var count int
+			if err := rows.Scan(&id, &count); err != nil {
+				return err
+			}
+			counts[id] = count
+		}
+		return rows.Err()
+	})
+	return counts, err
 }

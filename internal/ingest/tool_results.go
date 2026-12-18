@@ -116,7 +116,7 @@ func PairToolResultsContext(
 						}
 					}
 					if seen == 0 {
-						continue
+						chosen = len(group.timed) - 1
 					}
 				}
 				group.timed[chosen].answered = true

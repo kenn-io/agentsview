@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestClaudeIntervalMergedChunks(t *testing.T) {
@@ -82,5 +83,26 @@ func TestCodexIntervalOverlapRemainsUnresolved(t *testing.T) {
 {"timestamp":"2026-01-01T00:00:03.123Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"x","arguments":"{}"}}
 {"timestamp":"2026-01-01T00:00:04.123Z","type":"response_item","payload":{"type":"function_call_output","call_id":"x","output":"second"}}`, false)
 	require.Len(t, msgs, 3)
-	require.True(t, msgs[2].ToolCalls[0].PairingUnresolved)
+	for _, m := range msgs {
+		require.True(t, m.ToolCalls[0].PairingUnresolved)
+	}
+}
+
+func TestCodexIntervalRetainsOutputOccurrence(t *testing.T) {
+	_, msgs := runCodexParserTest(t, "interval.jsonl", `{"type":"session_meta","payload":{"id":"interval","cwd":"/workspace"}}
+{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"x","arguments":"{}"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"x","output":"first"}}
+{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"y","arguments":"{}"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"x","output":"late"}}`, false)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 2)
+	require.Empty(t, msgs[1].ToolCalls[0].ResultEvents)
+}
+
+func TestCodexIntervalCursorRetainsAnsweredCall(t *testing.T) {
+	b := &codexSessionBuilder{sink: NewCodexCollectingSink(0)}
+	b.rememberToolCall("x", "exec_command", &ParsedToolCallPosition{MessageOrdinal: 0})
+	b.handleFunctionCallOutput(t.Context(), gjson.Parse(`{"call_id":"x","output":"first"}`), time.Time{})
+	_, ok := b.toolCallPosition("x")
+	require.True(t, ok)
 }

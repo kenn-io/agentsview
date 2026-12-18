@@ -22,6 +22,7 @@ const (
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
+	// Version 13 retains whether each pending call has received output.
 	// Version 12 persists whether the current model came from this turn.
 	// Version 11 persists whether the active turn was imported.
 	// Version 10 persists pendingUsageRecordTotal so an incremental resume
@@ -40,7 +41,7 @@ const (
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 12
+	codexCursorCheckpointVersion   = 13
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
@@ -59,6 +60,7 @@ type codexPendingToolCall struct {
 	messageOrdinal int
 	callIndex      int
 	positionKnown  bool
+	answered       bool
 }
 
 // codexCursorState is the compact state needed to make a tail parse behave as
@@ -200,6 +202,9 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	}
 	for i := range s.pendingCallCount {
 		pending := s.pendingCalls[i]
+		if err := write(pending.answered); err != nil {
+			return nil, err
+		}
 		if err := writeStr(pending.id); err != nil {
 			return nil, err
 		}
@@ -341,6 +346,9 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	s.pendingCallCount = count
 	for i := range count {
 		pending := &s.pendingCalls[i]
+		if err := read(&pending.answered); err != nil {
+			return err
+		}
 		if pending.id, err = readStr(); err != nil {
 			return err
 		}

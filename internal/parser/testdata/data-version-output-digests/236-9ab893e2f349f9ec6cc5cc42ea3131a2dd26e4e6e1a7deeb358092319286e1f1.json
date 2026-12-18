@@ -1,7 +1,7 @@
 {
   "version": 236,
   "bump": true,
-  "digest": "e1ddc8861ab329c363e414c4218d983bbc8d5c739702dfad1f36dc6989cab342",
+  "digest": "9ab893e2f349f9ec6cc5cc42ea3131a2dd26e4e6e1a7deeb358092319286e1f1",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -67,7 +67,7 @@
       "project/chats/2026-07-15T20-01-32.065Z/chat-messages.json": "64a290f73d24613d951030daaf8c6d06ae92c77b62ebd3aafe9e9b226883d5a5"
     },
     "codex": {
-      "2025/01/01/rollout-2025-01-01T00-00-00-22222222-2222-4222-8222-222222222222.jsonl": "eecf5ef7ac5069554279e12aeb6ed5cb46d97979e03858bbf429bd835b5fed97",
+      "2025/01/01/rollout-2025-01-01T00-00-00-22222222-2222-4222-8222-222222222222.jsonl": "7c72930b979fac5aa8c5cad7b15b39f6c102a3bf45166aa5716e447c7ba61f6b",
       "2025/01/01/rollout-2025-01-01T00-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl": "fb9f69308c445f70d8ce1edb3bfb4a02c2a51d5c23ae830a8f1354b35fcf9fce",
       "2026/01/01/rollout-2026-01-01T10-00-00-aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl": "d1e14e86ac892c7c87929b14d5365b944ace2ea4a6242817a5455768b6e4b534",
       "2026/01/07/rollout-2026-01-07T12-00-00-841ab5e1-c64b-4578-ae82-f15620d2a60c.jsonl": "48024d544411d308ea7f29caa092187dd3a354f5ae0e06699cb7929591e4369b",
