@@ -127,9 +127,9 @@ func InvalidateAntigravitySummaries(root string) {
 	path := filepath.Join(filepath.Clean(root), AntigravitySummariesDBName)
 	antigravitySummariesCache.Lock()
 	defer antigravitySummariesCache.Unlock()
-	if prior, ok := antigravitySummariesCache.stores[path]; ok {
-		prior.readAt = time.Time{}
-		antigravitySummariesCache.stores[path] = prior
+	delete(antigravitySummariesCache.stores, path)
+	if read := antigravitySummariesCache.loading[path]; read != nil {
+		read.invalidated = true
 	}
 }
 
@@ -167,38 +167,68 @@ const antigravitySummariesFailureRetry = 15 * time.Second
 // sooner.
 var antigravitySummariesCache = struct {
 	sync.Mutex
-	stores map[string]antigravitySummariesSnapshot
-}{stores: make(map[string]antigravitySummariesSnapshot)}
+	stores  map[string]antigravitySummariesSnapshot
+	loading map[string]*summaryRead
+}{stores: make(map[string]antigravitySummariesSnapshot), loading: make(map[string]*summaryRead)}
+
+type summaryRead struct {
+	done        chan struct{}
+	invalidated bool
+}
 
 // loadAntigravitySummaries reads the summary store under root.
 func loadAntigravitySummaries(ctx context.Context, root string) antigravitySummaries {
 	path := filepath.Join(root, AntigravitySummariesDBName)
-	state, exists := StatSQLiteContainerState(path)
-	antigravitySummariesCache.Lock()
-	defer antigravitySummariesCache.Unlock()
+	cache := &antigravitySummariesCache
+	// Coalesce reads per store. Neither stat nor SQLite may hold the lock
+	// needed by a different root (notably the editor and CLI stores).
+	var state SQLiteContainerState
+	var exists bool
+	for {
+		state, exists = StatSQLiteContainerState(path)
+		cache.Lock()
+		pending := cache.loading[path]
+		if pending == nil {
+			break
+		}
+		cache.Unlock()
+		select {
+		case <-pending.done:
+		case <-ctx.Done():
+			return antigravitySummaries{err: ctx.Err()}
+		}
+	}
 	now := antigravitySummariesNow()
-	if prior, ok := antigravitySummariesCache.stores[path]; ok && prior.state == state {
+	if prior, ok := cache.stores[path]; ok && prior.state == state {
 		ttl := SQLiteContainerDigestVerifyInterval
 		if prior.summaries.err != nil {
 			ttl = antigravitySummariesFailureRetry
 		}
 		if now.Sub(prior.readAt) < ttl {
+			cache.Unlock()
 			return prior.summaries
 		}
 	}
+	read := &summaryRead{done: make(chan struct{})}
+	cache.loading[path] = read
+	cache.Unlock()
 	summaries := readAntigravitySummaries(ctx, path)
-	if ctx.Err() != nil {
+	cache.Lock()
+	defer cache.Unlock()
+	delete(cache.loading, path)
+	close(read.done)
+	if read.invalidated || ctx.Err() != nil {
 		return summaries
 	}
 	if !exists && summaries.err == nil {
-		delete(antigravitySummariesCache.stores, path)
+		delete(cache.stores, path)
 		return summaries
 	}
 	// Remote imports extract stores into fresh temp roots; bound what stays cached.
-	if _, ok := antigravitySummariesCache.stores[path]; !ok && len(antigravitySummariesCache.stores) >= 16 {
-		clear(antigravitySummariesCache.stores)
+	if _, ok := cache.stores[path]; !ok && len(cache.stores) >= 16 {
+		clear(cache.stores)
 	}
-	antigravitySummariesCache.stores[path] = antigravitySummariesSnapshot{
+	cache.stores[path] = antigravitySummariesSnapshot{
 		state: state, summaries: summaries, readAt: now,
 	}
 	return summaries

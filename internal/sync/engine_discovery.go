@@ -3,7 +3,9 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -130,13 +132,10 @@ func (e *Engine) discoverProviderSources(
 	ctx context.Context,
 	scope *rootSyncScope,
 	preContainerStates map[string]parser.SQLiteContainerState,
-) ([]parser.DiscoveredFile, []providerDiscoveryFailure, []providerPermissionDenial) {
+) ([]parser.DiscoveredFile, []providerDiscoveryFailure, []providerPermissionDenial, error) {
 	var files []parser.DiscoveredFile
 	var failures []providerDiscoveryFailure
 	var permDenials []providerPermissionDenial
-	containerListsWatermarkOnly := e.sqliteContainerListsWatermarkOnly(
-		preContainerStates,
-	)
 
 	agents := make([]parser.AgentType, 0, len(e.sources().providerFactories))
 	for agent := range e.sources().providerFactories {
@@ -177,13 +176,6 @@ func (e *Engine) discoverProviderSources(
 			// admission, otherwise a lower-ranked in-scope copy is imported.
 			providerRoots = roots
 		}
-		provider := factory.NewProvider(parser.ProviderConfig{
-			Roots:                             providerRoots,
-			Machine:                           e.machine,
-			SourceMachines:                    e.sources().sourceMachines[agentType],
-			PathRewriter:                      e.pathRewriter,
-			SQLiteContainerListsWatermarkOnly: containerListsWatermarkOnly,
-		})
 		// Shared-database providers are streamed source-by-source by their
 		// dedicated sync phase. Calling Discover here would build an archive-sized
 		// slice only to discard it, then traverse the same database again.
@@ -191,7 +183,48 @@ func (e *Engine) discoverProviderSources(
 			continue
 		}
 		tDiscover := time.Now()
-		sources, err := provider.Discover(ctx)
+		cfg := parser.ProviderConfig{
+			Roots: providerRoots, Machine: e.machine,
+			SourceMachines: e.sources().sourceMachines[agentType], PathRewriter: e.pathRewriter,
+		}
+		var plan discoveryPlan
+		if agentType == parser.AgentKiro && scope != nil {
+			plan.scope = scope.roots
+		}
+		if !e.forceParse && slices.Contains(openCodeFamilySQLiteAgents, agentType) {
+			plan.capture = func() map[string]parser.SQLiteContainerState {
+				states := make(map[string]parser.SQLiteContainerState)
+				captureAgentSQLiteContainerStates(agentType, providerRoots, nil, states)
+				return states
+			}
+		}
+		plan.prepare = func(states map[string]parser.SQLiteContainerState) error {
+			if err := e.prepareSQLiteContainerVerification(ctx, states); err != nil {
+				return err
+			}
+			cfg.SQLiteContainerListsWatermarkOnly = e.sqliteContainerListsWatermarkOnly(states)
+			return nil
+		}
+		plan.list = func(ctx context.Context, result *discoveryResult) {
+			result.provider = factory.NewProvider(cfg)
+			result.sources, result.err = result.provider.Discover(ctx)
+			if agentType == parser.AgentKiro && scope != nil {
+				result.sources = filterProviderSourcesToScope(result.sources, scope)
+			}
+			if agentType == parser.AgentVSCopilot {
+				missing, force := e.visualStudioCopilotMissingVS2026PollSources(
+					ctx, result.provider, filteredRoots, providerSourcePathSet(result.sources),
+				)
+				result.sources = append(result.sources, missing...)
+				result.forceParse = force
+			}
+		}
+		result, err := e.discovery.discover(ctx, agentType, providerRoots, fmt.Sprint(cfg.SourceMachines), plan)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		maps.Copy(preContainerStates, result.pre)
+		provider, sources, err := result.provider, result.sources, result.err
 		// Log only providers whose discovery is slow enough to matter, so a
 		// single pathological provider (e.g. a per-source map rebuild) stands
 		// out instead of hiding inside the aggregate discovery timing.
@@ -225,24 +258,6 @@ func (e *Engine) discoverProviderSources(
 				continue
 			}
 		}
-		if agentType == parser.AgentKiro {
-			sources = filterProviderSourcesToScope(sources, scope)
-		}
-		forceParseSource := func(string) bool { return false }
-		if agentType == parser.AgentVSCopilot {
-			// Only Visual Studio Copilot recovery consumes the discovered
-			// path set; building it for every provider would allocate an
-			// archive-sized map per full discovery.
-			currentSources := providerSourcePathSet(sources)
-			missingSources, forceParseSources := e.visualStudioCopilotMissingVS2026PollSources(
-				ctx, provider, filteredRoots, currentSources,
-			)
-			sources = append(sources, missingSources...)
-			forceParseSource = func(sourcePath string) bool {
-				_, ok := forceParseSources[filepath.Clean(sourcePath)]
-				return ok
-			}
-		}
 		def := provider.Definition()
 		for _, source := range sources {
 			sourcePath := providerDiscoveredPath(source)
@@ -266,7 +281,7 @@ func (e *Engine) discoverProviderSources(
 					agent, source, sourcePath,
 				)
 			}
-			if forceParseSource(sourcePath) {
+			if _, force := result.forceParse[filepath.Clean(sourcePath)]; force {
 				discovered.ForceParse = true
 			}
 			// S3-aware source sets carry the durable object metadata in the
@@ -292,7 +307,7 @@ func (e *Engine) discoverProviderSources(
 			files = append(files, discovered)
 		}
 	}
-	return files, failures, permDenials
+	return files, failures, permDenials, nil
 }
 
 func filterProviderSourcesToScope(
@@ -334,12 +349,14 @@ func (e *Engine) visualStudioCopilotMissingVS2026PollSources(
 	var out []parser.SourceRef
 	seenHints := make(map[string]struct{})
 	forceParseSources := make(map[string]struct{})
-	watchRoots, err := e.providerChangedPathWatchRoots(
-		ctx, parser.AgentVSCopilot, provider, roots,
-	)
+	resolved, err := parser.ResolveWatchRoots(ctx, provider)
 	if err != nil {
 		log.Printf("%s provider poll watch roots: %v", parser.AgentVSCopilot, err)
 		return out, forceParseSources
+	}
+	watchRoots := watchRootPaths(normalizedProviderWatchRoots(resolved))
+	if len(watchRoots) == 0 {
+		watchRoots = roots
 	}
 	for _, watchRoot := range watchRoots {
 		hints, err := e.db.ListStoredSourcePathHintsContext(ctx,

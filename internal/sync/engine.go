@@ -383,6 +383,9 @@ type Engine struct {
 	deferredNativeTitles map[string]*string
 	// Providers have distinct title-store paths, checked only while enabled.
 	appliedNativeTitles map[string]appliedNativeTitleStore
+	// nativeTitleStoresStale names agents whose parsed title caches must be
+	// dropped before their next reconcile. Protected by syncMu.
+	nativeTitleStoresStale map[parser.AgentType]struct{}
 	// sourceSet holds the provider set and session roots this engine
 	// discovers from. ReconfigureSources replaces it as one snapshot.
 	sourceSet atomic.Pointer[engineSources]
@@ -409,6 +412,7 @@ type Engine struct {
 	warnedPermissionMu    gosync.Mutex
 	warnedPermissionRoots map[string]struct{}
 	subagentLinkPending   bool                 // protected by syncMu; retains failed global linking
+	discovery             discoveryGuard       // bounds provider Discover calls; see discovery_guard.go
 	trailerScanAttempts   map[string]time.Time // protected by syncMu; includes failed scans
 	syncMu                engineSyncLock       // serializes all sync operations
 	operationDiagnostics  syncOperationDiagnostics
@@ -1072,6 +1076,7 @@ func pathWithinRoot(path, root string) bool {
 // safe to call repeatedly.
 func (e *Engine) Close() {
 	e.signalSched.stop()
+	e.discovery.close()
 }
 
 // FlushSignals immediately recomputes signals for sessions with a
@@ -1787,31 +1792,19 @@ func (e *Engine) syncChangedPathsLocked(
 	return stats, tombstoned, err
 }
 
-// providerFingerprintCacheRootEligible reports whether at least one of a
-// provider's configured roots is eligible to receive the batch fingerprint
-// cache. A flat statExists works for most BatchFingerprintCache providers,
-// but Hermes and Augure Desktop can be configured with a "sessions"
-// directory that has no reason to exist on disk yet (no transcript has ever
-// been written) while its sibling state.db, the thing that actually makes
-// the cache useful, already does. Use the same resolution discovery does
-// for those two agents instead of asking whether the bare root path exists.
-func providerFingerprintCacheRootEligible(
-	agent parser.AgentType, roots []string,
-) bool {
-	if agent == parser.AgentHermes || agent == parser.AgentAugureDesktop {
-		return slices.ContainsFunc(roots, parser.HermesRootResolvesToStateDB)
-	}
-	return slices.ContainsFunc(roots, statExists)
-}
-
+// withProviderFingerprintCache attaches the batch fingerprint cache when any
+// configured provider supports it. Eligibility is capability-based and never
+// reads a source folder: this runs before discovery's shared timeout, so a
+// stalled volume must not be touched here. A cache that no member ends up
+// using costs one empty temporary index.
 func (e *Engine) withProviderFingerprintCache(
 	ctx context.Context, paths []string,
 ) (context.Context, func() error, error) {
 	sources := e.sources()
 	for agent, roots := range sources.agentDirs {
 		factory := sources.providerFactories[agent]
-		if factory == nil || !factory.Capabilities().Sync.BatchFingerprintCache ||
-			!providerFingerprintCacheRootEligible(agent, roots) {
+		if factory == nil || len(roots) == 0 ||
+			!factory.Capabilities().Sync.BatchFingerprintCache {
 			continue
 		}
 		if len(paths) == 0 {
@@ -7031,19 +7024,16 @@ func (e *Engine) syncAllLocked(
 		Detail: "Discovering sessions",
 	})
 
-	// Container states must be captured BEFORE discovery lists any session
-	// rows, so a promoted state can never be newer than the discovered
-	// session set (see captureSQLiteContainerStates).
-	preContainerStates := e.captureSQLiteContainerStates(nil)
-	if err := e.prepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
-		return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
-	}
-
+	// Each provider captures its own containers before listing rows.
+	preContainerStates := make(map[string]parser.SQLiteContainerState)
 	var all []parser.DiscoveredFile
 	counts := make(map[parser.AgentType]int)
-	providerFound, providerFailureList, providerPermDenials := e.discoverProviderSources(
+	providerFound, providerFailureList, providerPermDenials, discoveryErr := e.discoverProviderSources(
 		ctx, scope, preContainerStates,
 	)
+	if discoveryErr != nil {
+		return SyncStats{Aborted: true, Warnings: []string{discoveryErr.Error()}}
+	}
 	for _, file := range providerFound {
 		counts[file.Agent]++
 	}

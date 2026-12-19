@@ -111,7 +111,7 @@ func (e *Engine) captureSQLiteContainerStates(
 	states := make(map[string]parser.SQLiteContainerState)
 	if len(changedPaths) == 0 {
 		for _, agent := range openCodeFamilySQLiteAgents {
-			e.captureAgentSQLiteContainerStates(agent, nil, states)
+			captureAgentSQLiteContainerStates(agent, e.sources().agentDirs[agent], nil, states)
 		}
 		return states
 	}
@@ -164,7 +164,7 @@ func (e *Engine) capturePlannedSQLiteContainerStates(
 		if len(roots) == 0 {
 			continue
 		}
-		e.captureAgentSQLiteContainerStates(plan.agent, roots, states)
+		captureAgentSQLiteContainerStates(plan.agent, e.sources().agentDirs[plan.agent], roots, states)
 	}
 	return states
 }
@@ -172,12 +172,12 @@ func (e *Engine) capturePlannedSQLiteContainerStates(
 // captureAgentSQLiteContainerStates captures one agent's containers. Non-nil
 // roots restrict the capture to configured dirs overlapping them; nil roots
 // capture every configured dir (full and changed-path passes).
-func (e *Engine) captureAgentSQLiteContainerStates(
+func captureAgentSQLiteContainerStates(
 	agent parser.AgentType,
-	roots []string,
+	dirs, roots []string,
 	states map[string]parser.SQLiteContainerState,
 ) {
-	for _, dir := range e.sources().agentDirs[agent] {
+	for _, dir := range dirs {
 		if dir == "" || strings.HasPrefix(dir, "s3://") {
 			continue
 		}
@@ -990,11 +990,9 @@ func (e *Engine) poisonSQLiteContainerPass() {
 // finishSQLiteContainerPass promotes the pass's captured container states
 // to trusted for every container whose discovered sessions all completed
 // without errors, retries, or write failures. Promotion requires at least
-// one discovered session: scoped passes capture every configured container
-// (captureSQLiteContainerStates(nil)) but discover only in-scope sources,
-// so an out-of-scope container ends the pass at completed == discovered ==
-// 0 having verified nothing — trusting its freshly captured state would
-// gate-skip changes that were never parsed. incomplete marks passes that
+// one discovered session: a captured container with no listed sessions
+// has verified nothing. Trusting it would gate-skip changes that were
+// never parsed. incomplete marks passes that
 // must never promote (changed-path subsets, whose discovery covers only
 // the changed sessions).
 //
