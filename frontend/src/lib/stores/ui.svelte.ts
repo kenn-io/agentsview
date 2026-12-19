@@ -3,11 +3,13 @@ import {
   Setting,
   getHighContrast,
   getThemeMode,
+  getThemeName,
   initTheme,
   isDark,
   MEDIA,
   setHighContrast,
   setThemeMode,
+  setThemeName,
   type ThemeMode,
 } from "@kenn-io/kit-ui";
 import {
@@ -19,6 +21,7 @@ import {
   clampStoredVitalsWidth,
 } from "../components/layout/sidebar-width.js";
 import { flagCodec, oneOf } from "../utils/settings.js";
+import { desktopPreference, rememberPreference } from "../api/desktopPreferences.js";
 import { isRecord } from "../utils/is-record.js";
 
 type Theme = "light" | "dark";
@@ -188,6 +191,8 @@ function setCssZoom(factor: number): void {
 
 const VALID_LAYOUTS: MessageLayout[] = ["default", "compact", "stream", "skim"];
 export const READING_WIDTHS: ReadingWidth[] = ["default", "wider", "full"];
+const layoutCodec = oneOf(VALID_LAYOUTS);
+const widthCodec = oneOf(READING_WIDTHS);
 // Theme state lives in kit-ui's theme store (mode/high-contrast persistence,
 // root class management, and OS-preference tracking in "system" mode). Reuse
 // the app's historical "theme" storage key — its stored "light"/"dark" values
@@ -213,6 +218,14 @@ function migrateHighContrastKey(): void {
 
 migrateHighContrastKey();
 initTheme({ storageKey: "theme" });
+const desktopMode = desktopPreference("theme");
+if (desktopMode === "dark" || desktopMode === "light" || desktopMode === "system") {
+  setThemeMode(desktopMode);
+}
+const desktopTheme = desktopPreference("themeName");
+if (desktopTheme !== undefined) setThemeName(desktopTheme || null);
+const contrast = flagCodec.parse(desktopPreference("highContrast") ?? "");
+if (contrast !== undefined) setHighContrast(contrast);
 
 function persist<T>(setting: Setting<T>, value: () => T): void {
   $effect(() => {
@@ -251,18 +264,14 @@ class UIStore {
   }
 
   sortNewestFirst: boolean = $state(false);
-  private messageLayoutSetting = new Setting<MessageLayout>(
-    LAYOUT_KEY,
-    "default",
-    oneOf(VALID_LAYOUTS),
+  private messageLayoutSetting = new Setting<MessageLayout>(LAYOUT_KEY, "default", layoutCodec);
+  messageLayout: MessageLayout = $state(
+    layoutCodec.parse(desktopPreference("messageLayout") ?? "") ?? this.messageLayoutSetting.value,
   );
-  messageLayout: MessageLayout = $state(this.messageLayoutSetting.value);
-  private readingWidthSetting = new Setting<ReadingWidth>(
-    READING_WIDTH_KEY,
-    "default",
-    oneOf(READING_WIDTHS),
+  private readingWidthSetting = new Setting<ReadingWidth>(READING_WIDTH_KEY, "default", widthCodec);
+  readingWidth: ReadingWidth = $state(
+    widthCodec.parse(desktopPreference("readingWidth") ?? "") ?? this.readingWidthSetting.value,
   );
-  readingWidth: ReadingWidth = $state(this.readingWidthSetting.value);
   private transcriptModeSetting = new Setting<TranscriptMode>(
     TRANSCRIPT_MODE_KEY,
     "normal",
@@ -272,7 +281,9 @@ class UIStore {
   private sidebarWidthSetting = new Setting<number>(SIDEBAR_WIDTH_KEY, SIDEBAR_WIDTH_DEFAULT, {
     parse: clampStoredSidebarWidth,
   });
-  sidebarWidth: number = $state(this.sidebarWidthSetting.value);
+  sidebarWidth: number = $state(
+    clampStoredSidebarWidth(desktopPreference("sidebarWidth") ?? this.sidebarWidthSetting.value),
+  );
   private vitalsWidthSetting = new Setting<number>(VITALS_WIDTH_KEY, VITALS_WIDTH_DEFAULT, {
     parse: clampStoredVitalsWidth,
   });
@@ -369,8 +380,14 @@ class UIStore {
       persist(this.followLatestSetting, () => this.followLatest);
       persist(this.visibleBlocksSetting, () => this.visibleBlocks);
 
-      // Theme and high-contrast classes/persistence are owned by kit-ui's
-      // theme store (initTheme above); no effects needed here.
+      $effect(() => {
+        rememberPreference("theme", getThemeMode());
+        rememberPreference("themeName", getThemeName() ?? "");
+        rememberPreference("highContrast", String(getHighContrast()));
+        rememberPreference("messageLayout", this.messageLayout);
+        rememberPreference("readingWidth", this.readingWidth);
+        rememberPreference("sidebarWidth", String(this.sidebarWidth));
+      });
 
       // The root attribute selects the --reading-column width in app.css, so
       // the transcript, session header, find bar, and panels follow it.

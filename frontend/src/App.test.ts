@@ -21,6 +21,9 @@ import { codexCloudStatus } from "./lib/stores/codexCloud.svelte.js";
 import { ui } from "./lib/stores/ui.svelte.js";
 import { usage } from "./lib/stores/usage.svelte.js";
 import { yokedDates } from "./lib/stores/yokedDates.svelte.js";
+import { getAuthToken, getServerUrl } from "./lib/api/runtime.js";
+import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
+import { stubPendingDesktopSave } from "./lib/test-support/desktop-save.js";
 import type { DbMessage as Message } from "./lib/api/generated/index.js";
 import { hasVisibleSegments } from "./lib/utils/content-parser.js";
 import { SessionsService } from "./lib/api/generated/index.js";
@@ -167,6 +170,7 @@ afterEach(() => {
     unmount(component);
     component = undefined;
   }
+  remoteChange.end();
   sync.serverVersion = null;
   sessions.sessions = [];
   events.setAvailable(false);
@@ -2387,5 +2391,103 @@ describe("App telemetry", () => {
     await vi.waitFor(() =>
       expect(postedFor("analytics_viewed")).toEqual([{ page: "usage" }, { page: "activity" }]),
     );
+  });
+});
+
+describe.each(["sessions", "settings"] as const)("%s authentication prompt", (route) => {
+  const serverUrl = "https://remote.example.test";
+
+  async function openPrompt() {
+    stubAppDependencies();
+    router.route = route;
+    settings.needsAuth = true;
+    settings.loaded = true;
+    localStorage.setItem("agentsview-server-url", serverUrl);
+    localStorage.setItem("agentsview-auth-token", "local-token");
+    const desktop = stubPendingDesktopSave();
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    const input = document.querySelector<HTMLInputElement>(".auth-card-input, .auth-field input")!;
+    input.value = "fresh-token";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await flushEffects();
+    return {
+      ...desktop,
+      input,
+      enter: () =>
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+      authenticate: document.querySelector<HTMLButtonElement>(".auth-card-btn, .auth-btn")!,
+      disconnect: document.querySelector<HTMLButtonElement>(
+        ".auth-card-disconnect, .auth-disconnect",
+      )!,
+    };
+  }
+
+  it("saves the new token before reloading and excludes conflicting changes across views", async () => {
+    const { authenticate, disconnect, enter, invoke, finishSave, reload } = await openPrompt();
+    authenticate.click();
+    await flushEffects();
+    expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+      selection: { serverUrl, token: "fresh-token" },
+    });
+    expect(authenticate.disabled).toBe(true);
+    expect(disconnect.disabled).toBe(true);
+    disconnect.click();
+    enter();
+    if (route === "settings") {
+      router.route = "sessions";
+      await flushEffects();
+      expect(document.querySelector<HTMLInputElement>(".auth-card-input")!.value).toBe(
+        "fresh-token",
+      );
+      const other = document.querySelector<HTMLButtonElement>(".auth-card-disconnect")!;
+      expect(other.disabled).toBe(true);
+      other.click();
+    }
+    await flushEffects();
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
+    expect(getAuthToken()).toBe("");
+
+    finishSave();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(getServerUrl()).toBe(serverUrl);
+    expect(getAuthToken()).toBe("fresh-token");
+  });
+
+  it("keeps the input available for retry when saving with Enter fails", async () => {
+    const { authenticate, input, enter, invoke, reload } = await openPrompt();
+    invoke.mockRejectedValueOnce(new Error("disk full"));
+    enter();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".auth-card-error, .auth-error")).not.toBeNull(),
+    );
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(authenticate.disabled).toBe(false);
+    expect(input.value).toBe("fresh-token");
+    expect(getAuthToken()).toBe("");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("ignores authentication during disconnect and keeps the local token", async () => {
+    const { input, authenticate, disconnect, enter, invoke, finishSave, reload } =
+      await openPrompt();
+    disconnect.click();
+    await flushEffects();
+    expect(authenticate.disabled).toBe(true);
+    authenticate.click();
+    enter();
+    await flushEffects();
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+      selection: { serverUrl: "", token: "" },
+    });
+    expect(getServerUrl()).toBe(serverUrl);
+
+    finishSave();
+    await vi.waitFor(() => expect(getServerUrl()).toBe(""));
+    expect(getAuthToken()).toBe("local-token");
+    expect(input.value).toBe("");
+    expect(reload).not.toHaveBeenCalled();
   });
 });

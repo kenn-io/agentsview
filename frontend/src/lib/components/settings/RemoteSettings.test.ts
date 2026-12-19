@@ -3,12 +3,16 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { tick } from "svelte";
 
+import { getAuthToken, getServerUrl } from "../../api/runtime.js";
 import { initI18n } from "../../i18n/index.js";
 import { settings } from "../../stores/settings.svelte.js";
+import { remoteChange } from "../../stores/remoteChange.svelte.js";
+import { stubPendingDesktopSave } from "../../test-support/desktop-save.js";
 import RemoteSettings from "./RemoteSettings.svelte";
 
 beforeEach(() => {
   localStorage.clear();
+  remoteChange.end();
   initI18n();
   settings.requireAuth = false;
   settings.authToken = "";
@@ -78,6 +82,66 @@ describe("RemoteSettings", () => {
     expect(getByText("Auth changes take effect immediately.")).toBeTruthy();
     expect(queryByRole("button", { name: /Restart/ })).toBeNull();
     expect(queryByRole("status")).toBeNull();
+  });
+
+  it("reloads only after the desktop has recorded the new server", async () => {
+    localStorage.setItem("agentsview-auth-token", "local-token");
+    const { invoke, reload, finishSave } = stubPendingDesktopSave();
+    vi.useFakeTimers();
+    try {
+      const view = render(RemoteSettings);
+      await fireEvent.input(view.getByLabelText("Server URL"), {
+        target: { value: "https://remote.example.test/" },
+      });
+      expect((view.getByLabelText("Auth token") as HTMLInputElement).value).toBe("");
+      await fireEvent.input(view.getByLabelText("Auth token"), {
+        target: { value: "remote-token" },
+      });
+      await fireEvent.click(view.getByRole("button", { name: "Connect" }));
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+        selection: { serverUrl: "https://remote.example.test", token: "remote-token" },
+      });
+      expect(reload).not.toHaveBeenCalled();
+      expect(getServerUrl()).toBe("");
+
+      finishSave();
+      await vi.advanceTimersByTimeAsync(0);
+      expect((view.getByRole("button", { name: "Connect" }) as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(getServerUrl()).toBe("https://remote.example.test");
+      expect(getAuthToken()).toBe("remote-token");
+      expect(reload).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays on the remote server and reports the failure when disconnecting cannot be saved", async () => {
+    localStorage.setItem("agentsview-server-url", "https://remote.example.test");
+    const { invoke, reload } = stubPendingDesktopSave();
+    invoke.mockRejectedValue(new Error("disk full"));
+    vi.useFakeTimers();
+    try {
+      const view = render(RemoteSettings);
+      await fireEvent.click(view.getByRole("button", { name: "Disconnect" }));
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect(view.getByRole("alert").textContent).toBe(
+        "Couldn't save the server choice, so nothing changed. Try again.",
+      );
+      expect((view.getByRole("button", { name: "Disconnect" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+      expect(getServerUrl()).toBe("https://remote.example.test");
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the requested authentication state while saving", async () => {

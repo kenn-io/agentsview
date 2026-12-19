@@ -786,7 +786,7 @@ test.describe("Named kit-ui themes", () => {
     });
     await page.goto("/");
 
-    expect(await kitTheme(page)).toBe("quiet");
+    await expect(page.locator("html")).toHaveAttribute("data-kit-theme", "quiet");
     // Quiet's own surface, so themes.css is part of the bundle.
     expect(await rootToken(page, "--bg-primary")).toBe("#f7f8fa");
     expect(await rootToken(page, "--accent-teal")).toBe("#0d9488");
@@ -818,7 +818,7 @@ test.describe("Named kit-ui themes", () => {
     });
     await page.goto("/");
 
-    expect(await kitTheme(page)).toBe("quiet");
+    await expect(page.locator("html")).toHaveAttribute("data-kit-theme", "quiet");
     await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 248, 250)");
     const header = page.locator(".group-header").first();
     await expect(header).toBeVisible();

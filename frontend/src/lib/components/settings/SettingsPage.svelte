@@ -13,7 +13,8 @@
   import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
-  import { setAuthToken, getAuthToken, setServerUrl, isRemoteConnection } from "../../api/runtime.js";
+  import { isRemoteConnection, resetAuthentication } from "../../api/runtime.js";
+  import { remoteChange } from "../../stores/remoteChange.svelte.js";
   import { m } from "../../i18n/index.js";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import AgentDirSettings from "./AgentDirSettings.svelte";
@@ -31,7 +32,6 @@
   import { movedSettingsPanels, settingsPanels } from "./settingsPanels.js";
 
   let terminal: TerminalSettings | undefined = $state();
-  let authTokenInput: string = $state("");
   let active = $derived(movedSettingsPanels.get(router.params.panel ?? "") ?? router.params.panel ?? "appearance");
   let searchQuery = $state("");
   let pageElement: HTMLElement;
@@ -96,17 +96,7 @@
     if (scroller) scroller.scrollTop = 0;
   });
 
-  onMount(() => {
-    authTokenInput = getAuthToken();
-    settings.load();
-  });
-
-  function handleAuthSubmit() {
-    const token = authTokenInput.trim();
-    if (!token) return;
-    setAuthToken(token);
-    window.location.reload();
-  }
+  onMount(() => void settings.load());
 </script>
 
 <div
@@ -126,14 +116,16 @@
           {#if isRemoteConnection()}
             <button
               class="auth-disconnect"
-              onclick={() => {
-                setAuthToken("");
-                setServerUrl("");
-                window.location.reload();
+              disabled={remoteChange.pending}
+              onclick={async () => {
+                if (await remoteChange.save(resetAuthentication)) window.location.reload();
               }}
             >
               {m.app_auth_disconnect_reset()}
             </button>
+            {#if remoteChange.error}
+              <p class="auth-error" role="alert">{remoteChange.error}</p>
+            {/if}
           {/if}
         </div>
       {:else if settings.loading || !settings.loaded}
@@ -150,25 +142,24 @@
               size="md"
               type="password"
               placeholder={m.app_auth_placeholder()}
-              bind:value={authTokenInput}
-              onkeydown={(e) => { if (e.key === "Enter") handleAuthSubmit(); }}
+              bind:value={remoteChange.token}
+              onkeydown={(e) => { if (e.key === "Enter") remoteChange.authenticate(); }}
             />
             <button
               class="auth-btn"
-              disabled={!authTokenInput.trim()}
-              onclick={handleAuthSubmit}
+              disabled={remoteChange.pending || !remoteChange.token.trim()}
+              onclick={remoteChange.authenticate}
             >
               {m.app_auth_authenticate()}
             </button>
           </div>
+          {#if remoteChange.error}
+            <p class="auth-error" role="alert">{remoteChange.error}</p>
+          {/if}
           <button
             class="auth-disconnect"
-            onclick={() => {
-              setAuthToken("");
-              setServerUrl("");
-              settings.needsAuth = false;
-              settings.load();
-            }}
+            disabled={remoteChange.pending}
+            onclick={remoteChange.reset}
           >
             {m.app_auth_disconnect_reset()}
           </button>
@@ -569,6 +560,12 @@
     opacity: 0.9;
   }
 
+  .auth-error {
+    margin: 12px 0 0;
+    color: var(--accent-red);
+    font-size: 12px;
+  }
+
   .auth-disconnect {
     margin-top: 12px;
     background: none;
@@ -579,7 +576,12 @@
     text-decoration: underline;
   }
 
-  .auth-disconnect:hover {
+  .auth-disconnect:disabled {
+    opacity: var(--opacity-disabled);
+    cursor: default;
+  }
+
+  .auth-disconnect:hover:not(:disabled) {
     color: var(--text-secondary);
   }
 </style>

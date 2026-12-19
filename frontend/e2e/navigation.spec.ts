@@ -54,6 +54,7 @@ test.describe("Navigation", () => {
       await route.fulfill({ response, json: body });
     });
 
+    await expect(page.locator(".kit-top-bar")).toBeVisible();
     await page.keyboard.press("ControlOrMeta+k");
     const input = page.locator(".palette-input");
     await expect(input).toBeVisible();
@@ -595,6 +596,7 @@ for (const width of [320, 375]) {
   }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/usage");
+    await expect(page.locator(".kit-top-bar")).toBeVisible();
     await page.keyboard.press("ControlOrMeta+k");
     const input = page.locator(".palette-input");
     await expect(input).toBeVisible();
