@@ -157,8 +157,10 @@ func (t *toolset) toolCalls(
 		n := fitPrefix(len(items), func(k int) bool {
 			out.ToolCalls = items[:k]
 			out.Omitted = len(items) - k
-			next := start + max(k, 1)
-			out.NextCursor = &next
+			out.NextCursor = nil
+			if next := start + max(k, 1); next < len(matching) {
+				out.NextCursor = &next
+			}
 			return fitsResponse(ctx, out)
 		})
 		if n == 0 {
