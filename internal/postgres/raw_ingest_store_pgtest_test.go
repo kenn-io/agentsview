@@ -752,7 +752,7 @@ const (
 	sourceKeyAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" +
 		"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ "
 	entryPathAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" +
-		"!\"#$%&'()*+,-;<=>?@[]^_`{|}~"
+		"!#$%&'()+,-;=@[]^_`{}~"
 )
 
 // rawIngestIncompressibleText returns deterministic pseudo-random text that
