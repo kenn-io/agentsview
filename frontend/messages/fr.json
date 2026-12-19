@@ -1366,6 +1366,11 @@
       }
     }
   ],
+  "recent_edits_failed": "Échec",
+  "recent_edits_no_outcome": "Sans résultat",
+  "recent_edits_last_completed": "Dernière modification terminée {time}",
+  "recent_edits_none_completed": "Aucune modification terminée enregistrée",
+  "recent_edits_latest_failed": "Échec de la dernière tentative · {completion}",
   "recent_edits_truncated": "affichage des {shown} plus récentes sur {total}",
   "recent_edits_load_more": "Charger plus",
   "recent_edits_refresh": "Recharger la liste",
@@ -1373,7 +1378,7 @@
   "recent_edits_clear_search": "Effacer la recherche par chemin de fichier",
   "recent_edits_col_project": "Projet",
   "recent_edits_col_file": "Fichier",
-  "recent_edits_col_edits": "Modifications",
+  "recent_edits_col_edits": "Tentatives",
   "recent_edits_col_last_edit": "Dernière modification",
   "recent_edits_resize_column": "Redimensionner la colonne {column}",
   "activity_insight_waiting_server": "En attente de la version du serveur",

@@ -896,10 +896,12 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Completed patch events (checked 2026-12-13):** Codex records completed
   `FileChange` items with an ID, status, and a path-keyed change map; legacy
-  `patch_apply_end` events carry the call ID, success, and the same map.
-  The [item definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/items.rs)
-  and [event definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/protocol.rs)
-  describe their fields and statuses. Data version 227 reparses affected sessions.
+  `patch_apply_end` events carry the call ID, success, and the same map. The
+  [item definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/items.rs)
+  and
+  [event definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/protocol.rs)
+  describe their fields and statuses. Data version 227 reparses affected
+  sessions.
 
 - **Code-mode tool paths (checked 2026-12-08):** Local Codex code-mode rollouts
   record `exec` `custom_tool_call` inputs as JavaScript scripts calling
@@ -1687,9 +1689,10 @@ fixtures retain this field; missing identities remain source-local.
   (`apply_patch verification failed: …`) and a write failure (`Exit code: 1`,
   `Wall time: … seconds`, `Output:`). The recorded success shape reproduced in
   the parser fixture has the same envelope with `Exit code: 0`. The Codex
-  parser defaults these events to `completed`. Friction reads the outcome from
-  the final event for Codex `apply_patch` only, so backfill can recover
-  failures without rewriting archived events or needing the original rollout.
+  parser marks linked failed patches `errored` and defaults other statusless
+  custom outputs to `completed`. Friction reads the outcome from the final
+  event for Codex `apply_patch` only, so backfill can recover failures without
+  rewriting archived events or needing the original rollout.
 
 - **Tool working directories (rechecked 2026-11-29):** The Codex
   [`exec_command` schema](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)
@@ -2759,15 +2762,15 @@ fixtures retain this field; missing identities remain source-local.
   and `reasoningTokens` is not added on top of `outputTokens`. Turns with an
   empty `modelUsage` object (`{}`) carry no model attribution and are skipped.
   A manual `/compact` in 2.0.15 wrote a zero-token turn without `modelUsage`.
-  If `usage.json` is missing or blank, a refresh keeps archived billing
-  while updating the transcript and title. A valid snapshot replaces those
-  records even when its turn list is empty.
+  If `usage.json` is missing or blank, a refresh keeps archived billing while
+  updating the transcript and title. A valid snapshot replaces those records
+  even when its turn list is empty.
 
-- **Unified transcripts (verified 2026-12-13):** Local Linux captures from
-  Grok CLI 2.0.15 and 2.0.21 confirm the `meta.json` fields `createdAtMs`,
+- **Unified transcripts (verified 2026-12-13):** Local Linux captures from Grok
+  CLI 2.0.15 and 2.0.21 confirm the `meta.json` fields `createdAtMs`,
   `updatedAtMs`, `title`, `origin`, and `workspacePaths`. In `session.sqlite`,
-  `ItemTable` holds `agentHost:sessionManifest` and `agentHost:turnModel`.
-  The manifest's `latestRootBlobIdHex` selects a protobuf root under
+  `ItemTable` holds `agentHost:sessionManifest` and `agentHost:turnModel`. The
+  manifest's `latestRootBlobIdHex` selects a protobuf root under
   `cursorDiskKV` key `agentKv:blob:<sha256>`. Root field 1 references AI-SDK
   JSON messages, and field 8 references turns. Identical native replies had
   distinct message IDs. Earlier consumer observations are in
@@ -2775,41 +2778,41 @@ fixtures retain this field; missing identities remain source-local.
   and
   [Atuin](https://github.com/atuinsh/atuin/blob/8af7607e42b622ffe7a07b0e7eeebd8ebe41c125/crates/atuin-common/src/harnesstools/grok/host/store.rs).
   AgentsView keeps the title and usage when SQLite is absent or the root is
-  empty. If a referenced message is missing or unreadable, the refresh
-  fails before it can replace the archived transcript or its pins.
+  empty. If a referenced message is missing or unreadable, the refresh fails
+  before it can replace the archived transcript or its pins.
 
 - **Turn timing (verified 2026-12-15):** In seven snapshots the JSON messages
   carried no timestamps. Grok recorded times on protobuf prompts and steps.
-  Request IDs link prompts to turns and call IDs link tools to results.
-  Three requests produced the same answer with distinct message IDs and
-  times. Within one request, AgentsView consumes matching text steps in
-  order. Parallel tools keep their recorded finish times even if their
-  result rows appear in a different order. A message with no recorded
-  time inherits the previous message time or the session start.
+  Request IDs link prompts to turns and call IDs link tools to results. Three
+  requests produced the same answer with distinct message IDs and times.
+  Within one request, AgentsView consumes matching text steps in order.
+  Parallel tools keep their recorded finish times even if their result rows
+  appear in a different order. A message with no recorded time inherits the
+  previous message time or the session start.
 
-- **Protobuf bindings (checked 2026-12-15):** The Linux Grok 2.0.15 and
-  2.0.21 binaries contain the generated Rust path
+- **Protobuf bindings (checked 2026-12-15):** The Linux Grok 2.0.15 and 2.0.21
+  binaries contain the generated Rust path
   `xai-cursor-proto/.../out/agent.v1.rs` and message names including
   `ConversationStateStructure` and `ConversationSummaryArchive`. No complete
   descriptor was found. All 21 fields in `internal/parser/grokpb/store.proto`
-  occur across seven Grok SQLite snapshots. We followed the SHA-256 references,
-  matched request IDs, replies and tool IDs against the JSON messages, and
-  checked 54 millisecond timestamps against Grok's microsecond fields.
-  Grok writes `providerOptions.cursor` in those messages, including
-  `requestId`, `modelName` and `highLevelToolCallResult`.
-  The Cursor CLI `2026.09.18-9a7762b` bundle's `index.js` supplied matching
-  names and type information that wire bytes alone cannot establish, such
-  as unsigned integer types. Regeneration uses only the checked-in schema,
-  `protoc` and `protoc-gen-go`. The decoder discards unused fields.
+  occur across seven Grok SQLite snapshots. We followed the SHA-256
+  references, matched request IDs, replies and tool IDs against the JSON
+  messages, and checked 54 millisecond timestamps against Grok's microsecond
+  fields. Grok writes `providerOptions.cursor` in those messages, including
+  `requestId`, `modelName` and `highLevelToolCallResult`. The Cursor CLI
+  `2026.09.18-9a7762b` bundle's `index.js` supplied matching names and type
+  information that wire bytes alone cannot establish, such as unsigned integer
+  types. Regeneration uses only the checked-in schema, `protoc` and
+  `protoc-gen-go`. The decoder discards unused fields.
 
-- **Unified compaction:** Running `/compact` in 2.0.15, continuing the
-  session and compacting it again in 2.0.21 produced two ordered field-13
-  references on the root. Each record lists the displaced message hashes
-  in field 1 and its summary message hash in field 4. The live list starts
-  its conversation with the latest summary and replays the preceding user
-  prompt with the same hash. Restoring the records in order recovers the
-  prompts, replies and tool calls shown by `grok export` on first import.
-  See `TestGrokAgentHostFirstImportAfterTwoCompactions`.
+- **Unified compaction:** Running `/compact` in 2.0.15, continuing the session
+  and compacting it again in 2.0.21 produced two ordered field-13 references
+  on the root. Each record lists the displaced message hashes in field 1 and
+  its summary message hash in field 4. The live list starts its conversation
+  with the latest summary and replays the preceding user prompt with the same
+  hash. Restoring the records in order recovers the prompts, replies and tool
+  calls shown by `grok export` on first import. See
+  `TestGrokAgentHostFirstImportAfterTwoCompactions`.
 
 - **Migration:** Resuming separate 1.0.112 sessions with 2.0.15 and 2.0.21
   preserved their UUIDs and transcripts. Both builds wrote
@@ -5032,12 +5035,12 @@ schemas keep their existing ordering behavior.
   paths Go builds, and the extension tests accept each one. Lists use `data`
   and `has_more` and include active, archived, and starred chats. Details
   select `current_leaf_message_uuid` and follow string `parent_message_uuid`
-  links to the root sentinel `00000000-0000-4000-8000-000000000000`.
-  A browser sync failure on a selected branch also prompted handling a null
-  or omitted parent as the end of the walk. The failure did not distinguish
-  the two encodings. `TestParseClaudeAIDetail_NullableRoot` reconstructs both
-  with synthetic messages. A string naming a missing message still fails.
-  Message text comes from `content[].text` and thinking blocks. Malformed selected
+  links to the root sentinel `00000000-0000-4000-8000-000000000000`. A browser
+  sync failure on a selected branch also prompted handling a null or omitted
+  parent as the end of the walk. The failure did not distinguish the two
+  encodings. `TestParseClaudeAIDetail_NullableRoot` reconstructs both with
+  synthetic messages. A string naming a missing message still fails. Message
+  text comes from `content[].text` and thinking blocks. Malformed selected
   paths and mismatched conversation UUIDs fail before writes. Exports preserve
   their original message order.
 - **Chrome transport:** Reverified 2026-10-09 against the canonical request file

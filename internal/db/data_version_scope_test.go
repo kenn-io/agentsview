@@ -123,6 +123,25 @@ func TestTranscriptContains(t *testing.T) {
 	assert.True(t, got)
 }
 
+func TestCodexPatchUpgradeScope(t *testing.T) {
+	root := t.TempDir()
+	d := testDB(t)
+	for _, tc := range []struct {
+		content string
+		want    bool
+	}{
+		{`{"name":"apply_patch"}`, true},
+		{`{"name":"exec"}`, false},
+	} {
+		path := filepath.Join(root, "source.jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+		var got bool
+		query := "SELECT " + dataVersionSessionScopes[235] + " FROM (SELECT 'codex' AS agent, ? AS file_path)"
+		require.NoError(t, d.Reader().QueryRow(t.Context(), query, path).Scan(&got))
+		assert.Equal(t, tc.want, got, tc.content)
+	}
+}
+
 func TestTranscriptContainsEscapedDependencies(t *testing.T) {
 	root := t.TempDir()
 	d := testDB(t)
@@ -177,6 +196,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent}, ScopedDataVersionProviders(229, 230))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentFx}, ScopedDataVersionProviders(220, 222))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentAntigravityCLI, parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(232, 233))
+	assert.Equal(t, []parser.AgentType{parser.AgentCodex}, ScopedDataVersionProviders(234, 235))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},

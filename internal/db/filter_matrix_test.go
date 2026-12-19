@@ -221,10 +221,11 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 					wantArgs = append(wantArgs, `%a\%\_\\b%`)
 				}
 				if raw.Limit != 5 {
-					wantArgs = append(wantArgs, 51, 0, 20)
+					wantArgs = append(wantArgs, 51, 0)
 				} else {
-					wantArgs = append(wantArgs, 6, 3, 2)
+					wantArgs = append(wantArgs, 6, 3)
 				}
+				wantArgs = append(wantArgs, "errored", "cancelled", "error", "denied", "completed", "success", "", p.MaxCallsPerFile)
 				if filters != "" {
 					assert.Contains(t, got, "AND s.deleted_at IS NULL "+normalize(matrixSQL(d, filters, 2))+" ),")
 				}

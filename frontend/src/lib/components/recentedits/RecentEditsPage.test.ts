@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { RecentFileActivityService } from "../../api/generated/index";
+import { RecentFileActivityService, type DbFileActivity } from "../../api/generated/index";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { setLocale } from "../../i18n/index.js";
@@ -9,30 +9,7 @@ const mocks = vi.hoisted(() => ({
   navigateToSession: vi.fn(),
   navigate: vi.fn(),
   setProjectFilter: vi.fn(),
-  getApiV1RecentEdits: vi.fn(async () => ({
-    files: [
-      {
-        project: "agentsview",
-        file_path: "/a/b/config.go",
-        call_count: 3,
-        session_count: 1,
-        last_activity_at: "2026-06-24T12:00:00Z",
-        last_session_id: "s1",
-        calls_truncated: true,
-        calls: [
-          {
-            session_id: "s1",
-            ordinal: 12,
-            call_index: 0,
-            tool_name: "Edit",
-            category: "Edit",
-            timestamp: "2026-06-24T12:00:00Z",
-          },
-        ],
-      },
-    ],
-    has_more: false,
-  })),
+  getApiV1RecentEdits: vi.fn(async () => responseForPath("/a/b/config.go")),
 }));
 
 vi.mock("../../api/generated/index", () => ({
@@ -68,7 +45,11 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
 // @ts-ignore
 import RecentEditsPage from "./RecentEditsPage.svelte";
 
-function responseForPath(filePath: string) {
+function responseForPath(
+  filePath: string,
+  outcome: DbFileActivity["last_outcome"] = "completed",
+  completion?: Pick<DbFileActivity, "last_completed_at" | "last_completed_session_id">,
+) {
   return {
     files: [
       {
@@ -78,6 +59,8 @@ function responseForPath(filePath: string) {
         session_count: 1,
         last_activity_at: "2026-06-24T12:00:00Z",
         last_session_id: "s1",
+        last_outcome: outcome,
+        ...completion,
         calls_truncated: true,
         calls: [
           {
@@ -86,6 +69,7 @@ function responseForPath(filePath: string) {
             call_index: 0,
             tool_name: "Edit",
             category: "Edit",
+            outcome,
             timestamp: "2026-06-24T12:00:00Z",
           },
         ],
@@ -176,7 +160,7 @@ describe("RecentEditsPage", () => {
     expect(Array.from(head, (cell) => cell.textContent?.trim())).toEqual([
       "Project",
       "File",
-      "Edits",
+      "Attempts",
       "Last edit",
     ]);
   });
@@ -192,6 +176,65 @@ describe("RecentEditsPage", () => {
 
     const truncated = document.querySelector(".re-truncated");
     expect(truncated).not.toBeNull();
+  });
+
+  it("marks the latest failure and shows a completed edit outside the visible calls", async () => {
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(
+      responseForPath("ticket.txt", "errored", {
+        last_completed_session_id: "earlier",
+        last_completed_at: "2026-06-24T10:00:00Z",
+      }),
+    );
+    component = mount(RecentEditsPage, { target: document.body });
+    const marker = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>('.re-file-row [role="img"]');
+      expect(el?.title).toContain("Latest attempt failed · Last completed edit");
+      return el!;
+    });
+    expect(marker.getAttribute("aria-label")).toBe(marker.title);
+    document.querySelector<HTMLButtonElement>(".re-path")!.click();
+    await tick();
+    const summary = document.querySelector(".re-completion")?.textContent;
+    expect(summary).toContain("Last completed edit");
+    expect(summary).toContain("earlier");
+  });
+
+  it.each([
+    ["errored", "Failed"],
+    ["unknown", "No outcome"],
+    ["completed", ""],
+  ] as const)("shows the recorded %s outcome", async (outcome, label) => {
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath("ticket.txt", outcome));
+    component = mount(RecentEditsPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".re-path")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".re-path")!.click();
+    await tick();
+    expect(document.querySelector(".re-edit .re-outcome")?.textContent?.trim() ?? "").toBe(label);
+    expect(document.querySelector(".re-completion")?.textContent?.trim()).toBe(
+      outcome === "completed" ? undefined : "No completed edit recorded",
+    );
+    const marker = document.querySelector<HTMLElement>(".re-file-row [role=img]");
+    expect(marker !== null).toBe(outcome !== "completed");
+    if (outcome === "unknown") {
+      expect(marker?.textContent?.trim()).toBe("?");
+      expect(marker?.title).toBe("No outcome");
+      expect(marker?.getAttribute("aria-label")).toBe(marker?.title);
+    }
+  });
+
+  it("labels the last completed session when its time is missing", async () => {
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(
+      responseForPath("ticket.txt", "errored", {
+        last_completed_session_id: "earlier",
+      }),
+    );
+    component = mount(RecentEditsPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".re-path")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".re-path")!.click();
+    await tick();
+    expect(document.querySelector(".re-completion")?.textContent?.trim()).toBe(
+      "Last completed edit earlier",
+    );
   });
 
   it("calls scrollToOrdinal and navigateToSession on edit click", async () => {
@@ -220,6 +263,7 @@ describe("RecentEditsPage", () => {
       session_count: 1,
       last_activity_at: ts,
       last_session_id: sid,
+      last_outcome: "unknown" as const,
       calls_truncated: false,
       calls: [],
     });
@@ -281,6 +325,7 @@ describe("RecentEditsPage", () => {
       session_count: 1,
       last_activity_at: "2026-06-24T12:00:00Z",
       last_session_id: "s1",
+      last_outcome: "unknown" as const,
       calls_truncated: false,
       calls: [],
     });

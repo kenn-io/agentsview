@@ -197,6 +197,8 @@ func TestIsFailure_EventStatus(t *testing.T) {
 			"command not found",
 			false,
 		},
+		{"error", "error", "", true},
+		{"denied", "denied", "", true},
 		{
 			"errored overrides clean content",
 			"errored",

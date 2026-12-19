@@ -256,6 +256,28 @@ func TestParseDiffLargeCodexDoesNotStagePlaceholders(t *testing.T) {
 		"parse-diff must compare real content, not staged placeholders")
 }
 
+func TestCodexRecentFileActivityPatchProjections(t *testing.T) {
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
+	transcript := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2024-01-01T10:00:00Z"),
+		`{"timestamp":"2024-01-01T10:00:01Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"ok","name":"apply_patch","input":"*** Begin Patch\n*** Update File: ticket.txt\n@@\n-old\n+new\n*** Update File: other.txt\n@@\n-old\n+new\n*** End Patch"}}`,
+		`{"timestamp":"2024-01-01T10:00:02Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"ok","output":"Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess"}}`,
+		`{"timestamp":"2024-01-01T10:00:03Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"bad","name":"apply_patch","input":"*** Begin Patch\n*** Update File: ticket.txt\n@@\n-missing\n+new\n*** Update File: other.txt\n@@\n-missing\n+new\n*** End Patch"}}`,
+		`{"timestamp":"2024-01-01T10:00:04Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"bad","output":"apply_patch verification failed: missing"}}`,
+	)
+	database := openTestDB(t)
+	syncCodexParityEngine(t, database, writeCodexTranscriptRoot(t, uuid, transcript), 0)
+	res, err := database.RecentFileActivity(t.Context(), db.RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 2)
+	for _, f := range res.Files {
+		assert.Equal(t, "errored", f.LastOutcome, f.FilePath)
+		assert.Equal(t, "codex:"+uuid, f.LastCompletedSessionID, f.FilePath)
+		require.Len(t, f.Calls, 2)
+		assert.Equal(t, "completed", f.Calls[1].Outcome, f.FilePath)
+	}
+}
+
 // TestCodexStreamingParseParityWithLegacy drives one Codex transcript
 // through both the collecting parse (legacy full write) and the staging
 // parse (scratch-backed write), then compares the stored message, tool

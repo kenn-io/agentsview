@@ -1,0 +1,5 @@
+{"timestamp": "2026-12-13T11:00:00Z", "type": "session_meta", "payload": {"id": "0198c0de-0000-7000-8000-000000000232", "cwd": "/workspace/code/app", "originator": "user"}}
+{"timestamp": "2026-12-13T11:00:00Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Edit ticket"}]}}
+{"timestamp": "2026-12-13T11:00:00Z", "type": "response_item", "payload": {"type": "custom_tool_call", "call_id": "patch", "name": "apply_patch", "input": "*** Begin Patch\n*** Update File: ticket.txt\n@@\n-old\n+new\n*** End Patch"}}
+{"timestamp": "2026-12-13T11:00:00Z", "type": "event_msg", "payload": {"type": "patch_apply_end", "call_id": "patch", "success": false, "stdout": "", "stderr": "verification failed"}}
+{"timestamp": "2026-12-13T11:00:00Z", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "patch", "output": "apply_patch verification failed: missing"}}

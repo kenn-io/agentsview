@@ -465,8 +465,8 @@ const UsageBranchBreakdownsAPIVersion = 68
 // UsageHourlyAPIVersion is the first daemon API that serves /api/v1/usage/hourly.
 const UsageHourlyAPIVersion = 75
 
-// FileActivityAPIVersion introduces the shared response fields for reads and edits.
-const FileActivityAPIVersion = 77
+// FileActivityOutcomeAPIVersion distinguishes attempts from completed calls.
+const FileActivityOutcomeAPIVersion = 89
 
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46

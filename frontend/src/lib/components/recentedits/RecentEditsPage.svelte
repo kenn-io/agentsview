@@ -9,7 +9,7 @@
     type ColumnResize,
   } from "@kenn-io/kit-ui";
   import { MediaQuery } from "svelte/reactivity";
-  import { PencilIcon, RefreshCwIcon } from "../../icons.js";
+  import { PencilIcon, RefreshCwIcon, XIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import {
     RecentFileActivityService,
@@ -165,6 +165,13 @@
       next.add(k);
     }
     expanded = next;
+  }
+
+  function completion(f: DbFileActivity) {
+    if (!f.last_completed_session_id) return m.recent_edits_none_completed();
+    return m.recent_edits_last_completed({
+      time: f.last_completed_at ? formatRelativeTime(f.last_completed_at) : f.last_completed_session_id,
+    });
   }
 
   function jump(e: DbFileToolCall) {
@@ -331,18 +338,46 @@
               </td>
               <td class="re-num"><span class="re-count">{formatCount(f.call_count)}</span></td>
               <td class="re-num">
-                {#if f.last_activity_at}
-                  <span class="re-time">{formatRelativeTime(f.last_activity_at)}</span>
-                {/if}
+                <span class="re-when">
+                  {#if f.last_outcome === "errored"}
+                    {@const label = m.recent_edits_latest_failed({ completion: completion(f) })}
+                    <span class="re-failed" role="img" title={label} aria-label={label}>
+                      <XIcon size="11" aria-hidden="true" />
+                    </span>
+                  {:else if f.last_outcome === "unknown"}
+                    {@const label = m.recent_edits_no_outcome()}
+                    <span class="re-unknown" role="img" title={label} aria-label={label}>?</span>
+                  {/if}
+                  {#if f.last_activity_at}
+                    <span class="re-time">{formatRelativeTime(f.last_activity_at)}</span>
+                  {/if}
+                </span>
               </td>
             </tr>
           {:else}
             <tr class="re-edits-row">
               <td colspan={columns.length}>
                 <div class="re-edits">
+                  {#if f.last_outcome !== "completed"}
+                    <div class="re-completion">
+                      {completion(f)}
+                      {#if f.last_completed_session_id && f.last_completed_at}
+                        ·
+                        <span class="re-edit-session">{f.last_completed_session_id}</span>
+                      {/if}
+                    </div>
+                  {/if}
                   {#each f.calls as e}
                     <button class="re-edit" onclick={() => jump(e)}>
                       <span class="re-edit-tool">{e.tool_name}</span>
+                      {#if e.outcome === "errored"}
+                        <span class="re-outcome re-failed">
+                          <XIcon size="11" aria-hidden="true" />
+                          {m.recent_edits_failed()}
+                        </span>
+                      {:else if e.outcome === "unknown"}
+                        <span class="re-outcome">{m.recent_edits_no_outcome()}</span>
+                      {/if}
                       <span class="re-edit-session">{e.session_id}</span>
                       {#if e.timestamp}
                         <span class="re-edit-time"
@@ -497,6 +532,7 @@
   }
 
   .re-count,
+  .re-when,
   .re-time {
     font-size: 12px;
     color: var(--text-muted);
@@ -528,6 +564,14 @@
     .re-project {
       margin-bottom: 2px;
     }
+
+    /* The Last edit column stays narrow so the file name keeps its width, so
+       the outcome marker sits above the time instead of beside it. */
+    .re-when {
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
   }
 
   .re-edits {
@@ -558,13 +602,32 @@
     background: var(--bg-surface-hover);
   }
 
-  .re-edit-tool {
+  .re-edit-tool,
+  .re-outcome {
     font-size: 10px;
     font-weight: 600;
-    color: var(--accent-amber);
     text-transform: uppercase;
     letter-spacing: 0.03em;
     flex-shrink: 0;
+  }
+
+  .re-edit-tool {
+    color: var(--accent-amber);
+  }
+
+  .re-outcome {
+    color: var(--text-muted);
+  }
+
+  .re-when,
+  .re-failed {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .re-failed {
+    color: color-mix(in srgb, var(--accent-red) 75%, var(--text-primary));
   }
 
   .re-edit-session {
@@ -584,11 +647,24 @@
     white-space: nowrap;
   }
 
+  .re-completion,
   .re-truncated {
     padding: 6px 14px 6px 24px;
+    color: var(--text-muted);
+  }
+
+  .re-completion {
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .re-completion .re-edit-session {
+    white-space: normal;
+  }
+
+  .re-truncated {
     font-size: 10px;
     font-style: italic;
-    color: var(--text-muted);
     border-top: 1px solid var(--border-muted);
   }
 

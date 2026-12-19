@@ -1894,6 +1894,16 @@ components:
           type: string
         last_activity_at:
           type: string
+        last_completed_at:
+          type: string
+        last_completed_session_id:
+          type: string
+        last_outcome:
+          enum:
+            - completed
+            - errored
+            - unknown
+          type: string
         last_session_id:
           type: string
         project:
@@ -1907,6 +1917,7 @@ components:
         - call_count
         - session_count
         - last_session_id
+        - last_outcome
         - calls
         - calls_truncated
       type: object
@@ -1921,6 +1932,12 @@ components:
         ordinal:
           format: int64
           type: integer
+        outcome:
+          enum:
+            - completed
+            - errored
+            - unknown
+          type: string
         session_id:
           type: string
         timestamp:
@@ -1935,6 +1952,7 @@ components:
         - call_index
         - tool_name
         - category
+        - outcome
       type: object
     DbFrictionErrorGroup:
       additionalProperties: false

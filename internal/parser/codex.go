@@ -1298,7 +1298,9 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			if payload.Get("type").Str == "custom_tool_call_output" {
 				source = "custom_tool_call_output"
 				status = strings.Clone(payload.Get("status").Str)
-				if status == "" {
+				if b.agent == AgentCodex && b.toolCallNameForOutput(callID) == "apply_patch" && CodexPatchFailed(text) {
+					status = "errored"
+				} else if status == "" {
 					status = "completed"
 				}
 			}
@@ -1311,6 +1313,26 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			})
 		}
 	}
+}
+
+// CodexPatchFailed recognizes recorded apply_patch failure envelopes.
+func CodexPatchFailed(text string) bool {
+	if strings.HasPrefix(text, "apply_patch verification failed: ") {
+		return true
+	}
+	exit, _, ok := ParseCodexPatchEnvelope(text)
+	return ok && exit != "Exit code: 0"
+}
+
+var codexPatchEnvelope = regexp.MustCompile(`^(Exit code: [0-9]+)\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nOutput:\n`)
+
+// ParseCodexPatchEnvelope separates the exit code and body from a patch result.
+func ParseCodexPatchEnvelope(text string) (exit, body string, ok bool) {
+	m := codexPatchEnvelope.FindStringSubmatchIndex(text)
+	if m == nil {
+		return "", "", false
+	}
+	return text[m[2]:m[3]], text[m[1]:], true
 }
 
 // codexOutputText unwraps the {"output": ...} envelope of shell results and

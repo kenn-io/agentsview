@@ -1,16 +1,11 @@
 ---
 title: Recent Edits
-description: Browse the files your agents edited most recently across every session in AgentsView
+description: Find recent edit attempts and the last completed edit for each file
 ---
 
-Use the **Recent Edits** page to browse the files your agents changed most
-recently across every session in one place. Open it from the **Recent Edits**
-tab in the header, or go directly to `/recent-edits`.
-
-Each row represents one file, grouped by project and path and ordered by its
-most recent edit. Expand a row to see the individual edits that touched the
-file, newest first, and select any edit to jump to the exact message in the
-session that produced it.
+Open **Recent Edits** from the header or go to `/recent-edits` to see which
+files your agents tried to change. Expand a file to find the last completed
+edit or select an attempt to open the exact message in its session.
 
 ![Recent Edits feed](/docs/assets/generated/screenshots/recent-edits.png)
 
@@ -22,19 +17,23 @@ and `apply_patch`, and groups them by `(project, file path)`. Each file row
 shows:
 
 - The project and file path, with the full path on hover.
-- How many times the file was edited.
-- When it was last edited, as a relative time.
+- The number of attempts, including failures.
+- The time of the latest attempt, with an X if it failed.
 
-Files appear in order of their most recent edit. When two files were last
-touched in the same message, the later tool call ranks first, so the feed
-reflects the true order of changes.
+Files appear in order of their latest attempt. When one message includes
+several calls, the later call ranks first.
 
 ## Open an edit
 
-Expand a file row to list its recent edits, capped at the most recent entries
-for that file. Older edits appear as a "showing latest N of M" summary. Each
-edit shows the tool, the session it ran in, and when it happened. Select an edit
-to open that session and scroll to the message that made the change.
+Expand a file to see its 20 most recent calls, newest first. Each shows the
+tool, session, and time. **Failed** marks a recorded failure. **No outcome**
+means the last result recorded neither completion nor failure, for example
+because the tool was still running or no result arrived.
+
+If the latest attempt failed or has no outcome, the summary identifies the
+last completed edit, even if it falls outside the 20 calls shown. If none
+completed, the summary says so. Completion reflects the tool's report.
+AgentsView does not check the file on disk.
 
 ## Filter and page
 
@@ -58,7 +57,17 @@ The page uses `GET /api/v1/recent-edits` with `limit`, `offset`, `project`, and
 `search`. The endpoint defaults to Edit and Write calls. Pass `category=Read`
 to list reads instead.
 
-In API version 77, each file reports `call_count`, `session_count`, and
-`last_activity_at` when a timestamp is available. The `calls` list includes
-up to 20 matching calls. When `calls_truncated` is true, both counts still
-cover all matching calls for that project and path.
+In API version 89, each call has an `outcome` of `completed`, `errored`, or
+`unknown`. A recorded result with an empty status counts as completed, as
+some tools omit the status on completion. A missing result is unknown. Older
+Codex patch results whose source files are gone can still appear completed when
+they failed.
+
+For each project and path, `last_session_id`, `last_activity_at`, and
+`last_outcome` describe the latest attempt. `last_completed_session_id` and
+`last_completed_at` identify the latest completed call. They are absent if
+no call completed. Timestamps are omitted when unavailable.
+
+The `calls` list includes up to 20 matching calls. When `calls_truncated` is
+true, `call_count`, `session_count`, and the completion summary still cover
+all matching calls.

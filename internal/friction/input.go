@@ -145,7 +145,7 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		// Interpret the producer's result here so backfill also repairs findings
 		// for already archived transcripts whose source files are gone.
 		if c.EventStatus == "completed" && isCodexPatchOutput(dims.Agent, c.ToolName, c.LastEventSource) {
-			failed = codexPatchFailed(c.LastEventContent)
+			failed = parser.CodexPatchFailed(c.LastEventContent)
 		}
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,

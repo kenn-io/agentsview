@@ -25215,6 +25215,42 @@ func (c *Client) GetAPIV1VersionWithResponse(ctx context.Context, reqEditors ...
 
 var _ ClientInterface = (*Client)(nil)
 
+type DBFileActivityLastOutcome string
+
+const (
+	Completed DBFileActivityLastOutcome = "completed"
+	Errored   DBFileActivityLastOutcome = "errored"
+	Unknown   DBFileActivityLastOutcome = "unknown"
+)
+
+// Validate checks if the DBFileActivityLastOutcome value is valid
+func (d DBFileActivityLastOutcome) Validate() error {
+	switch d {
+	case Completed, Errored, Unknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid DBFileActivityLastOutcome value, got: %v", d))
+	}
+}
+
+type DBFileToolCallOutcome string
+
+const (
+	DBFileToolCallOutcomeCompleted DBFileToolCallOutcome = "completed"
+	DBFileToolCallOutcomeErrored   DBFileToolCallOutcome = "errored"
+	DBFileToolCallOutcomeUnknown   DBFileToolCallOutcome = "unknown"
+)
+
+// Validate checks if the DBFileToolCallOutcome value is valid
+func (d DBFileToolCallOutcome) Validate() error {
+	switch d {
+	case DBFileToolCallOutcomeCompleted, DBFileToolCallOutcomeErrored, DBFileToolCallOutcomeUnknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid DBFileToolCallOutcome value, got: %v", d))
+	}
+}
+
 // FrictionFilingItemState retry: waiting for the next attempt; needs_person: file or link it by hand; paused: a person removed its link
 type FrictionFilingItemState string
 
@@ -25296,13 +25332,13 @@ const (
 	Partial                                        ServiceMemoryCapabilityStatusStatus = "partial"
 	Ready                                          ServiceMemoryCapabilityStatusStatus = "ready"
 	ServiceMemoryCapabilityStatusStatusUnavailable ServiceMemoryCapabilityStatusStatus = "unavailable"
-	Unknown                                        ServiceMemoryCapabilityStatusStatus = "unknown"
+	ServiceMemoryCapabilityStatusStatusUnknown     ServiceMemoryCapabilityStatusStatus = "unknown"
 )
 
 // Validate checks if the ServiceMemoryCapabilityStatusStatus value is valid
 func (s ServiceMemoryCapabilityStatusStatus) Validate() error {
 	switch s {
-	case Partial, Ready, ServiceMemoryCapabilityStatusStatusUnavailable, Unknown:
+	case Partial, Ready, ServiceMemoryCapabilityStatusStatusUnavailable, ServiceMemoryCapabilityStatusStatusUnknown:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ServiceMemoryCapabilityStatusStatus value, got: %v", s))
@@ -25408,14 +25444,14 @@ type SessionToolSequenceCallOutcome string
 const (
 	Content                               SessionToolSequenceCallOutcome = "content"
 	Empty                                 SessionToolSequenceCallOutcome = "empty"
-	Errored                               SessionToolSequenceCallOutcome = "errored"
+	SessionToolSequenceCallOutcomeErrored SessionToolSequenceCallOutcome = "errored"
 	SessionToolSequenceCallOutcomeUnknown SessionToolSequenceCallOutcome = "unknown"
 )
 
 // Validate checks if the SessionToolSequenceCallOutcome value is valid
 func (s SessionToolSequenceCallOutcome) Validate() error {
 	switch s {
-	case Content, Empty, Errored, SessionToolSequenceCallOutcomeUnknown:
+	case Content, Empty, SessionToolSequenceCallOutcomeErrored, SessionToolSequenceCallOutcomeUnknown:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SessionToolSequenceCallOutcome value, got: %v", s))
@@ -32540,14 +32576,17 @@ func (d DBDistributionBucketV1) Validate() error {
 }
 
 type DBFileActivity struct {
-	CallCount      int64            `json:"call_count"`
-	Calls          []DBFileToolCall `json:"calls" validate:"required"`
-	CallsTruncated bool             `json:"calls_truncated"`
-	FilePath       string           `json:"file_path" validate:"required"`
-	LastActivityAt *string          `json:"last_activity_at,omitempty"`
-	LastSessionID  string           `json:"last_session_id" validate:"required"`
-	Project        string           `json:"project" validate:"required"`
-	SessionCount   int64            `json:"session_count"`
+	CallCount              int64                     `json:"call_count"`
+	Calls                  []DBFileToolCall          `json:"calls" validate:"required"`
+	CallsTruncated         bool                      `json:"calls_truncated"`
+	FilePath               string                    `json:"file_path" validate:"required"`
+	LastActivityAt         *string                   `json:"last_activity_at,omitempty"`
+	LastCompletedAt        *string                   `json:"last_completed_at,omitempty"`
+	LastCompletedSessionID *string                   `json:"last_completed_session_id,omitempty"`
+	LastOutcome            DBFileActivityLastOutcome `json:"last_outcome" validate:"required"`
+	LastSessionID          string                    `json:"last_session_id" validate:"required"`
+	Project                string                    `json:"project" validate:"required"`
+	SessionCount           int64                     `json:"session_count"`
 }
 
 func (d DBFileActivity) Validate() error {
@@ -32565,6 +32604,11 @@ func (d DBFileActivity) Validate() error {
 	if err := typesValidator.Var(d.FilePath, "required"); err != nil {
 		errors = errors.Append("FilePath", err)
 	}
+	if v, ok := any(d.LastOutcome).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("LastOutcome", err)
+		}
+	}
 	if err := typesValidator.Var(d.LastSessionID, "required"); err != nil {
 		errors = errors.Append("LastSessionID", err)
 	}
@@ -32578,17 +32622,36 @@ func (d DBFileActivity) Validate() error {
 }
 
 type DBFileToolCall struct {
-	CallIndex int64   `json:"call_index"`
-	Category  string  `json:"category" validate:"required"`
-	Ordinal   int64   `json:"ordinal"`
-	SessionID string  `json:"session_id" validate:"required"`
-	Timestamp *string `json:"timestamp,omitempty"`
-	ToolName  string  `json:"tool_name" validate:"required"`
-	ToolUseID *string `json:"tool_use_id,omitempty"`
+	CallIndex int64                 `json:"call_index"`
+	Category  string                `json:"category" validate:"required"`
+	Ordinal   int64                 `json:"ordinal"`
+	Outcome   DBFileToolCallOutcome `json:"outcome" validate:"required"`
+	SessionID string                `json:"session_id" validate:"required"`
+	Timestamp *string               `json:"timestamp,omitempty"`
+	ToolName  string                `json:"tool_name" validate:"required"`
+	ToolUseID *string               `json:"tool_use_id,omitempty"`
 }
 
 func (d DBFileToolCall) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.Category, "required"); err != nil {
+		errors = errors.Append("Category", err)
+	}
+	if v, ok := any(d.Outcome).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Outcome", err)
+		}
+	}
+	if err := typesValidator.Var(d.SessionID, "required"); err != nil {
+		errors = errors.Append("SessionID", err)
+	}
+	if err := typesValidator.Var(d.ToolName, "required"); err != nil {
+		errors = errors.Append("ToolName", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type DBFrictionErrorGroup = db.FrictionErrorGroup

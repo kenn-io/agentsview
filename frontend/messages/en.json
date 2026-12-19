@@ -1357,6 +1357,11 @@
       }
     }
   ],
+  "recent_edits_failed": "Failed",
+  "recent_edits_no_outcome": "No outcome",
+  "recent_edits_last_completed": "Last completed edit {time}",
+  "recent_edits_none_completed": "No completed edit recorded",
+  "recent_edits_latest_failed": "Latest attempt failed · {completion}",
   "recent_edits_truncated": "showing latest {shown} of {total}",
   "recent_edits_load_more": "Load more",
   "recent_edits_refresh": "Reload list",
@@ -1364,7 +1369,7 @@
   "recent_edits_clear_search": "Clear file-path search",
   "recent_edits_col_project": "Project",
   "recent_edits_col_file": "File",
-  "recent_edits_col_edits": "Edits",
+  "recent_edits_col_edits": "Attempts",
   "recent_edits_col_last_edit": "Last edit",
   "recent_edits_resize_column": "Resize the {column} column",
   "activity_insight_waiting_server": "Waiting for server version",
