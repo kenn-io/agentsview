@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,72 +18,78 @@ import (
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
-func TestGetMessages_BodyCursorTextMode(t *testing.T) {
-	for _, tc := range []struct {
-		name, mode string
-		dialogue   *string
-		want, gap  string
-		maxChars   int
-	}{
-		{name: "visible", mode: "visible", dialogue: new("αβγδεζηθικ"), want: "αβγδεζηθικ", maxChars: 4},
-		{name: "visible fallback", mode: "visible", want: "[Thinking] stored text", gap: "visible_text_unavailable", maxChars: 4},
-		{name: "visible byte budget", mode: "visible", dialogue: new(strings.Repeat("界", 9000)), want: strings.Repeat("界", 9000), maxChars: 10000},
-		{name: "legacy v2 stored", mode: "stored", dialogue: new("visible text"), want: "[Thinking] stored text", maxChars: 4},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ts, d := newTestToolset(t)
-			const sessionID = "body-mode"
-			dbtest.SeedSessionWithMessages(t, d, sessionID, "proj", []db.Message{{
-				SessionID: sessionID, Role: "assistant", Content: "[Thinking] stored text",
-				ThinkingText: "stored", DialogueText: tc.dialogue, HasToolUse: true,
-			}}, dbtest.WithMessageCounts(1, 0))
-			_, page, err := ts.getMessages(t.Context(), nil, getMessagesIn{
-				SessionID: sessionID, TextMode: tc.mode, Limit: 1, MaxCharsPerMessage: tc.maxChars,
-			})
-			require.NoError(t, err)
-			require.Len(t, page.Messages, 1)
-			require.NotEmpty(t, page.Messages[0].BodyCursor)
-			assert.Nil(t, page.NextFrom)
-			if tc.mode == "stored" {
-				raw, err := base64.RawURLEncoding.DecodeString(page.Messages[0].BodyCursor)
-				require.NoError(t, err)
-				assert.NotContains(t, string(raw), `"m"`)
-				var fields map[string]json.RawMessage
-				require.NoError(t, json.Unmarshal(raw, &fields))
-				// Rebuild the pre-text_mode v2 payload using the live bindings.
-				raw, err = json.Marshal(map[string]json.RawMessage{
-					"v": fields["v"], "s": fields["s"], "i": fields["i"],
-					"r": fields["r"], "o": fields["o"], "p": fields["p"], "n": fields["n"],
-				})
-				require.NoError(t, err)
-				page.Messages[0].BodyCursor = base64.RawURLEncoding.EncodeToString(raw)
+// Each nonempty chunk must consume a prefix of the remaining text.
+func checkMessageBody(tb testing.TB, ts *toolset, in getMessagesIn, want, gap string, next *int) {
+	tb.Helper()
+	fullLength := utf8.RuneCountInString(want)
+	for {
+		_, page, err := ts.getMessages(tb.Context(), nil, in)
+		require.NoError(tb, err)
+		// Measure with the MCP SDK's encoder independently of fitsResponse.
+		wire, err := json.Marshal(page)
+		require.NoError(tb, err)
+		assert.LessOrEqual(tb, len(wire), 12_000)
+		require.Len(tb, page.Messages, 1)
+		if in.BodyCursor == "" {
+			require.NotEmpty(tb, page.TranscriptRevision)
+			in = getMessagesIn{
+				SessionID: in.SessionID, MaxCharsPerMessage: in.MaxCharsPerMessage,
+				ExpectedRevision: page.TranscriptRevision,
 			}
-
-			var got strings.Builder
-			for i := 0; ; i++ {
-				require.Less(t, i, 10, "body continuation did not end")
-				require.Len(t, page.Messages, 1)
-				item := page.Messages[0]
-				assert.True(t, fitsResponse(t.Context(), page))
-				assert.NotEmpty(t, item.Content)
-				assert.Equal(t, utf8.RuneCountInString(tc.want), item.FullLength)
-				assert.True(t, item.HasToolUse)
-				assert.Equal(t, tc.gap, item.Gap)
-				got.WriteString(item.Content)
-				if item.BodyCursor == "" {
-					assert.False(t, item.Truncated)
-					assert.Equal(t, new(1), page.NextFrom)
-					break
-				}
-				assert.True(t, item.Truncated)
-				_, page, err = ts.getMessages(t.Context(), nil, getMessagesIn{
-					SessionID: sessionID, BodyCursor: item.BodyCursor, MaxCharsPerMessage: tc.maxChars,
-				})
-				require.NoError(t, err)
-			}
-			assert.Equal(t, tc.want, got.String())
-		})
+		} else {
+			assert.Equal(tb, in.ExpectedRevision, page.TranscriptRevision)
+		}
+		item := page.Messages[0]
+		assert.Equal(tb, 1, item.Ordinal)
+		assert.True(tb, item.HasToolUse)
+		assert.Equal(tb, gap, item.Gap)
+		require.NotEmpty(tb, item.Content)
+		require.True(tb, utf8.ValidString(item.Content), "body chunk splits a rune")
+		assert.LessOrEqual(tb, utf8.RuneCountInString(item.Content), in.MaxCharsPerMessage)
+		require.True(tb, strings.HasPrefix(want, item.Content), "unexpected body chunk")
+		want = want[len(item.Content):]
+		if item.Truncated || in.BodyCursor != "" {
+			assert.Equal(tb, fullLength, item.FullLength)
+		}
+		if want == "" {
+			assert.False(tb, item.Truncated)
+			assert.Empty(tb, item.BodyCursor)
+			assert.Equal(tb, next, page.NextFrom)
+			return
+		}
+		require.True(tb, item.Truncated)
+		require.NotEmpty(tb, item.BodyCursor)
+		assert.Nil(tb, page.NextFrom)
+		in.BodyCursor = item.BodyCursor
 	}
+}
+
+func TestGetMessages_BodyCursorOverMaxCharsAndBytes(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const id = "body-mode"
+	stored := strings.Repeat("界", maxMaxCharsPerMessage+5)
+	dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+		dbtest.UserMsg(id, 0, "before"),
+		{SessionID: id, Ordinal: 1, Role: "assistant", Content: stored, HasToolUse: true},
+	}, dbtest.WithMessageCounts(2, 1))
+	checkMessageBody(t, ts, getMessagesIn{
+		SessionID: id, From: new(1), MaxCharsPerMessage: maxMaxCharsPerMessage,
+	}, stored, "", nil)
+	checkMessageBody(t, ts, getMessagesIn{
+		SessionID: id, Around: new(1), Before: new(0), MaxCharsPerMessage: maxMaxCharsPerMessage,
+	}, stored, "", new(2))
+}
+
+func TestGetMessages_BodyCursorVisibleFallback(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const id, stored = "fallback", "[Thinking] stored text"
+	dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+		dbtest.UserMsg(id, 0, "before"),
+		{SessionID: id, Ordinal: 1, Role: "assistant", Content: stored, ThinkingText: "stored", HasToolUse: true},
+	}, dbtest.WithMessageCounts(2, 1))
+	checkMessageBody(t, ts, getMessagesIn{
+		SessionID: id, From: new(1), Limit: 1, TextMode: "visible", MaxCharsPerMessage: 4,
+	}, stored, "visible_text_unavailable", new(2))
 }
 
 // A cursor repointed at a system row must not surface that
