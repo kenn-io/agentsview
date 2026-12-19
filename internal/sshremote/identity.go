@@ -43,7 +43,7 @@ func (b LocalBuild) ContentID() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	version := unsafeIdentityChars.ReplaceAllString(b.Version, "_")
+	version := strings.TrimLeft(unsafeIdentityChars.ReplaceAllString(b.Version, "_"), ".")
 	if version == "" {
 		version = "unknown"
 	}
