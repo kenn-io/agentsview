@@ -2,7 +2,7 @@
 type: Explanation
 title: "PostgreSQL usage benchmark decision"
 description: "Record benchmark evidence for PostgreSQL usage query optimization."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-08-25T10:46:44Z" }
 ---
 # PostgreSQL usage benchmark decision
 

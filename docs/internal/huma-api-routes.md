@@ -2,7 +2,7 @@
 type: Explanation
 title: "Huma API Routes"
 description: "Set ownership and implementation rules for Huma API route groups."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-16T19:27:49Z" }
 ---
 # Huma API Routes
 

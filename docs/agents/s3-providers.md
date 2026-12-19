@@ -2,7 +2,7 @@
 type: Guide
 title: "S3 Provider Rules"
 description: "Describe implementation contracts for discovering and ingesting sessions from S3 providers."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-10-10T11:26:09Z" }
 ---
 # S3 Provider Rules
 

@@ -2,7 +2,7 @@
 type: Explanation
 title: "Steady-state performance measurements"
 description: "Record steady-state performance measurements and their test conditions."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-09-06T17:02:02Z" }
 ---
 # Steady-state performance measurements
 

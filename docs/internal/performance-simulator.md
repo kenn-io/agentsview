@@ -2,7 +2,7 @@
 type: Explanation
 title: "Performance simulator"
 description: "Describe the synthetic ingest and query performance simulator."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-03T09:58:15Z" }
 ---
 # Performance simulator
 

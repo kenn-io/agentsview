@@ -2,7 +2,7 @@
 type: Explanation
 title: "Codex Cloud source design"
 description: "Explain how the Codex Cloud source imports and represents hosted threads."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-18T13:50:29Z" }
 ---
 # Codex Cloud source design
 

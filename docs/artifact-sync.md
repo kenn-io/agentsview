@@ -2,7 +2,7 @@
 type: Guide
 title: Artifact Folder Sync
 description: Exchange normalized sessions between AgentsView archives through a trusted folder
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-11-30T22:23:26Z" }
 ---
 
 You can exchange normalized AgentsView sessions between machines through any

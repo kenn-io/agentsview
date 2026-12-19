@@ -2,7 +2,7 @@
 type: Explanation
 title: "Episodic Memory adaptation provenance"
 description: "Record the provenance and changes in the episodic memory adaptation."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-09-22T13:22:42Z" }
 ---
 # Episodic Memory adaptation provenance
 

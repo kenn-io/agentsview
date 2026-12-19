@@ -2,7 +2,7 @@
 type: Explanation
 title: "Pricing source survey on 2026-08-25"
 description: "Compare machine-readable pricing sources for AgentsView."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-08-27T11:41:17Z" }
 ---
 # Pricing source survey on 2026-08-25
 

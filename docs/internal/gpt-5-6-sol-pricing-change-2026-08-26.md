@@ -2,7 +2,7 @@
 type: Explanation
 title: "GPT-5.6 Sol pricing change research on 2026-08-26"
 description: "Record research into the August 2026 GPT-5.6 Sol pricing change."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-08-27T11:41:17Z" }
 ---
 # GPT-5.6 Sol pricing change research on 2026-08-26
 

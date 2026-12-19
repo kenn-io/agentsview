@@ -2,7 +2,7 @@
 type: Reference
 title: Configuration
 description: Config file, default paths, and runtime settings
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-12-18T02:23:04Z" }
 ---
 
 ## Data Directory

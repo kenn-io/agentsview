@@ -2,7 +2,7 @@
 type: Explanation
 title: "Performance Gates"
 description: "Describe regression classes, deterministic performance tests, and optional benchmarks."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-03T17:43:01Z" }
 ---
 # Performance Gates
 

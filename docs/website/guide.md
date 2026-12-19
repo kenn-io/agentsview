@@ -2,7 +2,7 @@
 type: Guide
 title: The session intelligence loop
 description: Walk through the AgentsView session intelligence workflow.
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:41:38Z" }
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-15T13:33:08Z" }
 ---
 # The session intelligence loop
 

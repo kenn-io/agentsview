@@ -2,7 +2,7 @@
 type: Guide
 title: Kata
 description: Connect AgentsView to a Kata issue tracker and file Friction Log patterns as issues
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-22T15:31:31Z" }
 ---
 
 You can connect AgentsView to a [Kata](https://github.com/kenn-io/kata) issue

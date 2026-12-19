@@ -2,7 +2,7 @@
 type: Reference
 title: Stats
 description: Experimental workspace analytics with agentsview report stats
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-14T23:11:00Z" }
 ---
 
 Run `agentsview report stats` to summarize a selected window of your local

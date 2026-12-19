@@ -2,7 +2,7 @@
 type: Explanation
 title: "Conversation-memory verification"
 description: "Describe the layers used to verify conversation recall and memory integrations."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-15T23:22:17Z" }
 ---
 
 # Conversation-memory verification

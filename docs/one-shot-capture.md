@@ -2,7 +2,7 @@
 type: Guide
 title: One-shot CI capture
 description: Capture exact usage from one supported non-interactive agent execution
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-22T16:44:16Z" }
 ---
 
 # One-shot CI capture

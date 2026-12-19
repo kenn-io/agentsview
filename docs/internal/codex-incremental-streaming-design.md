@@ -2,7 +2,7 @@
 type: Explanation
 title: "Codex incremental checkpoints and streamed full imports"
 description: "Explain incremental checkpoints and streamed imports for large Codex sessions."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-09-08T18:32:45Z" }
 ---
 # Codex incremental checkpoints and streamed full imports
 

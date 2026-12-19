@@ -2,7 +2,7 @@
 type: Explanation
 title: "jilog adaptation provenance"
 description: "Record the provenance and implementation of the Friction Log adaptation."
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+generated: { by: unknown/unknown, at: "2026-10-24T19:17:56Z" }
 ---
 # jilog adaptation provenance
 
