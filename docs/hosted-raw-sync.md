@@ -1,4 +1,6 @@
 ---
+type: Guide
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 last_edited: 2026-12-06
 title: Hosted Raw Sync
 description: Upload original session files to an operator-managed server and resume interrupted transfers

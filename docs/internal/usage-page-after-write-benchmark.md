@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "SQLite Usage page after a write"
+description: "Record paired benchmarks of the SQLite Usage page after writes."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # SQLite Usage page after a write
 
 Each paired run copied the same SQLite archive of 30,946 sessions, applied the

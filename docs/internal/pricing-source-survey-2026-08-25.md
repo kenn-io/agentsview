@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Pricing source survey on 2026-08-25"
+description: "Compare machine-readable pricing sources for AgentsView."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Pricing source survey on 2026-08-25
 
 This note compares machine-readable AI pricing sources for Agentsview. It uses

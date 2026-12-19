@@ -1,4 +1,6 @@
 ---
+type: Explanation
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Semantic Search Internals
 description: Architecture and invariants behind the vector index — storage, generations, build pipeline, concurrency, and search path
 ---

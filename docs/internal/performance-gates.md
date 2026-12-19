@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Performance Gates"
+description: "Describe regression classes, deterministic performance tests, and optional benchmarks."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Performance Gates
 
 agentsview has repeatedly shipped performance regressions where sync work

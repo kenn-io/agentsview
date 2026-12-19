@@ -1,4 +1,6 @@
 ---
+type: Guide
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Filesystem Session Sync
 description: View sessions from multiple machines by transporting native agent session directories to one AgentsView instance
 ---

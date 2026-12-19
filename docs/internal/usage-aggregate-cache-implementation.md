@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Usage Aggregate Cache Implementation Plan"
+description: "Describe the implementation plan for daily usage aggregate rollups."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Usage Aggregate Cache Implementation Plan
 
 ## Outcome

@@ -1,4 +1,6 @@
 ---
+type: Reference
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Session Intelligence
 description: Health scores, outcomes, and session-quality analytics in AgentsView
 ---

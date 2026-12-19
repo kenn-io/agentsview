@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Agents View"
+description: "Define the shared language used to describe AgentsView projects and sessions."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Agents View
 
 Agents View organizes local AI-agent sessions so developers can inspect their

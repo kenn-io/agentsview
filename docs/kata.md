@@ -1,4 +1,6 @@
 ---
+type: Guide
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Kata
 description: Connect AgentsView to a Kata issue tracker and file Friction Log patterns as issues
 ---
