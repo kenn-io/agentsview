@@ -1147,6 +1147,12 @@ Each result uses a compact row:
 - **All modes.** Show an agent-colored dot, project and result time, and a
   copyable session ID.
 
+Full text loads the first 30 results. When more sessions match, the list ends in
+a **Show more results** row. Press `Down` to reach it and `Enter`, or click it,
+to load the next 30 under the same query, project, date range, and sort.
+Changing any of them starts again from the first page. Semantic and Hybrid load
+one page.
+
 Select a result to open that session and scroll straight to the matching
 message. Reopening `Cmd+K` before reloading the page restores your previous
 query and filters and highlights your pick if results had finished loading;
