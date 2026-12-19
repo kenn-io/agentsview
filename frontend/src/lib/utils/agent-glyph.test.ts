@@ -4,6 +4,8 @@ import { agentGlyph } from "./agent-glyph.js";
 describe("agentGlyph", () => {
   it.each([
     ["claude", "claude"],
+    ["delta", "delta"],
+    ["delta-cli", "delta"],
     ["codex", "openai"],
     ["codex-cloud", "openai"],
     ["antigravity-cli", "antigravity"],

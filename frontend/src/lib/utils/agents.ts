@@ -41,6 +41,7 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   { name: "amp", color: "var(--accent-coral)", label: "Amp" },
   { name: "zencoder", color: "var(--accent-red)", label: "Zencoder" },
   { name: "zed", color: "var(--accent-green)", label: "Zed" },
+  { name: "delta", color: "var(--accent-coral)", label: "Delta" },
   {
     name: "vscode-copilot",
     color: "var(--accent-teal)",

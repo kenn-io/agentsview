@@ -411,6 +411,16 @@ describe("SessionItem identity", () => {
     expect(document.querySelector<HTMLElement>(".session-count")?.title).toBe("1 prompt");
   });
 
+  it("draws Delta with its own glyph rather than a letter tile", () => {
+    mountSession({ agent: "delta" });
+
+    const agentTag = document.querySelector<HTMLElement>(".agent-tag");
+    expect(agentTag?.title).toBe("Delta");
+    expect(agentTag?.classList.contains("agent-tile")).toBe(false);
+    expect(agentTag?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Delta");
+    expect(agentTag?.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 16 16");
+  });
+
   it("uses the registry label when no override exists", () => {
     mountSession({ agent: "qwen" });
 

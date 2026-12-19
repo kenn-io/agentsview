@@ -14,6 +14,7 @@
   import { sessionMachineDisplay } from "../../utils/machines.js";
   import { agentInk, agentLabel, entrypointBadge } from "../../utils/agents.js";
   import { agentGlyph } from "../../utils/agent-glyph.js";
+  import DeltaIcon from "../shared/DeltaIcon.svelte";
   import {
     normalizeMessagePreview,
     previewMessage,
@@ -672,7 +673,11 @@
                   {#each shownAgents as agent (agent.name)}
                     {#if agent.glyph}
                       <span class="agent-tag" title={agent.title}>
-                        <HarnessIcon harness={agent.glyph} label={agent.label} size={compact ? 11 : 13} />
+                        {#if agent.glyph === "delta"}
+                          <DeltaIcon label={agent.label} size={compact ? 11 : 13} />
+                        {:else}
+                          <HarnessIcon harness={agent.glyph} label={agent.label} size={compact ? 11 : 13} />
+                        {/if}
                       </span>
                     {:else}
                       <span

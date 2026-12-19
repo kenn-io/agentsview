@@ -13,6 +13,10 @@ describe("agentColor", () => {
     expect(agentColor("unknown")).toBe("var(--accent-blue)");
     expect(agentColor("")).toBe("var(--accent-blue)");
   });
+
+  it("maps Delta to its coral accent", () => {
+    expect(agentColor("delta")).toBe("var(--accent-coral)");
+  });
 });
 
 describe("agentForeground", () => {
