@@ -580,6 +580,7 @@ func TestPollProviderRootsGroupedComparesPiSessionLinks(t *testing.T) {
 	const second = `{"type":"message","id":"two","parentId":"one","timestamp":"2025-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"text","text":"second"}]}}` + "\n"
 	for _, siblings := range []int{0, 3, 128} {
 		t.Run(fmt.Sprintf("siblings=%d", siblings), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			for i := range siblings {
 				id := fmt.Sprintf("sibling-%d", i)
@@ -621,7 +622,10 @@ func TestPollProviderRootsGroupedComparesPiSessionLinks(t *testing.T) {
 			data = fmt.Sprintf(header+first, "linked", "after!") + second
 			require.Equal(t, info.Size(), int64(len(data)))
 			require.NoError(t, os.WriteFile(replacement, []byte(data), 0o644))
-			require.NoError(t, os.Chtimes(replacement, info.ModTime(), info.ModTime()))
+			// Pi freshness compares size and mtime, so the replacement keeps the
+			// size and moves the mtime; the link itself does not change.
+			replaced := info.ModTime().Add(time.Second)
+			require.NoError(t, os.Chtimes(replacement, replaced, replaced))
 			require.NoError(t, os.Rename(replacement, target))
 			f.poll(t, group)
 			session = f.session(t, "pi:linked")
@@ -644,6 +648,7 @@ func TestPollProviderRootsGroupedRejectsUncomparablePiLinks(t *testing.T) {
 	}
 	for _, name := range []string{"dangling.jsonl", "directory.jsonl", "directory"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root, target := t.TempDir(), t.TempDir()
 			if name == "dangling.jsonl" {
 				target = filepath.Join(target, "missing")
