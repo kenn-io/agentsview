@@ -1,3 +1,9 @@
+---
+type: Guide
+title: The session intelligence loop
+description: Walk through the AgentsView session intelligence workflow.
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:41:38Z" }
+---
 # The session intelligence loop
 
 Your agents already write the raw session data. AgentsView turns it into a
