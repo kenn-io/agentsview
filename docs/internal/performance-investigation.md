@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Steady-state performance measurements"
+description: "Record steady-state performance measurements and their test conditions."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Steady-state performance measurements
 
 Measurements collected on macOS arm64 with Go 1.27.0 and SQLite FTS5. These are

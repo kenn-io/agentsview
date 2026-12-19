@@ -1,4 +1,6 @@
 ---
+type: Guide
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: ClickHouse Sync
 description: Push the SQLite archive into ClickHouse and serve a read-only web UI from it
 ---

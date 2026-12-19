@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Design System"
+description: "Set component, accessibility, and visual rules for the AgentsView interface."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Design System
 
 agentsview is a dense local-first product UI. The interface should use a small,

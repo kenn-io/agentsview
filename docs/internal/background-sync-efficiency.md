@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Background Sync Efficiency"
+description: "Explain the runtime and cost contracts that bound background synchronization."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Background Sync Efficiency
 
 This document records the runtime and cost-model contracts that keep active

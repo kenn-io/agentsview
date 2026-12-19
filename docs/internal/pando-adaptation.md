@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Pando adaptation provenance"
+description: "Record the provenance and changes to the Pando commit-link adaptation."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Pando adaptation provenance
 
 AgentsView's trailer commit links adapt the time fallback in

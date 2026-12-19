@@ -1,3 +1,9 @@
+---
+type: Guide
+title: "Testing Rules"
+description: "Set expectations for coverage, test isolation, and verification."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Testing Rules
 
 Read this file before adding or changing tests.

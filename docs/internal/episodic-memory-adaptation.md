@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Episodic Memory adaptation provenance"
+description: "Record the provenance and changes in the episodic memory adaptation."
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+---
 # Episodic Memory adaptation provenance
 
 AgentsView's conversation-recall instructions adapt these files from

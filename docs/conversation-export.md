@@ -1,4 +1,6 @@
 ---
+type: Reference
+generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Conversation Export
 description: Incremental exports of stored user and assistant messages
 ---
