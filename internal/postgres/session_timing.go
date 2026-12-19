@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // GetSessionTiming computes the per-session timing summary on the PG
@@ -37,7 +38,7 @@ func (s *Store) GetSessionTiming(
 	if err != nil {
 		return nil, err
 	}
-	return db.AssembleTiming(sess, turnRows, callRows, time.Now().UTC()), nil
+	return db.AssembleTiming(sess, turnRows, callRows, timeutil.Now().UTC()), nil
 }
 
 func (s *Store) queryTurnRows(

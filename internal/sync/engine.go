@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/sync/failurecache"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -11956,7 +11957,7 @@ func (e *Engine) projectIdentityObservationForBackfill(
 			Machine:    strings.TrimSpace(session.Machine),
 			RootPath:   session.Cwd,
 			GitBranch:  strings.TrimSpace(session.GitBranch),
-			ObservedAt: time.Now().UTC(),
+			ObservedAt: timeutil.Now().UTC(),
 		}
 		if obs.GitBranch != "" {
 			obs.CheckoutState = export.CheckoutBranch

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // TermTrendsRequest asks for term-frequency counts over time. Each entry in
@@ -46,7 +47,7 @@ func BuildTermTrendsQuery(
 func (b *directBackend) TermTrends(
 	ctx context.Context, req TermTrendsRequest,
 ) (*db.TrendsTermsResponse, error) {
-	f, terms, granularity, err := BuildTermTrendsQuery(req, time.Now())
+	f, terms, granularity, err := BuildTermTrendsQuery(req, timeutil.Now())
 	if err != nil {
 		return nil, err
 	}

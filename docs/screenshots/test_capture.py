@@ -140,6 +140,7 @@ class CaptureTest(unittest.TestCase):
                                                      {"id": "gemini"}]},
                               Path("/corpus"), output)
             actual = tomllib.loads(output.read_text())
+            self.assertEqual(actual["cursor_secret"], fixture.CAPTURE_CURSOR_SECRET)
             self.assertEqual(actual["agents"]["claude"]["dirs"], ["/corpus/claude/projects"])
             self.assertEqual(actual["agents"]["codex"]["dirs"], [])
             self.assertEqual(actual["agents"]["gemini"]["dirs"], [])
@@ -147,6 +148,67 @@ class CaptureTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "provider"):
                 fixture.configure({"source_roots": {"claude": ["claude/projects"]}},
                                   {"session_providers": []}, Path("/corpus"), output)
+
+    def test_pin_metadata_and_apply_replace_random_ids_and_wall_clock_timestamps(self):
+        import fixture
+
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "sessions.db"
+            schema = Path(__file__).resolve().parents[2] / "internal/db/schema.sql"
+            with sqlite3.connect(database) as connection:
+                connection.executescript(schema.read_text())
+                connection.execute("""INSERT INTO archive_metadata (key, value, created_at, updated_at) VALUES
+                    ('database_id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z'),
+                    ('archive_id', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z'),
+                    ('archive_salt', 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', '2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z')""")
+                connection.execute("""INSERT INTO sessions
+                    (id, project, started_at, parent_session_id, sync_marker) VALUES
+                    ('session-a', 'project-a', '2026-10-19T10:00:00Z', NULL, '2099-01-01T00:00:00Z'),
+                    ('child-a', 'project-a', '2026-10-19T10:01:00Z', 'session-a', '2099-01-01T00:00:00Z')""")
+                connection.execute("""INSERT INTO messages
+                    (id, session_id, ordinal, role, content, thinking_text)
+                    VALUES (1, 'session-a', 0, 'assistant', '```py\nprint(1)\n```', 'Consider the result')""")
+                connection.execute("""INSERT INTO tool_calls
+                    (id, message_id, session_id, tool_name, category, call_index, result_content)
+                    VALUES (1, 1, 'session-a', 'Read', 'read', 0, 'ok')""")
+                connection.execute("""INSERT INTO project_identity_observations
+                    (session_id, project, machine, root_path, git_remote, observed_at)
+                    VALUES ('session-a', 'project-a', 'dev-laptop', '/workspace/project-a', '', '2099-01-01T00:00:00Z')""")
+                connection.execute(
+                    "UPDATE session_project_identity_snapshots SET observed_at = '2099-01-01T00:00:00Z' WHERE session_id = 'session-a'"
+                )
+
+            manifest = {
+                "reference_now": "2026-10-20T12:00:00Z", "source_roots": {"claude": ["claude"]},
+                "targets": {name: {"session_id": "session-a", "message_ordinal": 0}
+                            for name in ("rich", "thinking", "code_block", "tool_output")},
+                "fixtures": {"starred_session_ids": ["session-a"]},
+            }
+            fixture.pin_metadata(manifest, database)
+            fixture.apply(manifest, database)
+
+            with sqlite3.connect(database) as connection:
+                meta = dict(connection.execute(
+                    "SELECT key, value FROM archive_metadata WHERE key IN ('database_id', 'archive_id', 'archive_salt')"
+                ).fetchall())
+                self.assertEqual(meta, {
+                    "database_id": fixture.CAPTURE_DATABASE_ID,
+                    "archive_id": fixture.CAPTURE_ARCHIVE_ID,
+                    "archive_salt": fixture.CAPTURE_ARCHIVE_SALT,
+                })
+                meta_times = connection.execute(
+                    "SELECT DISTINCT created_at, updated_at FROM archive_metadata"
+                ).fetchall()
+                self.assertEqual(meta_times, [("2026-10-20T12:00:00Z", "2026-10-20T12:00:00Z")])
+                self.assertEqual(connection.execute(
+                    "SELECT sync_marker FROM sessions WHERE id='session-a'"
+                ).fetchone(), ("2026-10-20T12:00:00Z",))
+                self.assertEqual(connection.execute(
+                    "SELECT observed_at FROM project_identity_observations WHERE session_id='session-a'"
+                ).fetchone(), ("2026-10-20T12:00:00Z",))
+                self.assertEqual(connection.execute(
+                    "SELECT observed_at FROM session_project_identity_snapshots WHERE session_id='session-a'"
+                ).fetchone(), ("2026-10-20T12:00:00Z",))
 
     def test_fixture_accepts_canonical_tool_events_and_preserves_transcripts(self):
         import fixture

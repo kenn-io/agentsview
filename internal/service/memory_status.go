@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type MemoryReadinessState string
@@ -80,7 +81,7 @@ type MemoryStatusProvider interface {
 func GetMemoryStatus(ctx context.Context, svc SessionService) (MemoryStatus, error) {
 	provider, ok := svc.(MemoryStatusProvider)
 	if !ok {
-		return UnsupportedMemoryStatus(time.Now()), nil
+		return UnsupportedMemoryStatus(timeutil.Now()), nil
 	}
 	return provider.MemoryStatus(ctx)
 }

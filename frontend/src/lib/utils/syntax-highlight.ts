@@ -136,6 +136,7 @@ export async function highlightInline(
 let worker: Worker | null = null;
 let workerFailed = false;
 let nextId = 0;
+let inFlightHighlights = 0;
 const pending = new Map<
   number,
   {
@@ -145,6 +146,13 @@ const pending = new Map<
     resolve: (html: string | null | PromiseLike<string | null>) => void;
   }
 >();
+
+function adjustHighlightPending(delta: number): void {
+  inFlightHighlights = Math.max(0, inFlightHighlights + delta);
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.dataset.highlightPending = String(inFlightHighlights);
+  }
+}
 
 function failWorker() {
   workerFailed = true;
@@ -172,29 +180,35 @@ export async function highlightToHtml(
   if (resolved === null || code.length > HIGHLIGHT_MAX_BYTES) return null;
   // Reject large blocks before starting either highlighting runtime.
   if ((code.match(/\r\n|\r|\n/g)?.length ?? 0) + 1 > HIGHLIGHT_MAX_LINES) return null;
-  if (workerFailed || typeof Worker === "undefined")
-    return highlightInline(code, resolved, options);
-
-  if (worker === null) {
-    try {
-      worker = new Worker(new URL("./syntax-highlight.worker.ts", import.meta.url), {
-        type: "module",
-      });
-      worker.onmessage = ({ data }: MessageEvent<{ id: number; html: string | null }>) => {
-        pending.get(data.id)?.resolve(data.html);
-        pending.delete(data.id);
-      };
-      worker.onerror = failWorker;
-      worker.onmessageerror = failWorker;
-    } catch {
-      failWorker();
-      return highlightInline(code, resolved, options);
+  adjustHighlightPending(1);
+  try {
+    if (workerFailed || typeof Worker === "undefined") {
+      return await highlightInline(code, resolved, options);
     }
-  }
 
-  return new Promise((resolve) => {
-    const id = nextId++;
-    pending.set(id, { code, lang: resolved, options, resolve });
-    worker!.postMessage({ id, code, lang: resolved, options });
-  });
+    if (worker === null) {
+      try {
+        worker = new Worker(new URL("./syntax-highlight.worker.ts", import.meta.url), {
+          type: "module",
+        });
+        worker.onmessage = ({ data }: MessageEvent<{ id: number; html: string | null }>) => {
+          pending.get(data.id)?.resolve(data.html);
+          pending.delete(data.id);
+        };
+        worker.onerror = failWorker;
+        worker.onmessageerror = failWorker;
+      } catch {
+        failWorker();
+        return await highlightInline(code, resolved, options);
+      }
+    }
+
+    return await new Promise<string | null>((resolve) => {
+      const id = nextId++;
+      pending.set(id, { code, lang: resolved, options, resolve });
+      worker!.postMessage({ id, code, lang: resolved, options });
+    });
+  } finally {
+    adjustHighlightPending(-1);
+  }
 }

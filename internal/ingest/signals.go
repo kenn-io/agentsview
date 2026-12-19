@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/signals"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 var secretScanBytes atomic.Int64
@@ -190,7 +191,7 @@ func ComputeSignalsFromToolRows(
 		},
 	}
 	update.ToolObservations = ComputeToolObservations(session, rows)
-	return RefreshSignalRecencyAt(session, messages, update, time.Now())
+	return RefreshSignalRecencyAt(session, messages, update, timeutil.Now())
 }
 
 // CacheContentFailures classifies each row's result content once. The

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // Match the install transaction bound so foreground waiters are released as
@@ -227,7 +228,7 @@ func (db *DB) runUsageCacheBackfill(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return db.runUsageCacheBackfillWithCoverage(ctx, time.Now(), snapshot, installSeq, locations, zones, delta)
+	return db.runUsageCacheBackfillWithCoverage(ctx, timeutil.Now(), snapshot, installSeq, locations, zones, delta)
 }
 
 // captureUsageBackfill reads cache claims before taking the archive snapshot.

@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // OriginMetadataProvider supplies originating-machine session identity
@@ -128,7 +129,7 @@ func (e *Engine) originProjectIdentityObservation(
 	if root == "" {
 		root = s.Cwd
 	}
-	observedAt := time.Now().UTC()
+	observedAt := timeutil.Now().UTC()
 	if orig.ObservedAt != "" {
 		if parsed, err := time.Parse(time.RFC3339Nano, orig.ObservedAt); err == nil {
 			observedAt = parsed.UTC()

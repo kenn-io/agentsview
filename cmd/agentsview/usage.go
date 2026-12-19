@@ -169,7 +169,7 @@ func runUsageDailyResult(ctx context.Context, cfg UsageDailyConfig) error {
 			"Use --timezone with an IANA timezone such as UTC or America/New_York.")
 	}
 
-	since, until, err := resolveUsageWindow(cfg.Since, cfg.Until, time.Now(), loc)
+	since, until, err := resolveUsageWindow(cfg.Since, cfg.Until, timeutil.Now(), loc)
 	if err != nil {
 		return cliValidationError(err,
 			"Use --since and --until with a duration such as 28d or a date YYYY-MM-DD; --since must not be after --until.")
@@ -335,7 +335,7 @@ func runUsageStatuslineResult(ctx context.Context, cfg UsageStatuslineConfig) er
 		output = os.Stdout
 	}
 	timezone := localTimezone()
-	today := usageDateForTimezone(time.Now(), timezone)
+	today := usageDateForTimezone(timeutil.Now(), timezone)
 	filter := db.UsageFilter{
 		From:     today,
 		To:       today,
