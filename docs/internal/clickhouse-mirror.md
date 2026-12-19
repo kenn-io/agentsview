@@ -2,7 +2,7 @@
 type: Explanation
 title: "ClickHouse push and serve"
 description: "Explain how ClickHouse receives and serves a mirror of the SQLite archive."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 # ClickHouse push and serve
 

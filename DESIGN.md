@@ -2,7 +2,7 @@
 type: Explanation
 title: "Design System"
 description: "Set component, accessibility, and visual rules for the AgentsView interface."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 # Design System
 

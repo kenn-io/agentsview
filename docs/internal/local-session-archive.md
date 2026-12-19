@@ -2,7 +2,7 @@
 type: Explanation
 title: "Local session archives"
 description: "Explain portable session capture, archive assembly, recovery, and outstanding verification."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 # Local session archives
 

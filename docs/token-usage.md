@@ -1,8 +1,8 @@
 ---
 type: Reference
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Token Usage & Costs
 description: Fast token usage and cost reports from your local AgentsView database
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 AgentsView records token usage as it ingests messages and usage events from

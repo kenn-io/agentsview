@@ -2,7 +2,7 @@
 type: Guide
 title: "Storage Rules"
 description: "Set rules for archive storage, migrations, and queries across supported databases."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 # Storage Rules
 

@@ -1,8 +1,8 @@
 ---
 type: Reference
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Recall (Experimental)
 description: Find reusable lessons from past sessions, with links to the supporting messages
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 Recall helps you reuse facts, procedures, preferences, and warnings from past

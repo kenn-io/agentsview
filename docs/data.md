@@ -1,8 +1,8 @@
 ---
 type: Reference
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Data
 description: Correct project assignments with worktree rules and an opt-in project workspace
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 Use **Data** to group sessions under the right project name. Open the **Data**

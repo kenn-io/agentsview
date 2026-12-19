@@ -1,9 +1,8 @@
 ---
 type: Reference
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
-last_edited: 2026-12-15
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 Use `agentsview mcp` to run a
