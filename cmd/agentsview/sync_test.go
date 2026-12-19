@@ -864,7 +864,7 @@ func TestDoSyncUnknownHostFailsBeforeDaemonStartup(t *testing.T) {
 	// The helper exits through fatal, which skips its t.TempDir cleanup.
 	temp := t.TempDir()
 	cmd.Env = append(os.Environ(), "AGENTSVIEW_UNKNOWN_HOST_HELPER=1",
-		"TMPDIR="+temp, "TMP="+temp, "TEMP="+temp)
+		"TMPDIR="+temp, "TMP="+temp, "TEMP="+temp, "SystemTemp="+temp)
 	out, err := cmd.CombinedOutput()
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)

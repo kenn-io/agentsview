@@ -482,7 +482,7 @@ func runInWorkspace(
 	temp := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), name, args...)
 	cmd.Dir = root
-	cmd.Env = append(slices.Clip(env), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp)
+	cmd.Env = append(slices.Clip(env), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp, "SystemTemp="+temp)
 	out, err := cmd.CombinedOutput()
 	entries, readErr := os.ReadDir(temp)
 	require.NoError(t, readErr)

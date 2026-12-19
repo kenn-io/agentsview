@@ -20,9 +20,10 @@ import (
 func useTempDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	t.Setenv("TMPDIR", dir)
-	t.Setenv("TMP", dir)
-	t.Setenv("TEMP", dir)
+	// Windows reads SystemTemp instead of TMP and TEMP when running as SYSTEM.
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP", "SystemTemp"} {
+		t.Setenv(key, dir)
+	}
 	require.Equal(t, dir, os.TempDir()) //nolint:usetesting // asserts the redirect
 	return dir
 }

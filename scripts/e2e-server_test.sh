@@ -115,6 +115,8 @@ run_terminated() {
         if ! kill -0 "$script_pid" 2> /dev/null || ((++tries > 100)); then
             printf 'server stub did not start\n' >&2
             cat "$TEST_TMP/stderr" >&2
+            kill -TERM "$script_pid" 2> /dev/null || true
+            wait "$script_pid" 2> /dev/null || true
             exit 1
         fi
         sleep 0.1

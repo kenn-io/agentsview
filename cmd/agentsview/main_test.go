@@ -691,7 +691,7 @@ func runRuntimeWarningHelperProcess(
 	// The helper is killed once it prints the marker, so its own t.TempDir
 	// cleanup never runs. Put its temp files under this test's temp dir.
 	temp := t.TempDir()
-	cmd.Env = append(os.Environ(), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp)
+	cmd.Env = append(os.Environ(), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp, "SystemTemp="+temp)
 	cmd.Env = append(cmd.Env, env...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
