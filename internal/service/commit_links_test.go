@@ -12,6 +12,17 @@ import (
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
+func TestCommitLinksUnavailableOverHTTP(t *testing.T) {
+	env := newHTTPBackendEnv(t, withHTTPStore(func(d *db.DB) db.Store {
+		return struct{ db.Store }{d} // No optional CommitLinkReader.
+	}))
+	svc := env.Backend("", true)
+	_, err := svc.SessionCommits(t.Context(), "session")
+	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+	_, err = svc.CommitSessions(t.Context(), []string{"abc1234"}, "")
+	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
+}
+
 func TestCommitLinksBothBackends(t *testing.T) {
 	const fullSHA = "abc1234567890123456789012345678901234567"
 	env := newHTTPBackendEnv(t)
