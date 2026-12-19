@@ -373,6 +373,25 @@ func maxBodyBytes(limit int64) func(*huma.Operation) {
 	}
 }
 
+// removeMultipartFiles deletes the files Huma's ParseMultipartForm spools to
+// disk for large file parts. net/http removes them only for the request it
+// created, but the auth and timeout middleware hand Huma copies, so nothing
+// else does. Register it last so it wraps the request Huma parses, and so it
+// runs after a streamed response body has finished reading the upload.
+func removeMultipartFiles(op *huma.Operation) {
+	op.Middlewares = append(op.Middlewares, func(ctx huma.Context, next func(huma.Context)) {
+		defer func() {
+			r, _ := humago.Unwrap(ctx)
+			if r.MultipartForm != nil {
+				if err := r.MultipartForm.RemoveAll(); err != nil {
+					log.Printf("removing multipart upload files: %v", err)
+				}
+			}
+		}()
+		next(ctx)
+	})
+}
+
 func streamResponse() func(*huma.Operation) {
 	return func(op *huma.Operation) {
 		op.Responses = map[string]*huma.Response{
