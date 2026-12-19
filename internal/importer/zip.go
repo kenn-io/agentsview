@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -36,12 +37,34 @@ func ExtractZip(zipPath string) (string, func(), error) {
 }
 
 func extractZipFile(destDir string, f *zip.File) error {
-	dest := filepath.Join(destDir, f.Name)
-	if !strings.HasPrefix(
-		filepath.Clean(dest),
-		filepath.Clean(destDir)+string(os.PathSeparator),
-	) {
+	normalized := strings.ReplaceAll(f.Name, `\`, "/")
+	if normalized == "" || strings.HasPrefix(normalized, "/") ||
+		(len(normalized) >= 2 && normalized[1] == ':') {
 		return fmt.Errorf("illegal path in zip: %s", f.Name)
+	}
+	clean := path.Clean(normalized)
+	if clean == ".." || strings.HasPrefix(clean, "../") ||
+		(len(clean) >= 2 && clean[1] == ':') {
+		return fmt.Errorf("illegal path in zip: %s", f.Name)
+	}
+	if clean == "." {
+		if f.FileInfo().IsDir() {
+			return nil
+		}
+		return fmt.Errorf("illegal path in zip: %s", f.Name)
+	}
+
+	cleanDestDir := filepath.Clean(destDir)
+	dest := filepath.Join(cleanDestDir, filepath.FromSlash(clean))
+	rel, err := filepath.Rel(cleanDestDir, dest)
+	if err != nil || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(os.PathSeparator)) ||
+		filepath.IsAbs(rel) {
+		return fmt.Errorf("illegal path in zip: %s", f.Name)
+	}
+
+	if f.Mode()&os.ModeSymlink != 0 {
+		return nil
 	}
 
 	if f.FileInfo().IsDir() {
