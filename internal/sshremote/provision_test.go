@@ -649,7 +649,7 @@ func TestProvisionConcurrentInstallsOfOneIdentity(t *testing.T) {
 }
 
 func TestProvisionScriptsRejectInvalidIdentity(t *testing.T) {
-	for _, id := range []string{"", "v1 2", "a/b", "$(id)", `a"b`, "a;b"} {
+	for _, id := range []string{"", ".", "..", ".tmp-abc", ".hidden", "v1 2", "a/b", "$(id)", `a"b`, "a;b"} {
 		t.Run(id, func(t *testing.T) {
 			_, err := probeScript([]string{"v0.45.0", id})
 			require.Error(t, err)

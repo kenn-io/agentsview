@@ -59,6 +59,13 @@ func TestContentIDSanitizesVersion(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Regexp(t, `^v1_\.\._x_y-[0-9a-f]{16}$`, id)
+
+	for _, version := range []string{".", "..", ".tmp", "..."} {
+		dotID, err := LocalBuild{Version: version, Executable: exe}.ContentID()
+		require.NoError(t, err, version)
+		assert.NoError(t, requireIdentity(dotID), "ContentID(%q)=%q must be a valid identity", version, dotID)
+		assert.False(t, dotID[0] == '.', "ContentID(%q)=%q must not start with a dot", version, dotID)
+	}
 }
 
 func TestContentIDMissingExecutable(t *testing.T) {
