@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -441,7 +442,7 @@ func focusedBodyExcerpt(body, focusText string, maxBytes int) string {
 	if len(terms) == 0 {
 		return ""
 	}
-	bodyLower := strings.ToLower(body)
+	bodyLower, bodyOffsets := lowerWithOriginOffsets(body)
 	bestStart := -1
 	bestScore := -1
 	budget := maxBytes - len([]byte(suffix))
@@ -453,7 +454,7 @@ func focusedBodyExcerpt(body, focusText string, maxBytes int) string {
 				break
 			}
 			idx += searchFrom
-			start := excerptStartForMatch(body, idx)
+			start := excerptStartForMatch(body, bodyOffsets[idx])
 			excerpt := strings.ToLower(truncateToBytes(body[start:], budget))
 			score := focusedExcerptScore(excerpt, terms)
 			if score > bestScore || (score == bestScore &&
@@ -528,16 +529,18 @@ func focusTerms(focusText string) []string {
 }
 
 func excludedFocusTerms(focusText string) map[string]struct{} {
-	lower := strings.ToLower(focusText)
+	lower, offsets := lowerWithOriginOffsets(focusText)
 	idx := strings.Index(lower, "excluding")
 	if idx < 0 {
 		return nil
 	}
-	segment := focusText[idx:]
+	origStart := offsets[idx]
+	segment := focusText[origStart:]
 	segmentLower := lower[idx:]
+	segmentOffsets := offsets[idx:]
 	for _, marker := range []string{", which", ", what", ", where", ", when"} {
 		if end := strings.Index(segmentLower, marker); end >= 0 {
-			segment = segment[:end]
+			segment = focusText[origStart:segmentOffsets[end]]
 			break
 		}
 	}
@@ -551,6 +554,24 @@ func excludedFocusTerms(focusText string) map[string]struct{} {
 		}
 	}
 	return excluded
+}
+
+// lowerWithOriginOffsets returns strings.ToLower(s) along with a slice mapping
+// each byte offset in the lowered string (plus len(lower)) back to the byte
+// offset of the corresponding rune in s.
+func lowerWithOriginOffsets(s string) (string, []int) {
+	var b strings.Builder
+	b.Grow(len(s))
+	offsets := make([]int, 0, len(s)+1)
+	for i, r := range s {
+		before := b.Len()
+		b.WriteRune(unicode.ToLower(r))
+		for range b.Len() - before {
+			offsets = append(offsets, i)
+		}
+	}
+	offsets = append(offsets, len(s))
+	return b.String(), offsets
 }
 
 func focusTermScore(term string) int {
