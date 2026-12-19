@@ -45,13 +45,13 @@ var maskOnlyRules = []rule{
 	},
 	{
 		// basic-auth-url-userinfo: the password of a URL the basic-auth-url
-		// rule reads short. "redis://:password@host" has no user name, and a
-		// password written with an unescaped "@" ends at its last "@", not its
-		// first.
+		// rule reads short. "redis://:password@host" has no user name, a
+		// password may contain ":", and a password written with an unescaped
+		// "@" ends at its last "@", not its first.
 		name:       "basic-auth-url-userinfo",
 		confidence: ConfidenceCandidate,
 		prefilters: []string{"://"},
-		re:         regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:/@]*:([^\s:/]+)@[^\s/@]+`),
+		re:         regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:/@]*:([^\s/?#"'<>]+)@[^\s/?#"'<>@]+`),
 		group:      1,
 		mask:       func(s string) string { return maskKeepEnds(s, 0, 0) },
 	},

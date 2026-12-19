@@ -153,16 +153,36 @@ func TestRedactMasksURLPasswordsTheBasicAuthRuleReadsShort(t *testing.T) {
 	assert.Equal(t, "REDIS_URL=redis://:…@cache.internal:6379/0",
 		Redact("REDIS_URL=redis://:"+password+"@cache.internal:6379/0"),
 		"a password with no user name before it")
+	assert.Equal(t, "REDIS_URL=redis://:…@cache.internal:6379/0",
+		Redact("REDIS_URL=redis://:"+first+":"+second+"@cache.internal:6379/0"),
+		"a password with no user name and a colon in it")
+	assert.Equal(t, "REDIS_URL=redis://:…@cache.internal:6379/0",
+		Redact("REDIS_URL=redis://:"+first+":"+second+"@"+password+"@cache.internal:6379/0"),
+		"a password with no user name, a colon, and an unescaped @ in it")
 	assert.Equal(t, "https://alice:…@example.invalid/x",
 		Redact("https://alice:"+first+"@"+second+"@example.invalid/x"),
 		"a password with an unescaped @ in it")
+	assert.Equal(t, "https://alice:…@example.invalid/x",
+		Redact("https://alice:"+first+":"+second+"@example.invalid/x"),
+		"a password with a colon in it")
 
 	for _, text := range []string{
 		"http://localhost:8080/path",
 		"https://example.invalid:8443/users/@me",
 		"ssh://git@example.invalid/owner/repo.git",
+		"https://:8443?email=foo@example.invalid",
+		"https://:8443#section@top",
+		`{"url":"http://localhost:8080","email":"user@example.invalid"}`,
 	} {
 		assert.Equal(t, text, Redact(text))
+	}
+	// Ensure mask-only rule itself does not treat @ in query/fragment as userinfo.
+	// (The pre-existing basic-auth-url rule in rules.go already flags host:port?a=b@c.)
+	for _, text := range []string{
+		"https://example.invalid:8443?email=foo@example.invalid",
+		"https://example.invalid:8443#section@top",
+	} {
+		assert.Empty(t, scanMaskOnly(text), "basic-auth-url-userinfo must not match %q", text)
 	}
 }
 
