@@ -63,8 +63,8 @@ func TestContentIDSanitizesVersion(t *testing.T) {
 	for _, version := range []string{".", "..", ".tmp", "..."} {
 		dotID, err := LocalBuild{Version: version, Executable: exe}.ContentID()
 		require.NoError(t, err, version)
-		assert.NoError(t, requireIdentity(dotID), "ContentID(%q)=%q must be a valid identity", version, dotID)
-		assert.False(t, dotID[0] == '.', "ContentID(%q)=%q must not start with a dot", version, dotID)
+		require.NoError(t, requireIdentity(dotID), "ContentID(%q)=%q must be a valid identity", version, dotID)
+		assert.NotEqual(t, byte('.'), dotID[0], "ContentID(%q)=%q must not start with a dot", version, dotID)
 	}
 }
 
