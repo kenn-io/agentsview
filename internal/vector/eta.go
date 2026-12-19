@@ -64,14 +64,16 @@ func (e *buildETAEstimator) estimate() buildETAEstimate {
 
 	remaining := max(int64(0), e.lastTotal-e.lastDone)
 	remainingNanos := float64(remaining) / e.ewmaRatePerNano
+	ratePerSecond := e.ewmaRatePerNano * float64(time.Second)
 	if math.IsNaN(remainingNanos) || math.IsInf(remainingNanos, 0) ||
-		remainingNanos > float64(math.MaxInt64) {
+		remainingNanos >= float64(math.MaxInt64) ||
+		math.IsNaN(ratePerSecond) || math.IsInf(ratePerSecond, 0) {
 		return buildETAEstimate{}
 	}
 
 	return buildETAEstimate{
 		Ready:         true,
-		RatePerSecond: e.ewmaRatePerNano * float64(time.Second),
+		RatePerSecond: ratePerSecond,
 		Remaining:     time.Duration(math.Round(remainingNanos)),
 	}
 }
