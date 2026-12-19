@@ -2,13 +2,6 @@ import { StarredService } from "../api/generated/index";
 import { generatedErrorMessage } from "../api/runtime.js";
 
 const STORAGE_KEY = "agentsview-starred-sessions";
-const RESTORE_RETRY_DELAY_MS = 250;
-
-type RestoreRefresh = {
-  afterReadId: number;
-  retryAfterReadId: number | null;
-  timer: ReturnType<typeof setTimeout> | null;
-};
 
 class StarredStore {
   // Seed from localStorage so legacy stars are visible immediately,
@@ -23,8 +16,6 @@ class StarredStore {
   /** Sequence requests by start time but only advance the applied snapshot on success. */
   private refreshId = 0;
   private appliedRefreshId = 0;
-  /** Keep a restore's retry until a read can actually reconcile it. */
-  private restoreRefresh: RestoreRefresh | null = null;
   /** Per-session promise chains to serialize server mutations. */
   private queues: Map<string, Promise<void>> = new Map();
   private retryCount = 0;
@@ -193,12 +184,6 @@ class StarredStore {
     this.queues.set(sessionId, chain);
   }
 
-  refreshAfterRestore(): Promise<void> {
-    this.clearRestoreRefresh();
-    this.restoreRefresh = { afterReadId: this.refreshId, retryAfterReadId: null, timer: null };
-    return this.refresh();
-  }
-
   /**
    * Refresh visible stars after a restore or a completed star mutation.
    * If a mutation is still pending, its completion will refresh instead.
@@ -211,45 +196,14 @@ class StarredStore {
       const res = await StarredService.getApiV1Starred();
       this.applyRefresh(res.session_ids, mutVer, rid);
     } catch {
-      this.retryRestoreRefresh(mutVer, rid);
       this.scheduleReconcile(mutVer, rid);
     }
-  }
-
-  private retryRestoreRefresh(mutationVersion: number, readId: number) {
-    const restore = this.restoreRefresh;
-    if (!restore || readId <= restore.afterReadId || this.mutationVersion !== mutationVersion) {
-      return;
-    }
-
-    if (restore.retryAfterReadId !== null) {
-      // Only a usable failure from a read started after the timer ends the retry.
-      if (readId > restore.retryAfterReadId) this.clearRestoreRefresh();
-      return;
-    }
-    if (restore.timer !== null) return;
-    restore.timer = setTimeout(() => {
-      if (this.restoreRefresh !== restore) return;
-      restore.timer = null;
-      restore.retryAfterReadId = this.refreshId;
-      // A queued mutation will read on completion if it blocks this attempt.
-      void this.refresh();
-    }, RESTORE_RETRY_DELAY_MS);
-  }
-
-  private clearRestoreRefresh() {
-    const timer = this.restoreRefresh?.timer;
-    if (timer != null) clearTimeout(timer);
-    this.restoreRefresh = null;
   }
 
   private applyRefresh(ids: string[], mutationVersion: number, refreshId: number) {
     if (this.mutationVersion !== mutationVersion || refreshId <= this.appliedRefreshId) return;
     this.appliedRefreshId = refreshId;
     this.ids = new Set(ids);
-    if (this.restoreRefresh && refreshId > this.restoreRefresh.afterReadId) {
-      this.clearRestoreRefresh();
-    }
     if (this.migrationReadAfterId !== null && refreshId > this.migrationReadAfterId) {
       this.clearMigrationReconcile();
     }

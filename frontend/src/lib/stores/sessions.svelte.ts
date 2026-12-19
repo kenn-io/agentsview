@@ -1452,7 +1452,7 @@ class SessionsStore {
   private async reloadAfterRestore(restored: boolean) {
     this.invalidateFilterCaches();
     // Failed IDs are already expiring. Keep Undo retryable during a slow star read.
-    if (restored) void starred.refreshAfterRestore();
+    if (restored) void starred.refresh();
     await this.load({ force: true });
   }
 
