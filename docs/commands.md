@@ -579,6 +579,11 @@ This command does not call a model. If you need newer records, run
 ran the commit, not who wrote each line. Deleted or trashed sessions appear as
 missing records without a prompt.
 
+To skip Git commit-trailer scans, set `disable_commit_trailer_scan = true` in
+`config.toml`, then restart AgentsView. AgentsView then stops recording new
+commit links; `agentsview why` and `agentsview session commits` still show
+links recorded earlier.
+
 ______________________________________________________________________
 
 ### `agentsview daemon`

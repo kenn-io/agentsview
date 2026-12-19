@@ -89,6 +89,7 @@ func syncService(ctx context.Context,
 		ScanProtectedPaths: cfg.ScanProtectedPaths,
 		Machine:            cfg.LocalSessionMachine(),
 		ArchiveContent:     cfg.ArchiveContent,
+		NoTrailerScan:      cfg.NoTrailerScan,
 	})
 	// Close the engine before the DB so pending debounced signal
 	// recomputes flush while the DB is still open.

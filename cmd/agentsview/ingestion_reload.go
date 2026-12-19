@@ -777,6 +777,7 @@ func (d *daemonIngestion) applySaved() {
 	}
 	ctx := d.ctx
 	prev := d.Config()
+	next.NoTrailerScan = prev.NoTrailerScan
 	sourcesChanged := !reflect.DeepEqual(engineSourceConfig(prev), engineSourceConfig(next))
 	intervalsChanged := prev.SyncInterval != next.SyncInterval || prev.BackgroundSyncInterval != next.BackgroundSyncInterval
 	if !sourcesChanged && !intervalsChanged {
