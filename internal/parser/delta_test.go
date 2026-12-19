@@ -86,11 +86,27 @@ watch)
   if [ -f "$dir/moving-watch-$id" ]; then
     cat "$dir/watch-$id.jsonl"
     if [ -f "$dir/moving-tick-$id" ]; then
-      touch -t 3001010001 "$DELTA_FAKE_ROOT/data.sqlite"
+      if [ -f "$dir/moving-show-$id.state3" ]; then
+        mv "$dir/moving-show-$id.state3" "$dir/show-$id.json"
+      fi
     else
-      touch -t 3001010002 "$DELTA_FAKE_ROOT/data.sqlite"
+      mv "$dir/moving-watch-$id.next" "$dir/watch-$id.jsonl"
+      mv "$dir/moving-show-$id.state2" "$dir/show-$id.json"
       : > "$dir/moving-tick-$id"
     fi
+    sleep 0.002
+    touch "$DELTA_FAKE_ROOT/data.sqlite"
+    printf '{"type":"live"}\n'
+    exit 0
+  fi
+  if [ -f "$dir/retry-watch-$id" ]; then
+    if [ -f "$dir/retry-tick-$id" ]; then
+      echo "delta: transient failure" >&2
+      exit 1
+    fi
+    cat "$dir/watch-$id.jsonl"
+    : > "$dir/retry-tick-$id"
+    touch -t 3001010000 "$DELTA_FAKE_ROOT/data.sqlite"
     printf '{"type":"live"}\n'
     exit 0
   fi

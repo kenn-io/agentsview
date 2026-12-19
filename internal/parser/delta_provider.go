@@ -730,9 +730,16 @@ func deltaReadThread(
 	ctx context.Context, store, dataDir, threadID string,
 ) (deltaThreadRead, error) {
 	var last deltaThreadRead
+	haveLast := false
 	for attempt := 0; attempt < deltaThreadReadAttempts; attempt++ {
 		details, err := deltaThreadDetailsFor(ctx, store, threadID)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return deltaThreadRead{}, ctxErr
+			}
+			if haveLast {
+				return last, nil
+			}
 			return deltaThreadRead{}, err
 		}
 		if details.absent {
@@ -753,9 +760,13 @@ func deltaReadThread(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return deltaThreadRead{}, ctxErr
 			}
+			if haveLast {
+				return last, nil
+			}
 			return deltaThreadRead{}, err
 		}
 		last = deltaThreadRead{items: items, details: details}
+		haveLast = true
 		if deltaStoreVersion(store) == details.version {
 			return last, nil
 		}

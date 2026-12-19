@@ -788,11 +788,68 @@ func TestDeltaProviderContinuouslyMovingStoreStillParses(t *testing.T) {
 	fake.setTranscript("thread-1",
 		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
 	)
-	fake.setWatch("thread-1",
+	fake.writeWatchFixture("watch-thread-1.jsonl", false,
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"old text"}`),
+	)
+	fake.writeWatchFixture("moving-watch-thread-1.next", false,
+		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"old text"}`),
+		deltaTestItem("agent_message", "turn-1", "provider/model", 1797390300000, `{"text":"new reply"}`),
+	)
+	// Every replay moves the store: the first replay advances the projection and
+	// transcript to state 2, and the second replay advances only the projection to
+	// state 3 while returning the state-2 transcript. The parse keeps the state-2
+	// details, so its stored digest stays older than the store and a later pass
+	// reparses instead of skipping state 3.
+	fake.writeJSON("moving-show-thread-1.state2", []deltaThreadTranscript{{
+		ID: "thread-1",
+		Messages: []deltaFullMsg{
+			{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+			{Number: 2, Role: "assistant", CreatedAtUTC: "2026-12-16T10:05:00.000Z"},
+		},
+	}})
+	fake.writeJSON("moving-show-thread-1.state3", []deltaThreadTranscript{{
+		ID: "thread-1",
+		Messages: []deltaFullMsg{
+			{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+			{Number: 2, Role: "assistant", CreatedAtUTC: "2026-12-16T10:05:00.000Z"},
+			{Number: 3, Role: "assistant", CreatedAtUTC: "2026-12-16T10:10:00.000Z"},
+		},
+	}})
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fake.fixtures, "moving-watch-thread-1"), nil, 0o644,
+	))
+
+	provider := newDeltaProvider(t, fake.root)
+	ctx := context.Background()
+	members := deltaDiscoverAll(t, provider)
+	require.Len(t, members, 1)
+	outcome, err := provider.Parse(ctx, ParseRequest{Source: members[0], Machine: "local"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	result := outcome.Results[0].Result
+	require.NotEmpty(t, result.Messages)
+	assert.Equal(t, "new reply", result.Messages[len(result.Messages)-1].Content)
+	fresh, err := provider.Fingerprint(ctx, members[0])
+	require.NoError(t, err)
+	assert.NotEqual(t, fresh.Hash, result.Session.File.Hash,
+		"the stored digest is older than the store, so the next pass reparses")
+}
+
+// A failing retry keeps the earlier completed read instead of losing the
+// session to a transient CLI error while the store was already moving.
+func TestDeltaProviderRetryErrorKeepsEarlierRead(t *testing.T) {
+	fake := newDeltaFakeCLI(t)
+	fake.setList(deltaThreadMeta{
+		ID: "thread-1", Name: "Thread", CreatedAtUTC: "2026-12-16 10:00:00 UTC",
+	})
+	fake.setTranscript("thread-1",
+		deltaFullMsg{Number: 1, Role: "user", CreatedAtUTC: "2026-12-16T10:00:01.000Z"},
+	)
+	fake.writeWatchFixture("watch-thread-1.jsonl", false,
 		deltaTestItem("user_message", "", "owner", 1797390001000, `{"text":"hi"}`),
 	)
 	require.NoError(t, os.WriteFile(
-		filepath.Join(fake.fixtures, "moving-watch-thread-1"), nil, 0o644,
+		filepath.Join(fake.fixtures, "retry-watch-thread-1"), nil, 0o644,
 	))
 
 	provider := newDeltaProvider(t, fake.root)

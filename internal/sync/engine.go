@@ -2784,7 +2784,7 @@ func isUnder(dir, path string) (string, bool) {
 const shelleyDBFile = "shelley.db"
 
 // deltaDBFile is the shared Delta conversation store basename. Each Delta
-// account directory holds one replicated store that the `delta` CLI reads.
+// data directory holds one replicated store that the `delta` CLI reads.
 const deltaDBFile = "data.sqlite"
 
 // resyncTempSuffix is appended to the original DB path to

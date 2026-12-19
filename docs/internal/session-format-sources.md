@@ -6139,7 +6139,8 @@ schemas keep their existing ordering behavior.
   The store is a versioned node/root database, not a row-per-conversation
   schema, so Agentsview reads conversations through the `delta` CLI rather than
   querying the file. Every invocation passes `--database-dir <data dir>` so the
-  CLI answers for the same store the provider keyed on. `delta thread list --json` enumerates threads,
+  CLI answers for the same store the provider keyed on.
+  `delta thread list --json` enumerates threads,
   `delta thread search --local -n all --json` supplies each thread's
   `repositories`
   (used as the session project), `delta thread tree <id> --json` returns the
