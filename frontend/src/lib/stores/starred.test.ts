@@ -82,6 +82,204 @@ describe("StarredStore", () => {
   });
 });
 
+describe("StarredStore restore reconciliation", () => {
+  let starred: ReturnType<typeof createStarredStore>;
+
+  function resetStarredMocks() {
+    starredService.getApiV1Starred.mockReset().mockResolvedValue({ session_ids: [] });
+    starredService.deleteApiV1SessionsByIdStar.mockReset().mockResolvedValue(undefined);
+  }
+
+  beforeEach(() => {
+    localStorage.removeItem(STORAGE_KEY);
+    resetStarredMocks();
+    starred = createStarredStore();
+  });
+
+  afterEach(() => {
+    // Deferred/one-shot responses from these races must not reach other suites.
+    resetStarredMocks();
+  });
+
+  it("does not let an initial list overwrite stars refreshed after a restore", async () => {
+    let resolveInitial!: (response: { session_ids: string[] }) => void;
+    starredService.getApiV1Starred
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveInitial = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ session_ids: ["restored"] });
+
+    const initial = starred.load();
+    await starred.refresh();
+    resolveInitial({ session_ids: [] });
+    await initial;
+
+    expect(starred.isStarred("restored")).toBe(true);
+  });
+
+  it("keeps a pending successful initial list if a newer restore refresh fails", async () => {
+    let resolveInitial!: (response: { session_ids: string[] }) => void;
+    starredService.getApiV1Starred
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveInitial = resolve;
+        }),
+      )
+      .mockRejectedValueOnce(new Error("temporarily unavailable"));
+
+    const initial = starred.load();
+    await starred.refresh();
+    resolveInitial({ session_ids: ["already-starred"] });
+    await initial;
+
+    expect(starred.isStarred("already-starred")).toBe(true);
+  });
+
+  it("does not let a slow restore refresh overwrite a newer star mutation", async () => {
+    let resolveRestore!: (response: { session_ids: string[] }) => void;
+    let finishUnstar!: () => void;
+    starredService.getApiV1Starred
+      .mockResolvedValueOnce({ session_ids: ["first"] })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveRestore = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ session_ids: ["restored"] });
+    starredService.deleteApiV1SessionsByIdStar.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishUnstar = resolve;
+      }),
+    );
+
+    await starred.load();
+    const slowRefresh = starred.refresh();
+    const reads = starredService.getApiV1Starred.mock.calls.length;
+    starred.unstar("first");
+    await starred.refresh();
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(reads);
+    resolveRestore({ session_ids: ["first", "restored"] });
+    await slowRefresh;
+    expect(starred.isStarred("first")).toBe(false);
+    finishUnstar();
+
+    await vi.waitFor(() => expect(starred.isStarred("restored")).toBe(true));
+    expect(starred.isStarred("first")).toBe(false);
+  });
+
+  it("carries the restore retry past an in-flight read invalidated by a mutation", async () => {
+    vi.useFakeTimers();
+    try {
+      starredService.getApiV1Starred.mockResolvedValueOnce({ session_ids: ["old"] });
+      await starred.load();
+      const reads = starredService.getApiV1Starred.mock.calls.length;
+      let staleRead!: (value: { session_ids: string[] }) => void;
+      let finishUnstar!: () => void;
+      starredService.getApiV1Starred
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            staleRead = resolve;
+          }),
+        )
+        .mockRejectedValueOnce(new Error("temporarily unavailable"))
+        .mockResolvedValueOnce({ session_ids: ["restored"] });
+      starredService.deleteApiV1SessionsByIdStar.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishUnstar = resolve;
+        }),
+      );
+
+      const restoreRead = starred.refreshAfterRestore();
+      starred.unstar("old");
+      staleRead({ session_ids: ["old", "restored"] });
+      await restoreRead;
+      expect(starred.isStarred("old")).toBe(false);
+      expect(starred.isStarred("restored")).toBe(false);
+
+      finishUnstar();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(reads + 2);
+      expect(starred.isStarred("restored")).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(250);
+      expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(reads + 3);
+      expect(starred.isStarred("restored")).toBe(true);
+      expect(starred.isStarred("old")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still retries when a newer read has started but has not supplied a snapshot", async () => {
+    vi.useFakeTimers();
+    try {
+      await starred.load();
+      const reads = starredService.getApiV1Starred.mock.calls.length;
+      let finishNewer!: (value: { session_ids: string[] }) => void;
+      starredService.getApiV1Starred
+        .mockRejectedValueOnce(new Error("temporarily unavailable"))
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishNewer = resolve;
+          }),
+        )
+        .mockResolvedValueOnce({ session_ids: ["restored"] });
+
+      await starred.refreshAfterRestore();
+      const newer = starred.refresh();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(starred.isStarred("restored")).toBe(true);
+      finishNewer({ session_ids: [] });
+      await newer;
+      expect(starred.isStarred("restored")).toBe(true);
+      expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(reads + 3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops after one failed post-restore retry", async () => {
+    vi.useFakeTimers();
+    try {
+      await starred.load();
+      const reads = starredService.getApiV1Starred.mock.calls.length;
+      starredService.getApiV1Starred
+        .mockRejectedValueOnce(new Error("temporarily unavailable"))
+        .mockRejectedValueOnce(new Error("still unavailable"));
+
+      await starred.refreshAfterRestore();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(reads + 2);
+      expect(starred.count).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discards the restore retry when a newer read has supplied the visible stars", async () => {
+    vi.useFakeTimers();
+    try {
+      await starred.load();
+      const reads = starredService.getApiV1Starred.mock.calls.length;
+      starredService.getApiV1Starred
+        .mockRejectedValueOnce(new Error("temporarily unavailable"))
+        .mockResolvedValueOnce({ session_ids: ["restored"] });
+
+      await starred.refreshAfterRestore();
+      await starred.refresh();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(starred.isStarred("restored")).toBe(true);
+      expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(reads + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("StarredStore localStorage seeding", () => {
   afterEach(() => {
     localStorage.removeItem(STORAGE_KEY);
@@ -167,6 +365,111 @@ describe("StarredStore migration reconcile", () => {
     // Second reconcile retry at 4s — recovers
     await vi.advanceTimersByTimeAsync(4000);
     expect(store.isStarred("migrated")).toBe(true);
+  });
+});
+
+describe("StarredStore deferred migration reconcile", () => {
+  function resetMocks() {
+    starredService.getApiV1Starred.mockReset().mockResolvedValue({ session_ids: [] });
+    starredService.postApiV1StarredBulk.mockReset().mockResolvedValue(undefined);
+    starredService.deleteApiV1SessionsByIdStar.mockReset().mockResolvedValue(undefined);
+  }
+
+  beforeEach(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(["migrated"]));
+    resetMocks();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    resetMocks();
+    localStorage.removeItem(STORAGE_KEY);
+  });
+
+  it("retains migration retries if the timer fires during an optimistic write", async () => {
+    let finishUnstar!: () => void;
+    starredService.deleteApiV1SessionsByIdStar.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishUnstar = resolve;
+      }),
+    );
+    starredService.getApiV1Starred
+      .mockResolvedValueOnce({ session_ids: ["old"] })
+      .mockRejectedValueOnce(new Error("post-migration read failed"))
+      .mockRejectedValueOnce(new Error("post-mutation read failed"))
+      .mockResolvedValueOnce({ session_ids: ["migrated"] });
+
+    const store = createStarredStore();
+    await store.load();
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    store.unstar("old");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(2);
+
+    finishUnstar();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(3);
+    expect(store.count).toBe(0);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(4);
+    expect(store.isStarred("migrated")).toBe(true);
+    expect(store.isStarred("old")).toBe(false);
+  });
+
+  it("reconciles migration that completes while an optimistic write is queued", async () => {
+    let finishMigration!: () => void;
+    let finishUnstar!: () => void;
+    starredService.postApiV1StarredBulk.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishMigration = resolve;
+      }),
+    );
+    starredService.deleteApiV1SessionsByIdStar.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishUnstar = resolve;
+      }),
+    );
+    starredService.getApiV1Starred
+      .mockResolvedValueOnce({ session_ids: ["old"] })
+      .mockRejectedValueOnce(new Error("post-mutation read failed"))
+      .mockResolvedValueOnce({ session_ids: ["migrated"] });
+
+    const store = createStarredStore();
+    const loading = store.load();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(starredService.postApiV1StarredBulk).toHaveBeenCalledTimes(1);
+    store.unstar("old");
+    finishMigration();
+    await loading;
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(1);
+
+    finishUnstar();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(2);
+    expect(store.count).toBe(0);
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(3);
+    expect(store.isStarred("migrated")).toBe(true);
+    expect(store.isStarred("old")).toBe(false);
+  });
+
+  it("keeps the migration retry budget bounded", async () => {
+    starredService.getApiV1Starred
+      .mockRejectedValue(new Error("network"))
+      .mockResolvedValueOnce({ session_ids: [] });
+
+    const store = createStarredStore();
+    await store.load();
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(5);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(starredService.getApiV1Starred).toHaveBeenCalledTimes(5);
+    expect(store.isStarred("migrated")).toBe(false);
   });
 });
 

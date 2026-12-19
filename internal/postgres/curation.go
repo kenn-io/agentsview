@@ -77,14 +77,16 @@ func (s *Store) UnstarSession(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// ListStarredSessionIDs returns shared PG-starred session IDs.
+// ListStarredSessionIDs omits sessions in Trash without removing their stars.
 func (s *Store) ListStarredSessionIDs(
 	ctx context.Context,
 ) ([]string, error) {
 	rows, err := s.pg.QueryContext(ctx, `
-		SELECT session_id
-		FROM starred_sessions
-		ORDER BY created_at DESC, session_id DESC`)
+		SELECT ss.session_id
+		FROM starred_sessions ss
+		JOIN sessions s ON s.id = ss.session_id
+		WHERE s.deleted_at IS NULL
+		ORDER BY ss.created_at DESC, ss.session_id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing starred sessions: %w", err)
 	}
