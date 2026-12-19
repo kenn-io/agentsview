@@ -2,7 +2,7 @@
 type: Explanation
 title: "Visual Studio Copilot Trace Format"
 description: "Describe the Visual Studio Copilot trace format and how it differs from VS Code."
-generated: { by: unknown/unknown, at: "2026-06-17T18:35:29Z" }
+generated: { by: human:mtucker-virtra, at: "2026-06-17T18:35:29Z" }
 ---
 # Visual Studio Copilot Trace Format
 

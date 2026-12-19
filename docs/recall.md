@@ -2,7 +2,7 @@
 type: Reference
 title: Recall (Experimental)
 description: Find reusable lessons from past sessions, with links to the supporting messages
-generated: { by: unknown/unknown, at: "2026-12-13T03:38:08Z" }
+generated: { by: human:rodboev, at: "2026-12-13T03:38:08Z" }
 ---
 
 Recall helps you reuse facts, procedures, preferences, and warnings from past

@@ -2,7 +2,7 @@
 type: Explanation
 title: "Pando adaptation provenance"
 description: "Record the provenance and changes to the Pando commit-link adaptation."
-generated: { by: unknown/unknown, at: "2026-11-06T15:04:16Z" }
+generated: { by: human:rodboev, at: "2026-11-06T15:04:16Z" }
 ---
 # Pando adaptation provenance
 

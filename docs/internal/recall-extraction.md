@@ -2,7 +2,7 @@
 type: Explanation
 title: "Recall Extraction"
 description: "Explain the design contracts for automatic recall extraction."
-generated: { by: unknown/unknown, at: "2026-12-13T03:38:08Z" }
+generated: { by: human:rodboev, at: "2026-12-13T03:38:08Z" }
 ---
 # Recall Extraction
 

@@ -2,7 +2,7 @@
 type: Explanation
 title: "Steady-state performance measurements"
 description: "Record steady-state performance measurements and their test conditions."
-generated: { by: unknown/unknown, at: "2026-09-06T17:02:02Z" }
+generated: { by: human:mariusvniekerk, at: "2026-09-06T17:02:02Z" }
 ---
 # Steady-state performance measurements
 

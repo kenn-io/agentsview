@@ -2,7 +2,7 @@
 type: Explanation
 title: "Agent-memory verification record"
 description: "Record the conversation-memory release gate and behavior test results."
-generated: { by: unknown/unknown, at: "2026-09-26T14:08:04Z" }
+generated: { by: human:salmonumbrella, at: "2026-09-26T14:08:04Z" }
 ---
 
 # Agent-memory verification record

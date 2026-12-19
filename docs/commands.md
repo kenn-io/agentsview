@@ -2,7 +2,7 @@
 type: Reference
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
-generated: { by: unknown/unknown, at: "2026-12-18T02:23:04Z" }
+generated: { by: human:rodboev, at: "2026-12-18T02:23:04Z" }
 ---
 
 ## Start from help

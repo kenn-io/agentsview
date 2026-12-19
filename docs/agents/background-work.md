@@ -2,7 +2,7 @@
 type: Guide
 title: "Background Work and Memory"
 description: "Set implementation rules for background scheduling, sync, and memory use."
-generated: { by: unknown/unknown, at: "2026-12-05T11:47:08Z" }
+generated: { by: human:rodboev, at: "2026-12-05T11:47:08Z" }
 ---
 # Background Work and Memory
 

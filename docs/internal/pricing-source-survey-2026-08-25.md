@@ -2,7 +2,7 @@
 type: Explanation
 title: "Pricing source survey on 2026-08-25"
 description: "Compare machine-readable pricing sources for AgentsView."
-generated: { by: unknown/unknown, at: "2026-08-27T11:41:17Z" }
+generated: { by: human:mariusvniekerk, at: "2026-08-27T11:41:17Z" }
 ---
 # Pricing source survey on 2026-08-25
 

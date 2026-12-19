@@ -2,7 +2,7 @@
 type: Guide
 title: Chat Import
 description: Import Claude.ai, ChatGPT, Gemini Apps, and Grok web conversations into AgentsView
-generated: { by: unknown/unknown, at: "2026-12-13T00:44:58Z" }
+generated: { by: human:rodboev, at: "2026-12-13T00:44:58Z" }
 ---
 
 You can bring your Claude.ai, ChatGPT, Gemini Apps, and Grok web conversations

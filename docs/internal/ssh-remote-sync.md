@@ -2,7 +2,7 @@
 type: Explanation
 title: "SSH remote sync"
 description: "Explain the design and tradeoffs of SSH remote synchronization."
-generated: { by: unknown/unknown, at: "2026-11-30T22:12:47Z" }
+generated: { by: human:kvnloo, at: "2026-11-30T22:12:47Z" }
 ---
 # SSH remote sync
 

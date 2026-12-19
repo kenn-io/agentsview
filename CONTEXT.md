@@ -2,7 +2,7 @@
 type: Explanation
 title: "Agents View"
 description: "Define the shared language used to describe AgentsView projects and sessions."
-generated: { by: unknown/unknown, at: "2026-09-15T21:28:10Z" }
+generated: { by: human:mariusvniekerk, at: "2026-09-15T21:28:10Z" }
 ---
 # Agents View
 
