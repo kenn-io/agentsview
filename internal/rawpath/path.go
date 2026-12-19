@@ -89,7 +89,7 @@ func Validate(value string, maxBytes int) error {
 }
 
 func platformUnsafe(value string) bool {
-	if strings.ContainsRune(value, ':') {
+	if strings.ContainsAny(value, `<>:"|?*`) {
 		return true
 	}
 	for component := range strings.SplitSeq(value, "/") {
@@ -97,7 +97,7 @@ func platformUnsafe(value string) bool {
 			return true
 		}
 		base, _, _ := strings.Cut(component, ".")
-		upper := strings.ToUpper(base)
+		upper := strings.ToUpper(strings.TrimRight(base, " "))
 		switch upper {
 		case "CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$":
 			return true

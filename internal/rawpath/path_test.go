@@ -24,3 +24,38 @@ func TestClaimEntryRejectionLeavesClaimsUnchanged(t *testing.T) {
 	assert.Equal(t, wantFiles, files)
 	assert.Equal(t, wantDirs, dirs)
 }
+
+func TestValidateRejectsWindowsUnsafeNames(t *testing.T) {
+	t.Parallel()
+
+	for _, bad := range []string{
+		"sessions/a<b.jsonl",
+		"sessions/a>b.jsonl",
+		`sessions/a"b.jsonl`,
+		"sessions/a|b.jsonl",
+		"sessions/a?b.jsonl",
+		"sessions/a*b.jsonl",
+		"sessions/CON .jsonl",
+		"sessions/nul   .txt",
+		"com1 .d/session.jsonl",
+		"LPT9  .log",
+	} {
+		t.Run(bad, func(t *testing.T) {
+			t.Parallel()
+			err := Validate(bad, DefaultMaxBytes)
+			require.ErrorIs(t, err, ErrInvalid)
+		})
+	}
+
+	for _, good := range []string{
+		"sessions/2026/rollout-01.jsonl",
+		"sessions/my file .jsonl",
+		"sessions/console.jsonl",
+		"sessions/com10.jsonl",
+	} {
+		t.Run("valid_"+good, func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, Validate(good, DefaultMaxBytes))
+		})
+	}
+}
