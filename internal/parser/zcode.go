@@ -850,11 +850,11 @@ func listZCodeUsageEvents(
 			SessionID:                fullSessionID,
 			Source:                   "session",
 			Model:                    row.modelID.String,
-			InputTokens:              int(row.inputTokens.Int64),
-			OutputTokens:             int(row.outputTokens.Int64),
-			CacheCreationInputTokens: int(row.cacheCreationInputTokens.Int64),
-			CacheReadInputTokens:     int(row.cacheReadInputTokens.Int64),
-			ReasoningTokens:          int(row.reasoningTokens.Int64),
+			InputTokens:              zcodeClampTokens(row.inputTokens.Int64),
+			OutputTokens:             zcodeClampTokens(row.outputTokens.Int64),
+			CacheCreationInputTokens: zcodeClampTokens(row.cacheCreationInputTokens.Int64),
+			CacheReadInputTokens:     zcodeClampTokens(row.cacheReadInputTokens.Int64),
+			ReasoningTokens:          zcodeClampTokens(row.reasoningTokens.Int64),
 			OccurredAt:               timeString(zcodeUsageTime(row.completedAt.String), zcodeUsageTime(row.startedAt.String)),
 			DedupKey:                 zcodeUsageDedupKey(fullSessionID, row),
 		}
@@ -887,6 +887,21 @@ func scanZCodeUsageRow(rows *sql.Rows) (zcodeUsageRow, error) {
 		return zcodeUsageRow{}, fmt.Errorf("scanning zcode usage row: %w", err)
 	}
 	return out, nil
+}
+
+// zcodeClampTokens bounds a model_usage token column to the same plausible
+// range the WB ingest path applies per message. These rows are projected as
+// authoritative session summaries, so without this bound an overflowing host
+// row would flow into the session aggregate unchecked.
+func zcodeClampTokens(v int64) int {
+	switch {
+	case v < 0:
+		return 0
+	case v > maxPlausibleTokens:
+		return maxPlausibleTokens
+	default:
+		return int(v)
+	}
 }
 
 func zcodeUsageDedupKey(fullSessionID string, row zcodeUsageRow) string {

@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"database/sql"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -318,6 +319,44 @@ func (e *Engine) processFile(
 	res.mtime = mtime
 	res.sourceFingerprint = sourceFingerprint
 	return res
+}
+
+type sessionCheckpoint struct {
+	exists       bool
+	nextOrdinal  int
+	fileSize     int64
+	fileMtime    int64
+	messageCount int
+}
+
+// readSessionCheckpoint captures the stored sync checkpoint of a session
+// before an upsert advances it, so a failed message write can restore it.
+func (e *Engine) readSessionCheckpoint(ctx context.Context, sessionID string) sessionCheckpoint {
+	var cp sessionCheckpoint
+	err := e.db.Reader().QueryRowContext(ctx,
+		`SELECT next_ordinal, COALESCE(file_size,0), COALESCE(file_mtime,0), message_count
+		 FROM sessions WHERE id=?`, sessionID,
+	).Scan(&cp.nextOrdinal, &cp.fileSize, &cp.fileMtime, &cp.messageCount)
+	cp.exists = err == nil
+	return cp
+}
+
+// restoreSessionCheckpoint rewrites the stored checkpoint back to its
+// pre-write values after a failed message write. The sessions-table UPDATE
+// fires the change-journal triggers, so consumers observe the corrected
+// state instead of the advanced-but-unpersisted checkpoint.
+func (e *Engine) restoreSessionCheckpoint(ctx context.Context, sessionID string, prior sessionCheckpoint) {
+	if !prior.exists {
+		return
+	}
+	if err := e.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`UPDATE sessions SET next_ordinal=?, file_size=?, file_mtime=?, message_count=? WHERE id=?`,
+			prior.nextOrdinal, prior.fileSize, prior.fileMtime, prior.messageCount, sessionID)
+		return err
+	}); err != nil {
+		log.Printf("restore checkpoint for %s: %v", sessionID, err)
+	}
 }
 
 func (e *Engine) shouldUseCachedSkip(

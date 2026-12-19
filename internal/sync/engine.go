@@ -12745,6 +12745,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		// dependent write succeeds below. For incremental updates
 		// (writeIncremental), messages are written first since the session
 		// already exists.
+		priorCheckpoint := e.readSessionCheckpoint(ctx, s.ID)
 		revivingSourceMissing, err := e.upsertSessionPendingContentForWrite(ctx, pw, s)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -12829,6 +12830,13 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				"write messages for %s: %v",
 				s.ID, werr,
 			)
+			// The session upsert already advanced the sync checkpoint
+			// (next_ordinal/file_size/file_mtime/message_count) before the
+			// message write failed. Restore the pre-write checkpoint so a
+			// retry re-attempts the same bytes instead of skipping them,
+			// and so the published session state does not claim messages
+			// that were never persisted.
+			e.restoreSessionCheckpoint(ctx, s.ID, priorCheckpoint)
 			e.markStaleFailedMemberWrite(ctx, pw)
 			outcome.failedSessions++
 			continue
@@ -14128,6 +14136,17 @@ func shouldReplaceFullParseMessages(
 		// only add the new ordinals and leave the existing tool call's
 		// result_content empty, so force a full replace.
 		pw.sess.Agent == parser.AgentVibe ||
+		// WorkBuddy pairs a later function_call_result record back to an
+		// earlier function_call. An append would only add new ordinals and
+		// leave the existing call's result_content empty, so force a full
+		// replace.
+		pw.sess.Agent == parser.AgentWorkBuddy ||
+		// Pi and DeepSeek Harness re-read their whole session file on every
+		// sync. A same-size in-place rewrite yields fresh ordinals that
+		// collide with stored rows, and an append-only write silently drops
+		// them, leaving the stale projection in place.
+		pw.sess.Agent == parser.AgentPi ||
+		pw.sess.Agent == parser.AgentDeepSeekHarness ||
 		// RooCode pairs later command_output, MCP response, subtask
 		// result, and error records back to earlier tool-call
 		// messages, and strips embedded read results into them. An
