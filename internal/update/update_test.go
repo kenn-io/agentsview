@@ -30,6 +30,7 @@ func TestIsDevBuildVersion(t *testing.T) {
 		{"0.1.0-2-gabcdef", true},
 		{"v0.1.0-2-gabcdef-dirty", true},
 		{"0.1.0-rc1", false},
+		{"1+build.1", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.version, func(t *testing.T) {
@@ -49,6 +50,10 @@ func TestIsNewer(t *testing.T) {
 		{"1.0.0", "0.9.9", true},
 		{"0.1.0-rc2", "0.1.0-rc1", true},
 		{"0.1.0", "0.1.0-rc1", true},
+		{"1.0.0-rc1+build1", "1.0.0-rc2", false},
+		{"1.0.0-rc2", "1.0.0-rc1+build1", true},
+		{"1.0.0-rc1+build2", "1.0.0-rc1+build1", false},
+		{"1+build.1", "0.1.0", false},
 	}
 	for _, tt := range tests {
 		name := tt.v1 + "_vs_" + tt.v2
@@ -440,6 +445,8 @@ func TestNormalizeSemver(t *testing.T) {
 		{"0.1.0-2-gabcdef", "v0.1.0"},
 		{"0.1.0-2-gabcdef-dirty", "v0.1.0"},
 		{"1.0.0-beta10", "v1.0.0-beta.10"},
+		{"1.0.0-rc1+build1", "v1.0.0-rc.1+build1"},
+		{"1.0.0+build-rc1", "v1.0.0+build-rc1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {

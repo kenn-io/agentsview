@@ -778,11 +778,10 @@ func extractBaseSemver(v string) string {
 	if len(v) == 0 || v[0] < '0' || v[0] > '9' {
 		return ""
 	}
+	v, _, _ = strings.Cut(v, "+")
+	v, _, _ = strings.Cut(v, "-")
 	if !strings.Contains(v, ".") {
 		return ""
-	}
-	if idx := strings.Index(v, "-"); idx > 0 {
-		v = v[:idx]
 	}
 	return v
 }
@@ -826,11 +825,13 @@ func normalizeSemver(v string) string {
 	if gitDescribePattern.MatchString(v) {
 		v = gitDescribePattern.ReplaceAllString(v, "")
 	}
-	if idx := strings.Index(v, "-"); idx > 0 {
-		base := v[:idx]
-		prerelease := v[idx+1:]
+	v, build, hasBuild := strings.Cut(v, "+")
+	if base, prerelease, hasPre := strings.Cut(v, "-"); hasPre && base != "" {
 		prerelease = normalizePrereleaseIdentifiers(prerelease)
 		v = base + "-" + prerelease
+	}
+	if hasBuild {
+		v += "+" + build
 	}
 	return "v" + v
 }
