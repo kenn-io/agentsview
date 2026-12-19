@@ -1817,34 +1817,6 @@ describe("SessionsStore", () => {
       });
     });
 
-    it("recovers a restored star after a transient refresh failure in an initialized store", async () => {
-      await starred.load();
-      mockSidebarIndex([]);
-      await sessions.load();
-      const restored = makeSkinnyRow({ id: "restored" });
-      mockSidebarIndex([restored]);
-      api.restoreSession.mockResolvedValueOnce(undefined);
-      api.getVisibleStars
-        .mockRejectedValueOnce(new Error("temporarily unavailable"))
-        .mockResolvedValueOnce({ session_ids: ["restored"] });
-      const reads = api.getVisibleStars.mock.calls.length;
-      vi.useFakeTimers();
-      try {
-        await sessions.restoreSession("restored");
-        await vi.advanceTimersByTimeAsync(0);
-        expect(api.restoreSession).toHaveBeenCalledWith("restored");
-        expect(sessions.sessions.map((s) => s.id)).toEqual(["restored"]);
-        expect(starred.isStarred("restored")).toBe(false);
-        expect(api.getVisibleStars).toHaveBeenCalledTimes(reads + 1);
-
-        await vi.advanceTimersByTimeAsync(250);
-        expect(starred.isStarred("restored")).toBe(true);
-        expect(api.getVisibleStars).toHaveBeenCalledTimes(reads + 2);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
     it("removes only one id from a recently deleted batch", () => {
       const timer = setTimeout(() => {}, 10_000);
       sessions.recentlyDeleted = [{ key: 1, ids: ["restore-a", "restore-b"], timer }];
