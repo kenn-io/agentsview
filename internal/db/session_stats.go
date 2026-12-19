@@ -323,6 +323,7 @@ func accumulateToolMix(
 	q := `SELECT session_id, category, COUNT(*)
 		FROM tool_calls
 		WHERE session_id IN ` + ph + `
+			AND ` + ExcludeSkillEventSQL("category") + `
 		GROUP BY session_id, category`
 	rows, err := reader.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -1287,7 +1288,7 @@ func (db *DB) accumulateHourlyUTC(
 		FROM messages m
 		WHERE m.session_id IN ` + ph + `
 			AND m.role = 'user'
-			AND ` + ExcludeClaudeHooksSQL("m.source_subtype") + `
+			AND ` + ExcludeNonConversationalSQL("m.source_subtype") + `
 			AND m.source_subtype <> 'tool_result'
 			AND m.timestamp IS NOT NULL
 			AND m.timestamp != ''

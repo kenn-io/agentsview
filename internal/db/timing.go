@@ -144,7 +144,7 @@ func (db *DB) queryTurnRows(
 		  FROM messages m
 		  LEFT JOIN sessions s ON s.id = m.session_id
 		  WHERE m.session_id = ?
-		    AND `+ExcludeClaudeHooksSQL("m.source_subtype")+`
+		    AND `+ExcludeNonConversationalSQL("m.source_subtype")+`
 		) m2
 		ORDER BY m2.ordinal
 	`, sessionID)
@@ -228,6 +228,7 @@ func (db *DB) queryCallRows(
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
 		WHERE tc.session_id = ?
+		  AND `+ExcludeSkillEventSQL("tc.category")+`
 		ORDER BY tc.message_id, COALESCE(tc.call_index, 2147483647), tc.id
 	`, sessionID)
 	if err != nil {

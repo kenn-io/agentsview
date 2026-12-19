@@ -68,7 +68,7 @@ func (s *Store) queryTurnRows(
 		  FROM messages m
 		  LEFT JOIN sessions s ON s.id = m.session_id
 		  WHERE m.session_id = $1
-		    AND `+db.ExcludeClaudeHooksSQL("m.source_subtype")+`
+		    AND `+db.ExcludeNonConversationalSQL("m.source_subtype")+`
 		) m2
 		ORDER BY m2.ordinal
 	`, sessionID)
@@ -157,6 +157,7 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 		FROM tool_calls tc
 		`+subagentJoin+`
 		WHERE tc.session_id = $1
+		  AND `+db.ExcludeSkillEventSQL("tc.category")+`
 		ORDER BY tc.message_ordinal, tc.call_index, tc.id
 	`, sessionID)
 	if err != nil {

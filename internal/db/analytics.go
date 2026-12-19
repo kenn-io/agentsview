@@ -1318,6 +1318,7 @@ func (db *DB) getModelScopedToolCallCounts(
 				ON m.session_id = tc.session_id
 				AND m.id = tc.message_id
 			WHERE tc.session_id IN `+ph+`
+				AND `+ExcludeSkillEventSQL("tc.category")+`
 			GROUP BY tc.session_id, m.model, COALESCE(m.timestamp, '')`,
 			args...,
 		)
@@ -1621,7 +1622,8 @@ func (db *DB) mergeActivityToolCalls(
 			ON m.session_id = tc.session_id AND m.id = tc.message_id`
 	}
 	q += `
-		WHERE tc.session_id IN ` + ph
+		WHERE tc.session_id IN ` + ph + `
+			AND ` + ExcludeSkillEventSQL("tc.category")
 	if modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 		"m.model", model,
 	); modelPred != "" {
@@ -3025,7 +3027,8 @@ func analyticsToolsQuery(
 			ON m.session_id = tc.session_id AND m.id = tc.message_id`
 	}
 	query += `
-		WHERE tc.session_id IN ` + placeholders
+		WHERE tc.session_id IN ` + placeholders + `
+			AND ` + ExcludeSkillEventSQL("tc.category")
 	if modelPred != "" {
 		query += `
 			AND ` + modelPred
@@ -3441,7 +3444,7 @@ func (db *DB) queryVelocityMsgs(
 	query := `SELECT session_id, ordinal, role,
 		COALESCE(timestamp, ''), content_length
 		FROM messages
-		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+		WHERE ` + ExcludeNonConversationalSQL("source_subtype") + ` AND session_id IN ` + ph + `
 		ORDER BY session_id, ordinal`
 
 	rows, err := q.QueryContext(ctx, query, args...)
@@ -3829,6 +3832,7 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 				q := `SELECT session_id, COUNT(*)
 					FROM tool_calls
 					WHERE session_id IN ` + ph + `
+						AND ` + ExcludeSkillEventSQL("category") + `
 					GROUP BY session_id`
 				rows, qErr := db.getReader().QueryContext(
 					ctx, q, chunkArgs...,
@@ -5607,7 +5611,7 @@ func sqliteActiveDurationExpr(sessionIDCol string) string {
 			FROM messages m2
 				WHERE m2.session_id = %[2]s
 					AND %[3]s
-			) inner2)`, ActiveGapCapMs, sessionIDCol, ExcludeClaudeHooksSQL("m2.source_subtype"))
+			) inner2)`, ActiveGapCapMs, sessionIDCol, ExcludeNonConversationalSQL("m2.source_subtype"))
 }
 
 // GetAnalyticsTopSessions returns the top 10 sessions by the

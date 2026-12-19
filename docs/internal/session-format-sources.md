@@ -2216,6 +2216,29 @@ fixtures retain this field; missing identities remain source-local.
   sources in place. If a pin cannot stay on the parent after the split, the
   original transcript and pins remain in Trash.
 
+- **Skills:** Reverified 2026-12-17 against local Copilot CLI 1.0.35 through
+  1.0.129-2 recordings. Agent-invoked skills emit an `assistant.message` tool
+  request with `name: "skill"` and `arguments.skill` (stringified JSON or
+  object), followed by `tool.execution_complete` (with top-level `id` and
+  `data.toolCallId`) and a `skill.invoked` or `skill.invoked_ref` event whose
+  top-level `parentId` matches that completion event's `id` and whose
+  `data.name` matches `arguments.skill` (older recordings through 1.0.45 omit
+  `data.trigger`; later recordings emit `data.trigger: "agent-invoked"`).
+  Subagent invocations carry the child's top-level `agentId`. User-invoked
+  slash commands emit standalone `skill.invoked` (with `data.content`) or
+  `skill.invoked_ref` (metadata-only with `contentId`/`contentLength`) with
+  `data.trigger: "user-invoked"` and no `skill` tool call. Delivery records
+  (`skill.context_delivered_ref` and synthetic `user.message` rows with
+  `data.source` starting with `skill-` or content starting with
+  `<skill-context`) follow an invocation and are ignored. AgentsView sets
+  `SkillName` on explicit `skill` tool calls, correlates paired `skill.invoked`
+  and `skill.invoked_ref` events by `parentId` without double-counting
+  (backfilling `SkillName` when the tool request omits `arguments.skill`), and
+  records standalone invocations on a hidden `skill_event` system carrier so
+  they appear in skill analytics without copying skill bodies into visible
+  transcript prose or distorting user-turn, timing, velocity, or tool-health
+  metrics. Data version 235 reparses available Copilot CLI sources in place.
+
 - **Subagent usage:** Store rows identify the child by `agent_id`. Requests
   without a matching child and shutdown-only totals stay on the parent.
   Receipts can precede their messages, so AgentsView compares output by model

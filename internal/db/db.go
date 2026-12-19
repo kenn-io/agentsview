@@ -811,9 +811,14 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Re-parse Pi-family sources whose transcripts hold a usage entry in place;
 // source and session identities are unchanged.)
 // (231: separate Copilot CLI subagent transcripts and usage.)
+// (232: store images from user prompts.)
+// (233: capture T3 Code prompt screenshots.)
+// (234: older builds cannot maintain prompt-image text.)
+// (235: extract Copilot CLI skill tool names and standalone skill.invoked /
+// skill.invoked_ref events; reparse Copilot CLI sources in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 234
+	dataVersion                         = 235
 )
 
 const archiveOnlyVersionBase = 1 << 20

@@ -119,6 +119,9 @@ func PatchToolCallRowsWithContentFailures(
 	index := 0
 	occurrences := make(map[string]int)
 	for _, message := range messages {
+		if message.SourceSubtype == parser.SourceSubtypeSkillEvent {
+			continue
+		}
 		for _, call := range message.ToolCalls {
 			if index >= len(rows) {
 				return
@@ -264,6 +267,9 @@ func RefreshSignalRecencyAt(session db.Session, messages []db.Message, update db
 func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 	rows := make([]signals.ToolCallRow, 0)
 	for _, message := range messages {
+		if message.SourceSubtype == parser.SourceSubtypeSkillEvent {
+			continue
+		}
 		for callIndex, call := range message.ToolCalls {
 			db.RestoreToolCallResultContent(&call)
 			status := ""

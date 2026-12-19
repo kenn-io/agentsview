@@ -75,7 +75,7 @@ func (s *Store) queryTurnRows(ctx context.Context, sess *db.Session) ([]db.TurnR
 			source_subtype, content_length
 		FROM messages
 		WHERE session_id = ?
-			AND `+db.ExcludeClaudeHooksSQL("source_subtype")+`
+			AND `+db.ExcludeNonConversationalSQL("source_subtype")+`
 		ORDER BY ordinal`+systemPrefixSettings, sess.ID)
 	if err != nil {
 		return nil, fmt.Errorf("querying clickhouse timing turns: %w", err)
@@ -146,6 +146,7 @@ func (s *Store) queryCallRows(ctx context.Context, sessionID string) ([]db.CallR
 			AND completed.call_index = tc.call_index
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
 		WHERE tc.session_id = ?
+			AND `+db.ExcludeSkillEventSQL("tc.category")+`
 		ORDER BY tc.message_id, tc.call_index`, sessionID, sessionID, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("querying clickhouse timing calls: %w", err)

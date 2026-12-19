@@ -119,13 +119,22 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 
 	msgTime := make(map[int]time.Time, len(msgs))
 	patchEvents := make(map[int]bool)
+	skillEvents := make(map[int]bool)
 	for _, m := range msgs {
 		if m.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
 			patchEvents[m.Ordinal] = true
 		}
+		if m.SourceSubtype == parser.SourceSubtypeSkillEvent {
+			skillEvents[m.Ordinal] = true
+		}
 		if _, ok := msgTime[m.Ordinal]; !ok {
 			msgTime[m.Ordinal] = m.Timestamp
 		}
+	}
+	if len(skillEvents) > 0 {
+		calls = slices.DeleteFunc(calls, func(c RawToolCall) bool {
+			return skillEvents[c.MessageOrdinal]
+		})
 	}
 	callTime := func(c RawToolCall) time.Time {
 		if !c.Timestamp.IsZero() {

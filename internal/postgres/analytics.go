@@ -409,6 +409,7 @@ func (s *Store) getModelScopedToolCallCounts(
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
 			WHERE tc.session_id IN `+placeholders+`
+				AND `+db.ExcludeSkillEventSQL("tc.category")+`
 			GROUP BY tc.session_id, m.model,
 				COALESCE(TO_CHAR(m.timestamp AT TIME ZONE 'UTC',
 					'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')`,
@@ -1051,7 +1052,10 @@ func (s *Store) mergeActivityToolCalls(
 ) error {
 	pb := &paramBuilder{}
 	ph := pgInPlaceholders(chunk, pb)
-	preds := []string{"tc.session_id IN " + ph}
+	preds := []string{
+		"tc.session_id IN " + ph,
+		db.ExcludeSkillEventSQL("tc.category"),
+	}
 	preds = appendPGAnalyticsCSVFilter(
 		preds, "m.model", model, pb,
 	)
@@ -1832,7 +1836,10 @@ func (s *Store) analyticsToolRows(
 	ctx context.Context, f db.AnalyticsFilter,
 ) ([]db.ToolAnalyticsRow, error) {
 	pb := &paramBuilder{}
-	predicates := db.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { return pb.add(value) })
+	predicates := append(
+		[]string{db.ExcludeSkillEventSQL("tc.category")},
+		db.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { return pb.add(value) })...,
+	)
 	q := pgAnalyticsCallsSQL(s.sessionDialect(), f, pb, ", agent, project, quality_signal_version",
 		`, tc.category,
 			TRIM(tc.tool_name) AS tool_name, m.ordinal, s.quality_signal_version, tc.observed_outcome, tc.observed_repeat, tc.sequence_ending`, predicates...) + `,
@@ -1962,7 +1969,7 @@ func (s *Store) queryVelocityMsgs(
 		timestamp,
 		content_length
 		FROM messages
-		WHERE ` + db.ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+		WHERE ` + db.ExcludeNonConversationalSQL("source_subtype") + ` AND session_id IN ` + ph + `
 		ORDER BY session_id, ordinal`
 
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
@@ -2201,6 +2208,7 @@ func (s *Store) loadAnalyticsVelocity(
 				q := `SELECT session_id, COUNT(*)
 					FROM tool_calls
 					WHERE session_id IN ` + ph + `
+						AND ` + db.ExcludeSkillEventSQL("category") + `
 					GROUP BY session_id`
 				rows, qErr := s.pg.QueryContext(
 					ctx, q, chunkPB.args...,
@@ -2469,7 +2477,7 @@ func (s *Store) GetAnalyticsTopSessions(
 				WHERE m2.session_id = sessions.id
 					AND %[2]s
 			) inner2
-		), 0)`, db.ActiveGapCapMs, db.ExcludeClaudeHooksSQL("m2.source_subtype"))
+		), 0)`, db.ActiveGapCapMs, db.ExcludeNonConversationalSQL("m2.source_subtype"))
 
 	query := `SELECT id, ` + pgDateCol + `, project,
 		first_message,

@@ -41,3 +41,54 @@ func TestCodexPatchFailureStreakPreservesEditChurn(t *testing.T) {
 	assert.Equal(t, 3, delta.FinalFailureStreak)
 	assert.Equal(t, 1, delta.EditChurnCount)
 }
+
+func TestSkillEventCarriersDoNotAffectToolHealthSignals(t *testing.T) {
+	skillMsg := func(ordinal int) db.Message {
+		return db.Message{
+			Ordinal:       ordinal,
+			Role:          "user",
+			IsSystem:      true,
+			SourceType:    "system",
+			SourceSubtype: parser.SourceSubtypeSkillEvent,
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "ev",
+				ToolName:  "skill",
+				Category:  "Tool",
+				InputJSON: `{"skill":"triage-mail"}`,
+				SkillName: "triage-mail",
+			}},
+		}
+	}
+
+	// Session with only user-invoked skills must not look like a tool-calling
+	// session or trigger retry runs for 3 consecutive identical invocations.
+	onlySkills := []db.Message{
+		skillMsg(0),
+		skillMsg(1),
+		skillMsg(2),
+		{Ordinal: 3, Role: "user", Content: "Summarize"},
+		{Ordinal: 4, Role: "assistant", Content: "Summary"},
+	}
+	gotOnly := ComputeSignalsFromMessages(db.Session{Agent: "copilot", MessageCount: len(onlySkills)}, onlySkills)
+	assert.False(t, gotOnly.HasToolCalls)
+	assert.Zero(t, gotOnly.ToolRetryCount)
+	assert.Zero(t, gotOnly.ToolFailureSignalCount)
+	assert.Empty(t, gotOnly.ToolObservations)
+
+	// A standalone skill event after a failed tool must not reset FinalFailureStreak.
+	withFailure := []db.Message{
+		{Ordinal: 0, Role: "user", Content: "Run tests"},
+		{Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{
+			ToolUseID:    "tc-1",
+			ToolName:     "bash",
+			Category:     "Bash",
+			InputJSON:    `{"command":"go test"}`,
+			ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: "exit 1"}},
+		}}},
+		skillMsg(2),
+	}
+	gotFail := ComputeSignalsFromMessages(db.Session{Agent: "copilot", MessageCount: len(withFailure)}, withFailure)
+	assert.True(t, gotFail.HasToolCalls)
+	assert.Equal(t, 1, gotFail.FinalFailureStreak)
+	assert.Equal(t, 1, gotFail.ToolFailureSignalCount)
+}
