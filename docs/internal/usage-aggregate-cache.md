@@ -2,7 +2,7 @@
 type: Explanation
 title: "Usage Aggregate Cache"
 description: "Explain the usage aggregate cache and its relationship to the archive."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 # Usage Aggregate Cache
 

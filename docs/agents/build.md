@@ -2,7 +2,7 @@
 type: Guide
 title: "Build and Dependency Rules"
 description: "Set rules for build commands, toolchains, CI filters, and frontend dependencies."
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 # Build and Dependency Rules
 

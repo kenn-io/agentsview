@@ -1,8 +1,8 @@
 ---
 type: Reference
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Semantic Search
 description: Vector (semantic) search over session messages, plus hybrid search and cursor-based context retrieval
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 AgentsView can index your user and assistant messages in a local vector store so

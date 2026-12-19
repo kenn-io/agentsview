@@ -1,8 +1,8 @@
 ---
 type: Reference
-generated: { by: codex/gpt-6, at: "2026-12-19T08:29:57Z" }
 title: Stats
 description: Experimental workspace analytics with agentsview report stats
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 Run `agentsview report stats` to summarize a selected window of your local
