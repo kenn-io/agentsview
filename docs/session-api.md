@@ -2,7 +2,7 @@
 type: Reference
 title: Session API
 description: Programmatic access to session data through the agentsview session CLI and REST endpoints
-generated: { by: codex/gpt-6.3-astra, at: "2026-12-16T14:08:03Z", x-model-estimated: true }
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-16T14:08:03Z" }
 ---
 
 The `agentsview session` command group gives you a stable, programmatic way to

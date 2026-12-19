@@ -2,7 +2,7 @@
 type: Guide
 title: Hosted Raw Sync
 description: Upload original session files to an operator-managed server and resume interrupted transfers
-generated: { by: codex/gpt-6.3-astra, at: "2026-12-15T02:48:18Z", x-model-estimated: true }
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-15T02:48:18Z" }
 ---
 
 Hosted raw sync uploads original agent session files from your machines to an
