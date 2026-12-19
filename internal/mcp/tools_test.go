@@ -537,6 +537,10 @@ func TestGetSessionOverview_Status(t *testing.T) {
 			state("awaiting_user", old)(s)
 			s.Entrypoint, s.IsAutomated = "sdk-cli", true
 		}, "", "unknown", "person waiting to reply"},
+		{"finished turn parentless sdk-cli subagent", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.Entrypoint, s.RelationshipType = "sdk-cli", "subagent"
+		}, "", "ended", "nobody to reply"},
 		{"finished turn headless sdk-cli worker", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.Entrypoint, s.SessionKind = "sdk-cli", parser.SessionKindNonInteractive
@@ -593,10 +597,22 @@ func TestGetSessionOverview_StatusWorkerOfDeletedParent(t *testing.T) {
 	require.NoError(t, d.DeleteSession(ctx, "parent"))
 	dbtest.SeedSession(t, d, "worker", "proj", worker)
 
-	_, out, err := ts.sessionOverview(ctx, nil, sessionOverviewIn{SessionID: "worker"})
-	require.NoError(t, err)
-	assert.Equal(t, "ended", out.Status)
-	assert.Contains(t, out.StatusGuess, "nobody to reply")
+	daemon := httptest.NewUnstartedServer(nil)
+	srv := server.New(config.Config{
+		Host: "127.0.0.1", Port: daemon.Listener.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(),
+	}, d, nil)
+	daemon.Config.Handler = srv.Handler()
+	daemon.Start()
+	t.Cleanup(daemon.Close)
+	remote := &toolset{svc: servicehttp.NewHTTPBackend(daemon.URL, "", false, ""), now: ts.now}
+	for name, backend := range map[string]*toolset{"direct": ts, "http": remote} {
+		t.Run(name, func(t *testing.T) {
+			_, out, err := backend.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "worker"})
+			require.NoError(t, err)
+			assert.Equal(t, "ended", out.Status)
+			assert.Contains(t, out.StatusGuess, "nobody to reply")
+		})
+	}
 }
 
 func TestGetSessionOverview(t *testing.T) {
