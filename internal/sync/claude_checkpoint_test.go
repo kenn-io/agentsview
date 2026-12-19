@@ -2,7 +2,10 @@ package sync
 
 import (
 	"crypto/sha256"
+	"database/sql"
+	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,11 +59,8 @@ func TestClaudeCheckpointAppendHashesOnlyNewBytes(t *testing.T) {
 			t.Cleanup(fx.engine.Close)
 			path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", strings.Repeat("x", padding))
 			require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
-			claudeCheckpointAppend(t, fx, path, "bootstrap", "a")
-			requireClaudeCheckpointHash(t, fx, path)
 			info, err := os.Stat(path)
 			require.NoError(t, err)
-			before := fx.engine.contentCheckBytes.Load()
 			original := codexResumeHashFn
 			t.Cleanup(func() { codexResumeHashFn = original })
 			var offsets []int64
@@ -68,6 +68,13 @@ func TestClaudeCheckpointAppendHashesOnlyNewBytes(t *testing.T) {
 				offsets = append(offsets, offset)
 				return original(path, offset, size, state)
 			}
+			claudeCheckpointAppend(t, fx, path, "bootstrap", "a")
+			assert.Equal(t, []int64{0, info.Size()}, offsets)
+			requireClaudeCheckpointHash(t, fx, path)
+			info, err = os.Stat(path)
+			require.NoError(t, err)
+			before := fx.engine.contentCheckBytes.Load()
+			offsets = nil
 			claudeCheckpointAppend(t, fx, path, "resumed", "b")
 			assert.Equal(t, before, fx.engine.contentCheckBytes.Load())
 			assert.Equal(t, []int64{info.Size()}, offsets)
@@ -120,6 +127,66 @@ func TestClaudeCheckpointFullFallbackThenSameStatRewrite(t *testing.T) {
 	assert.Equal(t, "OLD-MARKER", msgs[0].Content)
 }
 
+func TestClaudeGrowingRewriteThenAppendMatchesCleanImport(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
+	path := filepath.Join(fx.claudeDir, "proj", "checkpoint.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	original := testjsonl.NewSessionBuilder().
+		AddClaudeUserWithUUID("2024-01-01T00:00:00Z", "status?", "u1", "").
+		AddClaudeAssistantWithUUID("2024-01-01T00:00:01Z", "checking", "a1", "u1").
+		AddClaudeUserWithUUID("2024-01-01T00:00:02Z", "decision?", "u2", "a1").
+		AddClaudeAssistantWithUUID("2024-01-01T00:00:03Z", "amber", "a2", "u2").
+		String()
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	require.Equal(t, 1, fx.engine.SyncAll(ctx, nil).Synced)
+	before, err := fx.db.Search(ctx, db.SearchFilter{Query: "amber"})
+	require.NoError(t, err)
+	require.Len(t, before.Results, 1)
+
+	checkImport := func(count int) {
+		t.Helper()
+		clean := &engineFixture{db: openTestDB(t), claudeDir: fx.claudeDir}
+		clean.engineWithEmitter(ctx, nil)
+		t.Cleanup(clean.engine.Close)
+		require.Equal(t, 1, clean.engine.SyncAll(ctx, nil).Synced)
+		want, err := clean.db.GetAllMessages(ctx, "checkpoint")
+		require.NoError(t, err)
+		require.Len(t, want, count)
+		require.Equal(t, "violet", want[3].Content)
+		got, err := fx.db.GetAllMessages(ctx, "checkpoint")
+		require.NoError(t, err)
+		clearGeneratedMessageIDs(want)
+		clearGeneratedMessageIDs(got)
+		assert.Equal(t, want, got)
+		for _, term := range []string{"amber", "violet", "confirmed"} {
+			filter := db.SearchFilter{Query: term}
+			wantPage, err := clean.db.Search(ctx, filter)
+			require.NoError(t, err)
+			gotPage, err := fx.db.Search(ctx, filter)
+			require.NoError(t, err)
+			assert.Equal(t, wantPage, gotPage, term)
+		}
+	}
+
+	rewritten := strings.Replace(original, "amber", "violet", 1)
+	require.NoError(t, os.WriteFile(path, []byte(rewritten), 0o600))
+	for range 2 {
+		require.Zero(t, fx.engine.SyncAll(ctx, nil).Failed)
+	}
+	checkImport(4)
+
+	appendFile(t, path, testjsonl.NewSessionBuilder().
+		AddClaudeUserWithUUID("2024-01-01T00:00:04Z", "recheck", "u3", "a2").
+		AddClaudeAssistantWithUUID("2024-01-01T00:00:05Z", "confirmed", "a3", "u3").
+		String())
+	require.Equal(t, 1, fx.engine.SyncAll(ctx, nil).Synced)
+	checkImport(6)
+	requireClaudeCheckpointHash(t, fx, path)
+}
+
 func TestClaudeCheckpointFallbacks(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"same-stat rewrite", "anchor mismatch"} {
@@ -152,19 +219,67 @@ func TestClaudeCheckpointFallbacks(t *testing.T) {
 			hash, err := ComputeFileHashPrefix(path, info.Size())
 			require.NoError(t, err)
 			assert.Equal(t, hash, *sess.FileHash)
-			if kind == "same-stat rewrite" {
-				assert.False(t, sess.LastWriteIncremental)
-			}
+			assert.False(t, sess.LastWriteIncremental)
 			msgs, err := fx.db.GetAllMessages(t.Context(), "checkpoint")
 			require.NoError(t, err)
 			if kind == "same-stat rewrite" {
 				require.Len(t, msgs, 3)
-				assert.Equal(t, "delta", msgs[2].Content)
+			} else {
+				require.Len(t, msgs, 4)
+				assert.Equal(t, "after rewrite", msgs[3].Content)
 			}
+			assert.Equal(t, "delta", msgs[2].Content)
 			// A fallback may remove the checkpoint or leave it stale. The next
 			// append must bootstrap from the committed prefix in either case.
 			claudeCheckpointAppend(t, fx, path, "after fallback", "d")
 			requireClaudeCheckpointHash(t, fx, path)
+		})
+	}
+}
+
+func TestClaudeCheckpointlessGrowthFallbacks(t *testing.T) {
+	for _, kind := range []string{"missing source hash", "prefix hash read fails"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			fx := newEngineFixture(t)
+			t.Cleanup(fx.engine.Close)
+			path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "amber")
+			require.Equal(t, 1, fx.engine.SyncAll(ctx, nil).Synced)
+			_, ok, err := fx.db.GetParserCheckpoint(ctx, "checkpoint")
+			require.NoError(t, err)
+			require.False(t, ok)
+			if kind == "missing source hash" {
+				require.NoError(t, fx.db.Update(ctx, func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, "UPDATE sessions SET file_hash = NULL WHERE id = ?", "checkpoint")
+					return err
+				}))
+			}
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(raw), "amber", "violet", 1)), 0o600))
+			if kind == "prefix hash read fails" {
+				original := codexResumeHashFn
+				called := false
+				func() {
+					defer func() { codexResumeHashFn = original }()
+					codexResumeHashFn = func(string, int64, int64, []byte) ([]byte, string, error) {
+						called = true
+						return nil, "", errors.New("prefix read failed")
+					}
+					fx.engine.SyncPaths([]string{path})
+				}()
+				require.True(t, called)
+			} else {
+				fx.engine.SyncPaths([]string{path})
+			}
+			sess, err := fx.db.GetSessionFull(ctx, "checkpoint")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.False(t, sess.LastWriteIncremental)
+			msgs, err := fx.db.GetAllMessages(ctx, "checkpoint")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			assert.Equal(t, "violet", msgs[0].Content)
 		})
 	}
 }
@@ -201,6 +316,15 @@ func TestClaudeCheckpointRemoteArchiveExcluded(t *testing.T) {
 	_, ok, err := fx.db.GetParserCheckpoint(t.Context(), "checkpoint")
 	require.NoError(t, err)
 	assert.False(t, ok)
+	sess, err := fx.db.GetSessionFull(t.Context(), "checkpoint")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	require.NotNil(t, sess.FileHash)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	hash, err := ComputeFileHashPrefix(path, info.Size())
+	require.NoError(t, err)
+	assert.Equal(t, hash, *sess.FileHash)
 }
 
 // appendPaddedLine appends head, padding, then a "note" field holding marker,
@@ -369,6 +493,12 @@ func TestClaudeCheckpointRestrictedBlockBoundary(t *testing.T) {
 			before := fx.engine.contentCheckBytes.Load()
 			claudeCheckpointAppend(t, fx, path, "after rewrite", "b")
 			assert.Greater(t, fx.engine.contentCheckBytes.Load(), before)
+			sess, err := fx.db.GetSessionFull(ctx, "checkpoint")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.False(t, sess.LastWriteIncremental)
+			// A replacing parse bootstraps a new checkpoint on the next append.
+			claudeCheckpointAppend(t, fx, path, "after fallback", "c")
 			requireClaudeCheckpointHash(t, fx, path)
 		})
 	}
