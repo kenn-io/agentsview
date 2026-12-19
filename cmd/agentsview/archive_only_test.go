@@ -155,6 +155,12 @@ func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
 		require.NoError(t, err)
 		t.Setenv("AGENTSVIEW_STALE_SERVE_CONFIG", string(data))
 		t.Setenv("AGENTSVIEW_STALE_SERVE_SOURCES", childCfg.AgentDirs[parser.AgentClaude][0])
+		// The daemon is killed in cleanup, so its own t.TempDir cleanup never
+		// runs. Put its temp files under this test's temp dir.
+		temp := t.TempDir()
+		t.Setenv("TMPDIR", temp)
+		t.Setenv("TMP", temp)
+		t.Setenv("TEMP", temp)
 		return startServeBackgroundProcess(ctx, childCfg, []string{"-test.run=^TestServeStaleArchiveHelperProcess$"})
 	}
 	result, err := startServeBackground(t.Context(), cfg, []string{"serve"}, serveReplacementOptions{}, backgroundLaunchPolicy{ConfigOnly: true})

@@ -85,11 +85,11 @@ func (s *Server) registerImportRoutes() {
 
 	s.stream(group, http.MethodPost, "/claude-ai",
 		"Import Claude.ai archive", s.humaImportClaudeAI,
-		streamJSONResponseSchema("ImporterImportStats"),
+		streamJSONResponseSchema("ImporterImportStats"), removeMultipartFiles,
 	)
 	s.stream(group, http.MethodPost, "/chatgpt",
 		"Import ChatGPT archive", s.humaImportChatGPT,
-		streamJSONResponseSchema("ImporterImportStats"),
+		streamJSONResponseSchema("ImporterImportStats"), removeMultipartFiles,
 	)
 }
 

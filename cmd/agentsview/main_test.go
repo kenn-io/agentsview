@@ -688,7 +688,11 @@ func runRuntimeWarningHelperProcess(
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+testName+"$")
-	cmd.Env = append(os.Environ(), env...)
+	// The helper is killed once it prints the marker, so its own t.TempDir
+	// cleanup never runs. Put its temp files under this test's temp dir.
+	temp := t.TempDir()
+	cmd.Env = append(os.Environ(), "TMPDIR="+temp, "TMP="+temp, "TEMP="+temp)
+	cmd.Env = append(cmd.Env, env...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("pipe %s helper stdout: %w", helperName, err)

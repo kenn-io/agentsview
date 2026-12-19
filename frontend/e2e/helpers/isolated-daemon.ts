@@ -67,17 +67,23 @@ export async function withIsolatedDaemon(page: Page, run: (base: string) => Prom
     await expect.poll(ready, { timeout: 30_000 }).toBe(true);
     await run(base);
   } finally {
-    if (server && server.exitCode === null && server.signalCode === null) {
-      const exited = new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("server did not stop")), 10_000);
-        server!.once("exit", () => {
-          clearTimeout(timer);
-          resolve();
+    try {
+      if (server && server.exitCode === null && server.signalCode === null) {
+        const exited = new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            server!.kill("SIGKILL");
+            reject(new Error("server did not stop"));
+          }, 10_000);
+          server!.once("exit", () => {
+            clearTimeout(timer);
+            resolve();
+          });
         });
-      });
-      server.kill("SIGTERM");
-      await exited;
+        server.kill("SIGTERM");
+        await exited;
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
