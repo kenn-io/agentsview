@@ -104,10 +104,12 @@ func prepareInvocation(
 			if err != nil {
 				return preparedInvocation{}, err
 			}
-			argv = append([]string{argv[0], "--session-id", sessionID}, argv[1:]...)
 		}
 		if err := validateClaudeSessionID(sessionID); err != nil {
 			return preparedInvocation{}, err
+		}
+		if fromArgs == "" {
+			argv = append([]string{argv[0], "--session-id", sessionID}, argv[1:]...)
 		}
 		return preparedInvocation{argv: argv, sessionID: sessionID, direct: true}, nil
 
@@ -191,6 +193,9 @@ func optionValue(args []string, name string) (string, error) {
 			candidate = strings.TrimPrefix(args[i], name+"=")
 		default:
 			continue
+		}
+		if candidate == "" {
+			return "", fmt.Errorf("%s requires a value", name)
 		}
 		if value != "" && value != candidate {
 			return "", fmt.Errorf("conflicting %s values", name)
