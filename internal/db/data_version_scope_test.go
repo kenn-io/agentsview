@@ -15,6 +15,29 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func TestModelSourceUpgradeFromPromptImageCompatibilityVersion(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for _, agent := range []string{"claude", "codex", "pi", "opencode", "cursor"} {
+		insertSession(t, d, agent, "example", func(s *Session) { s.Agent = agent })
+		require.NoError(t, d.SetSessionDataVersion(ctx, agent, 234))
+	}
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 234); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 235)
+	}))
+	for _, agent := range []string{"claude", "codex", "pi", "opencode"} {
+		assert.Equal(t, 234, d.GetSessionDataVersion(ctx, agent))
+		session, err := d.GetSession(ctx, agent)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, agent, session.ID)
+	}
+	assert.Equal(t, 235, d.GetSessionDataVersion(ctx, "cursor"))
+}
+
 func TestTranscriptContains(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "transcript.jsonl")

@@ -519,6 +519,8 @@ func TestParseOpenCodeFile_StorageSession(t *testing.T) {
 	assertEq(t, "msg[1].SourceUUID", msgs[1].SourceUUID, "msg_2")
 	assertEq(t, "msg[1].Role", msgs[1].Role, RoleAssistant)
 	assertEq(t, "msg[1].Model", msgs[1].Model, "gpt-5.2-codex")
+	assert.Equal(t, "entry", msgs[1].ModelSource)
+	assert.Empty(t, msgs[0].ModelSource)
 	assertEq(t, "msg[1].HasToolUse", msgs[1].HasToolUse, true)
 	assertEq(t, "msg[1].Content", msgs[1].Content, "Here is the file.")
 	assertEq(t, "msg[1].HasOutputTokens", msgs[1].HasOutputTokens, true)

@@ -48,7 +48,7 @@ const (
 	selectMessageMetadataCols = `COALESCE(timestamp, '') AS timestamp,
 		has_thinking, has_tool_use, content_length,
 		is_system,
-		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
+		model, reasoning_effort, model_source, token_usage, context_tokens, output_tokens, provider_id,
 		has_context_tokens, has_output_tokens,
 		claude_message_id, claude_request_id,
 		source_type, source_subtype, prompt_source, source_uuid,
@@ -58,7 +58,7 @@ const (
 		thinking_text, dialogue_text, dialogue_is_content,
 		timestamp, has_thinking, has_tool_use, content_length,
 		is_system,
-		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
+		model, reasoning_effort, model_source, token_usage, context_tokens, output_tokens, provider_id,
 		has_context_tokens, has_output_tokens,
 		claude_message_id, claude_request_id,
 		source_type, source_subtype, prompt_source, source_uuid,
@@ -77,7 +77,8 @@ const (
 	// Keep multi-row INSERT statements below SQLite's historic
 	// 999-variable limit so binaries built against older SQLite
 	// versions still work.
-	messageInsertRowsPerStmt         = 31  // 32 params per row
+	messageInsertParamsPerRow        = 33
+	messageInsertRowsPerStmt         = 999 / messageInsertParamsPerRow
 	toolCallInsertRowsPerStmt        = 62  // 16 params per row
 	toolResultEventInsertRowsPerStmt = 70  // 14 params per row
 	toolCallAgentStateRowsPerStmt    = 142 // 7 params per row
@@ -578,6 +579,7 @@ type Message struct {
 	ContentLength     int            `json:"content_length"`
 	Model             string         `json:"model"`
 	ReasoningEffort   string         `json:"reasoning_effort,omitempty"`
+	ModelSource       string         `json:"-"`
 	ProviderID        string         `json:"provider_id,omitempty"`
 	TokenUsage        jsontext.Value `json:"token_usage,omitempty"`
 	ContextTokens     int            `json:"context_tokens"`
@@ -1398,7 +1400,7 @@ func insertMessagesTx(
 	for start := 0; start < len(msgs); start += messageInsertRowsPerStmt {
 		end := min(start+messageInsertRowsPerStmt, len(msgs))
 		batch := msgs[start:end]
-		args := make([]any, 0, len(batch)*32)
+		args := make([]any, 0, len(batch)*messageInsertParamsPerRow)
 		for i, m := range batch {
 			id := nextID + int64(start+i)
 			ids[start+i] = id
@@ -1408,7 +1410,7 @@ func insertMessagesTx(
 		query := fmt.Sprintf(
 			"INSERT INTO messages (id, %s) VALUES %s",
 			insertMessageCols,
-			multiRowPlaceholders(len(batch), 32),
+			multiRowPlaceholders(len(batch), messageInsertParamsPerRow),
 		)
 		if _, err := tx.Exec(query, args...); err != nil {
 			first := batch[0].Ordinal
@@ -3639,7 +3641,7 @@ func scanMessages(rows MessageRows) ([]Message, error) {
 			&m.Content, &m.ThinkingText, &m.DialogueText, &dialogueIsContent, &m.Timestamp,
 			&m.HasThinking, &m.HasToolUse, &m.ContentLength,
 			&m.IsSystem,
-			&m.Model, &m.ReasoningEffort, &tokenUsage,
+			&m.Model, &m.ReasoningEffort, &m.ModelSource, &tokenUsage,
 			&m.ContextTokens, &m.OutputTokens,
 			&m.ProviderID,
 			&m.HasContextTokens, &m.HasOutputTokens,
@@ -3750,7 +3752,7 @@ func SanitizeUTF8(s string) string {
 // metadata-only changes invalidate the fast path.
 func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (string, error) {
 	rows, err := db.getReader().Query(ctx,
-		`SELECT ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
+		`SELECT ordinal, model, reasoning_effort, model_source, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
 			source_type, source_subtype, prompt_source, source_uuid,
@@ -3769,7 +3771,7 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 	for rows.Next() {
 		var r tokenFingerprintRow
 		if err := rows.Scan(
-			&r.ordinal, &r.model, &r.reasoningEffort, &r.providerID, &r.tokenUsage, &r.contextTokens,
+			&r.ordinal, &r.model, &r.reasoningEffort, &r.modelSource, &r.providerID, &r.tokenUsage, &r.contextTokens,
 			&r.outputTokens, &r.hasContextTokens, &r.hasOutputTokens,
 			&r.claudeMessageID, &r.claudeRequestID,
 			&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.sourceUUID,
@@ -4527,7 +4529,7 @@ func (db *DB) GetMessageByOrdinal(ctx context.Context,
 		&m.Content, &m.ThinkingText, &m.DialogueText, &dialogueIsContent, &m.Timestamp,
 		&m.HasThinking, &m.HasToolUse, &m.ContentLength,
 		&m.IsSystem,
-		&m.Model, &m.ReasoningEffort, &tokenUsage,
+		&m.Model, &m.ReasoningEffort, &m.ModelSource, &tokenUsage,
 		&m.ContextTokens, &m.OutputTokens,
 		&m.ProviderID,
 		&m.HasContextTokens, &m.HasOutputTokens,

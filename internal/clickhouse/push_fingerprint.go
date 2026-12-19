@@ -64,6 +64,7 @@ func (s *Sync) sessionFingerprints(
 type SessionContent struct {
 	Messages       []db.Message
 	Dialogue       []*string `json:",omitzero"`
+	ModelSources   []string  `json:",omitzero"` // Messages hide ModelSource from JSON; row token fingerprints do not feed this hash.
 	Usage          string
 	ToolCalls      string
 	SecretFindings []db.SecretFinding
@@ -84,6 +85,7 @@ func (s *Sync) snapshotFingerprint(
 	content := SessionContent{
 		Messages:       snapshot.Messages,
 		Dialogue:       db.DialogueFingerprintValues(snapshot.Messages),
+		ModelSources:   db.ModelSourceFingerprintValues(snapshot.Messages),
 		Usage:          snapshot.UsageFingerprint,
 		ToolCalls:      snapshot.ToolCallFingerprint,
 		SecretFindings: snapshot.Findings,

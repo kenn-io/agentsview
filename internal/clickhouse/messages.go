@@ -50,7 +50,7 @@ func scanMessages(rows db.MessageRows) ([]db.Message, error) {
 		if err := rows.Scan(
 			&m.ID, &m.SessionID, &m.Ordinal, &m.Role, &m.Content,
 			&m.ThinkingText, &ts, &m.HasThinking, &m.HasToolUse,
-			&m.ContentLength, &m.IsSystem, &m.Model, &m.ReasoningEffort, &tokenUsage,
+			&m.ContentLength, &m.IsSystem, &m.Model, &m.ReasoningEffort, &m.ModelSource, &tokenUsage,
 			&m.ContextTokens, &m.OutputTokens,
 			&m.ProviderID,
 			&m.HasContextTokens, &m.HasOutputTokens,

@@ -466,6 +466,7 @@ func openCodeV2CompactionUsage(boundary ParsedMessage, data openCodeV2Message, r
 		return ParsedMessage{}, false
 	}
 	usage := ParsedMessage{
+		Role:       RoleAssistant,
 		Ordinal:    boundary.Ordinal,
 		Timestamp:  boundary.Timestamp,
 		SourceUUID: boundary.SourceUUID,

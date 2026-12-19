@@ -1538,6 +1538,9 @@ func applyOpenCodeTokenUsage(
 	} else if md.Model.ModelID != "" {
 		pm.Model = md.Model.ModelID
 	}
+	if pm.Role == RoleAssistant && pm.Model != "" {
+		pm.ModelSource = ModelSourceEntry
+	}
 	raws := []string{dataRaw}
 	for _, part := range parts {
 		if extractOpenCodePartType(part.data) == "step-finish" {

@@ -31,6 +31,7 @@ func TestCodexCursorStateCheckpointRoundTrip(t *testing.T) {
 			parentResolved:  true,
 		},
 		lastTaskEvent: "task_complete",
+		activeTurnID:  "turn-one",
 	}
 	seed.rememberToolCall("call_1", "exec_command", &ParsedToolCallPosition{MessageOrdinal: 1, CallIndex: 0})
 	seed.rememberToolCall("call_2", "apply_patch", &ParsedToolCallPosition{MessageOrdinal: 2, CallIndex: 0})

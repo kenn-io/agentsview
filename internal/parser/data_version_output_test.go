@@ -43,6 +43,10 @@ func storedFields(v reflect.Value, root string) any {
 			if !field.IsExported() || field.Name == "FileMtime" || field.Name == "FileInode" || field.Name == "FileDevice" || field.Name == "FileHash" || field.Name == "RecordedProject" || field.Name == "ContentText" || field.Name == "PriorContent" {
 				continue
 			}
+			// Unknown model provenance keeps the digests recorded before this field existed.
+			if field.Name == "ModelSource" && v.Field(i).Len() == 0 {
+				continue
+			}
 			// Images holds bytes until publication; Content contains the stored references.
 			if field.Name == "Images" && v.Type() == reflect.TypeFor[db.Message]() {
 				continue

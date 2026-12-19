@@ -440,6 +440,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		}
 		b.importedTurn = false
 		b.model = strings.Clone(payload.Get("model").Str)
+		b.modelFromTurn = b.lastTaskEvent == "task_started" && b.activeTurnID != "" && payload.Get("turn_id").Str == b.activeTurnID
 		b.reasoningEffort = strings.Clone(payload.Get("effort").Str)
 	case codexTypeResponseItem:
 		if b.suppresses(codexTypeResponseItem, payload) {
@@ -655,6 +656,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	}
 	if msgRole == RoleAssistant {
 		msg.ReasoningEffort = b.reasoningEffort
+		msg.ModelSource = b.modelSource()
 		msg.ProviderID = b.serviceTierProviderID
 	}
 	b.sink.AppendMessage(msg)
@@ -813,6 +815,7 @@ func (b *codexSessionBuilder) handleReasoning(payload gjson.Result, ts time.Time
 		ContentLength:   len(content),
 		Model:           b.model,
 		ReasoningEffort: b.reasoningEffort,
+		ModelSource:     b.modelSource(),
 		ProviderID:      b.serviceTierProviderID,
 	})
 }
@@ -844,6 +847,9 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 	case "task_started", "task_complete", "turn_aborted":
 		b.importedTurn = eventType == "task_started" && strings.HasPrefix(payload.Get("turn_id").Str, "external-import-turn-")
 		b.observeTaskEvent(eventType)
+		if eventType == "task_started" {
+			b.activeTurnID = strings.Clone(payload.Get("turn_id").Str)
+		}
 	case "token_count":
 		b.handleTokenCountEvent(payload)
 	case "item_completed", "patch_apply_end":
@@ -901,7 +907,7 @@ func (b *codexSessionBuilder) handleCompletedPatch(ctx context.Context, payload 
 		return
 	}
 	content := strings.Join(renderings, "\n")
-	b.sink.AppendMessage(ParsedMessage{CodexOrigin: CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)}, Role: RoleAssistant, Content: content, DialogueText: new(""), Timestamp: b.sourceTimestamp, HasToolUse: true, ContentLength: len(content), Model: b.model, ReasoningEffort: b.reasoningEffort, ProviderID: b.serviceTierProviderID, SourceSubtype: SourceSubtypeCodexPatchEvent, ToolCalls: calls})
+	b.sink.AppendMessage(ParsedMessage{CodexOrigin: CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)}, Role: RoleAssistant, Content: content, DialogueText: new(""), Timestamp: b.sourceTimestamp, HasToolUse: true, ContentLength: len(content), Model: b.model, ReasoningEffort: b.reasoningEffort, ModelSource: b.modelSource(), ProviderID: b.serviceTierProviderID, SourceSubtype: SourceSubtypeCodexPatchEvent, ToolCalls: calls})
 	for _, call := range calls {
 		b.sink.AppendToolResultEvent(ctx, call.ToolUseID, nil, ParsedToolResultEvent{ToolUseID: call.ToolUseID, Source: "tool_result", Status: "completed", Content: event.Get("stdout").Str, Timestamp: b.sourceTimestamp})
 	}
@@ -1052,6 +1058,7 @@ func (b *codexSessionBuilder) appendUsageOnlyMessage(raw string) {
 		Timestamp:       b.sourceTimestamp,
 		Model:           b.model,
 		ReasoningEffort: b.reasoningEffort,
+		ModelSource:     b.modelSource(),
 		ProviderID:      b.serviceTierProviderID,
 	}
 	applyCodexTokenUsage(&msg, raw)
@@ -1160,6 +1167,7 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		ContentLength:   len(content),
 		Model:           b.model,
 		ReasoningEffort: b.reasoningEffort,
+		ModelSource:     b.modelSource(),
 		ProviderID:      b.serviceTierProviderID,
 		ToolCalls:       toolCalls,
 	})
@@ -1216,6 +1224,7 @@ func (b *codexSessionBuilder) handleImageGenerationCall(ctx context.Context,
 		Model:           b.model,
 		ProviderID:      b.serviceTierProviderID,
 		ReasoningEffort: b.reasoningEffort,
+		ModelSource:     b.modelSource(),
 		ToolCalls: []ParsedToolCall{{
 			ToolUseID: callID,
 			ToolName:  generatedImageCallName,
@@ -3617,4 +3626,14 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 		)
 		return agentID != "" && text != ""
 	}
+}
+
+func (b *codexSessionBuilder) modelSource() string {
+	if b.model == "" {
+		return ""
+	}
+	if b.modelFromTurn {
+		return ModelSourceTurn
+	}
+	return ModelSourceInherited
 }

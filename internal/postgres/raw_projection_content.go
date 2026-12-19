@@ -295,6 +295,10 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 					(f.Name == "PlanUsage" || f.Name == "SessionTotal") && v.Field(i).IsZero()) {
 				continue
 			}
+			// Unknown model provenance preserves revisions from before the field existed.
+			if v.Type() == reflect.TypeFor[db.Message]() && f.Name == "ModelSource" && v.Field(i).IsZero() {
+				continue
+			}
 			// Session fields added after normalized-content-v1 was recorded
 			// stay out of the representation while empty, so sessions without
 			// them keep their existing content identity.
@@ -342,8 +346,9 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 }
 
 func rawMessageKey(m db.Message) (string, error) {
-	// Include ordinal and complete message content. A UUID or ordinal reused for
-	// different content must leave an old pin unresolved.
+	// Include ordinal and message content, excluding model provenance bookkeeping.
+	// A UUID or ordinal reused for different content leaves an old pin unresolved.
+	m.ModelSource = ""
 	p := ingest.PreparedSession{Messages: []db.Message{m}}
 	return rawContentRevision(p)
 }

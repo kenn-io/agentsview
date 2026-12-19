@@ -112,6 +112,11 @@ func schemaColumnMigrations() []columnMigration {
 			"adding messages.model",
 		},
 		{
+			"messages", "model_source",
+			`model_source TEXT NOT NULL DEFAULT ''`,
+			"adding messages.model_source",
+		},
+		{
 			"messages", "reasoning_effort",
 			`reasoning_effort TEXT NOT NULL DEFAULT ''`,
 			"adding messages.reasoning_effort",
