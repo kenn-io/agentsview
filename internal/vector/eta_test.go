@@ -1,6 +1,7 @@
 package vector
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -70,4 +71,36 @@ func TestBuildETAEstimatorRequiresKnownTotalAndCanBeReset(t *testing.T) {
 	estimator.reset()
 	assert.False(t, estimator.sample("embedding", 200, 1000, base.Add(3*time.Second)).Ready,
 		"the first observation after reset must establish a new baseline")
+}
+
+func TestBuildETAEstimatorRejectsDurationAndRateOverflow(t *testing.T) {
+	t.Run("remaining nanos at float64(MaxInt64) boundary", func(t *testing.T) {
+		base := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
+		const step = time.Duration(1 << 23) // exact power of two so rate = 2^-23
+		const total = int64(1<<40) + 2      // remaining = 2^40 -> remainingNanos = 2^63 == float64(MaxInt64)
+		var estimator buildETAEstimator
+
+		estimator.sample("embedding", 0, total, base)
+		estimator.sample("embedding", 1, total, base.Add(step))
+		got := estimator.sample("embedding", 2, total, base.Add(2*step))
+
+		assert.False(t, got.Ready, "2^63 ns cannot fit in time.Duration without int64 overflow")
+		assert.Zero(t, got.Remaining)
+		assert.Zero(t, got.RatePerSecond)
+	})
+
+	t.Run("rate per second overflows to infinity", func(t *testing.T) {
+		estimator := buildETAEstimator{
+			phase:           "embedding",
+			lastDone:        5,
+			lastTotal:       10,
+			ewmaRatePerNano: math.MaxFloat64 / 2,
+			positiveSamples: buildETAMinPositiveSamples,
+			initialized:     true,
+		}
+		got := estimator.estimate()
+		assert.False(t, got.Ready)
+		assert.Zero(t, got.RatePerSecond)
+		assert.Zero(t, got.Remaining)
+	})
 }
