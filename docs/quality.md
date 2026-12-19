@@ -1,7 +1,8 @@
 ---
-last_edited: 2026-11-09
+type: Reference
 title: Quality
 description: Deterministic quality signals and recommendations computed from session data
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 Use **Quality** to review observable patterns in your session archive. Unlike

@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: Quick Start
 description: Get AgentsView running in under a minute
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 CLI examples use the commands from 0.47.0 and later. For older releases, use

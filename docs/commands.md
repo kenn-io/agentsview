@@ -1,7 +1,8 @@
 ---
-last_edited: 2026-12-15
+type: Reference
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 ## Start from help

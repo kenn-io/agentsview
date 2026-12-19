@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Visual Studio Copilot Trace Format"
+description: "Describe the Visual Studio Copilot trace format and how it differs from VS Code."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+---
 # Visual Studio Copilot Trace Format
 
 Visual Studio Copilot trace data is not the same format as VS Code Copilot chat

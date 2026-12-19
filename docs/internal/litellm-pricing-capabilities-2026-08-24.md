@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "LiteLLM pricing capabilities on 2026-08-24"
+description: "Assess the LiteLLM pricing catalog and its coverage for AgentsView."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+---
 # LiteLLM pricing capabilities on 2026-08-24
 
 This note checks LiteLLM's machine-readable pricing catalog and pricing code at

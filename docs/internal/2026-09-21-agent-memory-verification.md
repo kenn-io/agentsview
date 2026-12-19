@@ -1,5 +1,8 @@
 ---
-last_edited: 2026-09-21
+type: Explanation
+title: "Agent-memory verification record"
+description: "Record the conversation-memory release gate and behavior test results."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 # Agent-memory verification record

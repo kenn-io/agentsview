@@ -1,3 +1,9 @@
+---
+type: Guide
+title: "Prepare a screenshot corpus"
+description: "Prepare and retain a reviewed native session corpus for screenshot capture."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+---
 # Prepare a screenshot corpus
 
 A corpus is a reviewed directory of native session files and a checksummed

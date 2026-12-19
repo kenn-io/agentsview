@@ -1,5 +1,8 @@
 ---
-last_edited: 2026-12-15
+type: Explanation
+title: "Conversation-memory verification"
+description: "Describe the layers used to verify conversation recall and memory integrations."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 # Conversation-memory verification

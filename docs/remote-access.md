@@ -1,7 +1,8 @@
 ---
+type: Guide
 title: Remote Access
 description: Access AgentsView from other devices on your network
-last_edited: 2026-11-22
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 By default, AgentsView binds to `127.0.0.1`, so only your local machine can

@@ -1,6 +1,8 @@
 ---
+type: Reference
 title: Session API
 description: Programmatic access to session data through the agentsview session CLI and REST endpoints
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 The `agentsview session` command group gives you a stable, programmatic way to

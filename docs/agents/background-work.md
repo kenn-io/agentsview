@@ -1,3 +1,9 @@
+---
+type: Guide
+title: "Background Work and Memory"
+description: "Set implementation rules for background scheduling, sync, and memory use."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+---
 # Background Work and Memory
 
 Read this file before changing watchers, polling, sync scheduling, or other

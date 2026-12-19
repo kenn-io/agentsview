@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: One-shot CI capture
 description: Capture exact usage from one supported non-interactive agent execution
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
 ---
 
 # One-shot CI capture

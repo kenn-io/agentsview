@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "jilog adaptation provenance"
+description: "Record the provenance and implementation of the Friction Log adaptation."
+generated: { by: codex/gpt-6.1-terra, at: "2026-12-19T08:37:01Z" }
+---
 # jilog adaptation provenance
 
 AgentsView's Friction Log adapts the session review from
