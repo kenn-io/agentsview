@@ -876,6 +876,62 @@ func TestSkillNameFromPathValidatesFrontmatterAndRetries(t *testing.T) {
 	assert.Equal(t, "scrub-private-data", skillNameFromPath(t.Context(), path, ""))
 }
 
+func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T) {
+	path := writeTestSkill(t, "foo", "foo")
+	ampPath := writeTestSkill(t, "foo&bar", "foo")
+
+	readCmds := []string{
+		"sed -n '1,200p;201q' " + path,
+		`rg "alpha|beta" ` + path,
+		"grep -E 'foo||bar' " + path,
+		"cat 2>&1 " + path,
+		"cat >&2 " + path,
+		"cat &>/dev/null " + path,
+		"cat " + path + "&>/dev/null",
+		"cat " + path + "&>>/tmp/out.log",
+		`cat "` + path + `"&>/dev/null`,
+		`cat "` + path + `"&>>/tmp/out.log`,
+		`cat "` + ampPath + `"`,
+		"rg 2>&1 pattern " + path,
+		"rg &>/dev/null pattern " + path,
+		"rg 0<&3 pattern " + path,
+	}
+	for _, cmd := range readCmds {
+		t.Run("read/"+cmd, func(t *testing.T) {
+			got := inferCodexSkillName(t.Context(),
+				"exec_command",
+				`{"cmd":`+quoteJSON(t, cmd)+`}`,
+			)
+			assert.Equal(t, "foo", got)
+		})
+	}
+
+	ignoredCmds := []string{
+		`echo "hello && cat ` + path + `"`,
+		"echo 'hello; cat " + path + "'",
+		`grep "a; cat ` + path + ` extra" /tmp/notes.txt`,
+		`printf "x | head -n 5 ` + path + `"`,
+		"cat >| " + path,
+		"cat >|" + path,
+		"cat >& " + path,
+		"cat >&" + path,
+		"cat &>> " + path,
+		"cat 2> " + path,
+		"rg 2>&1 " + path + " /tmp/notes.txt",
+		"rg &>/dev/null " + path + " /tmp/notes.txt",
+		"rg 0<&3 " + path + " /tmp/notes.txt",
+	}
+	for _, cmd := range ignoredCmds {
+		t.Run("ignore/"+cmd, func(t *testing.T) {
+			got := inferCodexSkillName(t.Context(),
+				"exec_command",
+				`{"cmd":`+quoteJSON(t, cmd)+`}`,
+			)
+			assert.Empty(t, got)
+		})
+	}
+}
+
 func writeTestSkill(t *testing.T, folder, name string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "skills", folder)

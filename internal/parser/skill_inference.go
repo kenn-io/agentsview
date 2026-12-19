@@ -22,7 +22,6 @@ const maxSkillFrontmatterSize = 64 << 10
 var (
 	skillNameByPath sync.Map
 	skillPathRE     = regexp.MustCompile(`(?:"([^"]*[/\\]SKILL\.md)"|'([^']*[/\\]SKILL\.md)'|(\S*[/\\]SKILL\.md)|(?:^|[\s"'])(SKILL\.md))`)
-	shellSegmentRE  = regexp.MustCompile(`\s*(?:&&|\|\||;|&|\|)\s*`)
 	skillNameRE     = regexp.MustCompile(`^[\pL\pN][\pL\pN._:-]*$`)
 	bareVersionRE   = regexp.MustCompile(`^\d+(\.\d+)+$`)
 )
@@ -91,10 +90,63 @@ func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallb
 // ignored, and a grep/rg search pattern is not mistaken for a file.
 func skillPathsFromCommand(cmd string) []string {
 	var paths []string
-	for _, seg := range shellSegmentRE.Split(cmd, -1) {
+	for _, seg := range splitShellSegments(cmd) {
 		paths = append(paths, skillPathsFromSegment(seg)...)
 	}
 	return paths
+}
+
+// splitShellSegments splits a shell command on unquoted control operators
+// (&&, ||, |&, ;, &, |), leaving quoted text intact and keeping fd/combined
+// redirections (2>&1, >&2, <&, &>, >|) attached to their command segment.
+// Backslashes are treated literally to match tokenizeCommand and preserve
+// Windows paths.
+func splitShellSegments(cmd string) []string {
+	var segs []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case ';':
+			segs = append(segs, cmd[start:i])
+			start = i + 1
+		case '&':
+			if i+1 < len(cmd) && cmd[i+1] == '&' {
+				segs = append(segs, cmd[start:i])
+				i++
+				start = i + 1
+				continue
+			}
+			if (i > 0 && (cmd[i-1] == '>' || cmd[i-1] == '<')) || (i+1 < len(cmd) && cmd[i+1] == '>') {
+				continue
+			}
+			segs = append(segs, cmd[start:i])
+			start = i + 1
+		case '|':
+			if i+1 < len(cmd) && (cmd[i+1] == '|' || cmd[i+1] == '&') {
+				segs = append(segs, cmd[start:i])
+				i++
+				start = i + 1
+				continue
+			}
+			if i > 0 && cmd[i-1] == '>' {
+				continue
+			}
+			segs = append(segs, cmd[start:i])
+			start = i + 1
+		}
+	}
+	segs = append(segs, cmd[start:])
+	return segs
 }
 
 func skillPathsFromSegment(seg string) []string {
@@ -147,17 +199,20 @@ func sedWritesInPlace(args []string) bool {
 // Unlike a full shell lexer it treats backslash literally, preserving
 // Windows paths such as C:\skills\foo\SKILL.md.
 //
-// An unquoted output redirection (>, >>, 2>, ...) is dropped together
-// with its target token, because that target is written, not read.
-// Doing this during tokenization, rather than over the token slice
-// afterward, is what keeps a quoted ">" (a literal search pattern) from
-// being mistaken for a redirect operator once the quotes are stripped.
+// Unquoted redirections (>, >>, >|, >&, &>, &>>, 2>, 2>&1, <&3, ...)
+// are dropped together with any unquoted fd/'&' prefix and their target
+// token, so output destinations and fd numbers are neither mistaken for
+// read targets nor shifted into search-pattern slots. Doing this during
+// tokenization, rather than over the token slice afterward, is what
+// keeps a quoted ">" (a literal search pattern) from being mistaken for
+// a redirect operator once the quotes are stripped.
 func tokenizeCommand(seg string) []string {
 	var tokens []string
 	var cur strings.Builder
 	inToken := false
+	hadQuote := false
 	skipNext := false
-	var quote rune
+	var quote byte
 	flush := func() {
 		if !inToken {
 			return
@@ -169,32 +224,86 @@ func tokenizeCommand(seg string) []string {
 		}
 		cur.Reset()
 		inToken = false
+		hadQuote = false
 	}
-	for _, r := range seg {
-		switch {
-		case quote != 0:
-			if r == quote {
+	discardRedirectPrefix := func() {
+		if !inToken {
+			return
+		}
+		if !hadQuote && isRedirectPrefix(cur.String()) {
+			cur.Reset()
+			inToken = false
+			skipNext = false
+			return
+		}
+		flush()
+	}
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if quote != 0 {
+			if c == quote {
 				quote = 0
 			} else {
-				cur.WriteRune(r)
+				cur.WriteByte(c)
 			}
-		case r == '\'' || r == '"':
-			quote = r
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
 			inToken = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			hadQuote = true
+		case ' ', '\t', '\n', '\r':
 			flush()
-		case r == '>':
-			// Unquoted '>' starts an output redirect: emit any preceding
-			// source token, then drop the redirect target that follows.
-			flush()
+		case '&':
+			if i+1 < len(seg) && seg[i+1] == '>' {
+				// Unquoted '&>' or '&>>' starts a combined output redirect:
+				// emit any preceding token (such as a filename adjoining '&>'),
+				// consume the full operator, and skip the redirect target.
+				flush()
+				i++
+				if i+1 < len(seg) && seg[i+1] == '>' {
+					i++
+				}
+				skipNext = true
+				continue
+			}
+			cur.WriteByte(c)
+			inToken = true
+		case '>':
+			discardRedirectPrefix()
+			if i+1 < len(seg) && (seg[i+1] == '>' || seg[i+1] == '|' || seg[i+1] == '&') {
+				i++
+			}
 			skipNext = true
+		case '<':
+			if i+1 < len(seg) && seg[i+1] == '&' {
+				discardRedirectPrefix()
+				i++
+				skipNext = true
+				continue
+			}
+			cur.WriteByte(c)
+			inToken = true
 		default:
-			cur.WriteRune(r)
+			cur.WriteByte(c)
 			inToken = true
 		}
 	}
 	flush()
 	return tokens
+}
+
+func isRedirectPrefix(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // commandVerb returns the lowercased base name of a command token,
