@@ -711,6 +711,10 @@ docs-serve:
 docs-preview:
 	python3 -m http.server 8000 --directory docs/site
 
+.PHONY: docs-frontmatter
+docs-frontmatter:
+	bash scripts/check-frontmatter.sh
+
 docs-check:
 	bash scripts/check-docs.sh
 

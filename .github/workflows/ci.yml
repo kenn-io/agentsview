@@ -70,6 +70,8 @@ jobs:
         with:
           base: ${{ steps.push_base.outputs.sha }}
           filters: |
+            non-markdown:
+              - '!**/*.md'
             go:
               - '!{frontend/**,desktop/**,*.md,docs/{README,changelog,contributing}.md,docs/agents/**/*.md,docs/internal/**/!(session-format-sources).md,docs/website/**/*.md}'
               - 'desktop/src-tauri/icons/**'
@@ -273,6 +275,21 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+
+      - uses: actions/setup-go@v7.0.0
+        if: github.event_name == 'pull_request'
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check Markdown metadata
+        if: github.event_name == 'pull_request'
+        env:
+          DOCS_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          make docs-frontmatter
+          bash scripts/check-frontmatter_test.sh
 
       - uses: actions/setup-python@v7.1.0
         with:
@@ -688,7 +705,12 @@ jobs:
   # merge groups skip them.
   test-extended:
     needs: changes
-    if: &go-lane-outside-queue ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
+    # Embedded guides still need the Linux Go tests on Markdown-only PRs.
+    if: >-
+      ${{ github.event_name != 'merge_group' && !cancelled() &&
+          (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' ||
+           (contains(fromJSON(needs.changes.outputs.groups), 'go') &&
+            (github.event_name != 'pull_request' || contains(fromJSON(needs.changes.outputs.groups), 'non-markdown')))) }}
     name: *go-test-name
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -729,7 +751,7 @@ jobs:
   # Isolated Windows suites share setup; each matrix entry gets its own runner.
   test-isolated-packages-windows:
     needs: changes
-    if: *go-lane-outside-queue
+    if: &go-lane-outside-queue ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
     name: Go Test (windows-latest, ${{ matrix.name }})
     runs-on: windows-latest
     timeout-minutes: 30
