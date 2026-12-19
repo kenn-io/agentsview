@@ -84,6 +84,30 @@ func TestStagedSessionContentDigestIncludesReasoningEffort(t *testing.T) {
 		"effort-only staged changes must invalidate the content digest")
 }
 
+func TestStagedSessionContentDigestIncludesModelSource(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s-effort", "proj")
+	insertMessages(t, d, Message{
+		SessionID: "s-effort", Ordinal: 0, Role: "assistant", Content: "answer",
+		Model: "model", ModelSource: "entry",
+	})
+
+	tx, err := d.getWriter().BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+
+	before, err := stagedSessionContentDigestTx(t.Context(), tx, "s-effort")
+	require.NoError(t, err)
+	_, err = tx.ExecContext(t.Context(), `
+		UPDATE messages SET model_source = 'turn'
+		WHERE session_id = 's-effort' AND ordinal = 0`)
+	require.NoError(t, err)
+	after, err := stagedSessionContentDigestTx(t.Context(), tx, "s-effort")
+	require.NoError(t, err)
+	require.NotEqual(t, before, after,
+		"source-only staged changes must invalidate the content digest")
+}
+
 // scratchStagedResults is a minimal StagedToolResults backed by a real
 // scratch SQLite file, so the publish transaction's ATTACH and
 // INSERT..SELECT run against genuine cross-database SQL.

@@ -142,7 +142,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			INSERT INTO messages (
 				session_id, ordinal, role, content, thinking_text, timestamp,
 				has_thinking, has_tool_use, content_length, is_system, model,
-				reasoning_effort, token_usage, context_tokens, output_tokens,
+				reasoning_effort, model_source, token_usage, context_tokens, output_tokens,
 				usage_output_tokens, usage_web_search_requests, provider_id,
 				has_context_tokens, has_output_tokens, claude_message_id,
 				claude_request_id, source_type, source_subtype, prompt_source,
@@ -150,7 +150,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			) VALUES (
 				$1, 0, 'assistant', 'hello', 'think', '2026-06-01T12:00:01Z',
 				true, true, 5, false, 'claude-opus',
-				'high', '{"a":1}', 500, 100,
+				'high', 'entry', '{"a":1}', 500, 100,
 				100, 1, 'anthropic',
 				true, true, 'cmsg-1',
 				'creq-1', 'assistant', 'text', 'interactive',
@@ -427,6 +427,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			is_system = true,
 			model = 'other-model',
 			reasoning_effort = 'low',
+			model_source = 'inherited',
 			token_usage = '{"a":2}',
 			context_tokens = 999,
 			output_tokens = 999,
@@ -454,6 +455,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			"is_system":           "messages.is_system",
 			"model":               "messages.model",
 			"reasoning_effort":    "messages.reasoning_effort",
+			"model_source":        "messages.model_source",
 			"token_usage":         "messages.token_usage",
 			"context_tokens":      "messages.context_tokens",
 			"output_tokens":       "messages.output_tokens",
@@ -498,7 +500,8 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			subagent_session_id = 'ghost-sub',
 			observed_outcome = 'failure',
 			observed_repeat = 'retry',
-			sequence_ending = 'aborted'
+			sequence_ending = 'aborted',
+ started_at = '2026-01-01T00:00:00.123Z'
 		WHERE session_id = $1 AND message_ordinal = 0 AND call_index = 0`,
 		map[string]string{
 			"tool_name":             "tool_calls.tool_name",
@@ -513,6 +516,7 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			"observed_outcome":      "tool_calls.observed_outcome",
 			"observed_repeat":       "tool_calls.observed_repeat",
 			"sequence_ending":       "tool_calls.sequence_ending",
+			"started_at":            "tool_calls.started_at",
 		},
 	)
 	checkMutation("tool_calls",

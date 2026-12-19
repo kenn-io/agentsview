@@ -240,6 +240,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 			prefixNeeded = errors.Is(perr, parser.ErrIncrementalPrefixNotReserved)
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, perr
 		}
+
 		switch status {
 		case parser.IncrementalNeedsFullParse:
 			if outcome.ForceReplace {
@@ -784,54 +785,6 @@ func (e *Engine) tryIncrementalJSONL(
 		}
 	}
 
-	if len(newMsgs) == 0 {
-		// No new messages, but advance the offset past
-		// non-message lines (progress events, metadata)
-		// so they aren't re-read on every sync. Carry
-		// endedAt forward so session bounds stay current
-		// with non-message timestamps (e.g. progress).
-		if consumed > 0 {
-			return processResult{
-				sourceBytes: sourceBytes,
-				incremental: &incrementalUpdate{
-					agent:                agent,
-					sessionID:            inc.ID,
-					project:              inc.Project,
-					sourceProject:        inc.SourceProject,
-					machine:              inc.Machine,
-					cwd:                  inc.Cwd,
-					recordedGitRemote:    inc.RecordedGitRemote,
-					links:                links,
-					toolCallUpdates:      toolCallUpdates,
-					messageUsageUpdates:  messageUsageUpdates,
-					checkpoint:           nextCheckpoint,
-					checkpointBlobs:      nextCheckpointBlobs,
-					endedAt:              endedAt,
-					terminationStatus:    terminationStatus,
-					msgCount:             inc.MsgCount,
-					userMsgCount:         inc.UserMsgCount,
-					fileSize:             newOffset,
-					fileMtime:            incMtime,
-					fileHash:             incHash,
-					nextOrdinal:          inc.NextOrdinal,
-					lastEntryUUID:        inc.LastEntryUUID,
-					totalOutputTokens:    totalOut,
-					peakContextTokens:    peakCtx,
-					hasTotalOutputTokens: hasTotalOut,
-					hasPeakContextTokens: hasPeakCtx,
-				},
-				retentionLease: lease,
-			}, true
-		}
-		// A larger source with no complete record consumed is an unfinished
-		// append, not evidence that this fingerprint is fully processed. Keep
-		// the persisted cursor unchanged and suppress the mtime skip entry so a
-		// completed record is retried even when the writer restores the same
-		// filesystem timestamp.
-		lease.Release()
-		return processResult{skip: true, noCacheSkip: true}, true
-	}
-
 	// Claude cross-sync split detection: when the first appended
 	// assistant message shares its provider message id with the
 	// last already-stored assistant message for this session, the
@@ -842,7 +795,7 @@ func (e *Engine) tryIncrementalJSONL(
 	// run straddles the offset, re-parse from its first record and
 	// replace only the rows from the run's ordinal onward. Anything the
 	// scan cannot classify falls back to a whole-transcript parse.
-	if agent == parser.AgentClaude {
+	if agent == parser.AgentClaude && len(newMsgs) > 0 {
 		first := newMsgs[0]
 		if first.Role == parser.RoleAssistant &&
 			first.ClaudeMessageID != "" &&
@@ -893,6 +846,64 @@ func (e *Engine) tryIncrementalJSONL(
 				return processResult{forceReplace: true, fullParseReason: "split reply"}, false
 			}
 		}
+	}
+
+	if !isCodexFormatAgent(agent) {
+		if err := e.checkReusedToolCallIDs(ctx, inc.ID, inc.NextOrdinal, newMsgs, links); err != nil {
+			lease.Release()
+			if parser.IsIncrementalFullParseFallback(err) {
+				return processResult{forceReplace: true, fullParseReason: parser.FullParseReason(err)}, false
+			}
+			return processResult{err: err}, true
+		}
+	}
+
+	if len(newMsgs) == 0 {
+		// No new messages, but advance the offset past
+		// non-message lines (progress events, metadata)
+		// so they aren't re-read on every sync. Carry
+		// endedAt forward so session bounds stay current
+		// with non-message timestamps (e.g. progress).
+		if consumed > 0 {
+			return processResult{
+				sourceBytes: sourceBytes,
+				incremental: &incrementalUpdate{
+					agent:                agent,
+					sessionID:            inc.ID,
+					project:              inc.Project,
+					sourceProject:        inc.SourceProject,
+					machine:              inc.Machine,
+					cwd:                  inc.Cwd,
+					recordedGitRemote:    inc.RecordedGitRemote,
+					links:                links,
+					toolCallUpdates:      toolCallUpdates,
+					messageUsageUpdates:  messageUsageUpdates,
+					checkpoint:           nextCheckpoint,
+					checkpointBlobs:      nextCheckpointBlobs,
+					endedAt:              endedAt,
+					terminationStatus:    terminationStatus,
+					msgCount:             inc.MsgCount,
+					userMsgCount:         inc.UserMsgCount,
+					fileSize:             newOffset,
+					fileMtime:            incMtime,
+					fileHash:             incHash,
+					nextOrdinal:          inc.NextOrdinal,
+					lastEntryUUID:        inc.LastEntryUUID,
+					totalOutputTokens:    totalOut,
+					peakContextTokens:    peakCtx,
+					hasTotalOutputTokens: hasTotalOut,
+					hasPeakContextTokens: hasPeakCtx,
+				},
+				retentionLease: lease,
+			}, true
+		}
+		// A larger source with no complete record consumed is an unfinished
+		// append, not evidence that this fingerprint is fully processed. Keep
+		// the persisted cursor unchanged and suppress the mtime skip entry so a
+		// completed record is retried even when the writer restores the same
+		// filesystem timestamp.
+		lease.Release()
+		return processResult{skip: true, noCacheSkip: true}, true
 	}
 
 	// Reparse when the first title arrives; usage-only archives discard previews.
@@ -1027,6 +1038,12 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 	if inc.FirstMessage == "" && chunkHasRealUserPrompt(file.Agent, suffix) {
 		return nil, nil
 	}
+	if err := e.checkReusedToolCallIDs(ctx, inc.ID, runOrdinal, suffix, links); err != nil {
+		if parser.IsIncrementalFullParseFallback(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
 	return &incrementalUpdate{
 		agent:              file.Agent,
 		sessionID:          inc.ID,
@@ -1047,4 +1064,31 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 		suffixReplace:      true,
 		replaceFromOrdinal: runOrdinal,
 	}, nil
+}
+
+// checkReusedToolCallIDs checks the prefix that the chosen write retains.
+func (e *Engine) checkReusedToolCallIDs(ctx context.Context, sessionID string, beforeOrdinal int, messages []parser.ParsedMessage, links []parser.ClaudeSubagentLink) error {
+	var ids []string
+	appended := map[string]int{}
+	for _, m := range messages {
+		for _, c := range m.ToolCalls {
+			if c.ToolUseID != "" {
+				ids = append(ids, c.ToolUseID)
+				appended[c.ToolUseID]++
+			}
+		}
+	}
+	for _, link := range links {
+		ids = append(ids, link.ToolUseID)
+	}
+	counts, err := e.db.ToolUseIDCounts(ctx, sessionID, ids, beforeOrdinal)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if counts[id]+appended[id] > 1 {
+			return parser.IncrementalFullParse("reused tool call id")
+		}
+	}
+	return nil
 }

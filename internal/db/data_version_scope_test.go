@@ -15,6 +15,45 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func TestScopedUpgradePreservesSessions(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		from, to int
+		scoped   []string
+		unscoped string
+	}{
+		{"model source", 234, 235, []string{"claude", "codex", "pi", "opencode"}, "cursor"},
+		{"interval", 235, 236, []string{"claude", "codex", "pi"}, "cursor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			agents := append(append([]string(nil), tc.scoped...), tc.unscoped)
+			for _, agent := range agents {
+				insertSession(t, d, agent, "example", func(s *Session) { s.Agent = agent })
+				require.NoError(t, d.SetSessionDataVersion(ctx, agent, tc.from))
+			}
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				if err := writeUserVersion(ctx, tx, tc.from); err != nil {
+					return err
+				}
+				return advanceDataVersion(ctx, tx, tc.to)
+			}))
+			for _, agent := range agents {
+				session, err := d.GetSession(ctx, agent)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.Equal(t, agent, session.ID)
+				want := tc.from
+				if agent == tc.unscoped {
+					want = tc.to
+				}
+				assert.Equal(t, want, d.GetSessionDataVersion(ctx, agent))
+			}
+		})
+	}
+}
+
 func TestTranscriptContains(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "transcript.jsonl")

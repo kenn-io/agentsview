@@ -62,6 +62,7 @@ const (
 // dagEntry holds metadata for a single JSONL entry participating
 // in the uuid/parentUuid DAG.
 type dagEntry struct {
+	callStarts map[string]time.Time
 	uuid       string
 	parentUuid string
 	entryType  string // "user" or "assistant"
@@ -73,7 +74,8 @@ type dagEntry struct {
 	outputs *claudeSavedOutputs
 	// hidden marks copied ancestry a marked fork keeps only as branch
 	// history, whatever the row's own type or origin.
-	hidden bool
+	hidden     bool
+	mixedModel bool
 }
 
 // firstOwnCwd returns the working directory of the first row that is not
@@ -1717,6 +1719,13 @@ func extractMessagesFrom(
 
 		content := gjson.Get(e.line, "message.content")
 		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
+		for k := range tcs {
+			start, ok := e.callStarts[tcs[k].ToolUseID]
+			if !ok {
+				start = e.timestamp
+			}
+			tcs[k].StartedAt = start
+		}
 		originalContent := text
 		var images promptImages
 		if e.entryType == "user" {
@@ -1828,7 +1837,7 @@ func extractMessagesFrom(
 		}
 
 		if e.entryType == "assistant" {
-			extractClaudeTokenFields(&msg, e.line)
+			extractClaudeTokenFields(&msg, e.line, e.mixedModel)
 			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
 		}
 
@@ -2539,6 +2548,7 @@ func mergeClaudeAssistantRunContext(
 	ctx context.Context, run []dagEntry,
 ) (dagEntry, error) {
 	base := run[len(run)-1]
+	base.callStarts = make(map[string]time.Time)
 	base.cwd = run[0].cwd
 	var merged []gjson.Result
 	// Once a snapshot in the run has stop_reason="end_turn" the
@@ -2551,7 +2561,19 @@ func mergeClaudeAssistantRunContext(
 		if err := contextErrEvery(ctx, i); err != nil {
 			return dagEntry{}, err
 		}
+		if e.mixedModel || gjson.Get(e.line, "message.model").Str != gjson.Get(base.line, "message.model").Str {
+			base.mixedModel = true
+		}
 		content := gjson.Get(e.line, "message.content")
+		content.ForEach(func(_, block gjson.Result) bool {
+			if block.Get("type").Str == "tool_use" {
+				id := block.Get("id").Str
+				if _, ok := base.callStarts[id]; !ok {
+					base.callStarts[id] = e.timestamp
+				}
+			}
+			return true
+		})
 		if !content.IsArray() {
 			continue
 		}
@@ -3236,6 +3258,13 @@ func extractMessagesContext(
 
 		content := gjson.Get(e.line, "message.content")
 		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
+		for k := range tcs {
+			start, ok := e.callStarts[tcs[k].ToolUseID]
+			if !ok {
+				start = e.timestamp
+			}
+			tcs[k].StartedAt = start
+		}
 		originalContent := text
 		var images promptImages
 		if e.entryType == "user" {
@@ -3346,7 +3375,7 @@ func extractMessagesContext(
 		}
 
 		if e.entryType == "assistant" {
-			extractClaudeTokenFields(&msg, e.line)
+			extractClaudeTokenFields(&msg, e.line, e.mixedModel)
 			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
 		}
 
@@ -3387,7 +3416,7 @@ func claudeBlankUsageMessage(e dagEntry, ordinal int) (ParsedMessage, bool) {
 		IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
 		tokenPresenceKnown: true,
 	}
-	extractClaudeTokenFields(&msg, e.line)
+	extractClaudeTokenFields(&msg, e.line, e.mixedModel)
 	if msg.ContextTokens == 0 && msg.OutputTokens == 0 {
 		return ParsedMessage{}, false
 	}
@@ -3399,8 +3428,14 @@ func claudeBlankUsageMessage(e dagEntry, ordinal int) (ParsedMessage, bool) {
 // ContextTokens, OutputTokens, ClaudeMessageID, and
 // ClaudeRequestID on a ParsedMessage from a Claude JSONL line.
 // Used by both full and incremental parsing paths.
-func extractClaudeTokenFields(msg *ParsedMessage, line string) {
+func extractClaudeTokenFields(msg *ParsedMessage, line string, mixedModel bool) {
 	msg.Model = strings.Clone(gjson.Get(line, "message.model").String())
+	if msg.Model != "" {
+		msg.ModelSource = ModelSourceEntry
+		if mixedModel {
+			msg.ModelSource = ModelSourceInherited
+		}
+	}
 	msg.ReasoningEffort = strings.Clone(gjson.Get(line, "effort").Str)
 	msg.ClaudeMessageID = strings.Clone(gjson.Get(line, "message.id").String())
 	msg.ClaudeRequestID = strings.Clone(gjson.Get(line, "requestId").String())

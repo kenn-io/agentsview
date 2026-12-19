@@ -569,6 +569,7 @@ func parsePiAssistantMessage(
 				argsRaw = normalizePiIntent(argsRaw)
 				rendering := formatPiToolUse(name, argsRaw)
 				toolCalls = append(toolCalls, ParsedToolCall{
+					StartedAt: piTimestamp(line),
 					ToolUseID: id,
 					ToolName:  name,
 					Category:  NormalizeToolCategory(name),
@@ -680,8 +681,10 @@ func applyPiTokenUsage(
 ) {
 	if model := gjson.Get(line, "message.model").Str; model != "" {
 		pm.Model = model
+		pm.ModelSource = ModelSourceEntry
 	} else if fallbackModel != "" {
 		pm.Model = fallbackModel
+		pm.ModelSource = ModelSourceInherited
 	}
 
 	usage := gjson.Get(line, "message.usage")
@@ -773,6 +776,7 @@ func parsePiToolResultMessage(
 		ToolResults: []ParsedToolResult{
 			{
 				ToolUseID:     toolUseID,
+				Source:        "tool_result",
 				ContentLength: contentLen,
 				ContentRaw:    content.Raw,
 			},
@@ -792,6 +796,9 @@ func parsePiUsageEntry(
 		SourceParentUUID: sourceParentUUID,
 		Timestamp:        piTimestamp(line),
 		Model:            gjson.Get(line, "model").Str,
+	}
+	if pm.Model != "" {
+		pm.ModelSource = ModelSourceEntry
 	}
 	applyPiUsage(&pm, gjson.Get(line, "usage"))
 	return usageOnlyMessage(pm)

@@ -123,7 +123,7 @@ func (s sessionsSQL) ToolCallsSQL(ordinals int) string {
 	return `
 		SELECT message_ordinal, call_index, tool_name, category,
 			tool_use_id, input_json, skill_name, result_content_length,
-			result_content, subagent_session_id, file_path, observed_outcome, observed_repeat, sequence_ending
+			result_content, subagent_session_id, file_path, observed_outcome, observed_repeat, sequence_ending, started_at
 		FROM tool_calls
 		WHERE session_id = ?` + filter + `
 		ORDER BY message_ordinal, call_index`

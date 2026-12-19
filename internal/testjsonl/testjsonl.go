@@ -437,8 +437,8 @@ func CodexFunctionCallOutputJSON(
 }
 
 // CodexTurnContextJSON returns a Codex turn_context entry as a
-// JSON string with the given model.
-func CodexTurnContextJSON(model, timestamp string) string {
+// JSON string with the given model and optional turn ID.
+func CodexTurnContextJSON(model, timestamp string, turnID ...string) string {
 	m := map[string]any{
 		"type":      "turn_context",
 		"timestamp": timestamp,
@@ -446,6 +446,9 @@ func CodexTurnContextJSON(model, timestamp string) string {
 			"model": model,
 			"cwd":   "/tmp",
 		},
+	}
+	if len(turnID) > 0 {
+		m["payload"].(map[string]any)["turn_id"] = turnID[0]
 	}
 	return mustMarshal(m)
 }

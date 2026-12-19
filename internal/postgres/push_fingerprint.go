@@ -622,7 +622,7 @@ func pushMessageTokenQuery(
 ) pgBatchQuery {
 	return pgBatchQuery{
 		sql: `
-		SELECT session_id, ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
+		SELECT session_id, ordinal, model, reasoning_effort, model_source, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
 			source_type, source_subtype, prompt_source, source_uuid,
@@ -637,13 +637,13 @@ func pushMessageTokenQuery(
 			for rows.Next() {
 				var sessionID string
 				var ordinal, contextTokens, outputTokens int
-				var model, reasoningEffort, providerID, tokenUsage string
+				var model, reasoningEffort, modelSource, providerID, tokenUsage string
 				var hasContextTokens, hasOutputTokens bool
 				var claudeMsgID, claudeReqID string
 				var srcType, srcSubtype, promptSource, srcUUID, srcParentUUID string
 				var isSidechain, isCompactBoundary bool
 				if err := rows.Scan(
-					&sessionID, &ordinal, &model, &reasoningEffort, &providerID, &tokenUsage, &contextTokens,
+					&sessionID, &ordinal, &model, &reasoningEffort, &modelSource, &providerID, &tokenUsage, &contextTokens,
 					&outputTokens, &hasContextTokens, &hasOutputTokens,
 					&claudeMsgID, &claudeReqID,
 					&srcType, &srcSubtype, &promptSource, &srcUUID, &srcParentUUID,
@@ -675,6 +675,7 @@ func pushMessageTokenQuery(
 					len(srcParentUUID), srcParentUUID,
 					isSidechain, isCompactBoundary,
 				)
+				db.AppendModelSourceFingerprint(b, ordinal, modelSource)
 			}
 			if err := rows.Err(); err != nil {
 				return err
@@ -698,7 +699,7 @@ func pushToolCallFingerprintQuery(
 			COALESCE(skill_name, ''), COALESCE(subagent_session_id, ''),
 			COALESCE(result_content_length, 0),
 			sha256(convert_to(COALESCE(result_content, ''), 'UTF8')),
-			sha256(convert_to(COALESCE(file_path, ''), 'UTF8')), COALESCE(observed_outcome, ''), COALESCE(observed_repeat, ''), COALESCE(sequence_ending, '')
+			sha256(convert_to(COALESCE(file_path, ''), 'UTF8')), COALESCE(observed_outcome, ''), COALESCE(observed_repeat, ''), COALESCE(sequence_ending, ''), COALESCE(started_at, '')
 		 FROM tool_calls
 		WHERE session_id = ANY($1)
 		ORDER BY session_id, message_ordinal ASC, call_index ASC
@@ -712,12 +713,12 @@ func pushToolCallFingerprintQuery(
 				var toolName, category, toolUseID string
 				var inputJSON, resultContent, filePath pushDigest
 				var skillName, subagentSessionID string
-				var observedOutcome, observedRepeat, sequenceEnding string
+				var observedOutcome, observedRepeat, sequenceEnding, startedAt string
 				if err := rows.Scan(
 					&sessionID, &messageOrdinal, &callIndex, &toolName,
 					&category, &toolUseID, &inputJSON,
 					&skillName, &subagentSessionID, &resultContentLength,
-					&resultContent, &filePath, &observedOutcome, &observedRepeat, &sequenceEnding,
+					&resultContent, &filePath, &observedOutcome, &observedRepeat, &sequenceEnding, &startedAt,
 				); err != nil {
 					return err
 				}
@@ -738,6 +739,7 @@ func pushToolCallFingerprintQuery(
 					ResultContentLength: resultContentLength,
 					ResultValue:         string(resultContent),
 					FilePathValue:       string(filePath),
+					StartedAt:           startedAt,
 					ObservedOutcome:     observedOutcome,
 					ObservedRepeat:      observedRepeat,
 					SequenceEnding:      sequenceEnding,

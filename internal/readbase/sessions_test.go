@@ -75,7 +75,7 @@ func (skippedCallsBackend) ScanMessages(rows db.MessageRows) ([]db.Message, erro
 func (skippedCallsBackend) ToolCallsSQL(int) string {
 	return `SELECT message_ordinal, call_index, tool_name, category, tool_use_id, input_json,
 		skill_name, result_content_length, result_content, subagent_session_id, file_path,
-		observed_outcome, observed_repeat, sequence_ending
+		observed_outcome, observed_repeat, sequence_ending, '2026-01-01T00:00:00.123456789Z'
 		FROM tool_calls WHERE session_id = ? ORDER BY message_ordinal, call_index`
 }
 
@@ -85,7 +85,7 @@ func (skippedCallsBackend) ToolResultEventsSQL(int) string {
 		FROM tool_result_events WHERE session_id = ? ORDER BY tool_call_message_ordinal, call_index, event_index`
 }
 
-func (skippedCallsBackend) FormatTime(any) string { return "" }
+func (skippedCallsBackend) FormatTime(value any) string { return value.(string) }
 
 func TestSessionsSkippedToolCallIndexesAndSecretFindingSource(t *testing.T) {
 	database, err := sql.Open("sqlite3", ":memory:")
@@ -122,6 +122,7 @@ func TestSessionsSkippedToolCallIndexesAndSecretFindingSource(t *testing.T) {
 	require.Len(t, msgs, 1)
 	require.Len(t, msgs[0].ToolCalls, 2)
 	assert.Equal(t, 1, msgs[0].ToolCalls[0].CallIndex)
+	assert.Equal(t, "2026-01-01T00:00:00.123456789Z", msgs[0].ToolCalls[0].StartedAt)
 	assert.Equal(t, "first failed", msgs[0].ToolCalls[0].ResultContent)
 	require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 1)
 	assert.Equal(t, "first failed", msgs[0].ToolCalls[0].ResultEvents[0].Content)

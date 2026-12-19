@@ -1649,7 +1649,7 @@ func messageRow(m db.Message, version uint64) []any {
 	return []any{
 		m.ID, m.SessionID, int64(m.Ordinal), m.Role, m.Content, m.ThinkingText, dialogue,
 		timeValue(m.Timestamp), m.HasThinking, m.HasToolUse, int64(m.ContentLength),
-		m.IsSystem, m.Model, m.ReasoningEffort, string(m.TokenUsage),
+		m.IsSystem, m.Model, m.ReasoningEffort, m.ModelSource, string(m.TokenUsage),
 		int64(m.ContextTokens), int64(m.OutputTokens), m.ProviderID,
 		m.HasContextTokens, m.HasOutputTokens, m.ClaudeMessageID, m.ClaudeRequestID,
 		m.SourceType, m.SourceSubtype, m.PromptSource, m.SourceUUID, m.SourceParentUUID,
@@ -1669,7 +1669,7 @@ func toolCallRow(m db.Message, tc db.ToolCall, callIndex int, version uint64) []
 		}
 	}
 	return []any{
-		m.ID, int64(m.Ordinal), m.SessionID, tc.ToolName, tc.ObservedOutcome, tc.ObservedRepeat, tc.SequenceEnding, tc.Category, int64(callIndex),
+		m.ID, int64(m.Ordinal), m.SessionID, tc.ToolName, timeValue(tc.StartedAt), tc.ObservedOutcome, tc.ObservedRepeat, tc.SequenceEnding, tc.Category, int64(callIndex),
 		tc.ToolUseID, tc.InputJSON, tc.SkillName, int64(length),
 		stored,
 		tc.SubagentSessionID, tc.FilePath,

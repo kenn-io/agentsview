@@ -96,6 +96,8 @@ This initial folder transport intentionally leaves out:
 Those boundaries keep ordinary AgentsView behavior unchanged and keep the folder
 protocol focused on repeatable normalized-session exchange.
 
+Artifact segment v7 carries `model_source`; older readers refuse v7 segments.
+
 ## Machine identity
 
 Each local archive keeps a durable artifact origin in `sessions.db`. Do not copy

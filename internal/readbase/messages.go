@@ -82,12 +82,14 @@ func (s Sessions) attachToolCalls(ctx context.Context, msgs []db.Message, ordina
 	for rows.Next() {
 		var ordinal, callIndex int
 		var tc db.ToolCall
+		var startedAt any
 		if err := rows.Scan(&ordinal, &callIndex, &tc.ToolName,
 			&tc.Category, &tc.ToolUseID, &tc.InputJSON,
 			&tc.SkillName, &tc.ResultContentLength,
-			&tc.ResultContent, &tc.SubagentSessionID, &tc.FilePath, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding); err != nil {
+			&tc.ResultContent, &tc.SubagentSessionID, &tc.FilePath, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding, &startedAt); err != nil {
 			return s.backend.ReadError(ScanToolCall, err)
 		}
+		tc.StartedAt = s.backend.FormatTime(startedAt)
 		tc.CallIndex = callIndex
 		if i, ok := index[ordinal]; ok && callIndex >= 0 {
 			msgs[i].ToolCalls = append(msgs[i].ToolCalls, tc)

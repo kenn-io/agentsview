@@ -2260,6 +2260,7 @@ func TestExportRoundTripsSessionQualitySignals(t *testing.T) {
 
 func TestExportMessageSegmentVersions(t *testing.T) {
 	plain := db.Message{Role: "user", Content: "ordinary"}
+	source := db.Message{Ordinal: 1, Role: "assistant", Model: "model-a", ModelSource: "entry"}
 	prompt := db.Message{Ordinal: 1, Role: "user", Content: "prompt", DialogueText: new("prompt")}
 	touch := db.Message{Ordinal: 2, Role: "assistant", ToolCalls: []db.ToolCall{{RepositoryTouches: []export.ProjectReference{{DisplayLabel: "app", Resolution: export.ProjectResolutionResolved, Identity: &export.ProjectIdentity{Key: "p1:sha256:" + strings.Repeat("a", 64), RepositoryKey: "repo1:sha256:" + strings.Repeat("b", 64), Kind: export.ProjectKindGitRemote, NormalizedRemote: "example.com/app"}}}}}}
 	for _, tc := range []struct {
@@ -2269,6 +2270,8 @@ func TestExportMessageSegmentVersions(t *testing.T) {
 		want            [][]db.Message
 		versions        []string
 	}{
+		{name: "source raises every record to v7", messages: []db.Message{plain, source}, want: [][]db.Message{{plain, source}}, versions: []string{`"v":7`}},
+		{name: "source and repository stay v7", messages: []db.Message{source, touch}, want: [][]db.Message{{source, touch}}, versions: []string{`"v":7`}},
 		{
 			name:     "repository reference raises every record to v6",
 			messages: []db.Message{plain, touch},
@@ -2319,6 +2322,7 @@ func TestExportMessageSegmentVersions(t *testing.T) {
 				require.Len(t, decoded, len(tc.want[i]))
 				for j, msg := range decoded {
 					assert.Equal(t, tc.want[i][j].DialogueText, msg.DialogueText)
+					assert.Equal(t, tc.want[i][j].ModelSource, msg.ModelSource)
 				}
 			}
 		})

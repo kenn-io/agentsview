@@ -170,3 +170,58 @@ func TestSessionSummaryExportTranscriptRevisionSurvivesResync(t *testing.T) {
 		})
 	}
 }
+
+func TestToolCallStartedAtRevisionSurvivesResync(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		oldStart, newStart string
+		legacy             bool
+		want               string
+	}{
+		{"identical", "2026-05-01T09:59:00.123Z", "2026-05-01T09:59:00.123Z", false, "7"},
+		{"corrected-start", "2026-05-01T09:59:00.123Z", "2026-05-01T09:59:00.456Z", false, "8"},
+		{"removed-start", "2026-05-01T09:59:00.123Z", "", false, "8"},
+		{"legacy-empty", "", "", true, "7"},
+		{"legacy-added-start", "", "2026-05-01T09:59:00.123Z", true, "8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := testDB(t)
+			session := Session{
+				ID: "session-a", Project: "project-a", UserMessageCount: 1,
+				EndedAt: Ptr("2026-05-01T10:00:00Z"),
+			}
+			insertExportSession(t, source, session)
+			message := Message{
+				SessionID: session.ID, Ordinal: 0, Role: "assistant", Model: "model-a",
+				Content: "An example answer", Timestamp: "2026-05-01T09:59:00Z",
+				ToolCalls: []ToolCall{{ToolName: "Bash", Category: "shell", ToolUseID: "call", StartedAt: tc.oldStart}},
+			}
+			insertMessages(t, source, message)
+			_, err := source.getWriter().Exec(t.Context(), `UPDATE sessions SET transcript_revision = '7'`)
+			require.NoError(t, err)
+			if tc.legacy {
+				_, err = source.getWriter().Exec(t.Context(), "ALTER TABLE tool_calls DROP COLUMN started_at")
+				require.NoError(t, err)
+			}
+			require.NoError(t, source.CloseConnections(t.Context()))
+			rebuilt := testDB(t)
+			require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+			insertExportSession(t, rebuilt, session)
+			message.ToolCalls[0].StartedAt = tc.newStart
+			insertMessages(t, rebuilt, message)
+			_, err = rebuilt.CopyOrphanedDataFrom(t.Context(), source.Path())
+			require.NoError(t, err)
+			require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
+			result, err := rebuilt.ExportSessionSummaries(t.Context(), SessionExportOptions{})
+			require.NoError(t, err)
+			require.Len(t, result.Rows, 1)
+			wire, err := json.Marshal(result.Rows[0])
+			require.NoError(t, err)
+			var row map[string]any
+			require.NoError(t, json.Unmarshal(wire, &row))
+			assert.Equal(t, tc.want, row["transcript_revision"])
+			assert.Equal(t, "2026-05-01T10:00:00Z", row["last_activity_at"])
+			assert.NotContains(t, string(wire), message.Content)
+		})
+	}
+}

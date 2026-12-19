@@ -2675,13 +2675,23 @@ func reconcileTranscriptRevisionsTx(
 		oldReasoningEffort = "''"
 	}
 
+	oldModelSource := "model_source"
+	if !oldDBHasColumn(ctx, tx, "messages", "model_source") {
+		oldModelSource = "''"
+	}
+
+	oldStartedAt := "COALESCE(tc.started_at, '')"
+	if !oldDBHasColumn(ctx, tx, "tool_calls", "started_at") {
+		oldStartedAt = "''"
+	}
+
 	_, err := tx.ExecContext(ctx, fmt.Sprintf(`
 		UPDATE main.sessions AS current
 		SET transcript_revision = (
 			SELECT CASE WHEN
 				NOT EXISTS (
 					SELECT ordinal, role, content, thinking_text, timestamp,
-						 has_thinking, has_tool_use, is_system, model, reasoning_effort, token_usage,
+						 has_thinking, has_tool_use, is_system, model, reasoning_effort, model_source, token_usage,
 						claude_message_id, claude_request_id, source_uuid,
 						context_tokens, output_tokens, has_context_tokens,
 						has_output_tokens, source_subtype, prompt_source,
@@ -2689,7 +2699,7 @@ func reconcileTranscriptRevisionsTx(
 					FROM main.messages WHERE session_id = current.id
 					EXCEPT
 					SELECT ordinal, role, content, thinking_text, timestamp,
-						 has_thinking, has_tool_use, is_system, model, %s, token_usage,
+						 has_thinking, has_tool_use, is_system, model, %s, %s, token_usage,
 						claude_message_id, claude_request_id, source_uuid,
 						context_tokens, output_tokens, has_context_tokens,
 						has_output_tokens, source_subtype, prompt_source,
@@ -2698,7 +2708,7 @@ func reconcileTranscriptRevisionsTx(
 				)
 				AND NOT EXISTS (
 					SELECT ordinal, role, content, thinking_text, timestamp,
-						 has_thinking, has_tool_use, is_system, model, %s, token_usage,
+						 has_thinking, has_tool_use, is_system, model, %s, %s, token_usage,
 						claude_message_id, claude_request_id, source_uuid,
 						context_tokens, output_tokens, has_context_tokens,
 						has_output_tokens, source_subtype, prompt_source,
@@ -2706,7 +2716,7 @@ func reconcileTranscriptRevisionsTx(
 					FROM old_db.messages WHERE session_id = current.id
 					EXCEPT
 					SELECT ordinal, role, content, thinking_text, timestamp,
-						 has_thinking, has_tool_use, is_system, model, reasoning_effort, token_usage,
+						 has_thinking, has_tool_use, is_system, model, reasoning_effort, model_source, token_usage,
 						claude_message_id, claude_request_id, source_uuid,
 						context_tokens, output_tokens, has_context_tokens,
 						has_output_tokens, source_subtype, prompt_source,
@@ -2716,14 +2726,14 @@ func reconcileTranscriptRevisionsTx(
 				AND NOT EXISTS (
 					SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 						tc.tool_use_id, tc.input_json, tc.skill_name,
-						tc.result_content, tc.subagent_session_id, tc.file_path
+						tc.result_content, tc.subagent_session_id, tc.file_path, COALESCE(tc.started_at, '')
 					FROM main.tool_calls tc
 					JOIN main.messages m ON m.id = tc.message_id
 					WHERE tc.session_id = current.id
 					EXCEPT
 					SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 						tc.tool_use_id, tc.input_json, tc.skill_name,
-						tc.result_content, tc.subagent_session_id, tc.file_path
+						tc.result_content, tc.subagent_session_id, tc.file_path, %s
 					FROM old_db.tool_calls tc
 					JOIN old_db.messages m ON m.id = tc.message_id
 					WHERE tc.session_id = current.id
@@ -2731,14 +2741,14 @@ func reconcileTranscriptRevisionsTx(
 				AND NOT EXISTS (
 					SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 						tc.tool_use_id, tc.input_json, tc.skill_name,
-						tc.result_content, tc.subagent_session_id, tc.file_path
+						tc.result_content, tc.subagent_session_id, tc.file_path, %s
 					FROM old_db.tool_calls tc
 					JOIN old_db.messages m ON m.id = tc.message_id
 					WHERE tc.session_id = current.id
 					EXCEPT
 					SELECT m.ordinal, tc.call_index, tc.tool_name, tc.category,
 						tc.tool_use_id, tc.input_json, tc.skill_name,
-						tc.result_content, tc.subagent_session_id, tc.file_path
+						tc.result_content, tc.subagent_session_id, tc.file_path, COALESCE(tc.started_at, '')
 					FROM main.tool_calls tc
 					JOIN main.messages m ON m.id = tc.message_id
 					WHERE tc.session_id = current.id
@@ -2773,7 +2783,7 @@ func reconcileTranscriptRevisionsTx(
 		)
 		WHERE EXISTS (
 			SELECT 1 FROM old_db.sessions AS old WHERE old.id = current.id
-		)`, oldReasoningEffort, oldReasoningEffort))
+		)`, oldReasoningEffort, oldModelSource, oldReasoningEffort, oldModelSource, oldStartedAt, oldStartedAt))
 	return err
 }
 
@@ -2916,7 +2926,7 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		msgCols.WriteString(", is_system")
 	}
 	for _, c := range []string{
-		"model", "reasoning_effort", "token_usage", "context_tokens",
+		"model", "reasoning_effort", "model_source", "token_usage", "context_tokens",
 		"output_tokens", "provider_id", "has_context_tokens",
 		"has_output_tokens",
 		"claude_message_id", "claude_request_id",
@@ -3044,7 +3054,7 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 	}
 	toolCallCols = append(toolCallCols, "call_index")
 	toolCallSelect = append(toolCallSelect, callIndex)
-	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches"} {
+	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches", "started_at"} {
 		toolCallCols = append(toolCallCols, column)
 		if oldDBHasColumn(ctx, tx, "tool_calls", column) {
 			toolCallSelect = append(toolCallSelect, "otc."+column)

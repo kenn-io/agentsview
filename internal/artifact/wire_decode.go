@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func decodeManifestWithLimits(data []byte, limits artifactLimits) (manifest, error) {
@@ -186,6 +188,12 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 		}
 		if err := validateSegmentToolCallIndexes(record.ToolCalls, true); err != nil {
 			return nil, fmt.Errorf("decoding message segment: %w", err)
+		}
+		if err := validateSegmentToolCallTimes(record); err != nil {
+			return nil, err
+		}
+		if err := validateSegmentModelSource(record); err != nil {
+			return nil, err
 		}
 		if err := resolveDialogueRanges(&record); err != nil {
 			return nil, err
@@ -423,6 +431,7 @@ func (m segmentMessage) dbMessage() db.Message {
 		ContentLength:     m.ContentLength,
 		Model:             m.Model,
 		ReasoningEffort:   m.ReasoningEffort,
+		ModelSource:       m.ModelSource,
 		ProviderID:        m.ProviderID,
 		TokenUsage:        m.TokenUsage,
 		ContextTokens:     m.ContextTokens,
@@ -449,6 +458,7 @@ func (m segmentMessage) dbMessage() db.Message {
 			msg.ToolCalls[i] = db.ToolCall{
 				CallIndex:           call.CallIndex,
 				RepositoryTouches:   call.RepositoryTouches,
+				StartedAt:           call.StartedAt,
 				ToolName:            call.ToolName,
 				Category:            call.Category,
 				ToolUseID:           call.ToolUseID,
@@ -484,4 +494,28 @@ func (m segmentMessage) dbMessage() db.Message {
 		}
 	}
 	return msg
+}
+
+func validateSegmentModelSource(record segmentMessage) error {
+	if err := parser.ValidateModelSource(record.Role, record.Model, record.ModelSource); err != nil {
+		return err
+	}
+	if record.ModelSource != "" && record.Version < 7 {
+		return errors.New("model_source requires segment v7")
+	}
+	return nil
+}
+
+func validateSegmentToolCallTimes(record segmentMessage) error {
+	for _, call := range record.ToolCalls {
+		if call.StartedAt != "" {
+			if _, err := time.Parse(time.RFC3339Nano, call.StartedAt); err != nil {
+				return fmt.Errorf("invalid call started_at: %w", err)
+			}
+		}
+		if (call.StartedAt != "") && record.Version < messageSegmentFormatVersion {
+			return errors.New("interval call requires segment v8")
+		}
+	}
+	return nil
 }

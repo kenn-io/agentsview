@@ -3,8 +3,10 @@ package sync_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	gosync "sync/atomic"
 	"testing"
@@ -262,6 +264,8 @@ var claudeParallelToolShape = struct {
 }
 
 type splitMessageSnapshot struct {
+	Model            string
+	ModelSource      string
 	Ordinal          int
 	Role             string
 	Content          string
@@ -290,10 +294,16 @@ func snapshotSplitMessages(t *testing.T, database *db.DB, sessionID string) []sp
 	for _, m := range msgs {
 		var toolUses []string
 		for _, tc := range m.ToolCalls {
-			toolUses = append(toolUses, tc.ToolUseID+"|"+tc.ToolName)
+			var events []string
+			for _, event := range tc.ResultEvents {
+				events = append(events, fmt.Sprintf("%s|%s|%s|%d", event.Source, event.Content, event.Timestamp, event.EventIndex))
+			}
+			toolUses = append(toolUses, fmt.Sprintf("%s|%s|%s|%s|%s|%v", tc.ToolUseID, tc.ToolName, tc.StartedAt, tc.InputJSON, tc.ResultContent, events))
 		}
 		out = append(out, splitMessageSnapshot{
 			Ordinal:          m.Ordinal,
+			ModelSource:      m.ModelSource,
+			Model:            m.Model,
 			Role:             m.Role,
 			Content:          m.Content,
 			SourceUUID:       m.SourceUUID,
@@ -366,7 +376,7 @@ func testClaudeSplitMatchesFullParse(
 		prepare(incrementalEnv)
 	}
 	appendClaudeSplitLines(t, path, strings.TrimSuffix(rest, "\n"))
-	incrementalEnv.engine.SyncPaths([]string{path})
+	require.NoError(t, incrementalEnv.engine.SyncPathsContext(t.Context(), []string{path}))
 
 	// Baseline: one full parse of the finished transcript.
 	fullPath := filepath.Join(fullDir, proj, file)
@@ -393,30 +403,38 @@ func testClaudeSplitMatchesFullParse(
 // whole transcript to finish it.
 func TestClaudeIncrementalSplitReparsesOnlyTheOpenRun(t *testing.T) {
 	t.Parallel()
-	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
-	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
+	for _, tc := range []struct{ shape, content string }{
+		{"cumulative_text", "Hello world"},
+		{"cumulative_growing_tool", "Working\n[Task: inspect schema (Explore)]"},
+	} {
+		t.Run(tc.shape, func(t *testing.T) {
+			t.Parallel()
+			counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+			env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
-	shape := claudeSplitShapes["cumulative_text"]
-	path := filepath.Join(dir, "proj", "split.jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(
-		path,
-		[]byte(strings.Join(shape.lines[:shape.splitAfter], "\n")+"\n"),
-		0o644,
-	))
+			shape := claudeSplitShapes[tc.shape]
+			path := filepath.Join(dir, "proj", "split.jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			require.NoError(t, os.WriteFile(
+				path,
+				[]byte(strings.Join(shape.lines[:shape.splitAfter], "\n")+"\n"),
+				0o644,
+			))
 
-	env.engine.SyncAll(t.Context(), nil)
-	require.Equal(t, int64(1), counter.full.Load(), "initial sync full-parses once")
+			env.engine.SyncAll(t.Context(), nil)
+			require.Equal(t, int64(1), counter.full.Load(), "initial sync full-parses once")
 
-	counter.full.Store(0)
-	appendClaudeSplitLines(t, path, shape.lines[shape.splitAfter:]...)
-	env.engine.SyncPaths([]string{path})
+			counter.full.Store(0)
+			appendClaudeSplitLines(t, path, shape.lines[shape.splitAfter:]...)
+			env.engine.SyncPaths([]string{path})
 
-	assert.Zero(t, counter.full.Load(),
-		"finishing one response must not re-parse the whole transcript")
-	msgs := fetchMessages(t, env.db, "split")
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "Hello world", msgs[1].Content)
+			assert.Zero(t, counter.full.Load(),
+				"finishing one response must not re-parse the whole transcript")
+			msgs := fetchMessages(t, env.db, "split")
+			require.Len(t, msgs, 2)
+			assert.Equal(t, tc.content, msgs[1].Content)
+		})
+	}
 }
 
 // TestClaudeIncrementalSplitStaysOnRunInDAGSession covers a transcript
@@ -628,4 +646,92 @@ func TestClaudeIncrementalSplitBeyondWindowFallsBack(t *testing.T) {
 	msgs := fetchMessages(t, env.db, "split-large")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, large+" done", msgs[1].Content)
+}
+
+func TestModelSourceClaudeEverySplit(t *testing.T) {
+	lines := []string{
+		`{"type":"user","uuid":"u","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u","timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":"model-a","content":[{"type":"text","text":"first"}]}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"a1","timestamp":"2026-01-01T00:00:02Z","message":{"id":"reply","model":"model-b","content":[{"type":"text","text":"second"}]}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a2","timestamp":"2026-01-01T00:00:03Z","message":{"role":"user","content":"next"}}`,
+		`{"type":"assistant","uuid":"a3","parentUuid":"u2","timestamp":"2026-01-01T00:00:04Z","message":{"id":"reply2","model":"model-b","content":[{"type":"text","text":"answer"}]}}`,
+	}
+	for split := 1; split < len(lines); split++ {
+		t.Run(strconv.Itoa(split), func(t *testing.T) {
+			env, _ := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, split)
+			msgs := fetchMessages(t, env.db, "split")
+			require.Len(t, msgs, 4)
+			assert.Equal(t, "inherited", msgs[1].ModelSource)
+			assert.Equal(t, "entry", msgs[3].ModelSource)
+		})
+	}
+}
+
+func TestModelSourceClaudeEmptyTailEverySplit(t *testing.T) {
+	lines := []string{
+		`{"type":"user","uuid":"u","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"hello"}}`,
+	}
+	for i, model := range []string{"model-a", "model-a", ""} {
+		parent := "u"
+		if i > 0 {
+			parent = fmt.Sprintf("a%d", i-1)
+		}
+		lines = append(lines, fmt.Sprintf(`{"type":"assistant","uuid":"a%d","parentUuid":%q,"timestamp":"2026-01-01T00:00:01Z","message":{"id":"reply","model":%q,"content":[{"type":"text","text":"%s"}]}}`, i, parent, model, strings.Repeat("chunk ", i+1)))
+	}
+	for split := 1; split < len(lines); split++ {
+		t.Run(strconv.Itoa(split), func(t *testing.T) {
+			env, _ := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, split)
+			msgs := fetchMessages(t, env.db, "split")
+			require.Len(t, msgs, 2)
+			assert.Empty(t, msgs[1].Model)
+			assert.Empty(t, msgs[1].ModelSource)
+		})
+	}
+}
+
+func TestClaudeIntervalReusedIDAppend(t *testing.T) {
+	t.Parallel()
+	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
+	path := filepath.Join(dir, "proj", "interval.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	lines := claudeParallelToolShape.lines
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:3], "\n")+"\n"), 0o644))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	second := strings.ReplaceAll(lines[4], `"t2"`, `"t1"`)
+	second = strings.ReplaceAll(second, `"r1"`, `"a1"`)
+	second = strings.ReplaceAll(second, `"id":"m"`, `"id":"m2"`)
+	result := strings.ReplaceAll(lines[5], `"t2"`, `"t1"`)
+	appendClaudeSplitLines(t, path, second, result)
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	msgs := fetchMessages(t, env.db, "interval")
+	var calls []db.ToolCall
+	for _, m := range msgs {
+		calls = append(calls, m.ToolCalls...)
+	}
+	require.Len(t, calls, 2)
+	counter.full.Store(0)
+	appendClaudeSplitLines(t, path, `{"type":"progress","timestamp":"2024-01-01T10:00:05Z","parentToolUseID":"t1","data":{"type":"agent_progress","agentId":"child"}}`)
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	assert.Equal(t, int64(1), counter.full.Load(), "progress with a reused call ID requires a replacing full parse")
+}
+
+func TestClaudeSplitSuffixReusedIDFallsBack(t *testing.T) {
+	lines := append([]string(nil), claudeParallelToolShape.lines[:4]...)
+	second := strings.ReplaceAll(claudeParallelToolShape.lines[4], `"t2"`, `"t1"`)
+	second = strings.ReplaceAll(second, `"r1"`, `"a1"`)
+	second = strings.ReplaceAll(second, `"id":"m"`, `"id":"m2"`)
+	lines = append(lines, second, strings.ReplaceAll(second, `"uuid":"a2"`, `"uuid":"a3"`))
+	env, path := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, 5)
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+}
+
+func TestClaudeReusedIDLateResultMatchesFullParse(t *testing.T) {
+	t.Parallel()
+	lines := append([]string(nil), claudeParallelToolShape.lines[:4]...)
+	second := strings.ReplaceAll(claudeParallelToolShape.lines[4], `"t2"`, `"t1"`)
+	second = strings.ReplaceAll(second, `"id":"m"`, `"id":"m2"`)
+	lines = append(lines, second, strings.ReplaceAll(claudeParallelToolShape.lines[5], `"t2"`, `"t1"`))
+	env, path := testClaudeSplitMatchesFullParse(t, config.ArchiveContentFull, lines, 5)
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
 }

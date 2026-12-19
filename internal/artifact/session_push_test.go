@@ -648,6 +648,42 @@ func TestSessionPushRejectMalformed(t *testing.T) {
 		_, _, err = DecodeSessionPush(data)
 		require.ErrorContains(t, err, "invalid tool call coordinate")
 	})
+	for _, tc := range []struct {
+		name, started, want string
+		version             int
+	}{
+		{"malformed start", "invalid", "invalid call started_at", 8},
+		{"legacy start", "2026-01-01T00:00:00Z", "interval call requires segment v8", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := adversarialSessionPushPacket(t, db.Session{ID: "selected", Agent: "claude", Machine: "source", MessageCount: 1}, []db.Message{{Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultEvents: []db.ToolResultEvent{{EventIndex: 0, Content: "first"}, {EventIndex: 1, Content: "second"}}}}}})
+			_, _, err := DecodeSessionPush(data)
+			require.NoError(t, err, "the unmodified graph must be valid")
+			var envelope SessionPushEnvelope
+			require.NoError(t, json.Unmarshal(data, &envelope))
+			var segments []sessionPushSegment
+			require.NoError(t, json.Unmarshal(envelope.Segments, &segments))
+			var record segmentMessage
+			require.NoError(t, json.Unmarshal([]byte(segments[0].NDJSON), &record))
+			record.ToolCalls[0].StartedAt = tc.started
+			record.Version = tc.version
+			body, err := canonicalJSON(record)
+			require.NoError(t, err)
+			segments[0].NDJSON, segments[0].SHA256 = string(body), hashHex(body)
+			var m manifest
+			require.NoError(t, json.Unmarshal(envelope.Manifest, &m))
+			m.Segments[0] = segments[0].SHA256
+			envelope.Manifest, err = json.Marshal(m)
+			require.NoError(t, err)
+			envelope.Segments, err = json.Marshal(segments)
+			require.NoError(t, err)
+			data, err = json.Marshal(envelope)
+			require.NoError(t, err)
+			_, write, err := DecodeSessionPush(data)
+			require.ErrorContains(t, err, tc.want)
+			require.Empty(t, write)
+		})
+	}
 }
 
 func TestSessionPushRejectsUnresolvedAssetReference(t *testing.T) {
@@ -1135,4 +1171,58 @@ func TestValidateSegmentToolCallIndexes(t *testing.T) {
 		{ToolName: "Read", CallIndex: 0},
 		{ToolName: "Edit", CallIndex: 0},
 	}, false))
+}
+
+func TestSessionPushModelSourceReceipt(t *testing.T) {
+	message := db.Message{Ordinal: 0, Role: "assistant", Content: "answer", Model: "model-a"}
+	encode := func() db.SessionPushReceipt {
+		packet, err := encodeSessionPushData(t.Context(), "source", db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, db.ArtifactExportData{Messages: []db.Message{message}})
+		require.NoError(t, err)
+		receipt, _, err := DecodeSessionPush(packet)
+		require.NoError(t, err)
+		return receipt
+	}
+	before := encode()
+	message.ModelSource = "entry"
+	after := encode()
+	assert.NotEqual(t, before.PayloadHash, after.PayloadHash)
+	message.ModelSource = ""
+	assert.Equal(t, before.PayloadHash, encode().PayloadHash)
+}
+
+func TestSessionPushModelSourceReparse(t *testing.T) {
+	d := testDB(t)
+	write := db.SessionBatchWrite{Session: db.Session{ID: "sample", Agent: "claude", Machine: "source", MessageCount: 1}, Messages: []db.Message{{SessionID: "sample", Ordinal: 0, Role: "assistant", Content: "answer", Model: "model-a"}}, ReplaceMessages: true}
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	first, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	require.NoError(t, err)
+	before, _, err := DecodeSessionPush(first)
+	require.NoError(t, err)
+	write.Messages[0].ModelSource = "entry"
+	_, err = d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
+	require.NoError(t, err)
+	second, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	require.NoError(t, err)
+	after, decoded, err := DecodeSessionPush(second)
+	require.NoError(t, err)
+	assert.NotEqual(t, before.PayloadHash, after.PayloadHash)
+	assert.Equal(t, "entry", decoded.Messages[0].ModelSource)
+}
+
+func TestSegmentModelSourceValidation(t *testing.T) {
+	for _, source := range []string{"entry", "turn", "inherited", "unknown"} {
+		t.Run(source, func(t *testing.T) {
+			data, err := json.Marshal(segmentMessage{Version: 7, Role: "assistant", Model: "m", ModelSource: source})
+			require.NoError(t, err)
+			got, err := decodeSegment(data)
+			if source == "unknown" {
+				require.ErrorContains(t, err, "invalid model_source")
+			} else {
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, source, got[0].ModelSource)
+			}
+		})
+	}
 }

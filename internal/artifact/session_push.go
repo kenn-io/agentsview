@@ -54,6 +54,7 @@ type sessionPushSegment struct {
 // These fields define version 1 of the receipt identity independently of
 // artifact versions, segment boundaries, and usage accounting.
 type sessionPushIdentityMessage struct {
+	ModelSource       string `json:"model_source,omitzero"`
 	Ordinal           int    `json:"ordinal"`
 	Role              string `json:"role"`
 	Content           string `json:"content"`
@@ -73,6 +74,7 @@ type sessionPushIdentityMessage struct {
 }
 
 type sessionPushIdentityToolCall struct {
+	StartedAt string `json:"started_at,omitempty"`
 	// CallIndex is omitted when it equals the call's list position so
 	// contiguous transcripts keep the v1 receipt hash unchanged.
 	CallIndex *int                       `json:"call_index,omitzero"`
@@ -98,10 +100,11 @@ func sessionPushIdentity(m segmentMessage) sessionPushIdentityMessage {
 	item := sessionPushIdentityMessage{Ordinal: m.Ordinal, Role: m.Role, Content: m.Content, ThinkingText: m.ThinkingText, Timestamp: m.Timestamp, HasThinking: m.HasThinking, HasToolUse: m.HasToolUse, IsSystem: m.IsSystem, IsSidechain: m.IsSidechain, SourceSubtype: m.SourceSubtype, PromptSource: m.PromptSource, IsCompactBoundary: m.IsCompactBoundary}
 	message := m.dbMessage()
 	item.Dialogue = message.DialogueText
+	item.ModelSource = message.ModelSource
 	// The offload projection requires a nonempty path; this variant writes no files.
 	projected, _ := db.ProjectToolResultImagesWithoutWriting([]db.Message{message}, config.ToolResultImagesOffload, ".")
 	for i, call := range m.ToolCalls {
-		tool := sessionPushIdentityToolCall{Name: call.ToolName, ID: call.ToolUseID, Input: call.InputJSON, Result: projected[0].ToolCalls[i].ResultContent, Subagent: call.SubagentSessionID}
+		tool := sessionPushIdentityToolCall{StartedAt: call.StartedAt, Name: call.ToolName, ID: call.ToolUseID, Input: call.InputJSON, Result: projected[0].ToolCalls[i].ResultContent, Subagent: call.SubagentSessionID}
 		if call.CallIndex != i {
 			tool.CallIndex = new(call.CallIndex)
 		}
@@ -281,6 +284,12 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 		for _, record := range preflight.records {
 			var message segmentMessage
 			if err := json.Unmarshal(record, &message, json.RejectUnknownMembers(true)); err != nil {
+				return zero, noWrite, err
+			}
+			if err := validateSegmentToolCallTimes(message); err != nil {
+				return zero, noWrite, err
+			}
+			if err := validateSegmentModelSource(message); err != nil {
 				return zero, noWrite, err
 			}
 			if message.Ordinal < 0 {

@@ -167,6 +167,25 @@ a prompt. Only the Activity chart skips marked messages; transcripts, search,
 and session counts keep them. Commands and skills an agent sends through T3 Code
 carry no header and count as typed.
 
+## Message model provenance
+
+`messages.model_source` distinguishes a model recorded on an assistant entry
+(`entry`) from a Codex context read after that task's start with a matching
+nonempty `turn_id` (`turn`) and a carried or later-filled value (`inherited`).
+An empty source means unknown.
+The recorded Claude, Pi/OMP and OpenCode fixtures and pinned producer sources
+in their sections below establish `message.model`, Pi usage-entry `model`, and
+OpenCode message model fields as entry evidence. Claude chunks qualify only
+when every chunk records the same nonempty model. Codex rollout fixtures
+(including `data-version-corpus/codex/2026/11/16`) establish task/context order;
+a context before any task start, with a missing ID, or with an ID different
+from the active task is inherited: turn ownership is unavailable. The recorded Codex
+`turn_context` fixtures carry IDs; they do not establish an older ID-less format. Codex Cloud thread metadata and Pi's previous model or `model_change` are inherited.
+Other providers remain unknown. Data version 235 reparses these parser families;
+retained rows without a reparse keep an empty source. Completion that fills or
+conflicts with an assistant model records `inherited` while retaining the
+existing model-selection rule. User and flush-time orphan rows have no source.
+
 ## Claude Code (`claude`)
 
 - **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code

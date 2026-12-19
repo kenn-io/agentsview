@@ -103,7 +103,7 @@ func ConvertMessagesContext(
 			Timestamp:    timeutil.Format(message.Timestamp),
 			HasThinking:  message.HasThinking, HasToolUse: message.HasToolUse,
 			ContentLength: message.ContentLength, IsSystem: message.IsSystem,
-			Model: message.Model, ReasoningEffort: message.ReasoningEffort,
+			Model: message.Model, ReasoningEffort: message.ReasoningEffort, ModelSource: message.ModelSource,
 			ProviderID: message.ProviderID, TokenUsage: message.TokenUsage,
 			ContextTokens: message.ContextTokens, OutputTokens: message.OutputTokens,
 			HasContextTokens: hasContext, HasOutputTokens: hasOutput,
@@ -255,6 +255,7 @@ func ConvertToolCallsContext(
 			Category: call.Category, ToolUseID: call.ToolUseID,
 			InputJSON: call.InputJSON, Rendering: call.Rendering,
 			FilePath: filePath, CallIndex: i, SkillName: call.SkillName,
+			StartedAt:         timeutil.Format(call.StartedAt),
 			SubagentSessionID: call.SubagentSessionID,
 			ResultEvents:      resultEvents,
 		}

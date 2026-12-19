@@ -705,7 +705,7 @@ func loadRawParitySnapshot(ctx context.Context, tx *sql.Tx, id string) (rawParit
 			if err := rows.Scan(
 				&m.SessionID, &m.Ordinal, &m.Role, &m.Content, &m.ThinkingText, &ts,
 				&m.HasThinking, &m.HasToolUse, &m.ContentLength, &m.IsSystem, &m.Model,
-				&m.ReasoningEffort, &usage, &m.ContextTokens, &m.OutputTokens, &m.ProviderID,
+				&m.ReasoningEffort, &m.ModelSource, &usage, &m.ContextTokens, &m.OutputTokens, &m.ProviderID,
 				&m.HasContextTokens, &m.HasOutputTokens, &m.ClaudeMessageID, &m.ClaudeRequestID,
 				&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
 				&m.SourceParentUUID, &m.IsSidechain, &m.IsCompactBoundary,
@@ -861,7 +861,7 @@ func loadRawParityTools(ctx context.Context, tx *sql.Tx, id string, snap *rawPar
 			COALESCE(tool_use_id, ''), COALESCE(input_json, ''), COALESCE(skill_name, ''),
 			COALESCE(file_path, ''), COALESCE(result_content_length, 0),
 			COALESCE(result_content, ''), COALESCE(subagent_session_id, ''),
-			observed_outcome, observed_repeat, sequence_ending
+			observed_outcome, observed_repeat, sequence_ending, COALESCE(started_at, '')
 		FROM tool_calls WHERE session_id = $1 ORDER BY message_ordinal, call_index`,
 		id,
 		func(rows *sql.Rows) error {
@@ -872,7 +872,7 @@ func loadRawParityTools(ctx context.Context, tx *sql.Tx, id string, snap *rawPar
 				&c.ToolUseID, &c.InputJSON, &c.SkillName,
 				&c.FilePath, &c.ResultContentLength,
 				&c.ResultContent, &c.SubagentSessionID,
-				&c.ObservedOutcome, &c.ObservedRepeat, &c.SequenceEnding,
+				&c.ObservedOutcome, &c.ObservedRepeat, &c.SequenceEnding, &c.StartedAt,
 			); err != nil {
 				return err
 			}

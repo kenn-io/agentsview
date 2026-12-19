@@ -1669,8 +1669,10 @@ archives skip derived PR-link backfill.
 
 ### Transcript usage identity
 
-Token usage, Claude message/request identities, and source UUID participate in
-transcript revision equality. Finalizing a streamed message can therefore bump
+Data version 235 records per-message model provenance with a scoped reparse.
+
+Token usage, model source, Claude message/request identities, and source UUID
+participate in transcript revision equality. Finalizing a streamed message can therefore bump
 `transcript_revision` and `local_modified_at`, invalidate secret-scan freshness,
 mark the session updated for read-progress/UI purposes, and enqueue the normal
 artifact, recall, and PostgreSQL refreshes. Full resync reconciliation must
@@ -2091,3 +2093,21 @@ advances the session's `sync_marker`, so the next incremental push sends it
 without changing the transcript revision. Global keyword search and substring
 and regex `messages` and `tool_result` searches match this text in every backend,
 anchored to the prompt or the message holding the tool call.
+
+### Tool call intervals
+
+`tool_calls.started_at` retains the call's own transcript timestamp for Claude,
+Pi-family, and Codex function and custom-tool calls other than `apply_patch`;
+image generation, Codex cloud, other and legacy calls keep NULL. Result events
+retain the first result observation from
+`tool_result`, `function_call_output`, or `custom_tool_call_output`, which
+can precede command completion for background calls. Terminal ends come with
+the next change. A later lookup will require fractional timestamps in
+chronological order and resolved pairing; this change stores evidence without
+enforcing those interval eligibility rules.
+A call whose ID occurs more than once among its session's calls is treated as
+having unresolved pairing by the later lookup; incremental Claude appends that
+reuse a stored call ID fall back to a replacing full parse to preserve occurrence
+pairing.
+A timestamp with a zero fraction is stored without the fraction, so the later
+lookup treats such a stamp as whole-second and fails closed.

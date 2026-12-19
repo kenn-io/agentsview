@@ -810,11 +810,17 @@ func exportMessageSegmentsToStore(
 			)
 		}
 		versionOffsets = append(versionOffsets, segmentBytes+int64(len(data)-len("}\n")-1))
+		if message.ModelSource != "" {
+			segmentVersion = max(segmentVersion, messageSegmentModelSourceVersion)
+		}
 		if message.DialogueText != nil {
 			segmentVersion = max(segmentVersion, messageSegmentDialogueVersion)
 		}
 		if messageHasRepositoryTouch(message) {
-			segmentVersion = messageSegmentFormatVersion
+			segmentVersion = max(segmentVersion, messageSegmentRepositoryVersion)
+		}
+		if messageHasIntervalCall(message) {
+			segmentVersion = max(segmentVersion, messageSegmentFormatVersion)
 		}
 		if _, err := io.MultiWriter(spool, hasher).Write(data); err != nil {
 			return nil, fmt.Errorf("writing artifact segment spool: %w", err)

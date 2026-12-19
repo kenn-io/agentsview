@@ -1760,7 +1760,10 @@ func (s *Server) humaUploadSession(
 	}
 	writes := make([]db.SessionBatchWrite, len(results))
 	for i, pr := range results {
-		writes[i] = sessionBatchWriteFromParsed(pr.Session, pr.Messages)
+		writes[i], err = sessionBatchWriteFromParsed(pr.Session, pr.Messages)
+		if err != nil {
+			return nil, apiError(http.StatusBadRequest, err.Error())
+		}
 		writes[i].RejectMessageCountDecrease = !in.AllowShorter
 	}
 	var commitErr error

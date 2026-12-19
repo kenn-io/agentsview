@@ -48,7 +48,7 @@ const (
 	selectMessageMetadataCols = `COALESCE(timestamp, '') AS timestamp,
 		has_thinking, has_tool_use, content_length,
 		is_system,
-		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
+		model, reasoning_effort, model_source, token_usage, context_tokens, output_tokens, provider_id,
 		has_context_tokens, has_output_tokens,
 		claude_message_id, claude_request_id,
 		source_type, source_subtype, prompt_source, source_uuid,
@@ -58,7 +58,7 @@ const (
 		thinking_text, dialogue_text, dialogue_is_content,
 		timestamp, has_thinking, has_tool_use, content_length,
 		is_system,
-		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
+		model, reasoning_effort, model_source, token_usage, context_tokens, output_tokens, provider_id,
 		has_context_tokens, has_output_tokens,
 		claude_message_id, claude_request_id,
 		source_type, source_subtype, prompt_source, source_uuid,
@@ -77,8 +77,9 @@ const (
 	// Keep multi-row INSERT statements below SQLite's historic
 	// 999-variable limit so binaries built against older SQLite
 	// versions still work.
-	messageInsertRowsPerStmt         = 31  // 32 params per row
-	toolCallInsertRowsPerStmt        = 62  // 16 params per row
+	messageInsertParamsPerRow        = 33
+	messageInsertRowsPerStmt         = 999 / messageInsertParamsPerRow
+	toolCallInsertRowsPerStmt        = 55  // 18 params per row
 	toolResultEventInsertRowsPerStmt = 70  // 14 params per row
 	toolCallAgentStateRowsPerStmt    = 142 // 7 params per row
 )
@@ -86,6 +87,7 @@ const (
 // ToolCall represents a single tool invocation stored in
 // the tool_calls table.
 type ToolCall struct {
+	StartedAt           string `json:"-"`
 	usageTouchCandidate bool
 	usageRebuildTouch   bool
 	usageTouchReadOnly  bool
@@ -578,6 +580,7 @@ type Message struct {
 	ContentLength     int            `json:"content_length"`
 	Model             string         `json:"model"`
 	ReasoningEffort   string         `json:"reasoning_effort,omitempty"`
+	ModelSource       string         `json:"-"`
 	ProviderID        string         `json:"provider_id,omitempty"`
 	TokenUsage        jsontext.Value `json:"token_usage,omitempty"`
 	ContextTokens     int            `json:"context_tokens"`
@@ -1398,7 +1401,7 @@ func insertMessagesTx(
 	for start := 0; start < len(msgs); start += messageInsertRowsPerStmt {
 		end := min(start+messageInsertRowsPerStmt, len(msgs))
 		batch := msgs[start:end]
-		args := make([]any, 0, len(batch)*32)
+		args := make([]any, 0, len(batch)*messageInsertParamsPerRow)
 		for i, m := range batch {
 			id := nextID + int64(start+i)
 			ids[start+i] = id
@@ -1408,7 +1411,7 @@ func insertMessagesTx(
 		query := fmt.Sprintf(
 			"INSERT INTO messages (id, %s) VALUES %s",
 			insertMessageCols,
-			multiRowPlaceholders(len(batch), 32),
+			multiRowPlaceholders(len(batch), messageInsertParamsPerRow),
 		)
 		if _, err := tx.Exec(query, args...); err != nil {
 			first := batch[0].Ordinal
@@ -1458,7 +1461,7 @@ func insertToolCallsChunkTx(
 	if len(calls) == 0 {
 		return nil
 	}
-	args := make([]any, 0, len(calls)*16)
+	args := make([]any, 0, len(calls)*17)
 	for _, tc := range calls {
 		touches, err := encodeRepositoryTouches(tc)
 		if err != nil {
@@ -1475,7 +1478,7 @@ func insertToolCallsChunkTx(
 			nilIfEmpty(tc.SubagentSessionID),
 			nilIfEmpty(tc.FilePath),
 			tc.CallIndex, tc.ObservedOutcome, tc.ObservedRepeat, tc.SequenceEnding,
-			touches,
+			touches, nilIfEmpty(tc.StartedAt),
 		)
 	}
 	query := `
@@ -1484,8 +1487,8 @@ func insertToolCallsChunkTx(
 			 tool_use_id, input_json, skill_name,
 			 result_content_length, result_content, subagent_session_id,
 			 file_path, call_index, observed_outcome, observed_repeat, sequence_ending,
-			 repository_touches)
-		VALUES ` + multiRowPlaceholders(len(calls), 16)
+			 repository_touches, started_at)
+		VALUES ` + multiRowPlaceholders(len(calls), 17)
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf(
 			"inserting tool_calls batch (%d rows): %w",
@@ -3462,7 +3465,7 @@ func attachToolCallsBatch(
 		SELECT message_id, session_id, tool_name, category,
 			tool_use_id, input_json, skill_name,
 			result_content_length, %s, subagent_session_id,
-			file_path, call_index, observed_outcome, observed_repeat, sequence_ending
+			file_path, call_index, observed_outcome, observed_repeat, sequence_ending, COALESCE(started_at, '')
 		FROM tool_calls
 		WHERE message_id IN (%s)
 		ORDER BY message_id, call_index`,
@@ -3486,7 +3489,7 @@ func attachToolCallsBatch(
 			&tc.ToolName, &tc.Category,
 			&toolUseID, &inputJSON, &skillName,
 			&resultLen, &resultContent, &subagentSessionID,
-			&filePath, &callIndex, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding,
+			&filePath, &callIndex, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding, &tc.StartedAt,
 		); err != nil {
 			return fmt.Errorf("scanning tool_call: %w", err)
 		}
@@ -3639,7 +3642,7 @@ func scanMessages(rows MessageRows) ([]Message, error) {
 			&m.Content, &m.ThinkingText, &m.DialogueText, &dialogueIsContent, &m.Timestamp,
 			&m.HasThinking, &m.HasToolUse, &m.ContentLength,
 			&m.IsSystem,
-			&m.Model, &m.ReasoningEffort, &tokenUsage,
+			&m.Model, &m.ReasoningEffort, &m.ModelSource, &tokenUsage,
 			&m.ContextTokens, &m.OutputTokens,
 			&m.ProviderID,
 			&m.HasContextTokens, &m.HasOutputTokens,
@@ -3750,7 +3753,7 @@ func SanitizeUTF8(s string) string {
 // metadata-only changes invalidate the fast path.
 func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (string, error) {
 	rows, err := db.getReader().Query(ctx,
-		`SELECT ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
+		`SELECT ordinal, model, reasoning_effort, model_source, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
 			source_type, source_subtype, prompt_source, source_uuid,
@@ -3769,7 +3772,7 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 	for rows.Next() {
 		var r tokenFingerprintRow
 		if err := rows.Scan(
-			&r.ordinal, &r.model, &r.reasoningEffort, &r.providerID, &r.tokenUsage, &r.contextTokens,
+			&r.ordinal, &r.model, &r.reasoningEffort, &r.modelSource, &r.providerID, &r.tokenUsage, &r.contextTokens,
 			&r.outputTokens, &r.hasContextTokens, &r.hasOutputTokens,
 			&r.claudeMessageID, &r.claudeRequestID,
 			&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.sourceUUID,
@@ -3907,7 +3910,7 @@ func (db *DB) MessageFlagsFingerprint(ctx context.Context, sessionID string) (st
 // ToolCallParseDiffFingerprint returns an exact ordered fingerprint of a
 // session's parser-owned tool_call columns: tool_name, category,
 // tool_use_id, a SHA-256 over input_json, skill_name,
-// subagent_session_id, result_content_length, and file_path. The
+// subagent_session_id, result_content_length, file_path, and started_at. The
 // database-assigned id/message_id/session_id columns are excluded, and
 // result_content (the possibly blocked body) is represented only by its
 // length, mirroring the sizes-not-bodies rule the message content
@@ -3925,7 +3928,7 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 	rows, err := db.getReader().Query(ctx,
 		`SELECT m.ordinal, tc.tool_name, tc.category, tc.tool_use_id,
 			tc.input_json, tc.skill_name, tc.subagent_session_id,
-			tc.result_content_length, COALESCE(tc.file_path, '')
+			tc.result_content_length, COALESCE(tc.file_path, ''), COALESCE(tc.started_at, '')
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ?
@@ -3941,12 +3944,12 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 	for rows.Next() {
 		var ordinal int
 		var resultLen sql.NullInt64
-		var toolName, category, filePath string
+		var toolName, category, filePath, startedAt string
 		var toolUseID, inputJSON, skillName, subagentSessionID sql.NullString
 		if err := rows.Scan(
 			&ordinal, &toolName, &category, &toolUseID,
 			&inputJSON, &skillName, &subagentSessionID, &resultLen,
-			&filePath,
+			&filePath, &startedAt,
 		); err != nil {
 			return "", err
 		}
@@ -3956,9 +3959,10 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 		skill := SanitizeUTF8(skillName.String)
 		sub := SanitizeUTF8(subagentSessionID.String)
 		fp := SanitizeUTF8(filePath)
+		start := SanitizeUTF8(startedAt)
 		sum := sha256.Sum256([]byte(SanitizeUTF8(inputJSON.String)))
 		fmt.Fprintf(&b,
-			"%d|%d:%s|%d:%s|%d:%s|%x|%d:%s|%d:%s|%d|%d:%s;",
+			"%d|%d:%s|%d:%s|%d:%s|%x|%d:%s|%d:%s|%d|%d:%s|%d:%s;",
 			ordinal,
 			len(toolName), toolName,
 			len(category), category,
@@ -3968,6 +3972,7 @@ func (db *DB) ToolCallParseDiffFingerprint(ctx context.Context, sessionID string
 			len(sub), sub,
 			int(resultLen.Int64),
 			len(fp), fp,
+			len(start), start,
 		)
 	}
 	return b.String(), rows.Err()
@@ -4434,7 +4439,7 @@ func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, s
 			COALESCE(tc.subagent_session_id, ''),
 			COALESCE(tc.result_content_length, 0),
 			COALESCE(tc.result_content, ''),
-			COALESCE(tc.file_path, ''), COALESCE(tc.observed_outcome, ''), COALESCE(tc.observed_repeat, ''), COALESCE(tc.sequence_ending, '')
+			COALESCE(tc.file_path, ''), COALESCE(tc.observed_outcome, ''), COALESCE(tc.observed_repeat, ''), COALESCE(tc.sequence_ending, ''), COALESCE(tc.started_at, '')
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ?
@@ -4455,7 +4460,7 @@ func toolCallFingerprintWithQuerier(ctx context.Context, q messageRowsQuerier, s
 			&r.MessageOrdinal, &callIndex, &r.ToolName, &r.Category,
 			&r.ToolUseID, &r.InputValue, &r.SkillName,
 			&r.SubagentSessionID, &r.ResultContentLength,
-			&r.ResultValue, &r.FilePathValue, &r.ObservedOutcome, &r.ObservedRepeat, &r.SequenceEnding,
+			&r.ResultValue, &r.FilePathValue, &r.ObservedOutcome, &r.ObservedRepeat, &r.SequenceEnding, &r.StartedAt,
 		); err != nil {
 			return "", err
 		}
@@ -4527,7 +4532,7 @@ func (db *DB) GetMessageByOrdinal(ctx context.Context,
 		&m.Content, &m.ThinkingText, &m.DialogueText, &dialogueIsContent, &m.Timestamp,
 		&m.HasThinking, &m.HasToolUse, &m.ContentLength,
 		&m.IsSystem,
-		&m.Model, &m.ReasoningEffort, &tokenUsage,
+		&m.Model, &m.ReasoningEffort, &m.ModelSource, &tokenUsage,
 		&m.ContextTokens, &m.OutputTokens,
 		&m.ProviderID,
 		&m.HasContextTokens, &m.HasOutputTokens,
@@ -4567,6 +4572,7 @@ func resolveToolCalls(
 			calls = append(calls, ToolCall{
 				MessageID: ids[i],
 				SessionID: m.SessionID,
+				StartedAt: tc.StartedAt,
 				ToolName:  tc.ToolName,
 				Category:  tc.Category,
 				ToolUseID: tc.ToolUseID,
@@ -4673,4 +4679,31 @@ func DecodeStoredTokenUsage(raw string) jsontext.Value {
 		return nil
 	}
 	return v
+}
+
+// ToolUseIDCounts counts calls in the retained prefix, excluding a replaced tail.
+func (db *DB) ToolUseIDCounts(ctx context.Context, sessionID string, ids []string, beforeOrdinal int) (map[string]int, error) {
+	counts := make(map[string]int, len(ids))
+	if len(ids) == 0 {
+		return counts, nil
+	}
+	err := queryChunked(ids, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
+		args = append([]any{sessionID, beforeOrdinal}, args...)
+		rows, err := db.getReader().QueryContext(ctx, `SELECT tc.tool_use_id, count(*) FROM tool_calls tc JOIN messages m ON m.id=tc.message_id WHERE tc.session_id=? AND m.ordinal < ? AND tc.tool_use_id IN `+placeholders+` GROUP BY tc.tool_use_id`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var count int
+			if err := rows.Scan(&id, &count); err != nil {
+				return err
+			}
+			counts[id] = count
+		}
+		return rows.Err()
+	})
+	return counts, err
 }

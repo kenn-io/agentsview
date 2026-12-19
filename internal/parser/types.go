@@ -1792,6 +1792,7 @@ type ParsedSession struct {
 // ParsedToolCall holds a single tool invocation extracted from
 // a message.
 type ParsedToolCall struct {
+	StartedAt         time.Time
 	ToolUseID         string // tool_use block id from session data
 	ToolName          string // raw name from session data
 	Category          string // normalized: Read, Edit, Write, Bash, etc.
@@ -1887,6 +1888,13 @@ type ParsedToolResultEvent struct {
 	Timestamp         time.Time
 }
 
+// Model sources distinguish directly recorded values from carried model context.
+const (
+	ModelSourceEntry     = "entry"
+	ModelSourceTurn      = "turn"
+	ModelSourceInherited = "inherited"
+)
+
 // ParsedMessage holds a single extracted message.
 //
 // Usage contract: a native record that carries token usage always yields a
@@ -1920,6 +1928,7 @@ type ParsedMessage struct {
 
 	Model           string
 	ReasoningEffort string
+	ModelSource     string
 	// ProviderID carries the billing identity for this response, including Codex
 	// service tiers, Posit Assistant's "positai" service, or BYO "anthropic".
 	ProviderID       string

@@ -811,9 +811,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Re-parse Pi-family sources whose transcripts hold a usage entry in place;
 // source and session identities are unchanged.)
 // (231: separate Copilot CLI subagent transcripts and usage.)
+// (234: prevent older builds from modifying prompt-image text.)
+// (235: record per-message model provenance.)
+// (236: retain tool call timestamps and unresolved pairing.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 234
+	dataVersion                         = 236
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -3089,6 +3092,7 @@ func legacySchemaColumnMigrations() []schemaColumnMigration {
 
 func schemaColumnMigrations() []schemaColumnMigration {
 	return []schemaColumnMigration{
+		{"tool_calls", "started_at", "ALTER TABLE tool_calls ADD COLUMN started_at TEXT"},
 		{"image_text_occurrences", "message_id", "ALTER TABLE image_text_occurrences ADD COLUMN message_id INTEGER"},
 		{"commit_trailers", "origin", "ALTER TABLE commit_trailers ADD COLUMN origin TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
@@ -3212,6 +3216,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"messages", "model",
 			"ALTER TABLE messages ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"messages", "model_source",
+			"ALTER TABLE messages ADD COLUMN model_source TEXT NOT NULL DEFAULT ''",
 		},
 		{
 			"messages", "reasoning_effort",

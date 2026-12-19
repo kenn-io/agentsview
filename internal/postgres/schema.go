@@ -242,6 +242,7 @@ CREATE TABLE IF NOT EXISTS messages (
     is_system      BOOLEAN NOT NULL DEFAULT FALSE,
     model          TEXT NOT NULL DEFAULT '',
     reasoning_effort TEXT NOT NULL DEFAULT '',
+    model_source TEXT NOT NULL DEFAULT '',
     token_usage    TEXT NOT NULL DEFAULT '',
     context_tokens INT NOT NULL DEFAULT 0,
     output_tokens  INT NOT NULL DEFAULT 0,
@@ -552,6 +553,7 @@ CREATE INDEX IF NOT EXISTS idx_source_worktree_project_mapping_scopes_scope
     );
 
 CREATE TABLE IF NOT EXISTS tool_calls (
+    started_at TEXT,
     observed_outcome TEXT,
     observed_repeat TEXT,
     sequence_ending TEXT,
@@ -2530,7 +2532,7 @@ func CheckSchemaCompat(
 	}
 
 	_, err = db.ExecContext(ctx,
-		`SELECT call_index, file_path, observed_outcome, observed_repeat, sequence_ending FROM tool_calls LIMIT 0`)
+		`SELECT call_index, file_path, observed_outcome, observed_repeat, sequence_ending, started_at FROM tool_calls LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(
 			"tool_calls table missing required columns: %w",
@@ -2541,7 +2543,7 @@ func CheckSchemaCompat(
 	_, err = db.ExecContext(ctx,
 		`SELECT session_id, ordinal, role, content, thinking_text, dialogue_text, dialogue_is_content,
 			timestamp, has_thinking, has_tool_use,
-			content_length, is_system, model, reasoning_effort, token_usage,
+			content_length, is_system, model, reasoning_effort, model_source, token_usage,
 			context_tokens, output_tokens, provider_id,
 			usage_output_tokens, usage_web_search_requests,
 			has_context_tokens, has_output_tokens,

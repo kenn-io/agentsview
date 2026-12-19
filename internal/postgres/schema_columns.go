@@ -7,6 +7,7 @@ func schemaColumnMigrations() []columnMigration {
 		{"commit_links", "origin", `origin TEXT NOT NULL DEFAULT ''`, "adding commit_links.origin"},
 		{"retained_commit_links", "origin", `origin TEXT NOT NULL DEFAULT ''`, "adding retained_commit_links.origin"},
 		{"cursor_usage_events", "agent", `agent TEXT NOT NULL DEFAULT 'cursor'`, "adding cursor_usage_events.agent"},
+		{"tool_calls", "started_at", `started_at TEXT`, "adding tool_calls.started_at"},
 		{"tool_calls", "observed_outcome", `observed_outcome TEXT`, "adding tool_calls.observed_outcome"},
 		{"tool_calls", "observed_repeat", `observed_repeat TEXT`, "adding tool_calls.observed_repeat"},
 		{"tool_calls", "sequence_ending", `sequence_ending TEXT`, "adding tool_calls.sequence_ending"},
@@ -110,6 +111,11 @@ func schemaColumnMigrations() []columnMigration {
 			"messages", "model",
 			`model TEXT NOT NULL DEFAULT ''`,
 			"adding messages.model",
+		},
+		{
+			"messages", "model_source",
+			`model_source TEXT NOT NULL DEFAULT ''`,
+			"adding messages.model_source",
 		},
 		{
 			"messages", "reasoning_effort",

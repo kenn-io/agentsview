@@ -559,35 +559,7 @@ func messageTokenFingerprintTwin(msgs []db.Message) string {
 
 	var b strings.Builder
 	for _, m := range ordered {
-		model := db.SanitizeUTF8(m.Model)
-		reasoningEffort := db.SanitizeUTF8(m.ReasoningEffort)
-		providerID := db.SanitizeUTF8(m.ProviderID)
-		tokenUsage := db.SanitizeUTF8(string(m.TokenUsage))
-		claudeMsgID := db.SanitizeUTF8(m.ClaudeMessageID)
-		claudeReqID := db.SanitizeUTF8(m.ClaudeRequestID)
-		srcType := db.SanitizeUTF8(m.SourceType)
-		srcSubtype := db.SanitizeUTF8(m.SourceSubtype)
-		promptSource := db.SanitizeUTF8(m.PromptSource)
-		srcUUID := db.SanitizeUTF8(m.SourceUUID)
-		srcParentUUID := db.SanitizeUTF8(m.SourceParentUUID)
-		fmt.Fprintf(&b,
-			"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
-				"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
-			m.Ordinal,
-			len(model), model,
-			len(reasoningEffort), reasoningEffort,
-			len(providerID), providerID,
-			len(tokenUsage), tokenUsage,
-			m.ContextTokens, m.OutputTokens,
-			m.HasContextTokens, m.HasOutputTokens,
-			claudeMsgID, claudeReqID,
-			len(srcType), srcType,
-			len(srcSubtype), srcSubtype,
-			len(promptSource), promptSource,
-			len(srcUUID), srcUUID,
-			len(srcParentUUID), srcParentUUID,
-			m.IsSidechain, m.IsCompactBoundary,
-		)
+		db.AppendMessageTokenFingerprint(&b, m)
 	}
 	return b.String()
 }
@@ -681,9 +653,10 @@ func toolCallParseDiffFingerprintTwin(msgs []db.Message) string {
 			skill := db.SanitizeUTF8(tc.SkillName)
 			sub := db.SanitizeUTF8(tc.SubagentSessionID)
 			fp := db.SanitizeUTF8(tc.FilePath)
+			start := db.SanitizeUTF8(tc.StartedAt)
 			sum := sha256.Sum256([]byte(db.SanitizeUTF8(tc.InputJSON)))
 			fmt.Fprintf(&b,
-				"%d|%d:%s|%d:%s|%d:%s|%x|%d:%s|%d:%s|%d|%d:%s;",
+				"%d|%d:%s|%d:%s|%d:%s|%x|%d:%s|%d:%s|%d|%d:%s|%d:%s;",
 				m.Ordinal,
 				len(toolName), toolName,
 				len(category), category,
@@ -693,6 +666,7 @@ func toolCallParseDiffFingerprintTwin(msgs []db.Message) string {
 				len(sub), sub,
 				tc.ResultContentLength,
 				len(fp), fp,
+				len(start), start,
 			)
 		}
 	}
@@ -907,6 +881,8 @@ func messageMetadataDiff(stored, parsed db.Message) string {
 	switch {
 	case db.SanitizeUTF8(stored.Role) != db.SanitizeUTF8(parsed.Role):
 		return fmt.Sprintf("role %q -> %q", stored.Role, parsed.Role)
+	case db.SanitizeUTF8(stored.ModelSource) != db.SanitizeUTF8(parsed.ModelSource):
+		return fmt.Sprintf("model_source %q -> %q", stored.ModelSource, parsed.ModelSource)
 	case db.SanitizeUTF8(stored.ReasoningEffort) !=
 		db.SanitizeUTF8(parsed.ReasoningEffort):
 		return fmt.Sprintf(
@@ -1031,6 +1007,8 @@ func toolCallDiff(stored, parsed db.ToolCall) string {
 		return fmt.Sprintf(
 			"file_path %q -> %q", stored.FilePath, parsed.FilePath,
 		)
+	case db.SanitizeUTF8(stored.StartedAt) != db.SanitizeUTF8(parsed.StartedAt):
+		return fmt.Sprintf("started_at %q -> %q", stored.StartedAt, parsed.StartedAt)
 	default:
 		return ""
 	}

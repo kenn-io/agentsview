@@ -56,12 +56,14 @@ const (
 	// message records. Segment v3 adds the optional provider_id billing
 	// field. Segment v4 adds reasoning_effort, and v5 adds dialogue_text
 	// and ranges that reconstruct it from content. Segment v6 adds per-call
-	// repository identity evidence.
+	// repository identity evidence. Segment v7 adds model_source.
 	// Earlier segments still decode with missing fields empty. Export writes
 	// the lowest version that holds every record in the segment.
 	messageSegmentPreDialogueVersion = 4
 	messageSegmentDialogueVersion    = 5
-	messageSegmentFormatVersion      = 6
+	messageSegmentRepositoryVersion  = 6
+	messageSegmentModelSourceVersion = 7
+	messageSegmentFormatVersion      = 8
 	messageSegmentMinDecodeVersion   = 1
 	metadataEventFormatVersion       = 1
 )
@@ -260,9 +262,13 @@ type segmentMessage struct {
 	SourceParentUUID  string            `json:"source_parent_uuid,omitempty"`
 	IsSidechain       bool              `json:"is_sidechain,omitzero"`
 	IsCompactBoundary bool              `json:"is_compact_boundary,omitzero"`
+
+	// ModelSource requires segment v7.
+	ModelSource string `json:"model_source,omitempty"`
 }
 
 type segmentToolCall struct {
+	StartedAt           string               `json:"started_at,omitempty"`
 	CallIndex           int                  `json:"call_index"`
 	ToolName            string               `json:"tool_name"`
 	Category            string               `json:"category,omitempty"`
@@ -333,11 +339,17 @@ func ValidateRawSource(raw *RawSourceRef) error {
 
 func encodeSegment(msgs []db.Message) ([]byte, error) {
 	version := messageSegmentPreDialogueVersion
+	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return msg.ModelSource != "" }) {
+		version = max(version, messageSegmentModelSourceVersion)
+	}
 	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return msg.DialogueText != nil }) {
-		version = messageSegmentDialogueVersion
+		version = max(version, messageSegmentDialogueVersion)
 	}
 	if slices.ContainsFunc(msgs, messageHasRepositoryTouch) {
-		version = messageSegmentFormatVersion
+		version = max(version, messageSegmentRepositoryVersion)
+	}
+	if slices.ContainsFunc(msgs, messageHasIntervalCall) {
+		version = max(version, messageSegmentFormatVersion)
 	}
 	var buf bytes.Buffer
 	for _, msg := range msgs {
@@ -350,6 +362,10 @@ func encodeSegment(msgs []db.Message) ([]byte, error) {
 		buf.Write(data)
 	}
 	return buf.Bytes(), nil
+}
+
+func messageHasIntervalCall(msg db.Message) bool {
+	return slices.ContainsFunc(msg.ToolCalls, func(call db.ToolCall) bool { return call.StartedAt != "" })
 }
 
 func messageHasRepositoryTouch(msg db.Message) bool {
@@ -398,6 +414,7 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		ContentLength:     msg.ContentLength,
 		Model:             msg.Model,
 		ReasoningEffort:   msg.ReasoningEffort,
+		ModelSource:       msg.ModelSource,
 		ProviderID:        msg.ProviderID,
 		TokenUsage:        msg.TokenUsage,
 		ContextTokens:     msg.ContextTokens,
@@ -430,6 +447,7 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		for i, call := range msg.ToolCalls {
 			record.ToolCalls[i] = segmentToolCall{
 				RepositoryTouches:   call.RepositoryTouches,
+				StartedAt:           call.StartedAt,
 				CallIndex:           max(i, call.CallIndex),
 				ToolName:            call.ToolName,
 				Category:            call.Category,

@@ -58,7 +58,7 @@ func (s *Store) GetMessages(
 
 const pgMessageBaseCols = `session_id, ordinal, role, content, thinking_text,
 	timestamp, has_thinking, has_tool_use,
-	content_length, is_system, model, reasoning_effort, token_usage,
+	content_length, is_system, model, reasoning_effort, model_source, token_usage,
 	context_tokens, output_tokens, provider_id,
 	has_context_tokens, has_output_tokens,
 	claude_message_id, claude_request_id,
@@ -666,7 +666,7 @@ func (s *Store) attachToolCallsBatch(
 			COALESCE(result_content, ''),
 			COALESCE(subagent_session_id, ''),
 			COALESCE(file_path, ''),
-			call_index, observed_outcome, observed_repeat, sequence_ending
+			call_index, observed_outcome, observed_repeat, sequence_ending, COALESCE(started_at, '')
 		FROM tool_calls
 		WHERE session_id = $1
 			AND message_ordinal IN (%s)
@@ -690,7 +690,7 @@ func (s *Store) attachToolCallsBatch(
 			&tc.ToolUseID, &tc.InputJSON, &tc.SkillName,
 			&tc.ResultContentLength, &tc.ResultContent,
 			&tc.SubagentSessionID,
-			&tc.FilePath, &tc.CallIndex, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding,
+			&tc.FilePath, &tc.CallIndex, &tc.ObservedOutcome, &tc.ObservedRepeat, &tc.SequenceEnding, &tc.StartedAt,
 		); err != nil {
 			return fmt.Errorf(
 				"scanning tool_call: %w", err,
@@ -815,7 +815,7 @@ func scanPGMessages(rows db.MessageRows) ([]db.Message, error) {
 			&m.SessionID, &m.Ordinal, &m.Role,
 			&m.Content, &m.ThinkingText, &ts, &m.HasThinking,
 			&m.HasToolUse, &m.ContentLength, &m.IsSystem,
-			&m.Model, &m.ReasoningEffort, &tokenUsage,
+			&m.Model, &m.ReasoningEffort, &m.ModelSource, &tokenUsage,
 			&m.ContextTokens, &m.OutputTokens,
 			&m.ProviderID,
 			&m.HasContextTokens, &m.HasOutputTokens,

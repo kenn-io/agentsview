@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"database/sql"
 	"encoding/json/jsontext"
 	"errors"
 	"os"
@@ -1131,6 +1132,7 @@ func TestFingerprintTwinMatchesDB(t *testing.T) {
 				ContentLength: 20,
 				Timestamp:     ts.Add(time.Second),
 				Model:         "claude-op\x00us-4",
+				ModelSource:   "en\x00try",
 				TokenUsage: jsontext.Value(
 					`{"input_tokens":10,"output_tokens":2}`,
 				),
@@ -2696,4 +2698,25 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCompareStoredSessionDetectsStoredStartTimeDrift(t *testing.T) {
+	t.Parallel()
+	e, d, pw := pdWriteToolSession(t, "pd-tool-drift")
+	conn, err := sql.Open("sqlite3", d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(t.Context(), "UPDATE tool_calls SET started_at = ?", "2026-06-01T10:00:01.123Z")
+	require.NoError(t, err)
+	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
+	require.Equal(t, sessionWriteOK, verdict)
+
+	stored := pdFetchStored(t, d, prepared.ID)
+	diffs, err := e.compareStoredSession(
+		t.Context(), stored, prepared, msgs, nil,
+	)
+	require.NoError(t, err)
+	require.Len(t, diffs, 1)
+	assert.Equal(t, FieldToolCalls, diffs[0].Field)
+	assert.Contains(t, diffs[0].Detail, "started_at")
 }
