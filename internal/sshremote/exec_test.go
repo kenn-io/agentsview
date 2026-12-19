@@ -266,6 +266,18 @@ func TestRunnerPassesSSHOptions(t *testing.T) {
 	}, strings.Split(strings.TrimSuffix(string(got), "\n"), "\n"))
 }
 
+// sqlite3_rsync runs its own ssh, so the source hands it the options every
+// other remote sync call uses, and names the origin by the same destination.
+func TestSourceGivesSQLiteRsyncTheRunnerSSHOptions(t *testing.T) {
+	source := NewSource(Provisioner{Runner: Runner{Destination: "devbox.example.test", SSHPath: "/opt/ssh"}})
+
+	assert.Equal(t, []string{
+		"/opt/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "Compression=no",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
+	}, source.SQLiteRsyncSSH())
+	assert.Equal(t, "devbox.example.test:/srv/state.db", source.SQLiteRsyncOrigin("/srv/state.db"))
+}
+
 func TestRunnerPassesStdinAndReturnsStdout(t *testing.T) {
 	ssh := newFakeSSH(t)
 	runner := Runner{Destination: "devbox", SSHPath: ssh.Path}

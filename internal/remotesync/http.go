@@ -283,8 +283,18 @@ func (hs RemoteSync) applyLargeMirrorChange(
 	if delta.Fetch.Len() == 0 {
 		return nil
 	}
-	if delta.Fetch.Len() < delta.Total {
-		refused, err := hs.downloadMirrorBatches(ctx, targets, delta.Fetch, mirrorRoot)
+	// Changed SQLite databases are refreshed with sqlite3_rsync first. They
+	// stay in delta.Fetch, which the import journal was built from, but the
+	// archive requests below skip the ones it refreshed.
+	refreshed, err := hs.rsyncLargeSQLiteSnapshots(ctx, targets, delta, mirrorRoot)
+	if err != nil {
+		return err
+	}
+	if delta.Fetch.Len()-len(refreshed) == 0 {
+		return nil
+	}
+	if delta.Fetch.Len()-len(refreshed) < delta.Total {
+		refused, err := hs.downloadMirrorBatches(ctx, targets, delta.Fetch, refreshed, mirrorRoot)
 		if err != nil || !refused {
 			return err
 		}
@@ -314,12 +324,25 @@ func (hs RemoteSync) downloadMirrorBatches(
 	ctx context.Context,
 	targets TargetSet,
 	fetch *spill.List,
+	skip map[string]struct{},
 	mirrorRoot string,
 ) (refused bool, err error) {
 	number, done := 0, 0
+	total := fetch.Len() - len(skip)
 	for batch, err := range pathBatches(fetch, mirrorBatchBytes) {
 		if err != nil {
 			return false, err
+		}
+		if len(skip) > 0 {
+			kept := batch[:0:0]
+			for _, path := range batch {
+				if _, ok := skip[path]; !ok {
+					kept = append(kept, path)
+				}
+			}
+			if batch = kept; len(batch) == 0 {
+				continue
+			}
 		}
 		if err := RemoveMirrorTypeConflicts(mirrorRoot, batch); err != nil {
 			return false, err
@@ -327,8 +350,8 @@ func (hs RemoteSync) downloadMirrorBatches(
 		number++
 		done += len(batch)
 		files := fmt.Sprintf("%d changed files", len(batch))
-		if number > 1 || done < fetch.Len() {
-			files = fmt.Sprintf("batch %d (%d of %d changed files)", number, done, fetch.Len())
+		if number > 1 || done < total {
+			files = fmt.Sprintf("batch %d (%d of %d changed files)", number, done, total)
 		}
 		err = hs.downloadFilesIntoMirror(ctx, targets, batch, false, mirrorRoot, files)
 		if isRemoteRefusal(err) {
