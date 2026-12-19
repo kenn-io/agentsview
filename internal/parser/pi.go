@@ -761,6 +761,15 @@ func parsePiToolResultMessage(
 	content := gjson.Get(line, "message.content")
 	contentLen := toolResultContentLength(content)
 
+	// Only an explicit outcome overrides content-based failure detection.
+	var source, status string
+	switch gjson.Get(line, "message.isError").Type {
+	case gjson.True:
+		source, status = "tool_result", "errored"
+	case gjson.False:
+		source, status = "tool_result", "completed"
+	}
+
 	ts := piTimestamp(line)
 
 	return &ParsedMessage{
@@ -773,6 +782,8 @@ func parsePiToolResultMessage(
 		ToolResults: []ParsedToolResult{
 			{
 				ToolUseID:     toolUseID,
+				Source:        source,
+				Status:        status,
 				ContentLength: contentLen,
 				ContentRaw:    content.Raw,
 			},
