@@ -8,10 +8,64 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func TestCodexForkParentCacheDefersCountsUntilHistoryBase(t *testing.T) {
+	root := t.TempDir()
+	count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
+	meta := testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly)
+	turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", tsEarly)
+	parent := testjsonl.JoinJSONL(meta, turn, count)
+	parentPath := writeRevertRollout(t, root, revertThread, meta, turn, count)
+	writeFork := func(id string, base bool) string {
+		fields := map[string]any{"forked_from_id": revertThread}
+		if base {
+			fields["history_base"] = map[string]any{"thread_id": revertThread, "end_byte_offset": len(parent)}
+		}
+		return writeRevertRollout(t, root, id,
+			testjsonl.CodexSessionMetaWithFieldsJSON(id, "/work/project", "user", tsEarly, fields),
+			turn,
+			testjsonl.CodexMsgJSON("assistant", "copied answer", tsEarly),
+			testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
+			testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1), count)
+	}
+	noBasePath := writeFork(revertOther, false)
+	basedPath := writeFork(revertSpawner, true)
+	factory, ok := ProviderFactoryByType(AgentCodex)
+	require.True(t, ok)
+	p := factory.NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
+	noBase, messages, err := p.parseSessionContext(t.Context(), noBasePath, "", false)
+	require.NoError(t, err)
+	assert.Equal(t, 17, noBase.TotalOutputTokens)
+	require.Len(t, messages, 2) // The second row carries the fork's usage.
+	assert.Equal(t, "continue", messages[0].Content)
+
+	info, err := os.Stat(parentPath)
+	require.NoError(t, err)
+	keys := []codexParentTurnCacheKey{codexParentTurnCacheKeyFor(parentPath, info)}
+	history, cached := p.parentTurnCache.Get(keys)
+	require.True(t, cached, "the copied fork must cache its parent's turns")
+	assert.Contains(t, history.turnIDs, "parent-turn")
+	// A fork without a history base cannot use these digests. Inspect the
+	// existing cache instead of measuring time or adding instrumentation.
+	assert.Empty(t, history.tokenCounts, "a turn-only lookup must not retain parent token-count digests")
+
+	// Reuse the same provider and cache: the turn-only entry must not prevent
+	// a later fork with a base from recognizing its inherited count.
+	based, messages, err := p.parseSessionContext(t.Context(), basedPath, "", false)
+	require.NoError(t, err)
+	assert.Zero(t, based.TotalOutputTokens)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "continue", messages[0].Content)
+	history, cached = p.parentTurnCache.Get(keys)
+	require.True(t, cached)
+	assert.Contains(t, history.turnIDs, "parent-turn")
+	assert.Len(t, history.tokenCounts, 1)
+}
 
 func TestCodexForkTokenCountBoundary(t *testing.T) {
 	for _, tc := range []struct {
