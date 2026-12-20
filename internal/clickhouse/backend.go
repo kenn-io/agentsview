@@ -72,12 +72,13 @@ func (Backend) ResolveTarget(
 // role. ClickHouse has no vector phase.
 func ReplicaTarget(ch config.ClickHouseConfig) storage.ReplicaTarget {
 	return storage.ReplicaTarget{
-		URL:           ch.URL,
-		Schema:        ch.Database,
-		MachineName:   ch.MachineName,
-		AllowInsecure: ch.AllowInsecure,
-		PushVectors:   ch.PushVectorsEnabled(),
-		PushBatchSize: pushBatchSize(ch),
+		URL:              ch.URL,
+		Schema:           ch.Database,
+		MachineName:      ch.MachineName,
+		AllowInsecure:    ch.AllowInsecure,
+		PushVectors:      ch.PushVectorsEnabled(),
+		PushBatchSize:    pushBatchSize(ch),
+		ClickHouseTuning: ch.ClickHouseTuning,
 	}
 }
 
@@ -89,7 +90,7 @@ func pushBatchSize(ch config.ClickHouseConfig) int {
 }
 
 func target(t storage.ReplicaTarget) Target {
-	return Target{URL: t.URL, Database: t.Schema}
+	return Target{URL: t.URL, Database: t.Schema, ClickHouseTuning: t.ClickHouseTuning}
 }
 
 // ValidateTarget rejects a plaintext or unverified-TLS remote connection

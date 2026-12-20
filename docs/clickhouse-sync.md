@@ -91,7 +91,9 @@ If you push to multiple ClickHouse destinations, configure named
 `[clickhouse]` block. Target names are normalized case-insensitively. You cannot
 use `all`, `local`, or the legacy `[clickhouse]` field names `url`, `database`,
 `machine_name`, `allow_insecure`, `projects`, `exclude_projects`,
-`push_vectors`, and `push_batch_size` as `[clickhouse.NAME]` names.
+`push_vectors`, `push_batch_size`, `max_open_conns`, `max_threads`,
+`activity_pairing_max_slices`, `activity_pairing_slice_sessions`, and
+`activity_session_memo_mib` as `[clickhouse.NAME]` names.
 
 ### 2. Push sessions
 
@@ -346,9 +348,9 @@ On the machine that owns the sessions, go to **Settings â†’ Search by meaning â†
 Turn on** to approve the download and build the local index without restarting.
 To set it up from the CLI instead, follow these steps:
 
-1. Build the local index. AgentsView uses Kit's shared local server with
-   Granite 30M by default; an explicit Nomic recipe can also use a running
-   Ollama server. For other providers, see
+1. Build the local index. AgentsView uses Kit's shared local server with Granite
+   30M by default; an explicit Nomic recipe can also use a running Ollama
+   server. For other providers, see
    [Enabling `[vector]`](/docs/semantic-search/#enabling-vector). The CLI asks
    before the first download, and declining stops the download and build.
    Passing `--yes` skips rebuild confirmation but does not approve this
@@ -615,25 +617,35 @@ ______________________________________________________________________
 
 ## Configuration
 
-| Key                  | Description                                                           |
-| -------------------- | --------------------------------------------------------------------- |
-| `url`                | ClickHouse DSN (`clickhouse://`, `http://`, or `https://`)            |
-| `database`           | Database name; overrides the DSN path; default `agentsview`           |
-| `machine_name`       | Optional machine key for this pusher                                  |
-| `allow_insecure`     | Allow plaintext or unverified TLS to a non-loopback host              |
-| `projects`           | Inclusive project filter                                              |
-| `exclude_projects`   | Exclusive project filter                                              |
-| `push_vectors`       | Run the vector phase on push; default `true`                          |
-| `push_batch_size`    | Sessions per push batch; default `100`                                |
-| `default_clickhouse` | Named target used when more than one `[clickhouse.NAME]` block exists |
+| Key                               | Description                                                                                                      |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `url`                             | ClickHouse DSN (`clickhouse://`, `http://`, or `https://`)                                                       |
+| `database`                        | Database name; overrides the DSN path; default `agentsview`                                                      |
+| `machine_name`                    | Optional machine key for this pusher                                                                             |
+| `allow_insecure`                  | Allow plaintext or unverified TLS to a non-loopback host                                                         |
+| `projects`                        | Inclusive project filter                                                                                         |
+| `exclude_projects`                | Exclusive project filter                                                                                         |
+| `push_vectors`                    | Run the vector phase on push; default `true`                                                                     |
+| `push_batch_size`                 | Sessions per push batch; default `100`                                                                           |
+| `max_open_conns`                  | Main and bulk connection pool size; overrides the URL's `max_open_conns`; default `12`                           |
+| `max_threads`                     | Per-query ClickHouse `max_threads` cap (`0` uses server default); overrides the URL's `max_threads`; default `8` |
+| `activity_pairing_max_slices`     | Maximum concurrent range slices for cold Activity pairing reads; default `8`                                     |
+| `activity_pairing_slice_sessions` | Minimum uncached sessions per Activity pairing slice; default `1024`                                             |
+| `activity_session_memo_mib`       | In-process memory cap (MiB) for cached Activity derived sessions; default `256`                                  |
+| `default_clickhouse`              | Named target used when more than one `[clickhouse.NAME]` block exists                                            |
 
 Environment overrides for the effective default target:
 
-| Variable                         | Maps to        |
-| -------------------------------- | -------------- |
-| `AGENTSVIEW_CLICKHOUSE_URL`      | `url`          |
-| `AGENTSVIEW_CLICKHOUSE_DATABASE` | `database`     |
-| `AGENTSVIEW_CLICKHOUSE_MACHINE`  | `machine_name` |
+| Variable                                                | Maps to                           |
+| ------------------------------------------------------- | --------------------------------- |
+| `AGENTSVIEW_CLICKHOUSE_URL`                             | `url`                             |
+| `AGENTSVIEW_CLICKHOUSE_DATABASE`                        | `database`                        |
+| `AGENTSVIEW_CLICKHOUSE_MACHINE`                         | `machine_name`                    |
+| `AGENTSVIEW_CLICKHOUSE_MAX_OPEN_CONNS`                  | `max_open_conns`                  |
+| `AGENTSVIEW_CLICKHOUSE_MAX_THREADS`                     | `max_threads`                     |
+| `AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_MAX_SLICES`     | `activity_pairing_max_slices`     |
+| `AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_SLICE_SESSIONS` | `activity_pairing_slice_sessions` |
+| `AGENTSVIEW_CLICKHOUSE_ACTIVITY_SESSION_MEMO_MIB`       | `activity_session_memo_mib`       |
 
 Because `config.toml` holds credentials, restrict its permissions:
 
@@ -742,16 +754,31 @@ each claiming one thread per core. `clickhouse serve` opens 4 more connections
 for the session list, sidebar filters, and single-session views, so page
 navigation never waits behind dashboard or Usage queries.
 
-To adjust either limit, add a URL parameter:
+To adjust connection, thread, or Activity pairing limits without editing the
+URL, set the corresponding keys in `[clickhouse]` (or `[clickhouse.NAME]`), or
+override the default target via `AGENTSVIEW_CLICKHOUSE_*` environment variables:
 
 ```toml
 [clickhouse]
-url = "clickhouse://user:pass@host:9440/agentsview?secure=true&max_open_conns=16&max_threads=4"
+url = "clickhouse://user:pass@host:9440/agentsview?secure=true"
+max_open_conns = 16
+max_threads = 4
+activity_pairing_max_slices = 8
+activity_pairing_slice_sessions = 1024
+activity_session_memo_mib = 512
 ```
 
-- `max_open_conns` sets the main pool size. The 4 page connections stay fixed.
-- `max_threads` sets the per-query thread cap. Setting `max_threads=0` restores
-  the ClickHouse server default of one thread per core.
+- `max_open_conns` sets the main and bulk pool sizes (also accepted as a URL
+  parameter; config/env takes precedence). The 4 page connections stay fixed.
+- `max_threads` sets the per-query thread cap (also accepted as a URL parameter;
+  config/env takes precedence). Setting `max_threads = 0` restores the
+  ClickHouse server default of one thread per core.
+- `activity_pairing_max_slices` and `activity_pairing_slice_sessions` control
+  how cold Activity pairing reads partition uncached sessions into parallel
+  contiguous `session_id` range scans.
+- `activity_session_memo_mib` bounds the in-process cache of derived Activity
+  sessions so large mirrors avoid re-reading unchanged sessions on cold
+  ranges.
 
 The best values depend on your server. A query thread costs more CPU when the
 data directory sits on network storage, so a host with slow storage or few cores
@@ -823,11 +850,11 @@ The mirror is designed for MergeTree rather than copied from PostgreSQL SQL.
   it, or starts the `prepare_usage` view's refresh, only when the table is
   empty, prices changed, or the rows reads compute themselves reach
   one-fiftieth of the stored rows and the last rebuild or refresh is at least
-  an hour old. Other pushes write nothing to the table.
-  Where the view exists, it also refreshes the table once a day, at midnight
-  in the ClickHouse server's time zone, for a push that ended with errors or
-  whose refresh request failed. Rows of deleted sessions stay in the table
-  until the next rebuild, and reads skip them.
+  an hour old. Other pushes write nothing to the table. Where the view exists,
+  it also refreshes the table once a day, at midnight in the ClickHouse
+  server's time zone, for a push that ended with errors or whose refresh
+  request failed. Rows of deleted sessions stay in the table until the next
+  rebuild, and reads skip them.
 - **Lock of a stopped push.** A lock expires an hour after its push last renewed
   it, so a push stopped mid-rebuild makes later pushes skip their rebuilds for
   up to an hour. If the skip message names a held lock and you know no push is

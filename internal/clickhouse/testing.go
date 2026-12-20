@@ -215,7 +215,9 @@ func newTestStore(tb testing.TB, conn *sql.DB, target Target) *Store {
 	bulk, err := openBulk(tb.Context(), target)
 	require.NoError(tb, err)
 	tb.Cleanup(func() { require.NoError(tb, bulk.Close()) })
-	return NewStoreFromDB(conn, bulk)
+	s := NewStoreFromDB(conn, bulk)
+	s.applyTargetTuning(target)
+	return s
 }
 
 // appendMessage adds one assistant message to a session locally and bumps

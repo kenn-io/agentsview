@@ -648,22 +648,23 @@ placeholders. Combined summaries project labeled and anonymous sections using
 JSON boundaries, so blank lines inside arrays do not split them. Late result
 writes also project the rebuilt summary when older events predate drop mode.
 Drop mode also replaces pasted prompt images with `[image unavailable]`.
-`db strip --images` replaces stored prompt images and applies the projection to existing rows one session at a
-time. The command updates `tool_calls.result_content` and
-`tool_result_events.content` directly in one transaction per session,
-recalculates their stored lengths, and keeps every event coordinate and metadata
-column unchanged. Afterward it deletes asset files unreferenced anywhere in the archive. Each changed session also gets a full secret scan of its
-projected transcript inside that transaction, preserving findings with their
-current offsets and rule version. A changed session gets the normal transcript
-revision, Recall, signal, artifact export, usage notification, and post-commit
-revocation sequence. An unchanged session gets none of those publications. Full
-resync applies this same projection only to the IDs returned by its trashed and
-orphaned session copies, before the replacement is published. Freshly parsed
-sessions already carry the projection. Large Codex imports project events before
-scratch insertion; staged summaries and signals use that projected content. The
-command counts raw `tool_calls.result_content` and `tool_result_events.content`
-bytes separately from decoded image bytes. `db compact` reports file-size
-reclamation separately.
+`db strip --images` replaces stored prompt images and applies the projection to
+existing rows one session at a time. The command updates
+`tool_calls.result_content` and `tool_result_events.content` directly in one
+transaction per session, recalculates their stored lengths, and keeps every
+event coordinate and metadata column unchanged. Afterward it deletes asset files
+unreferenced anywhere in the archive. Each changed session also gets a full
+secret scan of its projected transcript inside that transaction, preserving
+findings with their current offsets and rule version. A changed session gets the
+normal transcript revision, Recall, signal, artifact export, usage notification,
+and post-commit revocation sequence. An unchanged session gets none of those
+publications. Full resync applies this same projection only to the IDs returned
+by its trashed and orphaned session copies, before the replacement is published.
+Freshly parsed sessions already carry the projection. Large Codex imports
+project events before scratch insertion; staged summaries and signals use that
+projected content. The command counts raw `tool_calls.result_content` and
+`tool_result_events.content` bytes separately from decoded image bytes.
+`db compact` reports file-size reclamation separately.
 
 Transcript-only and usage-only writes keep parser checkpoints only in a form
 that holds no transcript bytes. A SHA-256 state buffers the input after the last
@@ -772,7 +773,12 @@ SVG payloads stay inline. A separate serving host needs the matching
 otherwise follows the same transaction, revision, and publication sequence as
 `db strip --images`. Back up `{dataDir}/assets` together with the archive.
 
-The optional `assets_max_mb` limit counts image bytes and excludes empty eviction markers. When usage exceeds the limit, the daemon checks at most once a minute and deletes images whose newest referencing message is oldest until usage is at most 90% of the limit. A sync or resync can restore an image until the next cleanup deletes it again. An image reused by a newer message is kept as new. The default `0` disables eviction.
+The optional `assets_max_mb` limit counts image bytes and excludes empty
+eviction markers. When usage exceeds the limit, the daemon checks at most once a
+minute and deletes images whose newest referencing message is oldest until usage
+is at most 90% of the limit. A sync or resync can restore an image until the
+next cleanup deletes it again. An image reused by a newer message is kept as
+new. The default `0` disables eviction.
 
 The daemon may retain recently served canonical image bytes in a bounded
 in-process cache for up to seven days from generation. Entries can leave sooner
@@ -1876,18 +1882,20 @@ own metadata, which is why the docs below call the database a mirror.
   rows, as `rebuildUsageSnapshots` does; see
   [Snapshot table granularity](../internal/clickhouse-mirror.md#snapshot-table-granularity).
 - Every mirrored table is `ReplacingMergeTree(push_version)`. Every connection
-  sets `final = 1` and, unless the URL sets it, `max_threads = 8`. Do not
-  write `FINAL` in query text. One exception: a lookup may collect sort keys
-  in an `IN` subquery with `SETTINGS final = 0` and let the outer read apply
-  FINAL, because a skipping index loses most of its effect under FINAL (see
+  sets `final = 1` and, unless configured via `max_threads` or the URL,
+  `max_threads = 8`. Do not write `FINAL` in query text. One exception: a
+  lookup may collect sort keys in an `IN` subquery with `SETTINGS final = 0`
+  and let the outer read apply FINAL, because a skipping index loses most of
+  its effect under FINAL (see
   [Raw session ID lookups](#raw-session-id-lookups); `sessions` uses the same
-  two-stage pattern with its `parent_session_id` bloom filter skipping index
-  for child-session and tree-marker lookups). `clickhouse serve` keeps a
-  separate 4-connection pool for the session list, sidebar filters, and
-  one-session reads (`pageQueryContext`); dashboard, Usage, report, and search
-  scans use the main pool (`queryContext`), sized by the URL's
-  `max_open_conns` (default 12). `OpenForAdmin` bootstraps through the server
-  `default` database; do not ping a DSN-path database that does not exist yet.
+  two-stage pattern with its `parent_session_id` bloom filter skipping index for
+  child-session and tree-marker lookups). `clickhouse serve` keeps a separate
+  4-connection pool for the session list, sidebar filters, and one-session
+  reads (`pageQueryContext`); dashboard, Usage, report, and search scans use
+  the main and bulk pools (`queryContext`, `bulk`), sized by `max_open_conns`
+  or the URL parameter (default 12). `OpenForAdmin` bootstraps through the
+  server `default` database; do not ping a DSN-path database that does not
+  exist yet.
 - Derived tables (`usage_messages`, `terminal_event_snapshots`) are
   insert-maintained by materialized views and keyed by
   `ReplacingMergeTree(revision)`, where live rows use an odd revision above
@@ -2069,25 +2077,26 @@ TEST_PG_URL="postgres://user:pass@host:5432/dbname?sslmode=disable" \
 ### Image text
 
 When `[image_text]` is enabled, the daemon extracts text from retained inline
-and offloaded tool-result images and prompt screenshots using the configured local GLM-OCR service.
-Data version 234 prevents older builds from modifying archives whose prompt-image text they cannot maintain.
-It caches normalized text by decoded image hash and processor identity, and tracks
-current occurrences in the same transaction as messages and tool results. The first enabled
-pass builds occurrences for existing archives. Extraction passes start requests
-for two minutes; each request stops after Docbank's timeout. Each image is read
-from a copy whose bytes match its hash, and its type is detected from those
-bytes. Failed requests and missing or corrupt copies retry with backoff;
-oversized images, verified bytes that are not PNG, JPEG, or WebP, and invalid
-input are terminal. A full archive rebuild preserves cache entries for retained
-images and rebuilds their occurrences. Removing the last occurrence removes its
-cached text during the next pass. Disabling image text and restarting removes
-cached text and mirror matches; re-enabling extracts it again. Usage-only
-archives do not store image text.
+and offloaded tool-result images and prompt screenshots using the configured
+local GLM-OCR service. Data version 234 prevents older builds from modifying
+archives whose prompt-image text they cannot maintain. It caches normalized text
+by decoded image hash and processor identity, and tracks current occurrences in
+the same transaction as messages and tool results. The first enabled pass builds
+occurrences for existing archives. Extraction passes start requests for two
+minutes; each request stops after Docbank's timeout. Each image is read from a
+copy whose bytes match its hash, and its type is detected from those bytes.
+Failed requests and missing or corrupt copies retry with backoff; oversized
+images, verified bytes that are not PNG, JPEG, or WebP, and invalid input are
+terminal. A full archive rebuild preserves cache entries for retained images and
+rebuilds their occurrences. Removing the last occurrence removes its cached text
+during the next pass. Disabling image text and restarting removes cached text
+and mirror matches; re-enabling extracts it again. Usage-only archives do not
+store image text.
 
 Successful text is published to PostgreSQL and ClickHouse as session-owned
-`image_text` rows keyed by the message, tool call, or result event, image index, and
-processor, with the image hash, provider, model, and revision. A new extraction
-advances the session's `sync_marker`, so the next incremental push sends it
-without changing the transcript revision. Global keyword search and substring
-and regex `messages` and `tool_result` searches match this text in every backend,
-anchored to the prompt or the message holding the tool call.
+`image_text` rows keyed by the message, tool call, or result event, image index,
+and processor, with the image hash, provider, model, and revision. A new
+extraction advances the session's `sync_marker`, so the next incremental push
+sends it without changing the transcript revision. Global keyword search and
+substring and regex `messages` and `tool_result` searches match this text in
+every backend, anchored to the prompt or the message holding the tool call.
