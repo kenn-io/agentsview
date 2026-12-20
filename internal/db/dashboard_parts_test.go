@@ -378,23 +378,21 @@ func TestDashboardPartsReleasesScanPermitBeforeFill(t *testing.T) {
 	// Keep the fills blocked until both callers observe cancellation; otherwise
 	// a completed fill can win the race against the canceled context.
 	cancel()
-	resultGuard, stopResults := context.WithTimeout(t.Context(), 5*time.Second)
-	defer stopResults()
+	resultTimer := time.NewTimer(5 * time.Second)
+	defer resultTimer.Stop()
 	var errs []error
 	timedOut := false
 	for len(errs) < 2 {
 		select {
 		case err := <-results:
 			errs = append(errs, err)
-		case <-resultGuard.Done():
+		case <-resultTimer.C:
 			if timedOut {
 				require.FailNow(t, "requests did not finish after releasing the fills")
 			}
 			timedOut = true
 			close(unblock)
-			stopResults()
-			resultGuard, stopResults = context.WithTimeout(t.Context(), 5*time.Second)
-			defer stopResults()
+			resultTimer.Reset(5 * time.Second)
 		}
 	}
 	if !timedOut {
