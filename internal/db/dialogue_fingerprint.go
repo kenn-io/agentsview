@@ -15,3 +15,28 @@ func DialogueFingerprintValues(messages []Message) []*string {
 	}
 	return dialogue
 }
+
+// MessageLocation is a message's recorded working directory and git branch as
+// fingerprints carry them. Message keeps both out of JSON, so JSON-encoded
+// fingerprints add them through MessageLocationFingerprintValues.
+type MessageLocation struct {
+	Cwd       string `json:",omitzero"`
+	GitBranch string `json:",omitzero"`
+}
+
+// MessageLocationFingerprintValues preserves message positions and returns nil
+// when no message has a location, so sessions without one keep fingerprints
+// encoded before the columns existed.
+func MessageLocationFingerprintValues(messages []Message) []MessageLocation {
+	var locations []MessageLocation
+	for i, m := range messages {
+		if m.Cwd == "" && m.GitBranch == "" {
+			continue
+		}
+		if locations == nil {
+			locations = make([]MessageLocation, len(messages))
+		}
+		locations[i] = MessageLocation{Cwd: m.Cwd, GitBranch: m.GitBranch}
+	}
+	return locations
+}

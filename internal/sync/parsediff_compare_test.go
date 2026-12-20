@@ -771,6 +771,21 @@ func TestCompareMessageMetadata(t *testing.T) {
 		assert.Contains(t, diffs[0].Detail, "prompt_source differs")
 	})
 
+	t.Run("message location drift is a metadata diff", func(t *testing.T) {
+		for field, parsed := range map[string]db.Message{
+			"cwd differs":        {Ordinal: 0, Role: "user", Cwd: "/work/app"},
+			"git_branch differs": {Ordinal: 0, Role: "user", GitBranch: "main"},
+		} {
+			stored := []db.Message{{Ordinal: 0, Role: "user"}}
+			diffs := compareMessageMetadata(stored, []db.Message{parsed}, true, false, false)
+			require.Len(t, diffs, 1)
+			assert.Equal(t, FieldMessageMetadata, diffs[0].Field)
+			assert.Contains(t, diffs[0].Detail, field)
+			assert.NotEqual(t, messageTokenFingerprintTwin(stored), messageTokenFingerprintTwin([]db.Message{parsed}),
+				"the tier-1 token fingerprint sees a location-only change")
+		}
+	})
+
 	t.Run("tool_name drift is a tool_calls diff", func(t *testing.T) {
 		stored := []db.Message{{
 			Ordinal: 0, Role: "assistant", HasToolUse: true,

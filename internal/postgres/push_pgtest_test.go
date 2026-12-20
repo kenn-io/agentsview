@@ -3802,3 +3802,59 @@ func TestPushMirrorsForkSource(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, "original", got.ForkedFromSessionID)
 }
+
+// TestPushMessageLocationOnlyChangeRepublishes covers the upgrade path: a
+// session already pushed without message locations is reparsed, and the only
+// change is each message's recorded cwd and git branch.
+func TestPushMessageLocationOnlyChangeRepublishes(t *testing.T) {
+	t.Parallel()
+	const schema = pgPushTestSchema
+	pgURL := testPGSchemaURL(t, schema)
+	pg, err := Open(t.Context(), pgURL, schema, true)
+	require.NoError(t, err, "Open")
+	defer pg.Close()
+
+	ctx := t.Context()
+	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
+	localDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+	require.NoError(t, err, "db.Open")
+	defer localDB.Close()
+	sync := &Sync{pg: pg, local: localDB, machine: "test-machine", schema: schema, schemaDone: true}
+
+	const sessID = "message-location-001"
+	require.NoError(t, localDB.UpsertSession(t.Context(), db.Session{
+		ID: sessID, Project: "test-proj", Machine: "test-machine", Agent: "claude",
+		MessageCount: 2, CreatedAt: "2026-01-01T00:00:00Z",
+	}), "UpsertSession")
+	msgs := []db.Message{
+		{SessionID: sessID, Ordinal: 0, Role: "user", Content: "first", ContentLength: 5},
+		{SessionID: sessID, Ordinal: 1, Role: "assistant", Content: "second", ContentLength: 6},
+	}
+	require.NoError(t, localDB.InsertMessages(t.Context(), msgs), "InsertMessages")
+	_, err = sync.Push(ctx, false, nil)
+	require.NoError(t, err, "Push (first)")
+
+	locations := func() [][2]string {
+		rows, err := pg.QueryContext(ctx, `SELECT cwd, git_branch FROM messages WHERE session_id = $1 ORDER BY ordinal`, sessID)
+		require.NoError(t, err)
+		defer rows.Close()
+		var out [][2]string
+		for rows.Next() {
+			var cwd, branch string
+			require.NoError(t, rows.Scan(&cwd, &branch))
+			out = append(out, [2]string{cwd, branch})
+		}
+		require.NoError(t, rows.Err())
+		return out
+	}
+	require.Equal(t, [][2]string{{"", ""}, {"", ""}}, locations())
+
+	msgs[0].Cwd, msgs[0].GitBranch = "/work/app", "main"
+	msgs[1].Cwd, msgs[1].GitBranch = "/work/app-fix", "fix/login"
+	require.NoError(t, localDB.ReplaceSessionMessages(t.Context(), sessID, msgs), "ReplaceSessionMessages")
+	// Clear push history so the incremental push compares message fingerprints.
+	forgetPushHistory(t, localDB)
+	_, err = sync.Push(ctx, false, nil)
+	require.NoError(t, err, "Push (second)")
+	assert.Equal(t, [][2]string{{"/work/app", "main"}, {"/work/app-fix", "fix/login"}}, locations())
+}

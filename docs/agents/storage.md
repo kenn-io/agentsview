@@ -1014,8 +1014,11 @@ They are archive and replica metadata: SQLite, PostgreSQL, and ClickHouse store
 them, the HTTP API does not expose them, and usage-only archives keep them like
 the session row does.
 
-- Token fingerprints and ClickHouse append fingerprints include them only when a
-  message has one, so rows without a location keep their earlier encoding.
+- `Message` keeps them out of JSON, so every fingerprint that compares messages
+  adds them explicitly: token fingerprints, ClickHouse content and full
+  fingerprints (`db.MessageLocationFingerprintValues`), and ClickHouse append
+  fingerprints. Each includes them only when a message has one, so rows
+  without a location keep their earlier encoding.
 - Rebuilds copy them for retained orphan sessions. Artifact exports do not carry
   them yet, so a session imported from artifacts has none.
 

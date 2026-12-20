@@ -75,6 +75,10 @@ type SessionContent struct {
 	PlanUsage *db.SessionPlanUsage `json:",omitzero"`
 	// Omitted when nil for the same reason as PlanUsage.
 	SessionTotal *db.SessionUsageTotal `json:",omitzero"`
+	// Message keeps cwd and git_branch out of JSON, so they are carried here,
+	// by message position. Omitted when no message has one, so sessions
+	// without a location keep the fingerprints they had before the columns.
+	MessageLocations []db.MessageLocation `json:",omitzero"`
 }
 
 func (s *Sync) snapshotFingerprint(
@@ -92,6 +96,8 @@ func (s *Sync) snapshotFingerprint(
 		ImageText:      snapshot.ImageText,
 		PlanUsage:      snapshot.PlanUsage,
 		SessionTotal:   total,
+
+		MessageLocations: db.MessageLocationFingerprintValues(snapshot.Messages),
 	}
 	// The content fields are inlined after the session fields, so the full
 	// fingerprint keeps the encoding it had before the content fingerprint

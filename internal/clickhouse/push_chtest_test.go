@@ -595,3 +595,52 @@ func TestPushHonorsTargetPushBatchSize(t *testing.T) {
 		})
 	}
 }
+
+// TestPushRewritesMessagesWhenOnlyLocationsChange covers the upgrade path: a
+// session already pushed without message locations is reparsed, and the only
+// change is the recorded cwd and git branch. The push must rewrite its message
+// rows, not just the session row.
+func TestPushRewritesMessagesWhenOnlyLocationsChange(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	sess, err := local.GetSessionFull(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	msgs, err := local.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.NotEmpty(t, msgs)
+	for i := range msgs {
+		msgs[i].Cwd = "/work/app"
+		msgs[i].GitBranch = "fix/login"
+	}
+	modified := "2026-01-11T00:20:00.000Z"
+	sess.LocalModifiedAt = &modified
+	_, err = local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+		Session:         *sess,
+		Messages:        msgs,
+		DataVersion:     1,
+		ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+
+	res, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.SessionsPushed)
+	assert.Equal(t, len(msgs), res.MessagesPushed, "a location-only change rewrites the message rows")
+
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	mirrored, err := store.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.Len(t, mirrored, len(msgs))
+	for _, m := range mirrored {
+		assert.Equal(t, "/work/app", m.Cwd, "ordinal %d", m.Ordinal)
+		assert.Equal(t, "fix/login", m.GitBranch, "ordinal %d", m.Ordinal)
+	}
+}

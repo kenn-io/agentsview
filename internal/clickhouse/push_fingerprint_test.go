@@ -224,3 +224,39 @@ func TestPlanSessionWrite(t *testing.T) {
 		})
 	}
 }
+
+// TestSnapshotFingerprintTracksMessageLocation pins the message location half
+// of the fingerprint contract: Message keeps cwd and git_branch out of JSON, so
+// a location-only change must still change both fingerprints, and a session
+// without locations keeps its earlier fingerprints.
+func TestSnapshotFingerprintTracksMessageLocation(t *testing.T) {
+	s := &Sync{machine: "m"}
+	snapshot := &db.SessionMirrorSnapshot{
+		Session:  db.Session{ID: "location"},
+		Messages: []db.Message{{Content: "first", Ordinal: 0}, {Content: "second", Ordinal: 1}},
+	}
+	fingerprint := func() sessionFingerprint {
+		t.Helper()
+		fp, err := s.snapshotFingerprint(snapshot, nil)
+		require.NoError(t, err)
+		return fp
+	}
+	legacy := fingerprint()
+	assert.Nil(t, db.MessageLocationFingerprintValues(snapshot.Messages), "sessions without a location omit the field")
+
+	snapshot.Messages[0].Cwd = "/work/app"
+	snapshot.Messages[0].GitBranch = "main"
+	located := fingerprint()
+	assert.NotEqual(t, legacy.full, located.full)
+	assert.NotEqual(t, legacy.content, located.content, "a location-only change is a content change")
+
+	snapshot.Messages[0].GitBranch = "fix/login"
+	assert.NotEqual(t, located.content, fingerprint().content)
+
+	snapshot.Messages[0].Cwd, snapshot.Messages[0].GitBranch = "", ""
+	snapshot.Messages[1].Cwd, snapshot.Messages[1].GitBranch = "/work/app", "main"
+	assert.NotEqual(t, located.content, fingerprint().content, "the location stays with its message")
+
+	snapshot.Messages[1].Cwd, snapshot.Messages[1].GitBranch = "", ""
+	assert.Equal(t, legacy, fingerprint())
+}
