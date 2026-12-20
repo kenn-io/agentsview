@@ -669,11 +669,10 @@ class UsageStore {
   /** Clears project exclusions when the header project changes from the one
    * last seen; the first one seen is only the baseline. */
   resetExclusionsOnScopeChange(): void {
-    const seen = this.scopedProject;
+    const seen = this.scopedProject ?? sessions.filters.project;
     this.scopedProject = sessions.filters.project;
-    if (seen === null || seen === this.scopedProject) return;
-    this.excludedProjects = "";
-    this.excludedProjectKeys = "";
+    if (seen === this.scopedProject) return;
+    this.excludedProjects = this.excludedProjectKeys = "";
   }
 
   private dropExcludedSelection(): void {
