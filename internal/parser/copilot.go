@@ -877,12 +877,20 @@ func (b *copilotSessionBuilder) coverReplyAfterReceipt(requests []copilotRequest
 		if !parseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
 			continue
 		}
-		// A receipt precedes its own reply, so that reply is the receipt's.
 		for j, message := range b.messages {
+			if request.messagesBefore >= 0 {
+				if j < request.messagesBefore {
+					continue
+				}
+				if message.Role == RoleAssistant && message.HasOutputTokens && !message.Timestamp.IsZero() {
+					b.markUsageCoveredAt(message.Timestamp)
+				}
+				return
+			}
 			if message.Role != RoleAssistant || !message.HasOutputTokens || message.Timestamp.IsZero() {
 				continue
 			}
-			if request.messagesBefore >= 0 && j < request.messagesBefore || request.messagesBefore < 0 && message.Timestamp.Before(b.usageCoveredAt) {
+			if message.Timestamp.Before(b.usageCoveredAt) || message.OutputTokens != request.OutputTokens {
 				continue
 			}
 			b.markUsageCoveredAt(message.Timestamp)

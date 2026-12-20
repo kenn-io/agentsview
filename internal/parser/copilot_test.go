@@ -1188,6 +1188,17 @@ func TestCopilotReceiptReplyBoundary(t *testing.T) {
 			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02.001Z","data":{"content":"x","model":"m","outputTokens":50}}`,
 			`{"type":"assistant.message","timestamp":"2026-12-14T11:00:02Z","data":{"content":"y","model":"m","outputTokens":100}}`,
 		}, 450},
+		{"interrupted before reply", []string{
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":50}}}`,
+			`{"type":"user.message","timestamp":"2026-12-14T10:00:02Z","data":{"content":"resume"}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:03Z","data":{"content":"y","model":"m","outputTokens":40}}`,
+		}, 90},
+		{"reply without output before resumed turn", []string{
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":95}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02Z","data":{"content":"x","model":"m"}}`,
+			`{"type":"user.message","timestamp":"2026-12-14T10:00:03Z","data":{"content":"resume"}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:04Z","data":{"content":"y","model":"m","outputTokens":40}}`,
+		}, 135},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := append([]string{`{"type":"session.start","timestamp":"2026-12-14T10:00:00Z","data":{"sessionId":"boundary"}}`, `{"type":"user.message","data":{"content":"hello"}}`}, tc.lines...)
