@@ -1205,7 +1205,14 @@ describe("UsagePage refresh behavior", () => {
   });
 
   it("clears URL project exclusions when the header project changes", async () => {
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     const requests = vi
       .spyOn(UsageService, "getApiV1UsageSummary")
       .mockResolvedValue(usageSummaryWithUnsupported());
@@ -1234,7 +1241,14 @@ describe("UsagePage refresh behavior", () => {
   });
 
   it("keeps a URL project exclusion when history returns to its earlier project", async () => {
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     const requests = vi
       .spyOn(UsageService, "getApiV1UsageSummary")
       .mockResolvedValue(usageSummaryWithUnsupported());
