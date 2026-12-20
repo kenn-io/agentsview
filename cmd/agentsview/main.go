@@ -394,7 +394,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	var frictionReviews *frictionReviewer
 	if !hosted && cfg.Friction.Enabled {
 		frictionReviews = newFrictionReviewer()
-		emitter = sync.NotifyTeeEmitter{Primary: emitter, Notify: frictionReviews.Notify}
+		emitter = notifyTeeEmitter{primary: emitter, notify: frictionReviews.Notify}
 	}
 
 	var engine *sync.Engine

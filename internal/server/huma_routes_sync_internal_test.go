@@ -3151,7 +3151,7 @@ func TestOnDemandSyncDone(t *testing.T) {
 		want int
 	}{
 		{"sync", "/api/v1/sync", nil, 1},
-		{"resync", "/api/v1/resync", nil, 2},
+		{"resync", "/api/v1/resync", nil, 1},
 		{"remote local", "/api/v1/sync/remotes", map[string]any{"include_local": true, "full": false, "hosts": []string{}}, 1},
 		{"remote only", "/api/v1/sync/remotes", map[string]any{"include_local": false, "full": false, "hosts": []string{}}, 1},
 	} {

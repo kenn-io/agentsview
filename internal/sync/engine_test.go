@@ -12980,10 +12980,3 @@ func TestInlineStartupDeferredScopedUpgrade(t *testing.T) {
 		})
 	}
 }
-
-func TestNotifyTeeEmitterWithoutPrimary(t *testing.T) {
-	calls := 0
-	emitter := NotifyTeeEmitter{Notify: func() { calls++ }}
-	emitter.Emit("sessions")
-	assert.Equal(t, 1, calls)
-}

@@ -214,20 +214,6 @@ type Emitter interface {
 	Emit(scope string)
 }
 
-// NotifyTeeEmitter forwards an event before notifying another consumer.
-// Primary may be nil; Notify must be non-blocking and safe for concurrent calls.
-type NotifyTeeEmitter struct {
-	Primary Emitter
-	Notify  func()
-}
-
-func (t NotifyTeeEmitter) Emit(scope string) {
-	if t.Primary != nil {
-		t.Primary.Emit(scope)
-	}
-	t.Notify()
-}
-
 // EngineConfig holds the configuration needed by the sync
 // engine, replacing per-agent positional parameters.
 type EngineConfig struct {

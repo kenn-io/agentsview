@@ -724,7 +724,7 @@ func WithIdleTracker(t *IdleTracker) Option {
 	return func(s *Server) { s.idle = t }
 }
 
-// WithOnDemandSyncDone signals manual sync completion and on-demand writes.
+// WithOnDemandSyncDone signals manual sync completion.
 // fn must be thread-safe and non-blocking.
 func WithOnDemandSyncDone(fn func()) Option {
 	return func(s *Server) { s.onDemandSyncDone = fn }

@@ -858,9 +858,9 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		fullPulls := new(remoteFullPulls)
 		watch.startupSync = pgWatchStartupSync(b.appCfg, b.database, hosts, fullPulls)
 		watch.startRemotes = func(ctx context.Context, loop *pushLoop) {
-			emitter := syncpkg.NotifyTeeEmitter{Notify: loop.NotifyDirty}
+			emitter := notifyTeeEmitter{notify: loop.NotifyDirty}
 			if embedder != nil {
-				emitter.Primary = embedder
+				emitter.primary = embedder
 			}
 			var workers stdsync.WaitGroup
 			for _, host := range hosts {

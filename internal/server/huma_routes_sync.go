@@ -329,9 +329,6 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 	if s.broadcaster != nil {
 		emitter = s.broadcaster
 	}
-	if s.onDemandSyncDone != nil {
-		emitter = syncpkg.NotifyTeeEmitter{Primary: emitter, Notify: s.onDemandSyncDone}
-	}
 	// Initialization belongs to the cached engine, not its first request.
 	initCtx := s.baseCtx
 	if initCtx == nil {
