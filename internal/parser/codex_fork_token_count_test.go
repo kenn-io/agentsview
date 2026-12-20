@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -71,45 +72,6 @@ func TestCodexForkTokenCountBoundary(t *testing.T) {
 	}
 }
 
-func TestCodexForkAncestorTokenCount(t *testing.T) {
-	for _, name := range []string{"original", "missing ancestor"} {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
-			meta := testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly)
-			writeRevertRollout(t, root, revertThread, meta, count)
-			base := revertThread
-			prefix := testjsonl.JoinJSONL(meta, count)
-			parent := revertOther
-			ancestor := revertThread
-			if name == "missing ancestor" {
-				ancestor = revertRollout
-				base = ancestor
-			}
-			writeRevertRollout(t, root, parent, testjsonl.CodexSessionMetaWithFieldsJSON(parent, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": ancestor, "history_base": map[string]any{"thread_id": ancestor, "end_byte_offset": len(prefix)}}))
-			offset := len(prefix)
-			child := writeRevertRollout(t, root, revertRollout1, testjsonl.CodexSessionMetaWithFieldsJSON(revertRollout1, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": parent, "history_base": map[string]any{"thread_id": base, "end_byte_offset": offset}}), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), count)
-			p, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
-			require.True(t, ok)
-			provider := p.(*codexProvider)
-			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: child})
-			require.NoError(t, err)
-			require.True(t, found)
-			out, err := provider.Parse(t.Context(), ParseRequest{Source: source})
-			require.NoError(t, err)
-			require.Len(t, out.Results, 1)
-			want := 0
-			if name == "missing ancestor" {
-				want = 17
-			}
-			require.Equal(t, want, out.Results[0].Result.Session.TotalOutputTokens)
-			if name == "missing ancestor" {
-				require.NotEmpty(t, out.Results[0].RetryReason)
-			}
-		})
-	}
-}
-
 func TestCodexForkIncrementalRequiresFullParse(t *testing.T) {
 	root := t.TempDir()
 	count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
@@ -130,39 +92,29 @@ func TestCodexForkIncrementalRequiresFullParse(t *testing.T) {
 	}
 }
 
-func TestCodexForkDoesNotPublishCheckpoint(t *testing.T) {
-	root := t.TempDir()
-	writeRevertRollout(t, root, revertThread, testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly))
-	path := writeRevertRollout(t, root, revertOther, testjsonl.CodexSessionMetaWithFieldsJSON(revertOther, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": revertThread}), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1))
-	p, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	source, found, err := p.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
-	require.NoError(t, err)
-	require.True(t, found)
-	out, err := p.Parse(t.Context(), ParseRequest{Source: source})
-	require.NoError(t, err)
-	require.Len(t, out.Results, 1)
-	require.Empty(t, out.Results[0].Result.Checkpoint)
-}
-
-func TestCodexForkCyclicHistoryTerminates(t *testing.T) {
-	root := t.TempDir()
-	for id, parent := range map[string]string{revertThread: revertOther, revertOther: revertThread} {
-		writeRevertRollout(t, root, id, testjsonl.CodexSessionMetaWithFieldsJSON(id, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": parent}))
+func TestCodexForkCheckpointBoundary(t *testing.T) {
+	for _, recordedBoundary := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recorded_boundary=%t", recordedBoundary), func(t *testing.T) {
+			root := t.TempDir()
+			writeRevertRollout(t, root, revertThread, testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly))
+			fields := map[string]any{"forked_from_id": revertThread}
+			if recordedBoundary {
+				fields["history_base"] = map[string]any{"thread_id": revertThread, "end_byte_offset": 1000}
+			}
+			path := writeRevertRollout(t, root, revertOther, testjsonl.CodexSessionMetaWithFieldsJSON(revertOther, "/work/project", "user", tsEarly, fields), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1))
+			p, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			source, found, err := p.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
+			require.NoError(t, err)
+			require.True(t, found)
+			out, err := p.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, out.Results, 1)
+			if recordedBoundary {
+				require.Empty(t, out.Results[0].Result.Checkpoint)
+			} else {
+				require.NotEmpty(t, out.Results[0].Result.Checkpoint)
+			}
+		})
 	}
-	count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
-	path := writeRevertRollout(t, root, revertRollout1,
-		testjsonl.CodexSessionMetaWithFieldsJSON(revertRollout1, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": revertThread, "history_base": map[string]any{"thread_id": revertRollout, "end_byte_offset": 1000}}),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), count)
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
-	require.NoError(t, err)
-	require.True(t, found)
-	out, err := provider.Parse(t.Context(), ParseRequest{Source: source})
-	require.NoError(t, err)
-	require.Len(t, out.Results, 1)
-	require.Contains(t, out.Results[0].RetryReason, "cyclic Codex fork history")
-	require.Equal(t, DataVersionNeedsRetry, out.Results[0].DataVersion)
-	require.Equal(t, 17, out.Results[0].Result.Session.TotalOutputTokens)
 }

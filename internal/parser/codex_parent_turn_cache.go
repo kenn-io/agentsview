@@ -25,7 +25,6 @@ type codexParentTokenCount struct {
 	rollout uint32
 }
 type codexParentHistory struct {
-	parentID    string
 	rollouts    []string
 	turnIDs     map[string]struct{}
 	tokenCounts []codexParentTokenCount
