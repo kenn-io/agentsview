@@ -56,14 +56,9 @@ func TestSearchContentSources(t *testing.T) {
 	require.ErrorContains(t, err, `failed and tool filters cannot search source "tool_input"`)
 }
 
-func TestSearchContentSourcesThinkingListing(t *testing.T) {
+func TestSearchContentSourcesRequiresPattern(t *testing.T) {
 	ts, d := newTestToolset(t)
-	dbtest.SeedSessionWithMessages(t, d, "thinking", "project", []db.Message{
-		{SessionID: "thinking", Ordinal: 0, Role: "assistant", Content: "answer", ThinkingText: "reasoning", HasThinking: true},
-	})
-	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "thinking", Sources: []string{"thinking"}})
-	require.NoError(t, err)
-	require.Len(t, out.Matches, 1)
-	assert.Equal(t, "thinking", out.Matches[0].Location)
-	assert.Equal(t, "reasoning", out.Matches[0].Snippet)
+	dbtest.SeedSessionWithMessages(t, d, "demo", "project", []db.Message{dbtest.UserMsg("demo", 0, "hello")})
+	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "demo", Sources: []string{"messages", "tool_result"}})
+	require.ErrorContains(t, err, "sources requires a pattern")
 }
