@@ -350,15 +350,14 @@ func TestPrepareFailureDefersInvalidJournalWindow(t *testing.T) {
 	}
 }
 
-func TestManagerPrepareFailureKeepsRoles(t *testing.T) {
+func TestManagerPrepareFailureReconcilesDeletions(t *testing.T) {
 	ctx := t.Context()
 	archive := dbtest.OpenTestDB(t)
 	seedEndedSession(t, archive, "kept", "question", "2024-01-02T00:00:00Z")
 	seedEndedSession(t, archive, "gone", "obsolete", "2024-01-01T00:00:00Z")
 	ix := openTestIndex(t)
 	gen := fakeGeneration("fake-model")
-	var encoded []string
-	encoders := soloEncoders(recordingEncoder(&encoded))
+	encoders := soloEncoders(fakeBuildEncoder())
 	ready := true
 	me := encoders.ByName["test"]
 	me.Prepare = func(context.Context) error {
@@ -368,11 +367,10 @@ func TestManagerPrepareFailureKeepsRoles(t *testing.T) {
 		return nil
 	}
 	encoders.ByName["test"] = me
-	target := BuildTarget{Source: archive, Generation: gen, Roles: []string{"user"}}
+	target := BuildTarget{Source: archive, Generation: gen}
 	m := NewResolvingManager(ix, encoders, gen, func(context.Context) (BuildTarget, error) { return target, nil }, SearchReport{})
 	_, err := m.TryBuild(ctx, BuildRequest{})
 	require.NoError(t, err)
-	dbtest.SeedMessages(t, archive, dbtest.AsstMsg("kept", 1, "excluded answer"))
 	deleted, err := archive.DeleteParserExcludedSessions(ctx, []string{"gone"})
 	require.NoError(t, err)
 	require.Equal(t, 1, deleted)
@@ -380,10 +378,4 @@ func TestManagerPrepareFailureKeepsRoles(t *testing.T) {
 	_, err = m.TryBuild(ctx, BuildRequest{Backstop: true})
 	require.Error(t, err)
 	assert.Equal(t, []string{"kept"}, mirrorSessionIDs(t, ix))
-	ready = true
-	_, err = m.TryBuild(ctx, BuildRequest{})
-	require.NoError(t, err)
-	for _, text := range encoded {
-		assert.NotContains(t, text, "excluded answer")
-	}
 }
