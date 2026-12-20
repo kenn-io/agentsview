@@ -399,10 +399,9 @@ func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
 	require.Error(t, enc.Prepare(t.Context()))
 	require.Error(t, enc.Prepare(t.Context()))
 	mode.Store(5)
-	previousTimeout := vectorProbeTimeout
-	vectorProbeTimeout = 20 * time.Millisecond
-	err = enc.Prepare(t.Context())
-	vectorProbeTimeout = previousTimeout
+	probeCtx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	err = enc.Prepare(probeCtx)
+	cancel()
 	require.Error(t, err)
 	mode.Store(2)
 	require.Error(t, enc.Prepare(t.Context()))

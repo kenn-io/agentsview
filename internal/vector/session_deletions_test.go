@@ -309,21 +309,25 @@ func TestRefreshReconcilesRestoredSessionBeforeDeletionIsConsumed(t *testing.T) 
 	assert.Equal(t, "restored content", content)
 }
 
-func TestPrepareFailureSkipsInvalidJournalWindow(t *testing.T) {
+func TestPrepareFailureReconcilesInvalidJournalWindow(t *testing.T) {
 	for _, cursor := range []string{"", "invalid", "-1", "9223372036854775807"} {
 		t.Run(cursor, func(t *testing.T) {
 			ctx := t.Context()
 			archive := dbtest.OpenTestDB(t)
 			seedEndedSession(t, archive, "gone", "text", "2024-01-01T00:00:00Z")
 			ix := openTestIndex(t)
-			_, err := ix.Refresh(ctx, archive, true, false, nil)
+			enc := fakeBuildEncoder()
+			_, err := ix.Build(ctx, archive, enc, fakeGeneration("fake-model"), BuildOptions{})
 			require.NoError(t, err)
 			deleted, err := archive.DeleteParserExcludedSessions(ctx, []string{"gone"})
 			require.NoError(t, err)
 			require.Equal(t, 1, deleted)
 			require.NoError(t, ix.metaSet(ctx, sessionDeletionCursorKey, cursor))
 			require.NoError(t, ix.reconcileJournaledDeletions(ctx, archive, false, nil))
-			assert.Equal(t, []string{"gone"}, mirrorSessionIDs(t, ix))
+			assert.Empty(t, mirrorSessionIDs(t, ix))
+			hits, err := ix.Search(ctx, enc, "text", 10)
+			require.NoError(t, err)
+			assert.Empty(t, hits)
 			got, ok, err := ix.metaGet(ctx, sessionDeletionCursorKey)
 			require.NoError(t, err)
 			assert.True(t, ok)

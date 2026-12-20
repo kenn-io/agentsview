@@ -37,8 +37,6 @@ import (
 // /api/v1/embeddings/status. A package var so tests can shrink it.
 var embeddingsPollInterval = 2 * time.Second
 
-var vectorProbeTimeout = 10 * time.Second
-
 // directBuildProgressInterval bounds how often the direct build path polls
 // the in-process Manager's Status for a progress line. A package var so
 // tests can shrink it.
@@ -653,9 +651,7 @@ func newVectorEncoder(
 			if !pending {
 				return nil
 			}
-			probeCtx, cancel := context.WithTimeout(ctx, vectorProbeTimeout)
-			defer cancel()
-			_, err := enc(probeCtx, []string{"test"})
+			_, err := enc(ctx, []string{"test"})
 			if err != nil {
 				return err
 			}
