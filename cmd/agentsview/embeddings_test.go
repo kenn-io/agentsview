@@ -270,6 +270,75 @@ func TestNewVectorEncoderWiresOllamaCPUFallback(t *testing.T) {
 	assert.Equal(t, int32(1), cpuCalls.Load())
 }
 
+type countingEmbeddingSource struct {
+	*db.DB
+	scans int
+}
+
+func (s *countingEmbeddingSource) ScanEmbeddableUnits(ctx context.Context, since string, automated bool, agents []string, maxRunes int, fn func(db.EmbeddableUnit) error) (string, error) {
+	s.scans++
+	return s.DB.ScanEmbeddableUnits(ctx, since, automated, agents, maxRunes, fn)
+}
+
+func TestVectorManagerRemoteOutageAndDeletion(t *testing.T) {
+	var down atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		var request struct {
+			Input []string `json:"input"`
+		}
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+			return
+		}
+		writeEmbeddingsResponse(t, w, len(request.Input), 3)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := config.VectorEmbeddingsConfig{Model: "test-model", Dimension: 3, DefaultServer: "local", Servers: map[string]config.VectorEmbeddingsServerConfig{
+		"local": {Endpoint: srv.URL + "/v1", Timeout: "1s", MaxRetries: 1},
+	}}
+	encoders, err := vectorDocumentEncoderSet(cfg)
+	require.NoError(t, err)
+	archive := dbtest.OpenTestDB(t)
+	dbtest.SeedSessionWithMessages(t, archive, "gone", "project", []db.Message{dbtest.UserMsg("gone", 0, "deleted text")})
+	src := &countingEmbeddingSource{DB: archive}
+	ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 1000)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, ix.Close()) })
+	m := vector.NewManager(ix, src, encoders, vectorGeneration(cfg))
+	_, err = m.TryBuild(t.Context(), vector.BuildRequest{})
+	require.NoError(t, err)
+	down.Store(true)
+	dbtest.SeedSessionWithMessages(t, archive, "new", "project", []db.Message{dbtest.UserMsg("new", 0, "new text")})
+	_, err = m.TryBuild(t.Context(), vector.BuildRequest{})
+	require.Error(t, err)
+	before := src.scans
+	_, err = m.TryBuild(t.Context(), vector.BuildRequest{})
+	require.Error(t, err)
+	assert.Equal(t, before, src.scans)
+	deleted, err := archive.DeleteParserExcludedSessions(t.Context(), []string{"gone"})
+	require.NoError(t, err)
+	require.Equal(t, 1, deleted)
+	_, err = m.TryBuild(t.Context(), vector.BuildRequest{})
+	require.Error(t, err)
+	down.Store(false)
+	hits, err := ix.Search(t.Context(), encoders.ByName["local"].Encode, "deleted text", 10)
+	require.NoError(t, err)
+	for _, hit := range hits {
+		assert.NotEqual(t, "gone", hit.SessionID)
+	}
+	_, err = m.TryBuild(t.Context(), vector.BuildRequest{})
+	require.NoError(t, err)
+	hits, err = ix.Search(t.Context(), encoders.ByName["local"].Encode, "new text", 10)
+	require.NoError(t, err)
+	assert.NotEmpty(t, hits)
+}
+
 func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
 	var calls atomic.Int32
 	var mode atomic.Int32

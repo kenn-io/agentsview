@@ -227,6 +227,36 @@ func (ix *Index) Refresh(
 	return ix.refresh(ctx, src, full, includeAutomated, agents, nil, nil)
 }
 
+// refreshAfterPrepareFailure keeps deletions in sync without repeatedly scanning
+// an unchanged archive while the encoder is unavailable.
+func (ix *Index) refreshAfterPrepareFailure(ctx context.Context, src UnitSource, full, includeAutomated bool, agents []string) error {
+	if journal, ok := src.(sessionJournalSource); ok {
+		id, err := journal.GetDatabaseID(ctx)
+		if err != nil && !errors.Is(err, db.ErrDatabaseIDMissing) {
+			return err
+		}
+		revision, err := journal.SessionDeletionPublicationRevision(ctx)
+		if err != nil {
+			return err
+		}
+		storedID, idOK, err := ix.metaGet(ctx, sessionDeletionDatabaseIDKey)
+		if err != nil {
+			return err
+		}
+		cursor, cursorOK, err := ix.metaGet(ctx, sessionDeletionCursorKey)
+		if err != nil {
+			return err
+		}
+		if !full && id != "" && idOK && cursorOK && id == storedID && cursor == strconv.FormatInt(revision, 10) {
+			return nil
+		}
+	} else {
+		full = true
+	}
+	_, err := ix.Refresh(ctx, src, full, includeAutomated, agents)
+	return err
+}
+
 func (ix *Index) refresh(
 	ctx context.Context, src UnitSource, full, includeAutomated bool, agents, roles []string, seed *reuseGeneration,
 ) (RefreshStats, error) {

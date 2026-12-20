@@ -220,7 +220,7 @@ func TestManagerResolvesBuildTargetForEveryPass(t *testing.T) {
 	assert.Equal(t, newGeneration.Fingerprint(), m.Status().LastResult.Fingerprint)
 }
 
-func TestManagerPrepareFailureSkipsSourceScan(t *testing.T) {
+func TestManagerPrepareFailureRefreshesSourceWithoutJournal(t *testing.T) {
 	ix := openTestIndex(t)
 	src := twoDocSource()
 	notReady := errors.New("encoder cannot start")
@@ -235,7 +235,7 @@ func TestManagerPrepareFailureSkipsSourceScan(t *testing.T) {
 	started, err := m.TryBuild(t.Context(), BuildRequest{IncludeAutomated: true})
 	require.ErrorIs(t, err, notReady)
 	assert.True(t, started)
-	assert.False(t, src.gotIncludeAutomated, "a failed prepare must not scan the source")
+	assert.True(t, src.gotIncludeAutomated, "a source without a deletion journal must still be refreshed")
 	gens, err := ix.Generations(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, gens, "a failed prepare must not start a generation")
