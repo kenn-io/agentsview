@@ -3151,7 +3151,7 @@ func TestOnDemandSyncDone(t *testing.T) {
 		want int
 	}{
 		{"sync", "/api/v1/sync", nil, 1},
-		{"resync", "/api/v1/resync", nil, 1},
+		{"resync", "/api/v1/resync", nil, 2},
 		{"remote local", "/api/v1/sync/remotes", map[string]any{"include_local": true, "full": false, "hosts": []string{}}, 1},
 		{"remote only", "/api/v1/sync/remotes", map[string]any{"include_local": false, "full": false, "hosts": []string{}}, 1},
 	} {
@@ -3167,7 +3167,7 @@ func TestOnDemandSyncDone(t *testing.T) {
 				w := serveJSON(t, f.handler, http.MethodPost, tc.path, tc.body)
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			}
-			assert.GreaterOrEqual(t, calls.Load(), int32(tc.want))
+			assert.Equal(t, int32(tc.want), calls.Load())
 		})
 	}
 }
