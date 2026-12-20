@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -482,7 +483,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			b.observeTokenUsageRecordPayload(payload)
 			return false, nil
 		}
-		b.handleTokenUsageRecord(payload)
+		b.handleTokenUsageRecord(ctx, payload)
 	case codexTypeCompacted:
 		if b.suppresses(codexTypeCompacted, payload) {
 			b.observeCompacted(payload.Get("compaction_response_id").Str)
@@ -989,8 +990,8 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 			})
 		}
 	case "token_count":
-		b.handleTokenCountEvent(payload)
-	case "patch_apply_end", "item_completed":
+		b.handleTokenCountEvent(ctx, payload)
+	case "item_completed", "patch_apply_end":
 		b.handleCompletedPatch(ctx, payload)
 	case "collab_agent_spawn_end":
 		b.handleCollabAgentSpawnEnd(payload)
@@ -1107,10 +1108,10 @@ func (b *codexSessionBuilder) observeTokenUsageRecordPayload(
 }
 
 func (b *codexSessionBuilder) handleTokenUsageRecord(
-	payload gjson.Result,
+	ctx context.Context, payload gjson.Result,
 ) {
 	if raw, ok := b.observeTokenUsageRecordPayload(payload); ok {
-		b.attachTokenUsage(raw, "")
+		b.attachTokenUsage(ctx, raw, "")
 	}
 }
 
@@ -1134,7 +1135,7 @@ func (b *codexSessionBuilder) markFirstUserReplayPossible() {
 }
 
 func (b *codexSessionBuilder) handleTokenCountEvent(
-	payload gjson.Result,
+	ctx context.Context, payload gjson.Result,
 ) {
 	first := !b.lastTokenCountSeen
 	if raw, ok := b.observeTokenCountPayload(payload); ok {
@@ -1142,13 +1143,13 @@ func (b *codexSessionBuilder) handleTokenCountEvent(
 		if first {
 			info = payload.Get("info").Raw
 		}
-		b.attachTokenUsage(raw, info)
+		b.attachTokenUsage(ctx, raw, info)
 	}
 }
 
 // handleTokenUsageRecord and handleTokenCountEvent dedupe first, then
 // attachTokenUsage attaches one call's usage.
-func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
+func (b *codexSessionBuilder) attachTokenUsage(ctx context.Context, raw, info string) {
 	// Attach usage to the last assistant message without usage in the
 	// current turn; the sink stops at the user boundary so turns are
 	// never crossed.
@@ -1170,7 +1171,7 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 		// No row in this turn can take the usage, for example after
 		// encrypted-only reasoning or a compaction request. Keep it as a
 		// hidden usage-only row instead of dropping it.
-		if info != "" && b.inheritedTokenCount(info) {
+		if info != "" && b.inheritedTokenCount(ctx, info) {
 			b.inheritedUsageLine = b.sourceLine
 			return
 		}
@@ -1245,27 +1246,60 @@ func (b *codexSessionBuilder) forkRetryReason() string {
 	return b.usageRetry
 }
 
-func (b *codexSessionBuilder) inheritedTokenCount(info string) bool {
+// inheritedTokenCount reports whether the first unattached count repeats one
+// the fork copied from its base. The cached counts carry only their totals, so
+// a sync that never reaches this point hashes nothing. Counts that pass the
+// cutoff and share both totals are candidates; their lines are re-read and
+// compared by canonical info digest.
+func (b *codexSessionBuilder) inheritedTokenCount(ctx context.Context, info string) bool {
 	if b.historyBase == "" || b.usageThread == "" {
 		return false
 	}
-	digest := codexTokenCountDigest(info)
+	total := gjson.Get(info, "total_token_usage.total_tokens").Int()
+	last := gjson.Get(info, "last_token_usage.total_tokens").Int()
+	candidates := make(map[uint32]map[int64]struct{})
 	for _, count := range b.usageHistory.tokenCounts {
-		key := b.usageHistory.rollouts[count.rollout]
-		if count.digest != [8]byte(digest[:8]) || !codexRolloutMatchesBase(key, b.usageThread, b.historyBase) {
+		if count.total != total || count.last != last || !b.inheritedWithinBase(count) {
 			continue
 		}
-		if b.historyEndByte > 0 {
-			if count.endByte <= b.historyEndByte {
-				return true
-			}
-			continue
+		if candidates[count.rollout] == nil {
+			candidates[count.rollout] = make(map[int64]struct{})
 		}
-		if count.line > 0 && int64(count.line) <= int64(b.historyEndOrdinal) {
+		candidates[count.rollout][count.endByte] = struct{}{}
+	}
+	if len(candidates) == 0 {
+		return false
+	}
+	want := codexTokenCountDigest(info)
+	for rollout, ends := range candidates {
+		if codexRolloutHasTokenCount(ctx, b.usageHistory.paths[rollout], ends, want) {
 			return true
 		}
 	}
 	return false
+}
+
+func (b *codexSessionBuilder) inheritedWithinBase(count codexParentTokenCount) bool {
+	if !codexRolloutMatchesBase(b.usageHistory.rollouts[count.rollout], b.usageThread, b.historyBase) {
+		return false
+	}
+	if b.historyEndByte > 0 {
+		return count.endByte <= b.historyEndByte
+	}
+	return count.line > 0 && int64(count.line) <= int64(b.historyEndOrdinal)
+}
+
+// codexRolloutHasTokenCount re-reads one rollout and hashes only the lines
+// ending at a candidate offset. A file that changed since it was cached can
+// only miss a match, which leaves the count attached as usage.
+func codexRolloutHasTokenCount(ctx context.Context, path string, ends map[int64]struct{}, want [sha256.Size]byte) bool {
+	found := false
+	_, _ = readCodexJSONLFromPositionContext(ctx, path, 0, func(line string, end int64) {
+		if _, ok := ends[end]; ok && !found {
+			found = codexTokenCountDigest(gjson.Get(line, "payload.info").Raw) == want
+		}
+	})
+	return found
 }
 
 // appendUsageOnlyMessage appends the hidden row that carries token usage no
@@ -2727,7 +2761,7 @@ func (p *codexProvider) parentTurnResolver(
 			inherited := false
 			key := CodexSessionUUIDFromFilename(filepath.Base(path))
 			rollout := len(history.rollouts)
-			history.rollouts = append(history.rollouts, key)
+			history.rollouts, history.paths = append(history.rollouts, key), append(history.paths, path)
 			_, err := readCodexJSONLFromPositionContext(ctx, path, 0, func(line string, end int64) {
 				record++
 				if record == 1 {
@@ -2744,8 +2778,7 @@ func (p *codexProvider) parentTurnResolver(
 						if inherited || strings.Contains(key, "_") {
 							ordinal = 0
 						}
-						digest := codexTokenCountDigest(info.Raw)
-						history.tokenCounts = append(history.tokenCounts, codexParentTokenCount{digest: [8]byte(digest[:8]), rollout: uint32(rollout), endByte: end, line: uint32(ordinal)})
+						history.tokenCounts = append(history.tokenCounts, codexParentTokenCount{total: info.Get("total_token_usage.total_tokens").Int(), last: info.Get("last_token_usage.total_tokens").Int(), rollout: uint32(rollout), endByte: end, line: uint32(ordinal)})
 					}
 				}
 				if turnID, ok := codexTurnContextID(line); ok {
