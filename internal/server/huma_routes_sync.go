@@ -327,6 +327,36 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.onDemandEngineLocked(ctx, local)
+}
+
+// frictionSyncEngine returns the engine the background friction reviewer
+// drains through, creating it on first use, or nil where this server never
+// syncs sources or has shut down.
+func (s *Server) frictionSyncEngine() *syncpkg.Engine {
+	local, ok := s.db.(*db.DB)
+	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() {
+		return nil
+	}
+	ctx := s.baseCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if local.RequireSourceSync(ctx) != nil {
+		return nil
+	}
+	if s.engine != nil {
+		return s.engine
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.onDemandClosed {
+		return nil
+	}
+	return s.onDemandEngineLocked(ctx, local)
+}
+
+func (s *Server) onDemandEngineLocked(ctx context.Context, local *db.DB) *syncpkg.Engine {
 	if s.onDemandEngine != nil {
 		return s.onDemandEngine
 	}

@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/artifact"
-	"go.kenn.io/agentsview/internal/db"
 )
 
 const artifactExchangeMaxBodyBytes = 1 << 20
@@ -74,13 +73,6 @@ func (s *Server) handleArtifactExchange(
 	}
 	defer done()
 
-	// The exchange can import sessions before any manual sync has created the
-	// engine used by the background friction reviewer.
-	if s.onDemandSyncDone != nil {
-		if local, ok := s.db.(*db.DB); ok && !local.ReadOnly() {
-			s.syncEngineForLocal(r.Context(), local)
-		}
-	}
 	result, err := s.artifactExchangeRunner(r.Context(), request)
 	if err != nil {
 		http.Error(w, "artifact exchange failed", http.StatusBadGateway)

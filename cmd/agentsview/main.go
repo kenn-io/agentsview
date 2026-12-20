@@ -842,6 +842,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if frictionReviews != nil && engine == nil {
 		frictionReviews.start(ctx, srv.OnDemandSyncEngine, idleTracker)
 		defer frictionReviews.stop()
+		// Review sessions left stale before this start.
+		frictionReviews.Notify()
 	}
 
 	stopAudit := func() {}
