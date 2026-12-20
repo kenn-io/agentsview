@@ -235,7 +235,7 @@ func TestManagerPrepareFailureSkipsSourceScan(t *testing.T) {
 	started, err := m.TryBuild(t.Context(), BuildRequest{IncludeAutomated: true})
 	require.ErrorIs(t, err, notReady)
 	assert.True(t, started)
-	assert.False(t, src.gotIncludeAutomated, "a failed prepare must not scan the source")
+	assert.False(t, src.gotIncludeAutomated, "a failed prepare must not scan a source without a journal")
 	gens, err := ix.Generations(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, gens, "a failed prepare must not start a generation")

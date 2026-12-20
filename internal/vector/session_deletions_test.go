@@ -2,6 +2,7 @@ package vector
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -306,4 +307,78 @@ func TestRefreshReconcilesRestoredSessionBeforeDeletionIsConsumed(t *testing.T) 
 	err = ix.db.QueryRowContext(t.Context(), `SELECT content FROM vector_messages WHERE session_id = ?`, "restored").Scan(&content)
 	require.NoError(t, err)
 	assert.Equal(t, "restored content", content)
+}
+
+type countingFullScanSource struct {
+	*db.DB
+	scans int
+}
+
+func (s *countingFullScanSource) ScanEmbeddableUnits(ctx context.Context, since string, includeAutomated bool, agents []string, maxRunRunes int, fn func(db.EmbeddableUnit) error) (string, error) {
+	s.scans++
+	return s.DB.ScanEmbeddableUnits(ctx, since, includeAutomated, agents, maxRunRunes, fn)
+}
+
+func TestPrepareFailureDefersInvalidJournalWindow(t *testing.T) {
+	for _, cursor := range []string{"", "invalid", "-1", "9223372036854775807"} {
+		t.Run(cursor, func(t *testing.T) {
+			ctx := t.Context()
+			archive := dbtest.OpenTestDB(t)
+			seedEndedSession(t, archive, "gone", "text", "2024-01-01T00:00:00Z")
+			ix := openTestIndex(t)
+			enc := fakeBuildEncoder()
+			_, err := ix.Build(ctx, archive, enc, fakeGeneration("fake-model"), BuildOptions{})
+			require.NoError(t, err)
+			deleted, err := archive.DeleteParserExcludedSessions(ctx, []string{"gone"})
+			require.NoError(t, err)
+			require.Equal(t, 1, deleted)
+			require.NoError(t, ix.metaSet(ctx, sessionDeletionCursorKey, cursor))
+			source := &countingFullScanSource{DB: archive}
+			for range 2 {
+				require.NoError(t, ix.reconcileJournaledDeletions(ctx, source, false, nil))
+				assert.Equal(t, []string{"gone"}, mirrorSessionIDs(t, ix))
+			}
+			assert.Zero(t, source.scans)
+			got, ok, err := ix.metaGet(ctx, sessionDeletionCursorKey)
+			require.NoError(t, err)
+			assert.True(t, ok)
+			assert.Equal(t, cursor, got)
+			_, err = ix.Refresh(ctx, archive, false, false, nil)
+			require.NoError(t, err)
+			assert.Empty(t, mirrorSessionIDs(t, ix))
+		})
+	}
+}
+
+func TestManagerPrepareFailureReconcilesDeletions(t *testing.T) {
+	ctx := t.Context()
+	archive := dbtest.OpenTestDB(t)
+	seedEndedSession(t, archive, "kept", "question", "2024-01-02T00:00:00Z")
+	seedEndedSession(t, archive, "gone", "obsolete", "2024-01-01T00:00:00Z")
+	ix := openTestIndex(t)
+	gen := fakeGeneration("fake-model")
+	encoders := soloEncoders(fakeBuildEncoder())
+	ready := true
+	me := encoders.ByName["test"]
+	me.Prepare = func(context.Context) error {
+		if !ready {
+			return errors.New("offline")
+		}
+		return nil
+	}
+	encoders.ByName["test"] = me
+	target := BuildTarget{Source: archive, Generation: gen}
+	m := NewResolvingManager(ix, encoders, gen, func(context.Context) (BuildTarget, error) { return target, nil }, SearchReport{})
+	_, err := m.TryBuild(ctx, BuildRequest{})
+	require.NoError(t, err)
+	deleted, err := archive.DeleteParserExcludedSessions(ctx, []string{"gone"})
+	require.NoError(t, err)
+	require.Equal(t, 1, deleted)
+	ready = false
+	_, err = m.TryBuild(ctx, BuildRequest{RepairInvalid: true})
+	require.Error(t, err)
+	assert.Equal(t, []string{"gone", "kept"}, mirrorSessionIDs(t, ix))
+	_, err = m.TryBuild(ctx, BuildRequest{Backstop: true})
+	require.Error(t, err)
+	assert.Equal(t, []string{"kept"}, mirrorSessionIDs(t, ix))
 }
