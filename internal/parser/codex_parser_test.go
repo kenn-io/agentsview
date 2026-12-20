@@ -4274,8 +4274,8 @@ func TestCodexServiceTierMessages(t *testing.T) {
 		}, []string{"openai-priority"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := newCodexSessionBuilder(AgentCodex, false, func(string) (map[string]struct{}, bool) {
-				return map[string]struct{}{"parent-turn": {}}, true
+			b := newCodexSessionBuilder(AgentCodex, false, func(string) (codexParentHistory, bool) {
+				return codexParentHistory{turnIDs: map[string]struct{}{"parent-turn": {}}}, true
 			}, NewCodexCollectingSink(0))
 			for _, line := range tc.lines {
 				_, err := b.processLine(t.Context(), line)

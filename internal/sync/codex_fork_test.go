@@ -315,3 +315,70 @@ func TestMissingParentForkRetainedCallSignals(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexForkAppendDropsInheritedUsage(t *testing.T) {
+	const parent = "11111111-1111-4111-8111-111111111111"
+	const child = "22222222-2222-4222-8222-222222222222"
+	const ts = "2026-09-01T10:00:00Z"
+	root := t.TempDir()
+	count := `{"timestamp":"2026-09-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":17},"total_token_usage":{"input_tokens":100,"output_tokens":17,"total_tokens":117}}}}`
+	parentPath := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")
+	childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
+	require.NoError(t, os.WriteFile(parentPath, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", ts), count)), 0o600))
+	writeChild := func(withCount bool) {
+		fields := map[string]any{"forked_from_id": parent, "history_base": map[string]any{"thread_id": parent, "end_ordinal_exclusive": 2}}
+		lines := []string{testjsonl.CodexSessionMetaWithFieldsJSON(child, "/work/project", "user", ts, fields), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", ts), testjsonl.CodexMsgJSON("user", "continue", ts)}
+		if withCount {
+			lines = append(lines, count)
+		}
+		require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.JoinJSONL(lines...)), 0o600))
+	}
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
+	t.Cleanup(engine.Close)
+	writeChild(false)
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+	writeChild(true)
+	require.NoError(t, engine.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+child))
+	msgs, err := database.GetAllMessages(t.Context(), "codex:"+child)
+	require.NoError(t, err)
+	for _, m := range msgs {
+		require.Zero(t, m.OutputTokens)
+	}
+	events, err := database.GetUsageEvents(t.Context(), "codex:"+child)
+	require.NoError(t, err)
+	require.Empty(t, events)
+}
+
+func TestCodexForkReparseDropsInheritedUsage(t *testing.T) {
+	const parent = "11111111-1111-4111-8111-111111111111"
+	const child = "22222222-2222-4222-8222-222222222222"
+	const ts = "2026-09-01T10:00:00Z"
+	root := t.TempDir()
+	count := `{"timestamp":"2026-09-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":17},"total_token_usage":{"total_tokens":117,"input_tokens":100,"output_tokens":17}}}}`
+	parentPath := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")
+	childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
+	require.NoError(t, os.WriteFile(parentPath, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", ts), count)), 0o600))
+	writeChild := func(boundary bool) {
+		fields := map[string]any{"forked_from_id": parent}
+		if boundary {
+			fields["history_base"] = map[string]any{"thread_id": parent, "end_ordinal_exclusive": 2}
+		}
+		require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaWithFieldsJSON(child, "/work/project", "user", ts, fields), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", ts), testjsonl.CodexMsgJSON("user", "continue", ts), count)), 0o600))
+	}
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
+	t.Cleanup(engine.Close)
+	writeChild(false)
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+	writeChild(true)
+	require.NoError(t, engine.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+child))
+	msgs, err := database.GetAllMessages(t.Context(), "codex:"+child)
+	require.NoError(t, err)
+	for _, m := range msgs {
+		require.Zero(t, m.OutputTokens)
+	}
+	events, err := database.GetUsageEvents(t.Context(), "codex:"+child)
+	require.NoError(t, err)
+	require.Empty(t, events)
+}

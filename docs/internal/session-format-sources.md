@@ -1422,6 +1422,14 @@ fixtures retain this field; missing identities remain source-local.
   original compressed file's size, modification time, identity and hash. A
   decoding error prevents partial results from replacing the archive.
 
+- **Fork usage boundaries (checked 2026-12-20):** The `HistoryPosition` in
+  [protocol.rs](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/protocol/src/protocol.rs#L3018-L3032)
+  requires `end_byte_offset`. AgentsView compares a fork's first unattached
+  cumulative count with counts ending inside its named base file and cutoff.
+  Original rollouts also accept ordinal-only boundaries. Ordinal-only pages,
+  missing parents, and counts present only in earlier ancestors retain their
+  usage because the parser cannot establish that they were inherited.
+
 - **Revert rollouts (checked 2026-09-29 at rust-v0.154.0):** Only
   `thread/revert` writes a rollout named
   `rollout-<ts>-<thread>_<rollout>.jsonl`

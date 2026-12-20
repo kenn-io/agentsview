@@ -26,6 +26,7 @@ import (
 // parser. A provider left out keeps stale output marked as current.
 // Validate the map with validateDataVersionScopes.
 var dataVersionScopes = map[int][]parser.AgentType{
+	236: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	132: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentGrok},
 	133: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode},
 	135: {parser.AgentVibe},
@@ -198,6 +199,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 // the condition cannot change. transcriptContains only narrows supported
 // single-file sources; sources with other parser inputs stay eligible to reparse.
 var dataVersionSessionScopes = map[int]string{
+	236: transcriptContains("history_base"),
 	209: transcriptContains("token_usage_record"),
 	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
 	223: "is_automated = 1 AND user_message_count <= 1 AND " + transcriptContains("planContent"),

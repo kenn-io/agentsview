@@ -37,9 +37,9 @@ func TestCodexForkParentTurnsCombinesPages(t *testing.T) {
 	p := factory.NewProvider(cfg).(*codexProvider)
 	ids, ok := p.parentTurnResolver(t.Context(), source.Opaque.(codexSource).Path)(revertThread)
 	require.True(t, ok)
-	require.Len(t, ids, pages*turns+1)
-	_, hasHead := ids["head-turn"]
-	_, hasPage := ids["page-0-turn-0"]
+	require.Len(t, ids.turnIDs, pages*turns+1)
+	_, hasHead := ids.turnIDs["head-turn"]
+	_, hasPage := ids.turnIDs["page-0-turn-0"]
 	assert.True(t, hasHead)
 	assert.True(t, hasPage)
 }
@@ -75,14 +75,14 @@ func TestCodexParentTurnCache(t *testing.T) {
 	turns := map[string]struct{}{"opaque-turn": {}}
 
 	cache := newCodexParentTurnCache(1)
-	cache.Put([]codexParentTurnCacheKey{key}, turns)
+	cache.Put([]codexParentTurnCacheKey{key}, codexParentHistory{turnIDs: turns})
 	got, ok := cache.Get([]codexParentTurnCacheKey{key})
 	require.True(t, ok)
-	assert.Equal(t, turns, got)
+	assert.Equal(t, turns, got.turnIDs)
 
 	other := key
 	other.path = filepath.Join(filepath.Dir(path), "other.jsonl")
-	cache.Put([]codexParentTurnCacheKey{other}, map[string]struct{}{"other": {}})
+	cache.Put([]codexParentTurnCacheKey{other}, codexParentHistory{turnIDs: map[string]struct{}{"other": {}}})
 	_, kept := cache.Get([]codexParentTurnCacheKey{key})
 	assert.False(t, kept)
 }
@@ -158,7 +158,7 @@ func TestCodexParentTurnCacheClonesKeysAndMetadata(t *testing.T) {
 
 	ids, resolved := p.parentTurnResolver(t.Context(), childPath)(parentID)
 	require.True(t, resolved)
-	require.Len(t, ids, turns)
+	require.Len(t, ids.turnIDs, turns)
 
 	// Verify parsed message metadata reuses constant strings rather than slicing lines.
 	childRef, found, err := p.FindSource(t.Context(), FindSourceRequest{StoredFilePath: childPath})
@@ -189,6 +189,6 @@ func BenchmarkCodexParentTurnResolver(b *testing.B) {
 		p := newCodexProviderFactory(factory.Definition()).NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
 		ids, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID)
 		require.True(b, resolved)
-		require.Len(b, ids, turns)
+		require.Len(b, ids.turnIDs, turns)
 	}
 }
