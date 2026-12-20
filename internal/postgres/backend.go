@@ -86,8 +86,8 @@ func ReplicaTarget(pg config.PGConfig) storage.ReplicaTarget {
 // negotiated by sslmode at connect time, not rejected up front.
 func (Backend) ValidateTarget(storage.ReplicaTarget) error { return nil }
 
-func rejectClickHouseTuning(t storage.ClickHouseTuning) error {
-	if t != (storage.ClickHouseTuning{}) {
+func rejectClickHouseTuning(t config.ClickHouseTuning) error {
+	if t != (config.ClickHouseTuning{}) {
 		return errors.New("clickhouse tuning settings are not accepted by PostgreSQL targets")
 	}
 	return nil

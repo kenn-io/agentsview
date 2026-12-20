@@ -217,70 +217,41 @@ func TestActivityPairingRanges(t *testing.T) {
 	parts := activityPairingRanges(ids, 4, 2)
 	require.Equal(t, [][]string{{"s1"}, {"s2", "s3"}, {"s4", "s5"}}, parts)
 
-	capped := activityPairingRanges(ids, 2, 1)
-	require.Equal(t, [][]string{{"s1", "s2"}, {"s3", "s4", "s5"}}, capped)
+	var s Store
+	s.applyTargetTuning(Target{
+		ActivityPairingMaxSlices: new(2), ActivityPairingSliceSessions: new(1),
+	})
+	require.Equal(t, [][]string{{"s1", "s2"}, {"s3", "s4", "s5"}}, s.pairingRanges(ids))
 }
 
 func TestClipActivityRunsParallelMatchesSerial(t *testing.T) {
 	base := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 	rng := rand.New(rand.NewPCG(19, 23))
-	const sessionCount = 120
-	derived := make(map[string]activitySessionDerived, sessionCount)
-	ids := make([]string, 0, sessionCount)
+	inputs, metas := generateActivitySessions(rng, base, []time.Time{base.Add(12 * time.Hour)}, 120)
 	deriver := newActivityDeriver(300)
-	for i := range sessionCount {
-		id := fmt.Sprintf("sess-%05d", i)
-		ids = append(ids, id)
-		var msgs []clickActivityMessage
-		start := base.Add(time.Duration(rng.IntN(48*3600)) * time.Second)
-		for ord := range 2 + rng.IntN(5) {
-			start = start.Add(time.Duration(10+rng.IntN(600)) * time.Second)
-			role := userRole
-			model := noModel
-			if ord%2 == 1 {
-				role = assistantRole
-				model = unique.Make("model-a")
-			}
-			msgs = append(msgs, clickActivityMessage{ordinal: ord, us: start.UnixMicro(), role: role, model: model, counted: true})
-		}
-		derived[id] = deriver.derive(id, activitySessionInputs{messages: msgs})
+	derived := make(map[string]activitySessionDerived, len(metas))
+	ids := make([]string, 0, len(metas))
+	for _, m := range metas {
+		ids = append(ids, m.SessionID)
+		derived[m.SessionID] = deriver.derive(m.SessionID, inputs[m.SessionID])
 	}
-
-	for _, tc := range []struct {
-		name  string
-		start time.Time
-		end   time.Time
-	}{
-		{name: "full range", start: base, end: base.Add(72 * time.Hour)},
-		{name: "partial slice", start: base.Add(12 * time.Hour), end: base.Add(30 * time.Hour)},
-		{name: "empty window", start: base.Add(200 * time.Hour), end: base.Add(201 * time.Hour)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			q := activity.Query{RangeStart: tc.start, EffectiveEnd: tc.end}
-			want := clipActivityRunsWithWorkers(derived, ids, q, 1)
-			for _, workers := range []int{2, 3, 5, 8} {
-				got := clipActivityRunsWithWorkers(derived, ids, q, workers)
-				if len(want) == 0 {
-					require.Empty(t, got, "workers=%d", workers)
-					continue
-				}
-				require.Equal(t, want, got, "workers=%d", workers)
-			}
-		})
+	for _, w := range [][2]time.Duration{{0, 72 * time.Hour}, {12 * time.Hour, 30 * time.Hour}, {200 * time.Hour, 201 * time.Hour}} {
+		q := activity.Query{RangeStart: base.Add(w[0]), EffectiveEnd: base.Add(w[1])}
+		want := clipActivityRunsWithWorkers(derived, ids, q, 1)
+		for _, workers := range []int{2, 3, 5, 8} {
+			require.Equal(t, want, clipActivityRunsWithWorkers(derived, ids, q, workers), "workers=%d", workers)
+		}
 	}
 }
 
 func TestActivitySessionMemoHonorsCustomMaxBytes(t *testing.T) {
-	memo := activitySessionMemo{maxBytes: 256}
-	large := activitySessionDerived{
-		pushVersion: 1,
-		gapCap:      300,
-		users:       make([]int64, 24),
-	}
-	memo.store("s1", large)
-	memo.store("s2", large)
-	_, ok1 := memo.lookup("s1", 1, 300)
-	_, ok2 := memo.lookup("s2", 1, 300)
-	require.False(t, ok1, "oldest entry should be evicted once custom maxBytes is exceeded")
-	require.True(t, ok2, "newest entry should remain cached")
+	var s Store
+	s.applyTargetTuning(Target{ActivitySessionMemoMiB: new(1)})
+	large := activitySessionDerived{pushVersion: 1, gapCap: 300, users: make([]int64, 80_000)}
+	s.activitySessions.store("s1", large)
+	s.activitySessions.store("s2", large)
+	_, hit1 := s.activitySessions.lookup("s1", 1, 300)
+	_, hit2 := s.activitySessions.lookup("s2", 1, 300)
+	require.False(t, hit1, "oldest entry should be evicted once custom maxBytes is exceeded")
+	require.True(t, hit2, "newest entry should remain cached")
 }

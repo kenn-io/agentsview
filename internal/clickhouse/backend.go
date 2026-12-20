@@ -77,46 +77,20 @@ func ReplicaTarget(ch config.ClickHouseConfig) storage.ReplicaTarget {
 		MachineName:      ch.MachineName,
 		AllowInsecure:    ch.AllowInsecure,
 		PushVectors:      ch.PushVectorsEnabled(),
-		PushBatchSize:    optionalInt(ch.PushBatchSize),
-		ClickHouseTuning: clickHouseTuning(ch),
+		PushBatchSize:    pushBatchSize(ch),
+		ClickHouseTuning: ch.ClickHouseTuning,
 	}
 }
 
-func optionalInt(p *int) int {
-	if p == nil {
+func pushBatchSize(ch config.ClickHouseConfig) int {
+	if ch.PushBatchSize == nil {
 		return 0
 	}
-	return *p
-}
-
-func cloneOptionalInt(p *int) *int {
-	if p == nil {
-		return nil
-	}
-	v := *p
-	return &v
-}
-
-func clickHouseTuning(ch config.ClickHouseConfig) storage.ClickHouseTuning {
-	return storage.ClickHouseTuning{
-		MaxOpenConns:                 optionalInt(ch.MaxOpenConns),
-		MaxThreads:                   cloneOptionalInt(ch.MaxThreads),
-		ActivityPairingMaxSlices:     optionalInt(ch.ActivityPairingMaxSlices),
-		ActivityPairingSliceSessions: optionalInt(ch.ActivityPairingSliceSessions),
-		ActivitySessionMemoMiB:       optionalInt(ch.ActivitySessionMemoMiB),
-	}
+	return *ch.PushBatchSize
 }
 
 func target(t storage.ReplicaTarget) Target {
-	return Target{
-		URL:                          t.URL,
-		Database:                     t.Schema,
-		MaxOpenConns:                 t.ClickHouseTuning.MaxOpenConns,
-		MaxThreads:                   cloneOptionalInt(t.ClickHouseTuning.MaxThreads),
-		ActivityPairingMaxSlices:     t.ClickHouseTuning.ActivityPairingMaxSlices,
-		ActivityPairingSliceSessions: t.ClickHouseTuning.ActivityPairingSliceSessions,
-		ActivitySessionMemoMiB:       t.ClickHouseTuning.ActivitySessionMemoMiB,
-	}
+	return Target{URL: t.URL, Database: t.Schema, ClickHouseTuning: t.ClickHouseTuning}
 }
 
 // ValidateTarget rejects a plaintext or unverified-TLS remote connection

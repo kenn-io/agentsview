@@ -88,7 +88,7 @@ func TestBackendRejectsClickHouseTuning(t *testing.T) {
 	target := storage.ReplicaTarget{
 		URL:              "postgres://x",
 		MachineName:      "m",
-		ClickHouseTuning: storage.ClickHouseTuning{MaxThreads: new(0)},
+		ClickHouseTuning: config.ClickHouseTuning{MaxThreads: new(0)},
 	}
 	_, err := Backend{}.NewPusher(t.Context(), target, nil, storage.PusherOptions{})
 	require.EqualError(t, err, "clickhouse tuning settings are not accepted by PostgreSQL targets")

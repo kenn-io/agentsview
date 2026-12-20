@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -66,47 +67,32 @@ func TestActivityPairingMultiSliceParity(t *testing.T) {
 		eventsOnlyID  = "zzz-pairing-events-only"
 		emptyID       = "zzz-pairing-empty"
 	)
-	_, err := store.DB().ExecContext(ctx, `INSERT INTO messages (
-			id, session_id, ordinal, role, content, thinking_text, dialogue_text,
-			timestamp, has_thinking, has_tool_use, content_length, is_system,
-			model, reasoning_effort, token_usage, context_tokens, output_tokens,
-			provider_id, has_context_tokens, has_output_tokens,
-			claude_message_id, claude_request_id, source_type, source_subtype,
-			prompt_source, source_uuid, source_parent_uuid,
-			is_sidechain, is_compact_boundary, push_version
-		) VALUES
-		(9001, ?, 0, 'user', '', '', NULL, toDateTime64('2026-01-10 10:00:00', 6, 'UTC'), false, false, 0, false, '', '', '', 0, 0, '', false, false, '', '', '', '', '', '', '', false, false, 1),
-		(9002, ?, 1, 'tool', '', '', NULL, toDateTime64('2026-01-10 10:01:00', 6, 'UTC'), false, false, 0, false, '', '', '', 0, 0, '', false, false, '', '', '', '', '', '', '', false, false, 1),
-		(9003, ?, 2, 'assistant', '', '', NULL, NULL, false, false, 0, false, 'model-a', '', '', 0, 0, '', false, false, '', '', '', '', '', '', '', false, false, 1),
-		(9004, ?, 3, 'assistant', '', '', NULL, toDateTime64('2026-01-10 10:02:00', 6, 'UTC'), false, false, 0, false, 'model-a', '', '', 0, 0, '', false, false, '', '', '', '', '', '', '', false, false, 1)`,
+	_, err := store.DB().ExecContext(ctx, `INSERT INTO messages (session_id, ordinal, role, timestamp, model, push_version) VALUES
+		(?, 0, 'user', '2026-01-10 10:00:00', '', 1),
+		(?, 1, 'tool', '2026-01-10 10:01:00', '', 1),
+		(?, 2, 'assistant', NULL, 'model-a', 1),
+		(?, 3, 'assistant', '2026-01-10 10:02:00', 'model-a', 1)`,
 		nonStandardID, nonStandardID, nonStandardID, nonStandardID)
 	require.NoError(t, err)
-	_, err = store.DB().ExecContext(ctx, `INSERT INTO tool_result_events (
-			session_id, tool_call_message_ordinal, call_index, tool_use_id,
-			agent_id, subagent_session_id, source, status, content,
-			content_length, timestamp, event_index, push_version
-		) VALUES
-		(?, 1, 0, 'tu-1', '', '', 'tool_execution', 'completed', '', 0, toDateTime64('2026-01-10 10:00:10', 6, 'UTC'), 0, 1),
-		(?, 1, 1, 'tu-2', '', '', 'tool_execution', 'errored', '', 0, toDateTime64('2026-01-10 10:00:40', 6, 'UTC'), 0, 1)`,
+	_, err = store.DB().ExecContext(ctx, `INSERT INTO tool_result_events (session_id, tool_call_message_ordinal, call_index, source, status, timestamp, push_version) VALUES
+		(?, 1, 0, 'tool_execution', 'completed', '2026-01-10 10:00:10', 1),
+		(?, 1, 1, 'tool_execution', 'errored', '2026-01-10 10:00:40', 1)`,
 		eventsOnlyID, eventsOnlyID)
 	require.NoError(t, err)
 
 	ids := []string{fixtureBetaID, nonStandardID, fixtureAlphaID, eventsOnlyID, emptyID}
-	versions := map[string]uint64{
-		fixtureAlphaID: 1,
-		fixtureBetaID:  1,
-		nonStandardID:  1,
-		eventsOnlyID:   1,
-		emptyID:        1,
+	versions := make(map[string]uint64, len(ids))
+	for _, id := range ids {
+		versions[id] = 1
 	}
 
 	single := NewStoreFromDB(store.DB(), store.bulk)
-	single.applyTargetTuning(Target{ActivityPairingMaxSlices: 1, ActivityPairingSliceSessions: 1})
+	single.applyTargetTuning(Target{ClickHouseTuning: config.ClickHouseTuning{ActivityPairingMaxSlices: new(1), ActivityPairingSliceSessions: new(1)}})
 	want, err := single.activityReportDerived(ctx, ids, versions, 300)
 	require.NoError(t, err)
 
 	multi := NewStoreFromDB(store.DB(), store.bulk)
-	multi.applyTargetTuning(Target{ActivityPairingMaxSlices: 4, ActivityPairingSliceSessions: 1})
+	multi.applyTargetTuning(Target{ClickHouseTuning: config.ClickHouseTuning{ActivityPairingMaxSlices: new(4), ActivityPairingSliceSessions: new(1)}})
 	got, err := multi.activityReportDerived(ctx, ids, versions, 300)
 	require.NoError(t, err)
 	require.Equal(t, want, got)

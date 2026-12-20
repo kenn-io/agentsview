@@ -100,13 +100,6 @@ type activitySessionMemo struct {
 // them all again. Operators can override this with activity_session_memo_mib.
 const activitySessionMemoBytes = 256 << 20
 
-func (m *activitySessionMemo) limit() int64 {
-	if m.maxBytes > 0 {
-		return m.maxBytes
-	}
-	return activitySessionMemoBytes
-}
-
 func (m *activitySessionMemo) lookup(id string, pushVersion uint64, gapCap float64) (activitySessionDerived, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -117,42 +110,9 @@ func (m *activitySessionMemo) lookup(id string, pushVersion uint64, gapCap float
 	return entry, true
 }
 
-func (m *activitySessionMemo) lookupBatch(
-	ids []string, versions map[string]uint64, gapCap float64,
-) (map[string]activitySessionDerived, []string) {
-	derived := make(map[string]activitySessionDerived, len(ids))
-	var uncached []string
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, id := range ids {
-		if entry, ok := m.entries[id]; ok && entry.pushVersion == versions[id] && entry.gapCap == gapCap {
-			derived[id] = entry
-			continue
-		}
-		uncached = append(uncached, id)
-	}
-	return derived, uncached
-}
-
 func (m *activitySessionMemo) store(id string, entry activitySessionDerived) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.storeLocked(id, entry)
-}
-
-func (m *activitySessionMemo) storeBatch(batches []map[string]activitySessionDerived, versions map[string]uint64, dst map[string]activitySessionDerived) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, batch := range batches {
-		for id, entry := range batch {
-			entry.pushVersion = versions[id]
-			m.storeLocked(id, entry)
-			dst[id] = entry
-		}
-	}
-}
-
-func (m *activitySessionMemo) storeLocked(id string, entry activitySessionDerived) {
 	if m.entries == nil {
 		m.entries = map[string]activitySessionDerived{}
 	}
@@ -163,7 +123,7 @@ func (m *activitySessionMemo) storeLocked(id string, entry activitySessionDerive
 	}
 	m.entries[id] = entry
 	m.bytes += entry.bytes(id)
-	limit := m.limit()
+	limit := cmp.Or(m.maxBytes, activitySessionMemoBytes)
 	for m.bytes > limit && len(m.order) > 1 {
 		oldest := m.order[0]
 		m.bytes -= m.entries[oldest].bytes(oldest)
@@ -178,109 +138,108 @@ func (m *activitySessionMemo) storeLocked(id string, entry activitySessionDerive
 func (s *Store) activityReportDerived(
 	ctx context.Context, ids []string, versions map[string]uint64, gapCap float64,
 ) (map[string]activitySessionDerived, error) {
-	derived, uncached := s.activitySessions.lookupBatch(ids, versions, gapCap)
+	derived := make(map[string]activitySessionDerived, len(ids))
+	var uncached []string
+	for _, id := range ids {
+		if entry, hit := s.activitySessions.lookup(id, versions[id], gapCap); hit {
+			derived[id] = entry
+			continue
+		}
+		uncached = append(uncached, id)
+	}
 	if len(uncached) == 0 {
 		return derived, nil
 	}
-	s.activityInputQueries.Add(1)
-	parts := activityPairingRanges(uncached, s.pairingMaxSlices(), s.pairingSliceSessions())
-	batches := make([]map[string]activitySessionDerived, len(parts))
-	g, readCtx := errgroup.WithContext(ctx)
-	for i, part := range parts {
-		g.Go(func() error {
-			var err error
-			batches[i], err = s.readAndDeriveActivitySlice(readCtx, part, gapCap)
-			return err
-		})
-	}
-	if err := g.Wait(); err != nil {
-		return nil, err
-	}
-	s.activitySessions.storeBatch(batches, versions, derived)
-	return derived, nil
-}
-
-// activityPairingIDsTable builds the per-slice external table mapping each
-// session ID in ids to its 0-based index in ids. Returning p.idx (UInt32)
-// instead of session_id (String) avoids repeating 36-byte session IDs on
-// every message and terminal-event row over the wire and in Go.
-func activityPairingIDsTable(ids []string) (*ext.Table, error) {
-	table, err := ext.NewTable("activity_pairing_ids",
-		ext.Column("id", "String"),
-		ext.Column("idx", "UInt32"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("creating activity_pairing_ids table: %w", err)
-	}
-	for i, id := range ids {
-		if err := table.Append(id, uint32(i)); err != nil {
-			return nil, fmt.Errorf("populating activity_pairing_ids table: %w", err)
-		}
-	}
-	return table, nil
-}
-
-// readAndDeriveActivitySlice reads one contiguous session-ID range's terminal
-// events and messages on the native connection and derives each session as its
-// message group completes, reusing one message scratch buffer and one deriver
-// per slice so raw message inputs never pile up across the full archive.
-func (s *Store) readAndDeriveActivitySlice(
-	ctx context.Context, ids []string, gapCap float64,
-) (map[string]activitySessionDerived, error) {
-	table, err := activityPairingIDsTable(ids)
-	if err != nil {
-		return nil, err
-	}
-	sliceCtx := chdriver.Context(ctx, chdriver.WithExternalTable(table))
-	minID, maxID := slices.Min(ids), slices.Max(ids)
-	events, err := s.readActivityTerminalEventsWithTable(sliceCtx, ids, minID, maxID)
-	if err != nil {
-		return nil, err
-	}
-	deriver := newActivityDeriver(gapCap)
-	out := make(map[string]activitySessionDerived, len(ids))
-	if err := s.scanActivityMessagesWithTable(sliceCtx, ids, minID, maxID, func(id string, msgs []clickActivityMessage) error {
-		out[id] = deriver.derive(id, activitySessionInputs{messages: msgs, events: events[id]})
-		delete(events, id)
-		return nil
+	parts := s.pairingRanges(uncached)
+	batches := make([][]activitySessionDerived, len(parts))
+	if err := s.scanActivitySlices(ctx, parts, func(i int, part []string) func(uint32, activitySessionInputs) {
+		deriver := newActivityDeriver(gapCap)
+		out := make([]activitySessionDerived, len(part))
+		batches[i] = out
+		return func(idx uint32, in activitySessionInputs) { out[idx] = deriver.derive(part[idx], in) }
 	}); err != nil {
 		return nil, err
 	}
-	for id, es := range events {
-		out[id] = deriver.derive(id, activitySessionInputs{events: es})
-	}
-	for _, id := range ids {
-		if _, ok := out[id]; !ok {
-			out[id] = activitySessionDerived{gapCap: gapCap}
+	for i, part := range parts {
+		for j, id := range part {
+			entry := batches[i][j]
+			entry.gapCap = gapCap
+			entry.pushVersion = versions[id]
+			s.activitySessions.store(id, entry)
+			derived[id] = entry
 		}
 	}
-	return out, nil
+	return derived, nil
 }
 
-// activityPairingSliceSessions is the default fewest sessions worth a slice of
-// their own in a pairing read; operators can override it with
-// activity_pairing_slice_sessions.
-const activityPairingSliceSessions = 1024
-
-// activityPairingMaxSlices is the default cap on concurrent range slices in a
-// pairing read. Because slices partition the primary key (session_id) into
-// contiguous ranges, ClickHouse's sparse primary index prunes other slices'
-// granules and total scanned rows stay ~1x across slices. Operators can
-// override this with activity_pairing_max_slices.
-const activityPairingMaxSlices = 8
-
-func (s *Store) pairingMaxSlices() int {
-	if s.activityPairingMaxSlices > 0 {
-		return s.activityPairingMaxSlices
+// scanActivitySlices attaches a per-slice activity_pairing_ids external table
+// (mapping each sorted session ID to its UInt32 index) and scans each slice's
+// terminal events and messages in parallel, invoking visit(i, part) once per
+// slice to obtain the per-session handler. The messages slice passed to the
+// handler is reused between sessions.
+func (s *Store) scanActivitySlices(
+	ctx context.Context, parts [][]string,
+	visit func(i int, part []string) func(idx uint32, in activitySessionInputs),
+) error {
+	s.activityInputQueries.Add(1)
+	g, readCtx := errgroup.WithContext(ctx)
+	for i, part := range parts {
+		g.Go(func() error {
+			table, err := ext.NewTable("activity_pairing_ids",
+				ext.Column("id", "String"),
+				ext.Column("idx", "UInt32"),
+			)
+			if err != nil {
+				return fmt.Errorf("creating activity_pairing_ids table: %w", err)
+			}
+			for j, id := range part {
+				if err := table.Append(id, uint32(j)); err != nil {
+					return fmt.Errorf("populating activity_pairing_ids table: %w", err)
+				}
+			}
+			sliceCtx := chdriver.Context(readCtx, chdriver.WithExternalTable(table))
+			events, err := s.readActivityTerminalEvents(sliceCtx, part)
+			if err != nil {
+				return err
+			}
+			onSession := visit(i, part)
+			if err := s.scanActivityMessages(sliceCtx, part, func(idx uint32, msgs []clickActivityMessage) {
+				onSession(idx, activitySessionInputs{messages: msgs, events: events[idx]})
+				events[idx] = nil
+			}); err != nil {
+				return err
+			}
+			for idx, es := range events {
+				if len(es) > 0 {
+					onSession(uint32(idx), activitySessionInputs{events: es})
+				}
+			}
+			return nil
+		})
 	}
-	return activityPairingMaxSlices
+	return g.Wait()
 }
 
-func (s *Store) pairingSliceSessions() int {
-	if s.activityPairingSliceSessions > 0 {
-		return s.activityPairingSliceSessions
+const (
+	// activityPairingSliceSessions is the default fewest sessions worth a slice
+	// of their own in a pairing read; operators can override it with
+	// activity_pairing_slice_sessions.
+	activityPairingSliceSessions = 1024
+	// activityPairingMaxSlices is the default cap on concurrent range slices in
+	// a pairing read. Contiguous primary-key ranges let ClickHouse prune other
+	// slices' granules so total scanned rows stay ~1x across slices.
+	activityPairingMaxSlices = 8
+)
+
+func (s *Store) pairingRanges(ids []string) [][]string {
+	maxSlices, sliceSessions := activityPairingMaxSlices, activityPairingSliceSessions
+	if s.tuning.ActivityPairingMaxSlices != nil && *s.tuning.ActivityPairingMaxSlices > 0 {
+		maxSlices = *s.tuning.ActivityPairingMaxSlices
 	}
-	return activityPairingSliceSessions
+	if s.tuning.ActivityPairingSliceSessions != nil && *s.tuning.ActivityPairingSliceSessions > 0 {
+		sliceSessions = *s.tuning.ActivityPairingSliceSessions
+	}
+	return activityPairingRanges(ids, maxSlices, sliceSessions)
 }
 
 // activityPairingRanges sorts and deduplicates ids and splits them into
@@ -295,60 +254,36 @@ func activityPairingRanges(ids []string, maxSlices, sliceSessions int) [][]strin
 	sorted = slices.Compact(sorted)
 	maxSlices = max(1, maxSlices)
 	sliceSessions = max(1, sliceSessions)
-	n := min(maxSlices, (len(sorted)+sliceSessions-1)/sliceSessions)
-	n = max(1, min(n, len(sorted)))
+	n := max(1, min(len(sorted), min(maxSlices, (len(sorted)+sliceSessions-1)/sliceSessions)))
 	parts := make([][]string, n)
 	for i := range n {
-		start := i * len(sorted) / n
-		end := (i + 1) * len(sorted) / n
-		parts[i] = sorted[start:end]
+		parts[i] = sorted[i*len(sorted)/n : (i+1)*len(sorted)/n]
 	}
 	return parts
-}
-
-// activitySessionMessages is one session's pairing messages in ordinal order.
-type activitySessionMessages struct {
-	id       string
-	messages []clickActivityMessage
 }
 
 // readActivitySessionInputs reads every message and every timestamped
 // terminal tool event of the sessions in ids, partitioned into contiguous
 // session_id ranges so ClickHouse prunes granules per slice.
 func (s *Store) readActivitySessionInputs(ctx context.Context, ids []string) (map[string]activitySessionInputs, error) {
-	s.activityInputQueries.Add(1)
-	read := make(map[string]activitySessionInputs, len(ids))
-	if len(ids) == 0 {
-		return read, nil
-	}
-	parts := activityPairingRanges(ids, s.pairingMaxSlices(), s.pairingSliceSessions())
-	messages := make([][]activitySessionMessages, len(parts))
-	events := make([]map[string][]clickActivityTerminal, len(parts))
-	g, readCtx := errgroup.WithContext(ctx)
-	for i, part := range parts {
-		g.Go(func() error {
-			var err error
-			events[i], err = s.readActivityTerminalEvents(readCtx, part)
-			if err != nil {
-				return err
-			}
-			messages[i], err = s.readActivityMessages(readCtx, part)
-			return err
-		})
-	}
-	if err := g.Wait(); err != nil {
+	parts := s.pairingRanges(ids)
+	batches := make([][]activitySessionInputs, len(parts))
+	if err := s.scanActivitySlices(ctx, parts, func(i int, part []string) func(uint32, activitySessionInputs) {
+		out := make([]activitySessionInputs, len(part))
+		batches[i] = out
+		return func(idx uint32, in activitySessionInputs) {
+			in.messages = slices.Clone(in.messages)
+			out[idx] = in
+		}
+	}); err != nil {
 		return nil, err
 	}
-	for _, part := range messages {
-		for _, session := range part {
-			read[session.id] = activitySessionInputs{messages: session.messages}
-		}
-	}
-	for _, part := range events {
-		for id, es := range part {
-			entry := read[id]
-			entry.events = es
-			read[id] = entry
+	read := make(map[string]activitySessionInputs, len(ids))
+	for i, part := range parts {
+		for j, id := range part {
+			if in := batches[i][j]; len(in.messages) > 0 || len(in.events) > 0 {
+				read[id] = in
+			}
 		}
 	}
 	return read, nil
@@ -360,53 +295,34 @@ const activityPairingSettings = " SETTINGS optimize_move_to_prewhere_if_final=1"
 
 var activityNoTimestampSQL = strconv.FormatInt(noTimestamp, 10)
 
-// scanActivityMessages streams the pairing messages of ids grouped by
-// session_id in ordinal order, invoking onSession once per session. The msgs
-// slice passed to onSession is reused between sessions; callers that retain it
-// must copy it.
+// scanActivityMessages streams the pairing messages of sorted non-empty ids
+// grouped by session_id in ordinal order, invoking onSession once per session.
+// Callers must have attached activity_pairing_ids via scanActivitySlices.
+// The msgs slice passed to onSession is reused between sessions.
 func (s *Store) scanActivityMessages(
-	ctx context.Context, ids []string, onSession func(id string, msgs []clickActivityMessage) error,
-) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	sorted := slices.Clone(ids)
-	slices.Sort(sorted)
-	sorted = slices.Compact(sorted)
-	table, err := activityPairingIDsTable(sorted)
-	if err != nil {
-		return err
-	}
-	sliceCtx := chdriver.Context(ctx, chdriver.WithExternalTable(table))
-	return s.scanActivityMessagesWithTable(sliceCtx, sorted, sorted[0], sorted[len(sorted)-1], onSession)
-}
-
-func (s *Store) scanActivityMessagesWithTable(
-	ctx context.Context, ids []string, minID, maxID string, onSession func(id string, msgs []clickActivityMessage) error,
+	ctx context.Context, ids []string, onSession func(idx uint32, msgs []clickActivityMessage),
 ) error {
 	rows, err := s.bulk.Query(ctx, `SELECT p.idx, m.ordinal,
 		ifNull(toUnixTimestamp64Micro(m.timestamp), toInt64(`+activityNoTimestampSQL+`)),
 		multiIf(m.role = 'user', toUInt8(1), m.role = 'assistant', toUInt8(2), toUInt8(0)),
-		if(m.role IN ('user', 'assistant'), '', m.role),
-		m.model,
+		if(m.role IN ('user', 'assistant'), '', m.role), m.model,
 		toBool(m.is_system = false AND `+db.CountsAsPromptSQL("m.source_subtype")+`)
 		FROM messages m
 		INNER JOIN activity_pairing_ids p ON p.id = m.session_id
 		WHERE m.session_id >= ? AND m.session_id <= ? AND m.session_id IN (SELECT id FROM activity_pairing_ids)
-		ORDER BY p.idx, m.ordinal`+activityPairingSettings, minID, maxID)
+		ORDER BY p.idx, m.ordinal`+activityPairingSettings, ids[0], ids[len(ids)-1])
 	if err != nil {
 		return fmt.Errorf("querying pairing messages: %w", err)
 	}
 	defer rows.Close()
 	// Roles and models take few values; look each up in the global table once.
 	handles := stringutil.Interner{}
-	// The native API requires destinations that match the column types.
 	// Pre-allocate the Scan destination slice once so rows.Scan does not heap-
 	// allocate a variadic []any per row.
+	var roleCode uint8
 	var otherRole, model string
 	var idx uint32
 	var ordinal, us int64
-	var roleCode uint8
 	var counted bool
 	dest := []any{&idx, &ordinal, &us, &roleCode, &otherRole, &model, &counted}
 	curIdx := ^uint32(0)
@@ -418,9 +334,7 @@ func (s *Store) scanActivityMessagesWithTable(
 		// Rows arrive grouped by session.
 		if idx != curIdx {
 			if curIdx != ^uint32(0) {
-				if err := onSession(ids[curIdx], msgs); err != nil {
-					return err
-				}
+				onSession(curIdx, msgs)
 			}
 			curIdx = idx
 			msgs = msgs[:0]
@@ -450,48 +364,18 @@ func (s *Store) scanActivityMessagesWithTable(
 		return fmt.Errorf("iterating pairing messages: %w", err)
 	}
 	if curIdx != ^uint32(0) {
-		if err := onSession(ids[curIdx], msgs); err != nil {
-			return err
-		}
+		onSession(curIdx, msgs)
 	}
 	return nil
 }
 
-// readActivityMessages reads the pairing messages of the sessions in ids
-// on the native connection, each session's in ordinal order.
-func (s *Store) readActivityMessages(ctx context.Context, ids []string) ([]activitySessionMessages, error) {
-	out := make([]activitySessionMessages, 0, len(ids))
-	err := s.scanActivityMessages(ctx, ids, func(id string, msgs []clickActivityMessage) error {
-		out = append(out, activitySessionMessages{id: id, messages: slices.Clone(msgs)})
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // readActivityTerminalEvents reads the timestamped terminal tool events of
-// the sessions in ids on the native connection, each session's in time order.
-func (s *Store) readActivityTerminalEvents(ctx context.Context, ids []string) (map[string][]clickActivityTerminal, error) {
-	if len(ids) == 0 {
-		return map[string][]clickActivityTerminal{}, nil
-	}
-	sorted := slices.Clone(ids)
-	slices.Sort(sorted)
-	sorted = slices.Compact(sorted)
-	table, err := activityPairingIDsTable(sorted)
-	if err != nil {
-		return nil, err
-	}
-	sliceCtx := chdriver.Context(ctx, chdriver.WithExternalTable(table))
-	return s.readActivityTerminalEventsWithTable(sliceCtx, sorted, sorted[0], sorted[len(sorted)-1])
-}
-
-func (s *Store) readActivityTerminalEventsWithTable(
-	ctx context.Context, ids []string, minID, maxID string,
-) (map[string][]clickActivityTerminal, error) {
-	read := map[string][]clickActivityTerminal{}
+// sorted non-empty ids on the native connection, each session's in time order,
+// indexed by the session's position in ids.
+// Callers must have attached activity_pairing_ids via scanActivitySlices.
+func (s *Store) readActivityTerminalEvents(
+	ctx context.Context, ids []string,
+) ([][]clickActivityTerminal, error) {
 	rows, err := s.bulk.Query(ctx, `SELECT p.idx, e.tool_call_message_ordinal, e.call_index, e.event_index,
 		toUnixTimestamp64Micro(assumeNotNull(e.timestamp))
 		FROM tool_result_events e
@@ -499,28 +383,20 @@ func (s *Store) readActivityTerminalEventsWithTable(
 		WHERE e.session_id >= ? AND e.session_id <= ? AND e.session_id IN (SELECT id FROM activity_pairing_ids)
 		AND e.source='tool_execution' AND e.status IN ('completed','errored')
 		AND e.timestamp IS NOT NULL ORDER BY p.idx, e.timestamp, e.call_index, e.event_index`+activityPairingSettings,
-		minID, maxID)
+		ids[0], ids[len(ids)-1])
 	if err != nil {
 		return nil, fmt.Errorf("querying pairing tool events: %w", err)
 	}
 	defer rows.Close()
-	curIdx := ^uint32(0)
-	var session []clickActivityTerminal
-	var next uint32
+	events := make([][]clickActivityTerminal, len(ids))
+	var idx uint32
 	var ordinal, callIndex, eventIndex, us int64
-	dest := []any{&next, &ordinal, &callIndex, &eventIndex, &us}
+	dest := []any{&idx, &ordinal, &callIndex, &eventIndex, &us}
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("scanning pairing tool event: %w", err)
 		}
-		// Rows arrive grouped by session.
-		if next != curIdx {
-			if session != nil {
-				read[ids[curIdx]] = session
-			}
-			curIdx, session = next, nil
-		}
-		session = append(session, clickActivityTerminal{
+		events[idx] = append(events[idx], clickActivityTerminal{
 			ordinal:    int(ordinal),
 			callIndex:  int(callIndex),
 			eventIndex: int(eventIndex),
@@ -530,10 +406,7 @@ func (s *Store) readActivityTerminalEventsWithTable(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if session != nil {
-		read[ids[curIdx]] = session
-	}
-	return read, rows.Close()
+	return events, rows.Close()
 }
 
 // pairActivitySessions runs the pairing over the sessions' inputs and
@@ -728,11 +601,12 @@ var activityAllTime = [2]time.Time{time.Unix(-1<<50, 0), time.Unix(1<<50, 0)}
 
 // activityDeriver derives sessions' activity, reusing its scratch space.
 type activityDeriver struct {
-	gapCap     float64
-	pairer     activityPairer
-	runs       *activity.SessionRunsBuilder
-	transcript []activity.IntervalCandidate
-	terminal   []clickOrderedCandidate
+	gapCap            float64
+	pairer            activityPairer
+	runs              *activity.SessionRunsBuilder
+	transcript        []activity.IntervalCandidate
+	terminal          []clickOrderedCandidate
+	users, assistants []int64
 }
 
 func newActivityDeriver(gapCap float64) *activityDeriver {
@@ -744,12 +618,8 @@ func newActivityDeriver(gapCap float64) *activityDeriver {
 func (d *activityDeriver) derive(id string, entry activitySessionInputs) activitySessionDerived {
 	d.transcript, d.terminal = d.pairer.pair(id, entry, activityAllTime[0], activityAllTime[0], activityAllTime[1],
 		d.transcript[:0], d.terminal[:0])
-	if !transcriptCandidatesSorted(d.transcript) {
-		slices.SortFunc(d.transcript, compareTranscriptCandidates)
-	}
-	if !clickOrderedCandidatesSorted(d.terminal) {
-		slices.SortFunc(d.terminal, compareClickOrderedCandidates)
-	}
+	slices.SortFunc(d.transcript, compareTranscriptCandidates)
+	slices.SortFunc(d.terminal, compareClickOrderedCandidates)
 	// activity.MergeCandidateSlice emits a message pair before a tool
 	// interval with the same start and ordinal.
 	terminal := d.terminal
@@ -764,81 +634,27 @@ func (d *activityDeriver) derive(id string, entry activitySessionInputs) activit
 		d.runs.Add(c.IntervalCandidate)
 	}
 	derived := activitySessionDerived{gapCap: d.gapCap, runs: d.runs.Finish()}
-	var nUsers, nAssistants int
+	d.users, d.assistants = d.users[:0], d.assistants[:0]
 	for _, m := range entry.messages {
 		if !m.counted || !m.stamped() {
 			continue
 		}
 		switch m.role {
 		case userRole:
-			nUsers++
+			d.users = append(d.users, m.us)
 		case assistantRole:
-			nAssistants++
+			d.assistants = append(d.assistants, m.us)
 		}
 	}
-	if nUsers > 0 {
-		derived.users = make([]int64, 0, nUsers)
+	if len(d.users) > 0 {
+		slices.Sort(d.users)
+		derived.users = slices.Clone(d.users)
 	}
-	if nAssistants > 0 {
-		derived.assistants = make([]int64, 0, nAssistants)
-	}
-	usersSorted, assistantsSorted := true, true
-	for _, m := range entry.messages {
-		if !m.counted || !m.stamped() {
-			continue
-		}
-		switch m.role {
-		case userRole:
-			if n := len(derived.users); n > 0 && m.us < derived.users[n-1] {
-				usersSorted = false
-			}
-			derived.users = append(derived.users, m.us)
-		case assistantRole:
-			if n := len(derived.assistants); n > 0 && m.us < derived.assistants[n-1] {
-				assistantsSorted = false
-			}
-			derived.assistants = append(derived.assistants, m.us)
-		}
-	}
-	if !usersSorted {
-		slices.Sort(derived.users)
-	}
-	if !assistantsSorted {
-		slices.Sort(derived.assistants)
+	if len(d.assistants) > 0 {
+		slices.Sort(d.assistants)
+		derived.assistants = slices.Clone(d.assistants)
 	}
 	return derived
-}
-
-// transcriptCandidatesSorted reports whether one session's transcript
-// candidates are already in compareTranscriptCandidates order. All elements
-// share a SessionID, so checking Start and StartOrdinal skips sorting on the
-// common monotonic-clock path.
-func transcriptCandidatesSorted(cs []activity.IntervalCandidate) bool {
-	for i := 1; i < len(cs); i++ {
-		if c := cs[i-1].Start.Compare(cs[i].Start); c > 0 || (c == 0 && cs[i-1].StartOrdinal > cs[i].StartOrdinal) {
-			return false
-		}
-	}
-	return true
-}
-
-func clickOrderedCandidatesSorted(cs []clickOrderedCandidate) bool {
-	for i := 1; i < len(cs); i++ {
-		if c := cs[i-1].Start.Compare(cs[i].Start); c != 0 {
-			if c > 0 {
-				return false
-			}
-			continue
-		}
-		if cmp.Or(
-			cmp.Compare(cs[i-1].StartOrdinal, cs[i].StartOrdinal),
-			cmp.Compare(cs[i-1].callIndex, cs[i].callIndex),
-			cmp.Compare(cs[i-1].eventIndex, cs[i].eventIndex),
-		) > 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // appendMessagePairs pairs each stamped message with the next stamped one

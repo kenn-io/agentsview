@@ -109,10 +109,7 @@ type Store struct {
 	analyticsListings singleflight.Group
 	// activitySessions keeps activity pairing inputs per session version.
 	activitySessions activitySessionMemo
-	// activityPairingMaxSlices and activityPairingSliceSessions override the
-	// Activity pairing slice defaults when positive.
-	activityPairingMaxSlices     int
-	activityPairingSliceSessions int
+	tuning           config.ClickHouseTuning
 	// activityInputQueries counts pairing input reads that reached ClickHouse.
 	activityInputQueries atomic.Int64
 	// activityUsageSums keeps the result of the latest usage query per
@@ -194,17 +191,10 @@ func newStoreWithOptions(ctx context.Context, t Target, allowDeferredBackfills b
 	return s, nil
 }
 
-// applyTargetTuning installs the optional Activity pairing and memo tuning
-// settings carried on t.
 func (s *Store) applyTargetTuning(t Target) {
-	if t.ActivityPairingMaxSlices > 0 {
-		s.activityPairingMaxSlices = t.ActivityPairingMaxSlices
-	}
-	if t.ActivityPairingSliceSessions > 0 {
-		s.activityPairingSliceSessions = t.ActivityPairingSliceSessions
-	}
-	if t.ActivitySessionMemoMiB > 0 {
-		s.activitySessions.maxBytes = int64(t.ActivitySessionMemoMiB) << 20
+	s.tuning = t.ClickHouseTuning
+	if t.ActivitySessionMemoMiB != nil && *t.ActivitySessionMemoMiB > 0 {
+		s.activitySessions.maxBytes = int64(*t.ActivitySessionMemoMiB) << 20
 	}
 }
 

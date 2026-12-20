@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"go.kenn.io/agentsview/internal/config"
 )
 
 // DefaultDatabase is the ClickHouse database the mirror uses when the
@@ -31,40 +33,7 @@ type Target struct {
 	// Database overrides the DSN path. Empty falls back to the DSN path, then
 	// DefaultDatabase.
 	Database string
-	// MaxOpenConns overrides the main and bulk pool size when > 0.
-	MaxOpenConns int
-	// MaxThreads overrides ClickHouse's per-query max_threads setting when
-	// non-nil (0 restores ClickHouse's server default of one thread per core).
-	MaxThreads *int
-	// ActivityPairingMaxSlices caps concurrent range slices for Activity
-	// pairing reads when > 0.
-	ActivityPairingMaxSlices int
-	// ActivityPairingSliceSessions sets the minimum uncached sessions per
-	// Activity pairing slice when > 0.
-	ActivityPairingSliceSessions int
-	// ActivitySessionMemoMiB sets the in-process derived Activity session
-	// cache cap in MiB when > 0.
-	ActivitySessionMemoMiB int
-}
-
-// validateTuning rejects negative tuning values so callers fail fast.
-func (t Target) validateTuning() error {
-	if t.MaxOpenConns < 0 {
-		return fmt.Errorf("clickhouse max_open_conns must be at least 1, got %d", t.MaxOpenConns)
-	}
-	if t.MaxThreads != nil && *t.MaxThreads < 0 {
-		return fmt.Errorf("clickhouse max_threads must be at least 0, got %d", *t.MaxThreads)
-	}
-	if t.ActivityPairingMaxSlices < 0 {
-		return fmt.Errorf("clickhouse activity_pairing_max_slices must be at least 1, got %d", t.ActivityPairingMaxSlices)
-	}
-	if t.ActivityPairingSliceSessions < 0 {
-		return fmt.Errorf("clickhouse activity_pairing_slice_sessions must be at least 1, got %d", t.ActivityPairingSliceSessions)
-	}
-	if t.ActivitySessionMemoMiB < 0 {
-		return fmt.Errorf("clickhouse activity_session_memo_mib must be at least 1, got %d", t.ActivitySessionMemoMiB)
-	}
-	return nil
+	config.ClickHouseTuning
 }
 
 // DatabaseName returns the database the mirror tables live in.
@@ -235,9 +204,6 @@ const (
 // every read without FINAL in query text, and the pool and thread limits
 // described above.
 func Open(ctx context.Context, t Target) (*sql.DB, error) {
-	if err := t.validateTuning(); err != nil {
-		return nil, err
-	}
 	database, err := t.DatabaseName()
 	if err != nil {
 		return nil, err
@@ -247,9 +213,6 @@ func Open(ctx context.Context, t Target) (*sql.DB, error) {
 
 // openPages opens the serve pool for page reads; see pageMaxOpenConns.
 func openPages(ctx context.Context, t Target) (*sql.DB, error) {
-	if err := t.validateTuning(); err != nil {
-		return nil, err
-	}
 	database, err := t.DatabaseName()
 	if err != nil {
 		return nil, err
@@ -261,9 +224,6 @@ func openPages(ctx context.Context, t Target) (*sql.DB, error) {
 // EnsureSchema can CREATE the mirror database. The DSN path is often the
 // not-yet-created mirror, so the bootstrap database is `default`.
 func OpenForAdmin(ctx context.Context, t Target) (*sql.DB, error) {
-	if err := t.validateTuning(); err != nil {
-		return nil, err
-	}
 	return openDatabase(ctx, t, "default", 0)
 }
 
@@ -276,9 +236,6 @@ const compactionReadTimeout = time.Hour
 // openCompaction opens the one-connection pool a push compacts through; see
 // compactionReadTimeout.
 func openCompaction(ctx context.Context, t Target) (*sql.DB, error) {
-	if err := t.validateTuning(); err != nil {
-		return nil, err
-	}
 	database, err := t.DatabaseName()
 	if err != nil {
 		return nil, err
@@ -322,9 +279,6 @@ func openWithOptions(ctx context.Context, dsn string, opt *clickhouse.Options) (
 // round trip into int fields; the native API scans into typed destinations
 // at a fraction of that cost.
 func openBulk(ctx context.Context, t Target) (clickhouse.Conn, error) {
-	if err := t.validateTuning(); err != nil {
-		return nil, err
-	}
 	database, err := t.DatabaseName()
 	if err != nil {
 		return nil, err
@@ -350,6 +304,9 @@ func openBulk(ctx context.Context, t Target) (clickhouse.Conn, error) {
 // Explicit tuning fields on t take precedence over URL parameters, which in
 // turn override the compiled defaults.
 func connectOptions(t Target, database string, poolSize int) (*clickhouse.Options, error) {
+	if err := t.Validate("clickhouse"); err != nil {
+		return nil, err
+	}
 	opt, err := parseDSN(t.URL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing clickhouse url: %w", err)
@@ -367,8 +324,8 @@ func connectOptions(t Target, database string, poolSize int) (*clickhouse.Option
 	switch {
 	case poolSize > 0:
 		opt.MaxOpenConns = poolSize
-	case t.MaxOpenConns > 0:
-		opt.MaxOpenConns = t.MaxOpenConns
+	case t.MaxOpenConns != nil:
+		opt.MaxOpenConns = *t.MaxOpenConns
 	case opt.MaxOpenConns <= 0:
 		opt.MaxOpenConns = defaultMaxOpenConns
 	}

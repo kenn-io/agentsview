@@ -640,28 +640,13 @@ func clipActivityRuns(sessions map[string]activitySessionDerived, ids []string, 
 func clipActivityRunsWithWorkers(
 	sessions map[string]activitySessionDerived, ids []string, q activity.Query, workers int,
 ) []activity.Run {
-	workers = min(workers, len(ids))
-	if workers < 2 {
-		n := 0
-		for _, id := range ids {
-			n += sessions[id].runs.Runs()
-		}
-		runs := make([]activity.Run, 0, n)
-		for _, id := range ids {
-			runs = sessions[id].runs.AppendClipped(runs, id, q.RangeStart, q.EffectiveEnd)
-		}
-		activity.SortRuns(runs)
-		return runs
-	}
+	workers = max(1, min(workers, len(ids)))
 	capOffsets := make([]int, workers+1)
 	for w := range workers {
-		lo := w * len(ids) / workers
-		hi := (w + 1) * len(ids) / workers
-		n := 0
-		for _, id := range ids[lo:hi] {
-			n += sessions[id].runs.Runs()
+		capOffsets[w+1] = capOffsets[w]
+		for _, id := range ids[w*len(ids)/workers : (w+1)*len(ids)/workers] {
+			capOffsets[w+1] += sessions[id].runs.Runs()
 		}
-		capOffsets[w+1] = capOffsets[w] + n
 	}
 	if capOffsets[workers] == 0 {
 		return []activity.Run{}
@@ -670,19 +655,20 @@ func clipActivityRunsWithWorkers(
 	chunks := make([][]activity.Run, workers)
 	var wg sync.WaitGroup
 	for w := range workers {
-		lo := w * len(ids) / workers
-		hi := (w + 1) * len(ids) / workers
+		part := ids[w*len(ids)/workers : (w+1)*len(ids)/workers]
 		dst := bufA[capOffsets[w]:capOffsets[w]:capOffsets[w+1]]
 		wg.Go(func() {
-			local := dst
-			for _, id := range ids[lo:hi] {
-				local = sessions[id].runs.AppendClipped(local, id, q.RangeStart, q.EffectiveEnd)
+			for _, id := range part {
+				dst = sessions[id].runs.AppendClipped(dst, id, q.RangeStart, q.EffectiveEnd)
 			}
-			activity.SortRuns(local)
-			chunks[w] = local
+			activity.SortRuns(dst)
+			chunks[w] = dst
 		})
 	}
 	wg.Wait()
+	if workers == 1 {
+		return chunks[0]
+	}
 	total := 0
 	for _, c := range chunks {
 		total += len(c)
@@ -690,34 +676,22 @@ func clipActivityRunsWithWorkers(
 	if total == 0 {
 		return []activity.Run{}
 	}
-	bufB := make([]activity.Run, total)
-	dstBuf := bufB
-	altBuf := bufA[:total]
+	dstBuf, altBuf := make([]activity.Run, total), bufA[:total]
 	for len(chunks) > 1 {
 		next := make([][]activity.Run, (len(chunks)+1)/2)
-		var mergeWG sync.WaitGroup
 		offset := 0
 		for i := 0; i < len(chunks); i += 2 {
-			idx := i / 2
-			if i+1 == len(chunks) {
-				a := chunks[i]
-				out := dstBuf[offset : offset+len(a)]
-				offset += len(a)
-				mergeWG.Go(func() {
-					copy(out, a)
-				})
-				next[idx] = out
-				continue
+			a := chunks[i]
+			var b []activity.Run
+			if i+1 < len(chunks) {
+				b = chunks[i+1]
 			}
-			a, b := chunks[i], chunks[i+1]
 			out := dstBuf[offset : offset+len(a)+len(b)]
 			offset += len(a) + len(b)
-			mergeWG.Go(func() {
-				mergeSortedRunsInto(out, a, b)
-			})
-			next[idx] = out
+			next[i/2] = out
+			wg.Go(func() { mergeSortedRunsInto(out, a, b) })
 		}
-		mergeWG.Wait()
+		wg.Wait()
 		chunks = next
 		dstBuf, altBuf = altBuf, dstBuf
 	}
@@ -725,19 +699,17 @@ func clipActivityRunsWithWorkers(
 }
 
 func mergeSortedRunsInto(out, a, b []activity.Run) {
-	i, j, k := 0, 0, 0
-	for i < len(a) && j < len(b) {
-		if cmp.Or(a[i].Start.Compare(b[j].Start), cmp.Compare(a[i].SessionID, b[j].SessionID)) <= 0 {
-			out[k] = a[i]
-			i++
+	k := 0
+	for len(a) > 0 && len(b) > 0 {
+		if cmp.Or(a[0].Start.Compare(b[0].Start), cmp.Compare(a[0].SessionID, b[0].SessionID)) <= 0 {
+			out[k], a = a[0], a[1:]
 		} else {
-			out[k] = b[j]
-			j++
+			out[k], b = b[0], b[1:]
 		}
 		k++
 	}
-	copy(out[k:], a[i:])
-	copy(out[k+len(a)-i:], b[j:])
+	k += copy(out[k:], a)
+	copy(out[k:], b)
 }
 
 func (pairing *activityReportPairing) wait(ctx context.Context) error {

@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/config"
 )
 
 func TestCheckTransportSecurity(t *testing.T) {
@@ -122,8 +124,8 @@ func TestConnectOptionsPoolAndThreads(t *testing.T) {
 		{name: "url pool size", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20"}, wantConns: 20, wantThreads: 8},
 		{name: "url threads", target: Target{URL: "clickhouse://h:9000/db?max_threads=4"}, wantConns: 12, wantThreads: 4},
 		{name: "url server default threads", target: Target{URL: "clickhouse://h:9000/db?max_threads=0"}, wantConns: 12, wantThreads: 0},
-		{name: "target overrides url pool and threads", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20&max_threads=4", MaxOpenConns: 32, MaxThreads: new(0)}, wantConns: 32, wantThreads: 0},
-		{name: "fixed pool ignores target and url size", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20", MaxOpenConns: 32}, poolSize: 4, wantConns: 4, wantThreads: 8},
+		{name: "target overrides url pool and threads", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20&max_threads=4", ClickHouseTuning: config.ClickHouseTuning{MaxOpenConns: new(32), MaxThreads: new(0)}}, wantConns: 32, wantThreads: 0},
+		{name: "fixed pool ignores target and url size", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20", ClickHouseTuning: config.ClickHouseTuning{MaxOpenConns: new(32)}}, poolSize: 4, wantConns: 4, wantThreads: 8},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -138,23 +140,15 @@ func TestConnectOptionsPoolAndThreads(t *testing.T) {
 	}
 }
 
-func TestTargetValidateTuningRejectsNegativeValues(t *testing.T) {
-	cases := []struct {
-		name    string
-		target  Target
+func TestTargetValidateTuningRejectsOutOfRangeValues(t *testing.T) {
+	for _, tc := range []struct {
+		tuning  config.ClickHouseTuning
 		wantErr string
 	}{
-		{name: "max_open_conns", target: Target{MaxOpenConns: -1}, wantErr: "clickhouse max_open_conns must be at least 1, got -1"},
-		{name: "max_threads", target: Target{MaxThreads: new(-2)}, wantErr: "clickhouse max_threads must be at least 0, got -2"},
-		{name: "activity_pairing_max_slices", target: Target{ActivityPairingMaxSlices: -1}, wantErr: "clickhouse activity_pairing_max_slices must be at least 1, got -1"},
-		{name: "activity_pairing_slice_sessions", target: Target{ActivityPairingSliceSessions: -1}, wantErr: "clickhouse activity_pairing_slice_sessions must be at least 1, got -1"},
-		{name: "activity_session_memo_mib", target: Target{ActivitySessionMemoMiB: -1}, wantErr: "clickhouse activity_session_memo_mib must be at least 1, got -1"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.target.URL = "clickhouse://127.0.0.1:9000/agentsview"
-			_, err := Open(t.Context(), tc.target)
-			require.EqualError(t, err, tc.wantErr)
-		})
+		{config.ClickHouseTuning{MaxOpenConns: new(0)}, "clickhouse max_open_conns must be at least 1, got 0; remove the key to use the default"},
+		{config.ClickHouseTuning{MaxThreads: new(-2)}, "clickhouse max_threads must be at least 0, got -2; remove the key to use the default"},
+	} {
+		_, err := Open(t.Context(), Target{URL: "clickhouse://127.0.0.1:9000/agentsview", ClickHouseTuning: tc.tuning})
+		require.EqualError(t, err, tc.wantErr)
 	}
 }

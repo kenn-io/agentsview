@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -376,144 +377,80 @@ func TestResolveClickHouse_PushBatchSize(t *testing.T) {
 }
 
 func TestResolveClickHouse_TuningSettings(t *testing.T) {
-	t.Run("toml legacy and named targets", func(t *testing.T) {
+	t.Run("legacy toml block", func(t *testing.T) {
 		f := newConfigFixture(t)
 		f.WriteTOML(t, map[string]any{
-			"default_clickhouse": "work",
 			"clickhouse": map[string]any{
-				"work": map[string]any{
-					"url":                             "clickhouse://h",
-					"max_open_conns":                  24,
-					"max_threads":                     0,
-					"activity_pairing_max_slices":     6,
-					"activity_pairing_slice_sessions": 512,
-					"activity_session_memo_mib":       1024,
-				},
+				"url": "clickhouse://h", "max_open_conns": 24, "max_threads": 0,
+				"activity_pairing_max_slices": 6, "activity_pairing_slice_sessions": 512, "activity_session_memo_mib": 1024,
 			},
 		})
 		cfg := f.LoadMinimal(t)
-		resolved, err := cfg.ResolveClickHouseTarget("work")
+		resolved, err := cfg.ResolveClickHouse()
 		require.NoError(t, err)
-		assert.Equal(t, new(24), resolved.MaxOpenConns)
-		assert.Equal(t, new(0), resolved.MaxThreads)
-		assert.Equal(t, new(6), resolved.ActivityPairingMaxSlices)
-		assert.Equal(t, new(512), resolved.ActivityPairingSliceSessions)
-		assert.Equal(t, new(1024), resolved.ActivitySessionMemoMiB)
+		assert.Equal(t, ClickHouseTuning{
+			MaxOpenConns: new(24), MaxThreads: new(0), ActivityPairingMaxSlices: new(6),
+			ActivityPairingSliceSessions: new(512), ActivitySessionMemoMiB: new(1024),
+		}, resolved.ClickHouseTuning)
 	})
 
 	t.Run("env overrides apply only to default target", func(t *testing.T) {
-		t.Setenv("AGENTSVIEW_CLICKHOUSE_MAX_OPEN_CONNS", "32")
-		t.Setenv("AGENTSVIEW_CLICKHOUSE_MAX_THREADS", "0")
-		t.Setenv("AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_MAX_SLICES", "12")
-		t.Setenv("AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_SLICE_SESSIONS", "256")
-		t.Setenv("AGENTSVIEW_CLICKHOUSE_ACTIVITY_SESSION_MEMO_MIB", "512")
-
+		for k, v := range map[string]string{
+			"AGENTSVIEW_CLICKHOUSE_MAX_OPEN_CONNS":                  "32",
+			"AGENTSVIEW_CLICKHOUSE_MAX_THREADS":                     "0",
+			"AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_MAX_SLICES":     "12",
+			"AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_SLICE_SESSIONS": "256",
+			"AGENTSVIEW_CLICKHOUSE_ACTIVITY_SESSION_MEMO_MIB":       "512",
+		} {
+			t.Setenv(k, v)
+		}
 		f := newConfigFixture(t)
 		f.WriteTOML(t, map[string]any{
 			"default_clickhouse": "work",
 			"clickhouse": map[string]any{
-				"work": map[string]any{
-					"url":                         "clickhouse://work",
-					"max_open_conns":              16,
-					"activity_pairing_max_slices": 4,
-				},
-				"archive": map[string]any{
-					"url":                         "clickhouse://archive",
-					"max_open_conns":              10,
-					"activity_pairing_max_slices": 2,
-				},
+				"work":    map[string]any{"url": "clickhouse://work", "max_open_conns": 16, "activity_pairing_max_slices": 4},
+				"archive": map[string]any{"url": "clickhouse://archive", "max_open_conns": 10, "activity_pairing_max_slices": 2},
 			},
 		})
 		cfg := f.LoadMinimal(t)
-
 		work, err := cfg.ResolveClickHouseTarget("work")
 		require.NoError(t, err)
-		assert.Equal(t, new(32), work.MaxOpenConns)
-		assert.Equal(t, new(0), work.MaxThreads)
-		assert.Equal(t, new(12), work.ActivityPairingMaxSlices)
-		assert.Equal(t, new(256), work.ActivityPairingSliceSessions)
-		assert.Equal(t, new(512), work.ActivitySessionMemoMiB)
+		assert.Equal(t, ClickHouseTuning{
+			MaxOpenConns: new(32), MaxThreads: new(0), ActivityPairingMaxSlices: new(12),
+			ActivityPairingSliceSessions: new(256), ActivitySessionMemoMiB: new(512),
+		}, work.ClickHouseTuning)
 
 		archive, err := cfg.ResolveClickHouseTarget("archive")
 		require.NoError(t, err)
-		assert.Equal(t, new(10), archive.MaxOpenConns)
-		assert.Nil(t, archive.MaxThreads)
-		assert.Equal(t, new(2), archive.ActivityPairingMaxSlices)
-		assert.Nil(t, archive.ActivityPairingSliceSessions)
-		assert.Nil(t, archive.ActivitySessionMemoMiB)
+		assert.Equal(t, ClickHouseTuning{MaxOpenConns: new(10), ActivityPairingMaxSlices: new(2)}, archive.ClickHouseTuning)
 	})
 
-	t.Run("validation rejects out-of-range and non-integer values", func(t *testing.T) {
-		cases := []struct {
-			name    string
-			toml    map[string]any
-			envKey  string
-			envVal  string
-			wantErr string
+	t.Run("validation rejects out-of-range, non-integer, and target-name collisions", func(t *testing.T) {
+		f := newConfigFixture(t)
+		for _, tc := range []struct {
+			key      string
+			val, min int
 		}{
-			{
-				name:    "max_open_conns zero",
-				toml:    map[string]any{"clickhouse": map[string]any{"url": "clickhouse://h", "max_open_conns": 0}},
-				wantErr: "[clickhouse] max_open_conns must be at least 1, got 0; remove the key to use the default",
-			},
-			{
-				name:    "max_threads negative",
-				toml:    map[string]any{"clickhouse": map[string]any{"url": "clickhouse://h", "max_threads": -1}},
-				wantErr: "[clickhouse] max_threads must be at least 0, got -1; remove the key to use the default",
-			},
-			{
-				name:    "activity_pairing_max_slices zero",
-				toml:    map[string]any{"clickhouse": map[string]any{"url": "clickhouse://h", "activity_pairing_max_slices": 0}},
-				wantErr: "[clickhouse] activity_pairing_max_slices must be at least 1, got 0; remove the key to use the default",
-			},
-			{
-				name:    "activity_pairing_slice_sessions zero",
-				toml:    map[string]any{"clickhouse": map[string]any{"url": "clickhouse://h", "activity_pairing_slice_sessions": 0}},
-				wantErr: "[clickhouse] activity_pairing_slice_sessions must be at least 1, got 0; remove the key to use the default",
-			},
-			{
-				name:    "activity_session_memo_mib zero",
-				toml:    map[string]any{"clickhouse": map[string]any{"url": "clickhouse://h", "activity_session_memo_mib": 0}},
-				wantErr: "[clickhouse] activity_session_memo_mib must be at least 1, got 0; remove the key to use the default",
-			},
-			{
-				name:    "env non-integer",
-				toml:    map[string]any{"clickhouse": map[string]any{"url": "clickhouse://h"}},
-				envKey:  "AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_MAX_SLICES",
-				envVal:  "many",
-				wantErr: `invalid AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_MAX_SLICES="many": must be an integer`,
-			},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				if tc.envKey != "" {
-					t.Setenv(tc.envKey, tc.envVal)
-				}
-				f := newConfigFixture(t)
-				f.WriteTOML(t, tc.toml)
-				cfg := f.LoadMinimal(t)
-				_, err := cfg.ResolveClickHouse()
-				require.EqualError(t, err, tc.wantErr)
-			})
-		}
-	})
-
-	t.Run("tuning keys cannot be used as named target names", func(t *testing.T) {
-		for _, key := range []string{
-			"max_open_conns",
-			"max_threads",
-			"activity_pairing_max_slices",
-			"activity_pairing_slice_sessions",
-			"activity_session_memo_mib",
+			{"max_open_conns", 0, 1},
+			{"max_threads", -1, 0},
+			{"activity_pairing_max_slices", 0, 1},
+			{"activity_pairing_slice_sessions", 0, 1},
+			{"activity_session_memo_mib", 0, 1},
 		} {
-			f := newConfigFixture(t)
-			f.WriteTOML(t, map[string]any{
-				"clickhouse": map[string]any{
-					key: map[string]any{"url": "clickhouse://h"},
-				},
-			})
-			_, err := LoadMinimal()
-			require.Error(t, err, "key %q must not be accepted as a target name", key)
+			f.WriteTOML(t, map[string]any{"clickhouse": map[string]any{"url": "clickhouse://h", tc.key: tc.val}})
+			cfg := f.LoadMinimal(t)
+			_, err := cfg.ResolveClickHouse()
+			require.EqualError(t, err, fmt.Sprintf("[clickhouse] %s must be at least %d, got %d; remove the key to use the default", tc.key, tc.min, tc.val))
+
+			f.WriteTOML(t, map[string]any{"clickhouse": map[string]any{tc.key: map[string]any{"url": "clickhouse://h"}}})
+			_, err = LoadMinimal()
+			require.Error(t, err, "key %q must not be accepted as a target name", tc.key)
 		}
+
+		t.Setenv("AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_MAX_SLICES", "many")
+		f.WriteTOML(t, map[string]any{"clickhouse": map[string]any{"url": "clickhouse://h"}})
+		cfg := f.LoadMinimal(t)
+		_, err := cfg.ResolveClickHouse()
+		require.EqualError(t, err, `invalid AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_MAX_SLICES="many": must be an integer`)
 	})
 }
