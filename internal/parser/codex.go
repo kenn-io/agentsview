@@ -1272,7 +1272,7 @@ func (b *codexSessionBuilder) inheritedTokenCount(ctx context.Context, info stri
 	}
 	want := codexTokenCountDigest(info)
 	for rollout, ends := range candidates {
-		if codexRolloutHasTokenCount(ctx, b.usageHistory.files[rollout], ends, want) {
+		if codexRolloutHasTokenCount(ctx, b.usageHistory.files[rollout], ends, want, &b.usageRetry) {
 			return true
 		}
 	}
@@ -1292,9 +1292,10 @@ func (b *codexSessionBuilder) inheritedWithinBase(count codexParentTokenCount) b
 // codexRolloutHasTokenCount re-reads one rollout and hashes only the lines
 // ending at a candidate offset. A file that changed since it was cached has
 // different content at those offsets, so it never matches and the count stays
-// attached as usage.
-func codexRolloutHasTokenCount(ctx context.Context, file codexParentTurnCacheKey, ends map[int64]struct{}, want [sha256.Size]byte) bool {
+// attached as usage. The fork is marked for retry, which reads the file again.
+func codexRolloutHasTokenCount(ctx context.Context, file codexParentTurnCacheKey, ends map[int64]struct{}, want [sha256.Size]byte, retry *string) bool {
 	if info, err := os.Stat(file.path); err != nil || codexParentTurnCacheKeyFor(file.path, info) != file {
+		*retry = "Codex fork ancestor changed while parsing (" + file.path + ")"
 		return false
 	}
 	found := false
