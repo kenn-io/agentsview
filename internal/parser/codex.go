@@ -2788,15 +2788,38 @@ func CodexReplayParentID(childPath string) (string, bool) {
 func codexReplayParentIDContext(
 	ctx context.Context, childPath string,
 ) (string, bool) {
+	l := codexScanForkLineage(ctx, childPath)
+	return l.parentID, l.parentID != ""
+}
+
+// CodexForkReplay returns a rollout's replay parent and the inherited
+// history_base its usage matching must find in the parent's ancestors' files
+// ("" when it needs none), from a single read of the rollout.
+func CodexForkReplay(ctx context.Context, childPath string) (parentID, usageBase string) {
+	l := codexScanForkLineage(ctx, childPath)
+	return l.parentID, l.usageBase
+}
+
+// codexForkLineage is what one pass over a rollout's session_meta records
+// learns: the replay parent, the first record's explicit fork parent, and the
+// history_base its usage matching must find in ancestors' files.
+type codexForkLineage struct {
+	parentID   string
+	forkedFrom string
+	usageBase  string
+}
+
+func codexScanForkLineage(ctx context.Context, childPath string) codexForkLineage {
 	if ctx.Err() != nil {
-		return "", false
+		return codexForkLineage{}
 	}
 	f, err := openCodexRolloutLines(childPath)
 	if err != nil {
-		return "", false
+		return codexForkLineage{}
 	}
 	defer f.Close()
 
+	var lineage codexForkLineage
 	sessionID := ""
 	parentID := ""
 	resolutionNeeded := false
@@ -2804,7 +2827,7 @@ func codexReplayParentIDContext(
 	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
 	for scanner.Scan() {
 		if ctx.Err() != nil {
-			return "", false
+			return codexForkLineage{}
 		}
 		line := strings.TrimSpace(scanner.Text())
 		if !gjson.Valid(line) {
@@ -2815,6 +2838,7 @@ func codexReplayParentIDContext(
 		}
 		payload := gjson.Get(line, "payload")
 		id := payload.Get("id").Str
+		first := sessionID == ""
 		if !codexAcceptSessionMetaID(&sessionID, id) {
 			// Copied parent metadata proves replay only when the owning
 			// header already declared that parent. Its lineage is foreign.
@@ -2824,6 +2848,13 @@ func codexReplayParentIDContext(
 			continue
 		}
 		forkedFromID := strings.TrimSpace(payload.Get("forked_from_id").Str)
+		if first {
+			lineage.forkedFrom = strings.Clone(forkedFromID)
+			base := strings.TrimSpace(payload.Get("history_base.thread_id").Str)
+			if forkedFromID != "" && !codexForkBaseOwn(payload, id, base, forkedFromID) {
+				lineage.usageBase = strings.Clone(base)
+			}
+		}
 		if forkedFromID != "" {
 			parentID = forkedFromID
 			resolutionNeeded = true
@@ -2834,44 +2865,13 @@ func codexReplayParentIDContext(
 			continue
 		}
 	}
-	if scanner.Err() != nil || parentID == "" || !resolutionNeeded {
-		return "", false
+	if scanner.Err() != nil {
+		return codexForkLineage{}
 	}
-	return strings.Clone(parentID), true
-}
-
-// codexFirstSessionMeta returns the payload of a rollout's first
-// session_meta record.
-func codexFirstSessionMeta(ctx context.Context, path string) (gjson.Result, bool) {
-	f, err := openCodexRolloutLines(path)
-	if err != nil {
-		return gjson.Result{}, false
+	if parentID != "" && resolutionNeeded {
+		lineage.parentID = strings.Clone(parentID)
 	}
-	defer f.Close()
-	scanner := bufio.NewScanner(ctxio.Reader{Context: ctx, Reader: f})
-	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if gjson.Valid(line) && gjson.Get(line, "type").Str == codexTypeSessionMeta {
-			return gjson.Parse(strings.Clone(line)).Get("payload"), true
-		}
-	}
-	return gjson.Result{}, false
-}
-
-// CodexForkUsageBase returns the inherited history_base a fork's usage
-// matching must find in its ancestors' files, or "" when it needs none.
-func CodexForkUsageBase(ctx context.Context, childPath string) string {
-	meta, ok := codexFirstSessionMeta(ctx, childPath)
-	if !ok {
-		return ""
-	}
-	base := strings.TrimSpace(meta.Get("history_base.thread_id").Str)
-	forkedFromID := strings.TrimSpace(meta.Get("forked_from_id").Str)
-	if forkedFromID == "" || codexForkBaseOwn(meta, meta.Get("id").Str, base, forkedFromID) {
-		return ""
-	}
-	return base
+	return lineage
 }
 
 // CodexForkUsageNextAncestor returns the thread whose files must be read
@@ -2888,9 +2888,7 @@ func CodexForkUsageNextAncestor(ctx context.Context, base, thread string, thread
 			return ""
 		}
 		if key == thread {
-			if meta, ok := codexFirstSessionMeta(ctx, path); ok {
-				next = strings.TrimSpace(meta.Get("forked_from_id").Str)
-			}
+			next = codexScanForkLineage(ctx, path).forkedFrom
 		}
 	}
 	return next

@@ -517,7 +517,7 @@ func (p *codexProvider) PlanRawCapture(
 		}
 		entries = append(entries, RawCaptureEntry{Path: filepath.ToSlash(metadataRel), LocalPath: metadataPath})
 	}
-	if parentID, needed := codexReplayParentIDContext(ctx, src.Path); needed {
+	if parentID, usageBase := CodexForkReplay(ctx, src.Path); parentID != "" {
 		resolvedSource, err := filepath.EvalSymlinks(src.Path)
 		if err != nil {
 			return RawCapturePlan{}, invalidRawCapturePlan(
@@ -527,7 +527,6 @@ func (p *codexProvider) PlanRawCapture(
 		seen := map[string]bool{resolvedSource: true}
 		// Ancestors above the parent are captured only until one holds the
 		// fork's usage base, matching the parser's walk.
-		usageBase := CodexForkUsageBase(ctx, src.Path)
 		threads := map[string]bool{}
 		for thread := parentID; thread != "" && !threads[thread]; {
 			threads[thread] = true

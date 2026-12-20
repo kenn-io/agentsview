@@ -149,12 +149,11 @@ func hydrateS3CodexParent(
 	tempDir, childPath, configuredRoot, childURI string,
 	p parser.S3Provider,
 ) bool {
-	parentID, resolutionNeeded := parser.CodexReplayParentID(childPath)
-	if !resolutionNeeded {
+	parentID, usageBase := parser.CodexForkReplay(ctx, childPath)
+	if parentID == "" {
 		return false
 	}
 	cache := s3CodexParentCacheFor(ctx)
-	usageBase := parser.CodexForkUsageBase(ctx, childPath)
 	seen := map[string]bool{}
 	hydrated := false
 	for thread := parentID; thread != "" && !seen[thread]; {
