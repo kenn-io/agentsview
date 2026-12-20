@@ -327,7 +327,7 @@ servers.
 Pass `failed: true` to `search_content` to match only tool results recorded as
 failed, and `tool` to match only one exact tool's inputs and results. Both work
 with substring and regex mode; a remote server must report API version 55 or
-later.
+later. Pass `sources` to restrict matches to `messages`, `thinking`, `tool_input`, or `tool_result`, for example `sources: ["tool_result"]`.
 
 By default, `search_sessions` and `search_content` exclude sessions active in
 the last ten minutes, including the current conversation. `search_content`
@@ -436,7 +436,7 @@ To list a session's messages in order, pass `session_id` without `pattern` or
 ignores `mode`, while any other filters you pass still apply. Results come back
 as search snippets, with `...` when shortened. For the full text, use
 `get_messages`. With `failed` or `tool`, it lists the matching tool inputs and
-results in the session instead.
+results in the session instead. An explicit `sources` filter selects the rows to list.
 
 In `terms` mode, each snippet shows about 60 characters of context around the
 first occurrence of each term. When terms sit far apart in a long exchange,

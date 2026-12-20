@@ -1167,6 +1167,7 @@ type searchContentIn struct {
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern and query."`
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
+	Sources          []string `json:"sources,omitempty" jsonschema:"Search sources: messages, thinking, tool_input, or tool_result. Substring and regex support all sources; other modes may restrict them."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Substring/regex/terms/semantic/hybrid result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
 	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
@@ -1410,6 +1411,7 @@ func (t *toolset) searchContent(
 		Pattern:            pattern,
 		Concepts:           in.Concepts,
 		Mode:               mode,
+		Sources:            in.Sources,
 		KeywordFallback:    mode == "hybrid",
 		Scope:              scope,
 		Project:            in.Project,
@@ -1430,9 +1432,8 @@ func (t *toolset) searchContent(
 		ExcludeSessionIDs:  excludeSessions,
 		ExcludeActiveSince: cutoff,
 	}
-	// A listing reads messages, unless failed or tool asks for tool rows,
-	// which the tool filters pick as sources themselves.
-	listMessages := listing && !in.Failed && in.Tool == ""
+	// A listing defaults to messages unless a source or tool filter is set.
+	listMessages := listing && !in.Failed && in.Tool == "" && len(in.Sources) == 0
 	if listMessages {
 		req.Sources = []string{"messages"}
 	}
