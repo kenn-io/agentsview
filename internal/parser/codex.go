@@ -168,7 +168,7 @@ func (g *codexForkGate) retryReason() string {
 	return "could not read the Codex session it was forked from (" + g.parentSessionID + ")"
 }
 
-type codexParentTurnResolver func(string) (codexParentHistory, bool)
+type codexParentTurnResolver func(parentID string, counts bool) (codexParentHistory, bool)
 
 // armFromMeta records explicit lineage and activates replay filtering only
 // when the referenced parent transcript was resolved. Missing parents fail
@@ -288,7 +288,7 @@ func (b *codexSessionBuilder) armForkGate(payload gjson.Result) {
 	}
 	resolved := false
 	if parentID != "" && b.resolveParentTurns != nil {
-		b.parentHistory, resolved = b.resolveParentTurns(parentID)
+		b.parentHistory, resolved = b.resolveParentTurns(parentID, b.historyBase != "")
 	}
 	b.forkGate.armFromMeta(payload, resolved)
 	b.resolveForkUsageHistory()
@@ -300,7 +300,7 @@ func (b *codexSessionBuilder) suppresses(
 ) bool {
 	if b.forkGate.active && b.parentHistory.turnIDs == nil &&
 		b.resolveParentTurns != nil {
-		b.parentHistory, _ = b.resolveParentTurns(b.forkGate.parentSessionID)
+		b.parentHistory, _ = b.resolveParentTurns(b.forkGate.parentSessionID, b.historyBase != "")
 		b.resolveForkUsageHistory()
 	}
 	wasActive := b.forkGate.active
@@ -1225,7 +1225,7 @@ func (b *codexSessionBuilder) resolveForkUsageHistory() {
 		}
 		seen[parent] = true
 		var ok bool
-		history, ok = b.resolveParentTurns(parent)
+		history, ok = b.resolveParentTurns(parent, true)
 		if !ok {
 			b.usageRetry = "could not read Codex fork ancestor (" + parent + ")"
 			return
@@ -2678,7 +2678,7 @@ func (p *codexProvider) parentTurnResolver(
 ) codexParentTurnResolver {
 	ctx = p.parentInventoryContext(ctx)
 	roots := p.parentRoots(childPath)
-	return func(parentID string) (codexParentHistory, bool) {
+	return func(parentID string, counts bool) (codexParentHistory, bool) {
 		var paths []string
 		hasOriginal := false
 		for _, root := range roots {
@@ -2718,47 +2718,59 @@ func (p *codexProvider) parentTurnResolver(
 			}
 			files = append(files, codexParentTurnCacheKeyFor(path, info))
 		}
-		if history, ok := p.parentTurnCache.Get(files); ok {
+		if history, ok := p.parentTurnCache.Get(files); ok && (history.counts || !counts) {
 			return history, true
 		}
-		history := codexParentHistory{turnIDs: make(map[string]struct{})}
-		for _, path := range paths {
-			record := 0
-			inherited := false
-			key := CodexSessionUUIDFromFilename(filepath.Base(path))
-			rollout := len(history.rollouts)
-			history.rollouts = append(history.rollouts, key)
-			_, err := readCodexJSONLFromPositionContext(ctx, path, 0, func(line string, end int64) {
-				record++
-				if record == 1 {
-					inherited = gjson.Get(line, "payload.history_base").Exists()
-					if key == parentID {
-						history.parentID = strings.Clone(strings.TrimSpace(gjson.Get(line, "payload.forked_from_id").Str))
-					}
-				}
-				if strings.Contains(line, `"token_count"`) && gjson.Get(line, "type").Str == "event_msg" && gjson.Get(line, "payload.type").Str == "token_count" {
-					info := gjson.Get(line, "payload.info")
-					if info.Get("total_token_usage.total_tokens").Exists() {
-						ordinal := record
-						// Page ordinals include inherited records, not just local lines.
-						if inherited || strings.Contains(key, "_") {
-							ordinal = 0
-						}
-						digest := codexTokenCountDigest(info.Raw)
-						history.tokenCounts = append(history.tokenCounts, codexParentTokenCount{digest: [8]byte(digest[:8]), rollout: uint32(rollout), endByte: end, line: uint32(ordinal)})
-					}
-				}
-				if turnID, ok := codexTurnContextID(line); ok {
-					history.turnIDs[turnID] = struct{}{}
-				}
-			})
-			if err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
-				return codexParentHistory{}, false
-			}
+		history, ok := scanCodexParentHistory(ctx, paths, parentID, counts)
+		if !ok {
+			return codexParentHistory{}, false
 		}
 		p.parentTurnCache.Put(files, history)
 		return history, true
 	}
+}
+
+// scanCodexParentHistory reads the parent's rollouts for turn ids and, when
+// counts is set, the token count digests a based fork matches against.
+func scanCodexParentHistory(
+	ctx context.Context, paths []string, parentID string, counts bool,
+) (codexParentHistory, bool) {
+	history := codexParentHistory{turnIDs: make(map[string]struct{}), counts: counts}
+	for _, path := range paths {
+		record := 0
+		inherited := false
+		key := CodexSessionUUIDFromFilename(filepath.Base(path))
+		rollout := len(history.rollouts)
+		history.rollouts = append(history.rollouts, key)
+		_, err := readCodexJSONLFromPositionContext(ctx, path, 0, func(line string, end int64) {
+			record++
+			if record == 1 {
+				inherited = gjson.Get(line, "payload.history_base").Exists()
+				if key == parentID {
+					history.parentID = strings.Clone(strings.TrimSpace(gjson.Get(line, "payload.forked_from_id").Str))
+				}
+			}
+			if counts && strings.Contains(line, `"token_count"`) && gjson.Get(line, "type").Str == "event_msg" && gjson.Get(line, "payload.type").Str == "token_count" {
+				info := gjson.Get(line, "payload.info")
+				if info.Get("total_token_usage.total_tokens").Exists() {
+					ordinal := record
+					// Page ordinals include inherited records, not just local lines.
+					if inherited || strings.Contains(key, "_") {
+						ordinal = 0
+					}
+					digest := codexTokenCountDigest(info.Raw)
+					history.tokenCounts = append(history.tokenCounts, codexParentTokenCount{digest: [8]byte(digest[:8]), rollout: uint32(rollout), endByte: end, line: uint32(ordinal)})
+				}
+			}
+			if turnID, ok := codexTurnContextID(line); ok {
+				history.turnIDs[turnID] = struct{}{}
+			}
+		})
+		if err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
+			return codexParentHistory{}, false
+		}
+	}
+	return history, true
 }
 
 func codexTurnContextID(line string) (string, bool) {

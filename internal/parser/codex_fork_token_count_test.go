@@ -242,7 +242,7 @@ func TestCodexForkIncrementalRequiresFullParse(t *testing.T) {
 	// A count observed in the replay prefix hasn't classified the child's
 	// first count; opening the gate clears that dedup state.
 	replay := testjsonl.JoinJSONL(prefix, testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", tsEarly), count)
-	_, err := seedCodexIncrementalStateFromReader(t.Context(), AgentCodex, strings.NewReader(replay), func(string) (codexParentHistory, bool) {
+	_, err := seedCodexIncrementalStateFromReader(t.Context(), AgentCodex, strings.NewReader(replay), func(string, bool) (codexParentHistory, bool) {
 		return codexParentHistory{turnIDs: map[string]struct{}{"parent-turn": {}}}, true
 	})
 	require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)

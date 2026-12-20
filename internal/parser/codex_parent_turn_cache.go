@@ -29,6 +29,7 @@ type codexParentHistory struct {
 	rollouts    []string
 	turnIDs     map[string]struct{}
 	tokenCounts []codexParentTokenCount
+	counts      bool // tokenCounts was collected, even if empty
 }
 
 type codexParentTurnCacheEntry struct {

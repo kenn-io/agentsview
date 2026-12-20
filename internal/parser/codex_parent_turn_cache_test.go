@@ -35,7 +35,7 @@ func TestCodexForkParentTurnsCombinesPages(t *testing.T) {
 	)
 	factory, cfg, source := codexParentTurnsFixture(t, pages, turns)
 	p := factory.NewProvider(cfg).(*codexProvider)
-	ids, ok := p.parentTurnResolver(t.Context(), source.Opaque.(codexSource).Path)(revertThread)
+	ids, ok := p.parentTurnResolver(t.Context(), source.Opaque.(codexSource).Path)(revertThread, false)
 	require.True(t, ok)
 	require.Len(t, ids.turnIDs, pages*turns+1)
 	_, hasHead := ids.turnIDs["head-turn"]
@@ -156,7 +156,7 @@ func TestCodexParentTurnCacheClonesKeysAndMetadata(t *testing.T) {
 	require.True(t, ok)
 	p := factory.NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
 
-	ids, resolved := p.parentTurnResolver(t.Context(), childPath)(parentID)
+	ids, resolved := p.parentTurnResolver(t.Context(), childPath)(parentID, true)
 	require.True(t, resolved)
 	require.Len(t, ids.turnIDs, turns)
 
@@ -187,7 +187,7 @@ func BenchmarkCodexParentTurnResolver(b *testing.B) {
 	for b.Loop() {
 		// New provider per iteration exercises the cold parent-turn scan rather than hitting the cache.
 		p := newCodexProviderFactory(factory.Definition()).NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
-		ids, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID)
+		ids, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID, true)
 		require.True(b, resolved)
 		require.Len(b, ids.turnIDs, turns)
 	}
@@ -213,7 +213,7 @@ func BenchmarkCodexParentTokenCountResolver(b *testing.B) {
 			b.ResetTimer()
 			for b.Loop() {
 				p := newCodexProviderFactory(factory.Definition()).NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
-				history, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID)
+				history, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID, true)
 				require.True(b, resolved)
 				require.Len(b, history.tokenCounts, counts)
 			}
