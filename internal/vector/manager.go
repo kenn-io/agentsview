@@ -202,8 +202,9 @@ type EncodeSettings struct {
 // settings tuned for that server.
 type ManagedEncoder struct {
 	Encode kitvec.EncodeFunc
-	// Prepare checks the encoder before a build. On failure, the manager
-	// still refreshes the mirror when needed to reconcile deletions.
+	// Prepare, when set, checks that the encoder can run before a build
+	// reads its source, so missing setup fails the build without a corpus
+	// scan.
 	Prepare  func(context.Context) error
 	Settings EncodeSettings
 }
@@ -568,20 +569,17 @@ func (m *Manager) runBuild(
 			err = fmt.Errorf("build panicked: %v", r)
 		}
 	}()
+	if me.Prepare != nil {
+		if err := me.Prepare(ctx); err != nil {
+			return BuildResult{}, err
+		}
+	}
 	target, err := m.resolveTarget(ctx)
 	if err != nil {
 		return BuildResult{}, err
 	}
 	if target.Source == nil {
 		return BuildResult{}, errors.New("embedding build target has no unit source")
-	}
-	if me.Prepare != nil {
-		if err := me.Prepare(ctx); err != nil {
-			if refreshErr := m.ix.reconcileJournaledDeletions(ctx, target.Source, req.IncludeAutomated, target.Agents); refreshErr != nil {
-				return BuildResult{}, errors.Join(err, refreshErr)
-			}
-			return BuildResult{}, err
-		}
 	}
 	return m.ix.Build(ctx, target.Source, me.Encode, target.Generation, BuildOptions{
 		FullRebuild:        req.FullRebuild,

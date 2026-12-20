@@ -227,70 +227,6 @@ func (ix *Index) Refresh(
 	return ix.refresh(ctx, src, full, includeAutomated, agents, nil, nil)
 }
 
-// reconcileJournaledDeletions removes stale rows without advancing the refresh cursor.
-func (ix *Index) reconcileJournaledDeletions(ctx context.Context, src UnitSource, includeAutomated bool, agents []string) error {
-	journal, ok := src.(sessionJournalSource)
-	if !ok {
-		return nil
-	}
-	_, _, full, changed, err := ix.journalWindow(ctx, journal, false)
-	if err != nil {
-		return err
-	}
-	if full {
-		return nil
-	}
-	for _, sessionID := range changed {
-		seen := make(map[string]struct{})
-		occurrences := make(map[string]int)
-		err := journal.ScanEmbeddableUnitsForSession(ctx, sessionID, includeAutomated, agents, RunMaxRunes(ix.split.MaxRunes), func(u db.EmbeddableUnit) error {
-			key := unitDocKey(u, occurrences)
-			if u.Deleted {
-				_, err := ix.deleteMirrorDocument(ctx, key, nil)
-				return err
-			}
-			seen[key] = struct{}{}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		if _, err := ix.reconcileDeletions(ctx, seen, sessionID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (ix *Index) journalWindow(ctx context.Context, journal sessionJournalSource, full bool) (string, int64, bool, []string, error) {
-	id, err := journal.GetDatabaseID(ctx)
-	if err != nil && !errors.Is(err, db.ErrDatabaseIDMissing) {
-		return "", 0, full, nil, err
-	}
-	if id == "" {
-		return "", 0, full, nil, nil
-	}
-	revision, err := journal.SessionDeletionPublicationRevision(ctx)
-	if err != nil {
-		return "", 0, full, nil, err
-	}
-	cursor, cursorOK, err := ix.metaGet(ctx, sessionDeletionCursorKey)
-	if err != nil {
-		return "", 0, full, nil, err
-	}
-	storedID, idOK, err := ix.metaGet(ctx, sessionDeletionDatabaseIDKey)
-	if err != nil {
-		return "", 0, full, nil, err
-	}
-	stored, parseErr := strconv.ParseInt(cursor, 10, 64)
-	full = full || !cursorOK || !idOK || storedID != id || parseErr != nil || stored < 0 || stored > revision
-	var changed []string
-	if !full {
-		changed, err = journal.LoadSessionDeletionChanges(ctx, stored, revision)
-	}
-	return id, revision, full, changed, err
-}
-
 func (ix *Index) refresh(
 	ctx context.Context, src UnitSource, full, includeAutomated bool, agents, roles []string, seed *reuseGeneration,
 ) (RefreshStats, error) {
@@ -299,16 +235,50 @@ func (ix *Index) refresh(
 	}
 
 	journal, hasJournal := src.(sessionJournalSource)
-	var revision int64
-	var databaseID string
-	var changed []string
+	var (
+		revision   int64
+		databaseID string
+		changed    []string
+	)
 	if hasJournal {
 		var err error
-		databaseID, revision, full, changed, err = ix.journalWindow(ctx, journal, full)
+		databaseID, err = journal.GetDatabaseID(ctx)
+		if err != nil && !errors.Is(err, db.ErrDatabaseIDMissing) {
+			return RefreshStats{}, err
+		}
+		// Without an archive id a stored revision cannot be tied to this
+		// archive, so the refresh keeps watermark-only behavior.
+		hasJournal = databaseID != ""
+	}
+	if hasJournal {
+		var err error
+		revision, err = journal.SessionDeletionPublicationRevision(ctx)
 		if err != nil {
 			return RefreshStats{}, err
 		}
-		hasJournal = databaseID != ""
+		storedCursor, cursorOK, err := ix.metaGet(ctx, sessionDeletionCursorKey)
+		if err != nil {
+			return RefreshStats{}, err
+		}
+		storedID, idOK, err := ix.metaGet(ctx, sessionDeletionDatabaseIDKey)
+		if err != nil {
+			return RefreshStats{}, err
+		}
+		stored, parseErr := strconv.ParseInt(storedCursor, 10, 64)
+		if parseErr != nil || stored < 0 {
+			cursorOK = false
+		}
+		// Upgrade, resync, journal reset, or a restored backup: the stored
+		// window no longer describes this archive's journal.
+		if !cursorOK || !idOK || storedID != databaseID || stored > revision {
+			full = true
+		}
+		if !full {
+			changed, err = journal.LoadSessionDeletionChanges(ctx, stored, revision)
+			if err != nil {
+				return RefreshStats{}, err
+			}
+		}
 	}
 
 	since := ""
