@@ -30,6 +30,7 @@ func TestSearchContentSources(t *testing.T) {
 			_, first, err := ts.searchContent(t.Context(), nil, in)
 			require.NoError(t, err)
 			require.Len(t, first.Matches, 1)
+			assert.Equal(t, "demo", first.Matches[0].SessionID)
 			assert.Equal(t, "tool_result", first.Matches[0].Location)
 			require.NotNil(t, first.NextCursor)
 			in.Cursor = *first.NextCursor
@@ -37,11 +38,32 @@ func TestSearchContentSources(t *testing.T) {
 			_, second, err := ts.searchContent(t.Context(), nil, in)
 			require.NoError(t, err)
 			require.Len(t, second.Matches, 1)
+			assert.Equal(t, "demo", second.Matches[0].SessionID)
 			assert.Equal(t, "tool_result", second.Matches[0].Location)
 			assert.NotEqual(t, first.Matches[0].Ordinal, second.Matches[0].Ordinal)
 			assert.Nil(t, second.NextCursor)
 		})
 	}
-	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("BUILD_ID"), Failed: true, Sources: []string{"tool_input"}})
-	require.Error(t, err)
+	_, baseline, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "demo", Pattern: new("BUILD_ID"), Tool: "Bash", IncludeActive: true, IncludeOneShot: true, IncludeAutomated: true})
+	require.NoError(t, err)
+	var locations []string
+	for _, match := range baseline.Matches {
+		locations = append(locations, match.Location)
+	}
+	assert.Contains(t, locations, "tool_input")
+	assert.Contains(t, locations, "tool_result")
+	_, _, err = ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("BUILD_ID"), Failed: true, Sources: []string{"tool_input"}})
+	require.ErrorContains(t, err, `failed and tool filters cannot search source "tool_input"`)
+}
+
+func TestSearchContentSourcesThinkingListing(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSessionWithMessages(t, d, "thinking", "project", []db.Message{
+		{SessionID: "thinking", Ordinal: 0, Role: "assistant", Content: "answer", ThinkingText: "reasoning", HasThinking: true},
+	})
+	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "thinking", Sources: []string{"thinking"}})
+	require.NoError(t, err)
+	require.Len(t, out.Matches, 1)
+	assert.Equal(t, "thinking", out.Matches[0].Location)
+	assert.Equal(t, "reasoning", out.Matches[0].Snippet)
 }

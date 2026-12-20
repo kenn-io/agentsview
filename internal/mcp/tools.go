@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1163,11 +1164,11 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
-	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Semantic/hybrid query, whitespace-separated literals for terms, substring, or regex over messages, thinking, and tools. Required without query/concepts/session_id. Fully quoted substring matches exact text."`
+	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern and query."`
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
-	Sources          []string `json:"sources,omitempty" jsonschema:"Search sources: messages, thinking, tool_input, or tool_result. Substring and regex support all sources; other modes may restrict them."`
+	Sources          []string `json:"sources,omitempty" jsonschema:"Sources: messages, thinking, tool_input, or tool_result."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Substring/regex/terms/semantic/hybrid result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
 	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
@@ -1433,8 +1434,8 @@ func (t *toolset) searchContent(
 		ExcludeActiveSince: cutoff,
 	}
 	// A listing defaults to messages unless a source or tool filter is set.
-	listMessages := listing && !in.Failed && in.Tool == "" && len(in.Sources) == 0
-	if listMessages {
+	listMessages := listing && !in.Failed && in.Tool == "" && !slices.Contains(in.Sources, "tool_input") && !slices.Contains(in.Sources, "tool_result")
+	if listMessages && len(in.Sources) == 0 {
 		req.Sources = []string{"messages"}
 	}
 	ctx, cancel := service.ContentSearchContext(ctx, t.svc, req)
@@ -1548,6 +1549,9 @@ func (t *toolset) expandListingMessages(ctx context.Context, res *service.Conten
 			return service.ErrSourceChanged
 		}
 		body := cmp.Or(messages.Messages[0].Content, messages.Messages[0].ThinkingText)
+		if match.Location == "thinking" {
+			body = messages.Messages[0].ThinkingText
+		}
 		match.Snippet = (db.ContentSearchFilter{}).BuildSnippet(body, 0, 0)
 		_, end := db.SnippetBounds(body, 0, 0, db.ContentSnippetRadius)
 		if end < len(body) {
