@@ -874,26 +874,16 @@ func (b *copilotSessionBuilder) coverReplyAfterReceipt(requests []copilotRequest
 	}
 	for i := len(requests) - 1; i >= 0; i-- {
 		request := requests[i]
-		if !parseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
+		if request.messagesBefore < 0 || !parseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
 			continue
 		}
 		for j, message := range b.messages {
-			if request.messagesBefore >= 0 {
-				if j < request.messagesBefore {
-					continue
-				}
-				if message.Role == RoleAssistant && message.HasOutputTokens && !message.Timestamp.IsZero() {
-					b.markUsageCoveredAt(message.Timestamp)
-				}
-				return
-			}
-			if message.Role != RoleAssistant || !message.HasOutputTokens || message.Timestamp.IsZero() {
+			if j < request.messagesBefore {
 				continue
 			}
-			if message.Timestamp.Before(b.usageCoveredAt) || message.OutputTokens != request.OutputTokens {
-				continue
+			if message.Role == RoleAssistant && message.HasOutputTokens && !message.Timestamp.IsZero() {
+				b.markUsageCoveredAt(message.Timestamp)
 			}
-			b.markUsageCoveredAt(message.Timestamp)
 			return
 		}
 		return
