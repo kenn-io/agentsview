@@ -530,9 +530,12 @@ func claudeResolveSiblingLineage(
 	// larger stem trims against the smaller, never the reverse, so
 	// the smaller twin keeps the content and no cycle can form.
 	forkStem := strings.TrimSuffix(base, ".jsonl")
-	forkUUIDs := make(map[string]struct{}, len(forkSeq))
-	for _, line := range forkSeq {
-		forkUUIDs[line.uuid] = struct{}{}
+	// distinct[n] counts the distinct uuids in the fork's first n rows.
+	distinct := make([]int, len(forkSeq)+1)
+	seen := make(map[string]struct{}, len(forkSeq))
+	for i, line := range forkSeq {
+		seen[line.uuid] = struct{}{}
+		distinct[i+1] = len(seen)
 	}
 	bestRun := 0
 	bestStem := ""
@@ -560,11 +563,8 @@ func claudeResolveSiblingLineage(
 			}
 			run++
 		}
-		if c.bg && run == len(forkSeq) &&
-			(len(set) != len(forkUUIDs) || forkStem < c.stem) {
-			continue
-		}
-		if c.bg && len(set) > claudeDistinctUUIDs(forkSeq[:run]) {
+		if c.bg && (len(set) > distinct[run] ||
+			run == len(forkSeq) && forkStem < c.stem) {
 			continue
 		}
 		if run > bestRun {
@@ -591,15 +591,6 @@ func claudeResolveSiblingLineage(
 		dropCount:       bestRun,
 		dropUUIDs:       dropUUIDs,
 	}, nil
-}
-
-// claudeDistinctUUIDs counts the distinct uuids in seq.
-func claudeDistinctUUIDs(seq []claudeForkLine) int {
-	seen := make(map[string]struct{}, len(seq))
-	for _, line := range seq {
-		seen[line.uuid] = struct{}{}
-	}
-	return len(seen)
 }
 
 // claudeResolveRecordedForkLineage links path to the parent its
