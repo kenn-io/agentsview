@@ -489,3 +489,26 @@ func TestLocalFrictionReviewArchiveOnlyLabel(t *testing.T) {
 		return err == nil && version != ""
 	}, 2*time.Second, 20*time.Millisecond)
 }
+
+func TestLocalFrictionReviewNoSyncStartupBacklog(t *testing.T) {
+	isolateServeTestHome(t)
+	cfg := testConfigWithClaudeFixture(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
+	cfg.Host = "127.0.0.1"
+	cfg.NoSync = true
+	cfg.Friction = config.FrictionConfig{Enabled: true, Timezone: "UTC", BackfillDays: 1}
+	database, err := db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	dbtest.SeedSession(t, database, "stale", "project")
+	dbtest.SeedMessages(t, database, dbtest.UserMsg("stale", 0, "please fix the build"), dbtest.AsstMsg("stale", 1, "I'll hardcode it for now."))
+	require.NoError(t, database.Close())
+	startRestartServe(t, cfg, serveOptions{})
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	require.Eventually(t, func() bool {
+		var version string
+		err := conn.QueryRowContext(t.Context(), "SELECT friction_rules_version FROM sessions WHERE id = ?", "stale").Scan(&version)
+		return err == nil && version == friction.RulesVersion
+	}, 10*time.Second, 20*time.Millisecond)
+}
