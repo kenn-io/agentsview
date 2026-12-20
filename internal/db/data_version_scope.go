@@ -148,8 +148,9 @@ var dataVersionSessionScopes = map[int]string{
 	228: "(" + transcriptContains("apply_patch") + " OR " + transcriptContains("FileChange") + " OR " + transcriptContains("patch_apply_end") + ")",
 	// Pi writes entries with JSON.stringify, so the type key has no spaces.
 	230: transcriptContains(`"type":"usage"`),
-	// Claude Code writes compact JSON, so the bg stamp has no spaces.
-	236: transcriptContains(`"sessionKind":"bg"`),
+	// Only background forks carry the bg stamp; the key also matches every
+	// session whose transcript names a sessionKind.
+	236: transcriptContains(`"sessionKind"`),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
