@@ -1541,3 +1541,150 @@ func TestClaudeLaunchedChildKeepsInFileForksDelegated(t *testing.T) {
 		assert.Equal(t, RelSubagent, r.Session.RelationshipType, r.Session.ID)
 	}
 }
+
+func lineageSystemLine(uuid, parentUUID, ts, sessionID string) string {
+	return fmt.Sprintf(
+		`{"type":"system","uuid":%q,"parentUuid":%q,"timestamp":%q,"sessionId":%q,"sessionKind":"bg","subtype":"informational","content":"note"}`,
+		uuid, parentUUID, ts, sessionID,
+	)
+}
+
+func parseLineageFork(t *testing.T, dir, name string) ParseResult {
+	t.Helper()
+	results, excluded, err := claudeParseFile(t.Context(),
+		filepath.Join(dir, name), "my_app", "local",
+		claudeParseOptions{siblingLineage: true},
+	)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Empty(t, excluded)
+	return results[0]
+}
+
+func writeLineageDir(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	return dir
+}
+
+func TestClaudeBackgroundForksWithoutOriginalKeepSharedPrefix(t *testing.T) {
+	t.Parallel()
+	// The original transcript is gone and each fork adds its own turns
+	// after the shared opening. Neither fork is the other's ancestor, so
+	// each keeps every message and names no parent.
+	files := map[string]string{}
+	names := []string{"fork-2222", "fork-3333", "fork-4444"}
+	for i, id := range names {
+		tag := fmt.Sprintf("tail%d", i)
+		files[id+".jsonl"] = strings.Join([]string{
+			lineageUserLine("u1", "", "2026-01-01T10:00:00Z", id, "bg", "first question"),
+			lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", id, "bg", "msg_01", "first answer", 20),
+			lineageUserLine("u-"+tag, "a1", "2026-01-01T12:00:00Z", id, "bg", "question "+tag),
+			lineageAssistantLine("a-"+tag, "u-"+tag, "2026-01-01T12:00:05Z", id, "bg", "msg_"+tag, "answer "+tag, 5),
+		}, "\n") + "\n"
+	}
+	dir := writeLineageDir(t, files)
+	for _, id := range names {
+		res := parseLineageFork(t, dir, id+".jsonl")
+		require.Len(t, res.Messages, 4, id)
+		assert.Equal(t, "first question", res.Messages[0].Content, id)
+		assert.Empty(t, res.Session.ParentSessionID, id)
+		assert.Equal(t, RelNone, res.Session.RelationshipType, id)
+	}
+
+	// Two forks only, matching the reported pair.
+	delete(files, "fork-4444.jsonl")
+	dir = writeLineageDir(t, files)
+	for _, id := range names[:2] {
+		res := parseLineageFork(t, dir, id+".jsonl")
+		require.Len(t, res.Messages, 4, id)
+		assert.Equal(t, "first question", res.Messages[0].Content, id)
+		assert.Empty(t, res.Session.ParentSessionID, id)
+		assert.Equal(t, RelNone, res.Session.RelationshipType, id)
+	}
+}
+
+func TestClaudeBackgroundForksWithInterleavedRecordsFailOpen(t *testing.T) {
+	t.Parallel()
+	// y is a uuid-bearing non-chain record. Forks [r,a,b,y,x] and
+	// [r,a,y,b,z] hold the same leading uuids in a different order, so
+	// neither replays the other.
+	const left, right = "left-1111", "right-2222"
+	mk := func(id string, order []string, tail string) string {
+		lines := []string{
+			lineageUserLine("u1", "", "2026-01-01T10:00:00Z", id, "bg", "first question"),
+			lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", id, "bg", "msg_01", "first answer", 20),
+		}
+		for _, o := range order {
+			if o == "sys1" {
+				lines = append(lines, lineageSystemLine("sys1", "a1", "2026-01-01T10:30:00Z", id))
+			} else {
+				lines = append(lines, lineageUserLine("u2", "a1", "2026-01-01T11:00:00Z", id, "bg", "continued question"))
+			}
+		}
+		lines = append(lines, lineageAssistantLine("a-"+tail, "u2", "2026-01-01T12:00:00Z", id, "bg", "msg_"+tail, "answer "+tail, 5))
+		return strings.Join(lines, "\n") + "\n"
+	}
+	dir := writeLineageDir(t, map[string]string{
+		left + ".jsonl":  mk(left, []string{"u2", "sys1"}, "x"),
+		right + ".jsonl": mk(right, []string{"sys1", "u2"}, "z"),
+	})
+	for _, id := range []string{left, right} {
+		res := parseLineageFork(t, dir, id+".jsonl")
+		assert.Empty(t, res.Session.ParentSessionID, id)
+		assert.Equal(t, RelNone, res.Session.RelationshipType, id)
+		assert.Equal(t, "first question", res.Messages[0].Content, id)
+		assert.Equal(t, 4, res.Session.MessageCount, id)
+	}
+
+	// Fork [r,a,b,x] against candidate [r,a,y,b,z].
+	const fork = "fork-3333"
+	forkContent := strings.Join([]string{
+		lineageUserLine("u1", "", "2026-01-01T10:00:00Z", fork, "bg", "first question"),
+		lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", fork, "bg", "msg_01", "first answer", 20),
+		lineageUserLine("u2", "a1", "2026-01-01T11:00:00Z", fork, "bg", "continued question"),
+		lineageAssistantLine("a-x", "u2", "2026-01-01T12:00:00Z", fork, "bg", "msg_x", "answer x", 5),
+	}, "\n") + "\n"
+	dir = writeLineageDir(t, map[string]string{
+		right + ".jsonl": mk(right, []string{"sys1", "u2"}, "z"),
+		fork + ".jsonl":  forkContent,
+	})
+	res := parseLineageFork(t, dir, fork+".jsonl")
+	assert.Empty(t, res.Session.ParentSessionID)
+	assert.Equal(t, 4, res.Session.MessageCount)
+	res = parseLineageFork(t, dir, right+".jsonl")
+	assert.Empty(t, res.Session.ParentSessionID)
+	assert.Equal(t, 4, res.Session.MessageCount)
+}
+
+func TestClaudeBackgroundForkAncestorWithUnreplayedTailFailsOpen(t *testing.T) {
+	t.Parallel()
+	// The bg ancestor [r,a,b,c] kept going after the fork point, so the
+	// fork [r,a,b,x] never replayed c. Content can't show the fork
+	// descends from it: the fork keeps its shared opening, no parent.
+	const anc, fork = "anc-1111", "fork-2222"
+	ancContent := strings.Join([]string{
+		lineageUserLine("u1", "", "2026-01-01T10:00:00Z", anc, "bg", "first question"),
+		lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", anc, "bg", "msg_01", "first answer", 20),
+		lineageUserLine("u2", "a1", "2026-01-01T11:00:00Z", anc, "bg", "continued question"),
+		lineageAssistantLine("a-c", "u2", "2026-01-01T11:30:00Z", anc, "bg", "msg_c", "answer c", 5),
+	}, "\n") + "\n"
+	forkContent := strings.Join([]string{
+		lineageUserLine("u1", "", "2026-01-01T10:00:00Z", fork, "bg", "first question"),
+		lineageAssistantLine("a1", "u1", "2026-01-01T10:00:05Z", fork, "bg", "msg_01", "first answer", 20),
+		lineageUserLine("u2", "a1", "2026-01-01T11:00:00Z", fork, "bg", "continued question"),
+		lineageAssistantLine("a-x", "u2", "2026-01-01T12:00:00Z", fork, "bg", "msg_x", "answer x", 5),
+	}, "\n") + "\n"
+	dir := writeLineageDir(t, map[string]string{
+		anc + ".jsonl":  ancContent,
+		fork + ".jsonl": forkContent,
+	})
+	res := parseLineageFork(t, dir, fork+".jsonl")
+	assert.Empty(t, res.Session.ParentSessionID)
+	assert.Equal(t, RelNone, res.Session.RelationshipType)
+	assert.Equal(t, 4, res.Session.MessageCount)
+	assert.Equal(t, "first question", res.Messages[0].Content)
+}

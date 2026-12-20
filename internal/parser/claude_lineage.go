@@ -41,7 +41,11 @@ import (
 // (unmarked manual --fork-session copies, missing or divergent
 // siblings, several branches at the replay boundary) fails open: no
 // trim and no relationship is emitted, leaving the status-quo
-// duplicate rather than risking a wrongly-oriented trim.
+// duplicate rather than risking a wrongly-oriented trim. A bg sibling
+// holding any uuid outside the fork's replayed leading run is skipped
+// the same way, so two forks that each add their own turns never elect
+// each other, and only a bg ancestor the fork replayed in full can be
+// elected.
 //
 // Newer Claude Code versions record the link themselves: a
 // derived-from record ahead of the replayed chain names the original
@@ -518,7 +522,10 @@ func claudeResolveSiblingLineage(
 	// leading run of the fork: with chained ancestors sharing one
 	// root, the nearest ancestor is the one the fork replayed. A bg
 	// candidate that fully covers the fork is its descendant or twin,
-	// where content gives no direction. A strict superset never wins.
+	// where content gives no direction. A strict superset never wins. A
+	// bg candidate holding a uuid the fork's leading run lacks is a
+	// divergent sibling or an ancestor that outlived the fork point;
+	// content can't show the fork descends from it, so it is skipped.
 	// Equal-set twins elect direction deterministically by stem: the
 	// larger stem trims against the smaller, never the reverse, so
 	// the smaller twin keeps the content and no cycle can form.
@@ -557,6 +564,9 @@ func claudeResolveSiblingLineage(
 			(len(set) != len(forkUUIDs) || forkStem < c.stem) {
 			continue
 		}
+		if c.bg && len(set) > claudeDistinctUUIDs(forkSeq[:run]) {
+			continue
+		}
 		if run > bestRun {
 			bestRun = run
 			bestStem = c.stem
@@ -581,6 +591,15 @@ func claudeResolveSiblingLineage(
 		dropCount:       bestRun,
 		dropUUIDs:       dropUUIDs,
 	}, nil
+}
+
+// claudeDistinctUUIDs counts the distinct uuids in seq.
+func claudeDistinctUUIDs(seq []claudeForkLine) int {
+	seen := make(map[string]struct{}, len(seq))
+	for _, line := range seq {
+		seen[line.uuid] = struct{}{}
+	}
+	return len(seen)
 }
 
 // claudeResolveRecordedForkLineage links path to the parent its
