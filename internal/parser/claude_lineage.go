@@ -540,8 +540,7 @@ func claudeResolveSiblingLineage(
 	bestRun := 0
 	bestStem := ""
 	var bestSet map[string]struct{}
-	bestTied := false
-	bestBG := false
+	var bestTied, bestBG, covered bool
 	for _, c := range candidates {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -563,6 +562,7 @@ func claudeResolveSiblingLineage(
 			}
 			run++
 		}
+		covered = covered || c.bg && run == len(forkSeq) && len(set) > distinct[run]
 		if c.bg && (len(set) > distinct[run] && (run == len(forkSeq) || forkStem < c.stem) ||
 			run == len(forkSeq) && forkStem < c.stem) {
 			continue
@@ -577,9 +577,9 @@ func claudeResolveSiblingLineage(
 			bestTied = true
 		}
 	}
-	// Different UUID sets sharing a maximum do not identify an ancestor:
-	// they may be independent forks. Identical sets keep the smallest stem.
-	if bestRun == 0 || bestTied {
+	// Differing sets sharing a maximum may be independent forks; identical
+	// sets keep the smallest stem. A covered fork takes no divergent parent.
+	if bestRun == 0 || bestTied || covered && len(bestSet) > distinct[bestRun] {
 		return nil, nil
 	}
 	dropUUIDs, ok := claudeReplayTrim(forkSeq, bestRun)

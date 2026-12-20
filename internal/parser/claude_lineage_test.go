@@ -1630,6 +1630,18 @@ func TestClaudeBackgroundForksWithoutOriginalKeepSharedPrefix(t *testing.T) {
 			tokens: 15,
 		},
 		{
+			// A fork that is a prefix of another sits between a stem-elected
+			// divergent sibling and a content-elected extension. The three
+			// parents must not form a cycle that drops the opening everywhere.
+			name: "prefix fork among divergent forks",
+			files: map[string]want{
+				"fork-1111": {uuids: []string{"u1", "a1", "u-x1", "a-x1", "u-x2", "a-x2"}, parent: "fork-3333", messages: 2},
+				"fork-2222": {uuids: []string{"u1", "a1", "u-y", "a-y"}, parent: "fork-1111", messages: 2},
+				"fork-3333": {uuids: []string{"u1", "a1", "u-x1", "a-x1"}, messages: 4},
+			},
+			tokens: 20,
+		},
+		{
 			// The ancestor kept going after the fork point, so the fork never
 			// replayed its last turn. The larger stem still links to it.
 			name: "ancestor with unreplayed tail",
