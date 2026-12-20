@@ -140,3 +140,25 @@ func TestCodexForkDoesNotPublishCheckpoint(t *testing.T) {
 	require.Len(t, out.Results, 1)
 	require.Empty(t, out.Results[0].Result.Checkpoint)
 }
+
+func TestCodexForkCyclicHistoryTerminates(t *testing.T) {
+	root := t.TempDir()
+	for id, parent := range map[string]string{revertThread: revertOther, revertOther: revertThread} {
+		writeRevertRollout(t, root, id, testjsonl.CodexSessionMetaWithFieldsJSON(id, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": parent}))
+	}
+	count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
+	path := writeRevertRollout(t, root, revertRollout1,
+		testjsonl.CodexSessionMetaWithFieldsJSON(revertRollout1, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": revertThread, "history_base": map[string]any{"thread_id": revertRollout, "end_byte_offset": 1000}}),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), count)
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
+	require.NoError(t, err)
+	require.True(t, found)
+	out, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	require.Contains(t, out.Results[0].RetryReason, "cyclic Codex fork history")
+	require.Equal(t, DataVersionNeedsRetry, out.Results[0].DataVersion)
+	require.Equal(t, 17, out.Results[0].Result.Session.TotalOutputTokens)
+}
