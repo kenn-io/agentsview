@@ -267,8 +267,14 @@ func (s *Server) humaSyncStatus(
 }
 
 func (s *Server) notifyOnDemandSyncDone() {
-	if s.engine == nil && s.onDemandSyncDone != nil {
+	if s.onDemandSyncDone != nil {
 		s.onDemandSyncDone()
+	}
+}
+
+func (s *Server) notifyAfterSync(stats syncpkg.SyncStats, err error) {
+	if err == nil || stats.ChangedArchive() {
+		s.notifyOnDemandSyncDone()
 	}
 }
 
@@ -394,29 +400,23 @@ func (s *Server) humaTriggerSync(
 		stream, ok := newHumaSSEStream(hctx)
 		if !ok {
 			stats, err := s.runSyncWhenReady(ctx, engine, *in, nil)
+			s.notifyAfterSync(stats, err)
 			if err != nil {
-				if stats.ChangedArchive() {
-					s.notifyOnDemandSyncDone()
-				}
 				writeHumaJSON(hctx, http.StatusInternalServerError,
 					apiResponseError{Message: err.Error()})
 				return
 			}
-			s.notifyOnDemandSyncDone()
 			writeHumaJSON(hctx, http.StatusOK, stats)
 			return
 		}
 		stats, err := s.runSyncWhenReady(ctx, engine, *in, func(p syncpkg.Progress) {
 			stream.SendJSON("progress", p)
 		})
+		s.notifyAfterSync(stats, err)
 		if err != nil {
-			if stats.ChangedArchive() {
-				s.notifyOnDemandSyncDone()
-			}
 			stream.SendJSON("error", syncErrorPayload(err))
 			return
 		}
-		s.notifyOnDemandSyncDone()
 		stream.SendJSON("done", stats)
 	}}, nil
 }
@@ -685,20 +685,11 @@ func (s *Server) runResyncRoute(
 	progress func(syncpkg.Progress),
 ) (syncpkg.SyncStats, error) {
 	stats, err := s.runResyncWithFallback(ctx, engine, progress)
-	if err != nil {
-		if stats.ChangedArchive() {
-			s.notifyOnDemandSyncDone()
-		}
-		return stats, err
+	if err == nil {
+		err = s.requireArchiveRebuilt()
 	}
-	if err := s.requireArchiveRebuilt(); err != nil {
-		if stats.ChangedArchive() {
-			s.notifyOnDemandSyncDone()
-		}
-		return stats, err
-	}
-	s.notifyOnDemandSyncDone()
-	return stats, nil
+	s.notifyAfterSync(stats, err)
+	return stats, err
 }
 
 func (s *Server) humaSyncRemotes(

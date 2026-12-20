@@ -76,7 +76,7 @@ func (s *Server) handleArtifactExchange(
 
 	// The exchange can import sessions before any manual sync has created the
 	// engine used by the background friction reviewer.
-	if s.engine == nil && s.onDemandSyncDone != nil {
+	if s.onDemandSyncDone != nil {
 		if local, ok := s.db.(*db.DB); ok && !local.ReadOnly() {
 			s.syncEngineForLocal(r.Context(), local)
 		}

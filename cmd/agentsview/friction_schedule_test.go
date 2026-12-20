@@ -460,3 +460,32 @@ func TestLocalFrictionReviewNoSyncCanceledAttachment(t *testing.T) {
 		return err == nil && session != nil && session.FrictionRulesVersion == friction.RulesVersion
 	}, 5*time.Second, 10*time.Millisecond)
 }
+
+func TestLocalFrictionReviewArchiveOnlyLabel(t *testing.T) {
+	isolateServeTestHome(t)
+	cfg := testConfigWithClaudeFixture(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
+	cfg.Host = "127.0.0.1"
+	cfg.Friction = config.FrictionConfig{Enabled: true, Timezone: "UTC", BackfillDays: 1}
+	database, err := db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	dbtest.SeedSession(t, database, "one", "project")
+	dbtest.SeedMessages(t, database, dbtest.UserMsg("one", 0, "please fix the build"))
+	require.NoError(t, database.EnableArchiveOnly(t.Context()))
+	require.NoError(t, database.Close())
+	base := startRestartServe(t, cfg, serveOptions{})
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	resp, err := restartRequest(t, 10*time.Second, http.MethodPatch, base+"/api/v1/sessions/one/labels", `{"add":["example"]}`, "")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Never(t, func() bool {
+		var version string
+		err := conn.QueryRowContext(t.Context(), "SELECT friction_rules_version FROM sessions WHERE id = ?", "one").Scan(&version)
+		return err == nil && version != ""
+	}, 2*time.Second, 20*time.Millisecond)
+}
