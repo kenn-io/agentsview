@@ -1176,6 +1176,19 @@ func TestCopilotReceiptReplyBoundary(t *testing.T) {
 		lines []string
 		want  int
 	}{
+		{"outputless message before reply", []string{
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":95}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:01.001Z","data":{"content":"x","outputTokens":95}}`,
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:02Z","data":{"usage":{"model":"m","outputTokens":403}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02.001Z","data":{"content":"thinking"}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02.002Z","data":{"content":"y","outputTokens":403}}`,
+		}, 498},
+		{"interrupted receipt before resumed turn", []string{
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":50}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:01.001Z","data":{"content":"thinking"}}`,
+			`{"type":"user.message","timestamp":"2026-12-14T10:00:02Z","data":{"content":"resume"}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:03Z","data":{"content":"reply","outputTokens":40}}`,
+		}, 90},
 		{"timestamp tie", []string{
 			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":95}}}`,
 			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02Z","data":{"content":"x","model":"m","outputTokens":95}}`,
