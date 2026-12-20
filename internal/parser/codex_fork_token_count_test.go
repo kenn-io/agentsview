@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,69 +9,115 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestCodexForkTokenCountBoundary(t *testing.T) {
-	for _, name := range []string{"bytes", "compressed", "later collision", "page bytes", "page after", "page ordinal unavailable", "original only", "own reply", "only the first count can be inherited", "no cumulative total", "no history base"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name                                                           string
+		page, compressed, laterCollision, after, ordinal, originalOnly bool
+		ownReply, precedingCount, noTotal, noBase                      bool
+		want                                                           int
+	}{
+		{name: "bytes"},
+		{name: "compressed", compressed: true},
+		{name: "later collision", laterCollision: true, want: 5},
+		{name: "page bytes", page: true},
+		{name: "page after", page: true, after: true, want: 17},
+		{name: "page ordinal unavailable", page: true, ordinal: true, want: 17},
+		{name: "original only", page: true, originalOnly: true, want: 17},
+		{name: "own reply", ownReply: true, want: 17},
+		{name: "only the first count can be inherited", precedingCount: true, want: 22},
+		{name: "no cumulative total", noTotal: true, want: 17},
+		{name: "no history base", noBase: true, want: 17},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
 			later := codexTokenCountTotalsLine(t, tsEarlyS1, 20, 5, 0, 120, 22, 0)
-			if name == "no cumulative total" {
+			if tc.noTotal {
 				count = `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":17}}}}`
 			}
 			meta := testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly)
 			prefix := testjsonl.JoinJSONL(meta, count)
 			base := revertThread
 			key := revertThread
-			if strings.HasPrefix(name, "page") || name == "original only" {
+			if tc.page {
 				writeRevertRollout(t, root, revertThread, meta, count)
 				base = revertRollout
 				key += "_" + base
 				prefix = testjsonl.JoinJSONL(revertPageMeta(revertThread, revertThread, nil), count)
-				if name == "original only" {
+				if tc.originalOnly {
 					prefix = testjsonl.JoinJSONL(revertPageMeta(revertThread, revertThread, nil))
 				}
 			}
 			boundary := map[string]any{"thread_id": base, "end_byte_offset": len(prefix)}
-			if name == "page after" {
+			if tc.after {
 				boundary["end_byte_offset"] = len(prefix) - len(count) - 1
 			}
-			if name == "page ordinal unavailable" {
+			if tc.ordinal {
 				delete(boundary, "end_byte_offset")
 				boundary["end_ordinal_exclusive"] = 2
 			}
 			path := writeRevertRollout(t, root, key, meta)
 			require.NoError(t, os.WriteFile(path, []byte(prefix+testjsonl.JoinJSONL(later)), 0o600))
-			if name == "compressed" {
+			if tc.compressed {
 				require.NoError(t, os.WriteFile(path+".zst", zstdCompress(t, []byte(prefix)), 0o600))
 				require.NoError(t, os.Remove(path))
 			}
 
 			fields := map[string]any{"forked_from_id": revertThread, "history_base": boundary}
-			if name == "no history base" {
+			if tc.noBase {
 				delete(fields, "history_base")
 			}
 			lines := []string{testjsonl.CodexSessionMetaWithFieldsJSON(revertOther, "/work/project", "user", tsEarly, fields), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1)}
-			want := 0
-			switch name {
-			case "later collision":
+			if tc.laterCollision {
 				count = later
-				want = 5
-			case "own reply":
+			}
+			if tc.ownReply {
 				lines = append(lines, testjsonl.CodexMsgJSON("assistant", "answer", tsEarlyS1))
-				want = 17
-			case "only the first count can be inherited":
+			}
+			if tc.precedingCount {
 				lines = append(lines, later)
-				want = 22
-			case "page after", "page ordinal unavailable", "original only", "no cumulative total", "no history base":
-				want = 17
 			}
 			writeRevertRollout(t, root, revertOther, append(lines, count)...)
-			require.Equal(t, want, parseRevertSource(t, AgentCodex, root, revertOther).TotalOutputTokens)
+			require.Equal(t, tc.want, parseRevertSource(t, AgentCodex, root, revertOther).TotalOutputTokens)
 		})
 	}
+}
+
+// A lower cumulative total can make a fork's own count collide with an
+// earlier parent count in both totals, while the usage breakdown differs.
+func TestCodexForkEarlierTotalsCollision(t *testing.T) {
+	root := t.TempDir()
+	earlier := codexTokenCountTotalsLine(t, tsEarly, 80, 20, 0, 1080, 20, 0)
+	lowered := codexTokenCountTotalsLine(t, tsEarlyS1, 0, 0, 0, 1000, 0, 0)
+	parent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly), earlier, codexTokenCountTotalsLine(t, tsEarly, 100, 100, 0, 4800, 200, 0), lowered)
+	writeRevertRollout(t, root, revertThread, strings.TrimSuffix(parent, "\n"))
+	own := codexTokenCountTotalsLine(t, tsEarlyS5, 60, 40, 0, 1060, 40, 0)
+	writeRevertRollout(t, root, revertOther,
+		testjsonl.CodexSessionMetaWithFieldsJSON(revertOther, "/work/project", "user", tsEarlyS5, map[string]any{"forked_from_id": revertThread, "history_base": map[string]any{"thread_id": revertThread, "end_byte_offset": len(parent)}}),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS5),
+		testjsonl.CodexMsgJSON("user", "continue", tsEarlyS5), own)
+	require.Equal(t, 40, parseRevertSource(t, AgentCodex, root, revertOther).TotalOutputTokens)
+}
+
+func TestCodexForkInheritedCountReorderedInfo(t *testing.T) {
+	root := t.TempDir()
+	count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
+	info := gjson.Get(count, "payload.info")
+	// Marshal fields separately to control key order while preserving all values.
+	reordered := fmt.Sprintf(`{ "total_token_usage" : %s, "model_context_window" : %s, "last_token_usage" : %s }`, info.Get("total_token_usage").Raw, info.Get("model_context_window").Raw, info.Get("last_token_usage").Raw)
+	require.True(t, json.Valid([]byte(reordered)))
+	parentCount := strings.Replace(count, info.Raw, reordered, 1)
+	parent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly), parentCount)
+	writeRevertRollout(t, root, revertThread, strings.TrimSuffix(parent, "\n"))
+	writeRevertRollout(t, root, revertOther,
+		testjsonl.CodexSessionMetaWithFieldsJSON(revertOther, "/work/project", "user", tsEarlyS1, map[string]any{"forked_from_id": revertThread, "history_base": map[string]any{"thread_id": revertThread, "end_byte_offset": len(parent)}}),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1), count)
+	require.Zero(t, parseRevertSource(t, AgentCodex, root, revertOther).TotalOutputTokens)
 }
 
 // A fork can inherit history from an ancestor above its direct parent, so

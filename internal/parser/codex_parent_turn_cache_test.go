@@ -192,3 +192,31 @@ func BenchmarkCodexParentTurnResolver(b *testing.B) {
 		require.Len(b, ids.turnIDs, turns)
 	}
 }
+
+func BenchmarkCodexParentTokenCountResolver(b *testing.B) {
+	for _, counts := range []int{1000, 5000, 50000} {
+		b.Run(fmt.Sprint(counts), func(b *testing.B) {
+			root, childPath, parentID := writeCodexTurnContextFixture(b, 0, 0)
+			parentPath := filepath.Join(filepath.Dir(childPath), "rollout-2026-11-01T00-00-00-"+parentID+".jsonl")
+			f, err := os.OpenFile(parentPath, os.O_APPEND|os.O_WRONLY, 0o600)
+			require.NoError(b, err)
+			var records strings.Builder
+			for i := range counts {
+				fmt.Fprintf(&records, `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d,"output_tokens":%d,"total_tokens":%d},"last_token_usage":{"input_tokens":80,"output_tokens":20,"total_tokens":100},"model_context_window":272000}}}`+"\n", (i+1)*80, (i+1)*20, (i+1)*100)
+			}
+			_, err = f.WriteString(records.String())
+			require.NoError(b, err)
+			require.NoError(b, f.Close())
+			factory, ok := ProviderFactoryByType(AgentCodex)
+			require.True(b, ok)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				p := newCodexProviderFactory(factory.Definition()).NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
+				history, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID)
+				require.True(b, resolved)
+				require.Len(b, history.tokenCounts, counts)
+			}
+		})
+	}
+}
