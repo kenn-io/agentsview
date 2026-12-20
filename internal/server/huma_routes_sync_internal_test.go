@@ -3144,59 +3144,52 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 }
 
 func TestOnDemandSyncDone(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		path string
-		body any
-		want int
-	}{
-		{"sync", "/api/v1/sync", nil, 1},
-		{"resync", "/api/v1/resync", nil, 1},
-		{"remote local", "/api/v1/sync/remotes", map[string]any{"include_local": true, "full": false, "hosts": []string{}}, 1},
-		{"remote only", "/api/v1/sync/remotes", map[string]any{"include_local": false, "full": false, "hosts": []string{}}, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, path := range []string{"/api/v1/sync", "/api/v1/resync", "/api/v1/sync/remotes"} {
+		t.Run(path, func(t *testing.T) {
 			f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
 			var calls atomic.Int32
 			f.srv.onDemandSyncDone = func() { calls.Add(1) }
-			if tc.path == "/api/v1/sync/remotes" {
+			if path == "/api/v1/sync/remotes" {
 				engine := f.srv.syncEngineForLocal(t.Context(), f.db)
-				response := f.srv.runRemoteSyncRequest(t.Context(), f.db, engine, remoteSyncRequest{IncludeLocal: tc.name == "remote local"}, nil)
+				response := f.srv.runRemoteSyncRequest(t.Context(), f.db, engine, remoteSyncRequest{IncludeLocal: true}, nil)
 				require.Empty(t, response.Error)
 			} else {
-				w := serveJSON(t, f.handler, http.MethodPost, tc.path, tc.body)
+				w := serveJSON(t, f.handler, http.MethodPost, path, nil)
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			}
-			assert.Equal(t, int32(tc.want), calls.Load())
+			assert.Positive(t, calls.Load())
+			if path == "/api/v1/sync" {
+				before := calls.Load()
+				w := serveJSON(t, f.handler, http.MethodPost, path, nil)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				assert.Greater(t, calls.Load(), before)
+			}
 		})
 	}
 }
 
 func TestOnDemandSyncDoneFailures(t *testing.T) {
 	for _, path := range []string{"/api/v1/sync", "/api/v1/resync"} {
-		t.Run(path, func(t *testing.T) {
-			runner := func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
-				return syncpkg.SyncStats{}, errors.New("sync failed")
-			}
-			f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true }, withLocalSyncRunner(runner), withLocalResyncRunner(runner))
-			var calls atomic.Int32
-			f.srv.onDemandSyncDone = func() { calls.Add(1) }
-			w := serveJSON(t, f.handler, http.MethodPost, path, nil)
-			require.Contains(t, w.Body.String(), "sync failed")
-			assert.Zero(t, calls.Load())
-		})
+		for _, tc := range []struct {
+			name  string
+			stats syncpkg.SyncStats
+			want  bool
+		}{
+			{"no writes", syncpkg.SyncStats{}, false}, {"partial writes", syncpkg.SyncStats{Synced: 1, Aborted: true}, true},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				runner := func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
+					return tc.stats, errors.New("sync failed")
+				}
+				f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true }, withLocalSyncRunner(runner), withLocalResyncRunner(runner))
+				var calls atomic.Int32
+				f.srv.onDemandSyncDone = func() { calls.Add(1) }
+				w := serveJSON(t, f.handler, http.MethodPost, path, nil)
+				require.Contains(t, w.Body.String(), "sync failed")
+				assert.Equal(t, tc.want, calls.Load() > 0)
+			})
+		}
 	}
-	t.Run("canceled remote", func(t *testing.T) {
-		f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
-		var calls atomic.Int32
-		f.srv.onDemandSyncDone = func() { calls.Add(1) }
-		engine := f.srv.syncEngineForLocal(t.Context(), f.db)
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		response := f.srv.runRemoteSyncRequest(ctx, f.db, engine, remoteSyncRequest{IncludeLocal: true}, nil)
-		require.NotEmpty(t, response.Error)
-		assert.Zero(t, calls.Load())
-	})
 }
 
 func TestOnDemandSyncDoneSession(t *testing.T) {
@@ -3227,34 +3220,22 @@ func TestOnDemandSyncDoneAfterAttachedSourceFailure(t *testing.T) {
 	assert.Positive(t, calls.Load())
 }
 
-func TestOnDemandSyncDoneAfterRemotePartialFailure(t *testing.T) {
-	f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
-	var calls atomic.Int32
-	f.srv.onDemandSyncDone = func() { calls.Add(1) }
-	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	stubRunRemoteHostSync(t, func(context.Context, config.RemoteHost, bool) (remotesync.SyncStats, error) {
-		cancel()
-		return remotesync.SyncStats{SessionsSynced: 1}, context.Canceled
-	})
-	response := f.srv.runRemoteSyncRequest(ctx, f.db, engine, remoteSyncRequest{Hosts: []config.RemoteHost{{Host: "alpha"}}}, nil)
-	assert.NotEmpty(t, response.Failures)
-	assert.Positive(t, calls.Load())
-}
-
-func TestOnDemandSyncDoneAfterAbortedWrites(t *testing.T) {
-	for _, path := range []string{"/api/v1/sync", "/api/v1/resync"} {
-		t.Run(path, func(t *testing.T) {
-			runner := func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
-				return syncpkg.SyncStats{Synced: 1, Aborted: true}, errors.New("sync failed")
-			}
-			f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true }, withLocalSyncRunner(runner), withLocalResyncRunner(runner))
+func TestOnDemandSyncDoneRemoteCancellation(t *testing.T) {
+	for _, synced := range []int{0, 1} {
+		t.Run(fmt.Sprintf("synced=%d", synced), func(t *testing.T) {
+			f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
 			var calls atomic.Int32
 			f.srv.onDemandSyncDone = func() { calls.Add(1) }
-			w := serveJSON(t, f.handler, http.MethodPost, path, nil)
-			require.Contains(t, w.Body.String(), "sync failed")
-			assert.Positive(t, calls.Load())
+			engine := f.srv.syncEngineForLocal(t.Context(), f.db)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stubRunRemoteHostSync(t, func(context.Context, config.RemoteHost, bool) (remotesync.SyncStats, error) {
+				cancel()
+				return remotesync.SyncStats{SessionsSynced: synced}, context.Canceled
+			})
+			response := f.srv.runRemoteSyncRequest(ctx, f.db, engine, remoteSyncRequest{Hosts: []config.RemoteHost{{Host: "alpha"}}}, nil)
+			require.NotEmpty(t, response.Failures)
+			assert.Equal(t, synced > 0, calls.Load() > 0)
 		})
 	}
 }

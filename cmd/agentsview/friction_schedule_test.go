@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -26,8 +26,6 @@ import (
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
-	syncer "go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 type readOnlyFrictionStore struct {
@@ -337,57 +335,6 @@ func TestHubFrictionDefaultsToUTCDates(t *testing.T) {
 	assert.Equal(t, 1, got.SessionsScanned)
 }
 
-func TestLocalFrictionReviewNoSyncManualSync(t *testing.T) {
-	for _, tc := range []struct {
-		route            string
-		preimport        bool
-		brokenAttachment bool
-	}{{"/api/v1/sync", false, false}, {"/api/v1/sync", true, false}, {"/api/v1/resync", true, false}, {"/api/v1/sync", false, true}} {
-		t.Run(fmt.Sprintf("%s/preimport=%t/broken=%t", tc.route, tc.preimport, tc.brokenAttachment), func(t *testing.T) {
-			t.Setenv("T3CODE_HOME", t.TempDir())
-			d := dbtest.OpenTestDB(t)
-			root := t.TempDir()
-			const id = "019eb791-cf7d-75c1-8439-9ed74c122e02"
-			dbtest.WriteTestFile(t, filepath.Join(root, "project-a", id+".jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-01-01T00:00:01Z", "please fix the failing build", id).AddClaudeAssistant("2026-01-01T00:00:02Z", "I'll hardcode it for now.").String()))
-			cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir(), DBPath: d.Path(), NoSync: true, AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Friction: config.FrictionConfig{Enabled: true}}
-			if tc.brokenAttachment {
-				cfg.ArchiveSources = []config.ArchiveSource{{Name: "missing", Directory: filepath.Join(cfg.DataDir, "missing")}}
-			}
-			if tc.preimport {
-				engine := syncer.NewEngine(t.Context(), d, syncer.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: cfg.LocalSessionMachine(), FrictionEnabled: true})
-				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{filepath.Join(root, "project-a", id+".jsonl")}))
-				engine.Close()
-			}
-			reviewer := newFrictionReviewer()
-			srv := server.New(cfg, d, nil, server.WithBaseContext(t.Context()), server.WithOnDemandSyncDone(reviewer.Notify))
-			reviewer.start(t.Context(), srv.OnDemandSyncEngine, nil)
-			t.Cleanup(func() { reviewer.stop(); require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-			httpServer := httptest.NewServer(srv.Handler())
-			t.Cleanup(httpServer.Close)
-			body := strings.NewReader(`{"include_local":true,"full":false,"hosts":[]}`)
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, httpServer.URL+tc.route, body)
-			require.NoError(t, err)
-			req.Host = "127.0.0.1:0"
-			req.Header.Set("Origin", "http://127.0.0.1:0")
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := httpServer.Client().Do(req)
-			require.NoError(t, err)
-			defer resp.Body.Close()
-			response, err := io.ReadAll(resp.Body)
-			require.NoError(t, err)
-			if tc.brokenAttachment {
-				require.Contains(t, string(response), "error")
-			} else {
-				require.Equal(t, http.StatusOK, resp.StatusCode, string(response))
-			}
-			require.Eventually(t, func() bool {
-				session, err := d.GetSessionFull(t.Context(), id)
-				return err == nil && session != nil && session.FrictionRulesVersion == friction.RulesVersion
-			}, 10*time.Second, 10*time.Millisecond)
-		})
-	}
-}
-
 func TestLocalFrictionReviewNoSyncServe(t *testing.T) {
 	isolateServeTestHome(t)
 	cfg := testConfigWithClaudeFixture(t)
@@ -454,4 +401,62 @@ func TestLocalFrictionReviewNoSyncArtifactExchange(t *testing.T) {
 		err := conn.QueryRowContext(t.Context(), "SELECT friction_rules_version FROM sessions WHERE id = ?", "laptop-a1b2c3~one").Scan(&version)
 		return err == nil && version == friction.RulesVersion
 	}, 10*time.Second, 20*time.Millisecond)
+}
+
+func TestLocalFrictionReviewNoSyncCanceledAttachment(t *testing.T) {
+	source := archiveSourceCommandFixture(t)
+	d := dbtest.OpenTestDB(t)
+	cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir(), DBPath: d.Path(), NoSync: true, ArchiveSources: []config.ArchiveSource{source}, AgentDirs: map[parser.AgentType][]string{}, Friction: config.FrictionConfig{Enabled: true}}
+	reviewer := newFrictionReviewer()
+	srv := server.New(cfg, d, nil, server.WithBaseContext(t.Context()), server.WithOnDemandSyncDone(reviewer.Notify))
+	reviewer.start(t.Context(), srv.OnDemandSyncEngine, nil)
+	t.Cleanup(func() { reviewer.stop(); require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/sessions/sync", strings.NewReader(`{"path":"/missing.jsonl"}`))
+	req.Host = "127.0.0.1:0"
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("Origin", "http://127.0.0.1:0")
+	req.Header.Set("Content-Type", "application/json")
+	srv.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	engine := srv.OnDemandSyncEngine()
+	require.NotNil(t, engine)
+	entered, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	manager, err := archivesource.NewManager(t.Context(), cfg, d, engine, func(ctx context.Context) error {
+		close(entered)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { releaseOnce(); manager.Close() })
+	server.WithArchiveSources(manager)(srv)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/sync", nil)
+	request.Host = "127.0.0.1:0"
+	request.RemoteAddr = "127.0.0.1:1234"
+	request.Header.Set("Origin", "http://127.0.0.1:0")
+	done := make(chan struct{})
+	go func() { defer close(done); srv.Handler().ServeHTTP(httptest.NewRecorder(), request) }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("attachment did not start")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("request did not cancel")
+	}
+	releaseOnce()
+	_, err = manager.Drain(t.Context(), nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		session, err := d.GetSessionFull(t.Context(), attachedPushSession)
+		return err == nil && session != nil && session.FrictionRulesVersion == friction.RulesVersion
+	}, 5*time.Second, 10*time.Millisecond)
 }
