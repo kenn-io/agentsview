@@ -1430,8 +1430,8 @@ fixtures retain this field; missing identities remain source-local.
   Original rollouts also accept ordinal-only boundaries. Ordinal-only pages
   and missing parents retain their usage when the parser cannot establish
   that they were inherited. Bases outside the direct parent's files retain
-  their usage. Forks with recorded boundaries reparse in full because
-  checkpoints omit their boundary and resolved history.
+  their usage. Forks with recorded boundaries reparse in full until their
+  first count is classified; later counts resume from stored cursor state.
 
 - **Revert rollouts (checked 2026-09-29 at rust-v0.154.0):** Only
   `thread/revert` writes a rollout named

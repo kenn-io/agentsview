@@ -2938,10 +2938,10 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	inode, device := sourceFileIdentityForFile(f, info)
 	changeTime, _ := codexIndexChangeTimeForFile(f, info)
 	safe := false
-	// Fork usage boundaries and resolved parent history cannot be restored
-	// from checkpoints. An active replay gate also needs a prefix rescan.
+	// Fork usage boundaries and parent history are needed until the first
+	// count is classified. An active replay gate also needs a prefix rescan.
 	// Compressed source sizes are not offsets into decoded bytes either.
-	if !snapshot.Compressed && !b.forkGate.active && !(b.historyBase != "" && b.forkedFromID != "") && !b.pendingCallsOverflow && !b.checkpointUnsafe {
+	if !snapshot.Compressed && !b.forkGate.active && !(b.historyBase != "" && b.forkedFromID != "" && !b.lastTokenCountSeen) && !b.pendingCallsOverflow && !b.checkpointUnsafe {
 		if safeCheck, safeErr := codexSafeResumeOffsetFile(
 			f, info.Size(),
 		); safeErr == nil && safeCheck {
@@ -3362,10 +3362,9 @@ func seedCodexIncrementalStateFromReader(ctx context.Context, agent AgentType,
 	if b.checkpointUnsafe {
 		return codexIncrementalSeed{}, needsFullParse(errCodexIncrementalNeedsFullParse, "unsafe checkpoint")
 	}
-	// Recorded fork boundaries and resolved usage history aren't carried in
-	// cursor state. Copied forks and subagents only need the replay gate,
-	// which the prefix scan does restore.
-	if b.historyBase != "" && b.forkedFromID != "" {
+	// Recorded boundaries and parent history are needed for the first child
+	// count. Counts seen during replay are cleared when the gate opens.
+	if b.historyBase != "" && b.forkedFromID != "" && (!b.lastTokenCountSeen || b.forkGate.active) {
 		return codexIncrementalSeed{}, needsFullParse(errCodexIncrementalNeedsFullParse, "Codex fork source")
 	}
 	if sink.hadReservation {

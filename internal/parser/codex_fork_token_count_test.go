@@ -82,26 +82,39 @@ func TestCodexForkIncrementalRequiresFullParse(t *testing.T) {
 	p, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	provider := p.(*codexProvider)
+	// A count observed in the replay prefix hasn't classified the child's
+	// first count; opening the gate clears that dedup state.
+	replay := testjsonl.JoinJSONL(prefix, testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", tsEarly), count)
+	_, err := seedCodexIncrementalStateFromReader(t.Context(), AgentCodex, strings.NewReader(replay), func(string) (codexParentHistory, bool) {
+		return codexParentHistory{turnIDs: map[string]struct{}{"parent-turn": {}}}, true
+	})
+	require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
 	tail := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1), count)
 	require.NoError(t, os.WriteFile(path, []byte(prefix+tail), 0o600))
-	for _, offset := range []int64{int64(len(prefix)), int64(len(prefix + tail))} {
-		// The boundary must force a full parse even after a genuine child
-		// turn has opened the replay gate.
-		_, err := provider.parseSessionFromDetailed(t.Context(), path, offset, 0, false)
-		require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
-	}
+	_, err = provider.parseSessionFromDetailed(t.Context(), path, int64(len(prefix)), 0, false)
+	require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
+	// A cold prefix rescan can resume once the inherited count is classified.
+	offset := int64(len(prefix + tail))
+	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "next-child", tsEarlyS5), testjsonl.CodexMsgJSON("assistant", "next answer", tsEarlyS5), codexTokenCountTotalsLine(t, tsEarlyS5, 20, 5, 0, 120, 22, 0)))
+	resumed, err := provider.parseSessionFromDetailed(t.Context(), path, offset, 0, false)
+	require.NoError(t, err)
+	require.Len(t, resumed.messages, 1)
+	require.Equal(t, 5, resumed.messages[0].OutputTokens)
 }
 
 func TestCodexForkCheckpointBoundary(t *testing.T) {
-	for _, recordedBoundary := range []bool{false, true} {
-		t.Run(fmt.Sprintf("recorded_boundary=%t", recordedBoundary), func(t *testing.T) {
+	for _, tc := range []struct{ recordedBoundary, countSeen bool }{{false, false}, {true, false}, {true, true}} {
+		t.Run(fmt.Sprintf("recorded_boundary=%t/count_seen=%t", tc.recordedBoundary, tc.countSeen), func(t *testing.T) {
 			root := t.TempDir()
 			writeRevertRollout(t, root, revertThread, testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly))
 			fields := map[string]any{"forked_from_id": revertThread}
-			if recordedBoundary {
+			if tc.recordedBoundary {
 				fields["history_base"] = map[string]any{"thread_id": revertThread, "end_byte_offset": 1000}
 			}
 			path := writeRevertRollout(t, root, revertOther, testjsonl.CodexSessionMetaWithFieldsJSON(revertOther, "/work/project", "user", tsEarly, fields), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1))
+			if tc.countSeen {
+				appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "child answer", tsEarlyS1), codexTokenCountTotalsLine(t, tsEarlyS1, 100, 17, 0, 100, 17, 0)))
+			}
 			p, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := p.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
@@ -110,7 +123,7 @@ func TestCodexForkCheckpointBoundary(t *testing.T) {
 			out, err := p.Parse(t.Context(), ParseRequest{Source: source})
 			require.NoError(t, err)
 			require.Len(t, out.Results, 1)
-			if recordedBoundary {
+			if tc.recordedBoundary && !tc.countSeen {
 				require.Empty(t, out.Results[0].Result.Checkpoint)
 			} else {
 				require.NotEmpty(t, out.Results[0].Result.Checkpoint)
