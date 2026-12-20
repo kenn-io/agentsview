@@ -590,7 +590,6 @@ func loadCopilotStoreUsage(ctx context.Context,
 		}
 		events = append(events, copilotRequest{
 			agentID: agentID, nanoAIU: nanoAIU,
-			messagesBefore:           -1,
 			unattributed:             ownerColumn == copilotUnownedStoreColumns,
 			Source:                   "session-store",
 			Model:                    normalizeCopilotModel(model),
@@ -816,7 +815,7 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 		owner.nanoAIU += request.nanoAIU
 		b.markUsageCoveredAt(parseTimestamp(request.OccurredAt))
 	}
-	if len(b.children) == 0 {
+	if len(b.children) == 0 && requests[0].Source == "usage-record" {
 		b.coverReplyAfterReceipt(requests)
 	}
 	for _, event := range b.uncoveredShutdownUsage {
@@ -872,19 +871,15 @@ func (b *copilotSessionBuilder) coverReplyAfterReceipt(requests []copilotRequest
 	if b.usageCoveredAt.IsZero() {
 		return
 	}
-	for i := len(requests) - 1; i >= 0; i-- {
-		request := requests[i]
-		if request.messagesBefore < 0 || !parseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
+	for _, request := range slices.Backward(requests) {
+		if !parseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
 			continue
 		}
-		for j, message := range b.messages {
-			if j < request.messagesBefore {
-				continue
-			}
+		if request.messagesBefore < len(b.messages) {
+			message := b.messages[request.messagesBefore]
 			if message.Role == RoleAssistant && message.HasOutputTokens && !message.Timestamp.IsZero() {
 				b.markUsageCoveredAt(message.Timestamp)
 			}
-			return
 		}
 		return
 	}
