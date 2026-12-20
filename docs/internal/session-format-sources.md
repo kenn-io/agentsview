@@ -1106,7 +1106,8 @@ fixtures retain this field; missing identities remain source-local.
   (such as a fresh session, fork, or revert page), the record's
   `thread_token_usage.total_tokens` bounds the mirror
   (`total_token_usage <= thread_token_usage`). A larger total means a separate
-  response, so both count. The parser does not read `history_base` ancestors,
+  response, so both count. The parser does not seed the mirror baseline from
+  `history_base` ancestors,
   so on a revert page or referenced fork that starts after a compaction, a
   separate count-only response whose counters equal an unmirrored record's
   before the page's first `token_count` counts once. Checking the
@@ -1426,9 +1427,11 @@ fixtures retain this field; missing identities remain source-local.
   [protocol.rs](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/protocol/src/protocol.rs#L3018-L3032)
   requires `end_byte_offset`. AgentsView compares a fork's first unattached
   cumulative count with counts ending inside its named base file and cutoff.
-  Original rollouts also accept ordinal-only boundaries. Ordinal-only pages,
-  missing parents, and counts present only in earlier ancestors retain their
-  usage because the parser cannot establish that they were inherited.
+  Original rollouts also accept ordinal-only boundaries. Ordinal-only pages
+  and missing parents retain their usage when the parser cannot establish
+  that they were inherited. Fork boundaries naming an ancestor rollout follow
+  `forked_from_id` until that rollout is found, using the same cutoff checks;
+  unavailable ancestor sources leave the fork eligible for retry.
 
 - **Revert rollouts (checked 2026-09-29 at rust-v0.154.0):** Only
   `thread/revert` writes a rollout named
