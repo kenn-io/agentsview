@@ -75,7 +75,7 @@ func TestInstallationIDWindowsPath(t *testing.T) {
 		{"native", `\??\C:\data\` + tail, `\??\C:\data\` + tail},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := installationIDWindowsPath(tc.path)
+			got, err := replaceableFileWindowsPath(tc.path)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
@@ -84,7 +84,7 @@ func TestInstallationIDWindowsPath(t *testing.T) {
 
 func TestReadInstallationIDInvalidPath(t *testing.T) {
 	for _, path := range []string{"bad\x00path", "\\\\?\\C:\\bad\x00path"} {
-		_, err := readInstallationIDFile(path)
+		_, err := readReplaceableFile(path)
 		var pathErr *os.PathError
 		require.ErrorAs(t, err, &pathErr)
 		require.Equal(t, "open", pathErr.Op)

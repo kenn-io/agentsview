@@ -23,7 +23,7 @@ const (
 
 func (c *Config) readInstallationID() error {
 	path := filepath.Join(c.DataDir, installationIDFilename)
-	data, err := readInstallationIDFile(path)
+	data, err := readReplaceableFile(path)
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func (c *Config) readInstallationID() error {
 // readInstallationCreatedAt returns zero, meaning an unknown install age, when
 // the record is missing, malformed, or belongs to a different ID.
 func readInstallationCreatedAt(dataDir, id string) time.Time {
-	data, err := readInstallationIDFile(filepath.Join(dataDir, installationCreatedFilename))
+	data, err := readReplaceableFile(filepath.Join(dataDir, installationCreatedFilename))
 	if err != nil {
 		return time.Time{}
 	}

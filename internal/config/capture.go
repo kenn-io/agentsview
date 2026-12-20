@@ -68,7 +68,7 @@ func readCaptureConfigData() ([]byte, bool, error) {
 }
 
 func readCaptureConfig(path string) ([]byte, bool, error) {
-	file, err := os.Open(path)
+	file, err := openReplaceableFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}

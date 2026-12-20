@@ -2090,7 +2090,7 @@ func (c *Config) migrateJSONToTOML() error {
 		if _, err := os.Stat(tomlPath); err == nil {
 			return nil // TOML already exists
 		}
-		data, err := os.ReadFile(jsonPath)
+		data, err := readReplaceableFile(jsonPath)
 		if os.IsNotExist(err) {
 			return nil // no JSON to migrate
 		}
@@ -2160,7 +2160,7 @@ func (c *Config) loadConfigFile(migrated bool) error {
 		return fmt.Errorf("checking config: %w", err)
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := readReplaceableFile(path)
 	if err != nil {
 		return fmt.Errorf("reading config: %w", err)
 	}
@@ -2168,7 +2168,7 @@ func (c *Config) loadConfigFile(migrated bool) error {
 }
 
 func (c *Config) loadLegacyJSONReadOnly() error {
-	data, err := os.ReadFile(c.jsonConfigPath())
+	data, err := readReplaceableFile(c.jsonConfigPath())
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -2969,7 +2969,7 @@ func (c *Config) ensureCursorSecret() error {
 // an empty map if the file does not exist.
 func (c *Config) readConfigMap() (map[string]any, error) {
 	existing := make(map[string]any)
-	data, err := os.ReadFile(c.configPath())
+	data, err := readReplaceableFile(c.configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}
@@ -5044,7 +5044,7 @@ func (c *Config) readConfigMapOrLegacy() (map[string]any, error) {
 		return c.readConfigMap()
 	}
 	existing := make(map[string]any)
-	data, err := os.ReadFile(c.jsonConfigPath())
+	data, err := readReplaceableFile(c.jsonConfigPath())
 	if os.IsNotExist(err) {
 		return existing, nil
 	}

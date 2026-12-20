@@ -1,7 +1,6 @@
 package config
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,8 +8,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func readInstallationIDFile(path string) ([]byte, error) {
-	openPath, err := installationIDWindowsPath(path)
+func openReplaceableFile(path string) (*os.File, error) {
+	openPath, err := replaceableFileWindowsPath(path)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -18,17 +17,16 @@ func readInstallationIDFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	// Readers must share delete access while the publishing rename still holds its handle.
+	// Share delete access so settings saves can replace the file while it is read,
+	// and readers can open a file before its publishing rename closes its handle.
 	handle, err := windows.CreateFile(path16, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	file := os.NewFile(uintptr(handle), path)
-	defer file.Close()
-	return io.ReadAll(file)
+	return os.NewFile(uintptr(handle), path), nil
 }
 
-func installationIDWindowsPath(path string) (string, error) {
+func replaceableFileWindowsPath(path string) (string, error) {
 	if strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) || strings.HasPrefix(path, `\??\`) {
 		return path, nil
 	}

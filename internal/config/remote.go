@@ -30,7 +30,7 @@ func LoadRemote() (RemoteConfig, error) {
 	var file struct {
 		Remote RemoteConfig `toml:"remote"`
 	}
-	data, err := os.ReadFile(cfg.configPath())
+	data, err := readReplaceableFile(cfg.configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return RemoteConfig{}, fmt.Errorf("loading remote config: %w", err)
 	}

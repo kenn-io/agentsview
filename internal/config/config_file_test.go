@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -225,4 +226,21 @@ func assertNoConfigTemps(t *testing.T, dir string) {
 	temps, err := filepath.Glob(filepath.Join(dir, ".*.tmp-*"))
 	require.NoError(t, err)
 	assert.Empty(t, temps)
+}
+
+func TestSaveSettingsWhileConfigReaderIsOpen(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir()}
+	require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": false}))
+	reader, err := openReplaceableFile(cfg.configPath())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+	// Keep a real config reader open across replacement, without a timing race.
+	require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": true}))
+	old, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.Contains(t, string(old), "require_auth = false")
+	data, err := readReplaceableFile(cfg.configPath())
+	require.NoError(t, err)
+	require.Contains(t, string(data), "require_auth = true")
 }
