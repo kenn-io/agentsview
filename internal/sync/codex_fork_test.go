@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -349,4 +350,46 @@ func TestCodexForkAppendDropsInheritedUsage(t *testing.T) {
 	events, err := database.GetUsageEvents(t.Context(), "codex:"+child)
 	require.NoError(t, err)
 	require.Empty(t, events)
+}
+
+// A fork synced before its parent exists keeps the copied count withheld.
+// Once the parent arrives, that count stays uncounted, while a later count
+// the child produced keeps its usage even after the source loses it.
+func TestCodexForkRecoveredParentDropsInheritedUsage(t *testing.T) {
+	const parent = "11111111-1111-4111-8111-111111111111"
+	const child = "22222222-2222-4222-8222-222222222222"
+	const ts = "2026-09-01T10:00:00Z"
+	count := `{"timestamp":"2026-09-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":17},"total_token_usage":{"input_tokens":100,"output_tokens":17,"total_tokens":117}}}}`
+	own := `{"timestamp":"2026-09-01T10:00:05Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":20,"output_tokens":5},"total_token_usage":{"input_tokens":120,"output_tokens":22,"total_tokens":142}}}}`
+	parentContent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "user", ts), count)
+	fields := map[string]any{"forked_from_id": parent, "history_base": map[string]any{"thread_id": parent, "end_byte_offset": len(parentContent)}}
+	unanswered := []string{testjsonl.CodexSessionMetaWithFieldsJSON(child, "/work/project", "user", ts, fields), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", ts), testjsonl.CodexMsgJSON("user", "continue", ts), count}
+	for _, tc := range []struct {
+		name  string
+		first []string
+		want  int
+	}{
+		{"unanswered", unanswered, 0},
+		{"child usage outlives truncation", append(slices.Clone(unanswered), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "next-turn", ts), testjsonl.CodexMsgJSON("user", "again", ts), own), 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
+			require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.JoinJSONL(tc.first...)), 0o600))
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
+			t.Cleanup(engine.Close)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl"), []byte(parentContent), 0o600))
+			require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.JoinJSONL(unanswered...)), 0o600))
+			require.NoError(t, engine.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+child))
+			msgs, err := database.GetAllMessages(t.Context(), "codex:"+child)
+			require.NoError(t, err)
+			total := 0
+			for _, m := range msgs {
+				total += m.OutputTokens
+			}
+			require.Equal(t, tc.want, total)
+		})
+	}
 }

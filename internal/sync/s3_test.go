@@ -472,6 +472,70 @@ func TestProcessS3CodexForkOfRevertedThreadSkipsReplayedPageTurns(t *testing.T) 
 	}
 }
 
+// A fork-of-fork's usage base can name its grandparent, which S3 parsing must
+// download as well as the direct parent.
+func TestProcessS3CodexForkDownloadsUsageBaseAncestor(t *testing.T) {
+	const root = "s3://bucket/laptop/raw/codex"
+	const grandID = "11111111-1111-4111-8111-111111111111"
+	const parentID = "33333333-3333-4333-8333-333333333333"
+	const childID = "22222222-2222-4222-8222-222222222222"
+	const ts = "2024-01-01T10:00:00Z"
+	count := `{"timestamp":"2024-01-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":17},"total_token_usage":{"input_tokens":100,"output_tokens":17,"total_tokens":117}}}}`
+	path := func(id string) string { return root + "/2026/08/12/rollout-2026-08-12T00-00-00-" + id + ".jsonl" }
+	grand := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(grandID, "/workspace/project", "codex_cli_rs", ts), count)
+	fields := func(parent string) map[string]any {
+		return map[string]any{"forked_from_id": parent, "history_base": map[string]any{"thread_id": grandID, "end_byte_offset": len(grand)}}
+	}
+	objects := map[string]string{
+		path(grandID):  grand,
+		path(parentID): testjsonl.JoinJSONL(testjsonl.CodexSessionMetaWithFieldsJSON(parentID, "/workspace/project", "codex_cli_rs", ts, fields(grandID))),
+		path(childID): testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaWithFieldsJSON(childID, "/workspace/project", "codex_cli_rs", ts, fields(parentID)),
+			testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", ts),
+			testjsonl.CodexMsgJSON("user", "continue", ts),
+			count,
+		),
+	}
+	oldFetch := fetchS3Object
+	oldFindParent := findCodexS3ParentSessionObjects
+	t.Cleanup(func() {
+		fetchS3Object = oldFetch
+		findCodexS3ParentSessionObjects = oldFindParent
+	})
+	findCodexS3ParentSessionObjects = func(_, _, thread string) []parser.S3Object {
+		return []parser.S3Object{{URI: path(thread)}}
+	}
+	for _, tt := range []struct {
+		name          string
+		grandFetchErr bool
+		wantOutput    int
+		wantDeferred  int
+	}{
+		{"ancestor downloaded", false, 0, 0},
+		{"ancestor download fails", true, 17, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fetchS3Object = func(got string) (io.ReadCloser, error) {
+				content, ok := objects[got]
+				if !ok || tt.grandFetchErr && got == path(grandID) {
+					return nil, missingS3ObjectError()
+				}
+				return io.NopCloser(strings.NewReader(content)), nil
+			}
+			e := &Engine{db: openTestDB(t), machine: "central"}
+			res := e.processFile(t.Context(), parser.DiscoveredFile{
+				Agent: parser.AgentCodex, Path: path(childID), Machine: "laptop",
+				SourceSize: int64(len(objects[path(childID)])), SourceMtime: 1,
+			})
+			t.Cleanup(res.releaseStaged)
+			require.NoError(t, res.err)
+			require.Len(t, res.results, 1)
+			assert.Equal(t, tt.wantDeferred, res.deferredCount)
+			assert.Equal(t, tt.wantOutput, res.results[0].Session.TotalOutputTokens)
+		})
+	}
+}
+
 func TestProcessS3CodexUsesSessionIndex(t *testing.T) {
 	database := openTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"

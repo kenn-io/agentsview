@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,6 +69,61 @@ func TestCodexForkTokenCountBoundary(t *testing.T) {
 			}
 			writeRevertRollout(t, root, revertOther, append(lines, count)...)
 			require.Equal(t, want, parseRevertSource(t, AgentCodex, root, revertOther).TotalOutputTokens)
+		})
+	}
+}
+
+// A fork can inherit history from an ancestor above its direct parent, so
+// its recorded base may name that ancestor's rollout.
+func TestCodexForkAncestorTokenCount(t *testing.T) {
+	for _, name := range []string{"grandparent", "missing ancestor", "cycle", "own page base"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
+			meta := testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly)
+			prefix := testjsonl.JoinJSONL(meta, count)
+			fork := func(id, parent string, base map[string]any, extra ...string) string {
+				fields := map[string]any{"forked_from_id": parent, "history_base": base}
+				return writeRevertRollout(t, root, id, append([]string{testjsonl.CodexSessionMetaWithFieldsJSON(id, "/work/project", "user", tsEarly, fields)}, extra...)...)
+			}
+			grandparent := map[string]any{"thread_id": revertThread, "end_byte_offset": len(prefix)}
+			child := []string{testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), count}
+			key := revertRollout1
+			want, retry := 0, false
+			switch name {
+			case "grandparent":
+				writeRevertRollout(t, root, revertThread, meta, count)
+				fork(revertOther, revertThread, grandparent)
+				fork(revertRollout1, revertOther, grandparent, child...)
+			case "missing ancestor":
+				fork(revertOther, revertThread, grandparent)
+				fork(revertRollout1, revertOther, grandparent, child...)
+				want, retry = 17, true
+			case "cycle":
+				// The chain loops without the base; retrying can't change that.
+				fork(revertThread, revertOther, grandparent)
+				fork(revertOther, revertThread, grandparent)
+				fork(revertRollout1, revertOther, map[string]any{"thread_id": revertRollout, "end_byte_offset": len(prefix)}, child...)
+				want = 17
+			case "own page base":
+				// A revert page whose base is its thread's own rollout ends past
+				// the fork cutoff and never looks up the unreadable ancestor.
+				fork(revertThread, revertSpawner, grandparent)
+				fork(revertOther, revertThread, grandparent)
+				key = revertOther + "_" + revertRollout
+				writeRevertRollout(t, root, key, append([]string{testjsonl.CodexSessionMetaWithFieldsJSON(revertOther, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": revertThread, "forked_from_ordinal_exclusive": 1, "history_mode": "paginated", "history_base": map[string]any{"thread_id": revertOther, "end_ordinal_exclusive": 3, "end_byte_offset": len(prefix)}})}, child...)...)
+				want = 17
+			}
+			p, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			source, found, err := p.FindSource(t.Context(), FindSourceRequest{StoredFilePath: filepath.Join(root, "2026", "09", "01", "rollout-2026-09-01T10-00-00-"+key+".jsonl")})
+			require.NoError(t, err)
+			require.True(t, found)
+			out, err := p.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, out.Results, 1)
+			require.Equal(t, want, out.Results[0].Result.Session.TotalOutputTokens)
+			require.Equal(t, retry, out.Results[0].RetryReason != "", out.Results[0].RetryReason)
 		})
 	}
 }

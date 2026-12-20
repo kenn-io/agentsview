@@ -464,6 +464,11 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		if !retainMessage {
 			continue
 		}
+		// A usage-only row saved before the parent was readable holds the
+		// count this parse dropped as copied parent usage.
+		if info.InheritedUsageLine > 0 && old.Origin.Line == info.InheritedUsageLine && m.Content == "" && len(m.ToolCalls) == 0 {
+			continue
+		}
 		// Remove only records positively identified as inherited replay. Source
 		// truncation alone never erases archived child messages or tool results.
 		if _, known := classifyReplay(old.Origin, old.TurnContext); known {

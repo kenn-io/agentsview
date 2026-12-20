@@ -1429,9 +1429,15 @@ fixtures retain this field; missing identities remain source-local.
   cumulative count with counts ending inside its named base file and cutoff.
   Original rollouts also accept ordinal-only boundaries. Ordinal-only pages
   and missing parents retain their usage when the parser cannot establish
-  that they were inherited. Bases outside the direct parent's files retain
-  their usage. Forks with recorded boundaries reparse in full until their
-  first count is classified; later counts resume from stored cursor state.
+  that they were inherited. A base naming an older ancestor's rollout follows
+  `forked_from_id` until that rollout is found, and raw capture and S3 imports
+  fetch the same ancestors. An unreadable ancestor leaves the fork eligible
+  for retry; a chain that ends or loops without the base, or a revert page
+  whose base is its thread's own rollout, retains its usage without retrying.
+  A count dropped as inherited after a missing parent returns also removes
+  the usage-only row an earlier parse kept for it. Forks with recorded
+  boundaries reparse in full until their first count is classified; later
+  counts resume from stored cursor state.
 
 - **Revert rollouts (checked 2026-09-29 at rust-v0.154.0):** Only
   `thread/revert` writes a rollout named
