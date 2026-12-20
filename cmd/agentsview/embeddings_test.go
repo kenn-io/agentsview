@@ -386,6 +386,9 @@ func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
 	before = calls.Load()
 	require.NoError(t, enc.Prepare(t.Context()))
 	assert.Equal(t, before, calls.Load())
+}
+
+func TestVectorEncoderPrepareConcurrentFailure(t *testing.T) {
 	for _, clearFirst := range []bool{false, true} {
 		t.Run(strconv.FormatBool(clearFirst), func(t *testing.T) {
 			var calls atomic.Int32
