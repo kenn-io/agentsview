@@ -460,6 +460,7 @@
           updateYokeFromUsage(state);
         }
       }
+      usage.resetExclusionsOnScopeChange();
       const newExProject = splitExcludeProjectParam(
         params["exclude_project"],
       ).usageExcludedProjects;
@@ -467,7 +468,6 @@
         usage.excludedProjects = newExProject;
         changed = true;
       }
-      usage.adoptScopedProject();
       const newExAgent = params["exclude_agent"] ?? "";
       if (newExAgent !== usage.excludedAgents) {
         usage.excludedAgents = newExAgent;

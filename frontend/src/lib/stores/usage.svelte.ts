@@ -220,7 +220,7 @@ class UsageStore {
     zoom: 0,
   };
   private fetchAllVersion = 0;
-  private scopedProject = "";
+  private scopedProject: string | null = null;
 
   /** Cost of sessions the list's hide switches leave out of Usage, or, once
    * the user has revealed them, the cost they add. Null when it is zero. */
@@ -666,15 +666,12 @@ class UsageStore {
     void this.fetchAll({ preserveTimeRange: true });
   }
 
-  /** Records the header project as seen, so a scope the URL itself set
-   * (a shared link or a history entry) keeps the exclusions it carries. */
-  adoptScopedProject(): void {
-    this.scopedProject = sessions.filters.project;
-  }
-
+  /** Clears project exclusions when the header project changes from the one
+   * last seen; the first one seen is only the baseline. */
   resetExclusionsOnScopeChange(): void {
-    if (sessions.filters.project === this.scopedProject) return;
-    this.adoptScopedProject();
+    const seen = this.scopedProject;
+    this.scopedProject = sessions.filters.project;
+    if (seen === null || seen === this.scopedProject) return;
     this.excludedProjects = "";
     this.excludedProjectKeys = "";
   }
