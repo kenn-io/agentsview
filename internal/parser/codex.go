@@ -1290,20 +1290,21 @@ func (b *codexSessionBuilder) inheritedWithinBase(count codexParentTokenCount) b
 }
 
 // codexRolloutHasTokenCount re-reads one rollout and hashes only the lines
-// ending at a candidate offset. A file that changed since it was cached has
-// different content at those offsets, so it never matches and the count stays
-// attached as usage. The fork is marked for retry, which reads the file again.
+// ending at a candidate offset. The cached file identity is checked after the
+// read: a file that changed before or during it may show other content at those
+// offsets, so no match counts. The count then stays attached as usage and the
+// fork is marked for retry, which reads the file again.
 func codexRolloutHasTokenCount(ctx context.Context, file codexParentTurnCacheKey, ends map[int64]struct{}, want [sha256.Size]byte, retry *string) bool {
-	if info, err := os.Stat(file.path); err != nil || codexParentTurnCacheKeyFor(file.path, info) != file {
-		*retry = "Codex fork ancestor changed while parsing (" + file.path + ")"
-		return false
-	}
 	found := false
 	_, _ = readCodexJSONLFromPositionContext(ctx, file.path, 0, func(line string, end int64) {
 		if _, ok := ends[end]; ok && !found {
 			found = codexTokenCountDigest(gjson.Get(line, "payload.info").Raw) == want
 		}
 	})
+	if info, err := os.Stat(file.path); err != nil || codexParentTurnCacheKeyFor(file.path, info) != file {
+		*retry = "Codex fork ancestor changed while parsing (" + file.path + ")"
+		return false
+	}
 	return found
 }
 
