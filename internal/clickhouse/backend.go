@@ -72,24 +72,51 @@ func (Backend) ResolveTarget(
 // role. ClickHouse has no vector phase.
 func ReplicaTarget(ch config.ClickHouseConfig) storage.ReplicaTarget {
 	return storage.ReplicaTarget{
-		URL:           ch.URL,
-		Schema:        ch.Database,
-		MachineName:   ch.MachineName,
-		AllowInsecure: ch.AllowInsecure,
-		PushVectors:   ch.PushVectorsEnabled(),
-		PushBatchSize: pushBatchSize(ch),
+		URL:              ch.URL,
+		Schema:           ch.Database,
+		MachineName:      ch.MachineName,
+		AllowInsecure:    ch.AllowInsecure,
+		PushVectors:      ch.PushVectorsEnabled(),
+		PushBatchSize:    optionalInt(ch.PushBatchSize),
+		ClickHouseTuning: clickHouseTuning(ch),
 	}
 }
 
-func pushBatchSize(ch config.ClickHouseConfig) int {
-	if ch.PushBatchSize == nil {
+func optionalInt(p *int) int {
+	if p == nil {
 		return 0
 	}
-	return *ch.PushBatchSize
+	return *p
+}
+
+func cloneOptionalInt(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func clickHouseTuning(ch config.ClickHouseConfig) storage.ClickHouseTuning {
+	return storage.ClickHouseTuning{
+		MaxOpenConns:                 optionalInt(ch.MaxOpenConns),
+		MaxThreads:                   cloneOptionalInt(ch.MaxThreads),
+		ActivityPairingMaxSlices:     optionalInt(ch.ActivityPairingMaxSlices),
+		ActivityPairingSliceSessions: optionalInt(ch.ActivityPairingSliceSessions),
+		ActivitySessionMemoMiB:       optionalInt(ch.ActivitySessionMemoMiB),
+	}
 }
 
 func target(t storage.ReplicaTarget) Target {
-	return Target{URL: t.URL, Database: t.Schema}
+	return Target{
+		URL:                          t.URL,
+		Database:                     t.Schema,
+		MaxOpenConns:                 t.ClickHouseTuning.MaxOpenConns,
+		MaxThreads:                   cloneOptionalInt(t.ClickHouseTuning.MaxThreads),
+		ActivityPairingMaxSlices:     t.ClickHouseTuning.ActivityPairingMaxSlices,
+		ActivityPairingSliceSessions: t.ClickHouseTuning.ActivityPairingSliceSessions,
+		ActivitySessionMemoMiB:       t.ClickHouseTuning.ActivitySessionMemoMiB,
+	}
 }
 
 // ValidateTarget rejects a plaintext or unverified-TLS remote connection

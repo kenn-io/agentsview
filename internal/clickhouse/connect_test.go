@@ -113,26 +113,48 @@ func TestRedactDSNAndFingerprint(t *testing.T) {
 func TestConnectOptionsPoolAndThreads(t *testing.T) {
 	tests := []struct {
 		name        string
-		dsn         string
+		target      Target
 		poolSize    int
 		wantConns   int
 		wantThreads any
 	}{
-		{name: "defaults", dsn: "clickhouse://h:9000/db", wantConns: 12, wantThreads: 8},
-		{name: "url pool size", dsn: "clickhouse://h:9000/db?max_open_conns=20", wantConns: 20, wantThreads: 8},
-		{name: "url threads", dsn: "clickhouse://h:9000/db?max_threads=4", wantConns: 12, wantThreads: 4},
-		{name: "url server default threads", dsn: "clickhouse://h:9000/db?max_threads=0", wantConns: 12, wantThreads: 0},
-		{name: "fixed pool ignores url size", dsn: "clickhouse://h:9000/db?max_open_conns=20", poolSize: 4, wantConns: 4, wantThreads: 8},
+		{name: "defaults", target: Target{URL: "clickhouse://h:9000/db"}, wantConns: 12, wantThreads: 8},
+		{name: "url pool size", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20"}, wantConns: 20, wantThreads: 8},
+		{name: "url threads", target: Target{URL: "clickhouse://h:9000/db?max_threads=4"}, wantConns: 12, wantThreads: 4},
+		{name: "url server default threads", target: Target{URL: "clickhouse://h:9000/db?max_threads=0"}, wantConns: 12, wantThreads: 0},
+		{name: "target overrides url pool and threads", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20&max_threads=4", MaxOpenConns: 32, MaxThreads: new(0)}, wantConns: 32, wantThreads: 0},
+		{name: "fixed pool ignores target and url size", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20", MaxOpenConns: 32}, poolSize: 4, wantConns: 4, wantThreads: 8},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			opt, err := connectOptions(tt.dsn, "mirror", tt.poolSize)
+			opt, err := connectOptions(tt.target, "mirror", tt.poolSize)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantConns, opt.MaxOpenConns)
 			assert.Equal(t, tt.wantConns, opt.MaxIdleConns)
 			assert.Equal(t, tt.wantThreads, opt.Settings["max_threads"])
 			assert.Equal(t, 1, opt.Settings["final"])
 			assert.Equal(t, "mirror", opt.Auth.Database)
+		})
+	}
+}
+
+func TestTargetValidateTuningRejectsNegativeValues(t *testing.T) {
+	cases := []struct {
+		name    string
+		target  Target
+		wantErr string
+	}{
+		{name: "max_open_conns", target: Target{MaxOpenConns: -1}, wantErr: "clickhouse max_open_conns must be at least 1, got -1"},
+		{name: "max_threads", target: Target{MaxThreads: new(-2)}, wantErr: "clickhouse max_threads must be at least 0, got -2"},
+		{name: "activity_pairing_max_slices", target: Target{ActivityPairingMaxSlices: -1}, wantErr: "clickhouse activity_pairing_max_slices must be at least 1, got -1"},
+		{name: "activity_pairing_slice_sessions", target: Target{ActivityPairingSliceSessions: -1}, wantErr: "clickhouse activity_pairing_slice_sessions must be at least 1, got -1"},
+		{name: "activity_session_memo_mib", target: Target{ActivitySessionMemoMiB: -1}, wantErr: "clickhouse activity_session_memo_mib must be at least 1, got -1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.target.URL = "clickhouse://127.0.0.1:9000/agentsview"
+			_, err := Open(t.Context(), tc.target)
+			require.EqualError(t, err, tc.wantErr)
 		})
 	}
 }

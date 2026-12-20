@@ -209,3 +209,78 @@ func TestActivityRunsMatchCandidateSweep(t *testing.T) {
 		}
 	}
 }
+
+func TestActivityPairingRanges(t *testing.T) {
+	require.Nil(t, activityPairingRanges(nil, 4, 2))
+
+	ids := []string{"s5", "s2", "s4", "s2", "s1", "s3"}
+	parts := activityPairingRanges(ids, 4, 2)
+	require.Equal(t, [][]string{{"s1"}, {"s2", "s3"}, {"s4", "s5"}}, parts)
+
+	capped := activityPairingRanges(ids, 2, 1)
+	require.Equal(t, [][]string{{"s1", "s2"}, {"s3", "s4", "s5"}}, capped)
+}
+
+func TestClipActivityRunsParallelMatchesSerial(t *testing.T) {
+	base := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	rng := rand.New(rand.NewPCG(19, 23))
+	const sessionCount = 120
+	derived := make(map[string]activitySessionDerived, sessionCount)
+	ids := make([]string, 0, sessionCount)
+	deriver := newActivityDeriver(300)
+	for i := range sessionCount {
+		id := fmt.Sprintf("sess-%05d", i)
+		ids = append(ids, id)
+		var msgs []clickActivityMessage
+		start := base.Add(time.Duration(rng.IntN(48*3600)) * time.Second)
+		for ord := range 2 + rng.IntN(5) {
+			start = start.Add(time.Duration(10+rng.IntN(600)) * time.Second)
+			role := userRole
+			model := noModel
+			if ord%2 == 1 {
+				role = assistantRole
+				model = unique.Make("model-a")
+			}
+			msgs = append(msgs, clickActivityMessage{ordinal: ord, us: start.UnixMicro(), role: role, model: model, counted: true})
+		}
+		derived[id] = deriver.derive(id, activitySessionInputs{messages: msgs})
+	}
+
+	for _, tc := range []struct {
+		name  string
+		start time.Time
+		end   time.Time
+	}{
+		{name: "full range", start: base, end: base.Add(72 * time.Hour)},
+		{name: "partial slice", start: base.Add(12 * time.Hour), end: base.Add(30 * time.Hour)},
+		{name: "empty window", start: base.Add(200 * time.Hour), end: base.Add(201 * time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := activity.Query{RangeStart: tc.start, EffectiveEnd: tc.end}
+			want := clipActivityRunsWithWorkers(derived, ids, q, 1)
+			for _, workers := range []int{2, 3, 5, 8} {
+				got := clipActivityRunsWithWorkers(derived, ids, q, workers)
+				if len(want) == 0 {
+					require.Empty(t, got, "workers=%d", workers)
+					continue
+				}
+				require.Equal(t, want, got, "workers=%d", workers)
+			}
+		})
+	}
+}
+
+func TestActivitySessionMemoHonorsCustomMaxBytes(t *testing.T) {
+	memo := activitySessionMemo{maxBytes: 256}
+	large := activitySessionDerived{
+		pushVersion: 1,
+		gapCap:      300,
+		users:       make([]int64, 24),
+	}
+	memo.store("s1", large)
+	memo.store("s2", large)
+	_, ok1 := memo.lookup("s1", 1, 300)
+	_, ok2 := memo.lookup("s2", 1, 300)
+	require.False(t, ok1, "oldest entry should be evicted once custom maxBytes is exceeded")
+	require.True(t, ok2, "newest entry should remain cached")
+}

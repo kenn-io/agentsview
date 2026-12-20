@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,9 +10,11 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
@@ -237,6 +240,12 @@ func (s *Store) BuildActivityReportArtifacts(
 			versions[session.SessionID] = evidenceVersions[session.SessionID]
 		}
 	}
+	// Pairing sends its own per-slice activity_pairing_ids external table and
+	// never reads activity_candidate_ids; derive pairCtx before attaching the
+	// candidate table so pairing queries do not re-upload it or race on the
+	// shared external-table slice in clickhouse-go's QueryOptions.
+	pairCtx, cancelPairs := context.WithCancel(ctx)
+	defer cancelPairs()
 	// Send the already selected IDs as native data instead of repeating discovery.
 	table, err := ext.NewTable("activity_candidate_ids", ext.Column("id", "String"))
 	if err != nil {
@@ -255,8 +264,6 @@ func (s *Store) BuildActivityReportArtifacts(
 
 	// Usage selection and interval pairing both depend only on the candidate
 	// set, so pair while usage loads instead of serializing the two stages.
-	pairCtx, cancelPairs := context.WithCancel(ctx)
-	defer cancelPairs()
 	pairs := s.startActivityReportPairs(pairCtx, sweepIDs, versions, q)
 	backend := activityReportBackend{
 		Store: s, candidates: candidates, launchers: launchers, evidence: evidence,
@@ -615,19 +622,122 @@ func (s *Store) startActivityReportPairs(
 	return pairing
 }
 
+// clipActivityRunsMinParallelSessions is the smallest candidate set where
+// parallel chunk clipping and sorting outweighs goroutine and merge overhead.
+const clipActivityRunsMinParallelSessions = 4096
+
 // clipActivityRuns clips the sessions' runs to the report range and orders
-// them by start.
+// them by start. Large candidate sets clip and sort in parallel chunks and
+// merge the sorted chunks pairwise using two alternating buffers.
 func clipActivityRuns(sessions map[string]activitySessionDerived, ids []string, q activity.Query) []activity.Run {
-	n := 0
-	for _, session := range sessions {
-		n += session.runs.Runs()
+	workers := 1
+	if len(ids) >= clipActivityRunsMinParallelSessions {
+		workers = min(runtime.GOMAXPROCS(0), len(ids)/2048)
 	}
-	runs := make([]activity.Run, 0, n)
-	for _, id := range ids {
-		runs = sessions[id].runs.AppendClipped(runs, id, q.RangeStart, q.EffectiveEnd)
+	return clipActivityRunsWithWorkers(sessions, ids, q, workers)
+}
+
+func clipActivityRunsWithWorkers(
+	sessions map[string]activitySessionDerived, ids []string, q activity.Query, workers int,
+) []activity.Run {
+	workers = min(workers, len(ids))
+	if workers < 2 {
+		n := 0
+		for _, id := range ids {
+			n += sessions[id].runs.Runs()
+		}
+		runs := make([]activity.Run, 0, n)
+		for _, id := range ids {
+			runs = sessions[id].runs.AppendClipped(runs, id, q.RangeStart, q.EffectiveEnd)
+		}
+		activity.SortRuns(runs)
+		return runs
 	}
-	activity.SortRuns(runs)
-	return runs
+	capOffsets := make([]int, workers+1)
+	for w := range workers {
+		lo := w * len(ids) / workers
+		hi := (w + 1) * len(ids) / workers
+		n := 0
+		for _, id := range ids[lo:hi] {
+			n += sessions[id].runs.Runs()
+		}
+		capOffsets[w+1] = capOffsets[w] + n
+	}
+	if capOffsets[workers] == 0 {
+		return []activity.Run{}
+	}
+	bufA := make([]activity.Run, capOffsets[workers])
+	chunks := make([][]activity.Run, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		lo := w * len(ids) / workers
+		hi := (w + 1) * len(ids) / workers
+		dst := bufA[capOffsets[w]:capOffsets[w]:capOffsets[w+1]]
+		wg.Go(func() {
+			local := dst
+			for _, id := range ids[lo:hi] {
+				local = sessions[id].runs.AppendClipped(local, id, q.RangeStart, q.EffectiveEnd)
+			}
+			activity.SortRuns(local)
+			chunks[w] = local
+		})
+	}
+	wg.Wait()
+	total := 0
+	for _, c := range chunks {
+		total += len(c)
+	}
+	if total == 0 {
+		return []activity.Run{}
+	}
+	bufB := make([]activity.Run, total)
+	dstBuf := bufB
+	altBuf := bufA[:total]
+	for len(chunks) > 1 {
+		next := make([][]activity.Run, (len(chunks)+1)/2)
+		var mergeWG sync.WaitGroup
+		offset := 0
+		for i := 0; i < len(chunks); i += 2 {
+			idx := i / 2
+			if i+1 == len(chunks) {
+				a := chunks[i]
+				out := dstBuf[offset : offset+len(a)]
+				offset += len(a)
+				mergeWG.Go(func() {
+					copy(out, a)
+				})
+				next[idx] = out
+				continue
+			}
+			a, b := chunks[i], chunks[i+1]
+			out := dstBuf[offset : offset+len(a)+len(b)]
+			offset += len(a) + len(b)
+			mergeWG.Go(func() {
+				mergeSortedRunsInto(out, a, b)
+			})
+			next[idx] = out
+		}
+		mergeWG.Wait()
+		chunks = next
+		dstBuf, altBuf = altBuf, dstBuf
+	}
+	return chunks[0]
+}
+
+func mergeSortedRunsInto(out, a, b []activity.Run) {
+	i, j, k := 0, 0, 0
+	for i < len(a) && j < len(b) {
+		if cmp.Or(a[i].Start.Compare(b[j].Start), cmp.Compare(a[i].SessionID, b[j].SessionID)) <= 0 {
+			out[k] = a[i]
+			i++
+		} else {
+			out[k] = b[j]
+			j++
+		}
+		k++
+	}
+	copy(out[k:], a[i:])
+	copy(out[k+len(a)-i:], b[j:])
 }
 
 func (pairing *activityReportPairing) wait(ctx context.Context) error {

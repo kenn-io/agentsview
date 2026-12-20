@@ -10,6 +10,27 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
+// ClickHouseTuning holds optional ClickHouse connection and serve tuning
+// settings. Zero or nil fields keep the ClickHouse backend defaults.
+type ClickHouseTuning struct {
+	// MaxOpenConns sizes the main and bulk ClickHouse connection pools.
+	// Zero uses the URL's max_open_conns or the backend default.
+	MaxOpenConns int
+	// MaxThreads sets ClickHouse's per-query max_threads setting (0 restores
+	// ClickHouse's server default of one thread per core). Nil uses the URL's
+	// max_threads or the backend default.
+	MaxThreads *int
+	// ActivityPairingMaxSlices caps concurrent range slices for Activity
+	// pairing reads. Zero selects the backend default.
+	ActivityPairingMaxSlices int
+	// ActivityPairingSliceSessions is the minimum uncached sessions per
+	// Activity pairing slice. Zero selects the backend default.
+	ActivityPairingSliceSessions int
+	// ActivitySessionMemoMiB bounds the in-process derived Activity session
+	// cache in MiB. Zero selects the backend default.
+	ActivitySessionMemoMiB int
+}
+
 // ReplicaTarget identifies one remote replica database. The daemon push
 // request carries its own wire shape for this (internal/server), so field
 // names here are not part of the daemon API.
@@ -27,6 +48,9 @@ type ReplicaTarget struct {
 	// the backend default. Only ClickHouse reads it; PostgreSQL rejects a
 	// nonzero value.
 	PushBatchSize int
+	// ClickHouseTuning holds optional ClickHouse connection and serve tuning
+	// settings. Only ClickHouse reads it; PostgreSQL rejects a non-zero value.
+	ClickHouseTuning ClickHouseTuning
 }
 
 // ReplicaTargetRef names one configured replica target before its settings
