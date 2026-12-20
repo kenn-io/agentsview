@@ -132,6 +132,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	233: {parser.AgentAntigravityCLI, parser.AgentClaude, parser.AgentCodex},                                                                                                       // Capture T3 Code prompt screenshots.
 	234: {},                                                                                                                                                                        // Older builds cannot maintain prompt-image text.
 	235: {parser.AgentAntigravity, parser.AgentAntigravityCLI},                                                                                                                     // Adopt versioned response_model for versionless display names.
+	236: {parser.AgentClaude},                                                                                                                                                      // Keep the shared opening of background forks whose original is gone.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -147,6 +148,8 @@ var dataVersionSessionScopes = map[int]string{
 	228: "(" + transcriptContains("apply_patch") + " OR " + transcriptContains("FileChange") + " OR " + transcriptContains("patch_apply_end") + ")",
 	// Pi writes entries with JSON.stringify, so the type key has no spaces.
 	230: transcriptContains(`"type":"usage"`),
+	// Claude Code writes compact JSON, so the bg stamp has no spaces.
+	236: transcriptContains(`"sessionKind":"bg"`),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

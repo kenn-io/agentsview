@@ -815,9 +815,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // omits the generation number, such as "Gemini Neon (High)" with "gemini-4-neon".
 // Re-parse Antigravity and Antigravity CLI sources in place; source and session
 // identities are unchanged.)
+// (236: keep the shared opening of Claude background forks whose original is
+// gone; re-parse Claude background forks in place. Source and session
+// identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 235
+	dataVersion                         = 236
 )
 
 const archiveOnlyVersionBase = 1 << 20

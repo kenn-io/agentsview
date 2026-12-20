@@ -1,0 +1,10 @@
+{
+  "version": 235,
+  "digest": "4ea38cba491d79b46a6a97285bd6364373a48853bdf60f0993776fb49e8da74e",
+  "providers": {
+    "claude": {
+      "project/divergent_fork_a.jsonl": "4f94727fb35f113fec018a40e4f50e473765eeac0212a4e6126957eda07046cf",
+      "project/divergent_fork_b.jsonl": "0f7699b0fa98e4f9d215fc4139263c974bde4a8e6a8e3f6299205643ae49bbc1"
+    }
+  }
+}

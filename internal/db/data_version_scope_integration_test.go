@@ -3660,3 +3660,120 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }
+
+func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, db.ScopedDataVersionProviders(235, 236))
+	version := db.CurrentDataVersion()
+	require.Equal(t, 236, version)
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	const forkA = "c0000000-0000-4000-8000-00000000a236"
+	const forkB = "c0000000-0000-4000-8000-00000000b236"
+	const plainID = "c0000000-0000-4000-8000-00000000c236"
+	const interactiveID = "c0000000-0000-4000-8000-00000000d236"
+	entry := func(kind, uuid, parent, session, sessionKind, text string) string {
+		parentJSON := "null"
+		if parent != "" {
+			parentJSON = `"` + parent + `"`
+		}
+		kindField := ""
+		if sessionKind != "" {
+			kindField = `"sessionKind":"` + sessionKind + `",`
+		}
+		message := `{"role":"user","content":"` + text + `"}`
+		if kind == "assistant" {
+			message = `{"role":"assistant","id":"msg_` + uuid + `","content":[{"type":"text","text":"` + text + `"}],"usage":{"input_tokens":10,"output_tokens":5}}`
+		}
+		return `{"type":"` + kind + `","uuid":"` + uuid + `","parentUuid":` + parentJSON +
+			`,"timestamp":"2026-12-01T10:00:00Z","sessionId":"` + session + `",` + kindField + `"message":` + message + "}\n"
+	}
+	// Two background forks of one conversation whose original was cleaned
+	// up: a shared opening, then each fork's own turns.
+	fork := func(id, tag string) string {
+		return entry("user", "u1", "", id, "bg", "first question") +
+			entry("assistant", "a1", "u1", id, "bg", "first answer") +
+			entry("user", "u-"+tag, "a1", id, "bg", "question "+tag) +
+			entry("assistant", "a-"+tag, "u-"+tag, id, "bg", "answer "+tag)
+	}
+	plain := entry("user", "p1", "", plainID, "", "plain question") +
+		entry("assistant", "p2", "p1", plainID, "", "plain answer")
+	interactive := entry("user", "i1", "", interactiveID, "interactive", "interactive question") +
+		entry("assistant", "i2", "i1", interactiveID, "interactive", "interactive answer")
+	sources := map[string]string{forkA: fork(forkA, "a"), forkB: fork(forkB, "b"), plainID: plain, interactiveID: interactive}
+	for id, content := range sources {
+		dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(content))
+	}
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 4, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	count := func(d *db.DB, query string, args ...any) int {
+		var n int
+		require.NoError(t, d.Reader().QueryRow(ctx, query, args...).Scan(&n))
+		return n
+	}
+	messageCount := func(d *db.DB, id string) int {
+		return count(d, "SELECT count(*) FROM messages WHERE session_id=?", id)
+	}
+	wantPlain, wantInteractive := messageCount(database, plainID), messageCount(database, interactiveID)
+	require.Equal(t, 4, messageCount(database, forkA))
+	interactiveSession, err := database.GetSessionFull(ctx, interactiveID)
+	require.NoError(t, err)
+	require.NotNil(t, interactiveSession)
+	wantInteractiveParent := interactiveSession.ParentSessionID
+
+	// Model the archive the previous parser wrote: each fork names the other
+	// as its parent and lost the shared opening.
+	other := map[string]string{forkA: forkB, forkB: forkA}
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		for id, parent := range other {
+			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET parent_session_id=?, relationship_type='continuation' WHERE id=?", parent, id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE session_id=? AND ordinal<=?", id, 1); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+	for id := range other {
+		require.Equal(t, 2, messageCount(database, id), "damaged archive holds only the fork's own turns")
+	}
+	forkSource := database.GetSessionFilePath(ctx, forkA)
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.False(t, database.NeedsResync(), "Claude upgrade must reparse in place")
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	// The two forks, plus the interactive session its sessionKind marker keeps
+	// eligible. The plain session has no marker and is not reparsed.
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+
+	for id := range other {
+		session, err := database.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session, id)
+		assert.Nil(t, session.ParentSessionID, id)
+		assert.Equal(t, 4, messageCount(database, id), id)
+		var first string
+		require.NoError(t, database.Reader().QueryRow(ctx,
+			"SELECT content FROM messages WHERE session_id=? ORDER BY ordinal LIMIT 1", id).Scan(&first))
+		assert.Equal(t, "first question", first, id)
+		assert.Equal(t, version, database.GetSessionDataVersion(ctx, id), id)
+	}
+	assert.Equal(t, forkSource, database.GetSessionFilePath(ctx, forkA))
+	interactiveAfter, err := database.GetSessionFull(ctx, interactiveID)
+	require.NoError(t, err)
+	require.NotNil(t, interactiveAfter)
+	assert.Equal(t, wantInteractiveParent, interactiveAfter.ParentSessionID)
+	assert.Equal(t, wantInteractive, messageCount(database, interactiveID))
+	assert.Equal(t, wantPlain, messageCount(database, plainID))
+	assert.Equal(t, version, database.GetSessionDataVersion(ctx, plainID), "promotion stamps the unaffected session")
+	assert.Equal(t, 4, count(database, "SELECT count(*) FROM sessions"))
+}

@@ -1,0 +1,4 @@
+{"type":"user","uuid":"dv1","parentUuid":null,"timestamp":"2026-02-01T10:00:00Z","sessionId":"divergent_fork_b","sessionKind":"bg","message":{"role":"user","content":"Draft the release notes"}}
+{"type":"assistant","uuid":"dv2","parentUuid":"dv1","timestamp":"2026-02-01T10:00:05Z","sessionId":"divergent_fork_b","sessionKind":"bg","message":{"id":"msg_dv1","role":"assistant","content":[{"type":"text","text":"Here is a first draft."}],"usage":{"input_tokens":10,"output_tokens":5}}}
+{"type":"user","uuid":"dv3-b","parentUuid":"dv2","timestamp":"2026-02-01T11:00:00Z","sessionId":"divergent_fork_b","sessionKind":"bg","message":{"role":"user","content":"Now shorten it (b)"}}
+{"type":"assistant","uuid":"dv4-b","parentUuid":"dv3-b","timestamp":"2026-02-01T11:00:05Z","sessionId":"divergent_fork_b","sessionKind":"bg","message":{"id":"msg_dv2b","role":"assistant","content":[{"type":"text","text":"Shortened version b."}],"usage":{"input_tokens":10,"output_tokens":5}}}
