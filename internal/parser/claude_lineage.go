@@ -578,8 +578,8 @@ func claudeResolveSiblingLineage(
 		}
 	}
 	// Differing sets sharing a maximum may be independent forks; identical
-	// sets keep the smallest stem. A covered fork takes no divergent parent.
-	if bestRun == 0 || bestTied || covered && len(bestSet) > distinct[bestRun] {
+	// sets keep the smallest stem. A covered fork takes no divergent bg parent.
+	if bestRun == 0 || bestTied || covered && bestBG && len(bestSet) > distinct[bestRun] {
 		return nil, nil
 	}
 	dropUUIDs, ok := claudeReplayTrim(forkSeq, bestRun)

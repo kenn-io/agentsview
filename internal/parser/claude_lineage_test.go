@@ -1602,9 +1602,10 @@ func TestClaudeBackgroundForksWithoutOriginalKeepSharedPrefix(t *testing.T) {
 	// stem keeps the full transcript and the larger stem trims against it, so
 	// the shared opening is stored once and its usage counted once.
 	type want struct {
-		uuids    []string
-		parent   string
-		messages int
+		uuids       []string
+		parent      string
+		messages    int
+		interactive bool
 	}
 	tests := []struct {
 		name   string
@@ -1642,6 +1643,17 @@ func TestClaudeBackgroundForksWithoutOriginalKeepSharedPrefix(t *testing.T) {
 			tokens: 20,
 		},
 		{
+			// An interactive original that kept going stays the parent of a
+			// fork that another fork extends.
+			name: "interactive original with a covering fork",
+			files: map[string]want{
+				"orig-1111": {uuids: []string{"u1", "a1", "u2", "u-o4", "a-o5"}, messages: 5, interactive: true},
+				"fork-2222": {uuids: []string{"u1", "a1", "u2", "a-f"}, parent: "orig-1111", messages: 1},
+				"fork-3333": {uuids: []string{"u1", "a1", "u2", "a-f", "u-g", "a-g"}, parent: "fork-2222", messages: 2},
+			},
+			tokens: 20,
+		},
+		{
 			// The ancestor kept going after the fork point, so the fork never
 			// replayed its last turn. The larger stem still links to it.
 			name: "ancestor with unreplayed tail",
@@ -1658,6 +1670,9 @@ func TestClaudeBackgroundForksWithoutOriginalKeepSharedPrefix(t *testing.T) {
 			files := make(map[string]string, len(tt.files))
 			for id, w := range tt.files {
 				files[id+".jsonl"] = lineageBGFork(id, w.uuids...)
+				if w.interactive {
+					files[id+".jsonl"] = strings.ReplaceAll(files[id+".jsonl"], `"sessionKind":"bg",`, "")
+				}
 			}
 			dir := writeLineageDir(t, files)
 			var tokens int
