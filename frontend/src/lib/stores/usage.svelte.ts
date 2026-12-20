@@ -220,6 +220,7 @@ class UsageStore {
     zoom: 0,
   };
   private fetchAllVersion = 0;
+  private scopedProject = "";
 
   /** Cost of sessions the list's hide switches leave out of Usage, or, once
    * the user has revealed them, the cost they add. Null when it is zero. */
@@ -666,6 +667,10 @@ class UsageStore {
   }
 
   private dropExcludedSelection(): void {
+    if (sessions.filters.project !== this.scopedProject) {
+      this.scopedProject = sessions.filters.project;
+      this.excludedProjectKeys = "";
+    }
     sessions.filters.agent = sessions.filters.agent
       .split(",")
       .filter((agent) => !this.isAgentExcluded(agent))
