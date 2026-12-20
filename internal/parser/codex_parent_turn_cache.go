@@ -28,7 +28,7 @@ type codexParentTokenCount struct {
 type codexParentHistory struct {
 	parentID    string
 	rollouts    []string
-	paths       []string
+	files       []codexParentTurnCacheKey
 	turnIDs     map[string]struct{}
 	tokenCounts []codexParentTokenCount
 }
