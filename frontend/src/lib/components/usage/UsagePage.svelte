@@ -336,6 +336,13 @@
     void usage.fetchTopSessions();
   }
 
+  // Reset before the URL write-back and hydration below, so the old
+  // exclusions never reach the URL that hydration reads back.
+  $effect(() => {
+    void sessions.filters.project;
+    untrack(() => usage.resetExclusionsOnScopeChange());
+  });
+
   $effect(() => {
     const route = router.route;
     const params = router.params;
@@ -460,6 +467,7 @@
         usage.excludedProjects = newExProject;
         changed = true;
       }
+      usage.adoptScopedProject();
       const newExAgent = params["exclude_agent"] ?? "";
       if (newExAgent !== usage.excludedAgents) {
         usage.excludedAgents = newExAgent;

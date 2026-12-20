@@ -666,11 +666,21 @@ class UsageStore {
     void this.fetchAll({ preserveTimeRange: true });
   }
 
+  /** Records the header project as seen, so a scope the URL itself set
+   * (a shared link or a history entry) keeps the exclusions it carries. */
+  adoptScopedProject(): void {
+    this.scopedProject = sessions.filters.project;
+  }
+
+  resetExclusionsOnScopeChange(): void {
+    if (sessions.filters.project === this.scopedProject) return;
+    this.adoptScopedProject();
+    this.excludedProjects = "";
+    this.excludedProjectKeys = "";
+  }
+
   private dropExcludedSelection(): void {
-    if (sessions.filters.project !== this.scopedProject) {
-      this.scopedProject = sessions.filters.project;
-      this.excludedProjectKeys = "";
-    }
+    this.resetExclusionsOnScopeChange();
     sessions.filters.agent = sessions.filters.agent
       .split(",")
       .filter((agent) => !this.isAgentExcluded(agent))
