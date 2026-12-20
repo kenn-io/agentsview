@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json/jsontext"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,33 +14,29 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
-func TestParseGenAIRateRejectsNegativePrices(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-	}{
-		{name: "scalar", raw: `-0.0000004`},
-		{name: "tier base", raw: `{"base": -0.0000004, "tiers": []}`},
-		{
-			name: "tier price",
-			raw:  `{"base": 0, "tiers": [{"start": 0, "price": -0.0000004}]}`,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseGenAIRate(jsontext.Value(tt.raw))
-			assert.ErrorContains(t, err, "must be non-negative")
-		})
-	}
-}
-
-func TestParseGenAIRateAcceptsZeroPrices(t *testing.T) {
-	for _, raw := range []string{
-		`0`,
-		`{"base": 0, "tiers": [{"start": 0, "price": 0}]}`,
+func TestParseGenAIRatePriceSign(t *testing.T) {
+	for _, tt := range []struct{ name, format string }{
+		{"scalar", `%s`},
+		{"tier base", `{"base":%s,"tiers":[]}`},
+		{"tier price", `{"base":0,"tiers":[{"start":0,"price":%s}]}`},
 	} {
-		_, err := parseGenAIRate(jsontext.Value(raw))
-		assert.NoError(t, err)
+		t.Run(tt.name, func(t *testing.T) {
+			// The sign is checked before rounding, even below half a microdollar.
+			for _, price := range []string{"-1", "-0.0000005", "-0.0000004", "-1e-9"} {
+				_, err := parseGenAIRate(jsontext.Value(fmt.Sprintf(tt.format, price)))
+				require.ErrorContains(t, err, "must be non-negative", "price %s", price)
+			}
+			for _, tc := range []struct {
+				price string
+				want  int64
+			}{
+				{"-0E-9", 0}, {"0", 0}, {"4e-7", 0}, {"0.0000005", 1},
+			} {
+				rate, err := parseGenAIRate(jsontext.Value(fmt.Sprintf(tt.format, tc.price)))
+				require.NoError(t, err, "price %s", tc.price)
+				assert.Equal(t, tc.want, rate.at(0).Microdollars, "price %s", tc.price)
+			}
+		})
 	}
 }
 
