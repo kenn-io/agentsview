@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -106,4 +107,100 @@ func TestCodexForkSiblingUsageSharesParentHistory(t *testing.T) {
 		require.Zero(t, out.Results[0].Result.Session.TotalOutputTokens)
 	}
 	require.Len(t, provider.parentTurnCache.entries, 1)
+}
+
+func TestCodexForkAncestorTokenCount(t *testing.T) {
+	for _, name := range []string{"original", "page", "after cutoff", "missing ancestor", "cycle"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
+			meta := testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly)
+			writeRevertRollout(t, root, revertThread, meta, count)
+			base := revertThread
+			prefix := testjsonl.JoinJSONL(meta, count)
+			if name == "page" {
+				base = revertRollout
+				prefix = testjsonl.JoinJSONL(revertPageMeta(revertThread, revertThread, nil), count)
+				writeRevertRollout(t, root, revertThread+"_"+base, strings.TrimSuffix(prefix, "\n"))
+			}
+			parent := revertOther
+			ancestor := revertThread
+			if name == "missing ancestor" {
+				ancestor = revertRollout1
+				base = ancestor
+			}
+			if name == "cycle" {
+				ancestor = parent
+				base = revertRollout1
+			}
+			writeRevertRollout(t, root, parent, testjsonl.CodexSessionMetaWithFieldsJSON(parent, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": ancestor, "history_base": map[string]any{"thread_id": ancestor, "end_byte_offset": len(prefix)}}))
+			unrelated := writeRevertRollout(t, root, revertSpawner, testjsonl.CodexSessionMetaJSON(revertSpawner, "/work/project", "user", tsEarly), count)
+			offset := len(prefix)
+			if name == "after cutoff" {
+				offset = len(testjsonl.JoinJSONL(meta))
+			}
+			child := writeRevertRollout(t, root, revertRollout1, testjsonl.CodexSessionMetaWithFieldsJSON(revertRollout1, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": parent, "history_base": map[string]any{"thread_id": base, "end_byte_offset": offset}}), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), count)
+			p, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			provider := p.(*codexProvider)
+			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: child})
+			require.NoError(t, err)
+			require.True(t, found)
+			out, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, out.Results, 1)
+			want := 0
+			if name == "after cutoff" || name == "missing ancestor" || name == "cycle" {
+				want = 17
+			}
+			require.Equal(t, want, out.Results[0].Result.Session.TotalOutputTokens)
+			if name == "missing ancestor" || name == "cycle" {
+				require.NotEmpty(t, out.Results[0].RetryReason)
+			}
+			_, cached := provider.parentTurnCache.entries[unrelated]
+			require.False(t, cached, "unrelated rollout must not be read into the parent cache")
+		})
+	}
+}
+
+func TestCodexForkIncrementalRequiresFullParse(t *testing.T) {
+	for _, warm := range []bool{false, true} {
+		t.Run(fmt.Sprint(warm), func(t *testing.T) {
+			root := t.TempDir()
+			count := codexTokenCountTotalsLine(t, tsEarly, 100, 17, 0, 100, 17, 0)
+			writeRevertRollout(t, root, revertThread, testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly), count)
+			prefix := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaWithFieldsJSON(revertOther, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": revertThread, "history_base": map[string]any{"thread_id": revertThread, "end_ordinal_exclusive": 2}}))
+			path := writeRevertRollout(t, root, revertOther, strings.TrimSuffix(prefix, "\n"))
+			p, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			provider := p.(*codexProvider)
+			if warm {
+				seed, err := seedCodexIncrementalStateFromReader(t.Context(), AgentCodex, strings.NewReader(prefix), provider.parentTurnResolver(t.Context(), path))
+				require.NoError(t, err)
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				inode, device := sourceFileIdentityForPath(path, info)
+				provider.cursorCache.Put(path, int64(len(prefix)), inode, device, seed.codexCursorState)
+			}
+			tail := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1), count)
+			require.NoError(t, os.WriteFile(path, []byte(prefix+tail), 0600))
+			_, err := provider.parseSessionFromDetailed(t.Context(), path, int64(len(prefix)), 0, false)
+			require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
+		})
+	}
+}
+
+func TestCodexForkDoesNotPublishCheckpoint(t *testing.T) {
+	root := t.TempDir()
+	writeRevertRollout(t, root, revertThread, testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly))
+	path := writeRevertRollout(t, root, revertOther, testjsonl.CodexSessionMetaWithFieldsJSON(revertOther, "/work/project", "user", tsEarly, map[string]any{"forked_from_id": revertThread}), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1))
+	p, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	source, found, err := p.FindSource(t.Context(), FindSourceRequest{StoredFilePath: path})
+	require.NoError(t, err)
+	require.True(t, found)
+	out, err := p.Parse(t.Context(), ParseRequest{Source: source})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	require.Empty(t, out.Results[0].Result.Checkpoint)
 }

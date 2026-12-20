@@ -83,6 +83,8 @@ type codexSessionBuilder struct {
 	sink                        CodexSessionSink
 	resolveParentTurns          codexParentTurnResolver
 	parentHistory               codexParentHistory
+	usageHistory                codexParentHistory
+	usageRetry                  string
 	historyEndByte              int64
 	historyEndOrdinal           int
 	firstMessage                string
@@ -286,6 +288,7 @@ func (b *codexSessionBuilder) armForkGate(payload gjson.Result) {
 		b.parentHistory, resolved = b.resolveParentTurns(parentID)
 	}
 	b.forkGate.armFromMeta(payload, resolved)
+	b.resolveForkUsageHistory()
 }
 
 func (b *codexSessionBuilder) suppresses(
@@ -295,6 +298,7 @@ func (b *codexSessionBuilder) suppresses(
 	if b.forkGate.active && b.parentHistory.turnIDs == nil &&
 		b.resolveParentTurns != nil {
 		b.parentHistory, _ = b.resolveParentTurns(b.forkGate.parentSessionID)
+		b.resolveForkUsageHistory()
 	}
 	wasActive := b.forkGate.active
 	suppressed := b.forkGate.suppresses(lineType, payload, b.parentHistory.turnIDs)
@@ -1188,14 +1192,56 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 	b.committedReasoningTarget = nil
 }
 
+// Resolve only the ancestor chain needed to reach the recorded base. Keep
+// replay turn membership tied to the immediate parent and cache each inventory
+// independently so sibling forks share it regardless of their boundaries.
+func (b *codexSessionBuilder) resolveForkUsageHistory() {
+	b.usageHistory = b.parentHistory
+	b.usageRetry = ""
+	if b.historyBase == "" || b.forkedFromID == "" || b.resolveParentTurns == nil {
+		return
+	}
+	seen := map[string]bool{b.forkedFromID: true}
+	for {
+		for _, key := range b.usageHistory.rollouts {
+			if key == b.historyBase || strings.HasSuffix(key, "_"+b.historyBase) {
+				return
+			}
+		}
+		parent := b.usageHistory.parentID
+		if parent == "" {
+			b.usageRetry = "could not read Codex fork base (" + b.historyBase + ")"
+			return
+		}
+		if seen[parent] {
+			b.usageRetry = "cyclic Codex fork history"
+			return
+		}
+		seen[parent] = true
+		history, ok := b.resolveParentTurns(parent)
+		if !ok {
+			b.usageRetry = "could not read Codex fork ancestor (" + parent + ")"
+			return
+		}
+		b.usageHistory = history
+	}
+}
+
+func (b *codexSessionBuilder) forkRetryReason() string {
+	if reason := b.forkGate.retryReason(); reason != "" {
+		return reason
+	}
+	return b.usageRetry
+}
+
 func (b *codexSessionBuilder) inheritedTokenCount(info string) bool {
 	if b.historyBase == "" || b.forkedFromID == "" {
 		return false
 	}
 	digest := codexTokenCountDigest(info)
-	for _, count := range b.parentHistory.tokenCounts {
-		key := b.parentHistory.rollouts[count.rollout]
-		if count.digest != [8]byte(digest[:8]) || (key != b.historyBase && key != b.forkedFromID+"_"+b.historyBase) {
+	for _, count := range b.usageHistory.tokenCounts {
+		key := b.usageHistory.rollouts[count.rollout]
+		if count.digest != [8]byte(digest[:8]) || (key != b.historyBase && !strings.HasSuffix(key, "_"+b.historyBase)) {
 			continue
 		}
 		if b.historyEndByte > 0 {
@@ -2675,6 +2721,9 @@ func (p *codexProvider) parentTurnResolver(
 				record++
 				if record == 1 {
 					inherited = gjson.Get(line, "payload.history_base").Exists()
+					if key == parentID {
+						history.parentID = strings.Clone(gjson.Get(line, "payload.forked_from_id").Str)
+					}
 				}
 				if strings.Contains(line, `"token_count"`) && gjson.Get(line, "type").Str == "event_msg" && gjson.Get(line, "payload.type").Str == "token_count" {
 					info := gjson.Get(line, "payload.info")
@@ -2940,15 +2989,10 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	inode, device := sourceFileIdentityForFile(f, info)
 	changeTime, _ := codexIndexChangeTimeForFile(f, info)
 	safe := false
-	// A snapshot that ends while the fork replay gate is still active
-	// contains only replayed parent history so far. Persisting a cursor
-	// here would resume past session_meta with the gate dropped, and the
-	// remaining replayed parent records would be imported as child
-	// content. Refuse the checkpoint until a genuine child turn opens the
-	// gate; the file then reparses authoritatively and earns its cursor.
-	// A compressed rollout never earns one: its stored size is the
-	// compressed file's, which is no offset into the plain bytes.
-	if !snapshot.Compressed && !b.forkGate.active && !b.pendingCallsOverflow && !b.checkpointUnsafe {
+	// Fork checkpoints cannot restore the boundary or resolved parent history.
+	// Reparse forks in full, as sync already does for stored fork sources.
+	// Compressed source sizes are not offsets into decoded bytes either.
+	if !snapshot.Compressed && !b.forkGate.lineagePositive && !b.pendingCallsOverflow && !b.checkpointUnsafe {
 		if safeCheck, safeErr := codexSafeResumeOffsetFile(
 			f, info.Size(),
 		); safeErr == nil && safeCheck {
@@ -3096,7 +3140,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	}
 
 	return sess, msgs, seed, safe, hashState, anchorDigest,
-		b.forkGate.retryReason(), nil
+		b.forkRetryReason(), nil
 }
 
 // CodexSessionIndexFilename is the name of the Codex index file that maps
@@ -3725,6 +3769,10 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 				path, offset, err,
 			)
 		}
+	}
+
+	if seed.forkGate.lineagePositive {
+		return codexIncrementalParseResult{}, needsFullParse(errCodexIncrementalNeedsFullParse, "Codex fork source")
 	}
 
 	b := newCodexSessionBuilder(

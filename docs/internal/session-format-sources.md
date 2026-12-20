@@ -1429,9 +1429,10 @@ fixtures retain this field; missing identities remain source-local.
   cumulative count with counts ending inside its named base file and cutoff.
   Original rollouts also accept ordinal-only boundaries. Ordinal-only pages
   and missing parents retain their usage when the parser cannot establish
-  that they were inherited. Only the immediate parent's rollouts are read.
-  A boundary naming a grandparent rollout can still count its repeated usage
-  again. Cached counts retain the first eight bytes of the canonical digest,
+  that they were inherited. A boundary naming an ancestor rollout follows
+  `forked_from_id` until that rollout is found; unavailable sources leave the
+  fork eligible for retry. Forks reparse in full because checkpoints omit
+  their boundary and resolved history. Cached counts retain the first eight bytes of the canonical digest,
   their byte and record positions, and an index into the rollout inventory.
 
 - **Revert rollouts (checked 2026-09-29 at rust-v0.154.0):** Only
