@@ -1292,17 +1292,17 @@ func (b *codexSessionBuilder) inheritedWithinBase(count codexParentTokenCount) b
 // codexRolloutHasTokenCount re-reads one rollout and hashes only the lines
 // ending at a candidate offset. The cached file identity is checked after the
 // read: a file that changed before or during it may show other content at those
-// offsets, so no match counts. The count then stays attached as usage and the
-// fork is marked for retry, which reads the file again.
+// offsets, so no match counts. A failed read counts the same way. The count
+// then stays attached as usage and the fork is marked for retry.
 func codexRolloutHasTokenCount(ctx context.Context, file codexParentTurnCacheKey, ends map[int64]struct{}, want [sha256.Size]byte, retry *string) bool {
 	found := false
-	_, _ = readCodexJSONLFromPositionContext(ctx, file.path, 0, func(line string, end int64) {
+	_, err := readCodexJSONLFromPositionContext(ctx, file.path, 0, func(line string, end int64) {
 		if _, ok := ends[end]; ok && !found {
 			found = codexTokenCountDigest(gjson.Get(line, "payload.info").Raw) == want
 		}
 	})
-	if info, err := os.Stat(file.path); err != nil || codexParentTurnCacheKeyFor(file.path, info) != file {
-		*retry = "Codex fork ancestor changed while parsing (" + file.path + ")"
+	if info, statErr := os.Stat(file.path); statErr != nil || codexParentTurnCacheKeyFor(file.path, info) != file || err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
+		*retry = "Codex fork ancestor could not be read consistently (" + file.path + ")"
 		return false
 	}
 	return found
