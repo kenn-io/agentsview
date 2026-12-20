@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -483,7 +482,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			b.observeTokenUsageRecordPayload(payload)
 			return false, nil
 		}
-		b.handleTokenUsageRecord(ctx, payload)
+		b.handleTokenUsageRecord(payload)
 	case codexTypeCompacted:
 		if b.suppresses(codexTypeCompacted, payload) {
 			b.observeCompacted(payload.Get("compaction_response_id").Str)
@@ -990,7 +989,7 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 			})
 		}
 	case "token_count":
-		b.handleTokenCountEvent(ctx, payload)
+		b.handleTokenCountEvent(payload)
 	case "item_completed", "patch_apply_end":
 		b.handleCompletedPatch(ctx, payload)
 	case "collab_agent_spawn_end":
@@ -1108,10 +1107,10 @@ func (b *codexSessionBuilder) observeTokenUsageRecordPayload(
 }
 
 func (b *codexSessionBuilder) handleTokenUsageRecord(
-	ctx context.Context, payload gjson.Result,
+	payload gjson.Result,
 ) {
 	if raw, ok := b.observeTokenUsageRecordPayload(payload); ok {
-		b.attachTokenUsage(ctx, raw, "")
+		b.attachTokenUsage(raw, "")
 	}
 }
 
@@ -1135,7 +1134,7 @@ func (b *codexSessionBuilder) markFirstUserReplayPossible() {
 }
 
 func (b *codexSessionBuilder) handleTokenCountEvent(
-	ctx context.Context, payload gjson.Result,
+	payload gjson.Result,
 ) {
 	first := !b.lastTokenCountSeen
 	if raw, ok := b.observeTokenCountPayload(payload); ok {
@@ -1143,13 +1142,13 @@ func (b *codexSessionBuilder) handleTokenCountEvent(
 		if first {
 			info = payload.Get("info").Raw
 		}
-		b.attachTokenUsage(ctx, raw, info)
+		b.attachTokenUsage(raw, info)
 	}
 }
 
 // handleTokenUsageRecord and handleTokenCountEvent dedupe first, then
 // attachTokenUsage attaches one call's usage.
-func (b *codexSessionBuilder) attachTokenUsage(ctx context.Context, raw, info string) {
+func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 	// Attach usage to the last assistant message without usage in the
 	// current turn; the sink stops at the user boundary so turns are
 	// never crossed.
@@ -1171,7 +1170,7 @@ func (b *codexSessionBuilder) attachTokenUsage(ctx context.Context, raw, info st
 		// No row in this turn can take the usage, for example after
 		// encrypted-only reasoning or a compaction request. Keep it as a
 		// hidden usage-only row instead of dropping it.
-		if info != "" && b.inheritedTokenCount(ctx, info) {
+		if info != "" && b.inheritedTokenCount(info) {
 			b.inheritedUsageLine = b.sourceLine
 			return
 		}
@@ -1246,66 +1245,27 @@ func (b *codexSessionBuilder) forkRetryReason() string {
 	return b.usageRetry
 }
 
-// inheritedTokenCount reports whether the first unattached count repeats one
-// the fork copied from its base. The cached counts carry only their totals, so
-// a sync that never reaches this point hashes nothing. Counts that pass the
-// cutoff and share both totals are candidates; their lines are re-read and
-// compared by canonical info digest.
-func (b *codexSessionBuilder) inheritedTokenCount(ctx context.Context, info string) bool {
+func (b *codexSessionBuilder) inheritedTokenCount(info string) bool {
 	if b.historyBase == "" || b.usageThread == "" {
 		return false
 	}
-	total := gjson.Get(info, "total_token_usage.total_tokens").Int()
-	last := gjson.Get(info, "last_token_usage.total_tokens").Int()
-	candidates := make(map[uint32]map[int64]struct{})
+	digest := codexTokenCountDigest(info)
 	for _, count := range b.usageHistory.tokenCounts {
-		if count.total != total || count.last != last || !b.inheritedWithinBase(count) {
+		key := b.usageHistory.rollouts[count.rollout]
+		if count.digest != [8]byte(digest[:8]) || !codexRolloutMatchesBase(key, b.usageThread, b.historyBase) {
 			continue
 		}
-		if candidates[count.rollout] == nil {
-			candidates[count.rollout] = make(map[int64]struct{})
+		if b.historyEndByte > 0 {
+			if count.endByte <= b.historyEndByte {
+				return true
+			}
+			continue
 		}
-		candidates[count.rollout][count.endByte] = struct{}{}
-	}
-	if len(candidates) == 0 {
-		return false
-	}
-	want := codexTokenCountDigest(info)
-	for rollout, ends := range candidates {
-		if codexRolloutHasTokenCount(ctx, b.usageHistory.files[rollout], ends, want, &b.usageRetry) {
+		if count.line > 0 && int64(count.line) <= int64(b.historyEndOrdinal) {
 			return true
 		}
 	}
 	return false
-}
-
-func (b *codexSessionBuilder) inheritedWithinBase(count codexParentTokenCount) bool {
-	if !codexRolloutMatchesBase(b.usageHistory.rollouts[count.rollout], b.usageThread, b.historyBase) {
-		return false
-	}
-	if b.historyEndByte > 0 {
-		return count.endByte <= b.historyEndByte
-	}
-	return count.line > 0 && int64(count.line) <= int64(b.historyEndOrdinal)
-}
-
-// codexRolloutHasTokenCount re-reads one rollout and hashes only the lines
-// ending at a candidate offset. The cached file identity is checked after the
-// read: a file that changed before or during it may show other content at those
-// offsets, so no match counts. A failed read counts the same way. The count
-// then stays attached as usage and the fork is marked for retry.
-func codexRolloutHasTokenCount(ctx context.Context, file codexParentTurnCacheKey, ends map[int64]struct{}, want [sha256.Size]byte, retry *string) bool {
-	found := false
-	_, err := readCodexJSONLFromPositionContext(ctx, file.path, 0, func(line string, end int64) {
-		if _, ok := ends[end]; ok && !found {
-			found = codexTokenCountDigest(gjson.Get(line, "payload.info").Raw) == want
-		}
-	})
-	if info, statErr := os.Stat(file.path); statErr != nil || codexParentTurnCacheKeyFor(file.path, info) != file || err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
-		*retry = "Codex fork ancestor could not be read consistently (" + file.path + ")"
-		return false
-	}
-	return found
 }
 
 // appendUsageOnlyMessage appends the hidden row that carries token usage no
@@ -2761,7 +2721,7 @@ func (p *codexProvider) parentTurnResolver(
 		if history, ok := p.parentTurnCache.Get(files); ok {
 			return history, true
 		}
-		history := codexParentHistory{turnIDs: make(map[string]struct{}), files: files}
+		history := codexParentHistory{turnIDs: make(map[string]struct{})}
 		for _, path := range paths {
 			record := 0
 			inherited := false
@@ -2784,7 +2744,8 @@ func (p *codexProvider) parentTurnResolver(
 						if inherited || strings.Contains(key, "_") {
 							ordinal = 0
 						}
-						history.tokenCounts = append(history.tokenCounts, codexParentTokenCount{total: info.Get("total_token_usage.total_tokens").Int(), last: info.Get("last_token_usage.total_tokens").Int(), rollout: uint32(rollout), endByte: end, line: uint32(ordinal)})
+						digest := codexTokenCountDigest(info.Raw)
+						history.tokenCounts = append(history.tokenCounts, codexParentTokenCount{digest: [8]byte(digest[:8]), rollout: uint32(rollout), endByte: end, line: uint32(ordinal)})
 					}
 				}
 				if turnID, ok := codexTurnContextID(line); ok {

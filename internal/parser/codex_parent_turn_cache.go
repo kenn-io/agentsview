@@ -19,8 +19,7 @@ type codexParentTurnCacheKey struct {
 }
 
 type codexParentTokenCount struct {
-	total   int64
-	last    int64
+	digest  [8]byte
 	endByte int64
 	line    uint32
 	rollout uint32
@@ -28,7 +27,6 @@ type codexParentTokenCount struct {
 type codexParentHistory struct {
 	parentID    string
 	rollouts    []string
-	files       []codexParentTurnCacheKey
 	turnIDs     map[string]struct{}
 	tokenCounts []codexParentTokenCount
 }
