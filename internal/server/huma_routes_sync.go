@@ -343,6 +343,7 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 		BlockedResultCategories: cfg.ResultContentBlockedCategories,
 		ArchiveContent:          cfg.ArchiveContent,
 		FrictionEnabled:         cfg.Friction.Enabled,
+		NoTrailerScan:           cfg.NoTrailerScan,
 		Emitter:                 emitter,
 	})
 	return s.onDemandEngine
