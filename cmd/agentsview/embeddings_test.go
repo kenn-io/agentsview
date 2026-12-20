@@ -270,6 +270,81 @@ func TestNewVectorEncoderWiresOllamaCPUFallback(t *testing.T) {
 	assert.Equal(t, int32(1), cpuCalls.Load())
 }
 
+func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
+	var calls atomic.Int32
+	var mode atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch mode.Load() {
+		case 1:
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		case 2:
+			http.Error(w, "bad request", http.StatusBadRequest)
+		case 3:
+			if calls.Load() <= 2 {
+				http.Error(w, "rate limited", http.StatusTooManyRequests)
+				return
+			}
+			fallthrough
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	set, err := vectorDocumentEncoderSet(config.VectorEmbeddingsConfig{
+		Model: "test-model", Dimension: 3, DefaultServer: "local",
+		Servers: map[string]config.VectorEmbeddingsServerConfig{
+			"local": {Endpoint: srv.URL + "/v1", Timeout: "1s", MaxRetries: 3},
+		},
+	})
+	require.NoError(t, err)
+	enc := set.ByName["local"]
+	require.NotNil(t, enc.Prepare)
+	require.NoError(t, enc.Prepare(t.Context()))
+	assert.Zero(t, calls.Load())
+
+	mode.Store(1)
+	_, err = enc.Encode(t.Context(), []string{"document"})
+	require.Error(t, err)
+	err = enc.Prepare(t.Context())
+	_, ok := errors.AsType[*embedclient.TransportError](err)
+	assert.True(t, ok)
+	mode.Store(0)
+	require.NoError(t, enc.Prepare(t.Context()))
+	before := calls.Load()
+	require.NoError(t, enc.Prepare(t.Context()))
+	assert.Equal(t, before, calls.Load())
+
+	mode.Store(1)
+	_, err = enc.Encode(t.Context(), []string{"document"})
+	require.Error(t, err)
+	mode.Store(2)
+	require.NoError(t, enc.Prepare(t.Context()))
+	before = calls.Load()
+	require.NoError(t, enc.Prepare(t.Context()))
+	assert.Equal(t, before, calls.Load())
+
+	mode.Store(1)
+	_, err = enc.Encode(t.Context(), []string{"document"})
+	require.Error(t, err)
+	mode.Store(3)
+	calls.Store(0)
+	require.NoError(t, enc.Prepare(t.Context()))
+	assert.GreaterOrEqual(t, calls.Load(), int32(3))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = enc.Encode(ctx, []string{"document"})
+	require.Error(t, err)
+	before = calls.Load()
+	require.NoError(t, enc.Prepare(t.Context()))
+	assert.Equal(t, before, calls.Load())
+}
+
 func TestVectorDocumentEncoderSetWiresBuildTokenBudget(t *testing.T) {
 	encoders, err := vectorDocumentEncoderSet(config.VectorEmbeddingsConfig{
 		Model:              "voyage-4-large",

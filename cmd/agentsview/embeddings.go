@@ -17,10 +17,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
@@ -630,7 +632,31 @@ func newVectorEncoder(
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
-	return vectorEncoder{Encode: enc, Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() }}, nil
+	var unreachable atomic.Bool
+	return vectorEncoder{
+		Encode: func(ctx context.Context, texts []string) ([][]float32, error) {
+			out, err := enc(ctx, texts)
+			if _, ok := errors.AsType[*embedclient.TransportError](err); ok && ctx.Err() == nil {
+				unreachable.Store(true)
+			}
+			return out, err
+		},
+		Prepare: func(ctx context.Context) error {
+			if !unreachable.Load() {
+				return nil
+			}
+			_, err := enc(ctx, []string{"test"})
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if _, ok := errors.AsType[*embedclient.TransportError](err); ok {
+				return err
+			}
+			unreachable.Store(false)
+			return nil
+		},
+		Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() },
+	}, nil
 }
 
 // newVectorQueryEncoder builds the default or named server encoder used only
