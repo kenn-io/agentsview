@@ -631,6 +631,9 @@ func newVectorEncoder(
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
+	if role == embedconfig.RoleQuery {
+		return vectorEncoder{Encode: enc, Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() }}, nil
+	}
 	var mu sync.Mutex
 	var failures, cleared uint64
 	return vectorEncoder{
