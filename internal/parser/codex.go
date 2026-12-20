@@ -84,6 +84,7 @@ type codexSessionBuilder struct {
 	resolveParentTurns          codexParentTurnResolver
 	parentHistory               codexParentHistory
 	usageHistory                codexParentHistory
+	usageRetry                  string
 	historyEndByte              int64
 	historyEndOrdinal           int
 	firstMessage                string
@@ -1196,6 +1197,7 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 // independently so sibling forks share it regardless of their boundaries.
 func (b *codexSessionBuilder) resolveForkUsageHistory() {
 	b.usageHistory = b.parentHistory
+	b.usageRetry = ""
 	if b.historyBase == "" || b.forkedFromID == "" || b.resolveParentTurns == nil {
 		return
 	}
@@ -1207,16 +1209,29 @@ func (b *codexSessionBuilder) resolveForkUsageHistory() {
 			}
 		}
 		parent := b.usageHistory.parentID
-		if parent == "" || seen[parent] {
+		if parent == "" {
+			b.usageRetry = "could not read Codex fork base (" + b.historyBase + ")"
+			return
+		}
+		if seen[parent] {
+			b.usageRetry = "cyclic Codex fork history"
 			return
 		}
 		seen[parent] = true
 		history, ok := b.resolveParentTurns(parent)
 		if !ok {
+			b.usageRetry = "could not read Codex fork ancestor (" + parent + ")"
 			return
 		}
 		b.usageHistory = history
 	}
+}
+
+func (b *codexSessionBuilder) forkRetryReason() string {
+	if reason := b.forkGate.retryReason(); reason != "" {
+		return reason
+	}
+	return b.usageRetry
 }
 
 func (b *codexSessionBuilder) inheritedTokenCount(info string) bool {
@@ -3123,7 +3138,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	}
 
 	return sess, msgs, seed, safe, hashState, anchorDigest,
-		b.forkGate.retryReason(), nil
+		b.forkRetryReason(), nil
 }
 
 // CodexSessionIndexFilename is the name of the Codex index file that maps
