@@ -92,9 +92,11 @@ type FixedPricingAlias struct {
 // writes k2d6-agent for the K2.6 era. Codex also writes codex-auto-review for
 // auto-review threads and doesn't say which model serves them. Muse Code
 // writes bare Muse Spark ids that match both the meta/ and openrouter/meta/
-// catalog rows, so they map to Meta's own rows. LiteLLM lists Gemini 4 models
-// only under provider-qualified prefixes (gemini/, vertex_ai/, github_copilot/),
-// so bare Gemini 4 ids map to Google's gemini/ rows for flat fallback while
+// catalog rows, so they map to Meta's own rows. LiteLLM lists Gemini 4 and
+// Gemini Helium models only under provider-qualified prefixes (gemini/,
+// vertex_ai/, github_copilot/), so bare Gemini 4, versionless Gemini element
+// aliases (gemini-argon, gemini-carbon, gemini-hydrogen, gemini-neon), and
+// gemini-helium ids map to Google's gemini/ rows for flat fallback while
 // GenAI Prices still matches them through Google's provider rules. Both GenAI
 // Prices and Google's LiteLLM rows list Gemini 3.1 Pro under
 // gemini-3.1-pro-preview, so bare gemini-3.1-pro maps to that preview row
@@ -115,6 +117,11 @@ var fixedPricingAliases = []FixedPricingAlias{
 	{Name: "muse-spark-1.2-contributor", Canonical: "meta/muse-spark-1.2-contributor", Exact: true},
 	{Name: "muse-spark-1.3-contributor", Canonical: "meta/muse-spark-1.3-contributor", Exact: true},
 	{Name: "gemini-3.1-pro", Canonical: "gemini-3.1-pro-preview", Exact: true},
+	{Name: "gemini-argon", Canonical: "gemini/gemini-4-argon", Exact: true},
+	{Name: "gemini-carbon", Canonical: "gemini/gemini-4-carbon", Exact: true},
+	{Name: "gemini-helium", Canonical: "gemini/gemini-helium", Exact: true},
+	{Name: "gemini-hydrogen", Canonical: "gemini/gemini-4-hydrogen", Exact: true},
+	{Name: "gemini-neon", Canonical: "gemini/gemini-4-neon", Exact: true},
 	{Name: "gemini-4-argon", Canonical: "gemini/gemini-4-argon", Exact: true},
 	{Name: "gemini-4-carbon", Canonical: "gemini/gemini-4-carbon", Exact: true},
 	{Name: "gemini-4-hydrogen", Canonical: "gemini/gemini-4-hydrogen", Exact: true},

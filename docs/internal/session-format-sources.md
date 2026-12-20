@@ -690,12 +690,12 @@ fixtures retain this field; missing identities remain source-local.
   between consecutive `assistant` records that share one `message.id`, so a
   queued command can fall inside a streaming run that straddles an incremental
   sync boundary. Reverified 2026-12-17 against local transcripts: pasted
-  images are `type=image` blocks with `source.type=base64` and
-  `source.data` in `message.content`. A queued prompt with a pasted image
-  uses the same content blocks in the `attachment.prompt` array.
-  Reverified 2026-07-23 against the transcript shape reported
-  in [#1238](https://github.com/kenn-io/agentsview/issues/1238): Claude Code
-  for VS Code writes standalone `user` records wrapped in `ide_opened_file` or
+  images are `type=image` blocks with `source.type=base64` and `source.data`
+  in `message.content`. A queued prompt with a pasted image uses the same
+  content blocks in the `attachment.prompt` array. Reverified 2026-07-23
+  against the transcript shape reported in
+  [#1238](https://github.com/kenn-io/agentsview/issues/1238): Claude Code for
+  VS Code writes standalone `user` records wrapped in `ide_opened_file` or
   `ide_selection` tags for editor context rather than operator prompts.
   Reverified 2026-07-24 against local CLI transcripts: current transcripts
   carry two top-level launch/prompt-provenance keys that the parser now
@@ -896,10 +896,12 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Completed patch events (checked 2026-12-13):** Codex records completed
   `FileChange` items with an ID, status, and a path-keyed change map; legacy
-  `patch_apply_end` events carry the call ID, success, and the same map.
-  The [item definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/items.rs)
-  and [event definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/protocol.rs)
-  describe their fields and statuses. Data version 227 reparses affected sessions.
+  `patch_apply_end` events carry the call ID, success, and the same map. The
+  [item definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/items.rs)
+  and
+  [event definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/protocol.rs)
+  describe their fields and statuses. Data version 227 reparses affected
+  sessions.
 
 - **Code-mode tool paths (checked 2026-12-08):** Local Codex code-mode rollouts
   record `exec` `custom_tool_call` inputs as JavaScript scripts calling
@@ -1559,19 +1561,19 @@ fixtures retain this field; missing identities remain source-local.
   `TestCodexRevertPageRebuildPreservesDeletionState`,
   `TestProviderParserHostedParseMatchesLocalCodexForkLineage`.
 
-- **Prompt images (2026-12-17):** A local Codex CLI 0.177.4
-  `codex exec -i` rollout recorded an `input_image` block with a base64
-  data URL in the user message's `content` array. The CLI surrounded the
-  block with two `input_text` markers, `<image name=... path=...>` and
-  `</image>`, separate from the typed prompt. The
+- **Prompt images (2026-12-17):** A local Codex CLI 0.177.4 `codex exec -i`
+  rollout recorded an `input_image` block with a base64 data URL in the user
+  message's `content` array. The CLI surrounded the block with two
+  `input_text` markers, `<image name=... path=...>` and `</image>`, separate
+  from the typed prompt. The
   [Codex protocol](https://github.com/openai/codex/blob/rust-v0.115.0/codex-rs/protocol/src/models.rs)
   also defines a bare `<image>` opening marker. The archive drops these
-  markers when they bracket an image block and puts the image before the
-  typed text so a code example cannot swallow it. Older Codex rollouts
+  markers when they bracket an image block and puts the image before the typed
+  text so a code example cannot swallow it. Older Codex rollouts
   [injected nested `view_image` results as user messages](https://github.com/openai/codex/pull/12948).
-  Skip user image records without an `input_text` block when no `input_image`
-  block has a `detail` field, so these tool results don't count as prompts.
-  Image wrappers count as text blocks for this check.
+  Skip user image records without an `input_text` block when no
+  `input_image` block has a `detail` field, so these tool results don't count
+  as prompts. Image wrappers count as text blocks for this check.
 
 - **Tool-result image check (2026-09-08):** Reverified the pinned
   [output payload types and array tests](https://github.com/openai/codex/blob/406dc9239492aff6d295cca5eebe2a548548d42f/codex-rs/protocol/src/models.rs).
@@ -2759,15 +2761,15 @@ fixtures retain this field; missing identities remain source-local.
   and `reasoningTokens` is not added on top of `outputTokens`. Turns with an
   empty `modelUsage` object (`{}`) carry no model attribution and are skipped.
   A manual `/compact` in 2.0.15 wrote a zero-token turn without `modelUsage`.
-  If `usage.json` is missing or blank, a refresh keeps archived billing
-  while updating the transcript and title. A valid snapshot replaces those
-  records even when its turn list is empty.
+  If `usage.json` is missing or blank, a refresh keeps archived billing while
+  updating the transcript and title. A valid snapshot replaces those records
+  even when its turn list is empty.
 
-- **Unified transcripts (verified 2026-12-13):** Local Linux captures from
-  Grok CLI 2.0.15 and 2.0.21 confirm the `meta.json` fields `createdAtMs`,
+- **Unified transcripts (verified 2026-12-13):** Local Linux captures from Grok
+  CLI 2.0.15 and 2.0.21 confirm the `meta.json` fields `createdAtMs`,
   `updatedAtMs`, `title`, `origin`, and `workspacePaths`. In `session.sqlite`,
-  `ItemTable` holds `agentHost:sessionManifest` and `agentHost:turnModel`.
-  The manifest's `latestRootBlobIdHex` selects a protobuf root under
+  `ItemTable` holds `agentHost:sessionManifest` and `agentHost:turnModel`. The
+  manifest's `latestRootBlobIdHex` selects a protobuf root under
   `cursorDiskKV` key `agentKv:blob:<sha256>`. Root field 1 references AI-SDK
   JSON messages, and field 8 references turns. Identical native replies had
   distinct message IDs. Earlier consumer observations are in
@@ -2775,41 +2777,41 @@ fixtures retain this field; missing identities remain source-local.
   and
   [Atuin](https://github.com/atuinsh/atuin/blob/8af7607e42b622ffe7a07b0e7eeebd8ebe41c125/crates/atuin-common/src/harnesstools/grok/host/store.rs).
   AgentsView keeps the title and usage when SQLite is absent or the root is
-  empty. If a referenced message is missing or unreadable, the refresh
-  fails before it can replace the archived transcript or its pins.
+  empty. If a referenced message is missing or unreadable, the refresh fails
+  before it can replace the archived transcript or its pins.
 
 - **Turn timing (verified 2026-12-15):** In seven snapshots the JSON messages
   carried no timestamps. Grok recorded times on protobuf prompts and steps.
-  Request IDs link prompts to turns and call IDs link tools to results.
-  Three requests produced the same answer with distinct message IDs and
-  times. Within one request, AgentsView consumes matching text steps in
-  order. Parallel tools keep their recorded finish times even if their
-  result rows appear in a different order. A message with no recorded
-  time inherits the previous message time or the session start.
+  Request IDs link prompts to turns and call IDs link tools to results. Three
+  requests produced the same answer with distinct message IDs and times.
+  Within one request, AgentsView consumes matching text steps in order.
+  Parallel tools keep their recorded finish times even if their result rows
+  appear in a different order. A message with no recorded time inherits the
+  previous message time or the session start.
 
-- **Protobuf bindings (checked 2026-12-15):** The Linux Grok 2.0.15 and
-  2.0.21 binaries contain the generated Rust path
+- **Protobuf bindings (checked 2026-12-15):** The Linux Grok 2.0.15 and 2.0.21
+  binaries contain the generated Rust path
   `xai-cursor-proto/.../out/agent.v1.rs` and message names including
   `ConversationStateStructure` and `ConversationSummaryArchive`. No complete
   descriptor was found. All 21 fields in `internal/parser/grokpb/store.proto`
-  occur across seven Grok SQLite snapshots. We followed the SHA-256 references,
-  matched request IDs, replies and tool IDs against the JSON messages, and
-  checked 54 millisecond timestamps against Grok's microsecond fields.
-  Grok writes `providerOptions.cursor` in those messages, including
-  `requestId`, `modelName` and `highLevelToolCallResult`.
-  The Cursor CLI `2026.09.18-9a7762b` bundle's `index.js` supplied matching
-  names and type information that wire bytes alone cannot establish, such
-  as unsigned integer types. Regeneration uses only the checked-in schema,
-  `protoc` and `protoc-gen-go`. The decoder discards unused fields.
+  occur across seven Grok SQLite snapshots. We followed the SHA-256
+  references, matched request IDs, replies and tool IDs against the JSON
+  messages, and checked 54 millisecond timestamps against Grok's microsecond
+  fields. Grok writes `providerOptions.cursor` in those messages, including
+  `requestId`, `modelName` and `highLevelToolCallResult`. The Cursor CLI
+  `2026.09.18-9a7762b` bundle's `index.js` supplied matching names and type
+  information that wire bytes alone cannot establish, such as unsigned integer
+  types. Regeneration uses only the checked-in schema, `protoc` and
+  `protoc-gen-go`. The decoder discards unused fields.
 
-- **Unified compaction:** Running `/compact` in 2.0.15, continuing the
-  session and compacting it again in 2.0.21 produced two ordered field-13
-  references on the root. Each record lists the displaced message hashes
-  in field 1 and its summary message hash in field 4. The live list starts
-  its conversation with the latest summary and replays the preceding user
-  prompt with the same hash. Restoring the records in order recovers the
-  prompts, replies and tool calls shown by `grok export` on first import.
-  See `TestGrokAgentHostFirstImportAfterTwoCompactions`.
+- **Unified compaction:** Running `/compact` in 2.0.15, continuing the session
+  and compacting it again in 2.0.21 produced two ordered field-13 references
+  on the root. Each record lists the displaced message hashes in field 1 and
+  its summary message hash in field 4. The live list starts its conversation
+  with the latest summary and replays the preceding user prompt with the same
+  hash. Restoring the records in order recovers the prompts, replies and tool
+  calls shown by `grok export` on first import. See
+  `TestGrokAgentHostFirstImportAfterTwoCompactions`.
 
 - **Migration:** Resuming separate 1.0.112 sessions with 2.0.15 and 2.0.21
   preserved their UUIDs and transcripts. Both builds wrote
@@ -5032,12 +5034,12 @@ schemas keep their existing ordering behavior.
   paths Go builds, and the extension tests accept each one. Lists use `data`
   and `has_more` and include active, archived, and starred chats. Details
   select `current_leaf_message_uuid` and follow string `parent_message_uuid`
-  links to the root sentinel `00000000-0000-4000-8000-000000000000`.
-  A browser sync failure on a selected branch also prompted handling a null
-  or omitted parent as the end of the walk. The failure did not distinguish
-  the two encodings. `TestParseClaudeAIDetail_NullableRoot` reconstructs both
-  with synthetic messages. A string naming a missing message still fails.
-  Message text comes from `content[].text` and thinking blocks. Malformed selected
+  links to the root sentinel `00000000-0000-4000-8000-000000000000`. A browser
+  sync failure on a selected branch also prompted handling a null or omitted
+  parent as the end of the walk. The failure did not distinguish the two
+  encodings. `TestParseClaudeAIDetail_NullableRoot` reconstructs both with
+  synthetic messages. A string naming a missing message still fails. Message
+  text comes from `content[].text` and thinking blocks. Malformed selected
   paths and mismatched conversation UUIDs fail before writes. Exports preserve
   their original message order.
 - **Chrome transport:** Reverified 2026-10-09 against the canonical request file
@@ -6306,12 +6308,23 @@ schemas keep their existing ordering behavior.
   Agentsview normalizes display labels and effort-qualified slugs into a base
   model slug (`gemini-4-neon`, `gemini-3.5-flash`, `gemini-3.7-flash`) and
   stores the reasoning level (`high`, `low`, `medium`, `minimal`, `xhigh`,
-  `max`, `thinking`) in `messages.reasoning_effort`. Observed serving canary
-  suffixes (such as `-exp-b`) still normalize against the covering executor
-  model while preserving distinct product models ending in generic `-exp`
-  (such as `gemini-2.0-flash-exp`). Data version 186 reparses existing
-  `antigravity` and `antigravity-cli` sources in place. Agentsview avoids
-  double counting and catalog-prices usage. No provider USD cost is consumed.
+  `max`, `thinking`) in `messages.reasoning_effort`. Reverified 2026-12-19
+  against local Antigravity CLI 1.5.31 and 1.6.1 conversation databases:
+  `model_display_name` dropped the `4` from Gemini 4 labels
+  (`Gemini Neon (High)`, `Gemini Carbon (Medium)`, `Gemini Hydrogen (High)`)
+  while `response_model` continues to record the versioned slug
+  (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`), and
+  `Gemini Helium (High)` records `gemini-helium`. When `response_model`
+  inserts one numeric generation token after the family prefix of a
+  versionless display slug, Agentsview adopts `response_model` so multi-day
+  sessions do not split across versionless and versioned slugs. Data version
+  235 reparses existing `antigravity` and `antigravity-cli` sources in place.
+  Observed serving canary suffixes (such as `-exp-b`) still normalize against
+  the covering executor model while preserving distinct product models ending
+  in generic `-exp` (such as `gemini-2.0-flash-exp`). Data version 186
+  reparses existing `antigravity` and `antigravity-cli` sources in place.
+  Agentsview avoids double counting and catalog-prices usage. No provider USD
+  cost is consumed.
 
 - **Prompt envelope (checked 2026-11-01):** The brain transcript reported in
   [agentsview#2548](https://github.com/kenn-io/agentsview/issues/2548) wraps
@@ -6447,10 +6460,10 @@ schemas keep their existing ordering behavior.
   `attachmentPrompt.ts` emits `[Attached image "name" is saved at: PATH]` for
   prompt images. Its message projection stores attachment IDs in
   `orchestration_v2_projection_messages.payload_json` under `attachments`;
-  files are named for those IDs in the `userdata/attachments` directory.
-  Local Claude, Codex, and Antigravity CLI sessions capture matching files
-  only when the thread belongs to that session. Missing, oversized, non-image,
-  and symlinked files remain as text. Images already in the prompt suppress
+  files are named for those IDs in the `userdata/attachments` directory. Local
+  Claude, Codex, and Antigravity CLI sessions capture matching files only when
+  the thread belongs to that session. Missing, oversized, non-image, and
+  symlinked files remain as text. Images already in the prompt suppress
   matching path lines when there are enough images for all matching lines.
 
 - **T3 Code thread lookup (checked 2026-12-10):** Verified against T3 Code
@@ -7470,26 +7483,26 @@ schemas keep their existing ordering behavior.
   session and parent IDs, excluding `.` and `..` and the reserved `v2` name in
   any case.
 - **v2:** fx 0.0.15 writes `v2/<id>/log.jsonl` with version 1 or 2 line
-  envelopes. The [adapter](https://github.com/vercel-labs/fx/blob/7f2383af70984197ac29f6f5ab3240efc25f8e1c/src/core/session/session_adapter.zig)
+  envelopes. The
+  [adapter](https://github.com/vercel-labs/fx/blob/7f2383af70984197ac29f6f5ab3240efc25f8e1c/src/core/session/session_adapter.zig)
   maps items to the legacy event payloads, renaming `turn_completed` to
-  `turn_end` and `interrupted` to `interruption`. Session creation and settings
-  supply workspace, title, and parent links. `$blob` payloads and result
-  artifact hashes name files in `blobs/`; converted handles resolve through
-  the `moved_files` map, which can follow the result lines. Missing tool bodies
-  retain previews; missing message blobs fail the parse and preserve the archive.
-  v2 takes precedence over a legacy
-  source with the same ID. Finished items in open turns remain visible, and
-  superseded turns are rolled back. Running placeholders are ignored.
-  Complete invalid or oversized lines and unsupported versions reject the parse.
-  An unterminated invalid final line is ignored as a torn write. fx 0.0.20 writes
-  cumulative `set usage` totals; the newest value becomes
-  one usage event dated at session end, using the legacy token mapping.
-  Previously archived v1 usage is retained alongside v2 usage; a v1 usage file
-  left beside a converted session is imported and tracked for changes.
-  A continuation shows the stopped turn once: a copy replaces it, and an
-  extending turn's repeated prompt is skipped.
-  Usage and continuation markers verified
-  against [v0.0.20](https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/session/session_adapter.zig).
+  `turn_end` and `interrupted` to `interruption`. Session creation and
+  settings supply workspace, title, and parent links. `$blob` payloads and
+  result artifact hashes name files in `blobs/`; converted handles resolve
+  through the `moved_files` map, which can follow the result lines. Missing
+  tool bodies retain previews; missing message blobs fail the parse and
+  preserve the archive. v2 takes precedence over a legacy source with the same
+  ID. Finished items in open turns remain visible, and superseded turns are
+  rolled back. Running placeholders are ignored. Complete invalid or oversized
+  lines and unsupported versions reject the parse. An unterminated invalid
+  final line is ignored as a torn write. fx 0.0.20 writes cumulative
+  `set usage` totals; the newest value becomes one usage event dated at session
+  end, using the legacy token mapping. Previously archived v1 usage is
+  retained alongside v2 usage; a v1 usage file left beside a converted session
+  is imported and tracked for changes. A continuation shows the stopped turn
+  once: a copy replaces it, and an extending turn's repeated prompt is
+  skipped. Usage and continuation markers verified against
+  [v0.0.20](https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/session/session_adapter.zig).
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/vercel-labs/fx.git` at
   `b9ca60d0102cf84cea061456c41206f66149b311`. Reverified 2026-10-13. Fixtures
