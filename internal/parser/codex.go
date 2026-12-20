@@ -3411,6 +3411,12 @@ func seedCodexIncrementalStateFromReader(ctx context.Context, agent AgentType,
 	if b.checkpointUnsafe {
 		return codexIncrementalSeed{}, needsFullParse(errCodexIncrementalNeedsFullParse, "unsafe checkpoint")
 	}
+	// Recorded fork boundaries and resolved usage history aren't carried in
+	// cursor state. Copied forks and subagents only need the replay gate,
+	// which the prefix scan does restore.
+	if b.historyBase != "" && b.forkedFromID != "" {
+		return codexIncrementalSeed{}, needsFullParse(errCodexIncrementalNeedsFullParse, "Codex fork source")
+	}
 	if sink.hadReservation {
 		// ReserveOrdinal may later be claimed without materializing a message,
 		// so a constant-memory prefix scan cannot prove final coordinates.
@@ -3767,10 +3773,6 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 				path, offset, err,
 			)
 		}
-	}
-
-	if seed.forkGate.lineagePositive {
-		return codexIncrementalParseResult{}, needsFullParse(errCodexIncrementalNeedsFullParse, "Codex fork source")
 	}
 
 	b := newCodexSessionBuilder(

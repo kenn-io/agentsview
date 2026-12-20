@@ -121,9 +121,13 @@ func TestCodexForkIncrementalRequiresFullParse(t *testing.T) {
 	require.True(t, ok)
 	provider := p.(*codexProvider)
 	tail := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", tsEarlyS1), testjsonl.CodexMsgJSON("user", "continue", tsEarlyS1), count)
-	require.NoError(t, os.WriteFile(path, []byte(prefix+tail), 0600))
-	_, err := provider.parseSessionFromDetailed(t.Context(), path, int64(len(prefix)), 0, false)
-	require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
+	require.NoError(t, os.WriteFile(path, []byte(prefix+tail), 0o600))
+	for _, offset := range []int64{int64(len(prefix)), int64(len(prefix + tail))} {
+		// The boundary must force a full parse even after a genuine child
+		// turn has opened the replay gate.
+		_, err := provider.parseSessionFromDetailed(t.Context(), path, offset, 0, false)
+		require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
+	}
 }
 
 func TestCodexForkDoesNotPublishCheckpoint(t *testing.T) {

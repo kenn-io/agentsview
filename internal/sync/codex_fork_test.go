@@ -360,7 +360,7 @@ func TestCodexForkAncestorUsageRetry(t *testing.T) {
 	root := t.TempDir()
 	write := func(id string, lines ...string) {
 		t.Helper()
-		require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl"), []byte(testjsonl.JoinJSONL(lines...)), 0600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl"), []byte(testjsonl.JoinJSONL(lines...)), 0o600))
 	}
 	ancestorContent := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(ancestor, "/work/project", "user", ts), count)
 	fields := func(parentID string) map[string]any {
