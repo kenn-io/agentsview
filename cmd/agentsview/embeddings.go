@@ -17,7 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -36,6 +36,8 @@ import (
 // embeddingsPollInterval bounds how often the daemon build path polls
 // /api/v1/embeddings/status. A package var so tests can shrink it.
 var embeddingsPollInterval = 2 * time.Second
+
+var vectorProbeTimeout = 10 * time.Second
 
 // directBuildProgressInterval bounds how often the direct build path polls
 // the in-process Manager's Status for a progress line. A package var so
@@ -631,27 +633,35 @@ func newVectorEncoder(
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
-	var unreachable atomic.Bool
+	var mu sync.Mutex
+	var failures, cleared uint64
 	return vectorEncoder{
 		Encode: func(ctx context.Context, texts []string) ([][]float32, error) {
 			out, err := enc(ctx, texts)
 			if _, ok := errors.AsType[*embedclient.TransportError](err); ok && ctx.Err() == nil {
-				unreachable.Store(true)
+				mu.Lock()
+				failures++
+				mu.Unlock()
 			}
 			return out, err
 		},
 		Prepare: func(ctx context.Context) error {
-			if !unreachable.Load() {
+			mu.Lock()
+			recorded := failures
+			pending := recorded != cleared
+			mu.Unlock()
+			if !pending {
 				return nil
 			}
-			_, err := enc(ctx, []string{"test"})
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if _, ok := errors.AsType[*embedclient.TransportError](err); ok {
+			probeCtx, cancel := context.WithTimeout(ctx, vectorProbeTimeout)
+			defer cancel()
+			_, err := enc(probeCtx, []string{"test"})
+			if err != nil {
 				return err
 			}
-			unreachable.Store(false)
+			mu.Lock()
+			cleared = max(cleared, recorded)
+			mu.Unlock()
 			return nil
 		},
 		Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() },

@@ -227,34 +227,59 @@ func (ix *Index) Refresh(
 	return ix.refresh(ctx, src, full, includeAutomated, agents, nil, nil)
 }
 
-// refreshAfterPrepareFailure keeps deletions in sync without repeatedly scanning
-// an unchanged archive while the encoder is unavailable.
-func (ix *Index) refreshAfterPrepareFailure(ctx context.Context, src UnitSource, full, includeAutomated bool, agents []string) error {
-	if journal, ok := src.(sessionJournalSource); ok {
-		id, err := journal.GetDatabaseID(ctx)
-		if err != nil && !errors.Is(err, db.ErrDatabaseIDMissing) {
-			return err
-		}
-		revision, err := journal.SessionDeletionPublicationRevision(ctx)
-		if err != nil {
-			return err
-		}
-		storedID, idOK, err := ix.metaGet(ctx, sessionDeletionDatabaseIDKey)
-		if err != nil {
-			return err
-		}
-		cursor, cursorOK, err := ix.metaGet(ctx, sessionDeletionCursorKey)
-		if err != nil {
-			return err
-		}
-		if !full && id != "" && idOK && cursorOK && id == storedID && cursor == strconv.FormatInt(revision, 10) {
-			return nil
-		}
-	} else {
-		full = true
+// reconcileJournaledDeletions removes stale rows without advancing the refresh cursor.
+func (ix *Index) reconcileJournaledDeletions(ctx context.Context, src UnitSource, includeAutomated bool, agents []string) error {
+	journal, ok := src.(sessionJournalSource)
+	if !ok {
+		return nil
 	}
-	_, err := ix.Refresh(ctx, src, full, includeAutomated, agents)
-	return err
+	id, err := journal.GetDatabaseID(ctx)
+	if err != nil && !errors.Is(err, db.ErrDatabaseIDMissing) {
+		return err
+	}
+	if id == "" {
+		return nil
+	}
+	revision, err := journal.SessionDeletionPublicationRevision(ctx)
+	if err != nil {
+		return err
+	}
+	cursor, cursorOK, err := ix.metaGet(ctx, sessionDeletionCursorKey)
+	if err != nil {
+		return err
+	}
+	storedID, idOK, err := ix.metaGet(ctx, sessionDeletionDatabaseIDKey)
+	if err != nil {
+		return err
+	}
+	stored, parseErr := strconv.ParseInt(cursor, 10, 64)
+	if !cursorOK || !idOK || storedID != id || parseErr != nil || stored < 0 || stored > revision {
+		return nil
+	}
+	changed, err := journal.LoadSessionDeletionChanges(ctx, stored, revision)
+	if err != nil {
+		return err
+	}
+	for _, sessionID := range changed {
+		seen := make(map[string]struct{})
+		occurrences := make(map[string]int)
+		err := journal.ScanEmbeddableUnitsForSession(ctx, sessionID, includeAutomated, agents, RunMaxRunes(ix.split.MaxRunes), func(u db.EmbeddableUnit) error {
+			key := unitDocKey(u, occurrences)
+			if u.Deleted {
+				_, err := ix.deleteMirrorDocument(ctx, key, nil)
+				return err
+			}
+			seen[key] = struct{}{}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := ix.reconcileDeletions(ctx, seen, sessionID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (ix *Index) refresh(
