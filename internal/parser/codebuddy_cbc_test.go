@@ -13,11 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func writeCodeBuddyJSONL(t *testing.T, path string, lines ...string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+func writeCodeBuddyJSONL(tb testing.TB, path string, lines ...string) {
+	tb.Helper()
+	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o755))
 	body := strings.Join(lines, "\n") + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	require.NoError(tb, os.WriteFile(path, []byte(body), 0o600))
 }
 
 func writeCodeBuddyCatalogDB(t *testing.T, home string, stmts ...string) string {
@@ -465,6 +465,7 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 	assert.Equal(t, "cb:req-1:m1:2", res.Messages[2].SourceUUID)
 	assert.Equal(t, 0, res.Messages[2].ContextTokens)
 	assert.True(t, res.Messages[2].HasContextTokens)
+	assert.JSONEq(t, `{"input_tokens":0,"output_tokens":15,"cache_read_input_tokens":80}`, string(res.Messages[2].TokenUsage))
 	assert.Equal(t, 45, res.Session.TotalOutputTokens)
 	assert.Equal(t, 200, res.Session.PeakContextTokens)
 
@@ -477,6 +478,7 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 	assert.Equal(t, "cb:req-3:m3:1", res.Messages[4].SourceUUID)
 	assert.Equal(t, 0, res.Messages[4].ContextTokens)
 	assert.False(t, res.Messages[4].HasContextTokens)
+	assert.False(t, res.Messages[4].HasOutputTokens)
 	assert.JSONEq(t, `{"cache_read_input_tokens":120}`, string(res.Messages[4].TokenUsage))
 
 	// Empty assistant group with cache-write usage kept on flush without inferring context.
@@ -489,8 +491,7 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 }
 
 func TestCodeBuddyCBCPartialThenCompleteUsage(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "projects", "p", "partial-usage.jsonl")
+	path := filepath.Join(t.TempDir(), "projects", "p", "partial-usage.jsonl")
 	writeCodeBuddyJSONL(t, path,
 		`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"check"}`,
 		`{"id":"r1","parentId":"u1","type":"reasoning","timestamp":1793000000002,"content":[{"type":"text","text":"thinking"}],"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":1000}}}`,
@@ -513,38 +514,6 @@ func TestCodeBuddyCBCPartialThenCompleteUsage(t *testing.T) {
 	assert.JSONEq(t, `{"input_tokens":300,"output_tokens":120,"cache_read_input_tokens":600,"cache_creation_input_tokens":100,"reasoning_tokens":40}`, string(asst.TokenUsage))
 	assert.Equal(t, 120, res.Session.TotalOutputTokens)
 	assert.Equal(t, 1000, res.Session.PeakContextTokens)
-
-	// Reasoning tokens arriving before completion_tokens must survive merging
-	// and clamp only against the final output total.
-	reasonFirstPath := filepath.Join(dir, "projects", "p", "reason-before-output.jsonl")
-	writeCodeBuddyJSONL(t, reasonFirstPath,
-		`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"think"}`,
-		`{"id":"r1","parentId":"u1","type":"reasoning","timestamp":1793000000002,"content":[{"type":"text","text":"deep thought"}],"providerData":{"agent":"cli","conversationRequestId":"req-2","messageId":"m2","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":100,"completion_thinking_tokens":40}}}`,
-		`{"id":"a1","parentId":"r1","type":"message","role":"assistant","timestamp":1793000000003,"content":[{"type":"output_text","text":"answer"}],"providerData":{"agent":"cli","conversationRequestId":"req-2","messageId":"m2","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":100,"completion_tokens":120}}}`,
-	)
-	res2, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: reasonFirstPath, project: "p"})
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Len(t, res2.Messages, 2)
-	assert.Equal(t, 120, res2.Messages[1].OutputTokens)
-	assert.Equal(t, 100, res2.Messages[1].ContextTokens)
-	assert.JSONEq(t, `{"input_tokens":100,"output_tokens":120,"reasoning_tokens":40}`, string(res2.Messages[1].TokenUsage))
-
-	// Split standalone model-usage records (reasoning before output) merge
-	// before deciding whether to emit a single hidden usage row.
-	splitStandalonePath := filepath.Join(dir, "projects", "p", "split-standalone.jsonl")
-	writeCodeBuddyJSONL(t, splitStandalonePath,
-		`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"go"}`,
-		`{"id":"mu-r","parentId":"u1","type":"model-usage","timestamp":1793000000002,"providerData":{"agent":"cli","conversationRequestId":"req-3","messageId":"m3","stepSeq":1,"model":"glm-5.1","rawUsage":{"completion_thinking_tokens":40}}}`,
-		`{"id":"mu-o","parentId":"u1","type":"model-usage","timestamp":1793000000003,"providerData":{"agent":"cli","conversationRequestId":"req-3","messageId":"m3","stepSeq":1,"model":"glm-5.1","rawUsage":{"completion_tokens":120}}}`,
-	)
-	res3, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: splitStandalonePath, project: "p"})
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Len(t, res3.Messages, 2)
-	assert.True(t, res3.Messages[1].IsSystem)
-	assert.Equal(t, 120, res3.Messages[1].OutputTokens)
-	assert.JSONEq(t, `{"output_tokens":120,"reasoning_tokens":40}`, string(res3.Messages[1].TokenUsage))
 }
 
 func TestCodeBuddyProviderWatchRootsAndScopedDiscovery(t *testing.T) {

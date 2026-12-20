@@ -1692,6 +1692,24 @@ func TestPricingResolverResolvesGeminiDisplayNames(t *testing.T) {
 				Source:           PricingRowSourceFetched,
 			},
 		},
+		{
+			ModelPattern: "gemini/gemini-helium",
+			Rates: ModelRates{
+				InputPerMTok:     money.MustParseDollars("1.5"),
+				OutputPerMTok:    money.MustParseDollars("7.5"),
+				CacheReadPerMTok: money.MustParseDollars("0.075"),
+				Source:           PricingRowSourceFetched,
+			},
+		},
+		{
+			ModelPattern: "vertex_ai/gemini-helium",
+			Rates: ModelRates{
+				InputPerMTok:     money.MustParseDollars("1.5"),
+				OutputPerMTok:    money.MustParseDollars("7.5"),
+				CacheReadPerMTok: money.MustParseDollars("0.075"),
+				Source:           PricingRowSourceFetched,
+			},
+		},
 	}
 
 	resolver := NewPricingResolver(append(slices.Clone(flatRows), EffectivePricingRow{
@@ -1712,9 +1730,15 @@ func TestPricingResolverResolvesGeminiDisplayNames(t *testing.T) {
 		}{
 			{"Gemini 4 Neon (High)", nov, "google/gemini-4-neon", "3", "15", "0.15"},
 			{"Gemini 4 Neon", nov, "google/gemini-4-neon", "3", "15", "0.15"},
+			{"Gemini Neon (High)", nov, "google/gemini-4-neon", "3", "15", "0.15"},
+			{"gemini-neon", nov, "google/gemini-4-neon", "3", "15", "0.15"},
 			{"Gemini 4 Argon (High)", nov, "google/gemini-4-argon", "2", "10", "0.1"},
 			{"Gemini 4 Argon (High)", dec, "google/gemini-4-argon", "4", "20", "0.2"},
+			{"Gemini Argon (High)", dec, "google/gemini-4-argon", "4", "20", "0.2"},
+			{"gemini-argon", dec, "google/gemini-4-argon", "4", "20", "0.2"},
 			{"Gemini 3.5 Flash (High)", nov, "google/gemini-3.5-flash", "1.5", "6", "0.15"},
+			{"Gemini Helium (High)", dec, "gemini/gemini-helium", "1.5", "7.5", "0.075"},
+			{"gemini-helium", dec, "gemini/gemini-helium", "1.5", "7.5", "0.075"},
 		}
 		for _, tt := range tests {
 			priced, lookup := resolver.ResolveAt(tt.model, tt.model, tt.at)
@@ -1728,7 +1752,7 @@ func TestPricingResolverResolvesGeminiDisplayNames(t *testing.T) {
 	})
 
 	t.Run("untimestamped display name resolves via fixed Gemini 4 flat fallback", func(t *testing.T) {
-		for _, model := range []string{"Gemini 4 Neon (High)", "gemini-4-neon"} {
+		for _, model := range []string{"Gemini 4 Neon (High)", "gemini-4-neon", "Gemini Neon (High)", "gemini-neon"} {
 			priced, lookup := resolver.ResolveAt(model, model, time.Time{})
 			require.True(t, lookup.OK, "%s should resolve", model)
 			assert.Equal(t, model, priced)
@@ -1736,6 +1760,15 @@ func TestPricingResolverResolvesGeminiDisplayNames(t *testing.T) {
 			assert.Equal(t, money.MustParseDollars("3"), lookup.Rates.InputPerMTok)
 			assert.Equal(t, money.MustParseDollars("15"), lookup.Rates.OutputPerMTok)
 			assert.Equal(t, money.MustParseDollars("0.15"), lookup.Rates.CacheReadPerMTok)
+		}
+		for _, model := range []string{"Gemini Helium (High)", "gemini-helium"} {
+			priced, lookup := resolver.ResolveAt(model, model, time.Time{})
+			require.True(t, lookup.OK, "%s should resolve", model)
+			assert.Equal(t, model, priced)
+			assert.Equal(t, "gemini/gemini-helium", lookup.Pattern)
+			assert.Equal(t, money.MustParseDollars("1.5"), lookup.Rates.InputPerMTok)
+			assert.Equal(t, money.MustParseDollars("7.5"), lookup.Rates.OutputPerMTok)
+			assert.Equal(t, money.MustParseDollars("0.075"), lookup.Rates.CacheReadPerMTok)
 		}
 	})
 
