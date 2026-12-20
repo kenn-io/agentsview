@@ -2830,8 +2830,9 @@ build digests either way. When enabled:
   lists these sessions separately. They do not count toward sessions scanned
   or keep the date pending. Older digests have no skip list until rebuilt.
 - A daemon started with `--no-sync` reviews sessions in the background at
-  startup and after each import or manual sync. A daemon serving a seeded or
-  restored archive-only database does not review in the background. Its sessions are reviewed before a PostgreSQL push.
+  startup and after a manual sync or folder exchange. A daemon serving a seeded
+  or restored archive-only database does not review in the background. Its
+  sessions are reviewed before a PostgreSQL push.
 
 An hourly job builds one stored digest per completed local day, catching up
 across `backfill_days` (1 to 3650, default 7) without ever building today. Set
