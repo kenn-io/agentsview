@@ -3666,68 +3666,53 @@ func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
+	const twin = "c0000000-0000-4000-8000-000000000236"
 	const forkA = "c0000000-0000-4000-8000-00000000a236"
 	const forkB = "c0000000-0000-4000-8000-00000000b236"
-	const plainID = "c0000000-0000-4000-8000-00000000c236"
-	const interactiveID = "c0000000-0000-4000-8000-00000000d236"
-	entry := func(kind, uuid, parent, session, sessionKind, text string) string {
+	entry := func(kind, uuid, parent, session, text string) string {
 		parentJSON := "null"
 		if parent != "" {
 			parentJSON = `"` + parent + `"`
-		}
-		kindField := ""
-		if sessionKind != "" {
-			kindField = `"sessionKind":"` + sessionKind + `",`
 		}
 		message := `{"role":"user","content":"` + text + `"}`
 		if kind == "assistant" {
 			message = `{"role":"assistant","id":"msg_` + uuid + `","content":[{"type":"text","text":"` + text + `"}],"usage":{"input_tokens":10,"output_tokens":5}}`
 		}
 		return `{"type":"` + kind + `","uuid":"` + uuid + `","parentUuid":` + parentJSON +
-			`,"timestamp":"2026-12-01T10:00:00Z","sessionId":"` + session + `",` + kindField + `"message":` + message + "}\n"
+			`,"timestamp":"2026-12-01T10:00:00Z","sessionId":"` + session + `","sessionKind":"bg","message":` + message + "}\n"
 	}
-	// Two background forks of one conversation whose original was cleaned
-	// up: a shared opening, then each fork's own turns.
-	fork := func(id, tag string) string {
-		return entry("user", "u1", "", id, "bg", "first question") +
-			entry("assistant", "a1", "u1", id, "bg", "first answer") +
-			entry("user", "u-"+tag, "a1", id, "bg", "question "+tag) +
-			entry("assistant", "a-"+tag, "u-"+tag, id, "bg", "answer "+tag)
+	// forkA holds the shared opening plus a uuid-bearing record that makes no
+	// message, so it is the same content as its twin.
+	headOnly := func(id string) string {
+		return entry("user", "u1", "", id, "first question") + entry("assistant", "a1", "u1", id, "first answer") +
+			`{"type":"system","uuid":"s1","parentUuid":"a1","timestamp":"2026-12-01T10:00:00Z","sessionId":"` + id + `","sessionKind":"bg","subtype":"informational","content":"note"}` + "\n"
 	}
-	plain := entry("user", "p1", "", plainID, "", "plain question") +
-		entry("assistant", "p2", "p1", plainID, "", "plain answer")
-	interactive := entry("user", "i1", "", interactiveID, "interactive", "interactive question") +
-		entry("assistant", "i2", "i1", interactiveID, "interactive", "interactive answer")
-	sources := map[string]string{forkA: fork(forkA, "a"), forkB: fork(forkB, "b"), plainID: plain, interactiveID: interactive}
-	for id, content := range sources {
-		dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(content))
-	}
+	forkAPath := filepath.Join(root, "project", forkA+".jsonl")
+	twinPath := filepath.Join(root, "project", twin+".jsonl")
+	dbtest.WriteTestFile(t, forkAPath, []byte(headOnly(forkA)))
+	dbtest.WriteTestFile(t, twinPath, []byte(headOnly(twin)))
 	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
 	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 4, engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
+	require.Empty(t, database.GetSessionFilePath(ctx, forkA), "the larger twin trims to nothing and stores no session")
 
-	messageCount := func(d *db.DB, id string) int {
-		var n int
-		require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM messages WHERE session_id=?", id).Scan(&n))
-		return n
-	}
-	require.Equal(t, 4, messageCount(database, forkA))
-
-	// Model the archive the previous parser wrote: forkA named forkB as its
-	// parent and lost the shared opening.
+	// Model the archive the previous parser wrote when forkA's sibling had
+	// its own turns: forkA still has no session and its file stays in the skip
+	// cache. Replace the twin with that sibling.
+	require.NoError(t, os.Remove(twinPath))
+	forkB1 := entry("user", "u1", "", forkB, "first question") + entry("assistant", "a1", "u1", forkB, "first answer") +
+		entry("user", "u-b", "a1", forkB, "question b") + entry("assistant", "a-b", "u-b", forkB, "answer b")
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", forkB+".jsonl"), []byte(forkB1))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET parent_session_id=?, relationship_type='continuation' WHERE id=?", forkB, forkA); err != nil {
-			return err
+		for _, stmt := range []string{"DELETE FROM messages WHERE session_id=?", "DELETE FROM sessions WHERE id=?"} {
+			if _, err := tx.ExecContext(ctx, stmt, twin); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE session_id=? AND ordinal<=?", forkA, 1); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version-1))
 		return err
 	}))
-	require.Equal(t, 2, messageCount(database, forkA), "damaged archive holds only the fork's own turns")
-	forkSource := database.GetSessionFilePath(ctx, forkA)
 	path := database.Path()
 	require.NoError(t, database.Close())
 	database, err := db.OpenIsolated(ctx, path)
@@ -3736,15 +3721,11 @@ func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
 	assert.False(t, database.NeedsResync(), "Claude upgrade must reparse in place")
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)
-	// The two forks, plus the interactive session its sessionKind marker keeps
-	// eligible. The plain session has no marker and is not reparsed.
-	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
 
-	// The smaller ID keeps the full transcript; the other trims against it.
+	// The smaller stem keeps the shared opening; forkB trims against it.
 	var first string
 	require.NoError(t, database.Reader().QueryRow(ctx,
 		"SELECT content FROM messages WHERE session_id=? ORDER BY ordinal LIMIT 1", forkA).Scan(&first))
 	assert.Equal(t, "first question", first)
-	assert.Equal(t, forkSource, database.GetSessionFilePath(ctx, forkA))
-	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, plainID), "promotion stamps the unaffected session")
 }

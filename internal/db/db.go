@@ -816,8 +816,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Re-parse Antigravity and Antigravity CLI sources in place; source and session
 // identities are unchanged.)
 // (236: keep the shared opening of Claude background forks whose original is
-// gone; re-parse Claude background forks in place. Source and session
-// identities are unchanged.)
+// gone; re-parse Claude sources in place so a fork cached as skipped is read
+// again. Source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
 	dataVersion                         = 236
