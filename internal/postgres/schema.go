@@ -259,6 +259,8 @@ CREATE TABLE IF NOT EXISTS messages (
     source_parent_uuid TEXT NOT NULL DEFAULT '',
     is_sidechain       BOOLEAN NOT NULL DEFAULT FALSE,
     is_compact_boundary BOOLEAN NOT NULL DEFAULT FALSE,
+    cwd                TEXT NOT NULL DEFAULT '',
+    git_branch         TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, ordinal),
     FOREIGN KEY (session_id)
         REFERENCES sessions(id) ON DELETE CASCADE
@@ -2548,7 +2550,7 @@ func CheckSchemaCompat(
 			claude_message_id, claude_request_id,
 			source_type, source_subtype, prompt_source, source_uuid,
 			source_parent_uuid, is_sidechain,
-			is_compact_boundary
+			is_compact_boundary, cwd, git_branch
 		 FROM messages LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(

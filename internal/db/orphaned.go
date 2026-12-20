@@ -2636,9 +2636,12 @@ func orphanSessionCols(ctx context.Context, tx *sql.Tx) string {
 // reconcileTranscriptRevisionsTx preserves read-progress identity across a
 // full resync. Reparsed sessions start with fresh local counters, so matching
 // transcript rows inherit the old counter and changed rows advance it once.
-// The comparison covers the same persisted transcript identity used by the
-// incremental message-diff path, including usage and provider dedup identities.
-// Session metadata and parser-only source bookkeeping remain excluded.
+// The comparison covers transcript content, usage, and provider dedup
+// identities. It is narrower than the incremental message-diff path: message
+// location (cwd, git_branch) and some other row metadata, such as source_type,
+// provider_id, and is_sidechain, are excluded, as are session metadata and
+// parser-only source bookkeeping, so a rebuild that only changes those keeps
+// the old counter.
 func reconcileTranscriptRevisionsTx(
 	ctx context.Context, tx *sql.Tx,
 ) error {
@@ -2923,6 +2926,7 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		"source_type", "source_subtype", "prompt_source",
 		"source_uuid", "source_parent_uuid",
 		"is_sidechain", "is_compact_boundary",
+		"cwd", "git_branch",
 		"thinking_text", "dialogue_text", "dialogue_is_content",
 	} {
 		if oldDBHasColumn(ctx, tx, "messages", c) {

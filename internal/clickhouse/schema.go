@@ -21,8 +21,9 @@ import (
 // Version 12 moves pricing metadata out of model_pricing (see
 // movePricingMeta) and stores pricing times as timestamps (see
 // typePricingTimes). Version 13 records launcher-link provenance. Version 14
-// adds the fork source of a session.
-const SchemaVersion = 14
+// adds the fork source of a session. Version 15 adds each message's recorded
+// working directory and git branch.
+const SchemaVersion = 15
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -377,6 +378,8 @@ var mirrorTables = []tableSpec{
 			col("source_parent_uuid", tString),
 			col("is_sidechain", tBool),
 			col("is_compact_boundary", tBool),
+			col("cwd", tString),
+			col("git_branch", tString),
 		},
 		orderBy: []string{"session_id", "ordinal"},
 	},

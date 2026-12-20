@@ -406,7 +406,8 @@ const usageReplyBoundarySource = "usage_reply_boundary"
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
 func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob bool) (Message, bool) {
 	if (keepBoundaries || grokBlob) && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
-		boundary := Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}
+		// The recorded location is attribution metadata the session row also keeps in usage-only mode.
+		boundary := Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource, Cwd: message.Cwd, GitBranch: message.GitBranch}
 		if grokBlob {
 			boundary.SourceUUID = message.SourceUUID
 		}

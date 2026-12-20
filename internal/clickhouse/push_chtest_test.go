@@ -4,6 +4,7 @@ package clickhouse
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/url"
 	"strings"
@@ -132,6 +133,12 @@ func TestPushMirrorsEveryTableAndSkipsUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	session.ForkedFromSessionID = "original"
 	require.NoError(t, local.UpsertSession(ctx, *session))
+	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`UPDATE messages SET cwd = '/work/app', git_branch = 'fix/login' WHERE session_id = ? AND ordinal = 0`,
+			fixtureAlphaID)
+		return err
+	}))
 
 	first, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
@@ -176,6 +183,11 @@ func TestPushMirrorsEveryTableAndSkipsUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, "original", got.ForkedFromSessionID)
+	mirrored, err := store.GetAllMessages(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	require.NotEmpty(t, mirrored)
+	assert.Equal(t, "/work/app", mirrored[0].Cwd)
+	assert.Equal(t, "fix/login", mirrored[0].GitBranch)
 
 	second, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)

@@ -64,7 +64,7 @@ const pgMessageBaseCols = `session_id, ordinal, role, content, thinking_text,
 	claude_message_id, claude_request_id,
 	source_type, source_subtype, prompt_source, source_uuid,
 	source_parent_uuid, is_sidechain,
-	is_compact_boundary`
+	is_compact_boundary, cwd, git_branch`
 
 const pgMessageCols = pgMessageBaseCols + `, dialogue_text, dialogue_is_content`
 
@@ -822,7 +822,8 @@ func scanPGMessages(rows db.MessageRows) ([]db.Message, error) {
 			&m.ClaudeMessageID, &m.ClaudeRequestID,
 			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
 			&m.SourceParentUUID, &m.IsSidechain,
-			&m.IsCompactBoundary, &m.DialogueText, &dialogueIsContent,
+			&m.IsCompactBoundary, &m.Cwd, &m.GitBranch,
+			&m.DialogueText, &dialogueIsContent,
 		); err != nil {
 			return nil, fmt.Errorf(
 				"scanning message: %w", err,

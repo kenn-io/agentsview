@@ -626,7 +626,8 @@ func pushMessageTokenQuery(
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
 			source_type, source_subtype, prompt_source, source_uuid,
-			source_parent_uuid, is_sidechain, is_compact_boundary
+			source_parent_uuid, is_sidechain, is_compact_boundary,
+			cwd, git_branch
 		 FROM messages
 		WHERE session_id = ANY($1)
 		ORDER BY session_id, ordinal ASC
@@ -642,12 +643,13 @@ func pushMessageTokenQuery(
 				var claudeMsgID, claudeReqID string
 				var srcType, srcSubtype, promptSource, srcUUID, srcParentUUID string
 				var isSidechain, isCompactBoundary bool
+				var cwd, gitBranch string
 				if err := rows.Scan(
 					&sessionID, &ordinal, &model, &reasoningEffort, &providerID, &tokenUsage, &contextTokens,
 					&outputTokens, &hasContextTokens, &hasOutputTokens,
 					&claudeMsgID, &claudeReqID,
 					&srcType, &srcSubtype, &promptSource, &srcUUID, &srcParentUUID,
-					&isSidechain, &isCompactBoundary,
+					&isSidechain, &isCompactBoundary, &cwd, &gitBranch,
 				); err != nil {
 					return err
 				}
@@ -659,7 +661,7 @@ func pushMessageTokenQuery(
 				fmt.Fprintf(
 					b,
 					"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
-						"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
+						"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t",
 					ordinal,
 					len(model), model,
 					len(reasoningEffort), reasoningEffort,
@@ -675,6 +677,8 @@ func pushMessageTokenQuery(
 					len(srcParentUUID), srcParentUUID,
 					isSidechain, isCompactBoundary,
 				)
+				db.AppendMessageLocationFingerprint(b, cwd, gitBranch)
+				b.WriteByte(';')
 			}
 			if err := rows.Err(); err != nil {
 				return err

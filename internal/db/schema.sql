@@ -177,6 +177,8 @@ CREATE TABLE IF NOT EXISTS messages (
     source_parent_uuid TEXT NOT NULL DEFAULT '',
     is_sidechain INTEGER NOT NULL DEFAULT 0,
     is_compact_boundary INTEGER NOT NULL DEFAULT 0,
+    cwd TEXT NOT NULL DEFAULT '',
+    git_branch TEXT NOT NULL DEFAULT '',
     UNIQUE(session_id, ordinal)
 );
 

@@ -52,6 +52,8 @@ func TestPGClaudeProvenanceVisibleInReadPaths(t *testing.T) {
 		Content:       "hello",
 		ContentLength: 5,
 		PromptSource:  "typed",
+		Cwd:           "/work/app",
+		GitBranch:     "fix/login",
 	}}), "InsertMessages")
 
 	sync := &Sync{
@@ -109,4 +111,6 @@ func TestPGClaudeProvenanceVisibleInReadPaths(t *testing.T) {
 	require.NoError(t, err, "GetMessages")
 	require.Len(t, messages, 1)
 	assert.Equal(t, "typed", messages[0].PromptSource)
+	assert.Equal(t, "/work/app", messages[0].Cwd)
+	assert.Equal(t, "fix/login", messages[0].GitBranch)
 }

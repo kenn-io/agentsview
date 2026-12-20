@@ -114,6 +114,8 @@ func ConvertMessagesContext(
 			SourceParentUUID:  message.SourceParentUUID,
 			IsSidechain:       message.IsSidechain,
 			IsCompactBoundary: message.IsCompactBoundary,
+			Cwd:               message.Cwd,
+			GitBranch:         message.GitBranch,
 			ToolCalls:         toolCalls, ToolResults: toolResults,
 		}
 	}

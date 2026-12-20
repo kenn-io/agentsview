@@ -377,6 +377,16 @@ func schemaColumnMigrations() []columnMigration {
 			"adding messages.prompt_source",
 		},
 		{
+			"messages", "cwd",
+			`cwd TEXT NOT NULL DEFAULT ''`,
+			"adding messages.cwd",
+		},
+		{
+			"messages", "git_branch",
+			`git_branch TEXT NOT NULL DEFAULT ''`,
+			"adding messages.git_branch",
+		},
+		{
 			"messages", "source_uuid",
 			`source_uuid TEXT NOT NULL DEFAULT ''`,
 			"adding messages.source_uuid",

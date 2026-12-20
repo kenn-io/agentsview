@@ -55,6 +55,11 @@ func storedFields(v reflect.Value, root string) any {
 			if field.Name == "ForkedFromSessionID" && v.Field(i).Len() == 0 {
 				continue
 			}
+			// Messages without a recorded working directory or branch keep the digests
+			// recorded before the fields existed.
+			if (field.Name == "Cwd" || field.Name == "GitBranch") && v.Type() == reflect.TypeFor[db.Message]() && v.Field(i).Len() == 0 {
+				continue
+			}
 			// Session.Models is derived from messages and usage events when sessions are listed.
 			if field.Name == "Models" && v.Type() == reflect.TypeFor[db.Session]() {
 				continue

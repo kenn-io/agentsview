@@ -1006,6 +1006,19 @@ rows, so no usage, cost, or rollup query reads it. Session usage loads it as
   `SessionUsageTotalFingerprints` changes, like `session_plan_usage`.
   `dbtest.SeedSessionUsageTotal` and `AssertSessionUsageTotal` check each.
 
+### Message location
+
+`messages.cwd` and `messages.git_branch` hold the working directory and git
+branch the source record wrote for each message (Claude-format parsers today).
+They are archive and replica metadata: SQLite, PostgreSQL, and ClickHouse store
+them, the HTTP API does not expose them, and usage-only archives keep them like
+the session row does.
+
+- Token fingerprints and ClickHouse append fingerprints include them only when a
+  message has one, so rows without a location keep their earlier encoding.
+- Rebuilds copy them for retained orphan sessions. Artifact exports do not carry
+  them yet, so a session imported from artifacts has none.
+
 ### Optimizations apply to every backend
 
 Apply every database optimization and every Go-side backend optimization to each

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-20
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -8,6 +8,22 @@ The latest release is
 [0.52.0](https://github.com/kenn-io/agentsview/releases/tag/v0.52.0).
 
 ## Unreleased
+
+**Upgrade notes**
+
+- ClickHouse mirrors advance to schema version 15 (`messages.cwd`,
+  `messages.git_branch`), and the parser data version advances to 235 with a
+  scoped in-place reparse of Claude, Cowork, Qoder, and iCodemate sessions on
+  upgrade.
+
+**New features**
+
+- The archive now stores the working directory and git branch each Claude
+  Code, Cowork, Qoder, and iCodemate transcript record wrote, in new
+  `messages.cwd` and `messages.git_branch` columns, so tools that read the
+  archive or its PostgreSQL and ClickHouse mirrors with SQL can attribute a
+  session that switches branches turn by turn. The HTTP API and the web UI do
+  not show them, and sessions keep their first folder and branch.
 
 **Bug fixes**
 

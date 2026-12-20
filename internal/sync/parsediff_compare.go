@@ -572,7 +572,7 @@ func messageTokenFingerprintTwin(msgs []db.Message) string {
 		srcParentUUID := db.SanitizeUTF8(m.SourceParentUUID)
 		fmt.Fprintf(&b,
 			"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
-				"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
+				"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t",
 			m.Ordinal,
 			len(model), model,
 			len(reasoningEffort), reasoningEffort,
@@ -588,6 +588,8 @@ func messageTokenFingerprintTwin(msgs []db.Message) string {
 			len(srcParentUUID), srcParentUUID,
 			m.IsSidechain, m.IsCompactBoundary,
 		)
+		db.AppendMessageLocationFingerprint(&b, m.Cwd, m.GitBranch)
+		b.WriteByte(';')
 	}
 	return b.String()
 }
@@ -950,6 +952,10 @@ func messageMetadataDiff(stored, parsed db.Message) string {
 	case db.SanitizeUTF8(stored.PromptSource) !=
 		db.SanitizeUTF8(parsed.PromptSource):
 		return "prompt_source differs"
+	case db.SanitizeUTF8(stored.Cwd) != db.SanitizeUTF8(parsed.Cwd):
+		return "cwd differs"
+	case db.SanitizeUTF8(stored.GitBranch) != db.SanitizeUTF8(parsed.GitBranch):
+		return "git_branch differs"
 	case db.SanitizeUTF8(stored.SourceUUID) !=
 		db.SanitizeUTF8(parsed.SourceUUID):
 		return "source_uuid differs"

@@ -1629,3 +1629,43 @@ func TestUsageOnlyBoundariesKeepHarnessDeliveryOutOfPromptCount(t *testing.T) {
 		assert.Equal(t, 1, countPromptRows(t, destination, "s"))
 	})
 }
+
+func TestUsageOnlyProjectionsKeepMessageLocation(t *testing.T) {
+	messages := func(sessionID string) []Message {
+		return []Message{
+			{SessionID: sessionID, Ordinal: 0, Role: "user", Content: "prompt", Timestamp: "2026-01-01T00:00:00Z", Cwd: "/work/app", GitBranch: "main"},
+			{SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: "reply", Model: "model-a", Timestamp: "2026-01-01T00:00:01Z", TokenUsage: []byte(`{"output_tokens":5}`), Cwd: "/work/app-fix", GitBranch: "fix/login"},
+		}
+	}
+	locations := func(t *testing.T, database *DB, sessionID string) [][3]string {
+		t.Helper()
+		stored, err := database.GetAllMessages(t.Context(), sessionID)
+		require.NoError(t, err)
+		out := make([][3]string, 0, len(stored))
+		for _, m := range stored {
+			out = append(out, [3]string{m.SourceType, m.Cwd, m.GitBranch})
+		}
+		return out
+	}
+
+	direct := testDB(t)
+	direct.SetArchiveContent(config.ArchiveContentUsage)
+	require.NoError(t, direct.UpsertSession(t.Context(), Session{ID: "s", Agent: "claude"}))
+	require.NoError(t, direct.InsertMessages(t.Context(), messages("s")))
+
+	source := testDB(t)
+	require.NoError(t, source.UpsertSession(t.Context(), Session{ID: "s", Agent: "claude", FilePath: new("/synthetic/session.jsonl")}))
+	require.NoError(t, source.InsertMessages(t.Context(), messages("s")))
+	copied := testDB(t)
+	copied.SetArchiveContent(config.ArchiveContentUsage)
+	ids, err := copied.CopyOrphanedDataFromExcluding(t.Context(), source.Path(), nil)
+	require.NoError(t, err)
+	require.Len(t, ids, 1)
+
+	want := [][3]string{
+		{usageReplyBoundarySource, "/work/app", "main"},
+		{"", "/work/app-fix", "fix/login"},
+	}
+	assert.Equal(t, want, locations(t, direct, "s"), "write-path projection")
+	assert.Equal(t, want, locations(t, copied, "s"), "copy projection")
+}

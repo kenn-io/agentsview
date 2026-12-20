@@ -224,6 +224,8 @@ func sessionBatchWriteFromParsed(
 			ReasoningEffort:   m.ReasoningEffort,
 			TokenUsage:        m.TokenUsage,
 			PromptSource:      m.PromptSource,
+			Cwd:               m.Cwd,
+			GitBranch:         m.GitBranch,
 			SourceType:        m.SourceType,
 			SourceSubtype:     m.SourceSubtype,
 			SourceUUID:        m.SourceUUID,

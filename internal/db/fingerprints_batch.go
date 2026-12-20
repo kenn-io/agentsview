@@ -126,7 +126,8 @@ func (db *DB) MessageTokenFingerprints(ctx context.Context,
 				output_tokens, has_context_tokens, has_output_tokens,
 				claude_message_id, claude_request_id,
 				source_type, source_subtype, prompt_source, source_uuid,
-				source_parent_uuid, is_sidechain, is_compact_boundary
+				source_parent_uuid, is_sidechain, is_compact_boundary,
+				cwd, git_branch
 			 FROM messages
 			 WHERE session_id IN (`+ph+`)
 			 ORDER BY session_id, ordinal ASC`,
@@ -147,6 +148,7 @@ func (db *DB) MessageTokenFingerprints(ctx context.Context,
 				&r.claudeMessageID, &r.claudeRequestID,
 				&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.sourceUUID,
 				&r.sourceParentUUID, &r.isSidechain, &r.isCompactBoundary,
+				&r.cwd, &r.gitBranch,
 			); err != nil {
 				return err
 			}
@@ -698,6 +700,21 @@ type tokenFingerprintRow struct {
 	sourceParentUUID  string
 	isSidechain       bool
 	isCompactBoundary bool
+	cwd               string
+	gitBranch         string
+}
+
+// AppendMessageLocationFingerprint appends a message's recorded working
+// directory and git branch to its token fingerprint row. A row with neither
+// keeps the encoding it had before these columns existed, so sessions whose
+// messages carry no location do not look changed to a replica after upgrade.
+func AppendMessageLocationFingerprint(b *strings.Builder, cwd, gitBranch string) {
+	if cwd == "" && gitBranch == "" {
+		return
+	}
+	cwd = SanitizeUTF8(cwd)
+	gitBranch = SanitizeUTF8(gitBranch)
+	fmt.Fprintf(b, "|%d:%s|%d:%s", len(cwd), cwd, len(gitBranch), gitBranch)
 }
 
 // appendTo sanitizes before measuring: the PG-readback fingerprint sees
@@ -718,7 +735,7 @@ func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 	srcParentUUID := SanitizeUTF8(r.sourceParentUUID)
 	fmt.Fprintf(b,
 		"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
-			"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
+			"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t",
 		r.ordinal,
 		len(model), model,
 		len(reasoningEffort), reasoningEffort,
@@ -734,6 +751,8 @@ func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 		len(srcParentUUID), srcParentUUID,
 		r.isSidechain, r.isCompactBoundary,
 	)
+	AppendMessageLocationFingerprint(b, r.cwd, r.gitBranch)
+	b.WriteByte(';')
 }
 
 func appendContentHashFingerprintRow(
@@ -926,6 +945,7 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 		contextTokens: m.ContextTokens, outputTokens: m.OutputTokens, hasContextTokens: m.HasContextTokens, hasOutputTokens: m.HasOutputTokens,
 		claudeMessageID: m.ClaudeMessageID, claudeRequestID: m.ClaudeRequestID, sourceType: m.SourceType, sourceSubtype: m.SourceSubtype,
 		promptSource: m.PromptSource, sourceUUID: m.SourceUUID, sourceParentUUID: m.SourceParentUUID, isSidechain: m.IsSidechain, isCompactBoundary: m.IsCompactBoundary,
+		cwd: m.Cwd, gitBranch: m.GitBranch,
 	}.appendTo(&token)
 	for i, tc := range m.ToolCalls {
 		callIndex := ResolvedToolCallIndex(i, tc)

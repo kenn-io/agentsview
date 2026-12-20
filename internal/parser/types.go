@@ -1944,6 +1944,13 @@ type ParsedMessage struct {
 	// on older transcripts that predate the field and for agents that
 	// do not emit it.
 	PromptSource string
+	// Cwd and GitBranch are the working directory and git branch that the
+	// transcript entry producing this message recorded. Claude Code writes
+	// both on every entry, so a session that moves between checkouts or
+	// branches keeps each turn's own values; the session row keeps only the
+	// first. Empty for agents that do not record them per entry.
+	Cwd       string
+	GitBranch string
 	// claudeSDKOrigin records this line's SDK origin; merged queued prompts default to false.
 	claudeSDKOrigin   bool
 	SourceUUID        string

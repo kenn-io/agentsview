@@ -38,6 +38,10 @@ func fingerprintBatchFixture(t *testing.T) (*DB, []string) {
 	asst.HasOutputTokens = true
 	asst.ClaudeMessageID = "msg-1"
 	asst.SourceUUID = "uuid-1"
+	// A recorded location pins the batched/per-session identity for the
+	// location suffix of the token fingerprint.
+	asst.Cwd = "/work/app"
+	asst.GitBranch = "fix/login"
 	asst.ToolCalls = []ToolCall{
 		{
 			ToolName:            "Bash",

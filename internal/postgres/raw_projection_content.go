@@ -236,6 +236,8 @@ func rawJSONContentRevision(structure any) (string, error) {
 var (
 	rawSessionType         = reflect.TypeFor[db.Session]()
 	rawPostV1SessionFields = map[string]bool{"PRLinks": true, "Labels": true, "ForkedFromSessionID": true}
+	rawMessageType         = reflect.TypeFor[db.Message]()
+	rawPostV1MessageFields = map[string]bool{"Cwd": true, "GitBranch": true}
 )
 
 func rawCanonicalValue(v reflect.Value, field string) (any, error) {
@@ -299,6 +301,12 @@ func rawCanonicalValue(v reflect.Value, field string) (any, error) {
 			// stay out of the representation while empty, so sessions without
 			// them keep their existing content identity.
 			if v.Type() == rawSessionType && rawPostV1SessionFields[f.Name] &&
+				v.Field(i).Len() == 0 {
+				continue
+			}
+			// The same applies to message fields added later, so messages
+			// without a recorded location keep their content identity.
+			if v.Type() == rawMessageType && rawPostV1MessageFields[f.Name] &&
 				v.Field(i).Len() == 0 {
 				continue
 			}

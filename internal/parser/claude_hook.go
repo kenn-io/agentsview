@@ -167,6 +167,8 @@ func extractClaudeHookAttachment(line string, stopSummary bool) (claudeAttachmen
 		sourceParentUUID: strings.Clone(gjson.Get(line, "parentUuid").Str),
 		isSidechain:      gjson.Get(line, "isSidechain").Bool(),
 		promptSource:     strings.Clone(gjson.Get(line, "promptSource").Str),
+		cwd:              strings.Clone(gjson.Get(line, "cwd").Str),
+		gitBranch:        strings.Clone(gjson.Get(line, "gitBranch").Str),
 	}, true
 }
 

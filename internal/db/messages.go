@@ -52,7 +52,8 @@ const (
 		has_context_tokens, has_output_tokens,
 		claude_message_id, claude_request_id,
 		source_type, source_subtype, prompt_source, source_uuid,
-		source_parent_uuid, is_sidechain, is_compact_boundary`
+		source_parent_uuid, is_sidechain, is_compact_boundary,
+		cwd, git_branch`
 
 	insertMessageCols = `session_id, ordinal, role, content,
 		thinking_text, dialogue_text, dialogue_is_content,
@@ -63,6 +64,7 @@ const (
 		claude_message_id, claude_request_id,
 		source_type, source_subtype, prompt_source, source_uuid,
 		source_parent_uuid, is_sidechain, is_compact_boundary,
+		cwd, git_branch,
 		usage_output_tokens, usage_web_search_requests`
 
 	// DefaultMessageLimit is the default number of messages returned.
@@ -77,7 +79,7 @@ const (
 	// Keep multi-row INSERT statements below SQLite's historic
 	// 999-variable limit so binaries built against older SQLite
 	// versions still work.
-	messageInsertRowsPerStmt         = 31  // 32 params per row
+	messageInsertRowsPerStmt         = 29  // 34 params per row
 	toolCallInsertRowsPerStmt        = 62  // 16 params per row
 	toolResultEventInsertRowsPerStmt = 70  // 14 params per row
 	toolCallAgentStateRowsPerStmt    = 142 // 7 params per row
@@ -597,6 +599,11 @@ type Message struct {
 	SourceParentUUID  string         `json:"source_parent_uuid,omitempty"`
 	IsSidechain       bool           `json:"is_sidechain,omitempty"`
 	IsCompactBoundary bool           `json:"is_compact_boundary,omitempty"`
+	// Cwd and GitBranch are the working directory and git branch the source
+	// entry recorded for this message (parser.ParsedMessage.Cwd/GitBranch).
+	// They are archive and replica metadata and are not part of the HTTP API.
+	Cwd       string `json:"-"`
+	GitBranch string `json:"-"`
 
 	legacyPinOrdinal *int
 
@@ -1398,7 +1405,7 @@ func insertMessagesTx(
 	for start := 0; start < len(msgs); start += messageInsertRowsPerStmt {
 		end := min(start+messageInsertRowsPerStmt, len(msgs))
 		batch := msgs[start:end]
-		args := make([]any, 0, len(batch)*32)
+		args := make([]any, 0, len(batch)*34)
 		for i, m := range batch {
 			id := nextID + int64(start+i)
 			ids[start+i] = id
@@ -1408,7 +1415,7 @@ func insertMessagesTx(
 		query := fmt.Sprintf(
 			"INSERT INTO messages (id, %s) VALUES %s",
 			insertMessageCols,
-			multiRowPlaceholders(len(batch), 32),
+			multiRowPlaceholders(len(batch), 34),
 		)
 		if _, err := tx.Exec(query, args...); err != nil {
 			first := batch[0].Ordinal
@@ -3646,6 +3653,7 @@ func scanMessages(rows MessageRows) ([]Message, error) {
 			&m.ClaudeMessageID, &m.ClaudeRequestID,
 			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
 			&m.SourceParentUUID, &m.IsSidechain, &m.IsCompactBoundary,
+			&m.Cwd, &m.GitBranch,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scanning message: %w", err)
@@ -3754,7 +3762,8 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
 			source_type, source_subtype, prompt_source, source_uuid,
-			source_parent_uuid, is_sidechain, is_compact_boundary
+			source_parent_uuid, is_sidechain, is_compact_boundary,
+			cwd, git_branch
 		 FROM messages
 		 WHERE session_id = ?
 		 ORDER BY ordinal ASC`,
@@ -3774,6 +3783,7 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 			&r.claudeMessageID, &r.claudeRequestID,
 			&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.sourceUUID,
 			&r.sourceParentUUID, &r.isSidechain, &r.isCompactBoundary,
+			&r.cwd, &r.gitBranch,
 		); err != nil {
 			return "", err
 		}
@@ -4534,6 +4544,7 @@ func (db *DB) GetMessageByOrdinal(ctx context.Context,
 		&m.ClaudeMessageID, &m.ClaudeRequestID,
 		&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
 		&m.SourceParentUUID, &m.IsSidechain, &m.IsCompactBoundary,
+		&m.Cwd, &m.GitBranch,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil

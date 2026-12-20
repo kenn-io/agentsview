@@ -1645,6 +1645,12 @@ func lastMessageAt(msgs []db.Message) *time.Time {
 }
 
 func messageRow(m db.Message, version uint64) []any {
+	return append(messageRowBase(m), m.Cwd, m.GitBranch, version)
+}
+
+// messageRowBase is the message row up to is_compact_boundary, the columns
+// the table had before cwd and git_branch.
+func messageRowBase(m db.Message) []any {
 	dialogue, _ := db.StoredDialogue(m.Content, m.ThinkingText, m.DialogueText)
 	return []any{
 		m.ID, m.SessionID, int64(m.Ordinal), m.Role, m.Content, m.ThinkingText, dialogue,
@@ -1654,7 +1660,6 @@ func messageRow(m db.Message, version uint64) []any {
 		m.HasContextTokens, m.HasOutputTokens, m.ClaudeMessageID, m.ClaudeRequestID,
 		m.SourceType, m.SourceSubtype, m.PromptSource, m.SourceUUID, m.SourceParentUUID,
 		m.IsSidechain, m.IsCompactBoundary,
-		version,
 	}
 }
 

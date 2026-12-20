@@ -344,6 +344,89 @@ func TestClaudePeerMessageUpgradeReparsesInPlace(t *testing.T) {
 	}
 }
 
+func TestClaudeMessageLocationUpgradeReparsesInPlace(t *testing.T) {
+	providers := []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}
+	scope := db.ScopedDataVersionProviders(234, 235)
+	assert.ElementsMatch(t, providers, scope)
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	for _, provider := range providers {
+		t.Run(string(provider), func(t *testing.T) {
+			database := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			sessionID := "c0000000-0000-4000-8000-000000000235"
+			source := filepath.Join(root, "project", sessionID+".jsonl")
+			if provider == parser.AgentCowork {
+				workspace := filepath.Join(root, "org", "workspace")
+				localID := "local_50000000-0000-4000-8000-000000000235"
+				dbtest.WriteTestFile(t, filepath.Join(workspace, localID+".json"), []byte(`{"sessionId":"`+localID+`","cliSessionId":"`+sessionID+`"}`))
+				source = filepath.Join(workspace, localID, ".claude", "projects", "project", sessionID+".jsonl")
+			}
+			body := `{"type":"user","uuid":"u1","sessionId":"` + sessionID + `","timestamp":"2026-11-04T12:00:00Z","cwd":"/work/app","gitBranch":"main","message":{"content":"hello"}}` + "\n" +
+				`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-11-04T12:00:05Z","cwd":"/work/app-fix","gitBranch":"fix/login","message":{"id":"m1","model":"claude-sonnet-4-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":3,"output_tokens":2}}}` + "\n"
+			dbtest.WriteTestFile(t, source, []byte(body))
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{provider: {root}}}
+			engine := sync.NewEngine(t.Context(), database, cfg)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			engine.Close()
+			var id string
+			require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT id FROM sessions").Scan(&id))
+			// Model an archive written by the previous release: its messages
+			// table has no location columns, and the source fingerprint is
+			// unchanged.
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				for _, column := range []string{"cwd", "git_branch"} {
+					if _, err := tx.ExecContext(t.Context(), "ALTER TABLE messages DROP COLUMN "+column); err != nil {
+						return err
+					}
+				}
+				_, err := tx.ExecContext(t.Context(), fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+				return err
+			}))
+			messageColumns := func(database *db.DB) []string {
+				rows, err := database.Reader().Query(t.Context(), "SELECT name FROM pragma_table_info('messages') WHERE name IN ('cwd', 'git_branch') ORDER BY name")
+				require.NoError(t, err)
+				defer rows.Close()
+				var names []string
+				for rows.Next() {
+					var name string
+					require.NoError(t, rows.Scan(&name))
+					names = append(names, name)
+				}
+				require.NoError(t, rows.Err())
+				return names
+			}
+			require.Empty(t, messageColumns(database))
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err := db.OpenIsolated(t.Context(), path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			assert.False(t, database.NeedsResync(), "Claude upgrade must reparse in place")
+			// The migration adds the columns without dropping the stored rows.
+			assert.Equal(t, []string{"cwd", "git_branch"}, messageColumns(database))
+			kept, err := database.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, kept, 2)
+			assert.Equal(t, "hello", kept[0].Content)
+			assert.Empty(t, kept[0].Cwd, "stored rows read empty until the reparse")
+			engine = sync.NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			assert.Equal(t, source, database.GetSessionFilePath(t.Context(), id))
+			messages, err := database.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			assert.Equal(t, [2]string{"/work/app", "main"}, [2]string{messages[0].Cwd, messages[0].GitBranch})
+			assert.Equal(t, [2]string{"/work/app-fix", "fix/login"}, [2]string{messages[1].Cwd, messages[1].GitBranch})
+			assert.Equal(t, version, database.GetSessionDataVersion(t.Context(), id))
+			var count int
+			require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT count(*) FROM sessions").Scan(&count))
+			assert.Equal(t, 1, count)
+		})
+	}
+}
+
 func TestGrokUpgradePreservesParserRelationship(t *testing.T) {
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: db.ScopedDataVersionProviders(131, 132)}))

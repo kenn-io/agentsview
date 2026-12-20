@@ -35,6 +35,7 @@ func messageInsertArgs(m Message) []any {
 		m.ClaudeMessageID, m.ClaudeRequestID,
 		m.SourceType, m.SourceSubtype, m.PromptSource, m.SourceUUID,
 		m.SourceParentUUID, m.IsSidechain, m.IsCompactBoundary,
+		m.Cwd, m.GitBranch,
 		usageOutputTokens, usageWebSearchRequests,
 	}
 }
@@ -88,7 +89,8 @@ func messageCoreColumnsEqual(a, b Message) bool {
 		a.PromptSource == b.PromptSource && a.SourceUUID == b.SourceUUID &&
 		a.SourceParentUUID == b.SourceParentUUID &&
 		a.IsSidechain == b.IsSidechain &&
-		a.IsCompactBoundary == b.IsCompactBoundary
+		a.IsCompactBoundary == b.IsCompactBoundary &&
+		a.Cwd == b.Cwd && a.GitBranch == b.GitBranch
 }
 
 func messageToolsEqual(a, b Message) bool {

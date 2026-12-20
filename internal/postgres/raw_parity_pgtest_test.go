@@ -146,7 +146,8 @@ func TestRawParityColumnCoverage(t *testing.T) {
 				usage_output_tokens, usage_web_search_requests, provider_id,
 				has_context_tokens, has_output_tokens, claude_message_id,
 				claude_request_id, source_type, source_subtype, prompt_source,
-				source_uuid, source_parent_uuid, is_sidechain, is_compact_boundary
+				source_uuid, source_parent_uuid, is_sidechain, is_compact_boundary,
+				cwd, git_branch
 			) VALUES (
 				$1, 0, 'assistant', 'hello', 'think', '2026-06-01T12:00:01Z',
 				true, true, 5, false, 'claude-opus',
@@ -154,7 +155,8 @@ func TestRawParityColumnCoverage(t *testing.T) {
 				100, 1, 'anthropic',
 				true, true, 'cmsg-1',
 				'creq-1', 'assistant', 'text', 'interactive',
-				'uuid-1', 'uuid-0', false, false
+				'uuid-1', 'uuid-0', false, false,
+				'/work/app', 'main'
 			)`, sid)
 		require.NoError(t, execErr)
 
@@ -441,7 +443,9 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			source_uuid = 'uuid-2',
 			source_parent_uuid = 'uuid-9',
 			is_sidechain = true,
-			is_compact_boundary = true
+			is_compact_boundary = true,
+			cwd = '/work/other',
+			git_branch = 'other-branch'
 		WHERE session_id = $1 AND ordinal = 0`,
 		map[string]string{
 			"role":                "messages.role",
@@ -469,6 +473,8 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			"source_parent_uuid":  "messages.source_parent_uuid",
 			"is_sidechain":        "messages.is_sidechain",
 			"is_compact_boundary": "messages.is_compact_boundary",
+			"cwd":                 "messages.cwd",
+			"git_branch":          "messages.git_branch",
 		},
 	)
 	// Verify persisted usage counters independently while output_tokens stays unchanged.

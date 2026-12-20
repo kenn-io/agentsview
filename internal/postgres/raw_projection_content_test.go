@@ -421,3 +421,14 @@ func bufferedRawJSONContentRevision(structure any) (string, error) {
 	}
 	return rawDigest("normalized-content-v1", string(encoded)), nil
 }
+
+func TestRawContentRevisionMessageLocation(t *testing.T) {
+	base := ingest.PreparedSession{Messages: []db.Message{{Role: "assistant", Content: "reply"}}}
+	plain, err := rawContentRevision(base)
+	require.NoError(t, err)
+	located := base
+	located.Messages = []db.Message{{Role: "assistant", Content: "reply", Cwd: "/work/app", GitBranch: "main"}}
+	withLocation, err := rawContentRevision(located)
+	require.NoError(t, err)
+	assert.NotEqual(t, plain, withLocation, "a recorded location is source content")
+}

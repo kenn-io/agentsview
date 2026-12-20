@@ -179,7 +179,8 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		       has_context_tokens, has_output_tokens,
 		       claude_message_id, claude_request_id, source_type,
 		       source_subtype, prompt_source, source_uuid,
-		       source_parent_uuid, is_sidechain, is_compact_boundary
+		       source_parent_uuid, is_sidechain, is_compact_boundary,
+		       cwd, git_branch
 		FROM messages WHERE session_id = ? ORDER BY ordinal`, sessionID)
 	if err != nil {
 		return [sha256.Size]byte{}, err
@@ -192,6 +193,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		var role, content, thinking, dialogue, timestamp, model, reasoningEffort, tokenUsage string
 		var claudeMessageID, claudeRequestID, sourceType, sourceSubtype string
 		var promptSource, sourceUUID, sourceParentUUID string
+		var cwd, gitBranch string
 		if err := rows.Scan(
 			&ordinal, &role, &content, &thinking, &hasDialogue, &dialogue, &timestamp,
 			&hasThinking, &hasToolUse, &contentLength, &isSystem, &model,
@@ -199,6 +201,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 			&hasContext, &hasOutput,
 			&claudeMessageID, &claudeRequestID, &sourceType, &sourceSubtype,
 			&promptSource, &sourceUUID, &sourceParentUUID, &isSidechain, &isCompact,
+			&cwd, &gitBranch,
 		); err != nil {
 			rows.Close()
 			return [sha256.Size]byte{}, err
@@ -214,7 +217,7 @@ func stagedSessionContentDigestTx(ctx context.Context,
 		for _, value := range []string{
 			role, content, thinking, dialogue, timestamp, model, reasoningEffort, tokenUsage,
 			claudeMessageID, claudeRequestID, sourceType, sourceSubtype,
-			promptSource, sourceUUID, sourceParentUUID,
+			promptSource, sourceUUID, sourceParentUUID, cwd, gitBranch,
 		} {
 			writeStagedDigestString(h, value)
 		}

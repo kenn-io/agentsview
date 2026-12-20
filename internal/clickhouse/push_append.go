@@ -96,7 +96,7 @@ func messageRowsFingerprints(messages []db.Message, images []db.ImageTextRow, cu
 	next := 0
 	for i, m := range messages {
 		record(i)
-		if err := write(messageRow(m, 0)); err != nil {
+		if err := write(messageFingerprintRow(m)); err != nil {
 			return nil, err
 		}
 		for j, tc := range m.ToolCalls {
@@ -351,4 +351,15 @@ func (s *Sync) insertCarriedSnapshots(
 		}
 	}
 	return missing, nil
+}
+
+// messageFingerprintRow is the message row an append fingerprint hashes. A
+// message without a recorded working directory or branch hashes as it did
+// before those columns existed, so sessions pushed by an earlier version keep
+// appending instead of being rewritten once after the upgrade.
+func messageFingerprintRow(m db.Message) []any {
+	if m.Cwd == "" && m.GitBranch == "" {
+		return append(messageRowBase(m), uint64(0))
+	}
+	return messageRow(m, 0)
 }

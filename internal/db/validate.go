@@ -213,6 +213,8 @@ func SanitizeMessage(m *Message) ValidationStats {
 	sanitizeStringField(&m.SourceType, &stats)
 	sanitizeStringField(&m.SourceSubtype, &stats)
 	sanitizeStringField(&m.PromptSource, &stats)
+	sanitizeStringField(&m.Cwd, &stats)
+	sanitizeStringField(&m.GitBranch, &stats)
 	sanitizeStringField(&m.SourceUUID, &stats)
 	sanitizeStringField(&m.SourceParentUUID, &stats)
 

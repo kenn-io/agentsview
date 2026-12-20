@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-20
 ---
 
 # Session Format Source Inventory
@@ -188,6 +188,21 @@ carry no header and count as typed.
   session or fork. If that entry has no `cwd`, the starting folder is unknown;
   a later entry does not fill it. `TestClaudeSubagentContinuationMetadata`
   covers continuation handling.
+
+- **Per-message folder and branch (checked 2026-12-20):** Transcripts that
+  Claude Code 2.1.336 wrote carry top-level `cwd` and `gitBranch` on `user`
+  and `assistant` entries, on `attachment` records (`queued_command`,
+  `hook_success`, and others), and on `system` `stop_hook_summary` records.
+  The producer format has no public source; that check read recorded
+  transcripts, and the corpus input `message_location.jsonl` reproduces the
+  shape with synthetic values. Each message stores the values of the record
+  that produced it in `messages.cwd` and `messages.git_branch`, so a session
+  that moves to another worktree or branch keeps each turn's own checkout. A
+  detached checkout is recorded as `HEAD` and kept verbatim, as the
+  session-level branch is. A record without the fields leaves both empty; a
+  neighbouring record does not fill them. The session row keeps its first
+  values. `TestClaudeMessageLocation` covers the full, linear, and incremental
+  paths, queued prompts, and hook records with and without the fields.
 
 - **Tool paths (rechecked 2026-11-29):** The
   [hooks reference](https://code.claude.com/docs/en/hooks#pretooluse-input)

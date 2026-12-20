@@ -1,0 +1,9 @@
+{
+  "version": 234,
+  "digest": "d20877d635b1c34bb229b22410a4f1f2325c514dfb8b2371365477c10eb68352",
+  "providers": {
+    "claude": {
+      "project/message_location.jsonl": "794e7b06b26630e3c17abfbee42fa71d77d48215254658bd4e7295d6553a6782"
+    }
+  }
+}

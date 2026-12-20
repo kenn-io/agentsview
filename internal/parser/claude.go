@@ -66,6 +66,7 @@ type dagEntry struct {
 	parentUuid string
 	entryType  string // "user" or "assistant"
 	cwd        string
+	gitBranch  string
 	lineIndex  int
 	line       string
 	timestamp  time.Time
@@ -112,6 +113,9 @@ type claudeAttachment struct {
 	sourceUUID       string
 	sourceParentUUID string
 	isSidechain      bool
+	// cwd and gitBranch are the record's own working directory and branch.
+	cwd       string
+	gitBranch string
 }
 
 // claudeParseWithExclusions parses a Claude Code JSONL session file
@@ -501,6 +505,7 @@ func claudeParseFile(
 			parentUuid: parentUuid,
 			entryType:  strings.Clone(entryType),
 			cwd:        strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str),
+			gitBranch:  strings.Clone(gjson.GetBytes(lineBytes, "gitBranch").Str),
 			lineIndex:  lineIndex,
 			line:       line,
 			timestamp:  ts,
@@ -1246,6 +1251,8 @@ func claudeParseSessionFrom(
 				uuid:       strings.Clone(gjson.Get(line, "uuid").Str),
 				parentUuid: strings.Clone(gjson.Get(line, "parentUuid").Str),
 				entryType:  strings.Clone(entryType),
+				cwd:        strings.Clone(gjson.Get(line, "cwd").Str),
+				gitBranch:  strings.Clone(gjson.Get(line, "gitBranch").Str),
 				lineIndex:  lineIndex,
 				line:       line,
 				timestamp:  ts,
@@ -1673,10 +1680,13 @@ func extractMessagesFrom(
 		ordinal   = startOrdinal
 	)
 
+	stamped, source := 0, dagEntry{}
 	for i, e := range entries {
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, time.Time{}, time.Time{}, err
 		}
+		stampClaudeEntryLocation(messages[stamped:], source)
+		stamped, source = len(messages), e
 		if !e.timestamp.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = e.timestamp
@@ -1835,6 +1845,7 @@ func extractMessagesFrom(
 		messages = append(messages, msg)
 		ordinal++
 	}
+	stampClaudeEntryLocation(messages[stamped:], source)
 
 	webSearchCounts, err := collectClaudeWebSearchCountsContext(ctx, entries)
 	if err != nil {
@@ -2258,6 +2269,8 @@ func extractQueuedCommand(ctx context.Context, line string) (claudeAttachment, b
 		images:       images,
 		promptSource: strings.Clone(gjson.Get(line, "promptSource").Str),
 		timestamp:    extractTimestamp(line),
+		cwd:          strings.Clone(gjson.Get(line, "cwd").Str),
+		gitBranch:    strings.Clone(gjson.Get(line, "gitBranch").Str),
 	}, true
 }
 
@@ -2430,10 +2443,14 @@ func queuedBefore(
 func claudeAttachmentMessage(
 	a claudeAttachment,
 ) ParsedMessage {
+	msg := queuedCommandMessage
 	if a.hook != nil {
-		return claudeHookSuccessMessage(a)
+		msg = claudeHookSuccessMessage
 	}
-	return queuedCommandMessage(a)
+	m := msg(a)
+	m.Cwd = a.cwd
+	m.GitBranch = a.gitBranch
+	return m
 }
 
 // queuedCommandMessage builds a ParsedMessage from a collected
@@ -2540,6 +2557,7 @@ func mergeClaudeAssistantRunContext(
 ) (dagEntry, error) {
 	base := run[len(run)-1]
 	base.cwd = run[0].cwd
+	base.gitBranch = run[0].gitBranch
 	var merged []gjson.Result
 	// Once a snapshot in the run has stop_reason="end_turn" the
 	// message has terminated. Any further same-message.id entries
@@ -3188,10 +3206,13 @@ func extractMessagesContext(
 		ordinal   int
 	)
 
+	stamped, source := 0, dagEntry{}
 	for i, e := range entries {
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, time.Time{}, time.Time{}, err
 		}
+		stampClaudeEntryLocation(messages[stamped:], source)
+		stamped, source = len(messages), e
 		if e.hidden {
 			continue
 		}
@@ -3353,6 +3374,7 @@ func extractMessagesContext(
 		messages = append(messages, msg)
 		ordinal++
 	}
+	stampClaudeEntryLocation(messages[stamped:], source)
 
 	webSearchCounts, err := collectClaudeWebSearchCountsContext(ctx, entries)
 	if err != nil {
@@ -3364,6 +3386,17 @@ func extractMessagesContext(
 		return nil, time.Time{}, time.Time{}, err
 	}
 	return messages, startedAt, endedAt, nil
+}
+
+// stampClaudeEntryLocation records the working directory and git branch of
+// the transcript entry that produced msgs. Claude Code writes cwd and
+// gitBranch on every user and assistant entry, so each turn keeps its own
+// checkout even when the session later moves to another branch or worktree.
+func stampClaudeEntryLocation(msgs []ParsedMessage, e dagEntry) {
+	for i := range msgs {
+		msgs[i].Cwd = e.cwd
+		msgs[i].GitBranch = e.gitBranch
+	}
 }
 
 // claudeBlankUsageMessage keeps the token usage of an assistant record
