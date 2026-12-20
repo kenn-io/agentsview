@@ -266,6 +266,12 @@ func (s *Server) humaSyncStatus(
 	}, nil
 }
 
+func (s *Server) notifyOnDemandSyncDone() {
+	if s.engine == nil && s.onDemandSyncDone != nil {
+		s.onDemandSyncDone()
+	}
+}
+
 func (s *Server) syncStatusEngine() *syncpkg.Engine {
 	if s.engine != nil {
 		return s.engine
@@ -390,6 +396,7 @@ func (s *Server) humaTriggerSync(
 					apiResponseError{Message: err.Error()})
 				return
 			}
+			s.notifyOnDemandSyncDone()
 			writeHumaJSON(hctx, http.StatusOK, stats)
 			return
 		}
@@ -400,6 +407,7 @@ func (s *Server) humaTriggerSync(
 			stream.SendJSON("error", syncErrorPayload(err))
 			return
 		}
+		s.notifyOnDemandSyncDone()
 		stream.SendJSON("done", stats)
 	}}, nil
 }
@@ -671,7 +679,11 @@ func (s *Server) runResyncRoute(
 	if err != nil {
 		return stats, err
 	}
-	return stats, s.requireArchiveRebuilt()
+	if err := s.requireArchiveRebuilt(); err != nil {
+		return stats, err
+	}
+	s.notifyOnDemandSyncDone()
+	return stats, nil
 }
 
 func (s *Server) humaSyncRemotes(
@@ -939,6 +951,9 @@ func (s *Server) runRemoteSyncRequest(
 		Failures:   failures,
 		Error:      remoteSyncTopLevelError(blocked),
 		cause:      blocked,
+	}
+	if blocked == nil && ctx.Err() == nil && (req.IncludeLocal || remoteStats.SessionsSynced > 0) {
+		s.notifyOnDemandSyncDone()
 	}
 	if errors.Is(blocked, syncpkg.ErrUnifiedRebuildAborted) {
 		response.ErrorCode = "unified_rebuild_aborted"

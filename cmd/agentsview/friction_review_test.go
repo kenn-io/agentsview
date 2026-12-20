@@ -24,7 +24,7 @@ func TestFrictionReviewerReviewsStaleSessionsAfterNotify(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	reviewer := newFrictionReviewer()
-	reviewer.start(t.Context(), engine, nil)
+	reviewer.start(t.Context(), func() *sync.Engine { return engine }, nil)
 	t.Cleanup(reviewer.stop)
 
 	reviewer.Notify()
@@ -37,4 +37,17 @@ func TestFrictionReviewerReviewsStaleSessionsAfterNotify(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, findings, 1)
 	assert.Equal(t, "workaround", findings[0].Kind)
+}
+
+func TestFrictionReviewerHandlesMissingEngine(t *testing.T) {
+	reviewer := newFrictionReviewer()
+	called := make(chan struct{})
+	reviewer.start(t.Context(), func() *sync.Engine { close(called); return nil }, nil)
+	reviewer.Notify()
+	select {
+	case <-called:
+	case <-time.After(10 * time.Second):
+		t.Error("reviewer did not wake")
+	}
+	reviewer.stop()
 }

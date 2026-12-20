@@ -144,6 +144,7 @@ type Server struct {
 	activityReportFlights *kept.Flights[activity.CandidateArtifacts]
 	engine                *sync.Engine
 	onDemandEngine        *sync.Engine
+	onDemandSyncDone      func()
 	sessions              service.SessionService
 	broadcaster           *Broadcaster
 	syncInterval          *sync.IntervalOverride
@@ -721,6 +722,18 @@ func WithProjectIdentityBackfillFailure(f func() string) Option {
 
 func WithIdleTracker(t *IdleTracker) Option {
 	return func(s *Server) { s.idle = t }
+}
+
+// WithOnDemandSyncDone signals successful manual syncs on a server without an engine.
+func WithOnDemandSyncDone(fn func()) Option {
+	return func(s *Server) { s.onDemandSyncDone = fn }
+}
+
+// OnDemandSyncEngine returns the existing manual sync engine, if any.
+func (s *Server) OnDemandSyncEngine() *sync.Engine {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.onDemandEngine
 }
 
 // WithSessionMutationNotifier registers fn to run after a route changes a

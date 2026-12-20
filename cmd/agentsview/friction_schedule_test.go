@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,7 +22,10 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
+	syncer "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 type readOnlyFrictionStore struct {
@@ -327,4 +333,47 @@ func TestHubFrictionDefaultsToUTCDates(t *testing.T) {
 	require.NotNil(t, got, "hub dates must not depend on the serve process's local zone")
 	assert.Equal(t, "UTC", got.Timezone)
 	assert.Equal(t, 1, got.SessionsScanned)
+}
+
+func TestLocalFrictionReviewNoSyncManualSync(t *testing.T) {
+	for _, tc := range []struct {
+		route     string
+		preimport bool
+	}{{"/api/v1/sync", false}, {"/api/v1/sync", true}, {"/api/v1/resync", true}} {
+		t.Run(fmt.Sprintf("%s/preimport=%t", tc.route, tc.preimport), func(t *testing.T) {
+			t.Setenv("T3CODE_HOME", t.TempDir())
+			d := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			const id = "019eb791-cf7d-75c1-8439-9ed74c122e02"
+			dbtest.WriteTestFile(t, filepath.Join(root, "project-a", id+".jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-01-01T00:00:01Z", "please fix the failing build", id).AddClaudeAssistant("2026-01-01T00:00:02Z", "I'll hardcode it for now.").String()))
+			cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir(), DBPath: d.Path(), NoSync: true, AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Friction: config.FrictionConfig{Enabled: true}}
+			if tc.preimport {
+				engine := syncer.NewEngine(t.Context(), d, syncer.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: cfg.LocalSessionMachine(), FrictionEnabled: true})
+				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{filepath.Join(root, "project-a", id+".jsonl")}))
+				engine.Close()
+			}
+			reviewer := newFrictionReviewer()
+			srv := server.New(cfg, d, nil, server.WithBaseContext(t.Context()), server.WithOnDemandSyncDone(reviewer.Notify))
+			reviewer.start(t.Context(), srv.OnDemandSyncEngine, nil)
+			t.Cleanup(func() { reviewer.stop(); require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+			httpServer := httptest.NewServer(srv.Handler())
+			t.Cleanup(httpServer.Close)
+			body := strings.NewReader(`{"include_local":true,"full":false,"hosts":[]}`)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, httpServer.URL+tc.route, body)
+			require.NoError(t, err)
+			req.Host = "127.0.0.1:0"
+			req.Header.Set("Origin", "http://127.0.0.1:0")
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := httpServer.Client().Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			response, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(response))
+			require.Eventually(t, func() bool {
+				session, err := d.GetSessionFull(t.Context(), id)
+				return err == nil && session != nil && session.FrictionRulesVersion == friction.RulesVersion
+			}, 10*time.Second, 10*time.Millisecond)
+		})
+	}
 }
