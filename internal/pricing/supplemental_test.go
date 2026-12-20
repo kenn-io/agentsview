@@ -227,6 +227,24 @@ func TestPricingGemini4Models(t *testing.T) {
 			OutputPerMTok:    money.MustParseDollars("15"),
 			CacheReadPerMTok: money.MustParseDollars("0.15"),
 		},
+		"gemini/gemini-helium": {
+			ModelPattern:     "gemini/gemini-helium",
+			InputPerMTok:     money.MustParseDollars("1.5"),
+			OutputPerMTok:    money.MustParseDollars("7.5"),
+			CacheReadPerMTok: money.MustParseDollars("0.075"),
+		},
+		"vertex_ai/gemini-helium": {
+			ModelPattern:     "vertex_ai/gemini-helium",
+			InputPerMTok:     money.MustParseDollars("1.5"),
+			OutputPerMTok:    money.MustParseDollars("7.5"),
+			CacheReadPerMTok: money.MustParseDollars("0.075"),
+		},
+		"github_copilot/gemini-helium": {
+			ModelPattern:     "github_copilot/gemini-helium",
+			InputPerMTok:     money.MustParseDollars("1.5"),
+			OutputPerMTok:    money.MustParseDollars("7.5"),
+			CacheReadPerMTok: money.MustParseDollars("0.075"),
+		},
 	}
 
 	tests := []struct {
@@ -240,7 +258,13 @@ func TestPricingGemini4Models(t *testing.T) {
 		{"gemini-4-carbon", "gemini/gemini-4-carbon", "2", "10", "0.1"},
 		{"gemini-4-hydrogen", "gemini/gemini-4-hydrogen", "1.5", "7.5", "0.075"},
 		{"gemini-4-neon", "gemini/gemini-4-neon", "3", "15", "0.15"},
+		{"gemini-argon", "gemini/gemini-4-argon", "2", "10", "0.1"},
+		{"gemini-carbon", "gemini/gemini-4-carbon", "2", "10", "0.1"},
+		{"gemini-helium", "gemini/gemini-helium", "1.5", "7.5", "0.075"},
+		{"gemini-hydrogen", "gemini/gemini-4-hydrogen", "1.5", "7.5", "0.075"},
+		{"gemini-neon", "gemini/gemini-4-neon", "3", "15", "0.15"},
 		{"vertex_ai/gemini-4-neon", "vertex_ai/gemini-4-neon", "3", "15", "0.15"},
+		{"vertex_ai/gemini-helium", "vertex_ai/gemini-helium", "1.5", "7.5", "0.075"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.model, func(t *testing.T) {
