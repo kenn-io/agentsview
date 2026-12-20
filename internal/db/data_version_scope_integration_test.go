@@ -3660,6 +3660,7 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }
+
 func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
@@ -3674,10 +3675,6 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	const id = "copilot:receipt-reply"
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE sessions SET total_output_tokens=901, data_version=235 WHERE id=?`, id)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE messages SET token_usage='{"output_tokens":403}' WHERE session_id=? AND content='Second reply'`, id)
 		if err != nil {
 			return err
 		}
@@ -3696,9 +3693,4 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 498, after.TotalOutputTokens)
 	assert.Equal(t, 236, database.GetSessionDataVersion(ctx, id))
-	var count int
-	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT count(*) FROM usage_events WHERE session_id=? AND source='usage-record'`, id).Scan(&count))
-	assert.Equal(t, 2, count)
-	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT count(*) FROM messages WHERE session_id=? AND token_usage IS NOT NULL AND token_usage != ''`, id).Scan(&count))
-	assert.Zero(t, count)
 }

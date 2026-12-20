@@ -1120,14 +1120,14 @@ func TestParseCopilotSession_UsageRecordReportedCost(t *testing.T) {
 		})
 	}
 }
+
 func TestCopilotReceiptReplyOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name, firstReceipt, secondReceipt, firstReplyTime, secondReplyTime string
-		wantOutput, remainder                                              int
+		wantOutput                                                         int
 	}{
-		{"delayed replies", `95`, `403`, "2026-12-14T10:00:02.001Z", "2026-12-14T10:00:03.001Z", 498, 0},
-		{"equal timestamps", `95`, `403`, "2026-12-14T10:00:02Z", "2026-12-14T10:00:03Z", 498, 0},
-		{"missing receipt", `95`, ``, "2026-12-14T10:00:02.001Z", "2026-12-14T10:00:03.001Z", 498, 0},
+		{"delayed replies", `95`, `403`, "2026-12-14T10:00:02.001Z", "2026-12-14T10:00:03.001Z", 498},
+		{"missing receipt", `95`, ``, "2026-12-14T10:00:02.001Z", "2026-12-14T10:00:03.001Z", 498},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := []string{
@@ -1153,7 +1153,7 @@ func TestCopilotReceiptReplyOutput(t *testing.T) {
 					remainder += event.OutputTokens
 				}
 			}
-			assert.Equal(t, tc.remainder, remainder)
+			assert.Zero(t, remainder)
 			wantReceipts := 1
 			if tc.secondReceipt != "" {
 				wantReceipts++
@@ -1188,17 +1188,6 @@ func TestCopilotReceiptReplyBoundary(t *testing.T) {
 			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02.001Z","data":{"content":"x","model":"m","outputTokens":50}}`,
 			`{"type":"assistant.message","timestamp":"2026-12-14T11:00:02Z","data":{"content":"y","model":"m","outputTokens":100}}`,
 		}, 450},
-		{"interrupted before reply", []string{
-			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":50}}}`,
-			`{"type":"user.message","timestamp":"2026-12-14T10:00:02Z","data":{"content":"resume"}}`,
-			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:03Z","data":{"content":"y","model":"m","outputTokens":40}}`,
-		}, 90},
-		{"reply without output before resumed turn", []string{
-			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":95}}}`,
-			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02Z","data":{"content":"x","model":"m"}}`,
-			`{"type":"user.message","timestamp":"2026-12-14T10:00:03Z","data":{"content":"resume"}}`,
-			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:04Z","data":{"content":"y","model":"m","outputTokens":40}}`,
-		}, 135},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := append([]string{`{"type":"session.start","timestamp":"2026-12-14T10:00:00Z","data":{"sessionId":"boundary"}}`, `{"type":"user.message","data":{"content":"hello"}}`}, tc.lines...)

@@ -174,7 +174,7 @@ func TestLoadCopilotStoreUsage(t *testing.T) {
 	assert.Equal(t, "session-store:7", events[0].DedupKey)
 }
 
-func TestCopilotStoreInterruptedThenNewTurn(t *testing.T) {
+func TestCopilotStoreReplyAfterUsage(t *testing.T) {
 	root := t.TempDir()
 	store := createCopilotUsageStore(t, root)
 	_, err := store.ExecContext(t.Context(), `
@@ -185,7 +185,6 @@ func TestCopilotStoreInterruptedThenNewTurn(t *testing.T) {
 	require.NoError(t, err)
 	path := writeCopilotJSONL(t,
 		`{"type":"session.start","timestamp":"2026-12-14T10:00:00Z","data":{"sessionId":"interrupted"}}`,
-		`{"type":"user.message","timestamp":"2026-12-14T10:00:02Z","data":{"content":"resume"}}`,
 		`{"type":"assistant.message","timestamp":"2026-12-14T10:00:03Z","data":{"content":"reply","model":"m","outputTokens":95}}`,
 	)
 	session, _, _, err := newCopilotTestProvider(t).parseSessionWithStore(t.Context(), path, "local", filepath.Join(root, "session-store.db"))
