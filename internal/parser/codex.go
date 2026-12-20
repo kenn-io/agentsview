@@ -1201,7 +1201,6 @@ func (b *codexSessionBuilder) resolveForkUsageHistory() {
 	if b.historyBase == "" || b.forkedFromID == "" || b.resolveParentTurns == nil {
 		return
 	}
-	seen := map[string]bool{b.forkedFromID: true}
 	for {
 		for _, key := range b.usageHistory.rollouts {
 			if key == b.historyBase || strings.HasSuffix(key, "_"+b.historyBase) {
@@ -1213,11 +1212,6 @@ func (b *codexSessionBuilder) resolveForkUsageHistory() {
 			b.usageRetry = "could not read Codex fork base (" + b.historyBase + ")"
 			return
 		}
-		if seen[parent] {
-			b.usageRetry = "cyclic Codex fork history"
-			return
-		}
-		seen[parent] = true
 		history, ok := b.resolveParentTurns(parent)
 		if !ok {
 			b.usageRetry = "could not read Codex fork ancestor (" + parent + ")"
