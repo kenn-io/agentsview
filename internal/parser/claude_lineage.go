@@ -42,10 +42,10 @@ import (
 // siblings, several branches at the replay boundary) fails open: no
 // trim and no relationship is emitted, leaving the status-quo
 // duplicate rather than risking a wrongly-oriented trim. A bg sibling
-// holding any uuid outside the fork's replayed leading run is skipped
-// the same way, so two forks that each add their own turns never elect
-// each other, and only a bg ancestor the fork replayed in full can be
-// elected.
+// holding any uuid outside the fork's replayed leading run, such as
+// another fork that adds its own turns, can't be shown to be an
+// ancestor: it elects by stem like an equal twin, so the larger stem
+// trims against the smaller and the shared opening is stored once.
 //
 // Newer Claude Code versions record the link themselves: a
 // derived-from record ahead of the replayed chain names the original
@@ -525,8 +525,8 @@ func claudeResolveSiblingLineage(
 	// where content gives no direction. A strict superset never wins. A
 	// bg candidate holding a uuid the fork's leading run lacks is a
 	// divergent sibling or an ancestor that outlived the fork point;
-	// content can't show the fork descends from it, so it is skipped.
-	// Equal-set twins elect direction deterministically by stem: the
+	// content gives no direction there either. Such candidates and
+	// equal-set twins elect direction deterministically by stem: the
 	// larger stem trims against the smaller, never the reverse, so
 	// the smaller twin keeps the content and no cycle can form.
 	forkStem := strings.TrimSuffix(base, ".jsonl")
@@ -563,7 +563,7 @@ func claudeResolveSiblingLineage(
 			}
 			run++
 		}
-		if c.bg && (len(set) > distinct[run] ||
+		if c.bg && (len(set) > distinct[run] && (run == len(forkSeq) || forkStem < c.stem) ||
 			run == len(forkSeq) && forkStem < c.stem) {
 			continue
 		}

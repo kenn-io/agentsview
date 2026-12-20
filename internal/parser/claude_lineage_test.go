@@ -1597,60 +1597,71 @@ func lineageBGFork(sessionID string, uuids ...string) string {
 
 func TestClaudeBackgroundForksWithoutOriginalKeepSharedPrefix(t *testing.T) {
 	t.Parallel()
-	// A bg sibling holding any uuid outside the fork's replayed leading run
-	// can't be shown to be its ancestor. Each fork keeps every row and names
-	// no parent.
+	// A bg sibling holding uuids outside the fork's replayed leading run can't
+	// be shown to be its ancestor, so content gives no direction. The smaller
+	// stem keeps the full transcript and the larger stem trims against it, so
+	// the shared opening is stored once and its usage counted once.
+	type want struct {
+		uuids    []string
+		parent   string
+		messages int
+	}
 	tests := []struct {
-		name  string
-		files map[string][]string
+		name   string
+		files  map[string]want
+		tokens int
 	}{
 		{
 			// Issue #4145: each fork adds its own turns to the shared opening.
 			name: "two forks",
-			files: map[string][]string{
-				"fork-2222": {"u1", "a1", "u-a", "a-a"},
-				"fork-3333": {"u1", "a1", "u-b", "a-b"},
+			files: map[string]want{
+				"fork-2222": {uuids: []string{"u1", "a1", "u-a", "a-a"}, messages: 4},
+				"fork-3333": {uuids: []string{"u1", "a1", "u-b", "a-b"}, parent: "fork-2222", messages: 2},
 			},
+			tokens: 15,
 		},
 		{
 			// A uuid-bearing system record sits at a different position in each.
 			name: "system record at different positions",
-			files: map[string][]string{
-				"fork-2222": {"u1", "a1", "u2", "sys1", "a-x"},
-				"fork-3333": {"u1", "a1", "sys1", "u2", "a-z"},
+			files: map[string]want{
+				"fork-2222": {uuids: []string{"u1", "a1", "u2", "sys1", "a-x"}, messages: 4},
+				"fork-3333": {uuids: []string{"u1", "a1", "sys1", "u2", "a-z"}, parent: "fork-2222", messages: 1},
 			},
+			tokens: 15,
 		},
 		{
 			// The ancestor kept going after the fork point, so the fork never
-			// replayed its last turn.
+			// replayed its last turn. The larger stem still links to it.
 			name: "ancestor with unreplayed tail",
-			files: map[string][]string{
-				"anc-1111":  {"u1", "a1", "u2", "a-c"},
-				"fork-2222": {"u1", "a1", "u2", "a-x"},
+			files: map[string]want{
+				"anc-1111":  {uuids: []string{"u1", "a1", "u2", "a-c"}, messages: 4},
+				"fork-2222": {uuids: []string{"u1", "a1", "u2", "a-x"}, parent: "anc-1111", messages: 1},
 			},
+			tokens: 15,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			files := make(map[string]string, len(tt.files))
-			for id, uuids := range tt.files {
-				files[id+".jsonl"] = lineageBGFork(id, uuids...)
+			for id, w := range tt.files {
+				files[id+".jsonl"] = lineageBGFork(id, w.uuids...)
 			}
 			dir := writeLineageDir(t, files)
-			for id, uuids := range tt.files {
+			var tokens int
+			for id, w := range tt.files {
 				res := parseLineageFork(t, dir, id+".jsonl")
-				var chain int
-				for _, uuid := range uuids {
-					if !strings.HasPrefix(uuid, "sys") {
-						chain++
-					}
+				assert.Len(t, res.Messages, w.messages, id)
+				assert.Equal(t, w.parent, res.Session.ParentSessionID, id)
+				if w.parent == "" {
+					assert.Equal(t, RelNone, res.Session.RelationshipType, id)
+					assert.Equal(t, "first question", res.Messages[0].Content, id)
+				} else {
+					assert.Equal(t, RelContinuation, res.Session.RelationshipType, id)
 				}
-				assert.Len(t, res.Messages, chain, id)
-				assert.Equal(t, "first question", res.Messages[0].Content, id)
-				assert.Empty(t, res.Session.ParentSessionID, id)
-				assert.Equal(t, RelNone, res.Session.RelationshipType, id)
+				tokens += res.Session.TotalOutputTokens
 			}
+			assert.Equal(t, tt.tokens, tokens, "shared usage counted once")
 		})
 	}
 }

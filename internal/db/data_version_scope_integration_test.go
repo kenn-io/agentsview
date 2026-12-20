@@ -3714,24 +3714,19 @@ func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
 	}
 	require.Equal(t, 4, messageCount(database, forkA))
 
-	// Model the archive the previous parser wrote: each fork names the other
-	// as its parent and lost the shared opening.
-	other := map[string]string{forkA: forkB, forkB: forkA}
+	// Model the archive the previous parser wrote: forkA named forkB as its
+	// parent and lost the shared opening.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		for id, parent := range other {
-			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET parent_session_id=?, relationship_type='continuation' WHERE id=?", parent, id); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE session_id=? AND ordinal<=?", id, 1); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET parent_session_id=?, relationship_type='continuation' WHERE id=?", forkB, forkA); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE session_id=? AND ordinal<=?", forkA, 1); err != nil {
+			return err
 		}
 		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
 		return err
 	}))
-	for id := range other {
-		require.Equal(t, 2, messageCount(database, id), "damaged archive holds only the fork's own turns")
-	}
+	require.Equal(t, 2, messageCount(database, forkA), "damaged archive holds only the fork's own turns")
 	forkSource := database.GetSessionFilePath(ctx, forkA)
 	path := database.Path()
 	require.NoError(t, database.Close())
@@ -3745,12 +3740,11 @@ func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
 	// eligible. The plain session has no marker and is not reparsed.
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
 
-	for id := range other {
-		var first string
-		require.NoError(t, database.Reader().QueryRow(ctx,
-			"SELECT content FROM messages WHERE session_id=? ORDER BY ordinal LIMIT 1", id).Scan(&first))
-		assert.Equal(t, "first question", first, id)
-	}
+	// The smaller ID keeps the full transcript; the other trims against it.
+	var first string
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		"SELECT content FROM messages WHERE session_id=? ORDER BY ordinal LIMIT 1", forkA).Scan(&first))
+	assert.Equal(t, "first question", first)
 	assert.Equal(t, forkSource, database.GetSessionFilePath(ctx, forkA))
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, plainID), "promotion stamps the unaffected session")
 }
