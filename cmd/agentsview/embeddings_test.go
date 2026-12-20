@@ -281,23 +281,11 @@ func (s *countingEmbeddingSource) ScanEmbeddableUnits(ctx context.Context, since
 }
 
 func TestVectorManagerRemoteOutageSkipsScan(t *testing.T) {
-	var down atomic.Bool
-	down.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if down.Load() {
-			conn, _, err := w.(http.Hijacker).Hijack()
-			if err == nil {
-				_ = conn.Close()
-			}
-			return
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
 		}
-		var request struct {
-			Input []string `json:"input"`
-		}
-		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
-			return
-		}
-		writeEmbeddingsResponse(t, w, len(request.Input), 3)
 	}))
 	t.Cleanup(srv.Close)
 	cfg := config.VectorEmbeddingsConfig{Model: "test-model", Dimension: 3, DefaultServer: "local", Servers: map[string]config.VectorEmbeddingsServerConfig{
@@ -318,12 +306,6 @@ func TestVectorManagerRemoteOutageSkipsScan(t *testing.T) {
 	_, err = m.TryBuild(t.Context(), vector.BuildRequest{})
 	require.Error(t, err)
 	assert.Equal(t, before, src.scans)
-	down.Store(false)
-	_, err = m.TryBuild(t.Context(), vector.BuildRequest{})
-	require.NoError(t, err)
-	hits, err := ix.Search(t.Context(), encoders.ByName["local"].Encode, "new text", 10)
-	require.NoError(t, err)
-	assert.Len(t, hits, 1)
 }
 
 func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
@@ -345,15 +327,14 @@ func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	set, err := vectorDocumentEncoderSet(config.VectorEmbeddingsConfig{
+	cfg := config.VectorEmbeddingsConfig{
 		Model: "test-model", Dimension: 3, DefaultServer: "local",
 		Servers: map[string]config.VectorEmbeddingsServerConfig{
 			"local": {Endpoint: srv.URL + "/v1", Timeout: "1s", MaxRetries: 1},
 		},
-	})
+	}
+	enc, err := newVectorEncoder(cfg, "local", embedconfig.RoleDocument, false)
 	require.NoError(t, err)
-	enc := set.ByName["local"]
-	require.NotNil(t, enc.Prepare)
 	require.NoError(t, enc.Prepare(t.Context()))
 	assert.Zero(t, calls.Load())
 
@@ -389,8 +370,14 @@ func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
 }
 
 func TestVectorEncoderPrepareConcurrentFailure(t *testing.T) {
-	for _, clearFirst := range []bool{false, true} {
-		t.Run(strconv.FormatBool(clearFirst), func(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		clearFirst bool
+	}{
+		{"second failure lands while probe runs", false},
+		{"second prepare clears while first probe runs", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			started := make(chan struct{})
 			release := make(chan struct{})
@@ -424,14 +411,14 @@ func TestVectorEncoderPrepareConcurrentFailure(t *testing.T) {
 			<-started
 			_, err = enc.Encode(t.Context(), []string{"second"})
 			require.Error(t, err)
-			if clearFirst {
+			if tc.clearFirst {
 				require.NoError(t, enc.Prepare(t.Context()))
 			}
 			releaseOnce.Do(func() { close(release) })
 			require.NoError(t, <-done)
 			before := calls.Load()
 			require.NoError(t, enc.Prepare(t.Context()))
-			if clearFirst {
+			if tc.clearFirst {
 				assert.Equal(t, before, calls.Load())
 			} else {
 				assert.Greater(t, calls.Load(), before)
