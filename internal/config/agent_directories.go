@@ -195,7 +195,7 @@ func convertAgentTableMap(raw map[string]any) (bool, error) {
 
 func (c *Config) migrateAgentTables() error {
 	return c.withConfigLock(func() error {
-		data, err := os.ReadFile(c.configPath())
+		data, err := readSharedFile(c.configPath())
 		if os.IsNotExist(err) {
 			return nil
 		}

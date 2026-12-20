@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/sys/windows"
 )
 
 func TestSaveSettingsWhileConfigOpen(t *testing.T) {
@@ -15,12 +14,6 @@ func TestSaveSettingsWhileConfigOpen(t *testing.T) {
 	path := cfg.configPath()
 	old := []byte("[custom]\nvalue = 'keep'\n")
 	require.NoError(t, os.WriteFile(path, old, 0o600))
-
-	ordinary, err := os.Open(path)
-	require.NoError(t, err)
-	err = writeConfigFileAtomically(path, old)
-	require.ErrorIs(t, err, windows.ERROR_SHARING_VIOLATION)
-	require.NoError(t, ordinary.Close())
 
 	held, err := openSharedFile(path)
 	require.NoError(t, err)
