@@ -875,11 +875,9 @@ func (b *copilotSessionBuilder) coverReplyAfterReceipt(requests []copilotRequest
 		if !parseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
 			continue
 		}
-		if request.messagesBefore < len(b.messages) {
-			message := b.messages[request.messagesBefore]
-			if message.Role == RoleAssistant && message.HasOutputTokens && !message.Timestamp.IsZero() {
-				b.markUsageCoveredAt(message.Timestamp)
-			}
+		replies := b.messages[min(request.messagesBefore, len(b.messages)):]
+		if i := slices.IndexFunc(replies, func(m ParsedMessage) bool { return m.Role == RoleUser || m.HasOutputTokens }); i >= 0 && replies[i].Role == RoleAssistant {
+			b.markUsageCoveredAt(replies[i].Timestamp)
 		}
 		return
 	}
