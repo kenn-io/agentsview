@@ -2151,16 +2151,13 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 
 func (c *Config) loadConfigFile(migrated bool) error {
 	path := c.configPath()
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	data, err := readSharedFile(path)
+	if os.IsNotExist(err) {
 		if migrated {
 			return nil
 		}
 		return c.loadLegacyJSONReadOnly()
-	} else if err != nil {
-		return fmt.Errorf("checking config: %w", err)
 	}
-
-	data, err := readSharedFile(path)
 	if err != nil {
 		return fmt.Errorf("reading config: %w", err)
 	}
