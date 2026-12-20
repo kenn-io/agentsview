@@ -1204,6 +1204,35 @@ describe("UsagePage refresh behavior", () => {
     sessions.filters.hideUnknownProject = false;
   });
 
+  it("clears URL project exclusions when the header project changes", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const requests = vi
+      .spyOn(UsageService, "getApiV1UsageSummary")
+      .mockResolvedValue(usageSummaryWithUnsupported());
+    vi.spyOn(UsageService, "getApiV1UsageTopSessions").mockResolvedValue([]);
+    vi.spyOn(UsageService, "getApiV1UsageComparison").mockResolvedValue({
+      priorFrom: "2026-06-01",
+      priorTo: "2026-06-30",
+      priorTotalCost: testMoney(0),
+      deltaPct: 0,
+    });
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    const saved = sessions.filters;
+    sessions.filters = { ...saved, project: "" };
+    router.route = "usage";
+    router.params = { exclude_project: "alpha" };
+    try {
+      component = mount(UsagePage, { target: document.body });
+      await vi.waitFor(() => expect(requests.mock.lastCall?.[0]?.exclude_project).toBe("alpha"));
+      sessions.filters.project = "alpha";
+      await vi.waitFor(() => expect(requests.mock.lastCall?.[0]?.project).toBe("alpha"));
+      expect(requests.mock.lastCall?.[0]?.exclude_project).toBeUndefined();
+    } finally {
+      usage.cancelInFlightReads();
+      sessions.filters = saved;
+    }
+  });
+
   it("keeps billing-only agents available after filtering and deselects them", async () => {
     vi.stubGlobal(
       "ResizeObserver",
