@@ -315,18 +315,6 @@ func (s *Server) syncEngineForRequest(ctx context.Context) (*syncpkg.Engine, err
 	return s.syncEngineForLocal(ctx, local), nil
 }
 
-type onDemandSyncEmitter struct {
-	primary syncpkg.Emitter
-	notify  func()
-}
-
-func (e onDemandSyncEmitter) Emit(scope string) {
-	if e.primary != nil {
-		e.primary.Emit(scope)
-	}
-	e.notify()
-}
-
 func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.Engine {
 	if s.engine != nil {
 		return s.engine
@@ -342,7 +330,7 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 		emitter = s.broadcaster
 	}
 	if s.onDemandSyncDone != nil {
-		emitter = onDemandSyncEmitter{primary: emitter, notify: s.onDemandSyncDone}
+		emitter = syncpkg.NotifyTeeEmitter{Primary: emitter, Notify: s.onDemandSyncDone}
 	}
 	// Initialization belongs to the cached engine, not its first request.
 	initCtx := s.baseCtx
