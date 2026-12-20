@@ -2230,6 +2230,7 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Usage and cost:** Per-call store rows take precedence over
   `session.usage_record` receipts and replace all shutdown token rollups.
+  A receipt precedes its reply, which is included in its recorded output.
   Shutdown token rows before the first usable receipt are summed, just as in
   sessions without receipts. Shutdowns written after that receipt are
   cumulative snapshots of what receipts already record, so their token rows

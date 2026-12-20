@@ -40,9 +40,10 @@ var copilotUsageBasedPricingStartedAt = time.Date(
 
 type copilotRequest struct {
 	ParsedUsageEvent
-	agentID      string
-	nanoAIU      int64
-	unattributed bool
+	messagesBefore int
+	agentID        string
+	nanoAIU        int64
+	unattributed   bool
 }
 
 type copilotSessionBuilder struct {
@@ -128,7 +129,8 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 			event.OccurredAt = timeString(ts, b.startedAt)
 			b.usageRecords = append(b.usageRecords, copilotRequest{
 				ParsedUsageEvent: event, agentID: agentID,
-				nanoAIU: data.Get("usage.copilotUsage.totalNanoAiu").Int(),
+				messagesBefore: len(b.messages),
+				nanoAIU:        data.Get("usage.copilotUsage.totalNanoAiu").Int(),
 			})
 			b.receiptAfterReportedCost = true
 		}
@@ -588,6 +590,7 @@ func loadCopilotStoreUsage(ctx context.Context,
 		}
 		events = append(events, copilotRequest{
 			agentID: agentID, nanoAIU: nanoAIU,
+			messagesBefore:           -1,
 			unattributed:             ownerColumn == copilotUnownedStoreColumns,
 			Source:                   "session-store",
 			Model:                    normalizeCopilotModel(model),
@@ -813,6 +816,9 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 		owner.nanoAIU += request.nanoAIU
 		b.markUsageCoveredAt(parseTimestamp(request.OccurredAt))
 	}
+	if len(b.children) == 0 {
+		b.coverReplyAfterReceipt(requests)
+	}
 	for _, event := range b.uncoveredShutdownUsage {
 		b.markUsageCoveredAt(parseTimestamp(event.OccurredAt))
 		b.usageEvents = append(b.usageEvents, event)
@@ -859,6 +865,30 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 	b.shutdownCoveredMessages = 0
 	if len(b.children) == 0 {
 		b.retainStoreOutputRemainder(&b.usageCoveredAt, false)
+	}
+}
+
+func (b *copilotSessionBuilder) coverReplyAfterReceipt(requests []copilotRequest) {
+	if b.usageCoveredAt.IsZero() {
+		return
+	}
+	for i := len(requests) - 1; i >= 0; i-- {
+		request := requests[i]
+		if !parseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
+			continue
+		}
+		// A receipt precedes its own reply, so that reply is the receipt's.
+		for j, message := range b.messages {
+			if message.Role != RoleAssistant || !message.HasOutputTokens || message.Timestamp.IsZero() {
+				continue
+			}
+			if request.messagesBefore >= 0 && j < request.messagesBefore || request.messagesBefore < 0 && message.Timestamp.Before(b.usageCoveredAt) {
+				continue
+			}
+			b.markUsageCoveredAt(message.Timestamp)
+			return
+		}
+		return
 	}
 }
 
