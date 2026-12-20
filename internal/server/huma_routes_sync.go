@@ -315,6 +315,18 @@ func (s *Server) syncEngineForRequest(ctx context.Context) (*syncpkg.Engine, err
 	return s.syncEngineForLocal(ctx, local), nil
 }
 
+type onDemandSyncEmitter struct {
+	primary syncpkg.Emitter
+	notify  func()
+}
+
+func (e onDemandSyncEmitter) Emit(scope string) {
+	if e.primary != nil {
+		e.primary.Emit(scope)
+	}
+	e.notify()
+}
+
 func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.Engine {
 	if s.engine != nil {
 		return s.engine
@@ -328,6 +340,9 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 	var emitter syncpkg.Emitter
 	if s.broadcaster != nil {
 		emitter = s.broadcaster
+	}
+	if s.onDemandSyncDone != nil {
+		emitter = onDemandSyncEmitter{primary: emitter, notify: s.onDemandSyncDone}
 	}
 	// Initialization belongs to the cached engine, not its first request.
 	initCtx := s.baseCtx
@@ -392,6 +407,9 @@ func (s *Server) humaTriggerSync(
 		if !ok {
 			stats, err := s.runSyncWhenReady(ctx, engine, *in, nil)
 			if err != nil {
+				if stats.ChangedArchive() {
+					s.notifyOnDemandSyncDone()
+				}
 				writeHumaJSON(hctx, http.StatusInternalServerError,
 					apiResponseError{Message: err.Error()})
 				return
@@ -404,6 +422,9 @@ func (s *Server) humaTriggerSync(
 			stream.SendJSON("progress", p)
 		})
 		if err != nil {
+			if stats.ChangedArchive() {
+				s.notifyOnDemandSyncDone()
+			}
 			stream.SendJSON("error", syncErrorPayload(err))
 			return
 		}
@@ -677,9 +698,15 @@ func (s *Server) runResyncRoute(
 ) (syncpkg.SyncStats, error) {
 	stats, err := s.runResyncWithFallback(ctx, engine, progress)
 	if err != nil {
+		if stats.ChangedArchive() {
+			s.notifyOnDemandSyncDone()
+		}
 		return stats, err
 	}
 	if err := s.requireArchiveRebuilt(); err != nil {
+		if stats.ChangedArchive() {
+			s.notifyOnDemandSyncDone()
+		}
 		return stats, err
 	}
 	s.notifyOnDemandSyncDone()
@@ -952,7 +979,7 @@ func (s *Server) runRemoteSyncRequest(
 		Error:      remoteSyncTopLevelError(blocked),
 		cause:      blocked,
 	}
-	if blocked == nil && ctx.Err() == nil && (req.IncludeLocal || remoteStats.SessionsSynced > 0) {
+	if (blocked == nil && ctx.Err() == nil) || remoteStats.SessionsSynced > 0 || (localStats != nil && localStats.ChangedArchive()) {
 		s.notifyOnDemandSyncDone()
 	}
 	if errors.Is(blocked, syncpkg.ErrUnifiedRebuildAborted) {
@@ -1403,5 +1430,6 @@ func (s *Server) humaSyncSession(
 		}
 		return nil, apiError(http.StatusInternalServerError, err.Error())
 	}
+	s.notifyOnDemandSyncDone()
 	return &jsonOutput[*service.SessionDetail]{Body: detail}, nil
 }

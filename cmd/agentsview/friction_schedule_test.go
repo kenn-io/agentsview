@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -337,16 +338,20 @@ func TestHubFrictionDefaultsToUTCDates(t *testing.T) {
 
 func TestLocalFrictionReviewNoSyncManualSync(t *testing.T) {
 	for _, tc := range []struct {
-		route     string
-		preimport bool
-	}{{"/api/v1/sync", false}, {"/api/v1/sync", true}, {"/api/v1/resync", true}} {
-		t.Run(fmt.Sprintf("%s/preimport=%t", tc.route, tc.preimport), func(t *testing.T) {
+		route            string
+		preimport        bool
+		brokenAttachment bool
+	}{{"/api/v1/sync", false, false}, {"/api/v1/sync", true, false}, {"/api/v1/resync", true, false}, {"/api/v1/sync", false, true}} {
+		t.Run(fmt.Sprintf("%s/preimport=%t/broken=%t", tc.route, tc.preimport, tc.brokenAttachment), func(t *testing.T) {
 			t.Setenv("T3CODE_HOME", t.TempDir())
 			d := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			const id = "019eb791-cf7d-75c1-8439-9ed74c122e02"
 			dbtest.WriteTestFile(t, filepath.Join(root, "project-a", id+".jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-01-01T00:00:01Z", "please fix the failing build", id).AddClaudeAssistant("2026-01-01T00:00:02Z", "I'll hardcode it for now.").String()))
 			cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir(), DBPath: d.Path(), NoSync: true, AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Friction: config.FrictionConfig{Enabled: true}}
+			if tc.brokenAttachment {
+				cfg.ArchiveSources = []config.ArchiveSource{{Name: "missing", Directory: filepath.Join(cfg.DataDir, "missing")}}
+			}
 			if tc.preimport {
 				engine := syncer.NewEngine(t.Context(), d, syncer.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: cfg.LocalSessionMachine(), FrictionEnabled: true})
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{filepath.Join(root, "project-a", id+".jsonl")}))
@@ -369,11 +374,39 @@ func TestLocalFrictionReviewNoSyncManualSync(t *testing.T) {
 			defer resp.Body.Close()
 			response, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
-			require.Equal(t, http.StatusOK, resp.StatusCode, string(response))
+			if tc.brokenAttachment {
+				require.Contains(t, string(response), "error")
+			} else {
+				require.Equal(t, http.StatusOK, resp.StatusCode, string(response))
+			}
 			require.Eventually(t, func() bool {
 				session, err := d.GetSessionFull(t.Context(), id)
 				return err == nil && session != nil && session.FrictionRulesVersion == friction.RulesVersion
 			}, 10*time.Second, 10*time.Millisecond)
 		})
 	}
+}
+
+func TestLocalFrictionReviewNoSyncServe(t *testing.T) {
+	isolateServeTestHome(t)
+	cfg := testConfigWithClaudeFixture(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
+	cfg.Host = "127.0.0.1"
+	cfg.NoSync = true
+	cfg.Friction = config.FrictionConfig{Enabled: true, Timezone: "UTC", BackfillDays: 1}
+	base := startRestartServe(t, cfg, serveOptions{})
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	resp, err := restartRequest(t, 10*time.Second, http.MethodPost, base+"/api/v1/sync", "", "")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Eventually(t, func() bool {
+		var count int
+		err := conn.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions WHERE friction_rules_version = ?", friction.RulesVersion).Scan(&count)
+		return err == nil && count == 3
+	}, 10*time.Second, 20*time.Millisecond)
 }

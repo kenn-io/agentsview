@@ -841,6 +841,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	if frictionReviews != nil && engine == nil {
 		frictionReviews.start(ctx, srv.OnDemandSyncEngine, idleTracker)
+		// Server shutdown closes the engine's signal scheduler; an active
+		// friction drain uses the database, which remains open until stop.
 		defer frictionReviews.stop()
 	}
 
