@@ -444,13 +444,13 @@ func TestLocalFrictionReviewNoSyncCanceledAttachment(t *testing.T) {
 	select {
 	case <-entered:
 	case <-time.After(10 * time.Second):
-		t.Fatal("attachment did not start")
+		require.FailNow(t, "attachment did not start")
 	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("request did not cancel")
+		require.FailNow(t, "request did not cancel")
 	}
 	releaseOnce()
 	_, err = manager.Drain(t.Context(), nil)
