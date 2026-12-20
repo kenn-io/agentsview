@@ -455,31 +455,3 @@ func TestLocalFrictionReviewNoSyncArtifactExchange(t *testing.T) {
 		return err == nil && version == friction.RulesVersion
 	}, 10*time.Second, 20*time.Millisecond)
 }
-
-func TestLocalFrictionReviewArchiveOnlyExchange(t *testing.T) {
-	isolateServeTestHome(t)
-	cfg := testConfigWithClaudeFixture(t)
-	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
-	cfg.Host = "127.0.0.1"
-	cfg.AuthToken = "test-token"
-	cfg.Friction = config.FrictionConfig{Enabled: true, Timezone: "UTC", BackfillDays: 1}
-	database, err := db.Open(t.Context(), cfg.DBPath)
-	require.NoError(t, err)
-	dbtest.SeedSession(t, database, "one", "project")
-	dbtest.SeedMessages(t, database, dbtest.UserMsg("one", 0, "please fix the build"))
-	require.NoError(t, database.EnableArchiveOnly(t.Context()))
-	require.NoError(t, database.Close())
-	base := startRestartServe(t, cfg, serveOptions{})
-	resp, err := restartRequest(t, 10*time.Second, http.MethodPost, base+"/api/v1/artifacts/exchange", fmt.Sprintf(`{"target":%q}`, t.TempDir()), cfg.AuthToken)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
-	conn, err := sql.Open("sqlite3", cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	var version string
-	require.NoError(t, conn.QueryRowContext(t.Context(), "SELECT friction_rules_version FROM sessions WHERE id = ?", "one").Scan(&version))
-	assert.Empty(t, version)
-}
