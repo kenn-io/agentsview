@@ -585,7 +585,8 @@ func vectorSpace(c config.VectorEmbeddingsConfig, gen kitvec.Generation) embedmo
 
 type vectorEncoder struct {
 	Encode kitvec.EncodeFunc
-	// Prepare checks whether the encoder can run; see vector.ManagedEncoder.Prepare.
+	// Prepare, when set, fails before a build scans its source if the
+	// encoder cannot run; see vector.ManagedEncoder.Prepare.
 	Prepare  func(context.Context) error
 	Endpoint func(context.Context) (string, error)
 }
