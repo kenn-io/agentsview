@@ -11,7 +11,7 @@ import (
 )
 
 // Increment when the stored ToolAnalyticsRow shape or meaning changes.
-const toolsPartsVersion = 3
+const toolsPartsVersion = 2
 
 var (
 	toolsPartsReadObserver             func([]string)

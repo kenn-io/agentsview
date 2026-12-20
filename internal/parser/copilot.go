@@ -16,6 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // Copilot JSONL event types.
@@ -48,6 +49,7 @@ type copilotRequest struct {
 }
 
 type copilotSessionBuilder struct {
+	pendingSkills            []SkillInvocation
 	children                 map[string]*copilotSessionBuilder
 	skillCompleteEvents      map[string]string
 	launchCallID             string
@@ -119,7 +121,7 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 	case copilotEventToolComplete:
 		b.handleToolComplete(gjson.Get(line, "id").Str, data, ts)
 	case copilotEventSkillInvoked, copilotEventSkillInvokedRef:
-		b.handleSkillInvoked(gjson.Get(line, "id").Str, gjson.Get(line, "parentId").Str, data, ts)
+		b.handleSkillInvoked(gjson.Get(line, "parentId").Str, data, ts)
 	case copilotEventAssistantReason:
 		b.handleAssistantReasoning()
 	case copilotEventModelChange:
@@ -178,12 +180,14 @@ func (b *copilotSessionBuilder) handleUserMessage(
 	}
 
 	b.messages = append(b.messages, ParsedMessage{
+		DirectSkills:  b.pendingSkills,
 		Ordinal:       b.ordinal,
 		Role:          RoleUser,
 		Content:       content,
 		Timestamp:     ts,
 		ContentLength: len(content),
 	})
+	b.pendingSkills = nil
 	b.ordinal++
 }
 
@@ -261,6 +265,7 @@ func (b *copilotSessionBuilder) handleAssistantMessage(
 	}
 
 	b.messages = append(b.messages, ParsedMessage{
+		DirectSkills:    b.pendingSkills,
 		Ordinal:         b.ordinal,
 		Role:            RoleAssistant,
 		Content:         displayContent,
@@ -273,6 +278,7 @@ func (b *copilotSessionBuilder) handleAssistantMessage(
 		OutputTokens:    outputTokens,
 		HasOutputTokens: hasOutputTokens,
 	})
+	b.pendingSkills = nil
 	b.ordinal++
 }
 
@@ -325,7 +331,7 @@ func (b *copilotSessionBuilder) handleToolComplete(
 }
 
 func (b *copilotSessionBuilder) handleSkillInvoked(
-	eventID, parentID string, data gjson.Result, ts time.Time,
+	parentID string, data gjson.Result, ts time.Time,
 ) {
 	name := strings.Clone(strings.TrimSpace(data.Get("name").Str))
 	if name == "" {
@@ -347,23 +353,8 @@ func (b *copilotSessionBuilder) handleSkillInvoked(
 		return
 	}
 
-	clonedID := strings.Clone(eventID)
-	b.messages = append(b.messages, ParsedMessage{
-		Ordinal:       b.ordinal,
-		Role:          RoleUser,
-		Timestamp:     ts,
-		IsSystem:      true,
-		SourceType:    "system",
-		SourceSubtype: SourceSubtypeSkillEvent,
-		SourceUUID:    clonedID,
-		ToolCalls: []ParsedToolCall{{
-			ToolUseID: clonedID,
-			ToolName:  "skill",
-			Category:  SourceSubtypeSkillEvent,
-			SkillName: name,
-		}},
-	})
-	b.ordinal++
+	// Slash commands precede the prompt (or the reply for a bare command).
+	b.pendingSkills = append(b.pendingSkills, SkillInvocation{SkillName: name, Timestamp: timeutil.Format(ts)})
 }
 
 func (b *copilotSessionBuilder) findToolCall(toolCallID string) *ParsedToolCall {
@@ -797,9 +788,7 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 		return nil, nil
 	}
 	maps.DeleteFunc(b.children, func(_ string, child *copilotSessionBuilder) bool {
-		return !slices.ContainsFunc(child.messages, func(m ParsedMessage) bool {
-			return m.SourceSubtype != SourceSubtypeSkillEvent
-		})
+		return len(child.messages) == 0
 	})
 	rawSessionID := b.sessionID
 	if rawSessionID == "" {
@@ -930,9 +919,14 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 }
 
 func (b *copilotSessionBuilder) result(sessionID, machine string, file FileInfo, useUsageTotals bool) ParseResult {
+	// A log can end between the invocation and the next message. Keep
+	// its event time and reattach it on the next parse as the log grows.
+	if n := len(b.messages); n > 0 && len(b.pendingSkills) > 0 {
+		b.messages[n-1].DirectSkills = append(b.messages[n-1].DirectSkills, b.pendingSkills...)
+	}
 	userCount := 0
 	for _, m := range b.messages {
-		if m.Role == RoleUser && !m.IsSystem && m.Content != "" {
+		if m.Role == RoleUser && m.Content != "" {
 			userCount++
 		}
 	}

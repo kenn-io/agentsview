@@ -27,7 +27,7 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 	})
 	require.NoError(t, local.ReplaceSessionMessages(t.Context(), sessionID, []db.Message{
 		{
-			SessionID: sessionID, Ordinal: 0, Role: "user", Content: "Read both files",
+			SessionID: sessionID, Ordinal: 0, Role: "user", Content: "Read both files", DirectSkills: db.SkillInvocations{{SkillName: "review"}, {SkillName: "review"}},
 			ContentLength: len("Read both files"), Timestamp: "2026-04-26T10:00:00Z",
 		},
 		{
@@ -35,7 +35,7 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 			ContentLength: len("tool calls"), Timestamp: "2026-04-26T10:00:01Z", HasToolUse: true,
 			ToolCalls: []db.ToolCall{
 				{ToolName: "Read", Category: "Read", ToolUseID: "read-1", InputJSON: `{"file_path":"a.go"}`},
-				{ToolName: "Read", Category: "Read", ToolUseID: "read-2", InputJSON: `{"file_path":"b.go"}`},
+				{ToolName: "Read", Category: "Read", ToolUseID: "read-2", SkillName: "test", InputJSON: `{"file_path":"b.go"}`},
 				{ToolName: "Grep", Category: "Grep", ToolUseID: "grep-1", InputJSON: `{"pattern":"main"}`},
 			},
 		},
@@ -64,4 +64,16 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 	want, err := local.GetAnalyticsTools(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+	skills, err := store.GetAnalyticsSkills(t.Context(), filter, "day")
+	require.NoError(t, err)
+	assert.Equal(t, 3, skills.TotalSkillCalls)
+	assert.Equal(t, 2, skills.DistinctSkills)
+	timing, err := store.GetSessionTiming(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	require.Len(t, timing.PromptSkills, 1)
+	require.Len(t, timing.PromptSkills[0].Skills, 3)
+	assert.Equal(t, "review", timing.PromptSkills[0].Skills[0].SkillName)
+	require.NotNil(t, timing.PromptSkills[0].Skills[2].ToolCall)
+	assert.Equal(t, 1, timing.PromptSkills[0].Skills[2].ToolCall.CallIndex)
 }

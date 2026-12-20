@@ -15,6 +15,7 @@ import (
 // All durations are in milliseconds. *int64 fields are null when the
 // underlying execution interval is unknown or incomplete.
 type SessionTiming struct {
+	PromptSkills    []PromptSkills  `json:"prompt_skills,omitempty"`
 	SessionID       string          `json:"session_id"`
 	TotalDurationMs int64           `json:"total_duration_ms"`
 	ToolDurationMs  int64           `json:"tool_duration_ms"`
@@ -60,6 +61,7 @@ type CallTiming struct {
 // query. Both SQLite and PG mirrors scan into this shape and pass slices
 // to AssembleTiming.
 type TurnRow struct {
+	DirectSkills     SkillInvocations
 	MessageID        int64
 	Ordinal          int64
 	Timestamp        string
@@ -126,7 +128,7 @@ func (db *DB) queryTurnRows(
 		    ELSE m2.delta_ms
 		  END AS turn_duration_ms,
 		  m2.role, m2.is_system, m2.is_system_prefixed,
-		  m2.source_subtype, m2.content_length
+		  m2.source_subtype, m2.content_length, m2.direct_skills
 		FROM (
 		  SELECT
 		    m.*,
@@ -144,7 +146,7 @@ func (db *DB) queryTurnRows(
 		  FROM messages m
 		  LEFT JOIN sessions s ON s.id = m.session_id
 		  WHERE m.session_id = ?
-		    AND `+ExcludeNonConversationalSQL("m.source_subtype")+`
+		    AND `+ExcludeClaudeHooksSQL("m.source_subtype")+`
 		) m2
 		ORDER BY m2.ordinal
 	`, sessionID)
@@ -161,7 +163,7 @@ func (db *DB) queryTurnRows(
 		var dur sql.NullInt64
 		if err := rows.Scan(
 			&r.MessageID, &r.Ordinal, &ts, &hasFlag, &dur,
-			&r.Role, &r.IsSystem, &r.IsSystemPrefixed, &r.SourceSubtype, &r.ContentLength,
+			&r.Role, &r.IsSystem, &r.IsSystemPrefixed, &r.SourceSubtype, &r.ContentLength, &r.DirectSkills,
 		); err != nil {
 			return nil, err
 		}
@@ -228,7 +230,6 @@ func (db *DB) queryCallRows(
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
 		WHERE tc.session_id = ?
-		  AND `+ExcludeSkillEventSQL("tc.category")+`
 		ORDER BY tc.message_id, COALESCE(tc.call_index, 2147483647), tc.id
 	`, sessionID)
 	if err != nil {
@@ -325,6 +326,7 @@ func AssembleTiming(
 		callsByMsg[r.MessageID] = append(callsByMsg[r.MessageID], c)
 	}
 
+	out.PromptSkills = promptSkills(turns, callsByMsg)
 	for _, t := range turns {
 		if !t.HasToolUse {
 			continue

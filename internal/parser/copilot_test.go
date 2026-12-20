@@ -1124,6 +1124,9 @@ func TestParseCopilotSession_UsageRecordReportedCost(t *testing.T) {
 func collectSkillNames(msgs []ParsedMessage) []string {
 	var names []string
 	for _, m := range msgs {
+		for _, skill := range m.DirectSkills {
+			names = append(names, skill.SkillName)
+		}
 		for _, tc := range m.ToolCalls {
 			if tc.SkillName != "" {
 				names = append(names, tc.SkillName)
@@ -1173,22 +1176,10 @@ func TestParseCopilotSession_SkillUsageAndDeduplication(t *testing.T) {
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, []string{"triage-mail", "plan-check", "plan-check", "mcp-docs", "ship-notes", "missing-skill", "slash-after-fail"}, collectSkillNames(msgs))
 
-	// First message is the hidden system carrier for triage-mail.
-	carrier := msgs[0]
-	assert.Equal(t, RoleUser, carrier.Role)
-	assert.True(t, carrier.IsSystem)
-	assert.Equal(t, "system", carrier.SourceType)
-	assert.Equal(t, SourceSubtypeSkillEvent, carrier.SourceSubtype)
-	assert.Equal(t, "e1", carrier.SourceUUID)
-	assert.Empty(t, carrier.Content)
-	assert.Empty(t, carrier.Model)
-	assert.False(t, carrier.HasToolUse)
-	require.Len(t, carrier.ToolCalls, 1)
-	assert.Equal(t, "e1", carrier.ToolCalls[0].ToolUseID)
-	assert.Equal(t, "skill", carrier.ToolCalls[0].ToolName)
-	assert.Equal(t, SourceSubtypeSkillEvent, carrier.ToolCalls[0].Category)
-	assert.Empty(t, carrier.ToolCalls[0].InputJSON, "carrier must not store synthetic tool input JSON")
-	assert.Equal(t, "triage-mail", carrier.ToolCalls[0].SkillName)
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "Check messages", msgs[0].Content)
+	assert.Empty(t, msgs[0].ToolCalls)
+	assert.Equal(t, []SkillInvocation{{SkillName: "triage-mail", Timestamp: "2026-12-02T10:00:01Z"}}, msgs[0].DirectSkills)
 
 	// Verify MCP URI skill call was backfilled directly on the original ParsedToolCall.
 	var mcpCall *ParsedToolCall
@@ -1231,14 +1222,14 @@ func TestParseCopilotSession_SubagentSkillOwnershipAndEmptyChildPruned(t *testin
 		`{"type":"assistant.message","agentId":"worker","id":"e6","parentId":"e5","timestamp":"2026-12-02T10:00:04Z","data":{"model":"gpt-5.4","outputTokens":5,"toolRequests":[{"toolCallId":"tc-c","name":"skill","arguments":{"skill":"child-skill"}}]}}`,
 		`{"type":"tool.execution_complete","agentId":"worker","id":"e7","parentId":"e6","timestamp":"2026-12-02T10:00:04.100Z","data":{"toolCallId":"tc-c","success":true,"result":"ok"}}`,
 		`{"type":"skill.invoked_ref","agentId":"worker","id":"e8","parentId":"e7","timestamp":"2026-12-02T10:00:04.200Z","data":{"name":"child-skill","trigger":"agent-invoked","contentId":"cid","contentLength":20}}`,
-		// Carrier-only child (only a standalone skill.invoked, no real child messages) must be pruned.
+		// Skill-only child (only a standalone skill.invoked, no real child messages) must be pruned.
 		`{"type":"subagent.started","agentId":"empty-child","id":"e9","parentId":"e2","timestamp":"2026-12-02T10:00:05Z","data":{"toolCallId":"tc-task-2","model":"gpt-5.4"}}`,
 		`{"type":"skill.invoked","agentId":"empty-child","id":"e10","parentId":"e9","timestamp":"2026-12-02T10:00:05.100Z","data":{"name":"unused-skill","trigger":"user-invoked","content":"body"}}`,
 	)
 
 	results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", "")
 	require.NoError(t, err)
-	require.Len(t, results, 2, "carrier-only child must be pruned")
+	require.Len(t, results, 2, "skill-only child must be pruned")
 
 	parent, child := results[0], results[1]
 	assert.Equal(t, "copilot:parent", parent.Session.ID)

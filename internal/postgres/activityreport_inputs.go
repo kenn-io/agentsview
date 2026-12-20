@@ -207,7 +207,6 @@ func (s *Store) activityTranscriptSource(ctx context.Context, ids []string, yiel
  role IN ('user', 'assistant') AND is_system = false
  AND `+db.CountsAsPromptSQL("source_subtype")+`
  FROM messages WHERE session_id = ANY($1) AND timestamp IS NOT NULL
- AND `+db.ExcludeSkillEventSQL("source_subtype")+`
  ORDER BY session_id, ordinal`, pgx.QueryExecModeDescribeExec, ids)
 	if err != nil {
 		return fmt.Errorf("querying pg activity report candidates: %w", err)

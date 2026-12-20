@@ -409,7 +409,6 @@ func (s *Store) getModelScopedToolCallCounts(
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
 			WHERE tc.session_id IN `+placeholders+`
-				AND `+db.ExcludeSkillEventSQL("tc.category")+`
 			GROUP BY tc.session_id, m.model,
 				COALESCE(TO_CHAR(m.timestamp AT TIME ZONE 'UTC',
 					'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')`,
@@ -1052,10 +1051,7 @@ func (s *Store) mergeActivityToolCalls(
 ) error {
 	pb := &paramBuilder{}
 	ph := pgInPlaceholders(chunk, pb)
-	preds := []string{
-		"tc.session_id IN " + ph,
-		db.ExcludeSkillEventSQL("tc.category"),
-	}
+	preds := []string{"tc.session_id IN " + ph}
 	preds = appendPGAnalyticsCSVFilter(
 		preds, "m.model", model, pb,
 	)
@@ -1836,10 +1832,7 @@ func (s *Store) analyticsToolRows(
 	ctx context.Context, f db.AnalyticsFilter,
 ) ([]db.ToolAnalyticsRow, error) {
 	pb := &paramBuilder{}
-	predicates := append(
-		[]string{db.ExcludeSkillEventSQL("tc.category")},
-		db.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { return pb.add(value) })...,
-	)
+	predicates := db.ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { return pb.add(value) })
 	q := pgAnalyticsCallsSQL(s.sessionDialect(), f, pb, ", agent, project, quality_signal_version",
 		`, tc.category,
 			TRIM(tc.tool_name) AS tool_name, m.ordinal, s.quality_signal_version, tc.observed_outcome, tc.observed_repeat, tc.sequence_ending`, predicates...) + `,
@@ -1902,6 +1895,12 @@ func pgSkillsTrendGranularity(granularity string) string {
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
 ) (db.SkillsAnalyticsResponse, error) {
+	direct := &paramBuilder{}
+	where := buildAnalyticsWhereWithoutDate(f, direct, s.sessionDialect())
+	skillRows, err := db.DirectSkillAnalytics(ctx, s.pg, f, "SELECT id, "+pgDateCol+" AS ts, agent, project FROM sessions WHERE "+where, direct.args)
+	if err != nil {
+		return db.SkillsAnalyticsResponse{}, err
+	}
 	pb := &paramBuilder{}
 	q := pgAnalyticsCallsSQL(s.sessionDialect(), f, pb, ", agent, project",
 		`, TRIM(tc.skill_name) AS skill_name, s.agent, s.project`,
@@ -1921,7 +1920,6 @@ func (s *Store) GetAnalyticsSkills(
 	}
 	defer rows.Close()
 
-	var skillRows []db.SkillAnalyticsRow
 	for rows.Next() {
 		var row db.SkillAnalyticsRow
 		var bucket, lastUsed *time.Time
@@ -1969,7 +1967,7 @@ func (s *Store) queryVelocityMsgs(
 		timestamp,
 		content_length
 		FROM messages
-		WHERE ` + db.ExcludeNonConversationalSQL("source_subtype") + ` AND session_id IN ` + ph + `
+		WHERE ` + db.ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
 		ORDER BY session_id, ordinal`
 
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
@@ -2208,7 +2206,6 @@ func (s *Store) loadAnalyticsVelocity(
 				q := `SELECT session_id, COUNT(*)
 					FROM tool_calls
 					WHERE session_id IN ` + ph + `
-						AND ` + db.ExcludeSkillEventSQL("category") + `
 					GROUP BY session_id`
 				rows, qErr := s.pg.QueryContext(
 					ctx, q, chunkPB.args...,
@@ -2477,7 +2474,7 @@ func (s *Store) GetAnalyticsTopSessions(
 				WHERE m2.session_id = sessions.id
 					AND %[2]s
 			) inner2
-		), 0)`, db.ActiveGapCapMs, db.ExcludeNonConversationalSQL("m2.source_subtype"))
+		), 0)`, db.ActiveGapCapMs, db.ExcludeClaudeHooksSQL("m2.source_subtype"))
 
 	query := `SELECT id, ` + pgDateCol + `, project,
 		first_message,

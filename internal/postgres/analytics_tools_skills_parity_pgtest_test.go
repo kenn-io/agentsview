@@ -257,6 +257,35 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		}, tools.ByTool, "07:30Z is 03:30 EDT after the spring-forward jump")
 	})
 
+	t.Run("direct and tool skills", func(t *testing.T) {
+		ctx := t.Context()
+		const id = "mixed-skills"
+		const start = "2024-12-01T00:00:00Z"
+		require.NoError(t, local.UpsertSession(ctx, db.Session{ID: id, Agent: "pi", Project: "skills", Machine: "parity-machine", StartedAt: new(start), MessageCount: 2, UserMessageCount: 1}))
+		require.NoError(t, local.InsertMessages(ctx, []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "user", Timestamp: start, Content: "review", ContentLength: 6, DirectSkills: db.SkillInvocations{{SkillName: "review"}, {SkillName: "review"}}},
+			{SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: "2024-12-01T00:00:05Z", HasToolUse: true, Model: "model-a", ToolCalls: []db.ToolCall{{SessionID: id, ToolName: "Read", SkillName: "test", Category: "Read"}}},
+		}))
+		_, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		f := db.AnalyticsFilter{From: "2024-12-01", To: "2024-12-01", Timezone: "UTC"}
+		got, err := remote.GetAnalyticsSkills(ctx, f, "day")
+		require.NoError(t, err)
+		assert.Equal(t, 3, got.TotalSkillCalls)
+		want, err := local.GetAnalyticsSkills(ctx, f, "day")
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+		f.Model = "model-a"
+		got, err = remote.GetAnalyticsSkills(ctx, f, "day")
+		require.NoError(t, err)
+		assert.Equal(t, 1, got.TotalSkillCalls)
+		timing, err := remote.GetSessionTiming(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, timing)
+		require.Len(t, timing.PromptSkills, 1)
+		require.Len(t, timing.PromptSkills[0].Skills, 3)
+		assert.Equal(t, 1, timing.ToolCallCount)
+	})
 	t.Run("fall-and-fractional-offset", func(t *testing.T) {
 		started := "2024-11-03T05:30:00Z"
 		require.NoError(t, local.UpsertSession(t.Context(), db.Session{

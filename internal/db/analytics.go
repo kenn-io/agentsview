@@ -1318,7 +1318,6 @@ func (db *DB) getModelScopedToolCallCounts(
 				ON m.session_id = tc.session_id
 				AND m.id = tc.message_id
 			WHERE tc.session_id IN `+ph+`
-				AND `+ExcludeSkillEventSQL("tc.category")+`
 			GROUP BY tc.session_id, m.model, COALESCE(m.timestamp, '')`,
 			args...,
 		)
@@ -1622,8 +1621,7 @@ func (db *DB) mergeActivityToolCalls(
 			ON m.session_id = tc.session_id AND m.id = tc.message_id`
 	}
 	q += `
-		WHERE tc.session_id IN ` + ph + `
-			AND ` + ExcludeSkillEventSQL("tc.category")
+		WHERE tc.session_id IN ` + ph
 	if modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 		"m.model", model,
 	); modelPred != "" {
@@ -3027,8 +3025,7 @@ func analyticsToolsQuery(
 			ON m.session_id = tc.session_id AND m.id = tc.message_id`
 	}
 	query += `
-		WHERE tc.session_id IN ` + placeholders + `
-			AND ` + ExcludeSkillEventSQL("tc.category")
+		WHERE tc.session_id IN ` + placeholders
 	if modelPred != "" {
 		query += `
 			AND ` + modelPred
@@ -3340,7 +3337,7 @@ func (f AnalyticsFilter) ResolveSkillRowTime(
 }
 
 // GetAnalyticsSkills returns skill usage analytics aggregated
-// from non-empty tool_calls.skill_name values. granularity picks the
+// from tool calls and direct invocations. granularity picks the
 // trend bucket size (day, week, or month); empty defaults to week.
 func (db *DB) GetAnalyticsSkills(
 	ctx context.Context, f AnalyticsFilter, granularity string,
@@ -3353,6 +3350,10 @@ func (db *DB) GetAnalyticsSkills(
 
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhereWithoutDate()
+	skillRows, err := DirectSkillAnalytics(ctx, db.getReader(), f, "SELECT id, "+dateCol+" AS ts, agent, project FROM sessions WHERE "+where, args)
+	if err != nil {
+		return SkillsAnalyticsResponse{}, err
+	}
 	if pred, windowArgs := f.toolSessionWindowSQL(dateCol, "sessions.id"); pred != "" {
 		where += " AND " + pred
 		args = append(args, windowArgs...)
@@ -3398,7 +3399,7 @@ func (db *DB) GetAnalyticsSkills(
 		return SkillsAnalyticsResponse{}, fmt.Errorf("querying skill tool_calls: %w", err)
 	}
 	defer rows.Close()
-	var skillRows []SkillAnalyticsRow
+
 	for rows.Next() {
 		var sid, skill, lastTS, ts, agent, project string
 		var count int
@@ -3444,7 +3445,7 @@ func (db *DB) queryVelocityMsgs(
 	query := `SELECT session_id, ordinal, role,
 		COALESCE(timestamp, ''), content_length
 		FROM messages
-		WHERE ` + ExcludeNonConversationalSQL("source_subtype") + ` AND session_id IN ` + ph + `
+		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
 		ORDER BY session_id, ordinal`
 
 	rows, err := q.QueryContext(ctx, query, args...)
@@ -3832,7 +3833,6 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 				q := `SELECT session_id, COUNT(*)
 					FROM tool_calls
 					WHERE session_id IN ` + ph + `
-						AND ` + ExcludeSkillEventSQL("category") + `
 					GROUP BY session_id`
 				rows, qErr := db.getReader().QueryContext(
 					ctx, q, chunkArgs...,
@@ -5611,7 +5611,7 @@ func sqliteActiveDurationExpr(sessionIDCol string) string {
 			FROM messages m2
 				WHERE m2.session_id = %[2]s
 					AND %[3]s
-			) inner2)`, ActiveGapCapMs, sessionIDCol, ExcludeNonConversationalSQL("m2.source_subtype"))
+			) inner2)`, ActiveGapCapMs, sessionIDCol, ExcludeClaudeHooksSQL("m2.source_subtype"))
 }
 
 // GetAnalyticsTopSessions returns the top 10 sessions by the

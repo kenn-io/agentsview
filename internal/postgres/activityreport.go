@@ -657,7 +657,6 @@ func (s *Store) readActivityCandidates(
 				WHERE next.session_id = ot.session_id
 					AND next.ordinal > ot.ordinal
 					AND next.timestamp IS NOT NULL
-					AND ` + db.ExcludeSkillEventSQL("next.source_subtype") + `
 					AND next.timestamp > ot.timestamp
 				ORDER BY next.ordinal
 				LIMIT 1
@@ -670,7 +669,6 @@ func (s *Store) readActivityCandidates(
 				FROM messages m
 				WHERE m.session_id = ts.session_id
 					AND m.timestamp IS NOT NULL
-					AND ` + db.ExcludeSkillEventSQL("m.source_subtype") + `
 				ORDER BY m.ordinal DESC
 				LIMIT 1
 			) latest ON TRUE

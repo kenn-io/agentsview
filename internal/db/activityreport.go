@@ -805,7 +805,6 @@ var activityReportMessagesSQL = `SELECT session_id, ordinal, role, timestamp, mo
 FROM messages INDEXED BY idx_messages_velocity
 WHERE session_id IN (SELECT value FROM json_each(?))
 	AND timestamp IS NOT NULL AND timestamp != ''
-	AND ` + ExcludeSkillEventSQL("source_subtype") + `
 ORDER BY session_id, ordinal`
 
 // activityCountedMessage is a user or assistant message that Activity message
@@ -815,7 +814,7 @@ type activityCountedMessage struct {
 	user      bool
 }
 
-var activityReportTerminalCandidatesSQL = `WITH
+const activityReportTerminalCandidatesSQL = `WITH
 	session_ids AS (
 		SELECT value AS session_id FROM json_each(?)
 	),
@@ -868,7 +867,6 @@ var activityReportTerminalCandidatesSQL = `WITH
 				AND next.ordinal > ot.ordinal
 				AND next.timestamp IS NOT NULL
 				AND next.timestamp != ''
-				AND ` + ExcludeSkillEventSQL("next.source_subtype") + `
 				AND agentsview_timestamp_unix_micro(next.timestamp) > ot.ts_us
 			ORDER BY next.ordinal
 			LIMIT 1
@@ -884,7 +882,6 @@ var activityReportTerminalCandidatesSQL = `WITH
 			WHERE latest.session_id = ts.session_id
 				AND latest.timestamp IS NOT NULL
 				AND latest.timestamp != ''
-				AND ` + ExcludeSkillEventSQL("latest.source_subtype") + `
 				AND agentsview_timestamp_unix_micro(latest.timestamp) IS NOT NULL
 			ORDER BY latest.ordinal DESC
 			LIMIT 1

@@ -125,6 +125,15 @@ receive the changed session and message records themselves with a cursor for
 resuming, use the
 [change stream](/docs/conversation-export/#follow-changes-live).
 
+To see which skills ran for each prompt, request
+`GET /api/v1/sessions/{id}/timing` or read the `session.timing` event.
+The optional `prompt_skills` array contains one entry per prompt with skills.
+Each entry has the user message's `prompt_ordinal` and an ordered `skills`
+array. Uses before the first prompt have a null ordinal. Each use has a
+`name` and, when known, a `timestamp`. Tool-backed uses also include a
+`tool_call` with `message_ordinal`, `call_index`, and the provider's
+`tool_use_id` when available. Repeated uses remain separate.
+
 The web UI and generated API clients fetch filter options from these shared
 metadata endpoints:
 

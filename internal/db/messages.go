@@ -22,10 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-var (
-	claudeHookSubtypeSQL        = "('" + strings.Join(parser.ClaudeHookSubtypes(), "', '") + "')"
-	nonConversationalSubtypeSQL = "('" + strings.Join(parser.NonConversationalSubtypes(), "', '") + "')"
-)
+var claudeHookSubtypeSQL = "('" + strings.Join(parser.ClaudeHookSubtypes(), "', '") + "')"
 
 // CountsAsPromptSQL excludes tool results and harness deliveries from the
 // messages Activity counts as typed. subtypeColumn is a trusted SQL column
@@ -38,21 +35,6 @@ func CountsAsPromptSQL(subtypeColumn string) string {
 // subtypeColumn is a trusted SQL column reference, optionally qualified.
 func ExcludeClaudeHooksSQL(subtypeColumn string) string {
 	return subtypeColumn + " NOT IN " + claudeHookSubtypeSQL
-}
-
-// ExcludeNonConversationalSQL excludes imported hooks and hidden non-conversational
-// event carriers (such as standalone skill_event rows) from velocity, active
-// duration, hourly prompt stats, and timing turns.
-// subtypeColumn is a trusted SQL column reference, optionally qualified.
-func ExcludeNonConversationalSQL(subtypeColumn string) string {
-	return subtypeColumn + " NOT IN " + nonConversationalSubtypeSQL
-}
-
-// ExcludeSkillEventSQL excludes hidden standalone skill_event carriers (by
-// messages.source_subtype or tool_calls.category) from execution totals,
-// timing, and activity interval pairing.
-func ExcludeSkillEventSQL(col string) string {
-	return col + " <> '" + parser.SourceSubtypeSkillEvent + "'"
 }
 
 const (
@@ -69,7 +51,7 @@ const (
 		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
 		has_context_tokens, has_output_tokens,
 		claude_message_id, claude_request_id,
-		source_type, source_subtype, prompt_source, source_uuid,
+		source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 		source_parent_uuid, is_sidechain, is_compact_boundary`
 
 	insertMessageCols = `session_id, ordinal, role, content,
@@ -79,7 +61,7 @@ const (
 		model, reasoning_effort, token_usage, context_tokens, output_tokens, provider_id,
 		has_context_tokens, has_output_tokens,
 		claude_message_id, claude_request_id,
-		source_type, source_subtype, prompt_source, source_uuid,
+		source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 		source_parent_uuid, is_sidechain, is_compact_boundary,
 		usage_output_tokens, usage_web_search_requests`
 
@@ -95,7 +77,7 @@ const (
 	// Keep multi-row INSERT statements below SQLite's historic
 	// 999-variable limit so binaries built against older SQLite
 	// versions still work.
-	messageInsertRowsPerStmt         = 31  // 32 params per row
+	messageInsertRowsPerStmt         = 30  // 33 params per row
 	toolCallInsertRowsPerStmt        = 62  // 16 params per row
 	toolResultEventInsertRowsPerStmt = 70  // 14 params per row
 	toolCallAgentStateRowsPerStmt    = 142 // 7 params per row
@@ -615,6 +597,8 @@ type Message struct {
 	SourceParentUUID  string         `json:"source_parent_uuid,omitempty"`
 	IsSidechain       bool           `json:"is_sidechain,omitempty"`
 	IsCompactBoundary bool           `json:"is_compact_boundary,omitempty"`
+
+	DirectSkills SkillInvocations `json:"-"`
 
 	legacyPinOrdinal *int
 
@@ -1416,7 +1400,7 @@ func insertMessagesTx(
 	for start := 0; start < len(msgs); start += messageInsertRowsPerStmt {
 		end := min(start+messageInsertRowsPerStmt, len(msgs))
 		batch := msgs[start:end]
-		args := make([]any, 0, len(batch)*32)
+		args := make([]any, 0, len(batch)*33)
 		for i, m := range batch {
 			id := nextID + int64(start+i)
 			ids[start+i] = id
@@ -1426,7 +1410,7 @@ func insertMessagesTx(
 		query := fmt.Sprintf(
 			"INSERT INTO messages (id, %s) VALUES %s",
 			insertMessageCols,
-			multiRowPlaceholders(len(batch), 32),
+			multiRowPlaceholders(len(batch), 33),
 		)
 		if _, err := tx.Exec(query, args...); err != nil {
 			first := batch[0].Ordinal
@@ -3662,7 +3646,7 @@ func scanMessages(rows MessageRows) ([]Message, error) {
 			&m.ProviderID,
 			&m.HasContextTokens, &m.HasOutputTokens,
 			&m.ClaudeMessageID, &m.ClaudeRequestID,
-			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
+			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.DirectSkills, &m.SourceUUID,
 			&m.SourceParentUUID, &m.IsSidechain, &m.IsCompactBoundary,
 		)
 		if err != nil {
@@ -3771,7 +3755,7 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 		`SELECT ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
-			source_type, source_subtype, prompt_source, source_uuid,
+			source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 			source_parent_uuid, is_sidechain, is_compact_boundary
 		 FROM messages
 		 WHERE session_id = ?
@@ -3790,7 +3774,7 @@ func (db *DB) MessageTokenFingerprint(ctx context.Context, sessionID string) (st
 			&r.ordinal, &r.model, &r.reasoningEffort, &r.providerID, &r.tokenUsage, &r.contextTokens,
 			&r.outputTokens, &r.hasContextTokens, &r.hasOutputTokens,
 			&r.claudeMessageID, &r.claudeRequestID,
-			&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.sourceUUID,
+			&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.directSkills, &r.sourceUUID,
 			&r.sourceParentUUID, &r.isSidechain, &r.isCompactBoundary,
 		); err != nil {
 			return "", err
@@ -4550,7 +4534,7 @@ func (db *DB) GetMessageByOrdinal(ctx context.Context,
 		&m.ProviderID,
 		&m.HasContextTokens, &m.HasOutputTokens,
 		&m.ClaudeMessageID, &m.ClaudeRequestID,
-		&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
+		&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.DirectSkills, &m.SourceUUID,
 		&m.SourceParentUUID, &m.IsSidechain, &m.IsCompactBoundary,
 	)
 	if err == sql.ErrNoRows {

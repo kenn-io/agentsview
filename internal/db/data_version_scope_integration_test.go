@@ -1433,6 +1433,12 @@ review the auth module`
 	assert.Equal(t, "review the auth module", userRow.Content)
 	assert.Equal(t, "entry-1", userRow.SourceUUID)
 	assert.Equal(t, "entry-1:skill", userRow.SourceParentUUID)
+	skills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-11-01", To: "2026-11-01"}, "day")
+	require.NoError(t, err)
+	require.Len(t, skills.BySkill, 1)
+	assert.Equal(t, "review", skills.BySkill[0].SkillName)
+	assert.Equal(t, 1, skills.BySkill[0].CallCount)
+	assert.Empty(t, userRow.ToolCalls)
 	assert.Equal(t, "ok", msgs[2].Content)
 
 	// The pin on the original user message survives on the user row.
@@ -1694,28 +1700,9 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	source := filepath.Join(root, "session-state", "skills.jsonl")
-	// Pre-235 parser ignored skill.invoked* and left skill_name empty on skill
-	// tool calls. Seed the archive with a transcript without the skill events
-	// first so stored ordinals match data version 234, pin the second identical
-	// prompt, then restore the full transcript and upgrade 234 -> 235 in place.
-	oldBody := strings.Join([]string{
-		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skills-up"}}`,
-		`{"type":"user.message","id":"e2","parentId":"e0","timestamp":"2026-12-02T10:00:08Z","data":{"content":"Continue"}}`,
-		`{"type":"assistant.message","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:10Z","data":{"model":"gpt-5.4","outputTokens":8,"toolRequests":[{"toolCallId":"tc-s1","name":"skill","arguments":{"skill":"plan-check"}}]}}`,
-		`{"type":"tool.execution_start","id":"e4","parentId":"e3","timestamp":"2026-12-02T10:00:10.100Z","data":{"toolCallId":"tc-s1","toolName":"skill"}}`,
-		`{"type":"tool.execution_complete","id":"e5","parentId":"e4","timestamp":"2026-12-02T10:00:10.200Z","data":{"toolCallId":"tc-s1","success":true,"result":{"content":"loaded"}}}`,
-		`{"type":"assistant.message","id":"e6","parentId":"e5","timestamp":"2026-12-02T10:00:11Z","data":{"model":"gpt-5.4","outputTokens":5,"toolRequests":[{"toolCallId":"tc-task","name":"task"}]}}`,
-		`{"type":"subagent.started","agentId":"worker","id":"e7","parentId":"e6","timestamp":"2026-12-02T10:00:11.100Z","data":{"toolCallId":"tc-task","model":"gpt-5.4"}}`,
-		`{"type":"assistant.message","agentId":"worker","id":"e8","parentId":"e7","timestamp":"2026-12-02T10:00:12Z","data":{"model":"gpt-5.4","outputTokens":4,"toolRequests":[{"toolCallId":"tc-c1","name":"skill","arguments":{"skill":"review-helper"}}]}}`,
-		`{"type":"tool.execution_complete","agentId":"worker","id":"e9","parentId":"e8","timestamp":"2026-12-02T10:00:12.100Z","data":{"toolCallId":"tc-c1","success":true,"result":{"content":"loaded"}}}`,
-		`{"type":"assistant.message","agentId":"worker","id":"e10","parentId":"e9","timestamp":"2026-12-02T10:00:13Z","data":{"model":"gpt-5.4","outputTokens":3,"content":"Checked"}}`,
-		`{"type":"tool.execution_complete","id":"e11","parentId":"e10","timestamp":"2026-12-02T10:00:13.500Z","data":{"toolCallId":"tc-task","success":true,"result":"Checked"}}`,
-		`{"type":"user.message","id":"e12","parentId":"e11","timestamp":"2026-12-02T10:00:14Z","data":{"content":"Continue"}}`,
-		`{"type":"assistant.message","id":"e13","parentId":"e12","timestamp":"2026-12-02T10:00:16Z","data":{"model":"gpt-5.4","outputTokens":4,"content":"Done"}}`,
-	}, "\n") + "\n"
 	fullBody := strings.Join([]string{
 		`{"type":"session.start","id":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"sessionId":"skills-up"}}`,
-		// User-invoked skill 8s before first prompt shifts all subsequent ordinals by +1.
+		// User-invoked skill 8s before first prompt must leave ordinals unchanged.
 		`{"type":"skill.invoked","id":"e1","parentId":"e0","timestamp":"2026-12-02T10:00:00Z","data":{"name":"triage-mail","source":"custom","trigger":"user-invoked","content":"Body"}}`,
 		`{"type":"user.message","id":"e2","parentId":"e1","timestamp":"2026-12-02T10:00:08Z","data":{"content":"Continue"}}`,
 		`{"type":"assistant.message","id":"e3","parentId":"e2","timestamp":"2026-12-02T10:00:10Z","data":{"model":"gpt-5.4","outputTokens":8,"toolRequests":[{"toolCallId":"tc-s1","name":"skill","arguments":{"skill":"plan-check"}}]}}`,
@@ -1734,7 +1721,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 		`{"type":"assistant.message","id":"e13","parentId":"e12","timestamp":"2026-12-02T10:00:16Z","data":{"model":"gpt-5.4","outputTokens":4,"content":"Done"}}`,
 	}, "\n") + "\n"
 
-	dbtest.WriteTestFile(t, source, []byte(oldBody))
+	dbtest.WriteTestFile(t, source, []byte(fullBody))
 	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
 	engine := sync.NewEngine(ctx, database, cfg)
@@ -1759,16 +1746,16 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	_, err = database.PinMessage(ctx, parent, secondContinue.ID, new("Pinned second prompt"))
 	require.NoError(t, err)
 
-	// Simulate an existing v234 archive whose source already contains fullBody
-	// while its stored fingerprint matches the source on disk.
-	dbtest.WriteTestFile(t, source, []byte(fullBody))
-	info, err := os.Stat(source)
-	require.NoError(t, err)
+	// Version 234 kept these messages and calls at the same ordinals,
+	// but lacked both skill facts. Leave the source fingerprint intact.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = NULL`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET file_size = ?, file_mtime = ?, data_version = 234`, info.Size(), info.ModTime().UnixNano()); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET direct_skills = ''`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 234`); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 234`)
@@ -1787,12 +1774,12 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
 
-	// Pin survives ordinal shift onto the exact second "Continue" message.
+	// Pin stays on the exact second "Continue" message.
 	pins, err := database.ListPinnedMessages(ctx, parent, "")
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	assert.Equal(t, new("Pinned second prompt"), pins[0].Note)
-	assert.Equal(t, secondContinue.Ordinal+1, pins[0].Ordinal)
+	assert.Equal(t, secondContinue.Ordinal, pins[0].Ordinal)
 
 	// Skills analytics: root-only sees parent skills; IncludeSubagents adds child skill.
 	rootSkills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
@@ -1811,7 +1798,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	}
 	assert.Equal(t, map[string]int{"plan-check": 1, "review-helper": 1, "triage-mail": 1}, allCounts)
 
-	// Hidden skill_event at 10:00:00Z must NOT distort velocity (first response
+	// Direct use at 10:00:00Z must NOT distort velocity (first response
 	// is 10:00:08Z -> 10:00:10Z = 2s, not 10s; 2 real tool calls in 8s active =
 	// 15.0 calls/min, not 22.5), activity report duration (8s, not 16s),
 	// timing tool counts, or hourly_utc.
@@ -1828,17 +1815,23 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	actReport, err := database.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"}, actQuery)
 	require.NoError(t, err)
-	assert.InDelta(t, 8.0/60.0, actReport.Totals.ActiveMinutes, 0.001, "hidden skill_event before first prompt must not add 8s of activity")
+	assert.InDelta(t, 8.0/60.0, actReport.Totals.ActiveMinutes, 0.001, "direct use before first prompt must not add 8s of activity")
 
 	timing, err := database.GetSessionTiming(ctx, parent)
 	require.NoError(t, err)
 	require.NotNil(t, timing)
 	assert.Equal(t, 2, timing.ToolCallCount, "only real skill + task calls count in timing")
+	require.Len(t, timing.PromptSkills, 1)
+	assert.Equal(t, new(0), timing.PromptSkills[0].PromptOrdinal)
+	assert.Equal(t, db.SkillInvocations{
+		{SkillName: "triage-mail", Timestamp: "2026-12-02T10:00:00Z"},
+		{SkillName: "plan-check", Timestamp: "2026-12-02T10:00:10Z", ToolCall: &parser.SkillToolCall{MessageOrdinal: 1, CallIndex: 0, ToolUseID: "tc-s1"}},
+	}, timing.PromptSkills[0].Skills)
 	byCat := make(map[string]int, len(timing.ByCategory))
 	for _, c := range timing.ByCategory {
 		byCat[c.Category] = c.CallCount
 	}
-	assert.Equal(t, map[string]int{"Task": 1, "Tool": 1}, byCat, "hidden skill_event must not inflate ByCategory")
+	assert.Equal(t, map[string]int{"Task": 1, "Tool": 1}, byCat, "direct use must not inflate ByCategory")
 
 	stats, err := database.GetSessionStats(ctx, db.StatsFilter{
 		Since: "2026-12-02",
@@ -1847,11 +1840,11 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, stats.Temporal.HourlyUTC, 1)
-	assert.Equal(t, 2, stats.Temporal.HourlyUTC[0].UserMessages, "hidden skill_event must not inflate hourly_utc user prompts")
-	assert.Equal(t, 3, stats.ToolMix.TotalCalls, "tool_mix counts parent skill+task + child skill, excluding hidden skill_event")
+	assert.Equal(t, 2, stats.Temporal.HourlyUTC[0].UserMessages, "direct use must not inflate hourly_utc user prompts")
+	assert.Equal(t, 3, stats.ToolMix.TotalCalls, "tool_mix counts parent skill+task + child skill, excluding direct uses")
 	assert.Equal(t, map[string]int{"Task": 1, "Tool": 2}, stats.ToolMix.ByCategory)
 
-	// Tool Usage excludes hidden skill_event (2 real calls on parent).
+	// Tool Usage excludes direct use (2 real calls on parent).
 	tools, err := database.GetAnalyticsTools(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"})
 	require.NoError(t, err)
 	assert.Equal(t, 2, tools.TotalCalls)
@@ -1860,6 +1853,13 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	childSess, err := database.GetSessionFull(ctx, child)
 	require.NoError(t, err)
 	require.NotNil(t, childSess)
+	childTiming, err := database.GetSessionTiming(ctx, child)
+	require.NoError(t, err)
+	require.NotNil(t, childTiming)
+	require.Len(t, childTiming.PromptSkills, 1)
+	assert.Nil(t, childTiming.PromptSkills[0].PromptOrdinal)
+	require.Len(t, childTiming.PromptSkills[0].Skills, 1)
+	assert.Equal(t, "review-helper", childTiming.PromptSkills[0].Skills[0].SkillName)
 	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
 }
 

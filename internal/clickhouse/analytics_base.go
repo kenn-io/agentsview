@@ -221,7 +221,6 @@ func chActivityBucketsFromFactsSQL(where, localDate, bucketExpr string) string {
 				SELECT session_id
 				FROM tool_calls
 				WHERE session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)
-					AND ` + db.ExcludeSkillEventSQL("category") + `
 			) tc ON tc.session_id = fs.id
 			GROUP BY bucket
 		)
@@ -349,7 +348,7 @@ func (s analyticsSQL) VisitTools(ctx context.Context, f db.AnalyticsFilter, ids 
 			JOIN (SELECT id, quality_signal_version, COALESCE(started_at, created_at) AS session_ts
 				FROM sessions WHERE id IN ` + ph + `) s ON s.id = tc.session_id
 			` + chToolMessageJoin(ph) + `
-			WHERE tc.session_id IN ` + ph + ` AND ` + db.ExcludeSkillEventSQL("tc.category") + readbase.AnalyticsAndClause(pred) + `
+			WHERE tc.session_id IN ` + ph + readbase.AnalyticsAndClause(pred) + `
 			GROUP BY tc.session_id, tc.category,
 				trim(tc.tool_name), ` + group + `
 			SETTINGS join_algorithm = 'partial_merge'`
@@ -489,7 +488,7 @@ func (s analyticsSQL) TopSessionsSQL(f db.AnalyticsFilter, metric string, includ
 						)) - toUnixTimestamp64Micro(timestamp)) / 1000.0
 					)) AS delta_ms
 				FROM messages
-				WHERE ` + db.ExcludeNonConversationalSQL("source_subtype") + `
+				WHERE ` + db.ExcludeClaudeHooksSQL("source_subtype") + `
 			)
 			GROUP BY session_id
 		) ad ON ad.session_id = s.id
@@ -598,7 +597,12 @@ func (s *Store) GetAnalyticsTools(
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
 ) (db.SkillsAnalyticsResponse, error) {
-	return s.analytics().GetAnalyticsSkills(ctx, f, granularity)
+	where, args := chBuildAnalyticsWhere(f, "COALESCE(s.started_at, s.created_at)", "s.", false, false)
+	direct, err := db.DirectSkillAnalytics(ctx, analyticsSQL{s}, f, "SELECT s.id AS id, COALESCE(s.started_at,s.created_at) AS ts, s.agent AS agent, s.project AS project FROM sessions s WHERE "+where, args)
+	if err != nil {
+		return db.SkillsAnalyticsResponse{}, err
+	}
+	return s.analytics().GetAnalyticsSkills(ctx, f, granularity, direct)
 }
 
 func (s *Store) GetAnalyticsVelocity(

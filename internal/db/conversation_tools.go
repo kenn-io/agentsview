@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ConversationToolSummary describes what a session's tool calls did, without
@@ -268,6 +267,28 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
+	direct := make(map[string][]string)
+	rows, err = tx.QueryContext(ctx, `SELECT session_id, direct_skills FROM messages
+ WHERE direct_skills <> '' AND session_id IN (SELECT value FROM json_each(?))`, string(encoded))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var uses SkillInvocations
+		if err := rows.Scan(&id, &uses); err != nil {
+			return err
+		}
+		for _, use := range uses {
+			if name := strings.TrimSpace(use.SkillName); name != "" {
+				direct[id] = append(direct[id], name)
+			}
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
 	type call struct {
 		row     CallRow
 		outcome string
@@ -332,18 +353,9 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 			continue
 		}
 		sessionCalls := calls[change.SessionID]
-		skills := map[string]int{}
-		execCalls := make([]call, 0, len(sessionCalls))
-		callRows := make([]CallRow, 0, len(sessionCalls))
-		for _, c := range sessionCalls {
-			if c.row.SkillName != nil {
-				skills[*c.row.SkillName]++
-			}
-			if c.row.Category == parser.SourceSubtypeSkillEvent {
-				continue
-			}
-			execCalls = append(execCalls, c)
-			callRows = append(callRows, c.row)
+		callRows := make([]CallRow, len(sessionCalls))
+		for j, c := range sessionCalls {
+			callRows[j] = c.row
 		}
 		// Session timing measures the intervals, so these durations match the
 		// session's timing view.
@@ -351,10 +363,14 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		intervals := assembleTurnActivity(timing, session, nil, callRows, now)
 		summary := &ConversationToolSummary{DurationMs: timing.ToolDurationMs, Categories: []ConversationToolCategory{}, Skills: []ConversationSkillUse{}}
 		categories := map[string]ConversationToolCategory{}
+		skills := map[string]int{}
+		for _, name := range direct[change.SessionID] {
+			skills[name]++
+		}
 		for _, total := range timing.ByCategory {
 			categories[total.Category] = ConversationToolCategory{Category: total.Category, Calls: total.CallCount, DurationMs: total.DurationMs}
 		}
-		for j, c := range execCalls {
+		for j, c := range sessionCalls {
 			category := categories[c.row.Category]
 			switch c.outcome {
 			case "errored":
@@ -367,6 +383,9 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 				category.Timed++
 			}
 			categories[c.row.Category] = category
+			if c.row.SkillName != nil {
+				skills[*c.row.SkillName]++
+			}
 		}
 		for _, category := range categories {
 			summary.Categories = append(summary.Categories, category)

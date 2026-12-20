@@ -272,17 +272,17 @@ For a model's assessment of one session, see
 
 ### Top skills
 
-The **Top Skills** panel ranks skill-backed tool calls by call count, session
+The **Top Skills** panel ranks skills by invocation count, session
 count, recency, agent mix, and project mix. Next to it, the **Skill Usage Over
 Time** chart plots the leading skills, groups the long tail into **Other**, and
 lets you switch between day, week, and month buckets or hide individual series.
 Both views follow your active Analytics date and session filters.
 
-AgentsView populates skill analytics from normalized `skill_name` metadata on
-tool calls and from inferred skill names when Codex or Cursor reads a `SKILL.md`
-file through a read-like tool call. The panel appears when your local
-transcripts contain either explicit skill metadata or enough `SKILL.md` reads
-for AgentsView to infer the skill name.
+AgentsView counts explicit skill tool calls, inferred loads such as a Codex
+read of `SKILL.md`, and direct uses such as Copilot slash commands and Pi skill
+expansions. A tool call and its matching invocation event count once. Direct
+uses have no associated model, so selecting a model excludes them. They do
+not add to tool execution counts.
 
 ![Top Skills](/docs/assets/generated/screenshots/top-skills.png)
 

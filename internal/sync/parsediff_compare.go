@@ -588,6 +588,9 @@ func messageTokenFingerprintTwin(msgs []db.Message) string {
 			len(srcParentUUID), srcParentUUID,
 			m.IsSidechain, m.IsCompactBoundary,
 		)
+		if skills := m.DirectSkills.Encode(); skills != "" {
+			fmt.Fprintf(&b, "skills%d:%s;", len(skills), skills)
+		}
 	}
 	return b.String()
 }
@@ -947,6 +950,8 @@ func messageMetadataDiff(stored, parsed db.Message) string {
 	case db.SanitizeUTF8(stored.SourceSubtype) !=
 		db.SanitizeUTF8(parsed.SourceSubtype):
 		return "source_subtype differs"
+	case stored.DirectSkills.Encode() != parsed.DirectSkills.Encode():
+		return "direct_skills differs"
 	case db.SanitizeUTF8(stored.PromptSource) !=
 		db.SanitizeUTF8(parsed.PromptSource):
 		return "prompt_source differs"

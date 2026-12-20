@@ -5556,9 +5556,9 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `ANALYZE`)
 	require.NoError(t, err)
-	var query string
+	var query, direct string
 	previousObserver := analyticsQueryObserver
-	analyticsQueryObserver = func(q string) { query = q }
+	analyticsQueryObserver = func(q string) { direct, query = query, q }
 	t.Cleanup(func() { analyticsQueryObserver = previousObserver })
 	for _, project := range []string{"", "rare"} {
 		f := baseFilter()
@@ -5566,6 +5566,7 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 		_, err := d.GetAnalyticsSkills(ctx, f, "week")
 		require.NoError(t, err)
 		_, args := f.buildWhereWithoutDate()
+		assert.Contains(t, queryPlanOf(t, d, direct, args...), "idx_messages_direct_skills")
 		_, windowArgs := f.toolSessionWindowSQL("COALESCE(NULLIF(started_at, ''), created_at)", "sessions.id")
 		args = append(args, windowArgs...)
 		from, to := f.messageWindowBoundsUTC()

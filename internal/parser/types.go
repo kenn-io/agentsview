@@ -1587,27 +1587,6 @@ const SourceSubtypeToolResult = "tool_result"
 // SourceSubtypeCodexPatchEvent marks a completed patch event, not a model response.
 const SourceSubtypeCodexPatchEvent = "codex_patch_event"
 
-// SourceSubtypeSkillEvent marks a hidden system carrier for a standalone skill
-// invocation event (such as a Copilot CLI user-invoked slash command), not a
-// user prompt or model-executed tool call. The parser sets this value on both
-// the carrier message's SourceSubtype and its ParsedToolCall.Category so tool
-// execution queries can exclude non-execution skill rows without joining
-// messages.
-const SourceSubtypeSkillEvent = "skill_event"
-
-// IsNonConversationalSubtype reports whether a message subtype is an imported
-// non-conversational event excluded from velocity, active duration, hourly
-// prompt stats, and session timing turns.
-func IsNonConversationalSubtype(subtype string) bool {
-	return IsClaudeHookSubtype(subtype) || subtype == SourceSubtypeSkillEvent
-}
-
-// NonConversationalSubtypes returns all subtypes excluded by
-// IsNonConversationalSubtype.
-func NonConversationalSubtypes() []string {
-	return append(ClaudeHookSubtypes(), SourceSubtypeSkillEvent)
-}
-
 // SourceSubtypeAcceptedPlan marks the prompt Claude Code writes when a person
 // accepts a plan with the context cleared. It stays on the stored message so
 // the session keeps its provider-owned session kind.
@@ -1818,7 +1797,7 @@ type ParsedToolCall struct {
 	Category          string // normalized: Read, Edit, Write, Bash, etc.
 	InputJSON         string // raw JSON of the input object
 	FilePath          string // resolved edit/write target path, when known natively
-	SkillName         string // skill name when ToolName is "Skill"
+	SkillInvocation          // explicit skill call or inferred load, e.g. reading SKILL.md
 	SubagentSessionID string // linked subagent session file (e.g. "agent-{task_id}")
 	ResultEvents      []ParsedToolResultEvent
 	// Rendering is the exact text, if any, the parser inlined into the
@@ -1936,6 +1915,7 @@ type ParsedMessage struct {
 	HasToolUse    bool
 	IsSystem      bool
 	ContentLength int
+	DirectSkills  []SkillInvocation
 	ToolCalls     []ParsedToolCall
 	ToolResults   []ParsedToolResult
 

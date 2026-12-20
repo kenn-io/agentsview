@@ -480,6 +480,8 @@ func parsePiUserMessages(
 	if sourceUUID != "" {
 		skillUUID = sourceUUID + ":skill"
 	}
+	prompt := newPiUserMessage(line, ordinal+1, userText, sourceUUID, skillUUID)
+	prompt.DirectSkills = []SkillInvocation{{SkillName: skillName}}
 	skillContent := "[Skill: " + skillName + "]\n" + m[3] + "\n[/Skill]"
 	return []ParsedMessage{
 		{
@@ -494,9 +496,7 @@ func parsePiUserMessages(
 			SourceUUID:       skillUUID,
 			SourceParentUUID: sourceParentUUID,
 		},
-		newPiUserMessage(
-			line, ordinal+1, userText, sourceUUID, skillUUID,
-		),
+		prompt,
 	}
 }
 

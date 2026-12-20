@@ -16,7 +16,7 @@ import (
 // at this version and scan messages for the rest, so a row from an older
 // writer stays correct. Bump it when a fact's definition changes; the next
 // push from each archive then republishes every session.
-const dashboardFactsVersion = 2
+const dashboardFactsVersion = 1
 
 // chFactsKnown selects sessions rows whose dashboard facts are current.
 var chFactsKnown = "dashboard_facts_version = " + strconv.Itoa(dashboardFactsVersion)
@@ -43,6 +43,7 @@ type dashboardFacts struct {
 
 func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 	var f dashboardFacts
+	hooks := parser.ClaudeHookSubtypes()
 	ordered := slices.SortedStableFunc(slices.Values(msgs), func(a, b db.Message) int {
 		return cmp.Compare(a.Ordinal, b.Ordinal)
 	})
@@ -64,12 +65,8 @@ func computeDashboardFacts(msgs []db.Message) dashboardFacts {
 		if m.HasThinking {
 			f.thinkingMessages++
 		}
-		for _, tc := range m.ToolCalls {
-			if tc.Category != parser.SourceSubtypeSkillEvent {
-				f.toolCalls++
-			}
-		}
-		if parser.IsNonConversationalSubtype(m.SourceSubtype) {
+		f.toolCalls += len(m.ToolCalls)
+		if slices.Contains(hooks, m.SourceSubtype) {
 			continue
 		}
 		timing := db.TimingMessage{Role: m.Role, ContentLength: m.ContentLength}

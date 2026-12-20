@@ -372,8 +372,7 @@ func CompactionCallOrdinals(calls []ToolCallRow) []ToolCallOrdinal {
 }
 
 func appendCompactionOrdinal(ords []ToolCallOrdinal, c ToolCallRow) []ToolCallOrdinal {
-	if c.SourceSubtype != parser.SourceSubtypeCodexPatchEvent &&
-		c.SourceSubtype != parser.SourceSubtypeSkillEvent {
+	if c.SourceSubtype != parser.SourceSubtypeCodexPatchEvent {
 		ords = append(ords, ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
 	}
 	return ords

@@ -259,7 +259,7 @@ func (s *Store) readActivityMessages(ctx context.Context, ids []string) ([]activ
 	ctx = chdriver.Context(ctx, chdriver.WithExternalTable(table))
 	rows, err := s.bulk.Query(ctx, `SELECT session_id,ordinal,timestamp,role,model,
 		toBool(is_system = false AND `+db.CountsAsPromptSQL("source_subtype")+`) FROM messages
-		WHERE session_id IN (SELECT id FROM activity_pairing_ids) AND `+db.ExcludeSkillEventSQL("source_subtype")+` ORDER BY session_id,ordinal`+activityPairingSettings)
+		WHERE session_id IN (SELECT id FROM activity_pairing_ids) ORDER BY session_id,ordinal`+activityPairingSettings)
 	if err != nil {
 		return nil, fmt.Errorf("querying pairing messages: %w", err)
 	}

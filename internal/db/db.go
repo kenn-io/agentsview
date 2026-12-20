@@ -814,8 +814,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (232: store images from user prompts.)
 // (233: capture T3 Code prompt screenshots.)
 // (234: older builds cannot maintain prompt-image text.)
-// (235: extract Copilot CLI skill tool names and standalone skill.invoked /
-// skill.invoked_ref events; reparse Copilot CLI sources in place.)
+// (235: record direct skill uses and Copilot tool skill names in place.)
 const (
 	codexUsageClassificationDataVersion = 204
 	dataVersion                         = 235
@@ -3261,6 +3260,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"messages", "prompt_source",
 			"ALTER TABLE messages ADD COLUMN prompt_source TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"messages", "direct_skills",
+			"ALTER TABLE messages ADD COLUMN direct_skills TEXT NOT NULL DEFAULT ''",
 		},
 		{
 			"messages", "source_uuid",

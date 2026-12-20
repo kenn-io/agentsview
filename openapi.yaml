@@ -2608,6 +2608,22 @@ components:
       required:
         - projects
       type: object
+    DbPromptSkills:
+      additionalProperties: false
+      properties:
+        prompt_ordinal:
+          format: int64
+          type:
+            - integer
+            - "null"
+        skills:
+          items:
+            $ref: "#/components/schemas/ParserSkillInvocation"
+          type: array
+      required:
+        - prompt_ordinal
+        - skills
+      type: object
     DbQualitySignalTotals:
       additionalProperties: false
       properties:
@@ -3583,6 +3599,10 @@ components:
         by_category:
           items:
             $ref: "#/components/schemas/DbCategoryTotal"
+          type: array
+        prompt_skills:
+          items:
+            $ref: "#/components/schemas/DbPromptSkills"
           type: array
         running:
           type: boolean
@@ -6503,6 +6523,33 @@ components:
         - host
         - repository
         - number
+      type: object
+    ParserSkillInvocation:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        timestamp:
+          type: string
+        tool_call:
+          $ref: "#/components/schemas/ParserSkillToolCall"
+      required:
+        - name
+      type: object
+    ParserSkillToolCall:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type: integer
+        message_ordinal:
+          format: int64
+          type: integer
+        tool_use_id:
+          type: string
+      required:
+        - message_ordinal
+        - call_index
       type: object
     PinMessageResponse:
       additionalProperties: false

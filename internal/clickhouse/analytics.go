@@ -167,7 +167,6 @@ func (s analyticsSQL) ToolCountsSQL(idSet string, args []any) (string, []any) {
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
 			WHERE tc.session_id IN ` + idSet + `
-				AND ` + db.ExcludeSkillEventSQL("tc.category") + `
 			GROUP BY tc.session_id, m.model, m.timestamp`, slices.Concat(args, args)
 }
 
@@ -350,7 +349,7 @@ func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, o
 	rows, err := s.QueryContext(ctx, `
 		SELECT session_id, ordinal, role, timestamp, content_length
 		FROM messages
-		WHERE `+db.ExcludeNonConversationalSQL("source_subtype")+` AND session_id IN `+ph+`
+		WHERE `+db.ExcludeClaudeHooksSQL("source_subtype")+` AND session_id IN `+ph+`
 		ORDER BY session_id, ordinal`)
 	if err != nil {
 		return fmt.Errorf("querying clickhouse velocity messages: %w", err)
@@ -378,7 +377,6 @@ func (s analyticsSQL) VelocityToolCounts(ctx context.Context, _ []string, f db.A
 		SELECT session_id, toInt64(COUNT(*))
 		FROM tool_calls
 		WHERE `+sessionIn+`
-			AND `+db.ExcludeSkillEventSQL("category")+`
 		GROUP BY session_id`,
 		slices.Concat(knownArgs, args)...,
 	)

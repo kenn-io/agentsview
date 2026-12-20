@@ -38,6 +38,23 @@ var searchValueFlags = map[string]bool{
 	"--file": true, "--glob": true, "--type": true, "--type-not": true,
 }
 
+// SkillInvocation records a single use. Direct prompt expansions have no
+// tool call. ParsedToolCall embeds this type so explicit and inferred
+// detectors set the same SkillName. Timing adds the call's position and
+// message timestamp when assembling the prompt list.
+type SkillInvocation struct {
+	SkillName string         `json:"name"`
+	Timestamp string         `json:"timestamp,omitempty"`
+	ToolCall  *SkillToolCall `json:"tool_call,omitempty"`
+}
+
+// SkillToolCall locates a call even when the provider omits its ID.
+type SkillToolCall struct {
+	MessageOrdinal int    `json:"message_ordinal"`
+	CallIndex      int    `json:"call_index"`
+	ToolUseID      string `json:"tool_use_id,omitempty"`
+}
+
 // inferToolSkillName infers a skill name for an assistant tool
 // call by trying the read-file heuristic first, then the shell
 // read-command heuristic. Used by both the Cursor JSONL and
