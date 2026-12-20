@@ -154,9 +154,6 @@ func TestCodexForkAncestorTokenCount(t *testing.T) {
 				want = 17
 			}
 			require.Equal(t, want, out.Results[0].Result.Session.TotalOutputTokens)
-			if name == "missing ancestor" || name == "cycle" {
-				require.NotEmpty(t, out.Results[0].RetryReason)
-			}
 			_, cached := provider.parentTurnCache.entries[unrelated]
 			require.False(t, cached, "unrelated rollout must not be read into the parent cache")
 		})

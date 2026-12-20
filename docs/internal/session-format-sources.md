@@ -1430,10 +1430,8 @@ fixtures retain this field; missing identities remain source-local.
   Original rollouts also accept ordinal-only boundaries. Ordinal-only pages
   and missing parents retain their usage when the parser cannot establish
   that they were inherited. A boundary naming an ancestor rollout follows
-  `forked_from_id` until that rollout is found; unavailable sources leave the
-  fork eligible for retry. Forks reparse in full because checkpoints omit
-  their boundary and resolved history. Cached counts retain the first eight bytes of the canonical digest,
-  their byte and record positions, and an index into the rollout inventory.
+  `forked_from_id` until that rollout is found. Forks reparse in full because
+  checkpoints omit their boundary and resolved history.
 
 - **Revert rollouts (checked 2026-09-29 at rust-v0.154.0):** Only
   `thread/revert` writes a rollout named
