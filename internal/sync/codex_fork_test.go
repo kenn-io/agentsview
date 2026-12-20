@@ -382,37 +382,3 @@ func TestCodexForkReparseDropsInheritedUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, events)
 }
-
-func TestCodexForkAncestorUsageRetry(t *testing.T) {
-	const ancestor = "81000000-0000-4000-8000-000000000001"
-	const parent = "81000000-0000-4000-8000-000000000002"
-	const child = "81000000-0000-4000-8000-000000000003"
-	const ts = "2026-09-01T10:00:00Z"
-	count := `{"timestamp":"2026-09-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":17},"total_token_usage":{"total_tokens":117,"input_tokens":100,"output_tokens":17}}}}`
-	root := t.TempDir()
-	write := func(id string, lines ...string) {
-		t.Helper()
-		require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-2026-09-01T10-00-00-"+id+".jsonl"), []byte(testjsonl.JoinJSONL(lines...)), 0600))
-	}
-	fields := func(parentID string) map[string]any {
-		return map[string]any{"forked_from_id": parentID, "history_base": map[string]any{"thread_id": ancestor, "end_ordinal_exclusive": 2}}
-	}
-	write(parent, testjsonl.CodexSessionMetaWithFieldsJSON(parent, "/work/project", "user", ts, fields(ancestor)))
-	write(child, testjsonl.CodexSessionMetaWithFieldsJSON(child, "/work/project", "user", ts, fields(parent)), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child", ts), testjsonl.CodexMsgJSON("user", "continue", ts), count)
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true})
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	write(ancestor, testjsonl.CodexSessionMetaJSON(ancestor, "/work/project", "user", ts), count)
-	for range 2 {
-		require.NoError(t, engine.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+child))
-		messages, err := database.GetAllMessages(t.Context(), "codex:"+child)
-		require.NoError(t, err)
-		for _, message := range messages {
-			require.Zero(t, message.OutputTokens)
-		}
-		events, err := database.GetUsageEvents(t.Context(), "codex:"+child)
-		require.NoError(t, err)
-		require.Empty(t, events)
-	}
-}

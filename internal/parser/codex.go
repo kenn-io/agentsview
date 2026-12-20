@@ -83,8 +83,6 @@ type codexSessionBuilder struct {
 	sink                        CodexSessionSink
 	resolveParentTurns          codexParentTurnResolver
 	parentHistory               codexParentHistory
-	usageHistory                codexParentHistory
-	usageRetry                  string
 	historyEndByte              int64
 	historyEndOrdinal           int
 	firstMessage                string
@@ -288,7 +286,6 @@ func (b *codexSessionBuilder) armForkGate(payload gjson.Result) {
 		b.parentHistory, resolved = b.resolveParentTurns(parentID)
 	}
 	b.forkGate.armFromMeta(payload, resolved)
-	b.resolveForkUsageHistory()
 }
 
 func (b *codexSessionBuilder) suppresses(
@@ -298,7 +295,6 @@ func (b *codexSessionBuilder) suppresses(
 	if b.forkGate.active && b.parentHistory.turnIDs == nil &&
 		b.resolveParentTurns != nil {
 		b.parentHistory, _ = b.resolveParentTurns(b.forkGate.parentSessionID)
-		b.resolveForkUsageHistory()
 	}
 	wasActive := b.forkGate.active
 	suppressed := b.forkGate.suppresses(lineType, payload, b.parentHistory.turnIDs)
@@ -1192,55 +1188,14 @@ func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 	b.committedReasoningTarget = nil
 }
 
-// Resolve only the ancestor chain needed to reach the recorded base. Keep
-// replay turn membership tied to the immediate parent and cache each inventory
-// independently so sibling forks share it regardless of their boundaries.
-func (b *codexSessionBuilder) resolveForkUsageHistory() {
-	b.usageHistory = b.parentHistory
-	b.usageRetry = ""
-	if b.historyBase == "" || b.forkedFromID == "" || b.resolveParentTurns == nil {
-		return
-	}
-	seen := map[string]bool{b.forkedFromID: true}
-	for {
-		for _, key := range b.usageHistory.rollouts {
-			if key == b.historyBase || strings.HasSuffix(key, "_"+b.historyBase) {
-				return
-			}
-		}
-		parent := b.usageHistory.parentID
-		if parent == "" {
-			b.usageRetry = "could not read Codex fork base (" + b.historyBase + ")"
-			return
-		}
-		if seen[parent] {
-			b.usageRetry = "cyclic Codex fork history"
-			return
-		}
-		seen[parent] = true
-		history, ok := b.resolveParentTurns(parent)
-		if !ok {
-			b.usageRetry = "could not read Codex fork ancestor (" + parent + ")"
-			return
-		}
-		b.usageHistory = history
-	}
-}
-
-func (b *codexSessionBuilder) forkRetryReason() string {
-	if reason := b.forkGate.retryReason(); reason != "" {
-		return reason
-	}
-	return b.usageRetry
-}
-
 func (b *codexSessionBuilder) inheritedTokenCount(info string) bool {
 	if b.historyBase == "" || b.forkedFromID == "" {
 		return false
 	}
 	digest := codexTokenCountDigest(info)
-	for _, count := range b.usageHistory.tokenCounts {
-		if count.digest != digest || (count.key != b.historyBase && !strings.HasSuffix(count.key, "_"+b.historyBase)) {
+	for _, count := range b.parentHistory.tokenCounts {
+		key := b.parentHistory.rollouts[count.rollout]
+		if count.digest != [8]byte(digest[:8]) || (key != b.historyBase && key != b.forkedFromID+"_"+b.historyBase) {
 			continue
 		}
 		if b.historyEndByte > 0 {
@@ -1249,7 +1204,7 @@ func (b *codexSessionBuilder) inheritedTokenCount(info string) bool {
 			}
 			continue
 		}
-		if count.line > 0 && count.line <= b.historyEndOrdinal {
+		if count.line > 0 && int64(count.line) <= int64(b.historyEndOrdinal) {
 			return true
 		}
 	}
@@ -2714,24 +2669,25 @@ func (p *codexProvider) parentTurnResolver(
 			record := 0
 			inherited := false
 			key := CodexSessionUUIDFromFilename(filepath.Base(path))
+			rollout := len(history.rollouts)
 			history.rollouts = append(history.rollouts, key)
 			_, err := readCodexJSONLFromPositionContext(ctx, path, 0, func(line string, end int64) {
 				record++
 				if record == 1 {
 					inherited = gjson.Get(line, "payload.history_base").Exists()
-					if key == parentID {
-						history.parentID = strings.Clone(gjson.Get(line, "payload.forked_from_id").Str)
-					}
 				}
 				if strings.Contains(line, `"token_count"`) && gjson.Get(line, "type").Str == "event_msg" && gjson.Get(line, "payload.type").Str == "token_count" {
 					info := gjson.Get(line, "payload.info")
 					if info.Get("total_token_usage.total_tokens").Exists() {
 						ordinal := record
 						// Page ordinals include inherited records, not just local lines.
-						if inherited || strings.Contains(key, "_") {
+						if inherited || strings.Contains(key, "_") || uint64(ordinal) > uint64(^uint32(0)) {
 							ordinal = 0
 						}
-						history.tokenCounts = append(history.tokenCounts, codexParentTokenCount{digest: codexTokenCountDigest(info.Raw), key: key, endByte: end, line: ordinal})
+						if uint64(rollout) <= uint64(^uint32(0)) {
+							digest := codexTokenCountDigest(info.Raw)
+							history.tokenCounts = append(history.tokenCounts, codexParentTokenCount{digest: [8]byte(digest[:8]), rollout: uint32(rollout), endByte: end, line: uint32(ordinal)})
+						}
 					}
 				}
 				if turnID, ok := codexTurnContextID(line); ok {
@@ -3140,7 +3096,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	}
 
 	return sess, msgs, seed, safe, hashState, anchorDigest,
-		b.forkRetryReason(), nil
+		b.forkGate.retryReason(), nil
 }
 
 // CodexSessionIndexFilename is the name of the Codex index file that maps

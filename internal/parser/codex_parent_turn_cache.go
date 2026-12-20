@@ -2,7 +2,6 @@ package parser
 
 import (
 	"container/list"
-	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,13 +19,12 @@ type codexParentTurnCacheKey struct {
 }
 
 type codexParentTokenCount struct {
-	digest  [sha256.Size]byte
-	key     string
+	digest  [8]byte
 	endByte int64
-	line    int
+	line    uint32
+	rollout uint32
 }
 type codexParentHistory struct {
-	parentID    string
 	rollouts    []string
 	turnIDs     map[string]struct{}
 	tokenCounts []codexParentTokenCount
