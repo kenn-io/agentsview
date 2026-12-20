@@ -309,7 +309,17 @@ func TestRefreshReconcilesRestoredSessionBeforeDeletionIsConsumed(t *testing.T) 
 	assert.Equal(t, "restored content", content)
 }
 
-func TestPrepareFailureReconcilesInvalidJournalWindow(t *testing.T) {
+type countingFullScanSource struct {
+	*db.DB
+	scans int
+}
+
+func (s *countingFullScanSource) ScanEmbeddableUnits(ctx context.Context, since string, includeAutomated bool, agents []string, maxRunRunes int, fn func(db.EmbeddableUnit) error) (string, error) {
+	s.scans++
+	return s.DB.ScanEmbeddableUnits(ctx, since, includeAutomated, agents, maxRunRunes, fn)
+}
+
+func TestPrepareFailureDefersInvalidJournalWindow(t *testing.T) {
 	for _, cursor := range []string{"", "invalid", "-1", "9223372036854775807"} {
 		t.Run(cursor, func(t *testing.T) {
 			ctx := t.Context()
@@ -323,15 +333,19 @@ func TestPrepareFailureReconcilesInvalidJournalWindow(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 1, deleted)
 			require.NoError(t, ix.metaSet(ctx, sessionDeletionCursorKey, cursor))
-			require.NoError(t, ix.reconcileJournaledDeletions(ctx, archive, false, nil))
-			assert.Empty(t, mirrorSessionIDs(t, ix))
-			hits, err := ix.Search(ctx, enc, "text", 10)
-			require.NoError(t, err)
-			assert.Empty(t, hits)
+			source := &countingFullScanSource{DB: archive}
+			for range 2 {
+				require.NoError(t, ix.reconcileJournaledDeletions(ctx, source, false, nil))
+				assert.Equal(t, []string{"gone"}, mirrorSessionIDs(t, ix))
+			}
+			assert.Zero(t, source.scans)
 			got, ok, err := ix.metaGet(ctx, sessionDeletionCursorKey)
 			require.NoError(t, err)
 			assert.True(t, ok)
 			assert.Equal(t, cursor, got)
+			_, err = ix.Refresh(ctx, archive, false, false, nil)
+			require.NoError(t, err)
+			assert.Empty(t, mirrorSessionIDs(t, ix))
 		})
 	}
 }

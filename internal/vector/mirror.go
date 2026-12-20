@@ -238,20 +238,7 @@ func (ix *Index) reconcileJournaledDeletions(ctx context.Context, src UnitSource
 		return err
 	}
 	if full {
-		seen := make(map[string]struct{})
-		occurrences := make(map[string]int)
-		_, err := src.ScanEmbeddableUnits(ctx, "", includeAutomated, agents, RunMaxRunes(ix.split.MaxRunes), func(u db.EmbeddableUnit) error {
-			key := unitDocKey(u, occurrences)
-			if !u.Deleted {
-				seen[key] = struct{}{}
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		_, err = ix.reconcileDeletions(ctx, seen, "")
-		return err
+		return nil
 	}
 	for _, sessionID := range changed {
 		seen := make(map[string]struct{})
