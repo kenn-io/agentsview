@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -408,5 +409,49 @@ func TestLocalFrictionReviewNoSyncServe(t *testing.T) {
 		var count int
 		err := conn.QueryRowContext(t.Context(), "SELECT count(*) FROM sessions WHERE friction_rules_version = ?", friction.RulesVersion).Scan(&count)
 		return err == nil && count == 3
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
+func TestLocalFrictionReviewNoSyncArtifactExchange(t *testing.T) {
+	isolateServeTestHome(t)
+	source := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, source, "one", "project", func(s *db.Session) {
+		s.StartedAt = new("2026-06-14T01:02:03Z")
+		s.EndedAt = new("2026-06-14T01:03:03Z")
+		s.UserMessageCount = 1
+		s.MessageCount = 2
+		s.FirstMessage = new("hello")
+		s.CreatedAt = "2026-06-14T01:02:03Z"
+		s.SessionName = new("Test Session")
+	})
+	require.NoError(t, source.ReplaceSessionMessages(t.Context(), "one", []db.Message{
+		{SessionID: "one", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5},
+		{SessionID: "one", Ordinal: 1, Role: "assistant", Content: "world", ContentLength: 5},
+	}))
+	target := t.TempDir()
+	published, err := artifact.Sync(t.Context(), source, artifact.SyncOptions{DataDir: t.TempDir(), Target: target, Origin: "laptop-a1b2c3"})
+	require.NoError(t, err)
+	require.Equal(t, 1, published.ExportedSessions)
+	cfg := testConfigWithClaudeFixture(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
+	cfg.Host = "127.0.0.1"
+	cfg.NoSync = true
+	cfg.AuthToken = "test-token"
+	cfg.Friction = config.FrictionConfig{Enabled: true, Timezone: "UTC", BackfillDays: 1}
+	base := startRestartServe(t, cfg, serveOptions{})
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	resp, err := restartRequest(t, 10*time.Second, http.MethodPost, base+"/api/v1/artifacts/exchange", fmt.Sprintf(`{"target":%q}`, target), cfg.AuthToken)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Contains(t, string(body), `"imported_sessions":1`)
+	require.Eventually(t, func() bool {
+		var version string
+		err := conn.QueryRowContext(t.Context(), "SELECT friction_rules_version FROM sessions WHERE id = ?", "laptop-a1b2c3~one").Scan(&version)
+		return err == nil && version == friction.RulesVersion
 	}, 10*time.Second, 20*time.Millisecond)
 }
