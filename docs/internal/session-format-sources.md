@@ -763,9 +763,8 @@ fixtures retain this field; missing identities remain source-local.
   a background sibling. A background sibling holding any UUID outside the
   fork's replayed leading run, such as another fork of the same original whose
   original transcript is gone, is not an ancestor: the fork keeps its shared
-  opening and names no parent. Data version 236 reparses Claude background
-  forks in place. Reverified 2026-09-11 against the local lineage
-  fixtures: replacing the background marker or root UUID in a same-size
+  opening and names no parent. Reverified 2026-09-11 against the local
+  lineage fixtures: replacing the background marker or root UUID in a same-size
   transcript updates the parsed lineage after its file-change timestamp
   advances, even when its modification time is restored. Also reverified
   2026-09-11 with same-size sibling rewrites that restore mtime: filesystem
