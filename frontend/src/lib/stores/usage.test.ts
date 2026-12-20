@@ -1216,9 +1216,7 @@ describe("UsageStore session filter params", () => {
     const { sessions } = await import("./sessions.svelte.js");
     const summary = usageServiceMocks.getApiV1UsageSummary;
 
-    await usage.fetchAll();
-    usage.deselectAllProjectKeys(["pl1:sha256:alpha", "pl1:sha256:beta"]);
-    usage.toggleProjectKey("pl1:sha256:beta");
+    usage.toggleProjectKey("pl1:sha256:alpha");
     sessions.filters.project = "alpha";
     await usage.fetchAll();
 
