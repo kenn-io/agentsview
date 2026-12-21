@@ -17,6 +17,22 @@ import (
 // splits it on commas, while the HTTP backend sends one exclude_session
 // param per ID — so without the explode tag each ID after the first is
 // silently ignored on remote-daemon searches.
+func TestSearchContentLiteralWhitespace(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "spaces", "proj", 2)
+	te.seedMessages(t, "spaces", 2, func(i int, m *db.Message) {
+		m.Content = "unrelated"
+		if i == 0 {
+			m.Content = "left   right"
+		}
+	})
+	w := te.get(t, "/api/v1/search/content?pattern=+++&mode=literal&sources=messages")
+	assertStatus(t, w, http.StatusOK)
+	res := decode[service.ContentSearchResult](t, w)
+	require.Len(t, res.Matches, 1)
+	assert.Equal(t, 0, res.Matches[0].Ordinal)
+}
+
 func TestSearchContentExcludeSessionDropsEveryRepeatedID(t *testing.T) {
 	te := setup(t)
 	for _, id := range []string{"live-a", "live-b", "history"} {

@@ -1048,6 +1048,25 @@ func TestGetMessages_ExplicitSystemRoleStillFiltered(t *testing.T) {
 	assert.Equal(t, 2, out.Filtered)
 }
 
+func TestSearchContentLiteralWhitespace(t *testing.T) {
+	for _, sources := range [][]string{nil, {"messages"}} {
+		t.Run(fmt.Sprint(sources), func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			dbtest.SeedSessionWithMessages(t, d, "spaces", "proj", []db.Message{
+				dbtest.UserMsg("spaces", 0, "left   right"),
+				dbtest.AsstMsg("spaces", 1, "unrelated"),
+			}, dbtest.WithMessageCounts(2, 1))
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
+				Pattern: new("   "), Mode: "literal", SessionID: "spaces", Sources: sources,
+				IncludeActive: true, IncludeOneShot: true,
+			})
+			require.NoError(t, err)
+			require.Len(t, out.Matches, 1)
+			assert.Equal(t, 0, out.Matches[0].Ordinal)
+		})
+	}
+}
+
 func TestSearchContent_SubstringMatch(t *testing.T) {
 	ts, d := newTestToolset(t)
 	// Not a one-shot: content search excludes one-shot sessions by default.
