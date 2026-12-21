@@ -7150,6 +7150,18 @@ func (db *DB) PruneSharedPaths(ctx context.Context, candidates []Session) (map[s
 	if len(counts) == 0 {
 		return paths, nil
 	}
+	if len(counts) <= 1000 {
+		for path, selected := range counts {
+			var count int
+			if err := db.getReader().QueryRow(ctx, `SELECT COUNT(*) FROM sessions WHERE file_path = ?`, path).Scan(&count); err != nil {
+				return nil, fmt.Errorf("finding shared source paths: %w", err)
+			}
+			if count > selected {
+				paths[path] = true
+			}
+		}
+		return paths, nil
+	}
 	query := `SELECT file_path, COUNT(*) FROM sessions WHERE file_path IS NOT NULL GROUP BY file_path HAVING COUNT(*) > 1`
 	rows, err := db.getReader().Query(ctx, query)
 	if err != nil {
