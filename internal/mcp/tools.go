@@ -1163,10 +1163,11 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
-	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Semantic/hybrid query, whitespace-separated literals for terms, substring, or regex over messages, thinking, and tools. Required without query/concepts/session_id. Fully quoted substring matches exact text."`
+	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern and query."`
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
+	Sources          []string `json:"sources,omitempty" jsonschema:"Search sources: messages, thinking, tool_input, or tool_result; requires a pattern or concepts."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Substring/regex/terms/semantic/hybrid result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
 	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
@@ -1352,6 +1353,9 @@ func (t *toolset) searchContent(
 	}
 	listing := strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""
 	if listing {
+		if len(in.Sources) > 0 {
+			return nil, searchContentOut{}, errors.New("sources requires a pattern or concepts")
+		}
 		pattern, in.Mode = "^", "regex"
 		in.IncludeActive, in.IncludeOneShot, in.IncludeAutomated = true, true, true
 	} else if strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 {
@@ -1410,6 +1414,7 @@ func (t *toolset) searchContent(
 		Pattern:            pattern,
 		Concepts:           in.Concepts,
 		Mode:               mode,
+		Sources:            in.Sources,
 		KeywordFallback:    mode == "hybrid",
 		Scope:              scope,
 		Project:            in.Project,

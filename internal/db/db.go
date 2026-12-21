@@ -818,10 +818,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // omits the generation number, such as "Gemini Neon (High)" with "gemini-4-neon".
 // Re-parse Antigravity and Antigravity CLI sources in place; source and session
 // identities are unchanged.)
-// (236: record direct skill uses and Copilot tool skill names in place.)
+// (236: reparse Copilot receipts and their following replies in place.)
+// (237: record direct skill uses and Copilot tool skill names in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 236
+	dataVersion                         = 237
 )
 
 const archiveOnlyVersionBase = 1 << 20

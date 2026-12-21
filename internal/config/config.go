@@ -2151,16 +2151,13 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 
 func (c *Config) loadConfigFile(migrated bool) error {
 	path := c.configPath()
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	data, err := readSharedFile(path)
+	if os.IsNotExist(err) {
 		if migrated {
 			return nil
 		}
 		return c.loadLegacyJSONReadOnly()
-	} else if err != nil {
-		return fmt.Errorf("checking config: %w", err)
 	}
-
-	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("reading config: %w", err)
 	}
@@ -2969,7 +2966,7 @@ func (c *Config) ensureCursorSecret() error {
 // an empty map if the file does not exist.
 func (c *Config) readConfigMap() (map[string]any, error) {
 	existing := make(map[string]any)
-	data, err := os.ReadFile(c.configPath())
+	data, err := readSharedFile(c.configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}

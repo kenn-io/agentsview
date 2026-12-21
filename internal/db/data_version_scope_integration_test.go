@@ -1746,7 +1746,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	_, err = database.PinMessage(ctx, parent, secondContinue.ID, new("Pinned second prompt"))
 	require.NoError(t, err)
 
-	// Version 235 kept these messages and calls at the same ordinals,
+	// Version 236 kept these messages and calls at the same ordinals,
 	// but lacked both skill facts. Leave the source fingerprint intact.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = NULL`); err != nil {
@@ -1755,10 +1755,10 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET direct_skills = ''`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 235`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 236`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 235`)
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 236`)
 		return err
 	}))
 
@@ -1768,7 +1768,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.False(t, database.NeedsResync())
-	assert.Equal(t, 235, database.GetSessionDataVersion(ctx, parent))
+	assert.Equal(t, 236, database.GetSessionDataVersion(ctx, parent))
 
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)
@@ -3959,4 +3959,38 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 		files[file.FilePath] = file.Calls[0].SessionID
 	}
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
+}
+
+func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "receipt-reply.jsonl"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "receipt-reply", "events.jsonl"), body)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	const id = "copilot:receipt-reply"
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET total_output_tokens=901, data_version=235 WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `PRAGMA user_version=235`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	after, err := database.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, 498, after.TotalOutputTokens)
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 }

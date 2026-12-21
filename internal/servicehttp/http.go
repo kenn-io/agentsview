@@ -931,6 +931,11 @@ func (b *httpBackend) Search(
 func (b *httpBackend) SearchContent(
 	ctx context.Context, req service.ContentSearchRequest,
 ) (*service.ContentSearchResult, error) {
+	for _, source := range req.Sources {
+		if source == "" || strings.Contains(source, ",") {
+			return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: unknown source %q", source)}
+		}
+	}
 	q := &apiclient.GetAPIV1SearchContentQuery{}
 	if req.FailedOnly || req.Tool != "" {
 		if err := b.requireAPIVersion(ctx, service.ToolSearchFilterAPIVersion, "failed or tool search filters"); err != nil {

@@ -457,25 +457,11 @@ func resetTimer(t *time.Timer, d time.Duration) {
 	t.Reset(d)
 }
 
-// notifyTeeEmitter fans a successful sync event out to another bounded
-// background consumer after preserving the primary emitter's delivery, if any.
-type notifyTeeEmitter struct {
-	primary sync.Emitter
-	notify  func()
-}
-
-func (t notifyTeeEmitter) Emit(scope string) {
-	if t.primary != nil {
-		t.primary.Emit(scope)
-	}
-	t.notify()
-}
-
 // wrapEmbeddingSyncEmitter connects successful sync and resync events to both
 // embedding stores. Recall refreshes cannot depend on extraction being enabled:
 // a resync can journal removed Recall entries while copying the durable corpus.
 func wrapEmbeddingSyncEmitter(primary sync.Emitter, notify func(bool)) sync.Emitter {
-	return notifyTeeEmitter{primary: primary, notify: func() { notify(false); notify(true) }}
+	return sync.NotifyTeeEmitter{Primary: primary, Notify: func() { notify(false); notify(true) }}
 }
 
 // searcherAdapter implements db.VectorSearcher over a vector.Index,

@@ -144,6 +144,8 @@ type Server struct {
 	activityReportFlights *kept.Flights[activity.CandidateArtifacts]
 	engine                *sync.Engine
 	onDemandEngine        *sync.Engine
+	onDemandSyncDone      func()
+	onDemandClosed        bool
 	sessions              service.SessionService
 	broadcaster           *Broadcaster
 	syncInterval          *sync.IntervalOverride
@@ -721,6 +723,18 @@ func WithProjectIdentityBackfillFailure(f func() string) Option {
 
 func WithIdleTracker(t *IdleTracker) Option {
 	return func(s *Server) { s.idle = t }
+}
+
+// WithOnDemandSyncDone signals manual sync completion.
+// fn must be thread-safe and non-blocking.
+func WithOnDemandSyncDone(fn func()) Option {
+	return func(s *Server) { s.onDemandSyncDone = fn }
+}
+
+// OnDemandSyncEngine returns the engine for background reviews, creating it
+// on first use, or nil where this server never syncs sources.
+func (s *Server) OnDemandSyncEngine() *sync.Engine {
+	return s.frictionSyncEngine()
 }
 
 // WithSessionMutationNotifier registers fn to run after a route changes a
@@ -1674,6 +1688,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	engine := s.onDemandEngine
 	s.onDemandEngine = nil
+	s.onDemandClosed = true
 	attachments := s.onDemandArchiveSources
 	s.onDemandArchiveSources = nil
 	s.mu.Unlock()

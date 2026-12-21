@@ -1,7 +1,7 @@
 {
   "version": 236,
   "bump": true,
-  "digest": "b90b47575ebd0a9adc17eebccd18f73204c1bcc31fe4585bffd645375ff3fa43",
+  "digest": "9fc38d04dc91f566d9b8ae32176cb269880fa81ba0604ddca9538fc9fee9be08",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -92,8 +92,8 @@
     },
     "copilot": {
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
-      "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
-      "session-state/skills.jsonl": "c18b9b28e7d81b16d38379f92a0f0ca74dae63553de23a79455a0c4652d0af4b"
+      "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
+      "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff"
     },
     "cortex": {
       "11111111-2222-3333-4444-555555555555.json": "511fb67333293e651619a8a3a496c74fc6e58add833328d8481d1ad24bfb6e20"
@@ -156,8 +156,7 @@
       "%2Fworkspace%2Fgrok-worktrees%2Fparser-audit/019f6000-0000-7000-8000-000000000001/summary.json": "ef8b4ec844a324c8926e8b0213350b04c55e2e4cf1071d631e0d37a3e44a3b0f"
     },
     "hermes": {
-      "session.jsonl": "fc2446c806bd367ed5ef8dfd82efabce3152b576f39875724e7d44d9364ba1c5",
-      "skills.jsonl": "ae6c7f788539dfbc9df595f34fb4e512ef1f39b8769919878d5c24ad6594f79e"
+      "session.jsonl": "fc2446c806bd367ed5ef8dfd82efabce3152b576f39875724e7d44d9364ba1c5"
     },
     "icodemate": {
       "icodemate.db#ses_f78ee770effebwbWXea2fzwUIu": "c2266ec3634f6983055ddfeba65f1b81104bd0d8804f0a3569730c6dbddc8ab1",
@@ -247,7 +246,7 @@
     "pi": {
       "encoded-cwd/session-123.jsonl": "e42824b89c960addaf4a3eb3b3ad23b59fc0abffc066116f45d8763299b93441",
       "encoded-cwd/session-cache-warm.jsonl": "d718c9811e37d05787c9caa57cb1c3c18e5c1812e383828d0b5128cdf59df5c6",
-      "encoded-cwd/session-skill.jsonl": "33bf777cac9edf12181e2451f31dc68cb2e8ecc3eb1e588840b61dcb2b367610"
+      "encoded-cwd/session-skill.jsonl": "2085fd5316d4eb870d7b760585f6b8c56399d301cfa2cdf452c90ab352288aa1"
     },
     "piebald": {
       "app.db#42": "b48e4582a1c3fbe3a833bf28ed13dad23c7a178550f740989590fd1cd5bd88ef",
@@ -330,7 +329,6 @@
       "threads/threads.db": "a7f331a68dcf7fa59a2ec4fee77dc57749052830610840dfaaff11840474ca8d"
     },
     "zencoder": {
-      "abc-123-def.jsonl": "598c1e5975e7a33800f03e599ec90fffdfa4e8dcdefac22ca1380df258d74322",
       "abc-def-123.jsonl": "5546dbde1076455bd4b1e8a8ac96dcdec583dca4902d3e0acbf3460f0c577817"
     }
   }

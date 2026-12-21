@@ -2238,7 +2238,7 @@ fixtures retain this field; missing identities remain source-local.
   double-counting (backfilling `SkillName` when the tool request omits
   `arguments.skill`), and stores standalone names and event times on the next
   prompt or reply. These uses add no transcript rows or tool executions. Data
-  version 236 reparses available Copilot CLI sources in place.
+  version 237 reparses available Copilot CLI sources in place.
 
 - **Subagent usage:** Store rows identify the child by `agent_id`. Requests
   without a matching child and shutdown-only totals stay on the parent.
@@ -2251,7 +2251,8 @@ fixtures retain this field; missing identities remain source-local.
   above the shutdown total, invalidates the split cost but not the tokens.
 
 - **Usage and cost:** Per-call store rows take precedence over
-  `session.usage_record` receipts and replace all shutdown token rollups.
+  `session.usage_record` receipts and replace all shutdown token rollups. A
+  receipt precedes its reply, which is included in its recorded output.
   Shutdown token rows before the first usable receipt are summed, just as in
   sessions without receipts. Shutdowns written after that receipt are
   cumulative snapshots of what receipts already record, so their token rows
@@ -4283,7 +4284,7 @@ schemas keep their existing ordering behavior.
   and a user row with the trimmed args, or `/skill:NAME` when there are none
   (source UUID `<entry id>`). Non-matching text is unchanged. Data version 188
   reparses Pi, OMP, OMO, StepCode, Direct API, and Prime Agent in place. Data
-  version 236 also records the expansion name on the user row so each
+  version 237 also records the expansion name on the user row so each
   invocation counts once, independently of the system row.
 - **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;
   alternate branches remain in the file but only the active ancestry is a

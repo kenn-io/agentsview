@@ -1237,3 +1237,94 @@ func TestParseCopilotSession_SubagentSkillOwnershipAndEmptyChildPruned(t *testin
 	assert.Equal(t, []string{"parent-skill"}, collectSkillNames(parent.Messages))
 	assert.Equal(t, []string{"child-skill"}, collectSkillNames(child.Messages))
 }
+
+func TestCopilotReceiptReplyOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, firstReceipt, secondReceipt, firstReplyTime, secondReplyTime string
+		wantOutput                                                         int
+	}{
+		{"delayed replies", `95`, `403`, "2026-12-14T10:00:02.001Z", "2026-12-14T10:00:03.001Z", 498},
+		{"missing receipt", `95`, ``, "2026-12-14T10:00:02.001Z", "2026-12-14T10:00:03.001Z", 498},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := []string{
+				`{"type":"session.start","timestamp":"2026-12-14T10:00:00Z","data":{"sessionId":"receipt-reply"}}`,
+				`{"type":"user.message","data":{"content":"hello"}}`,
+				`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:02Z","data":{"usage":{"model":"m","outputTokens":` + tc.firstReceipt + `}}}`,
+				`{"type":"assistant.message","timestamp":"` + tc.firstReplyTime + `","data":{"content":"x","model":"m","outputTokens":95}}`,
+			}
+			if tc.secondReceipt != "" {
+				lines = append(lines, `{"type":"session.usage_record","timestamp":"2026-12-14T10:00:03Z","data":{"usage":{"model":"m","outputTokens":`+tc.secondReceipt+`}}}`)
+			}
+			lines = append(lines, `{"type":"assistant.message","timestamp":"`+tc.secondReplyTime+`","data":{"content":"y","model":"m","outputTokens":403}}`)
+			session, messages, events, err := parseCopilotTestSession(t, writeCopilotJSONL(t, lines...), "local")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, tc.wantOutput, session.TotalOutputTokens)
+			var remainder, receipts int
+			for _, event := range events {
+				if event.Source == "usage-record" {
+					receipts++
+				}
+				if event.Source == "transcript-output-remainder" {
+					remainder += event.OutputTokens
+				}
+			}
+			assert.Zero(t, remainder)
+			wantReceipts := 1
+			if tc.secondReceipt != "" {
+				wantReceipts++
+			}
+			assert.Equal(t, wantReceipts, receipts)
+			for _, message := range messages {
+				if tc.secondReceipt == "" && message.Content == "y" {
+					assert.JSONEq(t, `{"output_tokens":403}`, string(message.TokenUsage))
+				} else {
+					assert.Empty(t, message.TokenUsage)
+				}
+			}
+		})
+	}
+}
+
+func TestCopilotReceiptReplyBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  int
+	}{
+		{"outputless message before reply", []string{
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":95}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:01.001Z","data":{"content":"x","outputTokens":95}}`,
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:02Z","data":{"usage":{"model":"m","outputTokens":403}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02.001Z","data":{"content":"thinking"}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02.002Z","data":{"content":"y","outputTokens":403}}`,
+		}, 498},
+		{"interrupted receipt before resumed turn", []string{
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":50}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:01.001Z","data":{"content":"thinking"}}`,
+			`{"type":"user.message","timestamp":"2026-12-14T10:00:02Z","data":{"content":"resume"}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:03Z","data":{"content":"reply","outputTokens":40}}`,
+		}, 90},
+		{"timestamp tie", []string{
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":95}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02Z","data":{"content":"x","model":"m","outputTokens":95}}`,
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:02Z","data":{"usage":{"model":"m","outputTokens":403}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02.001Z","data":{"content":"y","model":"m","outputTokens":403}}`,
+		}, 498},
+		{"unrecorded late reply", []string{
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:01Z","data":{"usage":{"model":"m","outputTokens":300}}}`,
+			`{"type":"session.usage_record","timestamp":"2026-12-14T10:00:02Z","data":{"usage":{"model":"m","outputTokens":50}}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T10:00:02.001Z","data":{"content":"x","model":"m","outputTokens":50}}`,
+			`{"type":"assistant.message","timestamp":"2026-12-14T11:00:02Z","data":{"content":"y","model":"m","outputTokens":100}}`,
+		}, 450},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := append([]string{`{"type":"session.start","timestamp":"2026-12-14T10:00:00Z","data":{"sessionId":"boundary"}}`, `{"type":"user.message","data":{"content":"hello"}}`}, tc.lines...)
+			session, _, _, err := parseCopilotTestSession(t, writeCopilotJSONL(t, lines...), "local")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, tc.want, session.TotalOutputTokens)
+		})
+	}
+}
