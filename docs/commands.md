@@ -3509,7 +3509,6 @@ The filter works in substring and regex modes and can't be combined with
 - `read` covers tools that read files or list directories. A call
   that reads several files may have no `file_path`.
 
-
 When a Codex patch changes several files, each match covers only its own file's
 part of the patch, in archived sessions too. Tool-call history and exports keep
 the whole patch.

@@ -1,8 +1,10 @@
 package db
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"regexp"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -26,17 +28,27 @@ func OperationBody(body, tool string) (string, string, string, bool) {
 	if json.Unmarshal([]byte(body), &envelope) != nil {
 		return "", "", "", false
 	}
-	input := envelope.Input
-	if tool == "apply_patch" && envelope.Path != "" {
-		var obj struct {
-			Patch string `json:"patch"`
-		}
-		if json.Unmarshal([]byte(input), &obj) == nil && obj.Patch != "" {
-			input = obj.Patch
-		}
-		if strings.Contains(input, "*** Begin Patch") {
-			input = parser.PatchSection(input, envelope.Path)
-		}
+	input := operationInput(envelope.Input)
+	if tool == "apply_patch" && envelope.Path != "" && strings.Contains(input, "*** Begin Patch") {
+		input = parser.PatchSection(input, envelope.Path)
 	}
 	return input, envelope.Path, envelope.Outcome, true
+}
+
+func operationInput(input string) string {
+	var obj map[string]jsontext.Value
+	if json.Unmarshal([]byte(input), &obj) == nil && obj != nil {
+		var values []string
+		for _, raw := range obj {
+			var value string
+			if json.Unmarshal(raw, &value) == nil {
+				values = append(values, value)
+			} else {
+				values = append(values, string(raw))
+			}
+		}
+		slices.Sort(values)
+		input = strings.Join(values, "\n")
+	}
+	return input
 }

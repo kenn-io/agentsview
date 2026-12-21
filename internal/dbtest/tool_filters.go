@@ -191,6 +191,14 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 // Seed full recorded inputs without source transcripts, as in retained archives.
 func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 	t.Helper()
+	SeedSession(t, d, "quoted-operations", "quoted-operations", WithMessageCount(2), func(s *db.Session) { s.UserMessageCount = 2 })
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "quoted-operations", []db.Message{
+		{SessionID: "quoted-operations", Ordinal: 0, Role: "user", Content: "edit settings"},
+		{SessionID: "quoted-operations", Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{
+			{ToolName: "Edit", Category: "Edit", FilePath: "edit.toml", InputJSON: `{"new_string":"model_reasoning_effort = \"high\""}`},
+			{ToolName: "apply_patch", Category: "Edit", FilePath: "patch.toml", InputJSON: `{"path":"patch.toml","kind":"update","diff":"+model_reasoning_effort = \"high\""}`},
+		}},
+	}))
 	for _, shape := range []string{"raw", "json"} {
 		id := "archived-operations-" + shape
 		SeedSession(t, d, id, "archived-operations", WithMessageCount(3), func(s *db.Session) { s.UserMessageCount = 2 })
@@ -211,6 +219,15 @@ func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 
 func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 	t.Helper()
+	for _, mode := range []string{"substring", "regex"} {
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "quoted-operations", Operation: "write", Pattern: `model_reasoning_effort = "high"`, Mode: mode, Limit: 50})
+		require.NoError(t, err)
+		var paths []string
+		for _, match := range page.Matches {
+			paths = append(paths, match.FilePath)
+		}
+		assert.ElementsMatch(t, []string{"edit.toml", "patch.toml"}, paths, mode)
+	}
 	for _, mode := range []string{"substring", "regex"} {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "archived-operations", Operation: "write", Pattern: `setting = "enabled"`, Mode: mode, Limit: 50})
 		require.NoError(t, err)
