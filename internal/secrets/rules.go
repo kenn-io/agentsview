@@ -193,7 +193,7 @@ var rules = []rule{
 		confidence: ConfidenceCandidate,
 		prefilters: []string{"=", ":"},
 		re: regexp.MustCompile(
-			`(?i)\b[a-z][a-z0-9_]{2,}\s*[=:]\s*['"]?([A-Za-z0-9+/_\-]{20,}={0,2})['"]?`),
+			`(?i)\b[a-z_][a-z0-9_]*\s*[=:]\s*['"]?([A-Za-z0-9+/_\-]{20,}={0,2})['"]?`),
 		group:    1,
 		validate: highEntropyValue,
 		mask:     func(s string) string { return maskKeepEnds(s, 0, 4) },

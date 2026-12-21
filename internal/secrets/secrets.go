@@ -136,7 +136,27 @@ func appendRuleMatches(out []Match, text string, r *rule) []Match {
 	if !hasPrefilter(text, r.prefilters) {
 		return out
 	}
-	for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
+	var locations [][]int
+	if r.name == "high-entropy-assignment" {
+		// A value can itself be an assignment. Scan from each value's start
+		// as well, keeping the preceding byte for the regexp's word boundary.
+		for offset := 0; offset < len(text); {
+			loc := r.re.FindStringSubmatchIndex(text[offset:])
+			if loc == nil {
+				break
+			}
+			for i := range loc {
+				if loc[i] >= 0 {
+					loc[i] += offset
+				}
+			}
+			locations = append(locations, loc)
+			offset = max(loc[2]-1, offset+1)
+		}
+	} else {
+		locations = r.re.FindAllStringSubmatchIndex(text, -1)
+	}
+	for _, loc := range locations {
 		s, e := loc[0], loc[1]
 		if r.group > 0 {
 			gs, ge := loc[2*r.group], loc[2*r.group+1]

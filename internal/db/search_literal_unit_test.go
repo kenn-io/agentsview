@@ -337,3 +337,21 @@ func TestLiteralAssignmentWithNonLetterField(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteralAssignmentCollision(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	for _, value := range []string{
+		"abc=_Q7h2L8v4Y9m3W5k6P1c0B3tF=" + secret,
+		"abc=Q7h2L8v4Y9m3W5k6P1c0B3tF=" + secret,
+		"abc=Q7h2L8v4Y9m3W5k6P1c0B3tF=Q7h2L8v4Y9m3W5k6P1c0B3tF=" + secret,
+		"abc=Q7h2L8v4Y9m3W5k6P1c0B3tF=id=" + secret,
+	} {
+		body, err := json.Marshal(map[string]string{"api_key": value})
+		require.NoError(t, err)
+		text, start, end, context, ok := LiteralSpan(1, string(body), value)
+		require.True(t, ok)
+		assert.Equal(t, value, text[start:end])
+		assert.NotContains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), secret[:len(secret)-4])
+		assert.Contains(t, (ContentSearchFilter{RevealSecrets: true}).BuildSnippetWithContext(text, start, end, context), value)
+	}
+}
