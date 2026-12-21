@@ -11391,20 +11391,19 @@ func (e *Engine) providerFreshDigestSourceCurrentInDB(ctx context.Context,
 ) bool {
 	rowFound := false
 	snap := sourceFreshnessSnapshotFrom(ctx)
-	if snap == nil {
-		snap, _ = ctx.Value(storageGateSnapshotKey{}).(*db.SourceFreshnessSnapshot)
-	}
+	storageSnap, _ := ctx.Value(storageGateSnapshotKey{}).(*db.SourceFreshnessSnapshot)
 	for _, owned := range parser.ProviderStoredAgents(agent) {
 		project, dataVersion, active, ok := snap.State(string(owned), lookupPath)
 		if !ok {
+			project, dataVersion, active, ok = storageSnap.State(string(owned), lookupPath)
+		}
+		if !ok || !active {
+			if _, _, found := e.db.GetFileInfoByAgentPath(ctx, lookupPath, string(owned)); !found {
+				continue
+			}
 			project, dataVersion, _, _, active = e.db.GetSourceRepairStateByAgentPath(ctx,
 				lookupPath, string(owned),
 			)
-			if !active {
-				if _, _, found := e.db.GetFileInfoByAgentPath(ctx, lookupPath, string(owned)); !found {
-					continue
-				}
-			}
 		}
 		rowFound = true
 		if !active {

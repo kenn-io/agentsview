@@ -4799,7 +4799,8 @@ func (db *DB) GetSourceRepairStateByAgentPath(ctx context.Context,
 		WHERE file_path = ? AND agent = ? AND deleted_at IS NULL
 		  AND source_missing_at IS NULL
 		ORDER BY file_mtime DESC
-		LIMIT 1`, path, agent, path, agent).Scan(&project, &fileSize, &fileMtime, &dataVersion)
+		LIMIT 1`, path, agent, path, agent,
+	).Scan(&project, &fileSize, &fileMtime, &dataVersion)
 	if err != nil {
 		return "", 0, 0, 0, false
 	}

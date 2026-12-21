@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 type storageFingerprintCounter struct {
@@ -123,11 +124,16 @@ func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
 			changedPart = part
 		}
 	}
+	claudeRoot := t.TempDir()
+	claudePath := filepath.Join(claudeRoot, "project", "session.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(claudePath), 0o755))
+	claude := testjsonl.NewSessionBuilder().AddClaudeUserWithUUID("2024-01-01T10:00:00Z", "start", "a", "").AddClaudeAssistantWithUUID("2024-01-01T10:00:01Z", "ok", "b", "a")
+	require.NoError(t, os.WriteFile(claudePath, []byte(claude.String()), 0o600))
 	archive := openTestDB(t)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"}
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}, parser.AgentClaude: {claudeRoot}}, Machine: "local"}
 	first := NewEngine(t.Context(), archive, cfg)
 	t.Cleanup(first.Close)
-	require.Equal(t, 3, first.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 4, first.SyncAll(t.Context(), nil).Synced)
 	first.Close()
 	engine := NewEngine(t.Context(), archive, cfg)
 	t.Cleanup(engine.Close)
@@ -164,7 +170,7 @@ func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
 	}
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, 3, calls.Load())
-	require.EqualValues(t, 1, reads.Load(), "only the batch snapshot should read file size")
+	require.EqualValues(t, 3, reads.Load(), "mixed pass should use batch snapshots without per-session storage reads")
 	raw, err := os.ReadFile(changedPart)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(changedPart, []byte(strings.Replace(string(raw), "original", "longer changed text", 1)), 0o600))
@@ -235,9 +241,14 @@ func TestOpenCodeStorageTrashedStaleRow(t *testing.T) {
 	before := calls.Load()
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.Equal(t, before, calls.Load())
+	path := filepath.Join(root, "storage", "session", "global", "ses.json")
+	snapshot, err := archive.LoadSourceFreshnessSnapshot(t.Context(), []parser.AgentType{parser.AgentOpenCode}, []string{path})
+	require.NoError(t, err)
+	ctx := context.WithValue(t.Context(), storageGateSnapshotKey{}, snapshot)
 	restored, err := archive.RestoreSession(t.Context(), "opencode:ses")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, restored)
+	require.False(t, engine.providerFreshDigestSourceCurrentInDB(ctx, parser.AgentOpenCode, path))
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	require.Greater(t, calls.Load(), before)
 }
