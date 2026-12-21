@@ -38,6 +38,7 @@ const USER_REQUEST_CLOSE = "</user_request>";
  * typed that tag themselves, the rest no longer matches a layout and nothing
  * folds. Markdown and markers inside the request are never scanned here.
  */
+// Keep envelope matching in sync with markdownEnvelopeMatches in internal/server/export_markdown_filter.go.
 function foldedXmlMatches(text: string): Match[] {
   const muse = envelopeRun(text, 0, MUSE_HEAD, "head");
   if (muse) return muse;
@@ -84,6 +85,7 @@ function leadingSpace(text: string, from: number): number {
  * returns null. A head starts exactly at `from`. A tail may start after
  * whitespace and must reach the end of the text.
  */
+// Keep envelope runs in sync with markdownEnvelopeRun in internal/server/export_markdown_filter.go.
 function envelopeRun(
   text: string,
   from: number,
@@ -345,6 +347,7 @@ function closingFence(
   return undefined;
 }
 
+// Keep fence matching in sync with markdownFenceMatches in internal/server/export_markdown_filter.go.
 function codeBlockMatches(text: string): Match[] {
   const matches: Match[] = [];
   let pos = 0;
