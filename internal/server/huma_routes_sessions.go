@@ -36,7 +36,7 @@ func (s *Server) registerSessionRoutes() {
 	configureRouteGroup(group, "Sessions")
 
 	registerRoute(group, http.MethodGet, "/sessions/{id}/source-revision", "Read session source revision", s.humaSessionSourceRevision, s.humaTimeout(), func(op *huma.Operation) {
-		op.Description = "Compare all three fields with the local session to check its revision on the replica. Divergent archive copies can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501."
+		op.Description = "Compare all three fields with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501."
 	})
 	s.get(group, "/sessions", "List sessions", s.humaListSessions)
 	s.get(group, "/sessions/sidebar-index", "List sidebar sessions", s.humaSidebarSessionIndex)

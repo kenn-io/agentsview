@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -15,6 +17,8 @@ type sessionSourceFake struct {
 	found bool
 	err   error
 }
+
+func (f *sessionSourceFake) ReadOnly() bool { return false }
 
 func (f *sessionSourceFake) SessionSourceRevision(context.Context, string) (db.SessionSourceRevision, bool, error) {
 	return db.SessionSourceRevision{TranscriptRevision: "1", SourceArchiveID: "archive", SourceDatabaseGeneration: "generation"}, f.found, f.err
@@ -46,4 +50,14 @@ func TestSessionSourceStore(t *testing.T) {
 			require.Equal(t, tc.status, statusErr.GetStatus())
 		})
 	}
+}
+
+func TestSessionSourceRevisionUnavailableRouter(t *testing.T) {
+	s := New(config.Config{PublicURL: "http://localhost", PublicOrigins: []string{"http://localhost"}}, &sessionSourceFake{err: db.ErrSessionRevisionUnavailable}, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost/api/v1/sessions/demo/source-revision", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotImplemented, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"code":"revision_unavailable"`)
 }

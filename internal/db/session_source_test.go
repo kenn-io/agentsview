@@ -48,6 +48,7 @@ func TestSessionSourceIdentityChanges(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
 	before, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.True(t, found)
@@ -63,4 +64,14 @@ func TestSessionSourceIdentityChanges(t *testing.T) {
 		require.NotEqual(t, before, after)
 		before = after
 	}
+}
+
+func TestSessionSourceZeroRevision(t *testing.T) {
+	d := testSessionExportDB(t)
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET transcript_revision=0 WHERE id='source'")
+	require.NoError(t, err)
+	_, found, err := d.SessionSourceRevision(t.Context(), "source")
+	require.False(t, found)
+	require.ErrorIs(t, err, ErrSessionRevisionUnavailable)
 }

@@ -31,6 +31,9 @@ func (db *DB) SessionSourceRevision(ctx context.Context, id string) (SessionSour
 	if err != nil {
 		return result, false, err
 	}
+	if result.TranscriptRevision == "0" {
+		return result, false, ErrSessionRevisionUnavailable
+	}
 	result.SourceArchiveID, err = sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
 	if err == nil {
 		result.SourceDatabaseGeneration, err = sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")

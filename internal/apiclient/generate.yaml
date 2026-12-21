@@ -21,7 +21,6 @@ filter:
       - get-api-v1-memory-status
       - get-api-v1-machines
       - get-api-v1-sessions-id
-      - get-api-v1-sessions-id-source-revision
       - get-api-v1-session-ids-resolve
       - get-api-v1-sessions
       - get-api-v1-sessions-id-messages

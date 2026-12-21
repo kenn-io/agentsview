@@ -25979,7 +25979,7 @@ paths:
         - Sessions
   /api/v1/sessions/{id}/source-revision:
     get:
-      description: Compare all three fields with the local session to check its revision on the replica. Divergent archive copies can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501.
+      description: Compare all three fields with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501.
       operationId: get-api-v1-sessions-id-source-revision
       parameters:
         - in: path
