@@ -144,56 +144,6 @@ func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 	return sql
 }
 
-// pgCallColumn adds a call ID to a content query's outer select, so an
-// operation search can look up each page match's file path and outcome.
-func pgCallColumn(f db.ContentSearchFilter) string {
-	if f.Operation == "" {
-		return ""
-	}
-	return ", CASE WHEN src = 1 THEN row_id ELSE 0 END AS call_id"
-}
-
-// fillCallDetails sets FilePath and Outcome on matches that carry a CallID,
-// with one lookup over the page.
-func (s *Store) fillCallDetails(ctx context.Context, matches []db.ContentMatch) error {
-	var args []any
-	var params []string
-	for _, m := range matches {
-		if m.CallID != 0 {
-			args = append(args, m.CallID)
-			params = append(params, "$"+strconv.Itoa(len(args)))
-		}
-	}
-	if len(args) == 0 {
-		return nil
-	}
-	rows, err := s.pg.QueryContext(ctx,
-		"SELECT id, COALESCE(file_path, ''), COALESCE(observed_outcome, '') FROM tool_calls WHERE id IN ("+
-			strings.Join(params, ", ")+")", args...)
-	if err != nil {
-		return fmt.Errorf("pg content search call details: %w", err)
-	}
-	defer rows.Close()
-	type detail struct{ path, outcome string }
-	details := make(map[int64]detail, len(args))
-	for rows.Next() {
-		var id int64
-		var d detail
-		if err := rows.Scan(&id, &d.path, &d.outcome); err != nil {
-			return fmt.Errorf("scan pg call details: %w", err)
-		}
-		details[id] = d
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for i := range matches {
-		d := details[matches[i].CallID]
-		matches[i].FilePath, matches[i].Outcome = d.path, d.outcome
-	}
-	return nil
-}
-
 // pgToolEventFilter narrows a branch over tool_result_events aliased tre. An
 // event names its tool only through its call, found by position: tool_use_id
 // can be empty or reused within a session.
@@ -597,9 +547,6 @@ func (s *Store) searchContentRegexPG(
 			&m.Location, &m.Role, &m.ToolName, &m.Ordinal,
 			&ts, &body, &legacyThinking,
 		}
-		if f.Operation != "" {
-			dest = append(dest, &m.CallID)
-		}
 		if err := rows.Scan(dest...); err != nil {
 			return db.ContentSearchPage{},
 				fmt.Errorf("scan pg regex candidate: %w", err)
@@ -608,7 +555,7 @@ func (s *Store) searchContentRegexPG(
 			m.Timestamp = FormatISO8601(*ts)
 		}
 		if f.Operation != "" {
-			body = db.OperationBody(body, m.ToolName)
+			body, m.FilePath, m.Outcome = db.OperationBody(body, m.ToolName)
 		}
 		loc := re.FindStringIndex(body)
 		if loc == nil {
@@ -638,9 +585,6 @@ func (s *Store) searchContentRegexPG(
 		return db.ContentSearchPage{}, fmt.Errorf("closing pg regex candidates: %w", err)
 	}
 	page := f.Page(out)
-	if err := s.fillCallDetails(ctx, page.Matches); err != nil {
-		return db.ContentSearchPage{}, err
-	}
 	if err := s.deriveLexicalUnitsPG(ctx, page.Matches); err != nil {
 		return db.ContentSearchPage{}, err
 	}
@@ -711,7 +655,7 @@ func (s *Store) pgRegexCandidateRows(
 
 	query := "WITH scoped AS (SELECT id FROM sessions WHERE " + scopeWhere + ") " +
 		"SELECT session_id, project, agent, transcript_revision, location, role, tool_name, " +
-		"ordinal, ts, body, legacy_thinking" + pgCallColumn(f) + " FROM (" +
+		"ordinal, ts, body, legacy_thinking FROM (" +
 		strings.Join(branches, " UNION ALL ") +
 		") sub ORDER BY sort_ts DESC NULLS LAST, session_id ASC, ordinal ASC, src ASC, row_id ASC, body ASC"
 	return s.pg.QueryContext(ctx, query, pb.args...)
@@ -810,7 +754,7 @@ func pgToolInputCandidateBranch(
 
 	body := "tc.input_json"
 	if f.Operation != "" {
-		body = "json_build_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''))::text"
+		body = "json_build_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))::text"
 	}
 	return "\n\t\tSELECT tc.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_input' AS location, 'assistant' AS role, tc.tool_name,\n\t\t\ttc.message_ordinal AS ordinal, m.timestamp AS ts,\n\t\t\t" + body + " AS body, 1 AS src, tc.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM " + from + "\n\t\tJOIN sessions s ON s.id = tc.session_id\n\t\tJOIN scoped sc ON sc.id = tc.session_id\n\t\tJOIN messages m ON m.session_id = tc.session_id\n\t\t\tAND m.ordinal = tc.message_ordinal\n\t\tWHERE " + where
 }

@@ -17,14 +17,15 @@ func OperationPattern(f ContentSearchFilter) string {
 	return f.Pattern
 }
 
-// OperationBody returns the decoded text belonging to one recorded operation.
-func OperationBody(body, tool string) string {
+// OperationBody returns an operation’s decoded text, file path, and outcome.
+func OperationBody(body, tool string) (string, string, string) {
 	var envelope struct {
-		Input string `json:"input"`
-		Path  string `json:"path"`
+		Input   string `json:"input"`
+		Path    string `json:"path"`
+		Outcome string `json:"outcome"`
 	}
 	if json.Unmarshal([]byte(body), &envelope) != nil {
-		return body
+		return body, "", ""
 	}
 	var value any
 	if json.Unmarshal([]byte(envelope.Input), &value) != nil {
@@ -64,7 +65,7 @@ func OperationBody(body, tool string) string {
 		}
 	}
 	collect(value)
-	return strings.Join(parts, "\n")
+	return strings.Join(parts, "\n"), envelope.Path, envelope.Outcome
 }
 
 // OperationLiterals keeps required text that JSON encoding leaves unchanged.

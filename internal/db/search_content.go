@@ -186,10 +186,6 @@ type ContentMatch struct {
 	// observed outcome. They are filled only when the search sets Operation.
 	FilePath string `json:"file_path,omitempty"`
 	Outcome  string `json:"outcome,omitempty"`
-	// CallID and CallIndex locate the matched tool call for the lookup behind
-	// FilePath and Outcome. Backends fill the one their tool_calls key uses.
-	CallID    int64 `json:"-"`
-	CallIndex int   `json:"-"`
 	// MatchedWords counts the query words a ranked word search found.
 	MatchedWords int `json:"matched_words" doc:"Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches."`
 	// Score is the searcher's relevance score for "semantic"/"hybrid" modes,
@@ -837,45 +833,6 @@ func (db *DB) contentMatchPage(ctx context.Context, out []ContentMatch, limit, c
 	return page, nil
 }
 
-func (db *DB) fillCallDetails(ctx context.Context, matches []ContentMatch) error {
-	var args []any
-	var params []string
-	for _, m := range matches {
-		if m.CallID != 0 {
-			args = append(args, m.CallID)
-			params = append(params, "?")
-		}
-	}
-	if len(args) == 0 {
-		return nil
-	}
-	rows, err := db.getReader().QueryContext(ctx,
-		"SELECT id, COALESCE(file_path, ''), COALESCE(observed_outcome, '') FROM tool_calls WHERE id IN ("+
-			strings.Join(params, ", ")+")", args...)
-	if err != nil {
-		return fmt.Errorf("content search call details: %w", err)
-	}
-	defer rows.Close()
-	type detail struct{ path, outcome string }
-	details := make(map[int64]detail, len(args))
-	for rows.Next() {
-		var id int64
-		var d detail
-		if err := rows.Scan(&id, &d.path, &d.outcome); err != nil {
-			return fmt.Errorf("scan call details: %w", err)
-		}
-		details[id] = d
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for i := range matches {
-		d := details[matches[i].CallID]
-		matches[i].FilePath, matches[i].Outcome = d.path, d.outcome
-	}
-	return nil
-}
-
 // searchContentTerms runs the terms-mode query against the SQLite archive.
 func (db *DB) searchContentTerms(
 	ctx context.Context, f ContentSearchFilter,
@@ -1227,9 +1184,6 @@ func (db *DB) searchContentRegex(
 		return ContentSearchPage{}, err
 	}
 	page := f.Page(out)
-	if err := db.fillCallDetails(ctx, page.Matches); err != nil {
-		return ContentSearchPage{}, err
-	}
 	if err := db.deriveLexicalUnits(ctx, page.Matches); err != nil {
 		return ContentSearchPage{}, err
 	}
@@ -1282,16 +1236,15 @@ func (p *regexPage) read(rows *sql.Rows) error {
 	for rows.Next() {
 		var m ContentMatch
 		var body string
-		var rowID int64
 		var legacyThinking bool
 		if err := rows.Scan(&m.SessionID, &m.Project, &m.Agent,
 			&m.TranscriptRevision,
 			&m.Location, &m.Role, &m.ToolName, &m.Ordinal,
-			&m.Timestamp, &body, &rowID, &legacyThinking); err != nil {
+			&m.Timestamp, &body, &legacyThinking); err != nil {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
 		if f.Operation != "" {
-			body = OperationBody(body, m.ToolName)
+			body, m.FilePath, m.Outcome = OperationBody(body, m.ToolName)
 		}
 		loc := re.FindStringIndex(body)
 		if loc == nil {
@@ -1307,9 +1260,6 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			continue
 		}
 		m.Snippet = f.BuildSnippet(body, loc[0], loc[1])
-		if f.Operation != "" && m.Location == "tool_input" {
-			m.CallID = rowID
-		}
 		p.out = append(p.out, m)
 		if len(p.out) > f.Limit {
 			break
@@ -1342,7 +1292,7 @@ func regexCandidateRows(
 	callSQL, callArgs := toolCallFilterSQL(f)
 	body := "tc.input_json"
 	if f.Operation != "" {
-		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''))"
+		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))"
 	}
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 
@@ -1512,7 +1462,7 @@ func regexCandidateRows(
 	}
 
 	query := "SELECT session_id, project, agent, transcript_revision, location, role, tool_name, " +
-		"ordinal, ts, body, row_id, legacy_thinking FROM (" +
+		"ordinal, ts, body, legacy_thinking FROM (" +
 		strings.Join(branches, " UNION ALL ") +
 		") ORDER BY julianday(sort_ts) DESC, session_id ASC, ordinal ASC, src ASC, row_id ASC, body ASC"
 	return q.QueryContext(ctx, query, args...)
