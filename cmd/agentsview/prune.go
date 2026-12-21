@@ -64,7 +64,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 
 	if len(candidates) == 0 {
 		fmt.Fprintln(p.Out,
-			"No sessions match the given filters.")
+			"No sessions to delete: none match the filters, or matching sessions have descendants that do not match.")
 		return nil
 	}
 
@@ -76,7 +76,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 	if err != nil {
 		return fmt.Errorf("checking source files: %w", err)
 	}
-	filesKept := writeSummary(p.Out, candidates)
+	filesKept := writeSummary(p.Out, candidates, shared)
 	if len(cfg.Filter.IDs) > 0 {
 		fmt.Fprintln(p.Out, "\nSession IDs:")
 		for _, s := range candidates {
@@ -135,7 +135,7 @@ func confirmScanned(scanner *bufio.Scanner, w io.Writer, msg string) bool {
 	return ans == "y" || ans == "yes"
 }
 
-func writeSummary(w io.Writer, sessions []db.Session) int {
+func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) int {
 	var totalSize int64
 	trashed := 0
 	byProject := map[string]int{}
@@ -148,7 +148,7 @@ func writeSummary(w io.Writer, sessions []db.Session) int {
 		if s.DeletedAt != nil {
 			trashed++
 		}
-		if s.FilePath != nil && parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath) {
+		if s.FilePath != nil && (shared[*s.FilePath] || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath)) {
 			continue
 		}
 		if s.FileSize != nil {
@@ -165,7 +165,7 @@ func writeSummary(w io.Writer, sessions []db.Session) int {
 	if trashed > 0 {
 		fmt.Fprintf(w, ", %d in trash", trashed)
 	}
-	kept := keptSourceFiles(sessions)
+	kept := keptSourceFiles(sessions, shared)
 	if kept > 0 {
 		writeKeptFiles(w, "will leave", kept)
 	}
@@ -182,10 +182,10 @@ func writeKeptFiles(w io.Writer, verb string, count int) {
 	fmt.Fprintf(w, ", %s %d source file%s in place", verb, count, pluralSuffix(count))
 }
 
-func keptSourceFiles(sessions []db.Session) int {
+func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {
 	kept := map[string]struct{}{}
 	for _, s := range sessions {
-		if s.FilePath == nil || !parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath) {
+		if s.FilePath == nil || (!shared[*s.FilePath] && !parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath)) {
 			continue
 		}
 		path := parser.ResolveSourceFilePath(*s.FilePath)

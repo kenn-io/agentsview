@@ -175,7 +175,7 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 		{Agent: "hermes", FilePath: new(path + "#two")},
 		{Agent: "hermes", FilePath: new(filepath.Join(t.TempDir(), "state.db") + "#three")},
 	}
-	kept := keptSourceFiles(sessions)
+	kept := keptSourceFiles(sessions, nil)
 	removed, reclaimed := deleteFiles(sessions)
 	assert.Equal(t, 0, removed)
 	assert.Zero(t, reclaimed)
@@ -189,7 +189,7 @@ func TestDeleteFilesDoesNotSplitHashDirectory(t *testing.T) {
 	sessions := []db.Session{
 		{Agent: "hermes", FilePath: new(filepath.Join(prefix+"#one", "state.db"))},
 	}
-	kept := keptSourceFiles(sessions)
+	kept := keptSourceFiles(sessions, nil)
 	removed, reclaimed := deleteFiles(sessions)
 	assert.Zero(t, removed)
 	assert.Zero(t, reclaimed)
@@ -273,7 +273,7 @@ func TestWriteSummary(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	writeSummary(&buf, sessions)
+	writeSummary(&buf, sessions, nil)
 	out := buf.String()
 
 	want := `Found 3 sessions (3.0 KB on disk), 1 in trash
@@ -371,7 +371,7 @@ func TestPruner_PruneScenarios(t *testing.T) {
 		{
 			name:       "no matches",
 			cfg:        PruneConfig{Filter: db.PruneFilter{Project: "nonexistent"}},
-			wantOutput: []string{"No sessions match"},
+			wantOutput: []string{"No sessions to delete"},
 			wantKept:   true,
 		},
 		{
@@ -470,9 +470,11 @@ func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
 	dbtest.SeedSession(t, d, "parent", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path) })
 	dbtest.SeedSession(t, d, "fork", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path); s.ParentSessionID = new("parent") })
-	pruner, _ := newTestPruner(t, d, "")
+	pruner, out := newTestPruner(t, d, "")
 	require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"fork"}}, Yes: true}))
 	assert.FileExists(t, path)
+	assert.Contains(t, out.String(), "will leave 1 source file in place")
+	assert.Contains(t, out.String(), "left 1 source file in place")
 }
 
 func TestDeleteFilesRemovesFiles(t *testing.T) {
