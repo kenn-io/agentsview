@@ -66,7 +66,7 @@ func parseMarkdownSegmentsForExport(msg db.Message, visible bool) []markdownSegm
 	}
 	var segments []markdownSegment
 	if images != "" {
-		segments = append(segments, markdownSegment{Type: markdownSegmentText, Content: strings.Repeat(parser.ImageUnavailable+"\n", strings.Count(images, "\n")) + parser.ImageUnavailable})
+		segments = append(segments, markdownSegment{Type: markdownSegmentText, Content: parser.DowngradeUserImageAssets(images, func(string) bool { return true })})
 	}
 	appendGap := func(gap string) {
 		prefix := markdownLeadingSpace(gap, 0)

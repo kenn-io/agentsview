@@ -1802,3 +1802,25 @@ func TestGenerateExportMarkdown_FilteredInlineSpansRespectFences(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateExportMarkdown_FilteredEmbeddedImages(t *testing.T) {
+	session := &db.Session{Project: "demo"}
+	png := "![image](data:image/png;base64,AAEC)"
+	gif := "![image](data:image/gif;base64,AQID)"
+	asset := "asset://" + strings.Repeat("a", 64) + ".png"
+	msg := db.Message{Role: "user", Content: png + "\n![image](" + asset + ")\n" + parser.ImageUnavailable + "\n" + gif + "\n\nReview these images."}
+	for _, opts := range []exportMarkdownOptions{{Visible: true}, {Hide: map[string]bool{"thinking": true}}} {
+		out := generateExportMarkdown(session, []db.Message{msg}, opts)
+		assert.Contains(t, out, png)
+		assert.Contains(t, out, gif)
+		assert.NotContains(t, out, asset)
+		assert.Equal(t, 2, strings.Count(out, parser.ImageUnavailable))
+		assert.Contains(t, out, "Review these images.")
+	}
+	hidden := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{Hide: map[string]bool{"user": true}})
+	assert.NotContains(t, hidden, "data:image/")
+	assert.NotContains(t, hidden, parser.ImageUnavailable)
+	full := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{})
+	assert.NotContains(t, full, "data:image/")
+	assert.Equal(t, 4, strings.Count(full, parser.ImageUnavailable))
+}
