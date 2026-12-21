@@ -20,6 +20,24 @@ func TestExportHiddenHarnessEnvelope(t *testing.T) {
 	assert.NotContains(t, out, "private linking")
 }
 
+func TestExportSystemRoleSummaryUsesAssistantVisibility(t *testing.T) {
+	session := &db.Session{ID: "session", Project: "demo"}
+	message := db.Message{Role: "system", IsSystem: true, IsCompactBoundary: true, Content: "conversation summary"}
+	for _, tc := range []struct {
+		name    string
+		hide    map[string]bool
+		visible bool
+	}{
+		{"system hidden", map[string]bool{"system": true}, true},
+		{"assistant hidden", map[string]bool{"assistant": true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := generateExportMarkdown(session, []db.Message{message}, exportMarkdownOptions{Hide: tc.hide})
+			assert.Equal(t, tc.visible, strings.Contains(out, "conversation summary"))
+		})
+	}
+}
+
 func TestExportHiddenHarnessEnvelopeWithImage(t *testing.T) {
 	session := &db.Session{ID: "session", Project: "demo", Agent: "grok"}
 	message := db.Message{Role: "user", Content: "![image](asset://" + strings.Repeat("a", 64) + ".png)\n\n<t3_code_instructions>\nprivate instructions\n</t3_code_instructions>\n<user_request>\nvisible request\n</user_request>"}

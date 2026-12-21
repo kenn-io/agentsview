@@ -18,8 +18,16 @@ func markdownBlockVisible(msg db.Message, seg markdownSegment, hide map[string]b
 	case markdownSegmentThinking, markdownSegmentTool, markdownSegmentCode:
 		return !hide[string(seg.Type)]
 	default:
-		return !hide[msg.Role] && (seg.Type != markdownSegmentFold || !hide["system"])
+		return !hide[markdownViewRole(msg)] && (seg.Type != markdownSegmentFold || !hide["system"])
 	}
+}
+
+// Mirror hasVisibleSegments, which gates every non-user row by Assistant.
+func markdownViewRole(msg db.Message) string {
+	if msg.Role == "user" {
+		return "user"
+	}
+	return "assistant"
 }
 
 // Mirror isSystemMessage before applying the View menu's block checkboxes.
