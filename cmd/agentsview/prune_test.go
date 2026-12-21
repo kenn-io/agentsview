@@ -477,6 +477,30 @@ func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
 	assert.Contains(t, out.String(), "left 1 source file in place")
 }
 
+func TestPrunerFilterSharedPaths(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dir := t.TempDir()
+	removed := filepath.Join(dir, "removed.jsonl")
+	kept := filepath.Join(dir, "kept.jsonl")
+	for _, path := range []string{removed, kept} {
+		require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
+	}
+	for _, id := range []string{"one", "two"} {
+		dbtest.SeedSession(t, d, id, "test", func(s *db.Session) { s.Agent = "codex"; s.FilePath = new(removed); s.FileSize = new(int64(10)) })
+	}
+	dbtest.SeedSession(t, d, "selected", "test", func(s *db.Session) { s.Agent = "codex"; s.FilePath = new(kept); s.FileSize = new(int64(10)) })
+	dbtest.SeedSession(t, d, "trashed", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(kept) })
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
+	pruner, out := newTestPruner(t, d, "")
+	require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Agent: "codex"}, Yes: true}))
+	assert.NoFileExists(t, removed)
+	assert.FileExists(t, kept)
+	assert.Contains(t, out.String(), "Found 3 sessions (20 B on disk)")
+	assert.Contains(t, out.String(), "will leave 1 source file in place")
+	assert.Contains(t, out.String(), "removed 1 files")
+	assert.Contains(t, out.String(), "left 1 source file in place")
+}
+
 func TestDeleteFilesRemovesFiles(t *testing.T) {
 	dir := t.TempDir()
 	subdir := filepath.Join(dir, "session1")

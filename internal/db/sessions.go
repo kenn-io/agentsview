@@ -7138,24 +7138,46 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 	return sessions, rows.Err()
 }
 
-// PruneSharedPaths returns source paths still referenced by sessions outside ids.
-func (db *DB) PruneSharedPaths(ctx context.Context, ids []string) (map[string]bool, error) {
-	encoded, err := json.Marshal(ids)
-	if err != nil {
-		return nil, err
+// PruneSharedPaths returns source paths still referenced outside the candidates.
+func (db *DB) PruneSharedPaths(ctx context.Context, candidates []Session) (map[string]bool, error) {
+	counts := make(map[string]int)
+	for _, s := range candidates {
+		if s.FilePath != nil {
+			counts[*s.FilePath]++
+		}
 	}
-	rows, err := db.getReader().Query(ctx, `SELECT DISTINCT file_path FROM sessions WHERE file_path IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?)) AND file_path IN (SELECT file_path FROM sessions WHERE id IN (SELECT value FROM json_each(?)))`, string(encoded), string(encoded))
+	paths := make(map[string]bool)
+	if len(counts) == 0 {
+		return paths, nil
+	}
+	query := `SELECT file_path, COUNT(*) FROM sessions WHERE file_path IS NOT NULL GROUP BY file_path HAVING COUNT(*) > 1`
+	var args []any
+	if len(counts) <= 1000 {
+		candidatePaths := make([]string, 0, len(counts))
+		for path := range counts {
+			candidatePaths = append(candidatePaths, path)
+		}
+		encoded, err := json.Marshal(candidatePaths)
+		if err != nil {
+			return nil, err
+		}
+		query = `SELECT file_path, COUNT(*) FROM sessions WHERE file_path IN (SELECT value FROM json_each(?)) GROUP BY file_path HAVING COUNT(*) > 1`
+		args = append(args, string(encoded))
+	}
+	rows, err := db.getReader().Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("finding shared source paths: %w", err)
 	}
 	defer rows.Close()
-	paths := make(map[string]bool)
 	for rows.Next() {
 		var path string
-		if err := rows.Scan(&path); err != nil {
+		var count int
+		if err := rows.Scan(&path, &count); err != nil {
 			return nil, err
 		}
-		paths[path] = true
+		if counts[path] > 0 && count > counts[path] {
+			paths[path] = true
+		}
 	}
 	return paths, rows.Err()
 }
