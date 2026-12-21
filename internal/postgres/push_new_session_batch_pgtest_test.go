@@ -172,7 +172,7 @@ var newSessionBatchTables = []struct {
 }{
 	// The owner marker belongs to each push target, and sessions created
 	// after the archives were copied carry their own seed times.
-	{"sessions", []string{"updated_at", "owner_marker", "created_at"}},
+	{"sessions", []string{"updated_at", "created_at"}},
 	{"messages", []string{"id"}},
 	{"tool_calls", []string{"id"}},
 	{"tool_result_events", []string{"id"}},
@@ -199,6 +199,8 @@ func assertNewSessionBatchTablesEqual(t *testing.T, want, got *Sync) {
 
 func dumpNewSessionBatchTables(t *testing.T, syncer *Sync) map[string][]string {
 	t.Helper()
+	markerID, err := syncer.pushMarkerID(t.Context())
+	require.NoError(t, err)
 	out := make(map[string][]string, len(newSessionBatchTables))
 	for _, table := range newSessionBatchTables {
 		volatile := table.volatile
@@ -221,6 +223,13 @@ func dumpNewSessionBatchTables(t *testing.T, syncer *Sync) map[string][]string {
 			if table.name == "sessions" {
 				var fields map[string]any
 				require.NoError(t, json.Unmarshal([]byte(row), &fields))
+				id := fields["id"].(string)
+				localRevision, found, err := syncer.local.SessionSourceRevision(t.Context(), id)
+				require.NoError(t, err)
+				if found && fields["owner_marker"] == markerID {
+					assert.Equal(t, localRevision, fields["transcript_revision"], id)
+				}
+				delete(fields, "owner_marker")
 				// Independent edits rotate each archive copy's random witness.
 				if revision, valid := db.ParseSourceRevision(fields["transcript_revision"].(string), fields["source_archive_id"].(string), fields["source_database_generation"].(string)); valid {
 					fields["transcript_revision"] = revision
