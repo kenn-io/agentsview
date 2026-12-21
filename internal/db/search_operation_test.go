@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json/v2"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,8 +19,8 @@ func TestOperationBodyFileChangeContainingPatch(t *testing.T) {
 	body, err := json.Marshal(map[string]string{"input": string(input), "path": "fixture.txt"})
 	require.NoError(t, err)
 
-	got, path, _, ok := OperationBody(string(body), "apply_patch")
-	require.True(t, ok)
+	got, path, _, loc := OperationBody(string(body), "apply_patch", regexp.MustCompile("fixture content"))
+	require.NotNil(t, loc)
 	assert.Equal(t, "fixture.txt", path)
 	assert.Contains(t, got, "+*** Begin Patch\n+fixture content")
 }

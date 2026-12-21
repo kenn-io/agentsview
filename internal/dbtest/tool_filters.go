@@ -129,6 +129,7 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"ABC"}`, FilePath: "upper"},
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"zzz"}`, FilePath: "other"},
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"prefix/path\nsuffix"}`, FilePath: "line"},
+		{ToolName: "Edit", Category: "Edit", InputJSON: `{"old_string":"alpha","new_string":"beta"}`, FilePath: "separate"},
 	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operation-escapes", []db.Message{{SessionID: "operation-escapes", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: escapeCalls}}))
 	seedArchivedOperationFilters(t, d)
@@ -167,6 +168,8 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 		{"(?i)abc", "regex", []string{"lower", "upper"}},
 		{"prefix/path", "substring", []string{"line"}},
 		{"path\nsuffix", "substring", []string{"line"}},
+		{"alpha\nbeta", "substring", nil},
+		{`alpha\s+beta`, "regex", nil},
 	} {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "operation-escapes", Operation: "write", Pattern: tc.pattern, Mode: tc.mode, Limit: 50})
 		require.NoError(t, err)

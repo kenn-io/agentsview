@@ -693,14 +693,13 @@ func (s *Store) collectContentRegexMatches(
 	}
 	filtered := all[:0]
 	for _, m := range all {
+		var loc []int
 		if f.Operation != "" {
-			var ok bool
-			m.body, m.match.FilePath, m.match.Outcome, ok = db.OperationBody(m.body, m.match.ToolName)
-			if !ok {
-				continue
-			}
+			m.body, m.match.FilePath, m.match.Outcome, loc = db.OperationBody(m.body, m.match.ToolName, re)
+		} else {
+			loc = re.FindStringIndex(m.body)
 		}
-		if loc := re.FindStringIndex(m.body); loc != nil {
+		if loc != nil {
 			m.match.Snippet = f.BuildSnippet(m.body, loc[0], loc[1])
 			filtered = append(filtered, m)
 		}

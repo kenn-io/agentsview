@@ -1240,14 +1240,12 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			&m.Timestamp, &body, &legacyThinking); err != nil {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
+		var loc []int
 		if f.Operation != "" {
-			var ok bool
-			body, m.FilePath, m.Outcome, ok = OperationBody(body, m.ToolName)
-			if !ok {
-				continue
-			}
+			body, m.FilePath, m.Outcome, loc = OperationBody(body, m.ToolName, re)
+		} else {
+			loc = re.FindStringIndex(body)
 		}
-		loc := re.FindStringIndex(body)
 		if loc == nil {
 			continue
 		}

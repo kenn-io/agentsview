@@ -550,14 +550,12 @@ func (s *Store) searchContentRegexPG(
 		if ts != nil {
 			m.Timestamp = FormatISO8601(*ts)
 		}
+		var loc []int
 		if f.Operation != "" {
-			var ok bool
-			body, m.FilePath, m.Outcome, ok = db.OperationBody(body, m.ToolName)
-			if !ok {
-				continue
-			}
+			body, m.FilePath, m.Outcome, loc = db.OperationBody(body, m.ToolName, re)
+		} else {
+			loc = re.FindStringIndex(body)
 		}
-		loc := re.FindStringIndex(body)
 		if loc == nil {
 			continue
 		}

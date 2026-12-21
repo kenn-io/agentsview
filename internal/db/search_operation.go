@@ -18,39 +18,43 @@ func OperationPattern(f ContentSearchFilter) string {
 	return f.Pattern
 }
 
-// OperationBody returns the input, file path, and outcome from a candidate row.
-func OperationBody(body, tool string) (string, string, string, bool) {
+// OperationBody returns the first matching input value and its offsets, file path, and outcome.
+func OperationBody(body, tool string, re *regexp.Regexp) (string, string, string, []int) {
 	var envelope struct {
 		Input   string `json:"input"`
 		Path    string `json:"path"`
 		Outcome string `json:"outcome"`
 	}
 	if json.Unmarshal([]byte(body), &envelope) != nil {
-		return "", "", "", false
+		return "", "", "", nil
 	}
 	path := ""
 	if tool == "apply_patch" {
 		path = envelope.Path
 	}
-	input := operationInput(envelope.Input, path)
-	return input, envelope.Path, envelope.Outcome, true
+	for _, input := range operationInput(envelope.Input, path) {
+		if loc := re.FindStringIndex(input); loc != nil {
+			return input, envelope.Path, envelope.Outcome, loc
+		}
+	}
+	return "", "", "", nil
 }
 
-func operationInput(input, path string) string {
+func operationInput(input, path string) []string {
 	var obj map[string]any
 	if json.Unmarshal([]byte(input), &obj) == nil && obj != nil {
 		if patch, ok := obj["patch"].(string); ok && path != "" && strings.Contains(patch, "*** Begin Patch") {
-			return parser.PatchSection(patch, path)
+			return []string{parser.PatchSection(patch, path)}
 		}
 		var values []string
 		collectOperationStrings(obj, &values)
 		slices.Sort(values)
-		return strings.Join(values, "\n")
+		return values
 	}
 	if path != "" && strings.Contains(input, "*** Begin Patch") {
-		return parser.PatchSection(input, path)
+		return []string{parser.PatchSection(input, path)}
 	}
-	return input
+	return []string{input}
 }
 
 func collectOperationStrings(value any, values *[]string) {
