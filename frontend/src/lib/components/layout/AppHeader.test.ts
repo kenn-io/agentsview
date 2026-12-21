@@ -277,7 +277,7 @@ describe("AppHeader export actions", () => {
       : "/api/v1/sessions/sess-123/md?visible=true";
     mocks.getMarkdownExportUrl.mockReturnValue(path);
     await openMoreActions();
-    menuItem("Copy visible markdown link")!.click();
+    menuItem("Copy markdown link with block filters")!.click();
     await tick();
     expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith(
       "sess-123",

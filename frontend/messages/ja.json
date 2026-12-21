@@ -81,7 +81,7 @@
   "header_actions_toggle_sort": "並べ替え順序を切り換える (o)",
   "header_actions_download_html": "HTML エクスポートをダウンロード",
   "header_actions_copy_markdown_link": "マークダウン エクスポート リンクをコピーする",
-  "header_actions_copy_markdown_link_visible": "表示中のマークダウンリンクをコピー",
+  "header_actions_copy_markdown_link_visible": "ブロックフィルター適用のマークダウンリンクをコピー",
   "header_actions_copy_as_markdown": "マークダウンとしてコピーする",
   "header_actions_copy_source_path": "ソースファイルのパスをコピーする",
   "header_actions_publish_public": "公開 Gist を公開する",

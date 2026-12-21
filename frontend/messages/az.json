@@ -83,7 +83,7 @@
   "header_actions_toggle_sort": "Sıralama ardıcıllığını dəyişdir (o)",
   "header_actions_download_html": "HTML ixracını endir",
   "header_actions_copy_markdown_link": "Markdown ixracının keçidini kopyala",
-  "header_actions_copy_markdown_link_visible": "Görünən Markdown keçidini kopyala",
+  "header_actions_copy_markdown_link_visible": "Blok filtrləri ilə Markdown keçidini kopyala",
   "header_actions_copy_as_markdown": "Markdown kimi kopyala",
   "header_actions_copy_source_path": "Mənbə faylının yolunu kopyala",
   "header_actions_publish_public": "Açıq Gist dərc et",
