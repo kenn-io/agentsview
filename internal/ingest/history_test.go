@@ -1488,7 +1488,7 @@ func TestAntigravityLegacyArtifactAndUsage(t *testing.T) {
 
 func TestAntigravityPartialCombinesMessagesAndUsage(t *testing.T) {
 	for _, extra := range []int{0, 1, 2} {
-		t.Run(fmt.Sprint(extra), func(t *testing.T) {
+		t.Run(strconv.Itoa(extra), func(t *testing.T) {
 			prior := &ingest.PriorSession{
 				Session:     db.Session{TranscriptFidelity: parser.TranscriptFidelitySummary},
 				Messages:    []db.Message{{Ordinal: 0, Role: "user", Content: "old prompt"}, {Ordinal: 1, Role: "assistant", Content: "old reply"}},
