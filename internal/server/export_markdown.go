@@ -307,10 +307,10 @@ func renderMarkdownMessage(
 	if label := exportHookLabel(*msg); label != "" {
 		attrs["label"] = label
 	}
-	if msg.HasThinking {
+	if msg.HasThinking && !opts.Hide["thinking"] {
 		attrs["has_thinking"] = "true"
 	}
-	if msg.HasToolUse {
+	if msg.HasToolUse && !opts.Hide["tool"] {
 		attrs["has_tool_use"] = "true"
 	}
 	b.WriteString(openTag("message", attrs))

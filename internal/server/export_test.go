@@ -1755,3 +1755,29 @@ func TestGenerateExportMarkdown_FilteredIndentedBash(t *testing.T) {
 		assert.Contains(t, full, "public prose")
 	}
 }
+
+func TestGenerateExportMarkdown_FilteredMessageFlags(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	msg := db.Message{Role: "assistant", Content: "public prose\n\n[Thinking]\nthought\n[/Thinking]\n\n[Bash]\ncommand", HasThinking: true, HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Bash"}}}
+	for _, tc := range []struct {
+		name           string
+		opts           exportMarkdownOptions
+		thinking, tool bool
+	}{
+		{"thinking hidden", exportMarkdownOptions{Hide: map[string]bool{"thinking": true}}, false, true},
+		{"tools hidden", exportMarkdownOptions{Hide: map[string]bool{"tool": true}}, true, false},
+		{"both hidden", exportMarkdownOptions{Hide: map[string]bool{"tool": true, "thinking": true}}, false, false},
+		{"prose hidden", exportMarkdownOptions{Hide: map[string]bool{"assistant": true}}, true, true},
+		{"all visible", exportMarkdownOptions{Visible: true}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := generateExportMarkdown(session, []db.Message{msg}, tc.opts)
+			assert.Contains(t, out, "<message")
+			assert.Equal(t, tc.thinking, strings.Contains(out, `has_thinking="true"`))
+			assert.Equal(t, tc.tool, strings.Contains(out, `has_tool_use="true"`))
+		})
+	}
+	full := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{})
+	assert.Contains(t, full, `has_thinking="true"`)
+	assert.Contains(t, full, `has_tool_use="true"`)
+}
