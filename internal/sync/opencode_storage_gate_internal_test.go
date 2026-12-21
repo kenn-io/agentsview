@@ -72,3 +72,19 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 			"an unrelated session's invalidation must not veto this promotion")
 	})
 }
+
+func TestOpenCodeStorageWatcherInvalidatesBothTrustKinds(t *testing.T) {
+	for _, state := range []string{"stat-signature", "content:digest"} {
+		t.Run(state, func(t *testing.T) {
+			e := &Engine{}
+			const path = "/data/storage/session/proj/ses_1.json"
+			snap := e.storageTrustSnapshotFor(path)
+			e.promoteOpenCodeStorageSession(path, state, snap)
+			assert.True(t, e.openCodeStorageSessionFresh(path, state))
+			e.invalidateOpenCodeStorageSession(path)
+			assert.False(t, e.openCodeStorageSessionFresh(path, state))
+			e.promoteOpenCodeStorageSession(path, state, snap)
+			assert.False(t, e.openCodeStorageSessionFresh(path, state))
+		})
+	}
+}
