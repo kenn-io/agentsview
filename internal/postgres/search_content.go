@@ -741,7 +741,7 @@ func pgToolInputCandidateBranch(
 			break
 		}
 	}
-	prefilter := db.OperationPrefilterSQL(f, "strpos(tc.input_json, chr(92)) > 0", pgPrefilterClause("tc.input_json", lit, pb))
+	prefilter := db.OperationPrefilterSQL(f, "strpos(tc.input_json, chr(92) || 'u0') > 0", pgPrefilterClause("tc.input_json", lit, pb))
 	from := "tool_calls tc"
 	where := prefilter + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	if selective && f.Operation == "" && !pgToolInputScoped(f) {

@@ -778,12 +778,20 @@ func (db *DB) substringCandidates(
 			if !hasSource(f, branch.source) {
 				continue
 			}
-			n, err := materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, initialLimit)
+			branchQuery := query
+			if f.Operation != "" && branch.source == "tool_input" {
+				branchQuery = "(" + query + `) OR "\u0"`
+			}
+			n, err := materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, branchQuery, initialLimit)
 			if err != nil {
 				return out, err
 			}
 			if n == 0 {
 				branch.filter.empty = true
+				continue
+			}
+			// Common operation matches fill a page faster by scanning than by growing the candidate list.
+			if f.Operation != "" && n > initialLimit {
 				continue
 			}
 			candidateLimit := initialLimit
@@ -801,7 +809,7 @@ func (db *DB) substringCandidates(
 					candidateLimit = min(candidateLimit*toolSubstringGrowthFactor, toolLimit)
 					if !count.complete && count.rows < (candidateLimit+1)*substringIndexMaxShare {
 						var listed int64
-						err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+branch.field.index+` WHERE `+branch.field.index+` MATCH ? LIMIT ?)`, query, candidateLimit+1).Scan(&listed)
+						err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+branch.field.index+` WHERE `+branch.field.index+` MATCH ? LIMIT ?)`, branchQuery, candidateLimit+1).Scan(&listed)
 						if err != nil {
 							return out, fmt.Errorf("counting substring candidates: %w", err)
 						}
@@ -825,7 +833,7 @@ func (db *DB) substringCandidates(
 				if count.complete {
 					candidateLimit = min(candidateLimit, count.rows/substringIndexMaxShare)
 				}
-				n, err = materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, candidateLimit)
+				n, err = materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, branchQuery, candidateLimit)
 				if err != nil {
 					return out, err
 				}

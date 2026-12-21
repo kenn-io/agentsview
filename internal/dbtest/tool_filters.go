@@ -123,6 +123,18 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 // SeedOperationFilters records reads, writes, and shell calls with the same text.
 func SeedOperationFilters(t *testing.T, d *db.DB) {
 	t.Helper()
+	SeedSession(t, d, "operation-escapes", "operation-escapes", WithMessageCount(1), func(s *db.Session) { s.UserMessageCount = 2 })
+	escapeCalls := []db.ToolCall{
+		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"\u0061bc"}`, FilePath: "escaped"},
+		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"xabcx"}`, FilePath: "lower"},
+		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"ABC"}`, FilePath: "upper"},
+		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"zzz"}`, FilePath: "other"},
+		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"prefix/path\nsuffix"}`, FilePath: "line"},
+	}
+	for i := 0; i < 40; i++ {
+		escapeCalls = append(escapeCalls, db.ToolCall{ToolName: "Write", Category: "Write", InputJSON: `{"content":"unrelated"}`})
+	}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operation-escapes", []db.Message{{SessionID: "operation-escapes", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: escapeCalls}}))
 	seedArchivedOperationFilters(t, d)
 	seedCodeModePatches(t, d)
 	SeedSession(t, d, "operations", "operations", func(s *db.Session) {
@@ -149,6 +161,25 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 // AssertOperationFilters exercises category filtering before pagination.
 func AssertOperationFilters(t *testing.T, store db.Store) {
 	t.Helper()
+	for _, tc := range []struct {
+		pattern, mode string
+		paths         []string
+	}{
+		{"abc", "substring", []string{"escaped", "lower", "upper"}},
+		{"abc", "regex", []string{"escaped", "lower"}},
+		{"ABC", "regex", []string{"upper"}},
+		{"(?i)abc", "regex", []string{"escaped", "lower", "upper"}},
+		{"prefix/path", "substring", []string{"line"}},
+		{"path\nsuffix", "substring", []string{"line"}},
+	} {
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "operation-escapes", Operation: "write", Pattern: tc.pattern, Mode: tc.mode, Limit: 50})
+		require.NoError(t, err)
+		var paths []string
+		for _, m := range page.Matches {
+			paths = append(paths, m.FilePath)
+		}
+		assert.ElementsMatch(t, tc.paths, paths, tc.pattern+" "+tc.mode)
+	}
 	assertArchivedOperationFilters(t, store)
 	assertCodeModePatches(t, store)
 	for _, mode := range []string{"substring", "regex"} {

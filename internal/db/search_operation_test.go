@@ -27,6 +27,6 @@ func TestOperationBodyFileChangeContainingPatch(t *testing.T) {
 func TestOperationLiteralsKeepTextJSONLeavesAlone(t *testing.T) {
 	literals := []RegexText{{Text: "plain-text_1"}, {Text: `say "hi"`}, {Text: `C:\dir`}, {Text: "a/b"}, {Text: "<tag>"}, {Text: "tab\tstop"}, {Text: "café"}, {Text: "Folded", Fold: true}}
 	got := OperationLiterals(ContentSearchFilter{Operation: "write"}, literals)
-	assert.Equal(t, []RegexText{{Text: "plain-text_1"}, {Text: "a/b"}, {Text: "<tag>"}, {Text: "café"}, {Text: "Folded", Fold: true}}, got)
+	assert.Equal(t, []RegexText{{Text: "plain-text_1"}, {Text: "say "}, {Text: "dir"}, {Text: "tag"}, {Text: "tab"}, {Text: "stop"}, {Text: "caf"}, {Text: "Folded", Fold: true}}, got)
 	assert.Equal(t, literals, OperationLiterals(ContentSearchFilter{}, literals))
 }

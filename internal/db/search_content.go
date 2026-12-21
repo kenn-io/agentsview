@@ -1171,7 +1171,7 @@ func (db *DB) searchContentRegex(
 	texts := make([][]string, len(groups))
 	for i := range groups {
 		groups[i] = OperationLiterals(f, regexBodyLiterals(re, groups[i]))
-		texts[i] = operationIndexTexts(f, regexLiteralTexts(groups[i]))
+		texts[i] = regexLiteralTexts(groups[i])
 	}
 	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
@@ -1380,7 +1380,7 @@ func regexCandidateRows(
 			WHERE m.%s AND %s AND m.thinking_text <> '' AND %s`, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
 	}
 	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
-		w := OperationPrefilterSQL(f, "instr(tc.input_json, char(92)) > 0", prefilterClause("tc.input_json")) + candidates.toolInput.sql
+		w := OperationPrefilterSQL(f, `instr(tc.input_json, char(92) || 'u0') > 0`, prefilterClause("tc.input_json")) + candidates.toolInput.sql
 		args = append(args, candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1743,33 +1743,32 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 // Operation text is decoded before it is matched, so a literal JSON would
 // escape can be absent from the stored text of a row that matches.
 func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText {
-	return slices.DeleteFunc(slices.Clone(literals), func(l RegexText) bool {
-		return f.Operation != "" && strings.ContainsFunc(l.Text, jsonEscapes)
-	})
+	if f.Operation == "" {
+		return literals
+	}
+	var out []RegexText
+	for _, literal := range literals {
+		for _, run := range strings.FieldsFunc(literal.Text, jsonEscapes) {
+			if len(run) >= 3 {
+				out = append(out, RegexText{Text: run, Fold: literal.Fold})
+			}
+		}
+	}
+	return out
 }
 
-// jsonEscapes reports characters whose JSON escapes need more than the row bypass.
+// jsonEscapes reports characters whose stored JSON may differ from decoded text.
 func jsonEscapes(r rune) bool {
-	return r < 0x20 || strings.ContainsRune(`"\`, r)
+	return r < 0x20 || r >= 0x7f || strings.ContainsRune(`"\<>&/`, r)
 }
 
 // OperationPrefilterSQL lets rows through that the literals cannot judge from
-// stored input: any row with an escape, which may spell a character the
-// literal contains. escaped is the dialect's test for a backslash in input.
+// stored input: a Unicode escape may spell an ASCII character in a literal.
 func OperationPrefilterSQL(f ContentSearchFilter, escaped, prefilter string) string {
 	if f.Operation == "" {
 		return prefilter
 	}
 	return "(" + escaped + " OR " + prefilter + ")"
-}
-
-// operationIndexTexts withholds literals from the substring index for
-// operation searches, because the index sees stored text only.
-func operationIndexTexts(f ContentSearchFilter, texts []string) []string {
-	if f.Operation != "" {
-		return nil
-	}
-	return texts
 }
 
 // RegexRequiredText returns a usable prefix or sole required run for replica filters.
