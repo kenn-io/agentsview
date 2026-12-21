@@ -399,6 +399,7 @@ func TestRawSyncBackfillCommandReportsSpoolCapacity(t *testing.T) {
 }
 
 func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_KEY", "")
 	dataDir := t.TempDir()
 	root := t.TempDir()
 	primary := filepath.Join(root, "implicit", "11111111-2222-3333-4444-555555555551.pb")
