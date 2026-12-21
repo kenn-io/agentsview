@@ -1,0 +1,30 @@
+package server
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"go.kenn.io/agentsview/internal/db"
+)
+
+func TestExportHiddenHarnessEnvelope(t *testing.T) {
+	session := &db.Session{ID: "session", Project: "demo", Agent: "grok"}
+	message := db.Message{Role: "user", Content: "<t3_code_instructions>\nprivate instructions\n</t3_code_instructions>\n<user_request>\nvisible request\n</user_request>\n<runtime_info>\nprivate runtime\n</runtime_info>\n<pull_request_linking>\nprivate linking\n</pull_request_linking>"}
+
+	out := generateExportMarkdown(session, []db.Message{message}, exportMarkdownOptions{Hide: map[string]bool{"system": true}})
+	assert.Contains(t, out, "visible request")
+	assert.NotContains(t, out, "private instructions")
+	assert.NotContains(t, out, "private runtime")
+	assert.NotContains(t, out, "private linking")
+}
+
+func TestExportHiddenNestedFence(t *testing.T) {
+	session := &db.Session{ID: "session", Project: "demo"}
+	message := db.Message{Role: "assistant", Content: "before\n\n````markdown\n```\nprivate code\n```\nmore private code\n````\n\nafter"}
+
+	out := generateExportMarkdown(session, []db.Message{message}, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
+	assert.Contains(t, out, "before")
+	assert.Contains(t, out, "after")
+	assert.NotContains(t, out, "private code")
+}
