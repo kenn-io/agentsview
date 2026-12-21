@@ -125,8 +125,8 @@ receive the changed session and message records themselves with a cursor for
 resuming, use the
 [change stream](/docs/conversation-export/#follow-changes-live).
 
-To see which skills ran for each prompt, request
-`GET /api/v1/sessions/{id}/timing` or read the `session.timing` event.
+API version 80 adds per-prompt skill usage to
+`GET /api/v1/sessions/{id}/timing` and the `session.timing` event.
 The optional `prompt_skills` array contains one entry per prompt with skills.
 Each entry has the user message's `prompt_ordinal` and an ordered `skills`
 array. Uses before the first prompt have a null ordinal. Each use has a
