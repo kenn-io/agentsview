@@ -2912,7 +2912,7 @@ func TestFindPruneCandidates(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			requireNoError(t, err, "FindPruneCandidates")
 
 			gotIDs := collectIDs(got)
@@ -2932,7 +2932,7 @@ func TestFindPruneCandidates(t *testing.T) {
 
 	// The "before" case also checks the specific ID returned.
 	t.Run("BeforeDateReturnsCorrectID", func(t *testing.T) {
-		got, _, err := d.FindPruneCandidates(t.Context(), PruneFilter{
+		got, err := d.FindPruneCandidates(t.Context(), PruneFilter{
 			Before: "2024-02-01",
 		})
 		requireNoError(t, err, "FindPruneCandidates")
@@ -2947,7 +2947,7 @@ func TestFindPruneCandidates(t *testing.T) {
 			s.FilePath = new(fp)
 			s.FileSize = new(int64(4096))
 		})
-		got, _, err := d.FindPruneCandidates(t.Context(), PruneFilter{
+		got, err := d.FindPruneCandidates(t.Context(), PruneFilter{
 			Project: "test",
 		})
 		requireNoError(t, err, "FindPruneCandidates")
@@ -2968,7 +2968,7 @@ func TestFindPruneCandidatesIDsLongList(t *testing.T) {
 		ids[i] = fmt.Sprintf("missing-%d", i)
 	}
 	ids[0], ids[1] = "s1", "s2"
-	got, _, err := d.FindPruneCandidates(t.Context(), PruneFilter{IDs: ids})
+	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{IDs: ids})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"s1", "s2"}, collectIDs(got))
 }
@@ -2984,23 +2984,22 @@ func collectIDs(sessions []Session) []string {
 
 func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 	for _, tt := range []struct {
-		name        string
-		filter      PruneFilter
-		agent       string
-		trash       bool
-		cycle       bool
-		want        []string
-		wantBlocked map[string]bool
+		name   string
+		filter PruneFilter
+		agent  string
+		trash  bool
+		cycle  bool
+		want   []string
 	}{
-		{"complete tree", PruneFilter{Agent: "mimocode"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}, nil},
-		{"matching trash", PruneFilter{Agent: "mimocode"}, "mimocode", true, false, []string{"parent", "child", "grandchild", "sibling"}, nil},
-		{"other agent protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", false, false, []string{"sibling"}, map[string]bool{"parent": true, "child": true}},
-		{"other agent trash protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", true, false, []string{"sibling"}, map[string]bool{"parent": true, "child": true}},
-		{"project protects ancestors", PruneFilter{Agent: "mimocode", Project: "selected"}, "mimocode", false, false, []string{"sibling"}, nil},
-		{"protected cycle terminates", PruneFilter{Agent: "mimocode"}, "claude", false, true, []string{"sibling"}, nil},
-		{"without agent excludes trash", PruneFilter{MaxMessages: new(2)}, "mimocode", true, false, []string{"sibling"}, nil},
-		{"without agent complete tree", PruneFilter{Before: "2026-11-02"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}, nil},
-		{"newer descendant protects ancestors", PruneFilter{Before: "2025-01-01"}, "mimocode", false, false, []string{"sibling"}, map[string]bool{"parent": true, "child": true}},
+		{"complete tree", PruneFilter{Agent: "mimocode"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}},
+		{"matching trash", PruneFilter{Agent: "mimocode"}, "mimocode", true, false, []string{"parent", "child", "grandchild", "sibling"}},
+		{"other agent protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", false, false, []string{"sibling"}},
+		{"other agent trash protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", true, false, []string{"sibling"}},
+		{"project protects ancestors", PruneFilter{Agent: "mimocode", Project: "selected"}, "mimocode", false, false, []string{"sibling"}},
+		{"protected cycle terminates", PruneFilter{Agent: "mimocode"}, "claude", false, true, []string{"sibling"}},
+		{"without agent excludes trash", PruneFilter{MaxMessages: new(2)}, "mimocode", true, false, []string{"sibling"}},
+		{"without agent complete tree", PruneFilter{Before: "2026-11-02"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}},
+		{"newer descendant protects ancestors", PruneFilter{Before: "2025-01-01"}, "mimocode", false, false, []string{"sibling"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
@@ -3027,12 +3026,9 @@ func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 				_, err := d.SoftDeleteSessions(t.Context(), []string{"grandchild"})
 				require.NoError(t, err)
 			}
-			got, blocked, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			require.NoError(t, err)
 			assert.ElementsMatch(t, tt.want, collectIDs(got))
-			if tt.wantBlocked != nil {
-				assert.Equal(t, tt.wantBlocked, blocked)
-			}
 		})
 	}
 }
@@ -3096,7 +3092,7 @@ func TestFindPruneCandidatesLikeEscaping(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			requireNoError(t, err, "FindPruneCandidates")
 			require.Len(t, got, tt.wantN,
 				"got %v", collectIDs(got))
@@ -3151,14 +3147,14 @@ func TestFindPruneCandidatesMaxMessagesSentinel(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			requireNoError(t, err, "FindPruneCandidates")
 			assert.Len(t, got, tt.want, "got")
 		})
 	}
 
 	// Additional check: MaxMessages=0 returns m1 specifically.
-	got, _, err := d.FindPruneCandidates(t.Context(), PruneFilter{MaxMessages: new(0)})
+	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{MaxMessages: new(0)})
 	requireNoError(t, err, "FindPruneCandidates MaxMessages=0")
 	require.Len(t, got, 1, "MaxMessages 0:")
 	assert.Equal(t, "m1", got[0].ID, "MaxMessages 0")
@@ -3179,7 +3175,7 @@ func TestFindPruneCandidatesIgnoresSystemMessages(t *testing.T) {
 	insertMessages(t, d, realMsg, sysMsg1, sysMsg2)
 
 	// MaxMessages=1 should include zen1 (1 real user msg).
-	got, _, err := d.FindPruneCandidates(t.Context(),
+	got, err := d.FindPruneCandidates(t.Context(),
 		PruneFilter{MaxMessages: new(1)},
 	)
 	requireNoError(t, err, "FindPruneCandidates")
@@ -3188,7 +3184,7 @@ func TestFindPruneCandidatesIgnoresSystemMessages(t *testing.T) {
 
 	// MaxMessages=0 should NOT include zen1 (it has 1 real
 	// user message).
-	got, _, err = d.FindPruneCandidates(t.Context(),
+	got, err = d.FindPruneCandidates(t.Context(),
 		PruneFilter{MaxMessages: new(0)},
 	)
 	requireNoError(t, err, "FindPruneCandidates")

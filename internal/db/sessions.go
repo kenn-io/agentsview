@@ -7017,10 +7017,10 @@ func escapeLike(s string) string {
 	return EscapeLikePattern(s)
 }
 
-// FindPruneCandidates returns matching sessions and IDs protected by kept descendants.
-func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session, map[string]bool, error) {
+// FindPruneCandidates returns matching sessions that have no kept descendants.
+func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session, error) {
 	if !f.HasFilters() {
-		return nil, nil, errors.New("at least one filter is required")
+		return nil, errors.New("at least one filter is required")
 	}
 
 	where := "deleted_at IS NULL"
@@ -7035,7 +7035,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 	if len(f.IDs) > 0 {
 		ids, err := json.Marshal(f.IDs)
 		if err != nil {
-			return nil, nil, fmt.Errorf("encoding session IDs: %w", err)
+			return nil, fmt.Errorf("encoding session IDs: %w", err)
 		}
 		where += " AND id IN (SELECT value FROM json_each(?))"
 		args = append(args, string(ids))
@@ -7080,7 +7080,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			  AND a.trash_includes_codex_pages = 1
 		) `
 	query := prefix + "SELECT " + sessionPruneCols +
-		", id IN (SELECT id FROM protected) FROM sessions WHERE id IN (SELECT id FROM matched)" + `
+		" FROM sessions WHERE id IN (SELECT id FROM matched) AND id NOT IN (SELECT id FROM protected)" + `
 		ORDER BY COALESCE(
 			NULLIF(ended_at, ''),
 			NULLIF(started_at, ''),
@@ -7089,15 +7089,13 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 
 	rows, err := db.getReader().Query(ctx, query, args...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("finding prune candidates: %w", err)
+		return nil, fmt.Errorf("finding prune candidates: %w", err)
 	}
 	defer rows.Close()
 
 	var sessions []Session
-	blocked := make(map[string]bool)
 	for rows.Next() {
 		var s Session
-		var protected bool
 		err := rows.Scan(
 			&s.ID, &s.Project, &s.Machine, &s.Agent,
 			&s.AgentLabel, &s.Entrypoint, &s.SessionKind,
@@ -7130,18 +7128,14 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			&s.ParserMalformedLines, &s.IsTruncated,
 			&s.DeletedAt, &s.TerminationStatus, &s.TranscriptRevision,
 			&s.FilePath, &s.FileSize, &s.CreatedAt,
-			prLinksColumn{&s.PRLinks}, labelsColumn{&s.Labels}, &protected,
+			prLinksColumn{&s.PRLinks}, labelsColumn{&s.Labels},
 		)
 		if err != nil {
-			return nil, nil, fmt.Errorf("scanning prune candidate: %w", err)
+			return nil, fmt.Errorf("scanning prune candidate: %w", err)
 		}
-		if protected {
-			blocked[s.ID] = true
-		} else {
-			sessions = append(sessions, s)
-		}
+		sessions = append(sessions, s)
 	}
-	return sessions, blocked, rows.Err()
+	return sessions, rows.Err()
 }
 
 // PruneSharedPaths returns source paths still referenced by sessions outside ids.
