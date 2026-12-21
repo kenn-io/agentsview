@@ -27,30 +27,6 @@ var ErrInvalidRawCapturePlan = errors.New("invalid raw capture plan")
 // ErrRawCaptureDeferred leaves a shared-file change to the periodic audit.
 var ErrRawCaptureDeferred = errors.New("raw capture deferred to audit")
 
-// ErrRawCaptureSourceChanged asks capture to retry a source changed during derivation.
-var ErrRawCaptureSourceChanged = errors.New("raw capture source changed")
-
-// RawCaptureDeriver writes capture-time inputs beneath the supplied directory.
-type RawCaptureDeriver interface {
-	DeriveRawCaptureEntries(context.Context, RawCapturePlan, string) ([]RawCaptureEntry, error)
-}
-
-// ResolveDerivedRawCaptureEntries validates derived files with the provider's plan.
-func ResolveDerivedRawCaptureEntries(ctx context.Context, provider Provider, source SourceRef, plan RawCapturePlan, dir string) (RawCapturePlan, []RawCaptureEntry, error) {
-	deriver, ok := provider.(RawCaptureDeriver)
-	if !ok {
-		return plan, nil, nil
-	}
-	entries, err := deriver.DeriveRawCaptureEntries(ctx, plan, dir)
-	if err != nil {
-		return RawCapturePlan{}, nil, err
-	}
-	plan.Entries = append(append([]RawCaptureEntry(nil), plan.Entries...), entries...)
-	plan.SidecarRoots = append(append([]string(nil), plan.SidecarRoots...), dir)
-	validated, err := validateRawCapturePlan(provider.Capabilities().RawCapture, source, plan)
-	return validated, entries, err
-}
-
 // RawCaptureShape describes the physical shape a provider exposes for raw
 // capture. The zero value is unsupported.
 type RawCaptureShape uint8

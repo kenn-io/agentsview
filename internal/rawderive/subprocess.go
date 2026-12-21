@@ -210,7 +210,7 @@ func (p *SubprocessParser) execute(parent context.Context, source string, req pa
 	childCtx, stopChild := context.WithCancel(ctx)
 	defer stopChild()
 	cmd := consolewindow.CommandContext(childCtx, exe, ParserChildFlag, source, jail)
-	configureParserEnvironment(cmd)
+	cmd.Env = []string{"GOMAXPROCS=2", "GOMEMLIMIT=" + parserGoMemoryLimit, "TZ=UTC", "LANG=C"}
 	if err = configureParserNamespace(cmd); err != nil {
 		return ParsedManifest{}, err
 	}
@@ -231,10 +231,6 @@ func (p *SubprocessParser) execute(parent context.Context, source string, req pa
 		return ParsedManifest{}, err
 	}
 	return result, nil
-}
-
-func configureParserEnvironment(cmd *exec.Cmd) {
-	cmd.Env = []string{"GOMAXPROCS=2", "GOMEMLIMIT=" + parserGoMemoryLimit, "TZ=UTC", "LANG=C"}
 }
 
 type parserCapture struct {

@@ -1386,6 +1386,6 @@ or upgrade, verify uploads and hosted reads, and enable hosted mode again.
 
 ## Antigravity CLI and T3 Code instances
 
-Raw backfill and watch support standalone Antigravity CLI roots, configured `antigravity_cli_dirs`, and T3 Code provider containers. Each conversation is a separate replace-only source, including legacy and implicit `.pb` files. A SQLite conversation and its summaries store use online backups that include committed WAL writes. Shared history, cache, and summaries files travel with each conversation; shared-file changes refresh when a periodic audit pass reaches the conversation or on its next write. Large roots take several audit passes.
+Raw backfill and watch support standalone Antigravity CLI roots, configured `antigravity_cli_dirs`, and T3 Code provider containers. Each conversation is a separate replace-only source, including SQLite conversations and implicit `.pb` files. A SQLite conversation and its summaries store use online backups that include committed WAL writes. Shared history, cache, and summaries files travel with each conversation; shared-file changes refresh when a periodic audit pass reaches the conversation or on its next write. Large roots take several audit passes.
 
-Upgrade the hosted worker before uploading these archives. When `ANTIGRAVITY_KEY` is set on the capturing machine, capture decrypts a legacy `.pb` preview locally and uploads the readable text shown by the local parser. The key never leaves that machine. Setting or removing the key adds or removes the preview when an audit pass next reaches the conversation.
+Upgrade the hosted worker before uploading these archives. Capture does not upload legacy `conversations/*.pb` files or use `ANTIGRAVITY_KEY`.

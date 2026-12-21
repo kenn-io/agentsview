@@ -148,7 +148,7 @@ func sandboxKernelHelper(args []string) int {
 		checks["unshare"] = unix.Unshare(unix.CLONE_NEWNET) == unix.EPERM
 		checks["mount"] = unix.Mount("", "/", "", unix.MS_REMOUNT, "") == unix.EPERM
 		checks["raise_limit"] = unix.Setrlimit(unix.RLIMIT_AS, &unix.Rlimit{Cur: parserAddressSpaceLimit + 1, Max: parserAddressSpaceLimit + 1}) == unix.EPERM
-		checks["environment"] = os.Getenv("RAW_SANDBOX_SECRET") == "" && os.Getenv("ANTIGRAVITY_KEY") == ""
+		checks["environment"] = os.Getenv("RAW_SANDBOX_SECRET") == ""
 		checks["foreign_signal"] = unix.Kill(1, 0) == unix.EPERM
 		if err := json.NewEncoder(os.Stdout).Encode(checks); err != nil {
 			return 79
