@@ -279,7 +279,7 @@ describe("RecentEditsPage", () => {
       return document.querySelector<HTMLButtonElement>(".re-changed button")!;
     }
 
-    it("reads the one message at the saved ordinal", async () => {
+    it("reads the one message at the saved ordinal and opens the session on its call", async () => {
       mocks.getMessages.mockResolvedValueOnce(message(1, [toolCall()]));
       await mountAndExpand([savedEdit()]);
       await clickEdit();
@@ -289,13 +289,6 @@ describe("RecentEditsPage", () => {
         { from: 1, limit: 1, direction: "asc" },
         { signal: expect.any(AbortSignal) },
       );
-    });
-
-    it("opens the session on the call that made the edit", async () => {
-      mocks.getMessages.mockResolvedValueOnce(message(1, [toolCall()]));
-      await mountAndExpand([savedEdit()]);
-      await clickEdit();
-
       expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
         index: 0,
         toolUseId: "tu1",
