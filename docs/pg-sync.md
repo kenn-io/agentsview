@@ -951,6 +951,11 @@ MCP responses now carry the opaque token, not a decimal counter. Compare it for
 equality only, for example as `get_messages`'s `expected_revision`. The local
 server still returns the decimal counter.
 
+The web UI remembers which sessions you've read by storing each session's
+`transcript_revision` in the browser. After the first push by a current
+agentsview, `pg serve` returns the new token, so sessions you'd already read
+there may show the unread dot once. Opening a session clears it.
+
 An older agentsview pushing to the same replica writes the plain counter back,
 which invalidates the token until a current agentsview pushes that session
 again. Pushes still send only new messages and keep the replica's unchanged
