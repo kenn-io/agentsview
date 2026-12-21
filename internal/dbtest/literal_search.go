@@ -1,7 +1,7 @@
 package dbtest
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,6 +62,12 @@ func SeedLiteralSearch(t *testing.T, d *db.DB) {
 		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 40 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", InputJSON: input}}})
 	}
 	eventContent := wrap("output", literalPattern)
+	for i, input := range []string{
+		`"echo \"hello\""`,
+		wrap("output", `"echo \"hello\""`),
+	} {
+		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 60 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", InputJSON: input, ResultContent: input, ResultContentLength: len(input)}}})
+	}
 	messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 50, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ToolUseID: "literal-event", ResultEvents: []db.ToolResultEvent{{ToolUseID: "literal-event", Source: "tool", Status: "completed", Content: eventContent, ContentLength: len(eventContent)}}}}})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "literal-search", messages))
 }
@@ -97,6 +103,7 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 		{`42`, []int{30, 33, 34}, false},
 		{`"effort": "xhigh"`, []int{33, 34}, false},
 		{`echo "truncated"`, []int{32}, false},
+		{`echo "hello"`, []int{6, 60, 60, 61, 61}, false},
 	} {
 		sources := []string{"tool_input", "tool_result"}
 		if tc.messages {
@@ -129,7 +136,7 @@ func AssertLiteralSnippets(t *testing.T, store db.Store) {
 		pattern string
 		count   int
 	}{
-		{`echo "hello"`, 1},
+		{`echo "hello"`, 3},
 		{"export SECRET=", 1},
 		{"foobar", 1},
 	} {

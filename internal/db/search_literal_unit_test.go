@@ -22,6 +22,8 @@ func TestLiteralSpan(t *testing.T) {
 		{`["hello",{"a":"world"}]`, "world", 1, true},
 		{`{"a":"miss","a":"hello"}`, "hello", 1, true},
 		{`"hello"`, `"hello"`, 1, true},
+		{`"echo \"hello\""`, `echo "hello"`, 1, true},
+		{`{"output":"\"echo \\\"hello\\\"\""}`, `echo "hello"`, 3, true},
 		{`{"command":"echo hello"}`, "command", 0, true},
 		{`tools.exec_command({cmd:"foo\
 bar"})`, "foobar", 1, true},
@@ -54,6 +56,22 @@ bar"})`, "foobar", 1, true},
 	assert.False(t, ok)
 	_, _, _, ok = LiteralSpan(1, body, "aaaa")
 	assert.True(t, ok)
+}
+
+func TestLiteralSpanNestedStrings(t *testing.T) {
+	body := `echo "hello"`
+	for depth := range literalMaxReparse + 3 {
+		for _, src := range []int{1, 2, 3} {
+			_, _, _, ok := LiteralSpan(src, body, `echo "hello"`)
+			assert.Equal(t, depth <= literalMaxReparse+1, ok, "depth %d, source %d", depth, src)
+			text, start, end, ok := LiteralSpan(src, body, body)
+			require.True(t, ok)
+			assert.Equal(t, body, text[start:end], "stored text remains searchable")
+		}
+		encoded, err := json.Marshal(body)
+		require.NoError(t, err)
+		body = string(encoded)
+	}
 }
 
 func TestLiteralSpanKeyContext(t *testing.T) {

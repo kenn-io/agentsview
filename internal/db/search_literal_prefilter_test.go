@@ -42,19 +42,32 @@ func TestLiteralToolSourcesPrefilter(t *testing.T) {
 		`{"command":"\u006eeedle"}`,
 		`tools.exec_command({cmd:"needle"})`,
 		`{"command":"unrelated output"}`,
+		"tools.exec_command({cmd:`needle\r\nnext`})",
 	}
 	var messages []Message
 	for i, body := range bodies {
 		messages = append(messages, Message{SessionID: "literal-tools", Ordinal: i, Role: "assistant", Content: "running", HasToolUse: true, ToolCalls: []ToolCall{{ToolName: "exec", InputJSON: body, ResultContent: body, ResultContentLength: len(body)}}})
 	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "literal-tools", messages))
+	t.Run("normalized line endings", func(t *testing.T) {
+		for _, source := range []string{"tool_input", "tool_result"} {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "literal", Pattern: "needle\nnext", Sources: []string{source}, SessionID: "literal-tools", Limit: 10})
+			require.NoError(t, err)
+			if source == "tool_input" {
+				require.Len(t, page.Matches, 1)
+				assert.Equal(t, 4, page.Matches[0].Ordinal)
+			} else {
+				assert.Empty(t, page.Matches)
+			}
+		}
+	})
 	for _, source := range []string{"tool_input", "tool_result"} {
 		t.Run(source, func(t *testing.T) {
 			f := ContentSearchFilter{Mode: "literal", Pattern: "needle", Sources: []string{source}, SessionID: "literal-tools", Limit: 10}
 			page, err := d.SearchContent(t.Context(), f)
 			require.NoError(t, err)
 			// Code-mode syntax is decoded only for tool input.
-			require.Len(t, page.Matches, 3)
+			require.Len(t, page.Matches, 4)
 			snapshot, err := d.BeginMessageSnapshot(t.Context())
 			require.NoError(t, err)
 			defer snapshot.Close()
@@ -67,7 +80,7 @@ func TestLiteralToolSourcesPrefilter(t *testing.T) {
 				count++
 			}
 			require.NoError(t, rows.Err())
-			assert.Equal(t, 3, count, "exclude unrelated unescaped tool bodies before decoding, preserving Unicode escapes and code-mode matches")
+			assert.Equal(t, 4, count, "exclude unrelated unescaped tool bodies before decoding, preserving Unicode escapes and code-mode matches")
 		})
 	}
 }
