@@ -1084,10 +1084,14 @@ agentsview session prune [flags]
 
 Filters combine with AND, and a single prune removes matching parents along
 with their descendants. Any descendant that fails a filter keeps all of its
-ancestors. Without `--agent` or `--id`, prune skips trash, so a trashed descendant keeps
-its ancestors; with either flag, prune includes matching sessions in trash and
-shows in the summary how many matches came from trash.
-Every requested ID must match the filters, and its descendants must also be selected. If any ID cannot be pruned, the command reports it and makes no changes.
+ancestors. Without `--agent` or `--id`, prune skips trash, so a trashed
+descendant keeps its ancestors; with either flag, prune includes matching
+sessions in trash and shows in the summary how many matches came from trash.
+
+With `--id`, each ID must exist and match the other filters, and so must all of
+its descendants. If any ID fails, prune names it and changes nothing.
+Otherwise the summary lists every session ID it will delete. Prune keeps a
+source file that a session outside the prune still uses.
 
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
 agent from entering the archive, add it to

@@ -453,7 +453,7 @@ func TestPrunerIDsRejectIncompleteSelection(t *testing.T) {
 	dbtest.SeedSession(t, d, "ok", "test")
 	pruner, _ := newTestPruner(t, d, "")
 	err := pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"parent", "missing", "", "ok"}}, Yes: true})
-	require.ErrorContains(t, err, `"parent": select its unselected descendants too`)
+	require.ErrorContains(t, err, `"parent": a descendant does not match the filters`)
 	require.ErrorContains(t, err, `"missing": not found`)
 	require.ErrorContains(t, err, `"": not found`)
 	parent, err := d.GetSession(t.Context(), "parent")
