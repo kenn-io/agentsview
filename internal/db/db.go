@@ -820,9 +820,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // identities are unchanged.)
 // (236: reparse Copilot receipts and their following replies in place.)
 // (237: record direct skill uses and Copilot tool skill names in place.)
+// (238: scope Pi message IDs by entry timestamp and reparse Pi in place.
+// V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 237
+	dataVersion                         = 238
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4266,6 +4268,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
+		return err
+	}
+	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
 
