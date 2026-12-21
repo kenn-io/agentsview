@@ -742,15 +742,6 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 	return literals
 }
 
-// operationPrefixFilter lets rows through that literals cannot judge from
-// stored input, as db.OperationPrefilterSQL does.
-func operationPrefixFilter(f db.ContentSearchFilter, filter string) string {
-	if f.Operation == "" || filter == "" {
-		return filter
-	}
-	return " AND " + db.OperationPrefilterSQL(f, `position(tc.input_json, concat(char(92), 'u0')) > 0`, strings.TrimPrefix(filter, " AND "))
-}
-
 func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
@@ -811,7 +802,7 @@ func (s *Store) collectContentSource(
 			FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 			` + toolCallMessageJoin + `
 			WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) +
-			operationPrefixFilter(f, prefixFilter("tc.input_json"))
+			prefixFilter("tc.input_json")
 		callSQL, callArgs := chToolCallFilter(f)
 		query += callSQL + `
 			ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index`

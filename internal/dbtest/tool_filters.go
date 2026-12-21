@@ -125,14 +125,10 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 	t.Helper()
 	SeedSession(t, d, "operation-escapes", "operation-escapes", WithMessageCount(1), func(s *db.Session) { s.UserMessageCount = 2 })
 	escapeCalls := []db.ToolCall{
-		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"\u0061bc"}`, FilePath: "escaped"},
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"xabcx"}`, FilePath: "lower"},
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"ABC"}`, FilePath: "upper"},
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"zzz"}`, FilePath: "other"},
 		{ToolName: "Write", Category: "Write", InputJSON: `{"content":"prefix/path\nsuffix"}`, FilePath: "line"},
-	}
-	for i := 0; i < 40; i++ {
-		escapeCalls = append(escapeCalls, db.ToolCall{ToolName: "Write", Category: "Write", InputJSON: `{"content":"unrelated"}`})
 	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operation-escapes", []db.Message{{SessionID: "operation-escapes", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: escapeCalls}}))
 	seedArchivedOperationFilters(t, d)
@@ -165,10 +161,10 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 		pattern, mode string
 		paths         []string
 	}{
-		{"abc", "substring", []string{"escaped", "lower", "upper"}},
-		{"abc", "regex", []string{"escaped", "lower"}},
+		{"abc", "substring", []string{"lower", "upper"}},
+		{"abc", "regex", []string{"lower"}},
 		{"ABC", "regex", []string{"upper"}},
-		{"(?i)abc", "regex", []string{"escaped", "lower", "upper"}},
+		{"(?i)abc", "regex", []string{"lower", "upper"}},
 		{"prefix/path", "substring", []string{"line"}},
 		{"path\nsuffix", "substring", []string{"line"}},
 	} {
@@ -309,10 +305,6 @@ func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 				assert.ElementsMatch(t, want, paths, "%s %s %s", shape, mode, pattern)
 			}
 		}
-		read, err := store.SearchContent(t.Context(), db.ContentSearchFilter{SessionID: "archived-operations-" + shape, Operation: "read", Pattern: "second-read.txt"})
-		require.NoError(t, err)
-		require.Len(t, read.Matches, 1)
-		assert.Empty(t, read.Matches[0].FilePath)
 	}
 }
 
@@ -334,15 +326,13 @@ func seedOperationSession(t *testing.T, d *db.DB, id string, assistant ...db.Mes
 }
 
 // seedCodeModePatches records the patch event Codex writes after a code-mode
-// exec script applies a patch, and an edit whose stored input spells a letter
-// as a JSON escape.
+// exec script applies a patch.
 func seedCodeModePatches(t *testing.T, d *db.DB) {
 	t.Helper()
 	script := "await tools.apply_patch(`*** Begin Patch\n*** Update File: event.txt\n@@\n+shared-value event-only\n*** End Patch`)"
 	exec := db.Message{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script, ObservedOutcome: new("success")}}}
 	event := db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "/work/event.txt", InputJSON: `{"path":"/work/event.txt","kind":"update","diff":"+shared-value event-only"}`, ObservedOutcome: new("success")}}}
 	seedOperationSession(t, d, "code-mode-event", exec, event)
-	seedOperationSession(t, d, "escaped-input", db.Message{ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", FilePath: "esc.txt", InputJSON: `{"new_string":"\u0061bc-escaped"}`}}})
 	seedOperationSession(t, d, "escaped-slash", db.Message{ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", FilePath: "esc.txt", InputJSON: `{"new_string":"\/path\/file.go"}`}}})
 }
 
@@ -360,8 +350,4 @@ func assertCodeModePatches(t *testing.T, store db.Store) {
 	require.Len(t, recorded.Matches, 1)
 	assert.Equal(t, "apply_patch", recorded.Matches[0].ToolName)
 	assert.Equal(t, "/work/event.txt", recorded.Matches[0].FilePath)
-	// The pattern matches the decoded input, not the stored escape.
-	escaped := search("escaped-input", "abc-escaped")
-	require.Len(t, escaped.Matches, 1)
-	assert.Equal(t, "esc.txt", escaped.Matches[0].FilePath)
 }

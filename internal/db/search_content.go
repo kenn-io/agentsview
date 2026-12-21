@@ -1380,7 +1380,7 @@ func regexCandidateRows(
 			WHERE m.%s AND %s AND m.thinking_text <> '' AND %s`, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
 	}
 	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
-		w := OperationPrefilterSQL(f, `instr(tc.input_json, char(92) || 'u0') > 0`, prefilterClause("tc.input_json")) + candidates.toolInput.sql
+		w := prefilterClause("tc.input_json") + candidates.toolInput.sql
 		args = append(args, candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1760,15 +1760,6 @@ func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText 
 // jsonEscapes reports characters whose stored JSON may differ from decoded text.
 func jsonEscapes(r rune) bool {
 	return r < 0x20 || r >= 0x7f || strings.ContainsRune(`"\<>&/`, r)
-}
-
-// OperationPrefilterSQL lets rows through that the literals cannot judge from
-// stored input: a Unicode escape may spell an ASCII character in a literal.
-func OperationPrefilterSQL(f ContentSearchFilter, escaped, prefilter string) string {
-	if f.Operation == "" {
-		return prefilter
-	}
-	return "(" + escaped + " OR " + prefilter + ")"
 }
 
 // RegexRequiredText returns a usable prefix or sole required run for replica filters.
