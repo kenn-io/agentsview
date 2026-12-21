@@ -800,15 +800,15 @@ func (s *Analytics) analyticsToolRows(ctx context.Context, f db.AnalyticsFilter)
 	return rows, nil
 }
 
-func (s *Analytics) GetAnalyticsSkills(ctx context.Context, f db.AnalyticsFilter, granularity string) (db.SkillsAnalyticsResponse, error) {
+func (s *Analytics) GetAnalyticsSkills(ctx context.Context, f db.AnalyticsFilter, granularity string, rows []db.SkillAnalyticsRow) (db.SkillsAnalyticsResponse, error) {
 	ids, meta, err := s.toolSessions(ctx, f)
 	if err != nil {
 		return db.SkillsAnalyticsResponse{}, err
 	}
 	if len(ids) == 0 {
-		return db.BuildSkillsAnalytics(nil, f.From, f.To, granularity), nil
+		return db.BuildSkillsAnalytics(rows, f.From, f.To, granularity), nil
 	}
-	var rows []db.SkillAnalyticsRow
+
 	err = s.backend.VisitSkills(ctx, f, ids, func(id, name, timestamp string, count int) {
 		session, ok := meta[id]
 		if !ok {

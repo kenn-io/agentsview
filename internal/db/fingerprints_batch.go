@@ -125,7 +125,7 @@ func (db *DB) MessageTokenFingerprints(ctx context.Context,
 			SELECT session_id, ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
 				output_tokens, has_context_tokens, has_output_tokens,
 				claude_message_id, claude_request_id,
-				source_type, source_subtype, prompt_source, source_uuid,
+				source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 				source_parent_uuid, is_sidechain, is_compact_boundary
 			 FROM messages
 			 WHERE session_id IN (`+ph+`)
@@ -145,7 +145,7 @@ func (db *DB) MessageTokenFingerprints(ctx context.Context,
 				&r.contextTokens, &r.outputTokens,
 				&r.hasContextTokens, &r.hasOutputTokens,
 				&r.claudeMessageID, &r.claudeRequestID,
-				&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.sourceUUID,
+				&r.sourceType, &r.sourceSubtype, &r.promptSource, &r.directSkills, &r.sourceUUID,
 				&r.sourceParentUUID, &r.isSidechain, &r.isCompactBoundary,
 			); err != nil {
 				return err
@@ -694,6 +694,7 @@ type tokenFingerprintRow struct {
 	sourceType        string
 	sourceSubtype     string
 	promptSource      string
+	directSkills      string
 	sourceUUID        string
 	sourceParentUUID  string
 	isSidechain       bool
@@ -734,6 +735,9 @@ func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 		len(srcParentUUID), srcParentUUID,
 		r.isSidechain, r.isCompactBoundary,
 	)
+	if r.directSkills != "" {
+		fmt.Fprintf(b, "skills%d:%s;", len(r.directSkills), r.directSkills)
+	}
 }
 
 func appendContentHashFingerprintRow(
@@ -925,7 +929,7 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 		ordinal: m.Ordinal, model: m.Model, reasoningEffort: m.ReasoningEffort, providerID: m.ProviderID, tokenUsage: string(m.TokenUsage),
 		contextTokens: m.ContextTokens, outputTokens: m.OutputTokens, hasContextTokens: m.HasContextTokens, hasOutputTokens: m.HasOutputTokens,
 		claudeMessageID: m.ClaudeMessageID, claudeRequestID: m.ClaudeRequestID, sourceType: m.SourceType, sourceSubtype: m.SourceSubtype,
-		promptSource: m.PromptSource, sourceUUID: m.SourceUUID, sourceParentUUID: m.SourceParentUUID, isSidechain: m.IsSidechain, isCompactBoundary: m.IsCompactBoundary,
+		directSkills: m.DirectSkills.Encode(), promptSource: m.PromptSource, sourceUUID: m.SourceUUID, sourceParentUUID: m.SourceParentUUID, isSidechain: m.IsSidechain, isCompactBoundary: m.IsCompactBoundary,
 	}.appendTo(&token)
 	for i, tc := range m.ToolCalls {
 		callIndex := ResolvedToolCallIndex(i, tc)

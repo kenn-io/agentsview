@@ -707,7 +707,7 @@ func loadRawParitySnapshot(ctx context.Context, tx *sql.Tx, id string) (rawParit
 				&m.HasThinking, &m.HasToolUse, &m.ContentLength, &m.IsSystem, &m.Model,
 				&m.ReasoningEffort, &usage, &m.ContextTokens, &m.OutputTokens, &m.ProviderID,
 				&m.HasContextTokens, &m.HasOutputTokens, &m.ClaudeMessageID, &m.ClaudeRequestID,
-				&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
+				&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.DirectSkills, &m.SourceUUID,
 				&m.SourceParentUUID, &m.IsSidechain, &m.IsCompactBoundary,
 				&counters.UsageOutputTokens, &counters.UsageWebSearchRequests,
 			); err != nil {

@@ -269,7 +269,7 @@ func parseHermesJSONLSession(path, project, machine string) (*ParsedSession, []P
 			}
 
 			// Strip skill injection prefixes for cleaner display.
-			displayContent := stripHermesSkillPrefix(content)
+			displayContent, skills := parseHermesSkillPrefix(content)
 			isCompact := isHermesCompactBoundary(displayContent)
 
 			if firstMsg == "" && displayContent != "" && !isCompact {
@@ -283,6 +283,7 @@ func parseHermesJSONLSession(path, project, machine string) (*ParsedSession, []P
 				Ordinal:           ordinal,
 				Role:              RoleUser,
 				Content:           displayContent,
+				DirectSkills:      skills,
 				Timestamp:         ts,
 				ContentLength:     len(content),
 				IsSystem:          isCompact,
@@ -468,7 +469,7 @@ func parseHermesJSONSession(path, project, machine string) (*ParsedSession, []Pa
 				return true
 			}
 
-			displayContent := stripHermesSkillPrefix(content)
+			displayContent, skills := parseHermesSkillPrefix(content)
 			isCompact := isHermesCompactBoundary(displayContent)
 
 			if firstMsg == "" && displayContent != "" && !isCompact {
@@ -482,6 +483,7 @@ func parseHermesJSONSession(path, project, machine string) (*ParsedSession, []Pa
 				Ordinal:           ordinal,
 				Role:              RoleUser,
 				Content:           displayContent,
+				DirectSkills:      skills,
 				Timestamp:         msgTS,
 				ContentLength:     len(content),
 				IsSystem:          isCompact,
@@ -1504,12 +1506,13 @@ func convertHermesStateMessages(
 			if content == "" {
 				continue
 			}
-			display := stripHermesSkillPrefix(content)
+			display, skills := parseHermesSkillPrefix(content)
 			isCompact := isHermesCompactBoundary(display)
 			msgs = append(msgs, ParsedMessage{
 				Ordinal:           ordinal,
 				Role:              RoleUser,
 				Content:           display,
+				DirectSkills:      skills,
 				Timestamp:         hm.timestamp,
 				ContentLength:     len(content),
 				IsSystem:          isCompact,
@@ -1801,7 +1804,7 @@ func parseHermesTimestamp(s string) time.Time {
 	return time.Time{}
 }
 
-// stripHermesSkillPrefix removes the skill injection header that
+// parseHermesSkillPrefix removes the skill injection header that
 // Hermes prepends to user messages when a skill is loaded.
 // These start with "[SYSTEM: The user has invoked the ..."
 //
@@ -1814,17 +1817,19 @@ func parseHermesTimestamp(s string) time.Time {
 //
 // We extract the user instruction when present, otherwise return
 // "[Skill: <name>]" as a compact placeholder.
-func stripHermesSkillPrefix(s string) string {
+func parseHermesSkillPrefix(s string) (string, []SkillInvocation) {
 	const prefix = "[SYSTEM: The user has invoked the \""
 	if !strings.HasPrefix(s, prefix) {
-		return s
+		return s, nil
 	}
 
 	// Extract skill name from the prefix.
 	nameEnd := strings.Index(s[len(prefix):], "\"")
+	var skills []SkillInvocation
 	skillName := ""
 	if nameEnd > 0 {
 		skillName = s[len(prefix) : len(prefix)+nameEnd]
+		skills = []SkillInvocation{{SkillName: strings.Clone(skillName)}}
 	}
 
 	// Look for the explicit user instruction marker that Hermes
@@ -1838,15 +1843,15 @@ func stripHermesSkillPrefix(s string) string {
 		}
 		after = strings.TrimSpace(after)
 		if after != "" {
-			return after
+			return after, skills
 		}
 	}
 
 	// No explicit user instruction — return skill name placeholder.
 	if skillName != "" {
-		return "[Skill: " + skillName + "]"
+		return "[Skill: " + skillName + "]", skills
 	}
-	return s
+	return s, nil
 }
 
 // hermesCronJobID follows parents until a cron run identifies its job.

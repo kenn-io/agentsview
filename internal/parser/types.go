@@ -1797,7 +1797,7 @@ type ParsedToolCall struct {
 	Category          string // normalized: Read, Edit, Write, Bash, etc.
 	InputJSON         string // raw JSON of the input object
 	FilePath          string // resolved edit/write target path, when known natively
-	SkillName         string // skill name when ToolName is "Skill"
+	SkillInvocation          // explicit skill call or inferred load, e.g. reading SKILL.md
 	SubagentSessionID string // linked subagent session file (e.g. "agent-{task_id}")
 	ResultEvents      []ParsedToolResultEvent
 	// Rendering is the exact text, if any, the parser inlined into the
@@ -1915,6 +1915,7 @@ type ParsedMessage struct {
 	HasToolUse    bool
 	IsSystem      bool
 	ContentLength int
+	DirectSkills  []SkillInvocation
 	ToolCalls     []ParsedToolCall
 	ToolResults   []ParsedToolResult
 

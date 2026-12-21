@@ -352,6 +352,14 @@ func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 	projectedKey, err := rawMessageKey(p.Messages[0])
 	require.NoError(t, err)
 	assert.Equal(t, key, projectedKey)
+	p.Messages[0].DirectSkills = db.SkillInvocations{}
+	emptyKey, err := rawMessageKey(p.Messages[0])
+	require.NoError(t, err)
+	assert.Equal(t, key, emptyKey)
+	p.Messages[0].DirectSkills = db.SkillInvocations{{SkillName: "review"}}
+	withSkill, err := rawMessageKey(p.Messages[0])
+	require.NoError(t, err)
+	assert.NotEqual(t, key, withSkill)
 }
 
 func TestRawPayloadOmitsStartCwd(t *testing.T) {

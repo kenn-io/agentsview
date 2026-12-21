@@ -212,6 +212,7 @@ func extractNonUniqueCreateIndexName(header string) (string, bool) {
 }
 
 var partialIndexesPG = []namedIndexPG{
+	{"idx_messages_direct_skills", `CREATE INDEX IF NOT EXISTS idx_messages_direct_skills ON messages(session_id) WHERE direct_skills <> ''`},
 	{"idx_sessions_termination_status", `CREATE INDEX IF NOT EXISTS idx_sessions_termination_status ON sessions(termination_status)`},
 	{"idx_sessions_raw_group", `CREATE INDEX IF NOT EXISTS idx_sessions_raw_group ON sessions(raw_group_id) WHERE raw_group_id <> ''`},
 	// Match SQLite's bounded Activity terminal-event lookup, including

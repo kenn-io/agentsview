@@ -625,7 +625,7 @@ func pushMessageTokenQuery(
 		SELECT session_id, ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
-			source_type, source_subtype, prompt_source, source_uuid,
+			source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 			source_parent_uuid, is_sidechain, is_compact_boundary
 		 FROM messages
 		WHERE session_id = ANY($1)
@@ -640,13 +640,13 @@ func pushMessageTokenQuery(
 				var model, reasoningEffort, providerID, tokenUsage string
 				var hasContextTokens, hasOutputTokens bool
 				var claudeMsgID, claudeReqID string
-				var srcType, srcSubtype, promptSource, srcUUID, srcParentUUID string
+				var srcType, srcSubtype, promptSource, directSkills, srcUUID, srcParentUUID string
 				var isSidechain, isCompactBoundary bool
 				if err := rows.Scan(
 					&sessionID, &ordinal, &model, &reasoningEffort, &providerID, &tokenUsage, &contextTokens,
 					&outputTokens, &hasContextTokens, &hasOutputTokens,
 					&claudeMsgID, &claudeReqID,
-					&srcType, &srcSubtype, &promptSource, &srcUUID, &srcParentUUID,
+					&srcType, &srcSubtype, &promptSource, &directSkills, &srcUUID, &srcParentUUID,
 					&isSidechain, &isCompactBoundary,
 				); err != nil {
 					return err
@@ -675,6 +675,9 @@ func pushMessageTokenQuery(
 					len(srcParentUUID), srcParentUUID,
 					isSidechain, isCompactBoundary,
 				)
+				if directSkills != "" {
+					fmt.Fprintf(b, "skills%d:%s;", len(directSkills), directSkills)
+				}
 			}
 			if err := rows.Err(); err != nil {
 				return err

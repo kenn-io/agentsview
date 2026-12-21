@@ -811,14 +811,18 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Re-parse Pi-family sources whose transcripts hold a usage entry in place;
 // source and session identities are unchanged.)
 // (231: separate Copilot CLI subagent transcripts and usage.)
+// (232: store images from user prompts.)
+// (233: capture T3 Code prompt screenshots.)
+// (234: older builds cannot maintain prompt-image text.)
 // (235: adopt versioned Antigravity response_model slugs when model_display_name
 // omits the generation number, such as "Gemini Neon (High)" with "gemini-4-neon".
 // Re-parse Antigravity and Antigravity CLI sources in place; source and session
 // identities are unchanged.)
 // (236: reparse Copilot receipts and their following replies in place.)
+// (237: record direct skill uses and Copilot tool skill names in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 236
+	dataVersion                         = 237
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -3261,6 +3265,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"messages", "prompt_source",
 			"ALTER TABLE messages ADD COLUMN prompt_source TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"messages", "direct_skills",
+			"ALTER TABLE messages ADD COLUMN direct_skills TEXT NOT NULL DEFAULT ''",
 		},
 		{
 			"messages", "source_uuid",

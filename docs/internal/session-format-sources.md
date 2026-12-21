@@ -2218,6 +2218,28 @@ fixtures retain this field; missing identities remain source-local.
   sources in place. If a pin cannot stay on the parent after the split, the
   original transcript and pins remain in Trash.
 
+- **Skills:** Reverified 2026-12-17 against local Copilot CLI 1.0.35 through
+  1.0.129-2 recordings. Agent-invoked skills emit an `assistant.message` tool
+  request with `name: "skill"` and `arguments.skill` (stringified JSON or
+  object), followed by `tool.execution_complete` (with top-level `id` and
+  `data.toolCallId`) and a `skill.invoked` or `skill.invoked_ref` event whose
+  top-level `parentId` matches that completion event's `id` and whose
+  `data.name` matches `arguments.skill` (older recordings through 1.0.45 omit
+  `data.trigger`; later recordings emit `data.trigger: "agent-invoked"`).
+  Subagent invocations carry the child's top-level `agentId`. User-invoked
+  slash commands emit standalone `skill.invoked` (with `data.content`) or
+  `skill.invoked_ref` (metadata-only with `contentId`/`contentLength`) with
+  `data.trigger: "user-invoked"` and no `skill` tool call. Delivery records
+  (`skill.context_delivered_ref` and synthetic `user.message` rows with
+  `data.source` starting with `skill-` or content starting with
+  `<skill-context`) follow an invocation and are ignored. AgentsView sets
+  `SkillName` on explicit `skill` tool calls, correlates paired
+  `skill.invoked` and `skill.invoked_ref` events by `parentId` without
+  double-counting (backfilling `SkillName` when the tool request omits
+  `arguments.skill`), and stores standalone names and event times on the next
+  prompt or reply. These uses add no transcript rows or tool executions. Data
+  version 237 reparses available Copilot CLI sources in place.
+
 - **Subagent usage:** Store rows identify the child by `agent_id`. Requests
   without a matching child and shutdown-only totals stay on the parent.
   Receipts can precede their messages, so AgentsView compares output by model
@@ -2229,8 +2251,8 @@ fixtures retain this field; missing identities remain source-local.
   above the shutdown total, invalidates the split cost but not the tokens.
 
 - **Usage and cost:** Per-call store rows take precedence over
-  `session.usage_record` receipts and replace all shutdown token rollups.
-  A receipt precedes its reply, which is included in its recorded output.
+  `session.usage_record` receipts and replace all shutdown token rollups. A
+  receipt precedes its reply, which is included in its recorded output.
   Shutdown token rows before the first usable receipt are summed, just as in
   sessions without receipts. Shutdowns written after that receipt are
   cumulative snapshots of what receipts already record, so their token rows
@@ -4261,7 +4283,9 @@ schemas keep their existing ordering behavior.
   system row (`[Skill: NAME]\nBODY\n[/Skill]`, source UUID `<entry id>:skill`)
   and a user row with the trimmed args, or `/skill:NAME` when there are none
   (source UUID `<entry id>`). Non-matching text is unchanged. Data version 188
-  reparses Pi, OMP, OMO, StepCode, Direct API, and Prime Agent in place.
+  reparses Pi, OMP, OMO, StepCode, Direct API, and Prime Agent in place. Data
+  version 237 also records the expansion name on the user row so each
+  invocation counts once, independently of the system row.
 - **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;
   alternate branches remain in the file but only the active ancestry is a
   conversation. Reverified 2026-09-03 against 156 local Pi transcripts: the
@@ -5510,6 +5534,9 @@ schemas keep their existing ordering behavior.
 
 - **Format:** `state.db` for indexed state and usage, with JSONL/JSON session
   transcripts retained for compatibility.
+- **Skills:** For state, JSON and JSONL messages, AgentsView retains the quoted
+  skill name from the existing `[SYSTEM: The user has invoked the` prefix as a
+  direct use alongside the displayed user instruction.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/NousResearch/hermes-agent.git` at
   `299e409f15aa5615a8a64be488580be92cda351e`; see
@@ -6657,6 +6684,9 @@ schemas keep their existing ordering behavior.
   transcript serializer or authoritative schema was found.
 - **Usage and cost:** The consumed JSONL exposes no reliable token, cache,
   reasoning, credit, or monetary-cost fields to Agentsview.
+- **Skills:** AgentsView records each named `type: "skill"` block in a user
+  message as a direct use, in block order. The existing system row keeps the
+  skill body.
 - **Agentsview:** `internal/parser/zencoder.go` and
   `internal/parser/zencoder_provider.go`.
 - **Archive projection (2026-09-04):** Rechecked the pre-version-100

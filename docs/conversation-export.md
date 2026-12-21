@@ -461,6 +461,8 @@ object with the session's complete current totals:
   recorded start and end. When a session has no recorded start, the timing
   view clips to the first prompt while the summary does not.
 - `skills` lists the names of the skills the session invoked, sorted by name.
+  Each skill's `calls` includes direct uses and tool-backed uses. Only tool
+  calls contribute to category counts and durations.
 - Each subagent session has its own summary. Its parent's delegation call
   already spans it, so do not add a parent's totals to its subagents'.
 
@@ -576,10 +578,25 @@ text-collection policy for a downstream system.
 
 ## Images
 
-Pass `--images` to `message` or `session` to include an `images` array on each message with image references. Both text modes list images from the stored content, so visible mode can list an image referenced only in thinking or a tool call. Entries for available images have `sha256`, `media_type`, and `byte_size`. Missing or rejected images have `sha256` and `unavailable: true`; a rejected prompt image without a hash has only `unavailable: true`. Inline data images are listed by their decoded hash and are unavailable unless the image folder contains them. Images in code examples are not listed.
+Pass `--images` to `message` or `session` to include an `images` array on each
+message with image references. Both text modes list images from the stored
+content, so visible mode can list an image referenced only in thinking or a tool
+call. Entries for available images have `sha256`, `media_type`, and `byte_size`.
+Missing or rejected images have `sha256` and `unavailable: true`; a rejected
+prompt image without a hash has only `unavailable: true`. Inline data images are
+listed by their decoded hash and are unavailable unless the image folder
+contains them. Images in code examples are not listed.
 
-A screenshot-only message has no visible text (`gap: "no_visible_text"`) but can still have images, so request `--images` for messages with a gap too. Secret masking and `--reveal` apply to text only; image bytes are returned unmasked.
+A screenshot-only message has no visible text (`gap: "no_visible_text"`) but can
+still have images, so request `--images` for messages with a gap too. Secret
+masking and `--reveal` apply to text only; image bytes are returned unmasked.
 
-Run `agentsview export conversations image SHA256` to write the exact image bytes to standard output. The command verifies the hash, limits each image to 20 MiB, and accepts PNG, JPEG, WebP, and GIF bytes.
+Run `agentsview export conversations image SHA256` to write the exact image
+bytes to standard output. The command verifies the hash, limits each image to 20
+MiB, and accepts PNG, JPEG, WebP, and GIF bytes.
 
-Image metadata does not create a new revision. To backfill images, read `session --images`, call `message --images` for messages already held, or restart `changes` without a checkpoint. The changes listing remains text-free. Availability reflects the file at read time; repairing a file does not create a revision, so request its metadata again later.
+Image metadata does not create a new revision. To backfill images, read
+`session --images`, call `message --images` for messages already held, or
+restart `changes` without a checkpoint. The changes listing remains text-free.
+Availability reflects the file at read time; repairing a file does not create a
+revision, so request its metadata again later.

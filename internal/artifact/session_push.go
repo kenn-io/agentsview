@@ -66,6 +66,8 @@ type sessionPushIdentityMessage struct {
 	SourceSubtype     string `json:"source_subtype"`
 	PromptSource      string `json:"prompt_source"`
 	IsCompactBoundary bool   `json:"is_compact_boundary"`
+
+	DirectSkills db.SkillInvocations `json:"direct_skills,omitempty"`
 	// Dialogue is the resolved visible text, so every wire encoding of the
 	// same text hashes alike; nil means the sender had none.
 	Dialogue  *string                       `json:"dialogue,omitzero"`
@@ -95,7 +97,7 @@ type sessionPushIdentityEvent struct {
 }
 
 func sessionPushIdentity(m segmentMessage) sessionPushIdentityMessage {
-	item := sessionPushIdentityMessage{Ordinal: m.Ordinal, Role: m.Role, Content: m.Content, ThinkingText: m.ThinkingText, Timestamp: m.Timestamp, HasThinking: m.HasThinking, HasToolUse: m.HasToolUse, IsSystem: m.IsSystem, IsSidechain: m.IsSidechain, SourceSubtype: m.SourceSubtype, PromptSource: m.PromptSource, IsCompactBoundary: m.IsCompactBoundary}
+	item := sessionPushIdentityMessage{Ordinal: m.Ordinal, Role: m.Role, Content: m.Content, ThinkingText: m.ThinkingText, Timestamp: m.Timestamp, HasThinking: m.HasThinking, HasToolUse: m.HasToolUse, IsSystem: m.IsSystem, IsSidechain: m.IsSidechain, SourceSubtype: m.SourceSubtype, PromptSource: m.PromptSource, DirectSkills: m.DirectSkills, IsCompactBoundary: m.IsCompactBoundary}
 	message := m.dbMessage()
 	item.Dialogue = message.DialogueText
 	// The offload projection requires a nonempty path; this variant writes no files.
