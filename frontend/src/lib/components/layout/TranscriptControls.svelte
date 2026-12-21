@@ -114,9 +114,11 @@
     color: var(--text-primary);
   }
 
+  /* The 44px touch target narrows with zoom, so all four controls still
+     share one row on a 360px screen at 200%. */
   @media (pointer: coarse) {
     .control-btn {
-      width: 44px;
+      width: min(44px, calc(44px * var(--agentsview-zoom-compensation, 1)));
       height: 44px;
     }
   }

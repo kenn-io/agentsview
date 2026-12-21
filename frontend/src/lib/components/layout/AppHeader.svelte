@@ -692,6 +692,11 @@
     display: none;
   }
 
+  /* The shortcut hints would leave the labels a sliver of width. */
+  :global(.more-menu--compact .kit-menu__trailing) {
+    display: none;
+  }
+
   /* Labels wrap rather than run past the menu's right edge. */
   :global(.more-menu--compact .kit-menu__item) {
     min-height: 0;

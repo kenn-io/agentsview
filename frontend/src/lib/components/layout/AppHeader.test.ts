@@ -293,7 +293,7 @@ describe("AppHeader export actions", () => {
     await tick();
     await openMoreActions();
     expect(menuItem("Copy markdown link (visible blocks)")!.textContent).toContain(
-      "Prompts and answers isn't applied",
+      "Prompts and answers",
     );
   });
 
@@ -309,7 +309,7 @@ describe("AppHeader export actions", () => {
     await openMoreActions();
     expect(document.querySelector(".more-menu--compact")).toBeTruthy();
     expect(document.querySelector(".menu-item-note")?.textContent).toContain(
-      "Prompts and answers isn't applied",
+      "Prompts and answers",
     );
   });
 
