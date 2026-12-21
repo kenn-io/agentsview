@@ -109,6 +109,14 @@ func (c *schemaProbeConn) Prepare(string) (driver.Stmt, error) {
 
 func (c *schemaProbeConn) Close() error { return nil }
 
+func (c *schemaProbeConn) CheckNamedValue(value *driver.NamedValue) error {
+	// pgx accepts text arrays for batched metadata locks.
+	if _, ok := value.Value.([]string); ok {
+		return nil
+	}
+	return driver.ErrSkip
+}
+
 func (c *schemaProbeConn) Begin() (driver.Tx, error) {
 	return pricingProbeTx{}, nil
 }
