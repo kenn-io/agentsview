@@ -40,6 +40,10 @@ func TestToolSequencesHTTPParity(t *testing.T) {
 	remoteHandler := server.New(config.Config{Host: "127.0.0.1", DataDir: dataDir, InstallationID: "remote"}, store, nil).Handler()
 	for _, sessionID := range sessionIDs {
 		localJSON := getToolSequencesDocument(t, localHandler, sessionID)
+		revision, found, err := local.SessionSourceRevision(t.Context(), sessionID)
+		require.NoError(t, err)
+		require.True(t, found)
+		localJSON["transcript_revision"] = revision
 		remoteJSON := getToolSequencesDocument(t, remoteHandler, sessionID)
 		assert.Equal(t, localJSON, remoteJSON, sessionID)
 	}

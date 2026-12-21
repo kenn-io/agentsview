@@ -2,11 +2,12 @@ package server_test
 
 import (
 	"encoding/json/v2"
-	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestSessionSourceHTTP(t *testing.T) {

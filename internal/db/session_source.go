@@ -14,7 +14,7 @@ func (db *DB) SessionSourceRevision(ctx context.Context, id string) (string, boo
 	if err != nil {
 		return "", false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var revision int64
 	// The persisted random generation separates equal counters in diverged archive copies.
 	var witness string
@@ -48,7 +48,7 @@ func (db *DB) SessionSourceRevision(ctx context.Context, id string) (string, boo
 // witnessQueryError reports a read-only archive that predates the witness table
 // as having no revision, since it cannot create the table.
 func witnessQueryError(err error) error {
-	if strings.Contains(err.Error(), "no such table: session_source_witnesses") {
+	if strings.Contains(err.Error(), "no such table: session_source_witnesses") { //nolint:kennlint // errtext: SQLite has no distinct error code for a missing table.
 		return ErrSessionRevisionUnavailable
 	}
 	return err
