@@ -76,16 +76,17 @@ func TestCaptureScopeDerivedRootsPreserveProviderRoots(t *testing.T) {
 	scope, err := openCapturePlanScope(augmented)
 	require.NoError(t, err)
 	defer scope.Close()
-	assert.True(t, scope.MatchesRoots(provider.plan))
+	assert.True(t, scope.MatchesRoots(provider.plan, 1))
+	assert.False(t, scope.MatchesRoots(provider.plan, 0))
 	err = os.Rename(sidecar, sidecar+"-old")
 	if runtime.GOOS == "windows" {
 		require.Error(t, err)
-		assert.True(t, scope.MatchesRoots(provider.plan))
+		assert.True(t, scope.MatchesRoots(provider.plan, 1))
 		return
 	}
 	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(sidecar, 0o700))
-	assert.False(t, scope.MatchesRoots(provider.plan))
+	assert.False(t, scope.MatchesRoots(provider.plan, 1))
 }
 
 func TestCapturerAntigravityCLIKeyedPreview(t *testing.T) {

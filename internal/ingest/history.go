@@ -239,7 +239,7 @@ func ReconcileProviderHistory(
 }
 
 func isAntigravityPreview(m db.Message) bool {
-	return m.Role == string(parser.RoleAssistant) && strings.HasPrefix(m.Content, "[Antigravity CLI: decrypted transcript preview]\n")
+	return m.Role == string(parser.RoleAssistant) && strings.HasPrefix(m.Content, parser.AntigravityCLIPreviewHeader)
 }
 
 // reconcileGrokAgentHostSummaryArchive retains an archived Grok CLI 2.x

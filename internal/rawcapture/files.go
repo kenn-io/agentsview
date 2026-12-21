@@ -131,7 +131,7 @@ func (s *capturePlanScope) Close() error {
 	return closeErr
 }
 
-func (s *capturePlanScope) MatchesRoots(plan parser.RawCapturePlan) bool {
+func (s *capturePlanScope) MatchesRoots(plan parser.RawCapturePlan, extraRoots int) bool {
 	captureInfo, err := os.Stat(plan.CaptureRoot)
 	if err != nil || !os.SameFile(s.captureInfo, captureInfo) {
 		return false
@@ -140,7 +140,7 @@ func (s *capturePlanScope) MatchesRoots(plan parser.RawCapturePlan) bool {
 	if err != nil || !os.SameFile(s.configuredInfo, configuredInfo) {
 		return false
 	}
-	if len(plan.SidecarRoots) > len(s.sidecarInfo) {
+	if len(plan.SidecarRoots)+extraRoots != len(s.sidecarInfo) {
 		return false
 	}
 	for i, sidecarPath := range plan.SidecarRoots {

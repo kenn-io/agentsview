@@ -155,6 +155,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{}, err
 		}
 	}
+	derivedRootCount := len(plan.SidecarRoots) - len(originalPlan.SidecarRoots)
 	root, err := c.store.ResolveConfiguredRoot(ctx, source.Provider, originalPlan.ConfiguredRoot)
 	if err != nil {
 		return Result{}, err
@@ -312,7 +313,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			}
 		}
 		verifyOriginal = func() error {
-			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, sourceScope); err != nil {
+			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, sourceScope, derivedRootCount); err != nil {
 				return err
 			}
 			for _, target := range targets {
@@ -389,7 +390,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		// A file-only SQLite archive checks its membership once, after its
 		// files are verified below.
 		if len(snapshotPaths) == 0 && capabilities.Shape != parser.RawCaptureShapeSQLiteArchive {
-			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
+			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope, derivedRootCount); err != nil {
 				return Result{}, err
 			}
 		}
@@ -404,7 +405,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			}
 		}
 		if capabilities.Shape == parser.RawCaptureShapeSQLiteArchive && len(snapshotPaths) == 0 {
-			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
+			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope, derivedRootCount); err != nil {
 				return Result{}, err
 			}
 		}
@@ -506,7 +507,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		}
 	}
 	if len(snapshotPaths) == 0 {
-		if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
+		if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope, derivedRootCount); err != nil {
 			return Result{}, err
 		}
 	}
@@ -615,12 +616,13 @@ func validateCapturePlanStillCurrent(
 	source parser.SourceRef,
 	initial parser.RawCapturePlan,
 	scope *capturePlanScope,
+	derivedRootCount int,
 ) error {
 	current, supported, err := parser.ResolveRawCapturePlan(ctx, provider, source)
 	if err != nil {
 		return err
 	}
-	if !supported || !sameCapturePlan(initial, current) || !scope.MatchesRoots(current) {
+	if !supported || !sameCapturePlan(initial, current) || !scope.MatchesRoots(current, derivedRootCount) {
 		return ErrSourceChanged
 	}
 	return nil

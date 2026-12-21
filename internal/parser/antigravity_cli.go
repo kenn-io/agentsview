@@ -1361,6 +1361,9 @@ func readAntigravityArtifactMeta(
 
 // antigravityCLIPreviewStrings extracts the existing last-resort legacy preview.
 func antigravityCLIPreviewStrings(path string) ([]string, bool) {
+	if !HasAntigravityKey() {
+		return nil, false
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, false
@@ -1404,9 +1407,12 @@ func readAntigravityCLIPreviewFile(path string) ([]string, error) {
 	return preview.Strings, nil
 }
 
+// AntigravityCLIPreviewHeader identifies the synthetic legacy preview message.
+const AntigravityCLIPreviewHeader = "[Antigravity CLI: decrypted transcript preview]\n"
+
 func antigravityCLIPreviewMessage(strs []string, path string) ParsedMessage {
 	body := strings.Join(strs, "\n\n---\n\n")
-	header := "[Antigravity CLI: decrypted transcript preview]\n" +
+	header := AntigravityCLIPreviewHeader +
 		"(field schema unknown; strings extracted by wire walker)\n\n"
 	content := header + body
 	info, statErr := os.Stat(path)
