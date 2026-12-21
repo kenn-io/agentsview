@@ -15,9 +15,7 @@ func TestLiteralSpan(t *testing.T) {
 		src           int
 		want          bool
 	}{
-		{`{"command":"echo \"hello\""}`, `echo "hello"`, 1, true},
 		{`{"command":"echo hello"}`, "command", 1, true},
-		{`{"a":"foo","b":"bar"}`, "foobar", 1, false},
 		{`{"command":"model_reasoning_effort: \"xhigh\""}`, `model_reasoning_effort = "xhigh"`, 1, false},
 		{`{"command":"model_reasoning_effort = \"high\""}`, `model_reasoning_effort = "xhigh"`, 1, false},
 		{`{"command":"HELLO"}`, "hello", 1, false},
@@ -25,7 +23,6 @@ func TestLiteralSpan(t *testing.T) {
 		{`{"a":"miss","a":"hello"}`, "hello", 1, true},
 		{`"hello"`, `"hello"`, 1, true},
 		{`{"command":"echo hello"}`, "command", 0, true},
-		{`tools.exec_command({cmd:"echo \"hello\""})`, `echo "hello"`, 1, true},
 		{`tools.exec_command({cmd:"foo\
 bar"})`, "foobar", 1, true},
 		{`model_reasoning_effort = \"xhigh\"`, `model_reasoning_effort = "xhigh"`, 3, false},

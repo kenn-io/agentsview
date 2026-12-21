@@ -1118,6 +1118,20 @@ func (db *DB) searchContentRegex(
 	if err != nil {
 		return ContentSearchPage{}, searchInputErrorf("search: invalid regex: %v", err)
 	}
+	groups := requiredLiteralGroups(f.Pattern)
+	for i := range groups {
+		groups[i] = regexBodyLiterals(re, groups[i])
+	}
+	return db.searchContentMatched(ctx, f, RegexMatcher(re), groups)
+}
+
+// searchContentDecodedLiteral scans decoded tool values without a raw prefilter,
+// since JSON can escape any character.
+func (db *DB) searchContentDecodedLiteral(ctx context.Context, f ContentSearchFilter) (ContentSearchPage, error) {
+	return db.searchContentMatched(ctx, f, LiteralMatcher(f.Pattern), nil)
+}
+
+func (db *DB) searchContentMatched(ctx context.Context, f ContentSearchFilter, matcher ContentMatcher, groups [][]RegexText) (ContentSearchPage, error) {
 	if f.SessionID == "" {
 		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
@@ -1125,48 +1139,13 @@ func (db *DB) searchContentRegex(
 		}
 		defer release()
 	}
-
-	groups := requiredLiteralGroups(f.Pattern)
-	texts := make([][]string, len(groups))
+	texts := make([][]string, max(1, len(groups)))
 	for i := range groups {
-		groups[i] = regexBodyLiterals(re, groups[i])
 		texts[i] = regexLiteralTexts(groups[i])
 	}
 	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-			return db.regexSearchRows(ctx, tx, f, re, groups, candidates)
-		})
-	if err != nil {
-		return ContentSearchPage{}, err
-	}
-	page := f.Page(out)
-	if err := db.deriveLexicalUnits(ctx, page.Matches); err != nil {
-		return ContentSearchPage{}, err
-	}
-	return page, nil
-}
-
-// searchContentDecodedLiteral finds the pattern exactly, case-sensitively, in the
-// stored text and in the decoded values of JSON tool inputs and results. It
-// reads candidate rows like regex search. Encoded text cannot safely be filtered
-// by raw pattern runs, since JSON can escape any character.
-func (db *DB) searchContentDecodedLiteral(
-	ctx context.Context, f ContentSearchFilter,
-) (ContentSearchPage, error) {
-	if f.SessionID == "" {
-		release, err := db.acquireContentScanLane(ctx)
-		if err != nil {
-			return ContentSearchPage{}, err
-		}
-		defer release()
-	}
-
-	var literals []RegexText
-	var indexed []string
-	matcher := LiteralMatcher(f.Pattern)
-	out, err := searchWithSubstringCandidates(ctx, db, f, [][]string{indexed},
-		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-			return db.matchSearchRows(ctx, tx, f, matcher, [][]RegexText{literals}, candidates)
+			return db.matchSearchRows(ctx, tx, f, matcher, groups, candidates)
 		})
 	if err != nil {
 		return ContentSearchPage{}, err
@@ -1185,7 +1164,7 @@ func (db *DB) regexSearchRows(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, groups [][]RegexText,
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
-	return db.matchSearchRows(ctx, tx, f, RegexMatcher(re), literals, candidates)
+	return db.matchSearchRows(ctx, tx, f, RegexMatcher(re), groups, candidates)
 }
 
 // ContentMatcher finds the first match in a candidate body. src is the row's
@@ -1322,6 +1301,9 @@ func regexCandidateRows(
 		}
 	}
 	prefilterClause := func(col string) string {
+		if len(groups) == 0 {
+			return col + " IS NOT NULL"
+		}
 		for _, group := range groups {
 			if len(group) == 0 {
 				return col + " IS NOT NULL"
