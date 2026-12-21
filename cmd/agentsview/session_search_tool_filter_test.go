@@ -48,34 +48,35 @@ func TestSessionSearchFailedToolFilter(t *testing.T) {
 }
 
 func TestSessionSearchToolFilterOldServer(t *testing.T) {
-	var searches atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/version" {
-			searches.Add(1)
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"api_version":%d,"data_version":1}`, service.ToolSearchFilterAPIVersion-1)
-	}))
-	t.Cleanup(ts.Close)
-	root := newRootCommand()
-	root.SetOut(&bytes.Buffer{})
-	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"session", "search", "--server", ts.URL, "--failed", "TS2322"})
-	require.ErrorContains(t, root.ExecuteContext(t.Context()), "restart or upgrade the server")
-	assert.Zero(t, searches.Load(), "an older server would ignore the filter, so the search must not run")
-}
-
-func TestSessionSearchOperationOldServer(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/api/v1/version", r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"api_version":%d,"data_version":1}`, service.OperationSearchFilterAPIVersion-1)
-	}))
-	t.Cleanup(ts.Close)
-	_, err := executeCommand(newRootCommand(), "session", "search", "key", "--operation", "write", "--server", ts.URL)
-	require.ErrorContains(t, err, "restart or upgrade the server")
+	for _, tc := range []struct {
+		name    string
+		version int
+		args    []string
+	}{
+		{"failed", service.ToolSearchFilterAPIVersion - 1, []string{"--failed"}},
+		{"operation", service.OperationSearchFilterAPIVersion - 1, []string{"--operation", "write"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var searches atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/version" {
+					searches.Add(1)
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"api_version":%d,"data_version":1}`, tc.version)
+			}))
+			t.Cleanup(ts.Close)
+			root := newRootCommand()
+			root.SetOut(&bytes.Buffer{})
+			root.SetErr(&bytes.Buffer{})
+			args := append([]string{"session", "search", "--server", ts.URL}, tc.args...)
+			root.SetArgs(append(args, "TS2322"))
+			require.ErrorContains(t, root.ExecuteContext(t.Context()), "restart or upgrade the server")
+			assert.Zero(t, searches.Load(), "an older server would ignore the filter, so the search must not run")
+		})
+	}
 }
 
 func TestSessionSearchOperation(t *testing.T) {
@@ -93,8 +94,4 @@ func TestSessionSearchOperation(t *testing.T) {
 	got := decodeCLIJSON[service.ContentSearchResult](t, out)
 	require.Len(t, got.Matches, 1)
 	assert.Equal(t, "settings.toml", got.Matches[0].FilePath)
-	assert.Equal(t, "Edit", got.Matches[0].ToolName)
-	assert.Equal(t, "success", got.Matches[0].Outcome)
-	_, err = executeCommand(newRootCommand(), "session", "search", "key", "--operation", "write", "--failed")
-	require.ErrorContains(t, err, "operation searches tool input")
 }

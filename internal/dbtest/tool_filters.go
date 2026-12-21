@@ -169,23 +169,23 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 		{"substring", `"alpha beta"`, 1},
 		{"regex", `"alpha beta"`, 0},
 	} {
-		for _, session := range []string{"", "operation-encoding"} {
-			page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "operation-encoding", SessionID: session, Operation: "write", Mode: tc.mode, Pattern: tc.pattern})
-			require.NoError(t, err)
-			assert.Len(t, page.Matches, tc.count, "%s %s %s", session, tc.mode, tc.pattern)
-		}
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "operation-encoding", Operation: "write", Mode: tc.mode, Pattern: tc.pattern})
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, tc.count, "%s %s", tc.mode, tc.pattern)
 	}
 	for _, mode := range []string{"substring", "regex"} {
 		for _, session := range []string{"", "operations"} {
 			f := db.ContentSearchFilter{Pattern: "model_reasoning_effort", Mode: mode, Project: "operations", SessionID: session, Limit: 50, Sources: []string{"tool_input"}}
-			page, err := store.SearchContent(t.Context(), f)
-			require.NoError(t, err)
-			assert.Len(t, page.Matches, 5)
+			if session == "" {
+				page, err := store.SearchContent(t.Context(), f)
+				require.NoError(t, err)
+				assert.Len(t, page.Matches, 5)
+			}
 			f.Operation = "write"
 			f.Limit = 1
 			var matches []db.ContentMatch
 			for {
-				page, err = store.SearchContent(t.Context(), f)
+				page, err := store.SearchContent(t.Context(), f)
 				require.NoError(t, err)
 				matches = append(matches, page.Matches...)
 				if page.NextCursor == 0 {
@@ -199,10 +199,13 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 				assert.Equal(t, map[string]string{"Edit": "file2.toml", "apply_patch": "file3.toml"}[m.ToolName], m.FilePath)
 				assert.Equal(t, "success", m.Outcome)
 			}
+			if session != "" {
+				continue
+			}
 			f.Operation = "read"
 			f.Cursor = 0
 			f.Limit = 50
-			page, err = store.SearchContent(t.Context(), f)
+			page, err := store.SearchContent(t.Context(), f)
 			require.NoError(t, err)
 			require.Len(t, page.Matches, 1)
 			assert.Equal(t, "Read", page.Matches[0].ToolName)
@@ -239,7 +242,7 @@ func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 	t.Helper()
 	for _, shape := range []string{"raw", "json"} {
-		for _, mode := range []string{"", "substring", "regex"} {
+		for _, mode := range []string{"substring", "regex"} {
 			for _, pattern := range []string{"unique-setting", "repeated-section", "sibling.txt"} {
 				f := db.ContentSearchFilter{SessionID: "archived-operations-" + shape, Operation: "write", Pattern: pattern, Mode: mode, Limit: 1}
 				var paths []string

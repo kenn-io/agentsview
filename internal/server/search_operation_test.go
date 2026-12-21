@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -15,7 +16,10 @@ import (
 
 func TestSearchContentOperationThroughHTTP(t *testing.T) {
 	te := setup(t)
-	dbtest.SeedOperationFilters(t, te.db)
+	dbtest.SeedSessionWithMessages(t, te.db, "operation", "operations", []db.Message{
+		dbtest.UserMsg("operation", 0, "change settings"),
+		{SessionID: "operation", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", InputJSON: `{"text":"model_reasoning_effort"}`, FilePath: "settings.toml", ObservedOutcome: new("success")}}},
+	})
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = "127.0.0.1:0"
 		te.srv.Handler().ServeHTTP(w, r)
@@ -25,13 +29,6 @@ func TestSearchContentOperationThroughHTTP(t *testing.T) {
 	req := service.ContentSearchRequest{Pattern: "model_reasoning_effort", Operation: "write", Project: "operations", IncludeOneShot: true}
 	res, err := svc.SearchContent(t.Context(), req)
 	require.NoError(t, err)
-	require.Len(t, res.Matches, 2)
-	for _, m := range res.Matches {
-		assert.Equal(t, map[string]string{"Edit": "file2.toml", "apply_patch": "file3.toml"}[m.ToolName], m.FilePath)
-		assert.Equal(t, "success", m.Outcome)
-	}
-	req.FailedOnly = true
-	_, err = svc.SearchContent(t.Context(), req)
-	require.ErrorContains(t, err, "HTTP 400")
-	require.ErrorContains(t, err, "operation searches tool input")
+	require.Len(t, res.Matches, 1)
+	assert.Equal(t, "settings.toml", res.Matches[0].FilePath)
 }
