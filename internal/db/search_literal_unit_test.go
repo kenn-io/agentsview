@@ -140,3 +140,21 @@ func TestLiteralAssignmentRedactionParity(t *testing.T) {
 		assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), "plainvalue")
 	}
 }
+
+func TestLiteralRequiredText(t *testing.T) {
+	for _, tc := range []struct{ pattern, want string }{
+		{"abcdef", "abcdef"},
+		{`abc"defgh`, "defgh"},
+		{`"\\/`, ""},
+		{"abcd\r\nef", "abcd"},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			got := LiteralRequiredText(tc.pattern)
+			if tc.want == "" {
+				assert.Empty(t, got)
+			} else {
+				assert.Equal(t, []RegexText{{Text: tc.want, Decoded: true}}, got)
+			}
+		})
+	}
+}
