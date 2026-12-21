@@ -220,7 +220,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			antigravityBrainTranscriptCoversDB(brainTranscriptSteps, dbResult.steps)
 		dbComplete := dbOK
 		for _, step := range dbResult.steps {
-			if step.malformed || !step.decoded && (step.kind == antigravityStepKindUserInput || step.kind == antigravityStepKindPlannerResponse) {
+			if !step.decoded && (step.kind == antigravityStepKindUserInput || step.kind == antigravityStepKindPlannerResponse) {
 				dbComplete = false
 			}
 		}

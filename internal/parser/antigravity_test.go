@@ -4187,6 +4187,30 @@ func TestExtractTokenUsageLargeValueFalsePositive(t *testing.T) {
 }
 
 func TestAntigravityCLITranscriptFidelity(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+	}{
+		{"empty", []byte{}},
+		{"malformed", []byte{0xff, 0xff, 0xff}},
+	} {
+		t.Run("unreadable non-message step "+tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			id := "11111111-2222-3333-4444-555555555555"
+			mustMkdir(t, filepath.Join(root, "conversations"))
+			path := filepath.Join(root, "conversations", id+".db")
+			createAntigravityTestDB(t, path)
+			database, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			mustExec(t, database, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 8, ?)`, tc.payload)
+			require.NoError(t, database.Close())
+			sess, messages, _, status, err := parseAntigravityCLITestSessionWithStatus(t, path, "", "test-machine")
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			assert.Equal(t, TranscriptFidelityFull, sess.TranscriptFidelity)
+			assert.False(t, status.NeedsRetry)
+		})
+	}
 	t.Run("partially decoded database is summary", func(t *testing.T) {
 		root := t.TempDir()
 		id := "11111111-2222-3333-4444-555555555555"
