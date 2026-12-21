@@ -85,7 +85,7 @@ func parseMarkdownSegmentsForExport(msg db.Message, visible bool) []markdownSegm
 		pos = fold.End
 	}
 	appendGap(text[pos:])
-	return enrichMarkdownSegments(segments, msg.ToolCalls)
+	return enrichMarkdownSegments(segments, msg.ToolCalls, true)
 }
 
 // Match JavaScript whitespace, including BOM and excluding U+0085.

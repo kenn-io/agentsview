@@ -1722,3 +1722,36 @@ func TestGenerateExportMarkdown_FilteredSessionCounts(t *testing.T) {
 	assert.Contains(t, full, `message_count="3"`)
 	assert.Contains(t, full, `message_count="2"`)
 }
+
+func TestGenerateExportMarkdown_FilteredSkillOwnership(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	for _, role := range []string{"user", "assistant"} {
+		msgs := []db.Message{{Role: role, Content: "[Skill: demo]\nskill prose\n[Thinking]\nprivate thought\n[/Thinking]\n[/Skill]"}}
+		hidden := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{role: true}})
+		assert.NotContains(t, hidden, "skill prose")
+		assert.NotContains(t, hidden, "private thought")
+		shown := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"thinking": true}})
+		assert.Contains(t, shown, "skill prose")
+		assert.Contains(t, shown, "private thought")
+		assert.Contains(t, shown, `<skill name="demo">`)
+		full := generateExportMarkdown(session, msgs, exportMarkdownOptions{})
+		assert.Contains(t, full, "<thinking>")
+		assert.NotContains(t, full, `<skill name="demo">`)
+	}
+}
+
+func TestGenerateExportMarkdown_FilteredIndentedBash(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	command := "printf first\n\n    printf private"
+	for _, key := range []string{"command", "cmd"} {
+		input, err := json.Marshal(map[string]string{key: command})
+		require.NoError(t, err)
+		msgs := []db.Message{{Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ " + command + "\n\n[Read]\nread content\n\npublic prose", ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: string(input)}, {ToolName: "Read", Category: "Read"}}}}
+		hidden := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+		assert.NotContains(t, hidden, "printf private")
+		assert.Contains(t, hidden, "public prose")
+		full := generateExportMarkdown(session, msgs, exportMarkdownOptions{})
+		assert.Equal(t, 3, strings.Count(full, "printf private"))
+		assert.Contains(t, full, "public prose")
+	}
+}

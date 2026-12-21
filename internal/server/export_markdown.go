@@ -678,7 +678,7 @@ func parseMarkdownSegments(msg db.Message) []markdownSegment {
 	matches := extractMarkdownMatches(msg.Content, msg.HasToolUse)
 	segments := buildMarkdownSegments(msg.Content, matches)
 	segments = mergeThinkingSegments(segments)
-	return enrichMarkdownSegments(segments, msg.ToolCalls)
+	return enrichMarkdownSegments(segments, msg.ToolCalls, false)
 }
 
 func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {
@@ -706,7 +706,7 @@ func extractMarkdownMatchesMode(text string, parseTools, transcript bool) []mark
 	matches = append(matches, extractLegacyThinkingMatches(text, spans, codeBlockSpans, matches, transcript)...)
 	for _, m := range mdSkillRe.FindAllStringSubmatchIndex(text, -1) {
 		start, end := m[0], m[1]
-		if insideInlineCodeSpan(start, spans) || insideCodeBlockSpan(start, codeBlockSpans) || overlapsMarkdownMatch(start, end, matches) {
+		if insideInlineCodeSpan(start, spans) || insideCodeBlockSpan(start, codeBlockSpans) || !transcript && overlapsMarkdownMatch(start, end, matches) {
 			continue
 		}
 		matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentSkill, Label: text[m[2]:m[3]], Content: strings.TrimSpace(text[m[4]:m[5]])}})
@@ -920,7 +920,7 @@ func mergeThinkingSegments(segments []markdownSegment) []markdownSegment {
 	return out
 }
 
-func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []markdownSegment {
+func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall, transcript bool) []markdownSegment {
 	if len(calls) == 0 {
 		return segments
 	}
@@ -941,7 +941,7 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 						prefix := origContent
 						for i+1 < len(segments) && segments[i+1].Type == markdownSegmentText {
 							next := strings.TrimSpace(segments[i+1].Content)
-							if shouldAbsorbBashText(rendered, prefix, next) {
+							if shouldAbsorbBashText(rendered, prefix, next, transcript) {
 								if next != "" && prefix != "" {
 									prefix += "\n\n" + next
 								}
@@ -958,7 +958,7 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 						prefix := origContent
 						for i+1 < len(segments) && segments[i+1].Type == markdownSegmentText {
 							next := strings.TrimSpace(segments[i+1].Content)
-							if shouldAbsorbBashText(rendered, prefix, next) {
+							if shouldAbsorbBashText(rendered, prefix, next, transcript) {
 								if next != "" && prefix != "" {
 									prefix += "\n\n" + next
 								}
@@ -991,8 +991,8 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 	return result
 }
 
-func shouldAbsorbBashText(rendered, prefix, next string) bool {
-	if next == "" {
+func shouldAbsorbBashText(rendered, prefix, next string, transcript bool) bool {
+	if next == "" || transcript && strings.Contains(strings.TrimPrefix(rendered, "$ "), next) {
 		return true
 	}
 	trimmedRendered := strings.TrimSpace(rendered)
