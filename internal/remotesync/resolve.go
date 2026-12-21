@@ -26,7 +26,7 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 	files := make(map[parser.AgentType][]string)
 	providerExtraFiles := make(map[parser.AgentType][]string)
 	codexIndexFiles := make(map[string][]string)
-	var forbiddenRoots []string
+	forbiddenRoots := slices.Clone(cfg.LocalOrcaDirs)
 	for _, factory := range parser.ProviderFactories() {
 		def := factory.Definition()
 		resolvedDirs := cfg.ResolveDirs(def.Type)

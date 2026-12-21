@@ -826,7 +826,7 @@ keeps the default directories.
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Aider                 | No default; opt in with `AIDER_DIR` or `agents.aider.dirs`                                                                                                       | `.aider.chat.history.md` Markdown history files                                                                                                               |
 | Amp (deprecated)      | `~/.local/share/amp/threads/`                                                                                                                                    | Historical local JSON thread files                                                                                                                            |
-| Antigravity (IDE)     | `~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`                                                                                                           | SQLite database per session, or the plaintext `brain/<uuid>/.system_generated/logs/transcript.jsonl` for a conversation with no database                      |
+| Antigravity (IDE)     | `~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`, and Orca's Antigravity homes (see below)                                                                  | SQLite database per session, or the plaintext `brain/<uuid>/.system_generated/logs/transcript.jsonl` for a conversation with no database                      |
 | Antigravity CLI       | `~/.gemini/antigravity-cli/`, `~/.t3/userdata/providers/antigravity/` (or `$T3CODE_HOME/userdata/providers/antigravity/`)                                        | SQLite `conversations/<uuid>.db`, `<uuid>.trajectory.json` sidecars, or encrypted `.pb` files plus `brain/` and `history.jsonl`                               |
 | Augure Code           | `~/.augure/sessions/`                                                                                                                                            | Codex-format JSONL per session                                                                                                                                |
 | Augure Desktop 3 beta | (platform-specific, see below)                                                                                                                                   | Hermes-format `state.db` and `sessions/` transcripts                                                                                                          |
@@ -1369,18 +1369,39 @@ receiving new sessions after Kilo rebuilt the extension on OpenCode (public beta
 format and only archives older sessions, while newer Kilo VS Code activity shows
 up under `kilo`.
 
-**Antigravity IDE homes.** If a tool creates a separate home for each chat,
-set `antigravity_dirs` to the parent folder. For example, with Orca on macOS:
+**Orca and Antigravity IDE homes.** AgentsView automatically finds Orca's
+Antigravity chats alongside your regular Antigravity sessions. It watches
+`agy-sessions/` for new chats, including the first one, and reads older chats
+from `antigravity-chat/antigravity-acp/` under the same Orca data folder.
+
+| Orca installation | Default data folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/orca/` |
+| Linux | `$XDG_CONFIG_HOME/orca/` or `~/.config/orca/` |
+| Windows | `%APPDATA%\orca\` |
+| Headless server | `$XDG_DATA_HOME/Orca/` or `~/.orca/` |
+
+An absolute `ORCA_USER_DATA_PATH` overrides the desktop folder. An absolute
+`ORCA_USER_DATA` overrides the server folder. On Windows, when the Orca data
+folder is on another drive, AgentsView also checks `~/.gemini/sessions/`.
+
+Orca can copy login files into these homes. AgentsView excludes automatically
+discovered Orca folders from raw remote sync. Explicitly listing a folder
+makes its entire contents eligible for remote sync.
+
+To choose which homes to scan, set `agents.antigravity.dirs` (formerly
+`antigravity_dirs`) or `ANTIGRAVITY_DIR`. Either replaces all defaults,
+including Orca. For example, to scan only a custom set of per-chat homes:
 
 ```toml
-antigravity_dirs = ["~/Library/Application Support/orca/agy-sessions"]
+agents.antigravity.dirs = ["~/custom/agy-sessions"]
 ```
 
 AgentsView reads each child folder that holds `conversations/` or `brain/`,
 one level deep. If the configured folder holds either one itself, AgentsView
-treats it as a single home and skips its children. New homes are picked up
-while AgentsView runs, unless the folder had no homes at startup; then restart
-AgentsView once the first one appears.
+treats it as a single home and skips its children. For other parent folders
+that were empty at startup, restart AgentsView after the first home appears
+to watch new chats.
 
 **Antigravity CLI meta-harness containers.** Meta-harnesses such as T3 Code run
 `agy acp` with isolated per-instance directories beneath a shared container

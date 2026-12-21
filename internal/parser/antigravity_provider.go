@@ -209,6 +209,12 @@ var antigravityContainerSpec = InstanceContainerSpec{
 	Agent:              AgentAntigravity,
 	DirectMarkers:      []string{"conversations", "brain"},
 	SessionRootEntries: []string{"annotations", "conversations", "brain", AntigravitySummariesDBName, AntigravitySummariesDBName + "-wal", AntigravitySummariesDBName + "-shm"},
+	// Watch Orca's container before the first chat exists, including its
+	// cross-drive fallback on Windows.
+	IsKnownContainer: func(root string) bool {
+		return filepath.Base(root) == "agy-sessions" ||
+			(filepath.Base(root) == "sessions" && filepath.Base(filepath.Dir(root)) == ".gemini")
+	},
 }
 
 // ExpandAntigravityRoot returns the IDE home or its immediate child homes.

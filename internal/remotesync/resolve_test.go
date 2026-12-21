@@ -403,6 +403,34 @@ func TestResolveTargetsIncludesFlatCustomHermesRoot(t *testing.T) {
 	assert.Empty(t, targets.ExtraFiles)
 }
 
+func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AGENTSVIEW_DATA_DIR", filepath.Join(home, "data"))
+	t.Setenv("ANTIGRAVITY_DIR", "")
+	t.Setenv("ORCA_USER_DATA_PATH", filepath.Join(home, "orca"))
+	t.Setenv("ORCA_USER_DATA", filepath.Join(home, "orca"))
+	standard := filepath.Join(home, ".gemini", "antigravity")
+	chats := filepath.Join(home, "orca", "agy-sessions")
+	shared := filepath.Join(home, "orca", "antigravity-chat", "antigravity-acp")
+	for _, dir := range []string{standard, chats, shared} {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+	require.Contains(t, cfg.ResolveDirs(parser.AgentAntigravity), chats)
+	targets := resolveTargetsForTest(t, cfg)
+	assert.Equal(t, []string{standard}, targets.Dirs[parser.AgentAntigravity])
+
+	t.Setenv("ANTIGRAVITY_DIR", chats)
+	cfg, err = config.LoadMinimal()
+	require.NoError(t, err)
+	targets = resolveTargetsForTest(t, cfg)
+	assert.Equal(t, []string{chats}, targets.Dirs[parser.AgentAntigravity])
+}
+
 func TestResolveTargetsExpandsAntigravityCLIMetaHarnessContainer(t *testing.T) {
 	container := filepath.Join(t.TempDir(), ".t3", "userdata", "providers", "antigravity")
 	acpA := filepath.Join(container, "inst-a", "antigravity-acp")
