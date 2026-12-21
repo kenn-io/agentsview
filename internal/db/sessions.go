@@ -7151,20 +7151,7 @@ func (db *DB) PruneSharedPaths(ctx context.Context, candidates []Session) (map[s
 		return paths, nil
 	}
 	query := `SELECT file_path, COUNT(*) FROM sessions WHERE file_path IS NOT NULL GROUP BY file_path HAVING COUNT(*) > 1`
-	var args []any
-	if len(counts) <= 1000 {
-		candidatePaths := make([]string, 0, len(counts))
-		for path := range counts {
-			candidatePaths = append(candidatePaths, path)
-		}
-		encoded, err := json.Marshal(candidatePaths)
-		if err != nil {
-			return nil, err
-		}
-		query = `SELECT file_path, COUNT(*) FROM sessions WHERE file_path IN (SELECT value FROM json_each(?)) GROUP BY file_path HAVING COUNT(*) > 1`
-		args = append(args, string(encoded))
-	}
-	rows, err := db.getReader().Query(ctx, query, args...)
+	rows, err := db.getReader().Query(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("finding shared source paths: %w", err)
 	}

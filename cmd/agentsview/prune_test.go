@@ -477,6 +477,18 @@ func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
 	assert.Contains(t, out.String(), "left 1 source file in place")
 }
 
+func TestPrunerKeepsNonUTF8SharedPath(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	path := filepath.Join(t.TempDir(), "shared-\xff.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
+	dbtest.SeedSession(t, d, "selected", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path) })
+	dbtest.SeedSession(t, d, "kept", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path) })
+	pruner, out := newTestPruner(t, d, "")
+	require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"selected"}}, Yes: true}))
+	assert.FileExists(t, path)
+	assert.Contains(t, out.String(), "left 1 source file in place")
+}
+
 func TestPrunerFilterSharedPaths(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	dir := t.TempDir()
