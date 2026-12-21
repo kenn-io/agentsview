@@ -426,29 +426,36 @@ func TestAntigravityCLIAnnotationTitleFallback(t *testing.T) {
 
 func TestAntigravityIDEBrainOnlyAnnotationEventIsTitleOnly(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
-	dbtest.SetAntigravityTitle(t, root, "")
-	annDir := filepath.Join(root, "annotations")
-	require.NoError(t, os.MkdirAll(annDir, 0o755))
-	annPath := filepath.Join(annDir, dbtest.AntigravityTitleID+".pbtxt")
-	require.NoError(t, os.WriteFile(annPath, []byte(`title:"First"`), 0o600))
+	for _, nested := range []bool{false, true} {
+		configured := t.TempDir()
+		root := configured
+		if nested {
+			root = filepath.Join(configured, "home")
+		}
 
-	archive := dbtest.OpenTestDB(t)
-	engine := newNativeTitleEngine(t, archive, parser.AgentAntigravity, root)
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
-	require.Equal(t, new("First"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+		transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
+		dbtest.SetAntigravityTitle(t, root, "")
+		annDir := filepath.Join(root, "annotations")
+		require.NoError(t, os.MkdirAll(annDir, 0o755))
+		annPath := filepath.Join(annDir, dbtest.AntigravityTitleID+".pbtxt")
+		require.NoError(t, os.WriteFile(annPath, []byte(`title:"First"`), 0o600))
 
-	// No conversations/<id>.db exists, so the annotation feeds only the title.
-	require.NoError(t, os.WriteFile(annPath, []byte(`title:"Second"`), 0o600))
-	plan, err := engine.PlanChangedPathsContext(t.Context(), []string{annPath})
-	require.NoError(t, err)
-	assert.Empty(t, plan.Files)
-	assert.Empty(t, plan.FallbackProviders, "a brain-only annotation change must not scan the provider")
-	result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
-	require.NoError(t, err)
-	assert.Equal(t, 1, result.Stats.TitlesUpdated)
-	assert.Equal(t, new("Second"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+		archive := dbtest.OpenTestDB(t)
+		engine := newNativeTitleEngine(t, archive, parser.AgentAntigravity, configured)
+		require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
+		require.Equal(t, new("First"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+
+		// No conversations/<id>.db exists, so the annotation feeds only the title.
+		require.NoError(t, os.WriteFile(annPath, []byte(`title:"Second"`), 0o600))
+		plan, err := engine.PlanChangedPathsContext(t.Context(), []string{annPath})
+		require.NoError(t, err)
+		assert.Empty(t, plan.Files)
+		assert.Empty(t, plan.FallbackProviders, "a brain-only annotation change must not scan the provider")
+		result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 1, result.Stats.TitlesUpdated)
+		assert.Equal(t, new("Second"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+	}
 }
 
 func TestAntigravityCLIAnnotationEventReadsOnlyNamedFile(t *testing.T) {
@@ -581,4 +588,22 @@ func TestAntigravityCLILostEventRecoveryRereadsAnnotations(t *testing.T) {
 	require.NoError(t, os.WriteFile(annPath, []byte(`title:"After"`), 0o600))
 	require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(t.Context(), []string{root}, false))
 	assert.Equal(t, new("After"), nativeStoredTitle(t, archive, "antigravity-cli:"+id))
+}
+
+func TestAntigravityNestedHomeIgnoresCLIFiles(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	for _, dir := range []string{"implicit", "conversations"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(home, dir), 0o755))
+	}
+	engine := newNativeTitleEngine(t, dbtest.OpenTestDB(t), parser.AgentAntigravity, root)
+	for _, dir := range []string{"implicit", "conversations"} {
+		path := filepath.Join(home, dir, dbtest.AntigravityTitleID+".pb")
+		require.NoError(t, os.WriteFile(path, []byte("ignored"), 0o600))
+		plan, err := engine.PlanChangedPathsContext(t.Context(), []string{path})
+		require.NoError(t, err)
+		assert.Empty(t, plan.Files)
+		assert.Empty(t, plan.FallbackProviders)
+	}
 }

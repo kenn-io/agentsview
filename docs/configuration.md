@@ -826,7 +826,7 @@ keeps the default directories.
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Aider                 | No default; opt in with `AIDER_DIR` or `agents.aider.dirs`                                                                                                       | `.aider.chat.history.md` Markdown history files                                                                                                               |
 | Amp (deprecated)      | `~/.local/share/amp/threads/`                                                                                                                                    | Historical local JSON thread files                                                                                                                            |
-| Antigravity (IDE)     | `~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`                                                                                                           | SQLite database per session, or the plaintext `brain/<uuid>/.system_generated/logs/transcript.jsonl` for a conversation with no database                      |
+| Antigravity (IDE)     | `~/.gemini/antigravity/`, `~/.gemini/antigravity-ide/`                                                                                                           | One home or its immediate child homes. SQLite database per session, or the plaintext `brain/<uuid>/.system_generated/logs/transcript.jsonl` for a conversation with no database                      |
 | Antigravity CLI       | `~/.gemini/antigravity-cli/`, `~/.t3/userdata/providers/antigravity/` (or `$T3CODE_HOME/userdata/providers/antigravity/`)                                        | SQLite `conversations/<uuid>.db`, `<uuid>.trajectory.json` sidecars, or encrypted `.pb` files plus `brain/` and `history.jsonl`                               |
 | Augure Code           | `~/.augure/sessions/`                                                                                                                                            | Codex-format JSONL per session                                                                                                                                |
 | Augure Desktop 3 beta | (platform-specific, see below)                                                                                                                                   | Hermes-format `state.db` and `sessions/` transcripts                                                                                                          |
@@ -1368,6 +1368,18 @@ receiving new sessions after Kilo rebuilt the extension on OpenCode (public beta
 2026-03-10, GA 2026-04-02). The `kilo-legacy` agent stays frozen at that legacy
 format and only archives older sessions, while newer Kilo VS Code activity shows
 up under `kilo`.
+
+**Antigravity IDE homes.** If a tool creates a separate home for each chat,
+set `antigravity_dirs` to the parent folder. For example, with Orca on macOS:
+
+```toml
+antigravity_dirs = ["~/Library/Application Support/orca/agy-sessions"]
+```
+
+AgentsView reads immediate child folders containing `conversations/` or
+`brain/`. If the configured folder itself contains either directory,
+AgentsView reads only that home. If the folder was empty at startup,
+restart AgentsView after the first home appears to watch for new homes.
 
 **Antigravity CLI meta-harness containers.** Meta-harnesses such as T3 Code run
 `agy acp` with isolated per-instance directories beneath a shared container

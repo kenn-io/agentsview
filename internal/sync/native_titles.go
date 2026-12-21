@@ -29,7 +29,7 @@ type nativeTitleSource struct {
 	agent       parser.AgentType
 	expandRoots func(string) ([]string, error)
 	storePath   func(string) (string, bool)
-	ownsStore   func(configuredRoot, store string) bool
+	ownsStore   func(agent parser.AgentType, configuredRoot, store string) bool
 	read        func(context.Context, string) (map[string]string, parser.SQLiteContainerState, error, error)
 	// readIDs resolves titles for the given IDs only. Set when hasAnnotations is.
 	readIDs             func(ctx context.Context, store string, ids []string) (map[string]string, error, error)
@@ -42,7 +42,9 @@ type nativeTitleSource struct {
 
 var nativeTitleSources = []nativeTitleSource{
 	{
-		agent: parser.AgentAntigravity,
+		agent:       parser.AgentAntigravity,
+		expandRoots: parser.ExpandAntigravityRoot,
+		ownsStore:   parser.AntigravityTitleStoreOwner,
 		storePath: func(root string) (string, bool) {
 			return filepath.Join(root, parser.AntigravitySummariesDBName), true
 		},
@@ -60,7 +62,7 @@ var nativeTitleSources = []nativeTitleSource{
 		storePath: func(root string) (string, bool) {
 			return filepath.Join(root, parser.AntigravitySummariesDBName), true
 		},
-		ownsStore:           parser.AntigravityCLITitleStoreOwner,
+		ownsStore:           parser.AntigravityTitleStoreOwner,
 		read:                parser.AntigravityResolvedTitles,
 		readIDs:             parser.AntigravityResolvedTitlesFor,
 		sessionRoot:         parser.AntigravityCLISessionRoot,
@@ -248,7 +250,7 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 			owned := false
 			if source.ownsStore != nil {
 				for _, root := range configuredRoots {
-					if source.ownsStore(root, store) {
+					if source.ownsStore(source.agent, root, store) {
 						owned = true
 						break
 					}

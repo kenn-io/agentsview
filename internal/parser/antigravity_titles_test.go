@@ -155,7 +155,7 @@ func TestAntigravityCLITitleStoreOwner(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, AntigravityCLITitleStoreOwner(tc.root, tc.store))
+			assert.Equal(t, tc.want, AntigravityTitleStoreOwner(AgentAntigravityCLI, tc.root, tc.store))
 		})
 	}
 }
