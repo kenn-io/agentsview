@@ -84,6 +84,20 @@ func TestBackendNewPusherRejectsPushBatchSize(t *testing.T) {
 		"push_batch_size is a ClickHouse setting; PostgreSQL push does not accept it (got 250)")
 }
 
+func TestBackendRejectsClickHouseTuning(t *testing.T) {
+	target := storage.ReplicaTarget{
+		URL:              "postgres://x",
+		MachineName:      "m",
+		ClickHouseTuning: config.ClickHouseTuning{MaxThreads: new(0)},
+	}
+	_, err := Backend{}.NewPusher(t.Context(), target, nil, storage.PusherOptions{})
+	require.EqualError(t, err, "clickhouse tuning settings are not accepted by PostgreSQL targets")
+	_, err = Backend{}.OpenStore(t.Context(), target)
+	require.EqualError(t, err, "clickhouse tuning settings are not accepted by PostgreSQL targets")
+	_, err = Backend{}.OpenServeStore(t.Context(), target)
+	require.EqualError(t, err, "clickhouse tuning settings are not accepted by PostgreSQL targets")
+}
+
 func TestAsStoreUnwrapsHostedStore(t *testing.T) {
 	physical := &Store{}
 	got, err := asStore(&HostedStore{physical: physical})

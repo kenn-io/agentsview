@@ -129,6 +129,12 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	if err := conn.RegisterFunc("agentsview_has_prompt_images", hasPromptImages, true); err != nil {
 		return err
 	}
+	if err := conn.RegisterFunc("agentsview_terms_contains", func(text, term string) bool {
+		_, _, ok := CaseInsensitiveSpan(text, term)
+		return ok
+	}, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
 		return err
 	}
@@ -187,6 +193,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 
 func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	if err := configureSQLiteConnection(conn); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_fold_path", foldFilePath, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc(

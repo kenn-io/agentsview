@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -521,37 +522,41 @@ func parseTokenInt(input string, i int) (int64, int, bool) {
 		parsed, valid := parseTokenIntLiteral(strings.TrimSpace(value))
 		return parsed, next, valid
 	}
-	start := i
-	if input[i] == '-' {
-		i++
+	if next, ok := skipJSONNumber(input, i); ok {
+		parsed, valid := parseTokenIntLiteral(input[i:next])
+		return parsed, next, valid
 	}
-	digitStart := i
-	for i < len(input) && input[i] >= '0' && input[i] <= '9' {
-		i++
+	next, ok := skipJSONValue(input, i)
+	if ok {
+		return 0, next, false
 	}
-	if i == digitStart {
-		next, ok := skipJSONValue(input, start)
-		if ok {
-			return 0, next, false
-		}
-		return 0, start, false
-	}
-	parsed, ok := parseTokenIntLiteral(input[start:i])
-	return parsed, i, ok
+	return 0, i, false
 }
 
 func parseTokenIntLiteral(value string) (int64, bool) {
-	parsed, err := strconv.ParseInt(value, 10, 64)
-	if err == nil {
-		return parsed, true
+	if !strings.ContainsAny(value, ".eE") {
+		n, err := strconv.ParseInt(value, 10, 64)
+		return n, err == nil || errors.Is(err, strconv.ErrRange)
 	}
-	if errors.Is(err, strconv.ErrRange) {
-		if strings.HasPrefix(value, "-") {
-			return -1 << 63, true
-		}
-		return 1<<63 - 1, true
+
+	// ParseFloat also accepts non-JSON forms such as "1_000.0".
+	if end, ok := skipJSONNumber(value, 0); !ok || end != len(value) {
+		return 0, false
 	}
-	return 0, false
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0, false
+	}
+	if n != math.Trunc(n) {
+		return 0, false
+	}
+	if n >= math.MaxInt64 {
+		return math.MaxInt64, true
+	}
+	if n <= math.MinInt64 {
+		return math.MinInt64, true
+	}
+	return int64(n), true
 }
 
 func skipJSONSpace(input string, i int) int {

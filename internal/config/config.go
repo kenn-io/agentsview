@@ -120,6 +120,49 @@ var pgConfigKeys = map[string]struct{}{
 	"push_vectors":     {},
 }
 
+// ClickHouseTuning holds optional ClickHouse connection and serve tuning
+// overrides. Nil fields keep the URL parameter or backend default.
+type ClickHouseTuning struct {
+	MaxOpenConns                 *int `toml:"max_open_conns" json:"max_open_conns,omitempty"`
+	MaxThreads                   *int `toml:"max_threads" json:"max_threads,omitempty"`
+	ActivityPairingMaxSlices     *int `toml:"activity_pairing_max_slices" json:"activity_pairing_max_slices,omitempty"`
+	ActivityPairingSliceSessions *int `toml:"activity_pairing_slice_sessions" json:"activity_pairing_slice_sessions,omitempty"`
+	ActivitySessionMemoMiB       *int `toml:"activity_session_memo_mib" json:"activity_session_memo_mib,omitempty"`
+}
+
+type chTuningSpec struct {
+	key, envVar string
+	min         int
+	ptr         func(*ClickHouseTuning) **int
+}
+
+var clickHouseTuningSpecs = [...]chTuningSpec{
+	{"max_open_conns", "AGENTSVIEW_CLICKHOUSE_MAX_OPEN_CONNS", 1, func(t *ClickHouseTuning) **int { return &t.MaxOpenConns }},
+	{"max_threads", "AGENTSVIEW_CLICKHOUSE_MAX_THREADS", 0, func(t *ClickHouseTuning) **int { return &t.MaxThreads }},
+	{"activity_pairing_max_slices", "AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_MAX_SLICES", 1, func(t *ClickHouseTuning) **int { return &t.ActivityPairingMaxSlices }},
+	{"activity_pairing_slice_sessions", "AGENTSVIEW_CLICKHOUSE_ACTIVITY_PAIRING_SLICE_SESSIONS", 1, func(t *ClickHouseTuning) **int { return &t.ActivityPairingSliceSessions }},
+	{"activity_session_memo_mib", "AGENTSVIEW_CLICKHOUSE_ACTIVITY_SESSION_MEMO_MIB", 1, func(t *ClickHouseTuning) **int { return &t.ActivitySessionMemoMiB }},
+}
+
+// Validate rejects out-of-range ClickHouse tuning values.
+func (t ClickHouseTuning) Validate(prefix string) error {
+	for _, s := range clickHouseTuningSpecs {
+		if v := *s.ptr(&t); v != nil && *v < s.min {
+			return fmt.Errorf("%s %s must be at least %d, got %d; remove the key to use the default", prefix, s.key, s.min, *v)
+		}
+	}
+	return nil
+}
+
+func mergeClickHouseTuning(dst *ClickHouseTuning, src ClickHouseTuning) {
+	for _, s := range clickHouseTuningSpecs {
+		if v := *s.ptr(&src); v != nil {
+			p := s.ptr(dst)
+			*p = v
+		}
+	}
+}
+
 // ClickHouseConfig holds ClickHouse connection settings for push and serve.
 type ClickHouseConfig struct {
 	URL             string   `toml:"url" json:"url"`
@@ -136,6 +179,7 @@ type ClickHouseConfig struct {
 	// batches mean fewer part rewrites but more session payloads in memory
 	// at once. Nil keeps the push default.
 	PushBatchSize *int `toml:"push_batch_size" json:"push_batch_size,omitempty"`
+	ClickHouseTuning
 }
 
 // PushVectorsEnabled reports whether clickhouse push should run its vector
@@ -148,6 +192,7 @@ type clickHouseEnvOverrides struct {
 	URL         string
 	Database    string
 	MachineName string
+	Tuning      [len(clickHouseTuningSpecs)]string
 }
 
 // ResolvedClickHouseTarget is one ClickHouse target after target selection,
@@ -167,6 +212,12 @@ var clickHouseConfigKeys = map[string]struct{}{
 	"exclude_projects": {},
 	"push_vectors":     {},
 	"push_batch_size":  {},
+}
+
+func init() {
+	for _, s := range clickHouseTuningSpecs {
+		clickHouseConfigKeys[s.key] = struct{}{}
+	}
 }
 
 // VectorConfig holds settings for the optional local semantic-search
@@ -528,6 +579,8 @@ type VectorEmbedConfig struct {
 	// Recall explicitly permits automatic Recall embedding. It defaults to
 	// false because Recall entries may contain distilled private content.
 	Recall bool `toml:"recall" json:"recall"`
+	// SettleAfter delays re-embedding edited message documents.
+	SettleAfter time.Duration `toml:"settle_after,omitempty" json:"settle_after,omitzero"`
 	// BackstopInterval is how often a periodic full rescan runs, read via
 	// ParseBackstopInterval. Default "24h"; "off" disables it.
 	BackstopInterval string `toml:"backstop_interval" json:"backstop_interval"`
@@ -593,6 +646,9 @@ func (c VectorConfig) Validate() error {
 	}
 	if err := c.Embeddings.validateServers(); err != nil {
 		return err
+	}
+	if c.Embed.SettleAfter < 0 {
+		return errors.New("[vector.embed] settle_after must not be negative")
 	}
 	if _, err := ParseBackstopInterval(c.Embed.BackstopInterval); err != nil {
 		return fmt.Errorf("[vector.embed] invalid backstop_interval %q: %w", c.Embed.BackstopInterval, err)
@@ -2498,6 +2554,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		if legacyCH.PushBatchSize != nil {
 			c.ClickHouse.PushBatchSize = legacyCH.PushBatchSize
 		}
+		mergeClickHouseTuning(&c.ClickHouse.ClickHouseTuning, legacyCH.ClickHouseTuning)
 	}
 	if file.Vector.Enabled {
 		c.Vector.Enabled = true
@@ -2581,6 +2638,9 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	if meta.IsDefined("vector", "embed", "recall") {
 		c.Vector.Embed.Recall = file.Vector.Embed.Recall
+	}
+	if meta.IsDefined("vector", "embed", "settle_after") {
+		c.Vector.Embed.SettleAfter = file.Vector.Embed.SettleAfter
 	}
 	if file.Vector.Embed.BackstopInterval != "" {
 		c.Vector.Embed.BackstopInterval = file.Vector.Embed.BackstopInterval
@@ -3016,6 +3076,11 @@ func (c *Config) loadEnv() {
 	}
 	if v := os.Getenv("AGENTSVIEW_CLICKHOUSE_MACHINE"); v != "" {
 		c.clickHouseEnvOverrides.MachineName = v
+	}
+	for i, s := range clickHouseTuningSpecs {
+		if v := os.Getenv(s.envVar); v != "" {
+			c.clickHouseEnvOverrides.Tuning[i] = v
+		}
 	}
 	if v := firstEnv(
 		"AGENTSVIEW_CURSOR_ADMIN_API_KEY",
@@ -4181,15 +4246,9 @@ func (c *Config) RawClickHouseTarget(name string) (ClickHouseConfig, error) {
 func (c *Config) resolveClickHouseConfig(
 	name string, ch ClickHouseConfig, applyDefaultEnv bool,
 ) (ClickHouseConfig, error) {
-	if ch.PushBatchSize != nil && *ch.PushBatchSize < 1 {
-		section := "[clickhouse]"
-		if name != "" {
-			section = "[clickhouse." + name + "]"
-		}
-		return ch, fmt.Errorf(
-			"%s push_batch_size must be at least 1, got %d; remove the key to use the default",
-			section, *ch.PushBatchSize,
-		)
+	section := "[clickhouse]"
+	if name != "" {
+		section = "[clickhouse." + name + "]"
 	}
 	if applyDefaultEnv {
 		if c.clickHouseEnvOverrides.URL != "" {
@@ -4201,6 +4260,22 @@ func (c *Config) resolveClickHouseConfig(
 		if c.clickHouseEnvOverrides.MachineName != "" {
 			ch.MachineName = c.clickHouseEnvOverrides.MachineName
 		}
+		for i, s := range clickHouseTuningSpecs {
+			if raw := c.clickHouseEnvOverrides.Tuning[i]; raw != "" {
+				v, err := strconv.Atoi(strings.TrimSpace(raw))
+				if err != nil {
+					return ch, fmt.Errorf("invalid %s=%q: must be an integer", s.envVar, raw)
+				}
+				p := s.ptr(&ch.ClickHouseTuning)
+				*p = &v
+			}
+		}
+	}
+	if ch.PushBatchSize != nil && *ch.PushBatchSize < 1 {
+		return ch, fmt.Errorf("%s push_batch_size must be at least 1, got %d; remove the key to use the default", section, *ch.PushBatchSize)
+	}
+	if err := ch.Validate(section); err != nil {
+		return ch, err
 	}
 	if ch.URL != "" {
 		expanded, err := expandBracedEnv(ch.URL)

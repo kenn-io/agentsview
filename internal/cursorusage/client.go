@@ -61,9 +61,7 @@ type Client struct {
 type statusError struct {
 	statusCode int
 	status     string
-	// retryAfter is the server's requested wait from the Retry-After header,
-	// or zero when the response did not include one.
-	retryAfter time.Duration
+	retryAfter string
 }
 
 func (e *statusError) Error() string {
@@ -211,7 +209,7 @@ func (c *Client) ListUsageEvents(
 		return Page{}, &statusError{
 			statusCode: resp.StatusCode,
 			status:     resp.Status,
-			retryAfter: httputil.ParseRetryAfter(resp.Header.Get("Retry-After")),
+			retryAfter: resp.Header.Get("Retry-After"),
 		}
 	}
 
@@ -286,7 +284,7 @@ func (c *Client) ListDailyUsageUsers(ctx context.Context, start, end time.Time) 
 			}
 			defer r.Body.Close()
 			if r.StatusCode < 200 || r.StatusCode >= 300 {
-				return result, &statusError{statusCode: r.StatusCode, status: r.Status, retryAfter: httputil.ParseRetryAfter(r.Header.Get("Retry-After"))}
+				return result, &statusError{statusCode: r.StatusCode, status: r.Status, retryAfter: r.Header.Get("Retry-After")}
 			}
 			err = json.UnmarshalRead(r.Body, &result)
 			return result, err
@@ -403,8 +401,12 @@ func retryCursorRequest[T any](ctx context.Context, c *Client, lastRequest *time
 		if !ok || !statusErr.retryable() {
 			return zero, backoff.Permanent(err)
 		}
-		if statusErr.retryAfter > 0 {
-			return zero, backoff.RetryAfter(min(statusErr.retryAfter, maxRetryDelay), err)
+		delay, parseErr := httputil.ParseRetryAfter(statusErr.retryAfter)
+		if errors.Is(parseErr, httputil.ErrRetryAfterRange) {
+			return zero, backoff.RetryAfter(maxRetryDelay, err)
+		}
+		if parseErr == nil {
+			return zero, backoff.RetryAfter(min(delay, maxRetryDelay), err)
 		}
 		return zero, err
 	},

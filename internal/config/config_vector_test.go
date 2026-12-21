@@ -793,6 +793,7 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		assert.Equal(t, 120000, server.MaxBatchTokens)
 		assert.Equal(t, 8192, cfg.Vector.Embeddings.MaxInputChars, "unset max_input_chars keeps default")
 		assert.Equal(t, 32000, cfg.Vector.Embeddings.ModelContextTokens)
+		assert.Zero(t, cfg.Vector.Embed.SettleAfter)
 		assert.Equal(t, "24h", cfg.Vector.Embed.BackstopInterval, "unset backstop_interval keeps default")
 		assert.False(t, cfg.Vector.IncludeAutomated, "unset include_automated keeps the false default")
 		assert.Empty(t, cfg.Vector.Embeddings.QueryPrefix, "unset query_prefix defaults to empty")
@@ -1147,6 +1148,16 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 				wantErr: "[vector.embeddings.servers.local] embed endpoint must use http or https",
 			},
 			{
+				name:    "negative settle_after",
+				embed:   map[string]any{"settle_after": "-1m"},
+				wantErr: "[vector.embed] settle_after must not be negative",
+			},
+			{
+				name:    "invalid settle_after",
+				embed:   map[string]any{"settle_after": "later"},
+				wantErr: "later",
+			},
+			{
 				name:    "backstop_interval that is not a duration",
 				embed:   map[string]any{"backstop_interval": "daily"},
 				wantErr: `[vector.embed] invalid backstop_interval "daily"`,
@@ -1397,6 +1408,19 @@ func TestParseBackstopInterval(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestVectorConfigTOMLLoadSettleAfter(t *testing.T) {
+	var cfg Config
+	require.NoError(t, cfg.applyConfigTOML(`[vector.embed]
+settle_after = "10m"`))
+	assert.Equal(t, 10*time.Minute, cfg.Vector.Embed.SettleAfter)
+	require.NoError(t, cfg.applyConfigTOML(`[vector.embed]
+run_after_sync = true`))
+	assert.Equal(t, 10*time.Minute, cfg.Vector.Embed.SettleAfter)
+	require.NoError(t, cfg.applyConfigTOML(`[vector.embed]
+settle_after = "0s"`))
+	assert.Zero(t, cfg.Vector.Embed.SettleAfter)
 }
 
 func TestVectorConfigTOMLLoadBackstopOff(t *testing.T) {

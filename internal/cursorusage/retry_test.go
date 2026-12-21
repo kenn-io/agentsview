@@ -151,6 +151,24 @@ func TestFetchAllUsageEventsRetriesTransientFailures(t *testing.T) {
 			waits:      []waitRange{{60 * time.Second, 60 * time.Second}},
 		},
 		{
+			name:       "zero Retry-After retries immediately",
+			failure:    apiResponse{status: http.StatusTooManyRequests, retryAfter: "0"},
+			wantStatus: http.StatusTooManyRequests,
+			waits:      []waitRange{{0, 0}},
+		},
+		{
+			name:       "malformed Retry-After backs off",
+			failure:    apiResponse{status: http.StatusTooManyRequests, retryAfter: "99999999999999999999x"},
+			wantStatus: http.StatusTooManyRequests,
+			waits:      []waitRange{{time.Second, 3 * time.Second}},
+		},
+		{
+			name:       "overflowing Retry-After is capped",
+			failure:    apiResponse{status: http.StatusTooManyRequests, retryAfter: "9223372037"},
+			wantStatus: http.StatusTooManyRequests,
+			waits:      []waitRange{{maxRetryDelay, maxRetryDelay}},
+		},
+		{
 			name: "excessive Retry-After is capped",
 			failure: apiResponse{
 				status: http.StatusTooManyRequests, retryAfter: "3600",
@@ -168,8 +186,7 @@ func TestFetchAllUsageEventsRetriesTransientFailures(t *testing.T) {
 		},
 		{
 			// Without Retry-After the waits grow from about 2s to about
-			// 4s, each randomized by half, so the second wait is longer
-			// than the one-second request interval alone would give.
+			// 4s, each randomized by half.
 			name:       "rate limit without Retry-After backs off",
 			failure:    apiResponse{status: http.StatusTooManyRequests},
 			wantStatus: http.StatusTooManyRequests,
@@ -197,6 +214,8 @@ func TestFetchAllUsageEventsRetriesTransientFailures(t *testing.T) {
 					}
 					return apiResponse{status: http.StatusOK, events: 2, total: 2}
 				})
+				// Measure only the retry delay, independent of request pacing.
+				client.RequestInterval = 0
 
 				events, err := client.FetchAllUsageEvents(t.Context(), onePageQuery())
 				require.NoError(t, err)

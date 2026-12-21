@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,6 +31,92 @@ func TestRecallBuildDoesNotUseChunkReuse(t *testing.T) {
 	require.NoError(t, err)
 	_, err = ix.Build(ctx, twoDocSource(), fakeBuildEncoder(), gen, BuildOptions{FullRebuild: true})
 	require.NoError(t, err)
+}
+
+func TestBuildSettleAfter(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "vectors.db")
+	open := func() *Index {
+		ix := openSpecT(t, path, MessageIndexSpec(), false)
+		ix.split = kitvec.SplitOptions{MaxRunes: 10, Overlap: 2}
+		return ix
+	}
+	ix := open()
+	src := twoDocSource()
+	src.rows = src.rows[:1]
+	src.rows[0].unit.Content = "abcdefghijklmnopqrstuv"
+	gen := fakeGeneration("settle")
+	opts := BuildOptions{SettleAfter: time.Hour, Backstop: true}
+	build := func(missing, chunks int64, want ...string) {
+		t.Helper()
+		var inputs []string
+		var progress BuildProgress
+		opts.Progress = func(p BuildProgress) { progress = p }
+		_, err := ix.Build(ctx, src, recordingEncoder(&inputs), gen, opts)
+		require.NoError(t, err)
+		assert.Equal(t, want, inputs)
+		assert.Equal(t, chunks, progress.Total)
+		assert.Equal(t, chunks, progress.Done)
+		got, err := ix.MissingEmbeddedDocs(ctx, gen.Fingerprint(), nil)
+		require.NoError(t, err)
+		assert.Equal(t, missing, got)
+	}
+	backdate := func() {
+		t.Helper()
+		_, err := ix.db.ExecContext(ctx, "UPDATE vector_messages SET edited_at_ns = ?", time.Now().Add(-2*time.Hour).UnixNano())
+		require.NoError(t, err)
+	}
+	build(0, 3, "abcdefghij", "ijklmnopqr", "qrstuv")
+	src.rows[0].unit.Content += "wx"
+	build(1, 0)
+	backdate()
+	src.rows[0].unit.Content += "yz"
+	build(1, 0) // The second edit restarts the wait.
+	require.NoError(t, ix.Close())
+	ix = open()
+	src.rows[0].unit.Ordinal++
+	src.rows[0].unit.OrdinalEnd++
+	build(1, 0) // Moving the document cannot clear its wait.
+	backdate()
+	src.rows[0].unit.Ordinal++
+	src.rows[0].unit.OrdinalEnd++
+	build(0, 3, "qrstuvwxyz") // Moving it again cannot restart the wait.
+	build(0, 0)
+	src.rows[0].unit.Content += "A"
+	opts.SettleAfter = 0
+	build(0, 4, "yzA")
+}
+
+func TestBuildSettleAfterSkipsDeferredPage(t *testing.T) {
+	ctx := t.Context()
+	ix := openTestIndex(t)
+	src := twoDocSource()
+	gen := fakeGeneration("pages")
+	fp := gen.Fingerprint()
+	_, err := ix.Build(ctx, &fakeUnitSource{rows: src.rows[:1]}, fakeBuildEncoder(), gen, BuildOptions{})
+	require.NoError(t, err)
+
+	// The first page contains just the edit. The new document follows it.
+	src.rows[0].unit.Content = "edited"
+	_, err = ix.Refresh(ctx, src, true, false, nil)
+	require.NoError(t, err)
+	_, deferred, err := ix.scanPending(ctx, fp, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	ordinal, err := ix.ordinalForFingerprint(ctx, fp)
+	require.NoError(t, err)
+	fillStore := &repairQueueCompletingStore{Store: ix.store, db: ix.db, spec: ix.spec}
+	store := &reuseCompletingStore{
+		repairQueueCompletingStore: fillStore, ix: ix, ordinal: ordinal, deferred: deferred,
+	}
+	var inputs []string
+	_, err = kitvec.Fill[string, string](ctx, store, fp, recordingEncoder(&inputs),
+		kitvec.WithFillScanBatch[string](1), kitvec.WithFillSplit[string](ix.split))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"world"}, inputs)
+	pending, err := ix.store.PendingForGeneration(ctx, fp, nil, 2)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "edited", pending[0].Content)
 }
 
 func TestBuildChunkReuse(t *testing.T) {
@@ -62,7 +149,13 @@ func TestBuildChunkReuse(t *testing.T) {
 				buildGen = other
 			}
 			fail := func(context.Context, []string) ([][]float32, error) { return nil, errors.New("offline") }
-			if mode != "mismatched chunks" {
+			if mode == "full rebuild" {
+				opts.SettleAfter = time.Hour
+				_, err = ix.Build(ctx, src, fail, buildGen, opts)
+				require.NoError(t, err, "ordinary build defers the edit")
+				_, err = ix.Build(ctx, src, fail, gen, BuildOptions{FullRebuild: true, SettleAfter: time.Hour})
+				require.ErrorContains(t, err, "offline")
+			} else if mode != "mismatched chunks" {
 				_, err = ix.Build(ctx, src, fail, buildGen, opts)
 				require.Error(t, err)
 			}
@@ -70,10 +163,6 @@ func TestBuildChunkReuse(t *testing.T) {
 				var count int
 				require.NoError(t, ix.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM message_vectors_reuse`).Scan(&count))
 				assert.Positive(t, count)
-			}
-			if mode == "full rebuild" {
-				_, err = ix.Build(ctx, src, fail, gen, BuildOptions{FullRebuild: true})
-				require.Error(t, err)
 			}
 			if mode == "grows twice" || mode == "mismatched chunks" {
 				src.rows[0].unit.Content += "ABCDEFGH"
@@ -179,6 +268,8 @@ func TestBuildReusesChunksEmbeddedBeforeUpgrade(t *testing.T) {
 	src.rows[0].unit.Content = "abcdefghijklmnopqrstuv"
 	gen := fakeGeneration("old-index")
 	_, err = ix.Build(ctx, src, fakeBuildEncoder(), gen, BuildOptions{})
+	require.NoError(t, err)
+	_, err = ix.db.ExecContext(ctx, `ALTER TABLE vector_messages DROP COLUMN edited_at_ns`)
 	require.NoError(t, err)
 	_, err = ix.db.ExecContext(ctx, `DROP TABLE message_vectors_reuse`)
 	require.NoError(t, err)

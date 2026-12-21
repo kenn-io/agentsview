@@ -814,10 +814,14 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (232: store images from user prompts.)
 // (233: capture T3 Code prompt screenshots.)
 // (234: older builds cannot maintain prompt-image text.)
-// (235: record direct skill uses and Copilot tool skill names in place.)
+// (235: adopt versioned Antigravity response_model slugs when model_display_name
+// omits the generation number, such as "Gemini Neon (High)" with "gemini-4-neon".
+// Re-parse Antigravity and Antigravity CLI sources in place; source and session
+// identities are unchanged.)
+// (236: record direct skill uses and Copilot tool skill names in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 235
+	dataVersion                         = 236
 )
 
 const archiveOnlyVersionBase = 1 << 20

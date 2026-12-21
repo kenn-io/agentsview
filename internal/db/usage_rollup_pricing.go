@@ -22,7 +22,9 @@ const usageSessionPricingIdentityVersion = "usage-session-pricing-v1"
 // matching joined pricing resolution.
 // Version 3 re-checks zones after gemini-3.1-pro joined the fixed pricing
 // aliases and GenAI candidate lookup.
-const usageZonePricingIdentityVersion = "usage-zone-pricing-v3"
+// Version 4 re-checks zones after versionless Gemini element aliases and
+// gemini-helium joined the fixed pricing aliases.
+const usageZonePricingIdentityVersion = "usage-zone-pricing-v4"
 
 // usagePricingInput's canonical model already applies timestamp-selected aliases.
 type usagePricingInput struct {

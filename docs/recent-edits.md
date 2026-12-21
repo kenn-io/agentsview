@@ -38,6 +38,10 @@ to open that session and scroll to the message that made the change.
 
 ## Filter and page
 
+Enter any part of a directory or filename in **Filter by file path**. The
+filter ignores case, so `CAFÉ` finds `café.md` in a local archive. It treats
+`%` and `_` as literal characters.
+
 The feed honors the header's **project filter**. Pick a project to limit the
 feed to files in that project, or clear the filter to see files across all
 projects. Results are paged, and you can select **Load more** to fetch the next

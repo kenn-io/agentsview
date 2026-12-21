@@ -2238,7 +2238,7 @@ fixtures retain this field; missing identities remain source-local.
   double-counting (backfilling `SkillName` when the tool request omits
   `arguments.skill`), and stores standalone names and event times on the next
   prompt or reply. These uses add no transcript rows or tool executions. Data
-  version 235 reparses available Copilot CLI sources in place.
+  version 236 reparses available Copilot CLI sources in place.
 
 - **Subagent usage:** Store rows identify the child by `agent_id`. Requests
   without a matching child and shutdown-only totals stay on the parent.
@@ -4283,7 +4283,7 @@ schemas keep their existing ordering behavior.
   and a user row with the trimmed args, or `/skill:NAME` when there are none
   (source UUID `<entry id>`). Non-matching text is unchanged. Data version 188
   reparses Pi, OMP, OMO, StepCode, Direct API, and Prime Agent in place. Data
-  version 235 also records the expansion name on the user row so each
+  version 236 also records the expansion name on the user row so each
   invocation counts once, independently of the system row.
 - **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;
   alternate branches remain in the file but only the active ancestry is a
@@ -6335,12 +6335,23 @@ schemas keep their existing ordering behavior.
   Agentsview normalizes display labels and effort-qualified slugs into a base
   model slug (`gemini-4-neon`, `gemini-3.5-flash`, `gemini-3.7-flash`) and
   stores the reasoning level (`high`, `low`, `medium`, `minimal`, `xhigh`,
-  `max`, `thinking`) in `messages.reasoning_effort`. Observed serving canary
-  suffixes (such as `-exp-b`) still normalize against the covering executor
-  model while preserving distinct product models ending in generic `-exp`
-  (such as `gemini-2.0-flash-exp`). Data version 186 reparses existing
-  `antigravity` and `antigravity-cli` sources in place. Agentsview avoids
-  double counting and catalog-prices usage. No provider USD cost is consumed.
+  `max`, `thinking`) in `messages.reasoning_effort`. Reverified 2026-12-19
+  against local Antigravity CLI 1.5.31 and 1.6.1 conversation databases:
+  `model_display_name` dropped the `4` from Gemini 4 labels
+  (`Gemini Neon (High)`, `Gemini Carbon (Medium)`, `Gemini Hydrogen (High)`)
+  while `response_model` continues to record the versioned slug
+  (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`), and
+  `Gemini Helium (High)` records `gemini-helium`. When `response_model`
+  inserts one numeric generation token after the family prefix of a
+  versionless display slug, Agentsview adopts `response_model` so multi-day
+  sessions do not split across versionless and versioned slugs. Data version
+  235 reparses existing `antigravity` and `antigravity-cli` sources in place.
+  Observed serving canary suffixes (such as `-exp-b`) still normalize against
+  the covering executor model while preserving distinct product models ending
+  in generic `-exp` (such as `gemini-2.0-flash-exp`). Data version 186
+  reparses existing `antigravity` and `antigravity-cli` sources in place.
+  Agentsview avoids double counting and catalog-prices usage. No provider USD
+  cost is consumed.
 
 - **Prompt envelope (checked 2026-11-01):** The brain transcript reported in
   [agentsview#2548](https://github.com/kenn-io/agentsview/issues/2548) wraps

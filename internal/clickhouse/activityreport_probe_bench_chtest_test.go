@@ -239,3 +239,102 @@ func BenchmarkActivitySourceProbeDuringPushes(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkPreparedUsageDeltaQueries measures readUsageDeltaRows and
+// usageSnapshotRevisions across small (5 scattered sessions) and large
+// (25,000 sessions, >1 MiB of IDs) changed-session sets on a 100k-session
+// multi-part usage_session_snapshots table.
+func BenchmarkPreparedUsageDeltaQueries(b *testing.B) {
+	ctx := b.Context()
+	dsn, database := chtest.FreshDatabase(b)
+	conn := chtest.Open(b, dsn, database)
+	require.NoError(b, EnsureSchemaOn(ctx, conn))
+	store := newTestStore(b, conn, Target{URL: dsn, Database: database})
+	exec := func(query string) {
+		b.Helper()
+		_, err := conn.ExecContext(ctx, query)
+		require.NoError(b, err, query)
+	}
+	exec("SYSTEM STOP VIEW prepare_usage")
+	const totalSessions = 100_000
+	for part, offset := range []int{0, 50_000} {
+		exec(fmt.Sprintf(`INSERT INTO usage_session_snapshots (id, machine, project, agent, started_at,
+			data_version, push_version, usage_messages)
+			SELECT concat('claude:00000000-0000-0000-0000-', leftPad(toString(number), 12, '0')),
+				'bench', 'bench', 'claude', ts, 1, %d,
+				[(0, 'assistant', ts, 'claude-test', '', '{"input_tokens":10,"output_tokens":5}',
+					concat('m', toString(number)), concat('r', toString(number)), '')]
+			FROM (SELECT number, toDateTime64('2026-04-01 00:00:00', 6, 'UTC') + number AS ts
+				FROM numbers(%d, 50000))`, part+1, offset))
+	}
+	// Overlapping newer version in a third part so FINAL merges across parts.
+	exec(`INSERT INTO usage_session_snapshots (id, machine, project, agent, started_at,
+		data_version, push_version, usage_messages)
+		SELECT concat('claude:00000000-0000-0000-0000-', leftPad(toString(number), 12, '0')),
+			'bench', 'bench', 'claude', ts, 1, 3,
+			[(0, 'assistant', ts, 'claude-test', '', '{"input_tokens":20,"output_tokens":5}',
+				concat('m', toString(number)), concat('r', toString(number)), '')]
+		FROM (SELECT number, toDateTime64('2026-04-01 00:00:00', 6, 'UTC') + number AS ts
+			FROM numbers(25000, 50000))`)
+	snapshot, err := store.pricingSnapshot(ctx)
+	require.NoError(b, err)
+
+	makeIDs := func(count int) []string {
+		ids := make([]string, count)
+		step := totalSessions / count
+		for i := range count {
+			ids[i] = fmt.Sprintf("claude:00000000-0000-0000-0000-%012d", i*step)
+		}
+		return ids
+	}
+
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{
+		{"5_scattered", 5},
+		{"25000_changed", 25_000},
+	} {
+		ids := makeIDs(tc.count)
+		b.Run("revisions/"+tc.name, func(b *testing.B) {
+			comment := fmt.Sprintf("bench-delta-rev-%s-%d", tc.name, time.Now().UnixNano())
+			qctx := chdriver.Context(ctx, chdriver.WithSettings(chdriver.Settings{"log_comment": comment}))
+			for b.Loop() {
+				got, err := store.usageSnapshotRevisions(qctx, ids)
+				require.NoError(b, err)
+				require.Len(b, got, tc.count)
+			}
+			reportDeltaBenchQueryLog(b, conn, comment)
+		})
+		b.Run("delta_rows/"+tc.name, func(b *testing.B) {
+			comment := fmt.Sprintf("bench-delta-rows-%s-%d", tc.name, time.Now().UnixNano())
+			qctx := chdriver.Context(ctx, chdriver.WithSettings(chdriver.Settings{"log_comment": comment}))
+			for b.Loop() {
+				got, err := store.readUsageDeltaRows(qctx, snapshot, ids)
+				require.NoError(b, err)
+				require.Len(b, got, tc.count)
+			}
+			reportDeltaBenchQueryLog(b, conn, comment)
+		})
+	}
+}
+
+func reportDeltaBenchQueryLog(b *testing.B, conn *sql.DB, comment string) {
+	b.Helper()
+	_, err := conn.ExecContext(b.Context(), "SYSTEM FLUSH LOGS query_log")
+	require.NoError(b, err)
+	var dur, rows, bytes, cpu, marks, qlen uint64
+	require.NoError(b, conn.QueryRowContext(b.Context(), `SELECT sum(query_duration_ms), sum(read_rows),
+			sum(read_bytes), sum(ProfileEvents['UserTimeMicroseconds']),
+			sum(ProfileEvents['SelectedMarks']), max(length(query))
+		FROM system.query_log
+		WHERE current_database = currentDatabase() AND type = 'QueryFinish' AND log_comment = ?`, comment,
+	).Scan(&dur, &rows, &bytes, &cpu, &marks, &qlen))
+	n := float64(b.N)
+	b.ReportMetric(float64(dur)/n, "server-ms/op")
+	b.ReportMetric(float64(cpu)/1e3/n, "cpu-ms/op")
+	b.ReportMetric(float64(rows)/n, "read-rows/op")
+	b.ReportMetric(float64(bytes)/(1<<20)/n, "read-MiB/op")
+	b.ReportMetric(float64(marks)/n, "marks/op")
+	b.ReportMetric(float64(qlen), "query-bytes")
+}

@@ -8,7 +8,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.0.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'kenn-io/kit@v0.70.0'
+        - 'kenn-io/kit@v0.71.0'
     '.github/workflows/ci-pr.yml': []
     '.github/workflows/ci.yml':
         - 'actions/cache@v6.1.0'
@@ -19,7 +19,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.3.3'
         - 'kenn-io/actions@main'
-        - 'kenn-io/kit@v0.70.0'
+        - 'kenn-io/kit@v0.71.0'
         - 'msys2/setup-msys2@v2.33.0'
         - 'oven-sh/setup-bun@v2.2.0'
         - 'step-security/rust-cache@v2.9.2'
@@ -28,7 +28,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.0.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'kenn-io/kit@v0.70.0'
+        - 'kenn-io/kit@v0.71.0'
     '.github/workflows/desktop-artifacts-pr.yml': []
     '.github/workflows/desktop-artifacts.yml':
         - 'actions/cache@v6.1.0'
@@ -37,7 +37,7 @@ workflows:
         - 'actions/setup-go@v7.0.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'dtolnay/rust-toolchain@master'
-        - 'kenn-io/kit@v0.70.0'
+        - 'kenn-io/kit@v0.71.0'
         - 'msys2/setup-msys2@v2.33.0'
         - 'oven-sh/setup-bun@v2.2.0'
         - 'step-security/rust-cache@v2.9.2'
@@ -47,7 +47,7 @@ workflows:
         - 'actions/setup-go@v7.0.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'dtolnay/rust-toolchain@master'
-        - 'kenn-io/kit@v0.70.0'
+        - 'kenn-io/kit@v0.71.0'
         - 'msys2/setup-msys2@v2.33.0'
         - 'oven-sh/setup-bun@v2.2.0'
         - 'step-security/rust-cache@v2.9.2'
@@ -56,12 +56,12 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.0.0'
         - 'actions/upload-artifact@v7.0.2'
-        - 'kenn-io/kit@v0.70.0'
+        - 'kenn-io/kit@v0.71.0'
     '.github/workflows/msys2-update-check.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.0.0'
-        - 'kenn-io/kit@v0.70.0'
+        - 'kenn-io/kit@v0.71.0'
         - 'msys2/setup-msys2@v2.33.0'
     '.github/workflows/release-commands.yml':
         - 'actions/checkout@v7.0.1'
@@ -70,7 +70,7 @@ workflows:
         - 'kenn-io/actions@main'
     '.github/workflows/workflow-validation.yml':
         - 'actions/checkout@v7.0.1'
-        - 'kenn-io/kit@v0.70.0'
+        - 'kenn-io/kit@v0.71.0'
 dependencies:
     'actions/cache@v6.1.0':
         ref: 'v6.1.0'
@@ -127,9 +127,9 @@ dependencies:
             - 'actions/setup-go@v7.0.0'
             - 'actions/setup-node@v7.1.0'
             - 'step-security/paths-filter@v4.0.3'
-    'kenn-io/kit@v0.70.0':
-        ref: 'v0.70.0'
-        commit: 'sha1-01ae26d08387c0709e2fb63e9e9d3923a1c715e3'
+    'kenn-io/kit@v0.71.0':
+        ref: 'v0.71.0'
+        commit: 'sha1-500523f70281e9728953af921b9f71517464a689'
         owner_id: 259885253
         repo_id: 1238000987
     'msys2/setup-msys2@v2.33.0':

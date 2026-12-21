@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1157,7 +1158,8 @@ func resolveAntigravityDisplayModel(
 	}
 	if responseModel != "" {
 		respBase, respEffort := splitAntigravitySlugEffort(responseModel)
-		if antigravitySameModelKey(model, respBase) {
+		if antigravitySameModelKey(model, respBase) ||
+			antigravityVersionedResponseModel(model, respBase) {
 			model = respBase
 			if effort == "" {
 				effort = respEffort
@@ -1243,6 +1245,54 @@ func isAntigravitySlugRune(r rune) bool {
 func antigravitySameModelKey(a, b string) bool {
 	ka := antigravityCanonicalModelKey(a)
 	return ka != "" && ka == antigravityCanonicalModelKey(b)
+}
+
+// antigravityVersionedResponseModel reports whether respBase is displaySlug
+// with a single numeric generation token inserted after the family prefix
+// (such as "gemini-neon" vs "gemini-4-neon" or "gemini-carbon" vs
+// "gemini-4-carbon"). It rejects display labels that already carry a version
+// token and serving aliases that add extra suffixes (such as "gemini-3-flash-a").
+func antigravityVersionedResponseModel(displaySlug, respBase string) bool {
+	if strings.ContainsAny(displaySlug, " \t") || strings.ContainsAny(respBase, " \t") {
+		return false
+	}
+	dParts := strings.Split(strings.ToLower(displaySlug), "-")
+	rParts := strings.Split(strings.ToLower(respBase), "-")
+	if len(dParts) < 2 || len(rParts) != len(dParts)+1 {
+		return false
+	}
+	if dParts[0] == "" || dParts[0] != rParts[0] || !isAntigravityVersionToken(rParts[1]) {
+		return false
+	}
+	for _, part := range dParts[1:] {
+		if part == "" || isAntigravityVersionToken(part) {
+			return false
+		}
+	}
+	return slices.Equal(dParts[1:], rParts[2:])
+}
+
+func isAntigravityVersionToken(token string) bool {
+	if token == "" || token[0] < '0' || token[0] > '9' ||
+		token[len(token)-1] < '0' || token[len(token)-1] > '9' {
+		return false
+	}
+	prevDot := false
+	for i := range len(token) {
+		c := token[i]
+		if c == '.' {
+			if prevDot {
+				return false
+			}
+			prevDot = true
+			continue
+		}
+		if c < '0' || c > '9' {
+			return false
+		}
+		prevDot = false
+	}
+	return true
 }
 
 func antigravityCanonicalModelKey(s string) string {

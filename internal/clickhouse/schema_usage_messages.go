@@ -637,14 +637,19 @@ func chPreparedUsageQuery() string {
 		chUsagePriceRowsSQL()+" WHERE pricing_digest = "+chPreparedUsagePricingDigestSQL, true)
 }
 
-// chUsageChangedSessionsWhere selects the snapshots of the sessions in the
-// usage_changed_sessions query parameter: sessions pushed since the
-// refresh, whose stored rows are missing or from an older snapshot. The
-// ids are a parameter rather than an external table so the snapshot key
-// narrows the read to their granules; through an external table the read
-// took most of the snapshot index. A parameter is not query text, so the
-// list is not limited by the query size.
-const chUsageChangedSessionsWhere = "has({usage_changed_sessions:Array(String)}, s.id)"
+// chUsageChangedSessionsTable is the external table carrying the session ids
+// for delta reads: sessions pushed since the last prepared_usage refresh,
+// whose stored rows are missing or from an older snapshot.
+const chUsageChangedSessionsTable = "usage_changed_sessions"
+
+// chUsageChangedSessionsWhere selects the snapshots of the sessions in
+// chUsageChangedSessionsTable. An Array(String) query parameter stops
+// rewriting has(param, s.id) to an IN set once the array crosses ~1 MiB
+// (~21k session ids), falling back to an O(rows * len(ids)) linear scan over
+// the array on every snapshot row (and hitting URL limits over HTTP). An
+// external table keeps primary-key granule pruning and builds a hash set at
+// every size with constant query text.
+const chUsageChangedSessionsWhere = "s.id IN (SELECT id FROM " + chUsageChangedSessionsTable + ")"
 
 // chPreparedUsageDeltaColumns are the columns of a prepared row a read
 // takes, with their types, in the order chPreparedUsageDeltaRowsSQL selects

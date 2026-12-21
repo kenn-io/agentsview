@@ -1746,7 +1746,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	_, err = database.PinMessage(ctx, parent, secondContinue.ID, new("Pinned second prompt"))
 	require.NoError(t, err)
 
-	// Version 234 kept these messages and calls at the same ordinals,
+	// Version 235 kept these messages and calls at the same ordinals,
 	// but lacked both skill facts. Leave the source fingerprint intact.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = NULL`); err != nil {
@@ -1755,10 +1755,10 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET direct_skills = ''`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 234`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 235`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 234`)
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 235`)
 		return err
 	}))
 
@@ -1768,7 +1768,7 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.False(t, database.NeedsResync())
-	assert.Equal(t, 234, database.GetSessionDataVersion(ctx, parent))
+	assert.Equal(t, 235, database.GetSessionDataVersion(ctx, parent))
 
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)

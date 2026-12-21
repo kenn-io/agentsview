@@ -1305,6 +1305,9 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 		// to read a transcript that changed while the session was in the trash.
 		s.engine.ForgetPollScans()
 	}
+	if s.ingestionFreshness != nil {
+		s.ingestionFreshness.QueueRestoredSession(ctx, in.ID)
+	}
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
 	}

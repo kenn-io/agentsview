@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -490,6 +491,16 @@ func (ix *Index) upsertMirrorRow(
 		return false, evicted, err
 	}
 
+	args := []any{
+		key, u.SessionID, u.SourceUUID, u.Ordinal, u.OrdinalEnd,
+		u.Subordinate, offsets, u.Content, hash,
+	}
+	// First sightings stay eligible. Only a content edit restarts the wait.
+	var edit string
+	if ix.spec.Name == "messages" && existingHash.Valid && !unchanged {
+		edit = ", edited_at_ns = ?"
+		args = append(args, time.Now().UnixNano())
+	}
 	if _, err := ix.db.ExecContext(ctx, `
 INSERT INTO `+ix.spec.DocsTable+` (doc_key, session_id, source_uuid, ordinal, ordinal_end,
     subordinate, offsets, content, content_hash)
@@ -501,9 +512,7 @@ ON CONFLICT(doc_key) DO UPDATE SET
     subordinate = excluded.subordinate,
     offsets = excluded.offsets,
     content = excluded.content,
-    content_hash = excluded.content_hash`,
-		key, u.SessionID, u.SourceUUID, u.Ordinal, u.OrdinalEnd,
-		u.Subordinate, offsets, u.Content, hash,
+    content_hash = excluded.content_hash`+edit, args...,
 	); err != nil {
 		return false, evicted, fmt.Errorf("upserting row: %w", err)
 	}
