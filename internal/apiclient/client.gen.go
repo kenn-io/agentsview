@@ -27689,6 +27689,7 @@ func (g GetAPIV1SessionsIDMessagesQuery) Validate() error {
 }
 
 type GetAPIV1SessionsIDSourceRevisionQuery struct {
+	// Proof Also read the session's messages and return source_proof
 	Proof *bool `json:"proof,omitempty"`
 }
 
@@ -35897,8 +35898,11 @@ func (s SessionPushResponse) Validate() error {
 }
 
 type SessionSourceResponse struct {
-	SourceProof    *string `json:"source_proof,omitempty"`
-	SourceRevision string  `json:"source_revision" validate:"required"`
+	// SourceProof Opaque digest of the session's messages, archive ID, and database generation, read in the same transaction as source_revision. Present only with proof=true. Equal values from the local server and the replica mean the replica has these messages.
+	SourceProof *string `json:"source_proof,omitempty"`
+
+	// SourceRevision Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal values don't prove a match.
+	SourceRevision string `json:"source_revision" validate:"required"`
 }
 
 func (s SessionSourceResponse) Validate() error {

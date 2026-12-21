@@ -3,5 +3,8 @@
  */
 
 export type GetApiV1SessionsByIdSourceRevisionParams = {
+  /**
+   * Also read the session's messages and return source_proof
+   */
   proof?: boolean;
 };

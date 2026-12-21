@@ -1,1 +1,0 @@
-GET /api/v1/sessions/{id}/source-revision

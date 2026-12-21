@@ -1,0 +1,1 @@
+Add GET /api/v1/sessions/{id}/source-revision so clients can check whether one session has reached the PostgreSQL replica.
