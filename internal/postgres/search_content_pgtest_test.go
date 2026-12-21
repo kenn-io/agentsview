@@ -1577,3 +1577,20 @@ func TestPGKeywordIndexes(t *testing.T) {
 		check("搜索", 2)
 	})
 }
+
+func TestPGToolLiteralFilteredSearch(t *testing.T) {
+	store := setupContentSearch(t)
+	insertCSSession(t, store, "literal-tools", "project", "claude", "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+	insertCSMessage(t, store, "literal-tools", 0, "assistant", "running", "2026-05-01T10:00:00Z", false)
+	insertCSToolCall(t, store, "literal-tools", 0, 0, "Bash", "literal-call", `{"command":"needle\u0000\u96ea"}`, "")
+	for _, pattern := range []string{"needle", "\x00", "雪"} {
+		for _, sources := range [][]string{{"tool_input"}, {"tool_input", "tool_result"}} {
+			t.Run(fmt.Sprintf("%q/%v", pattern, sources), func(t *testing.T) {
+				page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: pattern, Mode: "literal", Tool: "Bash", Sources: sources, Limit: 10})
+				require.NoError(t, err)
+				require.Len(t, page.Matches, 1)
+				assert.Equal(t, "literal-tools", page.Matches[0].SessionID)
+			})
+		}
+	}
+}
