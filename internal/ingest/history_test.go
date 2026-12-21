@@ -1353,3 +1353,75 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityRetainsTranscriptUsageAndMetadata(t *testing.T) {
+	for _, fidelity := range []string{parser.TranscriptFidelityFull, parser.TranscriptFidelitySummary} {
+		t.Run(fidelity, func(t *testing.T) {
+			start, end := "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+			prior := &ingest.PriorSession{
+				Session:     db.Session{TranscriptFidelity: fidelity, FirstMessage: new("original prompt"), StartedAt: &start, EndedAt: &end},
+				Messages:    []db.Message{{Ordinal: 0, Role: "user", Content: "original prompt"}, {Ordinal: 1, Role: "assistant", Content: "same reply", Timestamp: start}, {Ordinal: 2, Role: "assistant", Content: "same reply", Timestamp: end}},
+				UsageEvents: []db.UsageEvent{{DedupKey: "first", MessageOrdinal: new(1), Source: "turn", OutputTokens: 10}},
+			}
+			candidate := ingest.Candidate{
+				Session:  db.Session{ID: "antigravity-cli:one", Agent: string(parser.AgentAntigravityCLI), SessionName: new("fresh title"), FirstMessage: new("fallback prompt"), StartedAt: new(end)},
+				Messages: []db.Message{{Ordinal: 0, Role: "assistant", Content: "same reply", Timestamp: end}},
+				Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}, UsageEvents: []parser.ParsedUsageEvent{{DedupKey: "second", MessageOrdinal: new(0), Source: "turn", OutputTokens: 20}}},
+			}
+			for _, missing := range []bool{false, true} {
+				if missing {
+					candidate.Parsed.UsageEvents = nil
+				}
+				got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+				require.NoError(t, err)
+				assert.Equal(t, ingest.HistoryMerge, got.Action)
+				assert.Equal(t, prior.Messages, got.Candidate.Messages)
+				assert.Equal(t, prior.Session.FirstMessage, got.Candidate.Session.FirstMessage)
+				assert.Equal(t, prior.Session.StartedAt, got.Candidate.Session.StartedAt)
+				assert.Equal(t, prior.Session.EndedAt, got.Candidate.Session.EndedAt)
+				assert.Equal(t, new("fresh title"), got.Candidate.Session.SessionName)
+				if missing {
+					require.Len(t, got.Candidate.Parsed.UsageEvents, 1)
+					assert.Equal(t, "first", got.Candidate.Parsed.UsageEvents[0].DedupKey)
+				} else {
+					require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
+					assert.Equal(t, new(2), got.Candidate.Parsed.UsageEvents[0].MessageOrdinal)
+				}
+			}
+		})
+	}
+}
+
+func TestAntigravityRepeatedReplyUsageOrdinals(t *testing.T) {
+	prior := &ingest.PriorSession{Session: db.Session{TranscriptFidelity: parser.TranscriptFidelityFull}, Messages: []db.Message{{Ordinal: 1, Role: "assistant", Content: "same"}, {Ordinal: 3, Role: "assistant", Content: "same"}}}
+	for _, count := range []int{1, 2} {
+		candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}}}
+		for i := range count {
+			candidate.Messages = append(candidate.Messages, db.Message{Ordinal: i, Role: "assistant", Content: "same"})
+			candidate.Parsed.UsageEvents = append(candidate.Parsed.UsageEvents, parser.ParsedUsageEvent{MessageOrdinal: new(i)})
+		}
+		got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+		require.NoError(t, err)
+		if count == 1 {
+			assert.Nil(t, got.Candidate.Parsed.UsageEvents[0].MessageOrdinal)
+		} else {
+			assert.Equal(t, new(1), got.Candidate.Parsed.UsageEvents[0].MessageOrdinal)
+			assert.Equal(t, new(3), got.Candidate.Parsed.UsageEvents[1].MessageOrdinal)
+		}
+	}
+}
+
+func TestAntigravitySidecarUsageWithoutDedupKeys(t *testing.T) {
+	prior := &ingest.PriorSession{
+		Session:     db.Session{TranscriptFidelity: parser.TranscriptFidelityFull},
+		Messages:    []db.Message{{Role: "assistant", Content: "saved reply"}},
+		UsageEvents: []db.UsageEvent{{Source: "sidecar", Model: "model", OccurredAt: "2026-01-01T00:00:00Z", OutputTokens: 10}, {Source: "sidecar", Model: "model", OccurredAt: "2026-01-02T00:00:00Z", OutputTokens: 20}},
+	}
+	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}, UsageEvents: []parser.ParsedUsageEvent{{Source: "sidecar", Model: "model", OccurredAt: "2026-01-02T00:00:00Z", OutputTokens: 21}}}}
+	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
+	assert.Equal(t, 21, got.Candidate.Parsed.UsageEvents[0].OutputTokens)
+	assert.Equal(t, 10, got.Candidate.Parsed.UsageEvents[1].OutputTokens)
+	assert.Equal(t, 31, got.Candidate.Session.TotalOutputTokens)
+}

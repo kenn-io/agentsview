@@ -181,3 +181,23 @@ func TestClaudeForcedReparseKeepsArchivedToolResultAfterSidecarDeleted(
 	assert.Equal(t, "full persisted output\n",
 		messages[1].ToolCalls[0].ResultContent)
 }
+
+func TestReconcileAntigravityFallbackLoadsSavedUsage(t *testing.T) {
+	store := openTestDB(t)
+	const id = "antigravity-cli:saved-usage"
+	require.NoError(t, store.UpsertSession(t.Context(), db.Session{ID: id, Agent: string(parser.AgentAntigravityCLI), TranscriptFidelity: parser.TranscriptFidelityFull}))
+	require.NoError(t, store.ReplaceSessionUsageEvents(t.Context(), id, []db.UsageEvent{{Source: "turn", DedupKey: "saved", OutputTokens: 42}}))
+	archive := &providerHistoryReadSpy{Store: store, session: &db.Session{ID: id, TranscriptFidelity: parser.TranscriptFidelityFull}, messages: []db.Message{{Role: "assistant", Content: "saved reply"}}}
+	engine := &Engine{db: store, archiveStore: archive}
+	candidate := ingest.Candidate{Session: db.Session{ID: id}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}}}
+	got, err := engine.reconcileProviderHistoryContext(t.Context(), candidate)
+	require.NoError(t, err)
+	require.Len(t, got.Candidate.Parsed.UsageEvents, 1)
+	assert.Equal(t, 42, got.Candidate.Parsed.UsageEvents[0].OutputTokens)
+}
+
+func (s *providerHistoryReadSpy) GetUsageEvents(ctx context.Context, id string) ([]db.UsageEvent, error) {
+	return s.Store.(interface {
+		GetUsageEvents(context.Context, string) ([]db.UsageEvent, error)
+	}).GetUsageEvents(ctx, id)
+}

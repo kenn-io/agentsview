@@ -13415,6 +13415,9 @@ func (e *Engine) reconcileProviderHistoryContext(
 			if stored != nil {
 				prior = &ingest.PriorSession{
 					Session: *stored,
+					LoadUsageEvents: func(ctx context.Context) ([]db.UsageEvent, error) {
+						return e.archivedUsageEvents(ctx, candidate.Session.ID)
+					},
 					LoadMessages: func(ctx context.Context) ([]db.Message, error) {
 						return store.GetAllMessages(ctx, candidate.Session.ID)
 					},

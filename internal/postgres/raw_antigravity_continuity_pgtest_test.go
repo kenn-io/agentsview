@@ -173,3 +173,40 @@ func TestHostedAntigravityPreviewSurvivesKeyLoss(t *testing.T) {
 	assert.Equal(t, "updated prompt", messages[0].Content)
 	assert.Contains(t, messages[1].Content, "readable reply")
 }
+
+func TestHostedAntigravityFallbackRetainsUsage(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	path := "/instances/a/conversations/one.db"
+	first, receipt := f.acceptScoped(t, "device-a", "complete", "", parser.AgentAntigravityCLI, "root", path)
+	out := antigravityOutcome("one", "original prompt")
+	parsed := &out.Outcome.Results[0].Result
+	parsed.Session.File.Path = path
+	parsed.Session.TranscriptFidelity = parser.TranscriptFidelityFull
+	parsed.UsageEvents = []parser.ParsedUsageEvent{{Source: "turn", DedupKey: "saved", OutputTokens: 42}}
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, first), first, out))
+	next, _ := f.acceptScoped(t, "device-a", "fallback", receipt.Receipt, parser.AgentAntigravityCLI, "root", path)
+	out = antigravityOutcome("one", "fallback")
+	parsed = &out.Outcome.Results[0].Result
+	parsed.Session.File.Path = path
+	parsed.Session.TranscriptFidelity = parser.TranscriptFidelitySummary
+	parsed.Session.SessionName = "updated title"
+	parsed.Session.SessionNamePresent = true
+	parsed.Messages = nil
+	parsed.UsageEvents = nil
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, out))
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	id := rawBaseAlias(first, db.Session{ID: "antigravity-cli:one", Agent: string(parser.AgentAntigravityCLI)})
+	messages, err := h.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "original prompt", messages[0].Content)
+	var count, output int
+	require.NoError(t, f.runtime.QueryRowContext(t.Context(), "SELECT count(*), coalesce(sum(output_tokens),0) FROM usage_events WHERE session_id=(SELECT session_id FROM raw_session_branches WHERE source_id=$1)", rawSourceID(next)).Scan(&count, &output))
+	assert.Equal(t, 1, count)
+	assert.Equal(t, 42, output)
+	var title *string
+	require.NoError(t, f.runtime.QueryRowContext(t.Context(), "SELECT session_name FROM sessions WHERE id=(SELECT session_id FROM raw_session_branches WHERE source_id=$1)", rawSourceID(next)).Scan(&title))
+	assert.Equal(t, new("updated title"), title)
+}

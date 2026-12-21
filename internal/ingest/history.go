@@ -25,8 +25,10 @@ const (
 // PriorSession is the normalized state previously accepted from this exact
 // source member. Callers own loading it and surfacing any read error.
 type PriorSession struct {
-	Session  db.Session
-	Messages []db.Message
+	Session         db.Session
+	Messages        []db.Message
+	UsageEvents     []db.UsageEvent
+	LoadUsageEvents func(context.Context) ([]db.UsageEvent, error)
 	// LoadMessages optionally supplies retained rows only when a history policy
 	// needs them. It takes precedence over Messages; callers own read errors
 	// and any caching needed across reconciliation and later preservation.
@@ -139,32 +141,119 @@ func ReconcileProviderHistory(
 		if err := prior.loadMessages(ctx); err != nil {
 			return HistoryResult{}, err
 		}
-		if prior.Session.TranscriptFidelity != parser.TranscriptFidelitySummary && len(prior.Messages) > 0 && !slices.ContainsFunc(prior.Messages, isAntigravityPreview) {
+		if len(prior.Messages) > 0 && !slices.ContainsFunc(prior.Messages, isAntigravityPreview) &&
+			(prior.Session.TranscriptFidelity != parser.TranscriptFidelitySummary || len(prior.Messages) > len(candidate.Messages)) {
 			candidate.Parsed.UsageEvents = slices.Clone(candidate.Parsed.UsageEvents)
-			for i := range candidate.Parsed.UsageEvents {
-				event := &candidate.Parsed.UsageEvents[i]
-				if event.MessageOrdinal == nil {
-					continue
-				}
-				ordinal := *event.MessageOrdinal
-				event.MessageOrdinal = nil
-				for _, current := range candidate.Messages {
-					if current.Ordinal != ordinal {
-						continue
-					}
-					for _, old := range prior.Messages {
-						if old.Role == current.Role && old.Content == current.Content {
-							mapped := old.Ordinal
-							event.MessageOrdinal = &mapped
-							break
+			// Match each occurrence once. Timestamp and source identity distinguish
+			// repeated replies when the fallback contains only a later turn.
+			ordinals := make(map[int]int)
+			used := make(map[int]bool)
+			for _, current := range candidate.Messages {
+				if current.SourceUUID == "" && current.Timestamp == "" {
+					oldCount, newCount := 0, 0
+					for _, m := range prior.Messages {
+						if m.Role == current.Role && m.Content == current.Content {
+							oldCount++
 						}
 					}
+					for _, m := range candidate.Messages {
+						if m.Role == current.Role && m.Content == current.Content {
+							newCount++
+						}
+					}
+					if oldCount != newCount {
+						continue
+					}
+				}
+				for i, old := range prior.Messages {
+					if used[i] || old.Role != current.Role || old.Content != current.Content {
+						continue
+					}
+					if current.SourceUUID != "" && old.SourceUUID != current.SourceUUID ||
+						current.Timestamp != "" && old.Timestamp != current.Timestamp {
+						continue
+					}
+					ordinals[current.Ordinal] = old.Ordinal
+					used[i] = true
 					break
 				}
 			}
+			for i := range candidate.Parsed.UsageEvents {
+				event := &candidate.Parsed.UsageEvents[i]
+				if event.MessageOrdinal != nil {
+					mapped, ok := ordinals[*event.MessageOrdinal]
+					event.MessageOrdinal = nil
+					if ok {
+						event.MessageOrdinal = &mapped
+					}
+				}
+			}
+			if prior.LoadUsageEvents != nil {
+				events, err := prior.LoadUsageEvents(ctx)
+				if err != nil {
+					return HistoryResult{}, err
+				}
+				prior.UsageEvents = events
+			}
+			type usageKey struct {
+				source, dedup, model, at                                 string
+				ordinal, input, output, cacheRead, cacheWrite, reasoning int
+			}
+			key := func(event parser.ParsedUsageEvent) usageKey {
+				k := usageKey{source: event.Source, dedup: event.DedupKey}
+				if k.dedup != "" {
+					return k
+				}
+				k.model, k.at = event.Model, event.OccurredAt
+				if k.at == "" {
+					k.ordinal = -1
+					if event.MessageOrdinal != nil {
+						k.ordinal = *event.MessageOrdinal
+					}
+					k.input, k.output = event.InputTokens, event.OutputTokens
+					k.cacheRead, k.cacheWrite, k.reasoning = event.CacheReadInputTokens, event.CacheCreationInputTokens, event.ReasoningTokens
+				}
+				return k
+			}
+			seen := make(map[usageKey]int)
+			for _, event := range candidate.Parsed.UsageEvents {
+				seen[key(event)]++
+			}
+			for _, event := range prior.UsageEvents {
+				retained := parser.ParsedUsageEvent{
+					MessageOrdinal: event.MessageOrdinal, Source: event.Source, Model: event.Model, ProviderID: event.ProviderID,
+					InputTokens: event.InputTokens, OutputTokens: event.OutputTokens,
+					CacheCreationInputTokens: event.CacheCreationInputTokens, CacheReadInputTokens: event.CacheReadInputTokens,
+					ReasoningTokens: event.ReasoningTokens, Cost: event.Cost, CostStatus: event.CostStatus, CostSource: event.CostSource,
+					OccurredAt: event.OccurredAt, DedupKey: event.DedupKey,
+				}
+				k := key(retained)
+				if seen[k] > 0 {
+					seen[k]--
+					continue
+				}
+				candidate.Parsed.UsageEvents = append(candidate.Parsed.UsageEvents, retained)
+			}
 			candidate.Messages = prior.Messages
+			var err error
+			candidate.Session.TotalOutputTokens, candidate.Session.HasTotalOutputTokens,
+				candidate.Session.PeakContextTokens, candidate.Session.HasPeakContextTokens, err = UsageEventTokenTotalsContext(ctx, candidate.Parsed.UsageEvents, false)
+			if err != nil {
+				return HistoryResult{}, err
+			}
+			if !candidate.Session.HasTotalOutputTokens {
+				candidate.Session.TotalOutputTokens = prior.Session.TotalOutputTokens
+				candidate.Session.HasTotalOutputTokens = prior.Session.HasTotalOutputTokens
+			}
+			if !candidate.Session.HasPeakContextTokens {
+				candidate.Session.PeakContextTokens = prior.Session.PeakContextTokens
+				candidate.Session.HasPeakContextTokens = prior.Session.HasPeakContextTokens
+			}
 			candidate.Session.TranscriptFidelity = prior.Session.TranscriptFidelity
-			if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, candidate.Messages, candidate.Parsed.Session.CountsAuthoritative); err != nil {
+			candidate.Session.StartedAt = prior.Session.StartedAt
+			candidate.Session.EndedAt = prior.Session.EndedAt
+			candidate.Session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
+			if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, candidate.Messages, false); err != nil {
 				return HistoryResult{}, err
 			}
 			result.Candidate = candidate
