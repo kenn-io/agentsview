@@ -44,7 +44,7 @@ func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
 	plan, err = hermesRawPlanForHome(t, home)
 	require.NoError(t, err, "4,096 transcripts without a database is exactly the limit")
 	assert.Len(t, plan.Entries, RawCaptureMaxEntries)
-	assert.Empty(t, plan.SnapshotPaths)
+	assert.Empty(t, plan.SnapshotPath)
 }
 
 func TestHermesRawProfilesIsolateOverLimitAndSymlinkedProfiles(t *testing.T) {

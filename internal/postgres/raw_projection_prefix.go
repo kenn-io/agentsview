@@ -3,11 +3,9 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Keep captured revisions intact while making a proven stale prefix a member
@@ -48,49 +46,6 @@ func reconcileRawPrefixes(ctx context.Context, tx *sql.Tx, group string) error {
 			extends[id][other], err = rawTranscriptPrefix(p, q)
 			if err != nil {
 				return err
-			}
-		}
-	}
-	// The legacy preview and its SQLite successor describe the same source,
-	// but the synthetic preview is not a prefix of the full transcript. Keep
-	// the preview selected until its SQLite successor reaches full fidelity.
-	if len(payloads) > 1 {
-		rows, err := tx.QueryContext(ctx, `SELECT b.captured_session_id,m.source_key,p.device_id,p.configured_root_id FROM raw_session_branches b JOIN raw_source_projections p ON p.source_id=b.source_id JOIN raw_manifests m ON m.manifest_id=b.manifest_id WHERE b.group_id=$1 AND b.active AND p.provider='antigravity-cli'`, group)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		type capture struct{ session, path, device, root string }
-		var captures []capture
-		for rows.Next() {
-			var c capture
-			if err = rows.Scan(&c.session, &c.path, &c.device, &c.root); err != nil {
-				rows.Close()
-				return err
-			}
-			c.path = strings.ReplaceAll(c.path, `\`, "/")
-			captures = append(captures, c)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		for _, older := range captures {
-			if !strings.Contains(older.path, "/conversations/") || !strings.HasSuffix(older.path, ".pb") || extends[older.session] == nil {
-				continue
-			}
-			for _, newer := range captures {
-				if strings.TrimSuffix(older.path, ".pb")+".db" != newer.path || older.device != newer.device || older.root != newer.root || extends[newer.session] == nil || older.session == newer.session {
-					continue
-				}
-				if payloads[newer.session].Session.TranscriptFidelity == parser.TranscriptFidelityFull {
-					extends[older.session][newer.session] = true
-					extends[newer.session][older.session] = false
-				} else {
-					extends[newer.session][older.session] = true
-					extends[older.session][newer.session] = false
-				}
 			}
 		}
 	}

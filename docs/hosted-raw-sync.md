@@ -318,8 +318,9 @@ the backfill or watch pass incomplete, continues with other sources, and keeps
 the generations already uploaded for that source.
 
 Equivalent content from several devices coalesces when it shares a stable
-provider session identity. Piebald's numeric database IDs, Hermes session IDs, and Antigravity CLI conversation IDs
-stay scoped to their physical source, so unrelated chats, profiles, or devices
+provider session identity. Piebald's numeric database IDs, Hermes session IDs,
+and Antigravity CLI conversation IDs stay scoped to their physical source, so
+unrelated chats, profiles, or devices
 do not merge. Without a stable provider identity, sources stay separate even
 when their content matches.
 
@@ -454,8 +455,9 @@ Omit `hosted` to use `default_pg`. Both targets must already be migrated to a
 current schema, and the hosted parse worker must run the same processing version
 as the CLI binary. To compare one laptop at a time, pass
 `--machine <legacy-machine>` and `--device <hosted-device-id>` together, and
-optionally `--provider <agent>`. Unscoped runs treat Piebald, Hermes, and Antigravity CLI sessions
-and host-prefixed legacy IDs (`host~id`) as unmatchable or legacy-only; pass
+optionally `--provider <agent>`. Unscoped runs treat Piebald, Hermes, and
+Antigravity CLI sessions and host-prefixed legacy IDs (`host~id`) as unmatchable
+or legacy-only; pass
 `--machine` and `--device` together to pair them. To verify an adopted schema
 that holds both retained legacy rows and new raw projections in one schema, pass
 the same hosted target name to `--legacy` and as the hosted target.
@@ -1386,6 +1388,18 @@ or upgrade, verify uploads and hosted reads, and enable hosted mode again.
 
 ## Antigravity CLI and T3 Code instances
 
-Raw backfill and watch support standalone Antigravity CLI roots, configured `antigravity_cli_dirs`, and T3 Code provider containers. Each conversation is a separate source, including SQLite conversations and legacy and implicit `.pb` files. A SQLite conversation and its summaries store use online backups that include committed WAL writes. Shared history, cache, and summaries files travel with each conversation; shared-file changes refresh when a periodic audit pass reaches the conversation or on its next write. Large roots take several audit passes.
+Raw backfill and watch support standalone Antigravity CLI roots, configured
+`antigravity_cli_dirs`, and T3 Code provider containers. Each
+`conversations/*.db` or `implicit/*.pb` conversation is a separate source.
+Legacy `conversations/*.pb` files are not uploaded, and capture needs no
+decryption key. SQLite conversations use online backups that include committed
+WAL writes. Each capture carries only that conversation's title, workspace, and parent
+row from the summaries store; an unreadable store omits those fields without
+blocking the upload.
 
-Upgrade the hosted worker before uploading these archives. When `ANTIGRAVITY_KEY` is available, capture includes the locally readable preview without uploading the key.
+Shared `history.jsonl` and `cache/last_conversations.json` refresh on a
+conversation's next write or when an audit pass reaches it. Large roots take
+several audit passes. History stays whole because current CLI history rows don't
+identify their conversation; growth uploads only the appended bytes.
+
+Upgrade the hosted worker before uploading these archives.

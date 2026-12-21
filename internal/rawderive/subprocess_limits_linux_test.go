@@ -37,7 +37,6 @@ func TestSandboxKernelControls(t *testing.T) {
 		t.Skip("kernel isolation unavailable; positive controls require Linux namespace support")
 	}
 	t.Setenv("RAW_SANDBOX_SECRET", "must-not-inherit")
-	t.Setenv("ANTIGRAVITY_KEY", "must-not-inherit")
 	for _, mode := range []string{"denials", "memory", "cpu"} {
 		t.Run(mode, func(t *testing.T) {
 			source := t.TempDir()
@@ -51,7 +50,7 @@ func TestSandboxKernelControls(t *testing.T) {
 			childCtx, stopChild := context.WithCancel(ctx)
 			defer stopChild()
 			cmd := exec.CommandContext(childCtx, os.Args[0], "--sandbox-kernel-test", mode, source, jail, outside)
-			cmd.Env = parserEnvironment()
+			cmd.Env = []string{"GOMAXPROCS=2", "GOMEMLIMIT=" + parserGoMemoryLimit}
 			require.NoError(t, configureParserNamespace(cmd))
 			var checks map[string]bool
 			err := runParserProcess(ctx, stopChild, cmd, nil, parserOutputLimit, parserErrorLimit, func(src io.Reader) error {
@@ -61,7 +60,6 @@ func TestSandboxKernelControls(t *testing.T) {
 			if mode == "denials" {
 				require.NoError(t, err)
 				require.GreaterOrEqual(t, len(checks), 14)
-				assert.True(t, checks["antigravity_key"], "child must not inherit the Antigravity key")
 				for key, value := range checks {
 					assert.True(t, value, key)
 				}

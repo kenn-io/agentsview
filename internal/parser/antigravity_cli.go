@@ -108,13 +108,6 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// Root = two levels up from the source file
 	// (conversations/<id>.db, conversations/<id>.pb, or implicit/<id>.pb).
 	root := filepath.Dir(filepath.Dir(path))
-	var capturedPreview []string
-	if ext == ".pb" {
-		capturedPreview, err = readAntigravityCLIPreviewFile(path)
-		if err != nil {
-			return nil, nil, nil, status, err
-		}
-	}
 	// Tag implicit/ sessions so they don't collide with the
 	// conversations/ entry that may share the same UUID.
 	storageID := id
@@ -218,14 +211,8 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			tRes.rawSteps >= dbResult.rawStepCount
 		brainTranscriptCovers := dbErr == nil &&
 			antigravityBrainTranscriptCoversDB(brainTranscriptSteps, dbResult.steps)
-		dbComplete := dbOK
-		for _, step := range dbResult.steps {
-			if step.malformed && brainTranscriptOK || !step.decoded && (step.kind == antigravityStepKindUserInput || step.kind == antigravityStepKindPlannerResponse) {
-				dbComplete = false
-			}
-		}
 		switch {
-		case dbComplete:
+		case dbOK:
 			messages = mergeAntigravityDBHistoryMessages(
 				dbResult.messages, historyMsgs,
 			)
@@ -237,6 +224,8 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			stepMsgIdx = tRes.plannerMsgIdx
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
+		case brainTranscriptErr != nil:
+			return nil, nil, nil, status, brainTranscriptErr
 		case brainTranscriptOK && brainTranscriptCovers:
 			// Coverage checks SQLite steps only. A prompt that neither
 			// SQLite nor the brain log has written yet is still in
@@ -247,13 +236,6 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			stepMsgIdx = antigravityBrainStepMessageIndices(brainTranscriptSteps)
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
-		case dbOK:
-			messages = mergeAntigravityDBHistoryMessages(dbResult.messages, historyMsgs)
-			stepMsgIdx = antigravityDBStepMessageIndices(dbResult.steps)
-			hasTrajectory = true
-			status.NeedsRetry = true
-		case brainTranscriptErr != nil:
-			return nil, nil, nil, status, brainTranscriptErr
 		case sidecarOK:
 			// Partial sidecar and an undecodable DB: store the best
 			// available transcript but leave the row stale so the next
@@ -347,13 +329,9 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// Last resort for legacy .pb archives: AES decrypt via
 	// ANTIGRAVITY_KEY; the sidecar and history fallbacks above
 	// take precedence.
-	if ext == ".pb" && !hasTrajectory {
-		strs, _ := antigravityCLIPreviewStrings(path)
-		if len(strs) == 0 {
-			strs = capturedPreview
-		}
-		if len(strs) > 0 {
-			messages = append(messages, antigravityCLIPreviewMessage(strs, path))
+	if ext == ".pb" && !hasTrajectory && HasAntigravityKey() {
+		if extra, ok := decryptAntigravityCLITranscript(path); ok {
+			messages = append(messages, extra)
 		}
 	}
 
@@ -1344,7 +1322,6 @@ func collectAntigravityBrainMessages(dir string) []ParsedMessage {
 		}
 		out = append(out, ParsedMessage{
 			Role:          RoleAssistant,
-			SourceUUID:    "brain-artifact:" + name,
 			Content:       content,
 			DialogueText:  antigravityDialogueText(content),
 			ContentLength: len(content),
@@ -1371,60 +1348,33 @@ func readAntigravityArtifactMeta(
 	return ts, summary, artifactType
 }
 
-// antigravityCLIPreviewStrings extracts the existing last-resort legacy preview.
-func antigravityCLIPreviewStrings(path string) ([]string, bool) {
-	if !HasAntigravityKey() {
-		return nil, false
-	}
+// decryptAntigravityCLITranscript attempts to decrypt a .pb file
+// and returns a single assistant ParsedMessage holding the raw
+// strings extracted from the plaintext. Returns ok=false when
+// decryption fails or yields no usable text. Last-resort decode
+// path: sidecar and history fallbacks take precedence; see the
+// header of antigravity_crypto.go for the retention rationale.
+func decryptAntigravityCLITranscript(
+	path string,
+) (ParsedMessage, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, false
+		return ParsedMessage{}, false
 	}
 	plain, err := decryptAntigravity(data)
 	if err != nil || plain == nil {
-		return nil, false
+		return ParsedMessage{}, false
 	}
 	fields, err := agProtoParse(plain)
 	if err != nil || len(fields) == 0 {
-		return nil, false
+		return ParsedMessage{}, false
 	}
 	strs := agProtoCollectStrings(fields, 40)
 	if len(strs) == 0 {
-		return nil, false
+		return ParsedMessage{}, false
 	}
-	return strs, true
-}
-
-// antigravityCLIPreviewVersion is the preview.json format this build writes and reads.
-const antigravityCLIPreviewVersion = 1
-
-type antigravityCLIPreview struct {
-	Version int      `json:"version"`
-	Strings []string `json:"strings"`
-}
-
-// readAntigravityCLIPreviewFile returns the captured preview strings.
-func readAntigravityCLIPreviewFile(path string) ([]string, error) {
-	data, err := os.ReadFile(strings.TrimSuffix(path, ".pb") + ".preview.json")
-	if err != nil {
-		return nil, nil //nolint:nilerr // The optional preview may be unavailable.
-	}
-	var preview antigravityCLIPreview
-	if json.Unmarshal(data, &preview) != nil {
-		return nil, nil //nolint:nilerr // An invalid optional preview is ignored.
-	}
-	if preview.Version != antigravityCLIPreviewVersion {
-		return nil, fmt.Errorf("unsupported Antigravity CLI preview version %d", preview.Version)
-	}
-	return preview.Strings, nil
-}
-
-// AntigravityCLIPreviewHeader identifies the synthetic legacy preview message.
-const AntigravityCLIPreviewHeader = "[Antigravity CLI: decrypted transcript preview]\n"
-
-func antigravityCLIPreviewMessage(strs []string, path string) ParsedMessage {
 	body := strings.Join(strs, "\n\n---\n\n")
-	header := AntigravityCLIPreviewHeader +
+	header := "[Antigravity CLI: decrypted transcript preview]\n" +
 		"(field schema unknown; strings extracted by wire walker)\n\n"
 	content := header + body
 	info, statErr := os.Stat(path)
@@ -1440,7 +1390,7 @@ func antigravityCLIPreviewMessage(strs []string, path string) ParsedMessage {
 		Content:       content,
 		ContentLength: len(content),
 		Timestamp:     ts,
-	}
+	}, true
 }
 
 // AntigravityCLIFileInfo returns a fake os.FileInfo whose size and
@@ -1491,7 +1441,6 @@ func antigravityCLICompanionPaths(path string) []string {
 	companions := []string{
 		historyPath,
 		strings.TrimSuffix(path, ".pb") + ".trajectory.json",
-		strings.TrimSuffix(path, ".pb") + ".preview.json",
 		antigravityBrainTranscriptPath(root, id),
 	}
 	return append(companions, antigravityBrainCompanions(
@@ -2486,9 +2435,6 @@ func extractAgyGeneratorUsage(
 			CacheReadInputTokens: cacheRead,
 			OccurredAt:           occurredAt,
 		})
-		if step, ok := maxAntigravityStepIndex(gen.StepIndices); ok {
-			events[len(events)-1].DedupKey = fmt.Sprintf("antigravity-generation:%d", step)
-		}
 		stepCandidates = append(stepCandidates, gen.StepIndices)
 	}
 	return events, stepCandidates

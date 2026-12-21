@@ -27,9 +27,6 @@ var ErrInvalidRawCapturePlan = errors.New("invalid raw capture plan")
 // ErrRawCaptureDeferred leaves a shared-file change to the periodic audit.
 var ErrRawCaptureDeferred = errors.New("raw capture deferred to audit")
 
-// ErrRawCaptureSourceChanged asks capture to retry a source changed during derivation.
-var ErrRawCaptureSourceChanged = errors.New("raw capture source changed")
-
 // RawCaptureDeriver writes capture-time inputs beneath the supplied directory.
 type RawCaptureDeriver interface {
 	DeriveRawCaptureEntries(context.Context, RawCapturePlan, string) ([]RawCaptureEntry, error)
@@ -109,8 +106,9 @@ type RawCapturePlan struct {
 	// provider reads as inputs for this source, such as a second Codex
 	// home's session_index.jsonl. Entries may live under any of them.
 	SidecarRoots []string
-	// SnapshotPaths names SQLite archive entries requiring online backup.
-	SnapshotPaths []string
+	// SnapshotPath names the SQLite archive entry requiring online backup.
+	// Empty means the archive currently contains files only.
+	SnapshotPath string
 }
 
 // RawCaptureDiscovery reports physical sources and whether every configured
@@ -463,11 +461,11 @@ func validateRawCapturePlan(
 	if capabilities.Shape == RawCaptureShapeSQLite && len(entries) != 1 {
 		return RawCapturePlan{}, invalidRawCapturePlan("SQLite source must have exactly one entry")
 	}
-	for _, snapshotPath := range plan.SnapshotPaths {
+	if plan.SnapshotPath != "" {
 		if capabilities.Shape != RawCaptureShapeSQLiteArchive {
 			return RawCapturePlan{}, invalidRawCapturePlan("snapshot path requires a SQLite archive")
 		}
-		if _, ok := seen[snapshotPath]; !ok {
+		if _, ok := seen[plan.SnapshotPath]; !ok {
 			return RawCapturePlan{}, invalidRawCapturePlan("snapshot path does not name an archive entry")
 		}
 	}
@@ -480,7 +478,7 @@ func validateRawCapturePlan(
 		SourceKey:      plan.SourceKey,
 		Entries:        entries,
 		SidecarRoots:   sidecarRoots,
-		SnapshotPaths:  append([]string(nil), plan.SnapshotPaths...),
+		SnapshotPath:   plan.SnapshotPath,
 	}, nil
 }
 

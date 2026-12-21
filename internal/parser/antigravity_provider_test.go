@@ -1672,8 +1672,7 @@ func TestAntigravityCLIBrainTranscriptSourceSelection(t *testing.T) {
 				setupDB:    decodedStepsAroundUndecodableTool,
 				transcript: userLine + replyLine(2),
 			},
-			wantNeedsRetry: true,
-			wantContents:   []string{"user prompt text goes here", "assistant reply content body"},
+			wantContents: []string{"user prompt text goes here", "assistant reply content body"},
 		},
 		{
 			name: "empty brain line covers an undecodable middle step",

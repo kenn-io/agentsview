@@ -4,7 +4,6 @@ import (
 	"encoding/json/jsontext"
 	"math"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -1005,16 +1004,12 @@ func TestRawParityReportPassesRejectsVacuousAndOneSided(t *testing.T) {
 
 func TestRawProjectionIdentitySeparatesAntigravityCLIInstances(t *testing.T) {
 	session := db.Session{ID: "antigravity-cli:conv-1", Agent: string(parser.AgentAntigravityCLI), SourceSessionID: "conv-1"}
-	first := rawsync.CanonicalManifest{Manifest: rawsync.Manifest{Provider: parser.AgentAntigravityCLI, ConfiguredRootID: "root-a", SourceKey: "/t3/aaaa/antigravity-acp/conversations/conv-1.pb"}}
+	first := rawsync.CanonicalManifest{Manifest: rawsync.Manifest{Provider: parser.AgentAntigravityCLI, ConfiguredRootID: "root-a", SourceKey: "/t3/aaaa/antigravity-acp/conversations/conv-1.db"}}
 	second := first
-	second.Manifest.SourceKey = "/t3/bbbb/antigravity-acp/conversations/conv-1.pb"
+	second.Manifest.SourceKey = "/t3/bbbb/antigravity-acp/conversations/conv-1.db"
 	firstGroup, _ := rawGroupID(first, session)
 	secondGroup, _ := rawGroupID(second, session)
 	assert.NotEqual(t, firstGroup, secondGroup)
 	assert.NotEqual(t, rawBaseAlias(first, session), rawBaseAlias(second, session))
-	upgraded := first
-	upgraded.Manifest.SourceKey = strings.TrimSuffix(first.Manifest.SourceKey, ".pb") + ".db"
-	upgradedGroup, _ := rawGroupID(upgraded, session)
-	assert.Equal(t, firstGroup, upgradedGroup)
-	assert.Equal(t, rawBaseAlias(first, session), rawBaseAlias(upgraded, session))
+
 }

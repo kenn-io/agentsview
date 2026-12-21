@@ -3,15 +3,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -399,23 +403,77 @@ func TestRawSyncBackfillCommandReportsSpoolCapacity(t *testing.T) {
 }
 
 func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
-	t.Setenv("ANTIGRAVITY_KEY", "")
 	dataDir := t.TempDir()
 	root := t.TempDir()
-	primary := filepath.Join(root, "implicit", "11111111-2222-3333-4444-555555555551.pb")
+	primary := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
-	require.NoError(t, os.WriteFile(primary, nil, 0o600))
-	require.NoError(t, os.Truncate(primary, (1<<30)+1))
+	conn, err := sql.Open("sqlite3", primary)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB); INSERT INTO steps VALUES (0, 1, X'00')`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	var mu sync.Mutex
+	var committed rawsync.Manifest
+	var object rawsync.ObjectRef
+	var uploaded []byte
+	server := newRawSyncStatusTestServerWithHandler(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/api/v1/raw-sync/tokens":
+			writeRawSyncToken(w, r, 1)
+		case "/api/v1/raw-sync/objects/missing":
+			var request struct {
+				Objects []rawsync.ObjectRef `json:"objects"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+				http.Error(w, "bad request", 400)
+				return
+			}
+			writeRawSyncJSON(w, map[string]any{"missing": request.Objects})
+		case "/api/v1/raw-sync/uploads":
+			var request struct {
+				Object rawsync.ObjectRef `json:"object"`
+			}
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+				http.Error(w, "bad request", 400)
+				return
+			}
+			object = request.Object
+			writeRawSyncJSON(w, map[string]any{"upload_id": "upload-a", "object": object, "offset": 0, "complete": false})
+		case "/api/v1/raw-sync/uploads/upload-a":
+			var err error
+			uploaded, err = io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			w.Header().Set("Upload-Offset", strconv.Itoa(len(uploaded)))
+			w.Header().Set("Upload-Complete", "true")
+			writeRawSyncJSON(w, map[string]any{"upload_id": "upload-a", "object": object, "offset": len(uploaded), "complete": true})
+		case "/api/v1/raw-sync/manifests":
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&committed))
+			writeRawSyncJSON(w, map[string]any{"manifest_id": strings.Repeat("a", 64), "receipt": strings.Repeat("b", 64), "generation": 1, "created": true})
+		default:
+			http.NotFound(w, r)
+		}
+	})
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(fmt.Sprintf("antigravity_cli_dirs = [%q]\n", root)), 0o600))
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "http://127.0.0.1:1")
+	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", server.URL)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "device-a")
 	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
-
 	output, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "antigravity-a", "--provider", "antigravity-cli", "--format", "json", "--allow-insecure-http")
-	require.Error(t, err)
+	require.NoError(t, err, output)
 	progress := decodeRawSyncBackfillProgress(t, output)
-	assert.Equal(t, int64(1), progress.Failures["capacity"])
+	assert.True(t, progress.Complete)
+	assert.Equal(t, int64(1), progress.Acknowledged)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, parser.AgentAntigravityCLI, committed.Provider)
+	assert.Equal(t, primary, committed.SourceKey)
+	require.Len(t, committed.Entries, 1)
+	assert.Equal(t, "conversations/11111111-2222-3333-4444-555555555551.db", committed.Entries[0].Path)
+	assert.Equal(t, object.Length, int64(len(uploaded)))
+	digest := sha256.Sum256(uploaded)
+	assert.Equal(t, object.SHA256, fmt.Sprintf("%x", digest))
 }
 
 func TestRawSyncBackfillCommandReportsUnreadableSelectedRoot(t *testing.T) {

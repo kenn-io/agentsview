@@ -140,7 +140,7 @@ func TestCapturerPersistsStableGenerationWithoutParsing(t *testing.T) {
 func TestCapturerAntigravityHistoryGrowth(t *testing.T) {
 	store, _ := openCapturerTestStore(t, 4<<20)
 	root := t.TempDir()
-	primary := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.pb")
+	primary := filepath.Join(root, "implicit", "11111111-2222-3333-4444-555555555551.pb")
 	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
 	require.NoError(t, os.WriteFile(primary, []byte("legacy"), 0o600))
 	history := filepath.Join(root, "history.jsonl")

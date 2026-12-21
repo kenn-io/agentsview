@@ -80,7 +80,8 @@ func TestSnapshotSQLitePlanAddsBackupDeadline(t *testing.T) {
 			SourceKey: "source.db",
 			Entries:   []parser.RawCaptureEntry{{Path: "source.db"}},
 		},
-		[]sqliteSnapshotTarget{{path: "source.db", source: &sqliteSnapshotSource{}, bytes: 4096}},
+		nil,
+		4096,
 	)
 
 	require.ErrorIs(t, err, backupErr)

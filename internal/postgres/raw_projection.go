@@ -185,12 +185,6 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 		if exists {
 			history = &ingest.PriorSession{
 				Session: old.Session,
-				LoadUsageEvents: func(ctx context.Context) ([]db.UsageEvent, error) {
-					if err := loadOld(ctx); err != nil {
-						return nil, err
-					}
-					return old.UsageEvents, nil
-				},
 				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
 					if err := loadOld(ctx); err != nil {
 						return nil, err

@@ -368,11 +368,6 @@ func (p *ProviderParser) parseRawSnapshotSessions(
 		aggregate.ExcludedSessionIDs = append(aggregate.ExcludedSessionIDs, outcome.ExcludedSessionIDs...)
 		aggregate.SourceErrors = append(aggregate.SourceErrors, outcome.SourceErrors...)
 		aggregate.ResultSetComplete = aggregate.ResultSetComplete && outcome.ResultSetComplete
-		// An unreadable implicit Antigravity session is an empty placeholder
-		// locally, but a hosted snapshot must retain its prior membership.
-		if provider.Definition().Type == parser.AgentAntigravityCLI && len(outcome.EmptyPlaceholderSessionIDs) > 0 {
-			aggregate.ForceReplace = false
-		}
 	}
 	rewriteParseOutcome(&aggregate, paths, materialized.Root())
 	return ParsedManifest{Outcome: aggregate, ReplaceSessionContent: true}, nil
@@ -411,6 +406,16 @@ func matchProviderSource(
 	materialized *Materialization,
 	localArchive bool,
 ) (parser.SourceRef, []parser.SourceRef, error) {
+	// Reconstruct derived membership from the captured inputs before comparing plans.
+	var derivedDir string
+	if _, ok := provider.(parser.RawCaptureDeriver); ok {
+		var err error
+		derivedDir, err = os.MkdirTemp("", "rawderive-inputs-")
+		if err != nil {
+			return parser.SourceRef{}, nil, err
+		}
+		defer os.RemoveAll(derivedDir)
+	}
 	wantPaths := make([]string, 0, len(manifest.Manifest.Entries))
 	// The manifest's primary entry is the relative entry its source key ends
 	// with. Sibling lineage plans can share the same entries, so select the
@@ -446,6 +451,28 @@ func matchProviderSource(
 			return parser.SourceRef{}, nil, redactMaterializedError(
 				"resolving provider raw-capture plan", err, materialized.Root(),
 			)
+		}
+		if supported && derivedDir != "" {
+			// Each candidate gets a fresh directory for its deterministic SQLite row.
+			dir, err := os.MkdirTemp(derivedDir, "source-")
+			if err != nil {
+				return parser.SourceRef{}, nil, err
+			}
+			var derived []parser.RawCaptureEntry
+			plan, derived, err = parser.ResolveDerivedRawCaptureEntries(ctx, provider, source, plan, dir)
+			if err != nil {
+				return parser.SourceRef{}, nil, err
+			}
+			for _, entry := range derived {
+				for i := range plan.Entries {
+					if plan.Entries[i].Path == entry.Path {
+						plan.Entries[i].LocalPath, err = materialized.EntryPath(entry.Path)
+						if err != nil {
+							return parser.SourceRef{}, nil, err
+						}
+					}
+				}
+			}
 		}
 		if !supported || len(plan.Entries) != len(wantPaths) {
 			continue

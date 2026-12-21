@@ -63,9 +63,9 @@ func writeRawLinks(ctx context.Context, tx *sql.Tx, branch string, p ingest.Prep
 // equal proofs coalesce, while independently proven plural parents survive.
 var rawLinkProviderScopeSQL = `(owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
  OR (owner_source.provider='antigravity-cli'
-   AND replace(owner_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.](pb|db)|implicit/[^/]+[.]pb)$'
-   AND replace(target_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.](pb|db)|implicit/[^/]+[.]pb)$'
-   AND regexp_replace(replace(owner_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '') = regexp_replace(replace(target_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '')))`
+   AND replace(owner_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.]db|implicit/[^/]+[.]pb)$'
+   AND replace(target_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.]db|implicit/[^/]+[.]pb)$'
+   AND regexp_replace(replace(owner_manifest.source_key, chr(92), '/'), '/(conversations/[^/]+[.]db|implicit/[^/]+[.]pb)$', '') = regexp_replace(replace(target_manifest.source_key, chr(92), '/'), '/(conversations/[^/]+[.]db|implicit/[^/]+[.]pb)$', '')))`
 
 var hostedLinkFromSQL = ` FROM raw_session_links e
  JOIN raw_session_branches owner ON owner.branch_id=e.branch_id AND owner.active

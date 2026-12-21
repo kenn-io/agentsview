@@ -148,9 +148,6 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			}
 		}()
 		plan, derivedEntries, err = parser.ResolveDerivedRawCaptureEntries(ctx, provider, source, plan, dir)
-		if errors.Is(err, parser.ErrRawCaptureSourceChanged) {
-			return Result{}, ErrSourceChanged
-		}
 		if err != nil {
 			return Result{}, err
 		}
@@ -200,29 +197,29 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		}
 		finishPublication()
 	}()
-	var snapshotPaths []string
+	snapshotPath := ""
 	verifyOriginal := func() error { return nil }
-	snapshotSourceModTimeNS := map[string]int64{}
+	var snapshotSourceModTimeNS int64
 	observationRecorded := false
 	var removeSnapshot func() error
 	switch {
 	case capabilities.Shape == parser.RawCaptureShapeFiles &&
 		capabilities.Snapshot == parser.RawCaptureSnapshotNone:
-	case capabilities.Shape == parser.RawCaptureShapeSQLiteArchive && len(plan.SnapshotPaths) == 0:
+	case capabilities.Shape == parser.RawCaptureShapeSQLiteArchive && plan.SnapshotPath == "":
 	case (capabilities.Shape == parser.RawCaptureShapeSQLite || capabilities.Shape == parser.RawCaptureShapeSQLiteArchive) &&
 		capabilities.Snapshot == parser.RawCaptureSnapshotOnlineBackup:
-		snapshotPaths = plan.SnapshotPaths
-		if len(snapshotPaths) == 0 {
-			snapshotPaths = []string{plan.Entries[0].Path}
+		snapshotPath = plan.SnapshotPath
+		if snapshotPath == "" {
+			snapshotPath = plan.Entries[0].Path
 		}
-		sourcePaths := make(map[string]string, len(snapshotPaths))
+		var sourcePath string
 		for _, entry := range plan.Entries {
-			sourcePaths[entry.Path] = entry.LocalPath
+			if entry.Path == snapshotPath {
+				sourcePath = entry.LocalPath
+			}
 		}
 		if c.capturePhase != nil {
-			for _, snapshotPath := range snapshotPaths {
-				c.capturePhase(capturePhaseBeforeRead, sourcePaths[snapshotPath])
-			}
+			c.capturePhase(capturePhaseBeforeRead, sourcePath)
 		}
 		sourceScope, scopeErr := openCapturePlanScope(plan)
 		if scopeErr != nil {
@@ -238,50 +235,37 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		if observeErr != nil {
 			return Result{}, observeErr
 		}
-		databaseEntries := make(map[string]observedCaptureEntry, len(snapshotPaths))
+		var databaseEntry observedCaptureEntry
 		for _, entry := range sourceObserved {
-			databaseEntries[entry.planned.Path] = entry
+			if entry.planned.Path == snapshotPath {
+				databaseEntry = entry
+			}
 		}
-		targets := make([]sqliteSnapshotTarget, 0, len(snapshotPaths))
-		var snapshotBytes, databaseBytes int64
-		// Pin every database before sizing or backing up any of them, so a
-		// replacement of a later one is caught before work starts.
-		for _, snapshotPath := range snapshotPaths {
-			databaseEntry := databaseEntries[snapshotPath]
-			if databaseEntry.info == nil {
-				return Result{}, ErrSourceChanged
+		if databaseEntry.info == nil {
+			return Result{}, ErrSourceChanged
+		}
+		snapshotSourceModTimeNS = databaseEntry.info.ModTime().UnixNano()
+		sqliteSource, openErr := openSQLiteSnapshotSource(
+			ctx, sourcePath, databaseEntry.info,
+		)
+		if openErr != nil {
+			return Result{}, openErr
+		}
+		defer func() {
+			resultErr = errors.Join(resultErr, sqliteSource.Close())
+			if resultErr != nil {
+				result = Result{}
 			}
-			snapshotSourceModTimeNS[snapshotPath] = databaseEntry.info.ModTime().UnixNano()
-			sqliteSource, openErr := openSQLiteSnapshotSource(
-				ctx, sourcePaths[snapshotPath], databaseEntry.info,
-			)
-			if openErr != nil {
-				return Result{}, openErr
-			}
-			defer func() {
-				resultErr = errors.Join(resultErr, sqliteSource.Close())
-				if resultErr != nil {
-					result = Result{}
-				}
-			}()
-			bytes, sizeErr := sqliteOnlineBackupSize(ctx, sqliteSource.connection)
-			if sizeErr != nil {
-				return Result{}, sizeErr
-			}
-			if bytes > math.MaxInt64-snapshotBytes {
-				return Result{}, rawcheckpoint.ErrOutboxFull
-			}
-			snapshotBytes += bytes
-			databaseBytes += databaseEntry.info.Size()
-			targets = append(targets, sqliteSnapshotTarget{
-				path: snapshotPath, source: sqliteSource, bytes: bytes,
-			})
+		}()
+		snapshotBytes, sizeErr := sqliteOnlineBackupSize(ctx, sqliteSource.connection)
+		if sizeErr != nil {
+			return Result{}, sizeErr
 		}
 		if err := c.store.RecordSourceObservation(ctx, identity); err != nil {
 			return Result{}, err
 		}
 		observationRecorded = true
-		companionBytes := originalBytes - databaseBytes
+		companionBytes := originalBytes - databaseEntry.info.Size()
 		reservationBytes := sqliteArchiveReservationBytes(snapshotBytes, companionBytes, len(sourceObserved))
 		reservation, err = c.store.ReserveSourceCapture(ctx, identity, reservationBytes)
 		if errors.Is(err, rawcheckpoint.ErrOutboxFull) {
@@ -290,7 +274,9 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		if err != nil {
 			return Result{}, err
 		}
-		plan, removeSnapshot, err = c.snapshotSQLitePlan(ctx, plan, targets)
+		plan, removeSnapshot, err = c.snapshotSQLitePlan(
+			ctx, plan, sqliteSource.connection, snapshotBytes,
+		)
 		if errors.Is(err, rawcheckpoint.ErrOutboxFull) {
 			return Result{Status: StatusDegraded, Source: identity}, nil
 		}
@@ -307,22 +293,18 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 				result = Result{}
 			}
 		}()
-		for _, target := range targets {
-			if err := target.source.verifyCurrent(); err != nil {
-				return Result{}, err
-			}
+		if err := sqliteSource.verifyCurrent(); err != nil {
+			return Result{}, err
 		}
 		verifyOriginal = func() error {
 			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, sourceScope, derivedRootCount); err != nil {
 				return err
 			}
-			for _, target := range targets {
-				if err := target.source.verifyCurrent(); err != nil {
-					return err
-				}
+			if err := sqliteSource.verifyCurrent(); err != nil {
+				return err
 			}
 			for _, entry := range sourceObserved {
-				if slices.Contains(snapshotPaths, entry.planned.Path) {
+				if entry.planned.Path == snapshotPath {
 					continue
 				}
 				current, err := entry.root.Lstat(entry.relative)
@@ -364,8 +346,8 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 				observed[i].checkpointIdentity = "derived:" + entry.Path
 			}
 		}
-		if slices.Contains(snapshotPaths, observed[i].planned.Path) {
-			observed[i].checkpointIdentity = "sqlite-online-backup:" + observed[i].planned.Path
+		if observed[i].planned.Path == snapshotPath {
+			observed[i].checkpointIdentity = "sqlite-online-backup:" + snapshotPath
 		}
 	}
 	provisional := c.provisionalAssessment(observed, sourceBytes, base, hasBase)
@@ -389,7 +371,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 	if assessment.unchanged && !base.PermanentlyRejected {
 		// A file-only SQLite archive checks its membership once, after its
 		// files are verified below.
-		if len(snapshotPaths) == 0 && capabilities.Shape != parser.RawCaptureShapeSQLiteArchive {
+		if snapshotPath == "" && capabilities.Shape != parser.RawCaptureShapeSQLiteArchive {
 			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope, derivedRootCount); err != nil {
 				return Result{}, err
 			}
@@ -404,7 +386,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 				return Result{}, err
 			}
 		}
-		if capabilities.Shape == parser.RawCaptureShapeSQLiteArchive && len(snapshotPaths) == 0 {
+		if capabilities.Shape == parser.RawCaptureShapeSQLiteArchive && snapshotPath == "" {
 			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope, derivedRootCount); err != nil {
 				return Result{}, err
 			}
@@ -490,8 +472,8 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		capturedIdentity := entry.FileIdentity
 		capturedModTimeNS := entry.ModTimeNS
 		entry.FileIdentity = observed[i].checkpointIdentity
-		if modTimeNS, ok := snapshotSourceModTimeNS[planned.Path]; ok {
-			entry.ModTimeNS = modTimeNS
+		if planned.Path == snapshotPath {
+			entry.ModTimeNS = snapshotSourceModTimeNS
 		}
 		entries = append(entries, entry)
 		capturedFiles = append(capturedFiles, capturedFileState{
@@ -506,7 +488,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{}, err
 		}
 	}
-	if len(snapshotPaths) == 0 {
+	if snapshotPath == "" {
 		if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope, derivedRootCount); err != nil {
 			return Result{}, err
 		}
@@ -905,7 +887,7 @@ func cloneCapturedEntry(entry rawcheckpoint.CapturedEntry) rawcheckpoint.Capture
 
 func sameCapturePlan(a, b parser.RawCapturePlan) bool {
 	if a.ConfiguredRoot != b.ConfiguredRoot || a.CaptureRoot != b.CaptureRoot ||
-		a.SourceKey != b.SourceKey || !slices.Equal(a.SnapshotPaths, b.SnapshotPaths) || len(a.Entries) != len(b.Entries) ||
+		a.SourceKey != b.SourceKey || a.SnapshotPath != b.SnapshotPath || len(a.Entries) != len(b.Entries) ||
 		!slices.Equal(a.SidecarRoots, b.SidecarRoots) {
 		return false
 	}

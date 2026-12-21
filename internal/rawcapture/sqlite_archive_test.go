@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,7 +27,7 @@ func sqliteArchiveFixture(t *testing.T) (*captureTestProvider, parser.SourceRef,
 	require.NoError(t, err)
 	companion := filepath.Join(root, "session.jsonl")
 	require.NoError(t, os.WriteFile(companion, []byte("companion\n"), 0o600))
-	provider := &captureTestProvider{Def: parser.AgentDef{Type: parser.AgentHermes}, Caps: parser.Capabilities{RawCapture: parser.RawCaptureCapabilities{Support: parser.CapabilitySupported, Shape: parser.RawCaptureShapeSQLiteArchive, Snapshot: parser.RawCaptureSnapshotOnlineBackup}}, plan: parser.RawCapturePlan{ConfiguredRoot: root, CaptureRoot: root, SourceKey: dbPath, SnapshotPaths: []string{"state.db"}, Entries: []parser.RawCaptureEntry{{Path: "session.jsonl", LocalPath: companion}, {Path: "state.db", LocalPath: dbPath}}}}
+	provider := &captureTestProvider{Def: parser.AgentDef{Type: parser.AgentHermes}, Caps: parser.Capabilities{RawCapture: parser.RawCaptureCapabilities{Support: parser.CapabilitySupported, Shape: parser.RawCaptureShapeSQLiteArchive, Snapshot: parser.RawCaptureSnapshotOnlineBackup}}, plan: parser.RawCapturePlan{ConfiguredRoot: root, CaptureRoot: root, SourceKey: dbPath, SnapshotPath: "state.db", Entries: []parser.RawCaptureEntry{{Path: "session.jsonl", LocalPath: companion}, {Path: "state.db", LocalPath: dbPath}}}}
 	return provider, parser.SourceRef{Provider: parser.AgentHermes, Key: dbPath}, writer
 }
 
@@ -196,93 +195,4 @@ func TestCapturerSQLiteArchiveReleasesObservedFileDescriptors(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Len(t, base.Entries, transcriptCount+1)
-}
-
-func twoDatabaseArchiveFixture(t *testing.T) (*captureTestProvider, parser.SourceRef, string) {
-	t.Helper()
-	provider, source, _ := sqliteArchiveFixture(t)
-	root := provider.plan.CaptureRoot
-	second := filepath.Join(root, "summaries.db")
-	writer, err := sql.Open(sqliteSnapshotDriverName, second)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, writer.Close()) })
-	_, err = writer.ExecContext(t.Context(), `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE summaries(value TEXT); INSERT INTO summaries VALUES('second WAL');`)
-	require.NoError(t, err)
-	provider.plan.SnapshotPaths = []string{"state.db", "summaries.db"}
-	provider.plan.Entries = append(provider.plan.Entries, parser.RawCaptureEntry{Path: "summaries.db", LocalPath: second})
-	return provider, source, second
-}
-
-func TestCapturerSQLiteArchiveBacksUpEverySnapshotPath(t *testing.T) {
-	provider, source, _ := twoDatabaseArchiveFixture(t)
-	store, _ := openCapturerTestStore(t, 1<<20)
-	capturer := New(store)
-	first, err := capturer.Capture(t.Context(), provider, source)
-	require.NoError(t, err)
-	require.Equal(t, StatusCaptured, first.Status)
-	base, ok, err := store.CaptureBase(t.Context(), first.Source)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Len(t, base.Entries, 3)
-	for i, want := range map[string]string{"state.db": "from WAL", "summaries.db": "second WAL"} {
-		entry := -1
-		for j, planned := range provider.plan.Entries {
-			if planned.Path == i {
-				entry = j
-			}
-		}
-		require.GreaterOrEqual(t, entry, 0)
-		assert.Equal(t, "sqlite-online-backup:"+i, base.Entries[entry].FileIdentity)
-		backup, err := sql.Open(sqliteSnapshotDriverName, sqliteSnapshotDSN(store.ObjectPath(base.Entries[entry].Objects[0]), true))
-		require.NoError(t, err)
-		table := "items"
-		if i == "summaries.db" {
-			table = "summaries"
-		}
-		var value string
-		require.NoError(t, backup.QueryRowContext(t.Context(), `SELECT value FROM `+table).Scan(&value))
-		assert.Equal(t, want, value)
-		require.NoError(t, backup.Close())
-	}
-	second, err := capturer.Capture(t.Context(), provider, source)
-	require.NoError(t, err)
-	assert.Equal(t, StatusUnchanged, second.Status)
-}
-
-func TestCapturerSQLiteArchiveRejectsSecondDatabaseReplacement(t *testing.T) {
-	for _, rename := range []bool{false, true} {
-		t.Run(map[bool]string{false: "replace", true: "rename"}[rename], func(t *testing.T) {
-			provider, source, second := twoDatabaseArchiveFixture(t)
-			store, _ := openCapturerTestStore(t, 1<<20)
-			capturer := New(store)
-			backup := capturer.sqliteBackup
-			calls := 0
-			capturer.sqliteBackup = func(ctx context.Context, conn *sql.Conn, destination string, maxBytes int64) error {
-				calls++
-				if calls == 1 {
-					var err error
-					if rename {
-						err = os.Rename(second, second+".moved")
-					} else {
-						err = os.Remove(second)
-					}
-					if runtime.GOOS == "windows" {
-						require.Error(t, err)
-					} else {
-						require.NoError(t, err)
-					}
-					if !rename && err == nil {
-						require.NoError(t, os.WriteFile(second, []byte("replacement"), 0o600))
-					}
-				}
-				return backup(ctx, conn, destination, maxBytes)
-			}
-			_, err := capturer.Capture(t.Context(), provider, source)
-			if runtime.GOOS == "windows" {
-				require.NoError(t, err)
-			} else {
-				require.ErrorIs(t, err, ErrSourceChanged)
-			}
-		})
-	}
 }

@@ -6157,10 +6157,6 @@ schemas keep their existing ordering behavior.
   input, output (including thinking), cache-read, and model data. There is no
   separate reliable reasoning counter or reported USD cost; Agentsview
   catalog-prices tokens. Decode failures are surfaced explicitly.
-  SQLite generation metadata and trajectory sidecars identify the same generation
-  through its step indices. Persist the maximum step index as its usage dedup key
-  across both sources, since chat-start and planner timestamps can differ. Identify
-  brain artifacts by filename so updated contents replace the saved artifact.
 
 - **Step schema (checked 2026-12-01):** `steps.step_payload` is a
   `gemini_coder.Step` (`third_party/gemini_coder/proto/trajectory.proto`). Its
@@ -6311,7 +6307,13 @@ schemas keep their existing ordering behavior.
 
 ## Antigravity CLI (`antigravity-cli`)
 
-- **Hosted raw capture:** Capture SQLite, legacy `.pb`, and implicit `.pb` sessions with their parser companions, using online backups for the conversation and summaries databases. Discover standalone roots and T3 Code instances through the existing source set. Shared metadata changes refresh when an audit pass reaches the conversation or on its next write. Capture includes the locally readable preview when `ANTIGRAVITY_KEY` is available, without uploading the key.
+- **Hosted raw capture:** Capture `conversations/*.db` and `implicit/*.pb`
+  with their parser companions, without a decryption key. Legacy
+  `conversations/*.pb` files are not uploaded. Use an online backup for each
+  conversation database and derive only its title, workspace, and parent summaries row.
+  Discover standalone roots and T3 Code instances through the existing source
+  set. Shared `history.jsonl` and `cache/last_conversations.json` refresh on a
+  conversation's next write or an audit pass. Upgrade the hosted worker first.
 
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.

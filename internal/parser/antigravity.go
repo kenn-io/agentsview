@@ -414,7 +414,7 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 		}
 		stepPositions[idx] = len(steps)
 		steps = append(steps, antigravityLoadedStep{
-			idx: idx, kind: kind, msg: msg, decoded: decoded, malformed: !parsed,
+			idx: idx, kind: kind, msg: msg, decoded: decoded,
 			ranCall: ranCall, createdAt: createdAt,
 		})
 		result.rawStepCount++
@@ -425,7 +425,6 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 	restoreAntigravityClearedToolCalls(steps)
 
 	for _, generation := range generations {
-		usageStart := len(result.usageEvents)
 		position, found := generationPlannerStep(
 			generation, steps, stepPositions,
 		)
@@ -447,9 +446,6 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 			genMsg := result.appendGenMetadataUsage(
 				stepIdx, generation.data, ParsedMessage{}, false, executorModel,
 			)
-			if known && len(result.usageEvents) > usageStart {
-				result.usageEvents[len(result.usageEvents)-1].DedupKey = fmt.Sprintf("antigravity-generation:%d", maxStepIdx)
-			}
 			if stepIdx >= 0 {
 				result.metadataSteps = append(result.metadataSteps,
 					antigravityLoadedStep{idx: stepIdx, msg: genMsg})
@@ -460,9 +456,6 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 		step.msg = result.appendGenMetadataUsage(
 			step.idx, generation.data, step.msg, step.decoded, executorModel,
 		)
-		if known && len(result.usageEvents) > usageStart {
-			result.usageEvents[len(result.usageEvents)-1].DedupKey = fmt.Sprintf("antigravity-generation:%d", maxStepIdx)
-		}
 	}
 	result.steps = steps
 	result.messages = decodedAntigravityMessages(steps)
@@ -481,11 +474,10 @@ func decodedAntigravityMessages(steps []antigravityLoadedStep) []ParsedMessage {
 }
 
 type antigravityLoadedStep struct {
-	idx       int
-	kind      antigravityStepKind
-	msg       ParsedMessage
-	decoded   bool
-	malformed bool
+	idx     int
+	kind    antigravityStepKind
+	msg     ParsedMessage
+	decoded bool
 	// ranCall is the call a tool step ran, from its metadata.tool_call.
 	ranCall   ParsedToolCall
 	createdAt time.Time

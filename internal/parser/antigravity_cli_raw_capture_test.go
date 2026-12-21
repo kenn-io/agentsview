@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,9 +36,11 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 		plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, source)
 		require.NoError(t, err)
 		require.True(t, supported)
-		assert.Contains(t, plan.SnapshotPaths, AntigravitySummariesDBName)
+		for _, entry := range plan.Entries {
+			assert.NotEqual(t, AntigravitySummariesDBName, entry.Path)
+		}
 		if source.Key == primary {
-			assert.Contains(t, plan.SnapshotPaths, "conversations/"+id+".db")
+			assert.Equal(t, "conversations/"+id+".db", plan.SnapshotPath)
 		}
 	}
 	for _, event := range []string{primary, primary + "-wal", filepath.Join(root, "annotations", id+".pbtxt"), filepath.Join(root, "brain", id, "notes.md")} {
@@ -120,31 +123,35 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 	assert.Positive(t, progress)
 }
 
-func TestAntigravityCLIRawCaptureIncludesLegacyConversation(t *testing.T) {
+func TestAntigravityCLIRawCaptureExcludesLegacy(t *testing.T) {
 	root := t.TempDir()
-	id := "11111111-2222-3333-4444-555555555551"
-	path := filepath.Join(root, "conversations", id+".pb")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte("legacy"), 0o600))
-	sidecar := filepath.Join(root, "conversations", id+".trajectory.json")
-	require.NoError(t, os.WriteFile(sidecar, []byte("{}"), 0o600))
+	const id = "11111111-2222-3333-4444-555555555551"
+	legacy := filepath.Join(root, "conversations", id+".pb")
+	implicit := filepath.Join(root, "implicit", id+".pb")
+	for _, path := range []string{legacy, implicit} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("synthetic"), 0o600))
+	}
 	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	raw, err := DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
 	require.Len(t, raw.Sources, 1)
-	routed, err := provider.(RawCaptureSourceProvider).RawCaptureSourcesForChangedPath(t.Context(), ChangedPathRequest{Path: path})
-	require.NoError(t, err)
-	require.Len(t, routed, 1)
-	changed, err := provider.(RawCaptureSourceProvider).RawCaptureSourcesForChangedPath(t.Context(), ChangedPathRequest{Path: sidecar})
-	require.NoError(t, err)
-	require.Len(t, changed, 1)
-	assert.Equal(t, routed[0].Key, changed[0].Key)
+	assert.Equal(t, implicit, raw.Sources[0].DisplayPath)
+	for _, path := range []string{legacy, strings.TrimSuffix(legacy, ".pb") + ".trajectory.json"} {
+		routed, err := provider.(RawCaptureSourceProvider).RawCaptureSourcesForChangedPath(t.Context(), ChangedPathRequest{Path: path})
+		require.NoError(t, err)
+		assert.Empty(t, routed)
+	}
 	ordinary, err := provider.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, ordinary, 1)
-	source := provider.(*antigravityCLIProvider).antigravityRawSource(ordinary[0])
-	plan, err := provider.(RawCaptureProvider).PlanRawCapture(t.Context(), source)
-	require.NoError(t, err)
-	assert.Equal(t, "conversations/"+id+".pb", plan.Entries[0].Path)
+	for _, source := range ordinary {
+		source = provider.(*antigravityCLIProvider).antigravityRawSource(source)
+		_, err := provider.(RawCaptureProvider).PlanRawCapture(t.Context(), source)
+		if source.DisplayPath == legacy {
+			assert.ErrorIs(t, err, ErrInvalidRawCapturePlan)
+		} else {
+			assert.NoError(t, err)
+		}
+	}
 }

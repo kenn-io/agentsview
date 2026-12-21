@@ -548,27 +548,3 @@ func TestWorkerAuditSkipsMissingProviderRootAndContinues(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 }
-
-type unroutedAuditProvider struct{ *auditProvider }
-
-func (p *unroutedAuditProvider) RawCaptureSourcesForChangedPath(context.Context, parser.ChangedPathRequest) ([]parser.SourceRef, error) {
-	return nil, nil
-}
-
-func TestWorkerAuditsUnroutedPath(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "first.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("synthetic transcript\n"), 0o600))
-	store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-	provider := &unroutedAuditProvider{newAuditProvider(root)}
-	capturer := rawcapture.New(store)
-	auditor := NewAuditor(store, capturer, 16)
-	t.Cleanup(auditor.Close)
-	transport := &recordingRawUploadTransport{}
-	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, rawupload.New(store, transport, "device-a"))
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{path}}))
-	assert.Equal(t, 1, transport.commits)
-}
