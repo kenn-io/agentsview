@@ -987,7 +987,8 @@ change any raw-sync state.
 
 The status response also includes `derivation_enabled`, which is `true` or
 `false` to match the `raw_derivation` setting and is missing when the server
-doesn't report it. It shows only the setting, not whether a worker is healthy or
+doesn't report it. Plain `agentsview replica pg serve` never derives raw files,
+so it reports `false`. It shows only the setting, not whether a worker is healthy or
 a file has parsed.
 
 `agentsview source raw server-status` adds `pipeline_depth`, which is the sum of
