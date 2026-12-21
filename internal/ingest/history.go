@@ -194,7 +194,7 @@ func ReconcileProviderHistory(
 						used[i] = true
 						break
 					}
-					if !options.ArchiveContent.UsageOnly() && old.Content != current.Content {
+					if !options.ArchiveContent.UsageOnly() && db.SanitizeUTF8(old.Content) != db.SanitizeUTF8(current.Content) {
 						continue
 					}
 					if old.SourceUUID != current.SourceUUID || old.Timestamp != current.Timestamp {

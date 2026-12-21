@@ -1619,6 +1619,20 @@ func TestAntigravityExactReconciliation(t *testing.T) {
 	assert.Equal(t, 10, got.Candidate.Parsed.UsageEvents[0].OutputTokens)
 }
 
+func TestAntigravityPartialSanitizedRepeatedMessages(t *testing.T) {
+	old := db.Message{Role: "user", Content: "hello", Timestamp: "2026-01-01T00:00:00Z"}
+	prior := &ingest.PriorSession{Session: db.Session{TranscriptFidelity: parser.TranscriptFidelitySummary}, Messages: []db.Message{old, old}}
+	prior.Messages[1].Ordinal = 1
+	fresh := old
+	fresh.Content = "hel\x00lo"
+	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}}, Messages: []db.Message{fresh, fresh, fresh}}
+	candidate.Messages[1].Ordinal = 1
+	candidate.Messages[2].Ordinal = 2
+	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	require.Len(t, got.Candidate.Messages, 3)
+}
+
 func TestAntigravityPartialArchiveRefresh(t *testing.T) {
 	for _, usageOnly := range []bool{false, true} {
 		t.Run(strconv.FormatBool(usageOnly), func(t *testing.T) {
