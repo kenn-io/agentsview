@@ -7150,6 +7150,7 @@ func (db *DB) PruneSharedPaths(ctx context.Context, candidates []Session) (map[s
 	if len(counts) == 0 {
 		return paths, nil
 	}
+	// Indexed per-path lookups beat a full index scan for small selections.
 	if len(counts) <= 1000 {
 		for path, selected := range counts {
 			var count int
