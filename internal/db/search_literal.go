@@ -143,10 +143,10 @@ func literalHoldsJSON(value string) bool {
 // RedactionContext supplies text used only when scanning the displayed text.
 type RedactionContext struct {
 	Insertions []secrets.Insertion
+	MaskValue  bool
 }
 
-// literalMaxNestedInsertions bounds the nested assignments of one value that
-// are scanned for secrets.
+// Beyond this limit, the whole snippet is masked to bound scanning work.
 const literalMaxNestedInsertions = 16
 
 var literalAssignment = regexp.MustCompile(`^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
@@ -166,22 +166,32 @@ func literalFieldText(key, value string, start, end int) (string, int, int, Reda
 		// A value can hold more assignments, such as "a=b=secret". The scanner
 		// reads one assignment per span, so give each nested value a key of its
 		// own, whatever its first characters are.
-		run := value[assignment[1]:]
-		if i := strings.IndexAny(run, " \t\r\n"); i >= 0 {
-			run = run[:i]
-		}
-		nested := 0
-		for i := 0; i < len(run) && nested < literalMaxNestedInsertions; i++ {
-			if run[i] == '=' || run[i] == ':' {
-				context.Insertions = append(context.Insertions, secrets.Insertion{Offset: len(prefix) + assignment[1] + i + 1, Text: "field_="})
-				nested++
-			}
-		}
+		addLiteralInsertions(&context, value, assignment[1], len(prefix))
 		return prefix + value, start + len(prefix), end + len(prefix), context
 	}
+	context := RedactionContext{}
 	if key == "" {
-		return value, start, end, RedactionContext{}
+		context.Insertions = append(context.Insertions, secrets.Insertion{Offset: 0, Text: "field_="})
+		addLiteralInsertions(&context, value, 0, 0)
+		return value, start, end, context
 	}
 	prefix := key + ": "
-	return prefix + value, start + len(prefix), end + len(prefix), RedactionContext{}
+	context.Insertions = append(context.Insertions, secrets.Insertion{Offset: len(prefix), Text: "field_="})
+	addLiteralInsertions(&context, value, 0, len(prefix))
+	return prefix + value, start + len(prefix), end + len(prefix), context
+}
+
+func addLiteralInsertions(context *RedactionContext, value string, from, prefix int) {
+	nested := 0
+	for i := from; i < len(value); i++ {
+		if value[i] != '=' && value[i] != ':' {
+			continue
+		}
+		if nested == literalMaxNestedInsertions {
+			context.MaskValue = true
+			return
+		}
+		context.Insertions = append(context.Insertions, secrets.Insertion{Offset: prefix + i + 1, Text: "field_="})
+		nested++
+	}
 }
