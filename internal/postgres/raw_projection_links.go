@@ -61,8 +61,7 @@ func writeRawLinks(ctx context.Context, tx *sql.Tx, branch string, p ingest.Prep
 // that historical authority may use a unique materialized content cohort from
 // the same immutable capture scope. Count per owner edge before merging owners:
 // equal proofs coalesce, while independently proven plural parents survive.
-var rawLinkProviderScopeSQL = `((owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
-   AND target_source.configured_root_id=owner_source.configured_root_id)
+var rawLinkProviderScopeSQL = `(owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
  OR (owner_source.provider='antigravity-cli'
    AND regexp_replace(replace(owner_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '') = regexp_replace(replace(target_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '')))`
 
@@ -93,7 +92,8 @@ var hostedLinkFromSQL = ` FROM raw_session_links e
          AND ` + rawLinkProviderScopeSQL + `
          AND target_source.tenant_id=owner_source.tenant_id
          AND target_source.device_id=owner_source.device_id
-         AND target_source.provider=owner_source.provider))
+         AND target_source.provider=owner_source.provider
+         AND target_source.configured_root_id=owner_source.configured_root_id))
        AND NOT COALESCE(` + rawBranchExclusionSQL("b", "") + `,false)
    ) candidates
  ) target ON authority.exact OR target.cohort_count=1

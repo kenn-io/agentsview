@@ -208,9 +208,6 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 				decision.PriorContributed = true
 			}
 		}
-		if err = keepRetriedAntigravity(ctx, parsed, c, exists, loadOld, &old, &decision); err != nil {
-			return err
-		}
 		var prepared ingest.PreparedSession
 		var signalSession db.Session
 		if decision.Action == ingest.HistoryPreserve {
@@ -433,33 +430,6 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 }
 
 // loadRawPayload is transaction-bound and does not use alias resolution.
-// keepRetriedAntigravity keeps the hosted replies and usage of an Antigravity
-// session whose new parse is marked for retry, as local sync does: the
-// fallback parse is low fidelity and a later full capture replaces it. A
-// first capture with nothing hosted still publishes the fallback.
-func keepRetriedAntigravity(
-	ctx context.Context, parsed rawderive.ParsedManifest, c ingest.Candidate, hasPrior bool,
-	loadOld func(context.Context) error, old *ingest.PreparedSession, decision *ingest.HistoryResult,
-) error {
-	if !hasPrior || c.Session.Agent != string(parser.AgentAntigravityCLI) {
-		return nil
-	}
-	retry := slices.ContainsFunc(parsed.Outcome.Results, func(r parser.ParseResultOutcome) bool {
-		return r.Result.Session.ID == c.Session.ID && (r.DataVersion == parser.DataVersionNeedsRetry || r.RetryReason != "")
-	})
-	if !retry {
-		return nil
-	}
-	if err := loadOld(ctx); err != nil {
-		return err
-	}
-	if len(old.Messages) > 0 || len(old.UsageEvents) > 0 {
-		decision.Action = ingest.HistoryPreserve
-		decision.PriorContributed = true
-	}
-	return nil
-}
-
 func loadRawPayload(ctx context.Context, tx *sql.Tx, id string) (ingest.PreparedSession, error) {
 	return loadRawPayloadBytes(ctx, tx, id, nil)
 }

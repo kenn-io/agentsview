@@ -12,7 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/rawderive"
 )
 
-func TestHostedAntigravityRetryPreservesArchivedHistory(t *testing.T) {
+func TestHostedAntigravityRetryPublishesCapture(t *testing.T) {
 	f := newProjectionFixture(t)
 	original, receipt := f.acceptScoped(t, "device-a", "full", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/conv.db")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, original), original, antigravityOutcome("conv", "original prompt")))
@@ -27,9 +27,9 @@ func TestHostedAntigravityRetryPreservesArchivedHistory(t *testing.T) {
 	alias := rawBaseAlias(original, db.Session{ID: "antigravity-cli:conv", Agent: string(parser.AgentAntigravityCLI)})
 	messages, err := h.GetMessages(t.Context(), alias, 0, 10, true)
 	require.NoError(t, err)
-	require.Len(t, messages, 2, "retry must retain the archived assistant reply")
-	assert.Equal(t, "checking", messages[1].Content)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "original prompt", messages[0].Content)
 	var usageCount int
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_events`).Scan(&usageCount))
-	assert.Equal(t, 1, usageCount, "retry must retain archived usage")
+	assert.Zero(t, usageCount)
 }

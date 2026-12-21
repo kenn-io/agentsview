@@ -100,7 +100,7 @@ func TestHostedAntigravityParentWithinInstallation(t *testing.T) {
 	}
 }
 
-func TestHostedAntigravityParentAfterRootReset(t *testing.T) {
+func TestHostedAntigravityParentRequiresSameRoot(t *testing.T) {
 	f := newProjectionFixture(t)
 	parent, _ := f.acceptScoped(t, "device-a", "parent", "", parser.AgentAntigravityCLI, "old-root", "/instances/a/conversations/parent.pb")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parent), parent, antigravityOutcome("parent", "archived parent")))
@@ -115,10 +115,27 @@ func TestHostedAntigravityParentAfterRootReset(t *testing.T) {
 	parentID := rawBaseAlias(parent, db.Session{ID: "antigravity-cli:parent", Agent: string(parser.AgentAntigravityCLI)})
 	got, err := h.GetSessionFull(t.Context(), childID)
 	require.NoError(t, err)
-	require.NotNil(t, got.ParentSessionID)
-	assert.Equal(t, parentID, *got.ParentSessionID)
+	assert.Nil(t, got.ParentSessionID)
 	children, err := h.GetChildSessions(t.Context(), parentID)
 	require.NoError(t, err)
-	require.Len(t, children, 1)
-	assert.Equal(t, childID, children[0].ID)
+	assert.Empty(t, children)
+}
+
+func TestHostedAntigravityEqualCountMigration(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	legacy, _ := f.acceptScoped(t, "device-a", "legacy", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/conv.pb")
+	out := antigravityOutcome("conv", "original prompt")
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, legacy), legacy, out))
+	migrated, _ := f.acceptScoped(t, "device-a", "database", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/conv.db")
+	out.Outcome.Results[0].Result.Session.SourceVersion = "agy-schema:deadbeefcafe"
+	out.Outcome.Results[0].Result.Session.TranscriptFidelity = "full"
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, migrated), migrated, out))
+	alias := rawBaseAlias(legacy, db.Session{ID: "antigravity-cli:conv", Agent: string(parser.AgentAntigravityCLI)})
+	identity, err := f.sink.Resolve(t.Context(), alias)
+	require.NoError(t, err)
+	assert.Equal(t, RawIdentityUnique, identity.State)
+	var count int
+	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions`).Scan(&count))
+	assert.Equal(t, 1, count)
 }
