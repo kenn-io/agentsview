@@ -152,6 +152,7 @@ func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {
 	selected := `{"conversationId":"` + id + `","display":"Selected prompt","timestamp":1}` + "\n"
 	nudge := fmt.Sprintf("{\"display\":%q,\"timestamp\":2,\"workspace\":\"/work/demo\"}\n", antigravityCLINoToolCallNudge)
 	history := selected + nudge + "{\"conversationId\":\"other\",\"display\":\"Other prompt\",\"timestamp\":3}\n{\"display\":\"Untagged prompt\",\"timestamp\":4}\n"
+	history += fmt.Sprintf("{\"display\":%q,\"timestamp\":2,\"workspace\":\"/work/other\"}\n", antigravityCLINoToolCallNudge)
 	history += "{\"display\":\"Unrelated workspace prompt\",\"timestamp\":5,\"workspace\":\"/work/other\"}\n"
 	history += "{\"display\":\"Unrelated prompt in the same workspace\",\"timestamp\":6,\"workspace\":\"/work/demo\"}\n"
 	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(history), 0o600))
@@ -175,6 +176,40 @@ func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {
 			require.Fail(t, "unexpected entry", entry.Path)
 		}
 	}
+}
+
+func TestAntigravityCLIRawCapturePreservesUntaggedWorkspaceInference(t *testing.T) {
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555551"
+	primary := filepath.Join(root, "conversations", id+".db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
+	createAntigravityTestDB(t, primary)
+	history := `{"display":"user prompt text goes here","timestamp":1779000010000,"workspace":"/work/demo"}` + "\n"
+	history += `{"display":"unrelated prompt","timestamp":1779000010000,"workspace":"/work/other"}` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(history), 0o600))
+	parse := func(root string) string {
+		provider := newAntigravityCLITestProvider(t, root)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Machine: "m"})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		return outcome.Results[0].Result.Session.Cwd
+	}
+	require.Equal(t, "/work/demo", parse(root))
+	captured := t.TempDir()
+	provider := &antigravityCLIProvider{}
+	entries, err := provider.DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: primary}, captured)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(captured, "conversations"), 0o700))
+	createAntigravityTestDB(t, filepath.Join(captured, "conversations", id+".db"))
+	for _, entry := range entries {
+		content, err := os.ReadFile(entry.LocalPath)
+		require.NoError(t, err)
+		assert.NotContains(t, string(content), "unrelated prompt")
+	}
+	assert.Equal(t, "/work/demo", parse(captured))
 }
 
 func TestAntigravityCLIRawCapturePrefersMigratedConversation(t *testing.T) {

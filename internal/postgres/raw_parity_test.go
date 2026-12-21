@@ -1011,3 +1011,14 @@ func TestRawProjectionIdentitySeparatesAntigravityCLIInstances(t *testing.T) {
 	assert.NotEqual(t, firstGroup, secondGroup)
 	assert.NotEqual(t, rawBaseAlias(first, session), rawBaseAlias(second, session))
 }
+
+func TestRawProjectionIdentityPreservesMigratedAntigravityConversation(t *testing.T) {
+	session := db.Session{ID: "antigravity-cli:conv-1", Agent: string(parser.AgentAntigravityCLI), SourceSessionID: "conv-1"}
+	legacy := rawsync.CanonicalManifest{Manifest: rawsync.Manifest{Provider: parser.AgentAntigravityCLI, ConfiguredRootID: "root-a", SourceKey: "/instances/a/conversations/conv-1.pb"}}
+	migrated := legacy
+	migrated.Manifest.SourceKey = "/instances/a/conversations/conv-1.db"
+	legacyGroup, _ := rawGroupID(legacy, session)
+	migratedGroup, _ := rawGroupID(migrated, session)
+	assert.Equal(t, legacyGroup, migratedGroup, "an uploaded protobuf and its SQLite replacement must share one hosted conversation")
+	assert.Equal(t, rawBaseAlias(legacy, session), rawBaseAlias(migrated, session))
+}
