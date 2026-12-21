@@ -139,7 +139,6 @@ func markdownAnchoredChildIDs(msgs []db.Message) map[string]bool {
 var (
 	mdThinkingMarkedRe = regexp.MustCompile(`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
 	mdSkillRe          = regexp.MustCompile(`(?s)\[Skill: (.+?)\]\n?(.*?)\n?\[/Skill\]`)
-	mdCodeBlockRe      = regexp.MustCompile("(?s)```([^\\n`]*)\\n(.*?)```")
 )
 
 const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task|Agent|" +
@@ -322,7 +321,7 @@ func renderMarkdownMessage(
 	b.WriteString("\n")
 	for _, seg := range segments {
 		switch seg.Type {
-		case markdownSegmentText:
+		case markdownSegmentText, markdownSegmentFold:
 			b.WriteString(escapeXMLText(seg.Content))
 			b.WriteString("\n")
 		case markdownSegmentThinking:
@@ -671,10 +670,7 @@ func parseMarkdownSegments(msg db.Message) []markdownSegment {
 	if exportHookLabel(msg) != "" {
 		return []markdownSegment{{Type: markdownSegmentText, Content: msg.Content}}
 	}
-	matches := extractMarkdownMatches(msg.Content, msg.HasToolUse)
-	segments := buildMarkdownSegments(msg.Content, matches)
-	segments = mergeThinkingSegments(segments)
-	return enrichMarkdownSegments(segments, msg.ToolCalls)
+	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, msg.Role == "user"), msg.ToolCalls)
 }
 
 func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {
@@ -700,7 +696,7 @@ func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {
 	if parseTools {
 		matches = append(matches, extractLegacyToolMatches(text, spans, codeBlockSpans, matches)...)
 	}
-	for _, m := range mdCodeBlockRe.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range markdownCodeBlockIndexes(text) {
 		start, end := m[0], m[1]
 		if overlapsMarkdownMatch(start, end, matches) {
 			continue
@@ -1096,7 +1092,7 @@ func escapeXMLAttr(s string) string {
 
 func scanCodeBlockSpans(text string) [][2]int {
 	spans := make([][2]int, 0)
-	for _, m := range mdCodeBlockRe.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range markdownCodeBlockIndexes(text) {
 		spans = append(spans, [2]int{m[0], m[1]})
 	}
 	return spans

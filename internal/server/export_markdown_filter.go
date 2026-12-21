@@ -18,7 +18,7 @@ func markdownBlockVisible(msg db.Message, seg markdownSegment, hide map[string]b
 	case markdownSegmentThinking, markdownSegmentTool, markdownSegmentCode:
 		return !hide[string(seg.Type)]
 	default:
-		return !hide[msg.Role]
+		return !hide[msg.Role] && (seg.Type != markdownSegmentFold || !hide["system"])
 	}
 }
 
