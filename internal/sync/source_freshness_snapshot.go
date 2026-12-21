@@ -8,8 +8,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-type sourceFreshnessSnapshotKey struct{}
-type storageGateSnapshotKey struct{}
+type (
+	sourceFreshnessSnapshotKey struct{}
+	storageGateSnapshotKey     struct{}
+)
 
 // withSourceFreshnessSnapshot loads the pass's per-source freshness state once
 // and carries it in ctx to the workers. A load failure leaves ctx unchanged so

@@ -1184,6 +1184,10 @@ func TestSourceFreshnessIndexDeferredOnUpgrade(t *testing.T) {
 	require.True(t, daemon.DeferredMaintenancePending())
 	rows, err := daemon.getReader().QueryContext(ctx, sourceFreshnessSessionsQuery+`(?) AND file_path IN (SELECT value FROM json_each(?))`, "claude", `["/example"]`)
 	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+	}
+	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 	require.Equal(t, 1, indexCount())
