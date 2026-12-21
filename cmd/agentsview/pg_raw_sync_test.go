@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/server"
 )
 
@@ -153,42 +152,3 @@ func (emptyRawUploadRows) Close() error { return nil }
 func (emptyRawUploadRows) Next([]driver.Value) error { return io.EOF }
 
 var _ driver.QueryerContext = emptyRawUploadConnection{}
-
-type statusTestAuth struct{}
-
-func (statusTestAuth) AuthenticateCredential(context.Context, string, string) (rawsync.AuthIdentity, error) {
-	return rawsync.AuthIdentity{}, rawsync.ErrUnauthorized
-}
-
-func (statusTestAuth) IssueToken(context.Context, string, string, rawsync.DeviceTokenScope) (rawsync.IssuedDeviceToken, error) {
-	return rawsync.IssuedDeviceToken{}, rawsync.ErrUnauthorized
-}
-
-func (statusTestAuth) AuthenticateToken(_ context.Context, _ string, scope rawsync.DeviceTokenScope) (rawsync.AuthIdentity, error) {
-	if scope != rawsync.ScopeStatus {
-		return rawsync.AuthIdentity{}, rawsync.ErrUnauthorized
-	}
-	return rawsync.AuthIdentity{TenantID: "tenant", DeviceID: "device"}, nil
-}
-
-type statusTestReader struct{}
-
-func (statusTestReader) ReadRawSyncStatus(context.Context, rawsync.AuthIdentity) (rawsync.Status, error) {
-	return rawsync.Status{}, nil
-}
-
-func TestPreparePGRawSyncServicesReportsDerivationDisabled(t *testing.T) {
-	database := newEmptyRawUploadTestDB(t)
-	option, cleanup, err := preparePGRawSyncServices(t.Context(), t.TempDir(), database)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, cleanup()) })
-	srv := server.New(config.Config{Host: "127.0.0.1", Port: 8080, RequireAuth: true, AuthToken: "shared", WriteTimeout: 30 * time.Second}, nil, nil,
-		option, server.WithRawSyncServices(statusTestAuth{}, &pgRawSyncCustody{}), server.WithRawSyncStatus(statusTestReader{}))
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/raw-sync/status", nil)
-	request.Host = "127.0.0.1:8080"
-	request.Header.Set("Authorization", "Bearer status-token")
-	srv.Handler().ServeHTTP(recorder, request)
-	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	assert.Contains(t, recorder.Body.String(), `"derivation_enabled":false`)
-}

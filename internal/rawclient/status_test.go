@@ -113,7 +113,7 @@ func TestStatusClientResponses(t *testing.T) {
 				`"uploads":{"open_count":0,"pending_bytes":0,"oldest_open_session":null}}`,
 		},
 		{
-			name:        "unknown members and missing completion",
+			name:        "disabled derivation, unknown members and missing completion",
 			wantSuccess: true,
 			statusCode:  http.StatusOK,
 			body: `{"source_heads":[{"device_id":"device-a","configured_root_id":"root-a",` +

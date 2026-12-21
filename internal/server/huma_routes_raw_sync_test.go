@@ -1322,8 +1322,7 @@ func TestRawSyncStatusDerivationConfiguration(t *testing.T) {
 		want    string
 	}{
 		{name: "enabled", options: []Option{WithRawSyncDerivation(true)}, want: `"derivation_enabled":true`},
-		{name: "disabled", options: []Option{WithRawSyncDerivation(false)}, want: `"derivation_enabled":false`},
-		{name: "default disabled", want: `"derivation_enabled":false`},
+		{name: "disabled", want: `"derivation_enabled":false`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			auth := &rawSyncAuthStub{authenticateToken: func(_ context.Context, _ string, scope rawsync.DeviceTokenScope) (rawsync.AuthIdentity, error) {

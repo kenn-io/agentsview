@@ -66,7 +66,7 @@ func TestRawSyncServerStatusJSON(t *testing.T) {
 		"source_heads", "parse_jobs", "active_device_count", "devices", "uploads",
 		"pipeline_depth", "last_parse_latency_seconds", "derivation_enabled",
 	}, mapKeys(got))
-	assert.False(t, got["derivation_enabled"].(bool))
+	assert.Equal(t, false, got["derivation_enabled"])
 	assert.InDelta(t, 9.0, got["pipeline_depth"], 0)
 	assert.InDelta(t, 2.0, got["last_parse_latency_seconds"], 0)
 	heads, ok := got["source_heads"].([]any)
