@@ -308,9 +308,7 @@ describe("AppHeader export actions", () => {
     await tick();
     await openMoreActions();
     expect(document.querySelector(".more-menu--compact")).toBeTruthy();
-    expect(document.querySelector(".menu-item-note")?.textContent).toContain(
-      "Prompts and answers",
-    );
+    expect(document.querySelector(".menu-item-note")?.textContent).toContain("Prompts and answers");
   });
 
   it("keeps the page's link when the host app reports no local origin, as for an SSH-forwarded server", async () => {
