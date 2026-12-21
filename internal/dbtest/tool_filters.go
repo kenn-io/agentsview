@@ -196,6 +196,8 @@ func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 		{SessionID: "quoted-operations", Ordinal: 0, Role: "user", Content: "edit settings"},
 		{SessionID: "quoted-operations", Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{
 			{ToolName: "Edit", Category: "Edit", FilePath: "edit.toml", InputJSON: `{"new_string":"model_reasoning_effort = \"high\""}`},
+			{ToolName: "Edit", Category: "Edit", FilePath: "phrase.txt", InputJSON: `{"new_string":"alpha beta"}`},
+			{ToolName: "read_files", Category: "Read", InputJSON: `{"files":[{"path":"C:\\Users\\x\\a.txt"}]}`},
 			{ToolName: "apply_patch", Category: "Edit", FilePath: "patch.toml", InputJSON: `{"path":"patch.toml","kind":"update","diff":"+model_reasoning_effort = \"high\""}`},
 		}},
 	}))
@@ -219,6 +221,14 @@ func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 
 func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 	t.Helper()
+	for _, tc := range []struct{ operation, pattern string }{
+		{"write", `"alpha beta"`},
+		{"read", `C:\Users\x\a.txt`},
+	} {
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "quoted-operations", Operation: tc.operation, Pattern: tc.pattern})
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, 1, tc.pattern)
+	}
 	for _, mode := range []string{"substring", "regex"} {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "quoted-operations", Operation: "write", Pattern: `model_reasoning_effort = "high"`, Mode: mode, Limit: 50})
 		require.NoError(t, err)

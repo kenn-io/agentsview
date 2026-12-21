@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"regexp"
 	"slices"
@@ -13,6 +12,7 @@ import (
 // OperationPattern treats substring searches as case-insensitive literal searches.
 func OperationPattern(f ContentSearchFilter) string {
 	if f.Operation != "" && (f.Mode == "" || f.Mode == "substring") {
+		f.Pattern, _ = unquoteContentSearch(f.Pattern)
 		return "(?i)" + regexp.QuoteMeta(f.Pattern)
 	}
 	return f.Pattern
@@ -36,19 +36,27 @@ func OperationBody(body, tool string) (string, string, string, bool) {
 }
 
 func operationInput(input string) string {
-	var obj map[string]jsontext.Value
+	var obj map[string]any
 	if json.Unmarshal([]byte(input), &obj) == nil && obj != nil {
 		var values []string
-		for _, raw := range obj {
-			var value string
-			if json.Unmarshal(raw, &value) == nil {
-				values = append(values, value)
-			} else {
-				values = append(values, string(raw))
-			}
-		}
+		collectOperationStrings(obj, &values)
 		slices.Sort(values)
 		input = strings.Join(values, "\n")
 	}
 	return input
+}
+
+func collectOperationStrings(value any, values *[]string) {
+	switch v := value.(type) {
+	case string:
+		*values = append(*values, v)
+	case map[string]any:
+		for _, child := range v {
+			collectOperationStrings(child, values)
+		}
+	case []any:
+		for _, child := range v {
+			collectOperationStrings(child, values)
+		}
+	}
 }
