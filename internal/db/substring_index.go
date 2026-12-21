@@ -653,12 +653,13 @@ func substringIndexQuery(literals ...string) (string, bool) {
 
 // literalEscapedQuery widens query to rows holding LiteralEscapedText.
 func literalEscapedQuery(query string) string {
-	query = "(" + query + ")"
+	var b strings.Builder
+	b.WriteString("(" + query + ")")
 	for _, alt := range LiteralEscapedText {
 		alternate, _ := substringIndexQuery(alt)
-		query += " OR (" + alternate + ")"
+		b.WriteString(" OR (" + alternate + ")")
 	}
-	return query
+	return b.String()
 }
 
 func substringIndexGroupsQuery(groups [][]string) (string, bool) {

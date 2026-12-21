@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json/jsontext"
+	"errors"
 	"io"
 	"maps"
 	"regexp"
@@ -33,7 +34,7 @@ const (
 // LiteralRequiredText returns a safe raw-text prefilter for decoded matches.
 func LiteralRequiredText(pattern string) []RegexText {
 	bestStart, bestEnd, runStart := 0, 0, 0
-	for i := 0; i < len(pattern); i++ {
+	for i := range len(pattern) {
 		if c := pattern[i]; c < 0x20 || c > 0x7e || strings.ContainsRune(`"\/<>&'`, rune(c)) {
 			if i-runStart > bestEnd-bestStart {
 				bestStart, bestEnd = runStart, i
@@ -110,7 +111,7 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool, bool)
 	for {
 		tok, err := dec.ReadToken()
 		if err != nil {
-			return "", 0, 0, false, err == io.EOF
+			return "", 0, 0, false, errors.Is(err, io.EOF)
 		}
 		if tok.Kind() != '"' {
 			continue
