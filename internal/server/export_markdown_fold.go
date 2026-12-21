@@ -64,7 +64,7 @@ func markdownFoldMatches(text string) []markdownMatch {
 	bodyStart := requestStart + len(foldRequestOpen)
 	if requestStart == 0 || text[requestStart-1] != '\n' ||
 		!strings.HasPrefix(text[requestStart:], foldRequestOpen) ||
-		!(strings.HasPrefix(text[bodyStart:], "\n") || strings.HasPrefix(text[bodyStart:], "\r\n")) {
+		!strings.HasPrefix(text[bodyStart:], "\n") && !strings.HasPrefix(text[bodyStart:], "\r\n") {
 		return nil
 	}
 	closeLine := "\n" + foldRequestClose
