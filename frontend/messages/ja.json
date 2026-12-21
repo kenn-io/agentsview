@@ -189,6 +189,7 @@
   "command_palette_recency": "最新性",
   "command_palette_searching": "検索中...",
   "command_palette_local_date_unsupported": "このサーバーは日付を UTC で絞り込みます。ローカルの日付で絞り込むにはサーバーを更新してください。",
+  "command_palette_show_more": "さらに結果を表示",
   "command_palette_no_results": "結果はありません",
   "command_palette_no_results_hint": "検索条件を変更するか、フィルターをクリアしてください。",
   "command_palette_copy_session_id": "セッションIDをコピーする",
