@@ -25,9 +25,9 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 		s.StartedAt = dbtest.Ptr("2026-04-26T10:00:00Z")
 		s.EndedAt = dbtest.Ptr("2026-04-26T10:00:05Z")
 	})
-	require.NoError(t, local.ReplaceSessionMessages(t.Context(), sessionID, []db.Message{
+	messages := []db.Message{
 		{
-			SessionID: sessionID, Ordinal: 0, Role: "user", Content: "Read both files", DirectSkills: db.SkillInvocations{{SkillName: "review"}, {SkillName: "review"}},
+			SessionID: sessionID, Ordinal: 0, Role: "user", Content: "Read both files",
 			ContentLength: len("Read both files"), Timestamp: "2026-04-26T10:00:00Z",
 		},
 		{
@@ -39,7 +39,8 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 				{ToolName: "Grep", Category: "Grep", ToolUseID: "grep-1", InputJSON: `{"pattern":"main"}`},
 			},
 		},
-	}))
+	}
+	require.NoError(t, local.ReplaceSessionMessages(t.Context(), sessionID, messages))
 
 	dsn, database := chtest.FreshDatabase(t)
 	target := clickhouse.Target{URL: dsn, Database: database}
@@ -64,6 +65,15 @@ func TestAnalyticsToolsCountsEveryCallInAMessage(t *testing.T) {
 	want, err := local.GetAnalyticsTools(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+	// Reparse only the direct skills after the original transcript was mirrored.
+	messages[0].DirectSkills = db.SkillInvocations{{SkillName: "review"}, {SkillName: "review"}}
+	require.NoError(t, local.ReplaceSessionMessages(t.Context(), sessionID, messages))
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	mirrored, err := store.GetAllMessages(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Len(t, mirrored, 2)
+	assert.Equal(t, messages[0].DirectSkills, mirrored[0].DirectSkills)
 	skills, err := store.GetAnalyticsSkills(t.Context(), filter, "day")
 	require.NoError(t, err)
 	assert.Equal(t, 3, skills.TotalSkillCalls)

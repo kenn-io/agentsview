@@ -77,7 +77,14 @@ func promptSkills(turns []TurnRow, calls map[int64][]CallTiming) []PromptSkills 
 			}
 			group.Skills = append(group.Skills, skill)
 		}
-		for _, skill := range m.DirectSkills {
+		// A trailing command can share the preceding assistant message.
+		// Keep provider order, placing only later uses after its calls.
+		trailing := len(m.DirectSkills)
+		for i, skill := range m.DirectSkills {
+			if m.Timestamp != "" && timestampAfter(skill.Timestamp, m.Timestamp) {
+				trailing = i
+				break
+			}
 			add(skill)
 		}
 		for _, call := range calls[m.MessageID] {
@@ -91,6 +98,9 @@ func promptSkills(turns []TurnRow, calls map[int64][]CallTiming) []PromptSkills 
 					},
 				})
 			}
+		}
+		for _, skill := range m.DirectSkills[trailing:] {
+			add(skill)
 		}
 	}
 	return groups

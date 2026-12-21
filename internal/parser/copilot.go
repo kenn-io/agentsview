@@ -921,8 +921,15 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 func (b *copilotSessionBuilder) result(sessionID, machine string, file FileInfo, useUsageTotals bool) ParseResult {
 	// A log can end between the invocation and the next message. Keep
 	// its event time and reattach it on the next parse as the log grows.
-	if n := len(b.messages); n > 0 && len(b.pendingSkills) > 0 {
-		b.messages[n-1].DirectSkills = append(b.messages[n-1].DirectSkills, b.pendingSkills...)
+	if len(b.pendingSkills) > 0 {
+		for i := range slices.Backward(b.messages) {
+			m := &b.messages[i]
+			// Ingestion removes Copilot's empty tool-result messages after pairing.
+			if len(m.ToolResults) == 0 {
+				m.DirectSkills = append(m.DirectSkills, b.pendingSkills...)
+				break
+			}
+		}
 	}
 	userCount := 0
 	for _, m := range b.messages {

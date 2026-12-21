@@ -1967,6 +1967,25 @@ func TestCopilotSkillLiveGrowthNoDuplicateCount(t *testing.T) {
 	msgs3, err := database.GetAllMessages(ctx, "copilot:live-skill")
 	require.NoError(t, err)
 	assert.Equal(t, "mcp-docs", msgs3[1].ToolCalls[1].SkillName)
+
+	// A live transcript can stop at a slash command, after the tool results.
+	stage4 := stage3 + `{"type":"skill.invoked","id":"e6","parentId":"e5","timestamp":"2026-12-03T00:00:01Z","data":{"name":"publish","trigger":"user-invoked"}}` + "\n"
+	dbtest.WriteTestFile(t, source, []byte(stage4))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, map[string]int{"mcp-docs": 1, "plan-check": 1, "publish": 1}, skillCounts())
+	timing, err := database.GetSessionTiming(ctx, "copilot:live-skill")
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	assert.Equal(t, 2, timing.ToolCallCount)
+	require.Len(t, timing.PromptSkills, 1)
+	uses := timing.PromptSkills[0].Skills
+	require.Len(t, uses, 3)
+	assert.Equal(t, "plan-check", uses[0].SkillName)
+	assert.Equal(t, "mcp-docs", uses[1].SkillName)
+	assert.Equal(t, parser.SkillInvocation{SkillName: "publish", Timestamp: "2026-12-03T00:00:01Z"}, uses[2])
+	messages, err := database.GetAllMessages(ctx, "copilot:live-skill")
+	require.NoError(t, err)
+	assert.Len(t, messages, 2, "the empty tool result messages stay hidden")
 }
 
 func TestCopilotShutdownIncludesChildOutput(t *testing.T) {

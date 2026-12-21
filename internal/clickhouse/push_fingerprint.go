@@ -75,6 +75,8 @@ type SessionContent struct {
 	PlanUsage *db.SessionPlanUsage `json:",omitzero"`
 	// Omitted when nil for the same reason as PlanUsage.
 	SessionTotal *db.SessionUsageTotal `json:",omitzero"`
+
+	DirectSkills []db.SkillInvocations `json:",omitzero"`
 }
 
 func (s *Sync) snapshotFingerprint(
@@ -92,6 +94,16 @@ func (s *Sync) snapshotFingerprint(
 		ImageText:      snapshot.ImageText,
 		PlanUsage:      snapshot.PlanUsage,
 		SessionTotal:   total,
+	}
+	// DirectSkills is hidden in message JSON. Preserve message positions and
+	// omit the field entirely for sessions without direct uses.
+	for i := range snapshot.Messages {
+		if skills := snapshot.Messages[i].DirectSkills; len(skills) > 0 {
+			if content.DirectSkills == nil {
+				content.DirectSkills = make([]db.SkillInvocations, len(snapshot.Messages))
+			}
+			content.DirectSkills[i] = skills
+		}
 	}
 	// The content fields are inlined after the session fields, so the full
 	// fingerprint keeps the encoding it had before the content fingerprint

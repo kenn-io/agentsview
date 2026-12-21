@@ -5348,6 +5348,21 @@ func TestAnalyticsMessageWindowBoundsDoNotOverflowMaxDate(t *testing.T) {
 	t.Logf("max-date bounds: from=%s; to=%q", from, to)
 }
 
+func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "direct", "window", func(s *Session) { s.StartedAt = new("2026-03-01T23:59:00Z") })
+	insertMessages(t, d, Message{
+		SessionID: "direct", Role: "user", Content: "Review", Timestamp: "2026-03-02T00:00:01Z",
+		DirectSkills: SkillInvocations{{SkillName: "before", Timestamp: "2026-03-01T23:59:59Z"}, {SkillName: "at-prompt"}},
+	})
+	for date, name := range map[string]string{"2026-03-01": "before", "2026-03-02": "at-prompt"} {
+		got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: date, To: date, Timezone: "UTC"}, "day")
+		require.NoError(t, err)
+		assert.Equal(t, 1, got.TotalSkillCalls)
+		assert.Equal(t, []SkillTrendEntry{{Date: date, BySkill: map[string]int{name: 1}}}, got.Trend)
+	}
+}
+
 func TestGetAnalyticsSkillsKeepsUTCPlus14BoundaryCall(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "boundary", "window", func(s *Session) { s.StartedAt = new("2023-01-01T00:00:00Z") })
