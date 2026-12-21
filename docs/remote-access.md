@@ -340,14 +340,14 @@ exiting, and then ends. Nothing stays running on the remote. AgentsView
 compresses responses with zstd and turns off ssh compression so the stream is
 not compressed twice.
 
-Agent roots are resolved on the remote from its `agents.<id>.dirs` configuration
-or the agent's environment variable, which takes precedence. The remote's
-`config.toml` is in its data directory, `~/.agentsview/` by default or the
-directory set by `AGENTSVIEW_DATA_DIR` on the remote. The collector's `debug.log`
-lists the roots each host advertised before download.
-`agents.<id>.dirs` and agent environment variables on the collector don't apply
-to SSH hosts; only the remote's settings count. Write remote dirs as absolute
-paths or `~/...`.
+Each SSH host decides which agent directories it sends. The remote reads its
+own `agents.<id>.dirs` settings and agent environment variables, and an
+environment variable wins over the setting. Those settings live in the remote's
+`config.toml`, in `~/.agentsview/` or the directory `AGENTSVIEW_DATA_DIR` names
+on the remote. The same settings on the collector don't apply to SSH hosts.
+Write remote dirs as absolute paths or `~/...`. To see what a host sent, check
+the collector's `debug.log` for one `advertised roots` line per agent, or a
+`no agent roots advertised` line.
 
 ### Where the binary comes from
 
