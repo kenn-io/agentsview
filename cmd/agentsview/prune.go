@@ -70,7 +70,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 	for i, s := range candidates {
 		ids[i] = s.ID
 	}
-	shared, err := p.DB.PruneSharedPaths(ctx, ids)
+	shared, err := p.DB.PruneSharedPaths(ctx, candidates)
 	if err != nil {
 		return fmt.Errorf("checking source files: %w", err)
 	}
