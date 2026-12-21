@@ -24,7 +24,7 @@ func TestCapturerAntigravitySummaries(t *testing.T) {
 	summaries, err := sql.Open("sqlite3", filepath.Join(root, parser.AntigravitySummariesDBName))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, summaries.Close()) })
-	_, err = summaries.ExecContext(t.Context(), `PRAGMA journal_mode=WAL; CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, parent_conversation_id TEXT, title TEXT); INSERT INTO conversation_summaries VALUES (?, '["file:///work/demo"]', 'parent', 'Original'), ('other', '[]', '', 'Other')`, id)
+	_, err = summaries.ExecContext(t.Context(), `PRAGMA journal_mode=DELETE; CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, parent_conversation_id TEXT, title TEXT); INSERT INTO conversation_summaries VALUES (?, '["file:///work/demo"]', 'parent', 'Original'), ('other', '[]', '', 'Other')`, id)
 	require.NoError(t, err)
 	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -40,6 +40,27 @@ func TestCapturerAntigravitySummaries(t *testing.T) {
 		require.Equal(t, want, result.Status)
 	}
 	capture(StatusCaptured)
+	capture(StatusUnchanged)
+	// A transient lock must retain the last complete generation until retry.
+	_, err = summaries.ExecContext(t.Context(), `BEGIN EXCLUSIVE`)
+	require.NoError(t, err)
+	_, captureErr := capturer.Capture(t.Context(), provider, sources.Sources[0])
+	_, rollbackErr := summaries.ExecContext(t.Context(), `ROLLBACK`)
+	require.Error(t, captureErr)
+	require.NoError(t, rollbackErr)
+	capture(StatusUnchanged)
+
+	historyPath := filepath.Join(root, "history.jsonl")
+	history := `{"conversationId":"` + id + `","display":"Selected prompt","timestamp":1}` + "\n"
+	require.NoError(t, os.WriteFile(historyPath, []byte(history), 0o600))
+	cachePath := filepath.Join(root, "cache", "last_conversations.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0o700))
+	require.NoError(t, os.WriteFile(cachePath, []byte(`{"/work/demo":"`+id+`"}`), 0o600))
+	capture(StatusCaptured)
+	capture(StatusUnchanged)
+	history += "{\"conversationId\":\"other\",\"display\":\"Unrelated prompt\",\"timestamp\":2}\n"
+	require.NoError(t, os.WriteFile(historyPath, []byte(history), 0o600))
+	require.NoError(t, os.WriteFile(cachePath, []byte(`{"/work/demo":"`+id+`","/work/other":"other"}`), 0o600))
 	capture(StatusUnchanged)
 	_, err = summaries.ExecContext(t.Context(), `UPDATE conversation_summaries SET workspace_uris = '["file:///work/else"]' WHERE conversation_id = 'other'`)
 	require.NoError(t, err)

@@ -155,3 +155,32 @@ func TestAntigravityCLIRawCaptureExcludesLegacy(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555551"
+	selected := `{"conversationId":"` + id + `","display":"Selected prompt","timestamp":1}` + "\n"
+	nudge := fmt.Sprintf("{\"display\":%q,\"timestamp\":2,\"workspace\":\"/work/demo\"}\n", antigravityCLINoToolCallNudge)
+	history := selected + nudge + "{\"conversationId\":\"other\",\"display\":\"Other prompt\",\"timestamp\":3}\n{\"display\":\"Untagged prompt\",\"timestamp\":4}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(history), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "cache"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "cache", "last_conversations.json"), []byte(`{"/work/demo":"`+id+`","/work/other":"other"}`), 0o600))
+	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	entries, err := provider.(*antigravityCLIProvider).DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: filepath.Join(root, "conversations", id+".db")}, t.TempDir())
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	for _, entry := range entries {
+		content, err := os.ReadFile(entry.LocalPath)
+		require.NoError(t, err)
+		assert.False(t, entry.Appendable)
+		switch entry.Path {
+		case "history.jsonl":
+			assert.Equal(t, selected+nudge, string(content))
+		case "cache/last_conversations.json":
+			assert.JSONEq(t, `{"/work/demo":"`+id+`"}`, string(content))
+		default:
+			t.Fatalf("unexpected entry %q", entry.Path)
+		}
+	}
+}

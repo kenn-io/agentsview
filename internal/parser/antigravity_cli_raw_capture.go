@@ -1,8 +1,11 @@
 package parser
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -10,6 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mattn/go-sqlite3"
+	"github.com/tidwall/gjson"
 )
 
 func (p *antigravityCLIProvider) antigravityRawSource(source SourceRef) SourceRef {
@@ -81,13 +87,13 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source Sour
 	plan := RawCapturePlan{ConfiguredRoot: source.ConfiguredRoot, CaptureRoot: root, SourceKey: source.Key}
 	id := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(src.Path), ".db"), ".pb")
 	paths := append([]string{src.Path}, antigravityCLICompanionPaths(src.Path)...)
-	paths = append(paths, filepath.Join(src.Root, "annotations", id+".pbtxt"), filepath.Join(src.Root, "cache", "last_conversations.json"))
+	paths = append(paths, filepath.Join(src.Root, "annotations", id+".pbtxt"))
 	seen := map[string]bool{}
 	for _, local := range paths {
 		if err := ctx.Err(); err != nil {
 			return RawCapturePlan{}, err
 		}
-		if strings.HasSuffix(local, "-wal") || strings.HasSuffix(local, "-shm") || seen[local] {
+		if filepath.Base(local) == "history.jsonl" || strings.HasSuffix(local, "-wal") || strings.HasSuffix(local, "-shm") || seen[local] {
 			continue
 		}
 		seen[local] = true
@@ -116,7 +122,7 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source Sour
 			return RawCapturePlan{}, err
 		}
 		relative = filepath.ToSlash(relative)
-		plan.Entries = append(plan.Entries, RawCaptureEntry{Path: relative, LocalPath: local, Appendable: relative == "history.jsonl"})
+		plan.Entries = append(plan.Entries, RawCaptureEntry{Path: relative, LocalPath: local})
 		if strings.HasSuffix(local, ".db") {
 			plan.SnapshotPath = relative
 		}
@@ -184,19 +190,119 @@ func antigravityCLIRawCapturePath(path string) bool {
 		filepath.Base(filepath.Dir(path)) == "implicit" && strings.HasSuffix(path, ".pb")
 }
 
-// DeriveRawCaptureEntries copies only this conversation's title, workspace, and parent.
+// DeriveRawCaptureEntries scopes shared inputs to one conversation.
 func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, plan RawCapturePlan, dir string) ([]RawCaptureEntry, error) {
+	entries, err := p.deriveAntigravitySummaries(ctx, plan, dir)
+	if err != nil {
+		return nil, err
+	}
+	id := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(plan.SourceKey), ".db"), ".pb")
+	for _, relative := range []string{"history.jsonl", "cache/last_conversations.json"} {
+		path := filepath.Join(plan.CaptureRoot, filepath.FromSlash(relative))
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		var content []byte
+		if relative == "history.jsonl" {
+			f, err := os.Open(path)
+			if err != nil {
+				return nil, err
+			}
+			scanner := bufio.NewScanner(f)
+			scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+			var b bytes.Buffer
+			for scanner.Scan() {
+				if err := ctx.Err(); err != nil {
+					f.Close()
+					return nil, err
+				}
+				line := scanner.Bytes()
+				cid := gjson.GetBytes(line, "conversationId").Str
+				if cid == id || cid == "" && gjson.GetBytes(line, "timestamp").Int() != 0 && normalizedAntigravityPrompt(gjson.GetBytes(line, "display").Str) == antigravityCLINoToolCallNudge {
+					b.Write(line)
+					b.WriteByte('\n')
+				}
+			}
+			err = scanner.Err()
+			f.Close()
+			if err != nil {
+				return nil, err
+			}
+			content = b.Bytes()
+		} else {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			scoped := map[string]string{}
+			gjson.ParseBytes(raw).ForEach(func(workspace, conversation gjson.Result) bool {
+				if strings.TrimSpace(conversation.String()) == id {
+					scoped[workspace.String()] = conversation.String()
+				}
+				return true
+			})
+			if len(scoped) > 0 {
+				content, err = json.Marshal(scoped)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		if len(content) == 0 {
+			continue
+		}
+		target := filepath.Join(dir, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(target, content, 0o600); err != nil {
+			return nil, err
+		}
+		stamp := time.Unix(0, 0)
+		if err := os.Chtimes(target, stamp, stamp); err != nil {
+			return nil, err
+		}
+		entries = append(entries, RawCaptureEntry{Path: relative, LocalPath: target})
+	}
+	return entries, nil
+}
+
+// Corrupt optional metadata must not block conversation uploads.
+func antigravitySummaryReadError(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if sqliteErr, ok := errors.AsType[sqlite3.Error](err); ok && (sqliteErr.Code == sqlite3.ErrCorrupt || sqliteErr.Code == sqlite3.ErrNotADB) {
+		return nil
+	}
+	return err
+}
+
+func (p *antigravityCLIProvider) deriveAntigravitySummaries(ctx context.Context, plan RawCapturePlan, dir string) ([]RawCaptureEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(plan.CaptureRoot, AntigravitySummariesDBName)
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return nil, nil
 	}
 	source, err := openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: 3000})
 	if err != nil {
-		return nil, ctx.Err()
+		return nil, antigravitySummaryReadError(err)
 	}
 	defer source.Close()
 	var hasID, hasWorkspaces, hasParent, hasTitle bool
@@ -205,8 +311,11 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
  EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name = 'workspace_uris'),
  EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name = 'parent_conversation_id'),
  EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name = 'title')`).Scan(&hasID, &hasWorkspaces, &hasParent, &hasTitle)
-	if err != nil || !hasID || !hasWorkspaces && !hasParent && !hasTitle {
-		return nil, ctx.Err()
+	if err != nil {
+		return nil, antigravitySummaryReadError(err)
+	}
+	if !hasID || !hasWorkspaces && !hasParent && !hasTitle {
+		return nil, nil
 	}
 	workspaceColumn, parentColumn, titleColumn := "''", "''", "''"
 	if hasWorkspaces {
@@ -222,7 +331,7 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 	var workspace, parent, title string
 	err = source.QueryRowContext(ctx, "SELECT COALESCE("+workspaceColumn+", ''), COALESCE("+parentColumn+", ''), COALESCE("+titleColumn+", '') FROM conversation_summaries WHERE conversation_id = ?", id).Scan(&workspace, &parent, &title)
 	if err != nil {
-		return nil, ctx.Err()
+		return nil, antigravitySummaryReadError(err)
 	}
 	target := filepath.Join(dir, AntigravitySummariesDBName)
 	dest, err := sql.Open("sqlite3", target)

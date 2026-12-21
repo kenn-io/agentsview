@@ -1394,12 +1394,14 @@ Raw backfill and watch support standalone Antigravity CLI roots, configured
 Legacy `conversations/*.pb` files are not uploaded, and capture needs no
 decryption key. SQLite conversations use online backups that include committed
 WAL writes. Each capture carries only that conversation's title, workspace, and parent
-row from the summaries store; an unreadable store omits those fields without
-blocking the upload.
+row from the summaries store. A corrupt store omits those fields without
+blocking the upload; transient read failures retry instead of publishing missing
+metadata.
 
 Shared `history.jsonl` and `cache/last_conversations.json` refresh on a
 conversation's next write or when an audit pass reaches it. Large roots take
-several audit passes. History stays whole because current CLI history rows don't
-identify their conversation; growth uploads only the appended bytes.
+several audit passes. Captures include only the conversation's tagged history rows, untagged runner
+nudges, and matching workspace-cache entries. Unrelated shared-file updates
+do not re-upload these files.
 
 Upgrade the hosted worker before uploading these archives.
