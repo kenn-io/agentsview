@@ -596,20 +596,19 @@ agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
 ```
 
 Each call shows its archived diff with secrets redacted, plus an outcome:
-`errored` when the tool reported a failure, `content` or `empty` when it
-returned output, and `unknown` when the archive recorded none. `--writes-only` keeps edit and write calls that didn't fail. A call
-without an `errored` outcome is still only a recorded attempt; it doesn't
-prove the file changed. Shell commands that mention a path without recording
-a file path aren't listed.
+`errored` when the tool failed, was cancelled, or was denied, `content` when
+it returned output, `empty` when it finished with no output, and `unknown`
+when the archive holds no result it can judge. `--writes-only` keeps edit and
+write calls that didn't fail. A call without an `errored` outcome is still
+only a recorded attempt; it doesn't prove the file changed. Shell commands
+that mention a path without recording a file path aren't listed.
 
-Relative paths resolve against the current working directory, and recorded
-relative paths against their session's working directory. Use `--limit` and
-`--offset` to page through calls. The command reads the local archive, so it
-works while the server is stopped.
-
-Paths are matched lexically without following symlinks. Relative paths use the
-session's recorded working directory, which can change when the session resumes;
-earlier calls may therefore resolve using the later directory.
+A relative path argument resolves against the current working directory.
+Paths are matched lexically without following symlinks. Recorded relative
+paths resolve against their session's working directory, which can change
+when the session resumes, so earlier calls may resolve under the later
+directory. Use `--limit` and `--offset` to page through calls. The command
+reads the local archive, so it works while the server is stopped.
 
 ______________________________________________________________________
 

@@ -6589,11 +6589,17 @@ func validatedProviderSourceStatPath(value string) string {
 }
 
 func looksLikeReconciliationPath(value string) bool {
-	return filepath.IsAbs(value) || strings.ContainsAny(value, `/\`) || db.IsWindowsAbsolutePath(value)
+	return filepath.IsAbs(value) || strings.ContainsAny(value, `/\`) || isWindowsPath(value)
+}
+
+func isWindowsPath(value string) bool {
+	return len(value) >= 3 && ((value[0] >= 'A' && value[0] <= 'Z') ||
+		(value[0] >= 'a' && value[0] <= 'z')) && value[1] == ':' &&
+		(value[2] == '\\' || value[2] == '/') || strings.HasPrefix(value, `\\`)
 }
 
 func canonicalReconciliationPath(value string) string {
-	if db.IsWindowsAbsolutePath(value) {
+	if isWindowsPath(value) {
 		return strings.ToLower(pathpkg.Clean(strings.ReplaceAll(value, `\`, "/")))
 	}
 	return filepath.Clean(value)

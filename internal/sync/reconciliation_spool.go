@@ -14,7 +14,6 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -367,7 +366,7 @@ func reconciliationExclusionPath(ctx context.Context, path string) (string, erro
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if db.IsWindowsAbsolutePath(path) {
+	if isWindowsPath(path) {
 		return canonicalReconciliationPath(path), nil
 	}
 	absolute, err := filepath.Abs(path)

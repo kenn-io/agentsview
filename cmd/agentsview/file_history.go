@@ -20,9 +20,8 @@ import (
 
 type fileHistoryOutputCall struct {
 	db.FileHistoryCall
-	Timestamp string `json:"timestamp"`
-	WebURL    string `json:"web_url,omitempty"`
-	Diff      string `json:"diff,omitempty"`
+	WebURL string `json:"web_url,omitempty"`
+	Diff   string `json:"diff,omitempty"`
 }
 type fileHistoryOutput struct {
 	Path      string                  `json:"path"`
@@ -95,7 +94,7 @@ func newFileCommand() *cobra.Command {
 		}
 		out := fileHistoryOutput{Path: resolvedPath, Total: total, EditCount: result.EditCount, HasMore: result.HasMore, Calls: []fileHistoryOutputCall{}}
 		for _, c := range result.Calls {
-			item := fileHistoryOutputCall{FileHistoryCall: c, Timestamp: c.Timestamp, WebURL: friction.SessionURL(base, c.SessionID, &c.Ordinal)}
+			item := fileHistoryOutputCall{FileHistoryCall: c, WebURL: friction.SessionURL(base, c.SessionID, &c.Ordinal)}
 			item.Diff = server.EditDiff(c.ToolName, c.InputJSON, c.FilePath, secrets.Redact)
 			out.Calls = append(out.Calls, item)
 		}
