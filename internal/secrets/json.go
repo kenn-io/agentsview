@@ -2,8 +2,8 @@ package secrets
 
 import (
 	"bytes"
-	"encoding/json"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"strings"
@@ -187,7 +187,7 @@ func decodedStringOffset(raw string, pos int) int {
 				i += 4
 				if i+6 <= len(raw)-1 && raw[i:i+2] == `\u` {
 					var pair string
-					if json.Unmarshal([]byte(`"`+raw[start:i+6]+`"`), &pair) == nil && utf8.RuneCountInString(pair) == 1 {
+					if json.Unmarshal([]byte(`"`+raw[start:i+6]+`"`), &pair, jsontext.AllowInvalidUTF8(true)) == nil && utf8.RuneCountInString(pair) == 1 {
 						i += 6
 					}
 				}
@@ -196,7 +196,7 @@ func decodedStringOffset(raw string, pos int) int {
 				return decoded
 			}
 			var value string
-			if json.Unmarshal([]byte(`"`+raw[start:i]+`"`), &value) != nil {
+			if json.Unmarshal([]byte(`"`+raw[start:i]+`"`), &value, jsontext.AllowInvalidUTF8(true)) != nil {
 				return -1
 			}
 			decoded += len(value)
