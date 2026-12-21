@@ -49,6 +49,9 @@ func rawLocalSourceID(m rawsync.CanonicalManifest) string {
 		return rawSourceID(m)
 	}
 	m.Manifest.SourceKey = strings.TrimSuffix(strings.TrimSuffix(m.Manifest.SourceKey, ".pb"), ".db")
+	// The absolute source path already identifies the installation. A fresh
+	// uploader archive assigns a new configured-root ID to that same path.
+	m.Manifest.ConfiguredRootID = ""
 	return rawSourceID(m)
 }
 

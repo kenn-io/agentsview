@@ -33,15 +33,17 @@ func TestHostedAntigravityUploadedProtobufMigratesToDatabase(t *testing.T) {
 	require.Equal(t, RawIdentityUnique, before.State)
 	require.NoError(t, f.sink.SetCuration(t.Context(), alias, "display_name", "Saved conversation"))
 
-	migrated, receipt := f.acceptScoped(t, "device-a", "database", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/conv.db")
+	migrated, receipt := f.acceptScoped(t, "device-a", "database", "", parser.AgentAntigravityCLI, "fresh-uploader-root", "/instances/a/conversations/conv.db")
 	// The SQLite generation extends the previously uploaded protobuf transcript.
 	out.Outcome.Results[0].Result.Messages = append(out.Outcome.Results[0].Result.Messages, parser.ParsedMessage{Ordinal: 2, Role: parser.RoleUser, Content: "database continuation"})
 	out.Outcome.Results[0].Result.Session.SourceVersion = "agy-schema:deadbeefcafe"
 	out.Outcome.Results[0].Result.Session.TranscriptFidelity = "full"
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, migrated), migrated, out))
 	// A subsequent capture of the SQLite source must retain the same session too.
-	next, _ := f.acceptScoped(t, "device-a", "database-update", receipt.Receipt, parser.AgentAntigravityCLI, "root", migrated.Manifest.SourceKey)
+	next, _ := f.acceptScoped(t, "device-a", "database-update", receipt.Receipt, parser.AgentAntigravityCLI, "fresh-uploader-root", migrated.Manifest.SourceKey)
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, out))
+	reconfigured, _ := f.acceptScoped(t, "device-a", "explicit-root", "", parser.AgentAntigravityCLI, "explicit-uploader-root", migrated.Manifest.SourceKey)
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, reconfigured), reconfigured, out))
 	after, err := f.sink.Resolve(t.Context(), alias)
 	require.NoError(t, err)
 	require.Equal(t, RawIdentityUnique, after.State)

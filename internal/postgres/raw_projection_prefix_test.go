@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestRawTranscriptPrefixRequiresCompleteRowAgreement(t *testing.T) {
@@ -17,10 +18,6 @@ func TestRawTranscriptPrefixRequiresCompleteRowAgreement(t *testing.T) {
 		matches bool
 	}{
 		{"append", func(p *ingest.PreparedSession) { p.Session.MessageCount = 2; p.Session.EndedAt = new("later") }, true},
-		{"migrated Antigravity decoding metadata", func(p *ingest.PreparedSession) {
-			p.Session.SourceVersion = "agy-schema:deadbeefcafe"
-			p.Session.TranscriptFidelity = "full"
-		}, true},
 		{"changed message", func(p *ingest.PreparedSession) { p.Messages[0].Content = "different" }, false},
 		{"changed usage", func(p *ingest.PreparedSession) { p.Messages[0].OutputTokens = 3; p.Messages[0].HasOutputTokens = true }, false},
 		{"changed title", func(p *ingest.PreparedSession) { p.Session.SessionName = new("renamed") }, false},
@@ -44,6 +41,25 @@ func TestRawTranscriptPrefixRequiresCompleteRowAgreement(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.matches, matches)
 		})
+	}
+}
+
+func TestRawTranscriptPrefixDecodingMetadata(t *testing.T) {
+	for _, agent := range parser.Registry {
+		for _, field := range []string{"source version", "transcript fidelity"} {
+			t.Run(string(agent.Type)+"/"+field, func(t *testing.T) {
+				short := ingest.PreparedSession{Session: db.Session{Agent: string(agent.Type)}, Messages: []db.Message{{Ordinal: 0, Content: "original"}}}
+				long := ingest.PreparedSession{Session: short.Session, Messages: []db.Message{short.Messages[0], {Ordinal: 1, Content: "continuation"}}}
+				if field == "source version" {
+					long.Session.SourceVersion = "schema:deadbeefcafe"
+				} else {
+					long.Session.TranscriptFidelity = "full"
+				}
+				matches, err := rawTranscriptPrefix(short, long)
+				require.NoError(t, err)
+				assert.Equal(t, agent.Type == parser.AgentAntigravityCLI, matches)
+			})
+		}
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Keep captured revisions intact while making a proven stale prefix a member
@@ -138,13 +139,13 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 	return a == b, err
 }
 
-// clearRawContinuationFields drops fields that describe how a file was decoded
-// or derived rather than what the conversation says, so a capture in a newer
-// file format (for example an Antigravity database after its protobuf) still
-// continues the older one.
+// clearRawContinuationFields ignores derived signals and Antigravity's
+// decoding metadata, which changes when protobuf captures migrate to SQLite.
 func clearRawContinuationFields(s *db.Session) {
 	copyRawSignalFields(s, db.SessionSignalUpdate{})
-	s.SourceVersion, s.TranscriptFidelity = "", ""
+	if s.Agent == string(parser.AgentAntigravityCLI) {
+		s.SourceVersion, s.TranscriptFidelity = "", ""
+	}
 }
 
 // rawAutomationNormalizationRank orders equal-length captures that differ only
