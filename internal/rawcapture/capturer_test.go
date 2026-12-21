@@ -137,6 +137,43 @@ func TestCapturerPersistsStableGenerationWithoutParsing(t *testing.T) {
 	assert.Equal(t, []byte("one\n"), content)
 }
 
+func TestCapturerAntigravityHistoryGrowth(t *testing.T) {
+	store, _ := openCapturerTestStore(t, 4<<20)
+	root := t.TempDir()
+	primary := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.pb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
+	require.NoError(t, os.WriteFile(primary, []byte("legacy"), 0o600))
+	history := filepath.Join(root, "history.jsonl")
+	require.NoError(t, os.WriteFile(history, []byte(strings.Repeat("history\n", 32768)), 0o600))
+	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	raw, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	require.Len(t, raw.Sources, 1)
+	capturer := New(store)
+	first, err := capturer.Capture(t.Context(), provider, raw.Sources[0])
+	require.NoError(t, err)
+	before, ok, err := store.CaptureBase(t.Context(), first.Source)
+	require.NoError(t, err)
+	require.True(t, ok)
+	const tail = "new history\n"
+	require.NoError(t, appendFile(history, tail))
+	_, err = capturer.Capture(t.Context(), provider, raw.Sources[0])
+	require.NoError(t, err)
+	after, ok, err := store.CaptureBase(t.Context(), first.Source)
+	require.NoError(t, err)
+	require.True(t, ok)
+	for i, entry := range after.Entries {
+		if entry.Path == "history.jsonl" {
+			require.Len(t, entry.Objects, 2)
+			assert.Equal(t, before.Entries[i].Objects[0], entry.Objects[0])
+			assert.Equal(t, int64(len(tail)), entry.Objects[1].Length)
+			return
+		}
+	}
+	t.Fatal("history missing from capture")
+}
+
 func TestCapturerClaudeLineageParentGrowthReusesFork(t *testing.T) {
 	store, _ := openCapturerTestStore(t, 1<<20)
 	root := t.TempDir()

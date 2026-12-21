@@ -120,24 +120,31 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 	assert.Positive(t, progress)
 }
 
-func TestAntigravityCLIRawCaptureExcludesLegacyConversation(t *testing.T) {
+func TestAntigravityCLIRawCaptureIncludesLegacyConversation(t *testing.T) {
 	root := t.TempDir()
 	id := "11111111-2222-3333-4444-555555555551"
 	path := filepath.Join(root, "conversations", id+".pb")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("legacy"), 0o600))
+	sidecar := filepath.Join(root, "conversations", id+".trajectory.json")
+	require.NoError(t, os.WriteFile(sidecar, []byte("{}"), 0o600))
 	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	raw, err := DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
-	assert.Empty(t, raw.Sources)
+	require.Len(t, raw.Sources, 1)
 	routed, err := provider.(RawCaptureSourceProvider).RawCaptureSourcesForChangedPath(t.Context(), ChangedPathRequest{Path: path})
 	require.NoError(t, err)
-	assert.Empty(t, routed)
+	require.Len(t, routed, 1)
+	changed, err := provider.(RawCaptureSourceProvider).RawCaptureSourcesForChangedPath(t.Context(), ChangedPathRequest{Path: sidecar})
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, routed[0].Key, changed[0].Key)
 	ordinary, err := provider.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, ordinary, 1)
 	source := provider.(*antigravityCLIProvider).antigravityRawSource(ordinary[0])
-	_, err = provider.(RawCaptureProvider).PlanRawCapture(t.Context(), source)
-	assert.Error(t, err)
+	plan, err := provider.(RawCaptureProvider).PlanRawCapture(t.Context(), source)
+	require.NoError(t, err)
+	assert.Equal(t, "conversations/"+id+".pb", plan.Entries[0].Path)
 }

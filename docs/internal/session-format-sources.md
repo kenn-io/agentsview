@@ -6307,7 +6307,7 @@ schemas keep their existing ordering behavior.
 
 ## Antigravity CLI (`antigravity-cli`)
 
-- **Hosted raw capture:** Capture SQLite conversations and implicit `.pb` sessions with their parser companions, using online backups for the conversation and summaries databases. Discover standalone roots and T3 Code instances through the existing source set. Shared metadata changes refresh when an audit pass reaches the conversation or on its next write. Capture does not use `ANTIGRAVITY_KEY` or upload legacy `conversations/*.pb` files.
+- **Hosted raw capture:** Capture SQLite, legacy `.pb`, and implicit `.pb` sessions with their parser companions, using online backups for the conversation and summaries databases. Discover standalone roots and T3 Code instances through the existing source set. Shared metadata changes refresh when an audit pass reaches the conversation or on its next write. Capture includes the locally readable preview when `ANTIGRAVITY_KEY` is available, without uploading the key.
 
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.

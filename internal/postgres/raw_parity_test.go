@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -1011,4 +1012,9 @@ func TestRawProjectionIdentitySeparatesAntigravityCLIInstances(t *testing.T) {
 	secondGroup, _ := rawGroupID(second, session)
 	assert.NotEqual(t, firstGroup, secondGroup)
 	assert.NotEqual(t, rawBaseAlias(first, session), rawBaseAlias(second, session))
+	upgraded := first
+	upgraded.Manifest.SourceKey = strings.TrimSuffix(first.Manifest.SourceKey, ".pb") + ".db"
+	upgradedGroup, _ := rawGroupID(upgraded, session)
+	assert.Equal(t, firstGroup, upgradedGroup)
+	assert.Equal(t, rawBaseAlias(first, session), rawBaseAlias(upgraded, session))
 }

@@ -1048,7 +1048,7 @@ func antigravityCLIProviderCapabilities() Capabilities {
 	source.ChangedPathRelevance = CapabilitySupported
 	return Capabilities{
 		Source:     source,
-		RawCapture: RawCaptureCapabilities{Support: CapabilitySupported, Shape: RawCaptureShapeSQLiteArchive, Append: RawCaptureAppendReplaceOnly, Snapshot: RawCaptureSnapshotOnlineBackup},
+		RawCapture: RawCaptureCapabilities{Support: CapabilitySupported, Shape: RawCaptureShapeSQLiteArchive, Append: RawCaptureAppendMany, Snapshot: RawCaptureSnapshotOnlineBackup},
 		Content: ContentCapabilities{
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
