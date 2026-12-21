@@ -1599,29 +1599,7 @@ type RegexText struct {
 // requiredLiterals returns safe fixed runs in pattern order. SQLite lower folds
 // ASCII only, while Go also folds K and S to non-ASCII.
 func requiredLiterals(pattern string) []RegexText {
-	// regexp.Compile has already validated the pattern.
-	re, _ := syntax.Parse(pattern, syntax.Perl)
-	var literals []RegexText
-	var visit func(*syntax.Regexp)
-	visit = func(re *syntax.Regexp) {
-		switch re.Op {
-		case syntax.OpLiteral:
-			literals = append(literals, regexLiteralRuns(re)...)
-		case syntax.OpCapture, syntax.OpPlus:
-			visit(re.Sub[0])
-		case syntax.OpRepeat:
-			if re.Min > 0 {
-				visit(re.Sub[0])
-			}
-		case syntax.OpConcat:
-			for _, sub := range re.Sub {
-				visit(sub)
-			}
-		default:
-		}
-	}
-	visit(re)
-	return literals
+	return regexLiteralGroups(pattern, false)[0]
 }
 
 const maxRegexAlternatives = 8
@@ -1652,6 +1630,10 @@ func regexLiteralRuns(re *syntax.Regexp) []RegexText {
 }
 
 func requiredLiteralGroups(pattern string) [][]RegexText {
+	return regexLiteralGroups(pattern, true)
+}
+
+func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 	re, _ := syntax.Parse(pattern, syntax.Perl)
 	var visit func(*syntax.Regexp) [][]RegexText
 	visit = func(re *syntax.Regexp) [][]RegexText {
@@ -1666,6 +1648,9 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 				return visit(re.Sub[0])
 			}
 		case syntax.OpAlternate:
+			if !alternatives {
+				return empty
+			}
 			var result [][]RegexText
 			for _, sub := range re.Sub {
 				part := visit(sub)

@@ -1129,14 +1129,18 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 	for _, match := range page.Matches {
 		assert.Equal(t, "tools", match.SessionID)
 	}
-	require.NoError(t, d.DropFTS(ctx))
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, toolSubstringStateKey)
-	require.NoError(t, err)
 	for _, pattern := range patterns {
 		f.Pattern, f.Cursor = pattern, 0
 		for _, want := range indexed[pattern] {
-			page, err := d.SearchContent(ctx, f)
+			snapshot, err := d.BeginMessageSnapshot(ctx)
 			require.NoError(t, err)
+			sessions, err := newContentSessions(ctx, snapshot.tx, f)
+			require.NoError(t, err)
+			matches, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), [][]RegexText{nil}, substringCandidateFilters{sessions: sessions})
+			require.NoError(t, err)
+			require.NoError(t, snapshot.Close())
+			page := f.Page(matches)
+			require.NoError(t, d.deriveLexicalUnits(ctx, page.Matches))
 			assert.Equal(t, want, page, pattern)
 			f.Cursor = page.NextCursor
 		}
