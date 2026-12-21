@@ -797,6 +797,14 @@
     }
   }
 
+  /* A phone has no keyboard to press the shortcut, and the key chip would
+     squeeze labels to one word per line. */
+  @media (max-width: 640px) {
+    .menu-key {
+      display: none;
+    }
+  }
+
   /* 640px: one phone row. The menu button and the page menu sit on the
    * left, then 40px action squares on the right. It follows the touch rules
    * so its sizes win. */
