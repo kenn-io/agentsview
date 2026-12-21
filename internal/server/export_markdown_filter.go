@@ -1,6 +1,7 @@
 package server
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -8,8 +9,11 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-// Match the transcript's hasVisibleSegments rules, including row-level overrides.
+// Match transcript row classification and block visibility.
 func markdownBlockVisible(msg db.Message, seg markdownSegment, hide map[string]bool) bool {
+	if len(hide) == 0 {
+		return true
+	}
 	if exportHookLabel(msg) != "" {
 		return !hide["hook"]
 	}
@@ -181,3 +185,53 @@ func markdownFenceMatches(text string) []markdownMatch {
 	}
 	return matches
 }
+
+// Mirror isSystemMessage before applying the View menu's block checkboxes.
+func markdownHiddenRow(msg db.Message) bool {
+	if msg.IsCompactBoundary {
+		return false
+	}
+	subtype := msg.SourceSubtype
+	content := strings.TrimSpace(msg.Content)
+	if msg.IsSystem && (subtype == "" || msg.SourceType == "SYSTEM_MESSAGE") && strings.HasPrefix(content, "[Message] ") && strings.Contains(content, " sender=") && strings.Contains(content, " content=") {
+		subtype = "peer_message"
+	}
+	switch subtype {
+	case "skill_invocation", "continuation", "resume", "interrupted", "task_notification", "stop_hook", "peer_message", "hook_success", "hook_additional_context", "hook_cancelled", "stop_hook_summary":
+		return false
+	}
+	if msg.IsSystem {
+		return true
+	}
+	if msg.Role != "user" {
+		return false
+	}
+	original := content
+	stripped := false
+	for strings.HasPrefix(content, "<system-reminder>") {
+		end := strings.Index(content, "</system-reminder>")
+		if end < 0 {
+			content = original
+			stripped = false
+			break
+		}
+		content = strings.TrimLeftFunc(content[end+len("</system-reminder>"):], unicode.IsSpace)
+		stripped = true
+	}
+	if stripped && content == "" {
+		return true
+	}
+	for _, prefix := range []string{"This session is being continued", "[Request interrupted", "<task-notification>", "<command-message>", "<command-name>", "<local-command-", "Stop hook feedback:", "<goal_context>"} {
+		if strings.HasPrefix(content, prefix) {
+			return true
+		}
+	}
+	if strings.HasPrefix(content, "<codex_internal_context") {
+		if end := strings.IndexByte(content, '>'); end >= 0 {
+			return markdownGoalSourceRe.MatchString(content[:end])
+		}
+	}
+	return false
+}
+
+var markdownGoalSourceRe = regexp.MustCompile(`(?:^|\s)source="goal"(?:\s|/|$)`)

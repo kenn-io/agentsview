@@ -83,6 +83,7 @@
   "header_actions_copy_markdown_link": "复制 Markdown 导出链接",
   "header_actions_copy_markdown_link_visible": "复制 Markdown 链接（可见区块）",
   "header_actions_copy_as_markdown": "复制为 Markdown",
+  "header_actions_copy_as_markdown_help": "按视图菜单的块筛选条件复制。不应用专注模式的轮次折叠；可在视图中隐藏工具调用和思考块以减少干扰。",
   "header_actions_copy_source_path": "复制源文件路径",
   "header_actions_publish_public": "发布公开 Gist",
   "header_actions_publish_secret": "发布私密 Gist",

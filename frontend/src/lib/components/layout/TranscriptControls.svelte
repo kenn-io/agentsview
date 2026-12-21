@@ -71,7 +71,7 @@
     <button
       class="control-btn"
       onclick={copyAsMarkdown}
-      title={m.header_actions_copy_as_markdown()}
+      title={m.header_actions_copy_as_markdown_help()}
       aria-label={m.header_actions_copy_as_markdown()}
     >
       {#if copied}

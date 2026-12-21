@@ -1539,8 +1539,8 @@ func TestGenerateExportMarkdown_HiddenBlocks(t *testing.T) {
 		{"handoff", []string{"tool", "thinking"}, []string{"user prose", "assistant prose", "code sample"}, []string{"<thinking>", "<tool_call", "<tool_result", "ordinal=\"5\""}},
 		{"assistant", []string{"assistant"}, []string{"<tool_call", "<thinking>", "code sample"}, []string{"assistant prose", "ordinal=\"6\""}},
 		{"system", []string{"system"}, []string{"hook row", "compact row"}, []string{"system row"}},
-		{"hook", []string{"hook"}, []string{"system row", "compact row"}, []string{"hook row"}},
-		{"user", []string{"user"}, []string{"assistant prose", "system row", "hook row"}, []string{"user prose", "compact row"}},
+		{"hook", []string{"hook"}, []string{"compact row"}, []string{"hook row", "system row"}},
+		{"user", []string{"user"}, []string{"assistant prose", "hook row"}, []string{"user prose", "compact row", "system row"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1632,5 +1632,31 @@ func TestMarkdownEnvelopeMatches_Layouts(t *testing.T) {
 		{"nested opener", "<t3_code_instructions><t3_code_instructions>body</t3_code_instructions>\n" + request, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) { assert.Len(t, markdownEnvelopeMatches(tc.content), tc.count) })
+	}
+}
+
+func TestGenerateExportMarkdown_HiddenRows(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message db.Message
+		hidden  bool
+	}{
+		{"internal system", db.Message{IsSystem: true, Role: "user", Content: "internal reminder"}, true},
+		{"command", db.Message{Role: "user", Content: "<command-name>/clear</command-name>"}, true},
+		{"reminder only", db.Message{Role: "user", Content: "<system-reminder>context</system-reminder>"}, true},
+		{"reminder with prompt", db.Message{Role: "user", Content: "<system-reminder>context</system-reminder>\nPlease help"}, false},
+		{"unclosed reminder", db.Message{Role: "user", Content: "<system-reminder>context"}, false},
+		{"goal", db.Message{Role: "user", Content: `<codex_internal_context source="goal">context</codex_internal_context>`}, true},
+		{"other context", db.Message{Role: "user", Content: `<codex_internal_context source="other">context</codex_internal_context>`}, false},
+		{"continuation", db.Message{Role: "user", IsSystem: true, SourceSubtype: "continuation", Content: "This session is being continued"}, false},
+		{"compact", db.Message{Role: "user", IsSystem: true, IsCompactBoundary: true, Content: "compact"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := &db.Session{ID: "demo", Project: "demo"}
+			out := generateExportMarkdown(session, []db.Message{tc.message}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+			assert.Equal(t, !tc.hidden, strings.Contains(out, "<message"))
+			full := generateExportMarkdown(session, []db.Message{tc.message}, exportMarkdownOptions{})
+			assert.Contains(t, full, "<message")
+		})
 	}
 }

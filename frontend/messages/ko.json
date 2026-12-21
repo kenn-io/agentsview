@@ -83,6 +83,7 @@
   "header_actions_copy_markdown_link": "마크다운 내보내기 링크 복사",
   "header_actions_copy_markdown_link_visible": "마크다운 링크 복사 (보이는 블록)",
   "header_actions_copy_as_markdown": "마크다운으로 복사",
+  "header_actions_copy_as_markdown_help": "보기 메뉴의 블록 필터를 적용해 복사합니다. 집중 모드의 대화 차례 접기는 적용되지 않습니다. 내용을 줄이려면 보기에서 도구 호출과 생각 블록을 숨기세요.",
   "header_actions_copy_source_path": "소스 파일 경로 복사",
   "header_actions_publish_public": "공개 Gist 게시",
   "header_actions_publish_secret": "비밀 Gist 게시",

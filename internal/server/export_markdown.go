@@ -278,6 +278,9 @@ func renderMarkdownMessage(
 	opts exportMarkdownOptions,
 	renderedAnchors map[string]bool,
 ) {
+	if len(opts.Hide) > 0 && markdownHiddenRow(*msg) {
+		return
+	}
 	segments := parseMarkdownSegmentsForExport(*msg, len(opts.Hide) > 0)
 	visible := segments[:0]
 	for _, seg := range segments {

@@ -83,6 +83,7 @@
   "header_actions_copy_markdown_link": "Copy markdown export link",
   "header_actions_copy_markdown_link_visible": "Copy markdown link (visible blocks)",
   "header_actions_copy_as_markdown": "Copy as Markdown",
+  "header_actions_copy_as_markdown_help": "Copy using the View menu's block filters. Focused mode's turn collapsing isn't applied; hide Tool calls and Thinking blocks in View for less noise.",
   "header_actions_copy_source_path": "Copy source file path",
   "header_actions_publish_public": "Publish public Gist",
   "header_actions_publish_secret": "Publish secret Gist",
