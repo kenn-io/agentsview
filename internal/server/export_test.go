@@ -1660,3 +1660,43 @@ func TestGenerateExportMarkdown_HiddenRows(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateExportMarkdown_FilteredLegacyBlockFences(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	for _, tc := range []struct{ name, block, content string }{
+		{"thinking with text", "thinking", "[Thinking]\nprivate thought\n```ts\nprivate code\n```\n\npublic prose"},
+		{"thinking immediate fence", "thinking", "[Thinking]\n```ts\nprivate code\n```\n\npublic prose"},
+		{"tool with text", "tool", "[Bash]\nprivate command\n```sh\nprivate code\n```\n\npublic prose"},
+		{"tool immediate fence", "tool", "[Bash]\n```sh\nprivate code\n```\n\npublic prose"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := []db.Message{{Role: "assistant", Content: tc.content, HasToolUse: tc.block == "tool"}}
+			hidden := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{tc.block: true}})
+			assert.Contains(t, hidden, "public prose")
+			assert.NotContains(t, hidden, "private")
+			assert.NotContains(t, hidden, "<code_block")
+			codeHidden := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
+			assert.Contains(t, codeHidden, "private code")
+			assert.Contains(t, codeHidden, "```")
+			assert.Contains(t, codeHidden, "public prose")
+			assert.NotContains(t, codeHidden, "<code_block")
+		})
+	}
+}
+
+func TestGenerateExportMarkdown_FilteredLegacyToolBlankLine(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	for _, content := range []string{"[Bash]\n\npublic prose", "[Bash]\n[Read]\nprivate command\n\npublic prose"} {
+		out := generateExportMarkdown(session, []db.Message{{Role: "assistant", Content: content, HasToolUse: true}}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+		assert.Contains(t, out, "public prose")
+		assert.NotContains(t, out, "private command")
+		assert.NotContains(t, out, "<tool_call")
+	}
+}
+
+func TestGenerateExportMarkdown_UnfilteredLegacyFenceUnchanged(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	msgs := []db.Message{{Role: "assistant", Content: "[Thinking]\nprivate thought\n```ts\nprivate code\n```\n\npublic prose"}}
+	expected := "# Session: demo\n\n<session id=\"demo\" project=\"demo\">\n<message role=\"assistant\" ordinal=\"0\">\n<thinking><![CDATA[\nprivate thought\n]]></thinking>\n<code_block language=\"ts\"><![CDATA[\nprivate code\n]]></code_block>\npublic prose\n</message>\n</session>\n"
+	assert.Equal(t, expected, generateExportMarkdown(session, msgs, exportMarkdownOptions{}))
+}
