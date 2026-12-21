@@ -571,7 +571,7 @@ func messageTokenFingerprintTwin(msgs []db.Message) string {
 		srcUUID := db.SanitizeUTF8(m.SourceUUID)
 		srcParentUUID := db.SanitizeUTF8(m.SourceParentUUID)
 		fmt.Fprintf(&b,
-			"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%d:%s|%d:%s|"+
+			"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
 				"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
 			m.Ordinal,
 			len(model), model,
@@ -580,7 +580,7 @@ func messageTokenFingerprintTwin(msgs []db.Message) string {
 			len(tokenUsage), tokenUsage,
 			m.ContextTokens, m.OutputTokens,
 			m.HasContextTokens, m.HasOutputTokens,
-			len(claudeMsgID), claudeMsgID, len(claudeReqID), claudeReqID,
+			claudeMsgID, claudeReqID,
 			len(srcType), srcType,
 			len(srcSubtype), srcSubtype,
 			len(promptSource), promptSource,

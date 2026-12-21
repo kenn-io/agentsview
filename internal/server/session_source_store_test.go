@@ -21,15 +21,27 @@ func (f *sessionSourceFake) SessionSourceRevision(context.Context, string) (stri
 }
 
 func TestSessionSourceStore(t *testing.T) {
-	f := &sessionSourceFake{}
-	s := &Server{db: f}
-	f.err = db.ErrSessionRevisionUnavailable
-	_, err := s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
-	var statusErr huma.StatusError
-	require.ErrorAs(t, err, &statusErr)
-	require.Equal(t, http.StatusNotImplemented, statusErr.GetStatus())
-	s.db = struct{ db.Store }{}
-	_, err = s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
-	require.ErrorAs(t, err, &statusErr)
-	require.Equal(t, http.StatusNotFound, statusErr.GetStatus())
+	for _, tc := range []struct {
+		name   string
+		store  db.Store
+		status int
+	}{
+		{"found", &sessionSourceFake{found: true}, http.StatusOK},
+		{"missing", &sessionSourceFake{}, http.StatusNotFound},
+		{"unavailable", &sessionSourceFake{err: db.ErrSessionRevisionUnavailable}, http.StatusNotImplemented},
+		{"unsupported", struct{ db.Store }{}, http.StatusNotImplemented},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{db: tc.store}
+			result, err := s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
+			if tc.status == http.StatusOK {
+				require.NoError(t, err)
+				require.Equal(t, "revision", result.Body.SourceRevision)
+				return
+			}
+			var statusErr huma.StatusError
+			require.ErrorAs(t, err, &statusErr)
+			require.Equal(t, tc.status, statusErr.GetStatus())
+		})
+	}
 }

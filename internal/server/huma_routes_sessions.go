@@ -2289,7 +2289,7 @@ type sessionSourceResponse struct {
 func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourceInput) (*jsonOutput[sessionSourceResponse], error) {
 	store, ok := s.db.(db.SessionSourceStore)
 	if !ok {
-		return nil, huma.Error404NotFound("Source revision unavailable")
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", db.ErrSessionRevisionUnavailable.Error())
 	}
 	revision, found, err := store.SessionSourceRevision(ctx, in.ID)
 	if errors.Is(err, db.ErrSessionRevisionUnavailable) {

@@ -36,7 +36,7 @@ const (
 	commitLinksBackfillStateKey            = "pg_commit_links_backfill_v3"
 	messageDialogueBackfillStateKey        = "pg_message_dialogue_backfill_v1"
 	dialogueCopyBackfillStateKey           = "pg_dialogue_copy_backfill_v1"
-	transcriptRevisionBackfillStateKey     = "pg_transcript_revision_backfill_v2"
+	transcriptRevisionBackfillStateKey     = "pg_transcript_revision_backfill_v1"
 	sessionProvenanceBackfillStateKey      = "pg_session_provenance_backfill_v2"
 	timestampNormalizationBackfillStateKey = "pg_timestamp_normalization_backfill_v1"
 	unfilteredPublicationScope             = "all-projects"
@@ -746,16 +746,12 @@ func (s *Sync) pushWithOptions(
 					id, err,
 				)
 			}
-			sourceRevision, _, err := s.local.SessionSourceRevision(ctx, id)
-			if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
-				return result, fmt.Errorf("reading source revision %s: %w", id, err)
-			}
 			sess := sessionByID[id]
 			sessionFingerprints[id] = sessionPushFingerprint(
 				sess, db.MirroredSessionMachine(sess, s.machine),
 				s.archiveID, usageFP, markerID,
 				dependencyFP+"\x00external-parent:"+externalParents[id]+"\x00source-database-generation:"+
-					s.databaseGeneration+"\x00archive-content:"+string(s.local.ArchiveContent())+"\x00source-revision:"+sourceRevision,
+					s.databaseGeneration+"\x00archive-content:"+string(s.local.ArchiveContent()),
 			)
 			prepared++
 			if prepared%pushPrepareProgressStride == 0 {
@@ -1613,30 +1609,6 @@ func (s *Sync) pushBatchAttempt(
 	preloadComparisons, batchNewSessions, batchExistingSessions bool,
 ) (batchResult, error) {
 	pushedStart := len(*pushed)
-	// Capture before reading transcripts; publish only if no local mutation occurred.
-	sourceRevisions := make(map[string]string, len(batch))
-	for _, sess := range batch {
-		revision, found, err := s.local.SessionSourceRevision(ctx, sess.ID)
-		if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
-			return batchResult{}, err
-		}
-		if found {
-			sourceRevisions[sess.ID] = revision
-		}
-	}
-
-	// A source token captured after session selection cannot attest to older metadata.
-	// The writes store a valid token, so an unchanged session isn't rewritten afterward.
-	batch = slices.Clone(batch)
-	for i, sess := range batch {
-		numeric, valid := db.ParseSourceRevision(sourceRevisions[sess.ID], s.archiveID, s.databaseGeneration)
-		if !valid || sess.TranscriptRevision == nil || numeric != *sess.TranscriptRevision {
-			delete(sourceRevisions, sess.ID)
-			continue
-		}
-		batch[i].TranscriptRevision = new(sourceRevisions[sess.ID])
-	}
-
 	// A dedicated connection lets batched preloads and writes reach the pgx
 	// connection that holds this transaction.
 	conn, err := s.pg.Conn(ctx)
@@ -1874,27 +1846,6 @@ func (s *Sync) pushBatchAttempt(
 		n++
 	}
 
-	// A session that changed locally keeps its numeric revision instead of the captured token.
-	staleIDs, staleRevisions := []string{}, []string{}
-	for _, sess := range (*pushed)[pushedStart:] {
-		want, tokenWritten := sourceRevisions[sess.ID]
-		revision, found, err := s.local.SessionSourceRevision(ctx, sess.ID)
-		if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
-			return batchResult{}, err
-		}
-		if tokenWritten && (!found || revision != want) {
-			numeric, _ := db.ParseSourceRevision(want, s.archiveID, s.databaseGeneration)
-			staleIDs, staleRevisions = append(staleIDs, sess.ID), append(staleRevisions, numeric)
-		}
-	}
-	if len(staleIDs) > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET transcript_revision=v.revision
- FROM unnest($1::text[], $2::text[]) AS v(id, revision)
- WHERE sessions.id=v.id AND source_archive_id=$3 AND source_database_generation=$4`,
-			staleIDs, staleRevisions, s.archiveID, s.databaseGeneration); err != nil {
-			return batchResult{}, err
-		}
-	}
 	if err := tx.Commit(); err != nil {
 		*pushed = (*pushed)[:pushedStart]
 		if isTransientPGConnectionError(ctx, err) {
