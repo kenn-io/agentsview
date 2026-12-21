@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/signals"
 )
 
 // seedEditHistory stores a parent session that edits two files and two
@@ -100,6 +101,7 @@ func TestRecentFileActivityBothBackends(t *testing.T) {
 			assert.Equal(t, "proj", res.Files[1].Project)
 			require.Len(t, res.Files[1].Calls, 1)
 			assert.Equal(t, "parent", res.Files[1].Calls[0].SessionID)
+			assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit"}).Fingerprint(), res.Files[1].Calls[0].CallFingerprint)
 			assert.False(t, res.HasMore)
 
 			oversized, err := svc.RecentFileActivity(t.Context(), service.RecentFileActivityFilter{Limit: 201})

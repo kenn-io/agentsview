@@ -1330,6 +1330,7 @@
   "recent_edits_truncated": "{total} 件中最新の {shown} 件を表示しています",
   "recent_edits_load_more": "さらにロードする",
   "recent_edits_refresh": "一覧を再読み込み",
+  "recent_edits_changed": "この編集内容は変更されました。",
   "recent_edits_search_placeholder": "ファイルパスでフィルタリングする",
   "recent_edits_clear_search": "ファイルパス検索のクリア",
   "recent_edits_col_project": "プロジェクト",

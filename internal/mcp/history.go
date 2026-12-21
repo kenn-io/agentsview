@@ -453,7 +453,7 @@ type recentFilesIn struct {
 }
 
 type recentFilesOut struct {
-	Files      []db.FileActivity `json:"files" jsonschema:"Paths ordered by latest activity. Each lists up to 20 matching calls, newest first, with the session that made each call."`
+	Files      []db.FileActivity `json:"files" jsonschema:"Paths ordered by latest activity, up to 20 calls each, newest first."`
 	NextCursor *int              `json:"next_cursor,omitempty"`
 }
 

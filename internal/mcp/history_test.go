@@ -144,7 +144,7 @@ func TestGetRecentEdits_PagesByFile(t *testing.T) {
 func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
 	const files = `[{"project":"proj","file_path":"a.go","last_session_id":"s1",
 		"last_activity_at":"2024-06-01T10:00:00Z","call_count":21,"session_count":2,
-		"calls":[{"session_id":"s1","ordinal":1,"call_index":0,"tool_name":"Edit","category":"Edit"}],
+		"calls":[{"session_id":"s1","ordinal":1,"call_index":0,"tool_name":"Edit","category":"Edit","call_fingerprint":"12345678"}],
 		"calls_truncated":true}]`
 	const body = `{"files":` + files + `,"has_more":false}`
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

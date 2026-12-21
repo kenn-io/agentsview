@@ -1363,6 +1363,7 @@
   "recent_edits_truncated": "mostrando las {shown} más recientes de {total}",
   "recent_edits_load_more": "Cargar más",
   "recent_edits_refresh": "Recargar lista",
+  "recent_edits_changed": "Esta edición ha cambiado.",
   "recent_edits_search_placeholder": "Filtrar por ruta de archivo",
   "recent_edits_clear_search": "Limpiar la búsqueda por ruta de archivo",
   "recent_edits_col_project": "Proyecto",

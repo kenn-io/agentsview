@@ -1348,6 +1348,7 @@
   "recent_edits_truncated": "Cəmi {total} düzəlişdən son {shown} düzəliş göstərilir",
   "recent_edits_load_more": "Daha çox yüklə",
   "recent_edits_refresh": "Siyahını yenidən yüklə",
+  "recent_edits_changed": "Bu redaktə dəyişib.",
   "recent_edits_search_placeholder": "Fayl yoluna görə süz",
   "recent_edits_clear_search": "Fayl yolu axtarışını təmizlə",
   "recent_edits_col_project": "Layihə",

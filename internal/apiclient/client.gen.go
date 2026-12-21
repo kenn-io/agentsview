@@ -33030,13 +33030,15 @@ func (d DBFileActivity) Validate() error {
 }
 
 type DBFileToolCall struct {
-	CallIndex int64   `json:"call_index"`
-	Category  string  `json:"category" validate:"required"`
-	Ordinal   int64   `json:"ordinal"`
-	SessionID string  `json:"session_id" validate:"required"`
-	Timestamp *string `json:"timestamp,omitempty"`
-	ToolName  string  `json:"tool_name" validate:"required"`
-	ToolUseID *string `json:"tool_use_id,omitempty"`
+	// CallFingerprint Tool name and input fingerprint a jump checks, since some agents derive tool IDs from position
+	CallFingerprint string  `json:"call_fingerprint" validate:"required"`
+	CallIndex       int64   `json:"call_index"`
+	Category        string  `json:"category" validate:"required"`
+	Ordinal         int64   `json:"ordinal"`
+	SessionID       string  `json:"session_id" validate:"required"`
+	Timestamp       *string `json:"timestamp,omitempty"`
+	ToolName        string  `json:"tool_name" validate:"required"`
+	ToolUseID       *string `json:"tool_use_id,omitempty"`
 }
 
 func (d DBFileToolCall) Validate() error {
