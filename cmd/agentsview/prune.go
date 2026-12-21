@@ -52,7 +52,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		var problems []string
 		for _, id := range cfg.Filter.IDs {
 			if !eligible[id] {
-				problems = append(problems, fmt.Sprintf("%q: not found, does not match the filters, or has a descendant that does not match the filters", id))
+				problems = append(problems, fmt.Sprintf("%q: not found, or it or a descendant does not match the filters", id))
 			}
 		}
 		if len(problems) > 0 {
