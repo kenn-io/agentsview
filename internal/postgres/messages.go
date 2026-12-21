@@ -62,7 +62,7 @@ const pgMessageBaseCols = `session_id, ordinal, role, content, thinking_text,
 	context_tokens, output_tokens, provider_id,
 	has_context_tokens, has_output_tokens,
 	claude_message_id, claude_request_id,
-	source_type, source_subtype, prompt_source, source_uuid,
+	source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 	source_parent_uuid, is_sidechain,
 	is_compact_boundary`
 
@@ -820,7 +820,7 @@ func scanPGMessages(rows db.MessageRows) ([]db.Message, error) {
 			&m.ProviderID,
 			&m.HasContextTokens, &m.HasOutputTokens,
 			&m.ClaudeMessageID, &m.ClaudeRequestID,
-			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
+			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.DirectSkills, &m.SourceUUID,
 			&m.SourceParentUUID, &m.IsSidechain,
 			&m.IsCompactBoundary, &m.DialogueText, &dialogueIsContent,
 		); err != nil {

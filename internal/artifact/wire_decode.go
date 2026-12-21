@@ -439,6 +439,7 @@ func (m segmentMessage) dbMessage() db.Message {
 		IsSidechain:       m.IsSidechain,
 		IsCompactBoundary: m.IsCompactBoundary,
 		PromptSource:      m.PromptSource,
+		DirectSkills:      m.DirectSkills,
 	}
 	if m.DialogueIsContent {
 		msg.DialogueText = &msg.Content

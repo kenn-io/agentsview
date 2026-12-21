@@ -377,6 +377,11 @@ func schemaColumnMigrations() []columnMigration {
 			"adding messages.prompt_source",
 		},
 		{
+			"messages", "direct_skills",
+			`direct_skills TEXT NOT NULL DEFAULT ''`,
+			"adding messages.direct_skills",
+		},
+		{
 			"messages", "source_uuid",
 			`source_uuid TEXT NOT NULL DEFAULT ''`,
 			"adding messages.source_uuid",

@@ -470,6 +470,8 @@ func mutateExportedField(ptr any, name string) {
 		switch v.Type() {
 		case reflect.TypeFor[jsontext.Value]():
 			v.Set(reflect.ValueOf(jsontext.Value(`{"changed":1}`)))
+		case reflect.TypeFor[db.SkillInvocations]():
+			v.Set(reflect.ValueOf(db.SkillInvocations{{SkillName: "review"}}))
 		case reflect.TypeFor[[]db.PRLink]():
 			v.Set(reflect.ValueOf([]db.PRLink{{URL: "https://github.com/org/repo/pull/999", Number: 999}}))
 		case reflect.TypeFor[[]db.SessionPlanUsageGroup]():

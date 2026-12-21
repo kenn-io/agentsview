@@ -11,7 +11,7 @@ const MessageColumns = `id, session_id, ordinal, role, content, thinking_text,
 	is_system, model, reasoning_effort, token_usage, context_tokens, output_tokens,
 	provider_id,
 	has_context_tokens, has_output_tokens, claude_message_id,
-	claude_request_id, source_type, source_subtype, prompt_source, source_uuid,
+	claude_request_id, source_type, source_subtype, prompt_source, direct_skills, source_uuid,
 	source_parent_uuid, is_sidechain, is_compact_boundary`
 
 // SessionQueries builds SQL shared by mirror backends.

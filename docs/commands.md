@@ -522,7 +522,9 @@ with the `status` token scope and prints the server fields along with
 `pipeline_depth` and `last_parse_latency_seconds`. That latency measures the
 most recently completed current head, not the age of pending work. It reads its
 credential only from `AGENTSVIEW_RAW_SYNC_CREDENTIAL`. A server HTTP 404 is an
-error; to read local state, run `raw-sync status`. A deployment operator must
+error; to read local state, run `raw-sync status`. On HTTP 401, it tells you to
+check the device ID and credentials; a 401 without a raw-sync error may come from
+a reverse proxy or an older AgentsView server. A deployment operator must
 provision the device ID and credential, because there is no public enrollment
 command yet. See [Hosted Raw Sync](/docs/hosted-raw-sync/) for the current
 boundary.
@@ -578,6 +580,11 @@ This command does not call a model. If you need newer records, run
 `agentsview source sync` first. A transcript link identifies the session that
 ran the commit, not who wrote each line. Deleted or trashed sessions appear as
 missing records without a prompt.
+
+To skip Git commit-trailer scans, set `disable_commit_trailer_scan = true` in
+`config.toml`, then restart AgentsView. AgentsView then stops recording new
+commit links; `agentsview why` and `agentsview session commits` still show
+links recorded earlier.
 
 ______________________________________________________________________
 
@@ -1069,6 +1076,7 @@ agentsview session prune [flags]
 | Flag              | Default | Description                                         |
 | ----------------- | ------- | --------------------------------------------------- |
 | `--agent`         |         | Exact agent name, including matching trash          |
+| `--id`            |         | Exact session ID, including trash; repeatable       |
 | `--project`       |         | Sessions whose project contains this substring      |
 | `--max-messages`  | `-1`    | Sessions with at most N user messages               |
 | `--before`        |         | Sessions that ended before this date (`YYYY-MM-DD`) |
@@ -1078,9 +1086,14 @@ agentsview session prune [flags]
 
 Filters combine with AND, and a single prune removes matching parents along
 with their descendants. Any descendant that fails a filter keeps all of its
-ancestors. Without `--agent`, prune skips trash, so a trashed descendant keeps
-its ancestors; with `--agent`, prune includes matching sessions in trash and
-shows in the summary how many matches came from trash.
+ancestors. Without `--agent` or `--id`, prune skips trash, so a trashed
+descendant keeps its ancestors; with either flag, prune includes matching
+sessions in trash and shows in the summary how many matches came from trash.
+
+With `--id`, each ID must exist and match the other filters, and so must all of
+its descendants. If any ID fails, prune names it and changes nothing.
+Otherwise the summary lists every session ID it will delete. Prune keeps a
+source file that a session outside the prune still uses.
 
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
 agent from entering the archive, add it to
@@ -1094,6 +1107,9 @@ agentsview session prune --project "scratch" --dry-run
 
 # Preview cleanup of an agent after stopping the daemon
 agentsview session prune --agent mimocode --dry-run
+
+# Preview cleanup of an exact session
+agentsview session prune --id 'storm~claude:0b1c2d3e-0000-4000-8000-000000000000' --dry-run
 
 # Delete short sessions from before 2025
 agentsview session prune --max-messages 2 --before 2025-01-01

@@ -1411,6 +1411,7 @@ type Config struct {
 
 	ResultContentBlockedCategories []string         `json:"result_content_blocked_categories,omitempty" toml:"result_content_blocked_categories"`
 	ToolResultImages               ToolResultImages `json:"tool_result_images,omitempty" toml:"tool_result_images"`
+	NoTrailerScan                  bool             `json:"disable_commit_trailer_scan,omitempty" toml:"disable_commit_trailer_scan"`
 
 	// SyncIncludeCwdPrefixes, when non-empty, restricts local session
 	// ingestion to sessions whose working directory equals one of the
@@ -2274,6 +2275,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		ScanProtectedPaths             bool                   `toml:"scan_protected_paths"`
 		ResultContentBlockedCategories []string               `toml:"result_content_blocked_categories"`
 		ToolResultImages               string                 `toml:"tool_result_images"`
+		NoTrailerScan                  bool                   `toml:"disable_commit_trailer_scan"`
 		Terminal                       TerminalConfig         `toml:"terminal"`
 		AuthToken                      string                 `toml:"auth_token"`
 		RequireAuth                    bool                   `toml:"require_auth"`
@@ -2457,6 +2459,9 @@ func (c *Config) applyConfigTOML(data string) error {
 			return err
 		}
 		c.ToolResultImages = policy
+	}
+	if meta.IsDefined("disable_commit_trailer_scan") {
+		c.NoTrailerScan = file.NoTrailerScan
 	}
 	if file.Terminal.Mode != "" {
 		c.Terminal = file.Terminal

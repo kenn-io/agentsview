@@ -811,14 +811,21 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Re-parse Pi-family sources whose transcripts hold a usage entry in place;
 // source and session identities are unchanged.)
 // (231: separate Copilot CLI subagent transcripts and usage.)
+// (232: store images from user prompts.)
+// (233: capture T3 Code prompt screenshots.)
+// (234: older builds cannot maintain prompt-image text.)
 // (235: adopt versioned Antigravity response_model slugs when model_display_name
 // omits the generation number, such as "Gemini Neon (High)" with "gemini-4-neon".
 // Re-parse Antigravity and Antigravity CLI sources in place; source and session
 // identities are unchanged.)
 // (236: reparse Copilot receipts and their following replies in place.)
+// (237: record direct skill uses and Copilot tool skill names in place.)
+// (238: scope Pi message IDs by entry timestamp and reparse Pi in place.
+// V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
+// (239: reparse Pi-family tool results in place to retain explicit outcomes.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 237
+	dataVersion                         = 239
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -3263,6 +3270,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE messages ADD COLUMN prompt_source TEXT NOT NULL DEFAULT ''",
 		},
 		{
+			"messages", "direct_skills",
+			"ALTER TABLE messages ADD COLUMN direct_skills TEXT NOT NULL DEFAULT ''",
+		},
+		{
 			"messages", "source_uuid",
 			"ALTER TABLE messages ADD COLUMN source_uuid TEXT NOT NULL DEFAULT ''",
 		},
@@ -4258,6 +4269,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
+		return err
+	}
+	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
 

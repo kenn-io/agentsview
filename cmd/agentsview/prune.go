@@ -44,13 +44,43 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		return fmt.Errorf("finding candidates: %w", err)
 	}
 
+	if len(cfg.Filter.IDs) > 0 {
+		eligible := map[string]bool{}
+		for _, s := range candidates {
+			eligible[s.ID] = true
+		}
+		var problems []string
+		for _, id := range cfg.Filter.IDs {
+			if !eligible[id] {
+				problems = append(problems, fmt.Sprintf("%q: not found, or it or a descendant does not match the filters", id))
+			}
+		}
+		if len(problems) > 0 {
+			return fmt.Errorf("cannot prune requested sessions: %s", strings.Join(problems, "; "))
+		}
+	}
+
 	if len(candidates) == 0 {
 		fmt.Fprintln(p.Out,
-			"No sessions match the given filters.")
+			"No sessions to delete: none match the filters, or every match has child sessions that don't.")
 		return nil
 	}
 
-	filesKept := writeSummary(p.Out, candidates)
+	ids := make([]string, len(candidates))
+	for i, s := range candidates {
+		ids[i] = s.ID
+	}
+	shared, err := p.DB.PruneSharedPaths(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("checking source files: %w", err)
+	}
+	filesKept := writeSummary(p.Out, candidates, shared)
+	if len(cfg.Filter.IDs) > 0 {
+		fmt.Fprintln(p.Out, "\nSession IDs:")
+		for _, s := range candidates {
+			fmt.Fprintln(p.Out, s.ID)
+		}
+	}
 
 	if cfg.DryRun {
 		fmt.Fprintln(p.Out, "\nDry run: no changes made.")
@@ -67,17 +97,18 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		}
 	}
 
-	ids := make([]string, len(candidates))
-	for i, s := range candidates {
-		ids[i] = s.ID
-	}
-
 	deleted, err := p.DB.DeleteSessions(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("deleting sessions: %w", err)
 	}
 
-	filesRemoved, bytesReclaimed := deleteFiles(candidates)
+	var removable []db.Session
+	for _, s := range candidates {
+		if s.FilePath == nil || !shared[*s.FilePath] {
+			removable = append(removable, s)
+		}
+	}
+	filesRemoved, bytesReclaimed := deleteFiles(removable)
 
 	fmt.Fprintf(p.Out,
 		"\nDeleted %d sessions, removed %d files"+
@@ -102,7 +133,7 @@ func confirmScanned(scanner *bufio.Scanner, w io.Writer, msg string) bool {
 	return ans == "y" || ans == "yes"
 }
 
-func writeSummary(w io.Writer, sessions []db.Session) int {
+func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) int {
 	var totalSize int64
 	trashed := 0
 	byProject := map[string]int{}
@@ -115,7 +146,7 @@ func writeSummary(w io.Writer, sessions []db.Session) int {
 		if s.DeletedAt != nil {
 			trashed++
 		}
-		if s.FilePath != nil && parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath) {
+		if s.FilePath != nil && (shared[*s.FilePath] || parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath)) {
 			continue
 		}
 		if s.FileSize != nil {
@@ -132,7 +163,7 @@ func writeSummary(w io.Writer, sessions []db.Session) int {
 	if trashed > 0 {
 		fmt.Fprintf(w, ", %d in trash", trashed)
 	}
-	kept := keptSourceFiles(sessions)
+	kept := keptSourceFiles(sessions, shared)
 	if kept > 0 {
 		writeKeptFiles(w, "will leave", kept)
 	}
@@ -149,10 +180,10 @@ func writeKeptFiles(w io.Writer, verb string, count int) {
 	fmt.Fprintf(w, ", %s %d source file%s in place", verb, count, pluralSuffix(count))
 }
 
-func keptSourceFiles(sessions []db.Session) int {
+func keptSourceFiles(sessions []db.Session, shared map[string]bool) int {
 	kept := map[string]struct{}{}
 	for _, s := range sessions {
-		if s.FilePath == nil || !parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath) {
+		if s.FilePath == nil || (!shared[*s.FilePath] && !parser.OwnsAppStore(parser.AgentType(s.Agent), *s.FilePath)) {
 			continue
 		}
 		path := parser.ResolveSourceFilePath(*s.FilePath)
@@ -222,7 +253,7 @@ func runPrune(ctx context.Context, cfg PruneConfig) {
 		fatal("max-messages must be >= 0")
 	}
 	if !cfg.Filter.HasFilters() {
-		fatal("at least one filter is required\nuse --agent, --project, --max-messages, --before, or --first-message")
+		fatal("at least one filter is required\nuse --id, --agent, --project, --max-messages, --before, or --first-message")
 	}
 
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)

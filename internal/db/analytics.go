@@ -3337,7 +3337,7 @@ func (f AnalyticsFilter) ResolveSkillRowTime(
 }
 
 // GetAnalyticsSkills returns skill usage analytics aggregated
-// from non-empty tool_calls.skill_name values. granularity picks the
+// from tool calls and direct invocations. granularity picks the
 // trend bucket size (day, week, or month); empty defaults to week.
 func (db *DB) GetAnalyticsSkills(
 	ctx context.Context, f AnalyticsFilter, granularity string,
@@ -3350,6 +3350,10 @@ func (db *DB) GetAnalyticsSkills(
 
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhereWithoutDate()
+	skillRows, err := DirectSkillAnalytics(ctx, db.getReader(), f, "SELECT id, "+dateCol+" AS ts, agent, project FROM sessions WHERE "+where, args)
+	if err != nil {
+		return SkillsAnalyticsResponse{}, err
+	}
 	if pred, windowArgs := f.toolSessionWindowSQL(dateCol, "sessions.id"); pred != "" {
 		where += " AND " + pred
 		args = append(args, windowArgs...)
@@ -3395,7 +3399,7 @@ func (db *DB) GetAnalyticsSkills(
 		return SkillsAnalyticsResponse{}, fmt.Errorf("querying skill tool_calls: %w", err)
 	}
 	defer rows.Close()
-	var skillRows []SkillAnalyticsRow
+
 	for rows.Next() {
 		var sid, skill, lastTS, ts, agent, project string
 		var count int

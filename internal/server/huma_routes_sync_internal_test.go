@@ -72,6 +72,7 @@ type syncRouteFixtureConfig struct {
 	syncRunner     LocalSyncRunner
 	resyncRunner   LocalResyncRunner
 	version        string
+	noTrailerScan  bool
 }
 
 type syncRouteFixtureOption func(*syncRouteFixtureConfig)
@@ -126,6 +127,10 @@ func withBroadcasterForSyncRoutes(b *Broadcaster) syncRouteFixtureOption {
 	return func(c *syncRouteFixtureConfig) { c.broadcaster = b }
 }
 
+func withNoTrailerScan() syncRouteFixtureOption {
+	return func(c *syncRouteFixtureConfig) { c.noTrailerScan = true }
+}
+
 func newSyncRouteFixture(
 	t *testing.T,
 	opts ...syncRouteFixtureOption,
@@ -168,6 +173,7 @@ func newSyncRouteFixture(
 		},
 		RemoteHosts:    cfg.remoteHosts,
 		DisabledAgents: cfg.disabledAgents,
+		NoTrailerScan:  cfg.noTrailerScan,
 	}
 	for agent, dirs := range cfg.extraAgentDirs {
 		serverConfig.AgentDirs[agent] = append([]string(nil), dirs...)

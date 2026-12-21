@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -441,19 +443,17 @@ func focusedBodyExcerpt(body, focusText string, maxBytes int) string {
 	if len(terms) == 0 {
 		return ""
 	}
-	bodyLower := strings.ToLower(body)
 	bestStart := -1
 	bestScore := -1
 	budget := maxBytes - len([]byte(suffix))
 	for _, term := range terms {
 		searchFrom := 0
 		for {
-			idx := strings.Index(bodyLower[searchFrom:], term)
-			if idx < 0 {
+			idx, end, ok := stringutil.CaseInsensitiveSpan(body[searchFrom:], term)
+			if !ok {
 				break
 			}
-			idx += searchFrom
-			start := excerptStartForMatch(body, idx)
+			start := excerptStartForMatch(body, searchFrom+idx)
 			excerpt := strings.ToLower(truncateToBytes(body[start:], budget))
 			score := focusedExcerptScore(excerpt, terms)
 			if score > bestScore || (score == bestScore &&
@@ -461,7 +461,7 @@ func focusedBodyExcerpt(body, focusText string, maxBytes int) string {
 				bestStart = start
 				bestScore = score
 			}
-			searchFrom = idx + len(term)
+			searchFrom += end
 		}
 	}
 	if bestStart < 0 {
@@ -507,7 +507,8 @@ func focusedExcerptScore(excerpt string, terms []string) int {
 }
 
 func focusTerms(focusText string) []string {
-	tokens := tokenPattern.FindAllString(strings.ToLower(focusText), -1)
+	focusText = strings.ToLower(focusText)
+	tokens := tokenPattern.FindAllString(focusText, -1)
 	excluded := excludedFocusTerms(focusText)
 	seen := map[string]struct{}{}
 	var terms []string
@@ -527,16 +528,14 @@ func focusTerms(focusText string) []string {
 	return terms
 }
 
-func excludedFocusTerms(focusText string) map[string]struct{} {
-	lower := strings.ToLower(focusText)
+func excludedFocusTerms(lower string) map[string]struct{} {
 	idx := strings.Index(lower, "excluding")
 	if idx < 0 {
 		return nil
 	}
-	segment := focusText[idx:]
-	segmentLower := lower[idx:]
+	segment := lower[idx:]
 	for _, marker := range []string{", which", ", what", ", where", ", when"} {
-		if end := strings.Index(segmentLower, marker); end >= 0 {
+		if end := strings.Index(segment, marker); end >= 0 {
 			segment = segment[:end]
 			break
 		}
@@ -544,7 +543,7 @@ func excludedFocusTerms(focusText string) map[string]struct{} {
 	excluded := map[string]struct{}{}
 	for _, match := range quotedPhrasePattern.FindAllStringSubmatch(segment, -1) {
 		phrase := firstNonEmpty(match[1:])
-		for _, token := range tokenPattern.FindAllString(strings.ToLower(phrase), -1) {
+		for _, token := range tokenPattern.FindAllString(phrase, -1) {
 			if len(token) >= 4 {
 				excluded[token] = struct{}{}
 			}

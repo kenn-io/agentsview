@@ -631,10 +631,12 @@ func (e *Engine) processProviderFile(
 	// per-file stat signature matches the last verified pass, its parse
 	// inputs are unchanged, so skip before re-reading the whole message
 	// and part tree (see opencode_storage_gate.go). The captured state
-	// also feeds the post-parse promotion below.
+	// also feeds the post-parse promotion below. Check archive repair state
+	// on each pass: project and data-version changes need no file change.
 	storageState, storageSnap, storageStateOK := e.openCodeStorageSessionGateState(file)
 	if storageStateOK &&
-		e.openCodeStorageSessionFresh(file.Path, storageState) {
+		e.openCodeStorageSessionFresh(file.Path, storageState) &&
+		!e.pathNeedsCachedSkipBypass(ctx, file.Agent, file.Path) {
 		return processResult{skip: true}, true
 	}
 
@@ -1278,6 +1280,9 @@ func (e *Engine) processProviderFile(
 		(e.providerDBBackedWorkerSourceFresh(ctx, file.Agent, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
 		)) {
+		if storageStateOK {
+			e.promoteOpenCodeStorageSession(file.Path, storageState, storageSnap)
+		}
 		return processResult{
 			skip:      true,
 			mtime:     fingerprint.MTimeNS,

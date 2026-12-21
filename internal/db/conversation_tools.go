@@ -267,6 +267,28 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
+	direct := make(map[string][]string)
+	rows, err = tx.QueryContext(ctx, `SELECT session_id, direct_skills FROM messages
+ WHERE direct_skills <> '' AND session_id IN (SELECT value FROM json_each(?))`, string(encoded))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var uses SkillInvocations
+		if err := rows.Scan(&id, &uses); err != nil {
+			return err
+		}
+		for _, use := range uses {
+			if name := strings.TrimSpace(use.SkillName); name != "" {
+				direct[id] = append(direct[id], name)
+			}
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
 	type call struct {
 		row     CallRow
 		outcome string
@@ -342,6 +364,9 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		summary := &ConversationToolSummary{DurationMs: timing.ToolDurationMs, Categories: []ConversationToolCategory{}, Skills: []ConversationSkillUse{}}
 		categories := map[string]ConversationToolCategory{}
 		skills := map[string]int{}
+		for _, name := range direct[change.SessionID] {
+			skills[name]++
+		}
 		for _, total := range timing.ByCategory {
 			categories[total.Category] = ConversationToolCategory{Category: total.Category, Calls: total.CallCount, DurationMs: total.DurationMs}
 		}

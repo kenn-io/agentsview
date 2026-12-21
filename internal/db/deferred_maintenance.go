@@ -17,6 +17,11 @@ var deferredPartialIndexSpecs = []struct {
 	ddl  string
 }{
 	{
+		"idx_messages_direct_skills",
+		`CREATE INDEX IF NOT EXISTS idx_messages_direct_skills
+ ON messages(session_id) WHERE direct_skills <> ''`,
+	},
+	{
 		"idx_messages_reporting_hour",
 		`CREATE INDEX IF NOT EXISTS idx_messages_reporting_hour
 		 ON messages(` + reportingUTCHour + `)`,

@@ -56,12 +56,13 @@ const (
 	// message records. Segment v3 adds the optional provider_id billing
 	// field. Segment v4 adds reasoning_effort, and v5 adds dialogue_text
 	// and ranges that reconstruct it from content. Segment v6 adds per-call
-	// repository identity evidence.
+	// repository identity evidence. Segment v7 adds direct skill invocations.
 	// Earlier segments still decode with missing fields empty. Export writes
 	// the lowest version that holds every record in the segment.
 	messageSegmentPreDialogueVersion = 4
 	messageSegmentDialogueVersion    = 5
-	messageSegmentFormatVersion      = 6
+	messageSegmentRepositoryVersion  = 6
+	messageSegmentFormatVersion      = 7
 	messageSegmentMinDecodeVersion   = 1
 	metadataEventFormatVersion       = 1
 )
@@ -260,6 +261,8 @@ type segmentMessage struct {
 	SourceParentUUID  string            `json:"source_parent_uuid,omitempty"`
 	IsSidechain       bool              `json:"is_sidechain,omitzero"`
 	IsCompactBoundary bool              `json:"is_compact_boundary,omitzero"`
+
+	DirectSkills db.SkillInvocations `json:"direct_skills,omitempty"`
 }
 
 type segmentToolCall struct {
@@ -337,6 +340,9 @@ func encodeSegment(msgs []db.Message) ([]byte, error) {
 		version = messageSegmentDialogueVersion
 	}
 	if slices.ContainsFunc(msgs, messageHasRepositoryTouch) {
+		version = messageSegmentRepositoryVersion
+	}
+	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return len(msg.DirectSkills) > 0 }) {
 		version = messageSegmentFormatVersion
 	}
 	var buf bytes.Buffer
@@ -410,6 +416,7 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		SourceType:        msg.SourceType,
 		SourceSubtype:     msg.SourceSubtype,
 		PromptSource:      msg.PromptSource,
+		DirectSkills:      msg.DirectSkills,
 		SourceUUID:        msg.SourceUUID,
 		SourceParentUUID:  msg.SourceParentUUID,
 		IsSidechain:       msg.IsSidechain,

@@ -27,7 +27,7 @@ func TestPiToolResultStatus(t *testing.T) {
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
 		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 	}
-	assert.ElementsMatch(t, agents, db.ScopedDataVersionProviders(236, 237))
+	assert.ElementsMatch(t, agents, db.ScopedDataVersionProviders(238, 239))
 	for _, agent := range agents {
 		t.Run(string(agent), func(t *testing.T) {
 			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})

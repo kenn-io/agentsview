@@ -32,7 +32,7 @@ func (e *Engine) reconcileCommitTrailersLocked(ctx context.Context) int {
 
 // A nonpositive budget permits one repository attempt before yielding.
 func (e *Engine) reconcileCommitTrailersWithBudget(ctx context.Context, budget time.Duration) (stored int) {
-	if e.ephemeral || e.forceParse || e.db.ArchiveContent().UsageOnly() {
+	if e.noTrailerScan || e.ephemeral || e.forceParse || e.db.ArchiveContent().UsageOnly() {
 		return
 	}
 	repositories, err := e.db.TrailerRepositories(ctx)

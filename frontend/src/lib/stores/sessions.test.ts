@@ -3104,6 +3104,112 @@ describe("SessionsStore", () => {
 
       expect(sessions.sessions[0]!.display_name).toBe("agent-name");
     });
+
+    it("keeps a completed rename when an in-flight sidebar index load resolves with the old name", async () => {
+      const pendingIndex = Promise.withResolvers<{ sessions: SkinnySessionRow[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(pendingIndex.promise);
+      api.getSession.mockResolvedValueOnce(makeSession({ id: "s1", project: "project-duration" }));
+      api.renameSession.mockResolvedValueOnce(
+        makeSession({ id: "s1", project: "project-duration", display_name: "Renamed" }),
+      );
+
+      await sessions.navigateToSession("s1");
+      const loadPromise = sessions.load();
+      await vi.waitFor(() => expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1));
+
+      await sessions.renameSession("s1", "Renamed");
+      expect(sessions.activeSession?.display_name).toBe("Renamed");
+
+      pendingIndex.resolve({
+        sessions: [makeSkinnyRow({ id: "s1", project: "project-duration" })],
+        total: 1,
+      });
+      await loadPromise;
+
+      expect(sessions.byId.get("s1")?.display_name).toBe("Renamed");
+      expect(sessions.activeSession?.display_name).toBe("Renamed");
+    });
+
+    it("keeps a cleared rename when an in-flight sidebar index load resolves with the old name", async () => {
+      mockSidebarIndex([makeSkinnyRow({ id: "s1", display_name: "Old name" })]);
+      api.getSession.mockResolvedValueOnce(makeSession({ id: "s1", display_name: "Old name" }));
+      await sessions.load();
+      await sessions.navigateToSession("s1");
+
+      const pendingIndex = Promise.withResolvers<{ sessions: SkinnySessionRow[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(pendingIndex.promise);
+      api.renameSession.mockResolvedValueOnce(makeSession({ id: "s1" }));
+
+      const reloadPromise = sessions.load({ force: true });
+      await vi.waitFor(() => expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2));
+
+      await sessions.renameSession("s1", null);
+      expect(sessions.activeSession?.display_name).toBeUndefined();
+
+      pendingIndex.resolve({
+        sessions: [makeSkinnyRow({ id: "s1", display_name: "Old name" })],
+        total: 1,
+      });
+      await reloadPromise;
+
+      expect(sessions.byId.get("s1")?.display_name).toBeUndefined();
+      expect(sessions.activeSession?.display_name).toBeUndefined();
+    });
+
+    it("keeps a completed rename when an in-flight loadMore page resolves with the old name", async () => {
+      api.getSidebarSessionIndex.mockResolvedValueOnce({
+        sessions: [makeSkinnyRow({ id: "page1" })],
+        next_cursor: "cursor-2",
+        total: 2,
+      });
+      api.getSession.mockResolvedValueOnce(
+        makeSession({ id: "page2", project: "project-duration" }),
+      );
+      await sessions.load();
+      await sessions.navigateToSession("page2");
+
+      const pendingPage2 = Promise.withResolvers<{ sessions: SkinnySessionRow[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(pendingPage2.promise);
+      api.renameSession.mockResolvedValueOnce(
+        makeSession({ id: "page2", project: "project-duration", display_name: "Renamed" }),
+      );
+
+      const loadMorePromise = sessions.loadMore();
+      await vi.waitFor(() => expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2));
+
+      await sessions.renameSession("page2", "Renamed");
+      expect(sessions.activeSession?.display_name).toBe("Renamed");
+
+      pendingPage2.resolve({
+        sessions: [makeSkinnyRow({ id: "page2", project: "project-duration" })],
+        total: 2,
+      });
+      await loadMorePromise;
+
+      expect(sessions.byId.get("page2")?.display_name).toBe("Renamed");
+      expect(sessions.activeSession?.display_name).toBe("Renamed");
+    });
+
+    it("allows a later sidebar load started after renameSession to update display_name", async () => {
+      const pendingIndex = Promise.withResolvers<{ sessions: SkinnySessionRow[]; total: number }>();
+      api.getSidebarSessionIndex.mockReturnValueOnce(pendingIndex.promise);
+      api.getSession.mockResolvedValueOnce(makeSession({ id: "s1" }));
+      api.renameSession.mockResolvedValueOnce(makeSession({ id: "s1", display_name: "Local" }));
+
+      await sessions.navigateToSession("s1");
+      const firstLoad = sessions.load();
+      await vi.waitFor(() => expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1));
+
+      await sessions.renameSession("s1", "Local");
+      pendingIndex.resolve({ sessions: [makeSkinnyRow({ id: "s1" })], total: 1 });
+      await firstLoad;
+
+      mockSidebarIndex([makeSkinnyRow({ id: "s1", display_name: "From server" })]);
+      await sessions.load({ force: true });
+
+      expect(sessions.byId.get("s1")?.display_name).toBe("From server");
+      expect(sessions.activeSession?.display_name).toBe("From server");
+    });
   });
 
   it("uses machine keys as labels when an older daemon omits machine_labels", async () => {

@@ -1041,6 +1041,7 @@ func localSyncEngineConfig(appCfg config.Config) sync.EngineConfig {
 		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
 		ArchiveContent:          appCfg.ArchiveContent,
 		FrictionEnabled:         appCfg.Friction.Enabled,
+		NoTrailerScan:           appCfg.NoTrailerScan,
 	}
 }
 

@@ -115,6 +115,23 @@ func TestReconcileCommitTrailersUsageOnly(t *testing.T) {
 	assert.Empty(t, engine.trailerScanAttempts, "usage-only archives must skip repository scans")
 }
 
+func TestReconcileCommitTrailersDisabledSkipsGit(t *testing.T) {
+	database, _, repo, first, runGit := commitTrailerFixture(t)
+	runGit(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Later\n\nAgent-Session: claude:editor-session")
+	trace := filepath.Join(t.TempDir(), "git.trace")
+	t.Setenv("GIT_TRACE", trace)
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", NoTrailerScan: true})
+	t.Cleanup(engine.Close)
+
+	engine.ReconcileCommitTrailers(t.Context())
+
+	assert.NoFileExists(t, trace)
+	list, err := database.SessionCommitLinks(t.Context(), "editor-session")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 1)
+	assert.Equal(t, first, list.Commits[0].SHA)
+}
+
 func TestReconcileCommitTrailersCwdFilter(t *testing.T) {
 	for _, tt := range []struct {
 		name         string

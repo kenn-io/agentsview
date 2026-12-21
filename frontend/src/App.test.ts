@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { fireEvent, screen } from "@testing-library/svelte";
 import { analytics } from "./lib/stores/analytics.svelte.js";
 import { activity } from "./lib/stores/activity.svelte.js";
 import { analyticsPageDates } from "./lib/stores/analyticsPageDates.js";
@@ -21,6 +22,8 @@ import { codexCloudStatus } from "./lib/stores/codexCloud.svelte.js";
 import { ui } from "./lib/stores/ui.svelte.js";
 import { usage } from "./lib/stores/usage.svelte.js";
 import { yokedDates } from "./lib/stores/yokedDates.svelte.js";
+import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
+import { stubPendingDesktopSave } from "./lib/test-support/desktop-save.js";
 import type { DbMessage as Message } from "./lib/api/generated/index.js";
 import { hasVisibleSegments } from "./lib/utils/content-parser.js";
 import { SessionsService } from "./lib/api/generated/index.js";
@@ -31,6 +34,7 @@ vi.mock("./lib/feature-flags.js", () => ({
 // @ts-ignore
 import App from "./App.svelte";
 import { findUserPromptOrdinal } from "./lib/utils/display-items.js";
+import { msg } from "./lib/utils/test-messages.js";
 import { requestUrl } from "./lib/test-support/request-url.js";
 
 let component: ReturnType<typeof mount> | undefined;
@@ -118,6 +122,89 @@ it("opens a copied message link with its target hidden by saved filters", async 
   expect(scroll).toHaveBeenCalledWith(1, "session-1", { index: 0, toolUseId: "call-1" });
 });
 
+it("selects the final ordinal for msg=last only after the target session loads", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+  onTestFinished(() => messages.clear());
+  router.navigateToSession("s1", { msg: "last" });
+  sessions.activeSessionId = "s1";
+  messages.sessionId = "previous";
+  messages.messages = [msg({ session_id: "previous", ordinal: 7 })];
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBeNull();
+
+  messages.sessionId = "s1";
+  messages.loading = true;
+  messages.messageCount = 1000;
+  messages.messages = Array.from({ length: 1000 }, (_, ordinal) => msg({ id: ordinal, ordinal }));
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBeNull();
+
+  messages.loadError = "page two failed";
+  messages.loading = false;
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBeNull();
+  expect(ui.pendingScrollOrdinal).not.toBeNull();
+
+  // Retrying the failed load replaces the partial transcript with the full one.
+  messages.loading = true;
+  messages.loadError = null;
+  await flushEffects();
+  messages.messages = Array.from({ length: 1500 }, (_, ordinal) => msg({ id: ordinal, ordinal }));
+  messages.messageCount = 1500;
+  messages.historyComplete = true;
+  messages.loading = false;
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBe(1499);
+});
+
+it("reveals the final ordinal for msg=last from a newest window with a saved filter", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+  onTestFinished(() => {
+    messages.clear();
+    ui.showAllBlocks();
+  });
+  ui.setBlockVisible("assistant", false);
+  router.navigateToSession("s1", { msg: "last" });
+  sessions.activeSessionId = "s1";
+  messages.sessionId = "s1";
+  messages.messages = [msg({ ordinal: 4500 }), msg({ id: 2, ordinal: 5499, role: "assistant" })];
+  messages.historyComplete = false;
+  messages.hasOlder = true;
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBe(5499);
+  expect(ui.isBlockVisible("assistant")).toBe(false);
+  expect(ui.linkedMessage).toEqual({ sessionId: "s1", ordinal: 5499 });
+});
+
+it("cancels a pending last-message link when its URL parameter disappears", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+  onTestFinished(() => messages.clear());
+  router.navigateToSession("s1", { msg: "last" });
+  sessions.activeSessionId = "s1";
+  messages.sessionId = "s1";
+  messages.loading = true;
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBeNull();
+
+  window.history.replaceState(null, "", "/sessions/s1");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await flushEffects();
+  messages.messages = [msg({ ordinal: 0 }), msg({ id: 2, ordinal: 1 })];
+  messages.historyComplete = true;
+  messages.loading = false;
+  await flushEffects();
+  expect(ui.selectedOrdinal).toBeNull();
+});
+
 it("ignores a malformed message ordinal", async () => {
   stubAppDependencies();
   vi.spyOn(sessions, "load").mockResolvedValue();
@@ -167,6 +254,7 @@ afterEach(() => {
     unmount(component);
     component = undefined;
   }
+  remoteChange.pending = false;
   sync.serverVersion = null;
   sessions.sessions = [];
   events.setAvailable(false);
@@ -2387,5 +2475,58 @@ describe("App telemetry", () => {
     await vi.waitFor(() =>
       expect(postedFor("analytics_viewed")).toEqual([{ page: "usage" }, { page: "activity" }]),
     );
+  });
+});
+
+describe("remote authentication", () => {
+  const serverUrl = "https://remote.example.test";
+
+  function openPrompt(route: "sessions" | "settings") {
+    stubAppDependencies();
+    router.route = route;
+    settings.needsAuth = true;
+    settings.loaded = true;
+    localStorage.setItem("agentsview-server-url", serverUrl);
+    const desktop = stubPendingDesktopSave();
+    component = mount(App, { target: document.body });
+    return desktop;
+  }
+
+  it("lets the user retry a failed save and keeps the retry pending across views", async () => {
+    const { invoke, finishSave, reload } = openPrompt("settings");
+    const input = await screen.findByLabelText<HTMLInputElement>("Paste auth token");
+    await fireEvent.input(input, { target: { value: "fresh-token" } });
+    const submit = screen.getByRole("button", { name: "Authenticate" });
+    invoke.mockRejectedValueOnce(new Error("disk full"));
+    await fireEvent.click(submit);
+    await screen.findByText(/Couldn't save the server choice/);
+    invoke.mockClear();
+    expect(reload).not.toHaveBeenCalled();
+
+    await fireEvent.click(submit);
+    router.route = "sessions";
+    await flushEffects();
+    const other = screen.getByLabelText<HTMLInputElement>("Paste auth token");
+    expect(other.value).toBe("fresh-token");
+    const reset = screen.getByRole<HTMLButtonElement>("button", { name: "Disconnect and reset" });
+    expect(reset.disabled).toBe(true);
+    other.form!.requestSubmit();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("persist_remote_selection", {
+      selection: { serverUrl, token: "fresh-token" },
+    });
+    expect(reload).not.toHaveBeenCalled();
+    finishSave();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  });
+
+  it("saves a disconnect before reloading the archive after a remote 401", async () => {
+    const { invoke, finishSave, reload } = openPrompt("sessions");
+    await fireEvent.click(await screen.findByRole("button", { name: "Disconnect and reset" }));
+    expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+      selection: { serverUrl: "", token: "" },
+    });
+    expect(reload).not.toHaveBeenCalled();
+    finishSave();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
   });
 });

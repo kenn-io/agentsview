@@ -552,6 +552,8 @@ func TestZencoderProviderParsesSkillBlocks(t *testing.T) {
 
 	// msg[0]: user message (only user-input text)
 	assert.Equal(t, "Do the thing.", msgs[0].Content)
+	assert.Equal(t, []SkillInvocation{{SkillName: "init"}}, msgs[0].DirectSkills)
+	assert.Empty(t, msgs[1].DirectSkills)
 	assert.False(t, msgs[0].IsSystem)
 
 	// msg[1]: system message (instructions + skill)

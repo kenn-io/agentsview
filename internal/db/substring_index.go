@@ -582,7 +582,15 @@ func substringIndexDropped(err error) bool {
 // searchWithSubstringCandidates chooses index filters for literals and runs
 // search with them in the same snapshot. A missing index is retried as a scan.
 func searchWithSubstringCandidates[T any](
-	ctx context.Context, db *DB, f ContentSearchFilter, literals []string,
+	ctx context.Context, db *DB, f ContentSearchFilter, groups [][]string,
+	search func(*sql.Tx, substringCandidateFilters) (T, error),
+) (T, error) {
+	return searchWithSubstringProbe(ctx, db, f, groups, nil, search)
+}
+
+func searchWithSubstringProbe[T any](
+	ctx context.Context, db *DB, f ContentSearchFilter, groups [][]string,
+	probe func(*sql.Tx) (T, bool, error),
 	search func(*sql.Tx, substringCandidateFilters) (T, error),
 ) (T, error) {
 	attempt := func() (T, error) {
@@ -592,7 +600,13 @@ func searchWithSubstringCandidates[T any](
 			return zero, err
 		}
 		defer func() { _ = snapshot.Close() }()
-		candidates, err := db.substringCandidates(ctx, snapshot.tx, f, literals, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
+		if probe != nil {
+			out, done, err := probe(snapshot.tx)
+			if err != nil || done {
+				return out, err
+			}
+		}
+		candidates, err := db.substringCandidates(ctx, snapshot.tx, f, groups, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
 		if err != nil {
 			var zero T
 			return zero, err
@@ -651,6 +665,21 @@ func substringIndexQuery(literals ...string) (string, bool) {
 	return strings.Join(terms, " AND "), len(terms) > 0
 }
 
+func substringIndexGroupsQuery(groups [][]string) (string, bool) {
+	if len(groups) == 1 {
+		return substringIndexQuery(groups[0]...)
+	}
+	var parts []string
+	for _, group := range groups {
+		query, ok := substringIndexQuery(group...)
+		if !ok {
+			return "", false
+		}
+		parts = append(parts, "("+query+")")
+	}
+	return strings.Join(parts, " OR "), true
+}
+
 // substringFilter is an optional SQL condition and its arguments.
 type substringFilter struct {
 	sql      string
@@ -692,7 +721,7 @@ const toolSubstringGrowthFactor = 16
 // Candidate counts use the whole index; tool thresholds use the session scope.
 // The limits are parameters so tests can exercise sizing with small fixtures.
 func (db *DB) substringCandidates(
-	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, literals []string, limit, toolLimit, initialToolLimit int64,
+	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, groups [][]string, limit, toolLimit, initialToolLimit int64,
 ) (substringCandidateFilters, error) {
 	var out substringCandidateFilters
 	sessions, err := newContentSessions(ctx, tx, f)
@@ -703,7 +732,7 @@ func (db *DB) substringCandidates(
 	if f.SessionID != "" {
 		return out, nil
 	}
-	query, ok := substringIndexQuery(literals...)
+	query, ok := substringIndexGroupsQuery(groups)
 	if !ok {
 		return out, nil
 	}
@@ -817,7 +846,7 @@ func (db *DB) substringCandidates(
 			}
 		}
 	}
-	out.narrow = out.sessionNarrower(f, literals, db.readAhead)
+	out.narrow = out.sessionNarrower(f, groups, db.readAhead)
 	return out, nil
 }
 
@@ -848,8 +877,9 @@ func candidateFilter(temp, alias, table string, n, threshold int64) substringFil
 	return filter
 }
 
-// sessionNarrower is available only when every searched branch has a bounded candidate set.
-func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, literals []string, readAhead func(context.Context, messageRowsQuerier, string, ...any)) func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) {
+// sessionNarrower returns nil unless every searched branch has a
+// bounded candidate set.
+func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, groups [][]string, readAhead func(context.Context, messageRowsQuerier, string, ...any)) func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) {
 	var queries, idQueries []string
 	var count int64
 	branches := []struct {
@@ -887,9 +917,23 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, litera
 		var args []any
 		if images {
 			conditions := []string{"c.succeeded = 1"}
-			for _, literal := range capRegexLiterals(literals) {
-				conditions = append(conditions, "instr(lower(c.text), lower(?)) > 0")
-				args = append(args, literal)
+			var alternatives []string
+			var literalArgs []any
+			for _, group := range groups {
+				var terms []string
+				for _, literal := range capRegexLiterals(group) {
+					terms = append(terms, "instr(lower(c.text), lower(?)) > 0")
+					literalArgs = append(literalArgs, literal)
+				}
+				if len(terms) == 0 {
+					alternatives = nil
+					break
+				}
+				alternatives = append(alternatives, "("+strings.Join(terms, " AND ")+")")
+			}
+			if len(alternatives) > 0 {
+				conditions = append(conditions, "("+strings.Join(alternatives, " OR ")+")")
+				args = append(args, literalArgs...)
 			}
 			conditions = append(conditions, "EXISTS (SELECT 1 FROM sessions WHERE id = o.session_id AND ("+c.sessions.where+"))")
 			args = append(args, c.sessions.args...)
