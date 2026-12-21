@@ -68,6 +68,26 @@ describe("TranscriptControls copy as Markdown", () => {
     copyButton()!.click();
     await vi.waitFor(() => expect(console.error).toHaveBeenCalled());
     expect(mocks.copyToClipboard).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(document.querySelector('button[aria-label="Couldn\'t copy"]')).toBeTruthy(),
+    );
+    expect(document.querySelector('[role="status"]')?.textContent?.trim()).toBe("Couldn't copy");
+  });
+
+  it("confirms a copy and ignores clicks while one is running", async () => {
+    let finish: (v: string) => void = () => {};
+    mocks.fetchMarkdownExport.mockReturnValue(new Promise<string>((r) => (finish = r)));
+    component = mount(TranscriptControls, { target: document.body });
+    await tick();
+
+    copyButton()!.click();
+    copyButton()!.click();
+    finish("# Session: demo\n");
+    await vi.waitFor(() =>
+      expect(document.querySelector('button[aria-label="Copied!"]')).toBeTruthy(),
+    );
+    expect(mocks.fetchMarkdownExport).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="status"]')?.textContent?.trim()).toBe("Copied!");
   });
 
   it("is hidden without an open session", async () => {
