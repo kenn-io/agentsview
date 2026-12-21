@@ -1167,6 +1167,7 @@ func (s openCodeFormatSourceSet) Fingerprint(
 		}
 		storageSnapshot = &snapshot
 	}
+	fingerprint.ContentDigest = storageSnapshot.contentDigest
 	fingerprint.Hash, err = openCodeStorageFingerprintFromSnapshot(*storageSnapshot)
 	if err != nil {
 		return SourceFingerprint{}, err

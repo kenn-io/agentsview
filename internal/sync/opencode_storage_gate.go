@@ -126,9 +126,16 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 		return false
 	}
 	e.storageTrustMu.Lock()
-	defer e.storageTrustMu.Unlock()
 	trusted, ok := e.trustedStorageSessions[path]
-	return ok && trusted == state
+	e.storageTrustMu.Unlock()
+	if !ok {
+		return false
+	}
+	if strings.HasPrefix(trusted, "content:") {
+		digest, ok := parser.ContentOpenCodeStorageSessionState(path)
+		return ok && trusted == "content:"+digest
+	}
+	return trusted == state
 }
 
 // promoteOpenCodeStorageSession records a stat signature that was captured

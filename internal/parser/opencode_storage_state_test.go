@@ -147,3 +147,21 @@ func TestStatOpenCodeStorageSessionStateSkipsUnusedProjectMetadata(
 		"a usable session directory must not depend on unused project metadata")
 	require.NotEmpty(t, state)
 }
+
+func TestContentOpenCodeStorageSessionStateMatchesFingerprintInputs(t *testing.T) {
+	root := t.TempDir()
+	path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_state", "state-app", "State Session")
+	state, ok := ContentOpenCodeStorageSessionState(path)
+	require.True(t, ok)
+	snapshot, err := loadOpenCodeStorageSnapshot(t.Context(), path, false)
+	require.NoError(t, err)
+	require.Equal(t, snapshot.contentDigest, state)
+	part := filepath.Join(root, "storage", "part", "msg_1", "prt_1.json")
+	raw, err := os.ReadFile(part)
+	require.NoError(t, err)
+	raw[len(raw)-2] ^= 1
+	require.NoError(t, os.WriteFile(part, raw, 0600))
+	changed, ok := ContentOpenCodeStorageSessionState(path)
+	require.True(t, ok)
+	require.NotEqual(t, state, changed)
+}

@@ -651,6 +651,10 @@ func openCodeProjectPath(sessionPath string) string {
 func resolveOpenCodeStorageWorktree(
 	sessionPath, sessionDirectory string,
 ) (string, error) {
+	return resolveOpenCodeStorageWorktreeRecorded(sessionPath, sessionDirectory, nil)
+}
+
+func resolveOpenCodeStorageWorktreeRecorded(sessionPath, sessionDirectory string, rec *storageContentRecorder) (string, error) {
 	if openCodeUsableWorktree(sessionDirectory) {
 		return resolveOpenCodeWorktree(sessionDirectory, ""), nil
 	}
@@ -664,6 +668,7 @@ func resolveOpenCodeStorageWorktree(
 			)
 		}
 	} else {
+		rec.add("project", filepath.Base(projectPath), raw)
 		var project openCodeProjectFile
 		if err := json.Unmarshal(raw, &project); err != nil {
 			return "", fmt.Errorf(
@@ -1984,14 +1989,15 @@ type openCodeStorageSessionFile struct {
 }
 
 type openCodeStorageSnapshot struct {
-	sessionPath string
-	fileSize    int64
-	fileMtime   int64
-	session     openCodeSessionRow
-	directory   string
-	worktree    string
-	messages    []openCodeMessageRow
-	parts       map[string][]openCodePartRow
+	contentDigest string
+	sessionPath   string
+	fileSize      int64
+	fileMtime     int64
+	session       openCodeSessionRow
+	directory     string
+	worktree      string
+	messages      []openCodeMessageRow
+	parts         map[string][]openCodePartRow
 }
 
 func loadOpenCodeStorageSnapshot(ctx context.Context,
@@ -2006,6 +2012,8 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 		)
 	}
 
+	rec := &storageContentRecorder{}
+	rec.add("session", filepath.Base(sessionPath), raw)
 	var sf openCodeStorageSessionFile
 	if err := json.Unmarshal(raw, &sf); err != nil {
 		return openCodeStorageSnapshot{}, fmt.Errorf(
@@ -2023,11 +2031,11 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 	root := filepath.Dir(filepath.Dir(filepath.Dir(
 		filepath.Dir(sessionPath),
 	)))
-	msgs, err := loadOpenCodeStorageMessages(root, sf.ID)
+	msgs, err := loadOpenCodeStorageMessages(root, sf.ID, rec)
 	if err != nil {
 		return openCodeStorageSnapshot{}, err
 	}
-	parts, err := loadOpenCodeStorageParts(root, msgs)
+	parts, err := loadOpenCodeStorageParts(root, msgs, rec)
 	if err != nil {
 		return openCodeStorageSnapshot{}, err
 	}
@@ -2038,15 +2046,16 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 			return openCodeStorageSnapshot{}, err
 		}
 	}
-	worktree, err := resolveOpenCodeStorageWorktree(sessionPath, sf.Directory)
+	worktree, err := resolveOpenCodeStorageWorktreeRecorded(sessionPath, sf.Directory, rec)
 	if err != nil {
 		return openCodeStorageSnapshot{}, err
 	}
 
 	return openCodeStorageSnapshot{
-		sessionPath: sessionPath,
-		fileSize:    int64(len(raw)),
-		fileMtime:   fileMtime,
+		contentDigest: rec.sum(),
+		sessionPath:   sessionPath,
+		fileSize:      int64(len(raw)),
+		fileMtime:     fileMtime,
 		session: openCodeSessionRow{
 			id:          sf.ID,
 			parentID:    sf.ParentID,
@@ -2117,7 +2126,7 @@ type openCodeStoragePartFile struct {
 }
 
 func loadOpenCodeStorageMessages(
-	root, sessionID string,
+	root, sessionID string, rec *storageContentRecorder,
 ) ([]openCodeMessageRow, error) {
 	dir := filepath.Join(root, "storage", "message", sessionID)
 	entries, err := os.ReadDir(dir)
@@ -2144,6 +2153,7 @@ func loadOpenCodeStorageMessages(
 				path, err,
 			)
 		}
+		rec.add("message", entry.Name(), raw)
 		var mf openCodeStorageMessageFile
 		if err := json.Unmarshal(raw, &mf); err != nil {
 			return nil, fmt.Errorf(
@@ -2175,7 +2185,7 @@ func loadOpenCodeStorageMessages(
 }
 
 func loadOpenCodeStorageParts(
-	root string, msgs []openCodeMessageRow,
+	root string, msgs []openCodeMessageRow, rec *storageContentRecorder,
 ) (map[string][]openCodePartRow, error) {
 	parts := make(map[string][]openCodePartRow, len(msgs))
 	for _, msg := range msgs {
@@ -2202,6 +2212,7 @@ func loadOpenCodeStorageParts(
 					path, err,
 				)
 			}
+			rec.add("part", msg.id+"/"+entry.Name(), raw)
 			var pf openCodeStoragePartFile
 			if err := json.Unmarshal(raw, &pf); err != nil {
 				return nil, fmt.Errorf(
