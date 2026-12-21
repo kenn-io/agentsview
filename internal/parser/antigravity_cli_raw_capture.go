@@ -41,7 +41,7 @@ func (p *antigravityCLIProvider) discoverRawCaptureSourcesEach(ctx context.Conte
 		if !ok {
 			return invalidRawCapturePlan("Antigravity source unavailable")
 		}
-		if !antigravityCLIRawCapturePath(src.Path) {
+		if !antigravityCLIRawCapturePath(src.Path) || filepath.Base(filepath.Dir(src.Path)) == "conversations" && strings.HasSuffix(src.Path, ".pb") && antigravityCLIConversationSource(src.Root, src.ID) != src.Path {
 			return nil
 		}
 		source = p.antigravityRawSource(source)
@@ -225,14 +225,14 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 				}
 				line := scanner.Bytes()
 				cid := gjson.GetBytes(line, "conversationId").Str
-				if cid == id || cid == "" && gjson.GetBytes(line, "timestamp").Int() != 0 {
+				if cid == id || cid == "" && gjson.GetBytes(line, "timestamp").Int() != 0 && gjson.GetBytes(line, "workspace").Str != "" {
 					b.Write(line)
 					b.WriteByte('\n')
 				}
 			}
 			err = scanner.Err()
 			f.Close()
-			if err != nil {
+			if err != nil && !errors.Is(err, bufio.ErrTooLong) {
 				return nil, err
 			}
 			content = b.Bytes()

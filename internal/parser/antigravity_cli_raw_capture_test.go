@@ -30,7 +30,7 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source SourceRef) error { sources = append(sources, source); return nil })
 	require.NoError(t, err)
 	require.True(t, complete)
-	require.Len(t, sources, 3) // Capture both conversation formats and the implicit source.
+	require.Len(t, sources, 2) // Prefer the migrated conversation and retain the implicit source.
 	for _, source := range sources {
 		plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, source)
 		require.NoError(t, err)
@@ -81,7 +81,7 @@ func TestAntigravityCLIRawCaptureInstanceKeys(t *testing.T) {
 	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source SourceRef) error { require.False(t, keys[source.Key]); keys[source.Key] = true; return nil })
 	require.NoError(t, err)
 	assert.True(t, complete)
-	assert.Len(t, keys, 6)
+	assert.Len(t, keys, 4)
 }
 
 func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
@@ -114,7 +114,7 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 				assert.Empty(t, sources)
 				assert.Positive(t, progress)
 			} else {
-				require.Len(t, sources, 3)
+				require.Len(t, sources, 2)
 				for _, source := range sources {
 					assert.NotEqual(t, "11111111-2222-3333-4444-555555555552.db", filepath.Base(source.Key))
 				}
@@ -166,13 +166,43 @@ func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {
 		assert.False(t, entry.Appendable)
 		switch entry.Path {
 		case "history.jsonl":
-			assert.Equal(t, selected+nudge+"{\"display\":\"Untagged prompt\",\"timestamp\":4}\n", string(content))
+			assert.Equal(t, selected+nudge, string(content))
 		case "cache/last_conversations.json":
 			assert.JSONEq(t, `{"/work/demo":"`+id+`"}`, string(content))
 		default:
 			require.Fail(t, "unexpected entry", entry.Path)
 		}
 	}
+}
+
+func TestAntigravityCLIRawCapturePrefersMigratedConversation(t *testing.T) {
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555551"
+	writeAntigravityCLIProviderFixture(t, root, id)
+	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	raw, err := DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	var paths []string
+	for _, source := range raw.Sources {
+		paths = append(paths, source.DisplayPath)
+	}
+	assert.ElementsMatch(t, []string{filepath.Join(root, "conversations", id+".db"), filepath.Join(root, "implicit", id+".pb")}, paths)
+}
+
+func TestAntigravityCLIRawCaptureOversizedHistory(t *testing.T) {
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555551"
+	selected := `{"conversationId":"` + id + `","display":"Selected prompt","timestamp":1}` + "\n"
+	history := selected + `{"conversationId":"other","display":"` + strings.Repeat("x", 5*1024*1024) + `","timestamp":2}` + "\n" + selected
+	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(history), 0o600))
+	provider := &antigravityCLIProvider{}
+	entries, err := provider.DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: filepath.Join(root, "conversations", id+".db")}, t.TempDir())
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	content, err := os.ReadFile(entries[0].LocalPath)
+	require.NoError(t, err)
+	assert.Equal(t, selected, string(content))
 }
 
 func TestAntigravityCLIRawDiscoveryNeedsNoTemporaryDirectory(t *testing.T) {
@@ -183,7 +213,7 @@ func TestAntigravityCLIRawDiscoveryNeedsNoTemporaryDirectory(t *testing.T) {
 	t.Setenv("TMPDIR", filepath.Join(root, "missing"))
 	sources, err := DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
-	require.Len(t, sources.Sources, 3)
+	require.Len(t, sources.Sources, 2)
 }
 
 func TestAntigravityCLIRawCapturePreservesWorkspaceOrder(t *testing.T) {
