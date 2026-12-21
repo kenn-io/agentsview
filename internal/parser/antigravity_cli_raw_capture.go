@@ -87,13 +87,13 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source Sour
 	plan := RawCapturePlan{ConfiguredRoot: source.ConfiguredRoot, CaptureRoot: root, SourceKey: source.Key}
 	id := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(src.Path), ".db"), ".pb")
 	paths := append([]string{src.Path}, antigravityCLICompanionPaths(src.Path)...)
-	paths = append(paths, filepath.Join(src.Root, "annotations", id+".pbtxt"))
+	paths = append(paths, filepath.Join(src.Root, "annotations", id+".pbtxt"), filepath.Join(src.Root, "cache", "last_conversations.json"), filepath.Join(src.Root, AntigravitySummariesDBName))
 	seen := map[string]bool{}
 	for _, local := range paths {
 		if err := ctx.Err(); err != nil {
 			return RawCapturePlan{}, err
 		}
-		if filepath.Base(local) == "history.jsonl" || strings.HasSuffix(local, "-wal") || strings.HasSuffix(local, "-shm") || seen[local] {
+		if strings.HasSuffix(local, "-wal") || strings.HasSuffix(local, "-shm") || seen[local] {
 			continue
 		}
 		seen[local] = true
@@ -123,7 +123,7 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source Sour
 		}
 		relative = filepath.ToSlash(relative)
 		plan.Entries = append(plan.Entries, RawCaptureEntry{Path: relative, LocalPath: local})
-		if strings.HasSuffix(local, ".db") {
+		if local == src.Path && strings.HasSuffix(local, ".db") {
 			plan.SnapshotPath = relative
 		}
 	}
@@ -270,6 +270,11 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 			return nil, err
 		}
 		entries = append(entries, RawCaptureEntry{Path: relative, LocalPath: target})
+	}
+	for _, entry := range plan.Entries {
+		if entry.Path != "history.jsonl" && entry.Path != "cache/last_conversations.json" && entry.Path != AntigravitySummariesDBName {
+			entries = append(entries, entry)
+		}
 	}
 	return entries, nil
 }

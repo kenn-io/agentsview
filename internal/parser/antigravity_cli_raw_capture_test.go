@@ -35,9 +35,7 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 		plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, source)
 		require.NoError(t, err)
 		require.True(t, supported)
-		for _, entry := range plan.Entries {
-			assert.NotEqual(t, AntigravitySummariesDBName, entry.Path)
-		}
+		assert.Contains(t, plan.Entries, RawCaptureEntry{Path: AntigravitySummariesDBName, LocalPath: filepath.Join(root, AntigravitySummariesDBName)})
 		if source.Key == primary {
 			assert.Equal(t, "conversations/"+id+".db", plan.SnapshotPath)
 		}
@@ -146,7 +144,6 @@ func TestAntigravityCLIRawCaptureIncludesLegacy(t *testing.T) {
 		require.Len(t, routed, 1)
 		assert.Equal(t, legacy, routed[0].DisplayPath)
 	}
-
 }
 
 func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {
@@ -173,7 +170,18 @@ func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {
 		case "cache/last_conversations.json":
 			assert.JSONEq(t, `{"/work/demo":"`+id+`"}`, string(content))
 		default:
-			t.Fatalf("unexpected entry %q", entry.Path)
+			require.Fail(t, "unexpected entry", entry.Path)
 		}
 	}
+}
+
+func TestAntigravityCLIRawDiscoveryNeedsNoTemporaryDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeAntigravityCLIProviderFixture(t, root, "11111111-2222-3333-4444-555555555551")
+	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	t.Setenv("TMPDIR", filepath.Join(root, "missing"))
+	sources, err := DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	require.Len(t, sources.Sources, 3)
 }

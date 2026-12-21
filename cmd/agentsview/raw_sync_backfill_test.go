@@ -425,7 +425,7 @@ func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
 				Objects []rawsync.ObjectRef `json:"objects"`
 			}
 			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
-				http.Error(w, "bad request", 400)
+				http.Error(w, "bad request", http.StatusBadRequest)
 				return
 			}
 			writeRawSyncJSON(w, map[string]any{"missing": request.Objects})
@@ -434,7 +434,7 @@ func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
 				Object rawsync.ObjectRef `json:"object"`
 			}
 			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
-				http.Error(w, "bad request", 400)
+				http.Error(w, "bad request", http.StatusBadRequest)
 				return
 			}
 			object = request.Object
@@ -467,7 +467,9 @@ func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, parser.AgentAntigravityCLI, committed.Provider)
-	assert.Equal(t, primary, committed.SourceKey)
+	resolvedPrimary, err := filepath.EvalSymlinks(primary)
+	require.NoError(t, err)
+	assert.Equal(t, resolvedPrimary, committed.SourceKey)
 }
 
 func TestRawSyncBackfillCommandReportsUnreadableSelectedRoot(t *testing.T) {

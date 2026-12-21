@@ -1394,7 +1394,10 @@ a separate source, and capture needs no decryption key. A corrupt
 parent without blocking its upload.
 
 Changes to the shared `history.jsonl`, `cache/last_conversations.json`, and
-`conversation_summaries.db` reach a conversation on its next write or when an audit pass reaches it. Large roots
+`conversation_summaries.db` reach a conversation on its next write or when an
+audit pass reaches it. Capture keeps only that conversation’s summaries row and
+cache entries, alongside its history rows and timestamped untagged rows. Changes
+to another conversation’s tagged rows leave its capture unchanged. Large roots
 take several audit passes.
 
 Upgrade the hosted worker before uploading these archives.

@@ -340,39 +340,43 @@ func (s antigravityCLISourceSet) discoverRootEach(
 	root string,
 	yield func(SourceRef) error,
 ) (rootIncomplete error, fatalErr error) {
-	projects, err := newDiscoveryDiskMapForContext(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if closeErr := projects.close(); closeErr != nil && fatalErr == nil {
-			fatalErr = closeErr
+	var projects *discoveryDiskMap
+	if !rawCaptureTraversal(ctx) {
+		var err error
+		projects, err = newDiscoveryDiskMapForContext(ctx)
+		if err != nil {
+			return nil, err
 		}
-	}()
+		defer func() {
+			if closeErr := projects.close(); closeErr != nil && fatalErr == nil {
+				fatalErr = closeErr
+			}
+		}()
 
-	if err := projects.loadJSONL(
-		ctx, filepath.Join(root, "history.jsonl"), "conversationId", "workspace",
-	); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if err := projects.loadJSONL(
+			ctx, filepath.Join(root, "history.jsonl"), "conversationId", "workspace",
+		); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			rootIncomplete = errors.Join(rootIncomplete, err)
 		}
-		rootIncomplete = errors.Join(rootIncomplete, err)
-	}
-	for id, workspace := range antigravityProjectMapFromLastConversations(
-		filepath.Join(root, "cache", "last_conversations.json"),
-	) {
-		if err := projects.put(ctx, id, workspace, true); err != nil {
-			return nil, err
+		for id, workspace := range antigravityProjectMapFromLastConversations(
+			filepath.Join(root, "cache", "last_conversations.json"),
+		) {
+			if err := projects.put(ctx, id, workspace, true); err != nil {
+				return nil, err
+			}
 		}
-	}
-	// Matches buildAntigravityCLIProjectMap: the summary store only
-	// fills conversations the history and cache leave unmapped.
-	for id, summary := range loadAntigravitySummaries(ctx, root).byID {
-		if summary.workspace == "" {
-			continue
-		}
-		if err := projects.put(ctx, id, summary.workspace, false); err != nil {
-			return nil, err
+		// Matches buildAntigravityCLIProjectMap: the summary store only
+		// fills conversations the history and cache leave unmapped.
+		for id, summary := range loadAntigravitySummaries(ctx, root).byID {
+			if summary.workspace == "" {
+				continue
+			}
+			if err := projects.put(ctx, id, summary.workspace, false); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, subdir := range []string{"conversations", "implicit"} {
@@ -391,7 +395,11 @@ func (s antigravityCLISourceSet) discoverRootEach(
 			if !ok {
 				return nil
 			}
-			project, _, err := projects.get(ctx, strings.TrimPrefix(rawID, antigravityImplicitTag))
+			var project string
+			var err error
+			if projects != nil {
+				project, _, err = projects.get(ctx, strings.TrimPrefix(rawID, antigravityImplicitTag))
+			}
 			if err != nil {
 				callbackErr = err
 				return err

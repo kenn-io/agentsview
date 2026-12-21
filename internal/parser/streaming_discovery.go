@@ -311,7 +311,15 @@ func streamDirectoryEntriesDirect(
 	}
 }
 
+type rawCaptureTraversalKey struct{}
+
+func rawCaptureTraversal(ctx context.Context) bool {
+	active, _ := ctx.Value(rawCaptureTraversalKey{}).(bool)
+	return active
+}
+
 func withRawCaptureStreamingTraversal(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, rawCaptureTraversalKey{}, true)
 	reader := streamingDirectoryReader(streamDirectoryEntriesDirect)
 	if configured, ok := ctx.Value(
 		streamingDirectoryReaderContextKey{},
