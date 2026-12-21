@@ -36,7 +36,11 @@ func TestSessionSourceMissingIdentity(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			d := testSessionExportDB(t)
 			insertExportSession(t, d, Session{ID: "source", Project: "demo"})
-			_, err := d.getWriter().ExecContext(t.Context(), "DELETE FROM archive_metadata WHERE key=?", key)
+			require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
+			_, found, err := d.SessionSourceRevision(t.Context(), "source")
+			require.NoError(t, err)
+			require.True(t, found)
+			_, err = d.getWriter().ExecContext(t.Context(), "DELETE FROM archive_metadata WHERE key=?", key)
 			require.NoError(t, err)
 			_, _, err = d.SessionSourceRevision(t.Context(), "source")
 			require.ErrorIs(t, err, ErrSessionRevisionUnavailable)
