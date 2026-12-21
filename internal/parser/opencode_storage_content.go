@@ -65,7 +65,7 @@ func walkOpenCodeStorageFiles(root, sessionID string,
 		}
 		id, err := message(entry, raw)
 		if err != nil {
-			return fmt.Errorf("reading opencode message file %s: %w", path, err)
+			return fmt.Errorf("decoding opencode message file %s: %w", path, err)
 		}
 		partDir := filepath.Join(root, "storage", "part", id)
 		parts, err := os.ReadDir(partDir)
@@ -85,7 +85,7 @@ func walkOpenCodeStorageFiles(root, sessionID string,
 				return fmt.Errorf("reading opencode part file %s: %w", path, err)
 			}
 			if err := part(id, p, raw); err != nil {
-				return fmt.Errorf("reading opencode part file %s: %w", path, err)
+				return fmt.Errorf("decoding opencode part file %s: %w", path, err)
 			}
 		}
 	}

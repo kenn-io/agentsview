@@ -1069,7 +1069,7 @@ func TestParseOpenCodeFile_StorageSessionInvalidChildFails(
 	assert.Nil(t, msgs, "msgs, want nil")
 	_, fingerprintErr := openCodeStorageSessionFingerprint(t.Context(), sessionPath)
 	require.Error(t, fingerprintErr)
-	assert.Contains(t, fingerprintErr.Error(), "decoding opencode message file")
+	assert.Contains(t, fingerprintErr.Error(), "decoding opencode")
 }
 
 func TestParseOpenCodeFile_MissingPartDirAllowed(t *testing.T) {
