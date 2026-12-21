@@ -61,11 +61,8 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 						}
 					}
 					if i := strings.Index(values[name], pattern); i >= 0 {
-						prefix := ""
-						if name != "" {
-							prefix = literalFieldPrefix(name, values[name])
-						}
-						return prefix + values[name], len(prefix) + i, len(prefix) + i + len(pattern), true
+						text, offset := literalFieldText(name, values[name])
+						return text, offset + i, offset + i + len(pattern), true
 					}
 				}
 			}
@@ -124,11 +121,8 @@ func literalWalk(text, pattern string, level int, context string) (string, int, 
 			}
 		}
 		if i := strings.Index(value, pattern); i >= 0 {
-			prefix := ""
-			if field != "" {
-				prefix = literalFieldPrefix(field, value)
-			}
-			return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true
+			text, offset := literalFieldText(field, value)
+			return text, offset + i, offset + i + len(pattern), true
 		}
 	}
 }
@@ -146,13 +140,24 @@ func literalHoldsJSON(value string) bool {
 	return errors.Is(err, io.EOF)
 }
 
-// Join the field to a decoded assignment's identifier so its value keeps the
-// enclosing context without treating the identifier itself as a secret value.
-var literalAssignment = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*\s*=`)
+// Keep assignments intact on their own line. A short identifier cannot supply
+// the secret detector's minimum three-character key, so extend its context.
+var literalAssignment = regexp.MustCompile(`^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 
-func literalFieldPrefix(key, value string) string {
-	if literalAssignment.MatchString(value) {
-		return key + "_"
+func literalFieldText(key, value string) (string, int) {
+	if key == "" {
+		return value, 0
 	}
-	return key + ": "
+	if assignment := literalAssignment.FindStringSubmatchIndex(value); assignment != nil {
+		if assignment[5]-assignment[4] >= 3 {
+			prefix := key + "\n"
+			return prefix + value, len(prefix)
+		}
+		// Put the field immediately before the identifier, after indentation.
+		leading := assignment[3]
+		prefix := key + "_"
+		return value[:leading] + prefix + value[leading:], len(prefix)
+	}
+	prefix := key + ": "
+	return prefix + value, len(prefix)
 }

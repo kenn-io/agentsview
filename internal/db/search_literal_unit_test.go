@@ -125,6 +125,7 @@ func TestLiteralDecodedAssignmentSnippet(t *testing.T) {
 			text, start, end, ok := LiteralSpan(src, body, pattern)
 			require.True(t, ok, body)
 			assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
+			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), "_"+pattern)
 		}
 	}
 }
@@ -219,6 +220,8 @@ func TestLiteralNestedContainerRedaction(t *testing.T) {
 		`{"api_key":{"id":"\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
 		`{"api_key":[{"id":"\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}]}`,
 		`{"api_key":{"id":"id=\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
+		`{"api_key":{"id":" id=\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
+		`{"api_key":{"id":"\t\nid=\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
 		`{"api_key":"{\"id\":\"id=\\u0076Z7fK2mQ9xR4pL8sN6cY3wA5\"}"}`,
 		`tools.exec_command({api_key:"id=vZ7fK2mQ9xR4pL8sN6cY3wA5"})`,
 	} {
