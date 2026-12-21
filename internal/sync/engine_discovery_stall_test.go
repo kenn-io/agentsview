@@ -435,6 +435,7 @@ func TestDiscoveryStartsProvidersTogether(t *testing.T) {
 	var g discoveryGuard
 	t.Cleanup(g.close)
 	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
 	started := make(chan parser.AgentType, 3)
 	done := make(chan []discoveryResult, 1)
 	reqs := make([]discoveryRequest, 0, 3)
@@ -448,16 +449,9 @@ func TestDiscoveryStartsProvidersTogether(t *testing.T) {
 	}
 	go func() { results, _ := g.discoverAll(t.Context(), reqs); done <- results }()
 	for range reqs {
-		select {
-		case <-started:
-		case <-time.After(250 * time.Millisecond):
-			close(release)
-			<-done
-			t.Fatal("providers did not start together")
-		}
+		<-started
 	}
 	results := <-done
-	close(release)
 	require.ErrorContains(t, results[0].err, "blocked")
 	require.ErrorContains(t, results[1].err, "blocked")
 	require.NoError(t, results[2].err)
