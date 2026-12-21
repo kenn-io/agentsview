@@ -30,7 +30,7 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source SourceRef) error { sources = append(sources, source); return nil })
 	require.NoError(t, err)
 	require.True(t, complete)
-	require.Len(t, sources, 2) // Conversation DB wins over PB; implicit PB is separate.
+	require.Len(t, sources, 3) // Capture both conversation formats and the implicit source.
 	for _, source := range sources {
 		assert.Equal(t, source.DisplayPath, source.Key)
 		plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, source)
@@ -86,7 +86,7 @@ func TestAntigravityCLIRawCaptureOmitsEscapingSource(t *testing.T) {
 	assert.False(t, complete)
 	require.Error(t, err)
 	assert.True(t, OnlyRawCaptureOmissions(err))
-	assert.Len(t, sources, 2)
+	assert.Len(t, sources, 3)
 }
 
 func TestAntigravityCLIRawCaptureInstanceKeys(t *testing.T) {
@@ -101,7 +101,7 @@ func TestAntigravityCLIRawCaptureInstanceKeys(t *testing.T) {
 	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source SourceRef) error { require.False(t, keys[source.Key]); keys[source.Key] = true; return nil })
 	require.NoError(t, err)
 	assert.True(t, complete)
-	assert.Len(t, keys, 4)
+	assert.Len(t, keys, 6)
 }
 
 func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
@@ -123,7 +123,7 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 	assert.Positive(t, progress)
 }
 
-func TestAntigravityCLIRawCaptureExcludesLegacy(t *testing.T) {
+func TestAntigravityCLIRawCaptureIncludesLegacy(t *testing.T) {
 	root := t.TempDir()
 	const id = "11111111-2222-3333-4444-555555555551"
 	legacy := filepath.Join(root, "conversations", id+".pb")
@@ -136,23 +136,20 @@ func TestAntigravityCLIRawCaptureExcludesLegacy(t *testing.T) {
 	require.True(t, ok)
 	raw, err := DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
-	require.Len(t, raw.Sources, 1)
-	assert.Equal(t, implicit, raw.Sources[0].DisplayPath)
+	require.Len(t, raw.Sources, 2)
+	assert.ElementsMatch(t, []string{legacy, implicit}, []string{raw.Sources[0].DisplayPath, raw.Sources[1].DisplayPath})
 	for _, path := range []string{legacy, strings.TrimSuffix(legacy, ".pb") + ".trajectory.json"} {
 		routed, err := provider.(RawCaptureSourceProvider).RawCaptureSourcesForChangedPath(t.Context(), ChangedPathRequest{Path: path})
 		require.NoError(t, err)
-		assert.Empty(t, routed)
+		require.Len(t, routed, 1)
+		assert.Equal(t, legacy, routed[0].DisplayPath)
 	}
 	ordinary, err := provider.Discover(t.Context())
 	require.NoError(t, err)
 	for _, source := range ordinary {
 		source = provider.(*antigravityCLIProvider).antigravityRawSource(source)
 		_, err := provider.(RawCaptureProvider).PlanRawCapture(t.Context(), source)
-		if source.DisplayPath == legacy {
-			assert.ErrorIs(t, err, ErrInvalidRawCapturePlan)
-		} else {
-			assert.NoError(t, err)
-		}
+		assert.NoError(t, err)
 	}
 }
 
@@ -176,7 +173,7 @@ func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {
 		assert.False(t, entry.Appendable)
 		switch entry.Path {
 		case "history.jsonl":
-			assert.Equal(t, selected+nudge, string(content))
+			assert.Equal(t, selected+nudge+"{\"display\":\"Untagged prompt\",\"timestamp\":4}\n", string(content))
 		case "cache/last_conversations.json":
 			assert.JSONEq(t, `{"/work/demo":"`+id+`"}`, string(content))
 		default:

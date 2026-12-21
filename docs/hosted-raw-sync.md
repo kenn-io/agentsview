@@ -1390,9 +1390,8 @@ or upgrade, verify uploads and hosted reads, and enable hosted mode again.
 
 Raw backfill and watch support standalone Antigravity CLI roots, configured
 `antigravity_cli_dirs`, and T3 Code provider containers. Each
-`conversations/*.db` or `implicit/*.pb` conversation is a separate source.
-Legacy `conversations/*.pb` files are not uploaded, and capture needs no
-decryption key. SQLite conversations use online backups that include committed
+`conversations/*.db`, `conversations/*.pb`, or `implicit/*.pb` conversation is a separate source.
+Capture needs no decryption key. SQLite conversations use online backups that include committed
 WAL writes. Each capture carries only that conversation's title, workspace, and parent
 row from the summaries store. A corrupt store omits those fields without
 blocking the upload; transient read failures retry instead of publishing missing

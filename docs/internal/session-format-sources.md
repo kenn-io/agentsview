@@ -6307,9 +6307,8 @@ schemas keep their existing ordering behavior.
 
 ## Antigravity CLI (`antigravity-cli`)
 
-- **Hosted raw capture:** Capture `conversations/*.db` and `implicit/*.pb`
-  with their parser companions, without a decryption key. Legacy
-  `conversations/*.pb` files are not uploaded. Use an online backup for each
+- **Hosted raw capture:** Capture `conversations/*.db`, `conversations/*.pb`, and `implicit/*.pb`
+  with their parser companions, without a decryption key. Use an online backup for each
   conversation database and derive only its title, workspace, and parent summaries row.
   Discover standalone roots and T3 Code instances through the existing source
   set. Shared `history.jsonl` and `cache/last_conversations.json` refresh on a

@@ -186,7 +186,7 @@ var (
 
 // antigravityCLIRawCapturePath selects the formats supported by hosted capture.
 func antigravityCLIRawCapturePath(path string) bool {
-	return filepath.Base(filepath.Dir(path)) == "conversations" && strings.HasSuffix(path, ".db") ||
+	return filepath.Base(filepath.Dir(path)) == "conversations" && (strings.HasSuffix(path, ".db") || strings.HasSuffix(path, ".pb")) ||
 		filepath.Base(filepath.Dir(path)) == "implicit" && strings.HasSuffix(path, ".pb")
 }
 
@@ -225,7 +225,7 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 				}
 				line := scanner.Bytes()
 				cid := gjson.GetBytes(line, "conversationId").Str
-				if cid == id || cid == "" && gjson.GetBytes(line, "timestamp").Int() != 0 && normalizedAntigravityPrompt(gjson.GetBytes(line, "display").Str) == antigravityCLINoToolCallNudge {
+				if cid == id || cid == "" && gjson.GetBytes(line, "timestamp").Int() != 0 {
 					b.Write(line)
 					b.WriteByte('\n')
 				}
