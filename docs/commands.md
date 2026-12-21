@@ -3508,6 +3508,10 @@ sorted alphabetically and one per line, so a regex can't rely on field order.
 - `write` covers edit and write tools across agents, including patches and file
   deletions. Shell commands that change files, such as `sed -i` or a heredoc,
   don't count, and Claude `MultiEdit` calls aren't covered.
+- Operation searches may miss text when a stored input spells an ASCII letter,
+  digit, or `_` as a JSON `\uXXXX` escape, such as `m\u006fdel`. Go,
+  JavaScript, and Python's standard JSON encoders don't escape these characters.
+  To find that example, search for `m\u006fdel` without `--operation`.
 - A Codex code-mode `exec` call that applies a patch counts as a write only
   when Codex also recorded the patch as a file change. The match is that file
   change, not the `exec` call. Some older Codex logs have no file change, so
