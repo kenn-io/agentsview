@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // testSession returns a *db.Session with sensible defaults.
@@ -1590,5 +1591,40 @@ func TestGenerateExportMarkdown_HiddenRows(t *testing.T) {
 			out := generateExportMarkdown(session, []db.Message{tc.message}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
 			assert.Equal(t, !tc.hidden, strings.Contains(out, "<message"))
 		})
+	}
+}
+
+func TestGenerateExportMarkdown_HarnessVisibility(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	head := "<t3_code_instructions>\nprivate instructions\n</t3_code_instructions>\n<user_request>\nfirst prompt\n</user_request>"
+	tail := "\n<runtime_info>private runtime</runtime_info>\n<pull_request_linking>private links</pull_request_linking>"
+	muse := "<runtime_info>private muse runtime</runtime_info>\n<pull_request_linking>private muse links</pull_request_linking>\nsecond prompt"
+	for _, content := range []string{head, head + tail, strings.ReplaceAll(head, "\n", "\r\n"), strings.ReplaceAll(strings.ReplaceAll(head, "private instructions", "[Thinking]\nprivate instructions"), "first prompt", "first prompt\n[/Thinking]"), parser.PrependUserImageLines(head, parser.ImageUnavailable)} {
+		msgs := []db.Message{{Role: "user", Content: content}, {Role: "assistant", Content: "first reply"}, {Role: "user", Content: muse}}
+		hidden := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"system": true}})
+		assert.NotContains(t, hidden, "private")
+		assert.Contains(t, hidden, "first prompt")
+		assert.Contains(t, hidden, "second prompt")
+		assert.Contains(t, hidden, "first reply")
+		if strings.Contains(content, parser.ImageUnavailable) {
+			assert.Contains(t, hidden, parser.ImageUnavailable)
+		}
+		shown := generateExportMarkdown(session, msgs, exportMarkdownOptions{Visible: true})
+		assert.Contains(t, shown, "private instructions")
+		assert.Contains(t, shown, "private muse runtime")
+		roleHidden := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"user": true}})
+		assert.NotContains(t, roleHidden, "private")
+		assert.NotContains(t, roleHidden, "prompt")
+		assert.Contains(t, roleHidden, "first reply")
+		assert.Contains(t, generateExportMarkdown(session, msgs, exportMarkdownOptions{}), "private instructions")
+	}
+}
+
+func TestGenerateExportMarkdown_HarnessLookalikesStayVisible(t *testing.T) {
+	head := "<t3_code_instructions>private instructions</t3_code_instructions>\n<user_request>\nprompt\n</user_request>"
+	for _, content := range []string{"typed prefix\n" + head, head + "\ntyped suffix", "<t3_code_instructions>private instructions\n" + head, head + "\n<runtime_info>incomplete tail</runtime_info>"} {
+		out := generateExportMarkdown(&db.Session{ID: "demo", Project: "demo"}, []db.Message{{Role: "user", Content: content}}, exportMarkdownOptions{Hide: map[string]bool{"system": true}})
+		assert.Contains(t, out, "private instructions")
+		assert.Contains(t, out, "prompt")
 	}
 }

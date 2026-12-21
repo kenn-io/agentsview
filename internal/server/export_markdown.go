@@ -31,6 +31,7 @@ type exportSessionTree struct {
 type markdownSegmentType string
 
 const (
+	markdownSegmentFold     markdownSegmentType = "fold"
 	markdownSegmentText     markdownSegmentType = "text"
 	markdownSegmentThinking markdownSegmentType = "thinking"
 	markdownSegmentTool     markdownSegmentType = "tool"
@@ -281,7 +282,7 @@ func renderMarkdownMessage(
 	if (opts.Visible || len(opts.Hide) > 0) && markdownHiddenRow(*msg) {
 		return
 	}
-	segments := parseMarkdownSegments(*msg)
+	segments := parseMarkdownSegmentsForExport(*msg, opts.Visible || len(opts.Hide) > 0)
 	visible := segments[:0]
 	for _, seg := range segments {
 		if markdownBlockVisible(*msg, seg, opts.Hide) {
@@ -324,6 +325,9 @@ func renderMarkdownMessage(
 		switch seg.Type {
 		case markdownSegmentText:
 			b.WriteString(escapeXMLText(seg.Content))
+			b.WriteString("\n")
+		case markdownSegmentFold:
+			b.WriteString(renderXMLBodyTag(seg.Label, nil, seg.Content))
 			b.WriteString("\n")
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
