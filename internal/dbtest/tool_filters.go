@@ -166,6 +166,8 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 		{"abc", "regex", []string{"lower"}},
 		{"ABC", "regex", []string{"upper"}},
 		{"(?i)abc", "regex", []string{"lower", "upper"}},
+		{"abc|prefix/path", "regex", []string{"lower", "line"}},
+		{"abc|zz", "regex", []string{"lower", "other"}},
 		{"prefix/path", "substring", []string{"line"}},
 		{"path\nsuffix", "substring", []string{"line"}},
 		{"alpha\nbeta", "substring", nil},
