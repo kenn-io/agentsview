@@ -6307,12 +6307,10 @@ schemas keep their existing ordering behavior.
 
 ## Antigravity CLI (`antigravity-cli`)
 
-- **Hosted raw capture:** Capture `conversations/*.db`, `conversations/*.pb`, and `implicit/*.pb`
-  with their parser companions, without a decryption key. Use an online backup for each
-  conversation database and derive only its title, workspace, and parent summaries row.
-  Discover standalone roots and T3 Code instances through the existing source
-  set. Shared `history.jsonl` and `cache/last_conversations.json` refresh on a
-  conversation's next write or an audit pass. Upgrade the hosted worker first.
+- **Hosted raw capture:** Capture `conversations/*.db`, `conversations/*.pb`, and
+  `implicit/*.pb` with their parser companions, without a decryption key. Each
+  capture carries only its summaries row, its tagged and the untagged history
+  rows, and its workspace-cache entries.
 
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.

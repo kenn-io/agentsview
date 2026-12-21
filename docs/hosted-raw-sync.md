@@ -320,9 +320,8 @@ the generations already uploaded for that source.
 Equivalent content from several devices coalesces when it shares a stable
 provider session identity. Piebald's numeric database IDs, Hermes session IDs,
 and Antigravity CLI conversation IDs stay scoped to their physical source, so
-unrelated chats, profiles, or devices
-do not merge. Without a stable provider identity, sources stay separate even
-when their content matches.
+unrelated chats, profiles, or devices do not merge. Without a stable provider
+identity, sources stay separate even when their content matches.
 
 Device machine filters are available in 0.47.0 and later. The **Machine** filter
 lists contributing devices by their enrollment display names. Its stable
@@ -457,8 +456,7 @@ as the CLI binary. To compare one laptop at a time, pass
 `--machine <legacy-machine>` and `--device <hosted-device-id>` together, and
 optionally `--provider <agent>`. Unscoped runs treat Piebald, Hermes, and
 Antigravity CLI sessions and host-prefixed legacy IDs (`host~id`) as unmatchable
-or legacy-only; pass
-`--machine` and `--device` together to pair them. To verify an adopted schema
+or legacy-only; pass `--machine` and `--device` together to pair them. To verify an adopted schema
 that holds both retained legacy rows and new raw projections in one schema, pass
 the same hosted target name to `--legacy` and as the hosted target.
 
@@ -1390,17 +1388,13 @@ or upgrade, verify uploads and hosted reads, and enable hosted mode again.
 
 Raw backfill and watch support standalone Antigravity CLI roots, configured
 `antigravity_cli_dirs`, and T3 Code provider containers. Each
-`conversations/*.db`, `conversations/*.pb`, or `implicit/*.pb` conversation is a separate source.
-Capture needs no decryption key. SQLite conversations use online backups that include committed
-WAL writes. Each capture carries only that conversation's title, workspace, and parent
-row from the summaries store. A corrupt store omits those fields without
-blocking the upload; transient read failures retry instead of publishing missing
-metadata.
+`conversations/*.db`, `conversations/*.pb`, or `implicit/*.pb` conversation is
+a separate source, and capture needs no decryption key. A corrupt
+`conversation_summaries.db` leaves out a conversation's title, workspace, and
+parent without blocking its upload.
 
-Shared `history.jsonl` and `cache/last_conversations.json` refresh on a
-conversation's next write or when an audit pass reaches it. Large roots take
-several audit passes. Captures include only the conversation's tagged history rows, untagged runner
-nudges, and matching workspace-cache entries. Unrelated shared-file updates
-do not re-upload these files.
+Changes to the shared `history.jsonl` and `cache/last_conversations.json` reach
+a conversation on its next write or when an audit pass reaches it. Large roots
+take several audit passes.
 
 Upgrade the hosted worker before uploading these archives.

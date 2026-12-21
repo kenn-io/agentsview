@@ -368,10 +368,9 @@ func validateRawCapturePlan(
 	switch {
 	case capabilities.Shape == RawCaptureShapeFiles &&
 		capabilities.Snapshot == RawCaptureSnapshotNone:
-	case capabilities.Shape == RawCaptureShapeSQLite &&
+	case (capabilities.Shape == RawCaptureShapeSQLite || capabilities.Shape == RawCaptureShapeSQLiteArchive) &&
 		capabilities.Snapshot == RawCaptureSnapshotOnlineBackup &&
 		capabilities.Append == RawCaptureAppendReplaceOnly:
-	case capabilities.Shape == RawCaptureShapeSQLiteArchive && capabilities.Snapshot == RawCaptureSnapshotOnlineBackup:
 	default:
 		return RawCapturePlan{}, invalidRawCapturePlan("unsupported source shape or snapshot requirement")
 	}
@@ -452,7 +451,7 @@ func validateRawCapturePlan(
 			return RawCapturePlan{}, invalidRawCapturePlan("source must have exactly one appendable entry")
 		}
 	case RawCaptureAppendMany:
-		if appendable == 0 && capabilities.Shape != RawCaptureShapeSQLiteArchive {
+		if appendable == 0 {
 			return RawCapturePlan{}, invalidRawCapturePlan("source must have an appendable entry")
 		}
 	default:
