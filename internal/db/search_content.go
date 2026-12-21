@@ -1129,7 +1129,28 @@ func (db *DB) searchContentRegex(
 		groups[i] = regexBodyLiterals(re, groups[i])
 		texts[i] = regexLiteralTexts(groups[i])
 	}
-	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
+	var probe func(*sql.Tx) ([]ContentMatch, bool, error)
+	// A common alternative can fill a page in recent sessions, while listing
+	// its candidates across the whole archive can be much more expensive.
+	// If the first batch doesn't fill the page, use the index as usual.
+	if _, ok := substringIndexGroupsQuery(texts); len(texts) > 1 && ok && f.SessionID == "" {
+		probe = func(tx *sql.Tx) ([]ContentMatch, bool, error) {
+			sessions, err := newContentSessions(ctx, tx, f)
+			if err != nil {
+				return nil, false, err
+			}
+			page := regexPage{f: f, re: re}
+			err = walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, args []any) (bool, error) {
+				rows, err := regexCandidateRows(ctx, tx, f, groups, scope, args, substringCandidateFilters{})
+				if err != nil {
+					return true, err
+				}
+				return true, page.read(rows)
+			})
+			return page.out, len(page.out) > f.Limit, err
+		}
+	}
+	out, err := searchWithSubstringProbe(ctx, db, f, texts, probe,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 			return db.regexSearchRows(ctx, tx, f, re, groups, candidates)
 		})

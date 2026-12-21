@@ -1072,6 +1072,11 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 		for {
 			page, err := d.SearchContent(ctx, f)
 			require.NoError(t, err)
+			if f.Cursor == 0 && (pattern == `RareNeedle|ToolOnly` || pattern == `(?i)rareneedle|toolonly`) {
+				for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+					assert.Zero(t, reads[i].Load(), "%s: first page should scan recent sessions without materializing %s", pattern, name)
+				}
+			}
 			indexed[pattern] = append(indexed[pattern], page)
 			if page.NextCursor == 0 {
 				break
