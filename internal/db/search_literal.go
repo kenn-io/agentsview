@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json/jsontext"
 	"maps"
+	"regexp"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -53,7 +54,7 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 					if i := strings.Index(value, pattern); i >= 0 {
 						prefix := ""
 						if name != "" {
-							prefix = name + ": "
+							prefix = literalFieldPrefix(name, value)
 						}
 						return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true
 					}
@@ -96,7 +97,7 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 		if i := strings.Index(value, pattern); i >= 0 {
 			prefix := ""
 			if kind == '{' {
-				prefix = key + ": "
+				prefix = literalFieldPrefix(key, value)
 			}
 			return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true
 		}
@@ -106,4 +107,16 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 func literalHoldsContainer(value string) bool {
 	trimmed := strings.TrimLeft(value, " \t\r\n")
 	return trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[')
+}
+
+// A decoded assignment already supplies its own redaction context. Separate
+// its field name with a newline so it cannot turn the assignment's identifier
+// into a high-entropy value assigned to the enclosing field.
+var literalAssignment = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*\s*=`)
+
+func literalFieldPrefix(key, value string) string {
+	if literalAssignment.MatchString(value) {
+		return key + "\n"
+	}
+	return key + ": "
 }
