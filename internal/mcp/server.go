@@ -330,16 +330,14 @@ func newServer(opts ServeOptions) *mcp.Server {
 		}, t.toolCalls)
 
 		mcp.AddTool(s, &mcp.Tool{
-			Name: ToolGetRecentEdits,
-			Description: "Find Edit and Write attempts, newest first, with outcomes " +
-				"(unknown = no result) and last_completed_*, the latest completed edit.",
+			Name:        ToolGetRecentEdits,
+			Description: "Edit/Write attempts, newest first; unknown = no result; last_completed_* = last success.",
 			Annotations: readOnly,
 		}, t.recentEdits)
 
 		mcp.AddTool(s, &mcp.Tool{
-			Name: ToolGetRecentReads,
-			Description: "Find Read attempts and outcomes, newest first. Supply path to narrow; " +
-				"includes directory listings.",
+			Name:        ToolGetRecentReads,
+			Description: "Read attempts/outcomes, newest first; path filters; includes directory listings.",
 			Annotations: readOnly,
 		}, t.recentReads)
 
