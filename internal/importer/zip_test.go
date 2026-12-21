@@ -30,8 +30,9 @@ func createTestZip(t *testing.T, files map[string]string) string {
 
 func TestExtractZip(t *testing.T) {
 	zipPath := createTestZip(t, map[string]string{
-		"conversations.json": `[{"uuid":"test"}]`,
-		"subdir/file.txt":    "hello",
+		"./":                   "",
+		"./conversations.json": `[{"uuid":"test"}]`,
+		"subdir/file.txt":      "hello",
 	})
 
 	dir, cleanup, err := ExtractZip(zipPath)
@@ -47,37 +48,16 @@ func TestExtractZip(t *testing.T) {
 	assert.Equal(t, "hello", string(data))
 }
 
-func TestExtractZipAllowsRootDirEntry(t *testing.T) {
-	zipPath := filepath.Join(t.TempDir(), "rootdir.zip")
-	f, err := os.Create(zipPath)
-	require.NoError(t, err)
-	w := zip.NewWriter(f)
-	_, err = w.Create("./")
-	require.NoError(t, err)
-	fw, err := w.Create("./conversations.json")
-	require.NoError(t, err)
-	_, err = fw.Write([]byte(`[{"uuid":"root-entry"}]`))
-	require.NoError(t, err)
-	require.NoError(t, w.Close())
-	require.NoError(t, f.Close())
-
-	dir, cleanup, err := ExtractZip(zipPath)
-	require.NoError(t, err)
-	defer cleanup()
-
-	data, err := os.ReadFile(filepath.Join(dir, "conversations.json"))
-	require.NoError(t, err)
-	assert.Contains(t, string(data), "root-entry")
-}
-
 func TestExtractZipRejectsUnsafePaths(t *testing.T) {
 	for _, bad := range []string{
 		"../escape.txt",
 		"subdir/../../escape.txt",
 		`..\escape.txt`,
+		`subdir\file.txt`,
 		"/etc/passwd",
 		`\etc\passwd`,
 		"C:/evil.txt",
+		"C:/../file.txt",
 		"C:evil.txt",
 		"./C:/evil.txt",
 		".",
