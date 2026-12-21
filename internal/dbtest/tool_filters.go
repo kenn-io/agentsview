@@ -123,16 +123,6 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 func SeedOperationFilters(t *testing.T, d *db.DB) {
 	t.Helper()
 	seedArchivedOperationFilters(t, d)
-	SeedSession(t, d, "operation-encoding", "operation-encoding", WithMessageCount(3), func(s *db.Session) { s.UserMessageCount = 2 })
-	var encodedCalls []db.ToolCall
-	for _, input := range []string{`{"content":"\u0061bc"}`, `{"content":"xabcx"}`, `{"content":"ABC"}`, `{"content":"zzz"}`, `{"content":"alpha beta"}`} {
-		encodedCalls = append(encodedCalls, db.ToolCall{ToolName: "Write", Category: "Write", InputJSON: input})
-	}
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operation-encoding", []db.Message{
-		{SessionID: "operation-encoding", Ordinal: 0, Role: "user", Content: "write files"},
-		{SessionID: "operation-encoding", Ordinal: 1, Role: "assistant", Content: "writes", HasToolUse: true, ToolCalls: encodedCalls},
-		{SessionID: "operation-encoding", Ordinal: 2, Role: "user", Content: "thanks"},
-	}))
 	SeedSession(t, d, "operations", "operations", func(s *db.Session) {
 		s.UserMessageCount = 2
 		s.MessageCount = 3
@@ -158,21 +148,6 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 func AssertOperationFilters(t *testing.T, store db.Store) {
 	t.Helper()
 	assertArchivedOperationFilters(t, store)
-	for _, tc := range []struct {
-		mode, pattern string
-		count         int
-	}{
-		{"substring", "abc", 3},
-		{"regex", "abc", 2},
-		{"regex", "ABC", 1},
-		{"regex", "(?i)abc", 3},
-		{"substring", `"alpha beta"`, 1},
-		{"regex", `"alpha beta"`, 0},
-	} {
-		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "operation-encoding", Operation: "write", Mode: tc.mode, Pattern: tc.pattern})
-		require.NoError(t, err)
-		assert.Len(t, page.Matches, tc.count, "%s %s", tc.mode, tc.pattern)
-	}
 	for _, mode := range []string{"substring", "regex"} {
 		for _, session := range []string{"", "operations"} {
 			f := db.ContentSearchFilter{Pattern: "model_reasoning_effort", Mode: mode, Project: "operations", SessionID: session, Limit: 50, Sources: []string{"tool_input"}}
@@ -230,11 +205,6 @@ func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 			calls = append(calls, db.ToolCall{ToolName: "apply_patch", Category: "Edit", FilePath: path, InputJSON: patch, ObservedOutcome: new("success")})
 		}
 		calls = append(calls, db.ToolCall{ToolName: "read_files", Category: "Read", InputJSON: `{"files":[{"path":"first-read.txt"},{"path":"second-read.txt"}]}`})
-		recorded := `{"path":"old.txt","kind":{"type":"move","move_path":"new.txt"},"diff":"recorded-change"}`
-		calls = append(calls, db.ToolCall{ToolName: "apply_patch", Category: "Edit", FilePath: "old.txt", InputJSON: recorded, ObservedOutcome: new("success")})
-		input, err := json.Marshal(map[string]string{"file_path": `C:\workspace\target.txt`, "new_string": "model_reasoning_effort = \"high\"\nsecond line", "source": "folder/file"})
-		require.NoError(t, err)
-		calls = append(calls, db.ToolCall{ToolName: "Edit", Category: "Edit", FilePath: `C:\workspace\target.txt`, InputJSON: string(input), ObservedOutcome: new("failure")})
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "edit files"}, {SessionID: id, Ordinal: 1, Role: "assistant", Content: "recorded edits", HasToolUse: true, ToolCalls: calls}, {SessionID: id, Ordinal: 2, Role: "user", Content: "thanks"}}))
 	}
 }
@@ -277,21 +247,5 @@ func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 		require.NoError(t, err)
 		require.Len(t, read.Matches, 1)
 		assert.Empty(t, read.Matches[0].FilePath)
-		for _, pattern := range []string{"recorded-change", "new.txt"} {
-			page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{SessionID: "archived-operations-" + shape, Operation: "write", Pattern: pattern})
-			require.NoError(t, err)
-			require.Len(t, page.Matches, 1)
-			assert.Equal(t, "old.txt", page.Matches[0].FilePath)
-		}
-		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{SessionID: "archived-operations-" + shape, Operation: "write", Pattern: `high"\nsecond`})
-		require.NoError(t, err)
-		assert.Empty(t, page.Matches)
-		for _, pattern := range []string{`C:\workspace\target.txt`, `model_reasoning_effort = "high"`, "high\"\nsecond", `"`, `\`, "\n", "/", "folder/file"} {
-			page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{SessionID: "archived-operations-" + shape, Operation: "write", Tool: "Edit", Pattern: pattern})
-			require.NoError(t, err)
-			require.Len(t, page.Matches, 1, "%q", pattern)
-			assert.Equal(t, `C:\workspace\target.txt`, page.Matches[0].FilePath)
-			assert.Equal(t, "failure", page.Matches[0].Outcome)
-		}
 	}
 }

@@ -3501,22 +3501,14 @@ they were recorded. HTTP search takes `operation=read` or `operation=write`,
 and MCP `search_content` takes `operation`.
 
 The filter works in substring and regex modes and can't be combined with
-`--failed`, which searches tool results instead. Substring search ignores case
-and matches plain text, so backslashes match as typed and a fully quoted
-query such as `'"alpha beta"'` matches the text inside the quotes; regex search
-matches the decoded input. A multi-word query matches only that exact phrase, so
-`alpha beta` misses `beta alpha`; use a regex such as `alpha.*beta|beta.*alpha`
-to match either order.
+`--failed`, which searches tool results instead.
 
 - `write` covers edit and write tools across agents, including patches and file
   deletions. Shell commands that change files, such as `sed -i` or a heredoc,
   don't count, and Claude `MultiEdit` calls aren't covered.
 - `read` covers tools that read files or list directories. A call
   that reads several files may have no `file_path`.
-- The search text must appear in the call's input. A path recorded only as
-  `file_path` doesn't match.
-- Every text field of the input counts, so a write matches text it removed
-  (`old_string`) as well as text it added.
+
 
 When a Codex patch changes several files, each match covers only its own file's
 part of the patch, in archived sessions too. Tool-call history and exports keep

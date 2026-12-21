@@ -1171,9 +1171,6 @@ func (db *DB) searchContentRegex(
 	texts := make([][]string, len(groups))
 	for i := range groups {
 		groups[i] = regexBodyLiterals(re, groups[i])
-		if f.Operation != "" {
-			groups[i] = OperationLiterals(groups[i])
-		}
 		texts[i] = regexLiteralTexts(groups[i])
 	}
 	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
@@ -1244,7 +1241,11 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
 		if f.Operation != "" {
-			body, m.FilePath, m.Outcome = OperationBody(body, m.ToolName)
+			var ok bool
+			body, m.FilePath, m.Outcome, ok = OperationBody(body, m.ToolName)
+			if !ok {
+				continue
+			}
 		}
 		loc := re.FindStringIndex(body)
 		if loc == nil {

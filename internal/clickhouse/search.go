@@ -682,9 +682,6 @@ func (s *Store) collectContentRegexMatches(
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
 	literals := boundRegexRequiredText(db.RegexRequiredText(re))
-	if f.Operation != "" {
-		literals = db.OperationLiterals(literals)
-	}
 	scopeWhere, scopeArgs := contentScope(f)
 	var all []contentCandidate
 	for _, source := range f.Sources {
@@ -697,7 +694,11 @@ func (s *Store) collectContentRegexMatches(
 	filtered := all[:0]
 	for _, m := range all {
 		if f.Operation != "" {
-			m.body, m.match.FilePath, m.match.Outcome = db.OperationBody(m.body, m.match.ToolName)
+			var ok bool
+			m.body, m.match.FilePath, m.match.Outcome, ok = db.OperationBody(m.body, m.match.ToolName)
+			if !ok {
+				continue
+			}
 		}
 		if loc := re.FindStringIndex(m.body); loc != nil {
 			m.match.Snippet = f.BuildSnippet(m.body, loc[0], loc[1])
@@ -753,10 +754,6 @@ func (s *Store) collectContentSource(
 	prefixFilter := func(col string) string {
 		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
 		filter := b.RegexLiteralFilter(col, literals)
-		if f.Operation != "" && len(literals) > 0 {
-			filter = " AND (" + strings.TrimPrefix(filter, " AND ") + " OR positionCaseInsensitive(" + col + ", ?) > 0)"
-			b.Add(`\u0`)
-		}
 		args = append(args, b.Args()...)
 		return filter
 	}

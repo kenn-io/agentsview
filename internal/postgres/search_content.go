@@ -524,9 +524,6 @@ func (s *Store) searchContentRegexPG(
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
 	lit := s.pgEncodableRegexText(db.RegexRequiredText(re))
-	if f.Operation != "" {
-		lit = db.OperationLiterals(lit)
-	}
 
 	rows, err := s.pgRegexCandidateRows(ctx, f, lit)
 	if err != nil {
@@ -554,7 +551,11 @@ func (s *Store) searchContentRegexPG(
 			m.Timestamp = FormatISO8601(*ts)
 		}
 		if f.Operation != "" {
-			body, m.FilePath, m.Outcome = db.OperationBody(body, m.ToolName)
+			var ok bool
+			body, m.FilePath, m.Outcome, ok = db.OperationBody(body, m.ToolName)
+			if !ok {
+				continue
+			}
 		}
 		loc := re.FindStringIndex(body)
 		if loc == nil {
@@ -741,9 +742,6 @@ func pgToolInputCandidateBranch(
 		}
 	}
 	prefilter := pgPrefilterClause("tc.input_json", lit, pb)
-	if f.Operation != "" && len(lit) > 0 {
-		prefilter = "(" + prefilter + " OR tc.input_json ILIKE '%'||" + pb.add(escapeLike(`\u0`)) + "||'%' ESCAPE E'\\\\')"
-	}
 	from := "tool_calls tc"
 	where := prefilter + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	if selective && !pgToolInputScoped(f) {

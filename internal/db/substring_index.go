@@ -722,9 +722,6 @@ func (db *DB) substringCandidates(
 	if !ok {
 		return out, nil
 	}
-	if f.Operation != "" {
-		query = "(" + query + `) OR "\u0"`
-	}
 	messageIndex := (hasSource(f, "messages") || hasSource(f, "thinking")) && db.hasSubstringIndex(ctx, tx)
 	branchLimit := limit
 	if messageIndex {
