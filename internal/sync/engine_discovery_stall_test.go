@@ -204,9 +204,13 @@ func TestSlowDiscoveryResultIsKeptForNextPass(t *testing.T) {
 	}, 5*time.Second, 5*time.Millisecond)
 
 	second := runDiscoveryPass(t, e)
-	assert.Empty(t, second.failures)
+	assert.Len(t, second.failures, 1)
 	assert.Len(t, second.files, 1)
 	assert.EqualValues(t, 1, calls.Load())
+
+	third := runDiscoveryPass(t, e)
+	assert.Empty(t, third.failures)
+	assert.EqualValues(t, 2, calls.Load())
 }
 
 func TestNativeTitleInvalidationSkipsRootListingWhileDiscoveryPending(t *testing.T) {
@@ -371,4 +375,87 @@ func TestDiscoveryGuardDropsLateResultFromOlderContainerSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, got, 1)
 	assert.EqualValues(t, 2, calls.Load())
+}
+
+func TestDiscoveryStartsProvidersTogether(t *testing.T) {
+	old := providerDiscoveryStallTimeout
+	providerDiscoveryStallTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { providerDiscoveryStallTimeout = old })
+	var g discoveryGuard
+	t.Cleanup(g.close)
+	release := make(chan struct{})
+	started := make(chan parser.AgentType, 3)
+	done := make(chan []discoveryResult, 1)
+	reqs := make([]discoveryRequest, 0, 3)
+	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex, parser.AgentKiro} {
+		reqs = append(reqs, discoveryRequest{agent: agent, roots: []string{string(agent)}, plan: discoveryPlan{list: func(_ context.Context, _ *discoveryResult) {
+			started <- agent
+			if agent != parser.AgentKiro {
+				<-release
+			}
+		}}})
+	}
+	go func() { results, _ := g.discoverAll(t.Context(), reqs); done <- results }()
+	for range reqs {
+		select {
+		case <-started:
+		case <-time.After(250 * time.Millisecond):
+			close(release)
+			<-done
+			t.Fatal("providers did not start together")
+		}
+	}
+	results := <-done
+	close(release)
+	require.ErrorContains(t, results[0].err, "blocked")
+	require.ErrorContains(t, results[1].err, "blocked")
+	require.NoError(t, results[2].err)
+}
+
+type growingDiscoveryFactory struct {
+	s3ParseDiffProviderFactory
+	release chan struct{}
+	calls   *atomic.Int32
+	added   *atomic.Bool
+}
+
+func (f growingDiscoveryFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return growingDiscoveryProvider{Provider: f.s3ParseDiffProviderFactory.NewProvider(cfg), release: f.release, calls: f.calls, added: f.added}
+}
+
+type growingDiscoveryProvider struct {
+	parser.Provider
+	release chan struct{}
+	calls   *atomic.Int32
+	added   *atomic.Bool
+}
+
+func (p growingDiscoveryProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
+	sources, err := p.Provider.Discover(ctx)
+	if p.added.Load() {
+		second := sources[0]
+		second.Key += "2"
+		second.DisplayPath += "2"
+		sources = append(sources, second)
+	}
+	if p.calls.Add(1) == 1 {
+		<-p.release
+	}
+	return sources, err
+}
+func TestLateListingRequiresFreshPass(t *testing.T) {
+	e, release, calls := newStalledDiscoveryEngine(t)
+	var added atomic.Bool
+	root := "s3://bucket/remote-box/raw/claude"
+	e.sources().providerFactories[parser.AgentClaude] = growingDiscoveryFactory{s3ParseDiffProviderFactory{uri: root + "/proj/session.jsonl"}, release, calls, &added}
+	require.Len(t, runDiscoveryPass(t, e).failures, 1)
+	added.Store(true)
+	close(release)
+	require.Eventually(t, func() bool { return !e.discovery.pending(parser.AgentClaude, []string{root}) }, 5*time.Second, 5*time.Millisecond)
+	late := runDiscoveryPass(t, e)
+	require.Len(t, late.failures, 1)
+	require.Len(t, late.files, 1)
+	fresh := runDiscoveryPass(t, e)
+	require.Empty(t, fresh.failures)
+	require.Len(t, fresh.files, 2)
 }

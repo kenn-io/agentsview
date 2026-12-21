@@ -145,6 +145,7 @@ func (e *Engine) discoverProviderSources(
 		return strings.Compare(string(a), string(b))
 	})
 
+	var reqs []discoveryRequest
 	for _, agentType := range agents {
 		mode := e.providerMigrationModes[agentType]
 		if mode != parser.ProviderMigrationProviderAuthoritative {
@@ -182,7 +183,6 @@ func (e *Engine) discoverProviderSources(
 		if processFileUsesProvider(agentType) {
 			continue
 		}
-		tDiscover := time.Now()
 		cfg := parser.ProviderConfig{
 			Roots: providerRoots, Machine: e.machine,
 			SourceMachines: e.sources().sourceMachines[agentType], PathRewriter: e.pathRewriter,
@@ -219,16 +219,20 @@ func (e *Engine) discoverProviderSources(
 				result.forceParse = force
 			}
 		}
-		result, err := e.discovery.discover(ctx, agentType, providerRoots, fmt.Sprint(cfg.SourceMachines), plan)
-		if err != nil {
-			return nil, nil, nil, err
-		}
+		reqs = append(reqs, discoveryRequest{agentType, providerRoots, fmt.Sprint(cfg.SourceMachines), plan})
+	}
+	results, err := e.discovery.discoverAll(ctx, reqs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for i, result := range results {
+		agentType := reqs[i].agent
 		maps.Copy(preContainerStates, result.pre)
 		provider, sources, err := result.provider, result.sources, result.err
 		// Log only providers whose discovery is slow enough to matter, so a
 		// single pathological provider (e.g. a per-source map rebuild) stands
 		// out instead of hiding inside the aggregate discovery timing.
-		if d := time.Since(tDiscover); d >= slowProviderDiscoveryThreshold {
+		if d := result.duration; d >= slowProviderDiscoveryThreshold {
 			log.Printf(
 				"discovery: %s returned %d sources in %s",
 				agentType, len(sources), d.Round(time.Millisecond),
@@ -257,6 +261,9 @@ func (e *Engine) discoverProviderSources(
 			} else if ctx.Err() != nil {
 				continue
 			}
+		}
+		if result.late && result.err == nil {
+			failures = append(failures, providerDiscoveryFailure{agent: agentType, err: errors.New("used a listing that finished after its pass; the next pass lists again")})
 		}
 		def := provider.Definition()
 		for _, source := range sources {
@@ -349,6 +356,8 @@ func (e *Engine) visualStudioCopilotMissingVS2026PollSources(
 	var out []parser.SourceRef
 	seenHints := make(map[string]struct{})
 	forceParseSources := make(map[string]struct{})
+	// Do not use providerChangedPathWatchRoots: a stuck ResolveWatchRoots would
+	// hold providerWatchRootsMu and block reconfiguration and changed-path planning.
 	resolved, err := parser.ResolveWatchRoots(ctx, provider)
 	if err != nil {
 		log.Printf("%s provider poll watch roots: %v", parser.AgentVSCopilot, err)

@@ -12,8 +12,8 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-// providerDiscoveryStallTimeout is how long one sync pass waits for a single
-// provider's Discover call before it records a discovery failure for that
+// providerDiscoveryStallTimeout is how long one sync pass waits for
+// provider discovery before it records a discovery failure for that
 // agent and moves on. It is a variable so tests can shorten it.
 var providerDiscoveryStallTimeout = 5 * time.Minute
 
@@ -30,6 +30,8 @@ type discoveryAttempt struct {
 }
 
 type discoveryResult struct {
+	late       bool
+	duration   time.Duration
 	pre        map[string]parser.SQLiteContainerState
 	provider   parser.Provider
 	sources    []parser.SourceRef
@@ -109,6 +111,82 @@ type discoveryPlan struct {
 	list    func(context.Context, *discoveryResult)
 }
 
+type discoveryRequest struct {
+	agent          parser.AgentType
+	roots          []string
+	sourceMachines string
+	plan           discoveryPlan
+}
+
+type discoveryPreparation struct {
+	prepare func(map[string]parser.SQLiteContainerState) error
+	states  map[string]parser.SQLiteContainerState
+	reply   chan error
+}
+
+func (g *discoveryGuard) discoverAll(ctx context.Context, reqs []discoveryRequest) ([]discoveryResult, error) {
+	wait, cancel := context.WithTimeout(ctx, providerDiscoveryStallTimeout)
+	defer cancel()
+	preparations := make(chan discoveryPreparation)
+	type outcome struct {
+		index  int
+		result discoveryResult
+		err    error
+	}
+	outcomes := make(chan outcome, len(reqs))
+	for i, req := range reqs {
+		go func() {
+			plan := req.plan
+			prepare := plan.prepare
+			plan.prepare = func(states map[string]parser.SQLiteContainerState) error {
+				reply := make(chan error, 1)
+				select {
+				case preparations <- discoveryPreparation{prepare, states, reply}:
+				case <-wait.Done():
+					return wait.Err()
+				}
+				select {
+				case err := <-reply:
+					return err
+				case <-wait.Done():
+					return wait.Err()
+				}
+			}
+			started := time.Now()
+			result, err := g.discover(wait, req.agent, req.roots, req.sourceMachines, plan)
+			result.duration = time.Since(started)
+			outcomes <- outcome{i, result, err}
+		}()
+	}
+	results := make([]discoveryResult, len(reqs))
+	for range reqs {
+		for {
+			select {
+			case p := <-preparations:
+				err := p.prepare(p.states)
+				p.reply <- err
+				if err != nil {
+					return nil, err
+				}
+			case o := <-outcomes:
+				if o.err != nil && ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if o.err != nil && ctx.Err() == nil && wait.Err() == nil {
+					return nil, o.err
+				}
+				if wait.Err() != nil && ctx.Err() == nil && (o.err != nil || o.result.err == context.DeadlineExceeded) {
+					o.result = discoveryResult{duration: o.result.duration, err: stalledDiscoveryError(reqs[o.index].agent, fmt.Sprintf("no result after %s", providerDiscoveryStallTimeout))}
+				}
+				results[o.index] = o.result
+				goto next
+			}
+		}
+	next:
+	}
+	return results, nil
+}
+
 // discover gives all source I/O one deadline. Only the sync owner may
 // prepare archive verification, between capture and listing. A late capture
 // alone is never a listing; a late listing needs a matching fresh snapshot.
@@ -177,10 +255,12 @@ func (g *discoveryGuard) discover(
 			return interrupted(), nil
 		}
 	}
-	if prior != nil && prior.provider != nil && slices.Equal(prior.scope, a.scope) && maps.Equal(prior.pre, a.pre) {
+	if prior != nil && prior.provider != nil && slices.Equal(prior.scope, a.scope) && maps.Equal(prior.pre, a.pre) && (plan.capture == nil || prior.pre != nil) {
 		close(a.done)
 		finish()
-		return prior.discoveryResult, nil
+		result := prior.discoveryResult
+		result.late = plan.capture == nil
+		return result, nil
 	}
 	go func() {
 		plan.list(g.ctx, &a.discoveryResult)
@@ -198,7 +278,7 @@ func (g *discoveryGuard) discover(
 func stalledDiscoveryError(agent parser.AgentType, why string) error {
 	return fmt.Errorf(
 		"%s discovery is blocked (%s); a source root is probably on an "+
-			"unresponsive volume. Skipping it this pass keeps its stored "+
+			"unresponsive volume or is very large. Skipping it this pass keeps its stored "+
 			"sessions; set disabled_agents to stop scanning it",
 		agent, why,
 	)
