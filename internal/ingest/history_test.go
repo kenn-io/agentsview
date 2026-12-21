@@ -50,6 +50,30 @@ func TestAntigravityHistoryKeepsUnavailablePreview(t *testing.T) {
 	}
 }
 
+func TestAntigravityPartialPreservesFullArchive(t *testing.T) {
+	prior := &ingest.PriorSession{Session: db.Session{TranscriptFidelity: parser.TranscriptFidelityFull}}
+	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
+		Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary,
+	}}}
+	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryPreserve, got.Action)
+}
+
+func TestAntigravityPreviewRemapsUsageOrdinal(t *testing.T) {
+	prior := &ingest.PriorSession{Messages: []db.Message{{Role: "assistant", Content: "[Antigravity CLI: decrypted transcript preview]\nreply", Timestamp: "2026-01-01T00:00:00Z"}}}
+	candidate := ingest.Candidate{
+		Messages: []db.Message{{Ordinal: 0, Role: "assistant", Content: "partial", Timestamp: "2026-01-02T00:00:00Z"}},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}, UsageEvents: []parser.ParsedUsageEvent{{MessageOrdinal: new(0)}}},
+	}
+	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	require.Equal(t, ingest.HistoryMerge, got.Action)
+	require.NotNil(t, got.Candidate.Parsed.UsageEvents[0].MessageOrdinal)
+	assert.Equal(t, 1, *got.Candidate.Parsed.UsageEvents[0].MessageOrdinal)
+	assert.Equal(t, 0, *candidate.Parsed.UsageEvents[0].MessageOrdinal)
+}
+
 func TestReconcileProviderHistoryPreservesEmptyRooArchive(t *testing.T) {
 	prior := &ingest.PriorSession{
 		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode)},

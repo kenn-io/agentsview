@@ -133,7 +133,15 @@ func ReconcileProviderHistory(
 
 	switch agent {
 	case parser.AgentAntigravityCLI:
-		if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary || slices.ContainsFunc(candidate.Messages, isAntigravityPreview) {
+		if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary {
+			return result, ctx.Err()
+		}
+		if prior.Session.TranscriptFidelity == parser.TranscriptFidelityFull {
+			result.Action = HistoryPreserve
+			result.PriorContributed = true
+			return result, ctx.Err()
+		}
+		if slices.ContainsFunc(candidate.Messages, isAntigravityPreview) {
 			return result, ctx.Err()
 		}
 		if err := prior.loadMessages(ctx); err != nil {
@@ -145,8 +153,20 @@ func ReconcileProviderHistory(
 			}
 			candidate.Messages = append(candidate.Messages, message)
 			slices.SortStableFunc(candidate.Messages, func(a, b db.Message) int { return strings.Compare(a.Timestamp, b.Timestamp) })
+			ordinals := make(map[int]int, len(candidate.Messages)-1)
 			for i := range candidate.Messages {
+				if !isAntigravityPreview(candidate.Messages[i]) {
+					ordinals[candidate.Messages[i].Ordinal] = i
+				}
 				candidate.Messages[i].Ordinal = i
+			}
+			candidate.Parsed.UsageEvents = slices.Clone(candidate.Parsed.UsageEvents)
+			for i := range candidate.Parsed.UsageEvents {
+				if ordinal := candidate.Parsed.UsageEvents[i].MessageOrdinal; ordinal != nil {
+					if mapped, ok := ordinals[*ordinal]; ok {
+						candidate.Parsed.UsageEvents[i].MessageOrdinal = &mapped
+					}
+				}
 			}
 			if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, candidate.Messages, candidate.Parsed.Session.CountsAuthoritative); err != nil {
 				return HistoryResult{}, err

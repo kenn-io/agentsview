@@ -21,6 +21,7 @@ type providerHistoryReadSpy struct {
 	getSessionCalls int
 	getMessageCalls int
 	session         *db.Session
+	messages        []db.Message
 	err             error
 }
 
@@ -35,7 +36,26 @@ func (s *providerHistoryReadSpy) GetAllMessages(
 	context.Context, string,
 ) ([]db.Message, error) {
 	s.getMessageCalls++
-	return nil, s.err
+	return s.messages, s.err
+}
+
+func TestReconcileAntigravityPartialLoadsSavedPreview(t *testing.T) {
+	archive := &providerHistoryReadSpy{
+		session:  &db.Session{TranscriptFidelity: parser.TranscriptFidelitySummary},
+		messages: []db.Message{{Role: "assistant", Content: "[Antigravity CLI: decrypted transcript preview]\nreply", Timestamp: "2026-01-01T00:00:00Z"}},
+	}
+	engine := &Engine{db: openTestDB(t), archiveStore: archive}
+	candidate := ingest.Candidate{
+		Session:  db.Session{ID: "antigravity-cli:one"},
+		Messages: []db.Message{{Role: "user", Content: "prompt", Timestamp: "2026-01-02T00:00:00Z"}},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary, File: parser.FileInfo{Path: "/synthetic/one.db"}}},
+	}
+	got, err := engine.reconcileProviderHistoryContext(t.Context(), candidate)
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryMerge, got.Action)
+	require.Len(t, got.Candidate.Messages, 2)
+	assert.Contains(t, got.Candidate.Messages[0].Content, "decrypted transcript preview")
+	assert.Equal(t, 1, archive.getMessageCalls)
 }
 
 func TestReconcileProviderHistorySkipsPriorReadForICodeMateCLI(t *testing.T) {
