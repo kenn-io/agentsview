@@ -59,7 +59,9 @@ describe("TranscriptControls copy as Markdown", () => {
     await vi.waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalled());
     expect(mocks.fetchMarkdownExport).toHaveBeenCalledWith("sess-123", []);
     await vi.waitFor(() =>
-      expect(document.querySelector('button[aria-label="Copy as Markdown"] .lucide-check')).toBeTruthy(),
+      expect(
+        document.querySelector('button[aria-label="Copy as Markdown"] .lucide-check'),
+      ).toBeTruthy(),
     );
   });
 
