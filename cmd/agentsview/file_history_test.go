@@ -41,7 +41,7 @@ func TestFileHistoryCommand(t *testing.T) {
 	assert.Contains(t, out, "Edit\tunknown\tcfg.toml")
 	out, err = executeCommand(newRootCommand(), "file", "history", "/w/read-only", "--writes-only", "--offset", "10")
 	require.NoError(t, err)
-	assert.Contains(t, out, "No recorded edit or write call for /w/read-only")
+	assert.Contains(t, out, "No successful edit or write call for /w/read-only")
 	assert.Contains(t, out, "1 other call on it")
 	out, err = executeCommand(newRootCommand(), "file", "history", "/w/patch", "--json")
 	require.NoError(t, err)

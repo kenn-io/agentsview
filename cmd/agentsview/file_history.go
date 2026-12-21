@@ -131,11 +131,11 @@ func newFileCommand() *cobra.Command {
 			}
 			switch result.Total {
 			case 0:
-				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has no calls on it.\n", sanitizeTerminal(resolvedPath), suffix)
+				fmt.Fprintf(w, "No successful edit or write call for %s%s. The archive has no calls on it.\n", sanitizeTerminal(resolvedPath), suffix)
 			case 1:
-				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has 1 other call on it, such as a read or a failed edit.\n", sanitizeTerminal(resolvedPath), suffix)
+				fmt.Fprintf(w, "No successful edit or write call for %s%s. The archive has 1 other call on it, such as a read or a failed edit.\n", sanitizeTerminal(resolvedPath), suffix)
 			default:
-				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has %d other calls on it, such as reads or failed edits.\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
+				fmt.Fprintf(w, "No successful edit or write call for %s%s. The archive has %d other calls on it, such as reads or failed edits.\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
 			}
 		}
 		fmt.Fprintf(w, "Showing %d of %d", len(out.Calls), total)
