@@ -1510,13 +1510,13 @@ func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			roots := []string{root}
+			expand := parser.ExpandAntigravityRoot
 			if agent == parser.AgentAntigravityCLI {
-				var expandErr error
-				roots, expandErr = parser.ExpandAntigravityCLIRoot(root)
-				if expandErr != nil {
-					return false, expandErr
-				}
+				expand = parser.ExpandAntigravityCLIRoot
+			}
+			roots, err := expand(root)
+			if err != nil {
+				return false, err
 			}
 			for _, leaf := range roots {
 				store := filepath.Join(leaf, parser.AntigravitySummariesDBName)

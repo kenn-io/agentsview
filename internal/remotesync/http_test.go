@@ -1599,6 +1599,36 @@ func TestHTTPAntigravityCLISummaryMetadataChangeRefreshesSession(t *testing.T) {
 	assert.Equal(t, SyncStats{}, idle)
 }
 
+func TestHTTPAntigravityNestedHomesIdle(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	home := filepath.Join(remote.dir, "home")
+	require.NoError(t, os.MkdirAll(home, 0o755))
+	dbtest.WriteAntigravityTitleTranscript(t, home, "hello")
+	dbtest.SetAntigravityTitle(t, home, "Saved title")
+	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentAntigravity: {remote.dir}}
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	_, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	session, err := database.GetSessionFull(t.Context(), "devbox~antigravity:"+dbtest.AntigravityTitleID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, new("Saved title"), session.SessionName)
+	journalWrites := 0
+	hs.runPrepare = func(ctx context.Context) (*PreparedRemote, error) {
+		return hs.prepare(ctx, func(prepared *PreparedRemote) {
+			replace := prepared.replaceJournal
+			prepared.replaceJournal = func(path string, journal MirrorChangeJournal) error {
+				journalWrites++
+				return replace(path, journal)
+			}
+		})
+	}
+	idle, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, SyncStats{}, idle)
+	assert.Zero(t, journalWrites)
+}
+
 func TestHTTPAntigravityAppliedStatesCoverMultipleRoots(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	var roots []string
