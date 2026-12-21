@@ -15,7 +15,7 @@ import (
 
 func TestAntigravityHistoryKeepsUnavailablePreview(t *testing.T) {
 	const preview = "[Antigravity CLI: decrypted transcript preview]\nreadable reply"
-	prior := &ingest.PriorSession{Messages: []db.Message{{Role: "assistant", Content: preview, Timestamp: "2026-01-02T00:00:00Z"}}}
+	prior := &ingest.PriorSession{Session: db.Session{TranscriptFidelity: parser.TranscriptFidelitySummary}, Messages: []db.Message{{Role: "assistant", Content: preview, Timestamp: "2026-01-02T00:00:00Z"}}}
 	base := ingest.Candidate{
 		Session:  db.Session{ID: "antigravity-cli:one", Agent: string(parser.AgentAntigravityCLI)},
 		Messages: []db.Message{{Role: "user", Content: "new prompt", Timestamp: "2026-01-01T00:00:00Z"}},
@@ -30,6 +30,9 @@ func TestAntigravityHistoryKeepsUnavailablePreview(t *testing.T) {
 		{name: "preview updated", edit: func(c *ingest.Candidate) {
 			c.Messages = append(c.Messages, db.Message{Role: "assistant", Content: preview + " updated"})
 		}, want: ingest.HistoryReplace},
+		{name: "preview shortened", edit: func(c *ingest.Candidate) {
+			c.Messages = append(c.Messages, db.Message{Role: "assistant", Content: "[Antigravity CLI: decrypted transcript preview]\nreadable"})
+		}, want: ingest.HistoryMerge},
 		{name: "full transcript", edit: func(c *ingest.Candidate) { c.Parsed.Session.TranscriptFidelity = parser.TranscriptFidelityFull }, want: ingest.HistoryReplace},
 		{name: "partial database transcript", edit: func(c *ingest.Candidate) { c.Parsed.Session.File.Path = "/instance/conversations/one.db" }, want: ingest.HistoryMerge},
 	} {
@@ -51,17 +54,25 @@ func TestAntigravityHistoryKeepsUnavailablePreview(t *testing.T) {
 }
 
 func TestAntigravityPartialPreservesFullArchive(t *testing.T) {
-	prior := &ingest.PriorSession{Session: db.Session{TranscriptFidelity: parser.TranscriptFidelityFull}}
-	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
-		Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary,
-	}}}
-	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, ingest.HistoryPreserve, got.Action)
+	for _, fidelity := range []string{"", parser.TranscriptFidelityFull} {
+		t.Run("prior fidelity "+fidelity, func(t *testing.T) {
+			prior := &ingest.PriorSession{Session: db.Session{TranscriptFidelity: fidelity}, Messages: []db.Message{{Ordinal: 0, Role: "assistant", Content: "full reply"}}}
+			candidate := ingest.Candidate{Session: db.Session{SessionName: new("new name")}, Messages: []db.Message{{Ordinal: 0, Role: "assistant", Content: "partial"}}, Parsed: parser.ParseResult{Session: parser.ParsedSession{
+				Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary,
+			}, UsageEvents: []parser.ParsedUsageEvent{{MessageOrdinal: new(0), OutputTokens: 42}}}}
+			got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, ingest.HistoryMerge, got.Action)
+			assert.Equal(t, "full reply", got.Candidate.Messages[0].Content)
+			assert.Equal(t, new("new name"), got.Candidate.Session.SessionName)
+			assert.Equal(t, 42, got.Candidate.Parsed.UsageEvents[0].OutputTokens)
+			assert.Nil(t, got.Candidate.Parsed.UsageEvents[0].MessageOrdinal)
+		})
+	}
 }
 
 func TestAntigravityPreviewRemapsUsageOrdinal(t *testing.T) {
-	prior := &ingest.PriorSession{Messages: []db.Message{{Role: "assistant", Content: "[Antigravity CLI: decrypted transcript preview]\nreply", Timestamp: "2026-01-01T00:00:00Z"}}}
+	prior := &ingest.PriorSession{Session: db.Session{TranscriptFidelity: parser.TranscriptFidelitySummary}, Messages: []db.Message{{Role: "assistant", Content: "[Antigravity CLI: decrypted transcript preview]\nreply", Timestamp: "2026-01-01T00:00:00Z"}}}
 	candidate := ingest.Candidate{
 		Messages: []db.Message{{Ordinal: 0, Role: "assistant", Content: "partial", Timestamp: "2026-01-02T00:00:00Z"}},
 		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}, UsageEvents: []parser.ParsedUsageEvent{{MessageOrdinal: new(0)}}},

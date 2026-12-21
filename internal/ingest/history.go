@@ -136,20 +136,61 @@ func ReconcileProviderHistory(
 		if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary {
 			return result, ctx.Err()
 		}
-		if prior.Session.TranscriptFidelity == parser.TranscriptFidelityFull {
-			result.Action = HistoryPreserve
-			result.PriorContributed = true
-			return result, ctx.Err()
-		}
-		if slices.ContainsFunc(candidate.Messages, isAntigravityPreview) {
-			return result, ctx.Err()
-		}
 		if err := prior.loadMessages(ctx); err != nil {
 			return HistoryResult{}, err
+		}
+		if prior.Session.TranscriptFidelity != parser.TranscriptFidelitySummary && len(prior.Messages) > 0 && !slices.ContainsFunc(prior.Messages, isAntigravityPreview) {
+			candidate.Parsed.UsageEvents = slices.Clone(candidate.Parsed.UsageEvents)
+			for i := range candidate.Parsed.UsageEvents {
+				event := &candidate.Parsed.UsageEvents[i]
+				if event.MessageOrdinal == nil {
+					continue
+				}
+				ordinal := *event.MessageOrdinal
+				event.MessageOrdinal = nil
+				for _, current := range candidate.Messages {
+					if current.Ordinal != ordinal {
+						continue
+					}
+					for _, old := range prior.Messages {
+						if old.Role == current.Role && old.Content == current.Content {
+							mapped := old.Ordinal
+							event.MessageOrdinal = &mapped
+							break
+						}
+					}
+					break
+				}
+			}
+			candidate.Messages = prior.Messages
+			candidate.Session.TranscriptFidelity = prior.Session.TranscriptFidelity
+			if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, candidate.Messages, candidate.Parsed.Session.CountsAuthoritative); err != nil {
+				return HistoryResult{}, err
+			}
+			result.Candidate = candidate
+			result.Action = HistoryMerge
+			result.PriorContributed = true
+			return result, ctx.Err()
 		}
 		for _, message := range prior.Messages {
 			if !isAntigravityPreview(message) {
 				continue
+			}
+			current := slices.IndexFunc(candidate.Messages, isAntigravityPreview)
+			if current >= 0 {
+				if !strings.HasPrefix(message.Content, candidate.Messages[current].Content) || len(message.Content) <= len(candidate.Messages[current].Content) {
+					break
+				}
+				candidate.Messages = slices.Clone(candidate.Messages)
+				message.Ordinal = candidate.Messages[current].Ordinal
+				candidate.Messages[current] = message
+				if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, candidate.Messages, candidate.Parsed.Session.CountsAuthoritative); err != nil {
+					return HistoryResult{}, err
+				}
+				result.Candidate = candidate
+				result.Action = HistoryMerge
+				result.PriorContributed = true
+				break
 			}
 			candidate.Messages = append(candidate.Messages, message)
 			slices.SortStableFunc(candidate.Messages, func(a, b db.Message) int { return strings.Compare(a.Timestamp, b.Timestamp) })
