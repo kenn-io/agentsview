@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -480,7 +482,11 @@ func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
 func TestPrunerKeepsNonUTF8SharedPath(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared-\xff.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
+	err := os.WriteFile(path, []byte("transcript"), 0o600)
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EILSEQ) {
+		t.Skipf("filesystem rejects invalid UTF-8 filenames: %v", err)
+	}
+	require.NoError(t, err)
 	dbtest.SeedSession(t, d, "selected", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path) })
 	dbtest.SeedSession(t, d, "kept", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path) })
 	pruner, out := newTestPruner(t, d, "")
@@ -495,7 +501,7 @@ func TestPrunerFilterSharedPaths(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			dir := t.TempDir()
 			removed := filepath.Join(dir, "removed.jsonl")
-			kept := filepath.Join(dir, "kept-\xff.jsonl")
+			kept := filepath.Join(dir, "kept.jsonl")
 			for _, path := range []string{removed, kept} {
 				require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
 			}
