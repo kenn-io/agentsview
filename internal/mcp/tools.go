@@ -1335,7 +1335,7 @@ func searchPattern(in searchContentIn) (string, error) {
 		return "", fmt.Errorf("pattern %q and query %q differ: pass only one", *in.Pattern, *in.Query)
 	}
 	pattern := *cmp.Or(in.Pattern, in.Query, new(""))
-	if len(in.Concepts) > 0 && pattern != "" && (in.Mode == "literal" || strings.TrimSpace(pattern) != "") {
+	if len(in.Concepts) > 0 && strings.TrimSpace(pattern) != "" {
 		return "", errors.New("query/pattern and concepts are mutually exclusive")
 	}
 	return pattern, nil
@@ -1351,15 +1351,14 @@ func (t *toolset) searchContent(
 	if err != nil {
 		return nil, searchContentOut{}, err
 	}
-	missingPattern := pattern == "" || in.Mode != "literal" && strings.TrimSpace(pattern) == ""
-	listing := missingPattern && len(in.Concepts) == 0 && in.SessionID != ""
+	listing := strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""
 	if listing {
 		if len(in.Sources) > 0 {
 			return nil, searchContentOut{}, errors.New("sources requires a pattern or concepts")
 		}
 		pattern, in.Mode = "^", "regex"
 		in.IncludeActive, in.IncludeOneShot, in.IncludeAutomated = true, true, true
-	} else if missingPattern && len(in.Concepts) == 0 {
+	} else if strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 {
 		return nil, searchContentOut{}, errors.New("pattern or concepts required")
 	}
 	in.SessionID, err = t.resolveOptionalSessionID(ctx, in.SessionID)

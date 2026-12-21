@@ -433,7 +433,7 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	case "regex":
 		matches, err = s.collectContentRegexMatches(ctx, f)
 	case "literal":
-		matches, err = s.collectContentMatches(ctx, f, nil, db.LiteralMatcher(f.Pattern))
+		matches, err = s.collectContentMatches(ctx, f, boundRegexRequiredText(db.LiteralRequiredText(f.Pattern)), db.LiteralMatcher(f.Pattern))
 	default:
 		matches, err = s.collectContentSubstringMatches(ctx, f)
 	}
@@ -696,8 +696,8 @@ func (s *Store) collectContentMatches(
 	}
 	filtered := all[:0]
 	for _, m := range all {
-		if text, start, end, context, ok := match(m.sourceRank, m.body); ok {
-			m.match.Snippet = f.BuildSnippetWithContext(text, start, end, context)
+		if text, start, end, ok := match(m.sourceRank, m.body); ok {
+			m.match.Snippet = f.BuildSnippet(text, start, end)
 			filtered = append(filtered, m)
 		}
 	}

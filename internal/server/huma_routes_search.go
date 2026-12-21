@@ -147,7 +147,7 @@ func (s *Server) humaSearchContent(
 			cmp.Or(logMode, "n/a"), in.Date, in.DateFrom, in.DateTo, in.ActiveSince, in.ExcludeActiveSince,
 			logTimezone, wait, time.Since(started), status)
 	}()
-	if (in.Pattern == "" || in.Mode != "literal" && strings.TrimSpace(in.Pattern) == "") && len(in.Concepts) == 0 {
+	if strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 {
 		return nil, apiError(http.StatusBadRequest, "pattern or concepts required")
 	}
 	normalized, err := service.NormalizeContentSearchRequest(service.ContentSearchRequest{

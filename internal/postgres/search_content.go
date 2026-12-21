@@ -101,7 +101,7 @@ func (s *Store) SearchContent(
 	case "regex":
 		return s.searchContentRegexPG(ctx, f)
 	case "literal":
-		return s.searchContentMatchPG(ctx, f, nil, db.LiteralMatcher(f.Pattern))
+		return s.searchContentMatchPG(ctx, f, db.LiteralRequiredText(f.Pattern), db.LiteralMatcher(f.Pattern))
 	default:
 		return db.ContentSearchPage{},
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid mode %q", f.Mode)}
@@ -549,7 +549,7 @@ func (s *Store) searchContentMatchPG(
 		if ts != nil {
 			m.Timestamp = FormatISO8601(*ts)
 		}
-		text, start, end, context, ok := match(src, body)
+		text, start, end, ok := match(src, body)
 		if !ok {
 			continue
 		}
@@ -560,7 +560,7 @@ func (s *Store) searchContentMatchPG(
 			seen++
 			continue
 		}
-		m.Snippet = f.BuildSnippetWithContext(text, start, end, context)
+		m.Snippet = f.BuildSnippet(text, start, end)
 		out = append(out, m)
 		if len(out) > f.Limit {
 			break
@@ -665,7 +665,14 @@ func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string 
 			clauses = append(clauses, col+" ~ "+pb.add(pgFoldedPattern(t)))
 		} else {
 			p := pb.add(escapeLike(text.Text))
-			clauses = append(clauses, fmt.Sprintf("%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, p))
+			clause := fmt.Sprintf("%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, p)
+			if text.Decoded {
+				for _, alt := range []string{`\u00`, "tools."} {
+					clause += fmt.Sprintf(" OR %s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, pb.add(escapeLike(alt)))
+				}
+				clause = "(" + clause + ")"
+			}
+			clauses = append(clauses, clause)
 		}
 	}
 	return strings.Join(clauses, " AND ")

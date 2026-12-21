@@ -309,7 +309,6 @@ func TestSearchContentConceptsRejectedRequestsThroughHTTP(t *testing.T) {
 	}{
 		{"neither", "", []requestOpt{intent}, http.StatusBadRequest, "pattern or concepts required"},
 		{"both", "pattern=x&concepts=a&concepts=b", []requestOpt{intent}, http.StatusBadRequest, "mutually exclusive"},
-		{"blank literal and concepts", "pattern=++&mode=literal&concepts=a&concepts=b", []requestOpt{intent}, http.StatusBadRequest, "mutually exclusive"},
 		{"one concept", "concepts=a", []requestOpt{intent}, http.StatusBadRequest, "between 2 and 5"},
 		{"no intent header", "concepts=a&concepts=b&mode=substring", nil, http.StatusForbidden, "X-AgentsView-Search-Intent"},
 	} {
@@ -319,21 +318,4 @@ func TestSearchContentConceptsRejectedRequestsThroughHTTP(t *testing.T) {
 			assert.Contains(t, w.Body.String(), tc.want)
 		})
 	}
-}
-
-func TestSearchContentLiteralWhitespaceThroughHTTP(t *testing.T) {
-	te := setup(t)
-	te.seedSession(t, "whitespace-session", "proj", 2)
-	te.seedMessages(t, "whitespace-session", 2, func(i int, m *db.Message) {
-		m.Role = "user"
-		m.Content = "unmatched"
-		if i == 0 {
-			m.Content = "alpha  beta"
-		}
-	})
-	w := te.get(t, "/api/v1/search/content?pattern=++&mode=literal&include_one_shot=true")
-	assertStatus(t, w, http.StatusOK)
-	res := decode[service.ContentSearchResult](t, w)
-	require.Len(t, res.Matches, 1)
-	assert.Equal(t, "whitespace-session", res.Matches[0].SessionID)
 }

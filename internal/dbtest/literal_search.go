@@ -53,15 +53,34 @@ func SeedLiteralSearch(t *testing.T, d *db.DB) {
 	}
 	eventContent := wrap("output", literalPattern)
 	messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 50, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ToolUseID: "literal-event", ResultEvents: []db.ToolResultEvent{{ToolUseID: "literal-event", Source: "tool", Status: "completed", Content: eventContent, ContentLength: len(eventContent)}}}}})
-	for i, result := range []string{`"echo \"hello\""`, `{"output":"\"echo \\\"hello\\\"\""}`} {
-		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 60 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ResultContent: result, ResultContentLength: len(result)}}})
-	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "literal-search", messages))
+	SeedSession(t, d, "literal-escaped", "literal-search", func(s *db.Session) { s.UserMessageCount = 1; s.MessageCount = 6 })
+	var escaped []db.Message
+	for i, input := range []string{
+		`{"command":"\u0061bc"}`,
+		`{"o":"{\"c\":\"\\u0061bc\"}"}`,
+		`tools.exec_command({cmd:"\x61bc"})`,
+		`tools.exec_command({cmd:"\u{61}bc"})`,
+		`tools.exec_command({cmd:"\u0061bc"})`,
+		`{"command":"no match"}`,
+	} {
+		escaped = append(escaped, db.Message{SessionID: "literal-escaped", Ordinal: i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", InputJSON: input}}})
+	}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "literal-escaped", escaped))
 }
 
 // AssertLiteralSearch verifies decoded hits and unchanged substring behavior.
 func AssertLiteralSearch(t *testing.T, store db.Store) {
 	t.Helper()
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{IncludeOneShot: true, RevealSecrets: true, Pattern: "abc", Mode: "literal", Sources: []string{"tool_input"}, Limit: 50})
+	require.NoError(t, err)
+	var escapedOrdinals []int
+	for _, match := range page.Matches {
+		if match.SessionID == "literal-escaped" {
+			escapedOrdinals = append(escapedOrdinals, match.Ordinal)
+		}
+	}
+	assert.ElementsMatch(t, []int{0, 1, 2, 3, 4}, escapedOrdinals)
 	for _, tc := range []struct {
 		mode    string
 		sources []string
@@ -88,7 +107,6 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 		{literalPattern, []int{0, 1, 2, 3, 9, 10, 20, 50}, true},
 		{`"name": "foo"`, []int{21, 30}, false},
 		{`C:\work\file`, []int{7}, false},
-		{`echo "hello"`, []int{60, 61}, false},
 	} {
 		sources := []string{"tool_input", "tool_result"}
 		if tc.messages {

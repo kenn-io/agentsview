@@ -2267,11 +2267,7 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 		want string
 	}{
 		{"neither", searchContentIn{}, "pattern or concepts required"},
-		{"empty literal", searchContentIn{Pattern: new(""), Mode: "literal"}, "pattern or concepts required"},
-		{"blank substring", searchContentIn{Pattern: new("  "), Mode: "substring"}, "pattern or concepts required"},
 		{"both", searchContentIn{Pattern: new("x"), Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
-		{"blank literal pattern and concepts", searchContentIn{Pattern: new("  "), Mode: "literal", Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
-		{"blank literal query and concepts", searchContentIn{Query: new("  "), Mode: "literal", Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
 		{"query and concepts", searchContentIn{Query: new("x"), Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
 		{"pattern and query differ", searchContentIn{Pattern: new("login"), Query: new("timeout")}, "differ: pass only one"},
 		{"empty pattern, query set", searchContentIn{Pattern: new(""), Query: new("login timeout")}, "differ: pass only one"},
@@ -3514,28 +3510,4 @@ func TestServerSearchLongTokenSnippet(t *testing.T) {
 	}
 	require.NoError(t, ct.Close())
 	require.NoError(t, st.Wait())
-}
-
-func TestSearchContent_LiteralWhitespace(t *testing.T) {
-	for _, sessionID := range []string{"", "s1"} {
-		t.Run("session="+sessionID, func(t *testing.T) {
-			ts, d := newTestToolset(t)
-			dbtest.SeedSession(t, d, "s1", "proj", func(s *db.Session) {
-				s.MessageCount = 3
-				s.UserMessageCount = 2
-				ended := "2024-06-15T10:00:00Z"
-				s.EndedAt = &ended
-			})
-			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
-				dbtest.UserMsg("s1", 0, "alpha  beta"),
-				dbtest.UserMsg("s1", 1, "unmatched"),
-			}))
-			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-				Pattern: new("  "), Mode: "literal", SessionID: sessionID,
-			})
-			require.NoError(t, err)
-			require.Len(t, out.Matches, 1)
-			assert.Equal(t, "s1", out.Matches[0].SessionID)
-		})
-	}
 }

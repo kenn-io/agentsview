@@ -442,7 +442,7 @@ func (db *DB) SearchContent(
 	case "regex":
 		return db.searchContentRegex(ctx, f)
 	case "literal":
-		return db.searchContentMatched(ctx, f, LiteralMatcher(f.Pattern), nil)
+		return db.searchContentMatched(ctx, f, LiteralMatcher(f.Pattern), LiteralRequiredText(f.Pattern))
 	case "fts":
 		return db.searchContentFTS(ctx, f)
 	default:
@@ -1147,23 +1147,23 @@ func (db *DB) searchContentMatched(ctx context.Context, f ContentSearchFilter, m
 // ContentMatcher finds the first match in a candidate body. src is the row's
 // source number, text is the string the match is in (body, or a decoded form
 // of it), and [start,end) is the match within text.
-type ContentMatcher func(src int, body string) (text string, start, end int, context RedactionContext, ok bool)
+type ContentMatcher func(src int, body string) (text string, start, end int, ok bool)
 
 // RegexMatcher matches a compiled pattern against the stored body.
 func RegexMatcher(re *regexp.Regexp) ContentMatcher {
-	return func(_ int, body string) (string, int, int, RedactionContext, bool) {
+	return func(_ int, body string) (string, int, int, bool) {
 		loc := re.FindStringIndex(body)
 		if loc == nil {
-			return "", 0, 0, RedactionContext{}, false
+			return "", 0, 0, false
 		}
-		return body, loc[0], loc[1], RedactionContext{}, true
+		return body, loc[0], loc[1], true
 	}
 }
 
 // LiteralMatcher matches pattern exactly, decoding JSON tool text with
 // LiteralSpan.
 func LiteralMatcher(pattern string) ContentMatcher {
-	return func(src int, body string) (string, int, int, RedactionContext, bool) {
+	return func(src int, body string) (string, int, int, bool) {
 		return LiteralSpan(src, body, pattern)
 	}
 }
@@ -1223,7 +1223,7 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			&m.Timestamp, &body, &src, &rowID, &legacyThinking); err != nil {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
-		text, start, end, context, ok := p.match(src, body)
+		text, start, end, ok := p.match(src, body)
 		if !ok {
 			continue
 		}
@@ -1236,7 +1236,7 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			p.seen++
 			continue
 		}
-		m.Snippet = f.BuildSnippetWithContext(text, start, end, context)
+		m.Snippet = f.BuildSnippet(text, start, end)
 		p.out = append(p.out, m)
 		if len(p.out) > f.Limit {
 			break
@@ -1276,6 +1276,9 @@ func regexCandidateRows(
 	addLiterals := func() {
 		for _, literal := range literals {
 			args = append(args, literal.Text)
+			if literal.Decoded {
+				args = append(args, `\u00`, "tools.")
+			}
 		}
 	}
 	prefilterClause := func(col string) string {
@@ -1288,7 +1291,11 @@ func regexCandidateRows(
 			if literal.Fold {
 				column = "lower(" + col + ")"
 			}
-			conditions = append(conditions, "instr("+column+", ?) > 0")
+			condition := "instr(" + column + ", ?) > 0"
+			if literal.Decoded {
+				condition = "(" + condition + " OR instr(" + col + ", ?) > 0 OR instr(" + col + ", ?) > 0)"
+			}
+			conditions = append(conditions, condition)
 		}
 		addLiterals()
 		return strings.Join(conditions, " AND ")
@@ -1448,15 +1455,6 @@ func (f ContentSearchFilter) BuildSnippet(body string, start, end int) string {
 	return f.redactedWindow(body, lo, hi)
 }
 
-// BuildSnippetWithContext scans with extra context that is not displayed.
-func (f ContentSearchFilter) BuildSnippetWithContext(body string, start, end int, context RedactionContext) string {
-	if f.RevealSecrets || len(context.Insertions) == 0 {
-		return f.BuildSnippet(body, start, end)
-	}
-	lo, hi := SnippetBounds(body, start, end, ContentSnippetRadius)
-	return secrets.RedactWindowWithInsertions(body, lo, hi, context.Insertions)
-}
-
 // redactedWindow returns body[lo:hi] with secrets masked unless the filter
 // opts into reveal.
 func (f ContentSearchFilter) redactedWindow(body string, lo, hi int) string {
@@ -1591,8 +1589,9 @@ func regexLiteralTexts(literals []RegexText) []string {
 
 // RegexText is text required by every match and whether it folds case.
 type RegexText struct {
-	Text string
-	Fold bool
+	Text    string
+	Fold    bool
+	Decoded bool
 }
 
 // requiredLiterals returns safe fixed runs in pattern order. SQLite lower folds

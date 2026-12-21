@@ -29,7 +29,7 @@ func NormalizeContentSearchRequest(req ContentSearchRequest) (ContentSearchReque
 	if len(req.Concepts) == 0 {
 		return req, nil
 	}
-	if req.Pattern != "" && (req.Mode == "literal" || strings.TrimSpace(req.Pattern) != "") {
+	if strings.TrimSpace(req.Pattern) != "" {
 		return req, &db.SearchInputError{Msg: "search: pattern and concepts are mutually exclusive"}
 	}
 	if len(req.Concepts) < minContentConcepts || len(req.Concepts) > maxContentConcepts {

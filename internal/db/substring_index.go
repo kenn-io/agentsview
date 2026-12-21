@@ -743,6 +743,11 @@ func (db *DB) substringCandidates(
 		}
 	}
 	if hasToolSubstringIndex(ctx, tx) {
+		if f.Mode == "literal" {
+			escapeQuery, _ := substringIndexQuery(`\u00`)
+			codeQuery, _ := substringIndexQuery("tools.")
+			query = "(" + query + ") OR (" + escapeQuery + ") OR (" + codeQuery + ")"
+		}
 		initialLimit := min(initialToolLimit, toolLimit)
 		branches := []struct {
 			field               toolSubstringField
@@ -817,7 +822,9 @@ func (db *DB) substringCandidates(
 			}
 		}
 	}
-	out.narrow = out.sessionNarrower(f, literals, db.readAhead)
+	if f.Mode != "literal" {
+		out.narrow = out.sessionNarrower(f, literals, db.readAhead)
+	}
 	return out, nil
 }
 

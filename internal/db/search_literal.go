@@ -2,8 +2,6 @@ package db
 
 import (
 	"encoding/json/jsontext"
-	"errors"
-	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -31,23 +29,45 @@ const (
 	literalSrcToolEvent = 3
 )
 
+// LiteralRequiredText returns a safe raw-text prefilter for decoded matches.
+func LiteralRequiredText(pattern string) []RegexText {
+	var best, run string
+	for _, r := range pattern {
+		if r >= 0x20 && r <= 0x7e && !strings.ContainsRune(`"\/<>&'`, r) {
+			run += string(r)
+		} else {
+			if len(run) > len(best) {
+				best = run
+			}
+			run = ""
+		}
+	}
+	if len(run) > len(best) {
+		best = run
+	}
+	if best == "" {
+		return nil
+	}
+	return []RegexText{{Text: best, Decoded: true}}
+}
+
 // LiteralSpan finds pattern in body, exactly and case-sensitively, and returns
 // the text it matched in with the byte range of the match in that text.
 //
 // A tool input or result that is JSON is matched on its decoded string values,
 // so a quote typed as plain text, sent in a JSON command string, or returned
 // inside a JSON-wrapped result all match the same pattern. A string value that
-// itself holds a JSON object, array, or string is also walked through its values.
+// itself holds a JSON object or array is also walked through its values.
 // Each decode site also matches its original text, preserving plain JSON output.
 // Bodies larger than 4 MiB are matched only as stored. src is the candidate row's source number.
-func LiteralSpan(src int, body, pattern string) (text string, start, end int, context RedactionContext, ok bool) {
+func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok bool) {
 	if pattern == "" {
-		return "", 0, 0, RedactionContext{}, false
+		return "", 0, 0, false
 	}
 	if src >= literalSrcToolInput && src <= literalSrcToolEvent && len(body) <= literalMaxNestedString {
-		if literalHoldsJSON(body) {
-			if t, s, e, c, ok := literalWalk(body, pattern, 0, ""); ok {
-				return t, s, e, c, true
+		if literalHoldsContainer(body) {
+			if t, s, e, ok := literalWalk(body, pattern, 0); ok {
+				return t, s, e, true
 			}
 		}
 		if src == literalSrcToolInput && parser.CodeModeToolCallRE.MatchString(body) {
@@ -55,147 +75,77 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, co
 				values := map[string]string{call.ArgName: call.Arg}
 				maps.Copy(values, call.Fields)
 				for _, name := range slices.Sorted(maps.Keys(values)) {
-					if len(values[name]) <= literalMaxNestedString && literalHoldsJSON(values[name]) {
-						if t, s, e, c, ok := literalWalk(values[name], pattern, 1, name); ok {
-							return t, s, e, c, true
+					if len(values[name]) <= literalMaxNestedString && literalHoldsContainer(values[name]) {
+						if t, s, e, ok := literalWalk(values[name], pattern, 1); ok {
+							return t, s, e, true
 						}
 					}
 					if i := strings.Index(values[name], pattern); i >= 0 {
-						text, start, end, context := literalFieldText(name, values[name], i, i+len(pattern))
-						return text, start, end, context, true
+						prefix := ""
+						if name != "" {
+							prefix = literalFieldPrefix(name, values[name])
+						}
+						return prefix + values[name], len(prefix) + i, len(prefix) + i + len(pattern), true
 					}
 				}
 			}
 		}
 	}
 	if i := strings.Index(body, pattern); i >= 0 {
-		return body, i, i + len(pattern), RedactionContext{}, true
+		return body, i, i + len(pattern), true
 	}
-	return "", 0, 0, RedactionContext{}, false
+	return "", 0, 0, false
 }
 
 // literalWalk reads every token of the JSON document text and returns the
-// first one holding pattern. A string that holds a JSON object, array, or string is
+// first one holding pattern. A string that holds a JSON object or array is
 // walked in turn, up to literalMaxReparse levels, then matched whole on a miss.
-// Join enclosing field names into one assignment key so short nested keys
-// cannot separate a secret from the context used to redact it.
-func literalWalk(text, pattern string, level int, context string) (string, int, int, RedactionContext, bool) {
+func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 	dec := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...)
-	fields := []string{context}
+	var key string
 	for {
 		tok, err := dec.ReadToken()
 		if err != nil {
-			return "", 0, 0, RedactionContext{}, false
-		}
-		switch tok.Kind() {
-		case '{', '[':
-			fields = append(fields, "")
-			continue
-		case '}', ']':
-			fields = fields[:len(fields)-1]
-			continue
-		default:
+			return "", 0, 0, false
 		}
 		if tok.Kind() != '"' {
 			continue
 		}
 		kind, count := dec.StackIndex(dec.StackDepth())
 		if kind == '{' && count%2 == 1 {
-			fields[len(fields)-1] = tok.String()
+			key = tok.String()
 			continue
 		}
 
-		field := ""
-		for _, key := range fields {
-			if key == "" {
-				continue
-			}
-			if field != "" {
-				field += "_"
-			}
-			field += key
-		}
 		value := tok.String()
-		if level < literalMaxReparse && (len(value) <= literalMaxNestedString && literalHoldsJSON(value)) {
-			if t, s, e, c, ok := literalWalk(value, pattern, level+1, field); ok {
-				return t, s, e, c, true
+		if level < literalMaxReparse && (len(value) <= literalMaxNestedString && literalHoldsContainer(value)) {
+			if t, s, e, ok := literalWalk(value, pattern, level+1); ok {
+				return t, s, e, true
 			}
 		}
 		if i := strings.Index(value, pattern); i >= 0 {
-			text, start, end, context := literalFieldText(field, value, i, i+len(pattern))
-			return text, start, end, context, true
+			prefix := ""
+			if kind == '{' {
+				prefix = literalFieldPrefix(key, value)
+			}
+			return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true
 		}
 	}
 }
 
-func literalHoldsJSON(value string) bool {
+func literalHoldsContainer(value string) bool {
 	trimmed := strings.TrimLeft(value, " \t\r\n")
-	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[' && trimmed[0] != '"') {
-		return false
-	}
-	dec := jsontext.NewDecoder(strings.NewReader(value), secrets.JSONScanOptions()...)
-	if _, err := dec.ReadValue(); err != nil {
-		return false
-	}
-	_, err := dec.ReadToken()
-	return errors.Is(err, io.EOF)
+	return trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[')
 }
 
-// RedactionContext supplies text used only when scanning the displayed text.
-type RedactionContext struct {
-	Insertions []secrets.Insertion
-}
+// A decoded assignment already supplies its own redaction context. Separate
+// its field name with a newline so it cannot turn the assignment's identifier
+// into a high-entropy value assigned to the enclosing field.
+var literalAssignment = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*\s*=`)
 
-var literalAssignment = regexp.MustCompile(`^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
-
-func literalFieldText(key, value string, start, end int) (string, int, int, RedactionContext) {
-	if assignment := literalAssignment.FindStringSubmatchIndex(value); assignment != nil {
-		identStart, identEnd := assignment[4], assignment[5]
-		prefix := ""
-		if key != "" {
-			prefix = key + "\n"
-		}
-		context := RedactionContext{}
-		if identEnd-identStart < 3 || value[identStart] == '_' {
-			// Keep arbitrary field names out of the scanner's assignment key.
-			context.Insertions = append(context.Insertions, secrets.Insertion{Offset: len(prefix) + identStart, Text: "field_"})
-		}
-		// A value can hold more assignments, such as "a=b=secret". The scanner
-		// reads one assignment per span, so give each nested value a key of its
-		// own, whatever its first characters are.
-		addLiteralInsertions(&context, value, assignment[1], len(prefix), start, end)
-		return prefix + value, start + len(prefix), end + len(prefix), context
+func literalFieldPrefix(key, value string) string {
+	if literalAssignment.MatchString(value) {
+		return key + "\n"
 	}
-	context := RedactionContext{}
-	if key == "" {
-		context.Insertions = append(context.Insertions, secrets.Insertion{Offset: 0, Text: "field_="})
-		addLiteralInsertions(&context, value, 0, 0, start, end)
-		return value, start, end, context
-	}
-	prefix := key + ": "
-	context.Insertions = append(context.Insertions, secrets.Insertion{Offset: len(prefix), Text: "field_="})
-	addLiteralInsertions(&context, value, 0, len(prefix), start, end)
-	return prefix + value, start + len(prefix), end + len(prefix), context
-}
-
-// addLiteralInsertions adds an insertion after each ':' or '=' in value[from:]
-// that can matter to the displayed snippet. A secret overlapping the snippet
-// window starts after a separator before the window's end, and its value holds
-// no separator, so the last separator before the window and those inside it are
-// enough. This bounds the insertions by the window, not by the value's size.
-// start and end are the match offsets in value.
-func addLiteralInsertions(context *RedactionContext, value string, from, prefix, start, end int) {
-	lo := max(start-ContentSnippetRadius, from)
-	hi := min(end+ContentSnippetRadius, len(value))
-	if lo > from {
-		if i := strings.LastIndexAny(value[from:lo], "=:"); i >= 0 {
-			lo = from + i
-		}
-	}
-	for i := lo; i < hi; i++ {
-		if value[i] != '=' && value[i] != ':' {
-			continue
-		}
-		context.Insertions = append(context.Insertions, secrets.Insertion{Offset: prefix + i + 1, Text: "field_="})
-	}
+	return key + ": "
 }
