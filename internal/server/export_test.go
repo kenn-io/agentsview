@@ -1643,6 +1643,14 @@ func TestGenerateExportMarkdown_VisibleMatchesFull(t *testing.T) {
 	assert.Equal(t, generateExportMarkdown(session, msgs, exportMarkdownOptions{}), generateExportMarkdown(session, msgs, exportMarkdownOptions{Visible: true}))
 }
 
+func TestGenerateExportMarkdown_HiddenCodeLanguage(t *testing.T) {
+	session := &db.Session{Project: "demo"}
+	msgs := []db.Message{{Role: "assistant", Content: "Visible prose\n\n```c++\nint value = 1;\n```"}}
+	out := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
+	assert.Contains(t, out, "Visible prose")
+	assert.NotContains(t, out, "int value = 1;")
+}
+
 func TestGenerateExportMarkdown_ToolOnlyHidden(t *testing.T) {
 	session := &db.Session{Project: "demo"}
 	msgs := []db.Message{{Role: "assistant", Content: "[Bash]\ncommand", HasToolUse: true}}

@@ -139,7 +139,7 @@ func markdownAnchoredChildIDs(msgs []db.Message) map[string]bool {
 var (
 	mdThinkingMarkedRe = regexp.MustCompile(`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
 	mdSkillRe          = regexp.MustCompile(`(?s)\[Skill: (.+?)\]\n?(.*?)\n?\[/Skill\]`)
-	mdCodeBlockRe      = regexp.MustCompile("(?s)```(\\w*)\\n(.*?)```")
+	mdCodeBlockRe      = regexp.MustCompile("(?s)```([^\\n`]*)\\n(.*?)```")
 )
 
 const exportToolNames = "Tool|Read|Write|Edit|Patch|Bash|Glob|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task|Agent|" +
