@@ -85,9 +85,9 @@ func runRawSyncServerStatus(
 			}
 			if apiErr.Status == http.StatusUnauthorized {
 				if unauthorized {
-					return fmt.Errorf("raw-sync rejected the request (HTTP 401); check --device-id or AGENTSVIEW_RAW_SYNC_DEVICE_ID, the device credential, that the server receives raw sync, and any shared server token: %w", &apiErr)
+					return fmt.Errorf("server returned a raw-sync unauthorized error (HTTP 401), possibly copied by a proxy; check --device-id or AGENTSVIEW_RAW_SYNC_DEVICE_ID, the device credential, that the server receives raw sync, and any shared server token: %w", &apiErr)
 				}
-				return fmt.Errorf("server returned HTTP 401 without a raw-sync error, so readiness is unverified; check whether a reverse proxy is rejecting the request: %w", &apiErr)
+				return fmt.Errorf("server returned HTTP 401 without a raw-sync error, so readiness is unverified; a reverse proxy or an older AgentsView server may have answered: %w", &apiErr)
 			}
 			return fmt.Errorf("server status request failed (HTTP %d): %w", apiErr.Status, &apiErr)
 		}

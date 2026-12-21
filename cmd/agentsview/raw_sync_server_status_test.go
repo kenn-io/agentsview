@@ -492,8 +492,8 @@ func mustReadFile(t *testing.T, path string) []byte {
 
 func TestRawSyncServerStatusUnauthorized(t *testing.T) {
 	for _, tc := range []struct{ name, credential, body, want string }{
-		{"agentsview", "credential-marker", `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, "raw-sync rejected the request"},
-		{"credential in code", "auth", `{"code":"unauthorized","error":"Unauthorized"}`, "raw-sync rejected the request"},
+		{"agentsview", "credential-marker", `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, "raw-sync unauthorized error"},
+		{"credential in code", "auth", `{"code":"unauthorized","error":"Unauthorized"}`, "raw-sync unauthorized error"},
 		{"plain", "credential-marker", "Unauthorized", "readiness is unverified"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
