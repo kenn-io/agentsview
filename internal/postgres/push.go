@@ -1613,6 +1613,12 @@ func (s *Sync) pushBatchAttempt(
 	preloadComparisons, batchNewSessions, batchExistingSessions bool,
 ) (batchResult, error) {
 	pushedStart := len(*pushed)
+	committed := false
+	defer func() {
+		if !committed {
+			*pushed = (*pushed)[:pushedStart]
+		}
+	}()
 	// Capture before reading transcripts; publish only if no local mutation occurred.
 	batchIDs := make([]string, len(batch))
 	for i, sess := range batch {
@@ -1874,6 +1880,9 @@ func (s *Sync) pushBatchAttempt(
 	for _, sess := range (*pushed)[pushedStart:] {
 		pushedIDs = append(pushedIDs, sess.ID)
 	}
+	if s.beforeSourceRevisionRecheck != nil {
+		s.beforeSourceRevisionRecheck()
+	}
 	currentRevisions, err := s.local.SessionSourceRevisions(ctx, pushedIDs)
 	if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
 		return batchResult{}, err
@@ -1904,6 +1913,7 @@ func (s *Sync) pushBatchAttempt(
 		)
 		return batchResult{}, nil
 	}
+	committed = true
 	return batchResult{ok: true, sessions: n, messages: msgs, skippedConflicts: skippedConflicts}, nil
 }
 

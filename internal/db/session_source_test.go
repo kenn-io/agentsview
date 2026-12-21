@@ -31,6 +31,23 @@ func TestSessionSource(t *testing.T) {
 	require.False(t, found)
 }
 
+func TestSessionSourceFreshArchive(t *testing.T) {
+	d := testFreshDB(t)
+	ctx := t.Context()
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
+	before, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEmpty(t, before)
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE messages SET content='edited' WHERE session_id='source'")
+	require.NoError(t, err)
+	after, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEqual(t, before, after)
+}
+
 func TestSessionSourceMissingIdentity(t *testing.T) {
 	for _, key := range []string{archiveMetadataArchiveIDKey, archiveMetadataDatabaseIDKey} {
 		t.Run(key, func(t *testing.T) {
@@ -394,7 +411,7 @@ func BenchmarkSessionSourceWitnessWrites(b *testing.B) {
 			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO sessions(id,project,agent) VALUES('source','demo','claude')`)
 			require.NoError(b, err)
 			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
+			for range b.N {
 				tx, err := d.getWriter().Begin(ctx)
 				require.NoError(b, err)
 				if mode == "revision-bump" {

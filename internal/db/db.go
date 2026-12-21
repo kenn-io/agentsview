@@ -1878,6 +1878,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.getWriter().ExecContext(ctx, toolsGenerationSchemaSQL)
 	}
 	if err == nil {
+		err = installSyncMarkerSchemaLocked(ctx, d.getWriter())
+	}
+	if err == nil {
 		_, err = d.getWriter().ExecContext(ctx, sessionPRLinksTriggersSQL)
 	}
 	if err == nil {

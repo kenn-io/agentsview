@@ -162,6 +162,37 @@ func TestSessionSourceOldPublisher(t *testing.T) {
 	require.Equal(t, "old", content)
 }
 
+func TestSessionSourceCanceledRecheckRestoresProgress(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	s := f.sync()
+	_, err := s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.local.InsertMessages(ctx, []db.Message{{SessionID: "old", Ordinal: 1, Role: "assistant", Content: "reply", ContentLength: 5}}))
+	sess, err := f.local.GetSession(ctx, "old")
+	require.NoError(t, err)
+	marker, err := s.pushMarkerID(ctx)
+	require.NoError(t, err)
+	pushed := []db.Session{{ID: "already-committed"}}
+	interrupted, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.beforeSourceRevisionRecheck = cancel
+	result, err := s.pushBatchAttempt(interrupted, []db.Session{*sess}, true, marker, nil, nil, nil, &pushed, false, false, false)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, result.ok)
+	require.Equal(t, []db.Session{{ID: "already-committed"}}, pushed)
+	var count int
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT count(*) FROM messages WHERE session_id='old'").Scan(&count))
+	require.Equal(t, 1, count)
+	s.beforeSourceRevisionRecheck = nil
+	result, err = s.pushBatchAttempt(ctx, []db.Session{*sess}, true, marker, nil, nil, nil, &pushed, false, false, false)
+	require.NoError(t, err)
+	require.True(t, result.ok)
+	require.Len(t, pushed, 2)
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT count(*) FROM messages WHERE session_id='old'").Scan(&count))
+	require.Equal(t, 2, count)
+}
+
 func TestSessionSourceUnchangedReconcilePushPreservesUpdatedAt(t *testing.T) {
 	f := newResumeFixture(t)
 	ctx := t.Context()
