@@ -350,6 +350,55 @@ func TestDiscoveryGuardDoesNotShareAcrossRootSets(t *testing.T) {
 		"a replaced folder must not wait behind a stalled one")
 }
 
+func TestDiscoveryGuardCancelsListingWithSync(t *testing.T) {
+	var g discoveryGuard
+	t.Cleanup(g.close)
+	started := make(chan struct{})
+	var calls atomic.Int32
+	p := s3ParseDiffProviderFactory{uri: "s3://bucket/box/raw/claude/p/s.jsonl"}.NewProvider(parser.ProviderConfig{})
+	req := discoveryRequest{agent: parser.AgentClaude, roots: []string{"/r"}, plan: discoveryPlan{
+		list: func(ctx context.Context, result *discoveryResult) {
+			result.provider = p
+			if calls.Add(1) == 1 {
+				close(started)
+				<-ctx.Done()
+				result.err = ctx.Err()
+				return
+			}
+			result.sources, result.err = p.Discover(ctx)
+		},
+	}}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	done := make(chan struct{})
+	go func() { g.discoverAll(ctx, []discoveryRequest{req}); close(done) }()
+	<-started
+	g.mu.Lock()
+	var attempt *discoveryAttempt
+	for _, a := range g.inflight {
+		attempt = a
+	}
+	g.mu.Unlock()
+	require.NotNil(t, attempt)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled sync did not return")
+	}
+	select {
+	case <-attempt.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("discovery did not stop after cancellation")
+	}
+	results, err := g.discoverAll(t.Context(), []discoveryRequest{req})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.NoError(t, results[0].err)
+	assert.Len(t, results[0].sources, 1)
+	assert.EqualValues(t, 2, calls.Load())
+}
+
 func TestDiscoveryGuardDropsLateResultFromOlderContainerSnapshot(t *testing.T) {
 	old := providerDiscoveryStallTimeout
 	providerDiscoveryStallTimeout = 50 * time.Millisecond

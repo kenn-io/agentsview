@@ -255,15 +255,17 @@ func (g *discoveryGuard) discover(
 			return interrupted(), nil
 		}
 	}
-	if prior != nil && prior.provider != nil && slices.Equal(prior.scope, a.scope) && maps.Equal(prior.pre, a.pre) && (plan.capture == nil || prior.pre != nil) {
+	if prior != nil && prior.err == nil && prior.provider != nil && slices.Equal(prior.scope, a.scope) && maps.Equal(prior.pre, a.pre) && (plan.capture == nil || prior.pre != nil) {
 		close(a.done)
 		finish()
 		result := prior.discoveryResult
 		result.late = plan.capture == nil
 		return result, nil
 	}
+	listCtx, cancelList := context.WithCancel(g.ctx)
 	go func() {
-		plan.list(g.ctx, &a.discoveryResult)
+		defer cancelList()
+		plan.list(listCtx, &a.discoveryResult)
 		close(a.done)
 	}()
 	select {
@@ -271,6 +273,9 @@ func (g *discoveryGuard) discover(
 		finish()
 		return a.discoveryResult, nil
 	case <-wait.Done():
+		if wait.Err() == context.Canceled {
+			cancelList()
+		}
 		return interrupted(), nil
 	}
 }
@@ -279,7 +284,7 @@ func stalledDiscoveryError(agent parser.AgentType, why string) error {
 	return fmt.Errorf(
 		"%s discovery is blocked (%s); a source root is probably on an "+
 			"unresponsive volume or is very large. Skipping it this pass keeps its stored "+
-			"sessions; set disabled_agents to stop scanning it",
+			"sessions; the next pass will use a late result, or set disabled_agents to stop scanning it",
 		agent, why,
 	)
 }
