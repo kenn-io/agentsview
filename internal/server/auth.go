@@ -315,7 +315,7 @@ func isRawSyncUploadPath(path string) bool {
 	return ok && remainder != "" && !strings.Contains(remainder, "/")
 }
 
-const rawSyncUnauthorizedMessage = "Unauthorized: check the device ID, credential, and shared server token"
+const rawSyncUnauthorizedMessage = "Unauthorized: check the device ID and credential"
 
 func writeAuthUnauthorized(w http.ResponseWriter, r *http.Request) {
 	setCORSOnAuthError(w, r)

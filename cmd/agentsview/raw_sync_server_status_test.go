@@ -492,7 +492,7 @@ func mustReadFile(t *testing.T, path string) []byte {
 
 func TestRawSyncServerStatusUnauthorized(t *testing.T) {
 	for _, tc := range []struct{ name, credential, body, want string }{
-		{"agentsview", "credential-marker", `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, "raw-sync unauthorized error"},
+		{"agentsview", "credential-marker", `{"code":"unauthorized","error":"Unauthorized: check the device ID and credential"}`, "raw-sync unauthorized error"},
 		{"credential in code", "auth", `{"code":"unauthorized","error":"Unauthorized"}`, "raw-sync unauthorized error"},
 		{"plain", "credential-marker", "Unauthorized", "server was reached but returned HTTP 401"},
 	} {
@@ -504,7 +504,6 @@ func TestRawSyncServerStatusUnauthorized(t *testing.T) {
 			_, err := executeCommand(newRootCommand(), "source", "raw", "server-status", "--server", server.URL, "--device-id", "device-a", "--allow-insecure-http")
 			require.ErrorContains(t, err, tc.want)
 			assert.Contains(t, err.Error(), "HTTP 401")
-			assert.NotContains(t, err.Error(), "shared server token")
 			if tc.name == "plain" {
 				assert.Contains(t, err.Error(), "reverse proxy returned the 401 before forwarding")
 				assert.Contains(t, err.Error(), "older AgentsView server")

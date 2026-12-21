@@ -1311,6 +1311,6 @@ func TestRawSyncUnauthorizedMatchesAcrossAuthPaths(t *testing.T) {
 	for _, response := range []*httptest.ResponseRecorder{missing, sharedMissing, sharedWrong, credential} {
 		assert.Equal(t, http.StatusUnauthorized, response.Code)
 		assert.Equal(t, "application/json", response.Header().Get("Content-Type"))
-		assert.JSONEq(t, `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, response.Body.String())
+		assert.JSONEq(t, `{"code":"unauthorized","error":"Unauthorized: check the device ID and credential"}`, response.Body.String())
 	}
 }
