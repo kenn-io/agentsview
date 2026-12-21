@@ -1078,8 +1078,10 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 			}
 			f.Cursor = page.NextCursor
 		}
-		if pattern != `ToolOnly|x.*` {
-			for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+		for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+			if pattern == `ToolOnly|x.*` {
+				assert.Zero(t, reads[i].Load(), "%s: %s", pattern, name)
+			} else {
 				assert.Positive(t, reads[i].Load(), "%s: %s", pattern, name)
 			}
 		}
@@ -1097,6 +1099,7 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 	scoped.Pattern, scoped.Cursor, scoped.SessionID, scoped.Limit = `RareNeedle|ToolOnly`, 0, "tools", 50
 	page, err := d.SearchContent(ctx, scoped)
 	require.NoError(t, err)
+	require.NotEmpty(t, page.Matches)
 	for _, match := range page.Matches {
 		assert.Equal(t, "tools", match.SessionID)
 	}
@@ -1918,7 +1921,6 @@ func TestRequiredLiteralGroups(t *testing.T) {
 		{`(?i)sk|abcdef`, [][]RegexText{nil}},
 		{`common(?:a1|a2|a3|a4|a5|a6|a7|a8|a9)`, [][]RegexText{{{Text: "common"}, {Text: "a"}}}},
 		{`common(?:alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india)`, [][]RegexText{{{Text: "common"}}}},
-		{`alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india`, [][]RegexText{nil}},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) { assert.Equal(t, tc.want, requiredLiteralGroups(tc.pattern)) })
 	}

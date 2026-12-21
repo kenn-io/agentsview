@@ -603,4 +603,14 @@ func TestImageNarrowingScopeAndLimit(t *testing.T) {
 	for i, session := range kept {
 		assert.Equal(t, fmt.Sprintf("s%d", i), session.id)
 	}
+	candidates, err = d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{"needle"}, {"zebra"}}, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
+	require.NoError(t, err)
+	require.NotNil(t, candidates.narrow)
+	kept, narrowed, err = candidates.narrow(ctx, snapshot.tx, nil)
+	require.NoError(t, err)
+	require.True(t, narrowed)
+	require.Len(t, kept, 4)
+	for i, session := range kept {
+		assert.Equal(t, fmt.Sprintf("s%d", i), session.id)
+	}
 }
