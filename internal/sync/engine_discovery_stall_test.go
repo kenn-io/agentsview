@@ -9,9 +9,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"os"
 )
 
 type summaryScanFactory struct {
@@ -304,16 +306,16 @@ func TestStalledOpenCodeCaptureDoesNotBlockSync(t *testing.T) {
 
 func discoverForTest(t *testing.T, g *discoveryGuard, p parser.Provider, root string, pre map[string]parser.SQLiteContainerState) ([]parser.SourceRef, error) {
 	t.Helper()
-	result, err := g.discover(t.Context(), parser.AgentClaude, []string{root}, "", discoveryPlan{
+	results, err := g.discoverAll(t.Context(), []discoveryRequest{{agent: parser.AgentClaude, roots: []string{root}, plan: discoveryPlan{
 		capture: func() map[string]parser.SQLiteContainerState { return pre },
 		prepare: func(map[string]parser.SQLiteContainerState) error { return nil },
 		list: func(ctx context.Context, result *discoveryResult) {
 			result.provider = p
 			result.sources, result.err = p.Discover(ctx)
 		},
-	})
+	}}})
 	require.NoError(t, err)
-	return result.sources, result.err
+	return results[0].sources, results[0].err
 }
 
 func newStalledGuardProvider(
@@ -507,4 +509,102 @@ func TestLateListingRequiresFreshPass(t *testing.T) {
 	fresh := runDiscoveryPass(t, e)
 	require.Empty(t, fresh.failures)
 	require.Len(t, fresh.files, 2)
+}
+
+func TestDiscoveryGuardSharesInflightAcrossSourceMachines(t *testing.T) {
+	old := providerDiscoveryStallTimeout
+	providerDiscoveryStallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { providerDiscoveryStallTimeout = old })
+	release := make(chan struct{})
+	var calls atomic.Int32
+	var g discoveryGuard
+	t.Cleanup(g.close)
+	t.Cleanup(func() { close(release) })
+	p := newStalledGuardProvider(release, &calls)
+	req := discoveryRequest{agent: parser.AgentClaude, roots: []string{"/r"}, sourceMachines: "a", plan: discoveryPlan{list: func(ctx context.Context, result *discoveryResult) {
+		result.provider = p
+		result.sources, result.err = p.Discover(ctx)
+	}}}
+	first, err := g.discoverAll(t.Context(), []discoveryRequest{req})
+	require.NoError(t, err)
+	require.ErrorContains(t, first[0].err, "blocked")
+	req.sourceMachines = "b"
+	second, err := g.discoverAll(t.Context(), []discoveryRequest{req})
+	require.NoError(t, err)
+	require.ErrorContains(t, second[0].err, "blocked")
+	assert.EqualValues(t, 1, calls.Load())
+	close(release)
+	release = make(chan struct{})
+	require.Eventually(t, func() bool { return !g.pending(parser.AgentClaude, []string{"/r"}) }, 5*time.Second, 5*time.Millisecond)
+	third, err := g.discoverAll(t.Context(), []discoveryRequest{req})
+	require.NoError(t, err)
+	require.NoError(t, third[0].err)
+	assert.False(t, third[0].late)
+	assert.EqualValues(t, 2, calls.Load())
+}
+
+type blockingFactory struct {
+	parser.ProviderFactory
+	release <-chan struct{}
+	calls   *atomic.Int32
+}
+
+func (f blockingFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return blockingProvider{Provider: f.ProviderFactory.NewProvider(cfg), release: f.release, calls: f.calls}
+}
+
+type blockingProvider struct {
+	parser.Provider
+	release <-chan struct{}
+	calls   *atomic.Int32
+}
+
+func (p blockingProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
+	p.calls.Add(1)
+	<-p.release
+	return p.Provider.Discover(ctx)
+}
+
+func TestSyncAllRecoversStalledProvider(t *testing.T) {
+	old := providerDiscoveryStallTimeout
+	providerDiscoveryStallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { providerDiscoveryStallTimeout = old })
+	editor, claude := t.TempDir(), t.TempDir()
+	dbtest.WriteAntigravityTitleTranscript(t, editor, "hello")
+	project := filepath.Join(claude, "project")
+	require.NoError(t, os.MkdirAll(project, 0700))
+	writeFirstImportClaudeSession(t, project, 0, time.Time{})
+	archive := openTestDB(t)
+	require.NoError(t, archive.UpsertSession(t.Context(), db.Session{ID: "stored", Agent: "claude", Project: "project", Machine: "host-a"}))
+	e := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {editor}, parser.AgentClaude: {claude}}, Machine: "host-a"})
+	t.Cleanup(e.Close)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var calls atomic.Int32
+	factories := e.sources().providerFactories
+	factories[parser.AgentClaude] = blockingFactory{factories[parser.AgentClaude], release, &calls}
+	first := e.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, first.providerFailures)
+	require.Equal(t, 1, first.Synced)
+	stored, err := archive.GetSession(t.Context(), "stored")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	healthy, err := archive.GetSession(t.Context(), "antigravity:"+dbtest.AntigravityTitleID)
+	require.NoError(t, err)
+	require.NotNil(t, healthy)
+	second := e.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, second.providerFailures)
+	require.EqualValues(t, 1, calls.Load())
+	close(release)
+	release = make(chan struct{})
+	require.Eventually(t, func() bool { return !e.discovery.pending(parser.AgentClaude, []string{claude}) }, 5*time.Second, 5*time.Millisecond)
+	late := e.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, late.providerFailures)
+	require.Equal(t, 1, late.Synced)
+	recovered, err := archive.GetSession(t.Context(), "session-000")
+	require.NoError(t, err)
+	require.NotNil(t, recovered)
+	clean := e.SyncAll(t.Context(), nil)
+	require.Zero(t, clean.providerFailures)
+	require.EqualValues(t, 2, calls.Load())
 }

@@ -23,9 +23,10 @@ type discoveryAttempt struct {
 	agent parser.AgentType
 	// roots are the source roots the call lists. pending only counts the call
 	// while one of them is still configured.
-	roots []string
-	scope []string
-	done  chan struct{}
+	roots          []string
+	scope          []string
+	sourceMachines string
+	done           chan struct{}
 	discoveryResult
 }
 
@@ -197,8 +198,7 @@ func (g *discoveryGuard) discover(
 	sourceMachines string,
 	plan discoveryPlan,
 ) (discoveryResult, error) {
-	key := string(agent) + "\x00" + strings.Join(roots, "\x00") +
-		"\x01" + sourceMachines
+	key := string(agent) + "\x00" + strings.Join(roots, "\x00")
 	g.mu.Lock()
 	g.init()
 	prior := g.inflight[key]
@@ -211,10 +211,11 @@ func (g *discoveryGuard) discover(
 		}
 	}
 	a := &discoveryAttempt{
-		agent: agent,
-		roots: slices.Clone(roots),
-		scope: slices.Clone(plan.scope),
-		done:  make(chan struct{}),
+		agent:          agent,
+		roots:          slices.Clone(roots),
+		scope:          slices.Clone(plan.scope),
+		sourceMachines: sourceMachines,
+		done:           make(chan struct{}),
 	}
 	g.inflight[key] = a
 	g.mu.Unlock()
@@ -226,21 +227,14 @@ func (g *discoveryGuard) discover(
 		}
 		g.mu.Unlock()
 	}
-	wait, cancel := context.WithTimeout(ctx, providerDiscoveryStallTimeout)
-	defer cancel()
-	interrupted := func() discoveryResult {
-		if ctx.Err() != nil {
-			return discoveryResult{err: ctx.Err()}
-		}
-		return discoveryResult{err: stalledDiscoveryError(agent, fmt.Sprintf("no result after %s", providerDiscoveryStallTimeout))}
-	}
+	interrupted := func() discoveryResult { return discoveryResult{err: ctx.Err()} }
 	if plan.capture != nil {
 		captured := make(chan map[string]parser.SQLiteContainerState)
 		go func() {
 			states := plan.capture()
 			select {
 			case captured <- states:
-			case <-wait.Done():
+			case <-ctx.Done():
 				close(a.done)
 			}
 		}()
@@ -251,11 +245,11 @@ func (g *discoveryGuard) discover(
 				finish()
 				return discoveryResult{}, err
 			}
-		case <-wait.Done():
+		case <-ctx.Done():
 			return interrupted(), nil
 		}
 	}
-	if prior != nil && prior.err == nil && prior.provider != nil && slices.Equal(prior.scope, a.scope) && maps.Equal(prior.pre, a.pre) && (plan.capture == nil || prior.pre != nil) {
+	if prior != nil && prior.sourceMachines == sourceMachines && prior.err == nil && prior.provider != nil && slices.Equal(prior.scope, a.scope) && maps.Equal(prior.pre, a.pre) && (plan.capture == nil || prior.pre != nil) {
 		close(a.done)
 		finish()
 		result := prior.discoveryResult
@@ -272,8 +266,8 @@ func (g *discoveryGuard) discover(
 	case <-a.done:
 		finish()
 		return a.discoveryResult, nil
-	case <-wait.Done():
-		if wait.Err() == context.Canceled {
+	case <-ctx.Done():
+		if ctx.Err() == context.Canceled {
 			cancelList()
 		}
 		return interrupted(), nil
