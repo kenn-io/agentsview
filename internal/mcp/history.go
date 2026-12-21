@@ -1,5 +1,5 @@
 // ABOUTME: Read-only MCP tools for one session's details: its tool calls,
-// ABOUTME: the files sessions edited, and its child sessions.
+// ABOUTME: edited files, commit links, and child sessions.
 package mcp
 
 import (
@@ -496,6 +496,37 @@ func (t *toolset) recentFilePage(
 		out.NextCursor = new(in.Cursor + len(out.Files))
 	}
 	return nil, out, nil
+}
+
+// --- get_session_commits ---
+
+type sessionCommitsIn struct {
+	SessionID string `json:"session_id" jsonschema:"A full stored session ID or a raw UUID that matches one session."`
+}
+
+func (t *toolset) sessionCommits(
+	ctx context.Context, _ *mcp.CallToolRequest, in sessionCommitsIn,
+) (*mcp.CallToolResult, *db.SessionCommitList, error) {
+	detail, err := t.resolveSession(ctx, in.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := t.svc.SessionCommits(ctx, detail.ID)
+	return nil, res, err
+}
+
+// --- get_commit_sessions ---
+
+type commitSessionsIn struct {
+	SHAs   []string `json:"shas" jsonschema:"1 to 200 commit SHAs or prefixes, each 7 to 64 hexadecimal characters."`
+	Origin string   `json:"origin,omitempty" jsonschema:"Git remote URL or host/path to match."`
+}
+
+func (t *toolset) commitSessions(
+	ctx context.Context, _ *mcp.CallToolRequest, in commitSessionsIn,
+) (*mcp.CallToolResult, *db.CommitSessionList, error) {
+	res, err := t.svc.CommitSessions(ctx, in.SHAs, in.Origin)
+	return nil, res, err
 }
 
 // --- get_child_sessions ---
