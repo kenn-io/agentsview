@@ -1693,3 +1693,24 @@ func TestGenerateExportMarkdown_VisibleMarkdownFences(t *testing.T) {
 		assert.NotContains(t, generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"code": true}}), "<message")
 	}
 }
+
+func TestGenerateExportMarkdown_FilteredToolThinkingMarkers(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	for _, command := range []string{"echo '[Thinking]private[/Thinking]'", "echo '[Thinking]private'"} {
+		msgs := []db.Message{{Role: "assistant", HasToolUse: true, Content: "[Bash]\n" + command + "\n\npublic prose"}}
+		for _, hide := range []map[string]bool{{"tool": true}, {"tool": true, "thinking": true}} {
+			out := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: hide})
+			assert.Contains(t, out, "public prose")
+			assert.NotContains(t, out, "echo")
+			assert.NotContains(t, out, "private")
+			assert.NotContains(t, out, "<tool_call")
+		}
+		shown := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"thinking": true}})
+		assert.Contains(t, shown, command)
+		assert.Contains(t, shown, "<tool_call")
+		full := generateExportMarkdown(session, msgs, exportMarkdownOptions{})
+		assert.Contains(t, full, "echo")
+		assert.Contains(t, full, "<thinking>")
+		assert.NotContains(t, full, "<tool_call")
+	}
+}

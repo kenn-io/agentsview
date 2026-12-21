@@ -813,7 +813,8 @@ func extractLegacyToolMatches(
 			contentStart++
 		}
 		end := findLegacyBlockEnd(text, contentStart, transcript)
-		if overlapsMarkdownMatch(start, end, existing) || overlapsMarkdownMatch(start, end, matches) {
+		// Filtered exports resolve nesting by start position, as the transcript does.
+		if !transcript && (overlapsMarkdownMatch(start, end, existing) || overlapsMarkdownMatch(start, end, matches)) {
 			search = start + 1
 			continue
 		}

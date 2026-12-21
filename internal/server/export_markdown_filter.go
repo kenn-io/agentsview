@@ -72,18 +72,18 @@ func markdownEnvelopeRun(text string, from int, tags []string, tail bool) []mark
 		if tail || len(matches) > 0 {
 			start += len(text[pos:]) - len(strings.TrimLeftFunc(text[pos:], unicode.IsSpace))
 		}
-		open, close := "<"+tag+">", "</"+tag+">"
+		open, closingTag := "<"+tag+">", "</"+tag+">"
 		if !strings.HasPrefix(text[start:], open) {
 			return nil
 		}
 		body := start + len(open)
-		end := strings.Index(text[body:], close)
+		end := strings.Index(text[body:], closingTag)
 		reopen := strings.Index(text[body:], open)
 		if end < 0 || reopen >= 0 && reopen < end {
 			return nil
 		}
 		end += body
-		pos = end + len(close)
+		pos = end + len(closingTag)
 		content := strings.TrimPrefix(text[body:end], "\n")
 		if strings.HasPrefix(text[body:end], "\r\n") {
 			content = text[body+2 : end]
@@ -109,17 +109,17 @@ func markdownEnvelopeMatches(text string) []markdownMatch {
 	pos := head[len(head)-1].End
 	start := pos + len(text[pos:]) - len(strings.TrimLeftFunc(text[pos:], unicode.IsSpace))
 	body := start + len("<user_request>")
-	if start == 0 || text[start-1] != '\n' || !strings.HasPrefix(text[start:], "<user_request>") || body >= len(text) || !(strings.HasPrefix(text[body:], "\n") || strings.HasPrefix(text[body:], "\r\n")) {
+	if start == 0 || text[start-1] != '\n' || !strings.HasPrefix(text[start:], "<user_request>") || body >= len(text) || (!strings.HasPrefix(text[body:], "\n") && !strings.HasPrefix(text[body:], "\r\n")) {
 		return nil
 	}
-	const close = "\n</user_request>"
+	const closingTag = "\n</user_request>"
 	first := true
 	for pos = body; pos < len(text); first = false {
-		at := strings.Index(text[pos:], close)
+		at := strings.Index(text[pos:], closingTag)
 		if at < 0 {
 			break
 		}
-		pos += at + len(close)
+		pos += at + len(closingTag)
 		if first && strings.TrimSpace(text[pos:]) == "" {
 			return head
 		}
