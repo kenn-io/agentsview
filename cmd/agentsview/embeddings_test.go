@@ -376,6 +376,36 @@ func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
 	assert.Equal(t, before, calls.Load())
 }
 
+func TestVectorEncoderPrepareAfterOutageAndRateLimit(t *testing.T) {
+	var unavailable atomic.Bool
+	unavailable.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if unavailable.Load() {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := config.VectorEmbeddingsConfig{
+		Model: "test-model", Dimension: 3, DefaultServer: "local",
+		Servers: map[string]config.VectorEmbeddingsServerConfig{
+			"local": {Endpoint: srv.URL + "/v1", Timeout: "1s", MaxRetries: 1},
+		},
+	}
+	enc, err := newVectorEncoder(cfg, "local", embedconfig.RoleDocument, true)
+	require.NoError(t, err)
+	_, err = enc.Encode(t.Context(), []string{"document"})
+	require.Error(t, err)
+	unavailable.Store(false)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, enc.Prepare(ctx))
+}
+
 func TestVectorEncoderPrepareConcurrentFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
