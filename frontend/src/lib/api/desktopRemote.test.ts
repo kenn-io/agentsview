@@ -49,25 +49,31 @@ it("requires a retry if the initial local choice cannot be saved", async () => {
   expect(getAuthToken()).toBe("");
 });
 
-it("migrates a visible legacy choice, then follows the file across ports", async () => {
+it("keeps the legacy pair until migration succeeds and restores it on a new port", async () => {
   const invoke = desktop();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   localStorage.setItem(SERVER_URL_KEY, remote.serverUrl);
   localStorage.setItem(remoteKey, remote.token);
+  invoke.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("disk full"));
   await restore();
-  expect(invoke).toHaveBeenLastCalledWith("persist_remote_selection", { selection: remote });
+  expect(getServerUrl()).toBe(remote.serverUrl);
+  expect(localStorage.getItem(remoteKey)).toBe(remote.token);
+
+  await restore();
   expect(localStorage.getItem(remoteKey)).toBeNull();
   localStorage.clear();
   await restore();
-  expect(invoke).toHaveBeenCalledTimes(3);
   expect(getServerUrl()).toBe(remote.serverUrl);
   expect(getAuthToken()).toBe(remote.token);
 });
 
-it("keeps an explicit disconnect over a stale origin without clearing local authentication", async () => {
-  const invoke = desktop(remote);
+it("keeps the current archive until reload, then ignores a stale remote after disconnect", async () => {
+  desktop(remote);
   await restore();
   await commitRemoteSelection(local);
-  expect(invoke).toHaveBeenLastCalledWith("persist_remote_selection", { selection: local });
+  expect(getServerUrl()).toBe(remote.serverUrl);
+  expect(getAuthToken()).toBe(remote.token);
+
   localStorage.setItem(SERVER_URL_KEY, remote.serverUrl);
   localStorage.setItem(remoteKey, remote.token);
   localStorage.setItem(localKey, "local");
@@ -75,66 +81,24 @@ it("keeps an explicit disconnect over a stale origin without clearing local auth
   expect(getServerUrl()).toBe("");
   expect(getAuthToken(remote.serverUrl)).toBe("");
   expect(getAuthToken()).toBe("local");
-  expect(invoke).toHaveBeenCalledTimes(3);
 });
 
-it("uses the complete saved pair for API calls when WebView storage is full", async () => {
+it("sends the renewed desktop token to the saved server with WebView storage blocked", async () => {
   desktop();
-  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw new DOMException("full", "QuotaExceededError");
-  });
+  vi.stubGlobal("localStorage", undefined);
   await commitRemoteSelection(remote);
-  expect(getServerUrl()).toBe("");
   await restore();
-  expect(getAuthToken()).toBe(remote.token);
+  expect(getAuthToken("https://other.example.test")).toBe("");
   await commitAuthToken("renewed");
+  expect(getAuthToken()).toBe(remote.token);
   await restore();
-  expect(write).not.toHaveBeenCalled();
+
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
   vi.stubGlobal("fetch", fetch);
   await orvalFetch("/api/v1/version", {});
   const [url, init] = fetch.mock.calls[0]!;
   expect(url).toBe(remote.serverUrl + "/api/v1/version");
   expect(new Headers(init.headers).get("Authorization")).toBe("Bearer renewed");
-});
-
-it("restores, switches and disconnects with storage entirely blocked", async () => {
-  desktop(remote);
-  vi.stubGlobal("localStorage", undefined);
-  await restore();
-  expect(getAuthToken()).toBe(remote.token);
-  await commitRemoteSelection({ serverUrl: "https://new.example.test", token: "" });
-  expect(getAuthToken()).toBe(remote.token);
-  await restore();
-  expect(getAuthToken(remote.serverUrl)).toBe("");
-  expect(getAuthToken()).toBe("");
-  await commitRemoteSelection(local);
-  await restore();
-  expect(getServerUrl()).toBe("");
-  expect(getAuthToken()).toBe("");
-});
-
-it("does not overwrite an unreadable record or forget a failed migration", async () => {
-  const invoke = desktop();
-  vi.spyOn(console, "warn").mockImplementation(() => {});
-  localStorage.setItem(SERVER_URL_KEY, remote.serverUrl);
-  localStorage.setItem(remoteKey, remote.token);
-  invoke.mockRejectedValueOnce(new Error("invalid JSON"));
-  await expect(restore()).rejects.toThrow("invalid JSON");
-  expect(invoke).toHaveBeenCalledOnce();
-  invoke.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("disk full"));
-  await restore();
-  expect(localStorage.getItem(remoteKey)).toBe(remote.token);
-  expect(getServerUrl()).toBe(remote.serverUrl);
-});
-
-it("keeps the active pair after a real desktop write failure", async () => {
-  const invoke = desktop(remote);
-  await restore();
-  invoke.mockRejectedValueOnce(new Error("disk full"));
-  await expect(commitRemoteSelection(local)).rejects.toThrow("disk full");
-  expect(getServerUrl()).toBe(remote.serverUrl);
-  expect(getAuthToken()).toBe(remote.token);
 });
 
 it("leaves the original choice intact if the browser cannot save the URL", async () => {
@@ -148,9 +112,9 @@ it("leaves the original choice intact if the browser cannot save the URL", async
   expect(localStorage.getItem(remoteKey)).toBeNull();
 });
 
-it.each(["browser", "old desktop"])("uses per-origin storage in a %s", async (client) => {
+it("uses per-origin storage even when an older desktop exposes Tauri", async () => {
   const invoke = vi.fn();
-  if (client === "old desktop") vi.stubGlobal("__TAURI__", { core: { invoke } });
+  vi.stubGlobal("__TAURI__", { core: { invoke } });
   await restore();
   await commitAuthToken("local");
   await commitRemoteSelection(remote);

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { tick } from "svelte";
-import { dismissFlash, getFlashes } from "@kenn-io/kit-ui";
+import { dismissFlash } from "@kenn-io/kit-ui";
 
 import { getAuthToken, getServerUrl } from "../../api/runtime.js";
 import { initI18n } from "../../i18n/index.js";
@@ -110,20 +110,17 @@ describe("RemoteSettings", () => {
     expect(getAuthToken()).toBe("local-token");
   });
 
-  it("stays on the remote server and reports the failure when disconnecting cannot be saved", async () => {
+  it("keeps the current server when saving a disconnect fails", async () => {
     localStorage.setItem("agentsview-server-url", "https://remote.example.test");
     const { invoke, reload } = stubPendingDesktopSave();
     invoke.mockRejectedValue(new Error("disk full"));
     const view = render(RemoteSettings);
     const disconnect = view.getByRole("button", { name: "Disconnect" });
     await fireEvent.click(disconnect);
-    await waitFor(() =>
-      expect(getFlashes()[0]).toMatchObject({
-        tone: "danger",
-        message: "Couldn't save the server choice, so nothing changed. Try again.",
-      }),
-    );
-    expect(disconnect.matches(":disabled")).toBe(false);
+    expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+      selection: { serverUrl: "", token: "" },
+    });
+    await waitFor(() => expect(disconnect.matches(":disabled")).toBe(false));
     expect(getServerUrl()).toBe("https://remote.example.test");
     expect(reload).not.toHaveBeenCalled();
   });

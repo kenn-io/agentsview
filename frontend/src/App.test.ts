@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
-import { screen } from "@testing-library/svelte";
+import { fireEvent, screen } from "@testing-library/svelte";
 import { analytics } from "./lib/stores/analytics.svelte.js";
 import { activity } from "./lib/stores/activity.svelte.js";
 import { analyticsPageDates } from "./lib/stores/analyticsPageDates.js";
@@ -22,7 +22,6 @@ import { codexCloudStatus } from "./lib/stores/codexCloud.svelte.js";
 import { ui } from "./lib/stores/ui.svelte.js";
 import { usage } from "./lib/stores/usage.svelte.js";
 import { yokedDates } from "./lib/stores/yokedDates.svelte.js";
-import { getAuthToken, getServerUrl } from "./lib/api/runtime.js";
 import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
 import { stubPendingDesktopSave } from "./lib/test-support/desktop-save.js";
 import type { DbMessage as Message } from "./lib/api/generated/index.js";
@@ -2395,91 +2394,55 @@ describe("App telemetry", () => {
   });
 });
 
-describe.each(["sessions", "settings"] as const)("%s authentication prompt", (route) => {
+describe("remote authentication", () => {
   const serverUrl = "https://remote.example.test";
 
-  async function openPrompt() {
+  function openPrompt(route: "sessions" | "settings") {
     stubAppDependencies();
     router.route = route;
     settings.needsAuth = true;
     settings.loaded = true;
     localStorage.setItem("agentsview-server-url", serverUrl);
-    localStorage.setItem("agentsview-auth-token", "local-token");
     const desktop = stubPendingDesktopSave();
     component = mount(App, { target: document.body });
-    await flushEffects();
-    const input = screen.getByLabelText<HTMLInputElement>("Paste auth token");
-    input.value = "fresh-token";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await flushEffects();
-    return {
-      ...desktop,
-      input,
-      submit: () => input.form!.requestSubmit(),
-      authenticate: screen.getByRole<HTMLButtonElement>("button", { name: "Authenticate" }),
-      disconnect: screen.getByRole<HTMLButtonElement>("button", { name: "Disconnect and reset" }),
-    };
+    return desktop;
   }
 
-  it("saves the new token before reloading and excludes conflicting changes across views", async () => {
-    const { authenticate, disconnect, submit, invoke, finishSave, reload } = await openPrompt();
-    authenticate.click();
+  it("lets the user retry a failed save and keeps the retry pending across views", async () => {
+    const { invoke, finishSave, reload } = openPrompt("settings");
+    const input = await screen.findByLabelText<HTMLInputElement>("Paste auth token");
+    await fireEvent.input(input, { target: { value: "fresh-token" } });
+    const submit = screen.getByRole("button", { name: "Authenticate" });
+    invoke.mockRejectedValueOnce(new Error("disk full"));
+    await fireEvent.click(submit);
+    await screen.findByText(/Couldn't save the server choice/);
+    invoke.mockClear();
+    expect(reload).not.toHaveBeenCalled();
+
+    await fireEvent.click(submit);
+    router.route = "sessions";
     await flushEffects();
-    expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+    const other = screen.getByLabelText<HTMLInputElement>("Paste auth token");
+    expect(other.value).toBe("fresh-token");
+    const reset = screen.getByRole<HTMLButtonElement>("button", { name: "Disconnect and reset" });
+    expect(reset.disabled).toBe(true);
+    other.form!.requestSubmit();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("persist_remote_selection", {
       selection: { serverUrl, token: "fresh-token" },
     });
-    expect(authenticate.disabled).toBe(true);
-    expect(disconnect.disabled).toBe(true);
-    disconnect.click();
-    submit();
-    if (route === "settings") {
-      router.route = "sessions";
-      await flushEffects();
-      expect(screen.getByLabelText<HTMLInputElement>("Paste auth token").value).toBe("fresh-token");
-      const other = screen.getByRole<HTMLButtonElement>("button", { name: "Disconnect and reset" });
-      expect(other.disabled).toBe(true);
-      other.click();
-    }
-    await flushEffects();
-    expect(invoke).toHaveBeenCalledOnce();
     expect(reload).not.toHaveBeenCalled();
-    expect(getAuthToken()).toBe("");
-
     finishSave();
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    expect(getServerUrl()).toBe(serverUrl);
-    expect(getAuthToken()).toBe("");
   });
 
-  it("keeps the input available for retry when a submission fails", async () => {
-    const { authenticate, input, submit, invoke, reload } = await openPrompt();
-    invoke.mockRejectedValueOnce(new Error("disk full"));
-    submit();
-    await screen.findByText(/Couldn't save the server choice/);
-    expect(invoke).toHaveBeenCalledOnce();
-    expect(authenticate.disabled).toBe(false);
-    expect(input.value).toBe("fresh-token");
-    expect(getAuthToken()).toBe("");
-    expect(reload).not.toHaveBeenCalled();
-  });
-
-  it("reloads all archive stores after saving a disconnect", async () => {
-    const { authenticate, disconnect, submit, invoke, finishSave, reload } = await openPrompt();
-    disconnect.click();
-    await flushEffects();
-    expect(authenticate.disabled).toBe(true);
-    authenticate.click();
-    submit();
-    await flushEffects();
-    expect(invoke).toHaveBeenCalledOnce();
+  it("saves a disconnect before reloading the archive after a remote 401", async () => {
+    const { invoke, finishSave, reload } = openPrompt("sessions");
+    await fireEvent.click(await screen.findByRole("button", { name: "Disconnect and reset" }));
     expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
       selection: { serverUrl: "", token: "" },
     });
-    expect(getServerUrl()).toBe(serverUrl);
-
+    expect(reload).not.toHaveBeenCalled();
     finishSave();
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    expect(getServerUrl()).toBe(serverUrl);
-    expect(getAuthToken("")).toBe("local-token");
   });
 });

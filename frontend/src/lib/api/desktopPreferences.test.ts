@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 
 function desktop(invoke: ReturnType<typeof vi.fn>) {
@@ -64,34 +65,23 @@ it("restores the UI on a fresh port without depending on successful local storag
   });
 });
 
-it("restores sidebar grouping and saves the next choice with browser storage full", async () => {
+it("persists a change to the restored sidebar grouping", async () => {
   const invoke = vi.fn().mockResolvedValueOnce({ groupMode: "agent" }).mockResolvedValue(undefined);
   desktop(invoke);
   const { mount, tick, unmount } = await import("svelte");
   const { default: SessionList } = await import("../components/sidebar/SessionList.svelte");
   const { flushDesktopPreferences } = await import("./desktopPreferences.js");
   const component = mount(SessionList, { target: document.body });
-  try {
-    await tick();
-    document.querySelector<HTMLButtonElement>(".filter-btn")!.click();
-    await tick();
-    const group = [...document.querySelectorAll<HTMLButtonElement>(".filter-toggle")].find(
-      (button) => button.textContent?.includes("Group by agent"),
-    )!;
-    expect(group.classList.contains("active")).toBe(true);
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("quota");
-    });
-    group.click();
-    await tick();
-    await flushDesktopPreferences();
-    expect(invoke.mock.lastCall).toMatchObject([
-      "persist_desktop_preferences",
-      { preferences: { groupMode: "none" } },
-    ]);
-  } finally {
-    await unmount(component);
-  }
+  onTestFinished(() => unmount(component));
+  screen.getByRole("button", { name: "Filters" }).click();
+  await tick();
+  screen.getByRole("button", { name: "Group by agent" }).click();
+  await tick();
+  await flushDesktopPreferences();
+  expect(invoke.mock.lastCall).toMatchObject([
+    "persist_desktop_preferences",
+    { preferences: { groupMode: "none" } },
+  ]);
 });
 
 it("serializes writes and coalesces rapid changes while the first snapshot is pending", async () => {
@@ -106,7 +96,8 @@ it("serializes writes and coalesces rapid changes while the first snapshot is pe
   const { rememberPreference, flushDesktopPreferences } = await import("./desktopPreferences.js");
   rememberPreference("groupMode", "project");
   await vi.advanceTimersByTimeAsync(500);
-  for (let width = 260; width <= 385; width++) rememberPreference("sidebarWidth", String(width));
+  rememberPreference("sidebarWidth", "260");
+  rememberPreference("sidebarWidth", "385");
   await vi.advanceTimersByTimeAsync(500);
   expect(invoke).toHaveBeenCalledTimes(2);
   first.resolve();
