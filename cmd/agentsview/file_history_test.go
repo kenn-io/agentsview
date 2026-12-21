@@ -26,10 +26,11 @@ func TestFileHistoryCommand(t *testing.T) {
 	out, err := executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", "--writes-only", "--json")
 	require.NoError(t, err)
 	result := decodeCLIJSON[fileHistoryOutput](t, out)
-	assert.Equal(t, 2, result.Total)
+	assert.Equal(t, 1, result.Total)
 	assert.Equal(t, 1, result.EditCount)
 	require.Len(t, result.Calls, 1)
 	assert.Equal(t, "m2", result.Calls[0].Machine)
+	assert.Contains(t, result.Calls[0].WebURL, "http://127.0.0.1:")
 	assert.Contains(t, result.Calls[0].Diff, "+new")
 	assert.NotContains(t, out, "AKIA7QHWN2DKR4FYPLJM")
 	out, err = executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", "--limit", "1", "--offset", "1", "--json")
@@ -54,6 +55,6 @@ func TestFileHistoryCommand(t *testing.T) {
 	assert.Equal(t, 1, decodeCLIJSON[fileHistoryOutput](t, out).Total)
 	for _, flag := range []string{"--pg", "--server=https://example.invalid"} {
 		_, err = executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", flag)
-		require.ErrorContains(t, err, "local SQLite archive only")
+		require.ErrorContains(t, err, "unknown flag")
 	}
 }

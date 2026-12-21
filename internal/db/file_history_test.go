@@ -64,3 +64,7 @@ func TestFileHistoryWindowsPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveRecordedPathDoubleSlashPOSIX(t *testing.T) {
+	assert.Equal(t, "/Tmp/Foo.txt", ResolveRecordedPath("//Tmp/Foo.txt", "/work"))
+}

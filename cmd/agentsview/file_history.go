@@ -35,14 +35,9 @@ type fileHistoryOutput struct {
 func newFileCommand() *cobra.Command {
 	root := newCommandDomain("file", "Inspect recorded file activity", "Read file activity from the local archive.", groupData, "agentsview file history config.toml --writes-only --since 7d --json")
 	registerFormatFlags(root.PersistentFlags())
-	registerRemoteReadFlags(root, root.PersistentFlags())
-	root.PersistentFlags().Bool("pg", false, "Read from PostgreSQL")
 	var p db.FileHistoryParams
 	var since string
 	cmd := &cobra.Command{Use: "history <path>", Short: "List recorded calls on one file", Long: "List recorded calls on one file. Relative paths are resolved against the current working directory; recorded paths are resolved against their session working directory.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		if cmd.Flags().Changed("server") || cmd.Flags().Changed("server-token-file") || pgReadRequested(cmd) {
-			return cliUsageError(errors.New("file history reads the local SQLite archive only"), "")
-		}
 		if p.Limit < 1 || p.Limit > 200 || p.Offset < 0 {
 			return cliUsageError(errors.New("--limit must be between 1 and 200 and --offset must be nonnegative"), "")
 		}
@@ -80,10 +75,11 @@ func newFileCommand() *cobra.Command {
 		if err != nil {
 			return fmt.Errorf("loading config: %w", err)
 		}
-		base, err := cfg.ResolvedPublicURL()
+		cfg.PublicURL, err = cfg.ResolvedPublicURL()
 		if err != nil {
 			return err
 		}
+		base := browserURL(cfg)
 		archive, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 		if err != nil {
 			return fmt.Errorf("opening local archive: %w", err)
@@ -93,7 +89,11 @@ func newFileCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		out := fileHistoryOutput{Path: resolvedPath, Total: result.Total, EditCount: result.EditCount, HasMore: result.HasMore, Calls: []fileHistoryOutputCall{}}
+		total := result.Total
+		if p.WritesOnly {
+			total = result.EditCount
+		}
+		out := fileHistoryOutput{Path: resolvedPath, Total: total, EditCount: result.EditCount, HasMore: result.HasMore, Calls: []fileHistoryOutputCall{}}
 		for _, c := range result.Calls {
 			item := fileHistoryOutputCall{FileHistoryCall: c, Timestamp: c.Timestamp, WebURL: friction.SessionURL(base, c.SessionID, &c.Ordinal)}
 			item.Diff = server.EditDiff(c.ToolName, c.InputJSON, c.FilePath, secrets.Redact)
@@ -135,10 +135,6 @@ func newFileCommand() *cobra.Command {
 			} else {
 				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has %d other calls on it.\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
 			}
-		}
-		total := result.Total
-		if p.WritesOnly {
-			total = result.EditCount
 		}
 		fmt.Fprintf(w, "showing %d of %d", len(out.Calls), total)
 		if result.HasMore {
