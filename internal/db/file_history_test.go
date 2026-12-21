@@ -76,7 +76,9 @@ func TestFileHistory(t *testing.T) {
 func TestFileHistoryCodexPatchFailure(t *testing.T) {
 	d := testDB(t)
 	seedEdit(t, d, "project", "patch", 1, 0, "/w/cfg.toml", "2024-01-01T10:00:00Z")
-	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET agent='codex' WHERE id='patch'`)
+	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO tool_calls(message_id, session_id, tool_name, category, file_path, call_index, observed_outcome) SELECT message_id, session_id, tool_name, category, '/w/other.toml', 1, observed_outcome FROM tool_calls WHERE session_id='patch'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET agent='codex' WHERE id='patch'`)
 	require.NoError(t, err)
 	_, err = d.getWriter().Exec(t.Context(), `UPDATE tool_calls SET tool_name='apply_patch', observed_outcome='content' WHERE session_id='patch'`)
 	require.NoError(t, err)
@@ -85,14 +87,16 @@ Wall time: 0.1 seconds
 Output:
 patch failed', 0)`)
 	require.NoError(t, err)
-	p := FileHistoryParams{Path: "/w/cfg.toml", Limit: 10}
-	result, err := d.FileHistory(t.Context(), p)
-	require.NoError(t, err)
-	require.Len(t, result.Calls, 1)
-	assert.Equal(t, "errored", result.Calls[0].Outcome)
-	assert.Zero(t, result.EditCount)
-	p.WritesOnly = true
-	result, err = d.FileHistory(t.Context(), p)
-	require.NoError(t, err)
-	assert.Empty(t, result.Calls)
+	for _, file := range []string{"/w/cfg.toml", "/w/other.toml"} {
+		p := FileHistoryParams{Path: file, Limit: 10}
+		result, err := d.FileHistory(t.Context(), p)
+		require.NoError(t, err)
+		require.Len(t, result.Calls, 1)
+		assert.Equal(t, "errored", result.Calls[0].Outcome)
+		assert.Zero(t, result.EditCount)
+		p.WritesOnly = true
+		result, err = d.FileHistory(t.Context(), p)
+		require.NoError(t, err)
+		assert.Empty(t, result.Calls)
+	}
 }

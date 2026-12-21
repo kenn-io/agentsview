@@ -113,7 +113,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		c := &all[i]
 		if c.agent == "codex" && c.ToolName == "apply_patch" {
 			var source, status, content string
-			err = tx.QueryRowContext(ctx, `SELECT source, status, content FROM tool_result_events WHERE session_id=? AND tool_call_message_ordinal=? AND call_index=? ORDER BY event_index DESC, id DESC LIMIT 1`, c.SessionID, c.Ordinal, c.CallIndex).Scan(&source, &status, &content)
+			err = tx.QueryRowContext(ctx, `SELECT source, status, content FROM tool_result_events WHERE session_id=? AND tool_call_message_ordinal=? ORDER BY event_index DESC, id DESC LIMIT 1`, c.SessionID, c.Ordinal).Scan(&source, &status, &content)
 			if err != nil && err != sql.ErrNoRows {
 				return result, err
 			}
