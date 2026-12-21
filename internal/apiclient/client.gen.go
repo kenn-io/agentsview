@@ -3107,6 +3107,59 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) GetHeader() (map[string]string,
 	return runtime.AsMap[string](o.Header)
 }
 
+// GetAPIV1SessionsIDSourceRevisionRequestOptions is the options needed to make a request to GetAPIV1SessionsIDSourceRevision.
+type GetAPIV1SessionsIDSourceRevisionRequestOptions struct {
+	PathParams *GetAPIV1SessionsIDSourceRevisionPath
+	Query      *GetAPIV1SessionsIDSourceRevisionQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetAPIV1SessionsIDSourceRevisionRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetAPIV1SessionsIDSourceRevisionRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetAPIV1SessionsIDSourceRevisionRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetAPIV1SessionsIDSourceRevisionRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetAPIV1SessionsIDSourceRevisionRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetAPIV1SessionsIDToolCallsRequestOptions is the options needed to make a request to GetAPIV1SessionsIDToolCalls.
 type GetAPIV1SessionsIDToolCallsRequestOptions struct {
 	PathParams *GetAPIV1SessionsIDToolCallsPath
@@ -6658,6 +6711,7 @@ type ClientInterface interface {
 	PatchAPIV1SessionsIDLabelsWithResponse(ctx context.Context, options *PatchAPIV1SessionsIDLabelsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PatchAPIV1SessionsIDLabelsResp, error)
 	GetAPIV1SessionsIDMessagesWithResponse(ctx context.Context, options *GetAPIV1SessionsIDMessagesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsIDMessagesResp, error)
 	PutAPIV1SessionsIDParentWithResponse(ctx context.Context, options *PutAPIV1SessionsIDParentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PutAPIV1SessionsIDParentResp, error)
+	GetAPIV1SessionsIDSourceRevisionWithResponse(ctx context.Context, options *GetAPIV1SessionsIDSourceRevisionRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsIDSourceRevisionResp, error)
 	GetAPIV1SessionsIDToolCallsWithResponse(ctx context.Context, options *GetAPIV1SessionsIDToolCallsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsIDToolCallsResp, error)
 	GetAPIV1SessionsIDToolSequencesWithResponse(ctx context.Context, options *GetAPIV1SessionsIDToolSequencesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsIDToolSequencesResp, error)
 	GetAPIV1SessionsIDUsageWithResponse(ctx context.Context, options *GetAPIV1SessionsIDUsageRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsIDUsageResp, error)
@@ -22165,6 +22219,229 @@ func (c *Client) PutAPIV1SessionsIDParentWithResponse(ctx context.Context, optio
 	}
 }
 
+// GetAPIV1SessionsIDSourceRevision Read session source revision
+func (c *Client) GetAPIV1SessionsIDSourceRevisionWithResponse(ctx context.Context, options *GetAPIV1SessionsIDSourceRevisionRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsIDSourceRevisionResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/sessions/{id}/source-revision",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/sessions/{id}/source-revision")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetAPIV1SessionsIDSourceRevisionResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetAPIV1SessionsIDSourceRevisionResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 400:
+		out.JSON400 = new(GetAPIV1SessionsIDSourceRevisionErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(GetAPIV1SessionsIDSourceRevisionErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1SessionsIDSourceRevisionErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetAPIV1SessionsIDToolCalls List session tool calls
 func (c *Client) GetAPIV1SessionsIDToolCallsWithResponse(ctx context.Context, options *GetAPIV1SessionsIDToolCallsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SessionsIDToolCallsResp, error) {
 	var err error
@@ -26097,6 +26374,14 @@ func (p PutAPIV1SessionsIDParentPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type GetAPIV1SessionsIDSourceRevisionPath struct {
+	ID string `json:"id" validate:"required"`
+}
+
+func (g GetAPIV1SessionsIDSourceRevisionPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
 type GetAPIV1SessionsIDToolCallsPath struct {
 	// ID Session ID
 	ID string `json:"id" validate:"required"`
@@ -27401,6 +27686,10 @@ func (g GetAPIV1SessionsIDMessagesQuery) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type GetAPIV1SessionsIDSourceRevisionQuery struct {
+	Proof *bool `json:"proof,omitempty"`
 }
 
 type GetAPIV1SessionsIDUsageQuery struct {
@@ -29692,6 +29981,30 @@ type PutAPIV1SessionsIDParentErrorResponseJSON503 = APIErrorResponse
 
 type PutAPIV1SessionsIDParentErrorResponseJSON504 = APIErrorResponse
 
+type GetAPIV1SessionsIDSourceRevisionResponse = SessionSourceResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponse = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON403 = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON404 = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON409 = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON422 = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON500 = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON501 = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON502 = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON503 = APIErrorResponse
+
+type GetAPIV1SessionsIDSourceRevisionErrorResponseJSON504 = APIErrorResponse
+
 type GetAPIV1SessionsIDToolCallsResponse = service.ToolCallList
 
 type GetAPIV1SessionsIDToolCallsErrorResponse = APIErrorResponse
@@ -31397,6 +31710,24 @@ type PutAPIV1SessionsIDParentResp struct {
 	JSON502      *PutAPIV1SessionsIDParentErrorResponseJSON502
 	JSON503      *PutAPIV1SessionsIDParentErrorResponseJSON503
 	JSON504      *PutAPIV1SessionsIDParentErrorResponseJSON504
+}
+
+type GetAPIV1SessionsIDSourceRevisionResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetAPIV1SessionsIDSourceRevisionResponse
+	JSON400      *GetAPIV1SessionsIDSourceRevisionErrorResponse
+	JSON401      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON
+	JSON403      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON403
+	JSON404      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON404
+	JSON409      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON409
+	JSON422      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON422
+	JSON500      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON500
+	JSON501      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON501
+	JSON502      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON502
+	JSON503      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON503
+	JSON504      *GetAPIV1SessionsIDSourceRevisionErrorResponseJSON504
 }
 
 type GetAPIV1SessionsIDToolCallsResp struct {
@@ -35562,6 +35893,15 @@ type SessionPushResponse struct {
 }
 
 func (s SessionPushResponse) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
+type SessionSourceResponse struct {
+	SourceProof    *string `json:"source_proof,omitempty"`
+	SourceRevision string  `json:"source_revision" validate:"required"`
+}
+
+func (s SessionSourceResponse) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 

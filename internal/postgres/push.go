@@ -1656,7 +1656,7 @@ func (s *Sync) pushBatchAttempt(
 	comparisons := (*pushMessageComparison)(nil)
 	if preloadComparisons && len(sessionIDs) > 0 {
 		comparisonsBatch, err := readPushSessionMessageComparisonsWithConn(
-			ctx, conn, tx, sessionIDs, true,
+			ctx, conn, tx, sessionIDs, true, true,
 		)
 		if err != nil {
 			_ = tx.Rollback()
@@ -2958,7 +2958,7 @@ func optionalSQLiteTimestamp(value string) (any, error) {
 	if value == "" {
 		return nil, nil
 	}
-	t, ok := ParseSQLiteTimestamp(value)
+	t, ok := db.ParseSQLiteTimestamp(value)
 	if !ok {
 		return nil, fmt.Errorf("invalid SQLite timestamp %q", value)
 	}
@@ -3033,7 +3033,7 @@ func pgSessionUpsert(sess db.Session, markerID string, legacyMarkerMachines []st
 	parserRelationship := db.PersistedParserRelationship(sess)
 	relationshipInferred := db.SessionRelationshipInferred(sess)
 	sess.RelationshipType = db.SessionRelationship(sess)
-	createdAt, ok := ParseSQLiteTimestamp(sess.CreatedAt)
+	createdAt, ok := db.ParseSQLiteTimestamp(sess.CreatedAt)
 	if !ok {
 		return "", nil, fmt.Errorf(
 			"parsing session %s created_at: invalid SQLite timestamp %q",
@@ -3542,7 +3542,7 @@ func (s *Sync) pushMessages(
 	usageChanged := true
 	if !rewriteTranscripts {
 		if comparisons == nil {
-			comparisons, err = readPushSessionMessageComparisons(ctx, tx, []string{sessionID}, false)
+			comparisons, err = readPushSessionMessageComparisons(ctx, tx, []string{sessionID}, false, true)
 			if err != nil {
 				return 0, false, fmt.Errorf("reading pg message comparison: %w", err)
 			}
@@ -4200,16 +4200,8 @@ func localMessageRoleTimePGFingerprint(ctx context.Context,
 ) (string, error) {
 	return local.MessageRoleTimeFingerprintWithTimestampNormalizer(ctx,
 		sessionID,
-		pgPushTimestampFingerprintText,
+		db.PGPushTimestampFingerprintText,
 	)
-}
-
-func pgPushTimestampFingerprintText(value string) string {
-	t, ok := ParseSQLiteTimestamp(value)
-	if !ok {
-		return ""
-	}
-	return FormatISO8601(t.Truncate(time.Microsecond))
 }
 
 const msgInsertBatch = 100
@@ -4424,7 +4416,7 @@ func bulkInsertCursorUsageEvents(
 				fmt.Fprintf(&b, ", $%d", p+14)
 			}
 			b.WriteByte(')')
-			occurredAt, ok := ParseSQLiteTimestamp(ev.OccurredAt)
+			occurredAt, ok := db.ParseSQLiteTimestamp(ev.OccurredAt)
 			if !ok {
 				return fmt.Errorf("parsing cursor usage occurred_at %q", ev.OccurredAt)
 			}

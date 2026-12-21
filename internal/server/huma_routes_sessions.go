@@ -35,6 +35,7 @@ func (s *Server) registerSessionRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1")
 	configureRouteGroup(group, "Sessions")
 
+	s.get(group, "/sessions/{id}/source-revision", "Read session source revision", s.humaSessionSourceRevision)
 	s.get(group, "/sessions", "List sessions", s.humaListSessions)
 	s.get(group, "/sessions/sidebar-index", "List sidebar sessions", s.humaSidebarSessionIndex)
 	s.get(group, "/session-ids/resolve", "Resolve session IDs", s.humaResolveSessionIDs)
@@ -2270,4 +2271,38 @@ func fileReferencesError(err error) error {
 	default:
 		return serverError(err)
 	}
+}
+
+type sessionSourceInput struct {
+	ID    string `path:"id"`
+	Proof bool   `query:"proof"`
+}
+type sessionSourceResponse struct {
+	SourceRevision string `json:"source_revision"`
+	SourceProof    string `json:"source_proof,omitempty"`
+}
+
+func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourceInput) (*jsonOutput[sessionSourceResponse], error) {
+	store, ok := s.db.(db.SessionSourceStore)
+	if !ok {
+		return nil, huma.Error404NotFound("Source revision unavailable")
+	}
+	var revision, proof string
+	var found bool
+	var err error
+	if in.Proof {
+		revision, proof, found, err = store.SessionSourceProof(ctx, in.ID)
+	} else {
+		revision, found, err = store.SessionSourceRevision(ctx, in.ID)
+	}
+	if errors.Is(err, db.ErrSessionRevisionUnavailable) {
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", err.Error())
+	}
+	if err != nil {
+		return nil, serverError(err)
+	}
+	if !found {
+		return nil, huma.Error404NotFound("Session not found")
+	}
+	return &jsonOutput[sessionSourceResponse]{Body: sessionSourceResponse{SourceRevision: revision, SourceProof: proof}}, nil
 }

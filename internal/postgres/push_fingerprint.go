@@ -155,7 +155,7 @@ func readLocalPushDependencyState(
 		return nil, fmt.Errorf("computing local content hash fingerprints: %w", err)
 	}
 	if st.roleTimeFP, err = local.MessageRoleTimeFingerprintsWithTimestampNormalizer(ctx,
-		sessionIDs, pgPushTimestampFingerprintText,
+		sessionIDs, db.PGPushTimestampFingerprintText,
 	); err != nil {
 		return nil, fmt.Errorf("computing local role/time fingerprints: %w", err)
 	}
@@ -184,7 +184,7 @@ func readLocalPushDependencyState(
 		return nil, fmt.Errorf("computing local tool_call fingerprints: %w", err)
 	}
 	if st.toolResultFP, err = local.ToolResultEventFingerprintsWithTimestampNormalizer(ctx,
-		sessionIDs, pgPushTimestampFingerprintText,
+		sessionIDs, db.PGPushTimestampFingerprintText,
 	); err != nil {
 		return nil, fmt.Errorf(
 			"computing local tool_result_event fingerprints: %w", err,
@@ -352,8 +352,9 @@ func readPushSessionMessageComparisons(
 	tx *sql.Tx,
 	sessionIDs []string,
 	includeFriction bool,
+	includeUsage bool,
 ) (*pushMessageComparison, error) {
-	return readPushSessionMessageComparisonsWithConn(ctx, nil, tx, sessionIDs, includeFriction)
+	return readPushSessionMessageComparisonsWithConn(ctx, nil, tx, sessionIDs, includeFriction, includeUsage)
 }
 
 func readPushSessionMessageComparisonsWithConn(
@@ -362,6 +363,7 @@ func readPushSessionMessageComparisonsWithConn(
 	tx *sql.Tx,
 	sessionIDs []string,
 	includeFriction bool,
+	includeUsage bool,
 ) (*pushMessageComparison, error) {
 	comparisons := &pushMessageComparison{
 		MessageContentHash:      make(map[string]string, len(sessionIDs)),
@@ -386,8 +388,10 @@ func readPushSessionMessageComparisonsWithConn(
 		}
 		wave1 = append(wave1,
 			pushMessageContentHashQuery(chunk, comparisons.MessageContentHash),
-			pushUsageEventFingerprintQuery(chunk, comparisons.UsageEventFingerprint),
 		)
+		if includeUsage {
+			wave1 = append(wave1, pushUsageEventFingerprintQuery(chunk, comparisons.UsageEventFingerprint))
+		}
 		if err := runPGBatchQueries(ctx, conn, tx, wave1); err != nil {
 			return nil, err
 		}
@@ -544,7 +548,7 @@ func pushMessageRoleTimeQuery(
 				}
 				timestampText := ""
 				if timestamp.Valid {
-					timestampText = pgPushTimestampFingerprintText(
+					timestampText = db.PGPushTimestampFingerprintText(
 						FormatISO8601(timestamp.Time),
 					)
 				}
@@ -944,7 +948,7 @@ func localToolResultEventPGFingerprint(ctx context.Context,
 ) (string, error) {
 	return local.ToolResultEventFingerprintWithTimestampNormalizer(ctx,
 		sessionID,
-		pgPushTimestampFingerprintText,
+		db.PGPushTimestampFingerprintText,
 	)
 }
 
@@ -967,10 +971,10 @@ func localUsageEventPGFingerprint(ctx context.Context, local usageFingerprintRea
 }
 
 // pgUsageEventTimestampFingerprintText keeps malformed timestamps as written.
-// pgPushTimestampFingerprintText returns "" for them, which would match a NULL
+// db.PGPushTimestampFingerprintText returns "" for them, which would match a NULL
 // timestamp in PostgreSQL and skip the push that reports the bad value.
 func pgUsageEventTimestampFingerprintText(value string) string {
-	normalized := pgPushTimestampFingerprintText(value)
+	normalized := db.PGPushTimestampFingerprintText(value)
 	if value != "" && normalized == "" {
 		return value
 	}

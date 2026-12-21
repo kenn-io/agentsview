@@ -30,6 +30,8 @@ import type {
   GetApiV1SessionsByIdPathParameters,
   GetApiV1SessionsByIdSearchParams,
   GetApiV1SessionsByIdSearchPathParameters,
+  GetApiV1SessionsByIdSourceRevisionParams,
+  GetApiV1SessionsByIdSourceRevisionPathParameters,
   GetApiV1SessionsByIdTimingPathParameters,
   GetApiV1SessionsByIdToolCallsPathParameters,
   GetApiV1SessionsByIdToolSequencesPathParameters,
@@ -63,6 +65,7 @@ import type {
   ServiceToolCallList,
   SessionDirectoryResponse,
   SessionPushResponse,
+  SessionSourceResponse,
   SessionToolSequencesResponse,
   SessionUsageResponse,
   SetSessionParentInputBody,
@@ -858,6 +861,42 @@ export const getApiV1SessionsByIdSearch = async (
     ...options,
     method: "GET",
   });
+};
+
+export const getGetApiV1SessionsByIdSourceRevisionUrl = (
+  { id }: GetApiV1SessionsByIdSourceRevisionPathParameters,
+  params?: GetApiV1SessionsByIdSourceRevisionParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/sessions/${encodeURIComponent(String(id))}/source-revision?${stringifiedParams}`
+    : `/api/v1/sessions/${encodeURIComponent(String(id))}/source-revision`;
+};
+
+/**
+ * @summary Read session source revision
+ */
+export const getApiV1SessionsByIdSourceRevision = async (
+  { id }: GetApiV1SessionsByIdSourceRevisionPathParameters,
+  params?: GetApiV1SessionsByIdSourceRevisionParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<SessionSourceResponse> => {
+  return orvalFetch<SessionSourceResponse>(
+    getGetApiV1SessionsByIdSourceRevisionUrl({ id }, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export const getGetApiV1SessionsByIdTimingUrl = ({

@@ -8,31 +8,6 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-// Common timestamp formats found in SQLite data.
-var sqliteFormats = []string{
-	time.RFC3339Nano,
-	"2006-01-02T15:04:05.000Z",
-	"2006-01-02T15:04:05Z",
-	"2006-01-02 15:04:05.999999999Z07:00",
-	"2006-01-02 15:04:05.999999999Z07",
-	"2006-01-02 15:04:05",
-}
-
-// ParseSQLiteTimestamp parses an ISO-8601 text timestamp from
-// SQLite into a time.Time. Returns zero time and false for
-// empty strings or unparseable values.
-func ParseSQLiteTimestamp(s string) (time.Time, bool) {
-	if s == "" {
-		return time.Time{}, false
-	}
-	for _, f := range sqliteFormats {
-		if t, err := time.Parse(f, s); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
-}
-
 // FormatISO8601 formats a time.Time to ISO-8601 UTC string
 // for JSON API responses.
 func FormatISO8601(t time.Time) string {

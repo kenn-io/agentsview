@@ -79,7 +79,7 @@ func TestPushCompactComparisons(t *testing.T) {
 	require.NoError(t, err)
 	defer tx.Rollback()
 	compact, err := readPushSessionMessageComparisons(
-		ctx, tx, []string{id}, true,
+		ctx, tx, []string{id}, true, true,
 	)
 	require.NoError(t, err)
 
@@ -111,7 +111,7 @@ func TestPushCompactComparisons(t *testing.T) {
 			_, err = tx.ExecContext(ctx, change.statement, id)
 			require.NoError(t, err)
 			changed, err := readPushSessionMessageComparisons(
-				ctx, tx, []string{id}, true,
+				ctx, tx, []string{id}, true, true,
 			)
 			require.NoError(t, err)
 			_, differs, err := pushSuffixBoundary(ctx, snapshot, id, changed.messageFields(id))

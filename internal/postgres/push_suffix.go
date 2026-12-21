@@ -23,7 +23,7 @@ func pushSuffixBoundary(ctx context.Context, snapshot *db.MessageSnapshot, sessi
 			break
 		}
 		for _, m := range messages {
-			if boundary, changed := comparator.compare(m.Ordinal, db.MessageComparisonRow(m, pgPushTimestampFingerprintText)); changed {
+			if boundary, changed := comparator.compare(m.Ordinal, db.MessageComparisonRow(m, db.PGPushTimestampFingerprintText)); changed {
 				return boundary, true, nil
 			}
 		}

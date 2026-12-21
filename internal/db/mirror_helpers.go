@@ -1,8 +1,12 @@
 package db
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json/v2"
 	"fmt"
+	"hash"
 	"sort"
 	"time"
 
@@ -131,4 +135,74 @@ func FilterWorktreeMappingsForScope(
 		out = append(out, mapping)
 	}
 	return out
+}
+
+// Common timestamp formats found in SQLite data.
+var sqliteFormats = []string{
+	time.RFC3339Nano,
+	"2006-01-02T15:04:05.000Z",
+	"2006-01-02T15:04:05Z",
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07",
+	"2006-01-02 15:04:05",
+}
+
+// ParseSQLiteTimestamp parses an ISO-8601 text timestamp from
+// SQLite into a time.Time. Returns zero time and false for
+// empty strings or unparseable values.
+func ParseSQLiteTimestamp(s string) (time.Time, bool) {
+	if s == "" {
+		return time.Time{}, false
+	}
+	for _, f := range sqliteFormats {
+		if t, err := time.Parse(f, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func PGPushTimestampFingerprintText(value string) string {
+	t, ok := ParseSQLiteTimestamp(value)
+	if !ok {
+		return ""
+	}
+	return t.Truncate(time.Microsecond).UTC().Format(time.RFC3339Nano)
+}
+
+func PGProofTimestampText(value string) string {
+	if _, ok := ParseSQLiteTimestamp(value); value != "" && !ok {
+		return value
+	}
+	return PGPushTimestampFingerprintText(value)
+}
+func SourceToken(kind, archiveID, generation, value string) string {
+	data, _ := json.Marshal([]string{kind, archiveID, generation, value})
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+func ClaudeIDComparisonRow(m Message) string {
+	id, request := SanitizeUTF8(m.ClaudeMessageID), SanitizeUTF8(m.ClaudeRequestID)
+	return fmt.Sprintf("%d|%d:%s|%d:%s;", m.Ordinal, len(id), id, len(request), request)
+}
+
+type SourceProofHasher struct{ streams [8]hash.Hash }
+
+func NewSourceProofHasher() *SourceProofHasher {
+	h := &SourceProofHasher{}
+	for i := range h.streams {
+		h.streams[i] = sha256.New()
+	}
+	return h
+}
+func (h *SourceProofHasher) Add(fields MessageComparisonFields, ids string) {
+	for i, value := range []string{fields.ContentHash, fields.RoleTime, fields.Flags, fields.Dialogue, fields.Token, fields.ToolCalls, fields.ToolResults, ids} {
+		h.streams[i].Write([]byte(value))
+	}
+}
+func (h *SourceProofHasher) Sum() string {
+	final := sha256.New()
+	for _, stream := range h.streams {
+		final.Write(stream.Sum(nil))
+	}
+	return base64.RawURLEncoding.EncodeToString(final.Sum(nil))
 }
