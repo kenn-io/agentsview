@@ -64,7 +64,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 
 	if len(candidates) == 0 {
 		fmt.Fprintln(p.Out,
-			"No sessions to delete: none match the filters, or matching sessions have descendants that do not match.")
+			"No sessions to delete: none match the filters, or every match has child sessions that don't.")
 		return nil
 	}
 
