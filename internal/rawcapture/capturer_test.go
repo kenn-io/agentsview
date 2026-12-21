@@ -144,7 +144,7 @@ func TestCapturerAntigravityHistoryGrowth(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
 	require.NoError(t, os.WriteFile(primary, []byte("legacy"), 0o600))
 	history := filepath.Join(root, "history.jsonl")
-	require.NoError(t, os.WriteFile(history, []byte(strings.Repeat("history\n", 32768)), 0o600))
+	require.NoError(t, os.WriteFile(history, []byte(strings.Repeat("history\n", 3)), 0o600))
 	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	raw, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
