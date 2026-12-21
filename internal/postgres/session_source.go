@@ -18,7 +18,9 @@ func (s *Store) SessionSourceRevision(ctx context.Context, id string) (db.Sessio
 	if err != nil {
 		return result, false, err
 	}
-	if _, err := strconv.ParseUint(result.TranscriptRevision, 10, 64); err != nil || result.SourceArchiveID == "" || result.SourceDatabaseGeneration == "" {
+	revision, err := strconv.ParseUint(result.TranscriptRevision, 10, 64)
+	// Older replica rows can have the default revision even with source IDs.
+	if err != nil || revision == 0 || result.SourceArchiveID == "" || result.SourceDatabaseGeneration == "" {
 		return result, false, db.ErrSessionRevisionUnavailable
 	}
 	return result, true, nil

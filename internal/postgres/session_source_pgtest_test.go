@@ -70,6 +70,7 @@ func TestSessionSource(t *testing.T) {
 		{"rebuilt", "UPDATE sessions SET source_database_generation='other' WHERE id=$1", false, false},
 		{"missing generation", "UPDATE sessions SET source_database_generation='' WHERE id=$1", false, true},
 		{"invalid revision", "UPDATE sessions SET transcript_revision='invalid' WHERE id=$1", false, true},
+		{"legacy default revision", "UPDATE sessions SET transcript_revision='0' WHERE id=$1", false, true},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			var archive, generation, revision string
