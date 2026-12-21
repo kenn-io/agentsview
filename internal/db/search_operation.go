@@ -28,20 +28,27 @@ func OperationBody(body, tool string) (string, string, string, bool) {
 	if json.Unmarshal([]byte(body), &envelope) != nil {
 		return "", "", "", false
 	}
-	input := operationInput(envelope.Input)
-	if tool == "apply_patch" && envelope.Path != "" && strings.Contains(input, "*** Begin Patch") {
-		input = parser.PatchSection(input, envelope.Path)
+	path := ""
+	if tool == "apply_patch" {
+		path = envelope.Path
 	}
+	input := operationInput(envelope.Input, path)
 	return input, envelope.Path, envelope.Outcome, true
 }
 
-func operationInput(input string) string {
+func operationInput(input, path string) string {
 	var obj map[string]any
 	if json.Unmarshal([]byte(input), &obj) == nil && obj != nil {
+		if patch, ok := obj["patch"].(string); ok && path != "" && strings.Contains(patch, "*** Begin Patch") {
+			return parser.PatchSection(patch, path)
+		}
 		var values []string
 		collectOperationStrings(obj, &values)
 		slices.Sort(values)
-		input = strings.Join(values, "\n")
+		return strings.Join(values, "\n")
+	}
+	if path != "" && strings.Contains(input, "*** Begin Patch") {
+		return parser.PatchSection(input, path)
 	}
 	return input
 }
