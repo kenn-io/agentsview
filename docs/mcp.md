@@ -327,7 +327,9 @@ servers.
 Pass `failed: true` to `search_content` to match only tool results recorded as
 failed, and `tool` to match only one exact tool's inputs and results. Both work
 with substring and regex mode; a remote server must report API version 55 or
-later.
+later. Pass `sources` to restrict matches to `messages`, `thinking`,
+`tool_input`, or `tool_result`, for example `sources: ["tool_result"]`. This
+filter requires a search pattern or concepts.
 
 By default, `search_sessions` and `search_content` exclude sessions active in
 the last ten minutes, including the current conversation. `search_content`
