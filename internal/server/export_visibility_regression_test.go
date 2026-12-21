@@ -29,6 +29,16 @@ func TestExportHiddenNestedFence(t *testing.T) {
 	assert.NotContains(t, out, "private code")
 }
 
+func TestExportHiddenFenceWithEmbeddedBackticks(t *testing.T) {
+	session := &db.Session{ID: "session", Project: "demo"}
+	message := db.Message{Role: "assistant", Content: "before\n\n```go\ns := \"```\"\nprivate code\n```\n\nafter"}
+
+	out := generateExportMarkdown(session, []db.Message{message}, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
+	assert.Contains(t, out, "before")
+	assert.Contains(t, out, "after")
+	assert.NotContains(t, out, "private code")
+}
+
 func TestExportDefaultKeepsHarnessEnvelopeVerbatim(t *testing.T) {
 	session := &db.Session{ID: "session", Project: "demo", Agent: "grok"}
 	content := "<t3_code_instructions>\ninstructions\n\n\n</t3_code_instructions>\n\n<user_request>\nrequest\n</user_request>\n<runtime_info>\nruntime\n</runtime_info>\n<pull_request_linking>\nlinking\n</pull_request_linking>"

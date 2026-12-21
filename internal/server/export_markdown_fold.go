@@ -130,7 +130,7 @@ func indexFrom(text, sub string, from int) int {
 func markdownCodeBlockIndexes(text string) [][]int {
 	var blocks [][]int
 	for i := 0; i < len(text); {
-		if text[i] != '`' {
+		if text[i] != '`' || !fenceLineStart(text, i) {
 			i++
 			continue
 		}
@@ -164,12 +164,31 @@ func markdownCodeBlockAt(text string, start, fence int) []int {
 			continue
 		}
 		run := backtickRun(text, j)
-		if run >= fence {
+		if run >= fence && fenceLineStart(text, j) && blankRest(text, j+run) {
 			return []int{start, j + run, labelStart, labelEnd, contentStart, j}
 		}
 		j += run
 	}
 	return nil
+}
+
+// A fence sits at a line start, after at most three spaces or tabs.
+func fenceLineStart(text string, at int) bool {
+	indent := 0
+	for at > 0 && (text[at-1] == ' ' || text[at-1] == '\t') {
+		at--
+		indent++
+	}
+	return indent <= 3 && (at == 0 || text[at-1] == '\n')
+}
+
+// A closing fence has nothing but blanks after it on its line.
+func blankRest(text string, from int) bool {
+	end := indexFrom(text, "\n", from)
+	if end < 0 {
+		end = len(text)
+	}
+	return strings.Trim(text[from:end], " \t\r") == ""
 }
 
 func backtickRun(text string, from int) int {
