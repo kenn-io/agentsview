@@ -302,7 +302,7 @@ describe("RecentEditsPage", () => {
       expect(mocks.getMessages).toHaveBeenCalledWith(
         { id: "s1" },
         { from: 1, limit: 1, direction: "asc" },
-        { signal: expect.any(AbortSignal) },
+        { signal: expect.any(AbortSignal) as AbortSignal },
       );
       expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
         index: 2,
@@ -390,7 +390,7 @@ describe("RecentEditsPage", () => {
 
       it("does not jump after Reload list", async () => {
         await startPendingJump();
-        const signal = mocks.getMessages.mock.calls[0]![2].signal as AbortSignal;
+        const signal = (mocks.getMessages.mock.calls[0]![2] as { signal: AbortSignal }).signal;
         mocks.getApiV1RecentEdits.mockResolvedValueOnce(list([savedEdit()]));
         document.querySelector<HTMLButtonElement>(".re-refresh")!.click();
         await settle();
@@ -429,7 +429,7 @@ describe("RecentEditsPage", () => {
 
       it("does not jump after the page unmounts", async () => {
         await startPendingJump();
-        const signal = mocks.getMessages.mock.calls[0]![2].signal as AbortSignal;
+        const signal = (mocks.getMessages.mock.calls[0]![2] as { signal: AbortSignal }).signal;
         unmount(component!);
         component = undefined;
         await finishRead();
