@@ -1,12 +1,15 @@
 package parser
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
@@ -43,11 +46,27 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 		require.NotEmpty(t, routed, event)
 		assert.Equal(t, primary, routed[0].Key)
 	}
-	for _, event := range []string{primary + "-shm", filepath.Join(root, "history.jsonl"), filepath.Join(root, AntigravitySummariesDBName) + "-wal"} {
+	for _, event := range []string{primary + "-shm", filepath.Join(root, "history.jsonl"), filepath.Join(root, "cache", "last_conversations.json"), filepath.Join(root, AntigravitySummariesDBName) + "-wal"} {
 		routed, err := provider.(RawCaptureSourceProvider).RawCaptureSourcesForChangedPath(t.Context(), ChangedPathRequest{Path: event})
 		require.NoError(t, err)
 		assert.Empty(t, routed)
 	}
+}
+
+func TestAntigravityCLIRawCaptureReportsDisappearingDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeAntigravityCLIProviderFixture(t, root, "11111111-2222-3333-4444-555555555551")
+	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, dir string, yield func(os.DirEntry) error) error {
+		if filepath.Base(dir) == "implicit" {
+			return errors.Join(errStreamingDirectoryChanged, os.ErrNotExist)
+		}
+		return streamDirectoryEntriesDirect(ctx, dir, yield)
+	})
+	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(ctx, func(SourceRef) error { return nil })
+	assert.False(t, complete)
+	assert.ErrorIs(t, err, errStreamingDirectoryChanged)
 }
 
 func TestAntigravityCLIRawCaptureOmitsEscapingSource(t *testing.T) {

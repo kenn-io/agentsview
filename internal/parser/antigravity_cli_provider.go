@@ -405,8 +405,9 @@ func (s antigravityCLISourceSet) discoverRootEach(
 		if callbackErr != nil {
 			return nil, callbackErr
 		}
-		// A captured conversation need not have the other session directory.
-		if errors.Is(err, os.ErrNotExist) {
+		// Raw capture traversal stats directories before reading them; a captured
+		// conversation need not have the other session directory.
+		if errors.Is(err, os.ErrNotExist) && !errors.Is(err, errStreamingDirectoryChanged) {
 			continue
 		}
 		if err != nil {

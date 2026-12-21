@@ -115,6 +115,9 @@ func (p *antigravityCLIProvider) RawCaptureSourcesForChangedPath(ctx context.Con
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Shared file changes are left to the bounded audit to avoid recapturing
+	// every conversation on each prompt. Stale copies converge over successive
+	// audit passes.
 	if strings.HasSuffix(req.Path, "-shm") || filepath.Base(req.Path) == "history.jsonl" || filepath.Base(req.Path) == "last_conversations.json" || strings.HasPrefix(filepath.Base(req.Path), AntigravitySummariesDBName) {
 		return nil, nil
 	}

@@ -2,6 +2,10 @@ package rawwatch
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
@@ -9,9 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawupload"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
-	"os"
-	"path/filepath"
-	"testing"
 )
 
 func TestAntigravityCLIWorkerWALUpdatesOneSource(t *testing.T) {
