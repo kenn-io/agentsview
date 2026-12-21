@@ -939,7 +939,12 @@ session is deleted or restored. `source_revision` combines that witness with
 the transcript revision, archive ID, and database generation, so two archive
 copies that diverged at the same revision never match, and neither does a
 different owner or a rebuilt archive. The witness doesn't change for renames,
-labels, pins, or standalone usage events.
+labels, pins, standalone usage events, or derived usage and tool observations.
+In-place changes to message fields `usage_output_tokens` and
+`usage_web_search_requests`, or tool-call fields `observed_outcome`,
+`observed_repeat`, `sequence_ending`, and `repository_touches`, don't change
+the witness. A match confirms transcript content, not that these derived
+values have reached the replica.
 
 A push stores the local `source_revision` in the replica's
 `sessions.transcript_revision` column, in the same transaction as the session's
