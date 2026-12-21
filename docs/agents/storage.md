@@ -1581,9 +1581,8 @@ Regex search intersects index lists for required literals and filters every
 source with NUL-safe `instr`; Go's regex engine decides the final match. The
 filter folds case only for case-insensitive literals. A regex with
 alternatives (`foo|bar`) uses the index only when every alternative requires
-literal text of at least three characters; otherwise the search scans. All
-alternatives share one budget of 32 trigrams, so the more alternatives a
-pattern has, the less each one narrows. A group that expands to more than eight
+literal text of at least three characters; otherwise the search scans. Each
+alternative uses up to 32 of its trigrams. A group that expands to more than eight
 literal strings, such as `(a|b)(c|d|e)(f|g)`, adds nothing to the filter, but
 literal text outside it still narrows. The tokenizer folds case for
 every script while `LIKE` and `lower()` fold only ASCII, so the index returns a
