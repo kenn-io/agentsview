@@ -186,9 +186,8 @@ func ReconcileProviderHistory(
 						used[i] = true
 						break
 					}
-					artifactName, artifact := strings.CutPrefix(current.SourceUUID, "brain-artifact:")
-					legacyHeader, _, _ := strings.Cut(old.Content, "\n")
-					legacyArtifact := old.SourceUUID == "" && (legacyHeader == "["+artifactName+"]" || strings.HasSuffix(legacyHeader, " — "+artifactName+"]"))
+					_, artifact := strings.CutPrefix(current.SourceUUID, "brain-artifact:")
+					legacyArtifact := old.SourceUUID == "" && old.Content == current.Content
 					if artifact && (old.SourceUUID == current.SourceUUID || legacyArtifact) {
 						originalOrdinal := current.Ordinal
 						replacement := current
@@ -391,17 +390,29 @@ func reconcileAntigravityUsage(ctx context.Context, events []parser.ParsedUsageE
 			return k
 		}
 		k.model, k.at = event.Model, event.OccurredAt
+		k.input, k.output = event.InputTokens, event.OutputTokens
+		k.cacheRead, k.cacheWrite, k.reasoning = event.CacheReadInputTokens, event.CacheCreationInputTokens, event.ReasoningTokens
 		if k.at == "" {
 			k.ordinal = -1
 			if event.MessageOrdinal != nil {
 				k.ordinal = *event.MessageOrdinal
 			}
-			k.input, k.output = event.InputTokens, event.OutputTokens
-			k.cacheRead, k.cacheWrite, k.reasoning = event.CacheReadInputTokens, event.CacheCreationInputTokens, event.ReasoningTokens
 		}
 		return k
 	}
 	used := make([]bool, len(events))
+	reserved := make(map[string]bool)
+	currentKeys := make(map[string]bool)
+	for _, event := range events {
+		if event.DedupKey != "" {
+			currentKeys[event.DedupKey] = true
+		}
+	}
+	for _, event := range prior.UsageEvents {
+		if event.DedupKey != "" {
+			reserved[event.DedupKey] = true
+		}
+	}
 	added := false
 	for _, event := range prior.UsageEvents {
 		retained := parser.ParsedUsageEvent{
@@ -420,7 +431,8 @@ func reconcileAntigravityUsage(ctx context.Context, events []parser.ParsedUsageE
 		}
 		matched := false
 		for i, current := range events[:len(used)] {
-			if used[i] {
+			if used[i] || current.DedupKey != retained.DedupKey &&
+				(current.DedupKey != "" && reserved[current.DedupKey] || retained.DedupKey != "" && currentKeys[retained.DedupKey]) {
 				continue
 			}
 			same := key(current) == key(retained)
