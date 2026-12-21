@@ -542,12 +542,11 @@ func (s *Store) searchContentRegexPG(
 		var body string
 		var legacyThinking bool
 		var ts *time.Time
-		dest := []any{
+		if err := rows.Scan(
 			&m.SessionID, &m.Project, &m.Agent, &m.TranscriptRevision,
 			&m.Location, &m.Role, &m.ToolName, &m.Ordinal,
 			&ts, &body, &legacyThinking,
-		}
-		if err := rows.Scan(dest...); err != nil {
+		); err != nil {
 			return db.ContentSearchPage{},
 				fmt.Errorf("scan pg regex candidate: %w", err)
 		}
