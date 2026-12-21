@@ -748,7 +748,7 @@ func operationPrefixFilter(f db.ContentSearchFilter, filter string) string {
 	if f.Operation == "" || filter == "" {
 		return filter
 	}
-	return " AND " + db.OperationPrefilterSQL(f, `position(tc.input_json, '\\u') > 0`, strings.TrimPrefix(filter, " AND "))
+	return " AND " + db.OperationPrefilterSQL(f, `position(tc.input_json, char(92)) > 0`, strings.TrimPrefix(filter, " AND "))
 }
 
 func (s *Store) collectContentSource(

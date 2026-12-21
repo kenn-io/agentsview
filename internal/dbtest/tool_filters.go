@@ -312,6 +312,7 @@ func seedCodeModePatches(t *testing.T, d *db.DB) {
 	event := db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "/work/event.txt", InputJSON: `{"path":"/work/event.txt","kind":"update","diff":"+shared-value event-only"}`, ObservedOutcome: new("success")}}}
 	seedOperationSession(t, d, "code-mode-event", exec, event)
 	seedOperationSession(t, d, "escaped-input", db.Message{ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", FilePath: "esc.txt", InputJSON: `{"new_string":"\u0061bc-escaped"}`}}})
+	seedOperationSession(t, d, "escaped-slash", db.Message{ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", FilePath: "esc.txt", InputJSON: `{"new_string":"\/path\/file.go"}`}}})
 }
 
 func assertCodeModePatches(t *testing.T, store db.Store) {
@@ -321,6 +322,7 @@ func assertCodeModePatches(t *testing.T, store db.Store) {
 		require.NoError(t, err)
 		return page
 	}
+	require.Len(t, search("escaped-slash", "/path/file.go").Matches, 1)
 	// The recorded patch event is the one write match, and the exec call that
 	// ran the patch is not.
 	recorded := search("code-mode-event", "shared-value")

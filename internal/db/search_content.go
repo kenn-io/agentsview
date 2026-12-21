@@ -1380,7 +1380,7 @@ func regexCandidateRows(
 			WHERE m.%s AND %s AND m.thinking_text <> '' AND %s`, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
 	}
 	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
-		w := OperationPrefilterSQL(f, "instr(tc.input_json, '\\u') > 0", prefilterClause("tc.input_json")) + candidates.toolInput.sql
+		w := OperationPrefilterSQL(f, "instr(tc.input_json, char(92)) > 0", prefilterClause("tc.input_json")) + candidates.toolInput.sql
 		args = append(args, candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1748,14 +1748,14 @@ func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText 
 	})
 }
 
-// jsonEscapes reports whether encoders may write r other than as itself.
+// jsonEscapes reports characters whose JSON escapes need more than the row bypass.
 func jsonEscapes(r rune) bool {
-	return r < 0x20 || r > 0x7e || strings.ContainsRune(`"\/<>&`, r)
+	return r < 0x20 || strings.ContainsRune(`"\`, r)
 }
 
 // OperationPrefilterSQL lets rows through that the literals cannot judge from
-// stored input: any row with a \u escape, which spells a character the
-// literal contains. escaped is the dialect's test for a \u in tc.input_json.
+// stored input: any row with an escape, which may spell a character the
+// literal contains. escaped is the dialect's test for a backslash in input.
 func OperationPrefilterSQL(f ContentSearchFilter, escaped, prefilter string) string {
 	if f.Operation == "" {
 		return prefilter
