@@ -75,10 +75,6 @@ func (p *antigravityProvider) ChangedPathRelevance(
 			continue
 		}
 		rel, ok := relUnder(root, filepath.Clean(req.Path))
-		// Native watchers can deliver CLI files even when the IDE glob excludes them.
-		if ok && filepath.Ext(rel) == ".pb" && (root != configured || filepath.Base(filepath.Dir(rel)) == "implicit") {
-			return ChangedPathNonData, nil
-		}
 		if ok && (antigravityConversationIndexPath(rel) ||
 			rel == AntigravitySummariesDBName+"-shm") {
 			return ChangedPathNonData, nil

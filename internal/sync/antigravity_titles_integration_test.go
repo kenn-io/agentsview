@@ -589,21 +589,3 @@ func TestAntigravityCLILostEventRecoveryRereadsAnnotations(t *testing.T) {
 	require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(t.Context(), []string{root}, false))
 	assert.Equal(t, new("After"), nativeStoredTitle(t, archive, "antigravity-cli:"+id))
 }
-
-func TestAntigravityNestedHomeIgnoresCLIFiles(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	for _, dir := range []string{"implicit", "conversations"} {
-		require.NoError(t, os.MkdirAll(filepath.Join(home, dir), 0o755))
-	}
-	engine := newNativeTitleEngine(t, dbtest.OpenTestDB(t), parser.AgentAntigravity, root)
-	for _, dir := range []string{"implicit", "conversations"} {
-		path := filepath.Join(home, dir, dbtest.AntigravityTitleID+".pb")
-		require.NoError(t, os.WriteFile(path, []byte("ignored"), 0o600))
-		plan, err := engine.PlanChangedPathsContext(t.Context(), []string{path})
-		require.NoError(t, err)
-		assert.Empty(t, plan.Files)
-		assert.Empty(t, plan.FallbackProviders)
-	}
-}

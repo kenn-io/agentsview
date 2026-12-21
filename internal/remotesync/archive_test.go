@@ -202,12 +202,23 @@ func TestArchivesSnapshotWALCommitBeforeCheckpoint(t *testing.T) {
 			},
 		)
 	}
+	tests = append(tests, struct {
+		name        string
+		antigravity parser.AgentType
+		write       func(io.Writer, string) error
+	}{
+		name: "nested Antigravity IDE full archive", antigravity: parser.AgentAntigravity,
+		write: func(w io.Writer, stateDB string) error {
+			return WriteArchive(t.Context(), w, TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentAntigravity: {filepath.Dir(filepath.Dir(stateDB))}}})
+		},
+	})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stateDB := filepath.Join(t.TempDir(), "profile", "state.db")
 			require.NoError(t, os.MkdirAll(filepath.Dir(stateDB), 0o755))
 			table, idColumn, id := "sessions", "id", "database-only"
 			if tt.antigravity != "" {
+				require.NoError(t, os.MkdirAll(filepath.Join(filepath.Dir(stateDB), "conversations"), 0o755))
 				stateDB = dbtest.SetAntigravityTitle(t, filepath.Dir(stateDB), "First")
 				table, idColumn, id = "conversation_summaries", "conversation_id", dbtest.AntigravityTitleID
 			} else {
