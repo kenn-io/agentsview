@@ -679,13 +679,24 @@
 
   /* Under a short screen the menu rows and the note tighten so nothing
      falls below the menu's edge. */
+  /* Under zoom the kit's overlay scrollbar track doubles the menu's scroll
+     range, leaving empty space past the last item. The menu uses the
+     browser's thin scrollbar instead, which also stays visible as a cue
+     that more items lie below. */
   :global(.more-menu--compact) {
-    --kit-scroll-fade-size: 10px;
+    scrollbar-width: thin !important;
+    scrollbar-color: var(--scrollbar-thumb) transparent !important;
   }
 
+  :global(.more-menu--compact > .kit-scrollbar) {
+    display: none;
+  }
+
+  /* Labels wrap rather than run past the menu's right edge. */
   :global(.more-menu--compact .kit-menu__item) {
     min-height: 0;
     padding-block: 1px;
+    white-space: normal;
   }
 
   :global(.more-menu--compact) .menu-item-note {
