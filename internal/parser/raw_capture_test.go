@@ -713,7 +713,6 @@ func TestSQLiteArchiveCapturePlanMembership(t *testing.T) {
 		{name: "missing snapshot", snapshots: []string{"missing.db"}, shape: RawCaptureShapeSQLiteArchive, wantError: true},
 		{name: "appendable archive", snapshots: []string{"state.db"}, shape: RawCaptureShapeSQLiteArchive, appendable: true, wantError: true},
 		{name: "two snapshots", snapshots: []string{"state.db", "session.jsonl"}, shape: RawCaptureShapeSQLiteArchive},
-		{name: "duplicate snapshot", snapshots: []string{"state.db", "state.db"}, shape: RawCaptureShapeSQLiteArchive, wantError: true},
 		{name: "single database shape unchanged", shape: RawCaptureShapeSQLite, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

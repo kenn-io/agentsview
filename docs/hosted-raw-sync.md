@@ -318,7 +318,7 @@ the backfill or watch pass incomplete, continues with other sources, and keeps
 the generations already uploaded for that source.
 
 Equivalent content from several devices coalesces when it shares a stable
-provider session identity. Piebald's numeric database IDs, Hermes session IDs, and Antigravity CLI conversation IDs
+provider session identity. Piebald's numeric database IDs and Hermes session IDs
 stay scoped to their physical source, so unrelated chats, profiles, or devices
 do not merge. Without a stable provider identity, sources stay separate even
 when their content matches.
@@ -454,7 +454,7 @@ Omit `hosted` to use `default_pg`. Both targets must already be migrated to a
 current schema, and the hosted parse worker must run the same processing version
 as the CLI binary. To compare one laptop at a time, pass
 `--machine <legacy-machine>` and `--device <hosted-device-id>` together, and
-optionally `--provider <agent>`. Unscoped runs treat Piebald, Hermes, and Antigravity CLI sessions
+optionally `--provider <agent>`. Unscoped runs treat Piebald and Hermes sessions
 and host-prefixed legacy IDs (`host~id`) as unmatchable or legacy-only; pass
 `--machine` and `--device` together to pair them. To verify an adopted schema
 that holds both retained legacy rows and new raw projections in one schema, pass

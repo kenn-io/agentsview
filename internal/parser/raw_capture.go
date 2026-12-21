@@ -45,9 +45,6 @@ func ResolveDerivedRawCaptureEntries(ctx context.Context, provider Provider, sou
 	if err != nil {
 		return RawCapturePlan{}, nil, err
 	}
-	if len(plan.Entries)+len(entries) > RawCaptureMaxEntries {
-		return RawCapturePlan{}, nil, invalidRawCapturePlan("derived entries exceed manifest limit")
-	}
 	plan.Entries = append(append([]RawCaptureEntry(nil), plan.Entries...), entries...)
 	plan.SidecarRoots = append(append([]string(nil), plan.SidecarRoots...), dir)
 	validated, err := validateRawCapturePlan(provider.Capabilities().RawCapture, source, plan)
@@ -465,7 +462,6 @@ func validateRawCapturePlan(
 	if capabilities.Shape == RawCaptureShapeSQLite && len(entries) != 1 {
 		return RawCapturePlan{}, invalidRawCapturePlan("SQLite source must have exactly one entry")
 	}
-	seenSnapshots := make(map[string]struct{}, len(plan.SnapshotPaths))
 	for _, snapshotPath := range plan.SnapshotPaths {
 		if capabilities.Shape != RawCaptureShapeSQLiteArchive {
 			return RawCapturePlan{}, invalidRawCapturePlan("snapshot path requires a SQLite archive")
@@ -473,10 +469,6 @@ func validateRawCapturePlan(
 		if _, ok := seen[snapshotPath]; !ok {
 			return RawCapturePlan{}, invalidRawCapturePlan("snapshot path does not name an archive entry")
 		}
-		if _, ok := seenSnapshots[snapshotPath]; ok {
-			return RawCapturePlan{}, invalidRawCapturePlan("duplicate snapshot path")
-		}
-		seenSnapshots[snapshotPath] = struct{}{}
 	}
 	slices.SortFunc(entries, func(a, b RawCaptureEntry) int {
 		return strings.Compare(a.Path, b.Path)
