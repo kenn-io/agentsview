@@ -6,6 +6,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
@@ -135,10 +137,32 @@ func FilterWorktreeMappingsForScope(
 	return out
 }
 
-// SourceToken joins the values that identify one committed transcript into an
-// opaque string that the local server and pg serve build the same way.
-func SourceToken(archiveID, generation, revision string, createdAt time.Time) string {
-	created := createdAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
-	data, _ := json.Marshal([]string{"v1", archiveID, generation, revision, created})
+func SourceToken(kind, archiveID, generation, value string) string {
+	data, _ := json.Marshal([]string{"v1", kind, archiveID, generation, value})
 	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+// ParseSourceRevision accepts only the versioned revision emitted by this archive.
+func ParseSourceRevision(token, archiveID, generation string) (string, bool) {
+	data, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return "", false
+	}
+	var fields []string
+	if json.Unmarshal(data, &fields) != nil || len(fields) != 5 || fields[0] != "v1" || fields[1] != "revision" || archiveID == "" || generation == "" || fields[2] != archiveID || fields[3] != generation {
+		return "", false
+	}
+	parts := strings.Split(fields[4], ":")
+	if len(parts) != 2 || len(parts[1]) != 32 {
+		return "", false
+	}
+	if _, err := strconv.ParseUint(parts[0], 10, 64); err != nil {
+		return "", false
+	}
+	for _, c := range parts[1] {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "", false
+		}
+	}
+	return parts[0], true
 }

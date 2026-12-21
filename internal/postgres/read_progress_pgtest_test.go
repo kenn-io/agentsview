@@ -66,12 +66,14 @@ func TestPushSessionTranscriptRevisionRoundTrip(t *testing.T) {
 	detail, err := store.GetSession(ctx, sess.ID)
 	require.NoError(t, err)
 	require.NotNil(t, detail)
-	assertPGJSONTranscriptRevision(t, detail, "1")
+	revision, _, err := localDB.SessionSourceRevision(ctx, sess.ID)
+	require.NoError(t, err)
+	assertPGJSONTranscriptRevision(t, detail, revision)
 
 	index, err := store.GetSidebarSessionIndex(ctx, db.SessionFilter{Limit: 50})
 	require.NoError(t, err)
 	require.Len(t, index.Sessions, 1)
-	assertPGJSONTranscriptRevision(t, index.Sessions[0], "1")
+	assertPGJSONTranscriptRevision(t, index.Sessions[0], revision)
 }
 
 func assertPGJSONTranscriptRevision(t *testing.T, value any, want string) {

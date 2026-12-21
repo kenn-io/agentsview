@@ -612,6 +612,12 @@ func (db *DB) writeOneSessionBatchTx(
 		)
 	}
 
+	if replacementTranscriptChanged {
+		if err := deferSourceWitnessTx(queries, write.Session.ID); err != nil {
+			return 0, err
+		}
+	}
+
 	if err := db.writeSessionBatchMetadataTx(ctx, tx, queries, write, upsertResult); err != nil {
 		return 0, err
 	}
@@ -714,6 +720,12 @@ func (db *DB) writeOneSessionBatchTx(
 	transcriptChanged := len(msgs) > 0 || filled > 0 || completed > 0
 	if replaceMessages && sessionExists {
 		transcriptChanged = replacementTranscriptChanged
+	}
+
+	if transcriptChanged && !replacementTranscriptChanged {
+		if err := deferSourceWitnessTx(queries, write.Session.ID); err != nil {
+			return 0, err
+		}
 	}
 
 	if len(msgs) > 0 {

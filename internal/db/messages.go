@@ -1715,6 +1715,13 @@ func (db *DB) insertMessages(ctx context.Context,
 	rawMessages := msgs
 	msgs = db.messagesForStorage(ctx, msgs)
 
+	if !db.usageOnlyStorage() {
+		for _, sessionID := range messageSessionIDs(msgs) {
+			if err := deferSourceWitnessTx(tx, sessionID); err != nil {
+				return err
+			}
+		}
+	}
 	msgs, err = insertProjectedMessagesTx(ctx, tx, msgs, db.usageOnlyStorage())
 	if err != nil {
 		return err
@@ -1988,6 +1995,12 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	defer func() { _ = tx.Rollback() }()
 	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
 		return false, err
+	}
+
+	if len(msgs) > 0 {
+		if err := deferSourceWitnessTx(tx, sessionID); err != nil {
+			return false, err
+		}
 	}
 
 	var replaced *messageRangeTotals
@@ -2313,6 +2326,11 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	)
 	transcriptChanged := !storedLoaded ||
 		!transcriptMessagesEqual(stored, msgs)
+	if transcriptChanged {
+		if err := deferSourceWitnessTx(tx, sessionID); err != nil {
+			return err
+		}
+	}
 
 	if sess != nil {
 		if _, err := db.upsertSessionTx(ctx, tx, *sess, true); err != nil {
@@ -2707,6 +2725,12 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if transcriptChanged {
+		if err := deferSourceWitnessTx(tx, sessionID); err != nil {
+			return err
+		}
+	}
+
 	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
 		return err
 	}

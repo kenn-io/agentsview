@@ -163,7 +163,7 @@ func TestBranchPushRebuildKeepsMappedCodexEvidence(t *testing.T) {
 	}))
 	_, err := source.getWriter().ExecContext(t.Context(), `INSERT INTO starred_sessions(session_id) VALUES(?)`, oldID)
 	require.NoError(t, err)
-	_, err = source.getWriter().ExecContext(t.Context(), `DROP INDEX idx_tool_calls_skill; ALTER TABLE tool_calls DROP COLUMN skill_name`)
+	_, err = source.getWriter().ExecContext(t.Context(), `DROP INDEX idx_tool_calls_skill; DROP TRIGGER IF EXISTS source_witness_tool_calls_update; ALTER TABLE tool_calls DROP COLUMN skill_name`)
 	require.NoError(t, err)
 	needsRepair, err := needsSchemaRepair(t.Context(), source.rawReader())
 	require.NoError(t, err)

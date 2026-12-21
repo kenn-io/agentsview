@@ -29,8 +29,12 @@ const sessionFingerprintBatchSize = 900
 func forEachSessionIDBatch(
 	sessionIDs []string, fn func(chunk []string) error,
 ) error {
-	for start := 0; start < len(sessionIDs); start += sessionFingerprintBatchSize {
-		end := min(start+sessionFingerprintBatchSize, len(sessionIDs))
+	return forEachSessionIDBatchSize(sessionIDs, sessionFingerprintBatchSize, fn)
+}
+
+func forEachSessionIDBatchSize(sessionIDs []string, batchSize int, fn func(chunk []string) error) error {
+	for start := 0; start < len(sessionIDs); start += batchSize {
+		end := min(start+batchSize, len(sessionIDs))
 		if err := fn(sessionIDs[start:end]); err != nil {
 			return err
 		}
@@ -718,7 +722,7 @@ func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 	srcUUID := SanitizeUTF8(r.sourceUUID)
 	srcParentUUID := SanitizeUTF8(r.sourceParentUUID)
 	fmt.Fprintf(b,
-		"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
+		"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%d:%s|%d:%s|"+
 			"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
 		r.ordinal,
 		len(model), model,
@@ -727,7 +731,7 @@ func (r tokenFingerprintRow) appendTo(b *strings.Builder) {
 		len(tokenUsage), tokenUsage,
 		r.contextTokens, r.outputTokens,
 		r.hasContextTokens, r.hasOutputTokens,
-		claudeMsgID, claudeReqID,
+		len(claudeMsgID), claudeMsgID, len(claudeReqID), claudeReqID,
 		len(srcType), srcType,
 		len(srcSubtype), srcSubtype,
 		len(promptSource), promptSource,

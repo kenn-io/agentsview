@@ -1217,7 +1217,7 @@ func TestArchiveResyncState(t *testing.T) {
 					_, err = tx.ExecContext(t.Context(), "INSERT INTO stats(key,value) VALUES ('scoped_upgrade_pending',1)")
 				}
 				if tc.repair {
-					_, err = tx.ExecContext(t.Context(), "ALTER TABLE tool_calls DROP COLUMN result_content_length")
+					_, err = tx.ExecContext(t.Context(), "DROP TRIGGER IF EXISTS source_witness_tool_calls_update; ALTER TABLE tool_calls DROP COLUMN result_content_length")
 				}
 				return err
 			}))

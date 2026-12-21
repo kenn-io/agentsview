@@ -495,6 +495,11 @@ func (db *DB) replaceSessionContentStaged(
 	if err := reconcileRewrittenConversationTx(tx, sessionID, stored, msgs, false); err != nil {
 		return err
 	}
+	// An unchanged staged snapshot rolls this transaction back; every
+	// committed replacement below advances transcript_revision.
+	if err := deferSourceWitnessTx(tx, sessionID); err != nil {
+		return err
+	}
 	if err := replaceSessionMessagesTxStaged(
 		ctx, tx, sessionID, msgs, staged, blocked, write,
 	); err != nil {

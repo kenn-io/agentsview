@@ -326,6 +326,9 @@ type Sync struct {
 	// afterMessageSnapshot is a test hook called once a session push has
 	// opened its local message snapshot.
 	afterMessageSnapshot func()
+	// beforeSourceRevisionRecheck is a test hook called after session writes
+	// and before the final local revision read.
+	beforeSourceRevisionRecheck func()
 
 	closeOnce sync.Once
 	closeErr  error

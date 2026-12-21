@@ -37,9 +37,10 @@ func (s *Server) registerSessionRoutes() {
 
 	registerRoute(group, http.MethodGet, "/sessions/{id}/source-revision", "Read session source revision", s.humaSessionSourceRevision, s.humaTimeout(), func(op *huma.Operation) {
 		op.Description = "Lets a client check whether a session has reached a PostgreSQL replica. " +
-			"Ask the local server first and pg serve second, then compare. Equal non-empty source_revision values mean the replica has committed the transcript the local server holds, under the same archive ID and database generation; a local edit after the local read needs a new check. " +
-			"Treat source_revision as an opaque token. Two copies of one archive file that diverge to the same transcript revision aren't told apart. " +
-			"A missing or deleted session returns HTTP 404. A store that can't answer, or a session or archive with no recorded owner, revision, or creation time, returns HTTP 501 with code revision_unavailable."
+			"Ask the local server and pg serve, then compare. Equal non-empty source_revision values mean the replica has committed the transcript the local server holds, under the same archive ID and database generation. " +
+			"Ask the local server first and the replica second; a local edit after the local read needs a new check. A match holds only at the replica read: a later push from a diverged archive copy can replace the transcript. " +
+			"Treat source_revision as an opaque token. On pg serve it is the session's transcript_revision, so transcript_revision there is an opaque token too rather than a decimal counter. " +
+			"A missing or deleted session returns HTTP 404. A store that can't answer, a session or archive with no recorded owner, or a replica session whose stored value isn't a token from this archive and generation, such as one last pushed by an older agentsview, returns HTTP 501 with code revision_unavailable."
 	})
 	s.get(group, "/sessions", "List sessions", s.humaListSessions)
 	s.get(group, "/sessions/sidebar-index", "List sidebar sessions", s.humaSidebarSessionIndex)
@@ -2282,7 +2283,7 @@ type sessionSourceInput struct {
 	ID string `path:"id"`
 }
 type sessionSourceResponse struct {
-	SourceRevision string `json:"source_revision" doc:"Opaque token for the session's transcript revision, creation time, archive ID, and database generation. Compare it across servers; equal non-empty values mean the replica has committed the same transcript."`
+	SourceRevision string `json:"source_revision" doc:"Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal non-empty values mean the replica has committed the same transcript."`
 }
 
 func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourceInput) (*jsonOutput[sessionSourceResponse], error) {

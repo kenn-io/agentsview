@@ -3,6 +3,6 @@
  */
 
 export interface SessionSourceResponse {
-  /** Opaque token for the session's transcript revision, creation time, archive ID, and database generation. Compare it across servers; equal non-empty values mean the replica has committed the same transcript. */
+  /** Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal non-empty values mean the replica has committed the same transcript. */
   source_revision: string;
 }

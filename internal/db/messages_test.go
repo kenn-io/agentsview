@@ -461,7 +461,7 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 	_, err = conn.ExecContext(t.Context(),
-		`ALTER TABLE messages DROP COLUMN thinking_text`,
+		`DROP TRIGGER IF EXISTS source_witness_messages_update; ALTER TABLE messages DROP COLUMN thinking_text`,
 	)
 	require.NoError(t, err, "drop thinking_text column")
 
