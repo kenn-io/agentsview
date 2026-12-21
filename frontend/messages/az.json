@@ -85,7 +85,7 @@
   "header_actions_copy_markdown_link": "Markdown ixracının keçidini kopyala",
   "header_actions_copy_markdown_link_visible": "Markdown keçidini kopyala (görünən bloklar)",
   "header_actions_copy_as_markdown": "Markdown kimi kopyala",
-  "header_actions_copy_as_markdown_help": "Görünüş menyusunun blok filtrləri ilə kopyalayın. Fokus rejiminin gedişləri yığması tətbiq edilmir; daha az mətn üçün alət çağırışlarını və düşünmə bloklarını gizlədin.",
+  "header_actions_copy_as_markdown_help": "Görünüşdə göstərilən blokları kopyalayır. Sorğular və cavablar tətbiq edilmir; daha qısa nüsxə üçün Görünüşdə alət çağırışlarını və düşünmə bloklarını gizlədin.",
   "header_actions_copy_source_path": "Mənbə faylının yolunu kopyala",
   "header_actions_publish_public": "Açıq Gist dərc et",
   "header_actions_publish_secret": "Gizli Gist dərc et",

@@ -83,7 +83,7 @@
   "header_actions_copy_markdown_link": "Copier le lien d'export markdown",
   "header_actions_copy_markdown_link_visible": "Copier le lien markdown (blocs visibles)",
   "header_actions_copy_as_markdown": "Copier en Markdown",
-  "header_actions_copy_as_markdown_help": "Copie avec les filtres de blocs du menu Affichage. Le regroupement des tours du mode ciblé ne s'applique pas ; masquez les appels d'outils et les blocs de réflexion pour réduire le bruit.",
+  "header_actions_copy_as_markdown_help": "Copie les blocs affichés dans Vue. Requêtes et réponses ne s'applique pas ; masquez les appels d'outils et les blocs de réflexion dans Vue pour une copie plus courte.",
   "header_actions_copy_source_path": "Copier le chemin du fichier source",
   "header_actions_publish_public": "Publier un Gist public",
   "header_actions_publish_secret": "Publier un Gist secret",
