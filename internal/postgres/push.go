@@ -735,6 +735,10 @@ func (s *Sync) pushWithOptions(
 			return result, err
 		}
 		maps.Copy(externalParents, depState.externalParents)
+		sourceRevisions, err := s.local.SessionSourceRevisions(ctx, chunk)
+		if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
+			return result, fmt.Errorf("reading source revisions: %w", err)
+		}
 		for _, id := range chunk {
 			usageFP, usageKnown := usageFingerprints[id]
 			dependencyFP, err := depState.dependencyFingerprint(
@@ -746,16 +750,12 @@ func (s *Sync) pushWithOptions(
 					id, err,
 				)
 			}
-			sourceRevision, _, err := s.local.SessionSourceRevision(ctx, id)
-			if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
-				return result, fmt.Errorf("reading source revision %s: %w", id, err)
-			}
 			sess := sessionByID[id]
 			sessionFingerprints[id] = sessionPushFingerprint(
 				sess, db.MirroredSessionMachine(sess, s.machine),
 				s.archiveID, usageFP, markerID,
 				dependencyFP+"\x00external-parent:"+externalParents[id]+"\x00source-database-generation:"+
-					s.databaseGeneration+"\x00archive-content:"+string(s.local.ArchiveContent())+"\x00source-revision:"+sourceRevision,
+					s.databaseGeneration+"\x00archive-content:"+string(s.local.ArchiveContent())+"\x00source-revision:"+sourceRevisions[id],
 			)
 			prepared++
 			if prepared%pushPrepareProgressStride == 0 {
@@ -1614,15 +1614,13 @@ func (s *Sync) pushBatchAttempt(
 ) (batchResult, error) {
 	pushedStart := len(*pushed)
 	// Capture before reading transcripts; publish only if no local mutation occurred.
-	sourceRevisions := make(map[string]string, len(batch))
-	for _, sess := range batch {
-		revision, found, err := s.local.SessionSourceRevision(ctx, sess.ID)
-		if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
-			return batchResult{}, err
-		}
-		if found {
-			sourceRevisions[sess.ID] = revision
-		}
+	batchIDs := make([]string, len(batch))
+	for i, sess := range batch {
+		batchIDs[i] = sess.ID
+	}
+	sourceRevisions, err := s.local.SessionSourceRevisions(ctx, batchIDs)
+	if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
+		return batchResult{}, err
 	}
 
 	// A source token captured after session selection cannot attest to older metadata.
@@ -1673,18 +1671,14 @@ func (s *Sync) pushBatchAttempt(
 	n := 0
 	msgs := 0
 	skippedConflicts := 0
-	sessionIDs := make([]string, 0, len(batch))
-	for _, sess := range batch {
-		sessionIDs = append(sessionIDs, sess.ID)
-	}
-	receivedByPush, err := s.local.SessionPushReservations(ctx, sessionIDs)
+	receivedByPush, err := s.local.SessionPushReservations(ctx, batchIDs)
 	if err != nil {
 		return batchResult{}, fmt.Errorf("reading session push receipts: %w", err)
 	}
 	comparisons := (*pushMessageComparison)(nil)
-	if preloadComparisons && len(sessionIDs) > 0 {
+	if preloadComparisons && len(batchIDs) > 0 {
 		comparisonsBatch, err := readPushSessionMessageComparisonsWithConn(
-			ctx, conn, tx, sessionIDs, true,
+			ctx, conn, tx, batchIDs, true,
 		)
 		if err != nil {
 			_ = tx.Rollback()
@@ -1876,12 +1870,17 @@ func (s *Sync) pushBatchAttempt(
 
 	// A session that changed locally keeps its numeric revision instead of the captured token.
 	staleIDs, staleRevisions := []string{}, []string{}
+	pushedIDs := make([]string, 0, len(*pushed)-pushedStart)
+	for _, sess := range (*pushed)[pushedStart:] {
+		pushedIDs = append(pushedIDs, sess.ID)
+	}
+	currentRevisions, err := s.local.SessionSourceRevisions(ctx, pushedIDs)
+	if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
+		return batchResult{}, err
+	}
 	for _, sess := range (*pushed)[pushedStart:] {
 		want, tokenWritten := sourceRevisions[sess.ID]
-		revision, found, err := s.local.SessionSourceRevision(ctx, sess.ID)
-		if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
-			return batchResult{}, err
-		}
+		revision, found := currentRevisions[sess.ID]
 		if tokenWritten && (!found || revision != want) {
 			numeric, _ := db.ParseSourceRevision(want, s.archiveID, s.databaseGeneration)
 			staleIDs, staleRevisions = append(staleIDs, sess.ID), append(staleRevisions, numeric)

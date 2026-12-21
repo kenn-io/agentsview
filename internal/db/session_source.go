@@ -45,6 +45,60 @@ func (db *DB) SessionSourceRevision(ctx context.Context, id string) (string, boo
 	return SourceToken("revision", archive, generation, strconv.FormatInt(revision, 10)+":"+witness), true, nil
 }
 
+// SessionSourceRevisions reads the revision tokens of many sessions in one
+// snapshot: one query per chunk of IDs plus one read each of the archive and
+// database identity. Missing, deleted, and unavailable sessions are absent
+// from the map. When the archive cannot attest revisions at all, it returns
+// an empty map and ErrSessionRevisionUnavailable.
+func (db *DB) SessionSourceRevisions(ctx context.Context, ids []string) (map[string]string, error) {
+	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	suffixes := make(map[string]string, len(ids))
+	err = forEachSessionIDBatch(ids, func(chunk []string) error {
+		ph, args := sessionIDArgs(chunk)
+		rows, err := tx.QueryContext(ctx, "SELECT id, transcript_revision, COALESCE((SELECT witness FROM session_source_witnesses WHERE session_id=sessions.id), '') FROM sessions WHERE deleted_at IS NULL AND id IN ("+ph+")", args...)
+		if err != nil {
+			return witnessQueryError(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, witness string
+			var revision int64
+			if err := rows.Scan(&id, &revision, &witness); err != nil {
+				return err
+			}
+			if witness != "" {
+				suffixes[id] = strconv.FormatInt(revision, 10) + ":" + witness
+			}
+		}
+		return rows.Err()
+	})
+	if errors.Is(err, ErrSessionRevisionUnavailable) || err == nil && len(suffixes) == 0 {
+		return map[string]string{}, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	archive, err := sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
+	if err == nil {
+		var generation string
+		generation, err = sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
+		for id, suffix := range suffixes {
+			suffixes[id] = SourceToken("revision", archive, generation, suffix)
+		}
+	}
+	if errors.Is(err, ErrArchiveIDMissing) || errors.Is(err, ErrDatabaseIDMissing) {
+		return map[string]string{}, fmt.Errorf("%w: %w", ErrSessionRevisionUnavailable, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return suffixes, nil
+}
+
 // witnessQueryError reports a read-only archive that predates the witness table
 // as having no revision, since it cannot create the table.
 func witnessQueryError(err error) error {

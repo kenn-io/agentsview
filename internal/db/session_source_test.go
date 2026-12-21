@@ -273,3 +273,35 @@ func TestSessionSourceDialogueBecomesContent(t *testing.T) {
 	require.True(t, found)
 	require.NotEqual(t, before, after)
 }
+
+func TestSessionSourceRevisionsMatchPerSession(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b", "gone", "bare"} {
+		insertExportSession(t, d, Session{ID: id, Project: "demo"})
+	}
+	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at='2026-01-01' WHERE id='gone'")
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM session_source_witnesses WHERE session_id='bare'")
+	require.NoError(t, err)
+	ids := []string{"a", "b", "gone", "bare", "missing"}
+	got, err := d.SessionSourceRevisions(ctx, ids)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	for _, id := range ids {
+		want, found, err := d.SessionSourceRevision(ctx, id)
+		if err != nil {
+			require.ErrorIs(t, err, ErrSessionRevisionUnavailable)
+		}
+		if found {
+			require.Equal(t, want, got[id], id)
+		} else {
+			require.NotContains(t, got, id)
+		}
+	}
+	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM archive_metadata WHERE key=?", archiveMetadataArchiveIDKey)
+	require.NoError(t, err)
+	got, err = d.SessionSourceRevisions(ctx, ids)
+	require.ErrorIs(t, err, ErrSessionRevisionUnavailable)
+	require.Empty(t, got)
+}
