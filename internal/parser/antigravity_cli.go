@@ -108,6 +108,13 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// Root = two levels up from the source file
 	// (conversations/<id>.db, conversations/<id>.pb, or implicit/<id>.pb).
 	root := filepath.Dir(filepath.Dir(path))
+	var capturedPreview []string
+	if ext == ".pb" {
+		capturedPreview, err = readAntigravityCLIPreviewFile(path)
+		if err != nil {
+			return nil, nil, nil, status, err
+		}
+	}
 	// Tag implicit/ sessions so they don't collide with the
 	// conversations/ entry that may share the same UUID.
 	storageID := id
@@ -332,7 +339,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	if ext == ".pb" && !hasTrajectory {
 		strs, _ := antigravityCLIPreviewStrings(path)
 		if len(strs) == 0 {
-			strs = readAntigravityCLIPreviewFile(path)
+			strs = capturedPreview
 		}
 		if len(strs) > 0 {
 			messages = append(messages, antigravityCLIPreviewMessage(strs, path))
@@ -1381,18 +1388,20 @@ type antigravityCLIPreview struct {
 	Strings []string `json:"strings"`
 }
 
-// readAntigravityCLIPreviewFile returns the captured preview strings, or nil
-// when the file is missing or written in a format this build doesn't read.
-func readAntigravityCLIPreviewFile(path string) []string {
+// readAntigravityCLIPreviewFile returns the captured preview strings.
+func readAntigravityCLIPreviewFile(path string) ([]string, error) {
 	data, err := os.ReadFile(strings.TrimSuffix(path, ".pb") + ".preview.json")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var preview antigravityCLIPreview
-	if json.Unmarshal(data, &preview) != nil || preview.Version != antigravityCLIPreviewVersion {
-		return nil
+	if json.Unmarshal(data, &preview) != nil {
+		return nil, nil
 	}
-	return preview.Strings
+	if preview.Version != antigravityCLIPreviewVersion {
+		return nil, fmt.Errorf("unsupported Antigravity CLI preview version %d", preview.Version)
+	}
+	return preview.Strings, nil
 }
 
 func antigravityCLIPreviewMessage(strs []string, path string) ParsedMessage {

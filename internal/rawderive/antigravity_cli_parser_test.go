@@ -2,6 +2,7 @@ package rawderive
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"database/sql"
@@ -13,7 +14,61 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/rawsync"
 )
+
+func TestHostedAntigravityUnsupportedPreviewPreservesAndRetries(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_KEY", "")
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555551"
+	primary := filepath.Join(root, "conversations", id+".pb")
+	writePiDeriveFixture(t, primary, "synthetic encrypted placeholder")
+	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	raw, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	require.Len(t, raw.Sources, 1)
+	base, objects := manifestFromCapturePlan(t, parser.AgentAntigravityCLI, provider, raw.Sources[0])
+	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	require.NoError(t, err)
+	stored := "existing content"
+	for _, tc := range []struct {
+		version   string
+		wantRetry bool
+	}{{"2", true}, {"1", false}} {
+		body := []byte(`{"version":` + tc.version + `,"strings":["replacement content"]}`)
+		ref := objectRefForBytes(t, body)
+		objects[ref] = body
+		entries := append([]rawsync.Entry(nil), base.Manifest.Entries...)
+		entries = append(entries, rawsync.Entry{Path: "conversations/" + id + ".preview.json", Type: "file", Length: int64(len(body)), Objects: []rawsync.ObjectRef{ref}})
+		manifest := parserTestManifest(t, parser.AgentAntigravityCLI, base.Manifest.SourceKey, entries)
+		lease := workerTestLease()
+		lease.ManifestID = manifest.ManifestID
+		queue := &workerQueueFixture{leases: []JobLease{lease}}
+		worker := newWorkerForTest(t, queue,
+			manifestSourceFunc(func(context.Context, JobLease) (rawsync.CanonicalManifest, error) { return manifest, nil }),
+			&Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20},
+			dispatch,
+			projectionSinkFunc(func(_ context.Context, _ JobLease, _ rawsync.CanonicalManifest, parsed ParsedManifest) error {
+				require.Len(t, parsed.Outcome.Results, 1)
+				require.NotEmpty(t, parsed.Outcome.Results[0].Result.Messages)
+				stored = parsed.Outcome.Results[0].Result.Messages[0].Content
+				return nil
+			}),
+		)
+		result, err := worker.RunBatch(t.Context())
+		if tc.wantRetry {
+			require.Error(t, err)
+			assert.Equal(t, 1, result.Retried)
+			require.Len(t, queue.retries, 1)
+			assert.Equal(t, "existing content", stored)
+		} else {
+			require.NoError(t, err)
+			assert.Equal(t, 1, result.Succeeded)
+			assert.Contains(t, stored, "replacement content")
+		}
+	}
+}
 
 func TestProviderParserHostedAntigravityCLI(t *testing.T) {
 	for _, sqlite := range []bool{false, true} {
