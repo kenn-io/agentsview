@@ -342,7 +342,10 @@ describe("RecentEditsPage", () => {
     });
 
     it.each([
-      ["a reused tool ID holds a different input", () => message(1, [toolCall({ input_json: OTHER_INPUT })])],
+      [
+        "a reused tool ID holds a different input",
+        () => message(1, [toolCall({ input_json: OTHER_INPUT })]),
+      ],
       ["the tool ID differs", () => message(1, [toolCall({ tool_use_id: "other" })])],
       ["the saved ordinal is gone", () => message(2, [toolCall()])],
     ])("shows the notice when %s", async (_description, response) => {
