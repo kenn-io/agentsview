@@ -433,7 +433,8 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	case "regex":
 		matches, err = s.collectContentRegexMatches(ctx, f)
 	case "literal":
-		matches, err = s.collectContentLiteralMatches(ctx, f)
+		// Tool text gets no raw prefilter, since JSON can escape any character.
+		matches, err = s.collectContentMatches(ctx, f, nil, db.LiteralMatcher(f.Pattern))
 	default:
 		matches, err = s.collectContentSubstringMatches(ctx, f)
 	}
@@ -677,15 +678,6 @@ func (s *Store) collectContentRegexMatches(
 	}
 	return s.collectContentMatches(ctx, f,
 		boundRegexRequiredText(db.RegexRequiredText(re)), db.RegexMatcher(re))
-}
-
-// collectContentLiteralMatches matches in-scope candidates, decoding JSON tool text.
-// Raw text filters would exclude Unicode-escaped matches.
-func (s *Store) collectContentLiteralMatches(
-	ctx context.Context, f db.ContentSearchFilter,
-) ([]db.ContentMatch, error) {
-	return s.collectContentMatches(ctx, f,
-		nil, db.LiteralMatcher(f.Pattern))
 }
 
 // collectContentMatches loads in-scope candidates for the requested sources

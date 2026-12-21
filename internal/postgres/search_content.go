@@ -101,7 +101,8 @@ func (s *Store) SearchContent(
 	case "regex":
 		return s.searchContentRegexPG(ctx, f)
 	case "literal":
-		return s.searchContentLiteralPG(ctx, f)
+		// Tool text gets no raw prefilter, since JSON can escape any character.
+		return s.searchContentMatchPG(ctx, f, nil, db.LiteralMatcher(f.Pattern))
 	default:
 		return db.ContentSearchPage{},
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid mode %q", f.Mode)}
@@ -516,14 +517,6 @@ func (s *Store) searchContentRegexPG(
 	}
 	lit := s.pgEncodableRegexText(db.RegexRequiredText(re))
 	return s.searchContentMatchPG(ctx, f, lit, db.RegexMatcher(re))
-}
-
-// searchContentLiteralPG matches in-scope rows in Go, decoding JSON tool text.
-// Raw text filters would exclude Unicode-escaped matches.
-func (s *Store) searchContentLiteralPG(
-	ctx context.Context, f db.ContentSearchFilter,
-) (db.ContentSearchPage, error) {
-	return s.searchContentMatchPG(ctx, f, nil, db.LiteralMatcher(f.Pattern))
 }
 
 // searchContentMatchPG reads candidate rows holding the required text and
