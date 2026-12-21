@@ -2984,22 +2984,23 @@ func collectIDs(sessions []Session) []string {
 
 func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		filter PruneFilter
-		agent  string
-		trash  bool
-		cycle  bool
-		want   []string
+		name        string
+		filter      PruneFilter
+		agent       string
+		trash       bool
+		cycle       bool
+		want        []string
+		wantBlocked map[string]bool
 	}{
-		{"complete tree", PruneFilter{Agent: "mimocode"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}},
-		{"matching trash", PruneFilter{Agent: "mimocode"}, "mimocode", true, false, []string{"parent", "child", "grandchild", "sibling"}},
-		{"other agent protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", false, false, []string{"sibling"}},
-		{"other agent trash protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", true, false, []string{"sibling"}},
-		{"project protects ancestors", PruneFilter{Agent: "mimocode", Project: "selected"}, "mimocode", false, false, []string{"sibling"}},
-		{"protected cycle terminates", PruneFilter{Agent: "mimocode"}, "claude", false, true, []string{"sibling"}},
-		{"without agent excludes trash", PruneFilter{MaxMessages: new(2)}, "mimocode", true, false, []string{"sibling"}},
-		{"without agent complete tree", PruneFilter{Before: "2026-11-02"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}},
-		{"newer descendant protects ancestors", PruneFilter{Before: "2025-01-01"}, "mimocode", false, false, []string{"sibling"}},
+		{"complete tree", PruneFilter{Agent: "mimocode"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}, nil},
+		{"matching trash", PruneFilter{Agent: "mimocode"}, "mimocode", true, false, []string{"parent", "child", "grandchild", "sibling"}, nil},
+		{"other agent protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", false, false, []string{"sibling"}, map[string]bool{"parent": true, "child": true}},
+		{"other agent trash protects ancestors", PruneFilter{Agent: "mimocode"}, "claude", true, false, []string{"sibling"}, map[string]bool{"parent": true, "child": true}},
+		{"project protects ancestors", PruneFilter{Agent: "mimocode", Project: "selected"}, "mimocode", false, false, []string{"sibling"}, nil},
+		{"protected cycle terminates", PruneFilter{Agent: "mimocode"}, "claude", false, true, []string{"sibling"}, nil},
+		{"without agent excludes trash", PruneFilter{MaxMessages: new(2)}, "mimocode", true, false, []string{"sibling"}, nil},
+		{"without agent complete tree", PruneFilter{Before: "2026-11-02"}, "mimocode", false, false, []string{"parent", "child", "grandchild", "sibling"}, nil},
+		{"newer descendant protects ancestors", PruneFilter{Before: "2025-01-01"}, "mimocode", false, false, []string{"sibling"}, map[string]bool{"parent": true, "child": true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
@@ -3029,8 +3030,8 @@ func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 			got, blocked, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			require.NoError(t, err)
 			assert.ElementsMatch(t, tt.want, collectIDs(got))
-			if tt.name == "newer descendant protects ancestors" {
-				assert.Equal(t, map[string]bool{"parent": true, "child": true}, blocked)
+			if tt.wantBlocked != nil {
+				assert.Equal(t, tt.wantBlocked, blocked)
 			}
 		})
 	}

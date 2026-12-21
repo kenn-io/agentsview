@@ -99,7 +99,7 @@ func TestRootHelpShowsKeySectionsAndCommands(t *testing.T) {
 	}
 }
 
-func TestPruneCommandAgentFilter(t *testing.T) {
+func TestPruneCommandFilters(t *testing.T) {
 	var got []PruneConfig
 	cmd := newPruneCommandWithRunner(func(ctx context.Context, cfg PruneConfig) {
 		got = append(got, cfg)
