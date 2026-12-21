@@ -53,6 +53,15 @@ func TestSessionSourceMissingIdentity(t *testing.T) {
 	}
 }
 
+func TestSessionSourceMissingWitnessTable(t *testing.T) {
+	d := testSessionExportDB(t)
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	_, err := d.getWriter().ExecContext(t.Context(), "DROP TABLE session_source_witnesses")
+	require.NoError(t, err)
+	_, _, err = d.SessionSourceRevision(t.Context(), "source")
+	require.ErrorIs(t, err, ErrSessionRevisionUnavailable)
+}
+
 func TestSessionSourceSnapshotDuringEdit(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()

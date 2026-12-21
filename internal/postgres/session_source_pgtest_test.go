@@ -58,6 +58,46 @@ func TestSessionSource(t *testing.T) {
 	}
 }
 
+func TestSessionSourceUnchangedFullPushPreservesUpdatedAt(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	s := f.sync()
+	_, err := s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET updated_at='2000-01-01T00:00:00Z'")
+	require.NoError(t, err)
+	_, err = s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	var changed int
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT count(*) FROM sessions WHERE updated_at <> '2000-01-01T00:00:00Z'").Scan(&changed))
+	require.Zero(t, changed)
+}
+
+func TestSessionSourceMissingWitnessDoesNotBlockPush(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	raw, err := sql.Open("sqlite3", f.local.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(ctx, "DELETE FROM session_source_witnesses WHERE session_id='mid'")
+	require.NoError(t, err)
+	_, err = f.sync().Push(ctx, true, nil)
+	require.NoError(t, err)
+	require.Len(t, f.sessionIDs(t), 3)
+	store := &Store{pg: f.pg, ownedDB: f.pg}
+	_, _, err = store.SessionSourceRevision(ctx, "mid")
+	require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
+	for _, id := range []string{"old", "new"} {
+		local, found, err := f.local.SessionSourceRevision(ctx, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		remote, found, err := store.SessionSourceRevision(ctx, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, local, remote)
+	}
+}
+
 func TestSessionSourceEdits(t *testing.T) {
 	f := newResumeFixture(t)
 	ctx := t.Context()
