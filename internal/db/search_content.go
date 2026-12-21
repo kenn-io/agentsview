@@ -1137,7 +1137,28 @@ func (db *DB) searchContentMatched(ctx context.Context, f ContentSearchFilter, m
 	for i := range groups {
 		texts[i] = regexLiteralTexts(groups[i])
 	}
-	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
+	var probe func(*sql.Tx) ([]ContentMatch, bool, error)
+	// A common alternative can fill a page in recent sessions, while listing
+	// its candidates across the whole archive can be much more expensive.
+	// If the first batch doesn't fill the page, use the index as usual.
+	if _, ok := substringIndexGroupsQuery(texts); len(texts) > 1 && ok && f.SessionID == "" {
+		probe = func(tx *sql.Tx) ([]ContentMatch, bool, error) {
+			sessions, err := newContentSessions(ctx, tx, f)
+			if err != nil {
+				return nil, false, err
+			}
+			page := regexPage{f: f, re: re}
+			err = walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, args []any) (bool, error) {
+				rows, err := regexCandidateRows(ctx, tx, f, groups, scope, args, substringCandidateFilters{})
+				if err != nil {
+					return true, err
+				}
+				return true, page.read(rows)
+			})
+			return page.out, len(page.out) > f.Limit, err
+		}
+	}
+	out, err := searchWithSubstringProbe(ctx, db, f, texts, probe,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 			return db.matchSearchRows(ctx, tx, f, matcher, groups, candidates)
 		})
@@ -1632,29 +1653,7 @@ type RegexText struct {
 // requiredLiterals returns safe fixed runs in pattern order. SQLite lower folds
 // ASCII only, while Go also folds K and S to non-ASCII.
 func requiredLiterals(pattern string) []RegexText {
-	// regexp.Compile has already validated the pattern.
-	re, _ := syntax.Parse(pattern, syntax.Perl)
-	var literals []RegexText
-	var visit func(*syntax.Regexp)
-	visit = func(re *syntax.Regexp) {
-		switch re.Op {
-		case syntax.OpLiteral:
-			literals = append(literals, regexLiteralRuns(re)...)
-		case syntax.OpCapture, syntax.OpPlus:
-			visit(re.Sub[0])
-		case syntax.OpRepeat:
-			if re.Min > 0 {
-				visit(re.Sub[0])
-			}
-		case syntax.OpConcat:
-			for _, sub := range re.Sub {
-				visit(sub)
-			}
-		default:
-		}
-	}
-	visit(re)
-	return literals
+	return regexLiteralGroups(pattern, false)[0]
 }
 
 const maxRegexAlternatives = 8
@@ -1685,6 +1684,10 @@ func regexLiteralRuns(re *syntax.Regexp) []RegexText {
 }
 
 func requiredLiteralGroups(pattern string) [][]RegexText {
+	return regexLiteralGroups(pattern, true)
+}
+
+func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 	re, _ := syntax.Parse(pattern, syntax.Perl)
 	var visit func(*syntax.Regexp) [][]RegexText
 	visit = func(re *syntax.Regexp) [][]RegexText {
@@ -1699,6 +1702,9 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 				return visit(re.Sub[0])
 			}
 		case syntax.OpAlternate:
+			if !alternatives {
+				return empty
+			}
 			var result [][]RegexText
 			for _, sub := range re.Sub {
 				part := visit(sub)

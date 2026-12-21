@@ -216,7 +216,7 @@ func rawSyncHTTPError(err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return apiError(http.StatusGatewayTimeout, "gateway timeout")
 	case errors.Is(err, rawsync.ErrUnauthorized):
-		return apiErrorWithCode(http.StatusUnauthorized, "unauthorized", "Unauthorized")
+		return apiErrorWithCode(http.StatusUnauthorized, "unauthorized", rawSyncUnauthorizedMessage)
 	case hasOffsetConflict && offsetConflict != nil:
 		offset := offsetConflict.CurrentOffset
 		return &apiResponseError{

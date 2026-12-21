@@ -1585,16 +1585,17 @@ literal text of at least three characters; otherwise the search scans. Each
 alternative uses up to 32 of its trigrams. The filter keeps at most eight
 literal combinations. A part that would push past eight is left out, while
 earlier parts still narrow: in `(foo|bar)(baz|qux|quux)(one|two)`, the first
-two groups make six combinations and the third group is dropped. The tokenizer folds case for
-every script while `LIKE` and `lower()` fold only ASCII, so the index returns a
-superset and results stay identical to a scan. Patterns shorter than three
-characters and single-session searches keep the scan. Message and thinking
-branches also scan when their index lists more than a quarter of the messages in
-the scope's sessions. A capped count of the listed IDs makes that choice; it
-stops as soon as the share is passed. Substring search also indexes tool input,
-call result, and result-event text in separate contentless-delete trigram
-tables. Each field scans when its global candidate count exceeds 4 million or a
-quarter of the source rows in scope. Regex search continues to scan tool text.
+two groups make six combinations and the third group is dropped. The tokenizer
+folds case for every script while `LIKE` and `lower()` fold only ASCII, so the
+index returns a superset and results stay identical to a scan. Patterns shorter
+than three characters and single-session searches keep the scan. Message and
+thinking branches also scan when their index lists more than a quarter of the
+messages in the scope's sessions. A capped count of the listed IDs makes that
+choice; it stops as soon as the share is passed. Substring search also indexes
+tool input, call result, and result-event text in separate contentless-delete
+trigram tables. Each field scans when its global candidate count exceeds 4
+million or a quarter of the source rows in scope. Regex search continues to scan
+tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its

@@ -2840,12 +2840,18 @@ func setupPruneData(t *testing.T, d *DB) {
 func TestFindPruneCandidates(t *testing.T) {
 	d := testDB(t)
 	setupPruneData(t, d)
+	insertSession(t, d, "trashed", "test")
+	_, err := d.SoftDeleteSessions(t.Context(), []string{"trashed"})
+	require.NoError(t, err)
 
 	tests := []struct {
 		name   string
 		filter PruneFilter
 		want   []string
 	}{
+		{name: "IDsExactIncludingTrash", filter: PruneFilter{IDs: []string{"s1", "s2", "trashed"}}, want: []string{"s1", "s2", "trashed"}},
+		{name: "IDsNoSuffixMatch", filter: PruneFilter{IDs: []string{"1"}}, want: []string{}},
+		{name: "IDsWithAgent", filter: PruneFilter{IDs: []string{"s1", "s2"}, Agent: "mimocode"}, want: []string{"s1"}},
 		{
 			name:   "AgentOnly",
 			filter: PruneFilter{Agent: "mimocode"},
@@ -2951,6 +2957,20 @@ func TestFindPruneCandidates(t *testing.T) {
 		require.NotNil(t, got[0].FileSize, "file_size")
 		assert.Equal(t, int64(4096), *got[0].FileSize, "file_size")
 	})
+}
+
+func TestFindPruneCandidatesIDsLongList(t *testing.T) {
+	d := testDB(t)
+	setupPruneData(t, d)
+	forceReaderVarLimit(t, d, 16)
+	ids := make([]string, 20)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("missing-%d", i)
+	}
+	ids[0], ids[1] = "s1", "s2"
+	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{IDs: ids})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"s1", "s2"}, collectIDs(got))
 }
 
 // collectIDs extracts session IDs for error messages.

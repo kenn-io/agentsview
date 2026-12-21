@@ -3,8 +3,10 @@ package remotesync
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -81,6 +83,44 @@ func (s dirSource) Archive(ctx context.Context, request ArchiveRequest) (*Archiv
 		}
 	}
 	return &ArchiveStream{Body: io.NopCloser(&buf), Encoding: s.encoding}, nil
+}
+
+type failingManifestSource struct{ dirSource }
+
+func (s failingManifestSource) Manifest(context.Context, TargetSet, func(ManifestEntry) error) (bool, error) {
+	return false, errors.New("manifest unavailable")
+}
+
+func TestRemoteSyncLogsAdvertisedRoots(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+
+	for _, tc := range []struct {
+		name    string
+		targets TargetSet
+		want    []string
+	}{
+		{"multiple", TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentCodex: {"/remote/one", "/remote/two words"}, parser.AgentClaude: {"/remote/claude"}}}, []string{`agent=claude advertised roots=["/remote/claude"]`, `agent=codex advertised roots=["/remote/one" "/remote/two words"]`}},
+		{"empty", TargetSet{Dirs: map[parser.AgentType][]string{}}, []string{"no agent roots advertised"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			hs := RemoteSync{Host: "devbox", DataDir: t.TempDir(), DB: database, Source: failingManifestSource{dirSource{targets: tc.targets}}}
+			_, err := hs.prepare(t.Context(), nil)
+			require.ErrorContains(t, err, "manifest unavailable")
+			last := -1
+			for _, want := range tc.want {
+				index := strings.Index(logs.String(), "host=devbox "+want)
+				assert.Greater(t, index, last)
+				last = index
+			}
+		})
+	}
 }
 
 func TestRemoteSyncImportsThroughNonHTTPSource(t *testing.T) {

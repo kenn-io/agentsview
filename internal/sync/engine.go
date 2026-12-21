@@ -624,9 +624,9 @@ type Engine struct {
 	// storageTrustMu guards the per-session freshness gate for
 	// OpenCode-family file-backed storage sessions (see
 	// opencode_storage_gate.go). trustedStorageSessions maps a session
-	// JSON path to the stat signature captured before the last parse
-	// whose outcome the archive absorbed (results dropped as already
-	// stored, or confirmed written). storageTrustGens counts each
+	// JSON path to the stat signature captured before archive verification
+	// or a parse whose outcome the archive absorbed (results dropped as
+	// already stored, or confirmed written). storageTrustGens counts each
 	// session's invalidations and storageTrustEpoch counts full clears,
 	// so a promotion whose pre-parse snapshot predates an invalidation
 	// is discarded instead of resurrecting the invalidated trust. All
@@ -10947,7 +10947,8 @@ func (e *Engine) providerSourceUnchangedInDB(
 		return false
 	}
 	statsMatch := storedSize == fingerprint.Size && storedMtime == fingerprint.MTimeNS
-	if !statsMatch && (fingerprint.Hash == "" || !providerFingerprintHashEstablishesFreshness(agent)) {
+	if !statsMatch && (fingerprint.Hash == "" ||
+		(!providerFingerprintHashEstablishesFreshness(agent) && !parser.HasOpenCodeStorageFingerprint(fingerprint.Hash))) {
 		return false
 	}
 	var storedHash string
@@ -11040,7 +11041,9 @@ func providerSourceMetadataFresh(stored db.VirtualContainerMemberFreshness) bool
 
 func providerFingerprintMatchesStored(agent parser.AgentType, fingerprint parser.SourceFingerprint, size, mtime int64, hash string, required bool) bool {
 	if size != fingerprint.Size || mtime != fingerprint.MTimeNS {
-		return fingerprint.Hash != "" && providerFingerprintHashEstablishesFreshness(agent) && hash == fingerprint.Hash
+		return fingerprint.Hash != "" &&
+			(providerFingerprintHashEstablishesFreshness(agent) || parser.HasOpenCodeStorageFingerprint(fingerprint.Hash)) &&
+			hash == fingerprint.Hash
 	}
 	return fingerprint.Hash == "" || !required || hash == fingerprint.Hash
 }

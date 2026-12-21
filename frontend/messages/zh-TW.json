@@ -186,6 +186,7 @@
   "command_palette_recency": "最近",
   "command_palette_searching": "正在搜尋...",
   "command_palette_local_date_unsupported": "此伺服器依 UTC 篩選日期。請更新伺服器以依本地日期篩選。",
+  "command_palette_show_more": "顯示更多結果",
   "command_palette_no_results": "無結果",
   "command_palette_no_results_hint": "請調整搜尋內容或清除篩選條件。",
   "command_palette_copy_session_id": "複製對話 ID",
