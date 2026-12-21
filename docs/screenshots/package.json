@@ -4,6 +4,6 @@
   "packageManager": "bun@1.4.5",
   "type": "module",
   "devDependencies": {
-    "@playwright/test": "1.64.1"
+    "@playwright/test": "1.66.0"
   }
 }
