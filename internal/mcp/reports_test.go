@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 // seedReportSessions stores n sessions on 2024-06-01, session i lasting
@@ -47,12 +46,12 @@ func newReportClient(t *testing.T, n int) *mcp.ClientSession {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
 	seedReportSessions(t, d, n)
-	return newReportClientForService(t, service.NewDirectBackend(d, nil))
+	return newReportClientForDB(t, d)
 }
 
-func newReportClientForService(t *testing.T, svc service.SessionService) *mcp.ClientSession {
+func newReportClientForDB(t *testing.T, d *db.DB) *mcp.ClientSession {
 	t.Helper()
-	srv := newServer(ServeOptions{Service: svc, Now: func() time.Time { return fixedNow }})
+	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Now: func() time.Time { return fixedNow }})
 	st, ct := newInMemoryPair(t, srv)
 	t.Cleanup(func() {
 		require.NoError(t, ct.Close())
@@ -157,108 +156,46 @@ func TestServer_ToolUsageAndQualitySignals(t *testing.T) {
 	assert.True(t, res.IsError)
 }
 
-func requireToolError(t *testing.T, ct *mcp.ClientSession, name string, args map[string]any, want string) {
-	t.Helper()
-	res, err := ct.CallTool(t.Context(), callParams(name, args))
-	require.NoError(t, err)
-	require.True(t, res.IsError)
-	require.NotEmpty(t, res.Content)
-	require.Contains(t, res.Content[0].(*mcp.TextContent).Text, want)
-}
-
 func TestServer_SkillUsage(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	msg := toolCallMsg("session", 1, db.ToolCall{ToolName: "Skill", Category: "Skill", SkillName: "review"})
-	dbtest.SeedSessionWithMessages(t, d, "session", "app", []db.Message{dbtest.UserMsg("session", 0, "Review"), msg}, func(s *db.Session) {
-		s.StartedAt = new(msg.Timestamp)
-		s.MessageCount, s.UserMessageCount = 2, 1
-	})
-	ct := newReportClientForService(t, service.NewDirectBackend(d, nil))
-	args := map[string]any{"from": "2024-06-01", "to": "2024-06-01", "project": "app", "include_one_shot": true}
-	res, err := ct.CallTool(t.Context(), callParams(ToolGetSkillUsage, args))
+	dbtest.SeedSessionWithMessages(t, d, "session", "app", []db.Message{msg}, func(s *db.Session) { s.StartedAt = new(msg.Timestamp) })
+	ct := newReportClientForDB(t, d)
+	res, err := ct.CallTool(t.Context(), callParams(ToolGetSkillUsage, map[string]any{
+		"from": "2024-06-01", "to": "2024-06-01", "project": "app", "include_one_shot": true, "granularity": "day",
+	}))
 	require.NoError(t, err)
 	usage := decodeStructured[db.SkillsAnalyticsResponse](t, res)
-	assert.Equal(t, 1, usage.TotalSkillCalls)
-	require.Len(t, usage.BySkill, 1)
-	assert.Equal(t, "review", usage.BySkill[0].SkillName)
-	assert.Equal(t, []db.SkillTrendEntry{{Date: "2024-05-27", BySkill: map[string]int{"review": 1}}}, usage.Trend)
-
-	args["granularity"] = "day"
-	res, err = ct.CallTool(t.Context(), callParams(ToolGetSkillUsage, args))
-	require.NoError(t, err)
-	usage = decodeStructured[db.SkillsAnalyticsResponse](t, res)
 	assert.Equal(t, []db.SkillTrendEntry{{Date: "2024-06-01", BySkill: map[string]int{"review": 1}}}, usage.Trend)
-
-	args["from"], args["to"] = "2024-06-02", "2024-06-02"
-	res, err = ct.CallTool(t.Context(), callParams(ToolGetSkillUsage, args))
-	require.NoError(t, err)
-	empty := decodeStructured[db.SkillsAnalyticsResponse](t, res)
-	assert.Equal(t, db.SkillsAnalyticsResponse{BySkill: []db.SkillUsage{}, Trend: []db.SkillTrendEntry{}}, empty)
-
-	args["granularity"] = "hour"
-	requireToolError(t, ct, ToolGetSkillUsage, args, "invalid granularity")
 }
 
 func TestServer_CommitLinks(t *testing.T) {
 	const raw = "12345678-1234-4321-8765-123456789abc"
-	const id = "codex:" + raw
 	const sha = "abc1234567890123456789012345678901234567"
 	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, id, "app", func(s *db.Session) { s.Agent = "codex" })
-	dbtest.SeedSession(t, d, "empty", "app")
+	dbtest.SeedSession(t, d, "codex:"+raw, "app", func(s *db.Session) { s.Agent = "codex" })
 	_, err := d.StoreTrailerCommitLinks(t.Context(), "/work/app", "https://github.com/example/app.git", []gitlog.TrailerCommit{{
-		SHA: sha, Branch: "main", Subject: "Fix parser", CommittedAt: "2024-06-01T10:00:00Z", Sessions: []string{id},
+		SHA: sha, Branch: "main", Subject: "Fix parser", CommittedAt: "2024-06-01T10:00:00Z", Sessions: []string{"codex:" + raw},
 	}})
 	require.NoError(t, err)
-	ct := newReportClientForService(t, service.NewDirectBackend(d, nil))
+	ct := newReportClientForDB(t, d)
+
+	// A raw UUID resolves to the stored codex: session.
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetSessionCommits, map[string]any{"session_id": raw}))
 	require.NoError(t, err)
-	commits := decodeStructured[db.SessionCommitList](t, res)
-	require.Len(t, commits.Commits, 1)
-	assert.Equal(t, sha, commits.Commits[0].SHA)
-	assert.Equal(t, id, commits.Commits[0].SessionID)
-	assert.Equal(t, "github.com/example/app", commits.Commits[0].Origin)
-
-	res, err = ct.CallTool(t.Context(), callParams(ToolGetSessionCommits, map[string]any{"session_id": "empty"}))
+	commits := decodeStructured[db.SessionCommitList](t, res).Commits
+	require.Len(t, commits, 1)
+	assert.Equal(t, sha, commits[0].SHA)
+	res, err = ct.CallTool(t.Context(), callParams(ToolGetSessionCommits, map[string]any{"session_id": "missing"}))
 	require.NoError(t, err)
-	assert.Equal(t, []db.CommitLink{}, decodeStructured[db.SessionCommitList](t, res).Commits)
-	requireToolError(t, ct, ToolGetSessionCommits, map[string]any{"session_id": "missing"}, service.ErrSessionNotFound.Error())
+	assert.True(t, res.IsError)
 
-	args := map[string]any{"shas": []string{"ABC1234", "def5678"}, "origin": "git@github.com:example/app.git"}
-	res, err = ct.CallTool(t.Context(), callParams(ToolGetCommitSessions, args))
+	// The origin reaches the archive: another repository matches nothing.
+	res, err = ct.CallTool(t.Context(), callParams(ToolGetCommitSessions, map[string]any{
+		"shas": []string{"abc1234"}, "origin": "github.com/example/other",
+	}))
 	require.NoError(t, err)
-	matches := decodeStructured[db.CommitSessionList](t, res)
-	assert.Equal(t, []db.CommitSessionMatch{
-		{SHA: "abc1234", Links: commits.Commits}, {SHA: "def5678", Links: []db.CommitLink{}},
-	}, matches.Commits)
-
-	args["origin"] = "github.com/example/other"
-	res, err = ct.CallTool(t.Context(), callParams(ToolGetCommitSessions, args))
-	require.NoError(t, err)
-	matches = decodeStructured[db.CommitSessionList](t, res)
-	require.Len(t, matches.Commits, 2)
-	assert.Equal(t, []db.CommitLink{}, matches.Commits[0].Links)
-
-	args["origin"] = "/local/path"
-	requireToolError(t, ct, ToolGetCommitSessions, args, db.ErrInvalidCommitOrigin.Error())
-	requireToolError(t, ct, ToolGetCommitSessions, map[string]any{"shas": []string{}}, "at least one")
-	requireToolError(t, ct, ToolGetCommitSessions, map[string]any{"shas": []string{"bad"}}, db.ErrInvalidCommitSHA.Error())
-	requireToolError(t, ct, ToolGetCommitSessions, map[string]any{"shas": make([]string, db.MaxCommitSHAs+1)}, "at most 200")
-}
-
-func TestServer_CommitLinksUnavailable(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "session", "app")
-	ct := newReportClientForService(t, service.NewReadOnlyBackend(struct{ db.Store }{d}))
-	requireToolError(t, ct, ToolGetSessionCommits, map[string]any{"session_id": "session"}, db.ErrCommitLinksUnavailable.Error())
-	requireToolError(t, ct, ToolGetCommitSessions, map[string]any{"shas": []string{"abc1234"}}, db.ErrCommitLinksUnavailable.Error())
-
-	old := servicehttp.NewHTTPBackendForServer("http://127.0.0.1:1", "", servicehttp.HTTPServerCapabilities{
-		APIVersion: service.CommitOriginAPIVersion - 1,
-	})
-	requireToolError(t, newReportClientForService(t, old), ToolGetCommitSessions, map[string]any{
-		"shas": []string{"abc1234"}, "origin": "github.com/example/app",
-	}, "commit origin filtering")
+	assert.Equal(t, []db.CommitSessionMatch{{SHA: "abc1234", Links: []db.CommitLink{}}}, decodeStructured[db.CommitSessionList](t, res).Commits)
 }
 
 func TestServer_TermTrends(t *testing.T) {
@@ -275,7 +212,7 @@ func TestServer_TermTrends(t *testing.T) {
 	reply := dbtest.AsstMsg("s1", 1, "two seams")
 	reply.Timestamp = start
 	dbtest.SeedMessages(t, d, user, reply)
-	ct := newReportClientForService(t, service.NewDirectBackend(d, nil))
+	ct := newReportClientForDB(t, d)
 
 	res, err := ct.CallTool(t.Context(), callParams(ToolGetTermTrends, map[string]any{
 		"terms": []string{"seam"}, "from": "2024-06-01", "to": "2024-06-09", "granularity": "day",

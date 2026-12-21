@@ -64,10 +64,7 @@ func (t *toolset) skillUsage(
 	res, err := t.svc.SkillAnalytics(ctx, service.SkillAnalyticsRequest{
 		AnalyticsRequest: in.request(), Granularity: in.Granularity,
 	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return nil, res, nil
+	return nil, res, err
 }
 
 // --- get_quality_signals ---

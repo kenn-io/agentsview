@@ -925,8 +925,8 @@ func (d *DB) CommitSessionLinks(ctx context.Context, shas []string, origin strin
 
 // NormalizeCommitSHAs validates and lowercases lookup queries.
 func NormalizeCommitSHAs(shas []string) ([]string, error) {
-	if len(shas) > MaxCommitSHAs {
-		return nil, fmt.Errorf("provide at most %d commit SHAs: %w", MaxCommitSHAs, ErrInvalidCommitSHA)
+	if len(shas) == 0 || len(shas) > MaxCommitSHAs {
+		return nil, fmt.Errorf("provide 1 to %d commit SHAs: %w", MaxCommitSHAs, ErrInvalidCommitSHA)
 	}
 	queries := make([]string, len(shas))
 	for i, sha := range shas {

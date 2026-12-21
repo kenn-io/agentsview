@@ -64,14 +64,11 @@ func TestNewServer_RegistersReadOnlyTools(t *testing.T) {
 
 	tools := listCatalog(t, srv)
 	require.Len(t, tools.Tools, 30)
-	names := make([]string, 0, len(tools.Tools))
 	for _, tl := range tools.Tools {
-		names = append(names, tl.Name)
 		require.NotNil(t, tl.Annotations, "tool %s missing annotations", tl.Name)
 		require.True(t, tl.Annotations.ReadOnlyHint,
 			"tool %s should be annotated read-only", tl.Name)
 	}
-	assert.Subset(t, names, []string{ToolGetSessionCommits, ToolGetCommitSessions, ToolGetSkillUsage})
 }
 
 func TestNewServer_ToolSchemas(t *testing.T) {

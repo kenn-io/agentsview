@@ -510,10 +510,7 @@ func (t *toolset) sessionCommits(
 		return nil, nil, err
 	}
 	res, err := t.svc.SessionCommits(ctx, detail.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return nil, res, nil
+	return nil, res, err
 }
 
 // --- get_commit_sessions ---
@@ -526,15 +523,8 @@ type commitSessionsIn struct {
 func (t *toolset) commitSessions(
 	ctx context.Context, _ *mcp.CallToolRequest, in commitSessionsIn,
 ) (*mcp.CallToolResult, *db.CommitSessionList, error) {
-	// Match the REST body's minItems even when reading the archive directly.
-	if len(in.SHAs) == 0 {
-		return nil, nil, errors.New("shas must contain at least one commit SHA")
-	}
 	res, err := t.svc.CommitSessions(ctx, in.SHAs, in.Origin)
-	if err != nil {
-		return nil, nil, err
-	}
-	return nil, res, nil
+	return nil, res, err
 }
 
 // --- get_child_sessions ---
