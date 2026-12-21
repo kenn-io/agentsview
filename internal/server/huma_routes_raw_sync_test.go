@@ -1302,7 +1302,7 @@ func TestRawSyncUnauthorizedMatchesAcrossAuthPaths(t *testing.T) {
 	}, issueToken: func(context.Context, string, string, rawsync.DeviceTokenScope) (rawsync.IssuedDeviceToken, error) {
 		return rawsync.IssuedDeviceToken{}, rawsync.ErrUnauthorized
 	}}
-	enabled := New(cfg, nil, nil, WithRawSyncServices(auth, new(rawSyncCustodyStub)))
+	enabled := New(cfg, nil, nil, WithRawSyncServices(auth, new(rawSyncCustodyStub)), WithRawSyncStatus(new(rawSyncStatusStub)))
 	disabled := New(cfg, nil, nil)
 	missing := serveRawSyncJSON(t, enabled, http.MethodGet, "/api/v1/raw-sync/status", "", "", "")
 	sharedMissing := serveRawSyncJSON(t, disabled, http.MethodGet, "/api/v1/raw-sync/status", "", "", "")
