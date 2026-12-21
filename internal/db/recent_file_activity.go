@@ -363,9 +363,10 @@ terminal AS (
   LEFT JOIN (
     SELECT e.session_id, e.tool_call_message_ordinal, e.call_index, e.tool_use_id,
            e.event_index, e.status, e.source,
-           CASE WHEN e.source = 'custom_tool_call_output' AND (` + strings.Join(prefixTests, " OR ") + `) THEN 1 ELSE 0 END AS patch_failed
+           CASE WHEN e.source = 'custom_tool_call_output' THEN CASE WHEN (` + strings.Join(prefixTests, " OR ") + `) THEN 1 ELSE 0 END ELSE 0 END AS patch_failed
     FROM tool_result_events e
-    WHERE e.session_id IN (SELECT DISTINCT c.session_id FROM calls c JOIN file_page fp ON fp.project = c.project AND fp.path_key = c.path_key)
+    WHERE (e.session_id, e.tool_call_message_ordinal) IN
+      (SELECT DISTINCT c.session_id, c.ordinal FROM calls c JOIN file_page fp ON fp.project = c.project AND fp.path_key = c.path_key)
   ) e ON e.session_id = c.session_id AND e.tool_call_message_ordinal = c.ordinal
     AND (e.call_index = c.call_index OR (e.call_index = 0 AND c.agent = 'codex'
       AND c.tool_name = 'apply_patch' AND c.tool_use_id <> '' AND e.tool_use_id = c.tool_use_id))

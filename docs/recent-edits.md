@@ -65,11 +65,9 @@ The page uses `GET /api/v1/recent-edits` with `limit`, `offset`, `project`, and
 `search`. The endpoint defaults to Edit and Write calls. Pass `category=Read`
 to list reads instead.
 
-In API version 82, each call has an `outcome` of `completed`, `errored`, or
+In API version 92, each call has an `outcome` of `completed`, `errored`, or
 `unknown`. A recorded result with an empty status counts as completed, as
-some tools omit the status on completion. A missing result is unknown. Older
-Codex patch results whose source files are gone can still appear completed when
-they failed.
+some tools omit the status on completion. A missing result is unknown.
 
 For each project and path, `last_session_id`, `last_activity_at`, and
 `last_outcome` describe the latest attempt. `last_completed_session_id` and
