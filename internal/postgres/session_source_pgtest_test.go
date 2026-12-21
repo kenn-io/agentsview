@@ -5,12 +5,94 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 )
+
+func TestSessionSourceConcurrentDivergedCopies(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	a := f.sync()
+	_, err := a.Push(ctx, true, nil)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "copy.db")
+	raw, err := sql.Open("sqlite3", f.local.Path())
+	require.NoError(t, err)
+	defer raw.Close()
+	_, err = raw.ExecContext(ctx, "VACUUM INTO ?", path)
+	require.NoError(t, err)
+	copyDB, err := db.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = copyDB.Close() })
+	b := f.sync()
+	b.local = copyDB
+	_, err = b.Push(ctx, true, nil)
+	require.NoError(t, err)
+	require.Equal(t, a.archiveID, b.archiveID)
+	require.Equal(t, a.databaseGeneration, b.databaseGeneration)
+	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{{SessionID: "old", Role: "user", Content: "diverged", ContentLength: 8}}))
+	require.NoError(t, copyDB.InsertMessages(ctx, []db.Message{{SessionID: "old", Ordinal: 1, Role: "assistant", Content: "suffix", ContentLength: 6}}))
+	ready := make(chan struct{})
+	release := make(chan struct{})
+	a.beforeSourceRevisionRecheck = func() {
+		close(ready)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
+	doneA := make(chan error, 1)
+	doneB := make(chan error, 1)
+	run := func(s *Sync, done chan<- error) {
+		sess, err := s.local.GetSession(ctx, "old")
+		if err == nil {
+			var marker string
+			marker, err = s.pushMarkerID(ctx)
+			if err == nil {
+				var pushed []db.Session
+				var result batchResult
+				result, err = s.pushBatchAttempt(ctx, []db.Session{*sess}, false, marker, nil, nil, nil, &pushed, true, true, true)
+				if err == nil && !result.ok {
+					err = sql.ErrTxDone
+				}
+			}
+		}
+		done <- err
+	}
+	go run(a, doneA)
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	go run(b, doneB)
+	// Both implementations wait on A: the broken one only waits after
+	// caching the original prefix, while the fixed one waits before reading it.
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := f.pg.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%sessions%' AND pid <> pg_backend_pid())`).Scan(&waiting)
+		return err == nil && waiting
+	}, 10*time.Second, time.Second)
+	close(release)
+	require.NoError(t, <-doneA)
+	require.NoError(t, <-doneB)
+	var prefix, suffix string
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT content FROM messages WHERE session_id='old' AND ordinal=0").Scan(&prefix))
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT content FROM messages WHERE session_id='old' AND ordinal=1").Scan(&suffix))
+	require.Equal(t, "old", prefix)
+	require.Equal(t, "suffix", suffix)
+	local, _, err := copyDB.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	remote, found, err := (&Store{pg: f.pg}).SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, local, remote)
+}
 
 func TestSessionSource(t *testing.T) {
 	f := newResumeFixture(t)

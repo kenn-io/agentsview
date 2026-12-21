@@ -1659,6 +1659,15 @@ func (s *Sync) pushBatchAttempt(
 	// End the transaction before conn.Close, which waits for it, even if
 	// the attempt panics. After a commit this is a no-op.
 	defer func() { _ = tx.Rollback() }()
+	// Compare against the transcript we will actually update. Another archive
+	// copy can share our push identity while holding divergent messages, so its
+	// writes must not land between comparison and source-token publication.
+	// Order locks consistently across batches and hold them through commit.
+	if _, err := tx.ExecContext(ctx,
+		`SELECT 1 FROM sessions WHERE id = ANY($1) ORDER BY id FOR UPDATE`, batchIDs,
+	); err != nil {
+		return batchResult{}, wrapTransientPGConn(ctx, fmt.Errorf("locking push sessions: %w", err))
+	}
 	if err := s.migrateCodexPages(ctx, tx, batch, markerID, legacyMarkerMachines); err != nil {
 		_ = tx.Rollback()
 		return batchResult{}, wrapTransientPGConn(ctx, err)
