@@ -67,6 +67,7 @@ type rawRelationshipProvenance struct {
 var rawSourceLocalAgents = []string{
 	string(parser.AgentPiebald),
 	string(parser.AgentHermes),
+	string(parser.AgentAntigravityCLI),
 }
 
 var rawSourceLocalProvidersSQL = "'" + strings.Join(rawSourceLocalAgents, "','") + "'"
