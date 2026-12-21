@@ -149,17 +149,21 @@ type RedactionContext struct {
 var literalAssignment = regexp.MustCompile(`^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 
 func literalFieldText(key, value string, start, end int) (string, int, int, RedactionContext) {
-	if key == "" {
-		return value, start, end, RedactionContext{}
-	}
 	if assignment := literalAssignment.FindStringSubmatchIndex(value); assignment != nil {
 		identStart, identEnd := assignment[4], assignment[5]
-		prefix := key + "\n"
+		prefix := ""
+		if key != "" {
+			prefix = key + "\n"
+		}
 		context := RedactionContext{}
 		if identEnd-identStart < 3 || value[identStart] == '_' {
-			context = RedactionContext{Offset: len(prefix) + identStart, Text: "field_" + key + "_"}
+			// Keep arbitrary field names out of the scanner's assignment key.
+			context = RedactionContext{Offset: len(prefix) + identStart, Text: "field_"}
 		}
 		return prefix + value, start + len(prefix), end + len(prefix), context
+	}
+	if key == "" {
+		return value, start, end, RedactionContext{}
 	}
 	prefix := key + ": "
 	return prefix + value, start + len(prefix), end + len(prefix), RedactionContext{}
