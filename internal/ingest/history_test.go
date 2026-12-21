@@ -1,6 +1,7 @@
 package ingest_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -83,6 +84,34 @@ func TestAntigravityPreviewRemapsUsageOrdinal(t *testing.T) {
 	require.NotNil(t, got.Candidate.Parsed.UsageEvents[0].MessageOrdinal)
 	assert.Equal(t, 1, *got.Candidate.Parsed.UsageEvents[0].MessageOrdinal)
 	assert.Equal(t, 0, *candidate.Parsed.UsageEvents[0].MessageOrdinal)
+}
+
+func TestAntigravityPreviewRetainsArchivedUsage(t *testing.T) {
+	const preview = "[Antigravity CLI: decrypted transcript preview]\nreply"
+	for _, currentPreview := range []string{"", preview[:len(preview)-1], preview + " updated"} {
+		t.Run(fmt.Sprintf("length %d", len(currentPreview)), func(t *testing.T) {
+			prior := &ingest.PriorSession{
+				Session:     db.Session{TranscriptFidelity: parser.TranscriptFidelitySummary},
+				Messages:    []db.Message{{Ordinal: 0, Role: "assistant", Content: preview, Timestamp: "2026-01-01T00:00:00Z"}},
+				UsageEvents: []db.UsageEvent{{Source: "generation", Model: "model", OccurredAt: "2026-01-01T00:00:00Z", OutputTokens: 10, MessageOrdinal: new(0)}, {Source: "generation", Model: "model", OccurredAt: "2026-01-02T00:00:00Z", OutputTokens: 20}},
+			}
+			candidate := ingest.Candidate{Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "prompt", Timestamp: "2026-01-02T00:00:00Z"}}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}, UsageEvents: []parser.ParsedUsageEvent{{Source: "sidecar", Model: "model", OccurredAt: "2026-01-02T00:00:00Z", OutputTokens: 20}}}}
+			if currentPreview != "" {
+				candidate.Messages = append(candidate.Messages, db.Message{Ordinal: 1, Role: "assistant", Content: currentPreview, Timestamp: "2026-01-01T00:00:00Z"})
+			}
+			got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
+			assert.Equal(t, 30, got.Candidate.Session.TotalOutputTokens)
+			if currentPreview == preview+" updated" {
+				assert.Nil(t, got.Candidate.Parsed.UsageEvents[1].MessageOrdinal)
+			} else if currentPreview == "" {
+				assert.Equal(t, new(0), got.Candidate.Parsed.UsageEvents[1].MessageOrdinal)
+			} else {
+				assert.Equal(t, new(1), got.Candidate.Parsed.UsageEvents[1].MessageOrdinal)
+			}
+		})
+	}
 }
 
 func TestReconcileProviderHistoryPreservesEmptyRooArchive(t *testing.T) {
@@ -1424,4 +1453,27 @@ func TestAntigravitySidecarUsageWithoutDedupKeys(t *testing.T) {
 	assert.Equal(t, 21, got.Candidate.Parsed.UsageEvents[0].OutputTokens)
 	assert.Equal(t, 10, got.Candidate.Parsed.UsageEvents[1].OutputTokens)
 	assert.Equal(t, 31, got.Candidate.Session.TotalOutputTokens)
+}
+
+func TestAntigravityPartialCombinesMessagesAndUsage(t *testing.T) {
+	for _, extra := range []int{0, 1, 2} {
+		t.Run(fmt.Sprint(extra), func(t *testing.T) {
+			prior := &ingest.PriorSession{
+				Session:     db.Session{TranscriptFidelity: parser.TranscriptFidelitySummary},
+				Messages:    []db.Message{{Ordinal: 0, Role: "user", Content: "old prompt"}, {Ordinal: 1, Role: "assistant", Content: "old reply"}},
+				UsageEvents: []db.UsageEvent{{Source: "generation", Model: "model", OccurredAt: "2026-01-01T00:00:00Z", OutputTokens: 10}, {Source: "generation", Model: "model", OccurredAt: "2026-01-02T00:00:00Z", OutputTokens: 20}},
+			}
+			candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}, UsageEvents: []parser.ParsedUsageEvent{{Source: "sidecar", Model: "model", OccurredAt: "2026-01-02T00:00:00Z", OutputTokens: 20}}}}
+			candidate.Messages = append(candidate.Messages, db.Message{Ordinal: 0, Role: "assistant", Content: "new reply"})
+			for i := range extra {
+				candidate.Messages = append(candidate.Messages, db.Message{Ordinal: i + 1, Role: "user", Content: fmt.Sprintf("new prompt %d", i)})
+			}
+			got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Len(t, got.Candidate.Messages, 3+extra)
+			assert.Equal(t, "new reply", got.Candidate.Messages[2].Content)
+			require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
+			assert.Equal(t, 30, got.Candidate.Session.TotalOutputTokens)
+		})
+	}
 }

@@ -141,9 +141,9 @@ func ReconcileProviderHistory(
 		if err := prior.loadMessages(ctx); err != nil {
 			return HistoryResult{}, err
 		}
-		if len(prior.Messages) > 0 && !slices.ContainsFunc(prior.Messages, isAntigravityPreview) &&
-			(prior.Session.TranscriptFidelity != parser.TranscriptFidelitySummary || len(prior.Messages) > len(candidate.Messages)) {
+		if len(prior.Messages) > 0 && !slices.ContainsFunc(prior.Messages, isAntigravityPreview) {
 			candidate.Parsed.UsageEvents = slices.Clone(candidate.Parsed.UsageEvents)
+			messages := slices.Clone(prior.Messages)
 			// Match each occurrence once. Timestamp and source identity distinguish
 			// repeated replies when the fallback contains only a later turn.
 			ordinals := make(map[int]int)
@@ -161,7 +161,7 @@ func ReconcileProviderHistory(
 							newCount++
 						}
 					}
-					if oldCount != newCount {
+					if oldCount > 0 && oldCount != newCount {
 						continue
 					}
 				}
@@ -177,6 +177,17 @@ func ReconcileProviderHistory(
 					used[i] = true
 					break
 				}
+				if _, matched := ordinals[current.Ordinal]; !matched && prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary &&
+					!slices.ContainsFunc(prior.Messages, func(old db.Message) bool {
+						return old.Role == current.Role && old.Content == current.Content &&
+							(current.SourceUUID == "" || old.SourceUUID == current.SourceUUID) &&
+							(current.Timestamp == "" || old.Timestamp == current.Timestamp)
+					}) {
+					oldOrdinal := current.Ordinal
+					current.Ordinal = len(messages)
+					ordinals[oldOrdinal] = current.Ordinal
+					messages = append(messages, current)
+				}
 			}
 			for i := range candidate.Parsed.UsageEvents {
 				event := &candidate.Parsed.UsageEvents[i]
@@ -188,54 +199,12 @@ func ReconcileProviderHistory(
 					}
 				}
 			}
-			if prior.LoadUsageEvents != nil {
-				events, err := prior.LoadUsageEvents(ctx)
-				if err != nil {
-					return HistoryResult{}, err
-				}
-				prior.UsageEvents = events
-			}
-			type usageKey struct {
-				source, dedup, model, at                                 string
-				ordinal, input, output, cacheRead, cacheWrite, reasoning int
-			}
-			key := func(event parser.ParsedUsageEvent) usageKey {
-				k := usageKey{source: event.Source, dedup: event.DedupKey}
-				if k.dedup != "" {
-					return k
-				}
-				k.model, k.at = event.Model, event.OccurredAt
-				if k.at == "" {
-					k.ordinal = -1
-					if event.MessageOrdinal != nil {
-						k.ordinal = *event.MessageOrdinal
-					}
-					k.input, k.output = event.InputTokens, event.OutputTokens
-					k.cacheRead, k.cacheWrite, k.reasoning = event.CacheReadInputTokens, event.CacheCreationInputTokens, event.ReasoningTokens
-				}
-				return k
-			}
-			seen := make(map[usageKey]int)
-			for _, event := range candidate.Parsed.UsageEvents {
-				seen[key(event)]++
-			}
-			for _, event := range prior.UsageEvents {
-				retained := parser.ParsedUsageEvent{
-					MessageOrdinal: event.MessageOrdinal, Source: event.Source, Model: event.Model, ProviderID: event.ProviderID,
-					InputTokens: event.InputTokens, OutputTokens: event.OutputTokens,
-					CacheCreationInputTokens: event.CacheCreationInputTokens, CacheReadInputTokens: event.CacheReadInputTokens,
-					ReasoningTokens: event.ReasoningTokens, Cost: event.Cost, CostStatus: event.CostStatus, CostSource: event.CostSource,
-					OccurredAt: event.OccurredAt, DedupKey: event.DedupKey,
-				}
-				k := key(retained)
-				if seen[k] > 0 {
-					seen[k]--
-					continue
-				}
-				candidate.Parsed.UsageEvents = append(candidate.Parsed.UsageEvents, retained)
-			}
-			candidate.Messages = prior.Messages
 			var err error
+			candidate.Parsed.UsageEvents, _, err = reconcileAntigravityUsage(ctx, candidate.Parsed.UsageEvents, prior, nil)
+			if err != nil {
+				return HistoryResult{}, err
+			}
+			candidate.Messages = messages
 			candidate.Session.TotalOutputTokens, candidate.Session.HasTotalOutputTokens,
 				candidate.Session.PeakContextTokens, candidate.Session.HasPeakContextTokens, err = UsageEventTokenTotalsContext(ctx, candidate.Parsed.UsageEvents, false)
 			if err != nil {
@@ -250,8 +219,12 @@ func ReconcileProviderHistory(
 				candidate.Session.HasPeakContextTokens = prior.Session.HasPeakContextTokens
 			}
 			candidate.Session.TranscriptFidelity = prior.Session.TranscriptFidelity
-			candidate.Session.StartedAt = prior.Session.StartedAt
-			candidate.Session.EndedAt = prior.Session.EndedAt
+			if prior.Session.StartedAt != nil && (candidate.Session.StartedAt == nil || *prior.Session.StartedAt < *candidate.Session.StartedAt) {
+				candidate.Session.StartedAt = prior.Session.StartedAt
+			}
+			if prior.Session.EndedAt != nil && (candidate.Session.EndedAt == nil || *prior.Session.EndedAt > *candidate.Session.EndedAt) {
+				candidate.Session.EndedAt = prior.Session.EndedAt
+			}
 			candidate.Session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
 			if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, candidate.Messages, false); err != nil {
 				return HistoryResult{}, err
@@ -305,6 +278,41 @@ func ReconcileProviderHistory(
 			result.Action = HistoryMerge
 			result.PriorContributed = true
 			break
+		}
+		if slices.ContainsFunc(prior.Messages, isAntigravityPreview) {
+			candidate = result.Candidate
+			ordinals := make(map[int]int)
+			for _, old := range prior.Messages {
+				match := -1
+				for i, current := range candidate.Messages {
+					if old.Role == current.Role && old.Content == current.Content && (old.Timestamp == "" || old.Timestamp == current.Timestamp) {
+						if match >= 0 {
+							match = -1
+							break
+						}
+						match = i
+					}
+				}
+				if match >= 0 {
+					ordinals[old.Ordinal] = candidate.Messages[match].Ordinal
+				}
+			}
+			var added bool
+			var err error
+			candidate.Parsed.UsageEvents, added, err = reconcileAntigravityUsage(ctx, slices.Clone(candidate.Parsed.UsageEvents), prior, ordinals)
+			if err != nil {
+				return HistoryResult{}, err
+			}
+			if added {
+				candidate.Session.TotalOutputTokens, candidate.Session.HasTotalOutputTokens,
+					candidate.Session.PeakContextTokens, candidate.Session.HasPeakContextTokens, err = UsageEventTokenTotalsContext(ctx, candidate.Parsed.UsageEvents, false)
+				if err != nil {
+					return HistoryResult{}, err
+				}
+				result.Candidate = candidate
+				result.Action = HistoryMerge
+				result.PriorContributed = true
+			}
 		}
 		return result, ctx.Err()
 	case parser.AgentOpenClaw:
@@ -386,6 +394,66 @@ func ReconcileProviderHistory(
 	default:
 		return result, ctx.Err()
 	}
+}
+
+// reconcileAntigravityUsage retains unmatched archived usage, optionally remapping its message references.
+func reconcileAntigravityUsage(ctx context.Context, events []parser.ParsedUsageEvent, prior *PriorSession, remap map[int]int) ([]parser.ParsedUsageEvent, bool, error) {
+	if prior.LoadUsageEvents != nil {
+		events, err := prior.LoadUsageEvents(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		prior.UsageEvents = events
+	}
+	type usageKey struct {
+		dedup, model, at                                         string
+		ordinal, input, output, cacheRead, cacheWrite, reasoning int
+	}
+	key := func(event parser.ParsedUsageEvent) usageKey {
+		k := usageKey{dedup: event.DedupKey}
+		if k.dedup != "" {
+			return k
+		}
+		k.model, k.at = event.Model, event.OccurredAt
+		if k.at == "" {
+			k.ordinal = -1
+			if event.MessageOrdinal != nil {
+				k.ordinal = *event.MessageOrdinal
+			}
+			k.input, k.output = event.InputTokens, event.OutputTokens
+			k.cacheRead, k.cacheWrite, k.reasoning = event.CacheReadInputTokens, event.CacheCreationInputTokens, event.ReasoningTokens
+		}
+		return k
+	}
+	seen := make(map[usageKey]int)
+	for _, event := range events {
+		seen[key(event)]++
+	}
+	added := false
+	for _, event := range prior.UsageEvents {
+		retained := parser.ParsedUsageEvent{
+			MessageOrdinal: event.MessageOrdinal, Source: event.Source, Model: event.Model, ProviderID: event.ProviderID,
+			InputTokens: event.InputTokens, OutputTokens: event.OutputTokens,
+			CacheCreationInputTokens: event.CacheCreationInputTokens, CacheReadInputTokens: event.CacheReadInputTokens,
+			ReasoningTokens: event.ReasoningTokens, Cost: event.Cost, CostStatus: event.CostStatus, CostSource: event.CostSource,
+			OccurredAt: event.OccurredAt, DedupKey: event.DedupKey,
+		}
+		if remap != nil && retained.MessageOrdinal != nil {
+			mapped, ok := remap[*retained.MessageOrdinal]
+			retained.MessageOrdinal = nil
+			if ok {
+				retained.MessageOrdinal = &mapped
+			}
+		}
+		k := key(retained)
+		if seen[k] > 0 {
+			seen[k]--
+			continue
+		}
+		events = append(events, retained)
+		added = true
+	}
+	return events, added, nil
 }
 
 func isAntigravityPreview(m db.Message) bool {
