@@ -39,8 +39,7 @@ func newFileCommand() *cobra.Command {
 	root.PersistentFlags().Bool("pg", false, "Read from PostgreSQL")
 	var p db.FileHistoryParams
 	var since string
-	var diff bool
-	cmd := &cobra.Command{Use: "history <path>", Short: "List recorded calls on one file", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "history <path>", Short: "List recorded calls on one file", Long: "List recorded calls on one file. Relative paths are resolved against the current working directory; recorded paths are resolved against their session working directory.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("server") || cmd.Flags().Changed("server-token-file") || pgReadRequested(cmd) {
 			return cliUsageError(errors.New("file history reads the local SQLite archive only"), "")
 		}
@@ -51,16 +50,16 @@ func newFileCommand() *cobra.Command {
 		if raw == "" {
 			return cliUsageError(errors.New("path must not be empty"), "")
 		}
-		if strings.HasPrefix(raw, "~/") {
+		if strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return err
 			}
 			raw = filepath.Join(home, raw[2:])
 		}
-		win := len(raw) >= 3 && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) && raw[1] == ':' && (raw[2] == '/' || raw[2] == '\\') || strings.HasPrefix(raw, `\\`)
+
 		var err error
-		if !win {
+		if !db.IsWindowsAbsolutePath(raw) {
 			raw, err = filepath.Abs(raw)
 			if err != nil {
 				return err
@@ -97,9 +96,7 @@ func newFileCommand() *cobra.Command {
 		out := fileHistoryOutput{Path: resolvedPath, Total: result.Total, EditCount: result.EditCount, HasMore: result.HasMore, Calls: []fileHistoryOutputCall{}}
 		for _, c := range result.Calls {
 			item := fileHistoryOutputCall{FileHistoryCall: c, Timestamp: c.Timestamp, WebURL: friction.SessionURL(base, c.SessionID, &c.Ordinal)}
-			if diff {
-				item.Diff = server.EditDiff(c.ToolName, c.InputJSON, c.FilePath, secrets.Redact)
-			}
+			item.Diff = server.EditDiff(c.ToolName, c.InputJSON, c.FilePath, secrets.Redact)
 			out.Calls = append(out.Calls, item)
 		}
 		w := cmd.OutOrStdout()
@@ -107,7 +104,7 @@ func newFileCommand() *cobra.Command {
 			return json.MarshalEncode(jsontext.NewEncoder(w), out)
 		}
 		if len(out.Calls) > 0 {
-			fmt.Fprint(w, "TIME\tMACHINE\tSESSION\tORDINAL\tTOOL\tCATEGORY")
+			fmt.Fprint(w, "TIME\tMACHINE\tSESSION\tORDINAL\tTOOL\tCATEGORY\tRECORDED PATH")
 			if base != "" {
 				fmt.Fprint(w, "\tURL")
 			}
@@ -115,21 +112,17 @@ func newFileCommand() *cobra.Command {
 		}
 		for _, c := range out.Calls {
 			fmt.Fprintf(w, "%s\t%s\t%s\t#%d\t%s\t%s", sanitizeTerminal(c.Timestamp), sanitizeTerminal(c.Machine), sanitizeTerminal(c.SessionID), c.Ordinal, sanitizeTerminal(c.ToolName), sanitizeTerminal(c.Category))
+			fmt.Fprintf(w, "\t%s", sanitizeTerminal(c.FilePath))
 			if base != "" {
 				fmt.Fprintf(w, "\t%s", sanitizeTerminal(c.WebURL))
 			}
-			if c.FilePath != resolvedPath {
-				fmt.Fprintf(w, "\t%s", sanitizeTerminal(c.FilePath))
-			}
 			fmt.Fprintln(w)
-			if diff {
-				text := c.Diff
-				if text == "" {
-					text = "(no diff archived)"
-				}
-				for _, line := range strings.Split(text, "\n") {
-					fmt.Fprintf(w, "  %s\n", sanitizeTerminal(line))
-				}
+			text := c.Diff
+			if text == "" {
+				text = "(no diff archived)"
+			}
+			for _, line := range strings.Split(text, "\n") {
+				fmt.Fprintf(w, "  %s\n", sanitizeTerminal(line))
 			}
 		}
 		if result.EditCount == 0 {
@@ -138,9 +131,9 @@ func newFileCommand() *cobra.Command {
 				suffix = " since " + sanitizeTerminal(since)
 			}
 			if result.Total == 0 {
-				fmt.Fprintf(w, "No recorded edit for %s%s. The archive has no calls on it.\n", sanitizeTerminal(resolvedPath), suffix)
+				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has no calls on it.\n", sanitizeTerminal(resolvedPath), suffix)
 			} else {
-				fmt.Fprintf(w, "No recorded edit for %s%s. The archive has %d other calls on it.\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
+				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has %d other calls on it.\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
 			}
 		}
 		total := result.Total
@@ -158,7 +151,6 @@ func newFileCommand() *cobra.Command {
 	cmd.Flags().StringVar(&since, "since", "", "Include calls at or after this time")
 	cmd.Flags().IntVar(&p.Limit, "limit", 20, "Maximum calls (1 to 200)")
 	cmd.Flags().IntVar(&p.Offset, "offset", 0, "Calls to skip")
-	cmd.Flags().BoolVar(&diff, "diff", false, "Show redacted archived diffs")
 	root.AddCommand(cmd)
 	return root
 }

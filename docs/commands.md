@@ -595,7 +595,7 @@ Git checkout or access to the file:
 agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
 ```
 
-Use `--diff` to include redacted archived diffs. Use `--limit` and `--offset`
+Results include redacted archived diffs. Relative paths resolve against the current working directory; recorded relative paths resolve against their session working directory. Use `--limit` and `--offset`
 to page through calls. The command reads the local archive, even when the
 server is stopped. Calls are recorded attempts; they do not confirm an edit
 succeeded. Shell commands that mention a path without recording a file path

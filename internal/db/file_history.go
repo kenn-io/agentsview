@@ -32,17 +32,18 @@ type FileHistoryResult struct {
 	HasMore          bool
 }
 
-func windowsAbsolute(s string) bool {
+// IsWindowsAbsolutePath reports whether s is an absolute Windows path.
+func IsWindowsAbsolutePath(s string) bool {
 	return len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\') || strings.HasPrefix(s, `\\`)
 }
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
 func ResolveRecordedPath(recorded, cwd string) string {
-	win := windowsAbsolute(recorded) || (!strings.HasPrefix(recorded, "/") && windowsAbsolute(cwd))
+	win := IsWindowsAbsolutePath(recorded) || (!strings.HasPrefix(recorded, "/") && IsWindowsAbsolutePath(cwd))
 	if win {
 		recorded = strings.ReplaceAll(recorded, `\`, "/")
 		cwd = strings.ReplaceAll(cwd, `\`, "/")
-		if !windowsAbsolute(recorded) && !strings.HasPrefix(recorded, "//") && !strings.HasPrefix(recorded, "/") {
+		if !IsWindowsAbsolutePath(recorded) && !strings.HasPrefix(recorded, "//") && !strings.HasPrefix(recorded, "/") {
 			recorded = cwd + "/" + recorded
 		}
 		if strings.HasPrefix(recorded, "//") {
@@ -82,6 +83,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 	}
 	defer tx.Rollback()
 	name := path.Base(strings.ReplaceAll(p.Path, `\`, "/"))
+	target := ResolveRecordedPath(p.Path, "")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.project FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' ` + filePathSearchClause(name, b)
 	rows, err := tx.QueryContext(ctx, query, b.Args()...)
@@ -99,9 +101,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 			return result, err
 		}
 		resolved := ResolveRecordedPath(c.FilePath, cwd)
-		target := ResolveRecordedPath(p.Path, "")
-		windowsRow := windowsAbsolute(c.FilePath) || (!strings.HasPrefix(c.FilePath, "/") && windowsAbsolute(cwd))
-		if resolved != target && !(windowsAbsolute(p.Path) && windowsRow && strings.EqualFold(resolved, target)) {
+		if resolved != target {
 			continue
 		}
 		c.ToolUseID = toolID.String

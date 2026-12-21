@@ -566,9 +566,6 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 		return capLines(text, 200)
 	}
 	if toolName == "Edit" || stringValue(params["command"]) == "strReplace" {
-		if diff := stringValue(params["diff"]); diff != "" {
-			return finish(diff)
-		}
 		if patch != "" {
 			return finish(patch)
 		}
