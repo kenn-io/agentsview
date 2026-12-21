@@ -70,8 +70,8 @@ var maskOnlyRules = []rule{
 	{
 		// bearer-token: an opaque token after "Bearer". A token with a vendor
 		// prefix or a JWT's shape has a rule of its own; this takes the ones
-		// with no shape to anchor on. The value needs a letter and a
-		// body passing the high-entropy assignment gate. An
+		// with no shape to anchor on. The value needs a letter and either a
+		// digit or both letter cases, and must pass the high-entropy gate. An
 		// ASCII case-insensitive prefilter keeps mixed-case headers matching.
 		name:       "bearer-token",
 		confidence: ConfidenceCandidate,
@@ -268,13 +268,15 @@ func openPrivateKeyBody(s string) bool {
 	return n >= minBody
 }
 
-// opaqueTokenValue gates the bearer-token rule: the value has a letter
-// and passes the high-entropy assignment gate. Trailing
-// "=" padding is trimmed first, as highEntropyValue does.
+// opaqueTokenValue requires a letter and either a digit or both letter cases,
+// and applies the high-entropy gate after trimming trailing "=" padding.
 func opaqueTokenValue(s string) bool {
 	body := strings.TrimRight(s, "=")
-	hasLetter := strings.IndexFunc(body, func(r rune) bool {
-		return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
-	}) >= 0
-	return hasLetter && highEntropyValue(body)
+	var hasDigit, hasUpper, hasLower bool
+	for i := 0; i < len(body); i++ {
+		hasDigit = hasDigit || body[i] >= '0' && body[i] <= '9'
+		hasUpper = hasUpper || body[i] >= 'A' && body[i] <= 'Z'
+		hasLower = hasLower || body[i] >= 'a' && body[i] <= 'z'
+	}
+	return (hasDigit && (hasUpper || hasLower) || hasUpper && hasLower) && highEntropyValue(body)
 }

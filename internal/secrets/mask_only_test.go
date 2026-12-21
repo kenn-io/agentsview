@@ -221,7 +221,6 @@ func TestRedactMasksOpaqueBearerToken(t *testing.T) {
 		"Authorization: bEaReR " + token,
 		"Authorization: Bearer 0123456789abcdefghijklmnopqrstuv",
 		"Authorization: Bearer aBcDeFgHiJkLmNoPqRsTuVwX",
-		"Authorization: Bearer YOUR_ACCESS_TOKEN_GOES_HERE",
 		"Authorization: Bearer 8q7xabcdef2m9v5k3p4r6w1z0",
 		`curl -H "authorization: bearer ` + fakeSecret(7, 6, testAlnum) + "+x/" + tail + `=="`,
 	} {
@@ -233,6 +232,7 @@ func TestRedactMasksOpaqueBearerToken(t *testing.T) {
 	for _, text := range []string{
 		"Bearer authentication is required for this endpoint",
 		"Authorization: Bearer <token>",
+		"Authorization: Bearer YOUR_ACCESS_TOKEN_GOES_HERE",
 		"Authorization: Bearer token0000000000000000000000",
 	} {
 		assert.Equal(t, text, Redact(text))
