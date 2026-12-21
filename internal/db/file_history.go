@@ -34,7 +34,7 @@ type FileHistoryResult struct {
 
 // IsWindowsAbsolutePath reports whether s is an absolute Windows path.
 func IsWindowsAbsolutePath(s string) bool {
-	return len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\') || strings.HasPrefix(s, `\\`)
+	return len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\') || strings.HasPrefix(s, `\\`) || strings.HasPrefix(s, `//`)
 }
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
@@ -85,7 +85,11 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 	name := path.Base(strings.ReplaceAll(p.Path, `\`, "/"))
 	target := ResolveRecordedPath(p.Path, "")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.project FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' ` + filePathSearchClause(name, b)
+	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.project FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' `
+	// SQLite LIKE folds only ASCII; Windows path normalization also folds Unicode.
+	if !IsWindowsAbsolutePath(p.Path) {
+		query += filePathSearchClause(name, b)
+	}
 	rows, err := tx.QueryContext(ctx, query, b.Args()...)
 	if err != nil {
 		return result, fmt.Errorf("querying file history: %w", err)

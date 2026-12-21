@@ -47,3 +47,20 @@ func TestFileHistory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 26, c.Total)
 }
+
+func TestFileHistoryWindowsPaths(t *testing.T) {
+	d := testDB(t)
+	seedEdit(t, d, "project", "network", 1, 0, `\\server\share\config.toml`, "2024-01-01T10:00:00Z")
+	seedEdit(t, d, "project", "unicode", 1, 0, `C:\work\K.txt`, "2024-01-01T10:00:00Z")
+	for _, tc := range []struct{ path, session string }{
+		{"//server/share/config.toml", "network"},
+		{`C:\work\k.txt`, "unicode"},
+	} {
+		t.Run(tc.session, func(t *testing.T) {
+			result, err := d.FileHistory(t.Context(), FileHistoryParams{Path: tc.path, Limit: 20})
+			require.NoError(t, err)
+			require.Len(t, result.Calls, 1)
+			assert.Equal(t, tc.session, result.Calls[0].SessionID)
+		})
+	}
+}
