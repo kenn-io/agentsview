@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -454,32 +456,46 @@ func TestDiscoveryGuardDropsLateResultFromOlderContainerSnapshot(t *testing.T) {
 }
 
 func TestDiscoveryStartsProvidersTogether(t *testing.T) {
-	old := providerDiscoveryStallTimeout
-	providerDiscoveryStallTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { providerDiscoveryStallTimeout = old })
-	var g discoveryGuard
-	t.Cleanup(g.close)
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	started := make(chan parser.AgentType, 3)
-	done := make(chan []discoveryResult, 1)
-	reqs := make([]discoveryRequest, 0, 3)
-	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex, parser.AgentKiro} {
-		reqs = append(reqs, discoveryRequest{agent: agent, roots: []string{string(agent)}, plan: discoveryPlan{list: func(_ context.Context, _ *discoveryResult) {
-			started <- agent
-			if agent != parser.AgentKiro {
-				<-release
-			}
-		}}})
-	}
-	go func() { results, _ := g.discoverAll(t.Context(), reqs); done <- results }()
-	for range reqs {
-		<-started
-	}
-	results := <-done
-	require.ErrorContains(t, results[0].err, "blocked")
-	require.ErrorContains(t, results[1].err, "blocked")
-	require.NoError(t, results[2].err)
+	synctest.Test(t, func(t *testing.T) {
+		var g discoveryGuard
+		var wg sync.WaitGroup
+		release := make(chan struct{})
+		started := make(chan parser.AgentType, 3)
+		done := make(chan []discoveryResult, 1)
+		finished := make(chan struct{})
+		defer func() {
+			close(release)
+			<-finished
+			synctest.Wait()
+			wg.Wait()
+			g.close()
+		}()
+		reqs := make([]discoveryRequest, 0, 3)
+		for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex, parser.AgentKiro} {
+			reqs = append(reqs, discoveryRequest{agent: agent, roots: []string{string(agent)}, plan: discoveryPlan{list: func(_ context.Context, _ *discoveryResult) {
+				wg.Add(1)
+				defer wg.Done()
+				started <- agent
+				if agent != parser.AgentKiro {
+					<-release
+				}
+			}}})
+		}
+		start := time.Now()
+		go func() {
+			defer close(finished)
+			results, _ := g.discoverAll(t.Context(), reqs)
+			done <- results
+		}()
+		synctest.Wait()
+		require.Len(t, started, len(reqs))
+		results := <-done
+		require.Equal(t, providerDiscoveryStallTimeout, time.Since(start))
+		require.Len(t, results, len(reqs))
+		require.ErrorContains(t, results[0].err, "blocked")
+		require.ErrorContains(t, results[1].err, "blocked")
+		require.NoError(t, results[2].err)
+	})
 }
 
 type growingDiscoveryFactory struct {
