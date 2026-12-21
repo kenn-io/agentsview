@@ -582,13 +582,9 @@ func substringIndexDropped(err error) bool {
 // searchWithSubstringCandidates chooses index filters for literals and runs
 // search with them in the same snapshot. A missing index is retried as a scan.
 func searchWithSubstringCandidates[T any](
-	ctx context.Context, db *DB, f ContentSearchFilter, literals []string,
+	ctx context.Context, db *DB, f ContentSearchFilter, groups [][]string,
 	search func(*sql.Tx, substringCandidateFilters) (T, error),
 ) (T, error) {
-	return searchWithSubstringCandidateGroups(ctx, db, f, [][]string{literals}, search)
-}
-
-func searchWithSubstringCandidateGroups[T any](ctx context.Context, db *DB, f ContentSearchFilter, groups [][]string, search func(*sql.Tx, substringCandidateFilters) (T, error)) (T, error) {
 	attempt := func() (T, error) {
 		snapshot, err := db.BeginMessageSnapshot(ctx)
 		if err != nil {

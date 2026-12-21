@@ -657,7 +657,7 @@ func TestSubstringSearchScansWhenImportDropsIndexMidSearch(t *testing.T) {
 	}
 
 	var usedIndex []bool
-	page, err := searchWithSubstringCandidates(ctx, d, f, []string{f.Pattern},
+	page, err := searchWithSubstringCandidates(ctx, d, f, [][]string{{f.Pattern}},
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 			usedIndex = append(usedIndex, candidates.message.sql != "")
 			if len(usedIndex) == 1 {
@@ -708,7 +708,7 @@ func TestRegexSearchScansWhenImportDropsIndexBeforeFirstRow(t *testing.T) {
 			literals := regexBodyLiterals(re, requiredLiterals(f.Pattern))
 
 			var usedIndex []bool
-			matches, err := searchWithSubstringCandidates(ctx, d, f, regexLiteralTexts(literals),
+			matches, err := searchWithSubstringCandidates(ctx, d, f, [][]string{regexLiteralTexts(literals)},
 				func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 					usedIndex = append(usedIndex, candidates.message.sql != "")
 					if len(usedIndex) == 1 {
@@ -1766,7 +1766,7 @@ func TestSubstringCandidatesLookUpOnce(t *testing.T) {
 	require.NoError(t, conn.Close())
 	defer sqlite.RegisterAuthorizer(nil)
 	f := ContentSearchFilter{Pattern: "review agent", Sources: []string{"tool_input", "tool_result"}, Limit: 50}
-	matches, err := searchWithSubstringCandidates(ctx, d, f, []string{f.Pattern}, func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
+	matches, err := searchWithSubstringCandidates(ctx, d, f, [][]string{{f.Pattern}}, func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 		rows, _, err := exactContentRows(ctx, tx, f, candidates, 2)
 		return rows, err
 	})
@@ -1783,7 +1783,7 @@ func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {
 	countMessagesForSubstringIndex(t, d, "tools")
 	seedToolSubstringRows(t, d, "review agent", "other", "other")
 	f := ContentSearchFilter{Pattern: "review agent", Sources: []string{"messages", "tool_input"}, Limit: 50}
-	got, err := searchWithSubstringCandidates(ctx, d, f, []string{f.Pattern}, func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
+	got, err := searchWithSubstringCandidates(ctx, d, f, [][]string{{f.Pattern}}, func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 		_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json) SELECT id,session_id,'Read','Read','review agent' FROM messages WHERE session_id='tools'`)
 		require.NoError(t, err)
 		_, err = d.getWriter().ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content) VALUES('tools',1,'assistant','review agent')`)

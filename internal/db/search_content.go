@@ -552,7 +552,7 @@ func (db *DB) searchContentWordsOrSubstring(ctx context.Context, f ContentSearch
 }
 
 func (db *DB) searchContentLiteral(ctx context.Context, f ContentSearchFilter) (ContentSearchPage, error) {
-	matches, err := searchWithSubstringCandidates(ctx, db, f, []string{f.Pattern},
+	matches, err := searchWithSubstringCandidates(ctx, db, f, [][]string{{f.Pattern}},
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 			matches, _, err := exactContentRows(ctx, tx, f, candidates, 0)
 			return matches, err
@@ -1124,14 +1124,12 @@ func (db *DB) searchContentRegex(
 	}
 
 	groups := requiredLiteralGroups(f.Pattern)
-	for i := range groups {
-		groups[i] = regexBodyLiterals(re, groups[i])
-	}
 	texts := make([][]string, len(groups))
 	for i := range groups {
+		groups[i] = regexBodyLiterals(re, groups[i])
 		texts[i] = regexLiteralTexts(groups[i])
 	}
-	out, err := searchWithSubstringCandidateGroups(ctx, db, f, texts,
+	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 			return db.regexSearchRowGroups(ctx, tx, f, re, groups, candidates)
 		})
@@ -1248,9 +1246,6 @@ func regexCandidateRowGroups(ctx context.Context, q messageRowsQuerier, f Conten
 		}
 	}
 	prefilterClause := func(col string) string {
-		if len(groups) == 0 {
-			return col + " IS NOT NULL"
-		}
 		for _, group := range groups {
 			if len(group) == 0 {
 				return col + " IS NOT NULL"
@@ -1575,6 +1570,7 @@ type RegexText struct {
 // requiredLiterals returns safe fixed runs in pattern order. SQLite lower folds
 // ASCII only, while Go also folds K and S to non-ASCII.
 func requiredLiterals(pattern string) []RegexText {
+	// regexp.Compile has already validated the pattern.
 	re, _ := syntax.Parse(pattern, syntax.Perl)
 	var literals []RegexText
 	var visit func(*syntax.Regexp)
@@ -1592,6 +1588,7 @@ func requiredLiterals(pattern string) []RegexText {
 			for _, sub := range re.Sub {
 				visit(sub)
 			}
+		default:
 		}
 	}
 	visit(re)
