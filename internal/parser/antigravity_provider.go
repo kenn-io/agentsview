@@ -341,7 +341,7 @@ func (s antigravitySourceSet) DiscoverEach(ctx context.Context, yield func(Sourc
 // conversation that has no database of its own. It owns the on-disk discovery
 // the package-level DiscoverAntigravitySessions free function used to provide.
 func (s antigravitySourceSet) discoverSessionPaths(root string) ([]string, error) {
-	paths := antigravityBrainTranscriptSources(root)
+	paths, brainErr := antigravityBrainTranscriptSources(root)
 	dir := filepath.Join(root, "conversations")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -349,7 +349,7 @@ func (s antigravitySourceSet) discoverSessionPaths(root string) ([]string, error
 		if errors.Is(err, os.ErrNotExist) {
 			err = nil
 		}
-		return paths, err
+		return paths, errors.Join(brainErr, err)
 	}
 	for _, e := range entries {
 		if e.IsDir() {
@@ -366,7 +366,7 @@ func (s antigravitySourceSet) discoverSessionPaths(root string) ([]string, error
 		paths = append(paths, filepath.Join(dir, name))
 	}
 	slices.Sort(paths)
-	return paths, nil
+	return paths, brainErr
 }
 
 // findSourceFile locates the database or standalone brain transcript for a

@@ -87,10 +87,11 @@ func TestAntigravityNestedHomesPartialDiscovery(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("requires non-root Unix permissions")
 	}
-	for _, dir := range []string{"blocked", "blocked/conversations"} {
+	for _, dir := range []string{"blocked", "blocked/conversations", "blocked/brain"} {
 		t.Run(dir, func(t *testing.T) {
 			root := t.TempDir()
 			mustMkdir(t, filepath.Join(root, "blocked", "conversations"))
+			mustMkdir(t, filepath.Join(root, "blocked", "brain"))
 			writeAntigravityIDEProviderFixture(t, filepath.Join(root, "healthy"), "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
 			blocked := filepath.Join(root, dir)
 			require.NoError(t, os.Chmod(blocked, 0))
