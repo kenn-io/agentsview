@@ -490,7 +490,7 @@ func markdownToolFallback(tc *db.ToolCall) string {
 		return ""
 	}
 	if toolName == "Edit" || toolName == "Write" || stringValue(params["command"]) == "strReplace" {
-		if diff := EditDiff(tc.ToolName, tc.InputJSON, "", nil); diff != "" {
+		if diff := EditDiff(toolName, tc.InputJSON, "", nil); diff != "" {
 			return diff
 		}
 	}
@@ -528,10 +528,9 @@ func markdownToolFallback(tc *db.ToolCall) string {
 
 // EditDiff renders an archived edit or write. Redaction precedes truncation.
 func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) string {
-	toolName = parser.NormalizeToolCategory(normalizeMarkdownToolName(toolName))
 	var params map[string]any
 	err := json.Unmarshal([]byte(inputJSON), &params)
-	if err == nil && (normalizeMarkdownToolName(toolName) == "Edit" || stringValue(params["command"]) == "strReplace") {
+	if err == nil && (toolName == "Edit" || stringValue(params["command"]) == "strReplace") {
 		if diff := stringValue(params["diff"]); diff != "" {
 			if redact != nil {
 				diff = redact(diff)
@@ -544,7 +543,7 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 		if strings.Contains(inputJSON, "*** Begin Patch") {
 			patch = inputJSON
 		}
-	} else if normalizeMarkdownToolName(toolName) != "Write" {
+	} else if toolName != "Write" {
 		patch = firstString(params, "patch", "patch_text", "patchText")
 	}
 	if strings.Contains(patch, "*** Begin Patch") {
@@ -559,7 +558,6 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 	if err != nil {
 		return ""
 	}
-	toolName = normalizeMarkdownToolName(toolName)
 	finish := func(text string) string {
 		if redact != nil {
 			text = redact(text)

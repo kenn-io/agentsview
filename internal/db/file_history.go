@@ -3,12 +3,13 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"path"
 	"sort"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 type FileHistoryParams struct {
@@ -20,13 +21,12 @@ type FileHistoryParams struct {
 type FileHistoryCall struct {
 	FileToolCall
 	Machine   string `json:"machine"`
-	Project   string `json:"project"`
 	FilePath  string `json:"file_path"`
 	Outcome   string `json:"outcome"`
 	InputJSON string `json:"-"`
 	id        int64
 	instant   time.Time
-	valid     bool
+	agent     string
 }
 type FileHistoryResult struct {
 	Calls            []FileHistoryCall
@@ -36,26 +36,17 @@ type FileHistoryResult struct {
 
 // IsWindowsAbsolutePath reports whether s is an absolute Windows path.
 func IsWindowsAbsolutePath(s string) bool {
-	return len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\') || strings.HasPrefix(s, `\\`) || strings.HasPrefix(s, `//`)
+	return len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
 }
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
 func ResolveRecordedPath(recorded, cwd string) string {
-	win := (IsWindowsAbsolutePath(recorded) && (!strings.HasPrefix(recorded, "//") || !strings.HasPrefix(cwd, "/") || strings.HasPrefix(cwd, "//"))) || (!strings.HasPrefix(recorded, "/") && IsWindowsAbsolutePath(cwd))
+	win := IsWindowsAbsolutePath(recorded) || (!strings.HasPrefix(recorded, "/") && IsWindowsAbsolutePath(cwd))
 	if win {
 		recorded = strings.ReplaceAll(recorded, `\`, "/")
 		cwd = strings.ReplaceAll(cwd, `\`, "/")
-		if !IsWindowsAbsolutePath(recorded) && !strings.HasPrefix(recorded, "//") && !strings.HasPrefix(recorded, "/") {
+		if !IsWindowsAbsolutePath(recorded) && !strings.HasPrefix(recorded, "/") {
 			recorded = cwd + "/" + recorded
-		}
-		if unc, ok := strings.CutPrefix(recorded, "//"); ok {
-			parts := strings.Split(unc, "/")
-			if len(parts) >= 2 {
-				root := "//" + parts[0] + "/" + parts[1]
-				rest := path.Clean("/" + strings.Join(parts[2:], "/"))
-				return strings.ToLower(root + strings.TrimSuffix(rest, "/"))
-			}
-			return strings.ToLower("//" + path.Clean(unc))
 		}
 		if len(recorded) >= 3 && recorded[1] == ':' && recorded[2] == '/' {
 			return strings.ToLower(recorded[:2] + path.Clean("/"+recorded[3:]))
@@ -71,9 +62,6 @@ func ResolveRecordedPath(recorded, cwd string) string {
 // FileHistory returns calls on one lexical path from a consistent archive snapshot.
 func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistoryResult, error) {
 	result := FileHistoryResult{Calls: []FileHistoryCall{}}
-	if p.Limit < 1 || p.Limit > 200 || p.Offset < 0 || p.Path == "" {
-		return result, errors.New("invalid file history parameters")
-	}
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
 		return result, err
@@ -87,11 +75,8 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 	name := path.Base(strings.ReplaceAll(p.Path, `\`, "/"))
 	target := ResolveRecordedPath(p.Path, "")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.project, COALESCE(tc.observed_outcome, 'unknown') FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' `
-	// SQLite LIKE folds only ASCII; Windows path normalization also folds Unicode.
-	if !IsWindowsAbsolutePath(p.Path) {
-		query += filePathSearchClause(name, b)
-	}
+	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.agent, COALESCE(tc.observed_outcome, 'unknown') FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' `
+	query += filePathSearchClause(name, b)
 	rows, err := tx.QueryContext(ctx, query, b.Args()...)
 	if err != nil {
 		return result, fmt.Errorf("querying file history: %w", err)
@@ -103,7 +88,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		var toolID, stamp sql.NullString
 		var index sql.NullInt64
 		var cwd string
-		if err = rows.Scan(&c.id, &toolID, &c.SessionID, &c.Ordinal, &index, &c.ToolName, &c.Category, &c.FilePath, &stamp, &cwd, &c.Machine, &c.Project, &c.Outcome); err != nil {
+		if err = rows.Scan(&c.id, &toolID, &c.SessionID, &c.Ordinal, &index, &c.ToolName, &c.Category, &c.FilePath, &stamp, &cwd, &c.Machine, &c.agent, &c.Outcome); err != nil {
 			return result, err
 		}
 		resolved := ResolveRecordedPath(c.FilePath, cwd)
@@ -113,38 +98,38 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		c.ToolUseID = toolID.String
 		c.CallIndex = int(index.Int64)
 		c.Timestamp = stamp.String
-		c.instant, err = parseTimestamp(c.Timestamp)
-		c.valid = err == nil
-		if !p.Since.IsZero() && (!c.valid || c.instant.Before(p.Since)) {
+		c.instant, _ = parseTimestamp(c.Timestamp)
+		if !p.Since.IsZero() && c.instant.Before(p.Since) {
 			continue
 		}
 		all = append(all, c)
-		result.Total++
-		if (c.Category == "Edit" || c.Category == "Write") && c.Outcome != "errored" {
-			result.EditCount++
-		}
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return result, err
 	}
+	for i := range all {
+		c := &all[i]
+		if c.agent == "codex" && c.ToolName == "apply_patch" {
+			var source, status, content string
+			err = tx.QueryRowContext(ctx, `SELECT source, status, content FROM tool_result_events WHERE session_id=? AND tool_call_message_ordinal=? AND call_index=? ORDER BY event_index DESC, id DESC LIMIT 1`, c.SessionID, c.Ordinal, c.CallIndex).Scan(&source, &status, &content)
+			if err != nil && err != sql.ErrNoRows {
+				return result, err
+			}
+			if err == nil && source == "custom_tool_call_output" && status == "completed" && friction.CodexPatchFailed(content) {
+				c.Outcome = "errored"
+			}
+		}
+		result.Total++
+		if (c.Category == "Edit" || c.Category == "Write") && c.Outcome != "errored" {
+			result.EditCount++
+		}
+	}
 	sort.Slice(all, func(i, j int) bool {
 		a, b := all[i], all[j]
-		if a.valid != b.valid {
-			return a.valid
-		}
-		if a.valid && !a.instant.Equal(b.instant) {
+		if !a.instant.Equal(b.instant) {
 			return a.instant.After(b.instant)
-		}
-		if a.SessionID != b.SessionID {
-			return a.SessionID > b.SessionID
-		}
-		if a.Ordinal != b.Ordinal {
-			return a.Ordinal > b.Ordinal
-		}
-		if a.CallIndex != b.CallIndex {
-			return a.CallIndex > b.CallIndex
 		}
 		return a.id > b.id
 	})
@@ -155,7 +140,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		}
 	}
 	if p.Offset < len(filtered) {
-		end := min(p.Offset+p.Limit, len(filtered))
+		end := p.Offset + min(p.Limit, len(filtered)-p.Offset)
 		result.HasMore = end < len(filtered)
 		result.Calls = filtered[p.Offset:end]
 	}

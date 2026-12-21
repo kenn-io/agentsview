@@ -21,8 +21,4 @@ func TestEditDiffFileHistory(t *testing.T) {
 	rendered := EditDiff("Edit", string(input), "a", secrets.Redact)
 	assert.NotContains(t, rendered, secret)
 	assert.Contains(t, rendered, "AKIA…PLJM")
-	for _, tool := range []string{"edit_file", "replace"} {
-		assert.Contains(t, EditDiff(tool, `{"old_string":"before","new_string":"after"}`, "a", nil), "+after")
-	}
-	assert.Contains(t, EditDiff("write_file", `{"content":"written"}`, "a", nil), "+written")
 }

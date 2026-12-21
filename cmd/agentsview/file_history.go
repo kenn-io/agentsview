@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -37,22 +37,13 @@ func newFileCommand() *cobra.Command {
 	var p db.FileHistoryParams
 	var since string
 	cmd := &cobra.Command{Use: "history <path>", Short: "List recorded calls on one file", Long: "List recorded calls on one file. Relative paths are resolved against the current working directory; recorded paths are resolved against their session working directory.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		if p.Limit < 1 || p.Limit > 200 || p.Offset < 0 {
-			return cliUsageError(errors.New("--limit must be between 1 and 200 and --offset must be nonnegative"), "")
+		if p.Limit < 1 || p.Offset < 0 {
+			return cliUsageError(errors.New("--limit must be positive and --offset must be nonnegative"), "")
 		}
-		raw := args[0]
-		if raw == "" {
-			return cliUsageError(errors.New("path must not be empty"), "")
+		raw, err := pathutil.ExpandHome(args[0])
+		if err != nil {
+			return err
 		}
-		if strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			raw = filepath.Join(home, raw[2:])
-		}
-
-		var err error
 		if !db.IsWindowsAbsolutePath(raw) {
 			raw, err = filepath.Abs(raw)
 			if err != nil {
@@ -61,9 +52,6 @@ func newFileCommand() *cobra.Command {
 		}
 		p.Path = raw
 		resolvedPath := db.ResolveRecordedPath(raw, "")
-		if resolvedPath == "." || resolvedPath == "/" || strings.HasSuffix(resolvedPath, ":/") {
-			return cliUsageError(errors.New("path must name a file"), "")
-		}
 		if since != "" {
 			p.Since, err = db.ParseWindowPoint(since, time.Now())
 			if err != nil {
@@ -95,7 +83,7 @@ func newFileCommand() *cobra.Command {
 		out := fileHistoryOutput{Path: resolvedPath, Total: total, EditCount: result.EditCount, HasMore: result.HasMore, Calls: []fileHistoryOutputCall{}}
 		for _, c := range result.Calls {
 			item := fileHistoryOutputCall{FileHistoryCall: c, WebURL: friction.SessionURL(base, c.SessionID, &c.Ordinal)}
-			item.Diff = server.EditDiff(c.ToolName, c.InputJSON, c.FilePath, secrets.Redact)
+			item.Diff = server.EditDiff(c.Category, c.InputJSON, c.FilePath, secrets.Redact)
 			out.Calls = append(out.Calls, item)
 		}
 		w := cmd.OutOrStdout()
@@ -103,7 +91,7 @@ func newFileCommand() *cobra.Command {
 			return json.MarshalEncode(jsontext.NewEncoder(w), out)
 		}
 		if len(out.Calls) > 0 {
-			fmt.Fprint(w, "TIME\tMACHINE\tSESSION\tORDINAL\tTOOL\tCATEGORY\tOUTCOME\tRECORDED PATH")
+			fmt.Fprint(w, "TIME\tMACHINE\tSESSION\tORDINAL\tTOOL\tCATEGORY\tOUTCOME")
 			if base != "" {
 				fmt.Fprint(w, "\tURL")
 			}
@@ -111,7 +99,6 @@ func newFileCommand() *cobra.Command {
 		}
 		for _, c := range out.Calls {
 			fmt.Fprintf(w, "%s\t%s\t%s\t#%d\t%s\t%s\t%s", sanitizeTerminal(c.Timestamp), sanitizeTerminal(c.Machine), sanitizeTerminal(c.SessionID), c.Ordinal, sanitizeTerminal(c.ToolName), sanitizeTerminal(c.Category), sanitizeTerminal(c.Outcome))
-			fmt.Fprintf(w, "\t%s", sanitizeTerminal(c.FilePath))
 			if base != "" {
 				fmt.Fprintf(w, "\t%s", sanitizeTerminal(c.WebURL))
 			}
@@ -129,14 +116,7 @@ func newFileCommand() *cobra.Command {
 			if since != "" {
 				suffix = " since " + sanitizeTerminal(since)
 			}
-			switch result.Total {
-			case 0:
-				fmt.Fprintf(w, "No successful edit or write call for %s%s. The archive has no calls on it.\n", sanitizeTerminal(resolvedPath), suffix)
-			case 1:
-				fmt.Fprintf(w, "No successful edit or write call for %s%s. The archive has 1 other call on it, such as a read or a failed edit.\n", sanitizeTerminal(resolvedPath), suffix)
-			default:
-				fmt.Fprintf(w, "No successful edit or write call for %s%s. The archive has %d other calls on it, such as reads or failed edits.\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
-			}
+			fmt.Fprintf(w, "No successful edit or write call for %s%s. The archive has %d other calls (reads or failed edits).\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
 		}
 		fmt.Fprintf(w, "Showing %d of %d", len(out.Calls), total)
 		if result.HasMore {
@@ -147,7 +127,7 @@ func newFileCommand() *cobra.Command {
 	}}
 	cmd.Flags().BoolVar(&p.WritesOnly, "writes-only", false, "Show only edit and write calls that did not fail")
 	cmd.Flags().StringVar(&since, "since", "", "Include calls at or after this time")
-	cmd.Flags().IntVar(&p.Limit, "limit", 20, "Maximum calls (1 to 200)")
+	cmd.Flags().IntVar(&p.Limit, "limit", 20, "Maximum calls")
 	cmd.Flags().IntVar(&p.Offset, "offset", 0, "Calls to skip")
 	root.AddCommand(cmd)
 	return root

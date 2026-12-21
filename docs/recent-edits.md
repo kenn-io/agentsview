@@ -52,8 +52,6 @@ when you select **Reload list**. It does not reload automatically as new
 sessions sync, so the list stays stable while you read it. Select **Reload
 list** to pull in the latest edits.
 
-For an exact path across projects, use [`agentsview file history`](commands.md#agentsview-file-history).
-
 ## API
 
 The page uses `GET /api/v1/recent-edits` with `limit`, `offset`, `project`, and

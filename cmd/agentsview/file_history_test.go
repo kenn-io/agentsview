@@ -40,11 +40,11 @@ func TestFileHistoryCommand(t *testing.T) {
 	assert.Equal(t, "codex:read", result.Calls[0].SessionID)
 	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--writes-only")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Edit\tunknown\tcfg.toml")
+	assert.Contains(t, out, "Edit\tunknown")
 	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/read-only", "--writes-only", "--offset", "10")
 	require.NoError(t, err)
 	assert.Contains(t, out, "No successful edit or write call for c:/w/read-only")
-	assert.Contains(t, out, "1 other call on it")
+	assert.Contains(t, out, "1 other calls (reads or failed edits)")
 	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/patch", "--json")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "private hunk")
@@ -52,4 +52,16 @@ func TestFileHistoryCommand(t *testing.T) {
 	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--since", "2024-01-02T00:00:00Z", "--json")
 	require.NoError(t, err)
 	assert.Equal(t, 1, decodeCLIJSON[fileHistoryOutput](t, out).Total)
+	for _, tc := range []struct{ tool, category, input, diff string }{
+		{"edit_file", "Edit", `{"old_string":"before","new_string":"after"}`, "+after"},
+		{"replace", "Edit", `{"old_string":"before","new_string":"after"}`, "+after"},
+		{"write_file", "Write", `{"content":"written"}`, "+written"},
+	} {
+		id := "codex:" + tc.tool
+		require.NoError(t, archive.UpsertSession(t.Context(), db.Session{ID: id, Project: "project", Machine: "m2", Agent: "codex", Cwd: "C:/w"}))
+		require.NoError(t, archive.InsertMessages(t.Context(), []db.Message{{SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: "2024-01-03T00:00:00Z", HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: id, ToolName: tc.tool, Category: tc.category, FilePath: "C:/w/" + tc.tool, InputJSON: tc.input}}}}))
+		out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/"+tc.tool, "--json")
+		require.NoError(t, err)
+		assert.Contains(t, out, tc.diff)
+	}
 }

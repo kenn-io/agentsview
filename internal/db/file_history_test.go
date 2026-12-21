@@ -18,11 +18,8 @@ func TestResolveRecordedPath(t *testing.T) {
 		{`a\b`, `C:\w`, "c:/w/a/b"},
 		{`C:\w\CFG.toml`, "", "c:/w/cfg.toml"},
 		{`C:\w\..\..\cfg`, "", "c:/cfg"},
-		{`\\host\share\a\..\..\cfg`, "", "//host/share/cfg"},
 		{"cfg.toml", "", "cfg.toml"},
 		{"//Tmp/Foo.txt", "/work", "/Tmp/Foo.txt"},
-		{"//HOST/share/file.txt", "//host/share", "//host/share/file.txt"},
-		{"file.txt", "//HOST/share", "//host/share/file.txt"},
 	} {
 		assert.Equal(t, tc.w, ResolveRecordedPath(tc.p, tc.c), "%s", tc.p)
 	}
@@ -74,10 +71,28 @@ func TestFileHistory(t *testing.T) {
 	require.Len(t, writes.Calls, 1)
 	assert.Equal(t, "old", writes.Calls[0].SessionID)
 	assert.False(t, writes.HasMore)
+}
 
-	seedEdit(t, d, "project", "unicode", 1, 0, `C:\work\K.txt`, "2024-01-01T10:00:00Z")
-	unicode, err := d.FileHistory(t.Context(), FileHistoryParams{Path: `C:\work\k.txt`, Limit: 2})
+func TestFileHistoryCodexPatchFailure(t *testing.T) {
+	d := testDB(t)
+	seedEdit(t, d, "project", "patch", 1, 0, "/w/cfg.toml", "2024-01-01T10:00:00Z")
+	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET agent='codex' WHERE id='patch'`)
 	require.NoError(t, err)
-	require.Len(t, unicode.Calls, 1)
-	assert.Equal(t, "unicode", unicode.Calls[0].SessionID)
+	_, err = d.getWriter().Exec(t.Context(), `UPDATE tool_calls SET tool_name='apply_patch', observed_outcome='content' WHERE session_id='patch'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), `INSERT INTO tool_result_events(session_id, tool_call_message_ordinal, call_index, source, status, content, event_index) VALUES('patch', 1, 0, 'custom_tool_call_output', 'completed', 'Exit code: 1
+Wall time: 0.1 seconds
+Output:
+patch failed', 0)`)
+	require.NoError(t, err)
+	p := FileHistoryParams{Path: "/w/cfg.toml", Limit: 10}
+	result, err := d.FileHistory(t.Context(), p)
+	require.NoError(t, err)
+	require.Len(t, result.Calls, 1)
+	assert.Equal(t, "errored", result.Calls[0].Outcome)
+	assert.Zero(t, result.EditCount)
+	p.WritesOnly = true
+	result, err = d.FileHistory(t.Context(), p)
+	require.NoError(t, err)
+	assert.Empty(t, result.Calls)
 }
