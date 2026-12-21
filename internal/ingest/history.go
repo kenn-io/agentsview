@@ -149,46 +149,13 @@ func ReconcileProviderHistory(
 			// repeated replies when the fallback contains only a later turn.
 			ordinals := make(map[int]int)
 			used := make(map[int]bool)
-			replacedPreviews := make(map[int]bool)
 			for _, current := range candidate.Messages {
-				if current.SourceUUID == "" && current.Timestamp == "" && !isAntigravityPreview(current) {
-					oldCount, newCount := 0, 0
-					for _, m := range prior.Messages {
-						if m.Role == current.Role && m.Content == current.Content {
-							oldCount++
-						}
-					}
-					for _, m := range candidate.Messages {
-						if m.Role == current.Role && m.Content == current.Content {
-							newCount++
-						}
-					}
-					if oldCount > 0 && oldCount != newCount {
-						continue
-					}
-				}
 				for i, old := range prior.Messages {
 					if used[i] || old.Role != current.Role {
 						continue
 					}
-					if isAntigravityPreview(old) && isAntigravityPreview(current) {
-						originalOrdinal := current.Ordinal
-						if !strings.HasPrefix(old.Content, current.Content) {
-							replacement := current
-							replacement.Ordinal = old.Ordinal
-							if replacement.Timestamp == "" {
-								replacement.Timestamp = old.Timestamp
-							}
-							messages[i] = replacement
-							replacedPreviews[old.Ordinal] = true
-						}
-						ordinals[originalOrdinal] = old.Ordinal
-						used[i] = true
-						break
-					}
 					_, artifact := strings.CutPrefix(current.SourceUUID, "brain-artifact:")
-					legacyArtifact := old.SourceUUID == "" && old.Content == current.Content
-					if artifact && (old.SourceUUID == current.SourceUUID || legacyArtifact) {
+					if artifact && old.SourceUUID == current.SourceUUID {
 						originalOrdinal := current.Ordinal
 						replacement := current
 						replacement.Ordinal = old.Ordinal
@@ -200,20 +167,14 @@ func ReconcileProviderHistory(
 					if old.Content != current.Content {
 						continue
 					}
-					if current.SourceUUID != "" && old.SourceUUID != current.SourceUUID ||
-						current.Timestamp != "" && old.Timestamp != current.Timestamp {
+					if old.SourceUUID != current.SourceUUID || old.Timestamp != current.Timestamp {
 						continue
 					}
 					ordinals[current.Ordinal] = old.Ordinal
 					used[i] = true
 					break
 				}
-				if _, matched := ordinals[current.Ordinal]; !matched && prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary &&
-					!slices.ContainsFunc(prior.Messages, func(old db.Message) bool {
-						return old.Role == current.Role && old.Content == current.Content &&
-							(current.SourceUUID == "" || old.SourceUUID == current.SourceUUID) &&
-							(current.Timestamp == "" || old.Timestamp == current.Timestamp)
-					}) {
+				if _, matched := ordinals[current.Ordinal]; !matched && (prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary || strings.HasPrefix(current.SourceUUID, "brain-artifact:")) {
 					oldOrdinal := current.Ordinal
 					current.Ordinal = len(messages)
 					ordinals[oldOrdinal] = current.Ordinal
@@ -250,9 +211,6 @@ func ReconcileProviderHistory(
 						event.MessageOrdinal = &mapped
 					}
 				}
-			}
-			for ordinal := range replacedPreviews {
-				delete(priorOrdinals, ordinal)
 			}
 			var err error
 			candidate.Parsed.UsageEvents, _, err = reconcileAntigravityUsage(ctx, candidate.Parsed.UsageEvents, prior, priorOrdinals)
@@ -380,41 +338,18 @@ func reconcileAntigravityUsage(ctx context.Context, events []parser.ParsedUsageE
 		}
 		prior.UsageEvents = events
 	}
-	type usageKey struct {
-		dedup, model, at                                         string
-		ordinal, input, output, cacheRead, cacheWrite, reasoning int
-	}
-	key := func(event parser.ParsedUsageEvent) usageKey {
-		k := usageKey{dedup: event.DedupKey}
-		if k.dedup != "" {
-			return k
-		}
-		k.model, k.at = event.Model, event.OccurredAt
-		k.input, k.output = event.InputTokens, event.OutputTokens
-		k.cacheRead, k.cacheWrite, k.reasoning = event.CacheReadInputTokens, event.CacheCreationInputTokens, event.ReasoningTokens
-		if k.at == "" {
-			k.ordinal = -1
-			if event.MessageOrdinal != nil {
-				k.ordinal = *event.MessageOrdinal
-			}
-		}
-		return k
-	}
-	used := make([]bool, len(events))
-	reserved := make(map[string]bool)
-	currentKeys := make(map[string]bool)
+	keys := make(map[string]bool)
 	for _, event := range events {
 		if event.DedupKey != "" {
-			currentKeys[event.DedupKey] = true
+			keys[event.DedupKey] = true
 		}
 	}
-	for _, event := range prior.UsageEvents {
-		if event.DedupKey != "" {
-			reserved[event.DedupKey] = true
-		}
-	}
+	hasCandidateUsage := len(events) > 0
 	added := false
 	for _, event := range prior.UsageEvents {
+		if event.DedupKey == "" && hasCandidateUsage || event.DedupKey != "" && keys[event.DedupKey] {
+			continue
+		}
 		retained := parser.ParsedUsageEvent{
 			MessageOrdinal: event.MessageOrdinal, Source: event.Source, Model: event.Model, ProviderID: event.ProviderID,
 			InputTokens: event.InputTokens, OutputTokens: event.OutputTokens,
@@ -429,36 +364,10 @@ func reconcileAntigravityUsage(ctx context.Context, events []parser.ParsedUsageE
 				retained.MessageOrdinal = &mapped
 			}
 		}
-		matched := false
-		for i, current := range events[:len(used)] {
-			if used[i] || current.DedupKey != retained.DedupKey &&
-				(current.DedupKey != "" && reserved[current.DedupKey] || retained.DedupKey != "" && currentKeys[retained.DedupKey]) {
-				continue
-			}
-			same := key(current) == key(retained)
-			if !same && (current.DedupKey == "" || retained.DedupKey == "") {
-				current.DedupKey = ""
-				legacy := retained
-				legacy.DedupKey = ""
-				same = key(current) == key(legacy)
-			}
-			if same {
-				used[i] = true
-				matched = true
-				break
-			}
-		}
-		if matched {
-			continue
-		}
 		events = append(events, retained)
 		added = true
 	}
 	return events, added, nil
-}
-
-func isAntigravityPreview(m db.Message) bool {
-	return m.Role == string(parser.RoleAssistant) && strings.HasPrefix(m.Content, parser.AntigravityCLIPreviewHeader)
 }
 
 // reconcileGrokAgentHostSummaryArchive retains an archived Grok CLI 2.x
