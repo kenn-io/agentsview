@@ -210,7 +210,7 @@ func benchmarkRegexAlternatives(b *testing.B, d *DB, first, second string, match
 		{"combined", first + "|" + second, 2 * matches},
 		{"seven-groups", `deploy.{0,50}(window|settings)|deploy.{0,12}(settings|opens)|window opens|window.{0,20}opens|opens.{0,30}never`, matches},
 	} {
-		for _, limit := range []int{20, 50, 500} {
+		for _, limit := range []int{20, 500} {
 			b.Run(fmt.Sprintf("%s/limit%d", tc.name, limit), func(b *testing.B) {
 				f := ContentSearchFilter{Pattern: tc.pattern, Mode: "regex", Limit: limit}
 				b.ReportAllocs()

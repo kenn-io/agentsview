@@ -144,7 +144,7 @@ func TestToolSubstringSelectivityBoundsSizing(t *testing.T) {
 	f := ContentSearchFilter{Pattern: "review agent", Sources: []string{"tool_input"}}
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	candidates, err := d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 2, 64, 4)
+	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 2, 64, 4)
 	require.NoError(t, err)
 	require.NotEmpty(t, candidates.toolInput.sql)
 	// Sizing must inspect much less than the 100-row scope.
@@ -165,7 +165,7 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=6 T
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	_, err = d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 2, 64, 4)
+	_, err = d.substringCandidates(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 2, 64, 4)
 	require.NoError(t, err)
 	var cached int
 	require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_tr").Scan(&cached))
@@ -185,7 +185,7 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='remote' OR i<=2 T
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	_, err = d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 1, 64, 1)
+	_, err = d.substringCandidates(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 1, 64, 1)
 	require.NoError(t, err)
 	var cached int
 	require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_ti").Scan(&cached))
@@ -487,7 +487,7 @@ func testSubstringCandidates(t *testing.T, d *DB, ctx context.Context, f Content
 		return substringCandidateFilters{}, err
 	}
 	defer snapshot.Close()
-	return d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{literals}, substringMaterializeLimit, toolSubstringCandidateLimit, 1024)
+	return d.substringCandidates(ctx, snapshot.tx, f, [][]string{literals}, substringMaterializeLimit, toolSubstringCandidateLimit, 1024)
 }
 
 func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
@@ -530,7 +530,7 @@ func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
 	assert.Empty(t, candidates(ContentSearchFilter{Pattern: "common"}).message.sql)
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	_, err = d.substringCandidateGroups(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages"}}, [][]string{{"common"}}, substringMaterializeLimit, toolSubstringCandidateLimit, 1024)
+	_, err = d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages"}}, [][]string{{"common"}}, substringMaterializeLimit, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	var listed int
 	require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_msg").Scan(&listed))
@@ -589,7 +589,7 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 		} {
 			t.Run(source+"/"+tc.pattern, func(t *testing.T) {
 				f := ContentSearchFilter{Pattern: tc.pattern, Sources: []string{source}}
-				got, err := d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{tc.pattern}}, 4, toolSubstringCandidateLimit, 1024)
+				got, err := d.substringCandidates(ctx, snapshot.tx, f, [][]string{{tc.pattern}}, 4, toolSubstringCandidateLimit, 1024)
 				require.NoError(t, err)
 				filter := got.message
 				if source == "thinking" {
@@ -634,7 +634,7 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 	snapshot, err = d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	got, err := d.substringCandidateGroups(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages", "thinking"}}, [][]string{{"three"}}, 4, toolSubstringCandidateLimit, 1024)
+	got, err := d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages", "thinking"}}, [][]string{{"three"}}, 4, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	assert.Empty(t, got.message.sql)
 	assert.Empty(t, got.thinking.sql)
@@ -714,7 +714,7 @@ func TestRegexSearchScansWhenImportDropsIndexBeforeFirstRow(t *testing.T) {
 					if len(usedIndex) == 1 {
 						require.NoError(t, archive.DropFTS(ctx))
 					}
-					return d.regexSearchRowGroups(ctx, tx, f, re, [][]RegexText{literals}, candidates)
+					return d.regexSearchRows(ctx, tx, f, re, [][]RegexText{literals}, candidates)
 				})
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantIndex, usedIndex)
@@ -958,7 +958,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	count := func(source string, literal []RegexText) int {
 		filter := f
 		filter.Sources = []string{source}
-		rows, err := regexCandidateRowGroups(ctx, snapshot.tx, filter, [][]RegexText{literal}, scope, scopeArgs, substringCandidateFilters{})
+		rows, err := regexCandidateRows(ctx, snapshot.tx, filter, [][]RegexText{literal}, scope, scopeArgs, substringCandidateFilters{})
 		require.NoError(t, err)
 		defer rows.Close()
 		n := 0
@@ -981,7 +981,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	require.NoError(t, err)
 	sessions, err := newContentSessions(ctx, snapshot.tx, f)
 	require.NoError(t, err)
-	toolOnly, err := d.regexSearchRowGroups(ctx, snapshot.tx, f, re, [][]RegexText{literals}, substringCandidateFilters{
+	toolOnly, err := d.regexSearchRows(ctx, snapshot.tx, f, re, [][]RegexText{literals}, substringCandidateFilters{
 		message: substringFilter{empty: true}, thinking: substringFilter{empty: true}, sessions: sessions,
 	})
 	require.NoError(t, snapshot.Close())
@@ -1005,7 +1005,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		require.NoError(t, err)
 		sessions, err := newContentSessions(ctx, snapshot.tx, f)
 		require.NoError(t, err)
-		fullScan, err := d.regexSearchRowGroups(ctx, snapshot.tx, f, regexp.MustCompile(pattern), [][]RegexText{nil}, substringCandidateFilters{sessions: sessions})
+		fullScan, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), [][]RegexText{nil}, substringCandidateFilters{sessions: sessions})
 		require.NoError(t, snapshot.Close())
 		require.NoError(t, err)
 		scanPage := f.Page(fullScan)
@@ -1240,7 +1240,7 @@ func TestToolSubstringBuildScansUntilReady(t *testing.T) {
 	require.True(t, pending)
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	candidates, err = d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, substringMaterializeLimit, toolSubstringCandidateLimit, 1024)
+	candidates, err = d.substringCandidates(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, substringMaterializeLimit, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	hits, _, err := exactContentRows(ctx, snapshot.tx, f, candidates, 0)
 	require.NoError(t, err)
@@ -1856,7 +1856,7 @@ func TestToolSubstringCandidateLimitFallsBackToScan(t *testing.T) {
 					f := ContentSearchFilter{Pattern: "review agent", Sources: []string{source}, Limit: 2, Cursor: cursor}
 					snapshot, err := d.BeginMessageSnapshot(ctx)
 					require.NoError(t, err)
-					candidates, err := d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 2, 4, 2)
+					candidates, err := d.substringCandidates(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 2, 4, 2)
 					require.NoError(t, err)
 					filters := []substringFilter{candidates.toolInput}
 					tables := []string{"content_sub_cands_ti"}
@@ -1926,7 +1926,7 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=2 T
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	candidates, err := d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 3, toolSubstringCandidateLimit, 1024)
+	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, [][]string{{f.Pattern}}, 3, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	require.Empty(t, candidates.toolInput.sql)
 }

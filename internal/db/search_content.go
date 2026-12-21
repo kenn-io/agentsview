@@ -1131,7 +1131,7 @@ func (db *DB) searchContentRegex(
 	}
 	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-			return db.regexSearchRowGroups(ctx, tx, f, re, groups, candidates)
+			return db.regexSearchRows(ctx, tx, f, re, groups, candidates)
 		})
 	if err != nil {
 		return ContentSearchPage{}, err
@@ -1143,13 +1143,16 @@ func (db *DB) searchContentRegex(
 	return page, nil
 }
 
-// regexSearchRowGroups reads candidate rows for batches of the scope's sessions,
+// regexSearchRows reads candidate rows for batches of the scope's sessions,
 // newest first, and keeps the RE2 matches for the page at f.Cursor, plus one
 // more for cursor detection. It stops after the batch that fills the page.
-func (db *DB) regexSearchRowGroups(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, groups [][]RegexText, candidates substringCandidateFilters) ([]ContentMatch, error) {
+func (db *DB) regexSearchRows(
+	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, groups [][]RegexText,
+	candidates substringCandidateFilters,
+) ([]ContentMatch, error) {
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
 	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
-		rows, err := regexCandidateRowGroups(ctx, tx, f, groups, scope, scopeArgs, candidates)
+		rows, err := regexCandidateRows(ctx, tx, f, groups, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
 		}
@@ -1226,18 +1229,23 @@ func (p *regexPage) read(rows *sql.Rows) error {
 	return nil
 }
 
-// regexCandidateRowGroups returns full-body rows for the selected sources in the
+// regexCandidateRows returns full-body rows for the selected sources in the
 // sessions scope selects, prefiltered by required literals, ordered for
 // stable paging. Each branch selects: session_id, project, agent,
 // transcript_revision, location, role, tool_name, ordinal, ts AS ts, body,
 // sort_ts, src, row_id, legacy_thinking. Indexed branches keep only the rows
 // candidates lists.
-func regexCandidateRowGroups(ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, groups [][]RegexText, scope string, scopeArgs []any, candidates substringCandidateFilters) (*sql.Rows, error) {
+func regexCandidateRows(
+	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, groups [][]RegexText,
+	scope string, scopeArgs []any, candidates substringCandidateFilters,
+) (*sql.Rows, error) {
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 	callSQL, callArgs := toolCallFilterSQL(f)
 	eventSQL, eventArgs := toolEventFilterSQL(f)
+
 	var branches []string
 	var args []any
+
 	addLiterals := func() {
 		for _, group := range groups {
 			for _, literal := range capRegexLiterals(group) {
