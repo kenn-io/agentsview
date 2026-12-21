@@ -906,37 +906,20 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 			if tc.Category == "Bash" && tc.InputJSON != "" {
 				var input map[string]any
 				if json.Unmarshal([]byte(tc.InputJSON), &input) == nil {
-					if cmd, ok := input["command"].(string); ok && strings.Contains(cmd, "\n") {
-						rendered := "$ " + cmd
-						origContent := strings.TrimSpace(seg.Content)
-						prefix := origContent
-						for i+1 < len(segments) && segments[i+1].Type == markdownSegmentText {
-							next := strings.TrimSpace(segments[i+1].Content)
-							if shouldAbsorbBashText(rendered, prefix, next) {
-								if next != "" && prefix != "" {
-									prefix += "\n\n" + next
-								}
-								i++
-								continue
-							}
-							break
-						}
-						seg.Content = rendered
+					cmd, ok := input["command"].(string)
+					if !ok {
+						cmd, ok = input["cmd"].(string)
 					}
-					if cmd, ok := input["cmd"].(string); ok && strings.Contains(cmd, "\n") {
+					if ok && strings.Contains(cmd, "\n") {
 						rendered := "$ " + cmd
-						origContent := strings.TrimSpace(seg.Content)
-						prefix := origContent
-						for i+1 < len(segments) && segments[i+1].Type == markdownSegmentText {
-							next := strings.TrimSpace(segments[i+1].Content)
-							if shouldAbsorbBashText(rendered, prefix, next) {
-								if next != "" && prefix != "" {
-									prefix += "\n\n" + next
-								}
-								i++
-								continue
+						pos := consumedBashPrefix(rendered, seg.Content)
+						for i+1 < len(segments) {
+							next, ok := absorbBashSegment(rendered, pos, &segments[i+1])
+							if !ok {
+								break
 							}
-							break
+							pos = next
+							i++
 						}
 						seg.Content = rendered
 					}
@@ -962,19 +945,44 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 	return result
 }
 
-func shouldAbsorbBashText(rendered, prefix, next string) bool {
-	if next == "" {
-		return true
+// consumedBashPrefix returns how much of rendered the tool segment's own
+// content already covers, or -1 when it covers none.
+func consumedBashPrefix(rendered, content string) int {
+	content = strings.TrimSpace(content)
+	if content == "" || !strings.HasPrefix(rendered, content) {
+		return -1
 	}
-	trimmedRendered := strings.TrimSpace(rendered)
-	if next == trimmedRendered {
-		return true
+	return len(content)
+}
+
+// absorbBashSegment reports whether seg is the next in-order piece of the
+// structured command in rendered, and where the consumed part now ends. A text
+// segment that finishes the command and goes on keeps only what follows it.
+func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, bool) {
+	var src string
+	switch seg.Type {
+	case markdownSegmentText:
+		src = strings.TrimSpace(seg.Content)
+	case markdownSegmentCode:
+		src = "```" + seg.Label + "\n" + seg.Content + "\n```"
+	default:
+		return pos, false
 	}
-	if prefix == "" {
-		return false
+	if src == "" || src == strings.TrimSpace(rendered) {
+		return pos, true
 	}
-	candidate := prefix + "\n\n" + next
-	return strings.HasPrefix(trimmedRendered, candidate)
+	if pos < 0 {
+		return pos, false
+	}
+	rest := strings.TrimLeft(rendered[pos:], " \t\r\n")
+	if after, ok := strings.CutPrefix(src, rest); ok && rest != "" && seg.Type == markdownSegmentText {
+		seg.Content = strings.TrimSpace(after)
+		return len(rendered), seg.Content == ""
+	}
+	if !strings.HasPrefix(rest, src) {
+		return pos, false
+	}
+	return len(rendered) - len(rest) + len(src), true
 }
 
 func normalizeMarkdownToolName(name string) string {
