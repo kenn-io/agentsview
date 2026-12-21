@@ -655,7 +655,7 @@ type intIDPathInput struct {
 
 type messagePathInput struct {
 	ID        string `path:"id" required:"true" doc:"Session ID"`
-	MessageID int64  `path:"messageId" required:"true" doc:"Message ID from the message's id field, distinct from its ordinal and the pin ID"`
+	MessageID int64  `path:"messageId" required:"true" doc:"Message ID, from the message's id field"`
 }
 
 type BoolIncludeInput struct {

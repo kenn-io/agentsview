@@ -24424,12 +24424,12 @@ paths:
           schema:
             description: Session ID
             type: string
-        - description: Message ID from the message's id field, distinct from its ordinal and the pin ID
+        - description: Message ID, from the message's id field
           in: path
           name: messageId
           required: true
           schema:
-            description: Message ID from the message's id field, distinct from its ordinal and the pin ID
+            description: Message ID, from the message's id field
             format: int64
             type: integer
       responses:
@@ -24514,12 +24514,12 @@ paths:
           schema:
             description: Session ID
             type: string
-        - description: Message ID from the message's id field, distinct from its ordinal and the pin ID
+        - description: Message ID, from the message's id field
           in: path
           name: messageId
           required: true
           schema:
-            description: Message ID from the message's id field, distinct from its ordinal and the pin ID
+            description: Message ID, from the message's id field
             format: int64
             type: integer
       requestBody:

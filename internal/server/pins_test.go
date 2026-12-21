@@ -31,7 +31,7 @@ func TestPinMessageOpenAPIParameter(test *testing.T) {
 		test.Run(method, func(test *testing.T) {
 			for _, param := range operations[method].Parameters {
 				if param.In == "path" && param.Name == "messageId" {
-					assert.Equal(test, "Message ID from the message's id field, distinct from its ordinal and the pin ID", param.Description)
+					assert.Equal(test, "Message ID, from the message's id field", param.Description)
 					return
 				}
 			}
