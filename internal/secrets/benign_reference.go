@@ -33,9 +33,6 @@ func isRepositoryReference(text string, m Match) bool {
 	if !strings.Contains(v, "/") || strings.ContainsAny(v, "+=") {
 		return false
 	}
-	if enclosingJSONSecretKey(text, m.Start) {
-		return false
-	}
 	gitStart, isGitHost := afterGitHost(text, m.Start)
 	key := strings.ToLower(assignmentKey(text, m.Start))
 	if (!isGitHost && namesSecret(key)) || (isGitHost && namesSecret(strings.ToLower(assignmentKey(text, gitStart)))) {
@@ -125,7 +122,13 @@ func isDigestReference(text string, m Match) bool {
 // benignReference reports whether m is a candidate the context shows to be a
 // reference to something public rather than a secret.
 func benignReference(text string, m Match, secretKey bool) bool {
-	return isAssetReferencePath(text, m) || (!secretKey && isRepositoryReference(text, m)) || isDigestReference(text, m)
+	if isAssetReferencePath(text, m) {
+		return true
+	}
+	if secretKey || (!isRepositoryReference(text, m) && !isDigestReference(text, m)) {
+		return false
+	}
+	return !enclosingJSONSecretKey(text, m.Start)
 }
 
 // assignmentKey returns the key of the assignment whose value starts at

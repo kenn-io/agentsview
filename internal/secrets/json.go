@@ -2,10 +2,12 @@ package secrets
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"strings"
+	"unicode/utf8"
 )
 
 // jsonScanOptions accept JSON that agents really write: duplicate keys, which
@@ -60,6 +62,10 @@ func (s *jsonSecretStack) context(dec *jsontext.Decoder, tok jsontext.Token, sec
 	case jsontext.KindInvalid, jsontext.KindNull, jsontext.KindFalse, jsontext.KindTrue, jsontext.KindNumber:
 	}
 	return false
+}
+
+func (s *jsonSecretStack) currentSecret() bool {
+	return len(s.inherited) > 0 && len(s.keys) > 0 && (s.inherited[len(s.inherited)-1] || s.keys[len(s.keys)-1])
 }
 
 func (s *jsonSecretStack) anySecret() bool { return anySecret(s.inherited, s.keys) }
@@ -117,6 +123,10 @@ func redactJSONBounded(text string, secretKey bool, bound int) (string, bool) {
 }
 
 func enclosingJSONSecretKey(text string, pos int) bool {
+	return enclosingJSONSecretKeyDepth(text, pos, 8)
+}
+
+func enclosingJSONSecretKeyDepth(text string, pos, depthLeft int) bool {
 	if strings.IndexByte(text[:pos], '{') < 0 {
 		return false
 	}
@@ -132,6 +142,9 @@ func enclosingJSONSecretKey(text string, pos int) bool {
 			prev := int(dec.InputOffset())
 			tok, err := dec.ReadToken()
 			if err != nil {
+				if stack.currentSecret() {
+					return true
+				}
 				break
 			}
 			end := int(dec.InputOffset())
@@ -140,7 +153,18 @@ func enclosingJSONSecretKey(text string, pos int) bool {
 				if tok.Kind() == '"' {
 					start := prev + strings.IndexByte(text[offset+prev:offset+end], '"')
 					if offset+start <= pos {
-						return context
+						if context {
+							return true
+						}
+						decoded := tok.String()
+						if depthLeft > 0 && strings.ContainsRune(decoded, '{') {
+							raw := text[offset+start : offset+end]
+							decodedPos := decodedStringOffset(raw, pos-(offset+start))
+							if decodedPos >= 0 && decodedPos < len(decoded) {
+								return enclosingJSONSecretKeyDepth(decoded, decodedPos, depthLeft-1)
+							}
+						}
+						return false
 					}
 				}
 				return false
@@ -149,6 +173,43 @@ func enclosingJSONSecretKey(text string, pos int) bool {
 		offset++
 	}
 	return false
+}
+
+// decodedStringOffset maps a byte in a quoted JSON string to its decoded value.
+func decodedStringOffset(raw string, pos int) int {
+	decoded := 0
+	i := 1
+	for i < len(raw)-1 {
+		start := i
+		if raw[i] == '\\' {
+			i += 2
+			if raw[start+1] == 'u' {
+				i += 4
+				if i+6 <= len(raw)-1 && raw[i:i+2] == `\u` {
+					var pair string
+					if json.Unmarshal([]byte(`"`+raw[start:i+6]+`"`), &pair) == nil && utf8.RuneCountInString(pair) == 1 {
+						i += 6
+					}
+				}
+			}
+			if pos < i {
+				return decoded
+			}
+			var value string
+			if json.Unmarshal([]byte(`"`+raw[start:i]+`"`), &value) != nil {
+				return -1
+			}
+			decoded += len(value)
+		} else {
+			_, n := utf8.DecodeRuneInString(raw[i:])
+			i += n
+			if pos < i {
+				return decoded + pos - start
+			}
+			decoded += n
+		}
+	}
+	return -1
 }
 
 // RedactJSONString masks one decoded JSON string value. A value that itself

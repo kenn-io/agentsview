@@ -142,3 +142,34 @@ func TestRedactRepositoryInSecretJSON(t *testing.T) {
 	}
 	assert.NotContains(t, RedactJSON(`{"msg":"prefix {\"password\":{\"nested\":\"git@example.invalid:octo-org-20261207/sample-service.git\"}}"}`), repo)
 }
+
+func TestRedactNestedSecretReferences(t *testing.T) {
+	const repo = "git@example.invalid:octo-org-20261207/sample-service.git"
+	sha := fakeSecret(14, 64, "0123456789abcdef")
+	cases := []struct {
+		name, input, value string
+		count              int
+		redact             func(string) string
+	}{
+		{"nested password", `{"msg":"{\"password\":\"` + repo + `\"}"}`, repo, 0, Redact},
+		{"nested sibling", `{"msg":"{\"normal\":{\"password\":\"` + repo + `\",\"remote\":\"` + repo + `\"}}"}`, repo, 1, Redact},
+		{"double nested", `{"msg":"{\"nested\":\"{\\\"password\\\":\\\"` + repo + `\\\"}\"}"}`, repo, 0, Redact},
+		{"escaped unicode", `{"msg":"{\"password\":\"\\u0067it@example.invalid:octo-org-20261207/sample-service.git\"}"}`, "octo-org-20261207/sample-service", 0, Redact},
+		{"escaped unicode JSON", `{"msg":"{\"password\":\"\\u0067it@example.invalid:octo-org-20261207/sample-service.git\"}"}`, "octo-org-20261207/sample-service", 0, RedactJSON},
+		{"nested remote", `{"msg":"{\"remote\":\"` + repo + `\"}"}`, repo, 1, Redact},
+		{"json digest password", `{"password":"sha256:` + sha + `"}`, sha, 0, RedactJSON},
+		{"json digest nested", `{"password":{"digest":"sha256:` + sha + `"}}`, sha, 0, RedactJSON},
+		{"digest password", `{"password":"sha256:` + sha + `"}`, sha, 0, Redact},
+		{"nested digest password", `{"msg":"{\"password\":\"sha256:` + sha + `\"}"}`, sha, 0, Redact},
+		{"json digest reference", `{"sha256":"` + sha + `"}`, sha, 1, RedactJSON},
+		{"digest reference", `{"sha256":"` + sha + `"}`, sha, 1, Redact},
+		{"nested digest reference", `{"msg":"{\"sha256\":\"` + sha + `\"}"}`, sha, 1, Redact},
+		{"window digest password", `{"password":"sha256:` + sha + `"}`, sha, 0, func(s string) string { return RedactWindow(s, 0, len(s)) }},
+		{"unfinished secret", `{"password":{"nested":"` + repo, repo, 0, Redact},
+		{"unfinished sibling", `{"password":"ok","remote":"` + repo, repo, 1, Redact},
+		{"second object", `{"password":"ok"} {"remote":"` + repo + `"}`, repo, 1, Redact},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.count, strings.Count(tc.redact(tc.input), tc.value)) })
+	}
+}
