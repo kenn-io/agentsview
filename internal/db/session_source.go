@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 func (db *DB) SessionSourceRevision(ctx context.Context, id string) (string, bool, error) {
@@ -22,7 +23,7 @@ func (db *DB) SessionSourceRevision(ctx context.Context, id string) (string, boo
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, witnessQueryError(err)
 	}
 	archive, err := sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
 	if err != nil {
@@ -42,6 +43,15 @@ func (db *DB) SessionSourceRevision(ctx context.Context, id string) (string, boo
 		return "", false, ErrSessionRevisionUnavailable
 	}
 	return SourceToken("revision", archive, generation, strconv.FormatInt(revision, 10)+":"+witness), true, nil
+}
+
+// witnessQueryError reports a read-only archive that predates the witness table
+// as having no revision, since it cannot create the table.
+func witnessQueryError(err error) error {
+	if strings.Contains(err.Error(), "no such table: session_source_witnesses") {
+		return ErrSessionRevisionUnavailable
+	}
+	return err
 }
 
 const sessionSourceWitnessSchemaSQL = `

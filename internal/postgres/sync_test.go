@@ -611,6 +611,7 @@ func TestPushBumpsUpdatedAtOnMessageRewrite(t *testing.T) {
 	}{
 		{"session with a message", []db.Message{{SessionID: "sess-bump-001", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}, true},
 		{"empty session", nil, false},
+		{"unchanged session", []db.Message{{SessionID: "sess-bump-001", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			pgURL := testPGSchemaURL(t, "agentsview")
@@ -653,6 +654,10 @@ func TestPushBumpsUpdatedAtOnMessageRewrite(t *testing.T) {
 				"sess-bump-001",
 			).Scan(&updatedAt1), "querying updated_at")
 
+			if test.wantBump {
+				test.messages[0].Content, test.messages[0].ContentLength = "changed", 7
+				require.NoError(t, local.ReplaceSessionMessages(ctx, "sess-bump-001", test.messages), "change message")
+			}
 			_, err = ps.Push(ctx, true, nil)
 			require.NoError(t, err, "full push")
 
@@ -665,7 +670,7 @@ func TestPushBumpsUpdatedAtOnMessageRewrite(t *testing.T) {
 			if test.wantBump {
 				assert.True(t, updatedAt2.After(updatedAt1), "updated_at not bumped: before=%v, after=%v", updatedAt1, updatedAt2)
 			} else {
-				assert.Equal(t, updatedAt1, updatedAt2, "full push of an unchanged empty session must preserve updated_at")
+				assert.Equal(t, updatedAt1, updatedAt2, "full push of an unchanged session must preserve updated_at")
 			}
 		})
 	}
