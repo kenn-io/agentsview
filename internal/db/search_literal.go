@@ -143,11 +143,7 @@ func literalHoldsJSON(value string) bool {
 // RedactionContext supplies text used only when scanning the displayed text.
 type RedactionContext struct {
 	Insertions []secrets.Insertion
-	MaskValue  bool
 }
-
-// Beyond this limit, the whole snippet is masked to bound scanning work.
-const literalMaxNestedInsertions = 16
 
 var literalAssignment = regexp.MustCompile(`^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 
@@ -182,16 +178,10 @@ func literalFieldText(key, value string, start, end int) (string, int, int, Reda
 }
 
 func addLiteralInsertions(context *RedactionContext, value string, from, prefix int) {
-	nested := 0
 	for i := from; i < len(value); i++ {
 		if value[i] != '=' && value[i] != ':' {
 			continue
 		}
-		if nested == literalMaxNestedInsertions {
-			context.MaskValue = true
-			return
-		}
 		context.Insertions = append(context.Insertions, secrets.Insertion{Offset: prefix + i + 1, Text: "field_="})
-		nested++
 	}
 }
