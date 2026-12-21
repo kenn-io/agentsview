@@ -402,18 +402,15 @@ describe("RecentEditsPage", () => {
       expect(changedNotice()).toHaveLength(1);
     });
 
-    it("opens the session anyway when the read fails", async () => {
+    it("shows the changed notice when the read fails", async () => {
       mocks.getMessages.mockRejectedValueOnce(new Error("offline"));
       await mountAndExpand([savedEdit()]);
       await clickEdit();
 
-      expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
-        index: 0,
-        toolUseId: "tu1",
-        fingerprint: FP,
-      });
-      expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
-      expect(changedNotice()).toEqual([]);
+      expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+      expect(mocks.navigateToSession).not.toHaveBeenCalled();
+      expect(changedNotice()).toHaveLength(1);
+      expect(changedNotice()[0]).toContain("This edit has changed.");
     });
 
     describe("while the check is still reading", () => {
