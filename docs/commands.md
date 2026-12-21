@@ -3511,7 +3511,7 @@ to match either order.
 - `write` covers edit and write tools across agents, including patches and file
   deletions. Shell commands that change files, such as `sed -i` or a heredoc,
   don't count, and Claude `MultiEdit` calls aren't covered.
-- `read` covers tools that read files, list directories, or fetch URLs. A call
+- `read` covers tools that read files or list directories. A call
   that reads several files may have no `file_path`.
 - The search text must appear in the call's input. A path recorded only as
   `file_path` doesn't match.
