@@ -85,9 +85,10 @@ it("restores sidebar grouping and saves the next choice with browser storage ful
     group.click();
     await tick();
     await flushDesktopPreferences();
-    expect(invoke).toHaveBeenLastCalledWith("persist_desktop_preferences", {
-      preferences: expect.objectContaining({ groupMode: "none" }),
-    });
+    expect(invoke.mock.lastCall).toMatchObject([
+      "persist_desktop_preferences",
+      { preferences: { groupMode: "none" } },
+    ]);
   } finally {
     await unmount(component);
   }
