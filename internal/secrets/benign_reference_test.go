@@ -173,3 +173,42 @@ func TestRedactNestedSecretReferences(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.count, strings.Count(tc.redact(tc.input), tc.value)) })
 	}
 }
+
+func TestRedactEscapedWhitespaceReferences(t *testing.T) {
+	const repo = "octo-org-20261207/sample-service"
+	sha := fakeSecret(14, 64, "0123456789abcdef")
+	for _, tc := range []struct {
+		name, text, value string
+		redact            func(string) string
+		visible           bool
+	}{
+		{"password", `{"note":"line1\nline2","password":"git@example.invalid:octo-org-20261207/sample-service.git"}`, repo, Redact, false},
+		{"nested", `{"note":"line1\nline2","password":{"nested":"git@example.invalid:octo-org-20261207/sample-service.git"}}`, repo, Redact, false},
+		{"window", `{"note":"line1\nline2","password":"git@example.invalid:octo-org-20261207/sample-service.git"}`, repo, func(s string) string { return RedactWindow(s, strings.Index(s, "password"), len(s)) }, false},
+		{"remote", `{"note":"line1\nline2","remote":"git@example.invalid:octo-org-20261207/sample-service.git"}`, repo, Redact, true},
+		{"digest", `{"note":"line1\nline2","sha256":"` + sha + `"}`, sha, Redact, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.visible, strings.Contains(tc.redact(tc.text), tc.value)) })
+	}
+}
+
+func TestRedactDigestAssignments(t *testing.T) {
+	sha := fakeSecret(14, 64, "0123456789abcdef")
+	for _, tc := range []struct {
+		name, text string
+		redact     func(string) string
+		visible    bool
+	}{
+		{"password equals", "PASSWORD=sha256:" + sha, Redact, false},
+		{"password colon", "PASSWORD: sha256:" + sha, Redact, false},
+		{"quoted key", `API_KEY="sha256:` + sha + `"`, Redact, false},
+		{"json command", `{"command":"export PASSWORD=sha256:` + sha + `"}`, RedactJSON, false},
+		{"escaped whitespace", `password:\nsha256:` + sha, Redact, false},
+		{"digest", "DIGEST=sha256:" + sha, Redact, true},
+		{"registry", "registry.invalid/app@sha256:" + sha, Redact, true},
+		{"bare", "sha256:" + sha, Redact, true},
+		{"image", "image=registry.invalid/app@sha256:" + sha, Redact, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.visible, strings.Contains(tc.redact(tc.text), sha)) })
+	}
+}

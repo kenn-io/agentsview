@@ -233,21 +233,26 @@ func maskableSpans(text string, secretKey bool) []Match {
 	if escaped {
 		shadowMatches = scanMaskable(shadow)
 	}
+	type span struct{ start, end int }
+	rawSpans := make(map[span]bool, len(raw))
+	for _, m := range raw {
+		rawSpans[span{m.Start, m.End}] = true
+	}
 	kept := raw[:0]
 	for _, m := range raw {
-		duplicate := false
+		benign := benignReference(text, m, secretKey)
 		for _, sm := range shadowMatches {
 			if m.Start == sm.Start && m.End == sm.End {
-				duplicate = true
+				benign = benign && benignReference(shadow, sm, secretKey)
 				break
 			}
 		}
-		if !duplicate && !benignReference(text, m, secretKey) {
+		if !benign {
 			kept = append(kept, m)
 		}
 	}
 	for _, m := range shadowMatches {
-		if !benignReference(shadow, m, secretKey) {
+		if !rawSpans[span{m.Start, m.End}] && !benignReference(shadow, m, secretKey) {
 			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
 			kept = append(kept, m)
 		}

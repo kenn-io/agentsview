@@ -115,7 +115,11 @@ func isDigestReference(text string, m Match) bool {
 	if strings.Trim(v, "0123456789abcdefABCDEF") != "" {
 		return false
 	}
-	n, ok := digestHexLengths[strings.ToLower(assignmentKey(text, m.Start))]
+	keyStart, key := assignmentKeySpan(text, m.Start)
+	if namesSecret(strings.ToLower(assignmentKey(text, keyStart))) {
+		return false
+	}
+	n, ok := digestHexLengths[strings.ToLower(key)]
 	return ok && len(v) == n
 }
 
@@ -135,6 +139,11 @@ func benignReference(text string, m Match, secretKey bool) bool {
 // text[valueStart]: it reads back over an opening quote, the "=" or ":", and
 // the whitespace around it. It returns "" when no key stands there.
 func assignmentKey(text string, valueStart int) string {
+	_, key := assignmentKeySpan(text, valueStart)
+	return key
+}
+
+func assignmentKeySpan(text string, valueStart int) (int, string) {
 	i := valueStart
 	if i > 0 && (text[i-1] == '"' || text[i-1] == '\'') {
 		i--
@@ -143,7 +152,7 @@ func assignmentKey(text string, valueStart int) string {
 		i--
 	}
 	if i == 0 || (text[i-1] != '=' && text[i-1] != ':') {
-		return ""
+		return 0, ""
 	}
 	i--
 	for i > 0 && isAssignmentSpaceByte(text[i-1]) {
@@ -156,7 +165,7 @@ func assignmentKey(text string, valueStart int) string {
 	for i > 0 && isAssignmentKeyByte(text[i-1]) {
 		i--
 	}
-	return text[i:end]
+	return i, text[i:end]
 }
 
 func isAssignmentSpaceByte(c byte) bool {
