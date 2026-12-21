@@ -94,6 +94,7 @@ func literalWalk(text, pattern string, level int, context string) (string, int, 
 		case '}', ']':
 			fields = fields[:len(fields)-1]
 			continue
+		default:
 		}
 		if tok.Kind() != '"' {
 			continue

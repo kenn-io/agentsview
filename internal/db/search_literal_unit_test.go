@@ -363,7 +363,10 @@ func TestLiteralAssignmentCollision(t *testing.T) {
 func TestLiteralRedactionUnusualFieldsAndNestedAssignments(t *testing.T) {
 	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
 	for _, tc := range []struct{ key, value string }{
-		{"x", secret}, {"123", secret}, {"_", secret}, {"空", secret},
+		{"x", secret},
+		{"123", secret},
+		{"_", secret},
+		{"空", secret},
 		{"command", "abc=id = " + secret},
 		{"command", "run abc=id = " + secret},
 		{"command", "abc=" + strings.Repeat("id=", 20) + secret},

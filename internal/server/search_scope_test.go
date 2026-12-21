@@ -319,3 +319,20 @@ func TestSearchContentConceptsRejectedRequestsThroughHTTP(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchContentLiteralWhitespaceThroughHTTP(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "whitespace-session", "proj", 2)
+	te.seedMessages(t, "whitespace-session", 2, func(i int, m *db.Message) {
+		m.Role = "user"
+		m.Content = "unmatched"
+		if i == 0 {
+			m.Content = "alpha  beta"
+		}
+	})
+	w := te.get(t, "/api/v1/search/content?pattern=++&mode=literal&include_one_shot=true")
+	assertStatus(t, w, http.StatusOK)
+	res := decode[service.ContentSearchResult](t, w)
+	require.Len(t, res.Matches, 1)
+	assert.Equal(t, "whitespace-session", res.Matches[0].SessionID)
+}
