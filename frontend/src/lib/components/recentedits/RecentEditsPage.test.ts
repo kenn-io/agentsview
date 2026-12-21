@@ -210,7 +210,9 @@ describe("RecentEditsPage", () => {
     await vi.waitFor(() => expect(document.querySelector(".re-path")).not.toBeNull());
     document.querySelector<HTMLButtonElement>(".re-path")!.click();
     await tick();
-    expect(document.querySelector(".re-completion")?.textContent?.trim()).toBe("No completed edit recorded");
+    expect(document.querySelector(".re-completion")?.textContent?.trim()).toBe(
+      "No completed edit recorded",
+    );
   });
 
   it.each([
@@ -226,7 +228,9 @@ describe("RecentEditsPage", () => {
     if (outcome === "completed") {
       expect(document.querySelector(".re-completion")).toBeNull();
     } else {
-      expect(document.querySelector(".re-completion")?.textContent?.trim()).toBe("No completed edit recorded");
+      expect(document.querySelector(".re-completion")?.textContent?.trim()).toBe(
+        "No completed edit recorded",
+      );
     }
     const marker = document.querySelector<HTMLElement>(".re-file-row [role=img]");
     expect(marker !== null).toBe(outcome !== "completed");
