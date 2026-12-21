@@ -183,3 +183,32 @@ func TestOpenCodeStorageRestartDetectsChangesWithMismatchedIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenCodeStorageTrashedStaleRow(t *testing.T) {
+	root := t.TempDir()
+	for path, contents := range map[string]string{
+		filepath.Join(root, "storage", "session", "global", "ses.json"): `{"id":"ses","directory":"/workspace/app","time":{"created":1704067200000}}`,
+		filepath.Join(root, "storage", "message", "ses", "msg.json"):    `{"id":"msg","sessionID":"ses","role":"assistant","time":{"created":1704067201000}}`,
+		filepath.Join(root, "storage", "part", "msg", "part.json"):      `{"id":"part","sessionID":"ses","messageID":"msg","type":"text","text":"original","time":{"created":1704067201000}}`,
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+	}
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	calls := &atomic.Int64{}
+	factories := engine.sources().providerFactories
+	factories[parser.AgentOpenCode] = storageCountingFactory{factories[parser.AgentOpenCode], calls}
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, archive.SoftDeleteSession(t.Context(), "opencode:ses"))
+	require.NoError(t, archive.SetSessionDataVersion(t.Context(), "opencode:ses", db.CurrentDataVersion()-1))
+	before := calls.Load()
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, before, calls.Load())
+	restored, err := archive.RestoreSession(t.Context(), "opencode:ses")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, restored)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.Greater(t, calls.Load(), before)
+}

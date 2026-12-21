@@ -133,13 +133,11 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 }
 
 // promoteOpenCodeStorageSession records the stat signature only for
-// sessions whose JSON IDs match their file names. The signature walks
-// directories named after file stems while the parse follows the IDs inside
-// the JSON, so a mismatched session could hide a changed message or part.
+// sessions whose fingerprint IDs cover the directories the signature walks.
 func (e *Engine) promoteOpenCodeStorageSession(
-	path, state string, snap storageTrustSnapshot,
+	path, state, hash string, snap storageTrustSnapshot,
 ) {
-	if path == "" || !parser.OpenCodeStorageIDsMatchNames(path) {
+	if path == "" || !parser.OpenCodeStorageFingerprintMatchesNames(path, hash) {
 		return
 	}
 	e.trustOpenCodeStorageSession(path, state, snap)
@@ -182,7 +180,7 @@ func (e *Engine) trustOpenCodeStorageSession(
 // re-verifies by content.
 func (e *Engine) stageOpenCodeStorageTrust(
 	res *processResult,
-	path, state string,
+	path, state, hash string,
 	snap storageTrustSnapshot,
 	parsedCount int,
 	resultSetComplete bool,
@@ -192,11 +190,11 @@ func (e *Engine) stageOpenCodeStorageTrust(
 		len(res.excludedSessionIDs) == 0 &&
 		res.retrySessionIDs == nil
 	if clean && len(res.results) == 0 {
-		e.promoteOpenCodeStorageSession(path, state, snap)
+		e.promoteOpenCodeStorageSession(path, state, hash, snap)
 		return
 	}
 	e.dropOpenCodeStorageTrust(path)
-	if clean {
+	if clean && parser.OpenCodeStorageFingerprintMatchesNames(path, hash) {
 		res.storageTrustPath = path
 		res.storageTrustState = state
 		res.storageTrustSnap = snap
@@ -217,7 +215,7 @@ func (e *Engine) promoteOpenCodeStorageTrustAfterWrite(
 		return
 	}
 	for _, pw := range batch {
-		e.promoteOpenCodeStorageSession(
+		e.trustOpenCodeStorageSession(
 			pw.storageTrustPath, pw.storageTrustState, pw.storageTrustSnap,
 		)
 	}

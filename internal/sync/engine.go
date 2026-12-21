@@ -11393,14 +11393,14 @@ func (e *Engine) providerFreshDigestSourceCurrentInDB(ctx context.Context,
 	for _, owned := range parser.ProviderStoredAgents(agent) {
 		project, dataVersion, active, ok := snap.State(string(owned), lookupPath)
 		if !ok {
-			if _, _, ok := e.db.GetFileInfoByAgentPath(ctx,
-				lookupPath, string(owned),
-			); !ok {
-				continue
-			}
 			project, dataVersion, _, _, active = e.db.GetSourceRepairStateByAgentPath(ctx,
 				lookupPath, string(owned),
 			)
+			if !active {
+				if _, _, found := e.db.GetFileInfoByAgentPath(ctx, lookupPath, string(owned)); !found {
+					continue
+				}
+			}
 		}
 		rowFound = true
 		if !active {
