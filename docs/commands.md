@@ -609,7 +609,7 @@ Paths are matched lexically without following symlinks. Recorded relative
 paths resolve against their session's working directory, which can change
 when the session resumes, so earlier calls may resolve under the later
 directory. Use `--limit` and `--offset` to page through calls. Each page reads
-the archive again, so new calls added between pages can cause repeats or skips.
+the archive again, so calls recorded between pages can repeat or skip entries.
 The command reads the local archive, so it works while the server is stopped.
 
 ______________________________________________________________________
