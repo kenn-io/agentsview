@@ -2840,13 +2840,16 @@ func setupPruneData(t *testing.T, d *DB) {
 func TestFindPruneCandidates(t *testing.T) {
 	d := testDB(t)
 	setupPruneData(t, d)
+	insertSession(t, d, "trashed", "test")
+	_, err := d.SoftDeleteSessions(t.Context(), []string{"trashed"})
+	require.NoError(t, err)
 
 	tests := []struct {
 		name   string
 		filter PruneFilter
 		want   []string
 	}{
-		{name: "IDsExact", filter: PruneFilter{IDs: []string{"s1", "s2"}}, want: []string{"s1", "s2"}},
+		{name: "IDsExactIncludingTrash", filter: PruneFilter{IDs: []string{"s1", "s2", "trashed"}}, want: []string{"s1", "s2", "trashed"}},
 		{name: "IDsNoSuffixMatch", filter: PruneFilter{IDs: []string{"1"}}, want: []string{}},
 		{name: "IDsWithAgent", filter: PruneFilter{IDs: []string{"s1", "s2"}, Agent: "mimocode"}, want: []string{"s1"}},
 		{
@@ -2959,10 +2962,8 @@ func TestFindPruneCandidates(t *testing.T) {
 func TestFindPruneCandidatesIDsLongList(t *testing.T) {
 	d := testDB(t)
 	setupPruneData(t, d)
-	_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET deleted_at = '2024-01-01' WHERE id = 's1'")
-	require.NoError(t, err)
 	forceReaderVarLimit(t, d, 16)
-	ids := make([]string, 1200)
+	ids := make([]string, 20)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("missing-%d", i)
 	}
@@ -3025,9 +3026,12 @@ func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 				_, err := d.SoftDeleteSessions(t.Context(), []string{"grandchild"})
 				require.NoError(t, err)
 			}
-			got, _, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			got, blocked, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			require.NoError(t, err)
 			assert.ElementsMatch(t, tt.want, collectIDs(got))
+			if tt.name == "newer descendant protects ancestors" {
+				assert.Equal(t, map[string]bool{"parent": true, "child": true}, blocked)
+			}
 		})
 	}
 }

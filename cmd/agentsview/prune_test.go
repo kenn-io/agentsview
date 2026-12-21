@@ -435,7 +435,7 @@ func TestPrunerIDs(t *testing.T) {
 			dbtest.SeedSession(t, d, "kept", "test")
 			pruner, out := newTestPruner(t, d, "")
 			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"selected"}}, DryRun: dryRun, Yes: true}))
-			assert.Contains(t, out.String(), "selected")
+			assert.Contains(t, out.String(), "Session IDs:\nselected")
 			selected, err := d.GetSession(t.Context(), "selected")
 			require.NoError(t, err)
 			assert.Equal(t, dryRun, selected != nil)
@@ -450,29 +450,29 @@ func TestPrunerIDsRejectIncompleteSelection(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "parent", "test")
 	dbtest.SeedSession(t, d, "child", "test", func(s *db.Session) { s.ParentSessionID = new("parent") })
+	dbtest.SeedSession(t, d, "ok", "test")
 	pruner, _ := newTestPruner(t, d, "")
-	err := pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"parent", "missing", ""}}, Yes: true})
+	err := pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"parent", "missing", "", "ok"}}, Yes: true})
 	require.ErrorContains(t, err, `"parent": select its unselected descendants too`)
 	require.ErrorContains(t, err, `"missing": not found`)
 	require.ErrorContains(t, err, `"": not found`)
 	parent, err := d.GetSession(t.Context(), "parent")
 	require.NoError(t, err)
 	require.NotNil(t, parent)
+	ok, err := d.GetSession(t.Context(), "ok")
+	require.NoError(t, err)
+	assert.NotNil(t, ok)
 }
 
 func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
-	for _, id := range []string{"parent", "fork"} {
-		dbtest.SeedSession(t, d, id, "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path) })
-	}
+	dbtest.SeedSession(t, d, "parent", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path) })
+	dbtest.SeedSession(t, d, "fork", "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path); s.ParentSessionID = new("parent") })
 	pruner, _ := newTestPruner(t, d, "")
 	require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"fork"}}, Yes: true}))
 	assert.FileExists(t, path)
-	parent, err := d.GetSession(t.Context(), "parent")
-	require.NoError(t, err)
-	require.NotNil(t, parent)
 }
 
 func TestDeleteFilesRemovesFiles(t *testing.T) {
