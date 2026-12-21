@@ -16,8 +16,9 @@ import (
 )
 
 type exportMarkdownOptions struct {
-	Depth string
-	Hide  map[string]bool
+	Depth   string
+	Hide    map[string]bool
+	Visible bool
 }
 
 type exportSessionTree struct {
@@ -278,10 +279,10 @@ func renderMarkdownMessage(
 	opts exportMarkdownOptions,
 	renderedAnchors map[string]bool,
 ) {
-	if len(opts.Hide) > 0 && markdownHiddenRow(*msg) {
+	if (opts.Visible || len(opts.Hide) > 0) && markdownHiddenRow(*msg) {
 		return
 	}
-	segments := parseMarkdownSegmentsForExport(*msg, len(opts.Hide) > 0)
+	segments := parseMarkdownSegmentsForExport(*msg, opts.Visible || len(opts.Hide) > 0)
 	visible := segments[:0]
 	for _, seg := range segments {
 		if markdownBlockVisible(*msg, seg, opts.Hide) {

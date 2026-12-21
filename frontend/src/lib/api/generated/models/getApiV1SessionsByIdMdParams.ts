@@ -6,6 +6,10 @@ import type { GetApiV1SessionsByIdMdHideItem } from "./getApiV1SessionsByIdMdHid
 
 export type GetApiV1SessionsByIdMdParams = {
   /**
+   * Apply transcript row visibility even when no block types are hidden
+   */
+  visible?: boolean;
+  /**
    * Block types to leave out, matching the transcript View menu
    */
   hide?: GetApiV1SessionsByIdMdHideItem[];

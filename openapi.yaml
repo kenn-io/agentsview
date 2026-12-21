@@ -24568,6 +24568,13 @@ paths:
     get:
       operationId: get-api-v1-sessions-id-md
       parameters:
+        - description: Apply transcript row visibility even when no block types are hidden
+          explode: false
+          in: query
+          name: visible
+          schema:
+            description: Apply transcript row visibility even when no block types are hidden
+            type: boolean
         - description: Block types to leave out, matching the transcript View menu
           explode: true
           in: query

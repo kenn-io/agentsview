@@ -312,7 +312,7 @@ export async function fetchMarkdownExport(
 ): Promise<string> {
   const res = await SessionsService.getApiV1SessionsByIdMd(
     { id: sessionId },
-    { hide: hide.length ? [...hide] : undefined },
+    { hide: hide.length ? [...hide] : undefined, visible: true },
   );
   if (!res.ok) {
     throw new ApiError(res.status, `Markdown export failed: ${res.status}`);

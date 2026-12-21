@@ -1379,10 +1379,11 @@ type uploadSessionResponse struct {
 type markdownBlock string
 
 type markdownInput struct {
-	Hide   []markdownBlock `query:"hide,explode" enum:"user,assistant,thinking,tool,code,system,hook" doc:"Block types to leave out, matching the transcript View menu"`
-	ID     string          `path:"id" required:"true" doc:"Session ID"`
-	Depth  markdownDepth   `query:"depth" enum:"1,all" doc:"Child session depth"`
-	Reveal bool            `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
+	Visible bool            `query:"visible" doc:"Apply transcript row visibility even when no block types are hidden"`
+	Hide    []markdownBlock `query:"hide,explode" enum:"user,assistant,thinking,tool,code,system,hook" doc:"Block types to leave out, matching the transcript View menu"`
+	ID      string          `path:"id" required:"true" doc:"Session ID"`
+	Depth   markdownDepth   `query:"depth" enum:"1,all" doc:"Child session depth"`
+	Reveal  bool            `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
 }
 
 type exportSessionInput struct {
@@ -1473,7 +1474,7 @@ func (s *Server) humaMarkdownSession(
 	for _, block := range in.Hide {
 		hide[string(block)] = true
 	}
-	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth, Hide: hide})
+	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth, Hide: hide, Visible: in.Visible})
 	filename := sanitizeFilename(tree.Session.Project + "-" + formatDateShort(tree.Session.StartedAt) + ".md")
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",

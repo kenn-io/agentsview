@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
-import { getExportUrl, getMarkdownExportUrl } from "./client.js";
+import { fetchMarkdownExport, getExportUrl, getMarkdownExportUrl } from "./client.js";
+
+import { SessionsService } from "./generated/index.js";
 
 const storage = {
   getItem: vi.fn().mockReturnValue(""),
@@ -18,6 +20,16 @@ describe("markdown export URLs", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("requests transcript row visibility when copying with all blocks enabled", async () => {
+    const request = vi
+      .spyOn(SessionsService, "getApiV1SessionsByIdMd")
+      .mockResolvedValue(new Response("visible prose"));
+    expect(await fetchMarkdownExport("sess-123", [])).toBe("visible prose");
+    expect(request).toHaveBeenCalledWith({ id: "sess-123" }, { hide: undefined, visible: true });
+    expect(getMarkdownExportUrl("sess-123")).toBe("/api/v1/sessions/sess-123/md");
   });
 
   it("builds markdown export URL with optional depth", () => {
