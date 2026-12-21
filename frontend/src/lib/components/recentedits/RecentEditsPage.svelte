@@ -170,7 +170,6 @@
     const next = new Set(expanded);
     if (next.has(k)) {
       next.delete(k);
-      dropJump();
     } else {
       next.add(k);
     }

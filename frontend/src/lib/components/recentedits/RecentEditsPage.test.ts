@@ -401,14 +401,18 @@ describe("RecentEditsPage", () => {
         expect(mocks.navigateToSession).not.toHaveBeenCalled();
       });
 
-      it("does not jump after the edits are collapsed", async () => {
+      it("still opens the session after the edits are collapsed", async () => {
         await startPendingJump();
         document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
         await settle();
         await finishRead();
 
-        expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
-        expect(mocks.navigateToSession).not.toHaveBeenCalled();
+        expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
+          index: 0,
+          toolUseId: "tu1",
+          fingerprint: FP,
+        });
+        expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
       });
 
       it("does not jump after the search changes", async () => {
@@ -439,7 +443,7 @@ describe("RecentEditsPage", () => {
       });
     });
 
-    it("clears the notice when the edits are collapsed", async () => {
+    it("hides the notice while the edits are collapsed and shows it again on expand", async () => {
       mocks.getMessages.mockResolvedValueOnce(message(1));
       await mountAndExpand([savedEdit()]);
       await clickEdit();
@@ -447,9 +451,10 @@ describe("RecentEditsPage", () => {
 
       document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
       await settle();
+      expect(changedNotice()).toEqual([]);
       document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
       await settle();
-      expect(changedNotice()).toEqual([]);
+      expect(changedNotice()).toHaveLength(1);
     });
   });
 
