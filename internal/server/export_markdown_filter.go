@@ -1,7 +1,6 @@
 package server
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 
@@ -176,7 +175,7 @@ func markdownFenceMatches(text string) []markdownMatch {
 			}
 			if n >= count && atLineStart(tick) && strings.Trim(text[tick+n:end], " \t") == "" {
 				contentEnd := strings.LastIndex(text[:tick], "\n") + 1
-				matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentCode, Label: strings.TrimSpace(info), Content: text[eol+1 : contentEnd]}})
+				matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentCode, Label: strings.TrimSpace(info), Content: text[eol+1 : contentEnd], RawMarkdown: text[start:end]}})
 				pos = end
 				break
 			}
@@ -192,7 +191,7 @@ func markdownHiddenRow(msg db.Message) bool {
 		return false
 	}
 	subtype := msg.SourceSubtype
-	content := strings.TrimSpace(msg.Content)
+	content := strings.TrimLeftFunc(msg.Content, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
 	if msg.IsSystem && (subtype == "" || msg.SourceType == "SYSTEM_MESSAGE") && strings.HasPrefix(content, "[Message] ") && strings.Contains(content, " sender=") && strings.Contains(content, " content=") {
 		subtype = "peer_message"
 	}
@@ -203,35 +202,5 @@ func markdownHiddenRow(msg db.Message) bool {
 	if msg.IsSystem {
 		return true
 	}
-	if msg.Role != "user" {
-		return false
-	}
-	original := content
-	stripped := false
-	for strings.HasPrefix(content, "<system-reminder>") {
-		end := strings.Index(content, "</system-reminder>")
-		if end < 0 {
-			content = original
-			stripped = false
-			break
-		}
-		content = strings.TrimLeftFunc(content[end+len("</system-reminder>"):], unicode.IsSpace)
-		stripped = true
-	}
-	if stripped && content == "" {
-		return true
-	}
-	for _, prefix := range []string{"This session is being continued", "[Request interrupted", "<task-notification>", "<command-message>", "<command-name>", "<local-command-", "Stop hook feedback:", "<goal_context>"} {
-		if strings.HasPrefix(content, prefix) {
-			return true
-		}
-	}
-	if strings.HasPrefix(content, "<codex_internal_context") {
-		if end := strings.IndexByte(content, '>'); end >= 0 {
-			return markdownGoalSourceRe.MatchString(content[:end])
-		}
-	}
-	return false
+	return db.IsSystemPrefixed(msg.Content, msg.Role)
 }
-
-var markdownGoalSourceRe = regexp.MustCompile(`(?:^|\s)source="goal"(?:\s|/|$)`)

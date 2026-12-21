@@ -40,11 +40,12 @@ const (
 )
 
 type markdownSegment struct {
-	Type     markdownSegmentType
-	Content  string
-	Label    string
-	ToolName string
-	ToolCall *db.ToolCall
+	Type        markdownSegmentType
+	Content     string
+	Label       string
+	ToolName    string
+	RawMarkdown string
+	ToolCall    *db.ToolCall
 }
 
 type markdownMatch struct {
@@ -333,6 +334,10 @@ func renderMarkdownMessage(
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
 			b.WriteString("\n")
 		case markdownSegmentCode:
+			if seg.RawMarkdown != "" {
+				b.WriteString("\n" + seg.RawMarkdown + "\n\n")
+				continue
+			}
 			codeAttrs := map[string]string{}
 			if seg.Label != "" {
 				codeAttrs["language"] = seg.Label

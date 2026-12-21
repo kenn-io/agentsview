@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	mdparser "github.com/yuin/goldmark/v2/parser"
+	mdhtml "github.com/yuin/goldmark/v2/renderer/html"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1578,11 +1581,11 @@ func TestGenerateExportMarkdown_FilteredFencesAndEnvelopes(t *testing.T) {
 		out = generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"user": true}})
 		assert.NotContains(t, out, "request text")
 		assert.NotContains(t, out, "harness")
-		assert.Contains(t, out, "<code_block")
+		assert.Contains(t, out, "```ts")
 		out = generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"thinking": true}})
 		assert.Contains(t, out, renderXMLBodyTag("t3_code_instructions", nil, "[Thinking]\nharness ]]> body"))
 		assert.Contains(t, out, "request text")
-		assert.Contains(t, out, "<code_block")
+		assert.Contains(t, out, "```ts")
 		out = generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
 		assert.NotContains(t, out, "const x")
 		assert.Contains(t, out, "request text")
@@ -1592,7 +1595,7 @@ func TestGenerateExportMarkdown_FilteredFencesAndEnvelopes(t *testing.T) {
 		out := generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
 		assert.NotContains(t, out, "<message")
 		out = generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"thinking": true}})
-		assert.Contains(t, out, "<code_block")
+		assert.Contains(t, out, fence)
 		assert.NotContains(t, out, "<thinking>")
 	}
 	msg := db.Message{Role: "assistant", Content: "```c++\nint x;\n```"}
@@ -1699,4 +1702,37 @@ func TestGenerateExportMarkdown_UnfilteredLegacyFenceUnchanged(t *testing.T) {
 	msgs := []db.Message{{Role: "assistant", Content: "[Thinking]\nprivate thought\n```ts\nprivate code\n```\n\npublic prose"}}
 	expected := "# Session: demo\n\n<session id=\"demo\" project=\"demo\">\n<message role=\"assistant\" ordinal=\"0\">\n<thinking><![CDATA[\nprivate thought\n]]></thinking>\n<code_block language=\"ts\"><![CDATA[\nprivate code\n]]></code_block>\npublic prose\n</message>\n</session>\n"
 	assert.Equal(t, expected, generateExportMarkdown(session, msgs, exportMarkdownOptions{}))
+}
+
+func TestGenerateExportMarkdown_VisibleBOMRows(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	for _, content := range []string{"\uFEFF<command-name>/clear</command-name>", "\uFEFF<system-reminder>internal context</system-reminder>"} {
+		msgs := []db.Message{{Role: "user", Content: content}}
+		for _, opts := range []exportMarkdownOptions{{Visible: true}, {Hide: map[string]bool{"thinking": true}}} {
+			out := generateExportMarkdown(session, msgs, opts)
+			assert.NotContains(t, out, "<message")
+		}
+	}
+	peer := db.Message{Role: "user", IsSystem: true, Content: "\uFEFF[Message] sender=agent-a content=visible reply"}
+	assert.Contains(t, generateExportMarkdown(session, []db.Message{peer}, exportMarkdownOptions{Visible: true}), "visible reply")
+}
+
+func TestGenerateExportMarkdown_VisibleMarkdownFences(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	for _, fence := range []string{"```go\nfmt.Println(1)\n```", "```c++\nint x;\n```", "````text\n```inner\n````"} {
+		msgs := []db.Message{{Role: "assistant", Content: fence}}
+		for _, opts := range []exportMarkdownOptions{{Visible: true}, {Hide: map[string]bool{"thinking": true}}} {
+			out := generateExportMarkdown(session, msgs, opts)
+			assert.Contains(t, out, "\n\n"+fence+"\n\n")
+			assert.NotContains(t, out, "<code_block")
+			var html bytes.Buffer
+			source := []byte(out)
+			require.NoError(t, mdhtml.New().Render(&html, source, mdparser.New().Parse(source)))
+			assert.Contains(t, html.String(), "<pre><code")
+		}
+		assert.NotContains(t, generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"code": true}}), "<message")
+	}
+	full := generateExportMarkdown(session, []db.Message{{Role: "assistant", Content: "```go\nfmt.Println(1)\n```"}}, exportMarkdownOptions{})
+	assert.Contains(t, full, "<code_block language=\"go\">")
+	assert.NotContains(t, full, "```go")
 }
