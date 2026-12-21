@@ -186,7 +186,10 @@ func ReconcileProviderHistory(
 						used[i] = true
 						break
 					}
-					if strings.HasPrefix(old.SourceUUID, "brain-artifact:") && old.SourceUUID == current.SourceUUID {
+					artifactName, artifact := strings.CutPrefix(current.SourceUUID, "brain-artifact:")
+					legacyHeader, _, _ := strings.Cut(old.Content, "\n")
+					legacyArtifact := old.SourceUUID == "" && (legacyHeader == "["+artifactName+"]" || strings.HasSuffix(legacyHeader, " — "+artifactName+"]"))
+					if artifact && (old.SourceUUID == current.SourceUUID || legacyArtifact) {
 						originalOrdinal := current.Ordinal
 						replacement := current
 						replacement.Ordinal = old.Ordinal
@@ -398,10 +401,7 @@ func reconcileAntigravityUsage(ctx context.Context, events []parser.ParsedUsageE
 		}
 		return k
 	}
-	seen := make(map[usageKey]int)
-	for _, event := range events {
-		seen[key(event)]++
-	}
+	used := make([]bool, len(events))
 	added := false
 	for _, event := range prior.UsageEvents {
 		retained := parser.ParsedUsageEvent{
@@ -418,9 +418,25 @@ func reconcileAntigravityUsage(ctx context.Context, events []parser.ParsedUsageE
 				retained.MessageOrdinal = &mapped
 			}
 		}
-		k := key(retained)
-		if seen[k] > 0 {
-			seen[k]--
+		matched := false
+		for i, current := range events[:len(used)] {
+			if used[i] {
+				continue
+			}
+			same := key(current) == key(retained)
+			if !same && (current.DedupKey == "" || retained.DedupKey == "") {
+				current.DedupKey = ""
+				legacy := retained
+				legacy.DedupKey = ""
+				same = key(current) == key(legacy)
+			}
+			if same {
+				used[i] = true
+				matched = true
+				break
+			}
+		}
+		if matched {
 			continue
 		}
 		events = append(events, retained)
