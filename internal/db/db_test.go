@@ -2909,7 +2909,7 @@ func TestFindPruneCandidates(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			got, _, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			requireNoError(t, err, "FindPruneCandidates")
 
 			gotIDs := collectIDs(got)
@@ -2929,7 +2929,7 @@ func TestFindPruneCandidates(t *testing.T) {
 
 	// The "before" case also checks the specific ID returned.
 	t.Run("BeforeDateReturnsCorrectID", func(t *testing.T) {
-		got, err := d.FindPruneCandidates(t.Context(), PruneFilter{
+		got, _, err := d.FindPruneCandidates(t.Context(), PruneFilter{
 			Before: "2024-02-01",
 		})
 		requireNoError(t, err, "FindPruneCandidates")
@@ -2944,7 +2944,7 @@ func TestFindPruneCandidates(t *testing.T) {
 			s.FilePath = new(fp)
 			s.FileSize = new(int64(4096))
 		})
-		got, err := d.FindPruneCandidates(t.Context(), PruneFilter{
+		got, _, err := d.FindPruneCandidates(t.Context(), PruneFilter{
 			Project: "test",
 		})
 		requireNoError(t, err, "FindPruneCandidates")
@@ -2967,7 +2967,7 @@ func TestFindPruneCandidatesIDsLongList(t *testing.T) {
 		ids[i] = fmt.Sprintf("missing-%d", i)
 	}
 	ids[0], ids[1] = "s1", "s2"
-	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{IDs: ids})
+	got, _, err := d.FindPruneCandidates(t.Context(), PruneFilter{IDs: ids})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"s1", "s2"}, collectIDs(got))
 }
@@ -3025,7 +3025,7 @@ func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 				_, err := d.SoftDeleteSessions(t.Context(), []string{"grandchild"})
 				require.NoError(t, err)
 			}
-			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			got, _, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			require.NoError(t, err)
 			assert.ElementsMatch(t, tt.want, collectIDs(got))
 		})
@@ -3091,7 +3091,7 @@ func TestFindPruneCandidatesLikeEscaping(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			got, _, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			requireNoError(t, err, "FindPruneCandidates")
 			require.Len(t, got, tt.wantN,
 				"got %v", collectIDs(got))
@@ -3146,14 +3146,14 @@ func TestFindPruneCandidatesMaxMessagesSentinel(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			got, _, err := d.FindPruneCandidates(t.Context(), tt.filter)
 			requireNoError(t, err, "FindPruneCandidates")
 			assert.Len(t, got, tt.want, "got")
 		})
 	}
 
 	// Additional check: MaxMessages=0 returns m1 specifically.
-	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{MaxMessages: new(0)})
+	got, _, err := d.FindPruneCandidates(t.Context(), PruneFilter{MaxMessages: new(0)})
 	requireNoError(t, err, "FindPruneCandidates MaxMessages=0")
 	require.Len(t, got, 1, "MaxMessages 0:")
 	assert.Equal(t, "m1", got[0].ID, "MaxMessages 0")
@@ -3174,7 +3174,7 @@ func TestFindPruneCandidatesIgnoresSystemMessages(t *testing.T) {
 	insertMessages(t, d, realMsg, sysMsg1, sysMsg2)
 
 	// MaxMessages=1 should include zen1 (1 real user msg).
-	got, err := d.FindPruneCandidates(t.Context(),
+	got, _, err := d.FindPruneCandidates(t.Context(),
 		PruneFilter{MaxMessages: new(1)},
 	)
 	requireNoError(t, err, "FindPruneCandidates")
@@ -3183,7 +3183,7 @@ func TestFindPruneCandidatesIgnoresSystemMessages(t *testing.T) {
 
 	// MaxMessages=0 should NOT include zen1 (it has 1 real
 	// user message).
-	got, err = d.FindPruneCandidates(t.Context(),
+	got, _, err = d.FindPruneCandidates(t.Context(),
 		PruneFilter{MaxMessages: new(0)},
 	)
 	requireNoError(t, err, "FindPruneCandidates")

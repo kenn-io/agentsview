@@ -39,20 +39,13 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		)
 	}
 
-	candidates, err := p.DB.FindPruneCandidates(ctx, cfg.Filter)
+	candidates, blocked, err := p.DB.FindPruneCandidates(ctx, cfg.Filter)
 	if err != nil {
 		return fmt.Errorf("finding candidates: %w", err)
 	}
 
 	if len(cfg.Filter.IDs) > 0 {
-		matches, err := p.DB.FindPruneMatches(ctx, cfg.Filter)
-		if err != nil {
-			return fmt.Errorf("finding matches: %w", err)
-		}
-		matched, eligible := map[string]bool{}, map[string]bool{}
-		for _, s := range matches {
-			matched[s.ID] = true
-		}
+		eligible := map[string]bool{}
 		for _, s := range candidates {
 			eligible[s.ID] = true
 		}
@@ -63,10 +56,10 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 				continue
 			}
 			seen[id] = true
-			if !matched[id] {
-				problems = append(problems, fmt.Sprintf("%q: not found or does not match filters", id))
-			} else if !eligible[id] {
+			if blocked[id] {
 				problems = append(problems, fmt.Sprintf("%q: select its unselected descendants too", id))
+			} else if !eligible[id] {
+				problems = append(problems, fmt.Sprintf("%q: not found or does not match filters", id))
 			}
 		}
 		if len(problems) > 0 {

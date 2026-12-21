@@ -25,7 +25,7 @@ func TestPruneFilterZeroValue(t *testing.T) {
 		s.MessageCount = 5
 	})
 
-	_, err := d.FindPruneCandidates(t.Context(), f)
+	_, _, err := d.FindPruneCandidates(t.Context(), f)
 	requireErrContains(t, err, "at least one filter is required")
 }
 

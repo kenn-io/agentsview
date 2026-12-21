@@ -7017,22 +7017,10 @@ func escapeLike(s string) string {
 	return EscapeLikePattern(s)
 }
 
-// FindPruneCandidates returns sessions matching all filter
-// criteria. Returns full Session rows including file metadata.
-func (db *DB) FindPruneCandidates(ctx context.Context,
-	f PruneFilter,
-) ([]Session, error) {
-	return db.findPruneSessions(ctx, f, true)
-}
-
-// FindPruneMatches includes matches protected by unselected descendants.
-func (db *DB) FindPruneMatches(ctx context.Context, f PruneFilter) ([]Session, error) {
-	return db.findPruneSessions(ctx, f, false)
-}
-
-func (db *DB) findPruneSessions(ctx context.Context, f PruneFilter, protect bool) ([]Session, error) {
+// FindPruneCandidates returns matching sessions and IDs protected by kept descendants.
+func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session, map[string]bool, error) {
 	if !f.HasFilters() {
-		return nil, errors.New("at least one filter is required")
+		return nil, nil, errors.New("at least one filter is required")
 	}
 
 	where := "deleted_at IS NULL"
@@ -7047,7 +7035,7 @@ func (db *DB) findPruneSessions(ctx context.Context, f PruneFilter, protect bool
 	if len(f.IDs) > 0 {
 		ids, err := json.Marshal(f.IDs)
 		if err != nil {
-			return nil, fmt.Errorf("encoding session IDs: %w", err)
+			return nil, nil, fmt.Errorf("encoding session IDs: %w", err)
 		}
 		where += " AND id IN (SELECT value FROM json_each(?))"
 		args = append(args, string(ids))
@@ -7091,13 +7079,8 @@ func (db *DB) findPruneSessions(ctx context.Context, f PruneFilter, protect bool
 			  AND a.deleted_at IS NOT NULL
 			  AND a.trash_includes_codex_pages = 1
 		) `
-	where = "id IN (SELECT id FROM matched)"
-	if protect {
-		where += " AND id NOT IN (SELECT id FROM protected)"
-	}
-
 	query := prefix + "SELECT " + sessionPruneCols +
-		" FROM sessions WHERE " + where + `
+		", id IN (SELECT id FROM protected) FROM sessions WHERE id IN (SELECT id FROM matched)" + `
 		ORDER BY COALESCE(
 			NULLIF(ended_at, ''),
 			NULLIF(started_at, ''),
@@ -7106,13 +7089,15 @@ func (db *DB) findPruneSessions(ctx context.Context, f PruneFilter, protect bool
 
 	rows, err := db.getReader().Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("finding prune candidates: %w", err)
+		return nil, nil, fmt.Errorf("finding prune candidates: %w", err)
 	}
 	defer rows.Close()
 
 	var sessions []Session
+	blocked := make(map[string]bool)
 	for rows.Next() {
 		var s Session
+		var protected bool
 		err := rows.Scan(
 			&s.ID, &s.Project, &s.Machine, &s.Agent,
 			&s.AgentLabel, &s.Entrypoint, &s.SessionKind,
@@ -7145,14 +7130,18 @@ func (db *DB) findPruneSessions(ctx context.Context, f PruneFilter, protect bool
 			&s.ParserMalformedLines, &s.IsTruncated,
 			&s.DeletedAt, &s.TerminationStatus, &s.TranscriptRevision,
 			&s.FilePath, &s.FileSize, &s.CreatedAt,
-			prLinksColumn{&s.PRLinks}, labelsColumn{&s.Labels},
+			prLinksColumn{&s.PRLinks}, labelsColumn{&s.Labels}, &protected,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("scanning prune candidate: %w", err)
+			return nil, nil, fmt.Errorf("scanning prune candidate: %w", err)
 		}
-		sessions = append(sessions, s)
+		if protected {
+			blocked[s.ID] = true
+		} else {
+			sessions = append(sessions, s)
+		}
 	}
-	return sessions, rows.Err()
+	return sessions, blocked, rows.Err()
 }
 
 // PruneSharedPaths returns source paths still referenced by sessions outside ids.
