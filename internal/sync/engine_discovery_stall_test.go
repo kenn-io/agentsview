@@ -386,12 +386,12 @@ func TestDiscoveryGuardCancelsListingWithSync(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("canceled sync did not return")
+		require.FailNow(t, "canceled sync did not return")
 	}
 	select {
 	case <-attempt.done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("discovery did not stop after cancellation")
+		require.FailNow(t, "discovery did not stop after cancellation")
 	}
 	results, err := g.discoverAll(t.Context(), []discoveryRequest{req})
 	require.NoError(t, err)
@@ -488,6 +488,7 @@ func (p growingDiscoveryProvider) Discover(ctx context.Context) ([]parser.Source
 	}
 	return sources, err
 }
+
 func TestLateListingRequiresFreshPass(t *testing.T) {
 	e, release, calls := newStalledDiscoveryEngine(t)
 	var added atomic.Bool
@@ -566,7 +567,7 @@ func TestSyncAllRecoversStalledProvider(t *testing.T) {
 	editor, claude := t.TempDir(), t.TempDir()
 	dbtest.WriteAntigravityTitleTranscript(t, editor, "hello")
 	project := filepath.Join(claude, "project")
-	require.NoError(t, os.MkdirAll(project, 0700))
+	require.NoError(t, os.MkdirAll(project, 0o700))
 	writeFirstImportClaudeSession(t, project, 0, time.Time{})
 	archive := openTestDB(t)
 	require.NoError(t, archive.UpsertSession(t.Context(), db.Session{ID: "stored", Agent: "claude", Project: "project", Machine: "host-a"}))

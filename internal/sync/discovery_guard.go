@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -176,7 +177,7 @@ func (g *discoveryGuard) discoverAll(ctx context.Context, reqs []discoveryReques
 				if o.err != nil && ctx.Err() == nil && wait.Err() == nil {
 					return nil, o.err
 				}
-				if wait.Err() != nil && ctx.Err() == nil && (o.err != nil || o.result.err == context.DeadlineExceeded) {
+				if wait.Err() != nil && ctx.Err() == nil && (o.err != nil || errors.Is(o.result.err, context.DeadlineExceeded)) {
 					o.result = discoveryResult{duration: o.result.duration, err: stalledDiscoveryError(reqs[o.index].agent, fmt.Sprintf("no result after %s", providerDiscoveryStallTimeout))}
 				}
 				results[o.index] = o.result
