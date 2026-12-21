@@ -33,5 +33,5 @@ func TestSearchContentOperationThroughHTTP(t *testing.T) {
 	req.FailedOnly = true
 	_, err = svc.SearchContent(t.Context(), req)
 	require.ErrorContains(t, err, "HTTP 400")
-	require.ErrorContains(t, err, "--operation matches tool input")
+	require.ErrorContains(t, err, "operation searches tool input")
 }

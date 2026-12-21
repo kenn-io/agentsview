@@ -1163,7 +1163,7 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
-	Operation        string   `json:"operation,omitempty" jsonschema:"Search only recorded file reads or writes: read or write. Searches tool input and cannot be combined with failed."`
+	Operation        string   `json:"operation,omitempty" jsonschema:"Search only calls that read or wrote files: read or write. Searches tool input; cannot be combined with failed."`
 	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern and query."`

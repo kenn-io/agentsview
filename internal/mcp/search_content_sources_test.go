@@ -66,5 +66,5 @@ func TestSearchContentSourcesRequiresPattern(t *testing.T) {
 func TestSearchContentOperationRejectsFailed(t *testing.T) {
 	ts, _ := newTestToolset(t)
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("setting"), Operation: "write", Failed: true})
-	require.ErrorContains(t, err, "--operation matches tool input")
+	require.ErrorContains(t, err, "operation searches tool input")
 }

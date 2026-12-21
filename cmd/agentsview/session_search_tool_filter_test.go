@@ -96,5 +96,5 @@ func TestSessionSearchOperation(t *testing.T) {
 	assert.Equal(t, "Edit", got.Matches[0].ToolName)
 	assert.Equal(t, "success", got.Matches[0].Outcome)
 	_, err = executeCommand(newRootCommand(), "session", "search", "key", "--operation", "write", "--failed")
-	require.ErrorContains(t, err, "--operation matches tool input")
+	require.ErrorContains(t, err, "operation searches tool input")
 }

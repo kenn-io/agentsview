@@ -3489,21 +3489,30 @@ instead of extracted text.
 
 ### Search file operations
 
-Find recorded edits and writes with
-`agentsview session search model_reasoning_effort --operation write --json`,
-and recorded reads with `--operation read`. Each match includes the call's
-`tool_name`, `file_path`, and `outcome` when recorded. HTTP search accepts
-`operation=read|write`, and MCP `search_content` accepts `operation`.
+`--operation write` searches the input of calls that edited or wrote files, and
+`--operation read` searches calls that read them:
 
-The filter searches tool input only, works with substring and regex search, and
-can't be combined with `--failed`. `write` covers Edit and Write calls,
-including patches and deletions. `read` covers Read calls, including directory
-listings, URL reads, shell output, and tool results. Shell commands that change files, such as `sed -i` or
-heredocs, don't count as writes. Claude `MultiEdit` calls are not classified.
-A read of several files may have no recorded file path.
+```bash
+agentsview session search config.toml --operation write --json
+```
 
-When a Codex patch changes several files, each result matches only the part of
-the patch for its own file, even in archived sessions whose source files are
-gone. Tool-call history and exports keep the full patch. Substring search takes
-plain text, quotes and backslashes included; regex search matches the decoded
-input. A path stored only in the recorded file-path column doesn't match; the input must contain it.
+Each match includes the call's `tool_name`, plus `file_path` and `outcome` when
+they were recorded. HTTP search takes `operation=read` or `operation=write`,
+and MCP `search_content` takes `operation`.
+
+The filter works in substring and regex modes and can't be combined with
+`--failed`, which searches tool results instead. Substring search ignores case
+and matches plain text, quotes and backslashes included; regex search matches
+the decoded input.
+
+- `write` covers edit and write tools across agents, including patches and file
+  deletions. Shell commands that change files, such as `sed -i` or a heredoc,
+  don't count, and Claude `MultiEdit` calls aren't covered.
+- `read` covers tools that read files, list directories, or fetch URLs. A call
+  that reads several files may have no `file_path`.
+- The search text must appear in the call's input. A path recorded only as
+  `file_path` doesn't match.
+
+When a Codex patch changes several files, each match covers only its own file's
+part of the patch, in archived sessions too. Tool-call history and exports keep
+the whole patch.

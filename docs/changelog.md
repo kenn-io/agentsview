@@ -9,9 +9,9 @@ The latest release is
 
 ## Unreleased
 
-- `agentsview session search --operation read|write` finds recorded file reads
-  or writes and shows each match's tool name, file path, and outcome. HTTP and
-  MCP search accept the same filter.
+- `agentsview session search --operation read|write` searches only calls
+  that read or wrote files, and shows each match's tool name, file path, and
+  outcome. HTTP and MCP search take the same filter.
 
 **Bug fixes**
 

@@ -493,7 +493,7 @@ func ApplyToolFilters(f *ContentSearchFilter) error {
 			return err
 		}
 		if f.FailedOnly {
-			return searchInputErrorf("search: --operation matches tool input; --failed matches tool results")
+			return searchInputErrorf("search: operation searches tool input and failed searches tool results, so they cannot be combined")
 		}
 	}
 	switch f.Mode {
