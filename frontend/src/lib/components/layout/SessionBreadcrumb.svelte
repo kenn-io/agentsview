@@ -1080,6 +1080,16 @@
       gap: 0;
     }
 
+    /* At 200% zoom a 360px screen is 180 CSS px, narrower than the four
+       controls side by side: they wrap inside the header instead of
+       running past its edge. */
+    .session-breadcrumb > :global(.transcript-controls) {
+      flex-shrink: 1;
+      flex-wrap: wrap;
+      min-width: 0;
+      max-width: 100%;
+    }
+
     .session-breadcrumb > :global(.transcript-controls .view-trigger) {
       margin-right: 0;
       padding: 0 6px;
