@@ -1,7 +1,7 @@
 {
-  "version": 229,
+  "version": 238,
   "bump": true,
-  "digest": "0e46f8e481e9141c277bf4768e2d466588076f68ef87f6d05e927c70e60afe86",
+  "digest": "661976edc456249adaf26058c4f3bfe91b8e167e43b4d5ec5414d827da9efab9",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -13,6 +13,7 @@
       "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "1db5c3b0b6385f2d27aaf8d9d164dfce7e1ddf0176f35ecc6067ac4f1b2dbe1a",
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "4a5643a7cef15c7aaaeefbbaad28bee68797cb78fe16cecd7d73b8dc03d698bf",
       "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "3d70a6deeea74c7e1e12229b0cf2858fe5424ace79d77c0bd923f69b3b77b8f7",
+      "conversations/dddd1111-2222-3333-4444-555555555555.db": "d323e01ddaad6a4a2c91a9ec03239045c43fb664146b3e18a28879b8b492c029",
       "conversations/ffffffff-0000-1111-2222-333333333333.db": "caebad29ee0f14fc4840edae254328037bbcde86c9fc46d91ac078345d65cb06"
     },
     "antigravity-cli": {
@@ -20,6 +21,7 @@
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "f65279b131e9a2f31a1de88418978c51e6da053f83853838283beacc568b853e",
       "conversations/bbbbbbbb-cccc-dddd-eeee-ffffffffffff.db": "dd5af9611e3a4e602c94f3f7dd4af238e6524513345af8adb6ad339b562d405c",
       "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "bb09a7d11da500a66f07dbfa3f22251fc504762e90efdb381af021abb2e16b20",
+      "conversations/dddd1111-2222-3333-4444-555555555555.db": "751cc50c23f5462b4526422b73a4afa374a3f85f6f68364b38d587a064d79746",
       "conversations/dddddddd-eeee-ffff-0000-111111111111.db": "c9bffb4163a46dabc30be72a6447f135862ccd23da1fb97f22fa442952f3213a",
       "conversations/eeeeeeee-ffff-0000-1111-222222222222.db": "e8435f23c3461aacef01b7026612e92cc1fd53c3749c08f5e100d3ecbfdeba8c",
       "conversations/ffffffff-0000-1111-2222-333333333333.db": "4744a38000d6eb2a53c3eb962483b552e0c5ebd0517a7c13e25672f2f20adb69",
@@ -37,6 +39,7 @@
       "project/channel_messages.jsonl": "b9d2c762181d92d693a96864a106eed1229802c9cb1c3dc74b63653bfe4fc6bc",
       "project/channel_rewind.jsonl": "4706e5d79405464611fc79c58b0bff63b35209c3d470c051b65a33ec29daaf94",
       "project/cost_state.jsonl": "b5fbd38bbbf8e8d2941f62a8cca5ddf266198b6e8fe4ec810ffcd71e2ccc34d6",
+      "project/edcdb046-2ad0-4c69-8c2b-3b26490991ec.jsonl": "4c5488321ff077216715b959fb03cebe5e13054962a1e6f289270dbaad9f78c7",
       "project/harness_messages.jsonl": "fe45fd19f50b0be69c56217051102ba416037c7d59085c84306139931d4c94fa",
       "project/launched_fork.jsonl": "38b2c404175acd693c345c465174b4d1e896975b8118302f18fed2a380e6d332",
       "project/launched_run.jsonl": "0d31d028f6397f556f73d284584f184c93b4b6f65f6a8660666d592b842265f9",
@@ -69,6 +72,7 @@
       "2025/01/01/rollout-2025-01-01T00-00-00-22222222-2222-4222-8222-222222222222.jsonl": "b833fcfc47d9ddd124bbfc8348a3b287d463b78edda5a1d7121729d6b850abad",
       "2025/01/01/rollout-2025-01-01T00-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl": "fb9f69308c445f70d8ce1edb3bfb4a02c2a51d5c23ae830a8f1354b35fcf9fce",
       "2026/01/01/rollout-2026-01-01T10-00-00-aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl": "d1e14e86ac892c7c87929b14d5365b944ace2ea4a6242817a5455768b6e4b534",
+      "2026/01/07/rollout-2026-01-07T12-00-00-841ab5e1-c64b-4578-ae82-f15620d2a60c.jsonl": "48024d544411d308ea7f29caa092187dd3a354f5ae0e06699cb7929591e4369b",
       "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "1c0e8b5bd1a02c2583cbcab93a3a785c2663f494334adecc295d06d3db05970b",
       "2026/09/01/rollout-2026-09-01T10-00-00-11111111-1111-4111-8111-111111111111.jsonl": "45bdddb07affd32ba53db27feb566797066b6049b73dd030f6f5619832f0aff9",
       "2026/09/01/rollout-2026-09-01T10-00-00-44444444-4444-4444-8444-444444444444.jsonl": "121e613ed2541b7d6e3043e4de326b00303d9ef7a747636cf511c4c3551c8171",
@@ -87,7 +91,10 @@
       "project/sess_123.jsonl": "d8cee2adaa56aba8d6025447f101fc193612a057b1f25bf16381fbca746448aa"
     },
     "copilot": {
-      "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff"
+      "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
+      "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
+      "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
+      "session-state/skills.jsonl": "c18b9b28e7d81b16d38379f92a0f0ca74dae63553de23a79455a0c4652d0af4b"
     },
     "cortex": {
       "11111111-2222-3333-4444-555555555555.json": "511fb67333293e651619a8a3a496c74fc6e58add833328d8481d1ad24bfb6e20"
@@ -133,7 +140,9 @@
     },
     "fx": {
       "child-session/events.jsonl": "d14c2d9ec876d20e131002658f74faa57dc2e3145423b489ed4188f1cd3a8607",
-      "parent-session/events.jsonl": "0de2f86d09212b72f8900c3142927ffe4285c92fe68da7aef7eff639c6e47a2d"
+      "parent-session/events.jsonl": "0de2f86d09212b72f8900c3142927ffe4285c92fe68da7aef7eff639c6e47a2d",
+      "v2/continuation/log.jsonl": "b81fb6118e5c8b281a37e1252c40207fb4b0c8e4aa6e20a013e69c24119bc8de",
+      "v2/parent-v2/log.jsonl": "7e1f9a153d851c5c603a8fac147529fdaedc4f55deb91784d3610b4ef810f37d"
     },
     "gemini": {
       "tmp/project/chats/session-2026-06-19T12-00-session.json": "8a532f4e2266eddf637ad20c5e78e5011ec569a50e882236f621770c4bb9823d"
@@ -148,7 +157,8 @@
       "%2Fworkspace%2Fgrok-worktrees%2Fparser-audit/019f6000-0000-7000-8000-000000000001/summary.json": "ef8b4ec844a324c8926e8b0213350b04c55e2e4cf1071d631e0d37a3e44a3b0f"
     },
     "hermes": {
-      "session.jsonl": "fc2446c806bd367ed5ef8dfd82efabce3152b576f39875724e7d44d9364ba1c5"
+      "session.jsonl": "fc2446c806bd367ed5ef8dfd82efabce3152b576f39875724e7d44d9364ba1c5",
+      "skills.jsonl": "ae6c7f788539dfbc9df595f34fb4e512ef1f39b8769919878d5c24ad6594f79e"
     },
     "icodemate": {
       "icodemate.db#ses_f78ee770effebwbWXea2fzwUIu": "c2266ec3634f6983055ddfeba65f1b81104bd0d8804f0a3569730c6dbddc8ab1",
@@ -237,7 +247,8 @@
     },
     "pi": {
       "encoded-cwd/session-123.jsonl": "e9652dce86a5f4df11da9c85f7f1530c00b37bbd10dae9613a2dfa47cbf4ae5b",
-      "encoded-cwd/session-skill.jsonl": "4fdb072059dd24b2f6540eb5ddb192c067412a61a466669ea25abafaa2e50a10"
+      "encoded-cwd/session-cache-warm.jsonl": "1482edbf78bbfe89d8b9d7ba6a5f9afb56cebc966fa3e1bb26d526b21a2607ba",
+      "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7"
     },
     "piebald": {
       "app.db#42": "b48e4582a1c3fbe3a833bf28ed13dad23c7a178550f740989590fd1cd5bd88ef",
@@ -320,6 +331,7 @@
       "threads/threads.db": "a7f331a68dcf7fa59a2ec4fee77dc57749052830610840dfaaff11840474ca8d"
     },
     "zencoder": {
+      "abc-123-def.jsonl": "598c1e5975e7a33800f03e599ec90fffdfa4e8dcdefac22ca1380df258d74322",
       "abc-def-123.jsonl": "5546dbde1076455bd4b1e8a8ac96dcdec583dca4902d3e0acbf3460f0c577817"
     }
   }

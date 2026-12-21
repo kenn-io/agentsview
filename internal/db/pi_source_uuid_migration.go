@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const piSourceUUIDScopeVersion = 229
+const piSourceUUIDScopeVersion = 238
 
 // A Pi fork keeps the original entry timestamp. Use the same UTC timestamp
 // as the parser even for archived sessions whose files have disappeared.

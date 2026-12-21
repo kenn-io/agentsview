@@ -4160,7 +4160,7 @@ schemas keep their existing ordering behavior.
   against the current session. `appendMessage` records the entry timestamp.
   Both `createBranchedSession` and `forkFrom` copy the ID and timestamp.
   AgentsView uses `id@timestamp` so forks share usage and unrelated replies
-  with the same ID at different times count separately. Data version 229
+  with the same ID at different times count separately. Data version 238
   updates stored Pi messages and reparses available Pi files. V1 and pre-52
   rows without stored IDs stay unscoped unless a reparse supplies an ID.
 - **Usage and cost:** Assistant messages persist input and output tokens plus

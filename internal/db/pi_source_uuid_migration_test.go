@@ -83,7 +83,7 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 	require.NoError(t, err)
 	oldID := exportID("pi:one", "deadbeef")
 	reopen := func() {
-		require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return writeUserVersion(ctx, tx, 228) }))
+		require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return writeUserVersion(ctx, tx, 237) }))
 		require.NoError(t, d.Close())
 		next, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 		require.NoError(t, err)
