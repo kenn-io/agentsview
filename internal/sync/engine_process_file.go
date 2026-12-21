@@ -633,7 +633,8 @@ func (e *Engine) processProviderFile(
 	// (see opencode_storage_gate.go).
 	storageState, storageSnap, storageStateOK := e.openCodeStorageSessionGateState(file)
 	if storageStateOK &&
-		e.openCodeStorageSessionFresh(file.Path, storageState) {
+		e.openCodeStorageSessionFresh(file.Path, storageState) &&
+		!e.pathNeedsCachedSkipBypass(ctx, file.Agent, file.Path) {
 		return processResult{skip: true}, true
 	}
 
