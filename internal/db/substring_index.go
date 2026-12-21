@@ -872,7 +872,8 @@ func candidateFilter(temp, alias, table string, n, threshold int64) substringFil
 	return filter
 }
 
-// sessionNarrowerGroups is available only when every searched branch has a bounded candidate set.
+// sessionNarrowerGroups returns nil unless every searched branch has a
+// bounded candidate set.
 func (c substringCandidateFilters) sessionNarrowerGroups(f ContentSearchFilter, groups [][]string, readAhead func(context.Context, messageRowsQuerier, string, ...any)) func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) {
 	var queries, idQueries []string
 	var count int64
