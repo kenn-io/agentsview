@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+const sourceFreshnessIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_source_freshness
+	ON sessions(file_path, agent, project, data_version, file_mtime, file_size, deleted_at, source_missing_at)
+	WHERE file_path IS NOT NULL`
+
 // deferredPartialIndexSpecs holds non-required SQLite indexes created or
 // repaired in the background after daemon HTTP readiness. Indexes referenced
 // by INDEXED BY or required by OpenReadOnly stay synchronous during open.
@@ -16,6 +20,7 @@ var deferredPartialIndexSpecs = []struct {
 	name string
 	ddl  string
 }{
+	{"idx_sessions_source_freshness", sourceFreshnessIndexSQL},
 	{
 		"idx_messages_direct_skills",
 		`CREATE INDEX IF NOT EXISTS idx_messages_direct_skills
@@ -335,11 +340,6 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	// one index per writer hold so no single step monopolizes the writer.
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return dropLegacyClaudeSnapshotIndexLocked(ctx, w)
-	}); err != nil {
-		return err
-	}
-	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
-		return ensureSourceFreshnessIndexLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
