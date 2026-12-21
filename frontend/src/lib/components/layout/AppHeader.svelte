@@ -327,7 +327,10 @@
           </MenuItem>
           <MenuItem onselect={handleCopyVisibleMarkdownLink}>
             {#snippet icon()}<LinkIcon size="14" />{/snippet}
-            {m.header_actions_copy_markdown_link_visible()}
+            <span class="menu-item-text">
+              {m.header_actions_copy_markdown_link_visible()}
+              <span class="menu-item-note">{m.header_actions_copy_as_markdown_help()}</span>
+            </span>
           </MenuItem>
           {#if activeSessionFilePath}
             <MenuItem onselect={handleCopySourceFilePath}>
@@ -635,6 +638,24 @@
     border-color: transparent;
     background-color: var(--bg-surface-hover);
     color: var(--text-primary);
+  }
+
+  /* A note under a menu label stays inside the item, so touch and keyboard
+     users read it too. */
+  .menu-item-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .menu-item-note {
+    max-width: 24em;
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: normal;
   }
 
   .menu-key {

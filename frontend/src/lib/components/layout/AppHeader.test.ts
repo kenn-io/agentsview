@@ -288,6 +288,15 @@ describe("AppHeader export actions", () => {
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(`http://localhost:3000${path}`);
   });
 
+  it("states the Prompts and answers limit on the visible-blocks link", async () => {
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+    await openMoreActions();
+    expect(menuItem("Copy markdown link (visible blocks)")!.textContent).toContain(
+      "Prompts and answers isn't applied",
+    );
+  });
+
   it("keeps the page's link when the host app reports no local origin, as for an SSH-forwarded server", async () => {
     vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
     onTestFinished(() => {
