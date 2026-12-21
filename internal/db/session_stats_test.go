@@ -2306,6 +2306,8 @@ func TestReporterTimezone_Precedence(t *testing.T) {
 
 	// No filter, no env, valid local name → local wins.
 	require.NoError(t, os.Unsetenv("TZ"), "unset TZ")
+	// Windows ignores TZ during time.Local initialization; timeutil's
+	// TestBestEffortLocalTimezone covers this case on every platform.
 	if runtime.GOOS != "windows" {
 		assert.Equal(t, "America/New_York",
 			reporterTimezone(StatsFilter{}),
@@ -2337,9 +2339,10 @@ func TestReporterTimezoneUsesPlatformMapping(t *testing.T) {
 	if runReporterTimezoneProcess(t, "") {
 		return
 	}
+	requireLocalSentinel(t)
 
 	got := reporterTimezone(StatsFilter{})
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || hasZoneinfoSymlink() {
 		require.NotEmpty(t, got)
 	}
 	if got != "" {
@@ -2353,11 +2356,12 @@ func TestGetSessionStatsReportsPlatformTimezone(t *testing.T) {
 	if runReporterTimezoneProcess(t, "") {
 		return
 	}
+	requireLocalSentinel(t)
 
 	stats, err := testDB(t).GetSessionStats(
 		t.Context(), StatsFilter{Since: "28d"})
 	require.NoError(t, err)
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || hasZoneinfoSymlink() {
 		require.NotEmpty(t, stats.Temporal.ReporterTimezone)
 	}
 	if stats.Temporal.ReporterTimezone != "" {
@@ -2368,6 +2372,33 @@ func TestGetSessionStatsReportsPlatformTimezone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"reporter_timezone"`)
 	t.Logf("stats reporter timezone: %q", stats.Temporal.ReporterTimezone)
+}
+
+func requireLocalSentinel(t *testing.T) {
+	t.Helper()
+	if time.Local.String() != "Local" { //nolint:forbidigo // The platform resolver needs the Local sentinel.
+		t.Skip("system timezone does not use the Local sentinel")
+	}
+}
+
+func hasZoneinfoSymlink() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	info, err := os.Lstat("/etc/localtime")
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	path, err := filepath.EvalSymlinks("/etc/localtime")
+	if err != nil {
+		return false
+	}
+	_, name, ok := strings.Cut(path, "/zoneinfo/")
+	if !ok {
+		return false
+	}
+	_, err = time.LoadLocation(name)
+	return err == nil
 }
 
 func TestGetSessionStats_Temporal_FilterByAgentFlowsThrough(t *testing.T) {
