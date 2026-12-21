@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { findToolCallByIndex } from "../../utils/tool-call-index.js";
   import { fileReferences } from "../../stores/file-references.svelte.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { onDestroy, tick, untrack } from "svelte";
@@ -832,22 +833,6 @@
     cancelScrollReconcile(untrack(() => virtualizer.instance));
     ordinalJump = null;
     return ++lastScrollRequest;
-  }
-
-  function resolvedToolCallIndex(position: number, tc: { call_index?: number }): number {
-    return tc.call_index !== undefined && tc.call_index > position ? tc.call_index : position;
-  }
-
-  function findToolCallByIndex<T extends { call_index?: number }>(
-    calls: T[] | undefined,
-    callIndex: number,
-  ): T | undefined {
-    if (!calls || callIndex < 0) return undefined;
-    const direct = calls[callIndex];
-    if (direct !== undefined && resolvedToolCallIndex(callIndex, direct) === callIndex) {
-      return direct;
-    }
-    return calls.find((item, position) => resolvedToolCallIndex(position, item) === callIndex);
   }
 
   async function scrollToOrdinalInternal(ordinal: number, call?: ScrollCall) {

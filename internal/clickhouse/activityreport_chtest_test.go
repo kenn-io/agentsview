@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -420,4 +421,28 @@ func TestClickHouseGetActivityReportSubagentFallsBackToParentTitle(t *testing.T)
 	assert.Equal(t, "auth-refactor", titles[childThroughDeleted.ID])
 	assert.Equal(t, "Audit auth handler: token checks", titles[childNamed.ID])
 	assert.Equal(t, want.BySession, got.BySession)
+}
+
+func TestRecentFileActivityFingerprint(t *testing.T) {
+	t.Parallel()
+	store, syncer, local := newPushedStore(t)
+	sess := fixtureSession("fingerprints", "project", "test", "2026-10-01T10:00:00Z", 2)
+	var messages []db.Message
+	for i, input := range []string{`{"text":"one"}`, `{"text":"two"}`} {
+		messages = append(messages, fixtureMessage("fingerprints", i, "assistant", "", "2026-10-01T10:00:00Z", db.ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "same", FilePath: "a.go", InputJSON: input}))
+	}
+	_, err := local.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: sess, Messages: messages, DataVersion: db.CurrentDataVersion(), ReplaceMessages: true}})
+	require.NoError(t, err)
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{Project: "project"})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	require.Len(t, res.Files[0].Calls, 2)
+	calls := res.Files[0].Calls
+	assert.Equal(t, "same", calls[0].ToolUseID)
+	assert.Equal(t, calls[0].ToolUseID, calls[1].ToolUseID)
+	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"two"}`}).Fingerprint(), calls[0].CallFingerprint)
+	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[1].CallFingerprint)
+	assert.NotEqual(t, calls[0].CallFingerprint, calls[1].CallFingerprint)
 }

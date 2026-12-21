@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/signals"
 )
 
 const reTestSchema = "agentsview_recentedits_test"
@@ -418,4 +419,27 @@ func TestPGRecentFileActivityTieByCallIndex(t *testing.T) {
 	assert.Equal(t, 1, res.Files[0].Calls[0].CallIndex,
 		"higher call_index ranks first")
 	assert.Equal(t, 0, res.Files[0].Calls[1].CallIndex)
+}
+
+func TestPGRecentFileActivityFingerprint(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, reTestSchema)
+	pg := reEnsureSchema(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	reSeedEdit(t, pg, "proj", "s1", 1, 0, "a.go", "2026-06-24T10:00:00Z")
+	reAddEdit(t, pg, "s1", 2, 0, "a.go", "2026-06-24T11:00:00Z")
+	_, err := pg.ExecContext(t.Context(), `UPDATE tool_calls SET tool_use_id = 'same', input_json = CASE WHEN message_ordinal = 1 THEN '{"text":"one"}' ELSE '{"text":"two"}' END`)
+	require.NoError(t, err)
+	store := reNewStore(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	require.Len(t, res.Files[0].Calls, 2)
+	calls := res.Files[0].Calls
+	assert.Equal(t, "same", calls[0].ToolUseID)
+	assert.Equal(t, calls[0].ToolUseID, calls[1].ToolUseID)
+	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"two"}`}).Fingerprint(), calls[0].CallFingerprint)
+	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[1].CallFingerprint)
+	assert.NotEqual(t, calls[0].CallFingerprint, calls[1].CallFingerprint)
 }

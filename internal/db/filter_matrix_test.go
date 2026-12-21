@@ -210,7 +210,7 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 			for _, raw := range []RecentFileActivityParams{{}, {Project: "team,tools", Search: `  a%_\b  `, Limit: 5, Offset: 3, MaxCallsPerFile: 2}, {Limit: 201, Offset: -1, MaxCallsPerFile: -1}} {
 				p := NormalizeRecentFileActivityParams(raw)
 				b := NewQueryBuilder(d.dialect, 2)
-				got := normalize(BuildRecentFileActivityQuery(p, b, d.join))
+				got := normalize(BuildRecentFileActivityQuery(p, b, d.join, "tc.session_id", "input_tc.session_id = r.session_id"))
 				filters, wantArgs := "", []any{}
 				if raw.Project != "" {
 					filters += " AND s.project = ?"
