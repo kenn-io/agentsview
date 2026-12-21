@@ -56,7 +56,7 @@ func reconcileRawPrefixes(ctx context.Context, tx *sql.Tx, group string) error {
 		}
 		selected := b.CapturedSession
 		for id := range payloads {
-			if extends[selected][id] {
+			if extends[selected][id] && (!extends[id][selected] || id < selected) {
 				selected = id
 			}
 		}
@@ -99,7 +99,7 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 		if !rawSessionTotalGrew(short.SessionTotal, long.SessionTotal) {
 			if rawSessionTotalGrew(long.SessionTotal, short.SessionTotal) ||
 				shortInferred != longInferred ||
-				rawAutomationNormalizationRank(short.Session) >= rawAutomationNormalizationRank(long.Session) {
+				rawNormalizationBlocks(short.Session, long.Session) {
 				return false, nil
 			}
 			sameTotalEqualLength = true
@@ -149,21 +149,26 @@ func clearRawContinuationFields(s *db.Session) {
 }
 
 // rawAutomationNormalizationRank orders equal-length captures that differ only
-// in automation, relationship normalization, or Antigravity decoding metadata
-// across upgrades, preferring the normalized automated form over legacy
-// subagent representations and a decoded capture over a legacy one.
+// in automation or relationship normalization across upgrades, preferring the
+// normalized automated form over legacy subagent representations.
 func rawAutomationNormalizationRank(s db.Session) int {
-	rank := 0
 	switch {
 	case s.IsAutomated && s.RelationshipType == "":
-		rank = 4
+		return 2
 	case s.IsAutomated:
-		rank = 2
+		return 1
+	default:
+		return 0
 	}
-	if s.Agent == string(parser.AgentAntigravityCLI) && (s.SourceVersion != "" || s.TranscriptFidelity == "full") {
-		rank++
-	}
-	return rank
+}
+
+// rawNormalizationBlocks reports whether an equal-length capture is no older
+// than long. Captures that differ only in decoding metadata have no order, so
+// they extend each other.
+func rawNormalizationBlocks(short, long db.Session) bool {
+	rank, longRank := rawAutomationNormalizationRank(short), rawAutomationNormalizationRank(long)
+	return rank > longRank || rank == longRank &&
+		short.SourceVersion == long.SourceVersion && short.TranscriptFidelity == long.TranscriptFidelity
 }
 
 // rawSessionTotalGrew reports whether next is a later cumulative snapshot of
