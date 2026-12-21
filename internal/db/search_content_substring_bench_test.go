@@ -241,3 +241,20 @@ func BenchmarkSearchContentLiteralToolCandidates(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSearchContentANSIResults(b *testing.B) {
+	d := seedToolOutputSearchBenchmark(b)
+	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = '{"output":"' || replace(hex(zeroblob(10000)), '0', 'a') || '\u001b[31m"}' WHERE id IN (SELECT id FROM tool_calls LIMIT 6000)`)
+	require.NoError(b, err)
+	for _, mode := range []string{"literal", "regex"} {
+		b.Run(mode, func(b *testing.B) {
+			f := ContentSearchFilter{Pattern: "absentneedle", Mode: mode, Sources: []string{"tool_result"}, Limit: 20}
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := d.SearchContent(b.Context(), f)
+				require.NoError(b, err)
+				require.Empty(b, page.Matches)
+			}
+		})
+	}
+}
