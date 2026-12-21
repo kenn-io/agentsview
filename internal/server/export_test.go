@@ -1705,3 +1705,20 @@ func TestGenerateExportMarkdown_FilteredLegacyContents(t *testing.T) {
 		assert.NotContains(t, full, "<tool_call")
 	}
 }
+
+func TestGenerateExportMarkdown_FilteredSessionCounts(t *testing.T) {
+	tree := &exportSessionTree{
+		Session:          &db.Session{ID: "parent", Project: "demo", MessageCount: 3},
+		Messages:         []db.Message{{Role: "user", Content: "visible prompt"}, {Role: "assistant", Content: "[Thinking]\nprivate thought\n[/Thinking]"}, {Role: "user", IsSystem: true, Content: "internal context"}},
+		AppendedChildren: []*exportSessionTree{{Session: &db.Session{ID: "child", Project: "demo", MessageCount: 2}, Messages: []db.Message{{Role: "user", Content: "child prompt"}, {Role: "assistant", Content: "[Thinking]\nchild thought\n[/Thinking]"}}}},
+	}
+	for _, opts := range []exportMarkdownOptions{{Visible: true}, {Hide: map[string]bool{"thinking": true}}, {Hide: map[string]bool{"user": true, "assistant": true, "system": true}}} {
+		out := generateExportMarkdownTree(tree, opts)
+		assert.Contains(t, out, `<session id="parent"`)
+		assert.Contains(t, out, `<child_session id="child"`)
+		assert.NotContains(t, out, "message_count=")
+	}
+	full := generateExportMarkdownTree(tree, exportMarkdownOptions{})
+	assert.Contains(t, full, `message_count="3"`)
+	assert.Contains(t, full, `message_count="2"`)
+}

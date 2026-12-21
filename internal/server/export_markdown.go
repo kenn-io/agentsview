@@ -216,7 +216,7 @@ func renderMarkdownSession(
 	if !root {
 		tag = "child_session"
 	}
-	attrs := markdownSessionAttrs(tree.Session, root)
+	attrs := markdownSessionAttrs(tree.Session, root, opts)
 	b.WriteString(openTag(tag, attrs))
 	b.WriteString("\n")
 
@@ -253,7 +253,7 @@ func renderMarkdownChildSession(
 	if anchored {
 		tag = "subagent_session"
 	}
-	b.WriteString(openTag(tag, markdownSessionAttrs(child.Session, false)))
+	b.WriteString(openTag(tag, markdownSessionAttrs(child.Session, false, opts)))
 	b.WriteString("\n")
 	renderedAnchors := map[string]bool{}
 	for i := range child.Messages {
@@ -620,7 +620,7 @@ func sortedJSONKeys(m map[string]any) []string {
 	return keys
 }
 
-func markdownSessionAttrs(s *db.Session, root bool) map[string]string {
+func markdownSessionAttrs(s *db.Session, root bool, opts exportMarkdownOptions) map[string]string {
 	attrs := map[string]string{
 		"id":      s.ID,
 		"project": s.Project,
@@ -638,7 +638,7 @@ func markdownSessionAttrs(s *db.Session, root bool) map[string]string {
 	if s.EndedAt != nil && *s.EndedAt != "" {
 		attrs["ended_at"] = *s.EndedAt
 	}
-	if s.MessageCount > 0 {
+	if s.MessageCount > 0 && !opts.Visible && len(opts.Hide) == 0 {
 		attrs["message_count"] = strconv.Itoa(s.MessageCount)
 	}
 	return attrs
