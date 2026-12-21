@@ -190,7 +190,7 @@ func TestSessionSourceMaintenanceKeepsRevision(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, before, after, "usage counter fill")
 	for _, statement := range []string{
-		`UPDATE messages SET dialogue_text='derived', dialogue_is_content=0 WHERE session_id='source'`,
+		`UPDATE messages SET dialogue_text=content, dialogue_is_content=0 WHERE session_id='source'`,
 		`UPDATE tool_calls SET repository_touches='[{"repository":"/synthetic/repo"}]' WHERE session_id='source'`,
 		`UPDATE tool_calls SET observed_outcome='success', observed_repeat='none', sequence_ending='done' WHERE session_id='source'`,
 		`UPDATE messages SET content=content WHERE session_id='source'`,
@@ -201,6 +201,30 @@ func TestSessionSourceMaintenanceKeepsRevision(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, found)
 		require.Equal(t, before, after, statement)
+	}
+}
+
+func TestSessionSourceEffectiveDialogueRotatesWitness(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "source", Role: "user", Content: "hello"}}))
+	before, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	var counter int64
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT transcript_revision FROM sessions WHERE id='source'`).Scan(&counter))
+	for _, dialogue := range []any{"changed dialogue", "", nil} {
+		_, err := d.getWriter().ExecContext(ctx, `UPDATE messages SET dialogue_text=? WHERE session_id='source'`, dialogue)
+		require.NoError(t, err)
+		after, found, err := d.SessionSourceRevision(ctx, "source")
+		require.NoError(t, err)
+		require.True(t, found)
+		require.NotEqual(t, before, after, "effective dialogue: %v", dialogue)
+		var afterCounter int64
+		require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT transcript_revision FROM sessions WHERE id='source'`).Scan(&afterCounter))
+		require.Equal(t, counter, afterCounter)
+		before = after
 	}
 }
 
