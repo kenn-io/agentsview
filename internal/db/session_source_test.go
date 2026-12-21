@@ -171,3 +171,62 @@ func TestSessionSourceTokenValidation(t *testing.T) {
 		require.False(t, ok, token)
 	}
 }
+
+func TestSessionSourceMaintenanceKeepsRevision(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "source", Role: "user", Content: "hello", TokenUsage: []byte(`{"output_tokens":12}`)}}))
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,call_index) SELECT id,session_id,'Read','read',0 FROM messages WHERE session_id='source'; UPDATE messages SET usage_output_tokens=0 WHERE session_id='source'`)
+	require.NoError(t, err)
+	before, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO stats(key,value) VALUES('usage_counter_fill_cursor',0)`)
+	require.NoError(t, err)
+	require.NoError(t, fillMessageUsageCounters(ctx, d.getWriter()))
+	after, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, before, after, "usage counter fill")
+	for _, statement := range []string{
+		`UPDATE messages SET dialogue_text='derived', dialogue_is_content=0 WHERE session_id='source'`,
+		`UPDATE tool_calls SET observed_outcome='success', observed_repeat='none', sequence_ending='done' WHERE session_id='source'`,
+		`UPDATE messages SET content=content WHERE session_id='source'`,
+	} {
+		_, err = d.getWriter().ExecContext(ctx, statement)
+		require.NoError(t, err)
+		after, found, err = d.SessionSourceRevision(ctx, "source")
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, before, after, statement)
+	}
+}
+
+func TestSessionSourceTranscriptUpdatesRotateWitness(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "source", Role: "user", Content: "hello"}}))
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category) SELECT id,session_id,'Read','read' FROM messages WHERE session_id='source'`)
+	require.NoError(t, err)
+	before, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	for _, statement := range []string{
+		`UPDATE messages SET content='changed' WHERE session_id='source'`,
+		`UPDATE messages SET thinking_text='thought' WHERE session_id='source'`,
+		`UPDATE messages SET token_usage='{"output_tokens":4}' WHERE session_id='source'`,
+		`UPDATE tool_calls SET input_json='{}' WHERE session_id='source'`,
+		`UPDATE tool_calls SET result_content='result' WHERE session_id='source'`,
+		`UPDATE sessions SET transcript_revision=transcript_revision+1 WHERE id='source'`,
+	} {
+		_, err = d.getWriter().ExecContext(ctx, statement)
+		require.NoError(t, err)
+		after, found, err := d.SessionSourceRevision(ctx, "source")
+		require.NoError(t, err)
+		require.True(t, found)
+		require.NotEqual(t, before, after, statement)
+		before = after
+	}
+}

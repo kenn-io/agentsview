@@ -76,7 +76,10 @@ END;
 CREATE TRIGGER IF NOT EXISTS source_witness_messages_insert AFTER INSERT ON messages BEGIN
  UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (NEW.session_id);
 END;
-CREATE TRIGGER IF NOT EXISTS source_witness_messages_update AFTER UPDATE ON messages BEGIN
+DROP TRIGGER IF EXISTS source_witness_messages_update;
+CREATE TRIGGER source_witness_messages_update AFTER UPDATE ON messages
+WHEN (OLD.id, OLD.session_id, OLD.ordinal, OLD.role, OLD.content, OLD.thinking_text, OLD.timestamp, OLD.has_thinking, OLD.has_tool_use, OLD.content_length, OLD.is_system, OLD.model, OLD.reasoning_effort, OLD.token_usage, OLD.context_tokens, OLD.output_tokens, OLD.provider_id, OLD.has_context_tokens, OLD.has_output_tokens, OLD.claude_message_id, OLD.claude_request_id, OLD.source_type, OLD.source_subtype, OLD.prompt_source, OLD.direct_skills, OLD.source_uuid, OLD.source_parent_uuid, OLD.is_sidechain, OLD.is_compact_boundary)
+ IS NOT (NEW.id, NEW.session_id, NEW.ordinal, NEW.role, NEW.content, NEW.thinking_text, NEW.timestamp, NEW.has_thinking, NEW.has_tool_use, NEW.content_length, NEW.is_system, NEW.model, NEW.reasoning_effort, NEW.token_usage, NEW.context_tokens, NEW.output_tokens, NEW.provider_id, NEW.has_context_tokens, NEW.has_output_tokens, NEW.claude_message_id, NEW.claude_request_id, NEW.source_type, NEW.source_subtype, NEW.prompt_source, NEW.direct_skills, NEW.source_uuid, NEW.source_parent_uuid, NEW.is_sidechain, NEW.is_compact_boundary) BEGIN
  UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (OLD.session_id, NEW.session_id);
 END;
 CREATE TRIGGER IF NOT EXISTS source_witness_messages_delete AFTER DELETE ON messages BEGIN
@@ -85,7 +88,10 @@ END;
 CREATE TRIGGER IF NOT EXISTS source_witness_tool_calls_insert AFTER INSERT ON tool_calls BEGIN
  UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (NEW.session_id);
 END;
-CREATE TRIGGER IF NOT EXISTS source_witness_tool_calls_update AFTER UPDATE ON tool_calls BEGIN
+DROP TRIGGER IF EXISTS source_witness_tool_calls_update;
+CREATE TRIGGER source_witness_tool_calls_update AFTER UPDATE ON tool_calls
+WHEN (OLD.id, OLD.message_id, OLD.session_id, OLD.tool_name, OLD.category, OLD.tool_use_id, OLD.input_json, OLD.skill_name, OLD.result_content_length, OLD.result_content, OLD.subagent_session_id, OLD.file_path, OLD.call_index, OLD.repository_touches)
+ IS NOT (NEW.id, NEW.message_id, NEW.session_id, NEW.tool_name, NEW.category, NEW.tool_use_id, NEW.input_json, NEW.skill_name, NEW.result_content_length, NEW.result_content, NEW.subagent_session_id, NEW.file_path, NEW.call_index, NEW.repository_touches) BEGIN
  UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (OLD.session_id, NEW.session_id);
 END;
 CREATE TRIGGER IF NOT EXISTS source_witness_tool_calls_delete AFTER DELETE ON tool_calls BEGIN
