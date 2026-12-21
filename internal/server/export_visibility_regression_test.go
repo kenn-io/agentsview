@@ -78,6 +78,20 @@ func TestExportHiddenBashWithLongCodeFence(t *testing.T) {
 	assert.NotContains(t, out, "private tail")
 }
 
+func TestExportHiddenBashWithLongerClosingFence(t *testing.T) {
+	session := &db.Session{ID: "session", Project: "demo"}
+	message := db.Message{
+		Role: "assistant", HasToolUse: true,
+		Content:   "[Bash]\n$ cat <<'EOF'\n```go\nprivate code\n````\nprivate tail\nEOF\n\nvisible prose",
+		ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"cat <<'EOF'\n` + "```" + `go\nprivate code\n` + "````" + `\nprivate tail\nEOF"}`}},
+	}
+
+	out := generateExportMarkdown(session, []db.Message{message}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+	assert.Contains(t, out, "visible prose")
+	assert.NotContains(t, out, "private code")
+	assert.NotContains(t, out, "private tail")
+}
+
 func TestExportHiddenThinkingAfterEmbeddedBackticks(t *testing.T) {
 	session := &db.Session{ID: "session", Project: "demo"}
 	message := db.Message{Role: "assistant", Content: "```text\nUse ``` to fence\n```\n\n[Thinking]\nprivate thinking\n\n```text\nvisible code\n```", HasToolUse: true}

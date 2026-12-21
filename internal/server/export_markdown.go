@@ -959,13 +959,15 @@ func consumedBashPrefix(rendered, content string) int {
 // structured command in rendered, and where the consumed part now ends. A text
 // segment that finishes the command and goes on keeps only what follows it.
 func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, bool) {
-	var src string
+	src, ok := "", true
 	rest := strings.TrimLeft(rendered[max(pos, 0):], " \t\r\n")
 	switch seg.Type {
 	case markdownSegmentText:
 		src = strings.TrimSpace(seg.Content)
 	case markdownSegmentCode:
-		src = codeSegmentSource(seg, rest)
+		if src, ok = codeSegmentSource(seg, rest); !ok {
+			return pos, false
+		}
 	default:
 		return pos, false
 	}
@@ -985,11 +987,14 @@ func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, boo
 	return len(rendered) - len(rest) + len(src), true
 }
 
-// codeSegmentSource rebuilds a code segment's text with the fence length rest
-// opens with, so a fence of four or more backticks matches its source.
-func codeSegmentSource(seg *markdownSegment, rest string) string {
-	fence := strings.Repeat("`", max(3, backtickRun(rest, 0)))
-	return fence + seg.Label + "\n" + seg.Content + "\n" + fence
+// codeSegmentSource returns the fenced block rest opens with, as written, and
+// whether it is the block seg was parsed from.
+func codeSegmentSource(seg *markdownSegment, rest string) (string, bool) {
+	b := markdownCodeBlockAt(rest, 0, backtickRun(rest, 0))
+	if b == nil || rest[b[2]:b[3]] != seg.Label || strings.TrimSuffix(rest[b[4]:b[5]], "\n") != seg.Content {
+		return "", false
+	}
+	return rest[:b[1]], true
 }
 
 func normalizeMarkdownToolName(name string) string {
