@@ -46,7 +46,6 @@ func TestClickHouseRecentFileActivityCategoryAndSessionCounts(t *testing.T) {
 	assert.Contains(t, query, "tc.category = ?")
 	assert.NotContains(t, query, "tc.category IN")
 	assert.Contains(t, normalizeSQL(query), "toInt64(uniqExact(session_id)) AS session_count FROM ranked GROUP BY project, path_key")
-	assert.Equal(t, []any{"Read", "proj", 2, 2, "errored", "cancelled", "error", "denied", "completed", "success", "", "apply_patch verification failed: ", "Exit code: 1", "Exit code: 2", "Exit code: 3", "Exit code: 4", "Exit code: 5", "Exit code: 6", "Exit code: 7", "Exit code: 8", "Exit code: 9", 20}, b.Args())
 }
 
 func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {

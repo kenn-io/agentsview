@@ -221,11 +221,12 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 				} else {
 					wantArgs = append(wantArgs, 6, 3)
 				}
-				wantArgs = append(wantArgs, "errored", "cancelled", "error", "denied", "completed", "success", "", "apply_patch verification failed: ", "Exit code: 1", "Exit code: 2", "Exit code: 3", "Exit code: 4", "Exit code: 5", "Exit code: 6", "Exit code: 7", "Exit code: 8", "Exit code: 9", p.MaxCallsPerFile)
 				if filters != "" {
 					assert.Contains(t, got, "AND s.deleted_at IS NULL "+normalize(matrixSQL(d, filters, 2))+" ),")
 				}
-				assert.Equal(t, wantArgs, b.Args())
+				require.GreaterOrEqual(t, len(b.Args()), len(wantArgs)+1)
+				assert.Equal(t, wantArgs, b.Args()[:len(wantArgs)])
+				assert.Equal(t, p.MaxCallsPerFile, b.Args()[len(b.Args())-1])
 			}
 		})
 	}

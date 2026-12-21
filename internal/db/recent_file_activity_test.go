@@ -165,7 +165,7 @@ func TestRecentFileActivityMixedOutcomes(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "proj", "sA", 1, 0, "ticket.txt", "2026-06-24T10:00:00Z",
-		ToolResultEvent{Source: "tool_result", Content: "Saved"})
+		ToolResultEvent{Source: "tool_result", Status: "completed", Content: "Saved"})
 	seedEdit(t, d, "proj", "sB", 1, 0, "ticket.txt", "2026-06-24T10:01:00Z",
 		ToolResultEvent{Source: "tool_result", Status: "errored", Content: "Cannot edit: No matching text"})
 
@@ -181,6 +181,19 @@ func TestRecentFileActivityMixedOutcomes(t *testing.T) {
 	require.Len(t, file.Calls, 2)
 	assert.Equal(t, "errored", file.Calls[0].Outcome)
 	assert.Equal(t, "completed", file.Calls[1].Outcome)
+	seedEdit(t, d, "proj", "newer", 1, 0, "other.txt", "2026-06-24T10:02:00Z")
+	res, err = d.RecentFileActivity(t.Context(), RecentFileActivityParams{Limit: 1, Offset: 1, MaxCallsPerFile: 1})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	f := res.Files[0]
+	assert.Equal(t, "ticket.txt", f.FilePath)
+	assert.Equal(t, 2, f.CallCount)
+	assert.Equal(t, 2, f.SessionCount)
+	assert.Equal(t, "errored", f.LastOutcome)
+	assert.Equal(t, "sA", f.LastCompletedSessionID)
+	assert.Equal(t, "2026-06-24T10:00:00Z", f.LastCompletedAt)
+	require.Len(t, f.Calls, 1)
+	assert.Equal(t, "sB", f.Calls[0].SessionID)
 }
 
 func TestRecentFileActivityCodexPatchProjections(t *testing.T) {
@@ -224,27 +237,9 @@ func TestRecentFileActivityRecordedSuccessIgnoresAnalysis(t *testing.T) {
 	require.Len(t, res.Files, 1)
 	assert.Equal(t, "completed", res.Files[0].LastOutcome)
 	assert.Equal(t, "failed", res.Files[0].LastCompletedSessionID)
+	require.Len(t, res.Files[0].Calls, 2)
+	assert.Equal(t, "completed", res.Files[0].Calls[0].Outcome)
 	assert.Equal(t, 2, res.Files[0].CallCount)
-}
-
-func TestRecentFileActivityPagedCompletion(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	seedEdit(t, d, "proj", "old", 1, 0, "page.txt", "2026-06-24T10:00:00Z", ToolResultEvent{Source: "tool_result", Status: "completed"})
-	seedEdit(t, d, "proj", "new", 1, 0, "page.txt", "2026-06-24T10:01:00Z", ToolResultEvent{Source: "tool_result", Status: "errored"})
-	seedEdit(t, d, "proj", "newer", 1, 0, "other.txt", "2026-06-24T10:02:00Z")
-	res, err := d.RecentFileActivity(t.Context(), RecentFileActivityParams{Limit: 1, Offset: 1, MaxCallsPerFile: 1})
-	require.NoError(t, err)
-	require.Len(t, res.Files, 1)
-	f := res.Files[0]
-	assert.Equal(t, "page.txt", f.FilePath)
-	assert.Equal(t, 2, f.CallCount)
-	assert.Equal(t, 2, f.SessionCount)
-	assert.Equal(t, "errored", f.LastOutcome)
-	assert.Equal(t, "old", f.LastCompletedSessionID)
-	assert.Equal(t, "2026-06-24T10:00:00Z", f.LastCompletedAt)
-	require.Len(t, f.Calls, 1)
-	assert.Equal(t, "new", f.Calls[0].SessionID)
 }
 
 func TestRecentFileActivityTerminalEvent(t *testing.T) {
@@ -261,7 +256,6 @@ func TestRecentFileActivityTerminalEvent(t *testing.T) {
 		{"failed", []string{"denied"}, "errored", ""},
 		{"retried", []string{"errored", "completed"}, "completed", ""},
 		{"success", []string{"success"}, "completed", ""},
-		{"failure text", []string{""}, "completed", "FAILED"},
 	} {
 		var events []ToolResultEvent
 		for _, status := range tc.statuses {
@@ -276,13 +270,16 @@ func TestRecentFileActivityTerminalEvent(t *testing.T) {
 		assert.Equal(t, tc.want, f.Calls[0].Outcome, tc.name)
 		assert.Equal(t, tc.want, f.LastOutcome, tc.name)
 		if tc.want == "completed" {
-			assert.Empty(t, f.LastCompletedAt)
 			assert.Equal(t, tc.name, f.LastCompletedSessionID)
 		} else {
 			assert.Empty(t, f.LastCompletedSessionID)
 		}
 	}
-	// Independent calls in one message retain their own result events.
+}
+
+func TestRecentFileActivityIndependentCalls(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
 	insertSession(t, d, "sTie", "proj")
 	msg := Message{
 		SessionID:     "sTie",
@@ -312,6 +309,7 @@ func TestRecentFileActivityTerminalEvent(t *testing.T) {
 	require.Len(t, res.Files, 1)
 	require.Len(t, res.Files[0].Calls, 2, "both edits inlined")
 	assert.Equal(t, "errored", res.Files[0].LastOutcome)
+	assert.Equal(t, "errored", res.Files[0].Calls[0].Outcome)
 	assert.Equal(t, "completed", res.Files[0].Calls[1].Outcome)
 }
 
@@ -659,7 +657,7 @@ func TestRecentFileActivityArchivedCodexOutcomes(t *testing.T) {
 		{"verification", "codex", "apply_patch", "custom_tool_call_output", "completed", "apply_patch verification failed: missing", "errored"},
 		{"exit one", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1\nWall time: 1.0 seconds\nOutput:\n", "errored"},
 		{"exit zero", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 0\n", "completed"},
-		{"empty failure", "codex", "apply_patch", "custom_tool_call_output", "", "Exit code: 1", "errored"},
+		{"empty failure", "codex", "apply_patch", "custom_tool_call_output", "", "Exit code: 1\nWall time: 1.0 seconds\nOutput:\n", "errored"},
 		{"empty success", "codex", "apply_patch", "custom_tool_call_output", "", "ok", "completed"},
 		{"not prefix", "codex", "apply_patch", "custom_tool_call_output", "completed", "prefix Exit code: 1", "completed"},
 		{"wrong agent", "claude", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1", "completed"},

@@ -203,10 +203,17 @@ describe("RecentEditsPage", () => {
     const summary = document.querySelector(".re-completion")?.textContent;
     expect(summary).toContain("Last completed edit");
     expect(summary).toContain("earlier");
+    expect(document.querySelector(".re-edit .re-outcome")?.textContent?.trim()).toBe("Failed");
+    unmount(component);
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath("ticket.txt", "errored"));
+    component = mount(RecentEditsPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".re-path")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".re-path")!.click();
+    await tick();
+    expect(document.querySelector(".re-completion")?.textContent?.trim()).toBe("No completed edit recorded");
   });
 
   it.each([
-    ["errored", "Failed"],
     ["unknown", "No outcome"],
     ["completed", ""],
   ] as const)("shows the recorded %s outcome", async (outcome, label) => {
@@ -216,9 +223,11 @@ describe("RecentEditsPage", () => {
     document.querySelector<HTMLButtonElement>(".re-path")!.click();
     await tick();
     expect(document.querySelector(".re-edit .re-outcome")?.textContent?.trim() ?? "").toBe(label);
-    expect(document.querySelector(".re-completion")?.textContent?.trim()).toBe(
-      outcome === "completed" ? undefined : "No completed edit recorded",
-    );
+    if (outcome === "completed") {
+      expect(document.querySelector(".re-completion")).toBeNull();
+    } else {
+      expect(document.querySelector(".re-completion")?.textContent?.trim()).toBe("No completed edit recorded");
+    }
     const marker = document.querySelector<HTMLElement>(".re-file-row [role=img]");
     expect(marker !== null).toBe(outcome !== "completed");
     if (outcome === "unknown") {

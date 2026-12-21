@@ -558,7 +558,7 @@ order of their latest attempt, 10 per page (maximum 50).
 calls. Supply `path` to narrow the results because Read calls are common and
 include directory listings.
 
-Both tools require daemon API version 82 or later when connecting over HTTP. For
+Both tools require daemon API version 92 or later when connecting over HTTP. For
 each project and path, `call_count` counts all matching calls and
 `session_count` counts the distinct sessions that made them. `last_activity_at`
 gives the latest call time when available. The `calls` list contains up to 20

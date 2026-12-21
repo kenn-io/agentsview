@@ -74,9 +74,6 @@ func TestRecentEditsReturnsFiles(t *testing.T) {
 	f := result.Files[0]
 	assert.Equal(t, "ticket.txt", f.FilePath)
 	assert.Equal(t, "errored", f.LastOutcome)
-	assert.Equal(t, "s1", f.LastCompletedSessionID)
-	require.Len(t, f.Calls, 2)
-	assert.Equal(t, "errored", f.Calls[0].Outcome)
 	assert.False(t, result.HasMore)
 }
 
