@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -442,19 +443,17 @@ func focusedBodyExcerpt(body, focusText string, maxBytes int) string {
 	if len(terms) == 0 {
 		return ""
 	}
-	bodyLower, bodyOffsets := lowerWithOriginOffsets(body)
 	bestStart := -1
 	bestScore := -1
 	budget := maxBytes - len([]byte(suffix))
 	for _, term := range terms {
 		searchFrom := 0
 		for {
-			idx := strings.Index(bodyLower[searchFrom:], term)
-			if idx < 0 {
+			idx, end, ok := stringutil.CaseInsensitiveSpan(body[searchFrom:], term)
+			if !ok {
 				break
 			}
-			idx += searchFrom
-			start := excerptStartForMatch(body, bodyOffsets[idx])
+			start := excerptStartForMatch(body, searchFrom+idx)
 			excerpt := strings.ToLower(truncateToBytes(body[start:], budget))
 			score := focusedExcerptScore(excerpt, terms)
 			if score > bestScore || (score == bestScore &&
@@ -462,7 +461,7 @@ func focusedBodyExcerpt(body, focusText string, maxBytes int) string {
 				bestStart = start
 				bestScore = score
 			}
-			searchFrom = idx + len(term)
+			searchFrom += end
 		}
 	}
 	if bestStart < 0 {
@@ -508,7 +507,8 @@ func focusedExcerptScore(excerpt string, terms []string) int {
 }
 
 func focusTerms(focusText string) []string {
-	tokens := tokenPattern.FindAllString(strings.ToLower(focusText), -1)
+	focusText = strings.ToLower(focusText)
+	tokens := tokenPattern.FindAllString(focusText, -1)
 	excluded := excludedFocusTerms(focusText)
 	seen := map[string]struct{}{}
 	var terms []string
@@ -528,50 +528,28 @@ func focusTerms(focusText string) []string {
 	return terms
 }
 
-func excludedFocusTerms(focusText string) map[string]struct{} {
-	lower, offsets := lowerWithOriginOffsets(focusText)
+func excludedFocusTerms(lower string) map[string]struct{} {
 	idx := strings.Index(lower, "excluding")
 	if idx < 0 {
 		return nil
 	}
-	origStart := offsets[idx]
-	segment := focusText[origStart:]
-	segmentLower := lower[idx:]
-	segmentOffsets := offsets[idx:]
+	segment := lower[idx:]
 	for _, marker := range []string{", which", ", what", ", where", ", when"} {
-		if end := strings.Index(segmentLower, marker); end >= 0 {
-			segment = focusText[origStart:segmentOffsets[end]]
+		if end := strings.Index(segment, marker); end >= 0 {
+			segment = segment[:end]
 			break
 		}
 	}
 	excluded := map[string]struct{}{}
 	for _, match := range quotedPhrasePattern.FindAllStringSubmatch(segment, -1) {
 		phrase := firstNonEmpty(match[1:])
-		for _, token := range tokenPattern.FindAllString(strings.ToLower(phrase), -1) {
+		for _, token := range tokenPattern.FindAllString(phrase, -1) {
 			if len(token) >= 4 {
 				excluded[token] = struct{}{}
 			}
 		}
 	}
 	return excluded
-}
-
-// lowerWithOriginOffsets returns strings.ToLower(s) along with a slice mapping
-// each byte offset in the lowered string (plus len(lower)) back to the byte
-// offset of the corresponding rune in s.
-func lowerWithOriginOffsets(s string) (string, []int) {
-	var b strings.Builder
-	b.Grow(len(s))
-	offsets := make([]int, 0, len(s)+1)
-	for i, r := range s {
-		before := b.Len()
-		b.WriteRune(unicode.ToLower(r))
-		for range b.Len() - before {
-			offsets = append(offsets, i)
-		}
-	}
-	offsets = append(offsets, len(s))
-	return b.String(), offsets
 }
 
 func focusTermScore(term string) int {

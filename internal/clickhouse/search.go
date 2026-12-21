@@ -658,7 +658,7 @@ func (s *Store) collectContentSubstringPass(
 			start, end := db.FTSSnippetRange(f.Pattern, body)
 			return f.BuildSnippet(body, start, end)
 		}
-		start, end, _ := db.CaseInsensitiveSpan(body, f.Pattern)
+		start, end, _ := stringutil.CaseInsensitiveSpan(body, f.Pattern)
 		return f.BuildSnippet(body, start, end)
 	})
 }

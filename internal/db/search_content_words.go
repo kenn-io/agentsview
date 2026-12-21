@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // contentWords is a natural-language query: the words a message can hold,
@@ -30,7 +32,7 @@ type ContentWords struct {
 // WordSnippetRange finds the exact pattern or the first whole word matching a
 // query form, falling back to the start of body.
 func WordSnippetRange(body, pattern string, words ContentWords) (int, int) {
-	if start, end, ok := CaseInsensitiveSpan(body, pattern); ok {
+	if start, end, ok := stringutil.CaseInsensitiveSpan(body, pattern); ok {
 		return start, end
 	}
 	offset := 0
@@ -1898,7 +1900,7 @@ func wordSnippetTargets(q contentWords) []string {
 // query form in body. It reports false only when FTS5 matched via stemming or
 // diacritic folding outside the regular forms list.
 func wordSnippetSpan(body, pattern string, targets []string) (int, int, bool) {
-	if start, end, ok := CaseInsensitiveSpan(body, pattern); ok {
+	if start, end, ok := stringutil.CaseInsensitiveSpan(body, pattern); ok {
 		return start, end, true
 	}
 	offset := 0

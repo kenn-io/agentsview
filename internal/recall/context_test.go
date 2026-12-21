@@ -43,13 +43,13 @@ func TestBuildContextFocusedExcerptHandlesCaseFoldingByteLengthChanges(t *testin
 
 	t.Run("excluded focus terms handle expanding and shrinking runes", func(t *testing.T) {
 		expanding := strings.Repeat("Ⱥ", 40) + ` excluding "alpha_term", which explains "beta_term"`
-		excluded := excludedFocusTerms(expanding)
-		assert.Contains(t, excluded, "alpha_term")
-		assert.NotContains(t, excluded, "beta_term")
+		terms := focusTerms(expanding)
+		assert.NotContains(t, terms, "alpha_term")
+		assert.Contains(t, terms, "beta_term")
 
 		shrinking := strings.Repeat("K", 40) + ` excluding "gamma_term" ` + strings.Repeat("K", 20) + `, which mentions "delta_term"`
-		excluded = excludedFocusTerms(shrinking)
-		assert.Contains(t, excluded, "gamma_term")
-		assert.NotContains(t, excluded, "delta_term")
+		terms = focusTerms(shrinking)
+		assert.NotContains(t, terms, "gamma_term")
+		assert.Contains(t, terms, "delta_term")
 	})
 }
