@@ -854,3 +854,5 @@ boolean field whose name contains `truncated` is true, then `empty` when a
 search returns no results, and `ok` for everything else. Empty search
 percentages include `list_sessions` and exclude continuation pages. If a result
 is both truncated and empty, it counts toward both percentages.
+
+`search_content` accepts `operation: "write"` or `operation: "read"` to search recorded file operations. Each match includes its original `tool_name`, `file_path`, and `outcome` when recorded. See [file operation search](commands.md#search-file-operations) for supported categories, modes, and archive limitations.

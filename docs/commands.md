@@ -3486,3 +3486,24 @@ retained copy of an image deletes its extracted text, and disabling image text
 and restarting clears extracted text and removes replica matches on the next
 push. Session and artifact exports carry image references or placeholders
 instead of extracted text.
+
+### Search file operations
+
+Find recorded edits and writes with
+`agentsview session search model_reasoning_effort --operation write --json`,
+and recorded reads with `--operation read`. Each match includes the call's
+`tool_name`, `file_path`, and `outcome` when recorded. HTTP search accepts
+`operation=read|write`, and MCP `search_content` accepts `operation`.
+
+The filter searches tool input only, works with substring and regex search, and
+can't be combined with `--failed`. `write` covers Edit and Write calls,
+including patches and deletions. `read` covers Read calls, including directory
+listings, URL reads, shell output, and tool results. Shell commands that change files, such as `sed -i` or
+heredocs, don't count as writes. Claude `MultiEdit` calls are not classified.
+A read of several files may have no recorded file path.
+
+When a Codex patch changes several files, each result matches only the part of
+the patch for its own file, even in archived sessions whose source files are
+gone. Tool-call history and exports keep the full patch. Substring search takes
+plain text, quotes and backslashes included; regex search matches the decoded
+input. A path stored only in the recorded file-path column doesn't match; the input must contain it.

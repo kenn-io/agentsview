@@ -937,6 +937,12 @@ func (b *httpBackend) SearchContent(
 		}
 	}
 	q := &apiclient.GetAPIV1SearchContentQuery{}
+	if req.Operation != "" {
+		if err := b.requireAPIVersion(ctx, service.OperationSearchFilterAPIVersion, "file operation search"); err != nil {
+			return nil, err
+		}
+		q.Operation = new(apiclient.GetAPIV1SearchContentQueryOperation(req.Operation))
+	}
 	if req.FailedOnly || req.Tool != "" {
 		if err := b.requireAPIVersion(ctx, service.ToolSearchFilterAPIVersion, "failed or tool search filters"); err != nil {
 			return nil, err

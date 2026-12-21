@@ -1163,6 +1163,7 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
+	Operation        string   `json:"operation,omitempty" jsonschema:"Search only recorded file reads or writes: read or write. Searches tool input and cannot be combined with failed."`
 	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Search text. Required without query, concepts, or session_id. Quote substring text for an exact match."`
 	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
 	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern and query."`
@@ -1219,6 +1220,9 @@ func toContextMessages(msgs []db.Message, excludeSystem bool) []contextMessage {
 }
 
 type contentMatch struct {
+	ToolName        string   `json:"tool_name,omitempty" jsonschema:"Tool name of the matched call, as recorded."`
+	FilePath        string   `json:"file_path,omitempty" jsonschema:"File the matched call read or wrote, when recorded."`
+	Outcome         string   `json:"outcome,omitempty" jsonschema:"Recorded outcome of the matched call, when known."`
 	WebURL          string   `json:"web_url,omitempty" jsonschema:"Browser URL for this session; use this URL when linking to it."`
 	SessionID       string   `json:"session_id"`
 	Project         string   `json:"project,omitempty"`
@@ -1424,6 +1428,7 @@ func (t *toolset) searchContent(
 		GitBranchExact:     in.GitBranch,
 		FailedOnly:         in.Failed,
 		Tool:               in.Tool,
+		Operation:          in.Operation,
 		DateFrom:           in.DateFrom,
 		DateTo:             in.DateTo,
 		Limit:              limit,
@@ -1437,7 +1442,7 @@ func (t *toolset) searchContent(
 	}
 	// A listing reads messages, unless failed or tool asks for tool rows,
 	// which the tool filters pick as sources themselves.
-	listMessages := listing && !in.Failed && in.Tool == ""
+	listMessages := listing && !in.Failed && in.Tool == "" && in.Operation == ""
 	if listMessages {
 		req.Sources = []string{"messages"}
 	}
@@ -1495,6 +1500,7 @@ func (t *toolset) searchContent(
 		out.Matches = append(out.Matches, contentMatch{
 			WebURL: m.WebURL, SessionID: m.SessionID, Project: m.Project, Agent: m.Agent,
 			Location: m.Location, Role: m.Role, Ordinal: m.Ordinal,
+			ToolName: m.ToolName, FilePath: m.FilePath, Outcome: m.Outcome,
 			Timestamp: m.Timestamp, Snippet: m.Snippet, Score: m.Score,
 			MatchedWords: m.MatchedWords,
 			OrdinalRange: m.OrdinalRange, Subordinate: m.Subordinate,

@@ -90,10 +90,19 @@ func chImageTextSearched(f db.ContentSearchFilter) bool {
 // chToolCallFilter narrows a branch over tool_calls aliased tc. Its argument
 // follows every placeholder before it in the branch.
 func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
-	if f.Tool == "" {
-		return "", nil
+	sql := ""
+	var args []any
+	if f.Tool != "" {
+		sql += " AND tc.tool_name = ?"
+		args = append(args, f.Tool)
 	}
-	return " AND tc.tool_name = ?", []any{f.Tool}
+	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
+		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
+		for _, c := range categories {
+			args = append(args, c)
+		}
+	}
+	return sql, args
 }
 
 // chToolEventFilter narrows a branch over tool_result_events aliased tre. An
@@ -429,7 +438,7 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	}
 	var matches []db.ContentMatch
 	var err error
-	if f.Mode == "regex" {
+	if f.Mode == "regex" || f.Operation != "" {
 		matches, err = s.collectContentRegexMatches(ctx, f)
 	} else {
 		matches, err = s.collectContentSubstringMatches(ctx, f)
@@ -438,6 +447,11 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 		return db.ContentSearchPage{}, err
 	}
 	page := f.Page(matches)
+	if f.Operation != "" {
+		if err := s.fillOperationDetails(ctx, page.Matches); err != nil {
+			return db.ContentSearchPage{}, err
+		}
+	}
 	if err := s.deriveLexicalUnits(ctx, page.Matches); err != nil {
 		return db.ContentSearchPage{}, err
 	}
@@ -668,11 +682,14 @@ func (s *Store) collectContentSubstringPass(
 func (s *Store) collectContentRegexMatches(
 	ctx context.Context, f db.ContentSearchFilter,
 ) ([]db.ContentMatch, error) {
-	re, err := regexp.Compile(f.Pattern)
+	re, err := regexp.Compile(db.OperationPattern(f))
 	if err != nil {
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
 	literals := boundRegexRequiredText(db.RegexRequiredText(re))
+	if f.Operation != "" {
+		literals = db.OperationLiterals(literals)
+	}
 	scopeWhere, scopeArgs := contentScope(f)
 	var all []contentCandidate
 	for _, source := range f.Sources {
@@ -684,7 +701,13 @@ func (s *Store) collectContentRegexMatches(
 	}
 	filtered := all[:0]
 	for _, m := range all {
+		if f.Operation != "" {
+			m.body = db.OperationBody(m.body, m.match.ToolName)
+		}
 		if loc := re.FindStringIndex(m.body); loc != nil {
+			if f.Operation != "" {
+				m.match.CallIndex = m.callIndex
+			}
 			m.match.Snippet = f.BuildSnippet(m.body, loc[0], loc[1])
 			filtered = append(filtered, m)
 		}
@@ -738,6 +761,10 @@ func (s *Store) collectContentSource(
 	prefixFilter := func(col string) string {
 		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
 		filter := b.RegexLiteralFilter(col, literals)
+		if f.Operation != "" && len(literals) > 0 {
+			filter = " AND (" + strings.TrimPrefix(filter, " AND ") + " OR positionCaseInsensitive(" + col + ", ?) > 0)"
+			b.Add(`\u0`)
+		}
 		args = append(args, b.Args()...)
 		return filter
 	}
@@ -773,9 +800,13 @@ func (s *Store) collectContentSource(
 		query += prefixFilter("m.thinking_text")
 		query += " ORDER BY m.session_id, m.ordinal, m.id"
 	case "tool_input":
+		body := "tc.input_json"
+		if f.Operation != "" {
+			body = "toJSONString(map('input', tc.input_json, 'path', COALESCE(tc.file_path, '')))"
+		}
 		query = `SELECT tc.session_id, s.project, s.agent, 'tool_input',
 			'assistant', tc.tool_name, m.ordinal, m.timestamp,
-			tc.input_json,
+			` + body + `,
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 			1 AS src, tc.message_id AS row_id,
 			tc.call_index AS call_index, toInt64(0) AS event_index, false AS legacy_thinking
@@ -964,4 +995,44 @@ func promptImageBranch(f db.ContentSearchFilter, scopeWhere, predicate, extra st
 	return `SELECT DISTINCT m.session_id AS session_id,s.project AS project,s.agent AS agent,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal AS ordinal,m.timestamp AS ts,it.text AS body,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts,7 AS src,m.id AS row_id,toInt64(0) AS call_index,toInt64(0) AS event_index` + extra + `
  FROM image_text it JOIN messages m ON m.session_id=it.session_id AND m.ordinal=it.message_ordinal JOIN sessions s ON s.id=m.session_id
  WHERE it.source_kind='message' AND it.push_version >= s.content_version AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + ` AND ` + system + predicate
+}
+
+func (s *Store) fillOperationDetails(ctx context.Context, matches []db.ContentMatch) error {
+	if len(matches) == 0 {
+		return nil
+	}
+	var keys []string
+	var args []any
+	for _, m := range matches {
+		keys = append(keys, "(?, ?, ?)")
+		args = append(args, m.SessionID, m.Ordinal, m.CallIndex)
+	}
+	rows, err := s.pageQueryContext(ctx, "SELECT session_id, message_ordinal, call_index, file_path, coalesce(observed_outcome, '') FROM tool_calls FINAL WHERE (session_id, message_ordinal, call_index) IN ("+strings.Join(keys, ",")+")", args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type key struct {
+		session        string
+		ordinal, index int
+	}
+	type detail struct{ path, outcome string }
+	details := map[key]detail{}
+	for rows.Next() {
+		var k key
+		var d detail
+		if err := rows.Scan(&k.session, &k.ordinal, &k.index, &d.path, &d.outcome); err != nil {
+			return err
+		}
+		details[k] = d
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range matches {
+		m := &matches[i]
+		d := details[key{m.SessionID, m.Ordinal, m.CallIndex}]
+		m.FilePath, m.Outcome = d.path, d.outcome
+	}
+	return nil
 }

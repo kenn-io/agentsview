@@ -53,7 +53,7 @@ func TestSearchContentSources(t *testing.T) {
 	assert.Contains(t, locations, "tool_input")
 	assert.Contains(t, locations, "tool_result")
 	_, _, err = ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("BUILD_ID"), Failed: true, Sources: []string{"tool_input"}})
-	require.ErrorContains(t, err, `failed and tool filters cannot search source "tool_input"`)
+	require.ErrorContains(t, err, `failed, tool, and operation filters cannot search source "tool_input"`)
 }
 
 func TestSearchContentSourcesRequiresPattern(t *testing.T) {
@@ -61,4 +61,10 @@ func TestSearchContentSourcesRequiresPattern(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, d, "demo", "project", []db.Message{dbtest.UserMsg("demo", 0, "hello")})
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{SessionID: "demo", Sources: []string{"messages", "tool_result"}})
 	require.ErrorContains(t, err, "sources requires a pattern")
+}
+
+func TestSearchContentOperationRejectsFailed(t *testing.T) {
+	ts, _ := newTestToolset(t)
+	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("setting"), Operation: "write", Failed: true})
+	require.ErrorContains(t, err, "--operation matches tool input")
 }

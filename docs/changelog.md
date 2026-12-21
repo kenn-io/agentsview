@@ -9,6 +9,10 @@ The latest release is
 
 ## Unreleased
 
+- `agentsview session search --operation read|write` finds recorded file reads
+  or writes and shows each match's tool name, file path, and outcome. HTTP and
+  MCP search accept the same filter.
+
 **Bug fixes**
 
 - Semantic search no longer polls a loopback embeddings server that is not

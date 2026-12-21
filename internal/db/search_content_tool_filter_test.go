@@ -45,3 +45,13 @@ func TestSearchContentToolFilterImageText(t *testing.T) {
 		assert.Zero(t, count(ContentSearchFilter{FailedOnly: true}), mode+": image text has no status")
 	}
 }
+
+func TestOperationFilterValidation(t *testing.T) {
+	for _, f := range []ContentSearchFilter{
+		{Operation: "delete"}, {Operation: "write", FailedOnly: true}, {Operation: "read", Mode: "fts"}, {Operation: "read", Mode: "semantic"}, {Operation: "write", Sources: []string{"messages"}}, {Operation: "read", Sources: []string{"tool_result"}},
+	} {
+		err := ApplyToolFilters(&f)
+		var input *SearchInputError
+		require.ErrorAs(t, err, &input)
+	}
+}

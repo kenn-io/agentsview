@@ -111,6 +111,10 @@ type ContentSearchFilter struct {
 	// the tool sources (see ApplyToolFilters).
 	FailedOnly bool
 	Tool       string
+	// Operation keeps tool inputs of calls in one normalized file-operation
+	// category: "write" (Edit, Write) or "read" (Read). It searches tool_input
+	// only and cannot combine with FailedOnly (see ApplyToolFilters).
+	Operation string
 
 	Project, ExcludeProject, Machine, Agent           string
 	SessionID, GitBranchExact                         string
@@ -178,6 +182,14 @@ type ContentMatch struct {
 	Ordinal        int      `json:"ordinal"`
 	Timestamp      string   `json:"timestamp"`
 	Snippet        string   `json:"snippet"`
+	// FilePath and Outcome are the matched tool call's recorded file path and
+	// observed outcome. They are filled only when the search sets Operation.
+	FilePath string `json:"file_path,omitempty"`
+	Outcome  string `json:"outcome,omitempty"`
+	// CallID and CallIndex locate the matched tool call for the lookup behind
+	// FilePath and Outcome. Backends fill the one their tool_calls key uses.
+	CallID    int64 `json:"-"`
+	CallIndex int   `json:"-"`
 	// MatchedWords counts the query words a ranked word search found.
 	MatchedWords int `json:"matched_words" doc:"Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches."`
 	// Score is the searcher's relevance score for "semantic"/"hybrid" modes,
@@ -438,6 +450,9 @@ func (db *DB) SearchContent(
 	}
 	switch f.Mode {
 	case "", "substring":
+		if f.Operation != "" {
+			return db.searchContentRegex(ctx, f)
+		}
 		return db.searchContentSubstring(ctx, f)
 	case "regex":
 		return db.searchContentRegex(ctx, f)
@@ -453,21 +468,45 @@ func hasSource(f ContentSearchFilter, name string) bool {
 	return slices.Contains(f.Sources, name)
 }
 
-// ApplyToolFilters checks FailedOnly and Tool, and limits Sources to the tool
-// sources they describe: tool results for FailedOnly, tool inputs and results
-// for Tool. Only substring and regex search read those sources row by row.
+// FileOperationCategories maps a file operation to the stored tool call
+// categories it covers.
+func FileOperationCategories(operation string) ([]string, error) {
+	switch operation {
+	case "write":
+		return []string{"Edit", "Write"}, nil
+	case "read":
+		return []string{"Read"}, nil
+	}
+	return nil, searchInputErrorf("search: invalid operation %q (want read or write)", operation)
+}
+
+// ApplyToolFilters checks FailedOnly, Tool, and Operation, and limits Sources
+// to the tool sources they describe: tool results for FailedOnly, tool inputs
+// and results for Tool, tool inputs for Operation. Only substring and regex
+// search read those sources row by row.
 func ApplyToolFilters(f *ContentSearchFilter) error {
-	if !f.FailedOnly && f.Tool == "" {
+	if !f.FailedOnly && f.Tool == "" && f.Operation == "" {
 		return nil
+	}
+	if f.Operation != "" {
+		if _, err := FileOperationCategories(f.Operation); err != nil {
+			return err
+		}
+		if f.FailedOnly {
+			return searchInputErrorf("search: --operation matches tool input; --failed matches tool results")
+		}
 	}
 	switch f.Mode {
 	case "", "substring", "regex":
 	default:
-		return searchInputErrorf("search: failed and tool filters need substring or regex mode")
+		return searchInputErrorf("search: failed, tool, and operation filters need substring or regex mode")
 	}
 	allowed := []string{"tool_input", "tool_result"}
 	if f.FailedOnly {
 		allowed = []string{"tool_result"}
+	}
+	if f.Operation != "" {
+		allowed = []string{"tool_input"}
 	}
 	if len(f.Sources) == 0 {
 		f.Sources = allowed
@@ -475,7 +514,7 @@ func ApplyToolFilters(f *ContentSearchFilter) error {
 	}
 	for _, s := range f.Sources {
 		if !slices.Contains(allowed, s) {
-			return searchInputErrorf("search: failed and tool filters cannot search source %q", s)
+			return searchInputErrorf("search: failed, tool, and operation filters cannot search source %q", s)
 		}
 	}
 	return nil
@@ -492,10 +531,19 @@ func (f ContentSearchFilter) imageTextBranches() bool { return !f.FailedOnly }
 
 // toolCallFilterSQL narrows tool_calls rows aliased tc.
 func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
-	if f.Tool == "" {
-		return "", nil
+	sql := ""
+	var args []any
+	if f.Tool != "" {
+		sql += " AND tc.tool_name = ?"
+		args = append(args, f.Tool)
 	}
-	return " AND tc.tool_name = ?", []any{f.Tool}
+	if categories, _ := FileOperationCategories(f.Operation); len(categories) > 0 {
+		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
+		for _, c := range categories {
+			args = append(args, c)
+		}
+	}
+	return sql, args
 }
 
 // toolEventFilterSQL narrows tool_result_events rows aliased tre. An event
@@ -787,6 +835,45 @@ func (db *DB) contentMatchPage(ctx context.Context, out []ContentMatch, limit, c
 		return ContentSearchPage{}, err
 	}
 	return page, nil
+}
+
+func (db *DB) fillCallDetails(ctx context.Context, matches []ContentMatch) error {
+	var args []any
+	var params []string
+	for _, m := range matches {
+		if m.CallID != 0 {
+			args = append(args, m.CallID)
+			params = append(params, "?")
+		}
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	rows, err := db.getReader().QueryContext(ctx,
+		"SELECT id, COALESCE(file_path, ''), COALESCE(observed_outcome, '') FROM tool_calls WHERE id IN ("+
+			strings.Join(params, ", ")+")", args...)
+	if err != nil {
+		return fmt.Errorf("content search call details: %w", err)
+	}
+	defer rows.Close()
+	type detail struct{ path, outcome string }
+	details := make(map[int64]detail, len(args))
+	for rows.Next() {
+		var id int64
+		var d detail
+		if err := rows.Scan(&id, &d.path, &d.outcome); err != nil {
+			return fmt.Errorf("scan call details: %w", err)
+		}
+		details[id] = d
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range matches {
+		d := details[matches[i].CallID]
+		matches[i].FilePath, matches[i].Outcome = d.path, d.outcome
+	}
+	return nil
 }
 
 // searchContentTerms runs the terms-mode query against the SQLite archive.
@@ -1111,7 +1198,7 @@ func (d *LegacyThinkingDedupe) Suppress(m ContentMatch, legacyThinking bool) boo
 func (db *DB) searchContentRegex(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
-	re, err := regexp.Compile(f.Pattern)
+	re, err := regexp.Compile(OperationPattern(f))
 	if err != nil {
 		return ContentSearchPage{}, searchInputErrorf("search: invalid regex: %v", err)
 	}
@@ -1123,10 +1210,13 @@ func (db *DB) searchContentRegex(
 		defer release()
 	}
 
-	groups := requiredLiteralGroups(f.Pattern)
+	groups := requiredLiteralGroups(OperationPattern(f))
 	texts := make([][]string, len(groups))
 	for i := range groups {
 		groups[i] = regexBodyLiterals(re, groups[i])
+		if f.Operation != "" {
+			groups[i] = OperationLiterals(groups[i])
+		}
 		texts[i] = regexLiteralTexts(groups[i])
 	}
 	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
@@ -1137,6 +1227,9 @@ func (db *DB) searchContentRegex(
 		return ContentSearchPage{}, err
 	}
 	page := f.Page(out)
+	if err := db.fillCallDetails(ctx, page.Matches); err != nil {
+		return ContentSearchPage{}, err
+	}
 	if err := db.deriveLexicalUnits(ctx, page.Matches); err != nil {
 		return ContentSearchPage{}, err
 	}
@@ -1197,6 +1290,9 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			&m.Timestamp, &body, &rowID, &legacyThinking); err != nil {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
+		if f.Operation != "" {
+			body = OperationBody(body, m.ToolName)
+		}
 		loc := re.FindStringIndex(body)
 		if loc == nil {
 			continue
@@ -1211,6 +1307,9 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			continue
 		}
 		m.Snippet = f.BuildSnippet(body, loc[0], loc[1])
+		if f.Operation != "" && m.Location == "tool_input" {
+			m.CallID = rowID
+		}
 		p.out = append(p.out, m)
 		if len(p.out) > f.Limit {
 			break
@@ -1241,6 +1340,10 @@ func regexCandidateRows(
 ) (*sql.Rows, error) {
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 	callSQL, callArgs := toolCallFilterSQL(f)
+	body := "tc.input_json"
+	if f.Operation != "" {
+		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''))"
+	}
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 
 	var branches []string
@@ -1274,6 +1377,7 @@ func regexCandidateRows(
 				clause = "(" + clause + ")"
 			}
 			alternatives = append(alternatives, clause)
+
 		}
 		addLiterals()
 		clause := strings.Join(alternatives, " OR ")
@@ -1334,12 +1438,12 @@ func regexCandidateRows(
 				'tool_input' AS location,
 				'assistant' AS role, tc.tool_name AS tool_name,
 				mm.ordinal AS ordinal, COALESCE(mm.timestamp,'') AS ts,
-				tc.input_json AS body,
+				%s AS body,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				1 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE %s AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
+			WHERE %s AND tc.%s%s`, body, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
