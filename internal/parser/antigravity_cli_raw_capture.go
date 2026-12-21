@@ -1,11 +1,8 @@
 package parser
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -15,7 +12,6 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
-	"github.com/tidwall/gjson"
 )
 
 func (p *antigravityCLIProvider) antigravityRawSource(source SourceRef) SourceRef {
@@ -211,48 +207,12 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 		}
 		var content []byte
 		if relative == "history.jsonl" {
-			f, err := os.Open(path)
-			if err != nil {
-				return nil, err
-			}
-			scanner := bufio.NewScanner(f)
-			scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-			var b bytes.Buffer
-			for scanner.Scan() {
-				if err := ctx.Err(); err != nil {
-					f.Close()
-					return nil, err
-				}
-				line := scanner.Bytes()
-				cid := gjson.GetBytes(line, "conversationId").Str
-				if cid == id || cid == "" && gjson.GetBytes(line, "timestamp").Int() != 0 && normalizedAntigravityPrompt(gjson.GetBytes(line, "display").Str) == antigravityCLINoToolCallNudge {
-					b.Write(line)
-					b.WriteByte('\n')
-				}
-			}
-			err = scanner.Err()
-			f.Close()
-			if err != nil && !errors.Is(err, bufio.ErrTooLong) {
-				return nil, err
-			}
-			content = b.Bytes()
+			content, err = p.scopeAntigravityHistory(ctx, plan, id)
 		} else {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return nil, err
-			}
-			var scoped []string
-			gjson.ParseBytes(raw).ForEach(func(workspace, conversation gjson.Result) bool {
-				if strings.TrimSpace(conversation.String()) == id {
-					key, _ := json.Marshal(workspace.String())
-					value, _ := json.Marshal(conversation.String())
-					scoped = append(scoped, string(key)+":"+string(value))
-				}
-				return true
-			})
-			if len(scoped) > 0 {
-				content = []byte("{" + strings.Join(scoped, ",") + "}")
-			}
+			content, err = scopeAntigravityLastConversations(path, id)
+		}
+		if err != nil {
+			return nil, err
 		}
 		if len(content) == 0 {
 			continue

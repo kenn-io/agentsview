@@ -42,19 +42,29 @@ func rawSourceID(m rawsync.CanonicalManifest) string {
 	return rawDigest("source-v1", m.Identity.TenantID, m.Identity.DeviceID, string(m.Manifest.Provider), m.Manifest.ConfiguredRootID, m.Manifest.SourceKey)
 }
 
+// rawLocalSourceID names the source that scopes a source-local session. An
+// Antigravity conversation keeps one identity when its .pb becomes a .db.
+func rawLocalSourceID(m rawsync.CanonicalManifest) string {
+	if m.Manifest.Provider != parser.AgentAntigravityCLI {
+		return rawSourceID(m)
+	}
+	m.Manifest.SourceKey = strings.TrimSuffix(strings.TrimSuffix(m.Manifest.SourceKey, ".pb"), ".db")
+	return rawSourceID(m)
+}
+
 func rawGroupID(m rawsync.CanonicalManifest, s db.Session) (string, string) {
 	key := s.SourceSessionID
 	// Native Piebald and Hermes IDs are local to one database/home.
 	// Hermes transcript fallback must keep the same identity as its DB member.
 	if key == "" || rawSessionIdentityIsSourceLocal(s.Agent) {
-		key = rawDigest("source-local-v1", rawSourceID(m), s.ID)
+		key = rawDigest("source-local-v1", rawLocalSourceID(m), s.ID)
 	}
 	return rawDigest("group-v1", m.Identity.TenantID, s.Agent, key), key
 }
 
 func rawBaseAlias(m rawsync.CanonicalManifest, s db.Session) string {
 	if rawSessionIdentityIsSourceLocal(s.Agent) {
-		return s.ID + "~source-" + rawSourceID(m)
+		return s.ID + "~source-" + rawLocalSourceID(m)
 	}
 	return s.ID
 }
