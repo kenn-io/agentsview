@@ -1074,6 +1074,7 @@ agentsview session prune [flags]
 | Flag              | Default | Description                                         |
 | ----------------- | ------- | --------------------------------------------------- |
 | `--agent`         |         | Exact agent name, including matching trash          |
+| `--id`            |         | Exact session ID, including trash; repeatable        |
 | `--project`       |         | Sessions whose project contains this substring      |
 | `--max-messages`  | `-1`    | Sessions with at most N user messages               |
 | `--before`        |         | Sessions that ended before this date (`YYYY-MM-DD`) |
@@ -1083,8 +1084,8 @@ agentsview session prune [flags]
 
 Filters combine with AND, and a single prune removes matching parents along
 with their descendants. Any descendant that fails a filter keeps all of its
-ancestors. Without `--agent`, prune skips trash, so a trashed descendant keeps
-its ancestors; with `--agent`, prune includes matching sessions in trash and
+ancestors. Without `--agent` or `--id`, prune skips trash, so a trashed descendant keeps
+its ancestors; with either flag, prune includes matching sessions in trash and
 shows in the summary how many matches came from trash.
 
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
@@ -1099,6 +1100,9 @@ agentsview session prune --project "scratch" --dry-run
 
 # Preview cleanup of an agent after stopping the daemon
 agentsview session prune --agent mimocode --dry-run
+
+# Preview cleanup of an exact session
+agentsview session prune --id 'storm~claude:0b1c2d3e-0000-4000-8000-000000000000' --dry-run
 
 # Delete short sessions from before 2025
 agentsview session prune --max-messages 2 --before 2025-01-01

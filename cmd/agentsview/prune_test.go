@@ -427,6 +427,25 @@ func TestPruner_PruneScenarios(t *testing.T) {
 	}
 }
 
+func TestPrunerIDs(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		t.Run(fmt.Sprintf("dryRun=%t", dryRun), func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			dbtest.SeedSession(t, d, "selected", "test")
+			dbtest.SeedSession(t, d, "kept", "test")
+			pruner, out := newTestPruner(t, d, "")
+			require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"selected"}}, DryRun: dryRun, Yes: true}))
+			assert.Contains(t, out.String(), "selected")
+			selected, err := d.GetSession(t.Context(), "selected")
+			require.NoError(t, err)
+			assert.Equal(t, dryRun, selected != nil)
+			kept, err := d.GetSession(t.Context(), "kept")
+			require.NoError(t, err)
+			assert.NotNil(t, kept)
+		})
+	}
+}
+
 func TestDeleteFilesRemovesFiles(t *testing.T) {
 	dir := t.TempDir()
 	subdir := filepath.Join(dir, "session1")

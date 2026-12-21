@@ -51,6 +51,12 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 	}
 
 	filesKept := writeSummary(p.Out, candidates)
+	if len(cfg.Filter.IDs) > 0 {
+		fmt.Fprintln(p.Out, "\nSession IDs:")
+		for _, s := range candidates {
+			fmt.Fprintln(p.Out, s.ID)
+		}
+	}
 
 	if cfg.DryRun {
 		fmt.Fprintln(p.Out, "\nDry run: no changes made.")
@@ -222,7 +228,7 @@ func runPrune(ctx context.Context, cfg PruneConfig) {
 		fatal("max-messages must be >= 0")
 	}
 	if !cfg.Filter.HasFilters() {
-		fatal("at least one filter is required\nuse --agent, --project, --max-messages, --before, or --first-message")
+		fatal("at least one filter is required\nuse --id, --agent, --project, --max-messages, --before, or --first-message")
 	}
 
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)

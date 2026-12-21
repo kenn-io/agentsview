@@ -501,6 +501,7 @@ func newPruneCommand() *cobra.Command {
 
 func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Command {
 	var agent, project, before, firstMessage string
+	var ids []string
 	var maxMessages int
 	var dryRun, yes bool
 	cmd := &cobra.Command{
@@ -519,6 +520,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 			}
 			run(cmd.Context(), PruneConfig{
 				Filter: db.PruneFilter{
+					IDs:          ids,
 					Agent:        agent,
 					Project:      project,
 					MaxMessages:  mm,
@@ -532,6 +534,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		},
 	}
 	cmd.Flags().StringVar(&agent, "agent", "", "Exact agent name; includes matching trash")
+	cmd.Flags().StringArrayVar(&ids, "id", nil, "Exact session ID, including trash (repeatable)")
 	cmd.Flags().StringVar(&project, "project", "", "Sessions whose project contains this substring")
 	cmd.Flags().IntVar(&maxMessages, "max-messages", -1, "Sessions with at most N user messages")
 	cmd.Flags().StringVar(&before, "before", "", "Sessions that ended before this date (YYYY-MM-DD)")
