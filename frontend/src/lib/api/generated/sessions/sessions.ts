@@ -869,7 +869,7 @@ export const getGetApiV1SessionsByIdSourceRevisionUrl = ({
 };
 
 /**
- * Lets a client check whether a session has reached a PostgreSQL replica. Ask the local server and pg serve, then compare. Equal non-empty source_revision values mean the replica has committed the transcript the local server holds, under the same archive ID and database generation. Ask the replica first and the local server second; a local edit after that read needs a new check. A missing or deleted session, or a store that can't answer, returns HTTP 404. A session or archive with no recorded owner, or a replica session with no revision published for its current state, returns HTTP 501 with code revision_unavailable.
+ * Lets a client check whether a session has reached a PostgreSQL replica. Ask the local server and pg serve, then compare. Equal non-empty source_revision values mean the replica has committed the transcript the local server holds, under the same archive ID and database generation. Ask the replica first and the local server second; a local edit after that read needs a new check. Treat source_revision as an opaque token. On pg serve it is the session's transcript_revision, so transcript_revision there is an opaque token too rather than a decimal counter. A missing or deleted session, or a store that can't answer, returns HTTP 404. A session or archive with no recorded owner, or a replica session whose stored value isn't a token from this archive and generation, such as one last pushed by an older agentsview, returns HTTP 501 with code revision_unavailable.
  * @summary Read session source revision
  */
 export const getApiV1SessionsByIdSourceRevision = async (

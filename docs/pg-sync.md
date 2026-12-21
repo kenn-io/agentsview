@@ -940,17 +940,31 @@ copies that diverged at the same revision never match, and neither does a
 different owner or a rebuilt archive. The witness doesn't change for renames,
 labels, pins, or standalone usage events.
 
-A push publishes the local `source_revision` in the same transaction as the
-session's rows. It reads the value before and after reading the transcript and
-publishes nothing if a local edit landed in between; the next push retries.
+A push stores the local `source_revision` in the replica's
+`sessions.transcript_revision` column, in the same transaction as the session's
+rows. It reads the value before and after reading the transcript; if a local
+edit landed in between, it stores the plain numeric revision instead, which
+never matches, and the next push retries.
+
+This changes `transcript_revision` on `pg serve`: session, message, search, and
+MCP responses now carry the opaque token, not a decimal counter. Compare it for
+equality only, for example as `get_messages`'s `expected_revision`. The local
+server still returns the decimal counter.
+
+An older agentsview pushing to the same replica writes the plain counter back,
+which invalidates the token until a current agentsview pushes again. Before
+trusting a replica's stored token, a push checks that it equals the local value
+it publishes. When it doesn't, such as for sessions last pushed by an older
+agentsview, the push rewrites that session's transcript, so ordinary pushes
+backfill existing sessions without a separate step.
 
 A deleted or missing session returns 404. These return HTTP 501 with code
 `revision_unavailable`:
 
 - a local archive missing its ID or a session's witness;
-- a replica session with no published value for its current revision, such as
-  one last pushed by an older agentsview or edited locally mid-push;
-- a replica whose schema predates the witness table.
+- a replica session whose stored value isn't a token for its archive ID and
+  database generation, such as one last pushed by an older agentsview or
+  edited locally mid-push.
 
 ClickHouse and hosted stores return 404.
 
