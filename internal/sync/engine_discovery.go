@@ -145,7 +145,7 @@ func (e *Engine) discoverProviderSources(
 		return strings.Compare(string(a), string(b))
 	})
 
-	var reqs []discoveryRequest
+	reqs := make([]discoveryRequest, 0, len(agents))
 	for _, agentType := range agents {
 		mode := e.providerMigrationModes[agentType]
 		if mode != parser.ProviderMigrationProviderAuthoritative {
