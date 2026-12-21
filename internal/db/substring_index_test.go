@@ -1036,7 +1036,7 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 	_, err := d.getWriter().ExecContext(ctx, `UPDATE messages SET dialogue_text = content, thinking_text = 'RareNeedle thought' WHERE session_id = 'tools'`)
 	require.NoError(t, err)
 	countMessagesForSubstringIndex(t, d, "tools")
-	seedToolSubstringRows(t, d, "RareNeedle ToolOnly input", "RareNeedle ToolOnly result", "RareNeedle ToolOnly event")
+	seedToolSubstringRows(t, d, "RareNeedle ToolOnly abcx input", "RareNeedle ToolOnly abcyz result", "RareNeedle ToolOnly abcx event")
 	seedSearchSession(t, d, "outside", "proj", [][2]string{{"assistant", "ToolOnly outside"}})
 	f := ContentSearchFilter{Pattern: "RareNeedle.*", Mode: "regex", Limit: 2, Sources: []string{"messages", "thinking", "tool_input", "tool_result"}}
 	reader := d.rawReader()
@@ -1062,7 +1062,7 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 	require.NoError(t, conn.Close())
 	defer sqlite.RegisterAuthorizer(nil)
 
-	patterns := []string{`RareNeedle.*`, `(?i)rareneedle`, `ToolOnly`, `RareNeedle|ToolOnly`, `(?i)rareneedle|toolonly`, `ToolOnly|x.*`}
+	patterns := []string{`RareNeedle.*`, `(?i)rareneedle`, `ToolOnly`, `RareNeedle|ToolOnly`, `(?i)rareneedle|toolonly`, `ToolOnly|x.*`, `(a)(b)(c)(x|yz)`}
 	indexed := make(map[string][]ContentSearchPage)
 	for _, pattern := range patterns {
 		for i := range reads {

@@ -1124,8 +1124,8 @@ func (db *DB) searchContentRegex(
 	}
 
 	groups := requiredLiteralGroups(f.Pattern)
-	if len(groups) == 1 {
-		groups[0] = regexBodyLiterals(re, groups[0])
+	for i := range groups {
+		groups[i] = regexBodyLiterals(re, groups[i])
 	}
 	texts := make([][]string, len(groups))
 	for i := range groups {
@@ -1241,11 +1241,6 @@ func regexCandidateRowGroups(ctx context.Context, q messageRowsQuerier, f Conten
 	var branches []string
 	var args []any
 	addLiterals := func() {
-		for _, group := range groups {
-			if len(group) == 0 {
-				return
-			}
-		}
 		for _, group := range groups {
 			for _, literal := range capRegexLiterals(group) {
 				args = append(args, literal.Text)
