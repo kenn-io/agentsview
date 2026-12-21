@@ -15,19 +15,14 @@ func TestLiteralSpan(t *testing.T) {
 		src           int
 		want          bool
 	}{
-		{`{"command":"echo hello"}`, "command", 1, true},
+		{`model_reasoning_effort = "xhigh"`, `model_reasoning_effort = "xhigh"`, 0, true},
+		{`{"command":"model_reasoning_effort = \"xhigh\""}`, `model_reasoning_effort = "xhigh"`, 1, true},
 		{`{"command":"model_reasoning_effort: \"xhigh\""}`, `model_reasoning_effort = "xhigh"`, 1, false},
 		{`{"command":"model_reasoning_effort = \"high\""}`, `model_reasoning_effort = "xhigh"`, 1, false},
-		{`{"command":"HELLO"}`, "hello", 1, false},
-		{`["hello",{"a":"world"}]`, "world", 1, true},
-		{`{"a":"miss","a":"hello"}`, "hello", 1, true},
-		{`"hello"`, `"hello"`, 1, true},
-		{`"echo \"hello\""`, `echo "hello"`, 1, true},
-		{`{"output":"\"echo \\\"hello\\\"\""}`, `echo "hello"`, 3, true},
-		{`{"command":"echo hello"}`, "command", 0, true},
-		{`tools.exec_command({cmd:"foo\
-bar"})`, "foobar", 1, true},
-		{`model_reasoning_effort = \"xhigh\"`, `model_reasoning_effort = "xhigh"`, 3, false},
+		{`{"a":"model_reasoning_effort =","b":"\"xhigh\""}`, `model_reasoning_effort = "xhigh"`, 1, false},
+		{`{"command":"C:\\work\\file"}`, `C:\work\file`, 1, true},
+		{`{"name": "foo"}`, `"name": "foo"`, 3, true},
+		{`{"command":"\u0068ello"}`, "hello", 1, true},
 	} {
 		t.Run(tc.body, func(t *testing.T) {
 			text, s, e, ok := LiteralSpan(tc.src, tc.body, tc.pattern)
@@ -56,22 +51,6 @@ bar"})`, "foobar", 1, true},
 	assert.False(t, ok)
 	_, _, _, ok = LiteralSpan(1, body, "aaaa")
 	assert.True(t, ok)
-}
-
-func TestLiteralSpanNestedStrings(t *testing.T) {
-	body := `echo "hello"`
-	for depth := range literalMaxReparse + 3 {
-		for _, src := range []int{1, 2, 3} {
-			_, _, _, ok := LiteralSpan(src, body, `echo "hello"`)
-			assert.Equal(t, depth <= literalMaxReparse+1, ok, "depth %d, source %d", depth, src)
-			text, start, end, ok := LiteralSpan(src, body, body)
-			require.True(t, ok)
-			assert.Equal(t, body, text[start:end], "stored text remains searchable")
-		}
-		encoded, err := json.Marshal(body)
-		require.NoError(t, err)
-		body = string(encoded)
-	}
 }
 
 func TestLiteralSpanKeyContext(t *testing.T) {
@@ -119,12 +98,6 @@ func TestLiteralDecodedAssignmentSnippet(t *testing.T) {
 			assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
 		}
 	}
-}
-
-func TestLiteralCodeModeFieldOrder(t *testing.T) {
-	text, start, end, ok := LiteralSpan(1, `tools.exec_command({z:"needle last", a:"needle first"})`, "needle")
-	require.True(t, ok)
-	assert.Equal(t, "a: needle first", (ContentSearchFilter{}).BuildSnippet(text, start, end))
 }
 
 func TestLiteralAssignmentRedactionParity(t *testing.T) {

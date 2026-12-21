@@ -1351,14 +1351,14 @@ func (t *toolset) searchContent(
 	if err != nil {
 		return nil, searchContentOut{}, err
 	}
-	listing := strings.TrimSpace(pattern) == "" && (in.Mode != "literal" || pattern == "") && len(in.Concepts) == 0 && in.SessionID != ""
+	listing := strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""
 	if listing {
 		if len(in.Sources) > 0 {
 			return nil, searchContentOut{}, errors.New("sources requires a pattern or concepts")
 		}
 		pattern, in.Mode = "^", "regex"
 		in.IncludeActive, in.IncludeOneShot, in.IncludeAutomated = true, true, true
-	} else if strings.TrimSpace(pattern) == "" && (in.Mode != "literal" || pattern == "") && len(in.Concepts) == 0 {
+	} else if strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 {
 		return nil, searchContentOut{}, errors.New("pattern or concepts required")
 	}
 	in.SessionID, err = t.resolveOptionalSessionID(ctx, in.SessionID)

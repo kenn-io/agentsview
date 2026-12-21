@@ -14,7 +14,7 @@ const literalPattern = `model_reasoning_effort = "xhigh"`
 // SeedLiteralSearch writes plain and encoded versions of the same assignment.
 func SeedLiteralSearch(t *testing.T, d *db.DB) {
 	t.Helper()
-	SeedSession(t, d, "literal-search", "literal-search", func(s *db.Session) { s.UserMessageCount = 1; s.MessageCount = 22 })
+	SeedSession(t, d, "literal-search", "literal-search", func(s *db.Session) { s.UserMessageCount = 1; s.MessageCount = 17 })
 	wrap := func(key, text string) string {
 		b, err := json.Marshal(map[string]string{key: text})
 		require.NoError(t, err)
@@ -25,13 +25,10 @@ func SeedLiteralSearch(t *testing.T, d *db.DB) {
 		wrap("command", wrap("inner", literalPattern)),
 		`await tools.exec_command({cmd:"echo 'model_reasoning_effort = \"xhigh\"' >> c.toml"})`,
 		`{"a":"model_reasoning_effort =","b":"\"xhigh\""}`,
-		`{"command":"echo hello"}`,
+		`{"command":"model_reasoning_effort: \"xhigh\""}`,
+		`{"command":"model_reasoning_effort = \"high\""}`,
 	}
-	inputs = append(inputs,
-		`tools.exec_command({cmd:"echo \"hello\""})`,
-		`tools.exec_command({cmd:"export SECRET=\"vZ7fK2mQ9xR4pL8sN6cY3wA5\""})`,
-		"tools.exec_command({cmd:\"foo\\\nbar\"})",
-	)
+	inputs = append(inputs, `{"command":"C:\\work\\file"}`)
 	messages := []db.Message{{SessionID: "literal-search", Ordinal: 0, Role: "user", Content: literalPattern}}
 	for i, input := range inputs {
 		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: i + 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", InputJSON: input}}})
@@ -45,15 +42,8 @@ func SeedLiteralSearch(t *testing.T, d *db.DB) {
 	} {
 		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 20 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Write", InputJSON: input}}})
 	}
-	for i, result := range []string{
-		`{"name": "foo", "n":42}`,
-		wrap("output", `{"name": "foo"}`),
-		`{"output":"echo \"truncated\"",`,
-		`{"effort": "xhigh", "n": 42}`,
-		wrap("output", `{"effort": "xhigh", "n": 42}`),
-	} {
-		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 30 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ResultContent: result, ResultContentLength: len(result)}}})
-	}
+	result := `{"name": "foo", "n":42}`
+	messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 30, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ResultContent: result, ResultContentLength: len(result)}}})
 	for i, input := range []string{
 		`tools.exec_command({cmd:"ls", api_key:"vZ7fK2mQ9xR4pL8sN6cY3wA5"})`,
 		`const api_key = "vZ7fK2mQ9xR4pL8sN6cY3wA5"; tools.apply_patch(api_key)`,
@@ -62,12 +52,6 @@ func SeedLiteralSearch(t *testing.T, d *db.DB) {
 		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 40 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", InputJSON: input}}})
 	}
 	eventContent := wrap("output", literalPattern)
-	for i, input := range []string{
-		`"echo \"hello\""`,
-		wrap("output", `"echo \"hello\""`),
-	} {
-		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 60 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", InputJSON: input, ResultContent: input, ResultContentLength: len(input)}}})
-	}
 	messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 50, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ToolUseID: "literal-event", ResultEvents: []db.ToolResultEvent{{ToolUseID: "literal-event", Source: "tool", Status: "completed", Content: eventContent, ContentLength: len(eventContent)}}}}})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "literal-search", messages))
 }
@@ -99,11 +83,8 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 	}{
 		{literalPattern, []int{1, 2, 3, 9, 10, 20, 50}, false},
 		{literalPattern, []int{0, 1, 2, 3, 9, 10, 20, 50}, true},
-		{`"name": "foo"`, []int{21, 30, 31}, false},
-		{`42`, []int{30, 33, 34}, false},
-		{`"effort": "xhigh"`, []int{33, 34}, false},
-		{`echo "truncated"`, []int{32}, false},
-		{`echo "hello"`, []int{6, 60, 60, 61, 61}, false},
+		{`"name": "foo"`, []int{21, 30}, false},
+		{`C:\work\file`, []int{7}, false},
 	} {
 		sources := []string{"tool_input", "tool_result"}
 		if tc.messages {
@@ -132,22 +113,6 @@ func AssertLiteralSnippets(t *testing.T, store db.Store) {
 	for _, match := range page.Matches {
 		assert.Contains(t, match.Snippet, literalPattern)
 	}
-	for _, tc := range []struct {
-		pattern string
-		count   int
-	}{
-		{`echo "hello"`, 3},
-		{"export SECRET=", 1},
-		{"foobar", 1},
-	} {
-		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{IncludeOneShot: true, Pattern: tc.pattern, Mode: "literal", SessionID: "literal-search", Sources: []string{"tool_input"}, Limit: 50})
-		require.NoError(t, err)
-		require.Len(t, page.Matches, tc.count)
-		for _, m := range page.Matches {
-			assert.Contains(t, m.Snippet, tc.pattern)
-			assert.NotContains(t, m.Snippet, "vZ7fK2mQ9xR4pL8sN6cY3wA5")
-		}
-	}
 }
 
 func assertLiteralSecretSnippets(t *testing.T, store db.Store) {
@@ -155,9 +120,14 @@ func assertLiteralSecretSnippets(t *testing.T, store db.Store) {
 	for _, mode := range []string{"literal", "substring"} {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{IncludeOneShot: true, Pattern: "vZ7fK2mQ", Mode: mode, SessionID: "literal-search", Sources: []string{"tool_input"}, Limit: 50})
 		require.NoError(t, err)
-		require.Len(t, page.Matches, 4)
+		require.Len(t, page.Matches, 3)
+		var ordinals []int
 		for _, m := range page.Matches {
-			if mode == "substring" && (m.Ordinal == 42 || m.Ordinal == 7) {
+			ordinals = append(ordinals, m.Ordinal)
+		}
+		assert.ElementsMatch(t, []int{40, 41, 42}, ordinals)
+		for _, m := range page.Matches {
+			if mode == "substring" && m.Ordinal == 42 {
 				continue
 			}
 			assert.NotContains(t, m.Snippet, "vZ7fK2mQ9xR4pL8sN6cY3wA5")

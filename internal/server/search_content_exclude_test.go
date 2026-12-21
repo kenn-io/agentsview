@@ -48,19 +48,3 @@ func TestSearchContentExcludeSessionDropsEveryRepeatedID(t *testing.T) {
 		search(t, "&exclude_session=live-a&exclude_session=live-b"),
 		"every repeated exclude_session must be applied")
 }
-
-func TestSearchContentLiteralWhitespace(t *testing.T) {
-	te := setup(t)
-	te.seedSession(t, "spaces", "proj", 2)
-	te.seedMessages(t, "spaces", 2, func(i int, m *db.Message) {
-		m.Content = "unrelated"
-		if i == 0 {
-			m.Content = "left   right"
-		}
-	})
-	w := te.get(t, "/api/v1/search/content?pattern=+++&mode=literal&sources=messages")
-	assertStatus(t, w, http.StatusOK)
-	res := decode[service.ContentSearchResult](t, w)
-	require.Len(t, res.Matches, 1)
-	assert.Equal(t, 0, res.Matches[0].Ordinal)
-}

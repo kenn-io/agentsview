@@ -453,14 +453,3 @@ func TestQueryDialectPosition(t *testing.T) {
 		QueryDialect{name: "missing"}.Position("content", "'needle'")
 	})
 }
-
-func TestToolLiteralPredicatePostgresTextEncoding(t *testing.T) {
-	for _, pattern := range []string{"\x00", "雪", "a\x00b"} {
-		t.Run(pattern, func(t *testing.T) {
-			b := NewQueryBuilder(PostgresQueryDialect(), 0)
-			predicate := b.ToolLiteralPredicate("body", pattern, false)
-			assert.Equal(t, "body IS NOT NULL", predicate)
-			assert.Empty(t, b.Args(), "unsafe text parameters must stay in the Go matcher")
-		})
-	}
-}

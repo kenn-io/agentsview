@@ -483,9 +483,6 @@ const RawSessionLookupAPIVersion = 29
 // failed_only and tool content-search filters; older daemons ignore them.
 const ToolSearchFilterAPIVersion = 55
 
-// LiteralSearchAPIVersion is the first daemon API with decoded literal search.
-const LiteralSearchAPIVersion = 81
-
 // CommitOriginAPIVersion is the first daemon API that filters commit lookups by
 // repository origin; older daemons ignore the origin field.
 const CommitOriginAPIVersion = 35
