@@ -186,6 +186,17 @@ var (
 	_ RawSnapshotSessionProvider        = (*antigravityCLIProvider)(nil)
 )
 
+// antigravityRawEntryPath returns the capture-relative path of the plan entry
+// for the source, which stays correct when the capture root is a symlink.
+func antigravityRawEntryPath(plan RawCapturePlan) (string, error) {
+	for _, entry := range plan.Entries {
+		if entry.LocalPath == plan.SourceKey {
+			return filepath.FromSlash(entry.Path), nil
+		}
+	}
+	return "", invalidRawCapturePlan("source missing from capture entries")
+}
+
 // DeriveRawCaptureEntries carries the locally readable preview without its key.
 func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, plan RawCapturePlan, dir string) ([]RawCaptureEntry, error) {
 	if err := ctx.Err(); err != nil {
@@ -207,7 +218,7 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 	if !ok {
 		return nil, nil
 	}
-	relative, err := filepath.Rel(plan.CaptureRoot, path)
+	relative, err := antigravityRawEntryPath(plan)
 	if err != nil {
 		return nil, err
 	}
