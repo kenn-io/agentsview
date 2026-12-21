@@ -57,7 +57,7 @@ func TestReasoningEffortMigrationDefaultsLegacyRows(t *testing.T) {
 
 	conn, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), `ALTER TABLE messages DROP COLUMN reasoning_effort`)
+	_, err = conn.ExecContext(t.Context(), `DROP TRIGGER IF EXISTS source_witness_messages_update; ALTER TABLE messages DROP COLUMN reasoning_effort`)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 

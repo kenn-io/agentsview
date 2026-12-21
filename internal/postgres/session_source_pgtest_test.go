@@ -211,7 +211,7 @@ func TestSessionSourceEdits(t *testing.T) {
 	_, err := s.Push(ctx, true, nil)
 	require.NoError(t, err)
 	store := &Store{pg: f.pg, ownedDB: f.pg}
-	compare := func(match bool) {
+	compare := func(t *testing.T, match bool) {
 		t.Helper()
 		local, _, err := f.local.SessionSourceRevision(ctx, "old")
 		require.NoError(t, err)
@@ -230,16 +230,27 @@ func TestSessionSourceEdits(t *testing.T) {
 	after, _, err := f.local.SessionSourceRevision(ctx, "old")
 	require.NoError(t, err)
 	require.NotEqual(t, before, after)
-	compare(false)
+	compare(t, false)
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
-	compare(true)
+	compare(t, true)
+	// Derived search text leaves the source revision unchanged.
 	dialogue := "dialogue"
+	message.DialogueText = &dialogue
+	before, _, err = f.local.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
+	after, _, err = f.local.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	compare(t, true)
+	_, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	compare(t, true)
 	for _, change := range []struct {
 		name string
 		edit func()
 	}{
-		{"dialogue", func() { message.DialogueText = &dialogue }},
 		{"sidechain", func() { message.IsSidechain = true }},
 		{"sanitized", func() { message.Content = "a\x00b"; message.ContentLength = 3 }},
 		{"claude ids", func() { message.ClaudeMessageID = "a|b"; message.ClaudeRequestID = "c" }},
@@ -248,10 +259,10 @@ func TestSessionSourceEdits(t *testing.T) {
 		t.Run(change.name, func(t *testing.T) {
 			change.edit()
 			require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
-			compare(false)
+			compare(t, false)
 			_, err = s.Push(ctx, false, nil)
 			require.NoError(t, err)
-			compare(true)
+			compare(t, true)
 		})
 	}
 	var messageID, requestID string

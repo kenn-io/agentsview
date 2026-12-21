@@ -297,7 +297,7 @@ func TestStartupWorkerReportsDatabaseUpgradeBeforeSync(t *testing.T) {
 	archive, err := sql.Open("sqlite3", cfg.DBPath)
 	require.NoError(t, err)
 	defer archive.Close()
-	_, err = archive.ExecContext(t.Context(), `ALTER TABLE messages DROP COLUMN reasoning_effort;
+	_, err = archive.ExecContext(t.Context(), `DROP TRIGGER IF EXISTS source_witness_messages_update; ALTER TABLE messages DROP COLUMN reasoning_effort;
 		DROP INDEX idx_tool_result_events_summary; PRAGMA user_version = 96;`)
 	require.NoError(t, err)
 
