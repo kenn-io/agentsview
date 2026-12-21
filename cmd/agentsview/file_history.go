@@ -130,20 +130,23 @@ func newFileCommand() *cobra.Command {
 			if since != "" {
 				suffix = " since " + sanitizeTerminal(since)
 			}
-			if result.Total == 0 {
+			switch result.Total {
+			case 0:
 				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has no calls on it.\n", sanitizeTerminal(resolvedPath), suffix)
-			} else {
-				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has %d other calls on it.\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
+			case 1:
+				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has 1 other call on it, such as a read or a failed edit.\n", sanitizeTerminal(resolvedPath), suffix)
+			default:
+				fmt.Fprintf(w, "No recorded edit or write call for %s%s. The archive has %d other calls on it, such as reads or failed edits.\n", sanitizeTerminal(resolvedPath), suffix, result.Total)
 			}
 		}
-		fmt.Fprintf(w, "showing %d of %d", len(out.Calls), total)
+		fmt.Fprintf(w, "Showing %d of %d", len(out.Calls), total)
 		if result.HasMore {
-			fmt.Fprintf(w, "; --offset %d for more", p.Offset+len(out.Calls))
+			fmt.Fprintf(w, "; use --offset %d for more", p.Offset+len(out.Calls))
 		}
 		fmt.Fprintln(w)
 		return nil
 	}}
-	cmd.Flags().BoolVar(&p.WritesOnly, "writes-only", false, "Show edit and write calls only")
+	cmd.Flags().BoolVar(&p.WritesOnly, "writes-only", false, "Show only edit and write calls that did not fail")
 	cmd.Flags().StringVar(&since, "since", "", "Include calls at or after this time")
 	cmd.Flags().IntVar(&p.Limit, "limit", 20, "Maximum calls (1 to 200)")
 	cmd.Flags().IntVar(&p.Offset, "offset", 0, "Calls to skip")

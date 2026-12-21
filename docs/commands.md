@@ -588,18 +588,24 @@ ______________________________________________________________________
 
 ### `agentsview file history`
 
-List archived calls on one file across projects and synced machines, without a
-Git checkout or access to the file:
+List recorded tool calls on one file across projects and synced machines,
+without a Git checkout or access to the file:
 
 ```bash
 agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
 ```
 
-Results include redacted archived diffs. Relative paths resolve against the current working directory; recorded relative paths resolve against their session working directory. Use `--limit` and `--offset`
-to page through calls. The command reads the local archive, even when the
-server is stopped. Calls are recorded attempts; they do not confirm an edit
-succeeded. Shell commands that mention a path without recording a file path
-are not listed.
+Each call shows its archived diff with secrets redacted, plus an outcome:
+`errored` when the tool reported a failure, `content` or `empty` when it
+returned output, and `unknown` when the archive recorded none. `--writes-only` keeps edit and write calls that didn't fail. A call
+without an `errored` outcome is still only a recorded attempt; it doesn't
+prove the file changed. Shell commands that mention a path without recording
+a file path aren't listed.
+
+Relative paths resolve against the current working directory, and recorded
+relative paths against their session's working directory. Use `--limit` and
+`--offset` to page through calls. The command reads the local archive, so it
+works while the server is stopped.
 
 Paths are matched lexically without following symlinks. Relative paths use the
 session's recorded working directory, which can change when the session resumes;
