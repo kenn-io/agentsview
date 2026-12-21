@@ -2,7 +2,7 @@
 type: Reference
 title: Recent Edits
 description: Browse the files your agents edited most recently across every session in AgentsView
-generated: { by: codex/gpt-6.3-astra, at: "2026-12-18T16:46:50Z" }
+generated: { by: human:salmonumbrella, at: "2026-12-21T19:05:01Z" }
 ---
 
 Use the **Recent Edits** page to browse the files your agents changed most

@@ -2,7 +2,7 @@
 type: Guide
 title: Usage Guide
 description: Complete guide to the AgentsView web interface
-generated: { by: codex/gpt-6.1-terra, at: "2026-12-18T17:16:35Z" }
+generated: { by: unknown/claude-opus-5-5, at: "2026-12-21T15:30:33Z" }
 ---
 
 AgentsView serves a web interface for browsing, searching, and analyzing your AI

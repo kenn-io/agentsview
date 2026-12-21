@@ -2,7 +2,7 @@
 type: Guide
 title: Hosted Raw Sync
 description: Upload original session files to an operator-managed server and resume interrupted transfers
-generated: { by: codex/gpt-6.3-astra, at: "2026-12-15T02:48:18Z" }
+generated: {by: human:rodboev, at: "2026-12-21T15:21:30Z"}
 ---
 
 Hosted raw sync uploads original agent session files from your machines to an
@@ -801,14 +801,18 @@ To read hosted status without starting the watcher, run:
 agentsview source raw server-status
 ```
 
-`server-status` uploads nothing and changes no custody or parse state. When a run
-gets a short-lived `status` token, the server updates the device's `last_seen_at`, so
-that field can't tell a preflight from a sync. A clean preflight doesn't mean a
-particular file uploaded or parsed.
+`server-status` uploads nothing and changes no custody or parse state. When a
+run gets a short-lived `status` token, the server updates the device's
+`last_seen_at`, so that field can't tell a preflight from a sync. A clean
+preflight doesn't mean a particular file uploaded or parsed.
 
-Check custody and parsing separately in the output. Custody is in `devices`, `source_heads`, and `uploads`. Parsing is in `parse_jobs` and each head's `last_parse_completed_at`.
+Check custody and parsing separately in the output. Custody is in `devices`,
+`source_heads`, and `uploads`. Parsing is in `parse_jobs` and each head's
+`last_parse_completed_at`.
 
-`server-status` doesn't check parse health or show its token. To check health, request your own token with the `status` scope and call the health route, as [HTTP control plane](#http-control-plane) describes. These commands need `jq`:
+`server-status` doesn't check parse health or show its token. To check health,
+request your own token with the `status` scope and call the health route, as
+[HTTP control plane](#http-control-plane) describes. These commands need `jq`:
 
 ```bash
 TOKEN=$(curl -fsS -X POST "$AGENTSVIEW_RAW_SYNC_URL/api/v1/raw-sync/tokens" \
@@ -1139,31 +1143,35 @@ Key files, the policy file, and the replay database must be private regular
 files:
 
 - Linux and macOS: key and policy files have mode `0600` or `0400`, with no
-  group or other access, and no folder on their path may be writable by others.
-  The replay database must be your own, with mode `0600`.
+  group or other access, and no folder on their path may be writable by
+  others. The replay database must be your own, with mode `0600`.
+
 - macOS: the files must have no access control list.
+
 - Linux: files with any access control list are refused, as are network and FUSE
   filesystems.
+
 - Windows: the file's permissions must not be inherited from its folder, and may
   grant access only to you, SYSTEM, and Administrators. The two commands above
   do this. For a policy or key file you wrote by hand, run both commands; the
   first removes access granted to other users:
 
-  ```bat
-  icacls policy.json /reset
-  icacls policy.json /inheritance:r /grant:r "%USERNAME%:F"
-  ```
+    ```bat
+    icacls policy.json /reset
+    icacls policy.json /inheritance:r /grant:r "%USERNAME%:F"
+    ```
 
 When upgrading an existing deployment, run `chmod go-w` on any folder that holds
-a key or policy file, and on any parent of it, that group or others can write to.
-Also check:
+a key or policy file, and on any parent of it, that group or others can write
+to. Also check:
 
 - Key and policy files must be owned by the service user or root, and the replay
   database by the service user. Folders and symlinks on the way to a key or
   policy file must be owned by one of the two.
 - On Linux, remove access control lists from these files with `setfacl -b FILE`.
-- On Windows, a key or policy file cannot be a symlink. Run the `icacls` commands
-  above on copied key files, `policy.json`, and a copied replay database.
+- On Windows, a key or policy file cannot be a symlink. Run the `icacls`
+  commands above on copied key files, `policy.json`, and a copied replay
+  database.
 
 Do not pass secret values as command arguments or place them in ordinary
 AgentsView configuration.

@@ -2,7 +2,7 @@
 type: Reference
 title: Conversation Export
 description: Incremental exports of stored user and assistant messages
-generated: { by: human:rodboev, at: "2026-12-17T20:58:08Z" }
+generated: {by: codex/gpt-6.3-astra, at: "2026-12-21T01:50:34Z"}
 ---
 
 Conversation exports let you keep a lightweight copy of stored user and
