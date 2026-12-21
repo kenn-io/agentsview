@@ -17,6 +17,7 @@ func TestFileHistoryCommand(t *testing.T) {
 		{"codex:read", "Read", "C:/w/cfg.toml", "2024-01-01T00:00:00Z", ""},
 		{"codex:edit", "Edit", "cfg.toml", "2024-01-02T00:00:00Z", `{"old_string":"AKIA7QHWN2DKR4FYPLJM","new_string":"new"}`},
 		{"codex:read-only", "Read", "C:/w/read-only", "2024-01-03T00:00:00Z", ""},
+		{"codex:unc", "Read", `\\server\share\cfg.toml`, "2024-01-03T00:00:00Z", ""},
 		{"codex:patch", "Edit", "C:/w/patch", "2024-01-03T00:00:00Z", "*** Begin Patch\n*** Update File: C:/w/other\n+private hunk\n*** Update File: C:/w/patch\n+requested hunk\n*** End Patch"},
 	} {
 		require.NoError(t, archive.UpsertSession(t.Context(), db.Session{ID: v.id, Project: "project", Machine: "m2", Agent: "codex", Cwd: "C:/w"}))
@@ -26,9 +27,14 @@ func TestFileHistoryCommand(t *testing.T) {
 		}
 		require.NoError(t, archive.InsertMessages(t.Context(), []db.Message{{SessionID: v.id, Ordinal: 1, Role: "assistant", Timestamp: v.ts, HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: v.id, ToolName: tool, Category: v.cat, FilePath: v.path, InputJSON: v.input}}}}))
 	}
-	out, err := executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--writes-only", "--json")
+	out, err := executeCommand(newRootCommand(), "file", "history", `\\server\share\cfg.toml`, "--json")
 	require.NoError(t, err)
 	result := decodeCLIJSON[fileHistoryOutput](t, out)
+	require.Len(t, result.Calls, 1)
+	assert.Equal(t, "codex:unc", result.Calls[0].SessionID)
+	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--writes-only", "--json")
+	require.NoError(t, err)
+	result = decodeCLIJSON[fileHistoryOutput](t, out)
 	assert.Equal(t, 1, result.Total)
 	require.Len(t, result.Calls, 1)
 	assert.NotContains(t, out, "AKIA7QHWN2DKR4FYPLJM")

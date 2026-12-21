@@ -36,7 +36,7 @@ type FileHistoryResult struct {
 
 // IsWindowsAbsolutePath reports whether s is an absolute Windows path.
 func IsWindowsAbsolutePath(s string) bool {
-	return len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
+	return strings.HasPrefix(s, `\\`) || len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
 }
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
