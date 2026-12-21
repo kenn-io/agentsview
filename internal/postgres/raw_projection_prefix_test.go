@@ -17,6 +17,10 @@ func TestRawTranscriptPrefixRequiresCompleteRowAgreement(t *testing.T) {
 		matches bool
 	}{
 		{"append", func(p *ingest.PreparedSession) { p.Session.MessageCount = 2; p.Session.EndedAt = new("later") }, true},
+		{"migrated Antigravity decoding metadata", func(p *ingest.PreparedSession) {
+			p.Session.SourceVersion = "agy-schema:deadbeefcafe"
+			p.Session.TranscriptFidelity = "full"
+		}, true},
 		{"changed message", func(p *ingest.PreparedSession) { p.Messages[0].Content = "different" }, false},
 		{"changed usage", func(p *ingest.PreparedSession) { p.Messages[0].OutputTokens = 3; p.Messages[0].HasOutputTokens = true }, false},
 		{"changed title", func(p *ingest.PreparedSession) { p.Session.SessionName = new("renamed") }, false},
