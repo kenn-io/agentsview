@@ -49,6 +49,8 @@ func SeedLiteralSearch(t *testing.T, d *db.DB) {
 		`{"name": "foo", "n":42}`,
 		wrap("output", `{"name": "foo"}`),
 		`{"output":"echo \"truncated\"",`,
+		`{"effort": "xhigh", "n": 42}`,
+		wrap("output", `{"effort": "xhigh", "n": 42}`),
 	} {
 		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 30 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ResultContent: result, ResultContentLength: len(result)}}})
 	}
@@ -96,7 +98,8 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 	}{
 		{literalPattern, []int{1, 2, 3, 9, 10, 20}},
 		{`"name": "foo"`, []int{21, 30, 31}},
-		{`42`, []int{30}},
+		{`42`, []int{30, 33, 34}},
+		{`"effort": "xhigh"`, []int{33, 34}},
 		{`echo "truncated"`, []int{32}},
 	} {
 		for _, session := range []string{"literal-search", ""} {
