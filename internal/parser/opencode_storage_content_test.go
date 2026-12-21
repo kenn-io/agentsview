@@ -15,25 +15,23 @@ func TestContentOpenCodeStorageStateFileChanges(t *testing.T) {
 			path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_state", "state-app", "State Session")
 			message := filepath.Join(root, "storage", "message", "ses_state", "msg_1.json")
 			part := filepath.Join(root, "storage", "part", "msg_1", "prt_1.json")
-			if change == "session filename" {
-				renamed := filepath.Join(filepath.Dir(path), "different.json")
-				require.NoError(t, os.Rename(path, renamed))
-				path = renamed
-			}
-			if change == "message filename" {
-				require.NoError(t, os.Rename(message, filepath.Join(filepath.Dir(message), "different.json")))
-			}
 			before, ok := ContentOpenCodeStorageSessionState(path)
 			require.True(t, ok)
 			snapshot, err := loadOpenCodeStorageSnapshot(t.Context(), path, false, true)
 			require.NoError(t, err)
 			require.Equal(t, snapshot.contentDigest, before)
 			switch change {
-			case "byte flip", "session filename", "message filename":
+			case "byte flip":
 				raw, err := os.ReadFile(part)
 				require.NoError(t, err)
 				raw[len(raw)-2] ^= 1
 				require.NoError(t, os.WriteFile(part, raw, 0o600))
+			case "session filename":
+				renamed := filepath.Join(filepath.Dir(path), "different.json")
+				require.NoError(t, os.Rename(path, renamed))
+				path = renamed
+			case "message filename":
+				require.NoError(t, os.Rename(message, filepath.Join(filepath.Dir(message), "different.json")))
 			case "rename part":
 				require.NoError(t, os.Rename(part, filepath.Join(filepath.Dir(part), "renamed.json")))
 			case "remove part":
