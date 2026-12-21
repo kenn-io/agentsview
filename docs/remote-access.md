@@ -345,6 +345,9 @@ or the agent's environment variable, which takes precedence. The remote's
 `config.toml` is in its data directory, `~/.agentsview/` by default or the
 directory set by `AGENTSVIEW_DATA_DIR` on the remote. The collector's `debug.log`
 lists the roots each host advertised before download.
+`agents.<id>.dirs` and agent environment variables on the collector don't apply
+to SSH hosts; only the remote's settings count. Write remote dirs as absolute
+paths or `~/...`.
 
 ### Where the binary comes from
 

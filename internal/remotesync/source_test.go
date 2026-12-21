@@ -18,7 +18,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -52,13 +51,6 @@ func TestRemoteSyncLogsAdvertisedRoots(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
-	profiles := filepath.Join(t.TempDir(), ".hermes", "profiles")
-	databaseRoot := filepath.Join(profiles, "profile", "state.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(databaseRoot), 0o755))
-	require.NoError(t, os.WriteFile(databaseRoot, []byte("sqlite"), 0o644))
-	hermes := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentHermes: {profiles}}})
-	require.Contains(t, hermes.Dirs[parser.AgentHermes], databaseRoot)
-
 	for _, tc := range []struct {
 		name    string
 		targets TargetSet
@@ -66,7 +58,6 @@ func TestRemoteSyncLogsAdvertisedRoots(t *testing.T) {
 	}{
 		{"multiple", TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentCodex: {"/remote/one", "/remote/two words"}, parser.AgentClaude: {"/remote/claude"}}, Files: map[parser.AgentType][]string{parser.AgentClaude: {}}}, []string{`agent=claude advertised roots=["/remote/claude"]`, `agent=codex advertised roots=["/remote/one" "/remote/two words"]`}},
 		{"empty", TargetSet{Dirs: map[parser.AgentType][]string{}}, []string{"no agent roots advertised"}},
-		{"hermes", hermes, []string{fmt.Sprintf("agent=hermes advertised roots=[%q]", databaseRoot)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs.Reset()
