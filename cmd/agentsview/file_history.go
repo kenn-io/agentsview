@@ -44,7 +44,7 @@ func newFileCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if !db.IsWindowsAbsolutePath(raw) {
+		if !db.IsWindowsAbsolutePath(raw) && !strings.HasPrefix(raw, "/") {
 			raw, err = filepath.Abs(raw)
 			if err != nil {
 				return err

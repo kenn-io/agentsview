@@ -27,7 +27,7 @@ func TestFileHistoryCommand(t *testing.T) {
 		}
 		require.NoError(t, archive.InsertMessages(t.Context(), []db.Message{{SessionID: v.id, Ordinal: 1, Role: "assistant", Timestamp: v.ts, HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: v.id, ToolName: tool, Category: v.cat, FilePath: v.path, InputJSON: v.input}}}}))
 	}
-	out, err := executeCommand(newRootCommand(), "file", "history", `\\server\share\cfg.toml`, "--json")
+	out, err := executeCommand(newRootCommand(), "file", "history", `//Server/Share/CFG.toml`, "--json")
 	require.NoError(t, err)
 	result := decodeCLIJSON[fileHistoryOutput](t, out)
 	require.Len(t, result.Calls, 1)

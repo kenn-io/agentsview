@@ -37,7 +37,7 @@ type FileHistoryResult struct {
 
 // IsWindowsAbsolutePath reports whether s is an absolute Windows path.
 func IsWindowsAbsolutePath(s string) bool {
-	return strings.HasPrefix(s, `\\`) || len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
+	return (strings.HasPrefix(s, `\\`) || strings.HasPrefix(s, "//")) || len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
 }
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
@@ -51,6 +51,9 @@ func ResolveRecordedPath(recorded, cwd string) string {
 		}
 		if len(recorded) >= 3 && recorded[1] == ':' && recorded[2] == '/' {
 			return strings.ToLower(recorded[:2] + path.Clean("/"+recorded[3:]))
+		}
+		if strings.HasPrefix(recorded, "//") {
+			return "//" + strings.ToLower(strings.TrimPrefix(path.Clean(recorded), "/"))
 		}
 		return strings.ToLower(path.Clean(recorded))
 	}
@@ -94,14 +97,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		}
 		resolved := ResolveRecordedPath(c.FilePath, cwd)
 		if resolved != target {
-			recordedRoot := c.FilePath
-			if !strings.HasPrefix(recordedRoot, "/") && !IsWindowsAbsolutePath(recordedRoot) {
-				recordedRoot = cwd
-			}
-			mixedSlashes := strings.HasPrefix(p.Path, `\\`) && strings.HasPrefix(recordedRoot, "//") || strings.HasPrefix(p.Path, "//") && strings.HasPrefix(recordedRoot, `\\`)
-			if !mixedSlashes || !strings.EqualFold(resolved, target) {
-				continue
-			}
+			continue
 		}
 		c.ToolUseID = toolID.String
 		c.CallIndex = int(index.Int64)
@@ -125,7 +121,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return result, err
 			}
-			if err == nil && source == "custom_tool_call_output" && status == "completed" && friction.CodexPatchFailed(content) {
+			if err == nil && source == "custom_tool_call_output" && (status == "errored" || status == "cancelled" || status == "denied" || status == "completed" && friction.CodexPatchFailed(content)) {
 				c.Outcome = "errored"
 			}
 		}
@@ -152,14 +148,15 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		result.HasMore = end < len(filtered)
 		result.Calls = filtered[p.Offset:end]
 	}
-	if len(result.Calls) > 0 {
-		args := make([]any, len(result.Calls))
+	for start := 0; start < len(result.Calls); start += 900 {
+		end := min(start+900, len(result.Calls))
+		args := make([]any, end-start)
 		marks := make([]string, len(args))
 		positions := make(map[int64]int, len(args))
-		for i, c := range result.Calls {
+		for i, c := range result.Calls[start:end] {
 			args[i] = c.id
 			marks[i] = "?"
-			positions[c.id] = i
+			positions[c.id] = start + i
 		}
 		rows, err = tx.QueryContext(ctx, `SELECT id, input_json FROM tool_calls WHERE id IN (`+strings.Join(marks, ",")+")", args...)
 		if err != nil {

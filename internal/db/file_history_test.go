@@ -19,7 +19,7 @@ func TestResolveRecordedPath(t *testing.T) {
 		{`C:\w\CFG.toml`, "", "c:/w/cfg.toml"},
 		{`C:\w\..\..\cfg`, "", "c:/cfg"},
 		{"cfg.toml", "", "cfg.toml"},
-		{"//Tmp/Foo.txt", "/work", "/Tmp/Foo.txt"},
+		{"//Tmp/Foo.txt", "/work", "//tmp/foo.txt"},
 	} {
 		assert.Equal(t, tc.w, ResolveRecordedPath(tc.p, tc.c), "%s", tc.p)
 	}
@@ -78,13 +78,14 @@ func TestFileHistoryNetworkPaths(t *testing.T) {
 	seedEdit(t, d, "project", "forward", 1, 0, "File.txt", "2024-01-01T10:00:00Z")
 	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET cwd='//Server/Share' WHERE id='forward'`)
 	require.NoError(t, err)
+	seedEdit(t, d, "project", "local", 1, 0, "/server/share/file.txt", "2024-01-01T10:00:02Z")
 	seedEdit(t, d, "project", "backward", 1, 0, `\\Server\Share\File.txt`, "2024-01-01T10:00:01Z")
 	for _, tc := range []struct {
 		path string
 		want []string
 	}{
 		{`\\server\share\file.txt`, []string{"backward", "forward"}},
-		{"//server/share/file.txt", []string{"backward"}},
+		{"//server/share/file.txt", []string{"backward", "forward"}},
 		{"//Server/Share/File.txt", []string{"backward", "forward"}},
 	} {
 		result, err := d.FileHistory(t.Context(), FileHistoryParams{Path: tc.path, Limit: 10})
@@ -111,16 +112,33 @@ Wall time: 0.1 seconds
 Output:
 patch failed', 0)`)
 	require.NoError(t, err)
-	for _, file := range []string{"/w/cfg.toml", "/w/other.toml"} {
-		p := FileHistoryParams{Path: file, Limit: 10}
-		result, err := d.FileHistory(t.Context(), p)
+	for _, status := range []string{"completed", "errored", "cancelled", "denied"} {
+		_, err = d.getWriter().Exec(t.Context(), `UPDATE tool_result_events SET status=? WHERE session_id='patch'`, status)
 		require.NoError(t, err)
-		require.Len(t, result.Calls, 1)
-		assert.Equal(t, "errored", result.Calls[0].Outcome)
-		assert.Zero(t, result.EditCount)
-		p.WritesOnly = true
-		result, err = d.FileHistory(t.Context(), p)
-		require.NoError(t, err)
-		assert.Empty(t, result.Calls)
+		for _, file := range []string{"/w/cfg.toml", "/w/other.toml"} {
+			p := FileHistoryParams{Path: file, Limit: 10}
+			result, err := d.FileHistory(t.Context(), p)
+			require.NoError(t, err)
+			require.Len(t, result.Calls, 1)
+			assert.Equal(t, "errored", result.Calls[0].Outcome)
+			assert.Zero(t, result.EditCount)
+			p.WritesOnly = true
+			result, err = d.FileHistory(t.Context(), p)
+			require.NoError(t, err)
+			assert.Empty(t, result.Calls)
+		}
 	}
+
+}
+
+func TestFileHistoryLargePage(t *testing.T) {
+	d := testDB(t)
+	seedEdit(t, d, "project", "many", 1, 0, "/w/file.txt", "2024-01-01T10:00:00Z")
+	_, err := d.getWriter().Exec(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) INSERT INTO tool_calls(message_id, session_id, tool_name, category, file_path, call_index, input_json) SELECT message_id, session_id, tool_name, category, file_path, x, 'payload' FROM tool_calls, n WHERE session_id='many'`)
+	require.NoError(t, err)
+	result, err := d.FileHistory(t.Context(), FileHistoryParams{Path: "/w/file.txt", Limit: 1001})
+	require.NoError(t, err)
+	require.Len(t, result.Calls, 1001)
+	assert.Equal(t, "payload", result.Calls[0].InputJSON)
+	assert.False(t, result.HasMore)
 }
