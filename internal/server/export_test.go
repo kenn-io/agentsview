@@ -1628,3 +1628,28 @@ func TestGenerateExportMarkdown_HarnessLookalikesStayVisible(t *testing.T) {
 		assert.Contains(t, out, "prompt")
 	}
 }
+
+func TestGenerateExportMarkdown_PeerMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		msg   db.Message
+		shown bool
+	}{
+		{"Antigravity system step", db.Message{Role: "user", IsSystem: true, Content: "[Message] sender=agent-a content=visible peer"}, true},
+		{"leading whitespace and BOM", db.Message{Role: "user", IsSystem: true, Content: " \uFEFF\n[Message] sender=agent-a content=visible peer"}, true},
+		{"system source subtype", db.Message{Role: "user", IsSystem: true, SourceType: "SYSTEM_MESSAGE", SourceSubtype: "internal", Content: "[Message] sender=agent-a content=visible peer"}, true},
+		{"explicit subtype wins", db.Message{Role: "user", IsSystem: true, SourceType: "other", SourceSubtype: "internal", Content: "[Message] sender=agent-a content=visible peer"}, false},
+		{"missing sender", db.Message{Role: "user", IsSystem: true, Content: "[Message] content=visible peer"}, false},
+		{"missing content", db.Message{Role: "user", IsSystem: true, Content: "[Message] sender=agent-a visible peer"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := &db.Session{ID: "demo", Project: "demo"}
+			for _, opts := range []exportMarkdownOptions{{Visible: true}, {Hide: map[string]bool{"tool": true}}, {Hide: map[string]bool{"user": true}}} {
+				out := generateExportMarkdown(session, []db.Message{tc.msg}, opts)
+				assert.Equal(t, tc.shown, strings.Contains(out, "visible peer"))
+			}
+			hidden := generateExportMarkdown(session, []db.Message{tc.msg}, exportMarkdownOptions{Hide: map[string]bool{"system": true}})
+			assert.NotContains(t, hidden, "visible peer")
+		})
+	}
+}

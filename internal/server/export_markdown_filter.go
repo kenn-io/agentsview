@@ -31,11 +31,26 @@ func markdownHiddenRow(msg db.Message) bool {
 	if msg.IsCompactBoundary {
 		return false
 	}
-	switch msg.SourceSubtype {
+	switch markdownDelegationSubtype(msg) {
 	case "skill_invocation", "continuation", "resume", "interrupted", "task_notification", "stop_hook", "peer_message", "hook_success", "hook_additional_context", "hook_cancelled", "stop_hook_summary":
 		return false
 	}
 	return msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role)
+}
+
+// Mirror delegationSubtype in frontend/src/lib/utils/messages.ts.
+func markdownDelegationSubtype(msg db.Message) string {
+	if msg.SourceSubtype != "" && msg.SourceType != "SYSTEM_MESSAGE" {
+		return msg.SourceSubtype
+	}
+	if !msg.IsSystem {
+		return msg.SourceSubtype
+	}
+	content := msg.Content[markdownLeadingSpace(msg.Content, 0):]
+	if strings.HasPrefix(content, "[Message] ") && strings.Contains(content, " sender=") && strings.Contains(content, " content=") {
+		return "peer_message"
+	}
+	return msg.SourceSubtype
 }
 
 // Split user harness envelopes before parsing the gaps, matching segmentsAroundFolds.
