@@ -40,7 +40,10 @@ function pathMetaValue(value: unknown): Pick<MetaTag, "value" | "displayValue"> 
 }
 
 export function truncate(s: string, max: number): string {
-  return s.length > max ? s.slice(0, max) + "\u2026" : s;
+  if (s.length <= max) return s;
+  // A code point above U+FFFF starting at max - 1 spans the cut, so drop it whole.
+  const end = (s.codePointAt(max - 1) ?? 0) > 0xffff ? max - 1 : max;
+  return s.slice(0, end) + "\u2026";
 }
 
 type Params = Record<string, unknown>;
