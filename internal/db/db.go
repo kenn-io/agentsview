@@ -822,9 +822,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (237: record direct skill uses and Copilot tool skill names in place.)
 // (238: scope Pi message IDs by entry timestamp and reparse Pi in place.
 // V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
+// (239: recover late WorkBuddy tool results.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 238
+	dataVersion                         = 239
 )
 
 const archiveOnlyVersionBase = 1 << 20

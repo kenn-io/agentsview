@@ -1,12 +1,14 @@
 package sync
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -60,4 +62,54 @@ func TestWorkBuddyLateToolResultReplacesStoredCall(t *testing.T) {
 	require.Len(t, repeated, 2)
 	require.Len(t, repeated[1].ToolCalls, 1)
 	require.Equal(t, "late result", repeated[1].ToolCalls[0].ResultContent)
+}
+
+func TestWorkBuddyLateResultVersionUpgrade(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	project := filepath.Join(root, "demo")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	ids := []string{"11111111-2222-4333-8444-555555555555", "11111111-2222-4333-8444-666666666666"}
+	for _, id := range ids {
+		content := "{\"sessionId\":\"" + id + "\",\"id\":\"1\",\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"read\"}],\"timestamp\":1796083200000}\n" +
+			"{\"sessionId\":\"" + id + "\",\"id\":\"2\",\"type\":\"function_call\",\"callId\":\"call-1\",\"name\":\"Read\",\"arguments\":\"{}\",\"timestamp\":1796083200001}\n" +
+			"{\"sessionId\":\"" + id + "\",\"id\":\"3\",\"type\":\"function_call_result\",\"callId\":\"call-1\",\"name\":\"Read\",\"status\":\"completed\",\"output\":{\"type\":\"text\",\"text\":\"late result\"},\"timestamp\":1796083200002}\n"
+		require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), []byte(content), 0o600))
+	}
+	archive := filepath.Join(t.TempDir(), "archive.db")
+	database, err := db.OpenIsolated(ctx, archive)
+	require.NoError(t, err)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentWorkBuddy: {root}}, Machine: "local", DisableSignalRecomputation: true}
+	engine := NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	// Recreate the old parser's dropped results while retaining file fingerprints.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM tool_result_events; UPDATE tool_calls SET result_content = '', result_content_length = 0; UPDATE sessions SET data_version = 237; PRAGMA user_version = 237")
+		return err
+	}))
+	require.NoError(t, database.Close())
+	require.NoError(t, os.Remove(filepath.Join(project, ids[1]+".jsonl")))
+	reopened, err := db.OpenIsolated(ctx, archive)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	upgraded := NewEngine(ctx, reopened, cfg)
+	t.Cleanup(upgraded.Close)
+	stats := upgraded.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	for i, id := range ids {
+		sid := "workbuddy:" + id
+		messages, err := reopened.GetAllMessages(ctx, sid)
+		require.NoError(t, err)
+		require.Len(t, messages, 2)
+		require.Len(t, messages[1].ToolCalls, 1)
+		if i == 0 {
+			require.Equal(t, "late result", messages[1].ToolCalls[0].ResultContent)
+			require.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, sid))
+		} else {
+			require.Empty(t, messages[1].ToolCalls[0].ResultContent)
+			require.Equal(t, 237, reopened.GetSessionDataVersion(ctx, sid))
+		}
+	}
 }
