@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/config"
 )
 
 func TestCheckTransportSecurity(t *testing.T) {
@@ -113,20 +115,21 @@ func TestRedactDSNAndFingerprint(t *testing.T) {
 func TestConnectOptionsPoolAndThreads(t *testing.T) {
 	tests := []struct {
 		name        string
-		dsn         string
+		target      Target
 		poolSize    int
 		wantConns   int
 		wantThreads any
 	}{
-		{name: "defaults", dsn: "clickhouse://h:9000/db", wantConns: 12, wantThreads: 8},
-		{name: "url pool size", dsn: "clickhouse://h:9000/db?max_open_conns=20", wantConns: 20, wantThreads: 8},
-		{name: "url threads", dsn: "clickhouse://h:9000/db?max_threads=4", wantConns: 12, wantThreads: 4},
-		{name: "url server default threads", dsn: "clickhouse://h:9000/db?max_threads=0", wantConns: 12, wantThreads: 0},
-		{name: "fixed pool ignores url size", dsn: "clickhouse://h:9000/db?max_open_conns=20", poolSize: 4, wantConns: 4, wantThreads: 8},
+		{name: "defaults", target: Target{URL: "clickhouse://h:9000/db"}, wantConns: 12, wantThreads: 8},
+		{name: "url pool size", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20"}, wantConns: 20, wantThreads: 8},
+		{name: "url threads", target: Target{URL: "clickhouse://h:9000/db?max_threads=4"}, wantConns: 12, wantThreads: 4},
+		{name: "url server default threads", target: Target{URL: "clickhouse://h:9000/db?max_threads=0"}, wantConns: 12, wantThreads: 0},
+		{name: "target overrides url pool and threads", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20&max_threads=4", ClickHouseTuning: config.ClickHouseTuning{MaxOpenConns: new(32), MaxThreads: new(0)}}, wantConns: 32, wantThreads: 0},
+		{name: "fixed pool ignores target and url size", target: Target{URL: "clickhouse://h:9000/db?max_open_conns=20", ClickHouseTuning: config.ClickHouseTuning{MaxOpenConns: new(32)}}, poolSize: 4, wantConns: 4, wantThreads: 8},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			opt, err := connectOptions(tt.dsn, "mirror", tt.poolSize)
+			opt, err := connectOptions(tt.target, "mirror", tt.poolSize)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantConns, opt.MaxOpenConns)
 			assert.Equal(t, tt.wantConns, opt.MaxIdleConns)
@@ -134,5 +137,18 @@ func TestConnectOptionsPoolAndThreads(t *testing.T) {
 			assert.Equal(t, 1, opt.Settings["final"])
 			assert.Equal(t, "mirror", opt.Auth.Database)
 		})
+	}
+}
+
+func TestTargetValidateTuningRejectsOutOfRangeValues(t *testing.T) {
+	for _, tc := range []struct {
+		tuning  config.ClickHouseTuning
+		wantErr string
+	}{
+		{config.ClickHouseTuning{MaxOpenConns: new(0)}, "clickhouse max_open_conns must be at least 1, got 0; remove the key to use the default"},
+		{config.ClickHouseTuning{MaxThreads: new(-2)}, "clickhouse max_threads must be at least 0, got -2; remove the key to use the default"},
+	} {
+		_, err := Open(t.Context(), Target{URL: "clickhouse://127.0.0.1:9000/agentsview", ClickHouseTuning: tc.tuning})
+		require.EqualError(t, err, tc.wantErr)
 	}
 }

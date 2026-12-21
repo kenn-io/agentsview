@@ -27,6 +27,9 @@ type ReplicaTarget struct {
 	// the backend default. Only ClickHouse reads it; PostgreSQL rejects a
 	// nonzero value.
 	PushBatchSize int
+	// ClickHouseTuning holds optional ClickHouse connection and serve tuning
+	// settings. Only ClickHouse reads it; PostgreSQL rejects a non-zero value.
+	ClickHouseTuning config.ClickHouseTuning
 }
 
 // ReplicaTargetRef names one configured replica target before its settings

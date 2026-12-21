@@ -353,10 +353,7 @@ func TestDashboardPartsReleasesScanPermitBeforeFill(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	dashboardPartsReadObserver = func([]string) {
 		entered <- struct{}{}
-		select {
-		case <-unblock:
-		case <-ctx.Done():
-		}
+		<-unblock
 	}
 	t.Cleanup(func() { dashboardPartsReadObserver = nil })
 	results := make(chan error, 2)
@@ -369,23 +366,37 @@ func TestDashboardPartsReleasesScanPermitBeforeFill(t *testing.T) {
 	guard, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
 	count := 0
-	for count < 2 {
+	waiting := true
+	for count < 2 && waiting {
 		select {
 		case <-entered:
 			count++
 		case <-guard.Done():
-			cancel()
-			close(unblock)
-			for range 2 {
-				require.ErrorIs(t, <-results, context.Canceled)
-			}
-			require.Fail(t, "fills could not both start")
+			waiting = false
 		}
 	}
+	// Keep the fills blocked until both callers observe cancellation; otherwise
+	// a completed fill can win the race against the canceled context.
 	cancel()
-	close(unblock)
-	for range 2 {
-		require.ErrorIs(t, <-results, context.Canceled)
+	resultTimer := time.NewTimer(5 * time.Second)
+	defer resultTimer.Stop()
+	var errs []error
+	timedOut := false
+	for len(errs) < 2 {
+		select {
+		case err := <-results:
+			errs = append(errs, err)
+		case <-resultTimer.C:
+			if timedOut {
+				require.FailNow(t, "requests did not finish after releasing the fills")
+			}
+			timedOut = true
+			close(unblock)
+			resultTimer.Reset(5 * time.Second)
+		}
+	}
+	if !timedOut {
+		close(unblock)
 	}
 	permitCtx, stopPermits := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stopPermits()
@@ -393,6 +404,11 @@ func TestDashboardPartsReleasesScanPermitBeforeFill(t *testing.T) {
 		release, err := d.acquireBulkRead(permitCtx)
 		require.NoError(t, err)
 		t.Cleanup(release)
+	}
+	require.False(t, timedOut, "canceled requests did not finish while fills were blocked")
+	require.Equal(t, 2, count, "fills could not both start")
+	for _, err := range errs {
+		require.ErrorIs(t, err, context.Canceled)
 	}
 }
 

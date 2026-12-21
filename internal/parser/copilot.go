@@ -40,9 +40,10 @@ var copilotUsageBasedPricingStartedAt = time.Date(
 
 type copilotRequest struct {
 	ParsedUsageEvent
-	agentID      string
-	nanoAIU      int64
-	unattributed bool
+	messagesBefore int
+	agentID        string
+	nanoAIU        int64
+	unattributed   bool
 }
 
 type copilotSessionBuilder struct {
@@ -128,7 +129,8 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 			event.OccurredAt = timeString(ts, b.startedAt)
 			b.usageRecords = append(b.usageRecords, copilotRequest{
 				ParsedUsageEvent: event, agentID: agentID,
-				nanoAIU: data.Get("usage.copilotUsage.totalNanoAiu").Int(),
+				messagesBefore: len(b.messages),
+				nanoAIU:        data.Get("usage.copilotUsage.totalNanoAiu").Int(),
 			})
 			b.receiptAfterReportedCost = true
 		}
@@ -813,6 +815,9 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 		owner.nanoAIU += request.nanoAIU
 		b.markUsageCoveredAt(parseTimestamp(request.OccurredAt))
 	}
+	if len(b.children) == 0 && requests[0].Source == "usage-record" {
+		b.coverReplyAfterReceipt(requests)
+	}
 	for _, event := range b.uncoveredShutdownUsage {
 		b.markUsageCoveredAt(parseTimestamp(event.OccurredAt))
 		b.usageEvents = append(b.usageEvents, event)
@@ -859,6 +864,22 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 	b.shutdownCoveredMessages = 0
 	if len(b.children) == 0 {
 		b.retainStoreOutputRemainder(&b.usageCoveredAt, false)
+	}
+}
+
+func (b *copilotSessionBuilder) coverReplyAfterReceipt(requests []copilotRequest) {
+	if b.usageCoveredAt.IsZero() {
+		return
+	}
+	for _, request := range slices.Backward(requests) {
+		if !parseTimestamp(request.OccurredAt).Equal(b.usageCoveredAt) {
+			continue
+		}
+		replies := b.messages[min(request.messagesBefore, len(b.messages)):]
+		if i := slices.IndexFunc(replies, func(m ParsedMessage) bool { return m.Role == RoleUser || m.HasOutputTokens }); i >= 0 && replies[i].Role == RoleAssistant {
+			b.markUsageCoveredAt(replies[i].Timestamp)
+		}
+		return
 	}
 }
 

@@ -70,7 +70,16 @@ func (p *piProvider) DiscoverScopesEach(ctx context.Context, scopes []Reconcilia
 }
 
 func (p *piProvider) WatchPlan(ctx context.Context) (WatchPlan, error) {
-	return p.sources.WatchPlan(ctx)
+	plan, err := p.sources.WatchPlan(ctx)
+	if err != nil {
+		return WatchPlan{}, err
+	}
+	if p.Def.Type == AgentPi {
+		for i := range plan.Roots {
+			plan.Roots[i].FollowSymlinkFiles = p.sources.options.FollowSymlinkFiles
+		}
+	}
+	return plan, nil
 }
 
 func (p *piProvider) ChangedPathRelevance(

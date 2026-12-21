@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-20
+last_edited: 2026-12-21
 ---
 
 # Session Format Source Inventory
@@ -2230,6 +2230,7 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Usage and cost:** Per-call store rows take precedence over
   `session.usage_record` receipts and replace all shutdown token rollups.
+  A receipt precedes its reply, which is included in its recorded output.
   Shutdown token rows before the first usable receipt are summed, just as in
   sessions without receipts. Shutdowns written after that receipt are
   cumulative snapshots of what receipts already record, so their token rows
@@ -4105,7 +4106,7 @@ schemas keep their existing ordering behavior.
   [agent loop](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/agent/src/agent-loop.ts#L774-L787)
   writes `isError` on each `toolResult`. The
   [session manager](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/coding-agent/src/core/session-manager.ts#L1053-L1061)
-  stores it under `message`. Data version 236 reparses the Pi family so
+  stores it under `message`. Data version 237 reparses the Pi family so
   explicit success or failure takes precedence over text in tool output.
   Results without a flag keep content-based detection.
 

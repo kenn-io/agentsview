@@ -310,12 +310,12 @@ func drainArtifactSyncImportsWithRounds(
 ) (bool, error) {
 	for range rounds {
 		imported, err := coordinator.Finalize(ctx)
-		if err != nil {
-			return false, err
-		}
 		result.ImportedSessions += imported.Sessions
 		result.ImportedMessages += imported.Messages
 		result.Quarantined += imported.Quarantined
+		if err != nil {
+			return false, err
+		}
 		if !imported.More {
 			return false, nil
 		}

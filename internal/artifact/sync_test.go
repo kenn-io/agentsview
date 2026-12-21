@@ -601,3 +601,28 @@ func TestArtifactSyncPreservesPromptDialogue(t *testing.T) {
 	assert.Equal(t, new(""), got[1].DialogueText)
 	assert.Equal(t, new("https://github.com/o/r/pull/3"), got[2].DialogueText)
 }
+
+func TestDrainArtifactSyncImportsReportsWritesBeforeCancellation(t *testing.T) {
+	source := testExportDB(t)
+	seedSession(t, source, "one", "project")
+	store := newTestArtifactStore(t)
+	_, err := ExportToStore(t.Context(), source, store, ExportOptions{Origin: contractOrigin, Full: true})
+	require.NoError(t, err)
+	destination := testDB(t)
+	coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
+	recordAllImportEntries(t, coordinator, store, contractOrigin)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	coordinator.hooks = &importCoordinatorHooks{afterSessionWrite: func() error {
+		cancel()
+		return ctx.Err()
+	}}
+	var result SyncResult
+	_, err = drainArtifactSyncImportsWithRounds(ctx, coordinator, &result, 1)
+	require.ErrorIs(t, err, context.Canceled)
+	session, err := destination.GetSessionFull(t.Context(), contractOrigin+"~one")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 1, result.ImportedSessions)
+	assert.Equal(t, 2, result.ImportedMessages)
+}

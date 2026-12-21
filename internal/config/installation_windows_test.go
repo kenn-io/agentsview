@@ -59,7 +59,7 @@ func TestInstallationIdentityLongPath(t *testing.T) {
 	}
 }
 
-func TestInstallationIDWindowsPath(t *testing.T) {
+func TestSharedFileWindowsPath(t *testing.T) {
 	tail := strings.Repeat(`directory\`, 30) + installationIDFilename
 	for _, tc := range []struct {
 		name string
@@ -75,16 +75,16 @@ func TestInstallationIDWindowsPath(t *testing.T) {
 		{"native", `\??\C:\data\` + tail, `\??\C:\data\` + tail},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := installationIDWindowsPath(tc.path)
+			got, err := sharedFileWindowsPath(tc.path)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
 	}
 }
 
-func TestReadInstallationIDInvalidPath(t *testing.T) {
+func TestReadSharedFileInvalidPath(t *testing.T) {
 	for _, path := range []string{"bad\x00path", "\\\\?\\C:\\bad\x00path"} {
-		_, err := readInstallationIDFile(path)
+		_, err := readSharedFile(path)
 		var pathErr *os.PathError
 		require.ErrorAs(t, err, &pathErr)
 		require.Equal(t, "open", pathErr.Op)

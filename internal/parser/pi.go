@@ -763,11 +763,12 @@ func parsePiToolResultMessage(
 
 	// Only an explicit outcome overrides content-based failure detection.
 	var source, status string
-	switch gjson.Get(line, "message.isError").Type {
-	case gjson.True:
-		source, status = "tool_result", "errored"
-	case gjson.False:
-		source, status = "tool_result", "completed"
+	if isError := gjson.Get(line, "message.isError"); isError.IsBool() {
+		source = "tool_result"
+		status = "completed"
+		if isError.Bool() {
+			status = "errored"
+		}
 	}
 
 	ts := piTimestamp(line)

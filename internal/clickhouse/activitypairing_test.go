@@ -58,11 +58,10 @@ func TestActivityPairingMessagesFlagHarnessDeliveries(t *testing.T) {
 		('flag-order',2,'2026-01-10 12:02:00','user','','tool_result',1),
 		('flag-order',3,'2026-01-10 12:03:00','assistant','m','',1)`)
 	require.NoError(t, err)
-	got, err := store.readActivityMessages(ctx, []string{"flag-order"})
+	got, err := store.readActivitySessionInputs(ctx, []string{"flag-order"})
 	require.NoError(t, err)
-	require.Len(t, got, 1)
 	var counted []bool
-	for _, m := range got[0].messages {
+	for _, m := range got["flag-order"].messages {
 		counted = append(counted, m.counted)
 	}
 	require.Equal(t, []bool{true, false, false, true}, counted)

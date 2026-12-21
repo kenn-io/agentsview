@@ -132,7 +132,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	233: {parser.AgentAntigravityCLI, parser.AgentClaude, parser.AgentCodex},                                                                                                       // Capture T3 Code prompt screenshots.
 	234: {},                                                                                                                                                                        // Older builds cannot maintain prompt-image text.
 	235: {parser.AgentAntigravity, parser.AgentAntigravityCLI},                                                                                                                     // Adopt versioned response_model for versionless display names.
-	236: {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent},                                                   // Retain explicit tool result outcomes.
+	236: {parser.AgentCopilot},                                                                                                                                                     // Cover replies that follow their usage receipts.
+	237: {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent},                                                   // Retain explicit tool result outcomes.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
