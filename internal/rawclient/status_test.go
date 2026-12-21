@@ -121,7 +121,7 @@ func TestStatusClientResponses(t *testing.T) {
 				`"last_accepted_at":null,"parse_pending":false,"parse_leased":false,` +
 				`"parse_failed":false,"unknown_member":true}],` +
 				`"parse_jobs":{"ready":0,"leased":0,"retrying":0,"complete":0,"failed":0,"superseded":0},` +
-				`"active_device_count":0,"devices":[],` +
+				`"active_device_count":0,"devices":[],"derivation_enabled":false,` +
 				`"uploads":{"open_count":0,"pending_bytes":0,"oldest_open_session":null}}`,
 		},
 		{name: "201", statusCode: http.StatusCreated, body: `{}`},
@@ -140,7 +140,8 @@ func TestStatusClientResponses(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, status.SourceHeads, 1)
 				assert.Nil(t, status.SourceHeads[0].LastParseCompletedAt)
-				assert.Nil(t, status.DerivationEnabled)
+				require.NotNil(t, status.DerivationEnabled)
+				assert.False(t, *status.DerivationEnabled)
 				return
 			}
 			assert.Equal(t, rawsync.Status{}, status)
