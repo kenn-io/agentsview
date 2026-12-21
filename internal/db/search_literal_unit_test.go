@@ -395,3 +395,35 @@ func TestLiteralSnippetKeepsAssetsAndUnrelatedText(t *testing.T) {
 		assert.NotContains(t, snippet, "vZ7fK2mQ9xR4pL8sN6cY3wA5")
 	}
 }
+
+func TestLiteralInsertionsBoundedByWindow(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	pad := strings.Repeat("k:v=", 50_000)
+	for name, value := range map[string]string{
+		"separators after":   "visible result " + pad,
+		"separators around":  pad + "visible result " + pad,
+		"assignment, before": "cfg=" + pad + "visible result",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"command": value})
+			require.NoError(t, err)
+			text, start, end, context, ok := LiteralSpan(1, string(body), "visible result")
+			require.True(t, ok)
+			assert.Equal(t, "visible result", text[start:end])
+			assert.LessOrEqual(t, len(context.Insertions), 2*(ContentSnippetRadius+len("visible result"))+2)
+		})
+	}
+
+	// A nested secret that starts far before the window and runs into it is
+	// still masked, and text around it stays visible.
+	long := secret + strings.Repeat("aB3dE5gH7jK9mN1pQ", 20)
+	value := "note: " + strings.Repeat("ordinary text. ", 400) + "id=" + long + " visible tail"
+	body, err := json.Marshal(map[string]string{"command": value})
+	require.NoError(t, err)
+	text, start, end, context, ok := LiteralSpan(1, string(body), "visible tail")
+	require.True(t, ok)
+	snippet := (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context)
+	assert.Contains(t, snippet, "visible tail")
+	assert.NotContains(t, snippet, "aB3dE5gH7jK9mN1pQ")
+	assert.LessOrEqual(t, len(context.Insertions), 2*(ContentSnippetRadius+len("visible tail"))+2)
+}
