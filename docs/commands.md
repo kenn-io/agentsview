@@ -608,8 +608,9 @@ A relative path argument resolves against the current working directory.
 Paths are matched lexically without following symlinks. Recorded relative
 paths resolve against their session's working directory, which can change
 when the session resumes, so earlier calls may resolve under the later
-directory. Use `--limit` and `--offset` to page through calls. The command
-reads the local archive, so it works while the server is stopped.
+directory. Use `--limit` and `--offset` to page through calls. Each page reads
+the archive again, so new calls added between pages can cause repeats or skips.
+The command reads the local archive, so it works while the server is stopped.
 
 ______________________________________________________________________
 

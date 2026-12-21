@@ -71,3 +71,30 @@ func TestFileHistoryCommand(t *testing.T) {
 		assert.Contains(t, out, tc.diff)
 	}
 }
+
+func TestFileHistoryCommandMachinesAndOutcomes(t *testing.T) {
+	archive, err := db.Open(t.Context(), filepath.Join(newAgentDataDir(t), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = archive.Close() })
+	for _, tc := range []struct{ id, machine, outcome string }{
+		{"successful", "machine-a", "content"},
+		{"failed", "machine-b", "errored"},
+	} {
+		require.NoError(t, archive.UpsertSession(t.Context(), db.Session{ID: tc.id, Project: "project", Machine: tc.machine, Agent: "claude", Cwd: "/work"}))
+		require.NoError(t, archive.InsertMessages(t.Context(), []db.Message{{SessionID: tc.id, Ordinal: 1, Role: "assistant", Timestamp: "2024-01-01T00:00:00Z", HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: tc.id, ToolName: "Edit", Category: "Edit", FilePath: "/work/file.txt", ObservedOutcome: &tc.outcome}}}}))
+	}
+	out, err := executeCommand(newRootCommand(), "file", "history", "/work/file.txt", "--json")
+	require.NoError(t, err)
+	result := decodeCLIJSON[fileHistoryOutput](t, out)
+	require.Len(t, result.Calls, 2)
+	assert.Equal(t, 1, result.EditCount)
+	assert.Equal(t, "machine-b", result.Calls[0].Machine)
+	assert.Equal(t, "errored", result.Calls[0].Outcome)
+	assert.Equal(t, "machine-a", result.Calls[1].Machine)
+	assert.Equal(t, "content", result.Calls[1].Outcome)
+	out, err = executeCommand(newRootCommand(), "file", "history", "/work/file.txt", "--writes-only", "--json")
+	require.NoError(t, err)
+	result = decodeCLIJSON[fileHistoryOutput](t, out)
+	require.Len(t, result.Calls, 1)
+	assert.Equal(t, "successful", result.Calls[0].SessionID)
+}
