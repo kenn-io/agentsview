@@ -47,6 +47,15 @@ describe("markdown export URLs", () => {
     );
   });
 
+  it("adds the visible flag to the markdown export URL", () => {
+    expect(getMarkdownExportUrl("sess-123", undefined, [], true)).toBe(
+      "/api/v1/sessions/sess-123/md?visible=true",
+    );
+    expect(getMarkdownExportUrl("sess-123", undefined, ["tool"], true)).toBe(
+      "/api/v1/sessions/sess-123/md?hide=tool&visible=true",
+    );
+  });
+
   it("keeps the configured remote origin in markdown export URLs", () => {
     storage.getItem.mockImplementation((key: string) =>
       key === "agentsview-server-url" ? "https://remote.example.test/agentsview" : "",

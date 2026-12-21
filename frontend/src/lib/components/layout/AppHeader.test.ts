@@ -264,13 +264,20 @@ describe("AppHeader export actions", () => {
     );
   });
 
-  it("offers no visible-blocks link while every block type shows", async () => {
+  it("copies a visible-blocks link while every block type shows", async () => {
     component = mount(AppHeader, { target: document.body });
     await tick();
+    mocks.getMarkdownExportUrl.mockReturnValue("/api/v1/sessions/sess-123/md?visible=true");
 
     await openMoreActions();
     expect(menuItem("Copy markdown export link")).toBeTruthy();
-    expect(menuItem("Copy markdown link (visible blocks)")).toBeFalsy();
+    menuItem("Copy markdown link (visible blocks)")!.click();
+    await tick();
+
+    expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith("sess-123", undefined, [], true);
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+      "http://localhost:3000/api/v1/sessions/sess-123/md?visible=true",
+    );
   });
 
   it("copies a visible-blocks link while a block type is hidden", async () => {
@@ -290,10 +297,12 @@ describe("AppHeader export actions", () => {
     menuItem("Copy markdown link (visible blocks)")!.click();
     await tick();
 
-    expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith("sess-123", undefined, [
-      "thinking",
-      "tool",
-    ]);
+    expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith(
+      "sess-123",
+      undefined,
+      ["thinking", "tool"],
+      true,
+    );
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       "http://localhost:3000/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
     );

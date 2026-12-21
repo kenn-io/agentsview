@@ -34,7 +34,6 @@
   } from "../../icons.js";
   import {
     ui,
-    type BlockType,
   } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
@@ -125,14 +124,14 @@
     }
   }
 
-  async function copyMarkdownLink(hide?: BlockType[]) {
+  async function copyMarkdownLink(visible = false) {
     if (!sessions.activeSessionId) return;
     // A host app sets this only for a daemon running on this computer.
     const hostOrigin = (window as Window & { __EMBED_HOST_LOCAL_ORIGIN__?: unknown })
       .__EMBED_HOST_LOCAL_ORIGIN__;
     const url = new URL(
-      hide
-        ? getMarkdownExportUrl(sessions.activeSessionId, undefined, hide)
+      visible
+        ? getMarkdownExportUrl(sessions.activeSessionId, undefined, ui.hiddenBlocks, true)
         : getMarkdownExportUrl(sessions.activeSessionId),
       typeof hostOrigin === "string" && hostOrigin ? hostOrigin : window.location.origin,
     ).toString();
@@ -142,7 +141,7 @@
   }
 
   const handleCopyMarkdownExportLink = () => copyMarkdownLink();
-  const handleCopyVisibleMarkdownLink = () => copyMarkdownLink(ui.hiddenBlocks);
+  const handleCopyVisibleMarkdownLink = () => copyMarkdownLink(true);
 
   async function handleCopySourceFilePath() {
     const filePath = sessions.activeSession?.file_path;
@@ -326,12 +325,10 @@
             {#snippet icon()}<LinkIcon size="14" />{/snippet}
             {m.header_actions_copy_markdown_link()}
           </MenuItem>
-          {#if ui.hasBlockFilters}
-            <MenuItem onselect={handleCopyVisibleMarkdownLink}>
-              {#snippet icon()}<LinkIcon size="14" />{/snippet}
-              {m.header_actions_copy_markdown_link_visible()}
-            </MenuItem>
-          {/if}
+          <MenuItem onselect={handleCopyVisibleMarkdownLink}>
+            {#snippet icon()}<LinkIcon size="14" />{/snippet}
+            {m.header_actions_copy_markdown_link_visible()}
+          </MenuItem>
           {#if activeSessionFilePath}
             <MenuItem onselect={handleCopySourceFilePath}>
               {#snippet icon()}<CopyIcon size="14" />{/snippet}

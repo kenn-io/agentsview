@@ -288,6 +288,7 @@ export function getMarkdownExportUrl(
   sessionId: string,
   depth?: 1 | "all",
   hide?: readonly GetApiV1SessionsByIdMdHideItem[],
+  visible?: boolean,
 ): string {
   const url = new URL(
     `${getGeneratedBase()}${SessionsService.getGetApiV1SessionsByIdMdUrl(
@@ -295,6 +296,7 @@ export function getMarkdownExportUrl(
       {
         depth: depth === 1 ? "1" : depth,
         hide: hide?.length ? [...hide] : undefined,
+        visible: visible || undefined,
       },
     )}`,
     window.location.origin,
