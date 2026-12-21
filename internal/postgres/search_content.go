@@ -518,13 +518,12 @@ func (s *Store) searchContentRegexPG(
 	return s.searchContentMatchPG(ctx, f, lit, db.RegexMatcher(re))
 }
 
-// searchContentLiteralPG filters on the required text of an exact pattern,
-// then matches it in Go, decoding JSON tool text.
+// searchContentLiteralPG matches in-scope rows in Go, decoding JSON tool text.
+// Raw text filters would exclude Unicode-escaped matches.
 func (s *Store) searchContentLiteralPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
-	lit := s.pgEncodableRegexText(db.LiteralRequiredText(f.Pattern))
-	return s.searchContentMatchPG(ctx, f, lit, db.LiteralMatcher(f.Pattern))
+	return s.searchContentMatchPG(ctx, f, nil, db.LiteralMatcher(f.Pattern))
 }
 
 // searchContentMatchPG reads candidate rows holding the required text and

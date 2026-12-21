@@ -183,3 +183,30 @@ func BenchmarkSearchContentSubstringLargeToolOutputs(b *testing.B) {
 		require.Len(b, page.Matches, 20)
 	}
 }
+
+// BenchmarkSearchContentLiteralToolRows scans 100,000 tool rows across 2,000
+// sessions. The rare encoded match forces a full archive scan; the short
+// pattern measures the same scan without an available raw text prefilter.
+func BenchmarkSearchContentLiteralToolRows(b *testing.B) {
+	for _, pattern := range []string{`echo "rare"`, "zz"} {
+		b.Run(pattern, func(b *testing.B) {
+			d := seedToolOutputSearchBenchmark(b)
+			_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = ? WHERE id=(SELECT min(id) FROM tool_calls)`, `{"output":"\u0065cho \"rare\""}`)
+			require.NoError(b, err)
+			var bytes int64
+			require.NoError(b, d.getReader().QueryRowContext(b.Context(), `SELECT sum(length(result_content)) FROM tool_calls`).Scan(&bytes))
+			b.SetBytes(bytes)
+			f := ContentSearchFilter{Pattern: pattern, Mode: "literal", Sources: []string{"tool_result"}, Limit: 20}
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := d.SearchContent(b.Context(), f)
+				require.NoError(b, err)
+				if pattern == "zz" {
+					require.Empty(b, page.Matches)
+				} else {
+					require.Len(b, page.Matches, 1)
+				}
+			}
+		})
+	}
+}

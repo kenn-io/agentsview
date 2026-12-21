@@ -679,13 +679,13 @@ func (s *Store) collectContentRegexMatches(
 		boundRegexRequiredText(db.RegexRequiredText(re)), db.RegexMatcher(re))
 }
 
-// collectContentLiteralMatches loads in-scope candidates holding the required
-// text of an exact pattern and keeps those it matches, decoding JSON tool text.
+// collectContentLiteralMatches matches in-scope candidates, decoding JSON tool text.
+// Raw text filters would exclude Unicode-escaped matches.
 func (s *Store) collectContentLiteralMatches(
 	ctx context.Context, f db.ContentSearchFilter,
 ) ([]db.ContentMatch, error) {
 	return s.collectContentMatches(ctx, f,
-		boundRegexRequiredText(db.LiteralRequiredText(f.Pattern)), db.LiteralMatcher(f.Pattern))
+		nil, db.LiteralMatcher(f.Pattern))
 }
 
 // collectContentMatches loads in-scope candidates for the requested sources
@@ -751,7 +751,6 @@ func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
 	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
-
 	var query string
 	args := append([]any{}, scopeArgs...)
 	// Call prefixFilter in SQL text order: its arguments follow the

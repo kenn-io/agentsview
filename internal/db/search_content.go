@@ -1143,7 +1143,8 @@ func (db *DB) searchContentRegex(
 
 // searchContentDecodedLiteral finds the pattern exactly, case-sensitively, in the
 // stored text and in the decoded values of JSON tool inputs and results. It
-// reads candidate rows like regex search, with required runs from the pattern.
+// reads candidate rows like regex search. Encoded text cannot safely be filtered
+// by raw pattern runs, since JSON can escape any character.
 func (db *DB) searchContentDecodedLiteral(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
@@ -1155,8 +1156,8 @@ func (db *DB) searchContentDecodedLiteral(
 		defer release()
 	}
 
-	literals := LiteralRequiredText(f.Pattern)
-	indexed := regexLiteralTexts(literals)
+	var literals []RegexText
+	var indexed []string
 	matcher := LiteralMatcher(f.Pattern)
 	out, err := searchWithSubstringCandidates(ctx, db, f, indexed,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
