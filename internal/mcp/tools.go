@@ -1335,7 +1335,7 @@ func searchPattern(in searchContentIn) (string, error) {
 		return "", fmt.Errorf("pattern %q and query %q differ: pass only one", *in.Pattern, *in.Query)
 	}
 	pattern := *cmp.Or(in.Pattern, in.Query, new(""))
-	if len(in.Concepts) > 0 && strings.TrimSpace(pattern) != "" {
+	if len(in.Concepts) > 0 && pattern != "" && (in.Mode == "literal" || strings.TrimSpace(pattern) != "") {
 		return "", errors.New("query/pattern and concepts are mutually exclusive")
 	}
 	return pattern, nil

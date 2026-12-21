@@ -309,6 +309,7 @@ func TestSearchContentConceptsRejectedRequestsThroughHTTP(t *testing.T) {
 	}{
 		{"neither", "", []requestOpt{intent}, http.StatusBadRequest, "pattern or concepts required"},
 		{"both", "pattern=x&concepts=a&concepts=b", []requestOpt{intent}, http.StatusBadRequest, "mutually exclusive"},
+		{"blank literal and concepts", "pattern=++&mode=literal&concepts=a&concepts=b", []requestOpt{intent}, http.StatusBadRequest, "mutually exclusive"},
 		{"one concept", "concepts=a", []requestOpt{intent}, http.StatusBadRequest, "between 2 and 5"},
 		{"no intent header", "concepts=a&concepts=b&mode=substring", nil, http.StatusForbidden, "X-AgentsView-Search-Intent"},
 	} {
