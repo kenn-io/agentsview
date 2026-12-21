@@ -191,6 +191,7 @@ func TestSessionSourceMaintenanceKeepsRevision(t *testing.T) {
 	require.Equal(t, before, after, "usage counter fill")
 	for _, statement := range []string{
 		`UPDATE messages SET dialogue_text='derived', dialogue_is_content=0 WHERE session_id='source'`,
+		`UPDATE tool_calls SET repository_touches='[{"repository":"/synthetic/repo"}]' WHERE session_id='source'`,
 		`UPDATE tool_calls SET observed_outcome='success', observed_repeat='none', sequence_ending='done' WHERE session_id='source'`,
 		`UPDATE messages SET content=content WHERE session_id='source'`,
 	} {

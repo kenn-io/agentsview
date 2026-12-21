@@ -90,8 +90,8 @@ CREATE TRIGGER IF NOT EXISTS source_witness_tool_calls_insert AFTER INSERT ON to
 END;
 DROP TRIGGER IF EXISTS source_witness_tool_calls_update;
 CREATE TRIGGER source_witness_tool_calls_update AFTER UPDATE ON tool_calls
-WHEN (OLD.id, OLD.message_id, OLD.session_id, OLD.tool_name, OLD.category, OLD.tool_use_id, OLD.input_json, OLD.skill_name, OLD.result_content_length, OLD.result_content, OLD.subagent_session_id, OLD.file_path, OLD.call_index, OLD.repository_touches)
- IS NOT (NEW.id, NEW.message_id, NEW.session_id, NEW.tool_name, NEW.category, NEW.tool_use_id, NEW.input_json, NEW.skill_name, NEW.result_content_length, NEW.result_content, NEW.subagent_session_id, NEW.file_path, NEW.call_index, NEW.repository_touches) BEGIN
+WHEN (OLD.id, OLD.message_id, OLD.session_id, OLD.tool_name, OLD.category, OLD.tool_use_id, OLD.input_json, OLD.skill_name, OLD.result_content_length, OLD.result_content, OLD.subagent_session_id, OLD.file_path, OLD.call_index)
+ IS NOT (NEW.id, NEW.message_id, NEW.session_id, NEW.tool_name, NEW.category, NEW.tool_use_id, NEW.input_json, NEW.skill_name, NEW.result_content_length, NEW.result_content, NEW.subagent_session_id, NEW.file_path, NEW.call_index) BEGIN
  UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (OLD.session_id, NEW.session_id);
 END;
 CREATE TRIGGER IF NOT EXISTS source_witness_tool_calls_delete AFTER DELETE ON tool_calls BEGIN
