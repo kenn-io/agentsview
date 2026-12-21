@@ -1376,10 +1376,11 @@ set `antigravity_dirs` to the parent folder. For example, with Orca on macOS:
 antigravity_dirs = ["~/Library/Application Support/orca/agy-sessions"]
 ```
 
-AgentsView reads immediate child folders containing `conversations/` or
-`brain/`. If the configured folder itself contains either directory,
-AgentsView reads only that home. If the folder was empty at startup,
-restart AgentsView after the first home appears to watch for new homes.
+AgentsView reads each child folder that holds `conversations/` or `brain/`,
+one level deep. If the configured folder holds either one itself, AgentsView
+treats it as a single home and skips its children. New homes are picked up
+while AgentsView runs, unless the folder had no homes at startup; then restart
+AgentsView once the first one appears.
 
 **Antigravity CLI meta-harness containers.** Meta-harnesses such as T3 Code run
 `agy acp` with isolated per-instance directories beneath a shared container
