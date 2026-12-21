@@ -158,3 +158,22 @@ func TestLiteralRequiredText(t *testing.T) {
 		})
 	}
 }
+
+func TestLiteralInputEncodingFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		src        int
+		want       bool
+	}{
+		{"valid input", `{"command":"C:\\work\\file"}`, literalSrcToolInput, false},
+		{"truncated input", `{"command":"C:\\work\\file",`, literalSrcToolInput, true},
+		{"malformed input", `{"command":"C:\\work\\file",!}`, literalSrcToolInput, true},
+		{"result", `{"command":"C:\\work\\file"}`, literalSrcToolEvent, true},
+		{"plain input", `C:\\work\\file`, literalSrcToolInput, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, _, ok := LiteralSpan(tc.src, tc.body, `C:\\work\\file`)
+			assert.Equal(t, tc.want, ok)
+		})
+	}
+}

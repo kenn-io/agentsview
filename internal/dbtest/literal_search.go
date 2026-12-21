@@ -98,6 +98,9 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 			}
 		})
 	}
+	page, err = store.SearchContent(t.Context(), db.ContentSearchFilter{IncludeOneShot: true, Pattern: `C:\\work\\file`, Mode: "literal", Sources: []string{"tool_input"}, Limit: 50})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
 	for _, tc := range []struct {
 		pattern  string
 		ordinals []int
