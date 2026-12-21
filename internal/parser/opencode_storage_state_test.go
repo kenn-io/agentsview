@@ -148,41 +148,55 @@ func TestStatOpenCodeStorageSessionStateSkipsUnusedProjectMetadata(
 	require.NotEmpty(t, state)
 }
 
-func TestContentOpenCodeStorageSessionStateMatchesFingerprintInputs(t *testing.T) {
-	root := t.TempDir()
-	path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_state", "state-app", "State Session")
-	state, ok := ContentOpenCodeStorageSessionState(path)
-	require.True(t, ok)
-	snapshot, err := loadOpenCodeStorageSnapshot(t.Context(), path, false, true)
-	require.NoError(t, err)
-	require.Equal(t, snapshot.contentDigest, state)
-	part := filepath.Join(root, "storage", "part", "msg_1", "prt_1.json")
-	raw, err := os.ReadFile(part)
-	require.NoError(t, err)
-	raw[len(raw)-2] ^= 1
-	require.NoError(t, os.WriteFile(part, raw, 0600))
-	changed, ok := ContentOpenCodeStorageSessionState(path)
-	require.True(t, ok)
-	require.NotEqual(t, state, changed)
-}
-
 func TestContentOpenCodeStorageStateFileChanges(t *testing.T) {
-	root := t.TempDir()
-	path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_state", "state-app", "State Session")
-	part := filepath.Join(root, "storage", "part", "msg_1", "prt_1.json")
-	before, ok := ContentOpenCodeStorageSessionState(path)
-	require.True(t, ok)
-	renamed := filepath.Join(filepath.Dir(part), "renamed.json")
-	require.NoError(t, os.Rename(part, renamed))
-	after, ok := ContentOpenCodeStorageSessionState(path)
-	require.True(t, ok)
-	require.NotEqual(t, before, after)
-	require.NoError(t, os.Remove(renamed))
-	removed, ok := ContentOpenCodeStorageSessionState(path)
-	require.True(t, ok)
-	require.NotEqual(t, after, removed)
-	require.NoError(t, os.Remove(filepath.Dir(part)))
-	empty, ok := ContentOpenCodeStorageSessionState(path)
-	require.True(t, ok)
-	require.Equal(t, removed, empty)
+	for _, change := range []string{"byte flip", "rename part", "remove part", "remove directory", "add message", "add part", "remove message", "session filename", "message filename"} {
+		t.Run(change, func(t *testing.T) {
+			root := t.TempDir()
+			path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_state", "state-app", "State Session")
+			message := filepath.Join(root, "storage", "message", "ses_state", "msg_1.json")
+			part := filepath.Join(root, "storage", "part", "msg_1", "prt_1.json")
+			if change == "session filename" {
+				renamed := filepath.Join(filepath.Dir(path), "different.json")
+				require.NoError(t, os.Rename(path, renamed))
+				path = renamed
+			}
+			if change == "message filename" {
+				require.NoError(t, os.Rename(message, filepath.Join(filepath.Dir(message), "different.json")))
+			}
+			before, ok := ContentOpenCodeStorageSessionState(path)
+			require.True(t, ok)
+			snapshot, err := loadOpenCodeStorageSnapshot(t.Context(), path, false, true)
+			require.NoError(t, err)
+			require.Equal(t, snapshot.contentDigest, before)
+			switch change {
+			case "byte flip", "session filename", "message filename":
+				raw, err := os.ReadFile(part)
+				require.NoError(t, err)
+				raw[len(raw)-2] ^= 1
+				require.NoError(t, os.WriteFile(part, raw, 0600))
+			case "rename part":
+				require.NoError(t, os.Rename(part, filepath.Join(filepath.Dir(part), "renamed.json")))
+			case "remove part":
+				require.NoError(t, os.Remove(part))
+			case "remove directory":
+				require.NoError(t, os.Remove(part))
+				require.NoError(t, os.Remove(filepath.Dir(part)))
+			case "add message":
+				writeOpenCodeStorageFile(t, filepath.Join(filepath.Dir(message), "new.json"), map[string]any{"id": "new"})
+			case "add part":
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(part), "new.json"), []byte(`{}`), 0600))
+			case "remove message":
+				require.NoError(t, os.Remove(message))
+			}
+			after, ok := ContentOpenCodeStorageSessionState(path)
+			require.True(t, ok)
+			require.NotEqual(t, before, after)
+			if change == "remove part" {
+				require.NoError(t, os.Remove(filepath.Dir(part)))
+				empty, ok := ContentOpenCodeStorageSessionState(path)
+				require.True(t, ok)
+				require.Equal(t, after, empty)
+			}
+		})
+	}
 }

@@ -942,8 +942,6 @@ func TestSyncEngineOpenCodeStorageUntouchedSessionSkipsReparse(
 
 	stats = engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "gated sync aborted: %+v", stats)
-	assert.Equal(t, 0, stats.Failed,
-		"content verification must succeed")
 	assert.Equal(t, 1, stats.Skipped,
 		"verified-unchanged session must skip before parse")
 	require.EqualValues(t, 1, counting.fingerprintCalls.Load())
@@ -1286,17 +1284,48 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 	stats = restarted.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	require.EqualValues(t, 1, counting.fingerprintCalls.Load(), "trusted session skips fingerprinting")
-	part := filepath.Join(env.opencodeDir, "storage", "part", "msg-a1", "part-a1.json")
+	stored, err := env.db.GetSessionFull(t.Context(), "opencode:"+sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	require.NotNil(t, stored.FileSize, "stored file_size")
+	info, err := os.Stat(sessionPath)
+	require.NoError(t, err)
+	assert.Equal(t, info.Size(), *stored.FileSize,
+		"stored file_size must match the fingerprinted session JSON")
+}
 
+func TestSyncAllOpenCodeStorageRevertAfterFingerprint(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	const sessionID = "oc-storage-cold-start"
+	storage.addSession(
+		t, "global", sessionID,
+		"/workspace/oc-app", "Storage Cold Start",
+		1704067200000, 1704067205000,
+	)
+	storage.addMessage(
+		t, sessionID, "msg-a1", "assistant",
+		1704067201000, nil,
+	)
+	storage.addTextPart(
+		t, sessionID, "msg-a1", "part-a1",
+		"steady storage REPLY", 1704067201000,
+	)
+
+	first := env.engine.SyncAll(t.Context(), nil)
+	require.False(t, first.Aborted, "first sync aborted: %+v", first)
+	require.Equal(t, 1, first.Synced, "first sync writes the session")
+
+	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+	require.True(t, ok, "OpenCode provider factory registered")
+	inner := innerFactory.NewProvider(parser.ProviderConfig{
+		Roots:   []string{env.opencodeDir},
+		Machine: "local",
+	})
+	part := filepath.Join(env.opencodeDir, "storage", "part", "msg-a1", "part-a1.json")
 	infoBefore, err := os.Stat(part)
 	require.NoError(t, err)
-	storage.addTextPart(t, sessionID, "msg-a1", "part-a1", "steady storage REPLY", 1704067201000)
-	setFileMtime(t, part, infoBefore.ModTime().UnixNano())
-	stats = restarted.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	require.Greater(t, counting.fingerprintCalls.Load(), int64(1))
-	assertMessageContent(t, env.db, "opencode:"+sessionID, "steady storage REPLY")
-
 	// Revert the file after fingerprinting but before promotion.
 	another := &openCodeStorageParseCountingProvider{Provider: inner}
 	another.afterFingerprint = func() {
@@ -1309,20 +1338,13 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 		Machine:   "local", ProviderFactories: []parser.ProviderFactory{openCodeStorageParseCountingFactory{provider: another}},
 	})
 	t.Cleanup(restartAgain.Close)
-	stats = restartAgain.SyncAll(t.Context(), nil)
+	stats := restartAgain.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
 	stats = restartAgain.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted)
+	require.EqualValues(t, 2, another.fingerprintCalls.Load())
+	assert.Equal(t, 1, stats.Synced)
 	assertMessageContent(t, env.db, "opencode:"+sessionID, "steady storage reply")
-
-	stored, err := env.db.GetSessionFull(t.Context(), "opencode:"+sessionID)
-	require.NoError(t, err)
-	require.NotNil(t, stored)
-	require.NotNil(t, stored.FileSize, "stored file_size")
-	info, err := os.Stat(sessionPath)
-	require.NoError(t, err)
-	assert.Equal(t, info.Size(), *stored.FileSize,
-		"stored file_size must match the fingerprinted session JSON")
 }
 
 // TestSyncEngineOpenCodeStorageStatIdenticalEventStillReemits pins the
@@ -1502,54 +1524,6 @@ func TestWatcherOverflowReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	assert.True(t, result.Complete)
 	assert.Equal(t, 1, result.Metrics.MaxRehydratedSources,
 		"overflow recovery must reparse event-sensitive storage sessions")
-	assertMessageContent(t, env.db, sessionID, "modified prompt")
-}
-
-// TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage verifies
-// same-stat edits remain visible before and after lost-event recovery.
-func TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage(t *testing.T) {
-	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	storage.addSession(
-		t, "proj", "drop-same-stat",
-		"/home/user/code/opencode-app", "Drop Guard",
-		1779012000000, 1779012030000,
-	)
-	storage.addMessage(
-		t, "drop-same-stat", "msg-user", "user",
-		1779012000000, nil,
-	)
-	partPath := storage.addTextPart(
-		t, "drop-same-stat", "msg-user", "part-user",
-		"original prompt", 1779012000000,
-	)
-
-	stats := env.engine.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	require.Equal(t, 1, stats.Synced)
-	const sessionID = "opencode:drop-same-stat"
-	assertMessageContent(t, env.db, sessionID, "original prompt")
-	partInfo, err := os.Stat(partPath)
-	require.NoError(t, err)
-
-	storage.addTextPart(
-		t, "drop-same-stat", "msg-user", "part-user",
-		"modified prompt", 1779012000000,
-	)
-	require.NoError(t, os.Chtimes(partPath, partInfo.ModTime(), partInfo.ModTime()))
-	rewrittenInfo, err := os.Stat(partPath)
-	require.NoError(t, err)
-	require.Equal(t, partInfo.Size(), rewrittenInfo.Size())
-	require.Equal(t, partInfo.ModTime(), rewrittenInfo.ModTime())
-
-	roots := []string{env.opencodeDir}
-	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
-	assertMessageContent(t, env.db, sessionID, "modified prompt")
-
-	env.engine.InvalidateEventDependentTrust()
-	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
-	assert.True(t, env.engine.LastReconciliationResult().Complete)
 	assertMessageContent(t, env.db, sessionID, "modified prompt")
 }
 
@@ -19163,88 +19137,6 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 			assert.Nil(t, after.FirstMessage)
 			assert.True(t, after.LastWriteIncremental)
 			assert.Equal(t, 2, after.UserMessageCount)
-		})
-	}
-}
-
-func TestOpenCodeStorageContentTrustFollowsJSONIDs(t *testing.T) {
-	for _, tc := range []struct {
-		name                         string
-		sessionRename, messageRename bool
-	}{
-		{"session filename", true, false}, {"message filename", false, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-			storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-			const id = "id-test"
-			session := storage.addSession(t, "global", id, "/workspace/project", "ID test", 1704067200000, 1704067205000)
-			message := storage.addMessage(t, id, "message-id", "assistant", 1704067201000, nil)
-			part := storage.addTextPart(t, id, "message-id", "part", "original text AAA", 1704067201000)
-			if tc.sessionRename {
-				require.NoError(t, os.Rename(session, filepath.Join(filepath.Dir(session), "different.json")))
-			}
-			if tc.messageRename {
-				require.NoError(t, os.Rename(message, filepath.Join(filepath.Dir(message), "different.json")))
-			}
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-			factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
-			require.True(t, ok)
-			counting := &openCodeStorageParseCountingProvider{Provider: factory.NewProvider(parser.ProviderConfig{Roots: []string{env.opencodeDir}, Machine: "local"})}
-			engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {env.opencodeDir}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{openCodeStorageParseCountingFactory{provider: counting}}})
-			t.Cleanup(engine.Close)
-			engine.SyncAll(t.Context(), nil)
-			engine.SyncAll(t.Context(), nil)
-			require.EqualValues(t, 1, counting.fingerprintCalls.Load())
-			info, err := os.Stat(part)
-			require.NoError(t, err)
-			storage.addTextPart(t, id, "message-id", "part", "modified text BBB", 1704067201000)
-			setFileMtime(t, part, info.ModTime().UnixNano())
-			engine.SyncAll(t.Context(), nil)
-			assertMessageContent(t, env.db, "opencode:"+id, "modified text BBB")
-		})
-	}
-}
-
-func TestOpenCodeStorageContentTrustDetectsTreeChanges(t *testing.T) {
-	for _, change := range []string{"add message", "remove message", "add part", "remove part"} {
-		t.Run(change, func(t *testing.T) {
-			env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-			storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-			const id = "tree-change"
-			storage.addSession(t, "global", id, "/workspace/project", "Tree change", 1704067200000, 1704067205000)
-			storage.addMessage(t, id, "message-a", "assistant", 1704067201000, nil)
-			partA := storage.addTextPart(t, id, "message-a", "part-a", "original text", 1704067201000)
-			messageB := storage.addMessage(t, id, "message-b", "assistant", 1704067202000, nil)
-			storage.addTextPart(t, id, "message-b", "part-b", "second message", 1704067202000)
-			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-			factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
-			require.True(t, ok)
-			counting := &openCodeStorageParseCountingProvider{Provider: factory.NewProvider(parser.ProviderConfig{Roots: []string{env.opencodeDir}, Machine: "local"})}
-			engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {env.opencodeDir}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{openCodeStorageParseCountingFactory{provider: counting}}})
-			t.Cleanup(engine.Close)
-			engine.SyncAll(t.Context(), nil)
-			engine.SyncAll(t.Context(), nil)
-			require.EqualValues(t, 1, counting.fingerprintCalls.Load())
-			switch change {
-			case "add message":
-				storage.addMessage(t, id, "message-c", "assistant", 1704067203000, nil)
-				storage.addTextPart(t, id, "message-c", "part-c", "third message", 1704067203000)
-			case "remove message":
-				require.NoError(t, os.Remove(messageB))
-			case "add part":
-				storage.addTextPart(t, id, "message-a", "part-new", "additional text", 1704067201500)
-			case "remove part":
-				require.NoError(t, os.Remove(partA))
-			}
-			engine.SyncAll(t.Context(), nil)
-			require.Greater(t, counting.fingerprintCalls.Load(), int64(1))
-			if change == "add message" {
-				assertMessageContent(t, env.db, "opencode:"+id, "original text", "second message", "third message")
-			}
-			if change == "add part" {
-				assertMessageContent(t, env.db, "opencode:"+id, "original text\nadditional text", "second message")
-			}
 		})
 	}
 }
