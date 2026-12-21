@@ -491,13 +491,14 @@ func mustReadFile(t *testing.T, path string) []byte {
 }
 
 func TestRawSyncServerStatusUnauthorized(t *testing.T) {
-	for _, tc := range []struct{ name, body, want string }{
-		{"agentsview", `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, "raw-sync rejected the request"},
-		{"plain", "Unauthorized", "readiness is unverified"},
+	for _, tc := range []struct{ name, credential, body, want string }{
+		{"agentsview", "credential-marker", `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, "raw-sync rejected the request"},
+		{"credential in code", "auth", `{"code":"unauthorized","error":"Unauthorized"}`, "raw-sync rejected the request"},
+		{"plain", "credential-marker", "Unauthorized", "readiness is unverified"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
-			t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-marker")
+			t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", tc.credential)
 			server := httptest.NewServer(rawSyncStatusErrorHandler([]int{http.StatusUnauthorized}, []int{http.StatusOK}, tc.body))
 			t.Cleanup(server.Close)
 			_, err := executeCommand(newRootCommand(), "source", "raw", "server-status", "--server", server.URL, "--device-id", "device-a", "--allow-insecure-http")
