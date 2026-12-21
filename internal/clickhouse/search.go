@@ -12,7 +12,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -98,7 +97,7 @@ func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
 		args = append(args, f.Tool)
 	}
 	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
-		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + db.CodeModePatchSQL("position(tc.input_json, 'apply_patch') > 0") + ")"
+		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
 		for _, c := range categories {
 			args = append(args, c)
 		}
@@ -692,18 +691,18 @@ func (s *Store) collectContentRegexMatches(
 		}
 		all = append(all, candidates...)
 	}
-	var filtered []contentCandidate
+	filtered := all[:0]
 	for _, m := range all {
-		texts := []db.OperationText{{Input: m.body}}
 		if f.Operation != "" {
-			texts = db.OperationTexts(m.body, m.match.ToolName)
-		}
-		for _, t := range texts {
-			if loc := re.FindStringIndex(t.Input); loc != nil {
-				m.match.FilePath, m.match.Outcome = t.Path, t.Outcome
-				m.match.Snippet = f.BuildSnippet(t.Input, loc[0], loc[1])
-				filtered = append(filtered, m)
+			var ok bool
+			m.body, m.match.FilePath, m.match.Outcome, ok = db.OperationBody(m.body, m.match.ToolName)
+			if !ok {
+				continue
 			}
+		}
+		if loc := re.FindStringIndex(m.body); loc != nil {
+			m.match.Snippet = f.BuildSnippet(m.body, loc[0], loc[1])
+			filtered = append(filtered, m)
 		}
 	}
 	all = filtered
@@ -801,7 +800,7 @@ func (s *Store) collectContentSource(
 	case "tool_input":
 		body := "tc.input_json"
 		if f.Operation != "" {
-			body = "toJSONString(map('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''), 'recorded', if(tc.tool_name = 'exec', (SELECT arrayStringConcat(groupArray(concat(toString(pm.ordinal), ' ', pc.file_path)), '\\n') FROM tool_calls pc JOIN messages pm ON pm.session_id = pc.session_id AND pm.ordinal = pc.message_ordinal WHERE pc.session_id = tc.session_id AND pm.ordinal > m.ordinal AND pm.source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "'), ''), 'next', ifNull(toString((SELECT minOrNull(xc.message_ordinal) FROM tool_calls xc WHERE xc.session_id = tc.session_id AND xc.tool_name = 'exec' AND xc.message_ordinal > m.ordinal)), '')))"
+			body = "toJSONString(map('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, '')))"
 		}
 		query = `SELECT tc.session_id, s.project, s.agent, 'tool_input',
 			'assistant', tc.tool_name, m.ordinal, m.timestamp,

@@ -3506,6 +3506,11 @@ The filter works in substring and regex modes and can't be combined with
 - `write` covers edit and write tools across agents, including patches and file
   deletions. Shell commands that change files, such as `sed -i` or a heredoc,
   don't count, and Claude `MultiEdit` calls aren't covered.
+- A Codex code-mode `exec` call that applies a patch counts as a write only
+  when Codex also recorded the patch as a file change. The match is that file
+  change, not the `exec` call. Some older Codex logs have no file change, so
+  `--operation write` misses the patch, but a search without `--operation`
+  still finds the script text.
 - `read` covers tools that read files or list directories. A call
   that reads several files may have no `file_path`.
 

@@ -16,7 +16,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -140,7 +139,7 @@ func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 		for i, c := range categories {
 			params[i] = pb.add(c)
 		}
-		sql += " AND (tc.category IN (" + strings.Join(params, ", ") + ")" + db.CodeModePatchSQL("strpos(tc.input_json, 'apply_patch') > 0") + ")"
+		sql += " AND tc.category IN (" + strings.Join(params, ", ") + ")"
 	}
 	return sql
 }
@@ -551,23 +550,26 @@ func (s *Store) searchContentRegexPG(
 		if ts != nil {
 			m.Timestamp = FormatISO8601(*ts)
 		}
-		texts := []db.OperationText{{Input: body}}
 		if f.Operation != "" {
-			texts = db.OperationTexts(body, m.ToolName)
-		}
-		for _, t := range texts {
-			loc := re.FindStringIndex(t.Input)
-			if loc == nil || len(out) > f.Limit || dedupe.Suppress(m, legacyThinking) {
+			var ok bool
+			body, m.FilePath, m.Outcome, ok = db.OperationBody(body, m.ToolName)
+			if !ok {
 				continue
 			}
-			if seen < f.Cursor {
-				seen++
-				continue
-			}
-			m.FilePath, m.Outcome = t.Path, t.Outcome
-			m.Snippet = f.BuildSnippet(t.Input, loc[0], loc[1])
-			out = append(out, m)
 		}
+		loc := re.FindStringIndex(body)
+		if loc == nil {
+			continue
+		}
+		if dedupe.Suppress(m, legacyThinking) {
+			continue
+		}
+		if seen < f.Cursor {
+			seen++
+			continue
+		}
+		m.Snippet = f.BuildSnippet(body, loc[0], loc[1])
+		out = append(out, m)
 		if len(out) > f.Limit {
 			break
 		}
@@ -749,7 +751,7 @@ func pgToolInputCandidateBranch(
 
 	body := "tc.input_json"
 	if f.Operation != "" {
-		body = "json_build_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''), 'recorded', CASE WHEN tc.tool_name = 'exec' THEN (SELECT string_agg(pm.ordinal || ' ' || pc.file_path, E'\\n') FROM tool_calls pc JOIN messages pm ON pm.session_id = pc.session_id AND pm.ordinal = pc.message_ordinal WHERE pc.session_id = tc.session_id AND pm.ordinal > tc.message_ordinal AND pm.source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "') ELSE '' END, 'next', CASE WHEN tc.tool_name = 'exec' THEN COALESCE((SELECT min(xc.message_ordinal)::text FROM tool_calls xc WHERE xc.session_id = tc.session_id AND xc.tool_name = 'exec' AND xc.message_ordinal > tc.message_ordinal), '') ELSE '' END)::text"
+		body = "json_build_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))::text"
 	}
 	return "\n\t\tSELECT tc.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_input' AS location, 'assistant' AS role, tc.tool_name,\n\t\t\ttc.message_ordinal AS ordinal, m.timestamp AS ts,\n\t\t\t" + body + " AS body, 1 AS src, tc.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM " + from + "\n\t\tJOIN sessions s ON s.id = tc.session_id\n\t\tJOIN scoped sc ON sc.id = tc.session_id\n\t\tJOIN messages m ON m.session_id = tc.session_id\n\t\t\tAND m.ordinal = tc.message_ordinal\n\t\tWHERE " + where
 }

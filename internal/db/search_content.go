@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/mattn/go-sqlite3"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
@@ -535,18 +534,12 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 		args = append(args, f.Tool)
 	}
 	if categories, _ := FileOperationCategories(f.Operation); len(categories) > 0 {
-		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + CodeModePatchSQL("instr(tc.input_json, 'apply_patch') > 0") + ")"
+		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
 		for _, c := range categories {
 			args = append(args, c)
 		}
 	}
 	return sql, args
-}
-
-// CodeModePatchSQL also admits code-mode exec calls whose script names
-// apply_patch. named is the dialect's substring test on tc.input_json.
-func CodeModePatchSQL(named string) string {
-	return " OR (tc.tool_name = 'exec' AND " + named + ")"
 }
 
 // toolEventFilterSQL narrows tool_result_events rows aliased tre. An event
@@ -1232,30 +1225,11 @@ type regexPage struct {
 	seen int
 }
 
-// add keeps m when body matches and the cursor has passed it.
-func (p *regexPage) add(m ContentMatch, body string, legacyThinking bool) {
-	loc := p.re.FindStringIndex(body)
-	if loc == nil || len(p.out) > p.f.Limit {
-		return
-	}
-	// Message candidates sort before thinking for the same row. Record
-	// matches before cursor filtering so later pages dedupe them too.
-	if p.dedupe.Suppress(m, legacyThinking) {
-		return
-	}
-	if p.seen < p.f.Cursor {
-		p.seen++
-		return
-	}
-	m.Snippet = p.f.BuildSnippet(body, loc[0], loc[1])
-	p.out = append(p.out, m)
-}
-
 // read consumes candidate rows until the page is full. SQLite reads the
 // schema again on the first row, so a missing index table can surface here.
 func (p *regexPage) read(rows *sql.Rows) error {
 	defer rows.Close()
-	f := p.f
+	f, re := p.f, p.re
 	for rows.Next() {
 		var m ContentMatch
 		var body string
@@ -1266,14 +1240,28 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			&m.Timestamp, &body, &legacyThinking); err != nil {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
-		texts := []OperationText{{Input: body}}
 		if f.Operation != "" {
-			texts = OperationTexts(body, m.ToolName)
+			var ok bool
+			body, m.FilePath, m.Outcome, ok = OperationBody(body, m.ToolName)
+			if !ok {
+				continue
+			}
 		}
-		for _, t := range texts {
-			m.FilePath, m.Outcome = t.Path, t.Outcome
-			p.add(m, t.Input, legacyThinking)
+		loc := re.FindStringIndex(body)
+		if loc == nil {
+			continue
 		}
+		// Message candidates sort before thinking for the same row. Record
+		// matches before cursor filtering so later pages dedupe them too.
+		if p.dedupe.Suppress(m, legacyThinking) {
+			continue
+		}
+		if p.seen < f.Cursor {
+			p.seen++
+			continue
+		}
+		m.Snippet = f.BuildSnippet(body, loc[0], loc[1])
+		p.out = append(p.out, m)
 		if len(p.out) > f.Limit {
 			break
 		}
@@ -1305,7 +1293,7 @@ func regexCandidateRows(
 	callSQL, callArgs := toolCallFilterSQL(f)
 	body := "tc.input_json"
 	if f.Operation != "" {
-		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''), 'recorded', CASE WHEN tc.tool_name = 'exec' THEN (SELECT group_concat(pm.ordinal || ' ' || pc.file_path, char(10)) FROM tool_calls pc JOIN messages pm ON pm.id = pc.message_id WHERE pc.session_id = tc.session_id AND pm.ordinal > mm.ordinal AND pm.source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "') ELSE '' END, 'next', CASE WHEN tc.tool_name = 'exec' THEN COALESCE((SELECT CAST(min(xm.ordinal) AS TEXT) FROM tool_calls xc JOIN messages xm ON xm.id = xc.message_id WHERE xc.session_id = tc.session_id AND xc.tool_name = 'exec' AND xm.ordinal > mm.ordinal), '') ELSE '' END)"
+		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))"
 	}
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 
@@ -1767,13 +1755,12 @@ func jsonEscapes(r rune) bool {
 
 // OperationPrefilterSQL lets rows through that the literals cannot judge from
 // stored input: any row with a \u escape, which spells a character the
-// literal contains, and code-mode scripts, whose string escapes decode too.
-// escaped is the dialect's test for a \u in tc.input_json.
+// literal contains. escaped is the dialect's test for a \u in tc.input_json.
 func OperationPrefilterSQL(f ContentSearchFilter, escaped, prefilter string) string {
 	if f.Operation == "" {
 		return prefilter
 	}
-	return "(" + escaped + " OR tc.tool_name = 'exec' OR " + prefilter + ")"
+	return "(" + escaped + " OR " + prefilter + ")"
 }
 
 // operationIndexTexts withholds literals from the substring index for
