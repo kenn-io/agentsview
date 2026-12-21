@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -208,27 +209,39 @@ func TestPGPushExistingSessionBatchHandlesConcurrentOwnershipAndExclusion(t *tes
 
 	for _, tc := range []struct {
 		name           string
-		inject         func(t *testing.T, s *Sync)
+		inject         func(t *testing.T, s *Sync) <-chan error
 		wantConflicts  int
 		wantStillInPG  bool
 		wantOwnerAfter string
 	}{
 		{
 			name: "concurrent_owner_takeover_on_noop_upsert",
-			inject: func(t *testing.T, s *Sync) {
-				_, err := s.pg.ExecContext(t.Context(),
-					`UPDATE sessions SET machine = 'other-machine', owner_marker = 'other-marker' WHERE id = 'race-0'`)
-				require.NoError(t, err)
+			inject: func(t *testing.T, s *Sync) <-chan error {
+				done := make(chan error, 1)
+				go func() {
+					_, err := s.pg.ExecContext(t.Context(),
+						`UPDATE sessions SET machine = 'other-machine', owner_marker = 'other-marker' WHERE id = 'race-0'`)
+					done <- err
+				}()
+				// The push holds the session lock until commit. Wait for the
+				// takeover to reach that lock, then let the push finish.
+				require.Eventually(t, func() bool {
+					var waiting bool
+					err := s.pg.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE sessions SET machine%' AND pid <> pg_backend_pid())`).Scan(&waiting)
+					return err == nil && waiting
+				}, 10*time.Second, time.Second)
+				return done
 			},
-			wantConflicts:  1,
+			wantConflicts:  0,
 			wantStillInPG:  true,
 			wantOwnerAfter: "other-marker",
 		},
 		{
 			name: "concurrent_exclusion",
-			inject: func(t *testing.T, s *Sync) {
+			inject: func(t *testing.T, s *Sync) <-chan error {
 				_, err := s.pg.ExecContext(t.Context(), `INSERT INTO excluded_sessions (id) VALUES ('race-0')`)
 				require.NoError(t, err)
+				return nil
 			},
 			wantConflicts: 0,
 			wantStillInPG: false,
@@ -257,14 +270,18 @@ func TestPGPushExistingSessionBatchHandlesConcurrentOwnershipAndExclusion(t *tes
 			}
 
 			var once sync.Once
+			var injected <-chan error
 			syncer.beforeExistingSessionBatch = func() {
-				once.Do(func() { tc.inject(t, syncer) })
+				once.Do(func() { injected = tc.inject(t, syncer) })
 			}
 
 			res, err := syncer.Push(ctx, false, nil)
 			require.NoError(t, err)
 			assert.Zero(t, res.Errors)
 			assert.Equal(t, tc.wantConflicts, res.SkippedConflicts)
+			if injected != nil {
+				require.NoError(t, <-injected)
+			}
 
 			// Sibling sessions in the same batch must still receive their update.
 			for _, id := range []string{"race-1", "race-2"} {
