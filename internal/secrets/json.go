@@ -37,17 +37,17 @@ type jsonSecretStack struct {
 func (s *jsonSecretStack) context(dec *jsontext.Decoder, tok jsontext.Token, secretKey bool) bool {
 	depth := dec.StackDepth()
 	switch tok.Kind() {
-	case '{', '[':
+	case jsontext.KindBeginObject, jsontext.KindBeginArray:
 		parent := secretKey
 		if depth > 1 {
 			parent = parent || s.inherited[depth-2] || s.keys[depth-2]
 		}
 		s.inherited = append(s.inherited[:depth-1], parent)
 		s.keys = append(s.keys[:depth-1], false)
-	case '}', ']':
+	case jsontext.KindEndObject, jsontext.KindEndArray:
 		s.inherited = s.inherited[:depth]
 		s.keys = s.keys[:depth]
-	case '"':
+	case jsontext.KindString:
 		if depth > 0 {
 			kind, length := dec.StackIndex(depth)
 			if kind == '{' && length%2 == 1 {
@@ -57,6 +57,7 @@ func (s *jsonSecretStack) context(dec *jsontext.Decoder, tok jsontext.Token, sec
 			return secretKey || s.inherited[depth-1] || s.keys[depth-1]
 		}
 		return secretKey
+	case jsontext.KindInvalid, jsontext.KindNull, jsontext.KindFalse, jsontext.KindTrue, jsontext.KindNumber:
 	}
 	return false
 }
