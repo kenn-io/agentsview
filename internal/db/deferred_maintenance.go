@@ -338,6 +338,11 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return ensureSourceFreshnessIndexLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
 	for _, spec := range deferredPartialIndexSpecs {
 		if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
