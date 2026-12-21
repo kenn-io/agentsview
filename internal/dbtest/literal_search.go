@@ -115,10 +115,16 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 	}
 }
 
-// AssertLiteralSnippets checks decoded code-mode text before redaction.
+// AssertLiteralSnippets checks decoded text with default secret redaction.
 func AssertLiteralSnippets(t *testing.T, store db.Store) {
 	t.Helper()
 	assertLiteralSecretSnippets(t, store)
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: literalPattern, Mode: "literal", SessionID: "literal-search", Sources: []string{"tool_input", "tool_result"}, Limit: 50})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 6)
+	for _, match := range page.Matches {
+		assert.Contains(t, match.Snippet, literalPattern)
+	}
 	for _, tc := range []struct {
 		pattern string
 		count   int

@@ -65,3 +65,35 @@ func TestLiteralSpanKeyContext(t *testing.T) {
 		assert.Equal(t, "value", text[start:end])
 	}
 }
+
+func TestLiteralAssignmentSnippetRedaction(t *testing.T) {
+	for _, body := range []string{
+		`{"command":"SECRET = \"vZ7fK2mQ9xR4pL8sN6cY3wA5\""}`,
+		`tools.exec_command({cmd:"SECRET = \"vZ7fK2mQ9xR4pL8sN6cY3wA5\""})`,
+	} {
+		text, start, end, ok := LiteralSpan(1, body, "SECRET")
+		require.True(t, ok)
+		snippet := (ContentSearchFilter{}).BuildSnippet(text, start, end)
+		assert.Contains(t, snippet, "SECRET")
+		assert.NotContains(t, snippet, "vZ7fK2mQ9xR4pL8sN6cY3wA5")
+	}
+}
+
+func TestLiteralDecodedAssignmentSnippet(t *testing.T) {
+	const pattern = `model_reasoning_effort = "xhigh"`
+	for _, body := range []string{
+		`{"command":"model_reasoning_effort = \"xhigh\""}`,
+		`{"output":"model_reasoning_effort = \"xhigh\""}`,
+		`tools.exec_command({cmd:"model_reasoning_effort = \"xhigh\""})`,
+		`const command = "model_reasoning_effort = \"xhigh\""; tools.exec_command(command)`,
+	} {
+		for _, src := range []int{1, 2, 3} {
+			if src != 1 && !strings.HasPrefix(body, "{") {
+				continue
+			}
+			text, start, end, ok := LiteralSpan(src, body, pattern)
+			require.True(t, ok, body)
+			assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
+		}
+	}
+}
