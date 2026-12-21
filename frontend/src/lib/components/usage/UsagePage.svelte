@@ -336,6 +336,13 @@
     void usage.fetchTopSessions();
   }
 
+  // Reset before the URL write-back and hydration below, so the old
+  // exclusions never reach the URL that hydration reads back.
+  $effect(() => {
+    void sessions.filters.project;
+    untrack(() => usage.resetExclusionsOnScopeChange());
+  });
+
   $effect(() => {
     const route = router.route;
     const params = router.params;
@@ -453,6 +460,7 @@
           updateYokeFromUsage(state);
         }
       }
+      usage.resetExclusionsOnScopeChange();
       const newExProject = splitExcludeProjectParam(
         params["exclude_project"],
       ).usageExcludedProjects;
@@ -863,6 +871,17 @@
   }
 
   @media (max-width: 760px) {
+    .toolbar-controls {
+      min-width: 0;
+      --branch-picker-min-width: 100%;
+      --branch-picker-max-width: 100%;
+    }
+
+    .toolbar-controls > :global(.filter-chip-dropdown),
+    .toolbar-controls > :global(.branch-picker) {
+      width: 100%;
+    }
+
     .bottom-grid {
       grid-template-columns: 1fr;
     }
