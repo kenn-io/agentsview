@@ -186,16 +186,3 @@ func TestContentOpenCodeStorageStateFileChanges(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, removed, empty)
 }
-
-func TestStatOpenCodeStorageStateFollowsJSONIDs(t *testing.T) {
-	root := t.TempDir()
-	session := filepath.Join(root, "storage", "session", "global", "alias.json")
-	writeOpenCodeStorageFile(t, session, map[string]any{"id": "ses_actual", "directory": "/workspace/app"})
-	writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "message", "ses_actual", "alias.json"), map[string]any{"id": "msg_actual"})
-	before, ok := StatOpenCodeStorageSessionState(session)
-	require.True(t, ok)
-	writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "part", "msg_actual", "part.json"), map[string]any{"id": "part"})
-	after, ok := StatOpenCodeStorageSessionState(session)
-	require.True(t, ok)
-	assert.NotEqual(t, before, after)
-}

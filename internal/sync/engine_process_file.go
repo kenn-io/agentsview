@@ -1278,7 +1278,7 @@ func (e *Engine) processProviderFile(
 		(e.providerDBBackedWorkerSourceFresh(ctx, file.Agent, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
 		)) {
-		if storageStateOK && providerSemantics.FingerprintHashRequiredForFreshness && fingerprint.Hash != "" && fingerprint.ContentDigest != "" {
+		if storageStateOK && providerSemantics.FingerprintHashRequiredForFreshness && fingerprint.ContentDigest != "" {
 			e.promoteOpenCodeStorageSession(file.Path, "content:"+fingerprint.ContentDigest, storageSnap)
 		}
 		return processResult{

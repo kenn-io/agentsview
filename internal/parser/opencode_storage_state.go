@@ -17,8 +17,10 @@ import (
 // file-backed OpenCode-format storage session: a digest over the name, size,
 // and nanosecond mtime of the session JSON and of every message and part
 // file under the session's message and part directories. It takes each
-// message's part directory from its JSON ID through the parser's shared walk.
-// Two equal states mean those files carry an identical stat signature, so a
+// message's part directory from the message filename, while the parser uses
+// the id inside the message JSON, so the two can cover different files when
+// they disagree. Two equal states mean those files carry an identical stat
+// signature, so a
 // session whose state matches a previously verified one can skip re-parsing.
 //
 // The signature is deliberately per-file rather than an aggregate max-mtime:
@@ -45,7 +47,6 @@ func StatOpenCodeStorageSessionState(sessionPath string) (string, bool) {
 		info.Size(), info.ModTime().UnixNano(),
 	)
 	var session struct {
-		ID        string `json:"id"`
 		Directory string `json:"directory"`
 	}
 	raw, err := os.ReadFile(sessionPath)
@@ -77,35 +78,54 @@ func StatOpenCodeStorageSessionState(sessionPath string) (string, bool) {
 	root := filepath.Dir(filepath.Dir(filepath.Dir(
 		filepath.Dir(sessionPath),
 	)))
-	err = walkOpenCodeStorageFiles(root, session.ID,
-		func(entry os.DirEntry, raw []byte) (string, error) {
-			info, err := entry.Info()
-			if err != nil {
-				return "", err
-			}
-			record("message", entry.Name(), info.Size(), info.ModTime().UnixNano())
-			var msg struct {
-				ID string `json:"id"`
-			}
-			if err := json.Unmarshal(raw, &msg); err != nil {
-				return "", err
-			}
-			if msg.ID == "" {
-				return "", fmt.Errorf("missing id")
-			}
-			return msg.ID, nil
-		},
-		func(id string, entry os.DirEntry, _ []byte) error {
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			record("part", id+"/"+entry.Name(), info.Size(), info.ModTime().UnixNano())
-			return nil
-		},
+	sessionID := strings.TrimSuffix(
+		filepath.Base(sessionPath), filepath.Ext(sessionPath),
 	)
+	messageDir := filepath.Join(root, "storage", "message", sessionID)
+	msgEntries, err := os.ReadDir(messageDir)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return hex.EncodeToString(h.Sum(nil)), true
+		}
 		return "", false
+	}
+	for _, entry := range msgEntries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		msgInfo, err := entry.Info()
+		if err != nil {
+			return "", false
+		}
+		record(
+			"message", entry.Name(),
+			msgInfo.Size(), msgInfo.ModTime().UnixNano(),
+		)
+		messageID := strings.TrimSuffix(
+			entry.Name(), filepath.Ext(entry.Name()),
+		)
+		partDir := filepath.Join(root, "storage", "part", messageID)
+		partEntries, err := os.ReadDir(partDir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", false
+		}
+		for _, partEntry := range partEntries {
+			if partEntry.IsDir() ||
+				!strings.HasSuffix(partEntry.Name(), ".json") {
+				continue
+			}
+			partInfo, err := partEntry.Info()
+			if err != nil {
+				return "", false
+			}
+			record(
+				"part", messageID+"/"+partEntry.Name(),
+				partInfo.Size(), partInfo.ModTime().UnixNano(),
+			)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), true
 }
