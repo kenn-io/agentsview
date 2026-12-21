@@ -269,6 +269,7 @@ type EngineConfig struct {
 	// ToolResultImages carries the configured retention policy into workers
 	// that open the source archive read-only before building a replacement.
 	ToolResultImages config.ToolResultImages
+	NoTrailerScan    bool
 	AssetsDir        string
 	// IncludeCwdPrefixes, when non-empty, restricts ingestion to
 	// sessions whose working directory equals one of the prefixes
@@ -411,6 +412,7 @@ type Engine struct {
 	// stagedCodexDir is the scratch directory for staged Codex parses.
 	stagedCodexDir   string
 	toolResultImages config.ToolResultImages
+	noTrailerScan    bool
 	t3StatePath      string
 	cwdFilter        cwdPrefixFilter
 	// scanProtectedPaths, homeDir, and goos gate passive probing of macOS
@@ -871,6 +873,7 @@ func NewEngine(ctx context.Context,
 		stagedCodexMin:          stagedCodexMinBytes(cfg.StagedCodexParseMinBytes),
 		stagedCodexDir:          stagedCodexDir,
 		toolResultImages:        toolResultImages,
+		noTrailerScan:           cfg.NoTrailerScan,
 		t3StatePath:             config.T3StateDBPath(),
 		cwdFilter:               newCwdPrefixFilter(cfg.IncludeCwdPrefixes),
 		scanProtectedPaths:      cfg.ScanProtectedPaths,

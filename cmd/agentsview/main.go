@@ -421,6 +421,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			BlockedResultCategories: cfg.ResultContentBlockedCategories,
 			ArchiveContent:          cfg.ArchiveContent,
 			FrictionEnabled:         cfg.Friction.Enabled,
+			NoTrailerScan:           cfg.NoTrailerScan,
 			Emitter:                 emitter,
 			DeferStartupMaintenance: deferStartupMaintenance(
 				skipInitialSync || startupRebuild, workerAfterListen,

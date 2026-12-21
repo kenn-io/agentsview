@@ -31,6 +31,7 @@ type syncWorkerPrivacy struct {
 	Folders          []string
 	Blocked          []string
 	ToolResultImages config.ToolResultImages
+	NoTrailerScan    bool
 }
 
 // runningAsSyncWorker reports whether this process is a sync-worker child
@@ -112,6 +113,7 @@ func newSyncWorkerCommand() *cobra.Command {
 				cfg.SyncIncludeCwdPrefixes = privacy.Folders
 				cfg.ResultContentBlockedCategories = privacy.Blocked
 				cfg.ToolResultImages = privacy.ToolResultImages
+				cfg.NoTrailerScan = privacy.NoTrailerScan
 			}
 			// Route log output to debug.log like every other subcommand.
 			// The daemon passes its own stderr to this child, so engine
@@ -539,5 +541,6 @@ func workerEngineConfig(cfg config.Config) sync.EngineConfig {
 		ToolResultImages:        cfg.ToolResultImages,
 		AssetsDir:               filepath.Join(cfg.DataDir, "assets"),
 		ArchiveContent:          cfg.ArchiveContent,
+		NoTrailerScan:           cfg.NoTrailerScan,
 	}
 }
