@@ -28,8 +28,10 @@ func TestSyncEngineForLocalHonorsTrailerScanOptOut(t *testing.T) {
 			repo := t.TempDir()
 			for _, args := range [][]string{
 				{"init", "-q", "-b", "main"},
-				{"-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm",
-					"Editor\n\nAgent-Session: claude:editor-session"},
+				{
+					"-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm",
+					"Editor\n\nAgent-Session: claude:editor-session",
+				},
 			} {
 				cmd := exec.CommandContext(t.Context(), "git", args...)
 				cmd.Dir = repo
