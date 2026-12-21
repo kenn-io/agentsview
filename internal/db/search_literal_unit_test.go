@@ -97,6 +97,29 @@ func TestLiteralSpanKeyContext(t *testing.T) {
 	}
 }
 
+func TestLiteralIndentedAssignmentOffsets(t *testing.T) {
+	for _, body := range []string{
+		`{"command":"  id=plainvalue"}`,
+		`tools.exec_command({command:"  id=plainvalue"})`,
+	} {
+		for _, tc := range []struct{ pattern, span string }{
+			{" ", " "},
+			{"  ", "  "},
+			{" id", " command_id"},
+			{"  id=plainvalue", "  command_id=plainvalue"},
+			{"id=plainvalue", "id=plainvalue"},
+			{"plainvalue", "plainvalue"},
+		} {
+			t.Run(body+tc.pattern, func(t *testing.T) {
+				text, start, end, ok := LiteralSpan(1, body, tc.pattern)
+				require.True(t, ok)
+				require.LessOrEqual(t, end, len(text))
+				assert.Equal(t, tc.span, text[start:end])
+			})
+		}
+	}
+}
+
 func TestLiteralAssignmentSnippetRedaction(t *testing.T) {
 	for _, body := range []string{
 		`{"command":"SECRET = \"vZ7fK2mQ9xR4pL8sN6cY3wA5\""}`,
