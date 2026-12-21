@@ -620,10 +620,6 @@ const maxSubstringIndexTrigrams = 32
 // substringIndexQuery returns a case-insensitive FTS5 query for the literals.
 // It reports false when none has a trigram the index can look up.
 func substringIndexQuery(literals ...string) (string, bool) {
-	return substringIndexQueryLimit(maxSubstringIndexTrigrams, literals...)
-}
-
-func substringIndexQueryLimit(limit int, literals ...string) (string, bool) {
 	seen := make(map[string]struct{})
 	var terms []string
 	var runs [][]rune
@@ -633,7 +629,7 @@ func substringIndexQueryLimit(limit int, literals ...string) (string, bool) {
 			runs = append(runs, runes)
 		}
 	}
-	for offset := 0; len(runs) > 0 && len(terms) < limit; offset++ {
+	for offset := 0; len(runs) > 0 && len(terms) < maxSubstringIndexTrigrams; offset++ {
 		remaining := runs[:0]
 		for _, run := range runs {
 			if offset+3 > len(run) {
@@ -646,7 +642,7 @@ func substringIndexQueryLimit(limit int, literals ...string) (string, bool) {
 			}
 			seen[trigram] = struct{}{}
 			terms = append(terms, `"`+strings.ReplaceAll(trigram, `"`, `""`)+`"`)
-			if len(terms) == limit {
+			if len(terms) == maxSubstringIndexTrigrams {
 				break
 			}
 		}
@@ -661,7 +657,7 @@ func substringIndexGroupsQuery(groups [][]string) (string, bool) {
 	}
 	var parts []string
 	for _, group := range groups {
-		query, ok := substringIndexQueryLimit(maxSubstringIndexTrigrams/len(groups), group...)
+		query, ok := substringIndexQuery(group...)
 		if !ok {
 			return "", false
 		}

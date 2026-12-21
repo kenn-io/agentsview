@@ -1937,6 +1937,14 @@ func TestRequiredLiteralGroups(t *testing.T) {
 	assert.Contains(t, query, " OR ")
 	assert.Contains(t, query, `"alp"`)
 	assert.Contains(t, query, `"zeb"`)
+	long := "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"
+	query, ok = substringIndexGroupsQuery([][]string{{long}, {long}})
+	require.True(t, ok)
+	parts := strings.Split(query, " OR ")
+	require.Len(t, parts, 2)
+	for _, part := range parts {
+		assert.Equal(t, maxSubstringIndexTrigrams, strings.Count(part, `" AND "`)+1)
+	}
 	_, ok = substringIndexGroupsQuery([][]string{{"alpha"}, {"xy"}})
 	assert.False(t, ok)
 }
