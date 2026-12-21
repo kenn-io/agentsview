@@ -132,6 +132,31 @@ func ReconcileProviderHistory(
 	}
 
 	switch agent {
+	case parser.AgentAntigravityCLI:
+		if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary || !strings.HasSuffix(candidate.Parsed.Session.File.Path, ".pb") || slices.ContainsFunc(candidate.Messages, isAntigravityPreview) {
+			return result, ctx.Err()
+		}
+		if err := prior.loadMessages(ctx); err != nil {
+			return HistoryResult{}, err
+		}
+		for _, message := range prior.Messages {
+			if !isAntigravityPreview(message) {
+				continue
+			}
+			candidate.Messages = append(candidate.Messages, message)
+			slices.SortStableFunc(candidate.Messages, func(a, b db.Message) int { return strings.Compare(a.Timestamp, b.Timestamp) })
+			for i := range candidate.Messages {
+				candidate.Messages[i].Ordinal = i
+			}
+			if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, candidate.Messages, candidate.Parsed.Session.CountsAuthoritative); err != nil {
+				return HistoryResult{}, err
+			}
+			result.Candidate = candidate
+			result.Action = HistoryMerge
+			result.PriorContributed = true
+			break
+		}
+		return result, ctx.Err()
 	case parser.AgentOpenClaw:
 		return reconcileOpenClawSQLiteArchive(
 			ctx, candidate, *prior, options, result,
@@ -211,6 +236,10 @@ func ReconcileProviderHistory(
 	default:
 		return result, ctx.Err()
 	}
+}
+
+func isAntigravityPreview(m db.Message) bool {
+	return m.Role == string(parser.RoleAssistant) && strings.HasPrefix(m.Content, "[Antigravity CLI: decrypted transcript preview]\n")
 }
 
 // reconcileGrokAgentHostSummaryArchive retains an archived Grok CLI 2.x

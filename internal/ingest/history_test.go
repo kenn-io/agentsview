@@ -13,6 +13,43 @@ import (
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
+func TestAntigravityHistoryKeepsUnavailablePreview(t *testing.T) {
+	const preview = "[Antigravity CLI: decrypted transcript preview]\nreadable reply"
+	prior := &ingest.PriorSession{Messages: []db.Message{{Role: "assistant", Content: preview, Timestamp: "2026-01-02T00:00:00Z"}}}
+	base := ingest.Candidate{
+		Session:  db.Session{ID: "antigravity-cli:one", Agent: string(parser.AgentAntigravityCLI)},
+		Messages: []db.Message{{Role: "user", Content: "new prompt", Timestamp: "2026-01-01T00:00:00Z"}},
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary, File: parser.FileInfo{Path: "/instance/conversations/one.pb"}}},
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*ingest.Candidate)
+		want ingest.HistoryAction
+	}{
+		{name: "preview unavailable", edit: func(*ingest.Candidate) {}, want: ingest.HistoryMerge},
+		{name: "preview updated", edit: func(c *ingest.Candidate) {
+			c.Messages = append(c.Messages, db.Message{Role: "assistant", Content: preview + " updated"})
+		}, want: ingest.HistoryReplace},
+		{name: "full transcript", edit: func(c *ingest.Candidate) { c.Parsed.Session.TranscriptFidelity = parser.TranscriptFidelityFull }, want: ingest.HistoryReplace},
+		{name: "database transcript", edit: func(c *ingest.Candidate) { c.Parsed.Session.File.Path = "/instance/conversations/one.db" }, want: ingest.HistoryReplace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := base
+			c.Messages = append([]db.Message(nil), base.Messages...)
+			tc.edit(&c)
+			got, err := ingest.ReconcileProviderHistory(t.Context(), c, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Action)
+			if tc.want == ingest.HistoryMerge {
+				require.Len(t, got.Candidate.Messages, 2)
+				assert.Equal(t, "new prompt", got.Candidate.Messages[0].Content)
+				assert.Equal(t, preview, got.Candidate.Messages[1].Content)
+				assert.True(t, got.PriorContributed)
+			}
+		})
+	}
+}
+
 func TestReconcileProviderHistoryPreservesEmptyRooArchive(t *testing.T) {
 	prior := &ingest.PriorSession{
 		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode)},

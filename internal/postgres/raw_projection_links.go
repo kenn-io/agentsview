@@ -65,6 +65,7 @@ var hostedLinkFromSQL = ` FROM raw_session_links e
  JOIN raw_session_branches owner ON owner.branch_id=e.branch_id AND owner.active
  JOIN sessions own_session ON own_session.id=owner.session_id
  JOIN raw_source_projections owner_source ON owner_source.source_id=owner.source_id
+ JOIN raw_manifests owner_manifest ON owner_manifest.manifest_id=owner.manifest_id
  JOIN LATERAL (
    SELECT EXISTS (
      SELECT 1 FROM raw_session_public_aliases a
@@ -80,10 +81,15 @@ var hostedLinkFromSQL = ` FROM raw_session_links e
      JOIN raw_session_branches b ON b.group_id=a.group_id AND b.active
        AND (a.anchor_branch='' OR a.anchor_branch=b.branch_id)
      JOIN raw_source_projections target_source ON target_source.source_id=b.source_id
+     JOIN raw_manifests target_manifest ON target_manifest.manifest_id=b.manifest_id
      JOIN sessions materialized ON materialized.id=b.session_id
      WHERE a.alias_id=e.target_alias
        AND (b.source_id=owner.source_id OR (NOT authority.exact
-         AND owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
+         AND (owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
+           OR (owner_source.provider='antigravity-cli'
+             AND replace(owner_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.](pb|db)|implicit/[^/]+[.]pb)$'
+             AND replace(target_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.](pb|db)|implicit/[^/]+[.]pb)$'
+             AND regexp_replace(replace(owner_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '') = regexp_replace(replace(target_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '')))
          AND target_source.tenant_id=owner_source.tenant_id
          AND target_source.device_id=owner_source.device_id
          AND target_source.provider=owner_source.provider

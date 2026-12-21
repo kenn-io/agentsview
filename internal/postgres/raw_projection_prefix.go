@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -46,6 +47,43 @@ func reconcileRawPrefixes(ctx context.Context, tx *sql.Tx, group string) error {
 			extends[id][other], err = rawTranscriptPrefix(p, q)
 			if err != nil {
 				return err
+			}
+		}
+	}
+	// The legacy preview and its SQLite successor describe the same source,
+	// but the synthetic preview is not a prefix of the full transcript.
+	if len(payloads) > 1 {
+		rows, err := tx.QueryContext(ctx, `SELECT b.captured_session_id,m.source_key FROM raw_session_branches b JOIN raw_source_projections p ON p.source_id=b.source_id JOIN raw_manifests m ON m.manifest_id=b.manifest_id WHERE b.group_id=$1 AND b.active AND p.provider='antigravity-cli'`, group)
+		if err != nil {
+			return err
+		}
+		type capture struct{ session, path string }
+		var captures []capture
+		for rows.Next() {
+			var c capture
+			if err = rows.Scan(&c.session, &c.path); err != nil {
+				rows.Close()
+				return err
+			}
+			c.path = strings.ReplaceAll(c.path, `\`, "/")
+			captures = append(captures, c)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, older := range captures {
+			if !strings.Contains(older.path, "/conversations/") || !strings.HasSuffix(older.path, ".pb") || extends[older.session] == nil {
+				continue
+			}
+			for _, newer := range captures {
+				if strings.TrimSuffix(older.path, ".pb")+".db" == newer.path && extends[newer.session] != nil {
+					extends[older.session][newer.session] = true
+					if older.session != newer.session {
+						extends[newer.session][older.session] = false
+					}
+				}
 			}
 		}
 	}
