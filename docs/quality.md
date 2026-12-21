@@ -1,7 +1,8 @@
 ---
-last_edited: 2026-11-09
+type: Reference
 title: Quality
 description: Deterministic quality signals and recommendations computed from session data
+generated: { by: human:rodboev, at: "2026-12-03T17:55:59Z" }
 ---
 
 Use **Quality** to review observable patterns in your session archive. Unlike

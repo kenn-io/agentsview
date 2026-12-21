@@ -1,6 +1,8 @@
 ---
+type: Reference
 title: Activity
 description: Activity, concurrency, and session-time reporting in AgentsView
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-17T22:43:18Z" }
 ---
 
 Use **Activity** to see when agents ran, how much work overlapped, and what it

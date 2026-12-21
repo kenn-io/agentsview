@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Product"
+description: "Describe AgentsView users, product direction, and interface expectations."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-08T15:08:04Z" }
+---
 # Product
 
 ## Register

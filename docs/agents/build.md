@@ -1,3 +1,9 @@
+---
+type: Guide
+title: "Build and Dependency Rules"
+description: "Set rules for build commands, toolchains, CI filters, and frontend dependencies."
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-16T19:27:49Z" }
+---
 # Build and Dependency Rules
 
 Read this file before changing build commands, toolchain setup, CI build tags,

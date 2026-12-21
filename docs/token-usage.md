@@ -1,6 +1,8 @@
 ---
+type: Reference
 title: Token Usage & Costs
 description: Fast token usage and cost reports from your local AgentsView database
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-15T13:33:08Z" }
 ---
 
 AgentsView records token usage as it ingests messages and usage events from

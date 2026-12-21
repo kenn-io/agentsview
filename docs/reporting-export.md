@@ -1,6 +1,8 @@
 ---
+type: Reference
 title: Reporting Export
 description: Canonical hourly activity and usage exports for reporting integrations
+generated: { by: human:rodboev, at: "2026-12-16T17:47:58Z" }
 ---
 
 Use `agentsview export hour`, `day`, and `digest` to build reports from your

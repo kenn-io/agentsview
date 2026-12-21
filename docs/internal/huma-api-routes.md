@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Huma API Routes"
+description: "Set ownership and implementation rules for Huma API route groups."
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-16T19:27:49Z" }
+---
 # Huma API Routes
 
 The server API is registered with Huma route groups. Keep each route group

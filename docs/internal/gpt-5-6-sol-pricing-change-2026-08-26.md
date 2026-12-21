@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "GPT-5.6 Sol pricing change research on 2026-08-26"
+description: "Record research into the August 2026 GPT-5.6 Sol pricing change."
+generated: { by: human:mariusvniekerk, at: "2026-08-27T11:41:17Z" }
+---
 # GPT-5.6 Sol pricing change research on 2026-08-26
 
 ## Conclusion

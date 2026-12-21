@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Performance simulator"
+description: "Describe the synthetic ingest and query performance simulator."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-03T09:58:15Z" }
+---
 # Performance simulator
 
 `cmd/perfsim` creates synthetic Claude/Codex JSONL sources or an OpenCode SQLite

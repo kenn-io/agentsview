@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Performance Gates"
+description: "Describe regression classes, deterministic performance tests, and optional benchmarks."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-03T17:43:01Z" }
+---
 # Performance Gates
 
 agentsview has repeatedly shipped performance regressions where sync work

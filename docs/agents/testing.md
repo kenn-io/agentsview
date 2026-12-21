@@ -1,3 +1,9 @@
+---
+type: Guide
+title: "Testing Rules"
+description: "Set expectations for coverage, test isolation, and verification."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-03T22:07:11Z" }
+---
 # Testing Rules
 
 Read this file before adding or changing tests.

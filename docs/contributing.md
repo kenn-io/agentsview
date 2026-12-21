@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: Contributing
 description: Engineering standards and review workflow for AgentsView contributions
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-16T19:27:49Z" }
 ---
 
 # Contributing to AgentsView (for Humans)

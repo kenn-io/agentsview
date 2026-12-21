@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: Quick Start
 description: Get AgentsView running in under a minute
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-16T19:27:49Z" }
 ---
 
 CLI examples use the commands from 0.47.0 and later. For older releases, use

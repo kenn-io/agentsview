@@ -1,3 +1,9 @@
+---
+type: Guide
+title: "Prepare a screenshot corpus"
+description: "Prepare and retain a reviewed native session corpus for screenshot capture."
+generated: { by: human:wesm, at: "2026-10-31T04:06:30Z" }
+---
 # Prepare a screenshot corpus
 
 A corpus is a reviewed directory of native session files and a checksummed

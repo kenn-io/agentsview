@@ -1,3 +1,9 @@
+---
+type: Guide
+title: "S3 Provider Rules"
+description: "Describe implementation contracts for discovering and ingesting sessions from S3 providers."
+generated: { by: human:rodboev, at: "2026-10-10T11:26:09Z" }
+---
 # S3 Provider Rules
 
 Read this file before enabling S3 ingest for an agent, changing `S3Provider` /

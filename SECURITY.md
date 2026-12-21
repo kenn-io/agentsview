@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Security and Privacy Posture"
+description: "Describe the security and privacy posture and how to report vulnerabilities."
+generated: { by: human:rodboev, at: "2026-12-17T20:58:08Z" }
+---
 # Security and Privacy Posture
 
 ## Status

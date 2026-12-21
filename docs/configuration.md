@@ -1,6 +1,8 @@
 ---
+type: Reference
 title: Configuration
 description: Config file, default paths, and runtime settings
+generated: { by: human:rodboev, at: "2026-12-21T01:00:37Z" }
 ---
 
 ## Data Directory

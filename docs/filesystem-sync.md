@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: Filesystem Session Sync
 description: View sessions from multiple machines by transporting native agent session directories to one AgentsView instance
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-06T01:41:06Z" }
 ---
 
 You can view sessions from multiple machines without PostgreSQL by transporting

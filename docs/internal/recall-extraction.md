@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Recall Extraction"
+description: "Explain the design contracts for automatic recall extraction."
+generated: { by: human:rodboev, at: "2026-12-13T03:38:08Z" }
+---
 # Recall Extraction
 
 This document records the design contracts of automatic recall extraction: the

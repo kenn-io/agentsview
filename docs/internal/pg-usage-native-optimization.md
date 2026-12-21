@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "PostgreSQL usage benchmark decision"
+description: "Record benchmark evidence for PostgreSQL usage query optimization."
+generated: { by: human:rodboev, at: "2026-08-25T10:46:44Z" }
+---
 # PostgreSQL usage benchmark decision
 
 PostgreSQL usage currently uses the live query methods in

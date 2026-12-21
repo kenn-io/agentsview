@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Usage Aggregate Cache"
+description: "Explain the usage aggregate cache and its relationship to the archive."
+generated: { by: human:rodboev, at: "2026-11-13T11:30:28Z" }
+---
 # Usage Aggregate Cache
 
 ## Purpose

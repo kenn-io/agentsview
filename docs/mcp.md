@@ -1,7 +1,8 @@
 ---
-last_edited: 2026-12-15
+type: Reference
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
+generated: {by: unknown/gpt-6.3-astra, at: "2026-12-21T18:34:02Z"}
 ---
 
 Use `agentsview mcp` to run a

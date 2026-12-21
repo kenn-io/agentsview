@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Local session archives"
+description: "Explain portable session capture, archive assembly, recovery, and outstanding verification."
+generated: { by: human:wesm, at: "2026-10-13T01:27:02Z" }
+---
 # Local session archives
 
 Status: implemented on this branch; not yet released. User instructions and

@@ -1,7 +1,8 @@
 ---
-last_edited: 2026-11-13
+type: Guide
 title: PostgreSQL Sync
 description: Share sessions across machines with PostgreSQL push sync, an auto-push service, and a read-only server
+generated: { by: codex/gpt-6, at: "2026-12-18T16:54:06Z" }
 ---
 
 AgentsView stores sessions locally in SQLite by default. With PostgreSQL sync,

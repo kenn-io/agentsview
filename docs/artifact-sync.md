@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: Artifact Folder Sync
 description: Exchange normalized sessions between AgentsView archives through a trusted folder
+generated: { by: human:rodboev, at: "2026-11-30T22:23:26Z" }
 ---
 
 You can exchange normalized AgentsView sessions between machines through any

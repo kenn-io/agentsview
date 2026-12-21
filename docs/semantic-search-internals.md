@@ -1,6 +1,8 @@
 ---
+type: Explanation
 title: Semantic Search Internals
 description: Architecture and invariants behind the vector index — storage, generations, build pipeline, concurrency, and search path
+generated: { by: codex/gpt-6.3-astra, at: "2026-12-16T14:47:56Z" }
 ---
 
 This page documents the internal design of

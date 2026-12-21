@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: Usage Guide
 description: Complete guide to the AgentsView web interface
+generated: { by: unknown/claude-opus-5-5, at: "2026-12-21T15:30:33Z" }
 ---
 
 AgentsView serves a web interface for browsing, searching, and analyzing your AI

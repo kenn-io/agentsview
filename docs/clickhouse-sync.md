@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: ClickHouse Sync
 description: Push the SQLite archive into ClickHouse and serve a read-only web UI from it
+generated: {by: antigravity/gemini-4-neon, at: "2026-12-20T16:19:42Z"}
 ---
 
 AgentsView stores your sessions locally in SQLite. You can copy them to

@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Codex Cloud source design"
+description: "Explain how the Codex Cloud source imports and represents hosted threads."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-18T13:50:29Z" }
+---
 # Codex Cloud source design
 
 The `codex-cloud` source imports threads that live only on OpenAI's hosted Codex

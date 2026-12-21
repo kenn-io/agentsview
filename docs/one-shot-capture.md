@@ -1,6 +1,8 @@
 ---
+type: Guide
 title: One-shot CI capture
 description: Capture exact usage from one supported non-interactive agent execution
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-22T16:44:16Z" }
 ---
 
 # One-shot CI capture

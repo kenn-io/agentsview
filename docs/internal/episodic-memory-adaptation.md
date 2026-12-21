@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "Episodic Memory adaptation provenance"
+description: "Record the provenance and changes in the episodic memory adaptation."
+generated: { by: human:salmonumbrella, at: "2026-09-22T13:22:42Z" }
+---
 # Episodic Memory adaptation provenance
 
 AgentsView's conversation-recall instructions adapt these files from

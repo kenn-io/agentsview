@@ -1,5 +1,8 @@
 ---
-last_edited: 2026-12-15
+type: Explanation
+title: "Conversation-memory verification"
+description: "Describe the layers used to verify conversation recall and memory integrations."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-15T23:22:17Z" }
 ---
 
 # Conversation-memory verification

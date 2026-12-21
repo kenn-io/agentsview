@@ -1,6 +1,8 @@
 ---
+type: Reference
 title: Session Export
 description: Content-free session summary exports for scripting and analytics
+generated: { by: human:rodboev, at: "2026-12-13T02:56:16Z" }
 ---
 
 Run `agentsview export sessions` when your reporting scripts need session

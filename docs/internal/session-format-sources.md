@@ -1,5 +1,8 @@
 ---
-last_edited: 2026-12-15
+type: Explanation
+title: "Session Format Source Inventory"
+description: "Catalog reproducible sources for session formats consumed by AgentsView."
+generated: {by: human:salmonumbrella, at: "2026-12-21T17:46:54Z"}
 ---
 
 # Session Format Source Inventory

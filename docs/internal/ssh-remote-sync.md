@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: "SSH remote sync"
+description: "Explain the design and tradeoffs of SSH remote synchronization."
+generated: { by: human:kvnloo, at: "2026-11-30T22:12:47Z" }
+---
 # SSH remote sync
 
 Status: implemented. [Remote Access](../remote-access.md#ssh-remote-sync) is
