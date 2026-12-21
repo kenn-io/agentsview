@@ -142,8 +142,8 @@ func TestAntigravityPreviewRetainsArchivedUsage(t *testing.T) {
 			}
 			got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
 			require.NoError(t, err)
-			require.Len(t, got.Candidate.Parsed.UsageEvents, 1)
-			assert.Equal(t, 20, got.Candidate.Session.TotalOutputTokens)
+			require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
+			assert.Equal(t, 30, got.Candidate.Session.TotalOutputTokens)
 		})
 	}
 }
@@ -1483,8 +1483,28 @@ func TestAntigravitySidecarUsageWithoutDedupKeys(t *testing.T) {
 	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}, UsageEvents: []parser.ParsedUsageEvent{{Source: "sidecar", Model: "model", OccurredAt: "2026-01-02T00:00:00Z", OutputTokens: 21}}}}
 	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
 	require.NoError(t, err)
-	require.Len(t, got.Candidate.Parsed.UsageEvents, 1)
-	assert.Equal(t, 21, got.Candidate.Session.TotalOutputTokens)
+	require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
+	assert.Equal(t, 31, got.Candidate.Session.TotalOutputTokens)
+}
+
+func TestAntigravityPartialRetainsNewTurnAndBlocksSavedResults(t *testing.T) {
+	prior := &ingest.PriorSession{Session: db.Session{TranscriptFidelity: parser.TranscriptFidelityFull}, Messages: []db.Message{
+		{Ordinal: 0, Role: "assistant", Content: "old", Timestamp: "2026-01-01T00:00:00Z", ToolCalls: []db.ToolCall{{Category: "bash", ResultContent: "secret", ResultEvents: []db.ToolResultEvent{{Content: "detail"}}}}},
+		{Ordinal: 1, Role: "assistant", SourceUUID: "brain-artifact:task.md", Content: "artifact"},
+	}}
+	candidate := ingest.Candidate{Messages: []db.Message{{Role: "user", Content: "new", Timestamp: "2026-01-02T00:00:00Z"}}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}}}
+	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{BlockedResultCategories: map[string]bool{"bash": true}})
+	require.NoError(t, err)
+	require.Len(t, got.Candidate.Messages, 3)
+	for _, msg := range got.Candidate.Messages {
+		if msg.Content == "old" {
+			require.Len(t, msg.ToolCalls, 1)
+			assert.Empty(t, msg.ToolCalls[0].ResultContent)
+			assert.Equal(t, 6, msg.ToolCalls[0].ResultContentLength)
+			assert.Empty(t, msg.ToolCalls[0].ResultEvents[0].Content)
+			assert.Equal(t, 6, msg.ToolCalls[0].ResultEvents[0].ContentLength)
+		}
+	}
 }
 
 func TestAntigravityLegacyArtifactAndUsage(t *testing.T) {
@@ -1503,8 +1523,8 @@ func TestAntigravityLegacyArtifactAndUsage(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got.Candidate.Messages, 2)
 			assert.Equal(t, candidate.Messages[0].SourceUUID, got.Candidate.Messages[1].SourceUUID)
-			require.Len(t, got.Candidate.Parsed.UsageEvents, 1)
-			assert.Equal(t, 20, got.Candidate.Session.TotalOutputTokens)
+			require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
+			assert.Equal(t, 30, got.Candidate.Session.TotalOutputTokens)
 		})
 	}
 }
@@ -1526,8 +1546,8 @@ func TestAntigravityPartialCombinesMessagesAndUsage(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, got.Candidate.Messages, 3+extra)
 			assert.Equal(t, "new reply", got.Candidate.Messages[2].Content)
-			require.Len(t, got.Candidate.Parsed.UsageEvents, 1)
-			assert.Equal(t, 20, got.Candidate.Session.TotalOutputTokens)
+			require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
+			assert.Equal(t, 30, got.Candidate.Session.TotalOutputTokens)
 		})
 	}
 }
@@ -1576,7 +1596,7 @@ func TestAntigravityUsageReservesExactKey(t *testing.T) {
 	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}, UsageEvents: []parser.ParsedUsageEvent{{DedupKey: "event", Model: "model", OccurredAt: "2026-01-01T00:00:00Z", OutputTokens: 20}}}}
 	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
 	require.NoError(t, err)
-	require.Len(t, got.Candidate.Parsed.UsageEvents, 1)
+	require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
 	assert.Equal(t, "event", got.Candidate.Parsed.UsageEvents[0].DedupKey)
 }
 
@@ -1586,7 +1606,7 @@ func TestAntigravityExactReconciliation(t *testing.T) {
 	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
 	require.NoError(t, err)
 	require.Len(t, got.Candidate.Messages, 2)
-	require.Len(t, got.Candidate.Parsed.UsageEvents, 1)
+	require.Len(t, got.Candidate.Parsed.UsageEvents, 2)
 	assert.Equal(t, 25, got.Candidate.Parsed.UsageEvents[0].OutputTokens)
 	prior.Messages = got.Candidate.Messages
 	got, err = ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})

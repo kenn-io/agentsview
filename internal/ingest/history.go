@@ -249,7 +249,7 @@ func ReconcileProviderHistory(
 			if err != nil {
 				return HistoryResult{}, err
 			}
-			candidate.Messages = messages
+			candidate.Messages, _ = ApplyBlockedResultCategories(messages, options.BlockedResultCategories)
 			candidate.Session.TotalOutputTokens, candidate.Session.HasTotalOutputTokens,
 				candidate.Session.PeakContextTokens, candidate.Session.HasPeakContextTokens, err = UsageEventTokenTotalsContext(ctx, candidate.Parsed.UsageEvents, false)
 			if err != nil {
@@ -361,14 +361,16 @@ func ReconcileProviderHistory(
 	}
 }
 
-// antigravityMessageAfterArchive requires a timestamp later than every retained
-// row. Missing timestamps cannot prove that a fallback row is a new turn.
+// antigravityMessageAfterArchive compares dated conversation turns.
 func antigravityMessageAfterArchive(current db.Message, archived []db.Message) bool {
 	at, err := time.Parse(time.RFC3339Nano, current.Timestamp)
 	if err != nil {
 		return false
 	}
 	for _, old := range archived {
+		if strings.HasPrefix(old.SourceUUID, "brain-artifact:") {
+			continue
+		}
 		before, err := time.Parse(time.RFC3339Nano, old.Timestamp)
 		if err != nil || !at.After(before) {
 			return false
@@ -458,10 +460,34 @@ func reconcileAntigravityUsage(ctx context.Context, events []parser.ParsedUsageE
 			keys[event.DedupKey] = true
 		}
 	}
-	hasCandidateUsage := len(events) > 0
+	used := make([]bool, len(events))
+	for _, old := range prior.UsageEvents {
+		if old.DedupKey == "" {
+			continue
+		}
+		for i, event := range events {
+			if event.DedupKey == old.DedupKey {
+				used[i] = true
+				break
+			}
+		}
+	}
 	added := false
 	for _, event := range prior.UsageEvents {
-		if event.DedupKey == "" && hasCandidateUsage || event.DedupKey != "" && keys[event.DedupKey] {
+		if event.DedupKey != "" && keys[event.DedupKey] {
+			continue
+		}
+		matched := false
+		if event.DedupKey == "" && event.OccurredAt != "" {
+			for i, current := range events[:len(used)] {
+				if !used[i] && current.OccurredAt == event.OccurredAt && current.Model == event.Model {
+					used[i] = true
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
 			continue
 		}
 		retained := parser.ParsedUsageEvent{
