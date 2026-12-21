@@ -75,7 +75,7 @@ func TestSessionSourceConcurrentDivergedCopies(t *testing.T) {
 	// caching the original prefix, while the fixed one waits before reading it.
 	require.Eventually(t, func() bool {
 		var waiting bool
-		err := f.pg.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%sessions%' AND pid <> pg_backend_pid())`).Scan(&waiting)
+		err := f.pg.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%sessions%' AND pid <> pg_backend_pid())`).Scan(&waiting)
 		return err == nil && waiting
 	}, 10*time.Second, time.Second)
 	close(release)
