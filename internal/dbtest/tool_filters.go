@@ -125,7 +125,7 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 	seedArchivedOperationFilters(t, d)
 	SeedSession(t, d, "operation-encoding", "operation-encoding", WithMessageCount(3), func(s *db.Session) { s.UserMessageCount = 2 })
 	var encodedCalls []db.ToolCall
-	for _, input := range []string{`{"content":"\u0061bc"}`, `{"content":"xabcx"}`, `{"content":"ABC"}`, `{"content":"zzz"}`} {
+	for _, input := range []string{`{"content":"\u0061bc"}`, `{"content":"xabcx"}`, `{"content":"ABC"}`, `{"content":"zzz"}`, `{"content":"alpha beta"}`} {
 		encodedCalls = append(encodedCalls, db.ToolCall{ToolName: "Write", Category: "Write", InputJSON: input})
 	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operation-encoding", []db.Message{
@@ -166,6 +166,8 @@ func AssertOperationFilters(t *testing.T, store db.Store) {
 		{"regex", "abc", 2},
 		{"regex", "ABC", 1},
 		{"regex", "(?i)abc", 3},
+		{"substring", `"alpha beta"`, 1},
+		{"regex", `"alpha beta"`, 0},
 	} {
 		for _, session := range []string{"", "operation-encoding"} {
 			page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "operation-encoding", SessionID: session, Operation: "write", Mode: tc.mode, Pattern: tc.pattern})

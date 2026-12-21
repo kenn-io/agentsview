@@ -11,8 +11,8 @@ import (
 
 // OperationPattern treats substring searches as case-insensitive literal searches.
 func OperationPattern(f ContentSearchFilter) string {
-	if f.Operation != "" && (f.Mode == "" || f.Mode == "substring") {
-		return "(?i)" + regexp.QuoteMeta(f.Pattern)
+	if pattern, _ := unquoteContentSearch(f.Pattern); f.Operation != "" && (f.Mode == "" || f.Mode == "substring") {
+		return "(?i)" + regexp.QuoteMeta(pattern)
 	}
 	return f.Pattern
 }
