@@ -225,7 +225,7 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 				}
 				line := scanner.Bytes()
 				cid := gjson.GetBytes(line, "conversationId").Str
-				if cid == id || cid == "" && gjson.GetBytes(line, "timestamp").Int() != 0 && gjson.GetBytes(line, "workspace").Str != "" {
+				if cid == id || cid == "" && gjson.GetBytes(line, "timestamp").Int() != 0 && normalizedAntigravityPrompt(gjson.GetBytes(line, "display").Str) == antigravityCLINoToolCallNudge {
 					b.Write(line)
 					b.WriteByte('\n')
 				}
