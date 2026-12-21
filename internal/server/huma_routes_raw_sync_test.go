@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +89,6 @@ func TestRawSyncStatusHTTP(t *testing.T) {
 	acceptedAt := time.Date(2026, time.August, 19, 12, 0, 0, 0, time.UTC)
 	lastSeenAt := acceptedAt.Add(time.Hour)
 	want := rawsync.Status{
-		DerivationEnabled: new(false),
 		SourceHeads: []rawsync.SourceHeadStatus{{
 			DeviceID:         "dev-a",
 			ConfiguredRootID: "root-a",
@@ -148,7 +148,9 @@ func TestRawSyncStatusHTTP(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	var got rawsync.Status
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &got))
-	assert.Equal(t, want, got)
+	wantBody := want
+	wantBody.DerivationEnabled = new(false)
+	assert.Equal(t, wantBody, got)
 	assert.Equal(t, 1, auth.authenticateCalls)
 	assert.Equal(t, 1, statusReader.readCalls)
 }
@@ -1317,12 +1319,19 @@ func TestRawSyncUnauthorizedMatchesAcrossAuthPaths(t *testing.T) {
 }
 
 func TestRawSyncStatusDerivationConfiguration(t *testing.T) {
-	auth := &rawSyncAuthStub{authenticateToken: func(context.Context, string, rawsync.DeviceTokenScope) (rawsync.AuthIdentity, error) {
-		return rawsync.AuthIdentity{TenantID: "tenant-a", DeviceID: "dev-a"}, nil
-	}}
-	reader := &rawSyncStatusStub{readRawSyncStatus: func(context.Context, rawsync.AuthIdentity) (rawsync.Status, error) { return rawsync.Status{}, nil }}
-	srv := newRawSyncHTTPTestServer(t, auth, new(rawSyncCustodyStub), WithRawSyncStatus(reader), WithRawSyncDerivation(true))
-	recorder := serveRawSyncStatusRequest(t, srv, "Bearer avdt_status")
-	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	assert.Contains(t, recorder.Body.String(), `"derivation_enabled":true`)
+	for _, enabled := range []bool{true, false} {
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
+			auth := &rawSyncAuthStub{authenticateToken: func(context.Context, string, rawsync.DeviceTokenScope) (rawsync.AuthIdentity, error) {
+				return rawsync.AuthIdentity{TenantID: "tenant-a", DeviceID: "dev-a"}, nil
+			}}
+			reader := &rawSyncStatusStub{readRawSyncStatus: func(context.Context, rawsync.AuthIdentity) (rawsync.Status, error) { return rawsync.Status{}, nil }}
+			srv := newRawSyncHTTPTestServer(t, auth, new(rawSyncCustodyStub), WithRawSyncStatus(reader), WithRawSyncDerivation(enabled))
+			recorder := serveRawSyncStatusRequest(t, srv, "Bearer avdt_status")
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			var got rawsync.Status
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &got))
+			require.NotNil(t, got.DerivationEnabled)
+			assert.Equal(t, enabled, *got.DerivationEnabled)
+		})
+	}
 }
