@@ -36,6 +36,31 @@ func OperationBody(body, tool string) (string, string, string, bool) {
 	return input, envelope.Path, envelope.Outcome, true
 }
 
+// OperationText is the searchable input of one file operation.
+type OperationText struct{ Input, Path, Outcome string }
+
+// OperationTexts splits a candidate row into the file operations it records.
+// A code-mode exec script yields one per file its literal patches touch, and
+// none when it patches nothing.
+func OperationTexts(body, tool string) []OperationText {
+	input, path, outcome, ok := OperationBody(body, tool)
+	if !ok {
+		return nil
+	}
+	if tool != "exec" {
+		return []OperationText{{input, path, outcome}}
+	}
+	var texts []OperationText
+	for _, call := range parser.CodeModeCalls(input) {
+		for _, file := range parser.ExtractPatchedFiles(call.Patch()) {
+			if call.Tool == "apply_patch" {
+				texts = append(texts, OperationText{parser.PatchSection(call.Patch(), file), file, outcome})
+			}
+		}
+	}
+	return texts
+}
+
 func operationInput(input, path string) string {
 	var obj map[string]any
 	if json.Unmarshal([]byte(input), &obj) == nil && obj != nil {

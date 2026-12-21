@@ -534,12 +534,17 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 		args = append(args, f.Tool)
 	}
 	if categories, _ := FileOperationCategories(f.Operation); len(categories) > 0 {
-		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
+		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + CodeModePatchSQL("instr(tc.input_json, 'apply_patch') > 0") + ")"
 		for _, c := range categories {
 			args = append(args, c)
 		}
 	}
 	return sql, args
+}
+
+// CodeModePatchSQL also admits code-mode exec calls whose script names apply_patch.
+func CodeModePatchSQL(named string) string {
+	return " OR (tc.tool_name = 'exec' AND " + named + ")"
 }
 
 // toolEventFilterSQL narrows tool_result_events rows aliased tre. An event
@@ -1225,11 +1230,30 @@ type regexPage struct {
 	seen int
 }
 
+// add keeps m when body matches and the cursor has passed it.
+func (p *regexPage) add(m ContentMatch, body string, legacyThinking bool) {
+	loc := p.re.FindStringIndex(body)
+	if loc == nil || len(p.out) > p.f.Limit {
+		return
+	}
+	// Message candidates sort before thinking for the same row. Record
+	// matches before cursor filtering so later pages dedupe them too.
+	if p.dedupe.Suppress(m, legacyThinking) {
+		return
+	}
+	if p.seen < p.f.Cursor {
+		p.seen++
+		return
+	}
+	m.Snippet = p.f.BuildSnippet(body, loc[0], loc[1])
+	p.out = append(p.out, m)
+}
+
 // read consumes candidate rows until the page is full. SQLite reads the
 // schema again on the first row, so a missing index table can surface here.
 func (p *regexPage) read(rows *sql.Rows) error {
 	defer rows.Close()
-	f, re := p.f, p.re
+	f := p.f
 	for rows.Next() {
 		var m ContentMatch
 		var body string
@@ -1240,28 +1264,14 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			&m.Timestamp, &body, &legacyThinking); err != nil {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
+		texts := []OperationText{{Input: body}}
 		if f.Operation != "" {
-			var ok bool
-			body, m.FilePath, m.Outcome, ok = OperationBody(body, m.ToolName)
-			if !ok {
-				continue
-			}
+			texts = OperationTexts(body, m.ToolName)
 		}
-		loc := re.FindStringIndex(body)
-		if loc == nil {
-			continue
+		for _, t := range texts {
+			m.FilePath, m.Outcome = t.Path, t.Outcome
+			p.add(m, t.Input, legacyThinking)
 		}
-		// Message candidates sort before thinking for the same row. Record
-		// matches before cursor filtering so later pages dedupe them too.
-		if p.dedupe.Suppress(m, legacyThinking) {
-			continue
-		}
-		if p.seen < f.Cursor {
-			p.seen++
-			continue
-		}
-		m.Snippet = f.BuildSnippet(body, loc[0], loc[1])
-		p.out = append(p.out, m)
 		if len(p.out) > f.Limit {
 			break
 		}

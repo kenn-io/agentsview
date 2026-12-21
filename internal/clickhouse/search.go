@@ -97,7 +97,7 @@ func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
 		args = append(args, f.Tool)
 	}
 	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
-		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
+		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + db.CodeModePatchSQL("position(tc.input_json, 'apply_patch') > 0") + ")"
 		for _, c := range categories {
 			args = append(args, c)
 		}
@@ -691,18 +691,18 @@ func (s *Store) collectContentRegexMatches(
 		}
 		all = append(all, candidates...)
 	}
-	filtered := all[:0]
+	var filtered []contentCandidate
 	for _, m := range all {
+		texts := []db.OperationText{{Input: m.body}}
 		if f.Operation != "" {
-			var ok bool
-			m.body, m.match.FilePath, m.match.Outcome, ok = db.OperationBody(m.body, m.match.ToolName)
-			if !ok {
-				continue
-			}
+			texts = db.OperationTexts(m.body, m.match.ToolName)
 		}
-		if loc := re.FindStringIndex(m.body); loc != nil {
-			m.match.Snippet = f.BuildSnippet(m.body, loc[0], loc[1])
-			filtered = append(filtered, m)
+		for _, t := range texts {
+			if loc := re.FindStringIndex(t.Input); loc != nil {
+				m.match.FilePath, m.match.Outcome = t.Path, t.Outcome
+				m.match.Snippet = f.BuildSnippet(t.Input, loc[0], loc[1])
+				filtered = append(filtered, m)
+			}
 		}
 	}
 	all = filtered

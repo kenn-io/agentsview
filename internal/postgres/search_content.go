@@ -139,7 +139,7 @@ func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 		for i, c := range categories {
 			params[i] = pb.add(c)
 		}
-		sql += " AND tc.category IN (" + strings.Join(params, ", ") + ")"
+		sql += " AND (tc.category IN (" + strings.Join(params, ", ") + ")" + db.CodeModePatchSQL("strpos(tc.input_json, 'apply_patch') > 0") + ")"
 	}
 	return sql
 }
@@ -550,26 +550,23 @@ func (s *Store) searchContentRegexPG(
 		if ts != nil {
 			m.Timestamp = FormatISO8601(*ts)
 		}
+		texts := []db.OperationText{{Input: body}}
 		if f.Operation != "" {
-			var ok bool
-			body, m.FilePath, m.Outcome, ok = db.OperationBody(body, m.ToolName)
-			if !ok {
+			texts = db.OperationTexts(body, m.ToolName)
+		}
+		for _, t := range texts {
+			loc := re.FindStringIndex(t.Input)
+			if loc == nil || len(out) > f.Limit || dedupe.Suppress(m, legacyThinking) {
 				continue
 			}
+			if seen < f.Cursor {
+				seen++
+				continue
+			}
+			m.FilePath, m.Outcome = t.Path, t.Outcome
+			m.Snippet = f.BuildSnippet(t.Input, loc[0], loc[1])
+			out = append(out, m)
 		}
-		loc := re.FindStringIndex(body)
-		if loc == nil {
-			continue
-		}
-		if dedupe.Suppress(m, legacyThinking) {
-			continue
-		}
-		if seen < f.Cursor {
-			seen++
-			continue
-		}
-		m.Snippet = f.BuildSnippet(body, loc[0], loc[1])
-		out = append(out, m)
 		if len(out) > f.Limit {
 			break
 		}
