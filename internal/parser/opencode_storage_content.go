@@ -5,31 +5,40 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
-type storageContentRecorder struct{ lines []string }
+// storageContentRecorder hashes records in the shared walk's sorted file order.
+type storageContentRecorder struct{ digest hash.Hash }
 
-func (r *storageContentRecorder) add(kind, name string, raw []byte) {
+// add records a file using its already computed content hash.
+func (r *storageContentRecorder) addHash(kind, name string, sum [sha256.Size]byte) {
 	if r == nil {
 		return
 	}
-	sum := sha256.Sum256(raw)
-	r.lines = append(r.lines, fmt.Sprintf("%s\x00%s\x00%x\n", kind, name, sum))
+	if r.digest == nil {
+		r.digest = sha256.New()
+	}
+	r.digest.Write([]byte(kind + "\x00" + name + "\x00"))
+	r.digest.Write(sum[:])
 }
+
+// add records bytes read outside the message and part loader.
+func (r *storageContentRecorder) add(kind, name string, raw []byte) {
+	if r != nil {
+		r.addHash(kind, name, sha256.Sum256(raw))
+	}
+}
+
+// sum returns the digest of all recorded files.
 func (r *storageContentRecorder) sum() string {
-	if r == nil {
+	if r == nil || r.digest == nil {
 		return ""
 	}
-	sort.Strings(r.lines)
-	h := sha256.New()
-	for _, line := range r.lines {
-		h.Write([]byte(line))
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(r.digest.Sum(nil))
 }
 
 // walkOpenCodeStorageFiles follows the IDs in message JSON, as the parser does.

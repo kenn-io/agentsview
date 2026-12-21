@@ -654,7 +654,10 @@ func resolveOpenCodeStorageWorktree(
 	return resolveOpenCodeStorageWorktreeRecorded(sessionPath, sessionDirectory, nil)
 }
 
-func resolveOpenCodeStorageWorktreeRecorded(sessionPath, sessionDirectory string, rec *storageContentRecorder) (string, error) {
+// resolveOpenCodeStorageWorktreeRecorded also records project bytes used by the parser.
+func resolveOpenCodeStorageWorktreeRecorded(
+	sessionPath, sessionDirectory string, rec *storageContentRecorder,
+) (string, error) {
 	if openCodeUsableWorktree(sessionDirectory) {
 		return resolveOpenCodeWorktree(sessionDirectory, ""), nil
 	}
@@ -1161,6 +1164,7 @@ func loadOneOpenCodeSession(ctx context.Context,
 type openCodeMessageRow struct {
 	id          string
 	data        string
+	contentHash string
 	timeCreated int64
 	fileMtime   int64
 }
@@ -1185,6 +1189,7 @@ type openCodePartRow struct {
 	id          string
 	messageID   string
 	data        string
+	contentHash string
 	timeCreated int64
 	fileMtime   int64
 }
@@ -2124,12 +2129,16 @@ type openCodeStoragePartFile struct {
 	Time      openCodeStorageTime `json:"time"`
 }
 
-func loadOpenCodeStorageMessagesAndParts(root, sessionID string, rec *storageContentRecorder) ([]openCodeMessageRow, map[string][]openCodePartRow, error) {
+// loadOpenCodeStorageMessagesAndParts loads and hashes each file once.
+func loadOpenCodeStorageMessagesAndParts(
+	root, sessionID string, rec *storageContentRecorder,
+) ([]openCodeMessageRow, map[string][]openCodePartRow, error) {
 	var msgs []openCodeMessageRow
 	parts := make(map[string][]openCodePartRow)
 	err := walkOpenCodeStorageFiles(root, sessionID,
 		func(entry os.DirEntry, raw []byte) (string, error) {
-			rec.add("message", entry.Name(), raw)
+			sum := sha256.Sum256(raw)
+			rec.addHash("message", entry.Name(), sum)
 			var mf openCodeStorageMessageFile
 			if err := json.Unmarshal(raw, &mf); err != nil {
 				return "", err
@@ -2137,11 +2146,12 @@ func loadOpenCodeStorageMessagesAndParts(root, sessionID string, rec *storageCon
 			if mf.ID == "" {
 				return "", fmt.Errorf("missing id")
 			}
-			msgs = append(msgs, openCodeMessageRow{id: mf.ID, data: string(raw), timeCreated: mf.Time.messageSortTime(), fileMtime: mustEntryMtime(entry)})
+			msgs = append(msgs, openCodeMessageRow{id: mf.ID, data: string(raw), contentHash: hex.EncodeToString(sum[:]), timeCreated: mf.Time.messageSortTime(), fileMtime: mustEntryMtime(entry)})
 			return mf.ID, nil
 		},
 		func(id string, entry os.DirEntry, raw []byte) error {
-			rec.add("part", id+"/"+entry.Name(), raw)
+			sum := sha256.Sum256(raw)
+			rec.addHash("part", id+"/"+entry.Name(), sum)
 			var pf openCodeStoragePartFile
 			if err := json.Unmarshal(raw, &pf); err != nil {
 				return err
@@ -2152,7 +2162,7 @@ func loadOpenCodeStorageMessagesAndParts(root, sessionID string, rec *storageCon
 			if pf.MessageID == "" {
 				pf.MessageID = id
 			}
-			parts[id] = append(parts[id], openCodePartRow{id: pf.ID, messageID: pf.MessageID, data: string(raw), timeCreated: pf.Time.partSortTime(), fileMtime: mustEntryMtime(entry)})
+			parts[id] = append(parts[id], openCodePartRow{id: pf.ID, messageID: pf.MessageID, data: string(raw), contentHash: hex.EncodeToString(sum[:]), timeCreated: pf.Time.partSortTime(), fileMtime: mustEntryMtime(entry)})
 			return nil
 		},
 	)
@@ -2282,14 +2292,14 @@ func buildOpenCodeStorageFingerprintWithSession(
 		fpMsg := openCodeStorageFingerprintMessage{
 			ID:   msg.id,
 			Time: msg.timeCreated,
-			Hash: openCodeStorageFingerprintHash(msg.data),
+			Hash: openCodeStorageRowHash(msg.data, msg.contentHash),
 		}
 		for _, part := range partRows {
 			fpMsg.Parts = append(fpMsg.Parts,
 				openCodeStorageFingerprintPart{
 					ID:   part.id,
 					Time: part.timeCreated,
-					Hash: openCodeStorageFingerprintHash(part.data),
+					Hash: openCodeStorageRowHash(part.data, part.contentHash),
 				},
 			)
 		}
@@ -2314,6 +2324,14 @@ func decodeOpenCodeStorageFingerprint(
 		return openCodeStorageFingerprint{}, false
 	}
 	return fp, true
+}
+
+// openCodeStorageRowHash reuses storage hashes; SQLite rows are hashed on demand.
+func openCodeStorageRowHash(raw, contentHash string) string {
+	if contentHash != "" {
+		return contentHash
+	}
+	return openCodeStorageFingerprintHash(raw)
 }
 
 func openCodeStorageFingerprintHash(raw string) string {

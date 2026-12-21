@@ -19,10 +19,9 @@ import (
 // an idle archive, and every watcher event on a streaming session
 // re-parsed its entire history.
 //
-// Parsed and written sessions retain stat-based trust, which can miss a
-// same-size rewrite with a restored mtime. Sessions verified against the
-// archive use a content digest of the bytes used for the fingerprint. Watcher
-// events revoke both kinds of trust. Trust is in memory and ends on restart.
+// Sessions retain content trust from fingerprint bytes after verification or
+// writing. Providers without a content digest retain the captured stat state.
+// Watcher events revoke both kinds of trust. Trust ends on restart.
 
 // openCodeStorageSessionPath returns the discovered file's path when it is
 // a file-backed OpenCode-format storage session JSON under a storage-mode
@@ -133,7 +132,7 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 	return ok && trusted == state
 }
 
-// promoteOpenCodeStorageSession records a stat signature that was captured
+// promoteOpenCodeStorageSession records a state that was captured
 // before a parse whose outcome the archive has since absorbed (results
 // dropped as already stored, or confirmed written). The
 // capture-before-parse ordering makes overlapping writes safe: a write

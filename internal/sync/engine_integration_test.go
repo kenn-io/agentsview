@@ -903,9 +903,7 @@ func TestSyncEngineOpenCodeSQLiteCutoffPassMustNotTrustContainer(
 // per-session freshness gate for file-backed storage sessions: once a pass
 // has written (or verified) a session, an untouched session must skip
 // before fingerprinting and parsing on every later pass — including the
-// very next one after the write. The part file is made unreadable for the
-// gated pass, so any attempt to re-read the tree would surface as a
-// failure instead of a skip.
+// very next one after the write. Content verification still reads the tree.
 func TestSyncEngineOpenCodeStorageUntouchedSessionSkipsReparse(
 	t *testing.T,
 ) {
@@ -922,28 +920,34 @@ func TestSyncEngineOpenCodeStorageUntouchedSessionSkipsReparse(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	partPath := storage.addTextPart(
+	storage.addTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"gated storage reply", 1704067201000,
 	)
 
-	stats := env.engine.SyncAll(t.Context(), nil)
+	factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+	require.True(t, ok)
+	counting := &openCodeStorageParseCountingProvider{Provider: factory.NewProvider(parser.ProviderConfig{
+		Roots: []string{env.opencodeDir}, Machine: "local",
+	})}
+	engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		AgentDirs:         map[parser.AgentType][]string{parser.AgentOpenCode: {env.opencodeDir}},
+		Machine:           "local",
+		ProviderFactories: []parser.ProviderFactory{openCodeStorageParseCountingFactory{provider: counting}},
+	})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "first sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced, "first sync writes the session")
 
-	// The write pass itself promotes the session's stat signature, so
-	// the very next pass must already gate-skip it.
-	require.NoError(t, os.Chmod(partPath, 0o000), "make part unreadable")
-	t.Cleanup(func() {
-		_ = os.Chmod(partPath, 0o644)
-	})
-
-	stats = env.engine.SyncAll(t.Context(), nil)
+	stats = engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "gated sync aborted: %+v", stats)
 	assert.Equal(t, 0, stats.Failed,
-		"gated pass must not re-read message or part files")
+		"content verification must succeed")
 	assert.Equal(t, 1, stats.Skipped,
 		"verified-unchanged session must skip before parse")
+	require.EqualValues(t, 1, counting.fingerprintCalls.Load())
+	require.EqualValues(t, 1, counting.parseCalls.Load())
 	assertMessageContent(
 		t, env.db, "opencode:"+sessionID, "gated storage reply",
 	)
@@ -1501,12 +1505,8 @@ func TestWatcherOverflowReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	assertMessageContent(t, env.db, sessionID, "modified prompt")
 }
 
-// TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage covers the
-// per-root reconciliation that follows a native FSEvents drop. It does not
-// clear archive-wide caches the way lost-events recovery does, so on its own
-// it trusts a storage session whose child was rewritten with the same size and
-// mtime. Revoking event-dependent trust first, as the watcher does after a
-// drop, must make that same scoped reconciliation re-read the session.
+// TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage verifies
+// same-stat edits remain visible before and after lost-event recovery.
 func TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
@@ -1545,7 +1545,7 @@ func TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage(t *testing.T
 
 	roots := []string{env.opencodeDir}
 	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
-	assertMessageContent(t, env.db, sessionID, "original prompt")
+	assertMessageContent(t, env.db, sessionID, "modified prompt")
 
 	env.engine.InvalidateEventDependentTrust()
 	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
