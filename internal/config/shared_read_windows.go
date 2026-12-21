@@ -9,8 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func readInstallationIDFile(path string) ([]byte, error) {
-	openPath, err := installationIDWindowsPath(path)
+func openSharedFile(path string) (*os.File, error) {
+	openPath, err := sharedFileWindowsPath(path)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -23,12 +23,19 @@ func readInstallationIDFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	file := os.NewFile(uintptr(handle), path)
+	return os.NewFile(uintptr(handle), path), nil
+}
+
+func readSharedFile(path string) ([]byte, error) {
+	file, err := openSharedFile(path)
+	if err != nil {
+		return nil, err
+	}
 	defer file.Close()
 	return io.ReadAll(file)
 }
 
-func installationIDWindowsPath(path string) (string, error) {
+func sharedFileWindowsPath(path string) (string, error) {
 	if strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) || strings.HasPrefix(path, `\??\`) {
 		return path, nil
 	}
