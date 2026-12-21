@@ -212,3 +212,35 @@ func TestLiteralNestedShortKeyRedaction(t *testing.T) {
 		assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
 	}
 }
+
+func TestLiteralNestedContainerRedaction(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	for _, body := range []string{
+		`{"api_key":{"id":"\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
+		`{"api_key":[{"id":"\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}]}`,
+		`{"api_key":{"id":"id=\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
+		`{"api_key":"{\"id\":\"id=\\u0076Z7fK2mQ9xR4pL8sN6cY3wA5\"}"}`,
+		`tools.exec_command({api_key:"id=vZ7fK2mQ9xR4pL8sN6cY3wA5"})`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			text, start, end, ok := LiteralSpan(1, body, secret)
+			require.True(t, ok)
+			assert.Equal(t, secret, text[start:end])
+			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+		})
+	}
+}
+
+func TestLiteralNestedContainerOrdinaryAssignment(t *testing.T) {
+	const pattern = `model_reasoning_effort = "xhigh"`
+	for _, body := range []string{
+		`{"api_key":{"id":"model_reasoning_effort = \"xhigh\""}}`,
+		`{"api_key":[{"id":"model_reasoning_effort = \"xhigh\""}]}`,
+		`{"api_key":{"id":"unrelated"},"command":"model_reasoning_effort = \"xhigh\""}`,
+	} {
+		text, start, end, ok := LiteralSpan(1, body, pattern)
+		require.True(t, ok)
+		assert.Equal(t, pattern, text[start:end])
+		assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
+	}
+}
