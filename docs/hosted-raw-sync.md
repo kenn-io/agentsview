@@ -807,7 +807,7 @@ particular file uploaded or parsed.
 
 Check custody and parsing separately in the output. Custody is in `devices`, `source_heads`, and `uploads`. Parsing is in `parse_jobs` and each head's `last_parse_completed_at`.
 
-`server-status` doesn't check parse health or show its token. To check health, request your own token with the `status` scope and call the health route, as [HTTP control plane](#http-control-plane) describes:
+`server-status` doesn't check parse health or show its token. To check health, request your own token with the `status` scope and call the health route, as [HTTP control plane](#http-control-plane) describes. These commands need `jq`:
 
 ```bash
 TOKEN=$(curl -fsS -X POST "$AGENTSVIEW_RAW_SYNC_URL/api/v1/raw-sync/tokens" \
