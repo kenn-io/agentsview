@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +43,27 @@ func multipartSpoolFiles(t *testing.T, dir string) []string {
 	return names
 }
 
+// openFilesUnder lists the files under dir that this process still holds
+// open. Windows cannot remove an open file, so a handler that leaves the
+// upload open leaves its spool file behind there. Linux removes it anyway, so
+// read the open descriptors to catch the same leak on Linux.
+func openFilesUnder(t *testing.T, dir string) []string {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	fds, err := os.ReadDir("/proc/self/fd")
+	require.NoError(t, err)
+	var open []string
+	for _, fd := range fds {
+		target, err := os.Readlink(filepath.Join("/proc/self/fd", fd.Name()))
+		if err == nil && strings.HasPrefix(target, dir+string(filepath.Separator)) {
+			open = append(open, target)
+		}
+	}
+	return open
+}
+
 // File parts larger than Huma's in-memory limit are spooled to disk. The
 // routes must remove them once the request, including a streamed response,
 // is done.
@@ -62,6 +85,7 @@ func TestMultipartUploadsRemoveSpooledFiles(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 		assert.Empty(t, multipartSpoolFiles(t, dir))
+		assert.Empty(t, openFilesUnder(t, dir))
 	})
 	t.Run("streamed import", func(t *testing.T) {
 		srv := testServer(t, 5*time.Second)
@@ -75,5 +99,6 @@ func TestMultipartUploadsRemoveSpooledFiles(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
 		require.Contains(t, rec.Body.String(), "event: done")
 		assert.Empty(t, multipartSpoolFiles(t, dir))
+		assert.Empty(t, openFilesUnder(t, dir))
 	})
 }
