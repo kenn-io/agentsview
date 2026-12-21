@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"testing"
@@ -157,4 +158,37 @@ func TestSessionSourceSkipsUsage(t *testing.T) {
 	defer tx.Rollback()
 	_, err = readPushSessionMessageComparisons(ctx, tx, []string{"old"}, false, true)
 	require.Error(t, err)
+}
+
+func TestSessionSourceRecreatedSession(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	_, err := f.sync().Push(ctx, true, nil)
+	require.NoError(t, err)
+	store := &Store{pg: f.pg, ownedDB: f.pg}
+	revision, proof, found, err := store.SessionSourceProof(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	// Model an archive restored or re-ingested under an existing session ID.
+	// DeleteSession records an intentional permanent exclusion, so use SQL here.
+	raw, err := sql.Open("sqlite3", f.local.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(ctx, "PRAGMA foreign_keys=ON; DELETE FROM sessions WHERE id='old'")
+	require.NoError(t, err)
+	require.NoError(t, f.local.UpsertSession(ctx, db.Session{ID: "old", Project: "proj", Machine: "machine", Agent: "claude", MessageCount: 1, UserMessageCount: 1}))
+	require.NoError(t, f.local.InsertMessages(ctx, []db.Message{{SessionID: "old", Role: "user", Content: "recreated", ContentLength: 9, Timestamp: "2026-01-01T00:00:00Z"}}))
+	localRevision, localProof, found, err := f.local.SessionSourceProof(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, revision, localRevision)
+	require.NotEqual(t, proof, localProof)
+	_, err = f.sync().Push(ctx, true, nil)
+	require.NoError(t, err)
+	revision, proof, found, err = store.SessionSourceProof(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, localRevision, revision)
+	require.Equal(t, localProof, proof)
 }
