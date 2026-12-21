@@ -2286,8 +2286,13 @@ func TestGetSessionStats_Temporal_ReporterTimezone_FilterWins(t *testing.T) {
 }
 
 func TestReporterTimezone_Precedence(t *testing.T) {
-	oldLocal := time.Local                      //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal }) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
+	if runReporterTimezoneProcess(t, "America/New_York") {
+		return
+	}
+	// Initialize the local timezone before clearing TZ to test the fallback.
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, "America/New_York", time.Local.String()) //nolint:forbidigo // Verify the subprocess timezone.
+	}
 
 	// Filter wins over env.
 	t.Setenv("TZ", "Europe/Berlin")
@@ -2301,35 +2306,37 @@ func TestReporterTimezone_Precedence(t *testing.T) {
 
 	// No filter, no env, valid local name → local wins.
 	require.NoError(t, os.Unsetenv("TZ"), "unset TZ")
-	time.Local = time.FixedZone("America/New_York", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	assert.Equal(t, "America/New_York",
-		reporterTimezone(StatsFilter{}),
-		"valid local name should pass through")
-
-	// No filter, no env, Local sentinel → use the platform resolver when it is
-	// available, otherwise retain the existing empty metadata fallback.
-	time.Local = time.FixedZone("Local", 0) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	mapped := reporterTimezone(StatsFilter{})
-	if mapped != "" {
-		_, err := time.LoadLocation(mapped)
-		assert.NoError(t, err, "platform timezone must be loadable")
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, "America/New_York",
+			reporterTimezone(StatsFilter{}),
+			"valid local name should pass through")
 	}
 }
 
-func TestReporterTimezoneUsesPlatformMapping(t *testing.T) {
-	previousTZ, hadTZ := os.LookupEnv("TZ")
-	if hadTZ {
-		t.Setenv("TZ", previousTZ)
+func runReporterTimezoneProcess(t *testing.T, timezone string) bool {
+	t.Helper()
+	if os.Getenv("AGENTSVIEW_TEST_REPORTER_TIMEZONE") == "1" {
+		return false
 	}
-	require.NoError(t, os.Unsetenv("TZ"))
-	t.Cleanup(func() {
-		if !hadTZ {
-			_ = os.Unsetenv("TZ")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+	for _, env := range os.Environ() {
+		if !strings.HasPrefix(env, "TZ=") && !strings.HasPrefix(env, "AGENTSVIEW_TEST_REPORTER_TIMEZONE=") {
+			cmd.Env = append(cmd.Env, env)
 		}
-	})
-	oldLocal := time.Local                      //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Local", 0)     //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal }) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
+	}
+	cmd.Env = append(cmd.Env, "AGENTSVIEW_TEST_REPORTER_TIMEZONE=1")
+	if timezone != "" {
+		cmd.Env = append(cmd.Env, "TZ="+timezone)
+	}
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	return true
+}
+
+func TestReporterTimezoneUsesPlatformMapping(t *testing.T) {
+	if runReporterTimezoneProcess(t, "") {
+		return
+	}
 
 	got := reporterTimezone(StatsFilter{})
 	if runtime.GOOS == "windows" {
@@ -2343,19 +2350,9 @@ func TestReporterTimezoneUsesPlatformMapping(t *testing.T) {
 }
 
 func TestGetSessionStatsReportsPlatformTimezone(t *testing.T) {
-	previousTZ, hadTZ := os.LookupEnv("TZ")
-	if hadTZ {
-		t.Setenv("TZ", previousTZ)
+	if runReporterTimezoneProcess(t, "") {
+		return
 	}
-	require.NoError(t, os.Unsetenv("TZ"))
-	t.Cleanup(func() {
-		if !hadTZ {
-			_ = os.Unsetenv("TZ")
-		}
-	})
-	oldLocal := time.Local                      //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Local", 0)     //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal }) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 
 	stats, err := testDB(t).GetSessionStats(
 		t.Context(), StatsFilter{Since: "28d"})
