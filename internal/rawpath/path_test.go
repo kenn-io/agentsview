@@ -25,37 +25,18 @@ func TestClaimEntryRejectionLeavesClaimsUnchanged(t *testing.T) {
 	assert.Equal(t, wantDirs, dirs)
 }
 
-func TestValidateRejectsWindowsUnsafeNames(t *testing.T) {
+func TestValidatePortablePaths(t *testing.T) {
 	t.Parallel()
 
 	for _, bad := range []string{
-		"sessions/a<b.jsonl",
-		"sessions/a>b.jsonl",
-		`sessions/a"b.jsonl`,
-		"sessions/a|b.jsonl",
-		"sessions/a?b.jsonl",
-		"sessions/a*b.jsonl",
-		"sessions/CON .jsonl",
-		"sessions/nul   .txt",
-		"com1 .d/session.jsonl",
-		"LPT9  .log",
+		"sessions/a<b.jsonl", "sessions/a>b.jsonl", `sessions/a"b.jsonl`,
+		"sessions/a|b.jsonl", "sessions/a?b.jsonl", "sessions/a*b.jsonl",
+		"sessions/CON .jsonl", "sessions/nul   .txt", "com1 .d/session.jsonl", "LPT9  .log",
+		"sessions/COM¹.log", "sessions/a\u0085b", "sessions//file", "sessions/../file",
 	} {
-		t.Run(bad, func(t *testing.T) {
-			t.Parallel()
-			err := Validate(bad, DefaultMaxBytes)
-			require.ErrorIs(t, err, ErrInvalid)
-		})
+		assert.ErrorIs(t, Validate(bad, DefaultMaxBytes), ErrInvalid, bad)
 	}
-
-	for _, good := range []string{
-		"sessions/2026/rollout-01.jsonl",
-		"sessions/my file .jsonl",
-		"sessions/console.jsonl",
-		"sessions/com10.jsonl",
-	} {
-		t.Run("valid_"+good, func(t *testing.T) {
-			t.Parallel()
-			require.NoError(t, Validate(good, DefaultMaxBytes))
-		})
+	for _, good := range []string{"sessions/my file .jsonl", "sessions/console.jsonl", "sessions/com10.jsonl"} {
+		assert.NoError(t, Validate(good, DefaultMaxBytes), good)
 	}
 }
