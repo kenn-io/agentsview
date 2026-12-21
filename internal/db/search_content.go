@@ -442,7 +442,6 @@ func (db *DB) SearchContent(
 	case "regex":
 		return db.searchContentRegex(ctx, f)
 	case "literal":
-		// Candidate filtering preserves bodies with escapes before decoding.
 		return db.searchContentMatched(ctx, f, LiteralMatcher(f.Pattern), nil)
 	case "fts":
 		return db.searchContentFTS(ctx, f)
@@ -1319,12 +1318,6 @@ func regexCandidateRows(
 		}
 		return clause
 	}
-	plainClause := func(col string) string {
-		if f.Mode == "literal" {
-			return appendPrefilter(&args, col, f.PlainTextLiterals(nil))
-		}
-		return prefilterClause(col)
-	}
 
 	sysPred := "1=1"
 	if f.ExcludeSystem {
@@ -1333,7 +1326,7 @@ func regexCandidateRows(
 	}
 	if hasSource(f, "messages") && !candidates.message.empty {
 		args = append(args, scopeArgs...)
-		w := plainClause("COALESCE(m.dialogue_text, m.content)") + candidates.message.sql
+		w := prefilterClause("COALESCE(m.dialogue_text, m.content)") + candidates.message.sql
 		args = append(args, candidates.message.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id AS session_id, s.project AS project,
@@ -1352,7 +1345,7 @@ func regexCandidateRows(
 	}
 	if hasSource(f, "thinking") && !candidates.thinking.empty {
 		args = append(args, scopeArgs...)
-		w := plainClause("m.thinking_text") + candidates.thinking.sql
+		w := prefilterClause("m.thinking_text") + candidates.thinking.sql
 		args = append(args, candidates.thinking.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id AS session_id, s.project AS project,
@@ -1368,7 +1361,7 @@ func regexCandidateRows(
 			WHERE m.%s AND %s AND m.thinking_text <> '' AND %s`, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
 	}
 	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
-		w := appendToolPrefilter(&args, f, "tc.input_json", prefilterClause, true) + candidates.toolInput.sql
+		w := prefilterClause("tc.input_json") + candidates.toolInput.sql
 		args = append(args, candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1387,7 +1380,7 @@ func regexCandidateRows(
 		args = append(args, callArgs...)
 	}
 	if hasSource(f, "tool_result") && !candidates.toolResult.empty && f.toolResultLegacyBranches() {
-		w := appendToolPrefilter(&args, f, "tc.result_content", prefilterClause, false) + candidates.toolResult.sql
+		w := prefilterClause("tc.result_content") + candidates.toolResult.sql
 		args = append(args, candidates.toolResult.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1409,7 +1402,7 @@ func regexCandidateRows(
 		args = append(args, callArgs...)
 	}
 	if hasSource(f, "tool_result") && !candidates.toolEvent.empty {
-		wEv := appendToolPrefilter(&args, f, "tre.content", prefilterClause, false) + candidates.toolEvent.sql
+		wEv := prefilterClause("tre.content") + candidates.toolEvent.sql
 		args = append(args, candidates.toolEvent.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id AS session_id, s.project AS project,
@@ -1455,49 +1448,6 @@ func regexCandidateRows(
 		strings.Join(branches, " UNION ALL ") +
 		") ORDER BY julianday(sort_ts) DESC, session_id ASC, ordinal ASC, src ASC, row_id ASC, body ASC"
 	return q.QueryContext(ctx, query, args...)
-}
-
-// appendPrefilter returns the SQL requiring col to hold every literal, binding
-// each one to args. It returns "col IS NOT NULL" when literals is empty.
-func appendPrefilter(args *[]any, col string, literals []RegexText) string {
-	if len(literals) == 0 {
-		return col + " IS NOT NULL"
-	}
-	conditions := make([]string, 0, len(literals))
-	for _, literal := range literals {
-		column := col
-		if literal.Fold {
-			column = "lower(" + col + ")"
-		}
-		conditions = append(conditions, "instr("+column+", ?) > 0")
-		*args = append(*args, literal.Text)
-	}
-	return strings.Join(conditions, " AND ")
-}
-
-// appendToolPrefilter returns the SQL a tool body must satisfy to be worth
-// decoding. In literal mode a decoded match needs the pattern as stored, a
-// backslash for a JSON or string escape (such as \u006e), or, for tool input,
-// "tools." for Codex code-mode syntax. Patterns containing U+FFFD scan
-// every body because invalid UTF-8 can decode to it. Other modes use the regex prefilter.
-func appendToolPrefilter(args *[]any, f ContentSearchFilter, col string, regexPrefilter func(string) string, codeMode bool) string {
-	if f.Mode != "literal" || f.Pattern == "" {
-		return regexPrefilter(col)
-	}
-	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	clause := b.ToolLiteralPredicate(col, f.Pattern, codeMode)
-	*args = append(*args, b.Args()...)
-	return clause
-}
-
-// PlainTextLiterals returns the text a candidate row must hold for sources
-// that literal search reads as stored, such as messages and thinking. It is
-// the pattern itself in literal mode, and literals otherwise.
-func (f ContentSearchFilter) PlainTextLiterals(literals []RegexText) []RegexText {
-	if f.Mode == "literal" && f.Pattern != "" {
-		return []RegexText{{Text: f.Pattern}}
-	}
-	return literals
 }
 
 // SnippetBounds returns the byte window [lo,hi) = [start-radius, end+radius)

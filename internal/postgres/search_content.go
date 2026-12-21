@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -102,7 +101,6 @@ func (s *Store) SearchContent(
 	case "regex":
 		return s.searchContentRegexPG(ctx, f)
 	case "literal":
-		// Candidate filtering preserves bodies with escapes before decoding.
 		return s.searchContentMatchPG(ctx, f, nil, db.LiteralMatcher(f.Pattern))
 	default:
 		return db.ContentSearchPage{},
@@ -587,16 +585,16 @@ func (s *Store) searchContentMatchPG(
 
 // pgEncodableRegexText keeps predicates PostgreSQL can receive in its server encoding.
 func (s *Store) pgEncodableRegexText(literals []db.RegexText) []db.RegexText {
-	maxRune := rune(127)
 	if s.cockroach || s.serverEncoding == "UTF8" {
-		maxRune = utf8.MaxRune
-	} else if s.serverEncoding == "LATIN1" {
+		return literals
+	}
+	maxRune := rune(127)
+	if s.serverEncoding == "LATIN1" {
 		maxRune = 255
 	}
 	filtered := literals[:0]
 	for _, literal := range literals {
-		// PostgreSQL text cannot contain NUL, including in UTF8 databases.
-		if strings.IndexFunc(literal.Text, func(r rune) bool { return r == 0 || r > maxRune }) < 0 {
+		if strings.IndexFunc(literal.Text, func(r rune) bool { return r > maxRune }) < 0 {
 			filtered = append(filtered, literal)
 		}
 	}
@@ -616,14 +614,13 @@ func (s *Store) pgRegexCandidateRows(
 		args: append([]any{}, scopeArgs...),
 	}
 
-	plain := s.pgEncodableRegexText(f.PlainTextLiterals(lit))
 	var branches []string
 	if pgHasSource(f, "messages") {
-		branches = append(branches, pgMessagesCandidateBranch(f, plain, pb))
+		branches = append(branches, pgMessagesCandidateBranch(f, lit, pb))
 		branches = append(branches, pgPromptImageBranch(f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking"))
 	}
 	if pgHasSource(f, "thinking") {
-		branches = append(branches, pgThinkingCandidateBranch(f, plain, pb))
+		branches = append(branches, pgThinkingCandidateBranch(f, lit, pb))
 	}
 	if pgHasSource(f, "tool_input") {
 		branches = append(branches, pgToolInputCandidateBranch(f, lit, pb)+pgToolCallFilter(f, pb))
@@ -736,7 +733,7 @@ func pgToolInputCandidateBranch(
 			break
 		}
 	}
-	prefilter := pgToolPrefilter(f, "tc.input_json", lit, pb, true)
+	prefilter := pgPrefilterClause("tc.input_json", lit, pb)
 	from := "tool_calls tc"
 	where := prefilter + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	if selective && !pgToolInputScoped(f) {
@@ -751,7 +748,7 @@ func pgToolInputCandidateBranch(
 func pgToolResultContentCandidateBranch(
 	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
-	prefilter := pgToolPrefilter(f, "tc.result_content", lit, pb, false)
+	prefilter := pgPrefilterClause("tc.result_content", lit, pb)
 	prefilter += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 
 	return fmt.Sprintf(`
@@ -782,7 +779,7 @@ func pgToolResultEventsCandidateBranch(
 	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
 	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
-	prefilter := pgToolPrefilter(f, "tre.content", lit, pb, false)
+	prefilter := pgPrefilterClause("tre.content", lit, pb)
 	prefilter += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 
 	return "\n\t\tSELECT tre.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_result' AS location, 'assistant' AS role, '' AS tool_name,\n\t\t\ttre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,\n\t\t\ttre.content AS body, 3 AS src, tre.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM tool_result_events tre\n\t\tJOIN sessions s ON s.id = tre.session_id\n\t\tJOIN scoped sc ON sc.id = tre.session_id\n" + eventAnchorJoin + "\n\t\tWHERE " + prefilter
@@ -1023,15 +1020,4 @@ func pgPromptImageBranch(f db.ContentSearchFilter, predicate, body, extra string
 	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal,m.timestamp AS ts,it.text AS %s,7 AS src,0::bigint AS row_id%s,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts
  FROM image_text it JOIN messages m ON m.session_id=it.session_id AND m.ordinal=it.message_ordinal JOIN sessions s ON s.id=m.session_id JOIN scoped sc ON sc.id=m.session_id
  WHERE it.source_kind='message' AND %s AND %s AND %s`, body, extra, predicate, system, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
-}
-
-func pgToolPrefilter(f db.ContentSearchFilter, col string, lit []db.RegexText, pb *paramBuilder, codeMode bool) string {
-	if f.Mode != "literal" {
-		return pgPrefilterClause(col, lit, pb)
-	}
-	b := db.NewQueryBuilder(db.PostgresQueryDialect(), len(pb.args))
-	clause := b.ToolLiteralPredicate(col, f.Pattern, codeMode)
-	pb.args = append(pb.args, b.Args()...)
-	pb.n += len(b.Args())
-	return clause
 }

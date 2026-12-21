@@ -71,17 +71,6 @@ func BenchmarkSearchContentRegexRareText(b *testing.B) {
 	}
 }
 
-func BenchmarkSearchContentLiteralRareText(b *testing.B) {
-	d := seedSubstringSearchBenchmark(b)
-	f := ContentSearchFilter{Pattern: "deploy-window settings", Mode: "literal", Limit: 50}
-	b.ReportAllocs()
-	for b.Loop() {
-		page, err := d.SearchContent(b.Context(), f)
-		require.NoError(b, err)
-		require.Len(b, page.Matches, 20)
-	}
-}
-
 func BenchmarkSearchContentSubstringCommonText(b *testing.B) {
 	d := seedSubstringSearchBenchmark(b)
 	f := ContentSearchFilter{Pattern: "handler", Limit: 50}
@@ -232,52 +221,5 @@ func benchmarkRegexAlternatives(b *testing.B, d *DB, first, second string, match
 				}
 			})
 		}
-	}
-}
-
-// BenchmarkSearchContentToolRowModes scans 100,000 tool rows across 2,000
-// sessions. The rare encoded match forces a full archive scan; the short
-// pattern measures the same scan without an available raw text prefilter.
-func BenchmarkSearchContentToolRowModes(b *testing.B) {
-	d := seedToolOutputSearchBenchmark(b)
-	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = ? WHERE id=(SELECT min(id) FROM tool_calls)`, `{"output":"\u0065cho \"rare\""}`)
-	require.NoError(b, err)
-	var bytes int64
-	require.NoError(b, d.getReader().QueryRowContext(b.Context(), `SELECT sum(length(result_content)) FROM tool_calls`).Scan(&bytes))
-	for _, pattern := range []string{`echo "rare"`, "zz", `\b\B`} {
-		b.Run(pattern, func(b *testing.B) {
-			b.SetBytes(bytes)
-			f := ContentSearchFilter{Pattern: pattern, Mode: "literal", Sources: []string{"tool_result"}, Limit: 20}
-			if pattern == `\b\B` {
-				f.Mode = "regex"
-			}
-			b.ReportAllocs()
-			for b.Loop() {
-				page, err := d.SearchContent(b.Context(), f)
-				require.NoError(b, err)
-				if pattern == "zz" || pattern == `\b\B` {
-					require.Empty(b, page.Matches)
-				} else {
-					require.Len(b, page.Matches, 1)
-				}
-			}
-		})
-	}
-}
-
-// Search a tool-heavy archive for an absent pattern, forcing a complete scan
-// instead of filling the first page from recent matching sessions.
-func BenchmarkSearchContentToolAbsentLiteral(b *testing.B) {
-	d := seedToolOutputSearchBenchmark(b)
-	for _, mode := range []string{"substring", "literal"} {
-		b.Run(mode, func(b *testing.B) {
-			f := ContentSearchFilter{Pattern: "unusualraretoken", Mode: mode, Sources: []string{"tool_input", "tool_result"}, Limit: 20}
-			b.ReportAllocs()
-			for b.Loop() {
-				page, err := d.SearchContent(b.Context(), f)
-				require.NoError(b, err)
-				require.Empty(b, page.Matches)
-			}
-		})
 	}
 }

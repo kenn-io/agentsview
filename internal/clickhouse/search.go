@@ -433,7 +433,6 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	case "regex":
 		matches, err = s.collectContentRegexMatches(ctx, f)
 	case "literal":
-		// Candidate filtering preserves bodies with escapes before decoding.
 		matches, err = s.collectContentMatches(ctx, f, nil, db.LiteralMatcher(f.Pattern))
 	default:
 		matches, err = s.collectContentSubstringMatches(ctx, f)
@@ -739,15 +738,6 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 	return literals
 }
 
-// literalFilter renders the ClickHouse filter requiring col to hold literals and
-// appends its arguments to args.
-func literalFilter(args *[]any, col string, literals []db.RegexText) string {
-	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	filter := b.RegexLiteralFilter(col, literals)
-	*args = append(*args, b.Args()...)
-	return filter
-}
-
 func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
@@ -756,20 +746,12 @@ func (s *Store) collectContentSource(
 	args := append([]any{}, scopeArgs...)
 	// Call prefixFilter in SQL text order: its arguments follow the
 	// placeholders already in args.
-	prefixFilter := func(col string) string { return literalFilter(&args, col, literals) }
-	toolFilter := func(col string, codeMode bool) string {
-		if f.Mode != "literal" {
-			return prefixFilter(col)
-		}
+	prefixFilter := func(col string) string {
 		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-		clause := b.ToolLiteralPredicate(col, f.Pattern, codeMode)
+		filter := b.RegexLiteralFilter(col, literals)
 		args = append(args, b.Args()...)
-		return " AND " + clause
+		return filter
 	}
-	plainFilter := func(col string) string {
-		return literalFilter(&args, col, boundRegexRequiredText(f.PlainTextLiterals(literals)))
-	}
-
 	switch source {
 	case "messages":
 		query = `SELECT m.session_id, s.project, s.agent, 'message',
@@ -783,7 +765,7 @@ func (s *Store) collectContentSource(
 		if f.ExcludeSystem {
 			query += " AND " + embeddableMessagePredicate("m")
 		}
-		query += plainFilter("COALESCE(m.dialogue_text, m.content)")
+		query += prefixFilter("COALESCE(m.dialogue_text, m.content)")
 		args = append(args, scopeArgs...)
 		imageFilter := prefixFilter("it.text")
 		query = "SELECT * FROM (" + query + " UNION ALL " + promptImageBranch(f, scopeWhere, imageFilter, ", false AS legacy_thinking") + ") ORDER BY session_id, ordinal, row_id"
@@ -799,7 +781,7 @@ func (s *Store) collectContentSource(
 		if f.ExcludeSystem {
 			query += " AND " + embeddableMessagePredicate("m")
 		}
-		query += plainFilter("m.thinking_text")
+		query += prefixFilter("m.thinking_text")
 		query += " ORDER BY m.session_id, m.ordinal, m.id"
 	case "tool_input":
 		query = `SELECT tc.session_id, s.project, s.agent, 'tool_input',
@@ -811,7 +793,7 @@ func (s *Store) collectContentSource(
 			FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 			` + toolCallMessageJoin + `
 			WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) +
-			toolFilter("tc.input_json", true)
+			prefixFilter("tc.input_json")
 		callSQL, callArgs := chToolCallFilter(f)
 		query += callSQL + `
 			ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index`
@@ -822,7 +804,7 @@ func (s *Store) collectContentSource(
 		var parts []string
 		if !f.FailedOnly {
 			args = append(args, scopeArgs...)
-			resultFilter := toolFilter("tc.result_content", false)
+			resultFilter := prefixFilter("tc.result_content")
 			callSQL, callArgs := chToolCallFilter(f)
 			args = append(args, callArgs...)
 			parts = append(parts, `
@@ -839,7 +821,7 @@ func (s *Store) collectContentSource(
 					AND `+toolCallWithoutEvents+resultFilter+callSQL)
 		}
 		args = append(args, scopeArgs...)
-		eventFilter := toolFilter("tre.content", false)
+		eventFilter := prefixFilter("tre.content")
 		eventSQL, eventArgs := chToolEventFilter(f)
 		args = append(args, eventArgs...)
 		parts = append(parts, `

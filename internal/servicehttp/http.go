@@ -936,11 +936,6 @@ func (b *httpBackend) SearchContent(
 			return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: unknown source %q", source)}
 		}
 	}
-	if req.Mode == "literal" {
-		if err := b.requireAPIVersion(ctx, service.LiteralSearchAPIVersion, "literal search"); err != nil {
-			return nil, err
-		}
-	}
 	q := &apiclient.GetAPIV1SearchContentQuery{}
 	if req.FailedOnly || req.Tool != "" {
 		if err := b.requireAPIVersion(ctx, service.ToolSearchFilterAPIVersion, "failed or tool search filters"); err != nil {

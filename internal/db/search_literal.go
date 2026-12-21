@@ -35,7 +35,7 @@ const (
 // A tool input or result that is JSON is matched on its decoded string values,
 // so a quote typed as plain text, sent in a JSON command string, or returned
 // inside a JSON-wrapped result all match the same pattern. A string value that
-// itself holds a JSON object, array, or string is also walked through its values.
+// itself holds a JSON object or array is also walked through its values.
 // Each decode site also matches its original text, preserving plain JSON output.
 // Bodies larger than 4 MiB are matched only as stored. src is the candidate row's source number.
 func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok bool) {
@@ -43,7 +43,7 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 		return "", 0, 0, false
 	}
 	if src >= literalSrcToolInput && src <= literalSrcToolEvent && len(body) <= literalMaxNestedString {
-		if literalHoldsJSON(body) {
+		if literalHoldsContainer(body) {
 			if t, s, e, ok := literalWalk(body, pattern, 0); ok {
 				return t, s, e, true
 			}
@@ -71,7 +71,7 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 }
 
 // literalWalk reads every token of the JSON document text and returns the
-// first one holding pattern. A string that holds a JSON object, array, or string is
+// first one holding pattern. A string that holds a JSON object or array is
 // walked in turn, up to literalMaxReparse levels, then matched whole on a miss.
 func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 	dec := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...)
@@ -91,7 +91,7 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 		}
 
 		value := tok.String()
-		if level < literalMaxReparse && (len(value) <= literalMaxNestedString && literalHoldsJSON(value)) {
+		if level < literalMaxReparse && (len(value) <= literalMaxNestedString && literalHoldsContainer(value)) {
 			if t, s, e, ok := literalWalk(value, pattern, level+1); ok {
 				return t, s, e, true
 			}
@@ -106,9 +106,9 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 	}
 }
 
-func literalHoldsJSON(value string) bool {
+func literalHoldsContainer(value string) bool {
 	trimmed := strings.TrimLeft(value, " \t\r\n")
-	return trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"')
+	return trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[')
 }
 
 // A decoded assignment already supplies its own redaction context. Separate
