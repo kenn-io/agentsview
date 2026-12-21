@@ -234,7 +234,7 @@ func TestSessionSourceEdits(t *testing.T) {
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	compare(t, true)
-	// Derived search text leaves the source revision unchanged.
+	// Searchable dialogue is part of the replica proof, so changing it invalidates the revision.
 	dialogue := "dialogue"
 	message.DialogueText = &dialogue
 	before, _, err = f.local.SessionSourceRevision(ctx, "old")
@@ -242,10 +242,17 @@ func TestSessionSourceEdits(t *testing.T) {
 	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
 	after, _, err = f.local.SessionSourceRevision(ctx, "old")
 	require.NoError(t, err)
-	require.Equal(t, before, after)
-	compare(t, true)
+	require.NotEqual(t, before, after)
+	compare(t, false)
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
+	compare(t, true)
+	// Rewriting the same searchable dialogue preserves the revision and replica match.
+	before = after
+	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
+	after, _, err = f.local.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 	compare(t, true)
 	for _, change := range []struct {
 		name string
