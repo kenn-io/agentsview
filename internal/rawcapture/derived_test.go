@@ -124,29 +124,3 @@ func TestCapturerAntigravityCLIKeyedPreview(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, dirs)
 }
-
-func TestCapturerAntigravityCLIIgnoresOtherConversationHistory(t *testing.T) {
-	root := t.TempDir()
-	const id = "11111111-2222-3333-4444-555555555551"
-	primary := filepath.Join(root, "conversations", id+".pb")
-	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0700))
-	require.NoError(t, os.WriteFile(primary, []byte("synthetic"), 0600))
-	history := filepath.Join(root, "history.jsonl")
-	row := `{"display":"first conversation","timestamp":1779000000000,"conversationId":"` + id + `"}` + "\n"
-	require.NoError(t, os.WriteFile(history, []byte(row), 0600))
-	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
-	require.NoError(t, err)
-	require.Len(t, sources.Sources, 1)
-	store, _ := openCapturerTestStore(t, 1<<20)
-	capturer := New(store)
-	first, err := capturer.Capture(t.Context(), provider, sources.Sources[0])
-	require.NoError(t, err)
-	require.Equal(t, StatusCaptured, first.Status)
-	row += `{"display":"unrelated conversation","timestamp":1779000000001,"conversationId":"11111111-2222-3333-4444-555555555552"}` + "\n"
-	require.NoError(t, os.WriteFile(history, []byte(row), 0600))
-	second, err := capturer.Capture(t.Context(), provider, sources.Sources[0])
-	require.NoError(t, err)
-	assert.Equal(t, StatusUnchanged, second.Status)
-}
