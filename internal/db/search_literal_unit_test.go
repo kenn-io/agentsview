@@ -177,3 +177,10 @@ func TestLiteralInputEncodingFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestLiteralArraySecretRedaction(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	text, start, end, ok := LiteralSpan(1, `{"api_key":["vZ7fK2mQ9xR4pL8sN6cY3wA5"]}`, secret)
+	require.True(t, ok)
+	assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+}

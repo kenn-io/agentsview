@@ -130,7 +130,7 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool, bool)
 		}
 		if i := strings.Index(value, pattern); i >= 0 {
 			prefix := ""
-			if kind == '{' {
+			if kind == '{' || kind == '[' {
 				prefix = literalFieldPrefix(key, value)
 			}
 			return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true, false
