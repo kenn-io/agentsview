@@ -612,28 +612,20 @@ func newVectorEncoder(
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
-	var warmClient *http.Client
-	if !server.Local && server.EmbedDeployment().API != embedconfig.APIKit {
-		if endpoint, endpointErr := server.EmbedDeployment().Canonical(); endpointErr == nil {
-			warmClient = warmEmbeddingClient(endpoint, c.Model, transport.ApplyDefaults().Timeout)
-		}
-	}
-	enc, err := vector.NewEncoder(vector.EncoderConfig{
-		Model:               c.EmbedModel(),
-		Roles:               c.EmbedRoles(),
-		Deployment:          server.EmbedDeployment(),
-		Transport:           transport,
-		HTTP:                warmClient,
-		APIKey:              apiKey,
-		OllamaMetalRecovery: server.OllamaCPUFallback,
-		MaxRetries:          server.MaxRetries,
-		RetryRateLimits:     retryRateLimits,
-	}, role)
+	cfg := vectorEncoderConfig(c, server, transport, apiKey, retryRateLimits)
+	enc, err := vector.NewEncoder(cfg, role)
 	if err != nil {
 		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
 	if role == embedconfig.RoleQuery {
 		return vectorEncoder{Encode: enc, Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() }}, nil
+	}
+	// The reachability probe must not retry 429s: a rate limit proves the
+	// server is up, and retrying would block until ctx expires.
+	cfg.RetryRateLimits = false
+	probe, err := vector.NewEncoder(cfg, role)
+	if err != nil {
+		return vectorEncoder{}, fmt.Errorf("[vector.embeddings.servers.%s] %w", name, err)
 	}
 	var mu sync.Mutex
 	var failures, cleared uint64
@@ -655,7 +647,7 @@ func newVectorEncoder(
 			if !pending {
 				return nil
 			}
-			_, err := enc(ctx, []string{"test"})
+			_, err := probe(ctx, []string{"test"})
 			if _, transport := errors.AsType[*embedclient.TransportError](err); err != nil && (transport || ctx.Err() != nil) {
 				return err
 			}
@@ -666,6 +658,30 @@ func newVectorEncoder(
 		},
 		Endpoint: func(context.Context) (string, error) { return server.EmbedDeployment().Canonical() },
 	}, nil
+}
+
+// vectorEncoderConfig assembles the kit encoder config for one server.
+func vectorEncoderConfig(
+	c config.VectorEmbeddingsConfig, server config.VectorEmbeddingsServerConfig,
+	transport embedconfig.Transport, apiKey string, retryRateLimits bool,
+) vector.EncoderConfig {
+	var warmClient *http.Client
+	if !server.Local && server.EmbedDeployment().API != embedconfig.APIKit {
+		if endpoint, endpointErr := server.EmbedDeployment().Canonical(); endpointErr == nil {
+			warmClient = warmEmbeddingClient(endpoint, c.Model, transport.ApplyDefaults().Timeout)
+		}
+	}
+	return vector.EncoderConfig{
+		Model:               c.EmbedModel(),
+		Roles:               c.EmbedRoles(),
+		Deployment:          server.EmbedDeployment(),
+		Transport:           transport,
+		HTTP:                warmClient,
+		APIKey:              apiKey,
+		OllamaMetalRecovery: server.OllamaCPUFallback,
+		MaxRetries:          server.MaxRetries,
+		RetryRateLimits:     retryRateLimits,
+	}
 }
 
 // newVectorQueryEncoder builds the default or named server encoder used only
