@@ -1305,7 +1305,7 @@ func regexCandidateRows(
 	callSQL, callArgs := toolCallFilterSQL(f)
 	body := "tc.input_json"
 	if f.Operation != "" {
-		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''), 'recorded', CASE WHEN tc.tool_name = 'exec' THEN (SELECT group_concat(pc.file_path, char(10)) FROM tool_calls pc JOIN messages pm ON pm.id = pc.message_id WHERE pc.session_id = tc.session_id AND pm.ordinal > mm.ordinal AND pm.source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "') ELSE '' END)"
+		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''), 'recorded', CASE WHEN tc.tool_name = 'exec' THEN (SELECT group_concat(pm.ordinal || ' ' || pc.file_path, char(10)) FROM tool_calls pc JOIN messages pm ON pm.id = pc.message_id WHERE pc.session_id = tc.session_id AND pm.ordinal > mm.ordinal AND pm.source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "') ELSE '' END, 'next', CASE WHEN tc.tool_name = 'exec' THEN COALESCE((SELECT CAST(min(xm.ordinal) AS TEXT) FROM tool_calls xc JOIN messages xm ON xm.id = xc.message_id WHERE xc.session_id = tc.session_id AND xc.tool_name = 'exec' AND xm.ordinal > mm.ordinal), '') ELSE '' END)"
 	}
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 

@@ -307,13 +307,14 @@ func seedOperationSession(t *testing.T, d *db.DB, id string, assistant ...db.Mes
 // whose stored input spells a letter as a JSON escape.
 func seedCodeModePatches(t *testing.T, d *db.DB) {
 	t.Helper()
-	patch := func(files ...string) string {
+	patchFor := func(marker string, files ...string) string {
 		text := "*** Begin Patch\n"
 		for _, file := range files {
-			text += "*** Update File: " + file + "\n@@\n+shared-value " + strings.TrimSuffix(file, ".txt") + "-only\n"
+			text += "*** Update File: " + file + "\n@@\n+shared-value " + marker + "\n"
 		}
 		return "await tools.exec_command({cmd: 'echo shell-only'}); await tools.apply_patch(`" + text + "*** End Patch`)"
 	}
+	patch := func(files ...string) string { return patchFor("only", files...) }
 	exec := func(script string) db.Message {
 		return db.Message{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script, ObservedOutcome: new("success")}}}
 	}
@@ -322,6 +323,9 @@ func seedCodeModePatches(t *testing.T, d *db.DB) {
 	// and records only one of the script's two patches.
 	event := db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "/work/event.txt", InputJSON: `{"path":"/work/event.txt","kind":"update","diff":"+shared-value event-only"}`, ObservedOutcome: new("success")}}}
 	seedOperationSession(t, d, "code-mode-event", exec(patch("event.txt", "other.txt")), db.Message{Content: "still running"}, event)
+	// A later exec's patch event does not record an earlier exec's patch to the same file.
+	later := db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "/work/same.txt", InputJSON: `{"path":"/work/same.txt","kind":"update","diff":"+shared-value newer"}`, ObservedOutcome: new("success")}}}
+	seedOperationSession(t, d, "code-mode-older", exec(patchFor("older", "same.txt")), exec(patchFor("newer", "same.txt")), later)
 	seedOperationSession(t, d, "escaped-input", db.Message{ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", FilePath: "esc.txt", InputJSON: `{"new_string":"\u0061bc-escaped"}`}}})
 }
 
@@ -349,6 +353,13 @@ func assertCodeModePatches(t *testing.T, store db.Store) {
 	}
 	assert.Len(t, recorded.Matches, 2)
 	assert.Equal(t, map[string]string{"/work/event.txt": "apply_patch", "other.txt": "exec"}, found)
+	older, err := store.SearchContent(t.Context(), db.ContentSearchFilter{SessionID: "code-mode-older", Operation: "write", Pattern: "shared-value", Limit: 10})
+	require.NoError(t, err)
+	var snippets []string
+	for _, m := range older.Matches {
+		snippets = append(snippets, m.ToolName+":"+strconv.FormatBool(strings.Contains(m.Snippet, "older")))
+	}
+	assert.ElementsMatch(t, []string{"exec:true", "apply_patch:false"}, snippets)
 	// The pattern matches the decoded input, not the stored escape.
 	escaped := search("escaped-input", "abc-escaped", 0)
 	require.Len(t, escaped.Matches, 1)

@@ -801,7 +801,7 @@ func (s *Store) collectContentSource(
 	case "tool_input":
 		body := "tc.input_json"
 		if f.Operation != "" {
-			body = "toJSONString(map('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''), 'recorded', if(tc.tool_name = 'exec', (SELECT arrayStringConcat(groupArray(pc.file_path), '\\n') FROM tool_calls pc JOIN messages pm ON pm.session_id = pc.session_id AND pm.ordinal = pc.message_ordinal WHERE pc.session_id = tc.session_id AND pm.ordinal > m.ordinal AND pm.source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "'), '')))"
+			body = "toJSONString(map('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''), 'recorded', if(tc.tool_name = 'exec', (SELECT arrayStringConcat(groupArray(concat(toString(pm.ordinal), ' ', pc.file_path)), '\\n') FROM tool_calls pc JOIN messages pm ON pm.session_id = pc.session_id AND pm.ordinal = pc.message_ordinal WHERE pc.session_id = tc.session_id AND pm.ordinal > m.ordinal AND pm.source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "'), ''), 'next', ifNull(toString((SELECT minOrNull(xc.message_ordinal) FROM tool_calls xc WHERE xc.session_id = tc.session_id AND xc.tool_name = 'exec' AND xc.message_ordinal > m.ordinal)), '')))"
 		}
 		query = `SELECT tc.session_id, s.project, s.agent, 'tool_input',
 			'assistant', tc.tool_name, m.ordinal, m.timestamp,

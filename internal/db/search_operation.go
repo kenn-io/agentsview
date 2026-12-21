@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -23,9 +24,11 @@ type operationEnvelope struct {
 	Input   string `json:"input"`
 	Path    string `json:"path"`
 	Outcome string `json:"outcome"`
-	// Recorded lists, one per line, the files that patch events after a
-	// code-mode exec call recorded.
+	// Recorded lists, one per line, the ordinal and file of each patch event after a
+	// code-mode exec call.
 	Recorded string `json:"recorded"`
+	// Next is the message ordinal of the session's next exec call, if any.
+	Next string `json:"next"`
 }
 
 // OperationBody returns the input, file path, and outcome from a candidate row.
@@ -56,9 +59,23 @@ func OperationTexts(body, tool string) []OperationText {
 	case !ok:
 		return nil
 	case tool == "exec":
-		return codeModeTexts(input, outcome, strings.Split(envelope.Recorded, "\n"))
+		return codeModeTexts(input, outcome, recordedFiles(envelope))
 	}
 	return []OperationText{{input, path, outcome}}
+}
+
+// recordedFiles returns the files of the recorded lines, each an ordinal and a
+// path, that come before the next exec call, whose patches they belong to.
+func recordedFiles(e operationEnvelope) []string {
+	var files []string
+	for line := range strings.SplitSeq(e.Recorded, "\n") {
+		ordinal, path, _ := strings.Cut(line, " ")
+		before, err := strconv.Atoi(ordinal)
+		if next, nextErr := strconv.Atoi(e.Next); err == nil && (nextErr != nil || before < next) {
+			files = append(files, path)
+		}
+	}
+	return files
 }
 
 func codeModeTexts(script, outcome string, recorded []string) []OperationText {
