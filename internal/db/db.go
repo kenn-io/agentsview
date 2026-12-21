@@ -820,9 +820,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // identities are unchanged.)
 // (236: reparse Copilot receipts and their following replies in place.)
 // (237: record direct skill uses and Copilot tool skill names in place.)
+// (238: compact Pi skill expansions and Codex guardian replays.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 237
+	dataVersion                         = 238
 )
 
 const archiveOnlyVersionBase = 1 << 20

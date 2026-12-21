@@ -4571,3 +4571,23 @@ func TestCodexPatchEventDoesNotTakeTokenUsage(t *testing.T) {
 	assert.Equal(t, 500, msgs[1].OutputTokens)
 	assert.Empty(t, msgs[2].TokenUsage)
 }
+
+func TestCodexGuardianReplay(t *testing.T) {
+	content := loadFixture(t, "data-version-corpus/codex/2026/09/01/rollout-2026-09-01T10-00-00-01a00000-0000-7000-8000-000000000002.jsonl")
+	sess, msgs := runCodexParserTest(t, "review.jsonl", content, false)
+	require.NotNil(t, sess)
+	assert.Equal(t, "codex:01a00000-0000-7000-8000-000000000002", sess.ID)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "[approval review]", msgs[0].Content)
+	assert.Equal(t, msgs[0].Content, sess.FirstMessage)
+	assert.Equal(t, "No blocking issues found in the retry change.", msgs[1].Content)
+	_, ordinary := runCodexParserTest(t, "ordinary.jsonl", strings.ReplaceAll(content, "guardian", "other"), false)
+	require.Len(t, ordinary, 2)
+	assert.Contains(t, ordinary[0].Content, "HiddenReviewText")
+	state := codexCursorState{guardian: true}
+	checkpoint, err := state.MarshalBinary()
+	require.NoError(t, err)
+	var resumed codexCursorState
+	require.NoError(t, resumed.UnmarshalBinary(checkpoint))
+	assert.True(t, resumed.guardian)
+}

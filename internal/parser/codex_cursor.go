@@ -22,6 +22,7 @@ const (
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
+	// Version 12 retains guardian review metadata across incremental reads.
 	// Version 11 persists whether the active turn was imported.
 	// Version 10 persists pendingUsageRecordTotal so an incremental resume
 	// split between a compaction token_usage_record and its compacted line can
@@ -39,7 +40,7 @@ const (
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 11
+	codexCursorCheckpointVersion   = 12
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
@@ -71,6 +72,7 @@ type codexCursorState struct {
 	agentPath                  string
 	firstUserDigest            [sha256.Size]byte
 	firstUserSeen              bool
+	guardian                   bool
 	importedTurn               bool
 	sawUserTurnAfterFirst      bool
 	mayReplayFirstUserPrompt   bool
@@ -157,6 +159,9 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	}
 	if s.importedTurn {
 		flags |= 1 << 8
+	}
+	if s.guardian {
+		flags |= 1 << 9
 	}
 	if err := write(flags); err != nil {
 		return nil, err
@@ -283,6 +288,7 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	if err := read(&flags); err != nil {
 		return err
 	}
+	s.guardian = flags&(1<<9) != 0
 	s.firstUserSeen = flags&(1<<0) != 0
 	s.sawUserTurnAfterFirst = flags&(1<<1) != 0
 	s.mayReplayFirstUserPrompt = flags&(1<<2) != 0
