@@ -162,23 +162,36 @@ func literalFieldText(key, value string, start, end int) (string, int, int, Reda
 		// A value can hold more assignments, such as "a=b=secret". The scanner
 		// reads one assignment per span, so give each nested value a key of its
 		// own, whatever its first characters are.
-		addLiteralInsertions(&context, value, assignment[1], len(prefix))
+		addLiteralInsertions(&context, value, assignment[1], len(prefix), start, end)
 		return prefix + value, start + len(prefix), end + len(prefix), context
 	}
 	context := RedactionContext{}
 	if key == "" {
 		context.Insertions = append(context.Insertions, secrets.Insertion{Offset: 0, Text: "field_="})
-		addLiteralInsertions(&context, value, 0, 0)
+		addLiteralInsertions(&context, value, 0, 0, start, end)
 		return value, start, end, context
 	}
 	prefix := key + ": "
 	context.Insertions = append(context.Insertions, secrets.Insertion{Offset: len(prefix), Text: "field_="})
-	addLiteralInsertions(&context, value, 0, len(prefix))
+	addLiteralInsertions(&context, value, 0, len(prefix), start, end)
 	return prefix + value, start + len(prefix), end + len(prefix), context
 }
 
-func addLiteralInsertions(context *RedactionContext, value string, from, prefix int) {
-	for i := from; i < len(value); i++ {
+// addLiteralInsertions adds an insertion after each ':' or '=' in value[from:]
+// that can matter to the displayed snippet. A secret overlapping the snippet
+// window starts after a separator before the window's end, and its value holds
+// no separator, so the last separator before the window and those inside it are
+// enough. This bounds the insertions by the window, not by the value's size.
+// start and end are the match offsets in value.
+func addLiteralInsertions(context *RedactionContext, value string, from, prefix, start, end int) {
+	lo := max(start-ContentSnippetRadius, from)
+	hi := min(end+ContentSnippetRadius, len(value))
+	if lo > from {
+		if i := strings.LastIndexAny(value[from:lo], "=:"); i >= 0 {
+			lo = from + i
+		}
+	}
+	for i := lo; i < hi; i++ {
 		if value[i] != '=' && value[i] != ':' {
 			continue
 		}
