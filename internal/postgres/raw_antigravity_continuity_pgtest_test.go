@@ -126,6 +126,7 @@ func TestHostedAntigravityEqualCountMigration(t *testing.T) {
 	f := newProjectionFixture(t)
 	legacy, _ := f.acceptScoped(t, "device-a", "legacy", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/conv.pb")
 	out := antigravityOutcome("conv", "original prompt")
+	out.Outcome.Results[0].Result.Session.TranscriptFidelity = "full"
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, legacy), legacy, out))
 	migrated, _ := f.acceptScoped(t, "device-a", "database", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/conv.db")
 	out.Outcome.Results[0].Result.Session.SourceVersion = "agy-schema:deadbeefcafe"

@@ -11,6 +11,20 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func TestRawTranscriptPrefixEqualFullAntigravityCaptures(t *testing.T) {
+	legacy := ingest.PreparedSession{
+		Session:  db.Session{ID: "conversation", Agent: string(parser.AgentAntigravityCLI), TranscriptFidelity: "full"},
+		Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "original prompt"}},
+	}
+	database := legacy
+	database.Session.SourceVersion = "agy-schema:deadbeefcafe"
+	for _, pair := range [][2]ingest.PreparedSession{{legacy, database}, {database, legacy}} {
+		matches, err := rawTranscriptPrefix(pair[0], pair[1])
+		require.NoError(t, err)
+		assert.True(t, matches, "decoding metadata must neither split nor order equal captures")
+	}
+}
+
 func TestRawTranscriptPrefixRequiresCompleteRowAgreement(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
