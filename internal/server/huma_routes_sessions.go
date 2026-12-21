@@ -2282,11 +2282,11 @@ type sessionSourceInput struct {
 func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourceInput) (*jsonOutput[db.SessionSourceRevision], error) {
 	store, ok := s.db.(db.SessionSourceStore)
 	if !ok {
-		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", db.ErrSessionRevisionUnavailable.Error())
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", "this backend does not support session source revisions")
 	}
 	revision, found, err := store.SessionSourceRevision(ctx, in.ID)
 	if errors.Is(err, db.ErrSessionRevisionUnavailable) {
-		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", err.Error())
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", "session source revision is unavailable")
 	}
 	if err != nil {
 		return nil, serverError(err)

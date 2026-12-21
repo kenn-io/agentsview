@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 type sessionSourceFake struct {
@@ -60,4 +62,33 @@ func TestSessionSourceRevisionUnavailableRouter(t *testing.T) {
 	s.Handler().ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotImplemented, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"code":"revision_unavailable"`)
+	require.Contains(t, w.Body.String(), "session source revision is unavailable")
+}
+
+func TestSessionSourceRevisionLocalRouter(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	ctx := t.Context()
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "demo", Agent: "codex", Project: "test"}))
+	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "demo", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
+	want, found, err := database.SessionSourceRevision(ctx, "demo")
+	require.NoError(t, err)
+	require.True(t, found)
+	s := New(config.Config{PublicURL: "http://localhost", PublicOrigins: []string{"http://localhost"}}, database, nil)
+	for _, tc := range []struct {
+		id     string
+		status int
+	}{{"demo", http.StatusOK}, {"missing", http.StatusNotFound}} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/api/v1/sessions/"+tc.id+"/source-revision", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, req)
+		require.Equal(t, tc.status, w.Code, w.Body.String())
+		if tc.status == http.StatusOK {
+			var got db.SessionSourceRevision
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+			require.Equal(t, want, got)
+		} else {
+			require.Contains(t, w.Body.String(), "Session not found")
+		}
+	}
 }

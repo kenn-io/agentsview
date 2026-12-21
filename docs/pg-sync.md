@@ -936,6 +936,6 @@ ______________________________________________________________________
 
 ### Checking a session's replica revision
 
-Request `GET /api/v1/sessions/{id}/source-revision` from the local server and the PostgreSQL replica. Matching `transcript_revision`, `source_archive_id`, and `source_database_generation` indicate that the replica has the same revision, subject to the limitation below. Read the local server first, and check again after a local edit. A missing or deleted session returns 404; an unavailable revision returns 501. Revision zero is unavailable; older replica rows can have that default without having received a revision. Other replica backends do not support this query.
+Request `GET /api/v1/sessions/{id}/source-revision` from the local server and the PostgreSQL replica. Matching `transcript_revision`, `source_archive_id`, and `source_database_generation` indicate that the replica has the same revision, subject to the limitation below. Read the local server first, and check again after a local edit. A missing or deleted session returns 404; an unavailable revision returns 501. Revision zero is unavailable; older replica rows can have that default without having received a revision. Hosted PostgreSQL and other replica backends do not support this query.
 
 Copies of the same archive can diverge and reach the same revision number with different transcripts, including when a backup is restored and then modified. In that case these fields cannot distinguish the copies.
