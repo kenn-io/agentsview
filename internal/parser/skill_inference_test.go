@@ -360,55 +360,9 @@ func TestInferCodexSkillNameIgnoresNonReadSegments(t *testing.T) {
 	}
 }
 
-func TestTokenizeCommand(t *testing.T) {
-	tests := []struct {
-		name string
-		cmd  string
-		want []string
-	}{
-		{
-			// Backslashes are literal so Windows paths survive intact;
-			// a full shell lexer such as shlex would consume them.
-			name: "preserves backslash path",
-			cmd:  `cat C:\Users\me\skills\foo\SKILL.md`,
-			want: []string{"cat", `C:\Users\me\skills\foo\SKILL.md`},
-		},
-		{
-			name: "double-quoted argument stays one token",
-			cmd:  `grep "foo SKILL.md" notes.txt`,
-			want: []string{"grep", "foo SKILL.md", "notes.txt"},
-		},
-		{
-			name: "single-quoted argument stays one token",
-			cmd:  `rg 'see SKILL.md for'`,
-			want: []string{"rg", "see SKILL.md for"},
-		},
-		{
-			name: "drops redirect target attached to operator",
-			cmd:  "cat foo >skills/x/SKILL.md",
-			want: []string{"cat", "foo"},
-		},
-		{
-			name: "drops redirect operator attached to source",
-			cmd:  "cat file> out",
-			want: []string{"cat", "file"},
-		},
-		{
-			name: "drops space-separated redirect target",
-			cmd:  "cat a > b",
-			want: []string{"cat", "a"},
-		},
-		{
-			name: "keeps quoted redirect char as content",
-			cmd:  `grep ">" f`,
-			want: []string{"grep", ">", "f"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, tokenizeCommand(tt.cmd))
-		})
-	}
+func TestSkillPathsFromCommandPreservesWindowsPaths(t *testing.T) {
+	const path = `C:\Users\me\skills\foo\SKILL.md`
+	assert.Equal(t, []string{path}, skillPathsFromCommand("cat "+path))
 }
 
 func TestInferCodexSkillNameIgnoresRedirectTargets(t *testing.T) {
@@ -811,6 +765,7 @@ func TestInferSkillNameRejectsUnknowableNames(t *testing.T) {
 		{"braced variable", "cat ${d}/SKILL.md", ""},
 		{"command substitution", `cat "$(ls -d ~/.claude/skills/* | head -1)/SKILL.md"`, ""},
 		{"backtick substitution", "cat `pwd`/SKILL.md", ""},
+		{"quoted variable root keeps folder name", `cat "$HOME/.claude/skills/foo/SKILL.md"`, "foo"},
 		{"variable root keeps folder name", "cat $HOME/.claude/skills/foo/SKILL.md", "foo"},
 		{"version folder", "cat ~/.claude/plugins/cache/x/kenn/0.3/SKILL.md", ""},
 		{"three part version folder", "cat /opt/skills/1.2.3/SKILL.md", ""},
@@ -881,6 +836,7 @@ func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T
 	ampPath := writeTestSkill(t, "foo&bar", "foo")
 
 	readCmds := []string{
+		`echo don\'t && cat ` + path,
 		"sed -n '1,200p;201q' " + path,
 		`rg "alpha|beta" ` + path,
 		"grep -E 'foo||bar' " + path,

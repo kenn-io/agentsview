@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/tidwall/gjson"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // maxSkillFrontmatterSize bounds how much of a SKILL.md file is
@@ -83,77 +84,40 @@ func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallb
 	return ""
 }
 
-// skillPathsFromCommand extracts candidate SKILL.md paths from a shell
-// command. Each control-operator-delimited segment is handled by its
-// own leading verb: only read commands (cat/sed/... and grep/rg) yield
-// paths, so SKILL.md in an unrelated segment (e.g. `echo SKILL.md`) is
-// ignored, and a grep/rg search pattern is not mistaken for a file.
+// Inspect command arguments only. The shell parser keeps quoted operators
+// inside words and separates redirects from file operands without executing
+// any part of the captured command.
 func skillPathsFromCommand(cmd string) []string {
-	var paths []string
-	for _, seg := range splitShellSegments(cmd) {
-		paths = append(paths, skillPathsFromSegment(seg)...)
+	file, err := syntax.NewParser().Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		return nil
 	}
+	var paths []string
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if _, ok := node.(*syntax.FuncDecl); ok {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		words, literal := shellWords(call.Args)
+		if len(words) == 0 || !literal[0] {
+			return true
+		}
+		for i, word := range call.Args {
+			if !literal[i] {
+				// Keep a literal folder suffix even with a variable root.
+				words[i] = strings.Trim(cmd[word.Pos().Offset():word.End().Offset()], `"`)
+			}
+		}
+		paths = append(paths, skillPathsFromArgs(words)...)
+		return true
+	})
 	return paths
 }
 
-// splitShellSegments splits a shell command on unquoted control operators
-// (&&, ||, |&, ;, &, |), leaving quoted text intact and keeping fd/combined
-// redirections (2>&1, >&2, <&, &>, >|) attached to their command segment.
-// Backslashes are treated literally to match tokenizeCommand and preserve
-// Windows paths.
-func splitShellSegments(cmd string) []string {
-	var segs []string
-	var quote byte
-	start := 0
-	for i := 0; i < len(cmd); i++ {
-		c := cmd[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-			continue
-		}
-		switch c {
-		case '\'', '"':
-			quote = c
-		case ';':
-			segs = append(segs, cmd[start:i])
-			start = i + 1
-		case '&':
-			if i+1 < len(cmd) && cmd[i+1] == '&' {
-				segs = append(segs, cmd[start:i])
-				i++
-				start = i + 1
-				continue
-			}
-			if (i > 0 && (cmd[i-1] == '>' || cmd[i-1] == '<')) || (i+1 < len(cmd) && cmd[i+1] == '>') {
-				continue
-			}
-			segs = append(segs, cmd[start:i])
-			start = i + 1
-		case '|':
-			if i+1 < len(cmd) && (cmd[i+1] == '|' || cmd[i+1] == '&') {
-				segs = append(segs, cmd[start:i])
-				i++
-				start = i + 1
-				continue
-			}
-			if i > 0 && cmd[i-1] == '>' {
-				continue
-			}
-			segs = append(segs, cmd[start:i])
-			start = i + 1
-		}
-	}
-	segs = append(segs, cmd[start:])
-	return segs
-}
-
-func skillPathsFromSegment(seg string) []string {
-	tokens := tokenizeCommand(seg)
-	if len(tokens) == 0 {
-		return nil
-	}
+func skillPathsFromArgs(tokens []string) []string {
 	args := tokens[1:]
 	switch commandVerb(tokens[0]) {
 	case "grep", "rg":
@@ -191,119 +155,6 @@ func sedWritesInPlace(args []string) bool {
 		}
 	}
 	return false
-}
-
-// tokenizeCommand splits a command segment into tokens on unquoted
-// whitespace, honoring single and double quotes so a quoted argument
-// stays one token (e.g. the multi-word pattern in `grep "a b" f`).
-// Unlike a full shell lexer it treats backslash literally, preserving
-// Windows paths such as C:\skills\foo\SKILL.md.
-//
-// Unquoted redirections (>, >>, >|, >&, &>, &>>, 2>, 2>&1, <&3, ...)
-// are dropped together with any unquoted fd/'&' prefix and their target
-// token, so output destinations and fd numbers are neither mistaken for
-// read targets nor shifted into search-pattern slots. Doing this during
-// tokenization, rather than over the token slice afterward, is what
-// keeps a quoted ">" (a literal search pattern) from being mistaken for
-// a redirect operator once the quotes are stripped.
-func tokenizeCommand(seg string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inToken := false
-	hadQuote := false
-	skipNext := false
-	var quote byte
-	flush := func() {
-		if !inToken {
-			return
-		}
-		if skipNext {
-			skipNext = false
-		} else {
-			tokens = append(tokens, cur.String())
-		}
-		cur.Reset()
-		inToken = false
-		hadQuote = false
-	}
-	discardRedirectPrefix := func() {
-		if !inToken {
-			return
-		}
-		if !hadQuote && isRedirectPrefix(cur.String()) {
-			cur.Reset()
-			inToken = false
-			skipNext = false
-			return
-		}
-		flush()
-	}
-	for i := 0; i < len(seg); i++ {
-		c := seg[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			} else {
-				cur.WriteByte(c)
-			}
-			continue
-		}
-		switch c {
-		case '\'', '"':
-			quote = c
-			inToken = true
-			hadQuote = true
-		case ' ', '\t', '\n', '\r':
-			flush()
-		case '&':
-			if i+1 < len(seg) && seg[i+1] == '>' {
-				// Unquoted '&>' or '&>>' starts a combined output redirect:
-				// emit any preceding token (such as a filename adjoining '&>'),
-				// consume the full operator, and skip the redirect target.
-				flush()
-				i++
-				if i+1 < len(seg) && seg[i+1] == '>' {
-					i++
-				}
-				skipNext = true
-				continue
-			}
-			cur.WriteByte(c)
-			inToken = true
-		case '>':
-			discardRedirectPrefix()
-			if i+1 < len(seg) && (seg[i+1] == '>' || seg[i+1] == '|' || seg[i+1] == '&') {
-				i++
-			}
-			skipNext = true
-		case '<':
-			if i+1 < len(seg) && seg[i+1] == '&' {
-				discardRedirectPrefix()
-				i++
-				skipNext = true
-				continue
-			}
-			cur.WriteByte(c)
-			inToken = true
-		default:
-			cur.WriteByte(c)
-			inToken = true
-		}
-	}
-	flush()
-	return tokens
-}
-
-func isRedirectPrefix(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 // commandVerb returns the lowercased base name of a command token,
