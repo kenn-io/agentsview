@@ -18,6 +18,54 @@ func TestSessionSourceConcurrentDivergedCopies(t *testing.T) {
 	t.Run("absent session", func(t *testing.T) { testSessionSourceConcurrentDivergedCopies(t, true) })
 }
 
+func TestSessionSourceUnrelatedPushDoesNotWait(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	a, b := f.sync(), f.sync()
+	_, err := a.Push(ctx, true, nil)
+	require.NoError(t, err)
+	_, err = b.Push(ctx, true, nil)
+	require.NoError(t, err)
+	ready, release := make(chan struct{}), make(chan struct{})
+	a.beforeSourceRevisionRecheck = func() {
+		close(ready)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
+	run := func(s *Sync, id string) error {
+		sess, err := f.local.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		var pushed []db.Session
+		marker, err := s.pushMarkerID(ctx)
+		if err != nil {
+			return err
+		}
+		result, err := s.pushBatchAttempt(ctx, []db.Session{*sess}, true, marker, nil, nil, nil, &pushed, false, false, false)
+		if err == nil && !result.ok {
+			return sql.ErrTxDone
+		}
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- run(a, "old") }()
+	defer func() {
+		close(release)
+		require.NoError(t, <-done)
+	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	// This must commit while the other session's transaction is still open.
+	require.NoError(t, run(b, "mid"))
+}
+
 func testSessionSourceConcurrentDivergedCopies(t *testing.T, absent bool) {
 	t.Helper()
 	f := newResumeFixture(t)

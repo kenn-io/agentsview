@@ -1659,13 +1659,13 @@ func (s *Sync) pushBatchAttempt(
 	// End the transaction before conn.Close, which waits for it, even if
 	// the attempt panics. After a commit this is a no-op.
 	defer func() { _ = tx.Rollback() }()
-	// Compare against the transcript we will actually update. Another archive
-	// copy can share our push identity while holding divergent messages, so its
-	// writes must not land between comparison and source-token publication.
-	// Serialize batches within this schema, including sessions not yet inserted,
-	// before taking session row locks, and hold the lock through commit.
-	if err := lockSyncMetadataRow(ctx, tx, "push_sessions_lock"); err != nil {
-		return batchResult{}, wrapTransientPGConn(ctx, fmt.Errorf("locking push session IDs: %w", err))
+	// Another archive copy can share our push identity but have divergent messages.
+	// Lock sorted IDs through commit, including sessions not yet inserted.
+	slices.Sort(batchIDs)
+	for _, id := range batchIDs {
+		if err := lockSyncMetadataRow(ctx, tx, "push_session:"+id); err != nil {
+			return batchResult{}, wrapTransientPGConn(ctx, fmt.Errorf("locking push session IDs: %w", err))
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`SELECT 1 FROM sessions WHERE id = ANY($1) ORDER BY id FOR UPDATE`, batchIDs,
