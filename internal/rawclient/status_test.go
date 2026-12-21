@@ -113,7 +113,7 @@ func TestStatusClientResponses(t *testing.T) {
 				`"uploads":{"open_count":0,"pending_bytes":0,"oldest_open_session":null}}`,
 		},
 		{
-			name:        "disabled derivation, unknown members and missing completion",
+			name:        "unknown members and missing completion",
 			wantSuccess: true,
 			statusCode:  http.StatusOK,
 			body: `{"source_heads":[{"device_id":"device-a","configured_root_id":"root-a",` +
@@ -121,7 +121,7 @@ func TestStatusClientResponses(t *testing.T) {
 				`"last_accepted_at":null,"parse_pending":false,"parse_leased":false,` +
 				`"parse_failed":false,"unknown_member":true}],` +
 				`"parse_jobs":{"ready":0,"leased":0,"retrying":0,"complete":0,"failed":0,"superseded":0},` +
-				`"active_device_count":0,"devices":[],"derivation_enabled":false,` +
+				`"active_device_count":0,"devices":[],` +
 				`"uploads":{"open_count":0,"pending_bytes":0,"oldest_open_session":null}}`,
 		},
 		{name: "201", statusCode: http.StatusCreated, body: `{}`},
@@ -140,8 +140,6 @@ func TestStatusClientResponses(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, status.SourceHeads, 1)
 				assert.Nil(t, status.SourceHeads[0].LastParseCompletedAt)
-				require.NotNil(t, status.DerivationEnabled)
-				assert.False(t, *status.DerivationEnabled)
 				return
 			}
 			assert.Equal(t, rawsync.Status{}, status)

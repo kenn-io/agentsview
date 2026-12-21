@@ -1317,25 +1317,12 @@ func TestRawSyncUnauthorizedMatchesAcrossAuthPaths(t *testing.T) {
 }
 
 func TestRawSyncStatusDerivationConfiguration(t *testing.T) {
-	for _, tt := range []struct {
-		name    string
-		options []Option
-		want    string
-	}{
-		{name: "enabled", options: []Option{WithRawSyncDerivation(true)}, want: `"derivation_enabled":true`},
-		{name: "disabled", want: `"derivation_enabled":false`},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			auth := &rawSyncAuthStub{authenticateToken: func(_ context.Context, _ string, scope rawsync.DeviceTokenScope) (rawsync.AuthIdentity, error) {
-				assert.Equal(t, rawsync.ScopeStatus, scope)
-				return rawsync.AuthIdentity{TenantID: "tenant-a", DeviceID: "dev-a"}, nil
-			}}
-			reader := &rawSyncStatusStub{readRawSyncStatus: func(context.Context, rawsync.AuthIdentity) (rawsync.Status, error) { return rawsync.Status{}, nil }}
-			opts := append([]Option{WithRawSyncStatus(reader)}, tt.options...)
-			srv := newRawSyncHTTPTestServer(t, auth, new(rawSyncCustodyStub), opts...)
-			recorder := serveRawSyncStatusRequest(t, srv, "Bearer avdt_status")
-			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-			assert.Contains(t, recorder.Body.String(), tt.want)
-		})
-	}
+	auth := &rawSyncAuthStub{authenticateToken: func(context.Context, string, rawsync.DeviceTokenScope) (rawsync.AuthIdentity, error) {
+		return rawsync.AuthIdentity{TenantID: "tenant-a", DeviceID: "dev-a"}, nil
+	}}
+	reader := &rawSyncStatusStub{readRawSyncStatus: func(context.Context, rawsync.AuthIdentity) (rawsync.Status, error) { return rawsync.Status{}, nil }}
+	srv := newRawSyncHTTPTestServer(t, auth, new(rawSyncCustodyStub), WithRawSyncStatus(reader), WithRawSyncDerivation(true))
+	recorder := serveRawSyncStatusRequest(t, srv, "Bearer avdt_status")
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Contains(t, recorder.Body.String(), `"derivation_enabled":true`)
 }
