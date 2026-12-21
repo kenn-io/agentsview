@@ -224,3 +224,20 @@ func BenchmarkSearchContentToolRowModes(b *testing.B) {
 		})
 	}
 }
+
+// Search a tool-heavy archive for an absent pattern, forcing a complete scan
+// instead of filling the first page from recent matching sessions.
+func BenchmarkSearchContentToolAbsentLiteral(b *testing.B) {
+	d := seedToolOutputSearchBenchmark(b)
+	for _, mode := range []string{"substring", "literal"} {
+		b.Run(mode, func(b *testing.B) {
+			f := ContentSearchFilter{Pattern: "unusualraretoken", Mode: mode, Sources: []string{"tool_input", "tool_result"}, Limit: 20}
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := d.SearchContent(b.Context(), f)
+				require.NoError(b, err)
+				require.Empty(b, page.Matches)
+			}
+		})
+	}
+}
