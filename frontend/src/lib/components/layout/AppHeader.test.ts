@@ -297,6 +297,22 @@ describe("AppHeader export actions", () => {
     );
   });
 
+  it("tightens the menu where the screen is too short for it, keeping the note", async () => {
+    vi.stubGlobal("innerHeight", 400);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+    window.dispatchEvent(new Event("resize"));
+    await tick();
+    await openMoreActions();
+    expect(document.querySelector(".more-menu--compact")).toBeTruthy();
+    expect(document.querySelector(".menu-item-note")?.textContent).toContain(
+      "Prompts and answers isn't applied",
+    );
+  });
+
   it("keeps the page's link when the host app reports no local origin, as for an SSH-forwarded server", async () => {
     vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
     onTestFinished(() => {

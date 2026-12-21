@@ -171,7 +171,23 @@
 
   // main.ts marks <html> when a host app embeds the page.
   const hosted = document.documentElement.hasAttribute("data-kit-host");
+
+  // Where the screen is short once zoom is counted, as at 200% zoom on a
+  // phone, the menu tightens its rows and note so every action fits on the
+  // screen with the note readable.
+  const MENU_ROOMY_SCREEN_HEIGHT = 560;
+  let windowHeight = $state(0);
+
+  function menuIsCompact(height: number): boolean {
+    const compensation =
+      Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue("--agentsview-zoom-compensation"),
+      ) || 1;
+    return height * compensation < MENU_ROOMY_SCREEN_HEIGHT;
+  }
 </script>
+
+<svelte:window bind:innerHeight={windowHeight} />
 
 {#snippet logo(size: number)}
   <svg class="header-logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
@@ -314,7 +330,10 @@
           <MoreHorizontalIcon size="16" aria-hidden="true" />
         {/if}
       </MenuTrigger>
-      <MenuContent ariaLabel={m.header_actions_more_actions()}>
+      <MenuContent
+        ariaLabel={m.header_actions_more_actions()}
+        class={menuIsCompact(windowHeight) ? "more-menu--compact" : ""}
+      >
         {#if hasActiveSession}
           <MenuItem onselect={handleExport} keyshortcuts="E">
             {#snippet icon()}<FileDownIcon size="14" />{/snippet}
@@ -656,6 +675,23 @@
     font-size: 11px;
     line-height: 1.35;
     white-space: normal;
+  }
+
+  /* Under a short screen the menu rows and the note tighten so nothing
+     falls below the menu's edge. */
+  :global(.more-menu--compact) {
+    --kit-scroll-fade-size: 10px;
+  }
+
+  :global(.more-menu--compact .kit-menu__item) {
+    min-height: 0;
+    padding-block: 1px;
+  }
+
+  :global(.more-menu--compact) .menu-item-note {
+    max-width: none;
+    font-size: 10px;
+    line-height: 1.2;
   }
 
   .menu-key {
