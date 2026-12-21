@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,6 +18,16 @@ func TestExportHiddenHarnessEnvelope(t *testing.T) {
 	assert.NotContains(t, out, "private instructions")
 	assert.NotContains(t, out, "private runtime")
 	assert.NotContains(t, out, "private linking")
+}
+
+func TestExportHiddenHarnessEnvelopeWithImage(t *testing.T) {
+	session := &db.Session{ID: "session", Project: "demo", Agent: "grok"}
+	message := db.Message{Role: "user", Content: "![image](asset://" + strings.Repeat("a", 64) + ".png)\n\n<t3_code_instructions>\nprivate instructions\n</t3_code_instructions>\n<user_request>\nvisible request\n</user_request>"}
+
+	out := generateExportMarkdown(session, []db.Message{message}, exportMarkdownOptions{Hide: map[string]bool{"system": true}})
+	assert.Contains(t, out, "[image unavailable]")
+	assert.Contains(t, out, "visible request")
+	assert.NotContains(t, out, "private instructions")
 }
 
 func TestExportHiddenNestedFence(t *testing.T) {

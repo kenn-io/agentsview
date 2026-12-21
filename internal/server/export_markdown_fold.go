@@ -3,6 +3,8 @@ package server
 import (
 	"strings"
 	"unicode"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const markdownSegmentFold markdownSegmentType = "xml-fold"
@@ -51,12 +53,18 @@ func markdownGapSegments(gap string, hasToolUse bool) []markdownSegment {
 	return parseMarkdownText(gap, hasToolUse, false)
 }
 
+// Length of the attachment paragraph before the prompt, which the UI strips before folding.
+func userImageLeadLen(text string) int {
+	body, _ := parser.SplitUserImageLines(text)
+	return len(text) - len(body)
+}
+
 // Mirror foldedXmlMatches: envelopes only in the layouts T3 Code writes.
 func markdownFoldMatches(text string) []markdownMatch {
-	if muse := markdownEnvelopeRun(text, 0, foldMuseHead, false); muse != nil {
+	if muse := markdownEnvelopeRun(text, userImageLeadLen(text), foldMuseHead, false); muse != nil {
 		return muse
 	}
-	head := markdownEnvelopeRun(text, 0, foldT3Head, false)
+	head := markdownEnvelopeRun(text, userImageLeadLen(text), foldT3Head, false)
 	if head == nil {
 		return nil
 	}
