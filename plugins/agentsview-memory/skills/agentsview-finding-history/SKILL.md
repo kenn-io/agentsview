@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.5 hash:2f4a95609d717e6446bf55587646cdac2b546702c6c5162cb07772bba6c3c062 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.5 hash:ad5b6c4f19b736ecd7f7867dc828565840a6b98b001631f6cdf672684d0bda0d — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -39,15 +39,15 @@ why the code exists; the repository is the authority for what it contains now.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions. Search snippets and
    session summaries are leads, not source reads.
-4. When using MCP, pass the hit's `transcript_revision` as `expected_revision`
-   when opening it by full session ID and ordinal. Drain `body_cursor` with the
-   session ID and cursor before following `next_from`. If a truncated message
-   has no usable cursor, raise `max_chars_per_message` within its limit or
-   disclose the unread remainder. Restart the lookup on `source_changed`.
-   Expand around the matching ordinals or continue from
-   `next_from` when the initial page does not contain the decision, rationale,
-   or correction. A short or role-filtered page is not proof that the transcript
-   ended.
+4. With MCP, pass the hit's `transcript_revision` as `expected_revision` when
+   opening it by full session ID, and search again if the read returns `source_changed`.
+   When a message carries `body_cursor`, read again with only the session ID
+   and that cursor until none comes back, then follow `next_from`.
+   When a truncated message has no `body_cursor`, reread it with
+   `max_chars_per_message` up to 20000 or say what stayed unread.
+   When the page lacks the decision, rationale, or correction, expand around
+   the matching ordinals or follow `next_from`. A short or role-filtered page
+   doesn't prove the transcript ended.
 5. Synthesize only claims supported by messages actually read. Cite the project,
    date, full session identity, ordinal range, and browser URL when present.
 
