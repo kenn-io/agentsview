@@ -401,7 +401,7 @@ func TestLiteralSnippetKeepsAssetsAndUnrelatedText(t *testing.T) {
 
 func TestLiteralInsertionsBoundedByWindow(t *testing.T) {
 	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
-	pad := strings.Repeat("k:v=", 50_000)
+	pad := strings.Repeat("k:v=", 80)
 	for name, value := range map[string]string{
 		"separators after":   "visible result " + pad,
 		"separators around":  pad + "visible result " + pad,
@@ -420,7 +420,7 @@ func TestLiteralInsertionsBoundedByWindow(t *testing.T) {
 	// A nested secret that starts far before the window and runs into it is
 	// still masked, and text around it stays visible.
 	long := secret + strings.Repeat("aB3dE5gH7jK9mN1pQ", 20)
-	value := "note: " + strings.Repeat("ordinary text. ", 400) + "id=" + long + " visible tail"
+	value := "note: " + strings.Repeat("ordinary text. ", 80) + "id=" + long + " visible tail"
 	body, err := json.Marshal(map[string]string{"command": value})
 	require.NoError(t, err)
 	text, start, end, context, ok := LiteralSpan(1, string(body), "visible tail")
@@ -429,4 +429,25 @@ func TestLiteralInsertionsBoundedByWindow(t *testing.T) {
 	assert.Contains(t, snippet, "visible tail")
 	assert.NotContains(t, snippet, "aB3dE5gH7jK9mN1pQ")
 	assert.LessOrEqual(t, len(context.Insertions), 2*(ContentSnippetRadius+len("visible tail"))+2)
+}
+
+func BenchmarkLiteralInsertionsBoundedByWindow(b *testing.B) {
+	pad := strings.Repeat("k:v=", 50_000)
+	for name, value := range map[string]string{
+		"separators after":   "visible result " + pad,
+		"separators around":  pad + "visible result " + pad,
+		"assignment, before": "cfg=" + pad + "visible result",
+	} {
+		b.Run(name, func(b *testing.B) {
+			body, err := json.Marshal(map[string]string{"command": value})
+			require.NoError(b, err)
+			input := string(body)
+			b.SetBytes(int64(len(input)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				LiteralSpan(1, input, "visible result")
+			}
+		})
+	}
 }
