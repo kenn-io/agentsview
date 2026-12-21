@@ -965,8 +965,7 @@ A deleted or missing session returns 404. These return HTTP 501 with code
 - a replica session whose stored value isn't a token for its archive ID and
   database generation, such as one last pushed by an older agentsview or
   edited locally mid-push.
-
-ClickHouse and hosted stores return 404.
+- a ClickHouse or hosted store, which has no revision to report.
 
 ______________________________________________________________________
 
