@@ -98,7 +98,8 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 			if !strings.HasPrefix(recordedRoot, "/") && !IsWindowsAbsolutePath(recordedRoot) {
 				recordedRoot = cwd
 			}
-			if !(strings.HasPrefix(p.Path, `\\`) && strings.HasPrefix(recordedRoot, "//") || strings.HasPrefix(p.Path, "//") && strings.HasPrefix(recordedRoot, `\\`)) || !strings.EqualFold(resolved, target) {
+			mixedSlashes := strings.HasPrefix(p.Path, `\\`) && strings.HasPrefix(recordedRoot, "//") || strings.HasPrefix(p.Path, "//") && strings.HasPrefix(recordedRoot, `\\`)
+			if !mixedSlashes || !strings.EqualFold(resolved, target) {
 				continue
 			}
 		}
