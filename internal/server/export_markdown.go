@@ -678,8 +678,8 @@ func parseMarkdownSegments(msg db.Message, fold bool) []markdownSegment {
 }
 
 func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {
-	spans := scanInlineCodeSpans(text)
 	codeBlockSpans := scanCodeBlockSpans(text)
+	spans := scanInlineCodeSpans(text, codeBlockSpans)
 	matches := []markdownMatch{}
 
 	for _, m := range mdThinkingMarkedRe.FindAllStringSubmatchIndex(text, -1) {
@@ -960,11 +960,12 @@ func consumedBashPrefix(rendered, content string) int {
 // segment that finishes the command and goes on keeps only what follows it.
 func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, bool) {
 	var src string
+	rest := strings.TrimLeft(rendered[max(pos, 0):], " \t\r\n")
 	switch seg.Type {
 	case markdownSegmentText:
 		src = strings.TrimSpace(seg.Content)
 	case markdownSegmentCode:
-		src = "```" + seg.Label + "\n" + seg.Content + "\n```"
+		src = codeSegmentSource(seg, rest)
 	default:
 		return pos, false
 	}
@@ -974,7 +975,6 @@ func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, boo
 	if pos < 0 {
 		return pos, false
 	}
-	rest := strings.TrimLeft(rendered[pos:], " \t\r\n")
 	if after, ok := strings.CutPrefix(src, rest); ok && rest != "" && seg.Type == markdownSegmentText {
 		seg.Content = strings.TrimSpace(after)
 		return len(rendered), seg.Content == ""
@@ -983,6 +983,13 @@ func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, boo
 		return pos, false
 	}
 	return len(rendered) - len(rest) + len(src), true
+}
+
+// codeSegmentSource rebuilds a code segment's text with the fence length rest
+// opens with, so a fence of four or more backticks matches its source.
+func codeSegmentSource(seg *markdownSegment, rest string) string {
+	fence := strings.Repeat("`", max(3, backtickRun(rest, 0)))
+	return fence + seg.Label + "\n" + seg.Content + "\n" + fence
 }
 
 func normalizeMarkdownToolName(name string) string {
@@ -1110,10 +1117,10 @@ func scanCodeBlockSpans(text string) [][2]int {
 	return spans
 }
 
-func scanInlineCodeSpans(text string) [][2]int {
+func scanInlineCodeSpans(text string, fences [][2]int) [][2]int {
 	spans := [][2]int{}
 	for i := 0; i < len(text); {
-		if text[i] != '`' {
+		if text[i] != '`' || insideCodeBlockSpan(i, fences) {
 			i++
 			continue
 		}
@@ -1122,8 +1129,7 @@ func scanInlineCodeSpans(text string) [][2]int {
 			i++
 		}
 		runLen := i - open
-		found := false
-		for j := i; j < len(text); j++ {
+		for j := i; j < len(text) && !insideCodeBlockSpan(j, fences); j++ {
 			if text[j] != '`' {
 				continue
 			}
@@ -1134,12 +1140,8 @@ func scanInlineCodeSpans(text string) [][2]int {
 			if j-closeStart == runLen {
 				spans = append(spans, [2]int{open, j})
 				i = j
-				found = true
 				break
 			}
-		}
-		if !found {
-			continue
 		}
 	}
 	return spans
