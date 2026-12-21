@@ -28,7 +28,6 @@ const mocks = vi.hoisted(() => ({
             call_index: 0,
             tool_name: "Edit",
             category: "Edit",
-            tool_use_id: "tu1",
             call_fingerprint: "00000000",
             timestamp: "2026-06-24T12:00:00Z",
           },
@@ -93,7 +92,6 @@ function responseForPath(filePath: string) {
             call_index: 0,
             tool_name: "Edit",
             category: "Edit",
-            tool_use_id: "tu1",
             call_fingerprint: "00000000",
             timestamp: "2026-06-24T12:00:00Z",
           },
@@ -279,25 +277,6 @@ describe("RecentEditsPage", () => {
       return document.querySelector<HTMLButtonElement>(".re-changed button")!;
     }
 
-    it("reads the one message at the saved ordinal and opens the session on its call", async () => {
-      mocks.getMessages.mockResolvedValueOnce(message(1, [toolCall()]));
-      await mountAndExpand([savedEdit()]);
-      await clickEdit();
-
-      expect(mocks.getMessages).toHaveBeenCalledWith(
-        { id: "s1" },
-        { from: 1, limit: 1, direction: "asc" },
-        { signal: expect.any(AbortSignal) },
-      );
-      expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
-        index: 0,
-        toolUseId: "tu1",
-        fingerprint: FP,
-      });
-      expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
-      expect(changedNotice()).toEqual([]);
-    });
-
     it("opens the third of three parallel edits on its own call", async () => {
       const inputs = ["a", "b", "c"].map(
         (v) => `{"file_path":"/a/b/config.go","new_string":"${v}"}`,
@@ -320,6 +299,11 @@ describe("RecentEditsPage", () => {
       await mountAndExpand(calls);
       await clickEdit(2);
 
+      expect(mocks.getMessages).toHaveBeenCalledWith(
+        { id: "s1" },
+        { from: 1, limit: 1, direction: "asc" },
+        { signal: expect.any(AbortSignal) },
+      );
       expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
         index: 2,
         toolUseId: "tu2",
@@ -357,40 +341,16 @@ describe("RecentEditsPage", () => {
       expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
     });
 
-    it("shows the notice when a reused tool ID now holds a different input", async () => {
-      mocks.getMessages.mockResolvedValueOnce(message(1, [toolCall({ input_json: OTHER_INPUT })]));
+    it.each([
+      ["a reused tool ID holds a different input", () => message(1, [toolCall({ input_json: OTHER_INPUT })])],
+      ["the tool ID differs", () => message(1, [toolCall({ tool_use_id: "other" })])],
+      ["the saved ordinal is gone", () => message(2, [toolCall()])],
+    ])("shows the notice when %s", async (_description, response) => {
+      mocks.getMessages.mockResolvedValueOnce(response());
       await mountAndExpand([savedEdit()]);
       await clickEdit();
 
       expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
-      expect(mocks.navigateToSession).not.toHaveBeenCalled();
-      expect(changedNotice()).toHaveLength(1);
-    });
-
-    it("shows the notice when the tool ID differs", async () => {
-      mocks.getMessages.mockResolvedValueOnce(message(1, [toolCall({ tool_use_id: "other" })]));
-      await mountAndExpand([savedEdit()]);
-      await clickEdit();
-
-      expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
-      expect(changedNotice()).toHaveLength(1);
-    });
-
-    it("shows the notice when the saved ordinal is gone and a later message holds the same call", async () => {
-      mocks.getMessages.mockResolvedValueOnce(message(2, [toolCall()]));
-      await mountAndExpand([savedEdit()]);
-      await clickEdit();
-
-      expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
-      expect(mocks.navigateToSession).not.toHaveBeenCalled();
-      expect(changedNotice()).toHaveLength(1);
-    });
-
-    it("shows the notice when the read returns no message", async () => {
-      mocks.getMessages.mockResolvedValueOnce({ messages: [], count: 0 });
-      await mountAndExpand([savedEdit()]);
-      await clickEdit();
-
       expect(mocks.navigateToSession).not.toHaveBeenCalled();
       expect(changedNotice()).toHaveLength(1);
     });

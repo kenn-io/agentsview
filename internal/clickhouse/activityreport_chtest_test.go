@@ -427,9 +427,12 @@ func TestRecentFileActivityFingerprint(t *testing.T) {
 	t.Parallel()
 	store, syncer, local := newPushedStore(t)
 	sess := fixtureSession("fingerprints", "project", "test", "2026-10-01T10:00:00Z", 2)
-	var messages []db.Message
-	for i, input := range []string{`{"text":"one"}`, `{"text":"two"}`} {
-		messages = append(messages, fixtureMessage("fingerprints", i, "assistant", "", "2026-10-01T10:00:00Z", db.ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "same", FilePath: "a.go", InputJSON: input}))
+	edit := func(input string) db.ToolCall {
+		return db.ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "same", FilePath: "a.go", InputJSON: input}
+	}
+	messages := []db.Message{
+		fixtureMessage("fingerprints", 0, "assistant", "", "2026-10-01T10:00:00Z", edit(`{"text":"one"}`), edit(`{"text":"two"}`)),
+		fixtureMessage("fingerprints", 1, "assistant", "", "2026-10-01T11:00:00Z", edit(`{"text":"three"}`)),
 	}
 	_, err := local.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: sess, Messages: messages, DataVersion: db.CurrentDataVersion(), ReplaceMessages: true}})
 	require.NoError(t, err)
@@ -438,11 +441,12 @@ func TestRecentFileActivityFingerprint(t *testing.T) {
 	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{Project: "project"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
-	require.Len(t, res.Files[0].Calls, 2)
+	require.Len(t, res.Files[0].Calls, 3)
 	calls := res.Files[0].Calls
 	assert.Equal(t, "same", calls[0].ToolUseID)
 	assert.Equal(t, calls[0].ToolUseID, calls[1].ToolUseID)
-	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"two"}`}).Fingerprint(), calls[0].CallFingerprint)
-	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[1].CallFingerprint)
+	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"three"}`}).Fingerprint(), calls[0].CallFingerprint)
+	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"two"}`}).Fingerprint(), calls[1].CallFingerprint)
+	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[2].CallFingerprint)
 	assert.NotEqual(t, calls[0].CallFingerprint, calls[1].CallFingerprint)
 }
