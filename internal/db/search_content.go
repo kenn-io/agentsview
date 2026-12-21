@@ -1145,16 +1145,9 @@ func (db *DB) searchContentRegex(
 	return page, nil
 }
 
-// regexSearchRows reads candidate rows for batches of the scope's sessions,
+// regexSearchRowGroups reads candidate rows for batches of the scope's sessions,
 // newest first, and keeps the RE2 matches for the page at f.Cursor, plus one
 // more for cursor detection. It stops after the batch that fills the page.
-func (db *DB) regexSearchRows(
-	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, literals []RegexText,
-	candidates substringCandidateFilters,
-) ([]ContentMatch, error) {
-	return db.regexSearchRowGroups(ctx, tx, f, re, [][]RegexText{literals}, candidates)
-}
-
 func (db *DB) regexSearchRowGroups(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, groups [][]RegexText, candidates substringCandidateFilters) ([]ContentMatch, error) {
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
 	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
@@ -1235,19 +1228,12 @@ func (p *regexPage) read(rows *sql.Rows) error {
 	return nil
 }
 
-// regexCandidateRows returns full-body rows for the selected sources in the
+// regexCandidateRowGroups returns full-body rows for the selected sources in the
 // sessions scope selects, prefiltered by required literals, ordered for
 // stable paging. Each branch selects: session_id, project, agent,
 // transcript_revision, location, role, tool_name, ordinal, ts AS ts, body,
 // sort_ts, src, row_id, legacy_thinking. Indexed branches keep only the rows
 // candidates lists.
-func regexCandidateRows(
-	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, literals []RegexText,
-	scope string, scopeArgs []any, candidates substringCandidateFilters,
-) (*sql.Rows, error) {
-	return regexCandidateRowGroups(ctx, q, f, [][]RegexText{literals}, scope, scopeArgs, candidates)
-}
-
 func regexCandidateRowGroups(ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, groups [][]RegexText, scope string, scopeArgs []any, candidates substringCandidateFilters) (*sql.Rows, error) {
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 	callSQL, callArgs := toolCallFilterSQL(f)
@@ -1594,29 +1580,7 @@ type RegexText struct {
 // requiredLiterals returns safe fixed runs in pattern order. SQLite lower folds
 // ASCII only, while Go also folds K and S to non-ASCII.
 func requiredLiterals(pattern string) []RegexText {
-	// regexp.Compile has already validated the pattern.
-	re, _ := syntax.Parse(pattern, syntax.Perl)
-	var literals []RegexText
-	var visit func(*syntax.Regexp)
-	visit = func(re *syntax.Regexp) {
-		switch re.Op {
-		case syntax.OpLiteral:
-			literals = append(literals, regexLiteralRuns(re)...)
-		case syntax.OpCapture, syntax.OpPlus:
-			visit(re.Sub[0])
-		case syntax.OpRepeat:
-			if re.Min > 0 {
-				visit(re.Sub[0])
-			}
-		case syntax.OpConcat:
-			for _, sub := range re.Sub {
-				visit(sub)
-			}
-		default:
-		}
-	}
-	visit(re)
-	return literals
+	return regexLiteralGroups(pattern, false)[0]
 }
 
 const maxRegexAlternatives = 8
@@ -1647,6 +1611,10 @@ func regexLiteralRuns(re *syntax.Regexp) []RegexText {
 }
 
 func requiredLiteralGroups(pattern string) [][]RegexText {
+	return regexLiteralGroups(pattern, true)
+}
+
+func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 	re, _ := syntax.Parse(pattern, syntax.Perl)
 	var visit func(*syntax.Regexp) [][]RegexText
 	visit = func(re *syntax.Regexp) [][]RegexText {
@@ -1661,6 +1629,9 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 				return visit(re.Sub[0])
 			}
 		case syntax.OpAlternate:
+			if !alternatives {
+				return empty
+			}
 			var result [][]RegexText
 			for _, sub := range re.Sub {
 				part := visit(sub)

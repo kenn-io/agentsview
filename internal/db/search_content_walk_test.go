@@ -354,7 +354,7 @@ func TestSubstringSessionNarrowerBranches(t *testing.T) {
 		{"failed events only", ContentSearchFilter{Sources: []string{"tool_result"}, FailedOnly: true}, substringCandidateFilters{toolEvent: materialized}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, tc.c.sessionNarrower(tc.f, []string{"needle"}, nil) != nil)
+			assert.Equal(t, tc.want, tc.c.sessionNarrowerGroups(tc.f, [][]string{{"needle"}}, nil) != nil)
 		})
 	}
 }
@@ -404,7 +404,7 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 	f := ContentSearchFilter{Pattern: "needle", Sources: []string{"messages", "thinking", "tool_input", "tool_result"}, IncludeOneShot: true, IncludeAutomated: true}
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{"needle"}, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
+	candidates, err := d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{"needle"}}, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
 	require.NoError(t, err)
 	require.NotNil(t, candidates.narrow)
 	visitedIDs := []string{"s006", "s007", "s008", "s009", "s010"}
@@ -421,7 +421,7 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 		{[]string{"needle", "missing"}, false},
 		{[]string{strings.Repeat("x", 50001)}, false},
 	} {
-		narrow := candidates.sessionNarrower(f, tc.literals, d.readAhead)
+		narrow := candidates.sessionNarrowerGroups(f, [][]string{tc.literals}, d.readAhead)
 		kept, narrowed, err := narrow(ctx, snapshot.tx, visitedIDs)
 		require.NoError(t, err)
 		require.True(t, narrowed)
@@ -529,7 +529,7 @@ func TestNarrowSessionScopeAndOrder(t *testing.T) {
 	sessions, err := newContentSessions(ctx, snapshot.tx, f)
 	require.NoError(t, err)
 	c := substringCandidateFilters{sessions: sessions, message: substringFilter{sessions: "SELECT session_id FROM messages"}}
-	narrow := c.sessionNarrower(f, nil, nil)
+	narrow := c.sessionNarrowerGroups(f, [][]string{nil}, nil)
 	got, narrowed, err := narrow(ctx, snapshot.tx, []string{"a"})
 	require.True(t, narrowed)
 	require.NoError(t, err)
@@ -544,7 +544,7 @@ func TestNarrowSessionScopeAndOrder(t *testing.T) {
 	c.sessions, err = newContentSessions(ctx, snapshot.tx, f)
 	require.NoError(t, err)
 	assert.True(t, c.sessions.done)
-	got, narrowed, err = c.sessionNarrower(f, nil, nil)(ctx, snapshot.tx, nil)
+	got, narrowed, err = c.sessionNarrowerGroups(f, [][]string{nil}, nil)(ctx, snapshot.tx, nil)
 	require.True(t, narrowed)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
@@ -588,7 +588,7 @@ func TestImageNarrowingScopeAndLimit(t *testing.T) {
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{"needle"}, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
+	candidates, err := d.substringCandidateGroups(ctx, snapshot.tx, f, [][]string{{"needle"}}, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
 	require.NoError(t, err)
 	require.NotNil(t, candidates.narrow)
 	// Four in-scope images exceed the limit, regardless of unrelated images.
