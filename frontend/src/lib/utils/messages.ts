@@ -104,7 +104,7 @@ export function isHookSuccessMessage(m: Message): boolean {
  * kept visible here. Hook output rows are system-flagged too and are
  * rendered as their own card, so they stay visible as well.
  */
-// Keep row visibility in sync with internal/server/export_markdown_filter.go.
+// Keep row visibility in sync with markdownHiddenRow in internal/server/export_markdown_filter.go.
 export function isSystemMessage(m: Message): boolean {
   if (m.is_compact_boundary) return false;
   const subtype = delegationSubtype(m);

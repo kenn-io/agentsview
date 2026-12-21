@@ -38,7 +38,6 @@ const USER_REQUEST_CLOSE = "</user_request>";
  * typed that tag themselves, the rest no longer matches a layout and nothing
  * folds. Markdown and markers inside the request are never scanned here.
  */
-// Keep envelope parsing in sync with internal/server/export_markdown_filter.go.
 function foldedXmlMatches(text: string): Match[] {
   const muse = envelopeRun(text, 0, MUSE_HEAD, "head");
   if (muse) return muse;
@@ -346,7 +345,6 @@ function closingFence(
   return undefined;
 }
 
-// Keep fence parsing in sync with internal/server/export_markdown_filter.go.
 function codeBlockMatches(text: string): Match[] {
   const matches: Match[] = [];
   let pos = 0;
