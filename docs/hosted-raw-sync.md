@@ -982,7 +982,7 @@ stays the numeric sum.
 `agentsview source raw status` reads the laptop checkpoint. `server-status`
 reports HTTP 404 as an error and points you to that local command. Request
 failures include their underlying cause, and HTTP errors also include the
-server's error code and message when available. On an HTTP 401 with code `unauthorized`, it tells you to check the device ID, credential, raw-sync receiving, and shared server token. A proxy can copy that format, so it doesn't prove AgentsView answered. A 401 without that code leaves readiness unverified; a reverse proxy or an older AgentsView server may have sent it.
+server's error code and message when available. On an HTTP 401 with code `unauthorized`, it tells you to check the device ID, credential, and that the server receives raw sync. A proxy can copy that format, so it doesn't prove AgentsView answered. A 401 without that code leaves readiness unverified; a reverse proxy or an older AgentsView server may have sent it.
 
 With a status-scoped token, you can call the health route with positive
 `max_attempts` and `stale_after_seconds` query values. The report covers current

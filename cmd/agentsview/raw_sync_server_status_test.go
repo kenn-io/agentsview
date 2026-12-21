@@ -504,6 +504,7 @@ func TestRawSyncServerStatusUnauthorized(t *testing.T) {
 			_, err := executeCommand(newRootCommand(), "source", "raw", "server-status", "--server", server.URL, "--device-id", "device-a", "--allow-insecure-http")
 			require.ErrorContains(t, err, tc.want)
 			assert.Contains(t, err.Error(), "HTTP 401")
+			assert.NotContains(t, err.Error(), "shared server token")
 		})
 	}
 }
