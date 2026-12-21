@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -50,13 +51,13 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 			for _, call := range parser.CodeModeCalls(body) {
 				values := map[string]string{call.ArgName: call.Arg}
 				maps.Copy(values, call.Fields)
-				for name, value := range values {
-					if i := strings.Index(value, pattern); i >= 0 {
+				for _, name := range slices.Sorted(maps.Keys(values)) {
+					if i := strings.Index(values[name], pattern); i >= 0 {
 						prefix := ""
 						if name != "" {
-							prefix = literalFieldPrefix(name, value)
+							prefix = literalFieldPrefix(name, values[name])
 						}
-						return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true
+						return prefix + values[name], len(prefix) + i, len(prefix) + i + len(pattern), true
 					}
 				}
 			}

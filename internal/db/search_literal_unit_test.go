@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/secrets"
 )
 
 func TestLiteralSpan(t *testing.T) {
@@ -95,5 +96,29 @@ func TestLiteralDecodedAssignmentSnippet(t *testing.T) {
 			require.True(t, ok, body)
 			assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
 		}
+	}
+}
+
+func TestLiteralCodeModeFieldOrder(t *testing.T) {
+	for range 100 {
+		text, start, end, ok := LiteralSpan(1, `tools.exec_command({z:"needle last", a:"needle first"})`, "needle")
+		require.True(t, ok)
+		require.Equal(t, "a: needle first", text)
+		assert.Equal(t, "needle", text[start:end])
+	}
+}
+
+func TestLiteralAssignmentRedactionParity(t *testing.T) {
+	for _, body := range []string{
+		`{"api_key":"NAME=plainvalue"}`,
+		`tools.exec_command({api_key:"NAME=plainvalue"})`,
+		`const api_key = "NAME=plainvalue"; tools.apply_patch(api_key)`,
+	} {
+		text, start, end, ok := LiteralSpan(1, body, "plainvalue")
+		require.True(t, ok)
+		// The secret scanner does not classify this low-entropy value as a secret,
+		// even with its field name attached by an assignment separator.
+		assert.Equal(t, "api_key: NAME=plainvalue", secrets.Redact("api_key: NAME=plainvalue"))
+		assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), "plainvalue")
 	}
 }
