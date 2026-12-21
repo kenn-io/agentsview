@@ -549,7 +549,7 @@ func (s *Store) searchContentMatchPG(
 		if ts != nil {
 			m.Timestamp = FormatISO8601(*ts)
 		}
-		text, start, end, ok := match(src, body)
+		text, start, end, context, ok := match(src, body)
 		if !ok {
 			continue
 		}
@@ -560,7 +560,7 @@ func (s *Store) searchContentMatchPG(
 			seen++
 			continue
 		}
-		m.Snippet = f.BuildSnippet(text, start, end)
+		m.Snippet = f.BuildSnippetWithContext(text, start, end, context)
 		out = append(out, m)
 		if len(out) > f.Limit {
 			break

@@ -696,8 +696,8 @@ func (s *Store) collectContentMatches(
 	}
 	filtered := all[:0]
 	for _, m := range all {
-		if text, start, end, ok := match(m.sourceRank, m.body); ok {
-			m.match.Snippet = f.BuildSnippet(text, start, end)
+		if text, start, end, context, ok := match(m.sourceRank, m.body); ok {
+			m.match.Snippet = f.BuildSnippetWithContext(text, start, end, context)
 			filtered = append(filtered, m)
 		}
 	}

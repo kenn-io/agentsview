@@ -25,7 +25,7 @@ func TestLiteralSpan(t *testing.T) {
 		{`{"command":"\u0068ello"}`, "hello", 1, true},
 	} {
 		t.Run(tc.body, func(t *testing.T) {
-			text, s, e, ok := LiteralSpan(tc.src, tc.body, tc.pattern)
+			text, s, e, _, ok := LiteralSpan(tc.src, tc.body, tc.pattern)
 			require.Equal(t, tc.want, ok)
 			if ok {
 				assert.Equal(t, tc.pattern, text[s:e])
@@ -39,7 +39,7 @@ func TestLiteralSpan(t *testing.T) {
 	}
 	body := `{"command":"echo \"hello\""}`
 	for depth := range 5 {
-		_, _, _, ok := LiteralSpan(1, body, `echo "hello"`)
+		_, _, _, _, ok := LiteralSpan(1, body, `echo "hello"`)
 		assert.Equal(t, depth <= literalMaxReparse, ok)
 		body = wrap(body)
 	}
@@ -47,9 +47,9 @@ func TestLiteralSpan(t *testing.T) {
 	literalMaxNestedString = 64
 	t.Cleanup(func() { literalMaxNestedString = oldLimit })
 	body = wrap(strings.Repeat("a", literalMaxNestedString) + ` echo "hello"`)
-	_, _, _, ok := LiteralSpan(1, body, `echo "hello"`)
+	_, _, _, _, ok := LiteralSpan(1, body, `echo "hello"`)
 	assert.False(t, ok)
-	_, _, _, ok = LiteralSpan(1, body, "aaaa")
+	_, _, _, _, ok = LiteralSpan(1, body, "aaaa")
 	assert.True(t, ok)
 }
 
@@ -68,11 +68,11 @@ func TestLiteralNestedCodeMode(t *testing.T) {
 			arg, err := json.Marshal(string(nested))
 			require.NoError(t, err)
 			body := "const payload = " + string(arg) + "; " + tc.call + "(payload)"
-			text, start, end, ok := LiteralSpan(1, body, tc.pattern)
+			text, start, end, context, ok := LiteralSpan(1, body, tc.pattern)
 			require.True(t, ok)
 			assert.Equal(t, tc.pattern, text[start:end])
 			assert.Contains(t, text, tc.key)
-			snippet := (ContentSearchFilter{}).BuildSnippet(text, start, end)
+			snippet := (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context)
 			if tc.name == "secret" {
 				assert.NotContains(t, snippet, tc.value)
 			} else {
@@ -88,9 +88,9 @@ func TestLiteralSpanKeyContext(t *testing.T) {
 		`tools.exec_command({api_key:"value"})`,
 		`const api_key = "value"; tools.apply_patch(api_key)`,
 	} {
-		text, start, end, ok := LiteralSpan(1, body, "value")
+		text, start, end, context, ok := LiteralSpan(1, body, "value")
 		require.True(t, ok)
-		snippet := (ContentSearchFilter{}).BuildSnippet(text, start, end)
+		snippet := (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context)
 		assert.Contains(t, snippet, "api_key")
 		assert.Contains(t, snippet, "value")
 		assert.Equal(t, "value", text[start:end])
@@ -106,12 +106,12 @@ func TestLiteralIndentedAssignmentOffsets(t *testing.T) {
 			{" ", " "},
 			{"  ", "  "},
 			{" id", " id"},
-			{"  id=plainvalue", "  command_id=plainvalue"},
+			{"  id=plainvalue", "  id=plainvalue"},
 			{"id=plainvalue", "id=plainvalue"},
 			{"plainvalue", "plainvalue"},
 		} {
 			t.Run(body+tc.pattern, func(t *testing.T) {
-				text, start, end, ok := LiteralSpan(1, body, tc.pattern)
+				text, start, end, _, ok := LiteralSpan(1, body, tc.pattern)
 				require.True(t, ok)
 				require.LessOrEqual(t, end, len(text))
 				assert.Equal(t, tc.span, text[start:end])
@@ -125,9 +125,9 @@ func TestLiteralAssignmentSnippetRedaction(t *testing.T) {
 		`{"command":"SECRET = \"vZ7fK2mQ9xR4pL8sN6cY3wA5\""}`,
 		`tools.exec_command({cmd:"SECRET = \"vZ7fK2mQ9xR4pL8sN6cY3wA5\""})`,
 	} {
-		text, start, end, ok := LiteralSpan(1, body, "SECRET")
+		text, start, end, context, ok := LiteralSpan(1, body, "SECRET")
 		require.True(t, ok)
-		snippet := (ContentSearchFilter{}).BuildSnippet(text, start, end)
+		snippet := (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context)
 		assert.Contains(t, snippet, "SECRET")
 		assert.NotContains(t, snippet, "vZ7fK2mQ9xR4pL8sN6cY3wA5")
 	}
@@ -145,10 +145,10 @@ func TestLiteralDecodedAssignmentSnippet(t *testing.T) {
 			if src != 1 && !strings.HasPrefix(body, "{") {
 				continue
 			}
-			text, start, end, ok := LiteralSpan(src, body, pattern)
+			text, start, end, context, ok := LiteralSpan(src, body, pattern)
 			require.True(t, ok, body)
-			assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
-			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), "_"+pattern)
+			assert.Contains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), pattern)
+			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), "_"+pattern)
 		}
 	}
 }
@@ -159,9 +159,9 @@ func TestLiteralAssignmentRedactionParity(t *testing.T) {
 		`tools.exec_command({api_key:"NAME=plainvalue"})`,
 		`const api_key = "NAME=plainvalue"; tools.apply_patch(api_key)`,
 	} {
-		text, start, end, ok := LiteralSpan(1, body, "plainvalue")
+		text, start, end, context, ok := LiteralSpan(1, body, "plainvalue")
 		require.True(t, ok)
-		assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), "plainvalue")
+		assert.Contains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), "plainvalue")
 	}
 }
 
@@ -175,12 +175,12 @@ func TestLiteralJSONString(t *testing.T) {
 	for _, src := range []int{1, 2, 3} {
 		body := encode(pattern)
 		for depth := range literalMaxReparse + 2 {
-			text, start, end, ok := LiteralSpan(src, body, pattern)
+			text, start, end, _, ok := LiteralSpan(src, body, pattern)
 			require.Equal(t, depth <= literalMaxReparse, ok)
 			if ok {
 				assert.Equal(t, pattern, text[start:end])
 			}
-			_, _, _, raw := LiteralSpan(src, body, body)
+			_, _, _, _, raw := LiteralSpan(src, body, body)
 			assert.True(t, raw)
 			body = encode(body)
 		}
@@ -191,10 +191,10 @@ func TestLiteralJSONString(t *testing.T) {
 		`{"api_key":` + encode(`[`+encode(encode(secret))+`]`) + `}`,
 		`tools.exec_command({api_key:` + encode(encode(secret)) + `})`,
 	} {
-		text, start, end, ok := LiteralSpan(1, body, secret)
+		text, start, end, context, ok := LiteralSpan(1, body, secret)
 		require.True(t, ok)
 		assert.Equal(t, secret, text[start:end])
-		assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+		assert.NotContains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), secret)
 	}
 }
 
@@ -204,20 +204,20 @@ func TestLiteralJSONStringSizeLimit(t *testing.T) {
 	t.Cleanup(func() { literalMaxNestedString = oldLimit })
 	body, err := json.Marshal(strings.Repeat("a", literalMaxNestedString) + `echo "hello"`)
 	require.NoError(t, err)
-	_, _, _, decoded := LiteralSpan(2, string(body), `echo "hello"`)
+	_, _, _, _, decoded := LiteralSpan(2, string(body), `echo "hello"`)
 	assert.False(t, decoded)
-	_, _, _, raw := LiteralSpan(2, string(body), "aaaa")
+	_, _, _, _, raw := LiteralSpan(2, string(body), "aaaa")
 	assert.True(t, raw)
 }
 
 func TestLiteralJSONStringTrailingText(t *testing.T) {
 	for _, src := range []int{1, 2, 3} {
 		body := `"hello" and goodbye`
-		text, start, end, ok := LiteralSpan(src, body, "hello")
+		text, start, end, _, ok := LiteralSpan(src, body, "hello")
 		require.True(t, ok)
 		assert.Equal(t, body, text)
 		assert.Equal(t, "hello", text[start:end])
-		_, _, _, ok = LiteralSpan(src, `"\u0068ello" suffix`, "hello")
+		_, _, _, _, ok = LiteralSpan(src, `"\u0068ello" suffix`, "hello")
 		assert.False(t, ok)
 	}
 }
@@ -230,10 +230,10 @@ func TestLiteralNestedShortKeyRedaction(t *testing.T) {
 		`{"api_key":` + string(nested) + `}`,
 		`tools.exec_command({api_key:` + string(nested) + `})`,
 	} {
-		text, start, end, ok := LiteralSpan(1, body, secret)
+		text, start, end, context, ok := LiteralSpan(1, body, secret)
 		require.True(t, ok)
 		assert.Equal(t, secret, text[start:end])
-		assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+		assert.NotContains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), secret)
 	}
 }
 
@@ -249,10 +249,10 @@ func TestLiteralNestedContainerRedaction(t *testing.T) {
 		`tools.exec_command({api_key:"id=vZ7fK2mQ9xR4pL8sN6cY3wA5"})`,
 	} {
 		t.Run(body, func(t *testing.T) {
-			text, start, end, ok := LiteralSpan(1, body, secret)
+			text, start, end, context, ok := LiteralSpan(1, body, secret)
 			require.True(t, ok)
 			assert.Equal(t, secret, text[start:end])
-			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), secret)
 		})
 	}
 }
@@ -264,10 +264,10 @@ func TestLiteralNestedContainerOrdinaryAssignment(t *testing.T) {
 		`{"api_key":[{"id":"model_reasoning_effort = \"xhigh\""}]}`,
 		`{"api_key":{"id":"unrelated"},"command":"model_reasoning_effort = \"xhigh\""}`,
 	} {
-		text, start, end, ok := LiteralSpan(1, body, pattern)
+		text, start, end, context, ok := LiteralSpan(1, body, pattern)
 		require.True(t, ok)
 		assert.Equal(t, pattern, text[start:end])
-		assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
+		assert.Contains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), pattern)
 	}
 }
 
@@ -279,22 +279,40 @@ func TestLiteralAssignmentKeyMustStartWithLetter(t *testing.T) {
 		`{"api_key":{"x":"__=\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
 	} {
 		t.Run(body, func(t *testing.T) {
-			text, start, end, ok := LiteralSpan(1, body, secret)
+			text, start, end, context, ok := LiteralSpan(1, body, secret)
 			require.True(t, ok)
 			assert.Equal(t, secret, text[start:end])
-			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), secret)
 		})
 	}
 }
 
 func TestLiteralAssignmentKeepsMatchedDecodedText(t *testing.T) {
 	const body = `{"api_key":{"id":"  id=plainvalue"}}`
-	for _, pattern := range []string{" id", "  id", "id", "i", "id=plainvalue"} {
+	for _, pattern := range []string{" id", "  id", "id", "i", "id=plainvalue", "  id=plainvalue"} {
 		t.Run(pattern, func(t *testing.T) {
-			text, start, end, ok := LiteralSpan(1, body, pattern)
+			text, start, end, context, ok := LiteralSpan(1, body, pattern)
 			require.True(t, ok)
 			assert.Equal(t, pattern, text[start:end])
-			assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
+			assert.Contains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), pattern)
+		})
+	}
+}
+
+func TestLiteralIndentedAssignmentKeepsMatchAndMasksNestedSecret(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	for _, ident := range []string{"id", "_id"} {
+		body := `{"api_key":{"x":"  ` + ident + `=\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`
+		pattern := "  " + ident + "=" + secret
+		t.Run(ident, func(t *testing.T) {
+			text, start, end, context, ok := LiteralSpan(1, body, pattern)
+			require.True(t, ok)
+			assert.Equal(t, pattern, text[start:end])
+			masked := (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context)
+			assert.Contains(t, masked, "  "+ident+"=")
+			assert.NotContains(t, masked, secret)
+			revealed := (ContentSearchFilter{RevealSecrets: true}).BuildSnippetWithContext(text, start, end, context)
+			assert.Contains(t, revealed, pattern)
 		})
 	}
 }

@@ -377,6 +377,50 @@ func RedactWindow(full string, lo, hi int) string {
 	return redactSpans(full[lo:hi], windowed)
 }
 
+// RedactWindowWithInsertion scans with context inserted into full, then masks
+// the corresponding spans in the original text without displaying the context.
+func RedactWindowWithInsertion(full string, lo, hi, at int, context string) string {
+	augmented := full[:at] + context + full[at:]
+	raw := maskableSpans(full)
+	for _, m := range maskableSpans(augmented) {
+		if m.End <= at || m.Start >= at+len(context) {
+			if m.Start >= at+len(context) {
+				m.Start -= len(context)
+				m.End -= len(context)
+			}
+		} else {
+			m.Start = min(m.Start, at)
+			m.End = max(at, m.End-len(context))
+			if m.Start == m.End {
+				continue
+			}
+			m.Redacted = maskKeepEnds(full[m.Start:m.End], 0, 4)
+		}
+		raw = append(raw, m)
+	}
+	sort.Slice(raw, func(i, j int) bool {
+		if raw[i].Start != raw[j].Start {
+			return raw[i].Start < raw[j].Start
+		}
+		return raw[i].End > raw[j].End
+	})
+	lo = max(0, lo)
+	hi = min(len(full), hi)
+	if lo >= hi {
+		return ""
+	}
+	lo, hi = expandToCoverSecrets(raw, lo, hi)
+	var windowed []Match
+	for _, m := range raw {
+		if m.Start >= lo && m.End <= hi {
+			m.Start -= lo
+			m.End -= lo
+			windowed = append(windowed, m)
+		}
+	}
+	return redactSpans(full[lo:hi], windowed)
+}
+
 // expandToCoverSecrets widens [lo,hi) until no secret span straddles an edge:
 // any span overlapping the window is brought fully inside. It iterates to a
 // fixpoint because widening can pull in a further span; this terminates since
