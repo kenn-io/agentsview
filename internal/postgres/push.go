@@ -3587,31 +3587,34 @@ func (s *Sync) pushMessages(
 			}
 		}
 	}()
-	if comparisons == nil {
-		comparisons, err = readPushSessionMessageComparisons(ctx, tx, []string{sessionID}, false)
-		if err != nil {
-			return 0, false, fmt.Errorf("reading pg message comparison: %w", err)
+	boundary := 0
+	usageChanged := true
+	if !rewriteTranscripts {
+		if comparisons == nil {
+			comparisons, err = readPushSessionMessageComparisons(ctx, tx, []string{sessionID}, false)
+			if err != nil {
+				return 0, false, fmt.Errorf("reading pg message comparison: %w", err)
+			}
 		}
-	}
-	boundary, transcriptChanged, err := pushSuffixBoundary(ctx, snapshot, sessionID, comparisons.messageFields(sessionID))
-	if err != nil {
-		return 0, false, fmt.Errorf("%w: %w", errLocalPushRead, err)
-	}
-	usageFP, known := sessionUsageFingerprints[sessionID]
-	if !known {
-		usageFP, err = localUsageEventPGFingerprint(ctx, snapshot, sessionID)
+		var transcriptChanged bool
+		boundary, transcriptChanged, err = pushSuffixBoundary(ctx, snapshot, sessionID, comparisons.messageFields(sessionID))
 		if err != nil {
 			return 0, false, fmt.Errorf("%w: %w", errLocalPushRead, err)
 		}
-	}
-	usageChanged := usageFP != comparisons.UsageEventFingerprint[sessionID]
-	if rewriteTranscripts {
-		boundary = 0
-	} else if !transcriptChanged {
-		if usageChanged {
-			_, err = replaceUsageEvents(ctx, tx, snapshot, sessionID)
+		usageFP, known := sessionUsageFingerprints[sessionID]
+		if !known {
+			usageFP, err = localUsageEventPGFingerprint(ctx, snapshot, sessionID)
+			if err != nil {
+				return 0, false, fmt.Errorf("%w: %w", errLocalPushRead, err)
+			}
 		}
-		return 0, usageChanged, err
+		usageChanged = usageFP != comparisons.UsageEventFingerprint[sessionID]
+		if !transcriptChanged {
+			if usageChanged {
+				usageChanged, err = replaceUsageEvents(ctx, tx, snapshot, sessionID)
+			}
+			return 0, usageChanged, err
+		}
 	}
 	if err := lockPinnedMessagesSession(ctx, tx, sessionID); err != nil {
 		return 0, false, err
@@ -3623,19 +3626,21 @@ func (s *Sync) pushMessages(
 	if err := identifyLegacyVSCodePinnedReplies(ctx, tx, sessionID, savedPins, snapshot); err != nil {
 		return 0, false, err
 	}
-	if usageChanged || rewriteTranscripts {
-		if _, err = replaceUsageEvents(ctx, tx, snapshot, sessionID); err != nil {
+
+	if usageChanged {
+		usageChanged, err = replaceUsageEvents(ctx, tx, snapshot, sessionID)
+		if err != nil {
 			return 0, false, err
 		}
 	}
-	count, _, err = s.copySessionMessages(ctx, tx, sessionID, snapshot, boundary)
+	count, changed, err = s.copySessionMessages(ctx, tx, sessionID, snapshot, boundary)
 	if err != nil {
 		return count, false, err
 	}
 	if err := restorePinnedMessages(ctx, tx, sessionID, savedPins); err != nil {
 		return count, false, err
 	}
-	return count, transcriptChanged || usageChanged, nil
+	return count, changed || usageChanged, nil
 }
 
 // copySessionMessages replaces a session's changed suffix of messages, tool calls,

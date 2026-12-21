@@ -58,7 +58,7 @@ func TestSessionSource(t *testing.T) {
 	}
 }
 
-func TestSessionSourceUnchangedFullPushPreservesUpdatedAt(t *testing.T) {
+func TestSessionSourceUnchangedReconcilePushPreservesUpdatedAt(t *testing.T) {
 	f := newResumeFixture(t)
 	ctx := t.Context()
 	s := f.sync()
@@ -66,7 +66,9 @@ func TestSessionSourceUnchangedFullPushPreservesUpdatedAt(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET updated_at='2000-01-01T00:00:00Z'")
 	require.NoError(t, err)
-	_, err = s.Push(ctx, true, nil)
+	// A reconciling push revisits every session without rewriting transcripts.
+	require.NoError(t, s.effectiveSyncState().SetSyncState(ctx, transcriptRevisionBackfillStateKey, ""))
+	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	var changed int
 	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT count(*) FROM sessions WHERE updated_at <> '2000-01-01T00:00:00Z'").Scan(&changed))
