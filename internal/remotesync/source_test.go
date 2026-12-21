@@ -3,6 +3,7 @@ package remotesync
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -87,7 +88,7 @@ func (s dirSource) Archive(ctx context.Context, request ArchiveRequest) (*Archiv
 type failingManifestSource struct{ dirSource }
 
 func (s failingManifestSource) Manifest(context.Context, TargetSet, func(ManifestEntry) error) (bool, error) {
-	return false, fmt.Errorf("manifest unavailable")
+	return false, errors.New("manifest unavailable")
 }
 
 func TestRemoteSyncLogsAdvertisedRoots(t *testing.T) {
