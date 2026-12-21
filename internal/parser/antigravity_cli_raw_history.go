@@ -62,7 +62,7 @@ func (p *antigravityCLIProvider) antigravityCaptureScopeFor(ctx context.Context,
 		return scope, err
 	}
 	if parseErr != nil || session == nil {
-		return scope, nil
+		return scope, nil //nolint:nilerr // Capture unreadable sources without inferred history so hosted parsing can retry them.
 	}
 	scope.workspaces = append(scope.workspaces, session.Cwd)
 	for _, msg := range messages {

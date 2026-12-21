@@ -21,6 +21,44 @@ func antigravityOutcome(id, text string) rawderive.ParsedManifest {
 	return out
 }
 
+func TestHostedAntigravityUploadedProtobufMigratesToDatabase(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	legacy, _ := f.acceptScoped(t, "device-a", "legacy", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/conv.pb")
+	out := antigravityOutcome("conv", "original prompt")
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, legacy), legacy, out))
+	alias := rawBaseAlias(legacy, db.Session{ID: "antigravity-cli:conv", Agent: string(parser.AgentAntigravityCLI)})
+	before, err := f.sink.Resolve(t.Context(), alias)
+	require.NoError(t, err)
+	require.Equal(t, RawIdentityUnique, before.State)
+	require.NoError(t, f.sink.SetCuration(t.Context(), alias, "display_name", "Saved conversation"))
+
+	migrated, receipt := f.acceptScoped(t, "device-a", "database", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/conv.db")
+	// The SQLite generation extends the previously uploaded protobuf transcript.
+	out.Outcome.Results[0].Result.Messages = append(out.Outcome.Results[0].Result.Messages, parser.ParsedMessage{Ordinal: 2, Role: parser.RoleUser, Content: "database continuation"})
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, migrated), migrated, out))
+	// A subsequent capture of the SQLite source must retain the same session too.
+	next, _ := f.acceptScoped(t, "device-a", "database-update", receipt.Receipt, parser.AgentAntigravityCLI, "root", migrated.Manifest.SourceKey)
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, out))
+	after, err := f.sink.Resolve(t.Context(), alias)
+	require.NoError(t, err)
+	require.Equal(t, RawIdentityUnique, after.State)
+	assert.Equal(t, before.PublicID, after.PublicID)
+	var count int
+	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions`).Scan(&count))
+	assert.Equal(t, 1, count)
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	session, err := h.GetSession(t.Context(), alias)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, new("Saved conversation"), session.DisplayName)
+	messages, err := h.GetMessages(t.Context(), alias, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	assert.Equal(t, "database continuation", messages[2].Content)
+}
+
 func TestHostedAntigravityParentWithinInstallation(t *testing.T) {
 	for _, formats := range [][2]string{{"db", "db"}, {"db", "pb"}, {"pb", "db"}} {
 		t.Run(formats[0]+"-"+formats[1], func(t *testing.T) {
