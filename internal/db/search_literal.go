@@ -157,7 +157,7 @@ func literalFieldText(key, value string, start, end int) (string, int, int, Reda
 		prefix := key + "\n"
 		context := RedactionContext{}
 		if identEnd-identStart < 3 || value[identStart] == '_' {
-			context = RedactionContext{Offset: len(prefix) + identStart, Text: key + "_"}
+			context = RedactionContext{Offset: len(prefix) + identStart, Text: "field_" + key + "_"}
 		}
 		return prefix + value, start + len(prefix), end + len(prefix), context
 	}
