@@ -2332,6 +2332,9 @@ func runReporterTimezoneProcess(t *testing.T, timezone string) bool {
 	}
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", output)
+	if strings.Contains(string(output), "AGENTSVIEW_REPORTER_TIMEZONE_SKIPPED") {
+		t.Skip("system timezone does not use the Local sentinel")
+	}
 	return true
 }
 
@@ -2377,6 +2380,7 @@ func TestGetSessionStatsReportsPlatformTimezone(t *testing.T) {
 func requireLocalSentinel(t *testing.T) {
 	t.Helper()
 	if time.Local.String() != "Local" { //nolint:forbidigo // The platform resolver needs the Local sentinel.
+		fmt.Println("AGENTSVIEW_REPORTER_TIMEZONE_SKIPPED")
 		t.Skip("system timezone does not use the Local sentinel")
 	}
 }
@@ -2385,20 +2389,7 @@ func hasZoneinfoSymlink() bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}
-	info, err := os.Lstat("/etc/localtime")
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		return false
-	}
-	path, err := filepath.EvalSymlinks("/etc/localtime")
-	if err != nil {
-		return false
-	}
-	_, name, ok := strings.Cut(path, "/zoneinfo/")
-	if !ok {
-		return false
-	}
-	_, err = time.LoadLocation(name)
-	return err == nil
+	return usageLocationName(time.Local) != "Local" //nolint:forbidigo // Check whether the platform timezone has a loadable name.
 }
 
 func TestGetSessionStats_Temporal_FilterByAgentFlowsThrough(t *testing.T) {
