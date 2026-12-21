@@ -523,7 +523,7 @@ func (s *Store) searchContentRegexPG(
 		return db.ContentSearchPage{},
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	lit := s.pgEncodableRegexText(db.RegexRequiredText(re))
+	lit := s.pgEncodableRegexText(db.OperationLiterals(f, db.RegexRequiredText(re)))
 
 	rows, err := s.pgRegexCandidateRows(ctx, f, lit)
 	if err != nil {

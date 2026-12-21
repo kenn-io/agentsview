@@ -1170,7 +1170,7 @@ func (db *DB) searchContentRegex(
 	groups := requiredLiteralGroups(OperationPattern(f))
 	texts := make([][]string, len(groups))
 	for i := range groups {
-		groups[i] = regexBodyLiterals(re, groups[i])
+		groups[i] = OperationLiterals(f, regexBodyLiterals(re, groups[i]))
 		texts[i] = regexLiteralTexts(groups[i])
 	}
 	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
@@ -1737,6 +1737,14 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 		return empty
 	}
 	return visit(re)
+}
+
+// OperationLiterals avoids filtering encoded input before operation text is decoded.
+func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText {
+	if f.Operation != "" {
+		return nil
+	}
+	return literals
 }
 
 // RegexRequiredText returns a usable prefix or sole required run for replica filters.

@@ -681,7 +681,7 @@ func (s *Store) collectContentRegexMatches(
 	if err != nil {
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	literals := boundRegexRequiredText(db.RegexRequiredText(re))
+	literals := boundRegexRequiredText(db.OperationLiterals(f, db.RegexRequiredText(re)))
 	scopeWhere, scopeArgs := contentScope(f)
 	var all []contentCandidate
 	for _, source := range f.Sources {

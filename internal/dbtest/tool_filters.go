@@ -194,7 +194,7 @@ func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 	for _, shape := range []string{"raw", "json"} {
 		id := "archived-operations-" + shape
 		SeedSession(t, d, id, "archived-operations", WithMessageCount(3), func(s *db.Session) { s.UserMessageCount = 2 })
-		patch := "*** Begin Patch\n*** Update File: first.txt\n*** Move to: renamed.txt\n@@\n+unique-setting\n*** Add File: sibling.txt\n+other-value\n*** Update File: first.txt\n@@\n+repeated-section\n*** End Patch"
+		patch := "*** Begin Patch\n*** Update File: first.txt\n*** Move to: renamed.txt\n@@\n+unique-setting\n+setting = \"enabled\"\n*** Add File: sibling.txt\n+other-value\n*** Update File: first.txt\n@@\n+repeated-section\n*** End Patch"
 		if shape == "json" {
 			encoded, err := json.Marshal(map[string]string{"patch": patch})
 			require.NoError(t, err)
@@ -211,9 +211,14 @@ func seedArchivedOperationFilters(t *testing.T, d *db.DB) {
 
 func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 	t.Helper()
+	for _, mode := range []string{"substring", "regex"} {
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Project: "archived-operations", Operation: "write", Pattern: `setting = "enabled"`, Mode: mode, Limit: 50})
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, 4, mode)
+	}
 	for _, shape := range []string{"raw", "json"} {
 		for _, mode := range []string{"substring", "regex"} {
-			for _, pattern := range []string{"unique-setting", "repeated-section", "sibling.txt"} {
+			for _, pattern := range []string{"unique-setting", `setting = "enabled"`, "repeated-section", "sibling.txt"} {
 				f := db.ContentSearchFilter{SessionID: "archived-operations-" + shape, Operation: "write", Pattern: pattern, Mode: mode, Limit: 1}
 				var paths []string
 				for {
