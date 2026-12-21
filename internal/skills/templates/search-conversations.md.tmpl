@@ -34,7 +34,9 @@ decision.
    to read each source around the relevant ordinal range.
 4. Pass the hit's `transcript_revision` as `expected_revision` when opening it
    by full session ID and ordinal. Drain `body_cursor` with the session ID and
-   cursor before following `next_from`. Restart the lookup on `source_changed`.
+   cursor before following `next_from`. If a truncated message has no usable
+   cursor, raise `max_chars_per_message` within its limit or disclose the unread
+   remainder. Restart the lookup on `source_changed`.
    Follow `next_from` or expand the message range when the relevant decision or
    a later correction may fall outside the first page. A snippet, summary, or
    short filtered page does not count as reading the source.

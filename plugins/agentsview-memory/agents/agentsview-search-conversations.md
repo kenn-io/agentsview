@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.5 hash:eb65607d622acc9f5940195a04a1773867de0bed682c2142f3bfc49adf8eec90 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.5 hash:715d7a43881940a0eac65bda88532ac15b18293d10c23a4fb45963395f3be4b4 — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -33,7 +33,9 @@ decision.
    to read each source around the relevant ordinal range.
 4. Pass the hit's `transcript_revision` as `expected_revision` when opening it
    by full session ID and ordinal. Drain `body_cursor` with the session ID and
-   cursor before following `next_from`. Restart the lookup on `source_changed`.
+   cursor before following `next_from`. If a truncated message has no usable
+   cursor, raise `max_chars_per_message` within its limit or disclose the unread
+   remainder. Restart the lookup on `source_changed`.
    Follow `next_from` or expand the message range when the relevant decision or
    a later correction may fall outside the first page. A snippet, summary, or
    short filtered page does not count as reading the source.
