@@ -18,34 +18,25 @@
   // follows new messages, and its order. SessionBreadcrumb places them in
   // the session header.
 
-  let copyState = $state<"idle" | "busy" | "copied" | "failed">("idle");
+  let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
   onDestroy(() => clearTimeout(copyTimer));
 
-  const copyLabel = $derived(
-    copyState === "copied"
-      ? m.common_copied()
-      : copyState === "failed"
-        ? m.common_copy_failed()
-        : m.header_actions_copy_as_markdown(),
-  );
-
   async function copyAsMarkdown() {
     const id = sessions.activeSessionId;
-    if (!id || copyState === "busy") return;
-    copyState = "busy";
-    let ok = false;
+    if (!id) return;
     try {
       const text = await fetchMarkdownExport(id, ui.hiddenBlocks);
-      ok = await copyToClipboard(text);
+      if (!(await copyToClipboard(text))) return;
     } catch (e) {
       console.error("Copy as Markdown failed:", e);
+      return;
     }
-    copyState = ok ? "copied" : "failed";
     clearTimeout(copyTimer);
+    copied = true;
     copyTimer = setTimeout(() => {
-      copyState = "idle";
+      copied = false;
     }, 1500);
   }
 </script>
@@ -79,24 +70,16 @@
   {#if sessions.activeSessionId}
     <button
       class="control-btn"
-      class:copied={copyState === "copied"}
-      class:failed={copyState === "failed"}
       onclick={copyAsMarkdown}
-      title={copyState === "idle" || copyState === "busy"
-        ? m.header_actions_copy_as_markdown_help()
-        : copyLabel}
-      aria-label={copyLabel}
-      aria-busy={copyState === "busy"}
+      title={copied ? m.common_copied() : m.header_actions_copy_as_markdown_help()}
+      aria-label={copied ? m.common_copied() : m.header_actions_copy_as_markdown()}
     >
-      {#if copyState === "copied"}
+      {#if copied}
         <CheckIcon size="14" aria-hidden="true" />
       {:else}
         <CopyIcon size="14" aria-hidden="true" />
       {/if}
     </button>
-    <span class="kit-sr-only" role="status">
-      {copyState === "copied" || copyState === "failed" ? copyLabel : ""}
-    </span>
   {/if}
 </span>
 
@@ -129,14 +112,6 @@
     background: var(--selected-bg);
     box-shadow: var(--selected-edge);
     color: var(--text-primary);
-  }
-
-  .control-btn.copied {
-    color: var(--accent-green, #2ea043);
-  }
-
-  .control-btn.failed {
-    color: var(--accent-red-ink);
   }
 
   @media (pointer: coarse) {
