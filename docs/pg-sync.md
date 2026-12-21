@@ -921,45 +921,38 @@ A client that searches both a local archive and the replica can check one
 session without waiting for the whole push. Both the local server and
 `pg serve` answer `GET /api/v1/sessions/{id}/source-revision`.
 
-1. Ask both servers without `proof`. Each returns `source_revision`, read from
-   one session row. Different values or a 404 from the replica mean the session
-   hasn't arrived yet. Equal values mean the next step is worth running; they
-   never prove a match on their own.
-1. Ask the replica, then the local server, with `?proof=true`. Each returns
-   `source_proof` beside a `source_revision` read in the same transaction.
-   Equal proofs mean the replica holds the session's messages as the local
-   server read them. Drop the pending local edit only then. An edit made after
-   the local read counts as a new pending edit.
+Ask the replica first, then the local server. Each returns `source_revision`.
+Equal non-empty values mean the replica has committed the transcript the local
+server holds now, under the same archive ID and database generation. Drop the
+pending local edit only then. An edit made after the local read counts as a new
+pending edit.
 
 For example, a push commits session A and stops before session B. Both servers
-return equal values and then equal proofs for A, and the replica returns 404 for
-B. Editing A changes the local `source_revision` at once, so the next check
-stops at step 1 until another push carries the edit.
+return equal values for A, and the replica returns 404 for B. Editing A changes
+the local `source_revision` at once, so the values differ until another push
+carries the edit.
 
-Step 1 can reject a true match. Some edits bump the local revision without
-changing content, and the replica's revision catches up only on the next push.
-A client that wants the earliest answer can skip to step 2.
+The local server keeps a random witness per session and replaces it whenever
+the session's messages, tool calls, or tool-result events change, or the
+session is deleted or restored. `source_revision` combines that witness with
+the transcript revision, archive ID, and database generation, so two archive
+copies that diverged at the same revision never match, and neither does a
+different owner or a rebuilt archive. The witness doesn't change for renames,
+labels, pins, or standalone usage events.
 
-A proof compares messages as a push stores them: text after the push's UTF-8
-cleanup and timestamps at microsecond precision in UTC. It covers messages,
-tool calls, tool-result events, token fields, Claude message and request IDs,
-and dialogue text, plus the archive ID and database generation, so a different
-owner or a rebuilt archive never matches. It doesn't cover renames, labels,
-pins, or standalone usage events.
+A push publishes the local `source_revision` in the same transaction as the
+session's rows. It reads the value before and after reading the transcript and
+publishes nothing if a local edit landed in between; the next push retries.
 
-A deleted or missing session returns 404. A replica row with no recorded
-archive owner, or a local archive missing its ID, returns HTTP 501 with code
-`revision_unavailable`. ClickHouse and hosted stores return 404.
+A deleted or missing session returns 404. These return HTTP 501 with code
+`revision_unavailable`:
 
-Two cases never match, even after an ordinary push, because the push treats
-them as unchanged:
+- a local archive missing its ID or a session's witness;
+- a replica session with no published value for its current revision, such as
+  one last pushed by an older agentsview or edited locally mid-push;
+- a replica whose schema predates the witness table.
 
-- **Colliding Claude IDs.** A message and request ID pair such as `a|b` and `c`
-  locally against `a` and `b|c` on the replica. Run
-  `agentsview replica pg push --full` to rewrite the transcript.
-- **Malformed local timestamp.** A local timestamp that doesn't parse, against
-  an empty one on the replica. A `--full` push rejects it. Fix the local
-  timestamp, then push.
+ClickHouse and hosted stores return 404.
 
 ______________________________________________________________________
 
