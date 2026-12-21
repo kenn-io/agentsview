@@ -624,10 +624,9 @@ type Engine struct {
 	// storageTrustMu guards the per-session freshness gate for
 	// OpenCode-family file-backed storage sessions (see
 	// opencode_storage_gate.go). trustedStorageSessions maps a session
-	// JSON path to a content digest prefixed with "content:" after archive
-	// verification, or the stat signature captured before the last parse
-	// whose outcome the archive absorbed (results dropped as already
-	// stored, or confirmed written). storageTrustGens counts each
+	// JSON path to the stat signature captured before archive verification
+	// or a parse whose outcome the archive absorbed (results dropped as
+	// already stored, or confirmed written). storageTrustGens counts each
 	// session's invalidations and storageTrustEpoch counts full clears,
 	// so a promotion whose pre-parse snapshot predates an invalidation
 	// is discarded instead of resurrecting the invalidated trust. All

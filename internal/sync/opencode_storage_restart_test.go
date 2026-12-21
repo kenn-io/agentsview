@@ -50,29 +50,27 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 	first := NewEngine(t.Context(), archive, cfg)
 	t.Cleanup(first.Close)
 	require.Equal(t, 1, first.SyncAll(t.Context(), nil).Synced)
-	state := first.trustedStorageSessions[session]
-	require.NotEmpty(t, state)
 	first.Close()
 	engine := NewEngine(t.Context(), archive, cfg)
 	t.Cleanup(engine.Close)
 	calls := &atomic.Int64{}
 	factories := engine.sources().providerFactories
 	factories[parser.AgentOpenCode] = storageCountingFactory{factories[parser.AgentOpenCode], calls}
-	engine.SyncAll(t.Context(), nil)
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, 1, calls.Load())
-	current, ok := parser.StatOpenCodeStorageSessionState(session)
-	require.True(t, ok)
-	require.Equal(t, current, engine.trustedStorageSessions[session])
-	engine.SyncAll(t.Context(), nil)
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, 1, calls.Load())
 	for _, path := range []string{part, message} {
+		beforeRename := calls.Load()
 		renamed := filepath.Join(filepath.Dir(path), "renamed.json")
 		require.NoError(t, os.Rename(path, renamed))
 		require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
-		require.NotEmpty(t, engine.trustedStorageSessions[session])
-		engine.SyncAll(t.Context(), nil)
+		require.Equal(t, beforeRename+1, calls.Load())
+		require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
+		require.Equal(t, beforeRename+1, calls.Load())
 		require.NoError(t, os.Rename(renamed, path))
-		engine.SyncAll(t.Context(), nil)
+		require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
+		require.Equal(t, beforeRename+2, calls.Load())
 	}
 	require.EqualValues(t, 5, calls.Load())
 	require.NoError(t, archive.SetSessionDataVersion(t.Context(), "opencode:ses", db.CurrentDataVersion()-1))
@@ -80,7 +78,9 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 	require.Greater(t, calls.Load(), int64(5))
 	// Metadata-preserving rewrites need a watcher event or resync on unwatched roots.
 	engine.clearTrustedOpenCodeStorageSessions()
-	engine.SyncAll(t.Context(), nil)
+	beforeClear := calls.Load()
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, beforeClear+1, calls.Load())
 	info, err := os.Stat(part)
 	require.NoError(t, err)
 	raw, err := os.ReadFile(part)
@@ -94,19 +94,14 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "changed!", rows[0].Content)
-	require.NotEmpty(t, engine.trustedStorageSessions[session])
-	engine.clearTrustedOpenCodeStorageSessions()
-	engine.SyncAll(t.Context(), nil)
 	stored, err := archive.GetSessionFull(t.Context(), "opencode:ses")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	stored.Project = "_tmp_workspace"
 	require.NoError(t, archive.UpsertSession(t.Context(), *stored))
 	beforeProjectReparse := calls.Load()
-	engine.SyncAll(t.Context(), nil)
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.Greater(t, calls.Load(), beforeProjectReparse)
-	engine.clearTrustedOpenCodeStorageSessions()
-	engine.SyncAll(t.Context(), nil)
 }
 
 func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
