@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json/jsontext"
+	"maps"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -46,13 +47,15 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 		}
 		if src == literalSrcToolInput && parser.CodeModeToolCallRE.MatchString(body) {
 			for _, call := range parser.CodeModeCalls(body) {
-				values := []string{call.Arg}
-				for _, value := range call.Fields {
-					values = append(values, value)
-				}
-				for _, value := range values {
+				values := map[string]string{call.ArgName: call.Arg}
+				maps.Copy(values, call.Fields)
+				for name, value := range values {
 					if i := strings.Index(value, pattern); i >= 0 {
-						return value, i, i + len(pattern), true
+						prefix := ""
+						if name != "" {
+							prefix = name + ": "
+						}
+						return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true
 					}
 				}
 			}
@@ -69,6 +72,7 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 // walked in turn, up to literalMaxReparse levels, then matched whole on a miss.
 func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 	dec := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...)
+	var key string
 	for {
 		tok, err := dec.ReadToken()
 		if err != nil {
@@ -79,6 +83,7 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 		}
 		kind, count := dec.StackIndex(dec.StackDepth())
 		if kind == '{' && count%2 == 1 {
+			key = tok.String()
 			continue
 		}
 
@@ -89,7 +94,11 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 			}
 		}
 		if i := strings.Index(value, pattern); i >= 0 {
-			return value, i, i + len(pattern), true
+			prefix := ""
+			if kind == '{' {
+				prefix = key + ": "
+			}
+			return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true
 		}
 	}
 }

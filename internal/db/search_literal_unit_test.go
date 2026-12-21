@@ -55,3 +55,16 @@ bar"})`, "foobar", 1, true},
 	_, _, _, ok = LiteralSpan(1, body, "aaaa")
 	assert.True(t, ok)
 }
+
+func TestLiteralSpanKeyContext(t *testing.T) {
+	for _, body := range []string{
+		`{"api_key":"value"}`,
+		`tools.exec_command({api_key:"value"})`,
+		`const api_key = "value"; tools.apply_patch(api_key)`,
+	} {
+		text, start, end, ok := LiteralSpan(1, body, "value")
+		require.True(t, ok)
+		assert.Equal(t, "api_key: value", text)
+		assert.Equal(t, "value", text[start:end])
+	}
+}
