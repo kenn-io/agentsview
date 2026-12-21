@@ -62,6 +62,39 @@ func TestCapturerSQLiteArchiveBacksUpOnlyDatabase(t *testing.T) {
 	assert.Equal(t, StatusCaptured, third.Status)
 }
 
+func TestCapturerAntigravityCLISkipsSharedBackupWhenUnchanged(t *testing.T) {
+	root := t.TempDir()
+	primary := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.pb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0700))
+	require.NoError(t, os.WriteFile(primary, []byte("synthetic"), 0600))
+	db, err := sql.Open(sqliteSnapshotDriverName, filepath.Join(root, parser.AntigravitySummariesDBName))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	_, err = db.ExecContext(t.Context(), `CREATE TABLE summaries(value TEXT); INSERT INTO summaries VALUES('synthetic');`)
+	require.NoError(t, err)
+	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	require.Len(t, sources.Sources, 1)
+	store, _ := openCapturerTestStore(t, 1<<20)
+	capturer := New(store)
+	backup := capturer.sqliteBackup
+	backups := 0
+	capturer.sqliteBackup = func(ctx context.Context, conn *sql.Conn, destination string, maxBytes int64) error {
+		backups++
+		return backup(ctx, conn, destination, maxBytes)
+	}
+	first, err := capturer.Capture(t.Context(), provider, sources.Sources[0])
+	require.NoError(t, err)
+	require.Equal(t, StatusCaptured, first.Status)
+	backups = 0
+	second, err := capturer.Capture(t.Context(), provider, sources.Sources[0])
+	require.NoError(t, err)
+	assert.Equal(t, StatusUnchanged, second.Status)
+	assert.Zero(t, backups, "an unchanged database should not be copied again")
+}
+
 func TestCapturerSQLiteArchiveRejectsMembershipChange(t *testing.T) {
 	for _, unchanged := range []bool{false, true} {
 		t.Run(map[bool]string{false: "new", true: "unchanged"}[unchanged], func(t *testing.T) {
