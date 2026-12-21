@@ -1095,6 +1095,27 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]int{"message": 1, "thinking": 1, "tool_input": 1, "tool_result": 2}, locations)
+	type identity struct {
+		session, location string
+		ordinal           int
+	}
+	want := []identity{
+		{"tools", "message", 0},
+		{"tools", "thinking", 0},
+		{"tools", "tool_input", 0},
+		{"tools", "tool_result", 0},
+		{"tools", "tool_result", 0},
+		{"outside", "message", 0},
+	}
+	for _, pattern := range []string{`RareNeedle|ToolOnly`, `(?i)rareneedle|toolonly`} {
+		var got []identity
+		for _, page := range indexed[pattern] {
+			for _, match := range page.Matches {
+				got = append(got, identity{match.SessionID, match.Location, match.Ordinal})
+			}
+		}
+		assert.ElementsMatch(t, want, got, pattern)
+	}
 	scoped := f
 	scoped.Pattern, scoped.Cursor, scoped.SessionID, scoped.Limit = `RareNeedle|ToolOnly`, 0, "tools", 50
 	page, err := d.SearchContent(ctx, scoped)
