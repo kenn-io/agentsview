@@ -132,7 +132,20 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 	return ok && trusted == state
 }
 
-// promoteOpenCodeStorageSession records a stat signature that was captured
+// promoteOpenCodeStorageSession records the stat signature only for
+// sessions whose JSON IDs match their file names. The signature walks
+// directories named after file stems while the parse follows the IDs inside
+// the JSON, so a mismatched session could hide a changed message or part.
+func (e *Engine) promoteOpenCodeStorageSession(
+	path, state string, snap storageTrustSnapshot,
+) {
+	if path == "" || !parser.OpenCodeStorageIDsMatchNames(path) {
+		return
+	}
+	e.trustOpenCodeStorageSession(path, state, snap)
+}
+
+// trustOpenCodeStorageSession records a stat signature that was captured
 // before a parse whose outcome the archive has since absorbed (results
 // dropped as already stored, or confirmed written). The
 // capture-before-parse ordering makes overlapping writes safe: a write
@@ -142,7 +155,7 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 // landing between capture and promotion (a watcher event classified while
 // a full sync was mid-pass) bumps the session's generation, so the stale
 // promotion is dropped and the next pass re-verifies by content.
-func (e *Engine) promoteOpenCodeStorageSession(
+func (e *Engine) trustOpenCodeStorageSession(
 	path, state string, snap storageTrustSnapshot,
 ) {
 	if path == "" || state == "" {

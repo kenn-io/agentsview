@@ -60,7 +60,7 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 	require.EqualValues(t, 1, calls.Load())
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, 1, calls.Load())
-	for _, path := range []string{part, message} {
+	for _, path := range []string{part} {
 		beforeRename := calls.Load()
 		renamed := filepath.Join(filepath.Dir(path), "renamed.json")
 		require.NoError(t, os.Rename(path, renamed))
@@ -72,10 +72,10 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 		require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 		require.Equal(t, beforeRename+2, calls.Load())
 	}
-	require.EqualValues(t, 5, calls.Load())
+	require.EqualValues(t, 3, calls.Load())
 	require.NoError(t, archive.SetSessionDataVersion(t.Context(), "opencode:ses", db.CurrentDataVersion()-1))
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	require.Greater(t, calls.Load(), int64(5))
+	require.Greater(t, calls.Load(), int64(3))
 	// Metadata-preserving rewrites need a watcher event or resync on unwatched roots.
 	engine.clearTrustedOpenCodeStorageSessions()
 	beforeClear := calls.Load()
@@ -143,4 +143,43 @@ func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
 	require.EqualValues(t, 4, calls.Load())
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, 4, calls.Load())
+}
+
+func TestOpenCodeStorageRestartDetectsChangesWithMismatchedIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name, sessionFile, messageFile string
+	}{
+		{"message", "ses.json", "renamed.json"},
+		{"session", "renamed.json", "msg.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			part := filepath.Join(root, "storage", "part", "msg", "part.json")
+			for path, contents := range map[string]string{
+				filepath.Join(root, "storage", "session", "global", tc.sessionFile): `{"id":"ses","directory":"/workspace/app","time":{"created":1704067200000}}`,
+				filepath.Join(root, "storage", "message", "ses", tc.messageFile):    `{"id":"msg","sessionID":"ses","role":"assistant","time":{"created":1704067201000}}`,
+				part: `{"id":"part","sessionID":"ses","messageID":"msg","type":"text","text":"original","time":{"created":1704067201000}}`,
+			} {
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+			}
+			archive := openTestDB(t)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"}
+			first := NewEngine(t.Context(), archive, cfg)
+			t.Cleanup(first.Close)
+			require.Equal(t, 1, first.SyncAll(t.Context(), nil).Synced)
+			first.Close()
+			engine := NewEngine(t.Context(), archive, cfg)
+			t.Cleanup(engine.Close)
+			require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
+			raw, err := os.ReadFile(part)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(part, []byte(strings.Replace(string(raw), "original", "changed content", 1)), 0o600))
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			rows, err := archive.GetMessages(t.Context(), "opencode:ses", 0, 10, true)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Equal(t, "changed content", rows[0].Content)
+		})
+	}
 }
