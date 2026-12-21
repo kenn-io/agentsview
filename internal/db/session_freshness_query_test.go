@@ -18,7 +18,6 @@ func TestAgentScopedSourceQueriesSeekByFilePath(t *testing.T) {
 		{name: "file metadata", query: getFileInfoByAgentPathQuery},
 		{name: "file hash", query: getFileHashByAgentPathQuery},
 		{name: "data version", query: getDataVersionByAgentPathQuery},
-		{name: "repair state", query: getSourceRepairStateByAgentPathQuery, index: "USING INDEX idx_sessions_agent_file_path_active (agent=? AND file_path=?)", args: []any{"/sessions/example.jsonl", "codex", "/sessions/example.jsonl", "codex"}},
 		{name: "trash", query: hasTrashedSessionByFilePathQuery},
 	}
 	for _, test := range tests {

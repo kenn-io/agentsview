@@ -2,12 +2,14 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -134,8 +136,35 @@ func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
 	factories[parser.AgentOpenCode] = storageCountingFactory{factories[parser.AgentOpenCode], calls}
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, 3, calls.Load())
+	require.NoError(t, archive.CloseConnections(t.Context()))
+	require.NoError(t, archive.Reopen())
+	var reads atomic.Int32
+	reader := archive.Reader().(interface {
+		Conn(context.Context) (*sql.Conn, error)
+	})
+	var conns []*sql.Conn
+	for range 4 {
+		conn, err := reader.Conn(t.Context())
+		require.NoError(t, err)
+		conns = append(conns, conn)
+		require.NoError(t, conn.Raw(func(raw any) error {
+			raw.(interface {
+				RegisterAuthorizer(func(int, string, string, string) int)
+			}).RegisterAuthorizer(func(op int, table, column, _ string) int {
+				if op == sqlite3.SQLITE_READ && table == "sessions" && column == "file_size" {
+					reads.Add(1)
+				}
+				return sqlite3.SQLITE_OK
+			})
+			return nil
+		}))
+	}
+	for _, conn := range conns {
+		require.NoError(t, conn.Close())
+	}
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, 3, calls.Load())
+	require.EqualValues(t, 1, reads.Load(), "only the batch snapshot should read file size")
 	raw, err := os.ReadFile(changedPart)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(changedPart, []byte(strings.Replace(string(raw), "original", "longer changed text", 1)), 0o600))

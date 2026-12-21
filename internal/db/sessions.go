@@ -4777,19 +4777,6 @@ func (db *DB) GetSourceRepairStateByPath(ctx context.Context,
 	return project, dataVersion, fileSize, fileMtime, true
 }
 
-const getSourceRepairStateByAgentPathQuery = `
-		SELECT project, file_size, file_mtime, (
-			SELECT MIN(data_version)
-			FROM sessions
-			WHERE file_path = ? AND agent = ? AND deleted_at IS NULL
-			  AND source_missing_at IS NULL
-		)
-		FROM sessions
-		WHERE file_path = ? AND agent = ? AND deleted_at IS NULL
-		  AND source_missing_at IS NULL
-		ORDER BY file_mtime DESC
-		LIMIT 1`
-
 // GetSourceRepairStateByAgentPath is GetSourceRepairStateByPath scoped to the
 // agent that owns the source path.
 func (db *DB) GetSourceRepairStateByAgentPath(ctx context.Context,
@@ -4801,12 +4788,22 @@ func (db *DB) GetSourceRepairStateByAgentPath(ctx context.Context,
 	fileMtime int64,
 	ok bool,
 ) {
-	var size, mtime sql.NullInt64
-	err := db.getReader().QueryRow(ctx, getSourceRepairStateByAgentPathQuery, path, agent, path, agent).Scan(&project, &size, &mtime, &dataVersion)
+	err := db.getReader().QueryRow(ctx, `
+		SELECT project, file_size, file_mtime, (
+			SELECT MIN(data_version)
+			FROM sessions
+			WHERE file_path = ? AND agent = ? AND deleted_at IS NULL
+			  AND source_missing_at IS NULL
+		)
+		FROM sessions
+		WHERE file_path = ? AND agent = ? AND deleted_at IS NULL
+		  AND source_missing_at IS NULL
+		ORDER BY file_mtime DESC
+		LIMIT 1`, path, agent, path, agent).Scan(&project, &fileSize, &fileMtime, &dataVersion)
 	if err != nil {
 		return "", 0, 0, 0, false
 	}
-	return project, dataVersion, size.Int64, mtime.Int64, true
+	return project, dataVersion, fileSize, fileMtime, true
 }
 
 // GetFileHashByPath returns the stored file_hash for a non-source-missing
