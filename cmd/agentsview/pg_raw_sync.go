@@ -66,6 +66,7 @@ func preparePGRawSyncServices(
 	return combinePGRawSyncOptions(
 			server.WithRawSyncServices(auth, custody),
 			server.WithRawSyncStatus(metadata),
+			server.WithRawSyncDerivation(false),
 			server.WithRawSyncJobHealth(metadata), uploadOption,
 		), func() error {
 			return errors.Join(closeUploads(), custody.Close())
