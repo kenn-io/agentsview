@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -93,7 +94,13 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		}
 		resolved := ResolveRecordedPath(c.FilePath, cwd)
 		if resolved != target {
-			continue
+			recordedRoot := c.FilePath
+			if !strings.HasPrefix(recordedRoot, "/") && !IsWindowsAbsolutePath(recordedRoot) {
+				recordedRoot = cwd
+			}
+			if !(strings.HasPrefix(p.Path, `\\`) && strings.HasPrefix(recordedRoot, "//") || strings.HasPrefix(p.Path, "//") && strings.HasPrefix(recordedRoot, `\\`)) || !strings.EqualFold(resolved, target) {
+				continue
+			}
 		}
 		c.ToolUseID = toolID.String
 		c.CallIndex = int(index.Int64)
@@ -114,7 +121,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		if c.agent == "codex" && c.ToolName == "apply_patch" {
 			var source, status, content string
 			err = tx.QueryRowContext(ctx, `SELECT source, status, content FROM tool_result_events WHERE session_id=? AND tool_call_message_ordinal=? ORDER BY event_index DESC, id DESC LIMIT 1`, c.SessionID, c.Ordinal).Scan(&source, &status, &content)
-			if err != nil && err != sql.ErrNoRows {
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return result, err
 			}
 			if err == nil && source == "custom_tool_call_output" && status == "completed" && friction.CodexPatchFailed(content) {

@@ -73,6 +73,30 @@ func TestFileHistory(t *testing.T) {
 	assert.False(t, writes.HasMore)
 }
 
+func TestFileHistoryNetworkPaths(t *testing.T) {
+	d := testDB(t)
+	seedEdit(t, d, "project", "forward", 1, 0, "File.txt", "2024-01-01T10:00:00Z")
+	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET cwd='//Server/Share' WHERE id='forward'`)
+	require.NoError(t, err)
+	seedEdit(t, d, "project", "backward", 1, 0, `\\Server\Share\File.txt`, "2024-01-01T10:00:01Z")
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{`\\server\share\file.txt`, []string{"backward", "forward"}},
+		{"//server/share/file.txt", []string{"backward"}},
+		{"//Server/Share/File.txt", []string{"backward", "forward"}},
+	} {
+		result, err := d.FileHistory(t.Context(), FileHistoryParams{Path: tc.path, Limit: 10})
+		require.NoError(t, err)
+		var got []string
+		for _, call := range result.Calls {
+			got = append(got, call.SessionID)
+		}
+		assert.Equal(t, tc.want, got, tc.path)
+	}
+}
+
 func TestFileHistoryCodexPatchFailure(t *testing.T) {
 	d := testDB(t)
 	seedEdit(t, d, "project", "patch", 1, 0, "/w/cfg.toml", "2024-01-01T10:00:00Z")
