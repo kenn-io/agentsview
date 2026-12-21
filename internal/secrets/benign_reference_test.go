@@ -55,6 +55,10 @@ func TestRedactKeepsHashesNamedByTheirKey(t *testing.T) {
 func TestRedactStillMasksSecretsShapedLikeRepositoryPaths(t *testing.T) {
 	value := fakeSecret(9, 14, testAlnum) + "/" + fakeSecret(10, 24, testAlnum)
 	for _, text := range []string{
+		"password=git@example.invalid:octo-org-20261207/sample-service.git",
+		"password=git@example.invalid:octo-org-20261207/sample-service",
+		"REPO_TOKEN=git@example.invalid:octo-org-20261207/sample-service.git",
+		`password=\ngit@example.invalid:octo-org-20261207/sample-service.git`,
 		"REPO_TOKEN=" + value,
 		"DEPLOY_TOKEN_REPO=octo-org-20261207/" + fakeSecret(18, 16, testAlnum),
 		"secret-repo=octo-org-20261207/" + fakeSecret(19, 16, testAlnum),
@@ -72,4 +76,10 @@ func TestRedactStillMasksSecretsShapedLikeRepositoryPaths(t *testing.T) {
 		got := Redact(text)
 		assert.NotEqual(t, text, got, "Redact should still mask %q", text)
 	}
+}
+
+func TestRedactRepositoryShapedPasswordInJSONAndWindow(t *testing.T) {
+	const text = "password=git@example.invalid:octo-org-20261207/sample-service.git"
+	assert.NotContains(t, RedactJSON(`{"message":"`+text+`"}`), "octo-org-20261207/sample-service")
+	assert.NotContains(t, RedactWindow(text, 0, len(text)), "octo-org-20261207/sample-service")
 }

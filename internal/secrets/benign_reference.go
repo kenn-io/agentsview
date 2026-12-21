@@ -33,9 +33,9 @@ func isRepositoryReference(text string, m Match) bool {
 	if !strings.Contains(v, "/") || strings.ContainsAny(v, "+=") {
 		return false
 	}
-	isGitHost := afterGitHost(text, m.Start)
+	gitStart, isGitHost := afterGitHost(text, m.Start)
 	key := strings.ToLower(assignmentKey(text, m.Start))
-	if !isGitHost && namesSecret(key) {
+	if (!isGitHost && namesSecret(key)) || (isGitHost && namesSecret(strings.ToLower(assignmentKey(text, gitStart)))) {
 		return false
 	}
 	if rest, ok := strings.CutPrefix(text[m.End:], ".git"); ok && (rest == "" || !isKeyByte(rest[0])) {
@@ -72,20 +72,23 @@ func namesSecret(key string) bool {
 // afterGitHost reports whether the value at text[valueStart] stands right
 // after "git@host:", the way an SSH remote names its host. git is the user
 // every git host is reached by, and no one's account.
-func afterGitHost(text string, valueStart int) bool {
+func afterGitHost(text string, valueStart int) (int, bool) {
 	i := valueStart - 1
 	if i < 0 || text[i] != ':' {
-		return false
+		return 0, false
 	}
 	host := i
 	for host > 0 && (isKeyByte(text[host-1]) || text[host-1] == '.' || text[host-1] == '-') {
 		host--
 	}
 	if host == i || host == 0 || text[host-1] != '@' {
-		return false
+		return 0, false
 	}
 	user := text[:host-1]
-	return strings.HasSuffix(user, "git") && (len(user) == 3 || !isKeyByte(user[len(user)-4]))
+	if !strings.HasSuffix(user, "git") || (len(user) > 3 && isKeyByte(user[len(user)-4])) {
+		return 0, false
+	}
+	return len(user) - 3, true
 }
 
 // digestHexLengths maps a key that names a hash to the number of hex digits

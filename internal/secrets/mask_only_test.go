@@ -219,6 +219,8 @@ func TestRedactMasksOpaqueBearerToken(t *testing.T) {
 	for _, text := range []string{
 		"Authorization: Bearer " + token,
 		"Authorization: bEaReR " + token,
+		"Authorization: Bearer 0123456789abcdefghijklmnopqrstuv",
+		"Authorization: Bearer 8q7xabcdef2m9v5k3p4r6w1z0",
 		`curl -H "authorization: bearer ` + fakeSecret(7, 6, testAlnum) + "+x/" + tail + `=="`,
 	} {
 		got := Redact(text)
