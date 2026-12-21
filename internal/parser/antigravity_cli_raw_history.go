@@ -80,7 +80,7 @@ func (s antigravityCaptureScope) keeps(line []byte) bool {
 		return cid == s.id
 	}
 	display := normalizedAntigravityPrompt(gjson.GetBytes(line, "display").Str)
-	if s.prompt != "" && display == s.prompt {
+	if s.prompt != "" && strings.EqualFold(display, s.prompt) {
 		return true
 	}
 	if gjson.GetBytes(line, "timestamp").Int() == 0 || display != antigravityCLINoToolCallNudge {
