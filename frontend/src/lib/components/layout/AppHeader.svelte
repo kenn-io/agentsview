@@ -344,7 +344,7 @@
             {#snippet icon()}<LinkIcon size="14" />{/snippet}
             {m.header_actions_copy_markdown_link()}
           </MenuItem>
-          <MenuItem onselect={handleCopyVisibleMarkdownLink}>
+          <MenuItem class="menu-item--note" onselect={handleCopyVisibleMarkdownLink}>
             {#snippet icon()}<LinkIcon size="14" />{/snippet}
             <span class="menu-item-text">
               {m.header_actions_copy_markdown_link_visible()}
@@ -661,6 +661,16 @@
 
   /* A note under a menu label stays inside the item, so touch and keyboard
      users read it too. */
+  /* The icon sits on the title line, not centred on the title and note. */
+  :global(.kit-menu__item.menu-item--note) {
+    align-items: flex-start;
+  }
+
+  :global(.kit-menu__item.menu-item--note .kit-menu__icon) {
+    margin-top: 2px;
+    margin-top: calc((1lh - var(--menu-icon-width, 16px)) / 2);
+  }
+
   .menu-item-text {
     display: flex;
     flex-direction: column;
@@ -686,6 +696,16 @@
   :global(.more-menu--compact) {
     scrollbar-width: thin !important;
     scrollbar-color: var(--scrollbar-thumb) transparent !important;
+  }
+
+  /* A tall fade and an edge shadow mark the menu's bottom while more items
+     lie below it. */
+  :global(.more-menu--compact) {
+    --kit-scroll-fade-size: 56px;
+  }
+
+  :global(.more-menu--compact[data-kit-scroll-fade-bottom]) {
+    box-shadow: inset 0 -8px 6px -6px color-mix(in srgb, var(--text-muted) 55%, transparent);
   }
 
   :global(.more-menu--compact > .kit-scrollbar) {
