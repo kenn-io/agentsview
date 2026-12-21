@@ -764,6 +764,10 @@ To read hosted status without starting the watcher, run:
 agentsview source raw server-status
 ```
 
+### Preflight without uploading
+
+`server-status` uploads nothing and changes no custody or parse state. Each run issues a short-lived `status` token and updates the device's `last_seen_at`, so the preflight looks like a sync in that field. Custody appears in `devices`, `source_heads`, and `uploads`; parsing appears in `parse_jobs` and `last_parse_completed_at`. The status-scoped `GET /api/v1/raw-sync/health` also reports parse health and requires positive `max_attempts` and `stale_after_seconds` values. A clean preflight doesn't mean a particular file uploaded or parsed.
+
 Both the daemon and `agentsview source raw watch` perform an initial bounded
 audit, watch for changes, repeat the audit every 15 minutes by default, and
 retry uploads every minute. Captures and upload state live under `raw-sync/` in
@@ -978,7 +982,7 @@ stays the numeric sum.
 `agentsview source raw status` reads the laptop checkpoint. `server-status`
 reports HTTP 404 as an error and points you to that local command. Request
 failures include their underlying cause, and HTTP errors also include the
-server's error code and message when available.
+server's error code and message when available. An HTTP 401 with code `unauthorized` has the AgentsView error format and prompts you to check the device ID, credential, receiver, and shared token. That format doesn't prove the response came from AgentsView; a proxy can copy it. Other 401 responses leave readiness unverified and suggest checking whether a reverse proxy answered before forwarding.
 
 With a status-scoped token, you can call the health route with positive
 `max_attempts` and `stale_after_seconds` query values. The report covers current

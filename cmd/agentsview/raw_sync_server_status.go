@@ -82,6 +82,12 @@ func runRawSyncServerStatus(
 			if apiErr.Status == http.StatusNotFound {
 				return fmt.Errorf("server does not provide raw-sync status (HTTP 404); use 'source raw status' for local state: %w", &apiErr)
 			}
+			if apiErr.Status == http.StatusUnauthorized {
+				if apiErr.Code == rawclient.CodeUnauthorized {
+					return fmt.Errorf("the server returned an AgentsView-format raw-sync error (HTTP 401); check --device-id or AGENTSVIEW_RAW_SYNC_DEVICE_ID and the device credential, and confirm raw-sync receiving is enabled and any shared server token is set. A proxy that copies this format would look the same: %w", &apiErr)
+				}
+				return fmt.Errorf("the server was reached but returned HTTP 401 without an AgentsView raw-sync error, so raw-sync readiness could not be verified; check whether a reverse proxy is answering before forwarding the request: %w", &apiErr)
+			}
 			return fmt.Errorf("server status request failed (HTTP %d): %w", apiErr.Status, &apiErr)
 		}
 		return fmt.Errorf("server status request failed: %w", err)
