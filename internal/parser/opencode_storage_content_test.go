@@ -77,3 +77,31 @@ func TestContentOpenCodeStorageStateWithProjectMetadata(t *testing.T) {
 	require.True(t, ok)
 	require.NotEqual(t, polled, changed)
 }
+
+func TestContentOpenCodeStorageStateMissingPartsAndInvalidInput(t *testing.T) {
+	for _, mode := range []string{"no parts", "bad session", "bad message", "missing session"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_state", "state-app", "State Session")
+			switch mode {
+			case "no parts":
+				require.NoError(t, os.RemoveAll(filepath.Join(root, "storage", "part")))
+			case "bad session":
+				require.NoError(t, os.WriteFile(path, []byte(`{`), 0o600))
+			case "bad message":
+				require.NoError(t, os.WriteFile(filepath.Join(root, "storage", "message", "ses_state", "msg_1.json"), []byte(`{`), 0o600))
+			case "missing session":
+				require.NoError(t, os.Remove(path))
+			}
+			digest, ok := ContentOpenCodeStorageSessionState(path)
+			if mode != "no parts" {
+				require.False(t, ok)
+				return
+			}
+			require.True(t, ok)
+			snapshot, err := loadOpenCodeStorageSnapshot(t.Context(), path, false, true)
+			require.NoError(t, err)
+			require.Equal(t, snapshot.contentDigest, digest)
+		})
+	}
+}

@@ -903,7 +903,9 @@ func TestSyncEngineOpenCodeSQLiteCutoffPassMustNotTrustContainer(
 // per-session freshness gate for file-backed storage sessions: once a pass
 // has written (or verified) a session, an untouched session must skip
 // before fingerprinting and parsing on every later pass — including the
-// very next one after the write. Content verification still reads the tree.
+// very next one after the write. The part file is made unreadable for the
+// gated pass, so any attempt to re-read the tree would surface as a
+// failure instead of a skip.
 func TestSyncEngineOpenCodeStorageUntouchedSessionSkipsReparse(
 	t *testing.T,
 ) {
@@ -920,32 +922,28 @@ func TestSyncEngineOpenCodeStorageUntouchedSessionSkipsReparse(
 		t, sessionID, "msg-a1", "assistant",
 		1704067201000, nil,
 	)
-	storage.addTextPart(
+	partPath := storage.addTextPart(
 		t, sessionID, "msg-a1", "part-a1",
 		"gated storage reply", 1704067201000,
 	)
 
-	factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
-	require.True(t, ok)
-	counting := &openCodeStorageParseCountingProvider{Provider: factory.NewProvider(parser.ProviderConfig{
-		Roots: []string{env.opencodeDir}, Machine: "local",
-	})}
-	engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
-		AgentDirs:         map[parser.AgentType][]string{parser.AgentOpenCode: {env.opencodeDir}},
-		Machine:           "local",
-		ProviderFactories: []parser.ProviderFactory{openCodeStorageParseCountingFactory{provider: counting}},
-	})
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(t.Context(), nil)
+	stats := env.engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "first sync aborted: %+v", stats)
 	assert.Equal(t, 1, stats.Synced, "first sync writes the session")
 
-	stats = engine.SyncAll(t.Context(), nil)
+	// The write pass itself promotes the session's stat signature, so
+	// the very next pass must already gate-skip it.
+	require.NoError(t, os.Chmod(partPath, 0o000), "make part unreadable")
+	t.Cleanup(func() {
+		_ = os.Chmod(partPath, 0o644)
+	})
+
+	stats = env.engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "gated sync aborted: %+v", stats)
+	assert.Equal(t, 0, stats.Failed,
+		"gated pass must not re-read message or part files")
 	assert.Equal(t, 1, stats.Skipped,
 		"verified-unchanged session must skip before parse")
-	require.EqualValues(t, 1, counting.fingerprintCalls.Load())
-	require.EqualValues(t, 1, counting.parseCalls.Load())
 	assertMessageContent(
 		t, env.db, "opencode:"+sessionID, "gated storage reply",
 	)
@@ -1069,21 +1067,7 @@ func TestSyncEngineOpenCodeStorageWatcherEventDoesNotRewriteUnchanged(
 
 type openCodeStorageParseCountingProvider struct {
 	parser.Provider
-	parseCalls       atomic.Int64
-	fingerprintCalls atomic.Int64
-}
-
-func (p *openCodeStorageParseCountingProvider) WatchRoots(ctx context.Context) ([]parser.WatchRoot, error) {
-	return p.Provider.(parser.WatchRootPlanner).WatchRoots(ctx)
-}
-
-func (p *openCodeStorageParseCountingProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
-	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
-}
-
-func (p *openCodeStorageParseCountingProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
-	p.fingerprintCalls.Add(1)
-	return p.Provider.Fingerprint(ctx, source)
+	parseCalls atomic.Int64
 }
 
 func (p *openCodeStorageParseCountingProvider) Parse(
@@ -1283,10 +1267,6 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 	assert.Zero(t, counting.parseCalls.Load(),
 		"unchanged restart must stop after fingerprinting")
 
-	require.EqualValues(t, 1, counting.fingerprintCalls.Load())
-	stats = restarted.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	require.EqualValues(t, 1, counting.fingerprintCalls.Load(), "trusted session skips fingerprinting")
 	stored, err := env.db.GetSessionFull(t.Context(), "opencode:"+sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
@@ -1477,42 +1457,56 @@ func TestWatcherOverflowReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	assertMessageContent(t, env.db, sessionID, "modified prompt")
 }
 
+// TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage covers the
+// per-root reconciliation that follows a native FSEvents drop. It does not
+// clear archive-wide caches the way lost-events recovery does, so on its own
+// it trusts a storage session whose child was rewritten with the same size and
+// mtime. Revoking event-dependent trust first, as the watcher does after a
+// drop, must make that same scoped reconciliation re-read the session.
 func TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	storage.addSession(t, "proj", "drop-same-stat", "/workspace/app", "Drop Guard", 1779012000000, 1779012030000)
-	storage.addMessage(t, "drop-same-stat", "msg-user", "user", 1779012000000, nil)
-	partPath := storage.addTextPart(t, "drop-same-stat", "msg-user", "part-user", "original prompt", 1779012000000)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
-	require.True(t, ok)
-	provider := &openCodeStorageParseCountingProvider{Provider: factory.NewProvider(parser.ProviderConfig{Roots: []string{env.opencodeDir}, Machine: "local"})}
-	engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {env.opencodeDir}},
-		Machine:   "local", ProviderFactories: []parser.ProviderFactory{openCodeStorageParseCountingFactory{provider: provider}},
-	})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	storage.addSession(
+		t, "proj", "drop-same-stat",
+		"/home/user/code/opencode-app", "Drop Guard",
+		1779012000000, 1779012030000,
+	)
+	storage.addMessage(
+		t, "drop-same-stat", "msg-user", "user",
+		1779012000000, nil,
+	)
+	partPath := storage.addTextPart(
+		t, "drop-same-stat", "msg-user", "part-user",
+		"original prompt", 1779012000000,
+	)
+
+	stats := env.engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	require.Equal(t, 1, stats.Synced)
+	const sessionID = "opencode:drop-same-stat"
+	assertMessageContent(t, env.db, sessionID, "original prompt")
+	partInfo, err := os.Stat(partPath)
+	require.NoError(t, err)
+
+	storage.addTextPart(
+		t, "drop-same-stat", "msg-user", "part-user",
+		"modified prompt", 1779012000000,
+	)
+	require.NoError(t, os.Chtimes(partPath, partInfo.ModTime(), partInfo.ModTime()))
+	rewrittenInfo, err := os.Stat(partPath)
+	require.NoError(t, err)
+	require.Equal(t, partInfo.Size(), rewrittenInfo.Size())
+	require.Equal(t, partInfo.ModTime(), rewrittenInfo.ModTime())
+
 	roots := []string{env.opencodeDir}
-	before := provider.fingerprintCalls.Load()
-	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), roots, false))
-	require.Equal(t, before, provider.fingerprintCalls.Load(), "unchanged trusted session should skip fingerprinting")
-	engine.InvalidateEventDependentTrust()
-	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), roots, false))
-	require.Greater(t, provider.fingerprintCalls.Load(), before, "native drop must revoke trust")
-	assert.True(t, engine.LastReconciliationResult().Complete)
-	info, err := os.Stat(partPath)
-	require.NoError(t, err)
-	storage.addTextPart(t, "drop-same-stat", "msg-user", "part-user", "modified prompt", 1779012000000)
-	require.NoError(t, os.Chtimes(partPath, info.ModTime(), info.ModTime()))
-	changed, err := os.Stat(partPath)
-	require.NoError(t, err)
-	require.Equal(t, info.Size(), changed.Size())
-	require.Equal(t, info.ModTime(), changed.ModTime())
-	engine.InvalidateEventDependentTrust()
-	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), roots, false))
-	assert.True(t, engine.LastReconciliationResult().Complete)
-	assertMessageContent(t, env.db, "opencode:drop-same-stat", "modified prompt")
+	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
+	assertMessageContent(t, env.db, sessionID, "original prompt")
+
+	env.engine.InvalidateEventDependentTrust()
+	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
+	assert.True(t, env.engine.LastReconciliationResult().Complete)
+	assertMessageContent(t, env.db, sessionID, "modified prompt")
 }
 
 func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {

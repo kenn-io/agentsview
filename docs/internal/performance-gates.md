@@ -93,8 +93,8 @@ runner noise and fail loudly:
   the root is reconciled. `TestDarwinWatcherNativeDropRecoversHiddenRootLoss`
   covers a drop that hid the root's removal or replacement: only that root
   moves to polling.
-  `TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage` checks trust
-  revocation and scoped reconciliation of a same-stat rewrite.
+  `TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage` shows the
+  per-root reconciliation re-reads a same-stat rewrite after that revocation.
 - `TestReconcileProviderRootsGroupedYieldsToWaitingSyncBetweenGroups`
   (`internal/sync/grouped_reconcile_yield_test.go`) and the
   `TestEngineSyncLock*` tests — every sync waiting on the engine lock when a

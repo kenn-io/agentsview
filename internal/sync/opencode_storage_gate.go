@@ -19,8 +19,19 @@ import (
 // an idle archive, and every watcher event on a streaming session
 // re-parsed its entire history.
 //
-// Sessions retain content trust from fingerprint bytes after verification or
-// writing. Trust ends on restart.
+// The gate restores a cheap answer for the unchanged case using
+// parser.StatOpenCodeStorageSessionState, a per-file (name, size, mtimeNS)
+// signature over exactly the files the parse would read. A session is
+// skipped before fingerprinting only when its current signature equals one
+// captured before a parse whose outcome the archive then absorbed: either
+// every parsed result was dropped as already stored, or the results were
+// confirmed fully written by the batch write path. The remaining blind
+// spot — an in-place child rewrite preserving both size and mtime — is
+// covered on the watcher path by invalidating trust for a session whenever
+// a changed-path event resolves to it, so an event-signaled change always
+// re-verifies by content. Trust is in-memory only: a restart re-verifies
+// every session once, mirroring the shared-SQLite container gate.
+// Sessions verified unchanged against the archive instead retain a content digest.
 
 // openCodeStorageSessionPath returns the discovered file's path when it is
 // a file-backed OpenCode-format storage session JSON under a storage-mode
@@ -59,23 +70,33 @@ func (e *Engine) openCodeStorageSessionPath(file parser.DiscoveredFile) string {
 	return ""
 }
 
-// storageTrustSnapshot records the epoch before a parse so a clear during
-// that parse prevents its promotion from restoring trust.
+// storageTrustSnapshot marks a point in a session's invalidation history:
+// the trust epoch and the session's invalidation generation at capture
+// time. A promotion carries the snapshot taken before its parse; if either
+// counter has moved by promotion time, an invalidation landed after the
+// capture and the promotion is discarded rather than resurrecting trust
+// the invalidation just revoked.
 type storageTrustSnapshot struct {
 	epoch uint64
+	gen   uint64
 }
 
-// storageTrustSnapshotFor records the epoch before capturing content.
-func (e *Engine) storageTrustSnapshotFor() storageTrustSnapshot {
+// storageTrustSnapshotFor records the session's current invalidation
+// coordinates. It must be taken before the stat signature is captured:
+// an invalidation arriving after the snapshot then reliably blocks the
+// promotion, even when the change it signals is invisible to the stat
+// signature (a same-size, same-mtime child rewrite).
+func (e *Engine) storageTrustSnapshotFor(path string) storageTrustSnapshot {
 	e.storageTrustMu.Lock()
 	defer e.storageTrustMu.Unlock()
 	return storageTrustSnapshot{
 		epoch: e.storageTrustEpoch,
+		gen:   e.storageTrustGens[path],
 	}
 }
 
-// openCodeStorageSessionGateState captures the trusted kind of state for
-// the gate, along with the invalidation snapshot that any
+// openCodeStorageSessionGateState captures the session's current stat
+// signature for the gate, along with the invalidation snapshot that any
 // later promotion of this capture must present. It returns ok=false when
 // the file is not a gateable storage session, this run force-parses, or
 // the signature cannot be captured; such sessions never skip and never
@@ -90,19 +111,25 @@ func (e *Engine) openCodeStorageSessionGateState(
 	if sessionPath == "" {
 		return "", storageTrustSnapshot{}, false
 	}
-	snap := e.storageTrustSnapshotFor()
+	snap := e.storageTrustSnapshotFor(sessionPath)
 	e.storageTrustMu.Lock()
 	trusted := e.trustedStorageSessions[sessionPath]
 	e.storageTrustMu.Unlock()
-	if trusted == "" {
-		return "", snap, true
+	if strings.HasPrefix(trusted, "content:") {
+		digest, ok := parser.ContentOpenCodeStorageSessionState(sessionPath)
+		if ok && "content:"+digest == trusted {
+			return trusted, snap, true
+		}
 	}
-	state, ok := parser.ContentOpenCodeStorageSessionState(sessionPath)
-	return state, snap, ok
+	state, ok := parser.StatOpenCodeStorageSessionState(sessionPath)
+	if !ok {
+		return "", storageTrustSnapshot{}, false
+	}
+	return state, snap, true
 }
 
-// openCodeStorageSessionFresh reports whether the captured state matches
-// the last verified one, in which case its parse inputs
+// openCodeStorageSessionFresh reports whether the session's captured stat
+// signature matches the last verified one, in which case its parse inputs
 // are unchanged and it skips before fingerprinting.
 func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 	if state == "" {
@@ -114,8 +141,16 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 	return ok && trusted == state
 }
 
-// promoteOpenCodeStorageSession records content verified against the archive.
-// The snapshot rejects promotion after a trust clear.
+// promoteOpenCodeStorageSession records a stat signature that was captured
+// before a parse whose outcome the archive has since absorbed (results
+// dropped as already stored, or confirmed written). The
+// capture-before-parse ordering makes overlapping writes safe: a write
+// landing between capture and parse leaves the parsed content newer than
+// the signature, so the next capture mismatches and re-verifies. The
+// snapshot check covers the writes that ordering cannot: an invalidation
+// landing between capture and promotion (a watcher event classified while
+// a full sync was mid-pass) bumps the session's generation, so the stale
+// promotion is dropped and the next pass re-verifies by content.
 func (e *Engine) promoteOpenCodeStorageSession(
 	path, state string, snap storageTrustSnapshot,
 ) {
@@ -124,7 +159,7 @@ func (e *Engine) promoteOpenCodeStorageSession(
 	}
 	e.storageTrustMu.Lock()
 	defer e.storageTrustMu.Unlock()
-	if snap.epoch != e.storageTrustEpoch {
+	if snap.epoch != e.storageTrustEpoch || snap.gen != e.storageTrustGens[path] {
 		return
 	}
 	if e.trustedStorageSessions == nil {
@@ -184,8 +219,10 @@ func (e *Engine) promoteOpenCodeStorageTrustAfterWrite(
 	}
 }
 
-// dropOpenCodeStorageTrust removes the session's trusted signature while
-// results are in flight or after an unclean parse.
+// dropOpenCodeStorageTrust removes the session's trusted signature without
+// bumping its invalidation generation. Used by the pass that owns the
+// session's staged promotion (results in flight to the write batch, or an
+// unclean parse), so the drop does not veto that same pass's promotion.
 func (e *Engine) dropOpenCodeStorageTrust(path string) {
 	if path == "" {
 		return
@@ -195,9 +232,35 @@ func (e *Engine) dropOpenCodeStorageTrust(path string) {
 	delete(e.trustedStorageSessions, path)
 }
 
-// InvalidateEventDependentTrust clears freshness trust after a native watcher
-// loses events and before it reconciles the affected root. The new epoch
-// prevents earlier promotions from restoring trust.
+// invalidateOpenCodeStorageSession drops trust for one session and bumps
+// its invalidation generation. Called when a watcher changed-path event
+// resolves to the session: the event says something changed even if the
+// stat signature cannot see it, so the next pass must re-verify by
+// content. The generation bump extends that guarantee across a
+// concurrently running pass — a promotion captured before the event
+// presents a stale snapshot and is discarded, so it cannot restore the
+// trust this invalidation revoked.
+func (e *Engine) invalidateOpenCodeStorageSession(path string) {
+	if path == "" {
+		return
+	}
+	e.storageTrustMu.Lock()
+	defer e.storageTrustMu.Unlock()
+	delete(e.trustedStorageSessions, path)
+	if e.storageTrustGens == nil {
+		e.storageTrustGens = make(map[string]uint64)
+	}
+	e.storageTrustGens[path]++
+}
+
+// InvalidateEventDependentTrust revokes freshness trust that only a watcher
+// event can revoke. A native watcher calls it after a stream lost events and
+// before it reconciles the affected root: a dropped notification can hide a
+// same-size, same-mtime child rewrite that the storage gate's stat signature
+// cannot see. It starts a new trust epoch, so a promotion captured before the
+// call cannot restore trust either. The reset is in memory only and touches
+// no other cache; each storage session re-earns trust on its next verified
+// parse.
 func (e *Engine) InvalidateEventDependentTrust() {
 	e.clearTrustedOpenCodeStorageSessions()
 }
@@ -210,5 +273,6 @@ func (e *Engine) clearTrustedOpenCodeStorageSessions() {
 	e.storageTrustMu.Lock()
 	defer e.storageTrustMu.Unlock()
 	e.trustedStorageSessions = nil
+	e.storageTrustGens = nil
 	e.storageTrustEpoch++
 }
