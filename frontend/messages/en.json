@@ -83,7 +83,6 @@
   "header_actions_copy_markdown_link": "Copy markdown export link",
   "header_actions_copy_markdown_link_visible": "Copy markdown link (visible blocks)",
   "header_actions_copy_as_markdown": "Copy as Markdown",
-  "header_actions_copy_as_markdown_help": "Copies the blocks shown in View. The “Prompts and answers” setting isn't applied, so hide Tool calls and Thinking blocks in View for a shorter copy.",
   "header_actions_copy_source_path": "Copy source file path",
   "header_actions_publish_public": "Publish public Gist",
   "header_actions_publish_secret": "Publish secret Gist",

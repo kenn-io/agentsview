@@ -83,7 +83,6 @@
   "header_actions_copy_markdown_link": "複製 Markdown 匯出連結",
   "header_actions_copy_markdown_link_visible": "複製 Markdown 連結（可見區塊）",
   "header_actions_copy_as_markdown": "複製為 Markdown",
-  "header_actions_copy_as_markdown_help": "複製檢視中顯示的區塊。不套用「提示和回答」；在檢視中隱藏工具呼叫和思考區塊可縮短內容。",
   "header_actions_copy_source_path": "複製來源檔案路徑",
   "header_actions_publish_public": "發布公開 Gist",
   "header_actions_publish_secret": "發布私密 Gist",

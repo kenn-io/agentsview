@@ -171,65 +171,7 @@
 
   // main.ts marks <html> when a host app embeds the page.
   const hosted = document.documentElement.hasAttribute("data-kit-host");
-
-  // Where the screen is short once zoom is counted, as at 200% zoom on a
-  // phone, the menu tightens its rows and note so every action fits on the
-  // screen with the note readable.
-  const MENU_ROOMY_SCREEN_HEIGHT = 560;
-
-  // The kit scrolls a focused item only to the menu's edge, which is under
-  // the compact menu's fade. After focus moves, scroll it clear of any fade
-  // that is showing.
-  function keepFocusClearOfFade(probe: HTMLElement) {
-    const menu = probe.closest<HTMLElement>(".kit-menu__content");
-    if (!menu) return;
-    // A pointer also focuses items, on movement or on a press; scrolling then
-    // would move an item out from under it before it is clicked.
-    let byKeyboard = false;
-    const markKeyboard = () => (byKeyboard = true);
-    const markPointer = () => (byKeyboard = false);
-    function clear(event: FocusEvent) {
-      const item = event.target;
-      if (!byKeyboard || !menu || !(item instanceof HTMLElement) || !menu.classList.contains("more-menu--compact")) return;
-      queueMicrotask(() => {
-        const fade = Number.parseFloat(getComputedStyle(menu).getPropertyValue("--kit-scroll-fade-size")) || 0;
-        const zoom = menu.currentCSSZoom ?? 1;
-        const view = menu.getBoundingClientRect();
-        const box = item.getBoundingClientRect();
-        // The kit's fade attributes lag a frame behind scrolling, so read the
-        // scroll position itself.
-        const moreBelow = menu.scrollHeight - menu.clientHeight - menu.scrollTop > 1;
-        const moreAbove = menu.scrollTop > 1;
-        if (moreBelow && box.bottom > view.bottom - fade) {
-          menu.scrollTop += (box.bottom - (view.bottom - fade)) / zoom;
-        } else if (moreAbove && box.top < view.top + fade) {
-          menu.scrollTop -= (view.top + fade - box.top) / zoom;
-        }
-      });
-    }
-    menu.addEventListener("keydown", markKeyboard, true);
-    menu.addEventListener("pointermove", markPointer, true);
-    menu.addEventListener("pointerdown", markPointer, true);
-    menu.addEventListener("focusin", clear);
-    return () => {
-      menu.removeEventListener("keydown", markKeyboard, true);
-      menu.removeEventListener("pointermove", markPointer, true);
-      menu.removeEventListener("pointerdown", markPointer, true);
-      menu.removeEventListener("focusin", clear);
-    };
-  }
-  let windowHeight = $state(0);
-
-  function menuIsCompact(height: number): boolean {
-    const compensation =
-      Number.parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue("--agentsview-zoom-compensation"),
-      ) || 1;
-    return height * compensation < MENU_ROOMY_SCREEN_HEIGHT;
-  }
 </script>
-
-<svelte:window bind:innerHeight={windowHeight} />
 
 {#snippet logo(size: number)}
   <svg class="header-logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
@@ -372,11 +314,7 @@
           <MoreHorizontalIcon size="16" aria-hidden="true" />
         {/if}
       </MenuTrigger>
-      <MenuContent
-        ariaLabel={m.header_actions_more_actions()}
-        class={menuIsCompact(windowHeight) ? "more-menu--compact" : ""}
-      >
-        <span hidden {@attach keepFocusClearOfFade}></span>
+      <MenuContent ariaLabel={m.header_actions_more_actions()}>
         {#if hasActiveSession}
           <MenuItem onselect={handleExport} keyshortcuts="E">
             {#snippet icon()}<FileDownIcon size="14" />{/snippet}
@@ -387,12 +325,9 @@
             {#snippet icon()}<LinkIcon size="14" />{/snippet}
             {m.header_actions_copy_markdown_link()}
           </MenuItem>
-          <MenuItem class="menu-item--note" onselect={handleCopyVisibleMarkdownLink}>
+          <MenuItem onselect={handleCopyVisibleMarkdownLink}>
             {#snippet icon()}<LinkIcon size="14" />{/snippet}
-            <span class="menu-item-text">
-              {m.header_actions_copy_markdown_link_visible()}
-              <span class="menu-item-note">{m.header_actions_copy_as_markdown_help()}</span>
-            </span>
+            {m.header_actions_copy_markdown_link_visible()}
           </MenuItem>
           {#if activeSessionFilePath}
             <MenuItem onselect={handleCopySourceFilePath}>
@@ -700,77 +635,6 @@
     border-color: transparent;
     background-color: var(--bg-surface-hover);
     color: var(--text-primary);
-  }
-
-  /* A note under a menu label stays inside the item, so touch and keyboard
-     users read it too. */
-  /* The icon sits on the title line, not centred on the title and note. */
-  :global(.kit-menu__item.menu-item--note) {
-    align-items: flex-start;
-  }
-
-  :global(.kit-menu__item.menu-item--note .kit-menu__icon) {
-    margin-top: 2px;
-    margin-top: calc((1lh - var(--menu-icon-width, 16px)) / 2);
-  }
-
-  .menu-item-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    white-space: normal;
-  }
-
-  .menu-item-note {
-    max-width: 24em;
-    color: var(--text-muted);
-    font-size: 11px;
-    line-height: 1.35;
-    white-space: normal;
-  }
-
-  /* Under a short screen the menu rows and the note tighten so nothing
-     falls below the menu's edge. */
-  /* Under zoom the kit's overlay scrollbar track doubles the menu's scroll
-     range, leaving empty space past the last item. The menu uses the
-     browser's thin scrollbar instead, which also stays visible as a cue
-     that more items lie below. */
-  :global(.more-menu--compact) {
-    scrollbar-width: thin !important;
-    scrollbar-color: var(--scrollbar-thumb) transparent !important;
-  }
-
-  /* A tall fade and an edge shadow mark the menu's bottom while more items
-     lie below it. */
-  :global(.more-menu--compact) {
-    --kit-scroll-fade-size: 56px;
-  }
-
-  :global(.more-menu--compact[data-kit-scroll-fade-bottom]) {
-    box-shadow: inset 0 -8px 6px -6px color-mix(in srgb, var(--text-muted) 55%, transparent);
-  }
-
-  :global(.more-menu--compact > .kit-scrollbar) {
-    display: none;
-  }
-
-  /* The shortcut hints would leave the labels a sliver of width. */
-  :global(.more-menu--compact .kit-menu__trailing) {
-    display: none;
-  }
-
-  /* Labels wrap rather than run past the menu's right edge. */
-  :global(.more-menu--compact .kit-menu__item) {
-    min-height: 0;
-    padding-block: 1px;
-    white-space: normal;
-  }
-
-  :global(.more-menu--compact) .menu-item-note {
-    max-width: none;
-    font-size: 10px;
-    line-height: 1.2;
   }
 
   .menu-key {
