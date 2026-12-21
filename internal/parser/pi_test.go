@@ -1634,9 +1634,9 @@ type piWantMessage struct {
 }
 
 func TestParsePiSession_SkillExpansion(t *testing.T) {
-	skillRow := func(uuid, parent, name, content string) piWantMessage {
+	skillRow := func(uuid, parent, name string) piWantMessage {
 		return piWantMessage{
-			Role: RoleUser, Content: "[Skill: " + name + "]\n" + content + "\n[/Skill]",
+			Role: RoleUser, Content: "[Skill: " + name + "]",
 			IsSystem: true, SourceType: "system", SourceSubtype: "skill_invocation",
 			SourceUUID: uuid, SourceParentUUID: parent,
 		}
@@ -1656,7 +1656,6 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 
 	const (
 		skillTag  = `<skill name=\"review\" location=\"/skills/review/SKILL.md\">\nReferences are relative to /skills/review.\n\nCheck the diff.\n</skill>`
-		skillBody = "References are relative to /skills/review.\n\nCheck the diff."
 		assistant = `{"type":"message","id":"a1","parentId":"u1","timestamp":"2025-01-01T10:00:02Z","message":{"role":"assistant","content":"ok"}}`
 	)
 
@@ -1674,7 +1673,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				assistant,
 			},
 			want: []piWantMessage{
-				skillRow("u1:skill", "", "review", skillBody),
+				skillRow("u1:skill", "", "review"),
 				userRow("please look at main.go", "u1", "u1:skill"),
 				assistantRow("a1", "u1"),
 			},
@@ -1688,7 +1687,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				assistant,
 			},
 			want: []piWantMessage{
-				skillRow("u1:skill", "", "review", skillBody),
+				skillRow("u1:skill", "", "review"),
 				userRow("spaced args", "u1", "u1:skill"),
 				assistantRow("a1", "u1"),
 			},
@@ -1702,7 +1701,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				assistant,
 			},
 			want: []piWantMessage{
-				skillRow("u1:skill", "", "review", skillBody),
+				skillRow("u1:skill", "", "review"),
 				userRow("/skill:review", "u1", "u1:skill"),
 				assistantRow("a1", "u1"),
 			},
@@ -1716,7 +1715,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				assistant,
 			},
 			want: []piWantMessage{
-				skillRow("u1:skill", "", "review", skillBody),
+				skillRow("u1:skill", "", "review"),
 				userRow("/skill:review", "u1", "u1:skill"),
 				assistantRow("a1", "u1"),
 			},
@@ -1729,7 +1728,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"` + skillTag + `\n\n  \n"}}`,
 			},
 			want: []piWantMessage{
-				skillRow("u1:skill", "", "review", skillBody),
+				skillRow("u1:skill", "", "review"),
 				userRow("/skill:review", "u1", "u1:skill"),
 			},
 			wantFirst:     "/skill:review",
@@ -1743,7 +1742,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				`{"type":"message","id":"u2","parentId":"a1","timestamp":"2025-01-01T10:00:03Z","message":{"role":"user","content":"thanks"}}`,
 			},
 			want: []piWantMessage{
-				skillRow("u1:skill", "", "review", skillBody),
+				skillRow("u1:skill", "", "review"),
 				userRow("/skill:review", "u1", "u1:skill"),
 				assistantRow("a1", "u1"),
 				userRow("thanks", "u2", "a1"),
@@ -1759,7 +1758,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 			},
 			want: []piWantMessage{
 				userRow("hello", "u0", ""),
-				skillRow("u1:skill", "u0", "review", skillBody),
+				skillRow("u1:skill", "u0", "review"),
 				userRow("run it", "u1", "u1:skill"),
 			},
 			wantFirst:     "hello",
@@ -1771,7 +1770,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				`{"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"` + skillTag + `\n\nargs here"}}`,
 			},
 			want: []piWantMessage{
-				skillRow("", "", "review", skillBody),
+				skillRow("", "", "review"),
 				userRow("args here", "", ""),
 			},
 			wantFirst:     "args here",
@@ -1827,7 +1826,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"<skill name=\"review\" location=\"/p\">"},{"type":"text","text":"body\n</skill>"}]}}`,
 			},
 			want: []piWantMessage{
-				skillRow("u1:skill", "", "review", "body"),
+				skillRow("u1:skill", "", "review"),
 				userRow("/skill:review", "u1", "u1:skill"),
 			},
 			wantFirst:     "/skill:review",
@@ -1839,7 +1838,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"<skill name=\"fence\" location=\"/p\">\nRefs.\n\n` + "```" + `\n</skill>\n\ninside\n` + "```" + `\n</skill>\n\nargs"}}`,
 			},
 			want: []piWantMessage{
-				skillRow("u1:skill", "", "fence", "Refs.\n\n```"),
+				skillRow("u1:skill", "", "fence"),
 				userRow("inside\n```\n</skill>\n\nargs", "u1", "u1:skill"),
 			},
 			wantFirst:     "inside ``` </skill>  args",
@@ -1851,7 +1850,7 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"<skill name=\"fence\" location=\"/p\">\nRefs.\n\n` + "```" + `\n</skill>\n` + "```" + `\n</skill>"}}`,
 			},
 			want: []piWantMessage{
-				skillRow("u1:skill", "", "fence", "Refs.\n\n```\n</skill>\n```"),
+				skillRow("u1:skill", "", "fence"),
 				userRow("/skill:fence", "u1", "u1:skill"),
 			},
 			wantFirst:     "/skill:fence",
@@ -1907,4 +1906,15 @@ func TestParsePiSession_SkillTagOutsideUserMessageIsUntouched(t *testing.T) {
 		assert.Empty(t, m.SourceSubtype)
 	}
 	assert.Contains(t, msgs[1].Content, "<skill name=\"s\"")
+}
+
+func TestPiStackedSkillEvents(t *testing.T) {
+	sess, msgs := runPiParserTest(t, loadFixture(t, "data-version-corpus/pi/encoded-cwd/skill.jsonl"))
+	require.NotNil(t, sess)
+	assert.Equal(t, "pi:pi-skill-example", sess.ID)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "[Skill: demo] [Skill: extra]", msgs[2].Content)
+	assert.Equal(t, "My feedback about demo", msgs[3].Content)
+	assert.Equal(t, []SkillInvocation{{SkillName: "demo"}, {SkillName: "extra"}}, msgs[3].DirectSkills)
+	assert.Equal(t, msgs[2].SourceUUID, msgs[3].SourceParentUUID)
 }

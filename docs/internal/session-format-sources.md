@@ -1742,6 +1742,11 @@ fixtures retain this field; missing identities remain source-local.
   `a44454656459437fc8e2ffa9eca0646537b1fdfd` keeps the subagent source marker
   and parent while serializing guardian reviews as `guardian_review`; see
   [codex_delegate.rs](https://github.com/openai/codex/blob/a44454656459437fc8e2ffa9eca0646537b1fdfd/codex-rs/core/src/codex_delegate.rs#L76-L110).
+  Local guardian rollouts repeat the parent conversation in user messages
+  beginning with `The following is the Codex agent history `. Data version
+  238 replaces these replays with `[approval review]` only when the session
+  metadata identifies a guardian. It preserves the verdict and ordinal.
+  See `TestCodexGuardianReplay` for a synthetic reproduction.
   The pinned
   [message-history implementation](https://github.com/openai/codex/blob/406dc9239492aff6d295cca5eebe2a548548d42f/codex-rs/message-history/src/lib.rs)
   defines the `session_id`/`ts`/`text` schema, append behavior, file
@@ -4280,12 +4285,13 @@ schemas keep their existing ordering behavior.
   built from prompt templates, so it does not produce this format. Agentsview
   splits a matching user message (`internal/parser/pi.go`,
   `piSkillExpansionRE` / `parsePiUserMessages`) into a `skill_invocation`
-  system row (`[Skill: NAME]\nBODY\n[/Skill]`, source UUID `<entry id>:skill`)
-  and a user row with the trimmed args, or `/skill:NAME` when there are none
-  (source UUID `<entry id>`). Non-matching text is unchanged. Data version 188
-  reparses Pi, OMP, OMO, StepCode, Direct API, and Prime Agent in place. Data
-  version 237 also records the expansion name on the user row so each
-  invocation counts once, independently of the system row.
+  system row (source UUID `<entry id>:skill`) and a user row (source UUID
+  `<entry id>`). Data version 238 keeps one `[Skill: NAME]` label per
+  expansion in the system row and records each invocation on the user row.
+  The user row holds the trimmed arguments or the last `/skill:NAME` when
+  there are none. Local transcripts also contained consecutive expansions
+  separated by one newline. See `TestPiStackedSkillEvents` for the
+  corresponding fixture. Other user text is unchanged.
 - **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;
   alternate branches remain in the file but only the active ancestry is a
   conversation. Reverified 2026-09-03 against 156 local Pi transcripts: the

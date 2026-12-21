@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"pi-skill-example","timestamp":"2025-01-01T10:00:00Z","cwd":"/workspace/code/my-project"}
+{"type":"message","id":"first","timestamp":"2025-01-01T10:01:00Z","message":{"role":"user","content":"<skill name=\"demo\" location=\"/demo/SKILL.md\">\nHidden body\n</skill>"}}
+{"type":"message","id":"second","parentId":"first","timestamp":"2025-01-01T10:02:00Z","message":{"role":"user","content":[{"type":"text","text":"<skill name=\"demo\" location=\"/demo/SKILL.md\">\nHidden body\n</skill>\n<skill name=\"extra\" location=\"/extra/SKILL.md\">\nMore instructions\n</skill>\n\nMy feedback about demo"}]}}

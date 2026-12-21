@@ -1,0 +1,12 @@
+{
+  "version": 237,
+  "digest": "2372678b011ecc24b859f36b80bba3210140257acaa26da05df31f2d8134e01c",
+  "providers": {
+    "codex": {
+      "2026/09/01/rollout-2026-09-01T10-00-00-01a00000-0000-7000-8000-000000000002.jsonl": "31a664a5ec4f6484325067c15e251ca0cb8a2b47f37be299e172d59fe2383ebc"
+    },
+    "pi": {
+      "encoded-cwd/skill.jsonl": "7efce37958a29312c1c030dc7450ac80168bfe1560c6aada03a59f20499b62e3"
+    }
+  }
+}

@@ -522,6 +522,7 @@ func (b *codexSessionBuilder) handleSessionMeta(
 		b.startCwd = strings.Clone(payload.Get("cwd").Str)
 		b.startCwdSeen = true
 	}
+	b.guardian = b.agent == AgentCodex && (payload.Get("source.subagent.other").Str == "guardian" || payload.Get("thread_source").Str == "guardian_review")
 	b.metaSessionID = strings.Clone(payload.Get("session_id").Str)
 	b.historyBase = strings.Clone(strings.TrimSpace(payload.Get("history_base.thread_id").Str))
 	b.forkedFromID = strings.Clone(strings.TrimSpace(payload.Get("forked_from_id").Str))
@@ -616,6 +617,10 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 			b.markFirstUserReplayPossible()
 		}
 		content = preprocessCodexUserTextBlocks(textBlocks, !b.firstUserSeen)
+		// A guardian review repeats the parent transcript before the verdict.
+		if b.guardian && strings.HasPrefix(content, "The following is the Codex agent history ") {
+			content = "[approval review]"
+		}
 	}
 	if strings.TrimSpace(content) == "" {
 		if images.empty() {

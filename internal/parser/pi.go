@@ -421,14 +421,11 @@ func (read piHeaderLookup) primeParentID(
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-// piSkillExpansionRE matches the user message Pi builds when it expands
-// a "/skill:NAME args" command. It mirrors Pi's own parser: group 1 is
-// the skill name, group 2 the skill file location, group 3 the skill
-// content (including the "References are relative to" line), and group
-// 4 the optional user message that followed the command.
+// Match only a leading Pi expansion. A blank line separates the request,
+// while consecutive expansions can share a single line break.
 var piSkillExpansionRE = regexp.MustCompile(
-	`^<skill name="([^"]+)" location="([^"]+)">\n` +
-		`((?s:.*?))\n</skill>(?:\n\n((?s:.+)))?$`,
+	`^<skill name="([^"\r\n]+)" location="[^"\r\n]+">\r?\n` +
+		`(?s:.*?)\r?\n</skill>($|\r?\n\r?\n|\r?\n<skill name=")`,
 )
 
 // piUserText returns the text of a user message entry. Array content
@@ -462,27 +459,32 @@ func parsePiUserMessages(
 	line string, ordinal int, sourceUUID, sourceParentUUID string,
 ) []ParsedMessage {
 	text := piUserText(line)
-	m := piSkillExpansionRE.FindStringSubmatch(text)
-	if m == nil {
-		return []ParsedMessage{
-			newPiUserMessage(
-				line, ordinal, text, sourceUUID, sourceParentUUID,
-			),
+	var skills []SkillInvocation
+	var labels []string
+	for strings.HasPrefix(text, "<skill ") {
+		match := piSkillExpansionRE.FindStringSubmatchIndex(text)
+		if match == nil {
+			break
 		}
+		name := strings.Clone(text[match[2]:match[3]])
+		skills = append(skills, SkillInvocation{SkillName: name})
+		labels = append(labels, "[Skill: "+name+"]")
+		text = strings.TrimSpace(text[match[4]:])
 	}
-
-	skillName := m[1]
-	userText := strings.TrimSpace(m[4])
+	if len(skills) == 0 {
+		return []ParsedMessage{newPiUserMessage(line, ordinal, text, sourceUUID, sourceParentUUID)}
+	}
+	userText := strings.Clone(text)
 	if userText == "" {
-		userText = "/skill:" + skillName
+		userText = "/skill:" + skills[len(skills)-1].SkillName
 	}
 	skillUUID := ""
 	if sourceUUID != "" {
 		skillUUID = sourceUUID + ":skill"
 	}
 	prompt := newPiUserMessage(line, ordinal+1, userText, sourceUUID, skillUUID)
-	prompt.DirectSkills = []SkillInvocation{{SkillName: skillName}}
-	skillContent := "[Skill: " + skillName + "]\n" + m[3] + "\n[/Skill]"
+	prompt.DirectSkills = skills
+	skillContent := strings.Join(labels, " ")
 	return []ParsedMessage{
 		{
 			Ordinal:          ordinal,
