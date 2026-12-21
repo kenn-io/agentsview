@@ -7278,6 +7278,8 @@ func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 			path := filepath.Join(root, "session.jsonl")
 			initial := []byte("initial-record\n")
 			require.NoError(t, os.WriteFile(path, initial, 0o600))
+			initialHash, err := ComputeFileHash(path)
+			require.NoError(t, err)
 			initialInfo, err := os.Stat(path)
 			require.NoError(t, err)
 			_, err = database.CreateWorktreeProjectMapping(
@@ -7301,7 +7303,7 @@ func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 						FirstMessage: "initial", MessageCount: 1,
 						File: parser.FileInfo{
 							Path: path, Size: int64(len(initial)),
-							Mtime: initialInfo.ModTime().UnixNano(),
+							Mtime: initialInfo.ModTime().UnixNano(), Hash: initialHash,
 						},
 					},
 					msgs: []parser.ParsedMessage{{

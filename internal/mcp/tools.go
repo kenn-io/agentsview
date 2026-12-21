@@ -693,7 +693,7 @@ type messageBodyCursor struct {
 	NextFrom       *int     `json:"n,omitempty"`
 	Roles          []string `json:"l,omitempty"`
 	TextMode       string   `json:"m,omitempty"` // Absent in stored-mode and legacy v2 cursors.
-	BodyHash       string   `json:"h,omitempty"` // Binds visible text independently of the transcript revision.
+	BodyHash       string   `json:"h,omitempty"` // Binds the cited text; legacy cursors without it bind the revision.
 }
 
 func messageBodyHash(text string) string {
@@ -773,9 +773,7 @@ func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int
 		Gap:        gap,
 		Truncated:  cut,
 	}
-	if mode == "visible" {
-		mo.bodyHash = messageBodyHash(text)
-	}
+	mo.bodyHash = messageBodyHash(text)
 	if cut {
 		mo.FullLength = utf8.RuneCountInString(text)
 	}
@@ -1103,10 +1101,18 @@ func (t *toolset) getMessageBodyContinuation(
 	}
 	in.SessionID = cursor.SessionID
 	zero := 0
+	// A cursor that carries the cited text's hash checks that text below, so
+	// messages appended to a running session leave it valid. A legacy cursor
+	// without the hash, or a request that names expected_revision, still
+	// requires the transcript revision the cursor was issued at.
+	expected := cursor.Revision
+	if cursor.BodyHash != "" && in.ExpectedRevision == "" {
+		expected = ""
+	}
 	res, err := t.svc.Messages(ctx, in.SessionID, service.MessageFilter{
 		IncludeDialogue: cursor.TextMode == "visible",
 		Around:          &cursor.Ordinal, Before: &zero, After: &zero,
-		ExpectedRevision: cursor.Revision, EvidenceSource: cursor.EvidenceSource,
+		ExpectedRevision: expected, EvidenceSource: cursor.EvidenceSource,
 	})
 	if err != nil {
 		return nil, getMessagesOut{}, err
@@ -1122,13 +1128,13 @@ func (t *toolset) getMessageBodyContinuation(
 	if !ok {
 		return nil, getMessagesOut{}, fmt.Errorf("%w: cited message is not available", service.ErrSourceChanged)
 	}
-	if cursor.TextMode == "visible" {
-		hash := messageBodyHash(text)
-		if cursor.BodyHash != "" && cursor.BodyHash != hash {
-			return nil, getMessagesOut{}, fmt.Errorf("%w: cited visible body changed", service.ErrSourceChanged)
-		}
-		cursor.BodyHash = hash
+	hash := messageBodyHash(text)
+	if cursor.BodyHash != "" && cursor.BodyHash != hash {
+		return nil, getMessagesOut{}, fmt.Errorf("%w: cited body changed", service.ErrSourceChanged)
 	}
+	cursor.BodyHash = hash
+	// The next cursor matches the revision this response reports.
+	cursor.Revision = cmp.Or(res.TranscriptRevision, cursor.Revision)
 	runes := []rune(text)
 	if cursor.Offset >= len(runes) {
 		return nil, getMessagesOut{}, errors.New("invalid body_cursor offset")

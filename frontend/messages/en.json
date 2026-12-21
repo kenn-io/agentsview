@@ -189,6 +189,7 @@
   "command_palette_recency": "Recency",
   "command_palette_searching": "Searching...",
   "command_palette_local_date_unsupported": "This server filters dates in UTC. Update it to filter by your local days.",
+  "command_palette_show_more": "Show more results",
   "command_palette_no_results": "No results",
   "command_palette_no_results_hint": "Adjust the search or clear filters.",
   "command_palette_copy_session_id": "Copy session ID",

@@ -203,6 +203,39 @@ func TestToolAndSignalAnalyticsBothBackends(t *testing.T) {
 	}
 }
 
+func TestSkillAnalyticsBothBackends(t *testing.T) {
+	t.Parallel()
+	env := newHTTPBackendEnv(t)
+	const timestamp = "2024-06-04T10:00:00Z"
+	msg := dbtest.AsstMsg("skill", 0, "Reviewing")
+	msg.Timestamp = timestamp
+	msg.HasToolUse = true
+	msg.ToolCalls = []db.ToolCall{{SessionID: "skill", ToolName: "Skill", Category: "Skill", SkillName: "review"}}
+	dbtest.SeedSessionWithMessages(t, env.DB, "skill", "app", []db.Message{msg}, func(s *db.Session) { s.StartedAt = new(timestamp) })
+	window := service.AnalyticsRequest{From: "2024-06-04", To: "2024-06-04", IncludeOneShot: true}
+	for name, svc := range map[string]service.SessionService{
+		"direct": service.NewDirectBackend(env.DB, nil),
+		"http":   env.Backend("", false),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range []struct{ granularity, date string }{
+				{"", "2024-06-03"}, {"day", "2024-06-04"}, {"month", "2024-06-01"},
+			} {
+				got, err := svc.SkillAnalytics(t.Context(), service.SkillAnalyticsRequest{
+					AnalyticsRequest: window, Granularity: tc.granularity,
+				})
+				require.NoError(t, err)
+				assert.Equal(t, []db.SkillTrendEntry{{Date: tc.date, BySkill: map[string]int{"review": 1}}}, got.Trend, "granularity %q", tc.granularity)
+			}
+
+			_, err := svc.SkillAnalytics(t.Context(), service.SkillAnalyticsRequest{Granularity: "year"})
+			var inputErr *service.AnalyticsInputError
+			require.ErrorAs(t, err, &inputErr)
+		})
+	}
+}
+
 func TestActivityReportBothBackendsReturnsEverySession(t *testing.T) {
 	t.Parallel()
 	// More sessions than the daemon's default page verifies both backends
