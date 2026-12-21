@@ -211,8 +211,6 @@ func TestRawSyncStatusRejectsUnauthorizedBeforeReader(t *testing.T) {
 			recorder := serveRawSyncStatusRequest(t, srv, tt.authorization)
 
 			assert.Equal(t, http.StatusUnauthorized, recorder.Code, recorder.Body.String())
-			assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
-			assert.JSONEq(t, `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, recorder.Body.String())
 			assert.Equal(t, tt.wantAuthCalls, auth.authenticateCalls)
 			assert.Zero(t, statusReader.readCalls)
 		})
@@ -932,6 +930,8 @@ func TestRawSyncAuthExemptionDoesNotApplyToOtherAPIs(t *testing.T) {
 	)
 
 	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+	assert.Equal(t, "Unauthorized\n", recorder.Body.String())
+	assert.Contains(t, recorder.Header().Get("Content-Type"), "text/plain")
 }
 
 func TestRawSyncBearerRejectsOversizedHeader(t *testing.T) {
@@ -1298,7 +1298,9 @@ func TestRawSyncRejectsOtherTenantBeforeCustody(t *testing.T) {
 func TestRawSyncUnauthorizedMatchesAcrossAuthPaths(t *testing.T) {
 	cfg := config.Config{Host: "127.0.0.1", Port: 8080, RequireAuth: true, AuthToken: "shared-token"}
 	auth := &rawSyncAuthStub{authenticateCredential: func(context.Context, string, string) (rawsync.AuthIdentity, error) {
-		return rawsync.AuthIdentity{}, rawsync.ErrUnauthorized
+		return rawsync.AuthIdentity{TenantID: "tenant", DeviceID: "device"}, nil
+	}, issueToken: func(context.Context, string, string, rawsync.DeviceTokenScope) (rawsync.IssuedDeviceToken, error) {
+		return rawsync.IssuedDeviceToken{}, rawsync.ErrUnauthorized
 	}}
 	enabled := New(cfg, nil, nil, WithRawSyncServices(auth, new(rawSyncCustodyStub)))
 	disabled := New(cfg, nil, nil)
@@ -1309,6 +1311,6 @@ func TestRawSyncUnauthorizedMatchesAcrossAuthPaths(t *testing.T) {
 	for _, response := range []*httptest.ResponseRecorder{missing, sharedMissing, sharedWrong, credential} {
 		assert.Equal(t, http.StatusUnauthorized, response.Code)
 		assert.Equal(t, "application/json", response.Header().Get("Content-Type"))
-		assert.Equal(t, missing.Body.String(), response.Body.String())
+		assert.JSONEq(t, `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, response.Body.String())
 	}
 }

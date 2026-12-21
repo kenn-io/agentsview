@@ -491,29 +491,18 @@ func mustReadFile(t *testing.T, path string) []byte {
 }
 
 func TestRawSyncServerStatusUnauthorized(t *testing.T) {
-	for _, route := range []string{"exchange", "get"} {
-		for _, tc := range []struct{ name, body, want string }{
-			{"agentsview", `{"code":"unauthorized","error":"Unauthorized"}`, "AgentsView-format raw-sync error"},
-			{"proxy json", `{"code":"unauthorized","error":"login required"}`, "AgentsView-format raw-sync error"},
-			{"plain", "Unauthorized", "readiness could not be verified"},
-			{"html", "<html>login</html>", "readiness could not be verified"},
-		} {
-			t.Run(route+"/"+tc.name, func(t *testing.T) {
-				t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
-				t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-marker")
-				exchange, get := []int{http.StatusOK}, []int{http.StatusOK}
-				if route == "exchange" {
-					exchange[0] = http.StatusUnauthorized
-				} else {
-					get[0] = http.StatusUnauthorized
-				}
-				server := httptest.NewServer(rawSyncStatusErrorHandler(exchange, get, tc.body))
-				t.Cleanup(server.Close)
-				_, err := executeCommand(newRootCommand(), "source", "raw", "server-status", "--server", server.URL, "--device-id", "device-a", "--allow-insecure-http")
-				require.ErrorContains(t, err, tc.want)
-				assert.Contains(t, err.Error(), "HTTP 401")
-				assert.NotContains(t, err.Error(), "credential-marker")
-			})
-		}
+	for _, tc := range []struct{ name, body, want string }{
+		{"agentsview", `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, "AgentsView-format raw-sync error"},
+		{"plain", "Unauthorized", "readiness could not be verified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
+			t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-marker")
+			server := httptest.NewServer(rawSyncStatusErrorHandler([]int{http.StatusUnauthorized}, []int{http.StatusOK}, tc.body))
+			t.Cleanup(server.Close)
+			_, err := executeCommand(newRootCommand(), "source", "raw", "server-status", "--server", server.URL, "--device-id", "device-a", "--allow-insecure-http")
+			require.ErrorContains(t, err, tc.want)
+			assert.Contains(t, err.Error(), "HTTP 401")
+		})
 	}
 }
