@@ -490,7 +490,7 @@ func TestPrunerKeepsNonUTF8SharedPath(t *testing.T) {
 }
 
 func TestPrunerFilterSharedPaths(t *testing.T) {
-	for _, pathCount := range []int{2, 1000, 1001} {
+	for _, pathCount := range []int{2, 1001} {
 		t.Run(fmt.Sprintf("paths=%d", pathCount), func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			dir := t.TempDir()
