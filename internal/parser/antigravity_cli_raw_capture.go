@@ -24,6 +24,10 @@ func (p *antigravityCLIProvider) antigravityRawSource(source SourceRef) SourceRe
 }
 
 func (p *antigravityCLIProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yield func(SourceRef) error) (bool, error) {
+	return p.discoverRawCaptureSourcesEach(ctx, yield, RawCaptureMaxEntries)
+}
+
+func (p *antigravityCLIProvider) discoverRawCaptureSourcesEach(ctx context.Context, yield func(SourceRef) error, maxEntries int) (bool, error) {
 	var omissions error
 	err := p.sources.DiscoverEach(withRawCaptureStreamingTraversal(ctx), func(source SourceRef) error {
 		src, ok := source.Opaque.(antigravityCLISource)
@@ -40,7 +44,7 @@ func (p *antigravityCLIProvider) DiscoverRawCaptureSourcesEach(ctx context.Conte
 					dbSrc.Path = dbPath
 					dbSource.Opaque = dbSrc
 					dbSource = p.antigravityRawSource(dbSource)
-					if plan, err := p.PlanRawCapture(ctx, dbSource); err == nil {
+					if plan, err := p.planRawCapture(ctx, dbSource, maxEntries); err == nil {
 						for _, entry := range plan.Entries {
 							if entry.LocalPath == dbPath {
 								return nil
@@ -53,7 +57,7 @@ func (p *antigravityCLIProvider) DiscoverRawCaptureSourcesEach(ctx context.Conte
 			}
 		}
 		source = p.antigravityRawSource(source)
-		if _, err := p.PlanRawCapture(ctx, source); err != nil {
+		if _, err := p.planRawCapture(ctx, source, maxEntries); err != nil {
 			if _, ok := errors.AsType[rawCaptureOmittedSourceError](err); !ok {
 				return err
 			}
@@ -70,6 +74,10 @@ func (p *antigravityCLIProvider) DiscoverRawCaptureSourcesEach(ctx context.Conte
 }
 
 func (p *antigravityCLIProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawCapturePlan, error) {
+	return p.planRawCapture(ctx, source, RawCaptureMaxEntries)
+}
+
+func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source SourceRef, maxEntries int) (RawCapturePlan, error) {
 	if err := ctx.Err(); err != nil {
 		return RawCapturePlan{}, err
 	}
@@ -119,8 +127,8 @@ func (p *antigravityCLIProvider) PlanRawCapture(ctx context.Context, source Sour
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		if len(plan.Entries) == RawCaptureMaxEntries {
-			return RawCapturePlan{}, rawCaptureOmittedSourceError{fmt.Sprintf("conversation exceeds %d manifest entries", RawCaptureMaxEntries)}
+		if len(plan.Entries) == maxEntries {
+			return RawCapturePlan{}, rawCaptureOmittedSourceError{fmt.Sprintf("conversation exceeds %d manifest entries", maxEntries)}
 		}
 		relative, err := filepath.Rel(src.Root, local)
 		if err != nil {
@@ -189,8 +197,12 @@ var (
 // antigravityRawEntryPath returns the capture-relative path of the plan entry
 // for the source, which stays correct when the capture root is a symlink.
 func antigravityRawEntryPath(plan RawCapturePlan) (string, error) {
+	source, err := filepath.EvalSymlinks(plan.SourceKey)
+	if err != nil {
+		return "", err
+	}
 	for _, entry := range plan.Entries {
-		if entry.LocalPath == plan.SourceKey {
+		if entry.LocalPath == plan.SourceKey || entry.LocalPath == source {
 			return filepath.FromSlash(entry.Path), nil
 		}
 	}
@@ -227,14 +239,14 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 	if !rawCapturePathWithin(dir, target) {
 		return nil, invalidRawCapturePlan("preview escapes derived root")
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return nil, err
 	}
 	data, err := json.Marshal(antigravityCLIPreview{Version: antigravityCLIPreviewVersion, Strings: strs})
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(target, data, 0600); err != nil {
+	if err := os.WriteFile(target, data, 0o600); err != nil {
 		return nil, err
 	}
 	if err := os.Chtimes(target, before.ModTime(), before.ModTime()); err != nil {

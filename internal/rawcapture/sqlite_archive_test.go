@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -224,7 +225,7 @@ func TestCapturerSQLiteArchiveBacksUpEverySnapshotPath(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, base.Entries, 3)
 	for i, want := range map[string]string{"state.db": "from WAL", "summaries.db": "second WAL"} {
-		var entry int = -1
+		entry := -1
 		for j, planned := range provider.plan.Entries {
 			if planned.Path == i {
 				entry = j
@@ -259,17 +260,29 @@ func TestCapturerSQLiteArchiveRejectsSecondDatabaseReplacement(t *testing.T) {
 			capturer.sqliteBackup = func(ctx context.Context, conn *sql.Conn, destination string, maxBytes int64) error {
 				calls++
 				if calls == 1 {
+					var err error
 					if rename {
-						require.NoError(t, os.Rename(second, second+".moved"))
+						err = os.Rename(second, second+".moved")
 					} else {
-						require.NoError(t, os.Remove(second))
+						err = os.Remove(second)
+					}
+					if runtime.GOOS == "windows" {
+						require.Error(t, err)
+					} else {
+						require.NoError(t, err)
+					}
+					if !rename && err == nil {
 						require.NoError(t, os.WriteFile(second, []byte("replacement"), 0o600))
 					}
 				}
 				return backup(ctx, conn, destination, maxBytes)
 			}
 			_, err := capturer.Capture(t.Context(), provider, source)
-			require.ErrorIs(t, err, ErrSourceChanged)
+			if runtime.GOOS == "windows" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, ErrSourceChanged)
+			}
 		})
 	}
 }

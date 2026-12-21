@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,7 +32,7 @@ func (p *derivedTestProvider) DeriveRawCaptureEntries(ctx context.Context, plan 
 		return nil, err
 	}
 	path := filepath.Join(dir, "preview.json")
-	if err := os.WriteFile(path, []byte(`{"strings":["synthetic preview"]}`), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"strings":["synthetic preview"]}`), 0o600); err != nil {
 		return nil, err
 	}
 	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
@@ -68,7 +69,7 @@ func TestCapturerDerivedEntries(t *testing.T) {
 func TestCaptureScopeDerivedRootsPreserveProviderRoots(t *testing.T) {
 	provider, _, _ := sqliteArchiveFixture(t)
 	sidecar := filepath.Join(t.TempDir(), "sidecar")
-	require.NoError(t, os.Mkdir(sidecar, 0700))
+	require.NoError(t, os.Mkdir(sidecar, 0o700))
 	provider.plan.SidecarRoots = []string{sidecar}
 	augmented := provider.plan
 	augmented.SidecarRoots = append(append([]string(nil), augmented.SidecarRoots...), t.TempDir())
@@ -76,15 +77,26 @@ func TestCaptureScopeDerivedRootsPreserveProviderRoots(t *testing.T) {
 	require.NoError(t, err)
 	defer scope.Close()
 	assert.True(t, scope.MatchesRoots(provider.plan))
-	require.NoError(t, os.Rename(sidecar, sidecar+"-old"))
-	require.NoError(t, os.Mkdir(sidecar, 0700))
+	err = os.Rename(sidecar, sidecar+"-old")
+	if runtime.GOOS == "windows" {
+		require.Error(t, err)
+		assert.True(t, scope.MatchesRoots(provider.plan))
+		return
+	}
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(sidecar, 0o700))
 	assert.False(t, scope.MatchesRoots(provider.plan))
 }
 
 func TestCapturerAntigravityCLIKeyedPreview(t *testing.T) {
 	root := t.TempDir()
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(t.TempDir(), "linked-root")
+		require.NoError(t, os.Symlink(root, link))
+		root = link
+	}
 	primary := filepath.Join(root, "implicit", "11111111-2222-3333-4444-555555555551.pb")
-	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
 	key := bytes.Repeat([]byte{0x42}, 32)
 	block, err := aes.NewCipher(key)
 	require.NoError(t, err)
@@ -93,7 +105,7 @@ func TestCapturerAntigravityCLIKeyedPreview(t *testing.T) {
 	text := "Synthetic assistant response long enough to appear in the transcript preview."
 	plain := append([]byte{10, byte(len(text))}, []byte(text)...)
 	nonce := bytes.Repeat([]byte{1}, gcm.NonceSize())
-	require.NoError(t, os.WriteFile(primary, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0600))
+	require.NoError(t, os.WriteFile(primary, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0o600))
 	t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(key))
 	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)

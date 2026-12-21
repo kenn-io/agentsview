@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,8 +26,8 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 	primary := filepath.Join(root, "conversations", id+".db")
 	for _, relative := range []string{"annotations/" + id + ".pbtxt", "brain/" + id + "/notes.md", "brain/" + id + "/notes.md.metadata.json", "cache/last_conversations.json"} {
 		path := filepath.Join(root, relative)
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
-		require.NoError(t, os.WriteFile(path, []byte("{}"), 0600))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
 	}
 	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -78,9 +79,9 @@ func TestAntigravityCLIRawCaptureKeepsPBWhenDBIsDirectory(t *testing.T) {
 	root := t.TempDir()
 	const id = "11111111-2222-3333-4444-555555555551"
 	conversations := filepath.Join(root, "conversations")
-	require.NoError(t, os.MkdirAll(filepath.Join(conversations, id+".db"), 0700))
+	require.NoError(t, os.MkdirAll(filepath.Join(conversations, id+".db"), 0o700))
 	pb := filepath.Join(conversations, id+".pb")
-	require.NoError(t, os.WriteFile(pb, []byte("synthetic"), 0600))
+	require.NoError(t, os.WriteFile(pb, []byte("synthetic"), 0o600))
 	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	var paths []string
@@ -98,7 +99,7 @@ func TestAntigravityCLIRawCaptureOmitsEscapingSource(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555551"
 	writeAntigravityCLIProviderFixture(t, root, id)
 	outside := filepath.Join(t.TempDir(), "external.pb")
-	require.NoError(t, os.WriteFile(outside, []byte("synthetic"), 0600))
+	require.NoError(t, os.WriteFile(outside, []byte("synthetic"), 0o600))
 	require.NoError(t, os.Symlink(outside, filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555552.pb")))
 	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -129,14 +130,15 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 	root := t.TempDir()
 	const id = "11111111-2222-3333-4444-555555555551"
 	writeAntigravityCLIProviderFixture(t, root, id)
-	for i := 0; i < RawCaptureMaxEntries; i++ {
-		require.NoError(t, os.WriteFile(filepath.Join(root, "brain", id, fmt.Sprintf("note-%d.md", i)), []byte("note"), 0600))
+	const maxEntries = 4
+	for i := range maxEntries {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "brain", id, fmt.Sprintf("note-%d.md", i)), []byte("note"), 0o600))
 	}
 	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	progress := 0
 	ctx := WithRawCaptureDiscoveryProgress(t.Context(), func() error { progress++; return nil })
-	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(ctx, func(SourceRef) error { t.Fatal("oversized conversation yielded"); return nil })
+	complete, err := provider.(*antigravityCLIProvider).discoverRawCaptureSourcesEach(ctx, func(SourceRef) error { require.FailNow(t, "oversized conversation yielded"); return nil }, maxEntries)
 	assert.False(t, complete)
 	require.Error(t, err)
 	assert.True(t, OnlyRawCaptureOmissions(err))
@@ -145,11 +147,11 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 
 func TestAntigravityCLIRawCapturePreviewParity(t *testing.T) {
 	for _, history := range []bool{false, true} {
-		t.Run(fmt.Sprint(history), func(t *testing.T) {
+		t.Run(strconv.FormatBool(history), func(t *testing.T) {
 			root := t.TempDir()
 			const id = "11111111-2222-3333-4444-555555555551"
 			path := filepath.Join(root, "implicit", id+".pb")
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 			text := "Synthetic assistant response long enough to appear in the transcript preview."
 			plain := append([]byte{0x0a, byte(len(text))}, []byte(text)...)
 			key := bytes.Repeat([]byte{0x42}, 32)
@@ -158,9 +160,9 @@ func TestAntigravityCLIRawCapturePreviewParity(t *testing.T) {
 			gcm, err := cipher.NewGCM(block)
 			require.NoError(t, err)
 			nonce := bytes.Repeat([]byte{1}, gcm.NonceSize())
-			require.NoError(t, os.WriteFile(path, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0600))
+			require.NoError(t, os.WriteFile(path, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0o600))
 			if history {
-				require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(`{"display":"synthetic prompt","timestamp":1779000000000,"conversationId":"`+id+`"}`+"\n"), 0600))
+				require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(`{"display":"synthetic prompt","timestamp":1779000000000,"conversationId":"`+id+`"}`+"\n"), 0o600))
 			}
 			t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(key))
 			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
@@ -196,7 +198,7 @@ func TestAntigravityCLIRawCapturePreviewParity(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, empty)
 			previewPath := strings.TrimSuffix(path, ".pb") + ".preview.json"
-			require.NoError(t, os.WriteFile(previewPath, data, 0600))
+			require.NoError(t, os.WriteFile(previewPath, data, 0o600))
 			t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x43}, 32)))
 			hosted, err := provider.Parse(t.Context(), ParseRequest{Source: source})
 			require.NoError(t, err)
@@ -230,7 +232,7 @@ func TestAntigravityCLIRawCapturePreviewSymlinkRoot(t *testing.T) {
 	nonce := bytes.Repeat([]byte{1}, gcm.NonceSize())
 	content := "Synthetic assistant response long enough to appear in the transcript preview."
 	plain := append([]byte{0x0a, byte(len(content))}, []byte(content)...)
-	require.NoError(t, os.WriteFile(path, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0600))
+	require.NoError(t, os.WriteFile(path, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0o600))
 	t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(key))
 	plan := RawCapturePlan{CaptureRoot: root, SourceKey: path, Entries: []RawCaptureEntry{{Path: "conversation.pb", LocalPath: path}}}
 	entries, err := (&antigravityCLIProvider{}).DeriveRawCaptureEntries(t.Context(), plan, t.TempDir())
@@ -242,13 +244,13 @@ func TestAntigravityCLIRawCapturePreviewSymlinkRoot(t *testing.T) {
 func TestAntigravityCLIRawCaptureRejectsUnsupportedPreviewVersion(t *testing.T) {
 	text := "Synthetic assistant response long enough to appear in the transcript preview."
 	for version, wantResults := range map[int]int{1: 1, 2: 0} {
-		t.Run(fmt.Sprint(version), func(t *testing.T) {
+		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "implicit", "11111111-2222-3333-4444-555555555551.pb")
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
-			require.NoError(t, os.WriteFile(path, []byte("not decryptable"), 0600))
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte("not decryptable"), 0o600))
 			preview := fmt.Sprintf(`{"version":%d,"strings":[%q]}`, version, text)
-			require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".pb")+".preview.json", []byte(preview), 0600))
+			require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".pb")+".preview.json", []byte(preview), 0o600))
 			t.Setenv("ANTIGRAVITY_KEY", "")
 			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)

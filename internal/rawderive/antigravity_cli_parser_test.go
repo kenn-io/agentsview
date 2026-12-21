@@ -71,7 +71,7 @@ func TestProviderParserHostedAntigravityCLIKeyedPreview(t *testing.T) {
 	root := t.TempDir()
 	const id = "11111111-2222-3333-4444-555555555551"
 	primary := filepath.Join(root, "implicit", id+".pb")
-	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
 	key := bytes.Repeat([]byte{0x42}, 32)
 	block, err := aes.NewCipher(key)
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestProviderParserHostedAntigravityCLIKeyedPreview(t *testing.T) {
 	text := "Synthetic assistant response long enough to appear in the transcript preview."
 	plain := append([]byte{10, byte(len(text))}, []byte(text)...)
 	nonce := bytes.Repeat([]byte{1}, gcm.NonceSize())
-	require.NoError(t, os.WriteFile(primary, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0600))
+	require.NoError(t, os.WriteFile(primary, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0o600))
 	t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(key))
 	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)

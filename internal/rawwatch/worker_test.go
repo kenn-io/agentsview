@@ -558,7 +558,7 @@ func (p *unroutedAuditProvider) RawCaptureSourcesForChangedPath(context.Context,
 func TestWorkerAuditsUnroutedPath(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "first.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("synthetic transcript\n"), 0600))
+	require.NoError(t, os.WriteFile(path, []byte("synthetic transcript\n"), 0o600))
 	store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })

@@ -51,7 +51,7 @@ func TestSandboxKernelControls(t *testing.T) {
 			childCtx, stopChild := context.WithCancel(ctx)
 			defer stopChild()
 			cmd := exec.CommandContext(childCtx, os.Args[0], "--sandbox-kernel-test", mode, source, jail, outside)
-			cmd.Env = []string{"GOMAXPROCS=2", "GOMEMLIMIT=" + parserGoMemoryLimit}
+			configureParserEnvironment(cmd)
 			require.NoError(t, configureParserNamespace(cmd))
 			var checks map[string]bool
 			err := runParserProcess(ctx, stopChild, cmd, nil, parserOutputLimit, parserErrorLimit, func(src io.Reader) error {
