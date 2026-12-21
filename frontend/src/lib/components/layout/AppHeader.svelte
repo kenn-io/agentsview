@@ -183,8 +183,8 @@
   function keepFocusClearOfFade(probe: HTMLElement) {
     const menu = probe.closest<HTMLElement>(".kit-menu__content");
     if (!menu) return;
-    // Pointer movement also focuses items; scrolling then would move an item
-    // out from under the pointer before it is clicked.
+    // A pointer also focuses items, on movement or on a press; scrolling then
+    // would move an item out from under it before it is clicked.
     let byKeyboard = false;
     const markKeyboard = () => (byKeyboard = true);
     const markPointer = () => (byKeyboard = false);
@@ -205,10 +205,12 @@
     }
     menu.addEventListener("keydown", markKeyboard, true);
     menu.addEventListener("pointermove", markPointer, true);
+    menu.addEventListener("pointerdown", markPointer, true);
     menu.addEventListener("focusin", clear);
     return () => {
       menu.removeEventListener("keydown", markKeyboard, true);
       menu.removeEventListener("pointermove", markPointer, true);
+      menu.removeEventListener("pointerdown", markPointer, true);
       menu.removeEventListener("focusin", clear);
     };
   }
