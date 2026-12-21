@@ -6157,6 +6157,10 @@ schemas keep their existing ordering behavior.
   input, output (including thinking), cache-read, and model data. There is no
   separate reliable reasoning counter or reported USD cost; Agentsview
   catalog-prices tokens. Decode failures are surfaced explicitly.
+  SQLite generation metadata and trajectory sidecars identify the same generation
+  through its step indices. Persist the maximum step index as its usage dedup key
+  across both sources, since chat-start and planner timestamps can differ. Identify
+  brain artifacts by filename so updated contents replace the saved artifact.
 
 - **Step schema (checked 2026-12-01):** `steps.step_payload` is a
   `gemini_coder.Step` (`third_party/gemini_coder/proto/trajectory.proto`). Its

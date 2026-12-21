@@ -2438,7 +2438,7 @@ func TestAntigravityCLIPBSidecarEmitsUsageEvents(t *testing.T) {
 	assert.Equal(t, 0, evA.CacheReadInputTokens)
 	assert.Equal(t, "2026-06-10T20:40:30Z", evA.OccurredAt,
 		"chatStartMetadata.createdAt formatted RFC3339Nano")
-	assert.Empty(t, evA.DedupKey)
+	assert.Equal(t, "antigravity-generation:2", evA.DedupKey)
 	require.NotNil(t, evA.MessageOrdinal)
 	assert.Equal(t, 1, *evA.MessageOrdinal)
 	assert.Equal(t, sess.ID, evA.SessionID)
@@ -2518,6 +2518,7 @@ func TestAntigravityCLIDBGenMetadataWinsOverSidecarUsage(t *testing.T) {
 	// Exactly one event: gen_metadata wins, sidecar events fill gaps only.
 	require.Len(t, usageEvents, 1)
 	assert.Equal(t, "generation", usageEvents[0].Source)
+	assert.Equal(t, "antigravity-generation:1", usageEvents[0].DedupKey)
 	assert.Equal(t, 2400, usageEvents[0].InputTokens)
 	assert.Equal(t, 180, usageEvents[0].OutputTokens)
 
@@ -4635,4 +4636,18 @@ func TestDecodeAntigravityStepStructuredUserInput(t *testing.T) {
 	msg, ok := decodeAntigravityStep(0, 14, payload)
 	require.True(t, ok)
 	assert.Equal(t, "比较这两个游戏 /grill-me", msg.Content)
+}
+
+func TestAntigravityBrainArtifactIdentitySurvivesRefresh(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "task.md")
+	mustWrite(t, path, []byte("original task"))
+	first := collectAntigravityBrainMessages(dir)
+	require.Len(t, first, 1)
+	assert.Equal(t, "brain-artifact:task.md", first[0].SourceUUID)
+	mustWrite(t, path, []byte("updated task"))
+	updated := collectAntigravityBrainMessages(dir)
+	require.Len(t, updated, 1)
+	assert.Equal(t, first[0].SourceUUID, updated[0].SourceUUID)
+	assert.NotEqual(t, first[0].Content, updated[0].Content)
 }

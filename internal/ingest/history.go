@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -141,15 +142,16 @@ func ReconcileProviderHistory(
 		if err := prior.loadMessages(ctx); err != nil {
 			return HistoryResult{}, err
 		}
-		if len(prior.Messages) > 0 && !slices.ContainsFunc(prior.Messages, isAntigravityPreview) {
+		if len(prior.Messages) > 0 {
 			candidate.Parsed.UsageEvents = slices.Clone(candidate.Parsed.UsageEvents)
 			messages := slices.Clone(prior.Messages)
 			// Match each occurrence once. Timestamp and source identity distinguish
 			// repeated replies when the fallback contains only a later turn.
 			ordinals := make(map[int]int)
 			used := make(map[int]bool)
+			replacedPreviews := make(map[int]bool)
 			for _, current := range candidate.Messages {
-				if current.SourceUUID == "" && current.Timestamp == "" {
+				if current.SourceUUID == "" && current.Timestamp == "" && !isAntigravityPreview(current) {
 					oldCount, newCount := 0, 0
 					for _, m := range prior.Messages {
 						if m.Role == current.Role && m.Content == current.Content {
@@ -166,7 +168,34 @@ func ReconcileProviderHistory(
 					}
 				}
 				for i, old := range prior.Messages {
-					if used[i] || old.Role != current.Role || old.Content != current.Content {
+					if used[i] || old.Role != current.Role {
+						continue
+					}
+					if isAntigravityPreview(old) && isAntigravityPreview(current) {
+						originalOrdinal := current.Ordinal
+						if !strings.HasPrefix(old.Content, current.Content) {
+							replacement := current
+							replacement.Ordinal = old.Ordinal
+							if replacement.Timestamp == "" {
+								replacement.Timestamp = old.Timestamp
+							}
+							messages[i] = replacement
+							replacedPreviews[old.Ordinal] = true
+						}
+						ordinals[originalOrdinal] = old.Ordinal
+						used[i] = true
+						break
+					}
+					if strings.HasPrefix(old.SourceUUID, "brain-artifact:") && old.SourceUUID == current.SourceUUID {
+						originalOrdinal := current.Ordinal
+						replacement := current
+						replacement.Ordinal = old.Ordinal
+						messages[i] = replacement
+						ordinals[originalOrdinal] = old.Ordinal
+						used[i] = true
+						break
+					}
+					if old.Content != current.Content {
 						continue
 					}
 					if current.SourceUUID != "" && old.SourceUUID != current.SourceUUID ||
@@ -189,6 +218,27 @@ func ReconcileProviderHistory(
 					messages = append(messages, current)
 				}
 			}
+			compare := func(a, b db.Message) int {
+				at, aerr := time.Parse(time.RFC3339Nano, a.Timestamp)
+				bt, berr := time.Parse(time.RFC3339Nano, b.Timestamp)
+				if aerr == nil && berr == nil {
+					return at.Compare(bt)
+				}
+				return strings.Compare(a.Timestamp, b.Timestamp)
+			}
+			reordered := !slices.IsSortedFunc(messages, compare)
+			slices.SortStableFunc(messages, compare)
+			priorOrdinals := make(map[int]int, len(messages))
+			for i := range messages {
+				original := messages[i].Ordinal
+				if reordered {
+					messages[i].Ordinal = i
+				}
+				priorOrdinals[original] = messages[i].Ordinal
+			}
+			for original, merged := range ordinals {
+				ordinals[original] = priorOrdinals[merged]
+			}
 			for i := range candidate.Parsed.UsageEvents {
 				event := &candidate.Parsed.UsageEvents[i]
 				if event.MessageOrdinal != nil {
@@ -199,8 +249,11 @@ func ReconcileProviderHistory(
 					}
 				}
 			}
+			for ordinal := range replacedPreviews {
+				delete(priorOrdinals, ordinal)
+			}
 			var err error
-			candidate.Parsed.UsageEvents, _, err = reconcileAntigravityUsage(ctx, candidate.Parsed.UsageEvents, prior, nil)
+			candidate.Parsed.UsageEvents, _, err = reconcileAntigravityUsage(ctx, candidate.Parsed.UsageEvents, prior, priorOrdinals)
 			if err != nil {
 				return HistoryResult{}, err
 			}
@@ -233,86 +286,6 @@ func ReconcileProviderHistory(
 			result.Action = HistoryMerge
 			result.PriorContributed = true
 			return result, ctx.Err()
-		}
-		for _, message := range prior.Messages {
-			if !isAntigravityPreview(message) {
-				continue
-			}
-			current := slices.IndexFunc(candidate.Messages, isAntigravityPreview)
-			if current >= 0 {
-				if !strings.HasPrefix(message.Content, candidate.Messages[current].Content) || len(message.Content) <= len(candidate.Messages[current].Content) {
-					break
-				}
-				candidate.Messages = slices.Clone(candidate.Messages)
-				message.Ordinal = candidate.Messages[current].Ordinal
-				candidate.Messages[current] = message
-				if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, candidate.Messages, candidate.Parsed.Session.CountsAuthoritative); err != nil {
-					return HistoryResult{}, err
-				}
-				result.Candidate = candidate
-				result.Action = HistoryMerge
-				result.PriorContributed = true
-				break
-			}
-			candidate.Messages = append(candidate.Messages, message)
-			slices.SortStableFunc(candidate.Messages, func(a, b db.Message) int { return strings.Compare(a.Timestamp, b.Timestamp) })
-			ordinals := make(map[int]int, len(candidate.Messages)-1)
-			for i := range candidate.Messages {
-				if !isAntigravityPreview(candidate.Messages[i]) {
-					ordinals[candidate.Messages[i].Ordinal] = i
-				}
-				candidate.Messages[i].Ordinal = i
-			}
-			candidate.Parsed.UsageEvents = slices.Clone(candidate.Parsed.UsageEvents)
-			for i := range candidate.Parsed.UsageEvents {
-				if ordinal := candidate.Parsed.UsageEvents[i].MessageOrdinal; ordinal != nil {
-					if mapped, ok := ordinals[*ordinal]; ok {
-						candidate.Parsed.UsageEvents[i].MessageOrdinal = &mapped
-					}
-				}
-			}
-			if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, candidate.Messages, candidate.Parsed.Session.CountsAuthoritative); err != nil {
-				return HistoryResult{}, err
-			}
-			result.Candidate = candidate
-			result.Action = HistoryMerge
-			result.PriorContributed = true
-			break
-		}
-		if slices.ContainsFunc(prior.Messages, isAntigravityPreview) {
-			candidate = result.Candidate
-			ordinals := make(map[int]int)
-			for _, old := range prior.Messages {
-				match := -1
-				for i, current := range candidate.Messages {
-					if old.Role == current.Role && old.Content == current.Content && (old.Timestamp == "" || old.Timestamp == current.Timestamp) {
-						if match >= 0 {
-							match = -1
-							break
-						}
-						match = i
-					}
-				}
-				if match >= 0 {
-					ordinals[old.Ordinal] = candidate.Messages[match].Ordinal
-				}
-			}
-			var added bool
-			var err error
-			candidate.Parsed.UsageEvents, added, err = reconcileAntigravityUsage(ctx, slices.Clone(candidate.Parsed.UsageEvents), prior, ordinals)
-			if err != nil {
-				return HistoryResult{}, err
-			}
-			if added {
-				candidate.Session.TotalOutputTokens, candidate.Session.HasTotalOutputTokens,
-					candidate.Session.PeakContextTokens, candidate.Session.HasPeakContextTokens, err = UsageEventTokenTotalsContext(ctx, candidate.Parsed.UsageEvents, false)
-				if err != nil {
-					return HistoryResult{}, err
-				}
-				result.Candidate = candidate
-				result.Action = HistoryMerge
-				result.PriorContributed = true
-			}
 		}
 		return result, ctx.Err()
 	case parser.AgentOpenClaw:

@@ -1344,6 +1344,7 @@ func collectAntigravityBrainMessages(dir string) []ParsedMessage {
 		}
 		out = append(out, ParsedMessage{
 			Role:          RoleAssistant,
+			SourceUUID:    "brain-artifact:" + name,
 			Content:       content,
 			DialogueText:  antigravityDialogueText(content),
 			ContentLength: len(content),
@@ -2485,6 +2486,9 @@ func extractAgyGeneratorUsage(
 			CacheReadInputTokens: cacheRead,
 			OccurredAt:           occurredAt,
 		})
+		if step, ok := maxAntigravityStepIndex(gen.StepIndices); ok {
+			events[len(events)-1].DedupKey = fmt.Sprintf("antigravity-generation:%d", step)
+		}
 		stepCandidates = append(stepCandidates, gen.StepIndices)
 	}
 	return events, stepCandidates

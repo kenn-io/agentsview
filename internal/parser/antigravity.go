@@ -425,6 +425,7 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 	restoreAntigravityClearedToolCalls(steps)
 
 	for _, generation := range generations {
+		usageStart := len(result.usageEvents)
 		position, found := generationPlannerStep(
 			generation, steps, stepPositions,
 		)
@@ -446,6 +447,9 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 			genMsg := result.appendGenMetadataUsage(
 				stepIdx, generation.data, ParsedMessage{}, false, executorModel,
 			)
+			if known && len(result.usageEvents) > usageStart {
+				result.usageEvents[len(result.usageEvents)-1].DedupKey = fmt.Sprintf("antigravity-generation:%d", maxStepIdx)
+			}
 			if stepIdx >= 0 {
 				result.metadataSteps = append(result.metadataSteps,
 					antigravityLoadedStep{idx: stepIdx, msg: genMsg})
@@ -456,6 +460,9 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 		step.msg = result.appendGenMetadataUsage(
 			step.idx, generation.data, step.msg, step.decoded, executorModel,
 		)
+		if known && len(result.usageEvents) > usageStart {
+			result.usageEvents[len(result.usageEvents)-1].DedupKey = fmt.Sprintf("antigravity-generation:%d", maxStepIdx)
+		}
 	}
 	result.steps = steps
 	result.messages = decodedAntigravityMessages(steps)
