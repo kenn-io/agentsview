@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/rawsync"
 )
 
 func sampleRawParitySnapshot() rawParitySnapshot {
@@ -749,7 +750,7 @@ func TestRawSessionIdentityIsSourceLocal(t *testing.T) {
 	assert.True(t, rawSessionIdentityIsSourceLocal(string(parser.AgentPiebald)))
 	assert.True(t, rawSessionIdentityIsSourceLocal(string(parser.AgentHermes)))
 	assert.False(t, rawSessionIdentityIsSourceLocal(string(parser.AgentClaude)))
-	assert.Contains(t, hostedLinkFromSQL, "owner_source.provider NOT IN ('piebald','hermes')")
+	assert.Contains(t, hostedLinkFromSQL, "owner_source.provider NOT IN ('piebald','hermes','antigravity-cli')")
 }
 
 func TestMatchRawParityCandidates(t *testing.T) {
@@ -999,4 +1000,15 @@ func TestRawParityReportPassesRejectsVacuousAndOneSided(t *testing.T) {
 			assert.False(t, r.Passes())
 		})
 	}
+}
+
+func TestRawProjectionIdentitySeparatesAntigravityCLIInstances(t *testing.T) {
+	session := db.Session{ID: "antigravity-cli:conv-1", Agent: string(parser.AgentAntigravityCLI), SourceSessionID: "conv-1"}
+	first := rawsync.CanonicalManifest{Manifest: rawsync.Manifest{Provider: parser.AgentAntigravityCLI, ConfiguredRootID: "root-a", SourceKey: "/t3/aaaa/antigravity-acp/conversations/conv-1.pb"}}
+	second := first
+	second.Manifest.SourceKey = "/t3/bbbb/antigravity-acp/conversations/conv-1.pb"
+	firstGroup, _ := rawGroupID(first, session)
+	secondGroup, _ := rawGroupID(second, session)
+	assert.NotEqual(t, firstGroup, secondGroup)
+	assert.NotEqual(t, rawBaseAlias(first, session), rawBaseAlias(second, session))
 }

@@ -238,3 +238,26 @@ func TestAntigravityCLIRawCapturePreviewSymlinkRoot(t *testing.T) {
 	require.Len(t, entries, 1)
 	assert.Equal(t, "conversation.preview.json", entries[0].Path)
 }
+
+func TestAntigravityCLIRawCaptureRejectsUnsupportedPreviewVersion(t *testing.T) {
+	text := "Synthetic assistant response long enough to appear in the transcript preview."
+	for version, wantResults := range map[int]int{1: 1, 2: 0} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "implicit", "11111111-2222-3333-4444-555555555551.pb")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+			require.NoError(t, os.WriteFile(path, []byte("not decryptable"), 0600))
+			preview := fmt.Sprintf(`{"version":%d,"strings":[%q]}`, version, text)
+			require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".pb")+".preview.json", []byte(preview), 0600))
+			t.Setenv("ANTIGRAVITY_KEY", "")
+			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := DiscoverRawCaptureSources(t.Context(), provider)
+			require.NoError(t, err)
+			require.Len(t, sources.Sources, 1)
+			parsed, err := provider.Parse(t.Context(), ParseRequest{Source: sources.Sources[0]})
+			require.NoError(t, err)
+			assert.Len(t, parsed.Results, wantResults)
+		})
+	}
+}

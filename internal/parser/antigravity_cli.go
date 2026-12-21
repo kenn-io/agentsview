@@ -332,13 +332,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	if ext == ".pb" && !hasTrajectory {
 		strs, _ := antigravityCLIPreviewStrings(path)
 		if len(strs) == 0 {
-			data, err := os.ReadFile(strings.TrimSuffix(path, ".pb") + ".preview.json")
-			if err == nil {
-				var preview antigravityCLIPreview
-				if json.Unmarshal(data, &preview) == nil {
-					strs = preview.Strings
-				}
-			}
+			strs = readAntigravityCLIPreviewFile(path)
 		}
 		if len(strs) > 0 {
 			messages = append(messages, antigravityCLIPreviewMessage(strs, path))
@@ -1379,8 +1373,26 @@ func antigravityCLIPreviewStrings(path string) ([]string, bool) {
 	return strs, true
 }
 
+// antigravityCLIPreviewVersion is the preview.json format this build writes and reads.
+const antigravityCLIPreviewVersion = 1
+
 type antigravityCLIPreview struct {
+	Version int      `json:"version"`
 	Strings []string `json:"strings"`
+}
+
+// readAntigravityCLIPreviewFile returns the captured preview strings, or nil
+// when the file is missing or written in a format this build doesn't read.
+func readAntigravityCLIPreviewFile(path string) []string {
+	data, err := os.ReadFile(strings.TrimSuffix(path, ".pb") + ".preview.json")
+	if err != nil {
+		return nil
+	}
+	var preview antigravityCLIPreview
+	if json.Unmarshal(data, &preview) != nil || preview.Version != antigravityCLIPreviewVersion {
+		return nil
+	}
+	return preview.Strings
 }
 
 func antigravityCLIPreviewMessage(strs []string, path string) ParsedMessage {

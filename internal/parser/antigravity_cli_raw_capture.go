@@ -230,7 +230,7 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(antigravityCLIPreview{Strings: strs})
+	data, err := json.Marshal(antigravityCLIPreview{Version: antigravityCLIPreviewVersion, Strings: strs})
 	if err != nil {
 		return nil, err
 	}
