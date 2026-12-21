@@ -200,3 +200,22 @@ func TestContentOpenCodeStorageStateFileChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestContentOpenCodeStorageStateWithProjectMetadata(t *testing.T) {
+	root := t.TempDir()
+	path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_state", "state-app", "State Session")
+	writeOpenCodeStorageFile(t, path, map[string]any{"id": "ses_state"})
+	project := filepath.Join(root, "storage", "project", "global.json")
+	writeOpenCodeStorageFile(t, project, map[string]any{"worktree": "/home/user/code/state-app"})
+
+	snapshot, err := loadOpenCodeStorageSnapshot(t.Context(), path, false, true)
+	require.NoError(t, err)
+	polled, ok := ContentOpenCodeStorageSessionState(path)
+	require.True(t, ok)
+	require.Equal(t, snapshot.contentDigest, polled)
+
+	writeOpenCodeStorageFile(t, project, map[string]any{"worktree": "/home/user/code/changed"})
+	changed, ok := ContentOpenCodeStorageSessionState(path)
+	require.True(t, ok)
+	require.NotEqual(t, polled, changed)
+}

@@ -107,9 +107,6 @@ func ContentOpenCodeStorageSessionState(path string) (string, bool) {
 	if json.Unmarshal(raw, &session) != nil || session.ID == "" {
 		return "", false
 	}
-	if _, err = resolveOpenCodeStorageWorktreeRecorded(path, session.Directory, rec); err != nil {
-		return "", false
-	}
 	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))
 	err = walkOpenCodeStorageFiles(root, session.ID,
 		func(entry os.DirEntry, raw []byte) (string, error) {
@@ -131,6 +128,9 @@ func ContentOpenCodeStorageSessionState(path string) (string, bool) {
 		},
 	)
 	if err != nil {
+		return "", false
+	}
+	if _, err = resolveOpenCodeStorageWorktreeRecorded(path, session.Directory, rec); err != nil {
 		return "", false
 	}
 	return rec.sum(), true
