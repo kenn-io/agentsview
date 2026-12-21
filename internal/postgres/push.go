@@ -1626,11 +1626,15 @@ func (s *Sync) pushBatchAttempt(
 	}
 
 	// A source token captured after session selection cannot attest to older metadata.
-	for _, sess := range batch {
+	// The writes store a valid token, so an unchanged session isn't rewritten afterward.
+	batch = slices.Clone(batch)
+	for i, sess := range batch {
 		numeric, valid := db.ParseSourceRevision(sourceRevisions[sess.ID], s.archiveID, s.databaseGeneration)
 		if !valid || sess.TranscriptRevision == nil || numeric != *sess.TranscriptRevision {
 			delete(sourceRevisions, sess.ID)
+			continue
 		}
+		batch[i].TranscriptRevision = new(sourceRevisions[sess.ID])
 	}
 
 	// A dedicated connection lets batched preloads and writes reach the pgx
@@ -1773,7 +1777,8 @@ func (s *Sync) pushBatchAttempt(
 		if err != nil {
 			return failSession("reading local image text", sess.ID, fmt.Errorf("%w: %w", errLocalPushRead, err))
 		}
-		mirrored := mirroredSession(sess, len(imageRows) > 0, sourceRevisions[sess.ID])
+		mirrored := sess
+		mirrored.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(imageRows) > 0)
 		if err := writePGSession(ctx, tx, mirrored, markerID, legacyMarkerMachines, pgSessionWriteOptions{
 			ExternalParent: externalParents[sess.ID], ReceivedByPush: receivedByPush[sess.ID],
 			Machine: s.machine, ArchiveID: s.archiveID, DatabaseGeneration: s.databaseGeneration, UsageOnly: s.local.ArchiveContent().UsageOnly(),
@@ -1869,18 +1874,24 @@ func (s *Sync) pushBatchAttempt(
 		n++
 	}
 
+	// A session that changed locally keeps its numeric revision instead of the captured token.
+	staleIDs, staleRevisions := []string{}, []string{}
 	for _, sess := range (*pushed)[pushedStart:] {
+		want, tokenWritten := sourceRevisions[sess.ID]
 		revision, found, err := s.local.SessionSourceRevision(ctx, sess.ID)
 		if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
 			return batchResult{}, err
 		}
-		if !found || revision != sourceRevisions[sess.ID] {
-			revision = db.TranscriptRevisionValue(sess.TranscriptRevision)
+		if tokenWritten && (!found || revision != want) {
+			numeric, _ := db.ParseSourceRevision(want, s.archiveID, s.databaseGeneration)
+			staleIDs, staleRevisions = append(staleIDs, sess.ID), append(staleRevisions, numeric)
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE sessions SET transcript_revision=$2
- WHERE id=$1 AND source_archive_id=$3 AND source_database_generation=$4`,
-			sess.ID, revision, s.archiveID, s.databaseGeneration)
-		if err != nil {
+	}
+	if len(staleIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET transcript_revision=v.revision
+ FROM unnest($1::text[], $2::text[]) AS v(id, revision)
+ WHERE sessions.id=v.id AND source_archive_id=$3 AND source_database_generation=$4`,
+			staleIDs, staleRevisions, s.archiveID, s.databaseGeneration); err != nil {
 			return batchResult{}, err
 		}
 	}
@@ -3545,16 +3556,6 @@ func writePGSession(ctx context.Context, tx *sql.Tx, sess db.Session, markerID s
 		}
 	}
 	return nil
-}
-
-// mirroredSession writes the source revision token, which the batch stores
-// after its writes, so an unchanged session isn't rewritten on every push.
-func mirroredSession(sess db.Session, hasImageText bool, revision string) db.Session {
-	sess.DataVersion = db.MirrorDataVersion(sess.DataVersion, hasImageText)
-	if revision != "" {
-		sess.TranscriptRevision = &revision
-	}
-	return sess
 }
 
 // pushMessages replaces a session's changed transcript suffix in PG, or the
