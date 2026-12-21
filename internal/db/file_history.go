@@ -39,7 +39,7 @@ func IsWindowsAbsolutePath(s string) bool {
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
 func ResolveRecordedPath(recorded, cwd string) string {
-	win := IsWindowsAbsolutePath(recorded) || (!strings.HasPrefix(recorded, "/") && IsWindowsAbsolutePath(cwd))
+	win := (IsWindowsAbsolutePath(recorded) && !(strings.HasPrefix(recorded, "//") && strings.HasPrefix(cwd, "/"))) || (!strings.HasPrefix(recorded, "/") && IsWindowsAbsolutePath(cwd))
 	if win {
 		recorded = strings.ReplaceAll(recorded, `\`, "/")
 		cwd = strings.ReplaceAll(cwd, `\`, "/")
