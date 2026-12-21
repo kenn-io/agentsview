@@ -11,6 +11,10 @@ The latest release is
 
 **Bug fixes**
 
+- AgentsView Desktop remembers your remote server or your choice to disconnect
+  when the local server restarts on another port. It also keeps your theme,
+  sidebar width and grouping, message layout, reading width, and read progress.
+  If the port changed during an upgrade, you may need to connect once more.
 - Semantic search no longer polls a loopback embeddings server that is not
   Ollama, such as LM Studio or llama-swap, for Ollama's model status every four
   minutes. The first reply that is not Ollama's stops the checks until the

@@ -1,3 +1,5 @@
+import { desktopPreference, rememberPreference } from "../api/desktopPreferences.js";
+
 export interface ReadProgressMarker {
   token: string;
   ordinal: number | null;
@@ -70,7 +72,7 @@ function pruneMarkers(
 
 function readStoredMarkers(maxEntries: number): Record<string, ReadProgressMarker> {
   try {
-    const raw = storage()?.getItem(STORAGE_KEY);
+    const raw = desktopPreference("readProgress") ?? storage()?.getItem(STORAGE_KEY);
     if (!raw) return {};
     const stored = JSON.parse(raw) as {
       version?: unknown;
@@ -87,7 +89,12 @@ function readStoredMarkers(maxEntries: number): Record<string, ReadProgressMarke
     const sessions = Object.fromEntries(
       Object.entries(stored.sessions).filter(([, value]) => isMarker(value)),
     ) as Record<string, ReadProgressMarker>;
-    return pruneMarkers(sessions, maxEntries);
+    const markers = pruneMarkers(sessions, maxEntries);
+    rememberPreference(
+      "readProgress",
+      JSON.stringify({ version: STORAGE_VERSION, sessions: markers }),
+    );
+    return markers;
   } catch {
     return {};
   }
@@ -171,7 +178,9 @@ export class ReadProgressStore {
         version: STORAGE_VERSION,
         sessions: this.markers,
       };
-      storage()?.setItem(STORAGE_KEY, JSON.stringify(value));
+      const raw = JSON.stringify(value);
+      rememberPreference("readProgress", raw);
+      storage()?.setItem(STORAGE_KEY, raw);
     } catch {
       // Storage is optional, keep the in-memory state usable.
     }

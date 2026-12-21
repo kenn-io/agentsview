@@ -6,6 +6,8 @@ const searchResults = [
 ];
 
 async function openSearch(page: Page, query: string) {
+  // The app registers shortcuts on mount, which can happen after page load.
+  await expect(page.locator(".kit-top-bar")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   const input = page.locator(".palette-input");
   await expect(input).toBeVisible();

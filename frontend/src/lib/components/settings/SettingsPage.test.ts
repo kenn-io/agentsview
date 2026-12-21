@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { screen } from "@testing-library/svelte";
 import { dismissFlash } from "@kenn-io/kit-ui";
 // @ts-ignore
 import SettingsPage from "./SettingsPage.svelte";
@@ -8,18 +9,10 @@ import { SettingsService } from "../../api/generated/index";
 import { settings } from "../../stores/settings.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { router } from "../../stores/router.svelte.js";
+import { remoteChange } from "../../stores/remoteChange.svelte.js";
+import { stubPendingDesktopSave } from "../../test-support/desktop-save.js";
 import { initI18n, LOCALE_STORAGE_KEY, setLocale } from "../../i18n/index.js";
-
-vi.mock("../../api/runtime.js", async (importOriginal) => {
-  const orig = await importOriginal<typeof import("../../api/runtime.js")>();
-  return {
-    ...orig,
-    getAuthToken: vi.fn(() => ""),
-    isRemoteConnection: vi.fn(() => false),
-    setAuthToken: vi.fn(),
-    setServerUrl: vi.fn(),
-  };
-});
+import { ApiError, getAuthToken, setAuthToken } from "../../api/runtime.js";
 
 vi.mock("../../api/generated/index", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/generated/index")>();
@@ -40,6 +33,7 @@ const settingsService = SettingsService as unknown as {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  remoteChange.pending = false;
   initI18n();
   settings.loading = false;
   settings.loaded = false;
@@ -752,4 +746,44 @@ describe("SettingsPage in Spanish", () => {
 
     unmount(component);
   });
+});
+
+it("shows local settings after disconnect even when the WebView cannot cache the local token", async () => {
+  settingsService.getApiV1Settings.mockResolvedValue({
+    agent_dirs: {},
+    chart_palette: "agentsview",
+    terminal: { mode: "auto" },
+    auth_token: "example-local",
+  });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  try {
+    await settings.load();
+    expect(settings.error).toBeNull();
+    expect(getAuthToken()).toBe("example-local");
+    expect(localStorage.getItem("agentsview-auth-token")).toBeNull();
+  } finally {
+    write.mockRestore();
+    setAuthToken("");
+  }
+});
+
+it("clears the rejected local token before retrying Settings and leaves the next prompt empty", async () => {
+  localStorage.setItem("agentsview-auth-token", "rejected-local");
+  settingsService.getApiV1Settings.mockRejectedValue(new ApiError(401, "unauthorized"));
+  const { invoke, reload } = stubPendingDesktopSave();
+  const component = mount(SettingsPage, { target: document.body });
+  try {
+    const input = () => screen.queryByLabelText<HTMLInputElement>("Paste auth token");
+    await vi.waitFor(() => expect(input()?.value).toBe("rejected-local"));
+    screen.getByRole("button", { name: "Disconnect and reset" }).click();
+    await vi.waitFor(() => expect(input()?.value).toBe(""));
+    expect(settingsService.getApiV1Settings).toHaveBeenCalledTimes(2);
+    expect(getAuthToken()).toBe("");
+    expect(invoke).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  } finally {
+    unmount(component);
+  }
 });
