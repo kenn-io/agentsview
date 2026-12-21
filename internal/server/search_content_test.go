@@ -23,6 +23,8 @@ func TestHandleSearchContentInvalidParams(t *testing.T) {
 		wantStatus int
 	}{
 		{"empty pattern", "", "127.0.0.1:1234", "", http.StatusBadRequest},
+		{"empty literal pattern", "mode=literal", "127.0.0.1:1234", "", http.StatusBadRequest},
+		{"blank substring pattern", "pattern=++&mode=substring", "127.0.0.1:1234", "", http.StatusBadRequest},
 		{"invalid mode", "pattern=x&mode=bad", "127.0.0.1:1234", "", http.StatusBadRequest},
 		{"invalid limit", "pattern=x&limit=abc", "127.0.0.1:1234", "", http.StatusBadRequest},
 		{"invalid cursor", "pattern=x&cursor=abc", "127.0.0.1:1234", "", http.StatusBadRequest},
