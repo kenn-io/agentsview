@@ -105,7 +105,7 @@ func TestLiteralIndentedAssignmentOffsets(t *testing.T) {
 		for _, tc := range []struct{ pattern, span string }{
 			{" ", " "},
 			{"  ", "  "},
-			{" id", " command_id"},
+			{" id", " id"},
 			{"  id=plainvalue", "  command_id=plainvalue"},
 			{"id=plainvalue", "id=plainvalue"},
 			{"plainvalue", "plainvalue"},
@@ -268,5 +268,33 @@ func TestLiteralNestedContainerOrdinaryAssignment(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, pattern, text[start:end])
 		assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
+	}
+}
+
+func TestLiteralAssignmentKeyMustStartWithLetter(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	for _, body := range []string{
+		`{"api_key":{"x":"_id=\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
+		`{"api_key":{"x":"  _abc=\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
+		`{"api_key":{"x":"__=\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			text, start, end, ok := LiteralSpan(1, body, secret)
+			require.True(t, ok)
+			assert.Equal(t, secret, text[start:end])
+			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+		})
+	}
+}
+
+func TestLiteralAssignmentKeepsMatchedDecodedText(t *testing.T) {
+	const body = `{"api_key":{"id":"  id=plainvalue"}}`
+	for _, pattern := range []string{" id", "  id", "id", "i", "id=plainvalue"} {
+		t.Run(pattern, func(t *testing.T) {
+			text, start, end, ok := LiteralSpan(1, body, pattern)
+			require.True(t, ok)
+			assert.Equal(t, pattern, text[start:end])
+			assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), pattern)
+		})
 	}
 }

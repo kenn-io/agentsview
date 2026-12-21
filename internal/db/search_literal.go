@@ -140,8 +140,9 @@ func literalHoldsJSON(value string) bool {
 	return errors.Is(err, io.EOF)
 }
 
-// Keep assignments intact on their own line. A short identifier cannot supply
-// the secret detector's minimum three-character key, so extend its context.
+// Keep assignments intact on their own line. The secret detector reads a key
+// of three or more characters that starts with a letter, so a shorter or
+// underscore-led identifier needs the enclosing field joined to it.
 var literalAssignment = regexp.MustCompile(`^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 
 func literalFieldText(key, value string, start, end int) (string, int, int) {
@@ -149,22 +150,29 @@ func literalFieldText(key, value string, start, end int) (string, int, int) {
 		return value, start, end
 	}
 	if assignment := literalAssignment.FindStringSubmatchIndex(value); assignment != nil {
-		if assignment[5]-assignment[4] >= 3 {
+		identStart, identEnd := assignment[4], assignment[5]
+		if identEnd-identStart >= 3 && value[identStart] != '_' {
 			prefix := key + "\n"
 			return prefix + value, start + len(prefix), end + len(prefix)
 		}
-		// Put the field immediately before the identifier, after indentation.
-		leading := assignment[3]
+		// Join the field to the identifier at the side the match does not
+		// cross, so the matched decoded text stays contiguous. An identifier
+		// that starts with a letter takes the field after it when the match
+		// ends inside it; otherwise the field goes before it.
+		if value[identStart] != '_' && end <= identEnd {
+			suffix := "_" + key
+			return value[:identEnd] + suffix + value[identEnd:], start, end
+		}
 		prefix := key + "_"
 		// Shift each boundary independently. A match spanning the insertion
 		// includes the added context; indentation-only matches stay in place.
-		if start >= leading {
+		if start >= identStart {
 			start += len(prefix)
 		}
-		if end > leading {
+		if end > identStart {
 			end += len(prefix)
 		}
-		return value[:leading] + prefix + value[leading:], start, end
+		return value[:identStart] + prefix + value[identStart:], start, end
 	}
 	prefix := key + ": "
 	return prefix + value, start + len(prefix), end + len(prefix)
