@@ -352,6 +352,31 @@ func TestDiscoveryGuardDoesNotShareAcrossRootSets(t *testing.T) {
 		"a replaced folder must not wait behind a stalled one")
 }
 
+func TestDiscoveryGuardCancelsListingOnCallerDeadline(t *testing.T) {
+	var g discoveryGuard
+	t.Cleanup(g.close)
+	started, stopped := make(chan struct{}), make(chan struct{})
+	req := discoveryRequest{agent: parser.AgentClaude, roots: []string{"/r"}, plan: discoveryPlan{
+		list: func(ctx context.Context, result *discoveryResult) {
+			close(started)
+			<-ctx.Done()
+			close(stopped)
+		},
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	t.Cleanup(cancel)
+	done := make(chan struct{})
+	go func() { g.discoverAll(ctx, []discoveryRequest{req}); close(done) }()
+	<-started
+	<-done
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "discovery did not stop after caller deadline")
+	}
+}
+
 func TestDiscoveryGuardCancelsListingWithSync(t *testing.T) {
 	var g discoveryGuard
 	t.Cleanup(g.close)

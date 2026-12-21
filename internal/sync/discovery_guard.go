@@ -18,6 +18,8 @@ import (
 // agent and moves on. It is a variable so tests can shorten it.
 var providerDiscoveryStallTimeout = 5 * time.Minute
 
+var errDiscoveryStall = errors.New("discovery stall timeout")
+
 // discoveryAttempt is one Discover call that outlived a sync pass, or is
 // running for the current one.
 type discoveryAttempt struct {
@@ -127,7 +129,7 @@ type discoveryPreparation struct {
 }
 
 func (g *discoveryGuard) discoverAll(ctx context.Context, reqs []discoveryRequest) ([]discoveryResult, error) {
-	wait, cancel := context.WithTimeout(ctx, providerDiscoveryStallTimeout)
+	wait, cancel := context.WithTimeoutCause(ctx, providerDiscoveryStallTimeout, errDiscoveryStall)
 	defer cancel()
 	preparations := make(chan discoveryPreparation)
 	type outcome struct {
@@ -268,7 +270,7 @@ func (g *discoveryGuard) discover(
 		finish()
 		return a.discoveryResult, nil
 	case <-ctx.Done():
-		if ctx.Err() == context.Canceled {
+		if !errors.Is(context.Cause(ctx), errDiscoveryStall) {
 			cancelList()
 		}
 		return interrupted(), nil
