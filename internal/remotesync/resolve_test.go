@@ -424,6 +424,31 @@ func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
 	targets := resolveTargetsForTest(t, cfg)
 	assert.Equal(t, []string{standard}, targets.Dirs[parser.AgentAntigravity])
 
+	t.Run("explicit sources", func(t *testing.T) {
+		dataDir := t.TempDir()
+		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+		chat := filepath.Join(chats, "one")
+		require.NoError(t, os.MkdirAll(chat, 0o700))
+		for _, root := range []string{chats, chat} {
+			data := fmt.Appendf(nil, "[[session_sources]]\nagent = \"antigravity\"\ndir = %q\n", root)
+			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), data, 0o600))
+			selected, err := config.LoadMinimal()
+			require.NoError(t, err)
+			got := resolveTargetsForTest(t, selected)
+			assert.ElementsMatch(t, []string{standard, root}, got.Dirs[parser.AgentAntigravity])
+		}
+	})
+
+	t.Run("default alias", func(t *testing.T) {
+		if err := os.Symlink(shared, filepath.Join(home, ".gemini", "antigravity-ide")); err != nil {
+			t.Skipf("cannot create directory symlink: %v", err)
+		}
+		aliased, err := config.LoadMinimal()
+		require.NoError(t, err)
+		got := resolveTargetsForTest(t, aliased)
+		assert.Equal(t, []string{standard}, got.Dirs[parser.AgentAntigravity])
+	})
+
 	t.Setenv("ANTIGRAVITY_DIR", chats)
 	cfg, err = config.LoadMinimal()
 	require.NoError(t, err)

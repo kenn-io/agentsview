@@ -3436,15 +3436,18 @@ func (c *Config) resolveSessionSources() error {
 					"resolve %s session source %q: %w", def.Type, value, err,
 				)
 			}
-			if existing, ok := seen[key]; ok {
-				recordMetadata(def.Type, existing.dir, metadataDir)
-				continue
+			existing, duplicate := seen[key]
+			if duplicate {
+				value = existing.dir
 			}
 			if def.Type == parser.AgentAntigravity && !c.IsUserConfigured(def.Type) &&
 				slices.Contains(c.LocalOrcaDirs, rawDir) {
 				localOrcaDirs = append(localOrcaDirs, value)
 			}
 			recordMetadata(def.Type, value, metadataDir)
+			if duplicate {
+				continue
+			}
 			seen[key] = rootState{
 				dir:     value,
 				machine: c.LocalSessionMachine(),
@@ -3602,6 +3605,10 @@ func (c *Config) resolveSessionSources() error {
 			c.AgentDirs[agent] = append(c.AgentDirs[agent], dir)
 		}
 		recordMetadata(agent, dir, metadataDir)
+		if agent == parser.AgentAntigravity {
+			// An explicit source can also be a default discovered through an alias.
+			localOrcaDirs = slices.DeleteFunc(localOrcaDirs, func(root string) bool { return root == dir })
+		}
 		c.agentDirSource[agent] = dirFile
 		resolved = append(resolved, SessionSource{
 			Agent: agent, Dir: dir, Machine: machine, Identities: identities,

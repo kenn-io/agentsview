@@ -26,7 +26,7 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 	files := make(map[parser.AgentType][]string)
 	providerExtraFiles := make(map[parser.AgentType][]string)
 	codexIndexFiles := make(map[string][]string)
-	forbiddenRoots := slices.Clone(cfg.LocalOrcaDirs)
+	var forbiddenRoots []string
 	for _, factory := range parser.ProviderFactories() {
 		def := factory.Definition()
 		resolvedDirs := cfg.ResolveDirs(def.Type)
@@ -51,6 +51,17 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 			// instead of advertising it for remote sync.
 			if !isLocalRemoteSyncSource(cfg, def.Type, dir) {
 				forbiddenRoots = appendUniqueForbiddenRoot(forbiddenRoots, dir)
+				continue
+			}
+			if def.Type == parser.AgentAntigravity && slices.Contains(cfg.LocalOrcaDirs, dir) {
+				// Skip the automatic target. A blanket subtree exclusion would
+				// also suppress an explicitly selected chat inside it.
+				if !slices.ContainsFunc(cfg.SessionSources, func(src config.SessionSource) bool {
+					return src.Agent == def.Type && isLocalRemoteSyncSource(cfg, src.Agent, src.Dir) &&
+						within(dir, src.Dir)
+				}) {
+					forbiddenRoots = appendUniqueForbiddenRoot(forbiddenRoots, dir)
+				}
 				continue
 			}
 			if def.Type == parser.AgentHermes {
