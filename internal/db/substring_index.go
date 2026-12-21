@@ -585,6 +585,14 @@ func searchWithSubstringCandidates[T any](
 	ctx context.Context, db *DB, f ContentSearchFilter, groups [][]string,
 	search func(*sql.Tx, substringCandidateFilters) (T, error),
 ) (T, error) {
+	return searchWithSubstringProbe(ctx, db, f, groups, nil, search)
+}
+
+func searchWithSubstringProbe[T any](
+	ctx context.Context, db *DB, f ContentSearchFilter, groups [][]string,
+	probe func(*sql.Tx) (T, bool, error),
+	search func(*sql.Tx, substringCandidateFilters) (T, error),
+) (T, error) {
 	attempt := func() (T, error) {
 		snapshot, err := db.BeginMessageSnapshot(ctx)
 		if err != nil {
@@ -592,6 +600,12 @@ func searchWithSubstringCandidates[T any](
 			return zero, err
 		}
 		defer func() { _ = snapshot.Close() }()
+		if probe != nil {
+			out, done, err := probe(snapshot.tx)
+			if err != nil || done {
+				return out, err
+			}
+		}
 		candidates, err := db.substringCandidates(ctx, snapshot.tx, f, groups, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
 		if err != nil {
 			var zero T
