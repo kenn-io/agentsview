@@ -398,6 +398,25 @@ func TestRawSyncBackfillCommandReportsSpoolCapacity(t *testing.T) {
 	assert.False(t, progress.Complete)
 }
 
+func TestRawSyncBackfillCommandUsesAntigravityCLIDirs(t *testing.T) {
+	dataDir := t.TempDir()
+	root := t.TempDir()
+	primary := filepath.Join(root, "implicit", "11111111-2222-3333-4444-555555555551.pb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
+	require.NoError(t, os.WriteFile(primary, nil, 0o600))
+	require.NoError(t, os.Truncate(primary, (1<<30)+1))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(fmt.Sprintf("antigravity_cli_dirs = [%q]\n", root)), 0o600))
+	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "http://127.0.0.1:1")
+	t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "device-a")
+	t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "credential-value")
+
+	output, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "antigravity-a", "--provider", "antigravity-cli", "--format", "json", "--allow-insecure-http")
+	require.Error(t, err)
+	progress := decodeRawSyncBackfillProgress(t, output)
+	assert.Equal(t, int64(1), progress.Failures["capacity"])
+}
+
 func TestRawSyncBackfillCommandReportsUnreadableSelectedRoot(t *testing.T) {
 	dataDir := t.TempDir()
 	root := filepath.Join(t.TempDir(), "claude")
