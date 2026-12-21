@@ -332,7 +332,8 @@ func TestAutomationAuditPGMessageOnlyPush(t *testing.T) {
 	require.True(t, result.ok)
 	var currentRevision string
 	require.NoError(t, ps.DB().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id='message-only'`).Scan(&currentRevision))
-	assert.Equal(t, revision, currentRevision)
+	assert.NotEqual(t, revision, currentRevision, "replaced messages invalidate the earlier source witness")
+	assert.Equal(t, db.TranscriptRevisionValue(sess.TranscriptRevision), currentRevision)
 	progress, err := backfillIsAutomatedPGWithProgress(t.Context(), ps.DB())
 	require.NoError(t, err)
 	assert.Equal(t, 1, progress.RowsPrefetched)
