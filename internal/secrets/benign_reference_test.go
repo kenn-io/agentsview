@@ -34,6 +34,7 @@ func TestRedactKeepsHashesNamedByTheirKey(t *testing.T) {
 			"precondition: the candidate rule reads %q as an assignment", text)
 		assert.Equal(t, text, Redact(text))
 	}
+	assert.Equal(t, `sha256:\n`+sha256, Redact(`sha256:\n`+sha256))
 	for _, text := range []string{
 		"signing_key=" + sha256,
 		"token_sha256=" + sha256,
@@ -61,6 +62,7 @@ func TestRedactStillMasksSecretsShapedLikeRepositoryPaths(t *testing.T) {
 		"api_key=" + value + ".git",
 		"api-key=" + value + ".git",
 		"password:\n  " + value + ".git",
+		`password:\n` + value + ".git",
 		"api_key\n  =\n  " + value + ".git",
 		"alice@example.invalid:" + value,
 		"deploy_key: " + value,

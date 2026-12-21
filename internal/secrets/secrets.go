@@ -224,20 +224,32 @@ func Redact(text string) string {
 // (benignReference): an asset path, a repository, a hash named by its key.
 func maskableSpans(text string) []Match {
 	raw := scanMaskable(text)
-	if shadow, ok := unescapeWhitespace(text); ok {
-		for _, m := range scanMaskable(shadow) {
-			// Mask the original bytes, so a mask that keeps a span's ends
-			// never writes the copy's real newline into escaped text.
-			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
-			raw = append(raw, m)
-		}
-		sortMatches(raw)
+	shadow, escaped := unescapeWhitespace(text)
+	var shadowMatches []Match
+	if escaped {
+		shadowMatches = scanMaskable(shadow)
 	}
 	kept := raw[:0]
 	for _, m := range raw {
-		if !benignReference(text, m) {
+		duplicate := false
+		for _, sm := range shadowMatches {
+			if m.Start == sm.Start && m.End == sm.End {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate && !benignReference(text, m) {
 			kept = append(kept, m)
 		}
+	}
+	for _, m := range shadowMatches {
+		if !benignReference(shadow, m) {
+			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
+			kept = append(kept, m)
+		}
+	}
+	if escaped {
+		sortMatches(kept)
 	}
 	return kept
 }

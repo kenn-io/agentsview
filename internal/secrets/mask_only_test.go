@@ -82,6 +82,9 @@ func TestRedactMasksPrivateKeyWithoutEndLine(t *testing.T) {
 			text: `{"key": "` + strings.ReplaceAll(open+"\n"+fakeSecret(205, 8, testBase64), "\n", `\n`) + `"`,
 			want: `{"key": "[redacted private key block]"`,
 		},
+		"short lowercase prose":   {text: open + "\ncompleted", want: "[redacted private key block]\ncompleted"},
+		"short capitalized prose": {text: open + "\nDone", want: "[redacted private key block]\nDone"},
+		"ellipsis":                {text: open + "\nZ9aBcD7e...", want: "[redacted private key block]..."},
 		"prose after unclosed block is not consumed as short tail": {
 			text: open + "\nthen the body follows on the next lines.",
 			want: "[redacted private key block]\nthen the body follows on the next lines.",
@@ -116,10 +119,12 @@ func TestRedactJSONMasksPrivateKeyWithoutEndLine(t *testing.T) {
 func TestRedactWindowMasksPrivateKeyWithoutEndLine(t *testing.T) {
 	lines := fakeKeyLines(4)
 	full := "see key " + pemLine("BEGIN", "RSA PRIVATE KEY") + "\n" + strings.Join(lines, "\n") + "\n(output truncated)"
-	lo := strings.Index(full, lines[1])
+	lo := strings.Index(full, lines[1]) - 10
 
-	got := RedactWindow(full, lo, lo+20)
-	assert.NotContains(t, got, lines[1][:20], "RedactWindow leaked key material")
+	got := RedactWindow(full, lo, lo+30)
+	assert.NotContains(t, got, lines[0][54:], "RedactWindow leaked key material at the start")
+	assert.NotContains(t, got, lines[1][:19], "RedactWindow leaked key material at the end")
+	assert.Contains(t, got, "[redacted private key block]")
 }
 
 func TestRedactMasksPGPPrivateKeyBlock(t *testing.T) {
@@ -229,4 +234,9 @@ func TestRedactMasksOpaqueBearerToken(t *testing.T) {
 	} {
 		assert.Equal(t, text, Redact(text))
 	}
+}
+
+func TestRedactClosedPrivateKeyOnce(t *testing.T) {
+	block := pemLine("BEGIN", "RSA PRIVATE KEY") + "\n" + strings.Join(fakeKeyLines(2), "\n") + "\n" + pemLine("END", "RSA PRIVATE KEY")
+	assert.Equal(t, "[redacted private key block]", Redact(block))
 }

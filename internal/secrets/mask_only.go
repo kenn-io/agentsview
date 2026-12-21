@@ -72,7 +72,7 @@ var maskOnlyRules = []rule{
 		// prefix or a JWT's shape has a rule of its own; this takes the ones
 		// with no shape to anchor on. The value needs a letter, a digit, and a
 		// random-looking body, which leaves prose and placeholders alone. No
-		// case-sensitive prefilter is used so mixed-case headers still match.
+		// ASCII case-insensitive prefilter keeps mixed-case headers matching.
 		name:       "bearer-token",
 		confidence: ConfidenceCandidate,
 		re:         regexp.MustCompile(`(?i)\bbearer[ \t]+([A-Za-z0-9._~+/\-]{20,}={0,2})`),
@@ -96,7 +96,18 @@ func scanMaskable(text string) []Match {
 }
 
 func scanMaskOnly(text string) []Match {
-	raw := scanRulesRaw(text, maskOnlyRules)
+	var raw []Match
+	for i := range maskOnlyRules {
+		r := &maskOnlyRules[i]
+		if r.name == "basic-auth-url-userinfo" && !strings.Contains(text, "@") {
+			continue
+		}
+		if r.name == "bearer-token" && !containsBearer(text) {
+			continue
+		}
+		raw = appendRuleMatches(raw, text, r)
+	}
+	sortMatches(raw)
 	if len(raw) == 0 {
 		return nil
 	}
@@ -118,6 +129,15 @@ func scanMaskOnly(text string) []Match {
 		kept = append(kept, m)
 	}
 	return kept
+}
+
+func containsBearer(text string) bool {
+	for i := 0; i+6 <= len(text); i++ {
+		if text[i]|32 == 'b' && strings.EqualFold(text[i:i+6], "bearer") {
+			return true
+		}
+	}
+	return false
 }
 
 func isASCIIAlnum(c byte) bool {
@@ -162,6 +182,7 @@ func extendOpenPrivateKeyTail(text string, end int) int {
 	for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
 		i++
 	}
+	start := i
 	base64Len := 0
 	for i < len(text) && base64Len < 15 && isBase64DataByte(text[i]) {
 		i++
@@ -175,7 +196,14 @@ func extendOpenPrivateKeyTail(text string, end int) int {
 		i++
 		eq++
 	}
-	if !isSafeOpenTailEnd(text, i) {
+	marked := eq > 0
+	for j := start; j < start+base64Len; j++ {
+		c := text[j]
+		if (c >= '0' && c <= '9') || c == '+' || c == '/' || (j > start && c >= 'A' && c <= 'Z') {
+			marked = true
+		}
+	}
+	if !marked || !isSafeOpenTailEnd(text, i) {
 		return end
 	}
 	return i
@@ -186,6 +214,9 @@ func isBase64DataByte(c byte) bool {
 }
 
 func isSafeOpenTailEnd(text string, pos int) bool {
+	if strings.HasPrefix(text[pos:], "...") || strings.HasPrefix(text[pos:], "…") {
+		return true
+	}
 	if pos >= len(text) {
 		return true
 	}
