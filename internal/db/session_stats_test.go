@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/testutil"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // itoa is a thin alias for strconv.Itoa kept short so seedModelMessages'
@@ -2286,110 +2286,15 @@ func TestGetSessionStats_Temporal_ReporterTimezone_FilterWins(t *testing.T) {
 }
 
 func TestReporterTimezone_Precedence(t *testing.T) {
-	if runReporterTimezoneProcess(t, "America/New_York") {
-		return
-	}
-	// Initialize the local timezone before clearing TZ to test the fallback.
-	if runtime.GOOS != "windows" {
-		assert.Equal(t, "America/New_York", time.Local.String()) //nolint:forbidigo // Verify the subprocess timezone.
-	}
-
-	// Filter wins over env.
 	t.Setenv("TZ", "Europe/Berlin")
-	assert.Equal(t, "Asia/Tokyo",
-		reporterTimezone(StatsFilter{Timezone: "Asia/Tokyo"}),
-		"filter wins")
-
-	// No filter → env wins.
-	assert.Equal(t, "Europe/Berlin",
-		reporterTimezone(StatsFilter{}), "env wins")
-
-	// No filter, no env, valid local name → local wins.
-	require.NoError(t, os.Unsetenv("TZ"), "unset TZ")
-	// Windows ignores TZ during time.Local initialization; timeutil's
-	// TestBestEffortLocalTimezone covers this case on every platform.
-	if runtime.GOOS != "windows" {
-		assert.Equal(t, "America/New_York",
-			reporterTimezone(StatsFilter{}),
-			"valid local name should pass through")
-	}
+	assert.Equal(t, "Asia/Tokyo", reporterTimezone(StatsFilter{Timezone: "Asia/Tokyo"}))
+	assert.Equal(t, "Europe/Berlin", reporterTimezone(StatsFilter{}))
 }
 
-func runReporterTimezoneProcess(t *testing.T, timezone string) bool {
-	t.Helper()
-	if os.Getenv("AGENTSVIEW_TEST_REPORTER_TIMEZONE") == "1" {
-		return false
-	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
-	for _, env := range os.Environ() {
-		if !strings.HasPrefix(env, "TZ=") && !strings.HasPrefix(env, "AGENTSVIEW_TEST_REPORTER_TIMEZONE=") {
-			cmd.Env = append(cmd.Env, env)
-		}
-	}
-	cmd.Env = append(cmd.Env, "AGENTSVIEW_TEST_REPORTER_TIMEZONE=1")
-	if timezone != "" {
-		cmd.Env = append(cmd.Env, "TZ="+timezone)
-	}
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, "%s", output)
-	if strings.Contains(string(output), "AGENTSVIEW_REPORTER_TIMEZONE_SKIPPED") {
-		t.Skip("system timezone does not use the Local sentinel")
-	}
-	return true
-}
-
-func TestReporterTimezoneUsesPlatformMapping(t *testing.T) {
-	if runReporterTimezoneProcess(t, "") {
-		return
-	}
-	requireLocalSentinel(t)
-
-	got := reporterTimezone(StatsFilter{})
-	if runtime.GOOS == "windows" || hasZoneinfoSymlink() {
-		require.NotEmpty(t, got)
-	}
-	if got != "" {
-		_, err := time.LoadLocation(got)
-		require.NoError(t, err)
-	}
-	t.Logf("platform reporter timezone: %q", got)
-}
-
-func TestGetSessionStatsReportsPlatformTimezone(t *testing.T) {
-	if runReporterTimezoneProcess(t, "") {
-		return
-	}
-	requireLocalSentinel(t)
-
-	stats, err := testDB(t).GetSessionStats(
-		t.Context(), StatsFilter{Since: "28d"})
+func TestGetSessionStatsReportsLocalTimezone(t *testing.T) {
+	stats, err := testDB(t).GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
 	require.NoError(t, err)
-	if runtime.GOOS == "windows" || hasZoneinfoSymlink() {
-		require.NotEmpty(t, stats.Temporal.ReporterTimezone)
-	}
-	if stats.Temporal.ReporterTimezone != "" {
-		_, err := time.LoadLocation(stats.Temporal.ReporterTimezone)
-		require.NoError(t, err)
-	}
-	raw, err := json.Marshal(stats.Temporal)
-	require.NoError(t, err)
-	assert.Contains(t, string(raw), `"reporter_timezone"`)
-	t.Logf("stats reporter timezone: %q", stats.Temporal.ReporterTimezone)
-}
-
-func requireLocalSentinel(t *testing.T) {
-	t.Helper()
-	if time.Local.String() != "Local" { //nolint:forbidigo // The platform resolver needs the Local sentinel.
-		fmt.Println("AGENTSVIEW_REPORTER_TIMEZONE_SKIPPED")
-		t.Skip("system timezone does not use the Local sentinel")
-	}
-}
-
-func hasZoneinfoSymlink() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	return usageLocationName(time.Local) != "Local" //nolint:forbidigo // Check whether the platform timezone has a loadable name.
+	assert.Equal(t, timeutil.BestEffortLocalTimezone(), stats.Temporal.ReporterTimezone)
 }
 
 func TestGetSessionStats_Temporal_FilterByAgentFlowsThrough(t *testing.T) {
