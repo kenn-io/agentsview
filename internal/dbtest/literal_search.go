@@ -114,8 +114,8 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 
 // AssertLiteralSnippets checks decoded code-mode text before redaction.
 func AssertLiteralSnippets(t *testing.T, store db.Store) {
-	assertLiteralSecretSnippets(t, store)
 	t.Helper()
+	assertLiteralSecretSnippets(t, store)
 	for _, tc := range []struct {
 		pattern string
 		count   int
