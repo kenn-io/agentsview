@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,4 +83,42 @@ func TestRedactRepositoryShapedPasswordInJSONAndWindow(t *testing.T) {
 	const text = "password=git@example.invalid:octo-org-20261207/sample-service.git"
 	assert.NotContains(t, RedactJSON(`{"message":"`+text+`"}`), "octo-org-20261207/sample-service")
 	assert.NotContains(t, RedactWindow(text, 0, len(text)), "octo-org-20261207/sample-service")
+}
+
+func TestSecretPropertyRepositoryReferences(t *testing.T) {
+	const repo = "octo-org-20261207/sample-service"
+	for _, tc := range []struct {
+		name, text string
+		json       bool
+	}{
+		{"json", `{"password":"git@example.invalid:octo-org-20261207/sample-service.git"}`, true},
+		{"nested", `{"outer":{"password":"git@example.invalid:octo-org-20261207/sample-service.git"}}`, true},
+		{"embedded", `{"password":"{\"remote\":\"git@example.invalid:octo-org-20261207/sample-service.git\"}"}`, true},
+		{"array", `{"password":["git@example.invalid:octo-org-20261207/sample-service.git"]}`, true},
+		{"object", `{"password":{"nested":"git@example.invalid:octo-org-20261207/sample-service.git"}}`, true},
+		{"unclosed", `{"password":"git@example.invalid:octo-org-20261207/sample-service.git"`, false},
+		{"raw", `{"password": "git@example.invalid:octo-org-20261207/sample-service.git"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Redact(tc.text)
+			if tc.json {
+				got = RedactJSON(tc.text)
+			}
+			assert.NotContains(t, got, repo)
+		})
+	}
+}
+
+func TestJSONKeepsPublicReferences(t *testing.T) {
+	sha := fakeSecret(14, 64, "0123456789abcdef")
+	for _, text := range []string{
+		`{"repository":"octo-org-20261207/sample-service"}`,
+		`{"remote":"git@example.invalid:octo-org-20261207/sample-service.git"}`,
+		`{"command":"git clone git@example.invalid:octo-org-20261207/sample-service.git"}`,
+		`{"sha256":"` + sha + `"}`,
+	} {
+		assert.Equal(t, text, RedactJSON(text))
+	}
+	got := RedactJSON(`{"normal":{"password":"git@example.invalid:octo-org-20261207/sample-service.git","remote":"git@example.invalid:octo-org-20261207/sample-service.git"}}`)
+	assert.Equal(t, 1, strings.Count(got, "octo-org-20261207/sample-service"))
 }

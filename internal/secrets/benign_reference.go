@@ -121,8 +121,8 @@ func isDigestReference(text string, m Match) bool {
 
 // benignReference reports whether m is a candidate the context shows to be a
 // reference to something public rather than a secret.
-func benignReference(text string, m Match) bool {
-	return isAssetReferencePath(text, m) || isRepositoryReference(text, m) || isDigestReference(text, m)
+func benignReference(text string, m Match, secretKey bool) bool {
+	return isAssetReferencePath(text, m) || (!secretKey && isRepositoryReference(text, m)) || isDigestReference(text, m)
 }
 
 // assignmentKey returns the key of the assignment whose value starts at
@@ -141,6 +141,9 @@ func assignmentKey(text string, valueStart int) string {
 	}
 	i--
 	for i > 0 && isAssignmentSpaceByte(text[i-1]) {
+		i--
+	}
+	if i > 0 && (text[i-1] == '"' || text[i-1] == '\'') {
 		i--
 	}
 	end := i

@@ -202,7 +202,11 @@ func containedInLongerCandidate(m Match, raw []Match) bool {
 // token) are merged so no full secret survives; a merged interval is
 // masked generically, a lone span uses its rule's mask.
 func Redact(text string) string {
-	return redactSpans(text, maskableSpans(text))
+	return redactWithContext(text, false)
+}
+
+func redactWithContext(text string, secretKey bool) string {
+	return redactSpans(text, maskableSpans(text, secretKey))
 }
 
 // maskableSpans returns scanRaw(text) without spans that are only the hash
@@ -222,7 +226,7 @@ func Redact(text string) string {
 // Both scans also run maskOnlyRules, the shapes Redact masks and Scan does not
 // report, and a candidate the context shows to be a public reference is dropped
 // (benignReference): an asset path, a repository, a hash named by its key.
-func maskableSpans(text string) []Match {
+func maskableSpans(text string, secretKey bool) []Match {
 	raw := scanMaskable(text)
 	shadow, escaped := unescapeWhitespace(text)
 	var shadowMatches []Match
@@ -238,12 +242,12 @@ func maskableSpans(text string) []Match {
 				break
 			}
 		}
-		if !duplicate && !benignReference(text, m) {
+		if !duplicate && !benignReference(text, m, secretKey) {
 			kept = append(kept, m)
 		}
 	}
 	for _, m := range shadowMatches {
-		if !benignReference(shadow, m) {
+		if !benignReference(shadow, m, secretKey) {
 			m.Redacted = ruleMask(m.Rule, text[m.Start:m.End])
 			kept = append(kept, m)
 		}
@@ -374,7 +378,7 @@ func RedactWindow(full string, lo, hi int) string {
 	if lo >= hi {
 		return ""
 	}
-	raw := maskableSpans(full)
+	raw := maskableSpans(full, false)
 	lo, hi = expandToCoverSecrets(raw, lo, hi)
 	// expandToCoverSecrets guarantees every span overlapping the window is now
 	// fully inside it; translate those spans to slice-relative offsets and mask

@@ -27,7 +27,12 @@ var jsonScanOptions = []jsontext.Options{
 // the rest is masked with Redact. Text that is not JSON at all is masked with
 // Redact.
 func RedactJSON(text string) string {
+	return redactJSON(text, false)
+}
+
+func redactJSON(text string, secretKey bool) string {
 	dec := jsontext.NewDecoder(strings.NewReader(text), jsonScanOptions...)
+	var inherited, keys []bool
 	var out []byte
 	copied := 0 // bytes of text already written to out
 	for {
@@ -37,13 +42,38 @@ func RedactJSON(text string) string {
 			break
 		}
 		if err != nil {
-			return string(out) + Redact(text[copied:])
+			return string(out) + redactWithContext(text[copied:], secretKey || anySecret(inherited, keys))
 		}
-		if tok.Kind() != '"' {
+		depth := dec.StackDepth()
+		switch tok.Kind() {
+		case '{', '[':
+			parentSecret := secretKey
+			if depth > 1 {
+				parentSecret = parentSecret || inherited[depth-2] || keys[depth-2]
+			}
+			inherited = append(inherited[:depth-1], parentSecret)
+			keys = append(keys[:depth-1], false)
+			continue
+		case '}', ']':
+			inherited = inherited[:depth]
+			keys = keys[:depth]
+			continue
+		case '"':
+		default:
 			continue
 		}
 		value := tok.String()
-		masked := RedactJSONString(value)
+		context := secretKey
+		if depth > 0 {
+			kind, length := dec.StackIndex(depth)
+			if kind == '{' && length%2 == 1 {
+				keys[depth-1] = namesSecret(strings.ToLower(value))
+				context = false
+			} else {
+				context = context || inherited[depth-1] || keys[depth-1]
+			}
+		}
+		masked := redactJSONString(value, context)
 		if masked == value {
 			continue
 		}
@@ -53,7 +83,7 @@ func RedactJSON(text string) string {
 		start := prevEnd + int64(strings.IndexByte(text[prevEnd:end], '"'))
 		quoted, err := jsontext.AppendQuote(nil, masked)
 		if err != nil {
-			return string(out) + Redact(text[copied:])
+			return string(out) + redactWithContext(text[copied:], secretKey || anySecret(inherited, keys))
 		}
 		out = append(append(out, text[copied:start]...), quoted...)
 		copied = int(end)
@@ -68,11 +98,15 @@ func RedactJSON(text string) string {
 // holds a JSON object or array is masked as JSON, so escapes left after the
 // first decode cannot hide a key.
 func RedactJSONString(value string) string {
+	return redactJSONString(value, false)
+}
+
+func redactJSONString(value string, secretKey bool) string {
 	trimmed := strings.TrimSpace(value)
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-		return RedactJSON(value)
+		return redactJSON(value, secretKey)
 	}
-	return Redact(value)
+	return redactWithContext(value, secretKey)
 }
 
 // isJSONValue reports whether text is exactly one JSON value.
@@ -112,4 +146,13 @@ func RedactJSONLines(text string) string {
 		}
 	}
 	return b.String()
+}
+
+func anySecret(inherited, keys []bool) bool {
+	for i := range inherited {
+		if inherited[i] || keys[i] {
+			return true
+		}
+	}
+	return false
 }

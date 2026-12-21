@@ -273,7 +273,7 @@ func openPrivateKeyBody(s string) bool {
 func opaqueTokenValue(s string) bool {
 	body := strings.TrimRight(s, "=")
 	var hasDigit, hasUpper, hasLower bool
-	for i := 0; i < len(body); i++ {
+	for i := range len(body) {
 		hasDigit = hasDigit || body[i] >= '0' && body[i] <= '9'
 		hasUpper = hasUpper || body[i] >= 'A' && body[i] <= 'Z'
 		hasLower = hasLower || body[i] >= 'a' && body[i] <= 'z'
