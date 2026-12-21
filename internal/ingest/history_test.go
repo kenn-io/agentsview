@@ -31,7 +31,7 @@ func TestAntigravityHistoryKeepsUnavailablePreview(t *testing.T) {
 			c.Messages = append(c.Messages, db.Message{Role: "assistant", Content: preview + " updated"})
 		}, want: ingest.HistoryReplace},
 		{name: "full transcript", edit: func(c *ingest.Candidate) { c.Parsed.Session.TranscriptFidelity = parser.TranscriptFidelityFull }, want: ingest.HistoryReplace},
-		{name: "database transcript", edit: func(c *ingest.Candidate) { c.Parsed.Session.File.Path = "/instance/conversations/one.db" }, want: ingest.HistoryReplace},
+		{name: "partial database transcript", edit: func(c *ingest.Candidate) { c.Parsed.Session.File.Path = "/instance/conversations/one.db" }, want: ingest.HistoryMerge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := base

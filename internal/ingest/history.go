@@ -133,7 +133,7 @@ func ReconcileProviderHistory(
 
 	switch agent {
 	case parser.AgentAntigravityCLI:
-		if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary || !strings.HasSuffix(candidate.Parsed.Session.File.Path, ".pb") || slices.ContainsFunc(candidate.Messages, isAntigravityPreview) {
+		if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary || slices.ContainsFunc(candidate.Messages, isAntigravityPreview) {
 			return result, ctx.Err()
 		}
 		if err := prior.loadMessages(ctx); err != nil {

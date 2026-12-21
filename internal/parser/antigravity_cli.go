@@ -237,8 +237,6 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			stepMsgIdx = tRes.plannerMsgIdx
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
-		case brainTranscriptErr != nil:
-			return nil, nil, nil, status, brainTranscriptErr
 		case brainTranscriptOK && brainTranscriptCovers:
 			// Coverage checks SQLite steps only. A prompt that neither
 			// SQLite nor the brain log has written yet is still in
@@ -254,6 +252,8 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			stepMsgIdx = antigravityDBStepMessageIndices(dbResult.steps)
 			hasTrajectory = true
 			status.NeedsRetry = true
+		case brainTranscriptErr != nil:
+			return nil, nil, nil, status, brainTranscriptErr
 		case sidecarOK:
 			// Partial sidecar and an undecodable DB: store the best
 			// available transcript but leave the row stale so the next

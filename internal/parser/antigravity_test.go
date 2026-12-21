@@ -4196,6 +4196,8 @@ func TestAntigravityCLITranscriptFidelity(t *testing.T) {
 		require.NoError(t, err)
 		mustExec(t, database, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 15, X'00')`)
 		require.NoError(t, database.Close())
+		brainPath := antigravityBrainTranscriptPath(root, id)
+		mustMkdir(t, brainPath)
 		sess, messages, _, status, err := parseAntigravityCLITestSessionWithStatus(t, path, "", "test-machine")
 		require.NoError(t, err)
 		require.NotEmpty(t, messages)
