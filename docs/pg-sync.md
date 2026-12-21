@@ -952,11 +952,11 @@ equality only, for example as `get_messages`'s `expected_revision`. The local
 server still returns the decimal counter.
 
 An older agentsview pushing to the same replica writes the plain counter back,
-which invalidates the token until a current agentsview pushes again. Before
-trusting a replica's stored token, a push checks that it equals the local value
-it publishes. When it doesn't, such as for sessions last pushed by an older
-agentsview, the push rewrites that session's transcript, so ordinary pushes
-backfill existing sessions without a separate step.
+which invalidates the token until a current agentsview pushes that session
+again. Pushes still send only new messages and keep the replica's unchanged
+transcript prefix. A session last pushed by an older agentsview gets a token the
+next time a current agentsview pushes it, for example after a new message or a
+full push.
 
 A deleted or missing session returns 404. These return HTTP 501 with code
 `revision_unavailable`:
