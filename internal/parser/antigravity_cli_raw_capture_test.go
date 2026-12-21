@@ -185,3 +185,41 @@ func TestAntigravityCLIRawDiscoveryNeedsNoTemporaryDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sources.Sources, 3)
 }
+
+func TestAntigravityCLIRawCapturePreservesWorkspaceOrder(t *testing.T) {
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555551"
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "cache"), 0o700))
+	path := filepath.Join(root, "cache", "last_conversations.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"/work/zebra":"`+id+`","/work/other":"other","/work/alpha":"`+id+`"}`), 0o600))
+	provider := &antigravityCLIProvider{}
+	entries, err := provider.DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: filepath.Join(root, "conversations", id+".db")}, t.TempDir())
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, antigravityProjectMapFromLastConversations(path)[id], antigravityProjectMapFromLastConversations(entries[0].LocalPath)[id])
+}
+
+func TestAntigravityCLIRawCaptureScopesSymlinkedMetadata(t *testing.T) {
+	for _, relative := range []string{"history.jsonl", "cache/last_conversations.json"} {
+		t.Run(relative, func(t *testing.T) {
+			root := t.TempDir()
+			const id = "11111111-2222-3333-4444-555555555551"
+			content := `{"conversationId":"` + id + `","display":"Selected prompt","timestamp":1}` + "\n"
+			if relative != "history.jsonl" {
+				content = `{"/work/demo":"` + id + `"}`
+			}
+			target := filepath.Join(root, "metadata")
+			require.NoError(t, os.WriteFile(target, []byte(content), 0o600))
+			path := filepath.Join(root, filepath.FromSlash(relative))
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.Symlink(target, path))
+			provider := &antigravityCLIProvider{}
+			entries, err := provider.DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: filepath.Join(root, "conversations", id+".db")}, t.TempDir())
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			got, err := os.ReadFile(entries[0].LocalPath)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(got))
+		})
+	}
+}

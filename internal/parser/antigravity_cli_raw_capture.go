@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -199,7 +199,7 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 	id := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(plan.SourceKey), ".db"), ".pb")
 	for _, relative := range []string{"history.jsonl", "cache/last_conversations.json"} {
 		path := filepath.Join(plan.CaptureRoot, filepath.FromSlash(relative))
-		info, err := os.Lstat(path)
+		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -241,18 +241,17 @@ func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, pl
 			if err != nil {
 				return nil, err
 			}
-			scoped := map[string]string{}
+			var scoped []string
 			gjson.ParseBytes(raw).ForEach(func(workspace, conversation gjson.Result) bool {
 				if strings.TrimSpace(conversation.String()) == id {
-					scoped[workspace.String()] = conversation.String()
+					key, _ := json.Marshal(workspace.String())
+					value, _ := json.Marshal(conversation.String())
+					scoped = append(scoped, string(key)+":"+string(value))
 				}
 				return true
 			})
 			if len(scoped) > 0 {
-				content, err = json.Marshal(scoped)
-				if err != nil {
-					return nil, err
-				}
+				content = []byte("{" + strings.Join(scoped, ",") + "}")
 			}
 		}
 		if len(content) == 0 {
