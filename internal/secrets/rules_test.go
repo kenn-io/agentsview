@@ -550,3 +550,36 @@ func TestHasMonotoneRun(t *testing.T) {
 		})
 	}
 }
+
+// TestHighEntropyAssignmentKeyShape pins which assignment keys the scanner
+// recognizes, so literal-search snippets can handle their own nested forms
+// without widening what every other caller masks.
+func TestHighEntropyAssignmentKeyShape(t *testing.T) {
+	const value = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	for _, text := range []string{"x=" + value, "_=" + value, "_id=" + value, "ab=" + value} {
+		for _, m := range Scan(text) {
+			assert.NotEqual(t, "high-entropy-assignment", m.Rule, text)
+		}
+	}
+	var found bool
+	for _, m := range Scan("abc=" + value) {
+		found = found || m.Rule == "high-entropy-assignment"
+	}
+	assert.True(t, found)
+}
+
+// TestHighEntropyAssignmentDoesNotRescanValues pins that a value holding
+// another assignment is scanned once, as it was when the rule shipped.
+func TestHighEntropyAssignmentDoesNotRescanValues(t *testing.T) {
+	const value = "Q7h2L8v4Y9m3W5k6P1c0B3tF="
+	text := "abc=" + value + "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	var matches int
+	for _, m := range Scan(text) {
+		if m.Rule == "high-entropy-assignment" {
+			matches++
+			assert.Equal(t, 4, m.Start)
+			assert.Equal(t, 4+len(value), m.End)
+		}
+	}
+	assert.Equal(t, 1, matches)
+}

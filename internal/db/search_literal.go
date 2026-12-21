@@ -142,9 +142,12 @@ func literalHoldsJSON(value string) bool {
 
 // RedactionContext supplies text used only when scanning the displayed text.
 type RedactionContext struct {
-	Offset int
-	Text   string
+	Insertions []secrets.Insertion
 }
+
+// literalMaxNestedInsertions bounds the nested assignments of one value that
+// are scanned for secrets.
+const literalMaxNestedInsertions = 16
 
 var literalAssignment = regexp.MustCompile(`^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 
@@ -158,7 +161,21 @@ func literalFieldText(key, value string, start, end int) (string, int, int, Reda
 		context := RedactionContext{}
 		if identEnd-identStart < 3 || value[identStart] == '_' {
 			// Keep arbitrary field names out of the scanner's assignment key.
-			context = RedactionContext{Offset: len(prefix) + identStart, Text: "field_"}
+			context.Insertions = append(context.Insertions, secrets.Insertion{Offset: len(prefix) + identStart, Text: "field_"})
+		}
+		// A value can hold more assignments, such as "a=b=secret". The scanner
+		// reads one assignment per span, so give each nested value a key of its
+		// own, whatever its first characters are.
+		run := value[assignment[1]:]
+		if i := strings.IndexAny(run, " \t\r\n"); i >= 0 {
+			run = run[:i]
+		}
+		nested := 0
+		for i := 0; i < len(run) && nested < literalMaxNestedInsertions; i++ {
+			if run[i] == '=' || run[i] == ':' {
+				context.Insertions = append(context.Insertions, secrets.Insertion{Offset: len(prefix) + assignment[1] + i + 1, Text: "field_="})
+				nested++
+			}
 		}
 		return prefix + value, start + len(prefix), end + len(prefix), context
 	}

@@ -136,27 +136,7 @@ func appendRuleMatches(out []Match, text string, r *rule) []Match {
 	if !hasPrefilter(text, r.prefilters) {
 		return out
 	}
-	var locations [][]int
-	if r.name == "high-entropy-assignment" {
-		// A value can itself be an assignment. Scan from each value's start
-		// as well, keeping the preceding byte for the regexp's word boundary.
-		for offset := 0; offset < len(text); {
-			loc := r.re.FindStringSubmatchIndex(text[offset:])
-			if loc == nil {
-				break
-			}
-			for i := range loc {
-				if loc[i] >= 0 {
-					loc[i] += offset
-				}
-			}
-			locations = append(locations, loc)
-			offset = max(loc[2]-1, offset+1)
-		}
-	} else {
-		locations = r.re.FindAllStringSubmatchIndex(text, -1)
-	}
-	for _, loc := range locations {
+	for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
 		s, e := loc[0], loc[1]
 		if r.group > 0 {
 			gs, ge := loc[2*r.group], loc[2*r.group+1]
@@ -397,23 +377,59 @@ func RedactWindow(full string, lo, hi int) string {
 	return redactSpans(full[lo:hi], windowed)
 }
 
-// RedactWindowWithInsertion scans with context inserted into full, then masks
-// the corresponding spans in the original text without displaying the context.
-func RedactWindowWithInsertion(full string, lo, hi, at int, context string) string {
-	augmented := full[:at] + context + full[at:]
+// Insertion is text scanned at a byte offset of the displayed text, without
+// being displayed.
+type Insertion struct {
+	Offset int
+	Text   string
+}
+
+// RedactWindowWithInsertions scans full with each insertion placed in it, then
+// masks the corresponding spans in full without displaying the inserted text.
+// insertions must be sorted by offset.
+func RedactWindowWithInsertions(full string, lo, hi int, insertions []Insertion) string {
+	var augmented strings.Builder
+	prev := 0
+	for _, in := range insertions {
+		augmented.WriteString(full[prev:in.Offset])
+		augmented.WriteString(in.Text)
+		prev = in.Offset
+	}
+	augmented.WriteString(full[prev:])
+
+	// original maps an offset in the augmented text to full. An offset inside
+	// inserted text maps to where that text was inserted.
+	original := func(pos int) int {
+		shift := 0
+		for _, in := range insertions {
+			start := in.Offset + shift
+			if pos <= start {
+				break
+			}
+			shift += min(len(in.Text), pos-start)
+		}
+		return pos - shift
+	}
+	touches := func(start, end int) bool {
+		shift := 0
+		for _, in := range insertions {
+			at := in.Offset + shift
+			if start < at+len(in.Text) && at < end {
+				return true
+			}
+			shift += len(in.Text)
+		}
+		return false
+	}
+
 	raw := maskableSpans(full)
-	for _, m := range maskableSpans(augmented) {
-		if m.End <= at || m.Start >= at+len(context) {
-			if m.Start >= at+len(context) {
-				m.Start -= len(context)
-				m.End -= len(context)
-			}
-		} else {
-			m.Start = min(m.Start, at)
-			m.End = max(at, m.End-len(context))
-			if m.Start == m.End {
-				continue
-			}
+	for _, m := range maskableSpans(augmented.String()) {
+		touched := touches(m.Start, m.End)
+		m.Start, m.End = original(m.Start), original(m.End)
+		if m.Start == m.End {
+			continue
+		}
+		if touched {
 			m.Redacted = maskKeepEnds(full[m.Start:m.End], 0, 4)
 		}
 		raw = append(raw, m)
