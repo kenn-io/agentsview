@@ -1037,6 +1037,7 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 	require.NoError(t, err)
 	countMessagesForSubstringIndex(t, d, "tools")
 	seedToolSubstringRows(t, d, "RareNeedle ToolOnly input", "RareNeedle ToolOnly result", "RareNeedle ToolOnly event")
+	seedSearchSession(t, d, "outside", "proj", [][2]string{{"assistant", "ToolOnly outside"}})
 	f := ContentSearchFilter{Pattern: "RareNeedle.*", Mode: "regex", Limit: 2, Sources: []string{"messages", "thinking", "tool_input", "tool_result"}}
 	reader := d.rawReader()
 	reader.SetMaxOpenConns(1)
@@ -1061,9 +1062,12 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 	require.NoError(t, conn.Close())
 	defer sqlite.RegisterAuthorizer(nil)
 
-	patterns := []string{`RareNeedle.*`, `(?i)rareneedle`, `ToolOnly`}
+	patterns := []string{`RareNeedle.*`, `(?i)rareneedle`, `ToolOnly`, `RareNeedle|ToolOnly`, `(?i)rareneedle|toolonly`, `ToolOnly|x.*`}
 	indexed := make(map[string][]ContentSearchPage)
 	for _, pattern := range patterns {
+		for i := range reads {
+			reads[i].Store(0)
+		}
 		f.Pattern, f.Cursor = pattern, 0
 		for {
 			page, err := d.SearchContent(ctx, f)
@@ -1074,9 +1078,11 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 			}
 			f.Cursor = page.NextCursor
 		}
-	}
-	for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
-		assert.Positive(t, reads[i].Load(), name)
+		if pattern != `ToolOnly|x.*` {
+			for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+				assert.Positive(t, reads[i].Load(), "%s: %s", pattern, name)
+			}
+		}
 	}
 	assert.Len(t, indexed[patterns[0]], 3)
 	assert.Len(t, indexed[patterns[2]], 2)
@@ -1087,6 +1093,14 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]int{"message": 1, "thinking": 1, "tool_input": 1, "tool_result": 2}, locations)
+	scoped := f
+	scoped.Pattern, scoped.Cursor, scoped.SessionID, scoped.Limit = `RareNeedle|ToolOnly`, 0, "tools", 50
+	page, err := d.SearchContent(ctx, scoped)
+	require.NoError(t, err)
+	for _, match := range page.Matches {
+		assert.Equal(t, "tools", match.SessionID)
+	}
+	require.NoError(t, d.DropFTS(ctx))
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, toolSubstringStateKey)
 	require.NoError(t, err)
 	for _, pattern := range patterns {
@@ -1891,4 +1905,36 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=2 T
 	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	require.Empty(t, candidates.toolInput.sql)
+}
+
+func TestRequiredLiteralGroups(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		want    [][]RegexText
+	}{
+		{`foo(?:alpha|zebra)bar`, [][]RegexText{{{Text: "foo"}, {Text: "alpha"}, {Text: "bar"}}, {{Text: "foo"}, {Text: "zebra"}, {Text: "bar"}}}},
+		{`(?i)(alpha|beta)`, [][]RegexText{{{Text: "alpha", Fold: true}}, {{Text: "beta", Fold: true}}}},
+		{`foo|.*`, [][]RegexText{nil}},
+		{`(?i)sk|abcdef`, [][]RegexText{nil}},
+		{`common(?:a1|a2|a3|a4|a5|a6|a7|a8|a9)`, [][]RegexText{{{Text: "common"}, {Text: "a"}}}},
+		{`common(?:alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india)`, [][]RegexText{{{Text: "common"}}}},
+		{`alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india`, [][]RegexText{nil}},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) { assert.Equal(t, tc.want, requiredLiteralGroups(tc.pattern)) })
+	}
+	reporter := `/model.{0,50}(astra|xhigh)|model_reasoning_effort.{0,12}(medium|high)|/effort xhigh|/effort.{0,20}xhigh|xhigh.{0,30}enter`
+	groups := requiredLiteralGroups(reporter)
+	require.Len(t, groups, 7)
+	for _, group := range groups {
+		assert.NotEmpty(t, group)
+	}
+	pattern := `unique-rare.*common fixed portion`
+	assert.Equal(t, [][]RegexText{requiredLiterals(pattern)}, requiredLiteralGroups(pattern))
+	query, ok := substringIndexGroupsQuery([][]string{{"alpha"}, {"zebra"}})
+	require.True(t, ok)
+	assert.Contains(t, query, " OR ")
+	assert.Contains(t, query, `"alp"`)
+	assert.Contains(t, query, `"zeb"`)
+	_, ok = substringIndexGroupsQuery([][]string{{"alpha"}, {"xy"}})
+	assert.False(t, ok)
 }

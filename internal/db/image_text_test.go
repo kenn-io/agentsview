@@ -483,6 +483,14 @@ func TestImageTextSearchContent(t *testing.T) {
 		require.Contains(t, page.Matches[0].Snippet, "zebra")
 		require.Zero(t, page.NextCursor)
 	}
+	filter := ContentSearchFilter{Pattern: "invoice|zebra", Mode: "regex", Sources: []string{"tool_result"}, IncludeOneShot: true, IncludeAutomated: true}
+	page, err := d.SearchContent(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 3)
+	filter.Project = "missing"
+	page, err = d.SearchContent(ctx, filter)
+	require.NoError(t, err)
+	require.Empty(t, page.Matches)
 }
 
 func TestImageTextSearchUsesCurrentResultEvents(t *testing.T) {

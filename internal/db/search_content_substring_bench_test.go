@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -181,5 +182,31 @@ func BenchmarkSearchContentSubstringLargeToolOutputs(b *testing.B) {
 		page, err := d.SearchContent(b.Context(), f)
 		require.NoError(b, err)
 		require.Len(b, page.Matches, 20)
+	}
+}
+
+func BenchmarkSearchContentRegexAlternatives(b *testing.B) {
+	d := seedSubstringSearchBenchmark(b)
+	f := ContentSearchFilter{Pattern: `deploy-window|settings`, Mode: "regex", Limit: 50}
+	b.ReportAllocs()
+	for b.Loop() {
+		page, err := d.SearchContent(b.Context(), f)
+		require.NoError(b, err)
+		require.Len(b, page.Matches, 20)
+	}
+}
+
+func BenchmarkSearchContentRegexToolAlternatives(b *testing.B) {
+	d := seedToolOutputSearchBenchmark(b)
+	for _, limit := range []int{20, 50} {
+		b.Run(fmt.Sprintf("limit%d", limit), func(b *testing.B) {
+			f := ContentSearchFilter{Pattern: `deploy window|opens`, Mode: "regex", Limit: limit}
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := d.SearchContent(b.Context(), f)
+				require.NoError(b, err)
+				require.Len(b, page.Matches, min(limit, 25))
+			}
+		})
 	}
 }
