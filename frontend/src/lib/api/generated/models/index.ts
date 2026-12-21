@@ -369,7 +369,6 @@ export * from "./getApiV1SessionsByIdPathParameters.ts";
 export * from "./getApiV1SessionsByIdPinsPathParameters.ts";
 export * from "./getApiV1SessionsByIdSearchParams.ts";
 export * from "./getApiV1SessionsByIdSearchPathParameters.ts";
-export * from "./getApiV1SessionsByIdSourceRevisionParams.ts";
 export * from "./getApiV1SessionsByIdSourceRevisionPathParameters.ts";
 export * from "./getApiV1SessionsByIdTimingPathParameters.ts";
 export * from "./getApiV1SessionsByIdToolCallsPathParameters.ts";

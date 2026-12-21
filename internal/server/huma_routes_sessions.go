@@ -37,8 +37,7 @@ func (s *Server) registerSessionRoutes() {
 
 	registerRoute(group, http.MethodGet, "/sessions/{id}/source-revision", "Read session source revision", s.humaSessionSourceRevision, s.humaTimeout(), func(op *huma.Operation) {
 		op.Description = "Lets a client check whether a session has reached a PostgreSQL replica. " +
-			"Ask the local server and pg serve, then compare. Different source_revision values mean the replica isn't caught up yet; equal values mean a proof is worth reading, never a match. " +
-			"With proof=true, equal non-empty source_proof values mean the replica holds the same messages as the local archive, as a push would store them, under the same archive ID and database generation. " +
+			"Ask the local server and pg serve, then compare. Equal non-empty source_revision values confirm committed transcript visibility under the same archive ID and database generation. " +
 			"Ask the replica first and the local server second; a local edit after that read needs a new check. " +
 			"A missing or deleted session, or a store that can't answer, returns HTTP 404. A session or archive with no recorded owner returns HTTP 501 with code revision_unavailable."
 	})
@@ -2280,12 +2279,10 @@ func fileReferencesError(err error) error {
 }
 
 type sessionSourceInput struct {
-	ID    string `path:"id"`
-	Proof bool   `query:"proof" doc:"Also read the session's messages and return source_proof"`
+	ID string `path:"id"`
 }
 type sessionSourceResponse struct {
-	SourceRevision string `json:"source_revision" doc:"Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal values don't prove a match."`
-	SourceProof    string `json:"source_proof,omitempty" doc:"Opaque digest of the session's messages, archive ID, and database generation, read in the same transaction as source_revision. Present only with proof=true. Equal values from the local server and the replica mean the replica has these messages."`
+	SourceRevision string `json:"source_revision" doc:"Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal values confirm committed transcript visibility."`
 }
 
 func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourceInput) (*jsonOutput[sessionSourceResponse], error) {
@@ -2293,14 +2290,7 @@ func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourc
 	if !ok {
 		return nil, huma.Error404NotFound("Source revision unavailable")
 	}
-	var revision, proof string
-	var found bool
-	var err error
-	if in.Proof {
-		revision, proof, found, err = store.SessionSourceProof(ctx, in.ID)
-	} else {
-		revision, found, err = store.SessionSourceRevision(ctx, in.ID)
-	}
+	revision, found, err := store.SessionSourceRevision(ctx, in.ID)
 	if errors.Is(err, db.ErrSessionRevisionUnavailable) {
 		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", err.Error())
 	}
@@ -2310,5 +2300,5 @@ func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourc
 	if !found {
 		return nil, huma.Error404NotFound("Session not found")
 	}
-	return &jsonOutput[sessionSourceResponse]{Body: sessionSourceResponse{SourceRevision: revision, SourceProof: proof}}, nil
+	return &jsonOutput[sessionSourceResponse]{Body: sessionSourceResponse{SourceRevision: revision}}, nil
 }

@@ -9,57 +9,85 @@ import (
 )
 
 func (db *DB) SessionSourceRevision(ctx context.Context, id string) (string, bool, error) {
-	revision, _, found, err := db.sessionSource(ctx, id, false)
-	return revision, found, err
-}
-func (db *DB) SessionSourceProof(ctx context.Context, id string) (string, string, bool, error) {
-	return db.sessionSource(ctx, id, true)
-}
-func (db *DB) sessionSource(ctx context.Context, id string, proof bool) (string, string, bool, error) {
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return "", "", false, err
+		return "", false, err
 	}
 	defer tx.Rollback()
 	var revision int64
-	err = tx.QueryRowContext(ctx, "SELECT transcript_revision FROM sessions WHERE id = ? AND deleted_at IS NULL", id).Scan(&revision)
+	// The persisted random generation separates equal counters in diverged archive copies.
+	var witness string
+	err = tx.QueryRowContext(ctx, "SELECT transcript_revision, COALESCE((SELECT witness FROM session_source_witnesses WHERE session_id=sessions.id), '') FROM sessions WHERE id = ? AND deleted_at IS NULL", id).Scan(&revision, &witness)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", false, nil
+		return "", false, nil
 	}
 	if err != nil {
-		return "", "", false, err
+		return "", false, err
 	}
 	archive, err := sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
 	if err != nil {
 		if errors.Is(err, ErrArchiveIDMissing) {
 			err = fmt.Errorf("%w: %w", ErrSessionRevisionUnavailable, err)
 		}
-		return "", "", false, err
+		return "", false, err
 	}
 	generation, err := sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
 	if err != nil {
 		if errors.Is(err, ErrDatabaseIDMissing) {
 			err = fmt.Errorf("%w: %w", ErrSessionRevisionUnavailable, err)
 		}
-		return "", "", false, err
+		return "", false, err
 	}
-	token := SourceToken("revision", archive, generation, strconv.FormatInt(revision, 10))
-	if !proof {
-		return token, "", true, nil
+	if witness == "" {
+		return "", false, ErrSessionRevisionUnavailable
 	}
-	h := NewSourceProofHasher()
-	for from := 0; ; {
-		messages, err := getMessagesWith(ctx, tx, id, from, MaxMessageLimit, true)
-		if err != nil {
-			return "", "", false, err
-		}
-		for _, m := range messages {
-			h.Add(MessageComparisonRow(m, PGProofTimestampText), ClaudeIDComparisonRow(m))
-		}
-		if len(messages) < MaxMessageLimit {
-			break
-		}
-		from = messages[len(messages)-1].Ordinal + 1
-	}
-	return token, SourceToken("proof", archive, generation, h.Sum()), true, nil
+	return SourceToken("revision", archive, generation, strconv.FormatInt(revision, 10)+":"+witness), true, nil
 }
+
+const sessionSourceWitnessSchemaSQL = `
+CREATE TABLE IF NOT EXISTS session_source_witnesses (
+ session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+ witness TEXT NOT NULL
+);
+INSERT OR IGNORE INTO session_source_witnesses
+ SELECT id, lower(hex(randomblob(16))) FROM sessions
+ WHERE NOT EXISTS (SELECT 1 FROM session_source_witnesses WHERE session_id=sessions.id);
+CREATE TRIGGER IF NOT EXISTS session_source_witness_marker AFTER UPDATE OF witness ON session_source_witnesses BEGIN
+ UPDATE sessions SET sync_marker=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ WHERE id=NEW.session_id AND COALESCE(sync_marker, '') < strftime('%Y-%m-%dT%H:%M:%fZ','now');
+END;
+CREATE TRIGGER IF NOT EXISTS session_source_witness_insert AFTER INSERT ON sessions BEGIN
+ INSERT OR REPLACE INTO session_source_witnesses VALUES(NEW.id, lower(hex(randomblob(16))));
+END;
+CREATE TRIGGER IF NOT EXISTS session_source_witness_update AFTER UPDATE OF transcript_revision, deleted_at ON sessions
+WHEN OLD.transcript_revision IS NOT NEW.transcript_revision OR OLD.deleted_at IS NOT NEW.deleted_at BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS source_witness_messages_insert AFTER INSERT ON messages BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (NEW.session_id);
+END;
+CREATE TRIGGER IF NOT EXISTS source_witness_messages_update AFTER UPDATE ON messages BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (OLD.session_id, NEW.session_id);
+END;
+CREATE TRIGGER IF NOT EXISTS source_witness_messages_delete AFTER DELETE ON messages BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (OLD.session_id);
+END;
+CREATE TRIGGER IF NOT EXISTS source_witness_tool_calls_insert AFTER INSERT ON tool_calls BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (NEW.session_id);
+END;
+CREATE TRIGGER IF NOT EXISTS source_witness_tool_calls_update AFTER UPDATE ON tool_calls BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (OLD.session_id, NEW.session_id);
+END;
+CREATE TRIGGER IF NOT EXISTS source_witness_tool_calls_delete AFTER DELETE ON tool_calls BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (OLD.session_id);
+END;
+CREATE TRIGGER IF NOT EXISTS source_witness_tool_result_events_insert AFTER INSERT ON tool_result_events BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (NEW.session_id);
+END;
+CREATE TRIGGER IF NOT EXISTS source_witness_tool_result_events_update AFTER UPDATE ON tool_result_events BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (OLD.session_id, NEW.session_id);
+END;
+CREATE TRIGGER IF NOT EXISTS source_witness_tool_result_events_delete AFTER DELETE ON tool_result_events BEGIN
+ UPDATE session_source_witnesses SET witness=lower(hex(randomblob(16))) WHERE session_id IN (OLD.session_id);
+END;
+`

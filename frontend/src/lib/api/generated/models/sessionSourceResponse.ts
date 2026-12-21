@@ -3,8 +3,6 @@
  */
 
 export interface SessionSourceResponse {
-  /** Opaque digest of the session's messages, archive ID, and database generation, read in the same transaction as source_revision. Present only with proof=true. Equal values from the local server and the replica mean the replica has these messages. */
-  source_proof?: string;
-  /** Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal values don't prove a match. */
+  /** Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal values confirm committed transcript visibility. */
   source_revision: string;
 }

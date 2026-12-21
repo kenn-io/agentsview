@@ -3110,7 +3110,6 @@ func (o *PutAPIV1SessionsIDParentRequestOptions) GetHeader() (map[string]string,
 // GetAPIV1SessionsIDSourceRevisionRequestOptions is the options needed to make a request to GetAPIV1SessionsIDSourceRevision.
 type GetAPIV1SessionsIDSourceRevisionRequestOptions struct {
 	PathParams *GetAPIV1SessionsIDSourceRevisionPath
-	Query      *GetAPIV1SessionsIDSourceRevisionQuery
 }
 
 // Validate validates all the fields in the options.
@@ -3122,14 +3121,6 @@ func (o *GetAPIV1SessionsIDSourceRevisionRequestOptions) Validate() error {
 		if v, ok := any(o.PathParams).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("PathParams", err)
-			}
-		}
-	}
-
-	if o.Query != nil {
-		if v, ok := any(o.Query).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("Query", err)
 			}
 		}
 	}
@@ -3147,7 +3138,7 @@ func (o *GetAPIV1SessionsIDSourceRevisionRequestOptions) GetPathParams() (map[st
 
 // GetQuery returns the query params as a map.
 func (o *GetAPIV1SessionsIDSourceRevisionRequestOptions) GetQuery() (map[string]any, error) {
-	return runtime.AsMap[any](o.Query)
+	return nil, nil
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
@@ -27688,11 +27679,6 @@ func (g GetAPIV1SessionsIDMessagesQuery) Validate() error {
 	return errors
 }
 
-type GetAPIV1SessionsIDSourceRevisionQuery struct {
-	// Proof Also read the session's messages and return source_proof
-	Proof *bool `json:"proof,omitempty"`
-}
-
 type GetAPIV1SessionsIDUsageQuery struct {
 	// Breakdown Include per-step breakdown rows
 	Breakdown *bool `json:"breakdown,omitempty"`
@@ -35898,10 +35884,7 @@ func (s SessionPushResponse) Validate() error {
 }
 
 type SessionSourceResponse struct {
-	// SourceProof Opaque digest of the session's messages, archive ID, and database generation, read in the same transaction as source_revision. Present only with proof=true. Equal values from the local server and the replica mean the replica has these messages.
-	SourceProof *string `json:"source_proof,omitempty"`
-
-	// SourceRevision Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal values don't prove a match.
+	// SourceRevision Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal values confirm committed transcript visibility.
 	SourceRevision string `json:"source_revision" validate:"required"`
 }
 

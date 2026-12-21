@@ -662,7 +662,7 @@ func pushMessageTokenQuery(
 				}
 				fmt.Fprintf(
 					b,
-					"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
+					"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%d:%s|%d:%s|"+
 						"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
 					ordinal,
 					len(model), model,
@@ -671,7 +671,7 @@ func pushMessageTokenQuery(
 					len(tokenUsage), tokenUsage,
 					contextTokens, outputTokens,
 					hasContextTokens, hasOutputTokens,
-					claudeMsgID, claudeReqID,
+					len(claudeMsgID), claudeMsgID, len(claudeReqID), claudeReqID,
 					len(srcType), srcType,
 					len(srcSubtype), srcSubtype,
 					len(promptSource), promptSource,

@@ -19,41 +19,29 @@ func TestSessionSource(t *testing.T) {
 	ids := f.sessionIDs(t)
 	require.Len(t, ids, 1)
 	id := ids[0]
-	localRevision, localProof, found, err := f.local.SessionSourceProof(ctx, id)
+	localRevision, found, err := f.local.SessionSourceRevision(ctx, id)
 	require.NoError(t, err)
 	require.True(t, found)
-	revision, proof, found, err := store.SessionSourceProof(ctx, id)
+	revision, found, err := store.SessionSourceRevision(ctx, id)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, localRevision, revision)
-	require.Equal(t, localProof, proof)
-	_, found, err = store.SessionSourceRevision(ctx, "old")
+	_, found, err = store.SessionSourceRevision(ctx, "missing")
 	require.NoError(t, err)
 	require.False(t, found)
-	_, err = f.pg.ExecContext(ctx, "UPDATE messages SET content='different' WHERE session_id=$1", id)
-	require.NoError(t, err)
-	revision, proof, _, err = store.SessionSourceProof(ctx, id)
-	require.NoError(t, err)
-	require.Equal(t, localRevision, revision)
-	require.NotEqual(t, localProof, proof)
-	_, err = f.sync().Push(ctx, true, nil)
-	require.NoError(t, err)
-	_, proof, _, err = store.SessionSourceProof(ctx, id)
-	require.NoError(t, err)
-	require.Equal(t, localProof, proof)
 	for _, change := range []struct {
 		name, sql            string
 		unavailable, missing bool
 	}{
-		{"owner", "UPDATE sessions SET source_archive_id='other' WHERE id=$1", false, false},
-		{"generation", "UPDATE sessions SET source_database_generation='other' WHERE id=$1", false, false},
+		{"owner", "UPDATE sessions SET source_archive_id='other' WHERE id=$1", true, false},
+		{"generation", "UPDATE sessions SET source_database_generation='other' WHERE id=$1", true, false},
 		{"empty owner", "UPDATE sessions SET source_archive_id='' WHERE id=$1", true, false},
 		{"deleted", "UPDATE sessions SET deleted_at=now() WHERE id=$1", false, true},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			_, err := f.pg.ExecContext(ctx, change.sql, id)
 			require.NoError(t, err)
-			_, proof, found, err := store.SessionSourceProof(ctx, id)
+			revision, found, err := store.SessionSourceRevision(ctx, id)
 			if change.unavailable {
 				require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
 			} else {
@@ -61,7 +49,7 @@ func TestSessionSource(t *testing.T) {
 				if change.missing {
 					require.False(t, found)
 				} else {
-					require.NotEqual(t, localProof, proof)
+					require.NotEqual(t, localRevision, revision)
 				}
 			}
 			_, err = f.sync().Push(ctx, true, nil)
@@ -79,9 +67,9 @@ func TestSessionSourceEdits(t *testing.T) {
 	store := &Store{pg: f.pg, ownedDB: f.pg}
 	compare := func(match bool) {
 		t.Helper()
-		_, local, _, err := f.local.SessionSourceProof(ctx, "old")
+		local, _, err := f.local.SessionSourceRevision(ctx, "old")
 		require.NoError(t, err)
-		_, remote, _, err := store.SessionSourceProof(ctx, "old")
+		remote, _, err := store.SessionSourceRevision(ctx, "old")
 		require.NoError(t, err)
 		if match {
 			require.Equal(t, local, remote)
@@ -114,26 +102,23 @@ func TestSessionSourceEdits(t *testing.T) {
 			change.edit()
 			require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
 			compare(false)
-			require.NoError(t, f.local.SetSyncState(ctx, "last_push_at", "2025-01-01T00:00:00Z"))
 			_, err = s.Push(ctx, false, nil)
 			require.NoError(t, err)
 			compare(true)
 		})
 	}
-	_, err = f.pg.ExecContext(ctx, "UPDATE messages SET claude_message_id='a', claude_request_id='b|c' WHERE session_id='old'")
-	require.NoError(t, err)
+	message.ClaudeMessageID = "a"
+	message.ClaudeRequestID = "b|c"
+	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
 	compare(false)
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
-	compare(false)
-	_, err = s.Push(ctx, true, nil)
-	require.NoError(t, err)
 	compare(true)
-	message.Timestamp = "invalid"
-	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
-	_, err = f.pg.ExecContext(ctx, "UPDATE messages SET timestamp=NULL WHERE session_id='old'")
-	require.NoError(t, err)
-	compare(false)
+	var messageID, requestID string
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT claude_message_id, claude_request_id FROM messages WHERE session_id='old' AND ordinal=0").Scan(&messageID, &requestID))
+	require.Equal(t, "a", messageID)
+	require.Equal(t, "b|c", requestID)
+
 }
 
 func TestSessionSourceSkipsUsage(t *testing.T) {
@@ -150,7 +135,7 @@ func TestSessionSourceSkipsUsage(t *testing.T) {
 		require.NoError(t, err)
 	})
 	store := &Store{pg: f.pg, ownedDB: f.pg}
-	_, _, found, err := store.SessionSourceProof(ctx, "old")
+	_, found, err := store.SessionSourceRevision(ctx, "old")
 	require.NoError(t, err)
 	require.True(t, found)
 	tx, err := f.pg.BeginTx(ctx, nil)
@@ -158,6 +143,18 @@ func TestSessionSourceSkipsUsage(t *testing.T) {
 	defer tx.Rollback()
 	_, err = readPushSessionMessageComparisons(ctx, tx, []string{"old"}, false, true)
 	require.Error(t, err)
+	require.NoError(t, tx.Rollback())
+	_, err = f.pg.ExecContext(ctx, "ALTER TABLE messages RENAME TO saved_messages")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, err := f.pg.ExecContext(cleanupCtx, "ALTER TABLE saved_messages RENAME TO messages")
+		require.NoError(t, err)
+	})
+	_, found, err = store.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
 }
 
 func TestSessionSourceRecreatedSession(t *testing.T) {
@@ -167,7 +164,7 @@ func TestSessionSourceRecreatedSession(t *testing.T) {
 	_, err := f.sync().Push(ctx, true, nil)
 	require.NoError(t, err)
 	store := &Store{pg: f.pg, ownedDB: f.pg}
-	revision, proof, found, err := store.SessionSourceProof(ctx, "old")
+	revision, found, err := store.SessionSourceRevision(ctx, "old")
 	require.NoError(t, err)
 	require.True(t, found)
 	// Model an archive restored or re-ingested under an existing session ID.
@@ -179,16 +176,34 @@ func TestSessionSourceRecreatedSession(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.local.UpsertSession(ctx, db.Session{ID: "old", Project: "proj", Machine: "machine", Agent: "claude", MessageCount: 1, UserMessageCount: 1}))
 	require.NoError(t, f.local.InsertMessages(ctx, []db.Message{{SessionID: "old", Role: "user", Content: "recreated", ContentLength: 9, Timestamp: "2026-01-01T00:00:00Z"}}))
-	localRevision, localProof, found, err := f.local.SessionSourceProof(ctx, "old")
+	localRevision, found, err := f.local.SessionSourceRevision(ctx, "old")
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, revision, localRevision)
-	require.NotEqual(t, proof, localProof)
+	require.NotEqual(t, revision, localRevision)
 	_, err = f.sync().Push(ctx, true, nil)
 	require.NoError(t, err)
-	revision, proof, found, err = store.SessionSourceProof(ctx, "old")
+	revision, found, err = store.SessionSourceRevision(ctx, "old")
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, localRevision, revision)
-	require.Equal(t, localProof, proof)
+}
+
+func TestSessionSourceLegacyReplica(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	_, err := f.sync().Push(ctx, true, nil)
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(ctx, "DROP TABLE session_source_witnesses")
+	require.NoError(t, err)
+	store := &Store{pg: f.pg, ownedDB: f.pg}
+	_, _, err = store.SessionSourceRevision(ctx, "old")
+	require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
+	_, err = f.sync().Push(ctx, true, nil)
+	require.NoError(t, err)
+	local, _, err := f.local.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	remote, found, err := store.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, local, remote)
 }

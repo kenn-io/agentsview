@@ -20,19 +20,10 @@ func (f *sessionSourceFake) SessionSourceRevision(context.Context, string) (stri
 	f.revisionCalls++
 	return "revision", f.found, f.err
 }
-func (f *sessionSourceFake) SessionSourceProof(context.Context, string) (string, string, bool, error) {
-	f.proofCalls++
-	return "snapshot revision", "proof", f.found, f.err
-}
 func TestSessionSourceStore(t *testing.T) {
 	f := &sessionSourceFake{found: true}
 	s := &Server{db: f}
-	out, err := s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo", Proof: true})
-	require.NoError(t, err)
-	require.Equal(t, "snapshot revision", out.Body.SourceRevision)
-	require.Equal(t, 1, f.proofCalls)
-	require.Zero(t, f.revisionCalls)
-	_, err = s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
+	_, err := s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
 	require.NoError(t, err)
 	require.Equal(t, 1, f.revisionCalls)
 	f.found = false

@@ -222,5 +222,4 @@ var (
 
 type SessionSourceStore interface {
 	SessionSourceRevision(context.Context, string) (string, bool, error)
-	SessionSourceProof(context.Context, string) (string, string, bool, error)
 }

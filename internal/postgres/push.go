@@ -746,12 +746,16 @@ func (s *Sync) pushWithOptions(
 					id, err,
 				)
 			}
+			sourceRevision, _, err := s.local.SessionSourceRevision(ctx, id)
+			if err != nil {
+				return result, fmt.Errorf("reading source revision %s: %w", id, err)
+			}
 			sess := sessionByID[id]
 			sessionFingerprints[id] = sessionPushFingerprint(
 				sess, db.MirroredSessionMachine(sess, s.machine),
 				s.archiveID, usageFP, markerID,
 				dependencyFP+"\x00external-parent:"+externalParents[id]+"\x00source-database-generation:"+
-					s.databaseGeneration+"\x00archive-content:"+string(s.local.ArchiveContent()),
+					s.databaseGeneration+"\x00archive-content:"+string(s.local.ArchiveContent())+"\x00source-revision:"+sourceRevision,
 			)
 			prepared++
 			if prepared%pushPrepareProgressStride == 0 {
@@ -1609,6 +1613,18 @@ func (s *Sync) pushBatchAttempt(
 	preloadComparisons, batchNewSessions, batchExistingSessions bool,
 ) (batchResult, error) {
 	pushedStart := len(*pushed)
+	// Capture before reading transcripts; publish only if no local mutation occurred.
+	sourceRevisions := make(map[string]string, len(batch))
+	for _, sess := range batch {
+		revision, found, err := s.local.SessionSourceRevision(ctx, sess.ID)
+		if err != nil {
+			return batchResult{}, err
+		}
+		if found {
+			sourceRevisions[sess.ID] = revision
+		}
+	}
+
 	// A dedicated connection lets batched preloads and writes reach the pgx
 	// connection that holds this transaction.
 	conn, err := s.pg.Conn(ctx)
@@ -1846,6 +1862,25 @@ func (s *Sync) pushBatchAttempt(
 		n++
 	}
 
+	for _, sess := range (*pushed)[pushedStart:] {
+		revision, found, err := s.local.SessionSourceRevision(ctx, sess.ID)
+		if err != nil {
+			return batchResult{}, err
+		}
+		if !found || revision != sourceRevisions[sess.ID] {
+			revision = ""
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO session_source_witnesses
+   (session_id, archive_id, generation, transcript_revision, revision)
+   SELECT id, source_archive_id, source_database_generation, transcript_revision, $2
+   FROM sessions WHERE id=$1 AND source_archive_id=$3 AND source_database_generation=$4
+   ON CONFLICT(session_id) DO UPDATE SET archive_id=EXCLUDED.archive_id,
+   generation=EXCLUDED.generation, transcript_revision=EXCLUDED.transcript_revision, revision=EXCLUDED.revision`,
+			sess.ID, revision, s.archiveID, s.databaseGeneration)
+		if err != nil {
+			return batchResult{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		*pushed = (*pushed)[:pushedStart]
 		if isTransientPGConnectionError(ctx, err) {

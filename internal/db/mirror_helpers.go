@@ -1,12 +1,10 @@
 package db
 
 import (
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
-	"hash"
 	"sort"
 	"time"
 
@@ -170,39 +168,7 @@ func PGPushTimestampFingerprintText(value string) string {
 	return t.Truncate(time.Microsecond).UTC().Format(time.RFC3339Nano)
 }
 
-func PGProofTimestampText(value string) string {
-	if _, ok := ParseSQLiteTimestamp(value); value != "" && !ok {
-		return value
-	}
-	return PGPushTimestampFingerprintText(value)
-}
 func SourceToken(kind, archiveID, generation, value string) string {
-	data, _ := json.Marshal([]string{kind, archiveID, generation, value})
+	data, _ := json.Marshal([]string{"v1", kind, archiveID, generation, value})
 	return base64.RawURLEncoding.EncodeToString(data)
-}
-func ClaudeIDComparisonRow(m Message) string {
-	id, request := SanitizeUTF8(m.ClaudeMessageID), SanitizeUTF8(m.ClaudeRequestID)
-	return fmt.Sprintf("%d|%d:%s|%d:%s;", m.Ordinal, len(id), id, len(request), request)
-}
-
-type SourceProofHasher struct{ streams [8]hash.Hash }
-
-func NewSourceProofHasher() *SourceProofHasher {
-	h := &SourceProofHasher{}
-	for i := range h.streams {
-		h.streams[i] = sha256.New()
-	}
-	return h
-}
-func (h *SourceProofHasher) Add(fields MessageComparisonFields, ids string) {
-	for i, value := range []string{fields.ContentHash, fields.RoleTime, fields.Flags, fields.Dialogue, fields.Token, fields.ToolCalls, fields.ToolResults, ids} {
-		h.streams[i].Write([]byte(value))
-	}
-}
-func (h *SourceProofHasher) Sum() string {
-	final := sha256.New()
-	for _, stream := range h.streams {
-		final.Write(stream.Sum(nil))
-	}
-	return base64.RawURLEncoding.EncodeToString(final.Sum(nil))
 }

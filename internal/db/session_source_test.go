@@ -1,9 +1,11 @@
 package db
 
 import (
-	"github.com/stretchr/testify/require"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestSessionSource(t *testing.T) {
@@ -14,35 +16,27 @@ func TestSessionSource(t *testing.T) {
 	require.False(t, found)
 	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
-	revision, proof, found, err := d.SessionSourceProof(ctx, "source")
+	revision, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.True(t, found)
-	require.NotEmpty(t, proof)
+	require.NotEmpty(t, revision)
 	cheap, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, revision, cheap)
-	_, same, _, err := d.SessionSourceProof(ctx, "source")
+	same, _, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
-	require.Equal(t, proof, same)
-	_, err = d.getWriter().ExecContext(ctx, "UPDATE messages SET content='world' WHERE session_id='source'")
+	require.Equal(t, revision, same)
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET transcript_revision=transcript_revision+1 WHERE id='source'")
 	require.NoError(t, err)
-	_, changed, _, err := d.SessionSourceProof(ctx, "source")
+	changed, _, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
-	require.NotEqual(t, proof, changed)
+	require.NotEqual(t, revision, changed)
 	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at='2026-01-01' WHERE id='source'")
 	require.NoError(t, err)
-	_, _, found, err = d.SessionSourceProof(ctx, "source")
+	_, found, err = d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.False(t, found)
-}
-
-func TestSessionSourceHelpers(t *testing.T) {
-	require.NotEqual(t, ClaudeIDComparisonRow(Message{ClaudeMessageID: "a|b", ClaudeRequestID: "c"}), ClaudeIDComparisonRow(Message{ClaudeMessageID: "a", ClaudeRequestID: "b|c"}))
-	require.Equal(t, "invalid", PGProofTimestampText("invalid"))
-	require.Equal(t, "", PGProofTimestampText(""))
-	require.Equal(t, PGPushTimestampFingerprintText("2026-01-01T01:00:00+01:00"), PGProofTimestampText("2026-01-01T00:00:00Z"))
-	require.NotEqual(t, SourceToken("revision", "a", "b", "c"), SourceToken("proof", "a", "b", "c"))
 }
 
 func TestSessionSourceMissingIdentity(t *testing.T) {
@@ -58,35 +52,12 @@ func TestSessionSourceMissingIdentity(t *testing.T) {
 	}
 }
 
-func TestSessionSourceStreamPages(t *testing.T) {
-	messages := []Message{{Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}, {Ordinal: 8, Role: "assistant", Content: "world", ContentLength: 5}}
-	rows := NewSourceProofHasher()
-	whole := NewSourceProofHasher()
-	var fields MessageComparisonFields
-	var ids string
-	for _, m := range messages {
-		f := MessageComparisonRow(m, PGProofTimestampText)
-		i := ClaudeIDComparisonRow(m)
-		rows.Add(f, i)
-		fields.ContentHash += f.ContentHash
-		fields.RoleTime += f.RoleTime
-		fields.Flags += f.Flags
-		fields.Dialogue += f.Dialogue
-		fields.Token += f.Token
-		fields.ToolCalls += f.ToolCalls
-		fields.ToolResults += f.ToolResults
-		ids += i
-	}
-	whole.Add(fields, ids)
-	require.Equal(t, whole.Sum(), rows.Sum())
-}
-
 func TestSessionSourceSnapshotDuringEdit(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "source", Role: "user", Content: "before", ContentLength: 6}}))
-	revision, proof, found, err := d.SessionSourceProof(ctx, "source")
+	revision, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.True(t, found)
 
@@ -109,18 +80,16 @@ func TestSessionSourceSnapshotDuringEdit(t *testing.T) {
 	require.NoError(t, conn.Close())
 	_, err = d.getWriter().ExecContext(ctx, `ALTER TABLE archive_metadata RENAME TO source_metadata; CREATE VIEW archive_metadata AS SELECT key, observe_source(value) AS value FROM source_metadata`)
 	require.NoError(t, err)
-	gotRevision, gotProof, found, err := d.SessionSourceProof(ctx, "source")
+	gotRevision, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.NoError(t, editErr)
 	require.True(t, edited)
 	require.True(t, found)
 	require.Equal(t, revision, gotRevision)
-	require.Equal(t, proof, gotProof)
-	nextRevision, nextProof, found, err := d.SessionSourceProof(ctx, "source")
+	nextRevision, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.True(t, found)
 	require.NotEqual(t, revision, nextRevision)
-	require.NotEqual(t, proof, nextProof)
 }
 
 func TestSessionSourceDivergedArchiveCopy(t *testing.T) {
@@ -140,12 +109,37 @@ func TestSessionSourceDivergedArchiveCopy(t *testing.T) {
 	}{{d, "first"}, {copied, "other"}} {
 		require.NoError(t, side.archive.ReplaceSessionMessages(ctx, "source", []Message{{SessionID: "source", Role: "user", Content: side.content, ContentLength: 5}}))
 	}
-	revision, proof, found, err := d.SessionSourceProof(ctx, "source")
+	revision, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.True(t, found)
-	copyRevision, copyProof, found, err := copied.SessionSourceProof(ctx, "source")
+	copyRevision, found, err := copied.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, revision, copyRevision)
-	require.NotEqual(t, proof, copyProof)
+	require.NotEqual(t, revision, copyRevision)
+}
+
+func TestSessionSourceWithoutTranscriptRead(t *testing.T) {
+	d := testSessionExportDB(t)
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	_, err := d.getWriter().ExecContext(t.Context(), "ALTER TABLE messages RENAME TO hidden_messages")
+	require.NoError(t, err)
+	_, found, err := d.SessionSourceRevision(t.Context(), "source")
+	require.NoError(t, err)
+	require.True(t, found)
+}
+
+func TestTokenFingerprintIDs(t *testing.T) {
+	var a, b strings.Builder
+	tokenFingerprintRow{claudeMessageID: "a|b", claudeRequestID: "c"}.appendTo(&a)
+	tokenFingerprintRow{claudeMessageID: "a", claudeRequestID: "b|c"}.appendTo(&b)
+	require.NotEqual(t, a.String(), b.String())
+}
+
+func TestSessionSourceMissingWitness(t *testing.T) {
+	d := testSessionExportDB(t)
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	_, err := d.getWriter().ExecContext(t.Context(), "DELETE FROM session_source_witnesses WHERE session_id='source'")
+	require.NoError(t, err)
+	_, _, err = d.SessionSourceRevision(t.Context(), "source")
+	require.ErrorIs(t, err, ErrSessionRevisionUnavailable)
 }
