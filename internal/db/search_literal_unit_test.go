@@ -208,6 +208,7 @@ func TestLiteralNestedSecretRedaction(t *testing.T) {
 	for _, body := range []string{
 		`{"api_key":"\"vZ7fK2mQ9xR4pL8sN6cY3wA5\""}`,
 		`{"api_key":"{\"v\":\"vZ7fK2mQ9xR4pL8sN6cY3wA5\"}"}`,
+		`{"api_key":{"v":"vZ7fK2mQ9xR4pL8sN6cY3wA5"}}`,
 	} {
 		t.Run(body, func(t *testing.T) {
 			text, start, end, ok := LiteralSpan(1, body, secret)
