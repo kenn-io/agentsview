@@ -61,8 +61,8 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 						}
 					}
 					if i := strings.Index(values[name], pattern); i >= 0 {
-						text, offset := literalFieldText(name, values[name])
-						return text, offset + i, offset + i + len(pattern), true
+						text, start, end := literalFieldText(name, values[name], i, i+len(pattern))
+						return text, start, end, true
 					}
 				}
 			}
@@ -121,8 +121,8 @@ func literalWalk(text, pattern string, level int, context string) (string, int, 
 			}
 		}
 		if i := strings.Index(value, pattern); i >= 0 {
-			text, offset := literalFieldText(field, value)
-			return text, offset + i, offset + i + len(pattern), true
+			text, start, end := literalFieldText(field, value, i, i+len(pattern))
+			return text, start, end, true
 		}
 	}
 }
@@ -144,20 +144,28 @@ func literalHoldsJSON(value string) bool {
 // the secret detector's minimum three-character key, so extend its context.
 var literalAssignment = regexp.MustCompile(`^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 
-func literalFieldText(key, value string) (string, int) {
+func literalFieldText(key, value string, start, end int) (string, int, int) {
 	if key == "" {
-		return value, 0
+		return value, start, end
 	}
 	if assignment := literalAssignment.FindStringSubmatchIndex(value); assignment != nil {
 		if assignment[5]-assignment[4] >= 3 {
 			prefix := key + "\n"
-			return prefix + value, len(prefix)
+			return prefix + value, start + len(prefix), end + len(prefix)
 		}
 		// Put the field immediately before the identifier, after indentation.
 		leading := assignment[3]
 		prefix := key + "_"
-		return value[:leading] + prefix + value[leading:], len(prefix)
+		// Shift each boundary independently. A match spanning the insertion
+		// includes the added context; indentation-only matches stay in place.
+		if start >= leading {
+			start += len(prefix)
+		}
+		if end > leading {
+			end += len(prefix)
+		}
+		return value[:leading] + prefix + value[leading:], start, end
 	}
 	prefix := key + ": "
-	return prefix + value, len(prefix)
+	return prefix + value, start + len(prefix), end + len(prefix)
 }
