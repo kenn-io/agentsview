@@ -285,4 +285,43 @@ func TestSessionSourceOldPublisher(t *testing.T) {
 	store := &Store{pg: f.pg}
 	_, _, err = store.SessionSourceRevision(ctx, "old")
 	require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
+	_, err = s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	local, _, err := f.local.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	remote, found, err := store.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, local, remote)
+	var content string
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT content FROM messages WHERE session_id='old'").Scan(&content))
+	require.Equal(t, "old", content)
+}
+
+func TestSessionSourceAppendKeepsPrefix(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	s := f.sync()
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	prefix := pgMessageCTID(t, f.pg, "old", 0)
+	untouched := pgMessageCTID(t, f.pg, "mid", 0)
+	require.NoError(t, f.local.InsertMessages(ctx, []db.Message{{SessionID: "old", Ordinal: 1, Role: "assistant", Content: "reply", ContentLength: 5, Timestamp: "2026-01-01T00:01:00Z"}}))
+	local, _, err := f.local.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	store := &Store{pg: f.pg}
+	remote, _, err := store.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.NotEqual(t, local, remote)
+	_, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, prefix, pgMessageCTID(t, f.pg, "old", 0))
+	require.Equal(t, untouched, pgMessageCTID(t, f.pg, "mid", 0))
+	remote, found, err := store.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, local, remote)
+	var content string
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT content FROM messages WHERE session_id='old' AND ordinal=1").Scan(&content))
+	require.Equal(t, "reply", content)
 }

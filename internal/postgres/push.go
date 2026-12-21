@@ -1694,31 +1694,6 @@ func (s *Sync) pushBatchAttempt(
 		comparisons = comparisonsBatch
 	}
 
-	// Compare before the session upsert overwrites the prior publisher's token.
-	verified := make(map[string]bool, len(batch))
-	rows, err := tx.QueryContext(ctx, "SELECT id, COALESCE(transcript_revision, '') FROM sessions WHERE id=ANY($1) FOR UPDATE", sessionIDs)
-	if err != nil {
-		return batchResult{}, err
-	}
-	for rows.Next() {
-		var id, prior string
-		if err := rows.Scan(&id, &prior); err != nil {
-			rows.Close()
-			return batchResult{}, err
-		}
-		verified[id] = sourceRevisions[id] != "" && prior == sourceRevisions[id]
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return batchResult{}, err
-	}
-	for _, sess := range batch {
-		if !verified[sess.ID] {
-			batchExistingSessions = false
-		}
-	}
-
 	var newSessions *newSessionBatch
 	if batchNewSessions {
 		newSessions, err = s.prepareNewSessionBatch(ctx, conn, tx, batch, comparisons, markerID, legacyMarkerMachines, externalParents, receivedByPush)
@@ -1815,7 +1790,7 @@ func (s *Sync) pushBatchAttempt(
 		}
 
 		msgCount, messagesChanged, err := s.pushMessages(
-			ctx, tx, sess.ID, rewriteTranscripts || !verified[sess.ID],
+			ctx, tx, sess.ID, rewriteTranscripts,
 			sessionUsageFingerprints, comparisons,
 		)
 		if err != nil {
