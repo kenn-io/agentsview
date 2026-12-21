@@ -53,6 +53,35 @@ func TestLiteralSpan(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestLiteralNestedCodeMode(t *testing.T) {
+	const pattern = `model_reasoning_effort = "xhigh"`
+	for _, tc := range []struct {
+		name, call, key, value, pattern string
+	}{
+		{"command", "tools.exec_command", "command", pattern, pattern},
+		{"patch", "tools.apply_patch", "patch", "*** Begin Patch\n+" + pattern + "\n*** End Patch", pattern},
+		{"secret", "tools.exec_command", "api_key", "vZ7fK2mQ9xR4pL8sN6cY3wA5", "vZ7fK2mQ9xR4pL8sN6cY3wA5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nested, err := json.Marshal(map[string]string{tc.key: tc.value})
+			require.NoError(t, err)
+			arg, err := json.Marshal(string(nested))
+			require.NoError(t, err)
+			body := "const payload = " + string(arg) + "; " + tc.call + "(payload)"
+			text, start, end, ok := LiteralSpan(1, body, tc.pattern)
+			require.True(t, ok)
+			assert.Equal(t, tc.pattern, text[start:end])
+			assert.Contains(t, text, tc.key)
+			snippet := (ContentSearchFilter{}).BuildSnippet(text, start, end)
+			if tc.name == "secret" {
+				assert.NotContains(t, snippet, tc.value)
+			} else {
+				assert.Contains(t, snippet, tc.pattern)
+			}
+		})
+	}
+}
+
 func TestLiteralSpanKeyContext(t *testing.T) {
 	for _, body := range []string{
 		`{"api_key":"value"}`,

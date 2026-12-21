@@ -53,6 +53,11 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 				values := map[string]string{call.ArgName: call.Arg}
 				maps.Copy(values, call.Fields)
 				for _, name := range slices.Sorted(maps.Keys(values)) {
+					if len(values[name]) <= literalMaxNestedString && literalHoldsContainer(values[name]) {
+						if t, s, e, ok := literalWalk(values[name], pattern, 1); ok {
+							return t, s, e, true
+						}
+					}
 					if i := strings.Index(values[name], pattern); i >= 0 {
 						prefix := ""
 						if name != "" {
