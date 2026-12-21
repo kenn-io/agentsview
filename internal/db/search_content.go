@@ -552,7 +552,7 @@ func (db *DB) searchContentWordsOrSubstring(ctx context.Context, f ContentSearch
 }
 
 func (db *DB) searchContentLiteral(ctx context.Context, f ContentSearchFilter) (ContentSearchPage, error) {
-	matches, err := searchWithSubstringCandidates(ctx, db, f, []string{f.Pattern},
+	matches, err := searchWithSubstringCandidates(ctx, db, f, [][]string{{f.Pattern}},
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 			matches, _, err := exactContentRows(ctx, tx, f, candidates, 0)
 			return matches, err
@@ -1123,10 +1123,15 @@ func (db *DB) searchContentRegex(
 		defer release()
 	}
 
-	literals := regexBodyLiterals(re, requiredLiterals(f.Pattern))
-	out, err := searchWithSubstringCandidates(ctx, db, f, regexLiteralTexts(literals),
+	groups := requiredLiteralGroups(f.Pattern)
+	texts := make([][]string, len(groups))
+	for i := range groups {
+		groups[i] = regexBodyLiterals(re, groups[i])
+		texts[i] = regexLiteralTexts(groups[i])
+	}
+	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-			return db.regexSearchRows(ctx, tx, f, re, literals, candidates)
+			return db.regexSearchRows(ctx, tx, f, re, groups, candidates)
 		})
 	if err != nil {
 		return ContentSearchPage{}, err
@@ -1142,12 +1147,12 @@ func (db *DB) searchContentRegex(
 // newest first, and keeps the RE2 matches for the page at f.Cursor, plus one
 // more for cursor detection. It stops after the batch that fills the page.
 func (db *DB) regexSearchRows(
-	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, literals []RegexText,
+	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, re *regexp.Regexp, groups [][]RegexText,
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
 	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
-		rows, err := regexCandidateRows(ctx, tx, f, literals, scope, scopeArgs, candidates)
+		rows, err := regexCandidateRows(ctx, tx, f, groups, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
 		}
@@ -1231,10 +1236,9 @@ func (p *regexPage) read(rows *sql.Rows) error {
 // sort_ts, src, row_id, legacy_thinking. Indexed branches keep only the rows
 // candidates lists.
 func regexCandidateRows(
-	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, literals []RegexText,
+	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, groups [][]RegexText,
 	scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (*sql.Rows, error) {
-	literals = capRegexLiterals(literals)
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 	callSQL, callArgs := toolCallFilterSQL(f)
 	eventSQL, eventArgs := toolEventFilterSQL(f)
@@ -1243,24 +1247,40 @@ func regexCandidateRows(
 	var args []any
 
 	addLiterals := func() {
-		for _, literal := range literals {
-			args = append(args, literal.Text)
+		for _, group := range groups {
+			for _, literal := range capRegexLiterals(group) {
+				args = append(args, literal.Text)
+			}
 		}
 	}
 	prefilterClause := func(col string) string {
-		if len(literals) == 0 {
-			return col + " IS NOT NULL"
-		}
-		conditions := make([]string, 0, len(literals))
-		for _, literal := range literals {
-			column := col
-			if literal.Fold {
-				column = "lower(" + col + ")"
+		for _, group := range groups {
+			if len(group) == 0 {
+				return col + " IS NOT NULL"
 			}
-			conditions = append(conditions, "instr("+column+", ?) > 0")
+		}
+		var alternatives []string
+		for _, group := range groups {
+			var conditions []string
+			for _, literal := range capRegexLiterals(group) {
+				column := col
+				if literal.Fold {
+					column = "lower(" + col + ")"
+				}
+				conditions = append(conditions, "instr("+column+", ?) > 0")
+			}
+			clause := strings.Join(conditions, " AND ")
+			if len(groups) > 1 {
+				clause = "(" + clause + ")"
+			}
+			alternatives = append(alternatives, clause)
 		}
 		addLiterals()
-		return strings.Join(conditions, " AND ")
+		clause := strings.Join(alternatives, " OR ")
+		if len(groups) > 1 {
+			clause = "(" + clause + ")"
+		}
+		return clause
 	}
 
 	sysPred := "1=1"
@@ -1565,26 +1585,7 @@ func requiredLiterals(pattern string) []RegexText {
 	visit = func(re *syntax.Regexp) {
 		switch re.Op {
 		case syntax.OpLiteral:
-			var run []rune
-			fold := re.Flags&syntax.FoldCase != 0
-			flush := func() {
-				if len(run) > 0 {
-					text := string(run)
-					if fold {
-						text = strings.ToLower(text)
-					}
-					literals = append(literals, RegexText{Text: text, Fold: fold})
-				}
-				run = nil
-			}
-			for _, r := range re.Rune {
-				if r == 0 || r == utf8.RuneError || (fold && (r > 127 || r == 'K' || r == 'k' || r == 'S' || r == 's')) {
-					flush()
-				} else {
-					run = append(run, r)
-				}
-			}
-			flush()
+			literals = append(literals, regexLiteralRuns(re)...)
 		case syntax.OpCapture, syntax.OpPlus:
 			visit(re.Sub[0])
 		case syntax.OpRepeat:
@@ -1600,6 +1601,87 @@ func requiredLiterals(pattern string) []RegexText {
 	}
 	visit(re)
 	return literals
+}
+
+const maxRegexAlternatives = 8
+
+func regexLiteralRuns(re *syntax.Regexp) []RegexText {
+	var out []RegexText
+	var run []rune
+	fold := re.Flags&syntax.FoldCase != 0
+	flush := func() {
+		if len(run) > 0 {
+			text := string(run)
+			if fold {
+				text = strings.ToLower(text)
+			}
+			out = append(out, RegexText{Text: text, Fold: fold})
+		}
+		run = nil
+	}
+	for _, r := range re.Rune {
+		if r == 0 || r == utf8.RuneError || (fold && (r > 127 || r == 'K' || r == 'k' || r == 'S' || r == 's')) {
+			flush()
+		} else {
+			run = append(run, r)
+		}
+	}
+	flush()
+	return out
+}
+
+func requiredLiteralGroups(pattern string) [][]RegexText {
+	re, _ := syntax.Parse(pattern, syntax.Perl)
+	var visit func(*syntax.Regexp) [][]RegexText
+	visit = func(re *syntax.Regexp) [][]RegexText {
+		empty := [][]RegexText{nil}
+		switch re.Op {
+		case syntax.OpLiteral:
+			return [][]RegexText{regexLiteralRuns(re)}
+		case syntax.OpCapture, syntax.OpPlus:
+			return visit(re.Sub[0])
+		case syntax.OpRepeat:
+			if re.Min > 0 {
+				return visit(re.Sub[0])
+			}
+		case syntax.OpAlternate:
+			var result [][]RegexText
+			for _, sub := range re.Sub {
+				part := visit(sub)
+				for _, group := range part {
+					if len(group) == 0 {
+						return empty
+					}
+				}
+				if len(result)+len(part) > maxRegexAlternatives {
+					return empty
+				}
+				result = append(result, part...)
+			}
+			return result
+		case syntax.OpConcat:
+			result := empty
+			for _, sub := range re.Sub {
+				part := visit(sub)
+				if len(result)*len(part) > maxRegexAlternatives {
+					continue
+				}
+				var product [][]RegexText
+				for _, a := range result {
+					for _, b := range part {
+						group := append([]RegexText(nil), a...)
+						product = append(product, append(group, b...))
+					}
+				}
+				result = product
+			}
+			return result
+		default:
+			return empty
+		}
+		return empty
+	}
+	return visit(re)
 }
 
 // RegexRequiredText returns a usable prefix or sole required run for replica filters.

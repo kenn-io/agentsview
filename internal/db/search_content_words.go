@@ -2057,7 +2057,7 @@ func (db *DB) searchContentWords(
 	var matches []ContentMatch
 	var err error
 	if exact {
-		matches, err = searchWithSubstringCandidates(ctx, db, f, []string{f.Pattern}, search)
+		matches, err = searchWithSubstringCandidates(ctx, db, f, [][]string{{f.Pattern}}, search)
 	} else {
 		snapshot, snapshotErr := db.BeginMessageSnapshot(ctx)
 		if snapshotErr != nil {

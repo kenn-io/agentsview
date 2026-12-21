@@ -1579,8 +1579,13 @@ narrows candidates. A search intersects the listed IDs for the pattern's
 sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
 Regex search intersects index lists for required literals and filters every
 source with NUL-safe `instr`; Go's regex engine decides the final match. The
-filter folds case only for case-insensitive literals. Alternation branches keep
-scanning when no literal outside them is required. The tokenizer folds case for
+filter folds case only for case-insensitive literals. A regex with
+alternatives (`foo|bar`) uses the index only when every alternative requires
+literal text of at least three characters; otherwise the search scans. Each
+alternative uses up to 32 of its trigrams. The filter keeps at most eight
+literal combinations. A part that would push past eight is left out, while
+earlier parts still narrow: in `(foo|bar)(baz|qux|quux)(one|two)`, the first
+two groups make six combinations and the third group is dropped. The tokenizer folds case for
 every script while `LIKE` and `lower()` fold only ASCII, so the index returns a
 superset and results stay identical to a scan. Patterns shorter than three
 characters and single-session searches keep the scan. Message and thinking
