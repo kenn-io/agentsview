@@ -1325,7 +1325,7 @@ func regexCandidateRows(
 			WHERE m.%s AND %s AND m.thinking_text <> '' AND %s`, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
 	}
 	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
-		w := prefilterClause("tc.input_json") + candidates.toolInput.sql
+		w := appendToolPrefilter(&args, f, "tc.input_json", literals, true) + candidates.toolInput.sql
 		args = append(args, candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1344,7 +1344,7 @@ func regexCandidateRows(
 		args = append(args, callArgs...)
 	}
 	if hasSource(f, "tool_result") && !candidates.toolResult.empty && f.toolResultLegacyBranches() {
-		w := prefilterClause("tc.result_content") + candidates.toolResult.sql
+		w := appendToolPrefilter(&args, f, "tc.result_content", literals, false) + candidates.toolResult.sql
 		args = append(args, candidates.toolResult.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1366,7 +1366,7 @@ func regexCandidateRows(
 		args = append(args, callArgs...)
 	}
 	if hasSource(f, "tool_result") && !candidates.toolEvent.empty {
-		wEv := prefilterClause("tre.content") + candidates.toolEvent.sql
+		wEv := appendToolPrefilter(&args, f, "tre.content", literals, false) + candidates.toolEvent.sql
 		args = append(args, candidates.toolEvent.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id AS session_id, s.project AS project,
@@ -1430,6 +1430,22 @@ func appendPrefilter(args *[]any, col string, literals []RegexText) string {
 		*args = append(*args, literal.Text)
 	}
 	return strings.Join(conditions, " AND ")
+}
+
+// appendToolPrefilter returns the SQL a tool body must satisfy to be worth
+// decoding. In literal mode a decoded match needs the pattern as stored, a
+// backslash for a JSON or string escape (such as \u006e), or, for tool input,
+// "tools." for Codex code-mode syntax. Other modes use appendPrefilter.
+func appendToolPrefilter(args *[]any, f ContentSearchFilter, col string, literals []RegexText, codeMode bool) string {
+	if f.Mode != "literal" || f.Pattern == "" {
+		return appendPrefilter(args, col, literals)
+	}
+	*args = append(*args, f.Pattern)
+	clause := "instr(" + col + ", ?) > 0 OR instr(" + col + ", char(92)) > 0"
+	if codeMode {
+		clause += " OR instr(" + col + ", 'tools.') > 0"
+	}
+	return "(" + clause + ")"
 }
 
 // PlainTextLiterals returns the text a candidate row must hold for sources
