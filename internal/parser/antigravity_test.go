@@ -4186,6 +4186,21 @@ func TestExtractTokenUsageLargeValueFalsePositive(t *testing.T) {
 }
 
 func TestAntigravityCLITranscriptFidelity(t *testing.T) {
+	t.Run("partially decoded database is summary", func(t *testing.T) {
+		root := t.TempDir()
+		id := "11111111-2222-3333-4444-555555555555"
+		mustMkdir(t, filepath.Join(root, "conversations"))
+		path := filepath.Join(root, "conversations", id+".db")
+		createAntigravityTestDB(t, path)
+		database, err := sql.Open("sqlite3", path)
+		require.NoError(t, err)
+		mustExec(t, database, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 15, X'00')`)
+		require.NoError(t, database.Close())
+		sess, messages, _, _, err := parseAntigravityCLITestSessionWithStatus(t, path, "", "test-machine")
+		require.NoError(t, err)
+		require.NotEmpty(t, messages)
+		assert.Equal(t, TranscriptFidelitySummary, sess.TranscriptFidelity)
+	})
 	t.Run("covering sidecar is full", func(t *testing.T) {
 		root := t.TempDir()
 		id := "11111111-2222-3333-4444-555555555555"
