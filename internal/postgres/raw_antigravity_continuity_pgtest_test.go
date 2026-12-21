@@ -99,3 +99,26 @@ func TestHostedAntigravityParentWithinInstallation(t *testing.T) {
 		})
 	}
 }
+
+func TestHostedAntigravityParentAfterRootReset(t *testing.T) {
+	f := newProjectionFixture(t)
+	parent, _ := f.acceptScoped(t, "device-a", "parent", "", parser.AgentAntigravityCLI, "old-root", "/instances/a/conversations/parent.pb")
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parent), parent, antigravityOutcome("parent", "archived parent")))
+	child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentAntigravityCLI, "new-root", "/instances/a/conversations/child.db")
+	out := antigravityOutcome("child", "child")
+	out.Outcome.Results[0].Result.Session.ParentSessionID = "antigravity-cli:parent"
+	out.Outcome.Results[0].Result.Session.RelationshipType = parser.RelSubagent
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, out))
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	childID := rawBaseAlias(child, db.Session{ID: "antigravity-cli:child", Agent: string(parser.AgentAntigravityCLI)})
+	parentID := rawBaseAlias(parent, db.Session{ID: "antigravity-cli:parent", Agent: string(parser.AgentAntigravityCLI)})
+	got, err := h.GetSessionFull(t.Context(), childID)
+	require.NoError(t, err)
+	require.NotNil(t, got.ParentSessionID)
+	assert.Equal(t, parentID, *got.ParentSessionID)
+	children, err := h.GetChildSessions(t.Context(), parentID)
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	assert.Equal(t, childID, children[0].ID)
+}
