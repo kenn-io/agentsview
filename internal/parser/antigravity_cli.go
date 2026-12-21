@@ -1395,11 +1395,11 @@ type antigravityCLIPreview struct {
 func readAntigravityCLIPreviewFile(path string) ([]string, error) {
 	data, err := os.ReadFile(strings.TrimSuffix(path, ".pb") + ".preview.json")
 	if err != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // The optional preview may be unavailable.
 	}
 	var preview antigravityCLIPreview
 	if json.Unmarshal(data, &preview) != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // An invalid optional preview is ignored.
 	}
 	if preview.Version != antigravityCLIPreviewVersion {
 		return nil, fmt.Errorf("unsupported Antigravity CLI preview version %d", preview.Version)

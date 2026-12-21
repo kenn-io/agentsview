@@ -152,3 +152,33 @@ func TestProviderParserHostedAntigravityCLIKeyedPreview(t *testing.T) {
 	require.Len(t, hosted.Outcome.Results, 1)
 	assert.Equal(t, local.Results[0].Result.Messages, hosted.Outcome.Results[0].Result.Messages)
 }
+
+func TestHostedAntigravityImplicitKeyLossRetainsMembership(t *testing.T) {
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555551"
+	primary := filepath.Join(root, "implicit", id+".pb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
+	key := bytes.Repeat([]byte{0x42}, 32)
+	block, err := aes.NewCipher(key)
+	require.NoError(t, err)
+	gcm, err := cipher.NewGCM(block)
+	require.NoError(t, err)
+	text := "Synthetic assistant response long enough to appear in the transcript preview."
+	nonce := bytes.Repeat([]byte{1}, gcm.NonceSize())
+	plain := append([]byte{10, byte(len(text))}, []byte(text)...)
+	require.NoError(t, os.WriteFile(primary, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0o600))
+	t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(key))
+	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	raw, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	require.Len(t, raw.Sources, 1)
+	first, objects := manifestFromCapturePlan(t, parser.AgentAntigravityCLI, provider, raw.Sources[0])
+	captured := derivePiManifest(t, first, objects)
+	require.Len(t, captured.Outcome.Results, 1)
+	t.Setenv("ANTIGRAVITY_KEY", "")
+	second, objects := manifestFromCapturePlan(t, parser.AgentAntigravityCLI, provider, raw.Sources[0])
+	missing := derivePiManifest(t, second, objects)
+	assert.Empty(t, missing.Outcome.Results)
+	assert.False(t, missing.Outcome.ForceReplace, "a skipped unreadable implicit session must remain archived")
+}

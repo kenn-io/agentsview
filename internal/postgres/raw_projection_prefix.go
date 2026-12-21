@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Keep captured revisions intact while making a proven stale prefix a member
@@ -51,12 +52,14 @@ func reconcileRawPrefixes(ctx context.Context, tx *sql.Tx, group string) error {
 		}
 	}
 	// The legacy preview and its SQLite successor describe the same source,
-	// but the synthetic preview is not a prefix of the full transcript.
+	// but the synthetic preview is not a prefix of the full transcript. Wait
+	// for full fidelity before replacing a readable preview with its successor.
 	if len(payloads) > 1 {
 		rows, err := tx.QueryContext(ctx, `SELECT b.captured_session_id,m.source_key FROM raw_session_branches b JOIN raw_source_projections p ON p.source_id=b.source_id JOIN raw_manifests m ON m.manifest_id=b.manifest_id WHERE b.group_id=$1 AND b.active AND p.provider='antigravity-cli'`, group)
 		if err != nil {
 			return err
 		}
+		defer rows.Close()
 		type capture struct{ session, path string }
 		var captures []capture
 		for rows.Next() {
@@ -78,7 +81,7 @@ func reconcileRawPrefixes(ctx context.Context, tx *sql.Tx, group string) error {
 				continue
 			}
 			for _, newer := range captures {
-				if strings.TrimSuffix(older.path, ".pb")+".db" == newer.path && extends[newer.session] != nil {
+				if strings.TrimSuffix(older.path, ".pb")+".db" == newer.path && extends[newer.session] != nil && payloads[newer.session].Session.TranscriptFidelity == parser.TranscriptFidelityFull {
 					extends[older.session][newer.session] = true
 					if older.session != newer.session {
 						extends[newer.session][older.session] = false

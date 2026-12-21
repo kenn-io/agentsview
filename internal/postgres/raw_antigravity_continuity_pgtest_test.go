@@ -68,8 +68,26 @@ func TestHostedAntigravityFormatTransition(t *testing.T) {
 	_, err = h.StarSession(t.Context(), f.alias(t, pb))
 	require.NoError(t, err)
 	require.NoError(t, f.sink.SetPin(t.Context(), f.alias(t, pb), 0, true, "saved preview"))
-	sqlite, _ := f.acceptScoped(t, "device-a", "database", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/one.db")
-	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, sqlite), sqlite, antigravityOutcome("one", "full transcript")))
+	sqlite, dbReceipt := f.acceptScoped(t, "device-a", "database", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/one.db")
+
+	partial := antigravityOutcome("one", "summary prompt")
+	partial.Outcome.Results[0].Result.Session.TranscriptFidelity = parser.TranscriptFidelitySummary
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, sqlite), sqlite, partial))
+	pageBefore, err := h.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	var contents []string
+	for _, session := range pageBefore.Sessions {
+		messages, err := h.GetAllMessages(t.Context(), session.ID)
+		require.NoError(t, err)
+		for _, message := range messages {
+			contents = append(contents, message.Content)
+		}
+	}
+	assert.Contains(t, contents, "preview")
+	sqlite, _ = f.acceptScoped(t, "device-a", "database-complete", dbReceipt.Receipt, parser.AgentAntigravityCLI, "root", "/instances/a/conversations/one.db")
+	complete := antigravityOutcome("one", "full transcript")
+	complete.Outcome.Results[0].Result.Session.TranscriptFidelity = parser.TranscriptFidelityFull
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, sqlite), sqlite, complete))
 	pb, _ = f.acceptScoped(t, "device-a", "preview-again", receipt.Receipt, parser.AgentAntigravityCLI, "root", "/instances/a/conversations/one.pb")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, pb), pb, antigravityOutcome("one", "preview")))
 	page, err := h.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
