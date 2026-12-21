@@ -695,7 +695,7 @@ func parseOpenCodeStorageFile(
 func parseOpenCodeStorageFileContext(
 	ctx context.Context, sessionPath, machine string,
 ) (*ParsedSession, []ParsedMessage, error) {
-	snapshot, err := loadOpenCodeStorageSnapshot(ctx, sessionPath, true)
+	snapshot, err := loadOpenCodeStorageSnapshot(ctx, sessionPath, true, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -720,7 +720,7 @@ func parseOpenCodeStorageFileContext(
 
 // openCodeStorageSessionFingerprint hashes raw storage rows without parsing messages.
 func openCodeStorageSessionFingerprint(ctx context.Context, sessionPath string) (string, error) {
-	snapshot, err := loadOpenCodeStorageSnapshot(ctx, sessionPath, false)
+	snapshot, err := loadOpenCodeStorageSnapshot(ctx, sessionPath, false, false)
 	if err != nil {
 		return "", err
 	}
@@ -2002,7 +2002,7 @@ type openCodeStorageSnapshot struct {
 
 func loadOpenCodeStorageSnapshot(ctx context.Context,
 	sessionPath string,
-	includeMtime bool,
+	includeMtime, recordContent bool,
 ) (openCodeStorageSnapshot, error) {
 	raw, err := os.ReadFile(sessionPath)
 	if err != nil {
@@ -2012,7 +2012,10 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 		)
 	}
 
-	rec := &storageContentRecorder{}
+	var rec *storageContentRecorder
+	if recordContent {
+		rec = &storageContentRecorder{}
+	}
 	rec.add("session", filepath.Base(sessionPath), raw)
 	var sf openCodeStorageSessionFile
 	if err := json.Unmarshal(raw, &sf); err != nil {
@@ -2031,11 +2034,7 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 	root := filepath.Dir(filepath.Dir(filepath.Dir(
 		filepath.Dir(sessionPath),
 	)))
-	msgs, err := loadOpenCodeStorageMessages(root, sf.ID, rec)
-	if err != nil {
-		return openCodeStorageSnapshot{}, err
-	}
-	parts, err := loadOpenCodeStorageParts(root, msgs, rec)
+	msgs, parts, err := loadOpenCodeStorageMessagesAndParts(root, sf.ID, rec)
 	if err != nil {
 		return openCodeStorageSnapshot{}, err
 	}
@@ -2125,120 +2124,48 @@ type openCodeStoragePartFile struct {
 	Time      openCodeStorageTime `json:"time"`
 }
 
-func loadOpenCodeStorageMessages(
-	root, sessionID string, rec *storageContentRecorder,
-) ([]openCodeMessageRow, error) {
-	dir := filepath.Join(root, "storage", "message", sessionID)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf(
-			"reading opencode message dir %s: %w", dir, err,
-		)
-	}
-
+func loadOpenCodeStorageMessagesAndParts(root, sessionID string, rec *storageContentRecorder) ([]openCodeMessageRow, map[string][]openCodePartRow, error) {
 	var msgs []openCodeMessageRow
-	for _, entry := range entries {
-		if entry.IsDir() ||
-			!strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"reading opencode message file %s: %w",
-				path, err,
-			)
-		}
-		rec.add("message", entry.Name(), raw)
-		var mf openCodeStorageMessageFile
-		if err := json.Unmarshal(raw, &mf); err != nil {
-			return nil, fmt.Errorf(
-				"decoding opencode message file %s: %w",
-				path, err,
-			)
-		}
-		if mf.ID == "" {
-			return nil, fmt.Errorf(
-				"opencode message file %s missing id",
-				path,
-			)
-		}
-		msgs = append(msgs, openCodeMessageRow{
-			id:          mf.ID,
-			data:        string(raw),
-			timeCreated: mf.Time.messageSortTime(),
-			fileMtime:   mustEntryMtime(entry),
-		})
+	parts := make(map[string][]openCodePartRow)
+	err := walkOpenCodeStorageFiles(root, sessionID,
+		func(entry os.DirEntry, raw []byte) (string, error) {
+			rec.add("message", entry.Name(), raw)
+			var mf openCodeStorageMessageFile
+			if err := json.Unmarshal(raw, &mf); err != nil {
+				return "", err
+			}
+			if mf.ID == "" {
+				return "", fmt.Errorf("missing id")
+			}
+			msgs = append(msgs, openCodeMessageRow{id: mf.ID, data: string(raw), timeCreated: mf.Time.messageSortTime(), fileMtime: mustEntryMtime(entry)})
+			return mf.ID, nil
+		},
+		func(id string, entry os.DirEntry, raw []byte) error {
+			rec.add("part", id+"/"+entry.Name(), raw)
+			var pf openCodeStoragePartFile
+			if err := json.Unmarshal(raw, &pf); err != nil {
+				return err
+			}
+			if pf.ID == "" {
+				return fmt.Errorf("missing id")
+			}
+			if pf.MessageID == "" {
+				pf.MessageID = id
+			}
+			parts[id] = append(parts[id], openCodePartRow{id: pf.ID, messageID: pf.MessageID, data: string(raw), timeCreated: pf.Time.partSortTime(), fileMtime: mustEntryMtime(entry)})
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, nil, err
 	}
-
 	sort.Slice(msgs, func(i, j int) bool {
 		if msgs[i].timeCreated == msgs[j].timeCreated {
 			return msgs[i].id < msgs[j].id
 		}
 		return msgs[i].timeCreated < msgs[j].timeCreated
 	})
-	return msgs, nil
-}
-
-func loadOpenCodeStorageParts(
-	root string, msgs []openCodeMessageRow, rec *storageContentRecorder,
-) (map[string][]openCodePartRow, error) {
-	parts := make(map[string][]openCodePartRow, len(msgs))
-	for _, msg := range msgs {
-		dir := filepath.Join(root, "storage", "part", msg.id)
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, fmt.Errorf(
-				"reading opencode part dir %s: %w", dir, err,
-			)
-		}
-		for _, entry := range entries {
-			if entry.IsDir() ||
-				!strings.HasSuffix(entry.Name(), ".json") {
-				continue
-			}
-			path := filepath.Join(dir, entry.Name())
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return nil, fmt.Errorf(
-					"reading opencode part file %s: %w",
-					path, err,
-				)
-			}
-			rec.add("part", msg.id+"/"+entry.Name(), raw)
-			var pf openCodeStoragePartFile
-			if err := json.Unmarshal(raw, &pf); err != nil {
-				return nil, fmt.Errorf(
-					"decoding opencode part file %s: %w",
-					path, err,
-				)
-			}
-			if pf.ID == "" {
-				return nil, fmt.Errorf(
-					"opencode part file %s missing id",
-					path,
-				)
-			}
-			if pf.MessageID == "" {
-				pf.MessageID = msg.id
-			}
-			parts[msg.id] = append(parts[msg.id], openCodePartRow{
-				id:          pf.ID,
-				messageID:   pf.MessageID,
-				data:        string(raw),
-				timeCreated: pf.Time.partSortTime(),
-				fileMtime:   mustEntryMtime(entry),
-			})
-		}
-	}
-	return parts, nil
+	return msgs, parts, nil
 }
 
 // OpenCodeSourceMtime returns a composite mtime for either an

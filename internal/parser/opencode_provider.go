@@ -1083,7 +1083,7 @@ func (s openCodeFormatSourceSet) Fingerprint(
 	dbPath, _, sqliteSource := s.spec.parseVirtual(path)
 	var storageSnapshot *openCodeStorageSnapshot
 	if !sqliteSource && mtime == 0 {
-		snapshot, err := loadOpenCodeStorageSnapshot(ctx, path, true)
+		snapshot, err := loadOpenCodeStorageSnapshot(ctx, path, true, true)
 		if err != nil {
 			return SourceFingerprint{}, err
 		}
@@ -1161,7 +1161,7 @@ func (s openCodeFormatSourceSet) Fingerprint(
 	// persists. Project metadata is part of that fingerprint, so a metadata
 	// rewrite still invalidates a row whose session size and mtime are stable.
 	if storageSnapshot == nil {
-		snapshot, snapshotErr := loadOpenCodeStorageSnapshot(ctx, path, false)
+		snapshot, snapshotErr := loadOpenCodeStorageSnapshot(ctx, path, false, true)
 		if snapshotErr != nil {
 			return SourceFingerprint{}, snapshotErr
 		}

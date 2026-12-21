@@ -17,7 +17,7 @@ import (
 // file-backed OpenCode-format storage session: a digest over the name, size,
 // and nanosecond mtime of the session JSON and of every message and part
 // file its parse would read (the same .json filters as
-// loadOpenCodeStorageMessages and loadOpenCodeStorageParts). Two equal
+// walkOpenCodeStorageFiles). Two equal
 // states mean the parse inputs carry an identical stat signature, so a
 // session whose state matches a previously verified one can skip re-parsing.
 //

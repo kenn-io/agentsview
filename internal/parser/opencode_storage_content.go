@@ -21,12 +21,66 @@ func (r *storageContentRecorder) add(kind, name string, raw []byte) {
 	r.lines = append(r.lines, fmt.Sprintf("%s\x00%s\x00%x\n", kind, name, sum))
 }
 func (r *storageContentRecorder) sum() string {
+	if r == nil {
+		return ""
+	}
 	sort.Strings(r.lines)
 	h := sha256.New()
 	for _, line := range r.lines {
 		h.Write([]byte(line))
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// walkOpenCodeStorageFiles follows the IDs in message JSON, as the parser does.
+func walkOpenCodeStorageFiles(root, sessionID string,
+	message func(os.DirEntry, []byte) (string, error),
+	part func(string, os.DirEntry, []byte) error,
+) error {
+	dir := filepath.Join(root, "storage", "message", sessionID)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("reading opencode message dir %s: %w", dir, err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("reading opencode message file %s: %w", path, err)
+		}
+		id, err := message(entry, raw)
+		if err != nil {
+			return fmt.Errorf("reading opencode message file %s: %w", path, err)
+		}
+		partDir := filepath.Join(root, "storage", "part", id)
+		parts, err := os.ReadDir(partDir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("reading opencode part dir %s: %w", partDir, err)
+		}
+		for _, p := range parts {
+			if p.IsDir() || !strings.HasSuffix(p.Name(), ".json") {
+				continue
+			}
+			path := filepath.Join(partDir, p.Name())
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("reading opencode part file %s: %w", path, err)
+			}
+			if err := part(id, p, raw); err != nil {
+				return fmt.Errorf("reading opencode part file %s: %w", path, err)
+			}
+		}
+	}
+	return nil
 }
 
 // ContentOpenCodeStorageSessionState hashes the bytes and names read by the storage parser.
@@ -44,56 +98,31 @@ func ContentOpenCodeStorageSessionState(path string) (string, bool) {
 	if json.Unmarshal(raw, &session) != nil || session.ID == "" {
 		return "", false
 	}
-	if !openCodeUsableWorktree(session.Directory) {
-		project := openCodeProjectPath(path)
-		raw, err := os.ReadFile(project)
-		if err != nil && !os.IsNotExist(err) {
-			return "", false
-		}
-		if err == nil {
-			var p openCodeProjectFile
-			if json.Unmarshal(raw, &p) != nil {
-				return "", false
-			}
-			rec.add("project", filepath.Base(project), raw)
-		}
-	}
-	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))
-	dir := filepath.Join(root, "storage", "message", session.ID)
-	entries, err := os.ReadDir(dir)
-	if err != nil && !os.IsNotExist(err) {
+	if _, err = resolveOpenCodeStorageWorktreeRecorded(path, session.Directory, rec); err != nil {
 		return "", false
 	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			return "", false
-		}
-		rec.add("message", e.Name(), raw)
-		var msg struct {
-			ID string `json:"id"`
-		}
-		if json.Unmarshal(raw, &msg) != nil || msg.ID == "" {
-			return "", false
-		}
-		partsDir := filepath.Join(root, "storage", "part", msg.ID)
-		parts, err := os.ReadDir(partsDir)
-		if err != nil && !os.IsNotExist(err) {
-			return "", false
-		}
-		for _, p := range parts {
-			if p.IsDir() || !strings.HasSuffix(p.Name(), ".json") {
-				continue
+	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+	err = walkOpenCodeStorageFiles(root, session.ID,
+		func(entry os.DirEntry, raw []byte) (string, error) {
+			rec.add("message", entry.Name(), raw)
+			var msg struct {
+				ID string `json:"id"`
 			}
-			raw, err := os.ReadFile(filepath.Join(partsDir, p.Name()))
-			if err != nil {
-				return "", false
+			if err := json.Unmarshal(raw, &msg); err != nil {
+				return "", err
 			}
-			rec.add("part", msg.ID+"/"+p.Name(), raw)
-		}
+			if msg.ID == "" {
+				return "", fmt.Errorf("missing id")
+			}
+			return msg.ID, nil
+		},
+		func(id string, entry os.DirEntry, raw []byte) error {
+			rec.add("part", id+"/"+entry.Name(), raw)
+			return nil
+		},
+	)
+	if err != nil {
+		return "", false
 	}
 	return rec.sum(), true
 }

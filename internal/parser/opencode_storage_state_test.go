@@ -153,7 +153,7 @@ func TestContentOpenCodeStorageSessionStateMatchesFingerprintInputs(t *testing.T
 	path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_state", "state-app", "State Session")
 	state, ok := ContentOpenCodeStorageSessionState(path)
 	require.True(t, ok)
-	snapshot, err := loadOpenCodeStorageSnapshot(t.Context(), path, false)
+	snapshot, err := loadOpenCodeStorageSnapshot(t.Context(), path, false, true)
 	require.NoError(t, err)
 	require.Equal(t, snapshot.contentDigest, state)
 	part := filepath.Join(root, "storage", "part", "msg_1", "prt_1.json")
