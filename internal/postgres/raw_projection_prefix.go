@@ -149,17 +149,21 @@ func clearRawContinuationFields(s *db.Session) {
 }
 
 // rawAutomationNormalizationRank orders equal-length captures that differ only
-// in automation or relationship normalization across upgrades, preferring the
-// normalized automated form over legacy subagent representations.
+// in automation, relationship normalization, or Antigravity decoding metadata
+// across upgrades, preferring the normalized automated form over legacy
+// subagent representations and a decoded capture over a legacy one.
 func rawAutomationNormalizationRank(s db.Session) int {
+	rank := 0
 	switch {
 	case s.IsAutomated && s.RelationshipType == "":
-		return 2
+		rank = 4
 	case s.IsAutomated:
-		return 1
-	default:
-		return 0
+		rank = 2
 	}
+	if s.Agent == string(parser.AgentAntigravityCLI) && (s.SourceVersion != "" || s.TranscriptFidelity == "full") {
+		rank++
+	}
+	return rank
 }
 
 // rawSessionTotalGrew reports whether next is a later cumulative snapshot of
