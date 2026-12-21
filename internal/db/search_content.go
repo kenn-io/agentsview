@@ -442,7 +442,8 @@ func (db *DB) SearchContent(
 	case "regex":
 		return db.searchContentRegex(ctx, f)
 	case "literal":
-		return db.searchContentDecodedLiteral(ctx, f)
+		// Tool text gets no raw prefilter, since JSON can escape any character.
+		return db.searchContentMatched(ctx, f, LiteralMatcher(f.Pattern), nil)
 	case "fts":
 		return db.searchContentFTS(ctx, f)
 	default:
@@ -1123,12 +1124,6 @@ func (db *DB) searchContentRegex(
 		groups[i] = regexBodyLiterals(re, groups[i])
 	}
 	return db.searchContentMatched(ctx, f, RegexMatcher(re), groups)
-}
-
-// searchContentDecodedLiteral scans decoded tool values without a raw prefilter,
-// since JSON can escape any character.
-func (db *DB) searchContentDecodedLiteral(ctx context.Context, f ContentSearchFilter) (ContentSearchPage, error) {
-	return db.searchContentMatched(ctx, f, LiteralMatcher(f.Pattern), nil)
 }
 
 func (db *DB) searchContentMatched(ctx context.Context, f ContentSearchFilter, matcher ContentMatcher, groups [][]RegexText) (ContentSearchPage, error) {
