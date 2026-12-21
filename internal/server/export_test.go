@@ -1781,3 +1781,24 @@ func TestGenerateExportMarkdown_FilteredMessageFlags(t *testing.T) {
 	assert.Contains(t, full, `has_thinking="true"`)
 	assert.Contains(t, full, `has_tool_use="true"`)
 }
+
+func TestGenerateExportMarkdown_FilteredInlineSpansRespectFences(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+	}{
+		{"longer closing fence", "```sh\nfirst code\n````", "```sh\nsecond code\n```"},
+		{"nested shorter fences", "`````markdown\n```sh\nfirst code\n```\n``````", "`````sh\nsecond code\n`````"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := db.Message{Role: "assistant", HasToolUse: true, Content: tc.first + "\n\n[Bash]\nprivate command\n\n" + tc.second + "\n\npublic prose"}
+			session := &db.Session{ID: "demo", Project: "demo"}
+			out := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{Hide: map[string]bool{"tool": true}})
+			assert.NotContains(t, out, "private command")
+			assert.Contains(t, out, "first code")
+			assert.Contains(t, out, "second code")
+			assert.Contains(t, out, "public prose")
+			full := generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{})
+			assert.Contains(t, full, "private command")
+		})
+	}
+}

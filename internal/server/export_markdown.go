@@ -686,7 +686,6 @@ func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {
 }
 
 func extractMarkdownMatchesMode(text string, parseTools, transcript bool) []markdownMatch {
-	spans := scanInlineCodeSpans(text)
 	codeBlockSpans := scanCodeBlockSpans(text)
 	if transcript {
 		codeBlockSpans = nil
@@ -694,6 +693,7 @@ func extractMarkdownMatchesMode(text string, parseTools, transcript bool) []mark
 			codeBlockSpans = append(codeBlockSpans, [2]int{m.Start, m.End})
 		}
 	}
+	spans := scanInlineCodeSpans(text, codeBlockSpans, transcript)
 	matches := []markdownMatch{}
 
 	for _, m := range mdThinkingMarkedRe.FindAllStringSubmatchIndex(text, -1) {
@@ -1131,10 +1131,10 @@ func scanCodeBlockSpans(text string) [][2]int {
 	return spans
 }
 
-func scanInlineCodeSpans(text string) [][2]int {
+func scanInlineCodeSpans(text string, fences [][2]int, transcript bool) [][2]int {
 	spans := [][2]int{}
 	for i := 0; i < len(text); {
-		if text[i] != '`' {
+		if text[i] != '`' || transcript && insideCodeBlockSpan(i, fences) {
 			i++
 			continue
 		}
@@ -1143,8 +1143,10 @@ func scanInlineCodeSpans(text string) [][2]int {
 			i++
 		}
 		runLen := i - open
-		found := false
 		for j := i; j < len(text); j++ {
+			if transcript && insideCodeBlockSpan(j, fences) {
+				break
+			}
 			if text[j] != '`' {
 				continue
 			}
@@ -1155,12 +1157,8 @@ func scanInlineCodeSpans(text string) [][2]int {
 			if j-closeStart == runLen {
 				spans = append(spans, [2]int{open, j})
 				i = j
-				found = true
 				break
 			}
-		}
-		if !found {
-			continue
 		}
 	}
 	return spans
