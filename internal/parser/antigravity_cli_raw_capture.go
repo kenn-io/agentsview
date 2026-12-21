@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -76,6 +77,13 @@ func (p *antigravityCLIProvider) PlanRawCapture(ctx context.Context, source Sour
 	if !ok || source.Provider != AgentAntigravityCLI || source.Key != src.Path {
 		return RawCapturePlan{}, invalidRawCapturePlan("Antigravity source unavailable")
 	}
+	info, err := os.Stat(src.Path)
+	if err != nil {
+		return RawCapturePlan{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return RawCapturePlan{}, invalidRawCapturePlan("conversation is not a regular file")
+	}
 	root, err := filepath.EvalSymlinks(src.Root)
 	if err != nil {
 		return RawCapturePlan{}, err
@@ -133,8 +141,8 @@ func (p *antigravityCLIProvider) RawCaptureSourcesForChangedPath(ctx context.Con
 	// Shared file changes are left to the bounded audit to avoid recapturing
 	// every conversation on each prompt. Stale copies converge over successive
 	// audit passes.
-	if strings.HasSuffix(req.Path, "-shm") || filepath.Base(req.Path) == "history.jsonl" || filepath.Base(req.Path) == "last_conversations.json" || strings.HasPrefix(filepath.Base(req.Path), AntigravitySummariesDBName) {
-		return nil, nil
+	if filepath.Base(req.Path) == "history.jsonl" || filepath.Base(req.Path) == "last_conversations.json" || strings.HasPrefix(filepath.Base(req.Path), AntigravitySummariesDBName) {
+		return nil, ErrRawCaptureDeferred
 	}
 	sources, err := p.sources.SourcesForChangedPath(ctx, req)
 	if err != nil {
@@ -176,3 +184,49 @@ var (
 	_ RawCaptureSourceProvider          = (*antigravityCLIProvider)(nil)
 	_ RawSnapshotSessionProvider        = (*antigravityCLIProvider)(nil)
 )
+
+// DeriveRawCaptureEntries carries the locally readable preview without its key.
+func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, plan RawCapturePlan, dir string) ([]RawCaptureEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !HasAntigravityKey() || !strings.HasSuffix(plan.SourceKey, ".pb") {
+		return nil, nil
+	}
+	path := plan.SourceKey
+	before, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	strs, ok := antigravityCLIPreviewStrings(path)
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		return nil, ErrRawCaptureSourceChanged
+	}
+	if !ok {
+		return nil, nil
+	}
+	relative, err := filepath.Rel(plan.CaptureRoot, path)
+	if err != nil {
+		return nil, err
+	}
+	relative = strings.TrimSuffix(relative, ".pb") + ".preview.json"
+	target := filepath.Join(dir, relative)
+	if !rawCapturePathWithin(dir, target) {
+		return nil, invalidRawCapturePlan("preview escapes derived root")
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(antigravityCLIPreview{Strings: strs})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(target, data, 0600); err != nil {
+		return nil, err
+	}
+	if err := os.Chtimes(target, before.ModTime(), before.ModTime()); err != nil {
+		return nil, err
+	}
+	return []RawCaptureEntry{{Path: filepath.ToSlash(relative), LocalPath: target}}, nil
+}

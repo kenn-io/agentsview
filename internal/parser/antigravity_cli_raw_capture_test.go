@@ -1,11 +1,16 @@
 package parser
 
 import (
+	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,9 +51,9 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 		require.NotEmpty(t, routed, event)
 		assert.Equal(t, primary, routed[0].Key)
 	}
-	for _, event := range []string{primary + "-shm", filepath.Join(root, "history.jsonl"), filepath.Join(root, "cache", "last_conversations.json"), filepath.Join(root, AntigravitySummariesDBName) + "-wal"} {
+	for _, event := range []string{filepath.Join(root, "history.jsonl"), filepath.Join(root, "cache", "last_conversations.json"), filepath.Join(root, AntigravitySummariesDBName) + "-wal"} {
 		routed, err := provider.(RawCaptureSourceProvider).RawCaptureSourcesForChangedPath(t.Context(), ChangedPathRequest{Path: event})
-		require.NoError(t, err)
+		require.ErrorIs(t, err, ErrRawCaptureDeferred)
 		assert.Empty(t, routed)
 	}
 }
@@ -136,4 +141,72 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, OnlyRawCaptureOmissions(err))
 	assert.Positive(t, progress)
+}
+
+func TestAntigravityCLIRawCapturePreviewParity(t *testing.T) {
+	for _, history := range []bool{false, true} {
+		t.Run(fmt.Sprint(history), func(t *testing.T) {
+			root := t.TempDir()
+			const id = "11111111-2222-3333-4444-555555555551"
+			path := filepath.Join(root, "implicit", id+".pb")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+			text := "Synthetic assistant response long enough to appear in the transcript preview."
+			plain := append([]byte{0x0a, byte(len(text))}, []byte(text)...)
+			key := bytes.Repeat([]byte{0x42}, 32)
+			block, err := aes.NewCipher(key)
+			require.NoError(t, err)
+			gcm, err := cipher.NewGCM(block)
+			require.NoError(t, err)
+			nonce := bytes.Repeat([]byte{1}, gcm.NonceSize())
+			require.NoError(t, os.WriteFile(path, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0600))
+			if history {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(`{"display":"synthetic prompt","timestamp":1779000000000,"conversationId":"`+id+`"}`+"\n"), 0600))
+			}
+			t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(key))
+			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := DiscoverRawCaptureSources(t.Context(), provider)
+			require.NoError(t, err)
+			require.Len(t, sources.Sources, 1)
+			source := sources.Sources[0]
+			local, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, local.Results, 1)
+			plan, _, err := ResolveRawCapturePlan(t.Context(), provider, source)
+			require.NoError(t, err)
+			dir := t.TempDir()
+			augmented, entries, err := ResolveDerivedRawCaptureEntries(t.Context(), provider, source, plan, dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			assert.Len(t, augmented.SidecarRoots, 1)
+			info, err := os.Stat(entries[0].LocalPath)
+			require.NoError(t, err)
+			primary, err := os.Stat(path)
+			require.NoError(t, err)
+			assert.Equal(t, primary.ModTime(), info.ModTime())
+			data, err := os.ReadFile(entries[0].LocalPath)
+			require.NoError(t, err)
+			assert.NotContains(t, string(data), os.Getenv("ANTIGRAVITY_KEY"))
+			t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x43}, 32)))
+			wrong, err := provider.(RawCaptureDeriver).DeriveRawCaptureEntries(t.Context(), plan, t.TempDir())
+			require.NoError(t, err)
+			assert.Empty(t, wrong)
+			t.Setenv("ANTIGRAVITY_KEY", "")
+			empty, err := provider.(RawCaptureDeriver).DeriveRawCaptureEntries(t.Context(), plan, t.TempDir())
+			require.NoError(t, err)
+			assert.Empty(t, empty)
+			previewPath := strings.TrimSuffix(path, ".pb") + ".preview.json"
+			require.NoError(t, os.WriteFile(previewPath, data, 0600))
+			hosted, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, hosted.Results, 1)
+			assert.Equal(t, local.Results[0].Result.Messages, hosted.Results[0].Result.Messages)
+			require.NoError(t, os.Remove(previewPath))
+			if !history {
+				missing, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+				require.NoError(t, err)
+				assert.Empty(t, missing.Results)
+			}
+		})
+	}
 }

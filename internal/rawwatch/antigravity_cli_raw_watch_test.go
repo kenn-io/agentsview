@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -71,4 +72,67 @@ func TestAntigravityCLIAuditOmissionKeepsArchivedSource(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, result.Complete)
 	assert.Zero(t, result.Tombstoned)
+}
+
+func TestAntigravityCLIWorkerDefersSharedFiles(t *testing.T) {
+	root := t.TempDir()
+	primary := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.pb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0700))
+	require.NoError(t, os.WriteFile(primary, []byte("synthetic placeholder"), 0600))
+	history := filepath.Join(root, "history.jsonl")
+	require.NoError(t, os.WriteFile(history, []byte("first\n"), 0600))
+	store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
+	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	capturer := rawcapture.New(store)
+	transport := newBackfillCustody(t)
+	auditor := NewAuditor(store, capturer, 128)
+	t.Cleanup(auditor.Close)
+	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, rawupload.New(store, transport, "device-a"))
+	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{primary}}))
+	require.Equal(t, 1, transport.commitCalls)
+	require.NoError(t, os.WriteFile(history, []byte("second\n"), 0600))
+	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{history}}))
+	assert.Equal(t, 1, transport.commitCalls)
+	require.NoError(t, worker.AuditAll(t.Context()))
+	assert.Equal(t, 2, transport.commitCalls)
+}
+
+func TestAntigravityCLIAuditPBToDB(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"brain", "cache", "implicit"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0700))
+	}
+	pb := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.pb")
+	require.NoError(t, os.MkdirAll(filepath.Dir(pb), 0700))
+	require.NoError(t, os.WriteFile(pb, []byte("synthetic placeholder"), 0600))
+	store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 128)
+	t.Cleanup(auditor.Close)
+	_, err = auditor.AuditProviderFull(t.Context(), provider)
+	require.NoError(t, err)
+	dbPath := strings.TrimSuffix(pb, ".pb") + ".db"
+	db, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), `CREATE TABLE items(value TEXT); INSERT INTO items VALUES ('synthetic');`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	result, err := auditor.AuditProviderFull(t.Context(), provider)
+	require.NoError(t, err)
+	assert.True(t, result.Complete)
+	sources, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	require.Len(t, sources.Sources, 1)
+	require.Equal(t, dbPath, sources.Sources[0].Key)
+	captured, err := capturer.Capture(t.Context(), provider, sources.Sources[0])
+	require.NoError(t, err)
+	assert.Equal(t, rawcapture.StatusUnchanged, captured.Status)
 }

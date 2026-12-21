@@ -168,9 +168,15 @@ func (w *Worker) HandleBatch(
 						Path: path, EventKind: "change", WatchRoot: root.Path,
 					},
 				)
+				if errors.Is(err, parser.ErrRawCaptureDeferred) {
+					continue
+				}
 				if err != nil {
 					w.recordCaptureErrorLocked(ctx, providerType, err)
 					return err
+				}
+				if len(sources) == 0 {
+					needsAudit = true
 				}
 				for _, source := range sources {
 					key := rawWatchSourceDedupKey(source)

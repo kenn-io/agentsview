@@ -329,9 +329,21 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// Last resort for legacy .pb archives: AES decrypt via
 	// ANTIGRAVITY_KEY; the sidecar and history fallbacks above
 	// take precedence.
-	if ext == ".pb" && !hasTrajectory && HasAntigravityKey() {
-		if extra, ok := decryptAntigravityCLITranscript(path); ok {
-			messages = append(messages, extra)
+	if ext == ".pb" && !hasTrajectory {
+		var strs []string
+		if HasAntigravityKey() {
+			strs, _ = antigravityCLIPreviewStrings(path)
+		} else {
+			data, err := os.ReadFile(strings.TrimSuffix(path, ".pb") + ".preview.json")
+			if err == nil {
+				var preview antigravityCLIPreview
+				if json.Unmarshal(data, &preview) == nil {
+					strs = preview.Strings
+				}
+			}
+		}
+		if len(strs) > 0 {
+			messages = append(messages, antigravityCLIPreviewMessage(strs, path))
 		}
 	}
 
@@ -1348,31 +1360,32 @@ func readAntigravityArtifactMeta(
 	return ts, summary, artifactType
 }
 
-// decryptAntigravityCLITranscript attempts to decrypt a .pb file
-// and returns a single assistant ParsedMessage holding the raw
-// strings extracted from the plaintext. Returns ok=false when
-// decryption fails or yields no usable text. Last-resort decode
-// path: sidecar and history fallbacks take precedence; see the
-// header of antigravity_crypto.go for the retention rationale.
-func decryptAntigravityCLITranscript(
-	path string,
-) (ParsedMessage, bool) {
+// antigravityCLIPreviewStrings extracts the existing last-resort legacy preview.
+func antigravityCLIPreviewStrings(path string) ([]string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return ParsedMessage{}, false
+		return nil, false
 	}
 	plain, err := decryptAntigravity(data)
 	if err != nil || plain == nil {
-		return ParsedMessage{}, false
+		return nil, false
 	}
 	fields, err := agProtoParse(plain)
 	if err != nil || len(fields) == 0 {
-		return ParsedMessage{}, false
+		return nil, false
 	}
 	strs := agProtoCollectStrings(fields, 40)
 	if len(strs) == 0 {
-		return ParsedMessage{}, false
+		return nil, false
 	}
+	return strs, true
+}
+
+type antigravityCLIPreview struct {
+	Strings []string `json:"strings"`
+}
+
+func antigravityCLIPreviewMessage(strs []string, path string) ParsedMessage {
 	body := strings.Join(strs, "\n\n---\n\n")
 	header := "[Antigravity CLI: decrypted transcript preview]\n" +
 		"(field schema unknown; strings extracted by wire walker)\n\n"
@@ -1390,7 +1403,7 @@ func decryptAntigravityCLITranscript(
 		Content:       content,
 		ContentLength: len(content),
 		Timestamp:     ts,
-	}, true
+	}
 }
 
 // AntigravityCLIFileInfo returns a fake os.FileInfo whose size and
@@ -1441,6 +1454,7 @@ func antigravityCLICompanionPaths(path string) []string {
 	companions := []string{
 		historyPath,
 		strings.TrimSuffix(path, ".pb") + ".trajectory.json",
+		strings.TrimSuffix(path, ".pb") + ".preview.json",
 		antigravityBrainTranscriptPath(root, id),
 	}
 	return append(companions, antigravityBrainCompanions(

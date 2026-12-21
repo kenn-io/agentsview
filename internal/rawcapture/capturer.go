@@ -135,6 +135,26 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, ErrUnsupportedProvider
 	}
 	originalPlan := plan
+	var derivedEntries []parser.RawCaptureEntry
+	if _, ok := provider.(parser.RawCaptureDeriver); ok {
+		dir, err := os.MkdirTemp(c.store.CaptureTempDir(), "derived-")
+		if err != nil {
+			return Result{}, err
+		}
+		defer func() {
+			resultErr = errors.Join(resultErr, c.files.removeAll(dir))
+			if resultErr != nil {
+				result = Result{}
+			}
+		}()
+		plan, derivedEntries, err = parser.ResolveDerivedRawCaptureEntries(ctx, provider, source, plan, dir)
+		if errors.Is(err, parser.ErrRawCaptureSourceChanged) {
+			return Result{}, ErrSourceChanged
+		}
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	root, err := c.store.ResolveConfiguredRoot(ctx, source.Provider, originalPlan.ConfiguredRoot)
 	if err != nil {
 		return Result{}, err
@@ -338,6 +358,11 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, err
 	}
 	for i := range observed {
+		for _, entry := range derivedEntries {
+			if observed[i].planned.Path == entry.Path {
+				observed[i].checkpointIdentity = "derived:" + entry.Path
+			}
+		}
 		if slices.Contains(snapshotPaths, observed[i].planned.Path) {
 			observed[i].checkpointIdentity = "sqlite-online-backup:" + observed[i].planned.Path
 		}
