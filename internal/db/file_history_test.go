@@ -128,17 +128,18 @@ patch failed', 0)`)
 			assert.Empty(t, result.Calls)
 		}
 	}
-
 }
 
 func TestFileHistoryLargePage(t *testing.T) {
 	d := testDB(t)
 	seedEdit(t, d, "project", "many", 1, 0, "/w/file.txt", "2024-01-01T10:00:00Z")
-	_, err := d.getWriter().Exec(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) INSERT INTO tool_calls(message_id, session_id, tool_name, category, file_path, call_index, input_json) SELECT message_id, session_id, tool_name, category, file_path, x, 'payload' FROM tool_calls, n WHERE session_id='many'`)
+	_, err := d.getWriter().Exec(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4) INSERT INTO tool_calls(message_id, session_id, tool_name, category, file_path, call_index, input_json) SELECT message_id, session_id, tool_name, category, file_path, x, 'payload' FROM tool_calls, n WHERE session_id='many'`)
 	require.NoError(t, err)
-	result, err := d.FileHistory(t.Context(), FileHistoryParams{Path: "/w/file.txt", Limit: 1001})
+	result, err := d.fileHistory(t.Context(), FileHistoryParams{Path: "/w/file.txt", Limit: 5}, 2)
 	require.NoError(t, err)
-	require.Len(t, result.Calls, 1001)
-	assert.Equal(t, "payload", result.Calls[0].InputJSON)
+	require.Len(t, result.Calls, 5)
+	for _, call := range result.Calls[:4] {
+		assert.Equal(t, "payload", call.InputJSON)
+	}
 	assert.False(t, result.HasMore)
 }

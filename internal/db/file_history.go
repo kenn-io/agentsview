@@ -65,6 +65,10 @@ func ResolveRecordedPath(recorded, cwd string) string {
 
 // FileHistory returns calls on one lexical path from a consistent archive snapshot.
 func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistoryResult, error) {
+	return db.fileHistory(ctx, p, 900)
+}
+
+func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize int) (FileHistoryResult, error) {
 	result := FileHistoryResult{Calls: []FileHistoryCall{}}
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
@@ -148,8 +152,8 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		result.HasMore = end < len(filtered)
 		result.Calls = filtered[p.Offset:end]
 	}
-	for start := 0; start < len(result.Calls); start += 900 {
-		end := min(start+900, len(result.Calls))
+	for start := 0; start < len(result.Calls); start += batchSize {
+		end := min(start+batchSize, len(result.Calls))
 		args := make([]any, end-start)
 		marks := make([]string, len(args))
 		positions := make(map[int64]int, len(args))
