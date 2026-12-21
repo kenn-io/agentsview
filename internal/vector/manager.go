@@ -579,7 +579,7 @@ func (m *Manager) runBuild(
 	if me.Prepare != nil {
 		if err := me.Prepare(ctx); err != nil {
 			if !req.RepairInvalid {
-				if refreshErr := m.ix.reconcileJournaledDeletions(ctx, target.Source, req.IncludeAutomated, target.Agents); refreshErr != nil {
+				if refreshErr := m.ix.reconcileJournaledDeletions(ctx, target.Source, true, nil); refreshErr != nil {
 					return BuildResult{}, errors.Join(err, refreshErr)
 				}
 			}

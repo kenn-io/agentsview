@@ -656,7 +656,7 @@ func newVectorEncoder(
 				return nil
 			}
 			_, err := enc(ctx, []string{"test"})
-			if err != nil {
+			if _, transport := errors.AsType[*embedclient.TransportError](err); err != nil && (transport || ctx.Err() != nil) {
 				return err
 			}
 			mu.Lock()

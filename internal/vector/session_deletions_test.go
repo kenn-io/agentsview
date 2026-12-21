@@ -382,3 +382,33 @@ func TestManagerPrepareFailureReconcilesDeletions(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, []string{"kept"}, mirrorSessionIDs(t, ix))
 }
+
+func TestPrepareFailureKeepsRestoredSessionAcrossScopeChange(t *testing.T) {
+	ctx := t.Context()
+	archive := dbtest.OpenTestDB(t)
+	seedEndedSession(t, archive, "restored", "question", "2024-01-01T00:00:00Z")
+	ix := openTestIndex(t)
+	gen := fakeGeneration("fake-model")
+	encoders := soloEncoders(fakeBuildEncoder())
+	ready := true
+	me := encoders.ByName["test"]
+	me.Prepare = func(context.Context) error {
+		if !ready {
+			return errors.New("offline")
+		}
+		return nil
+	}
+	encoders.ByName["test"] = me
+	target := BuildTarget{Source: archive, Generation: gen}
+	m := NewResolvingManager(ix, encoders, gen, func(context.Context) (BuildTarget, error) { return target, nil }, SearchReport{})
+	_, err := m.TryBuild(ctx, BuildRequest{})
+	require.NoError(t, err)
+	_, err = archive.DeleteParserExcludedSessions(ctx, []string{"restored"})
+	require.NoError(t, err)
+	seedEndedSession(t, archive, "restored", "question", "2024-01-01T00:00:00Z")
+	ready = false
+	target.Agents = []string{"codex"}
+	_, err = m.TryBuild(ctx, BuildRequest{Backstop: true})
+	require.Error(t, err)
+	assert.Equal(t, []string{"restored"}, mirrorSessionIDs(t, ix))
+}

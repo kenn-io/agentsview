@@ -320,7 +320,13 @@ func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
 				_ = conn.Close()
 			}
 		case 2:
-			http.Error(w, "bad request", http.StatusBadRequest)
+			body, _ := io.ReadAll(r.Body)
+			if bytes.Contains(body, []byte(`"test"`)) {
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}]}`)
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}]}`)
@@ -354,8 +360,9 @@ func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
 	_, err = enc.Encode(t.Context(), []string{"document"})
 	require.Error(t, err)
 	mode.Store(2)
-	require.Error(t, enc.Prepare(t.Context()))
-	require.Error(t, enc.Prepare(t.Context()))
+	require.NoError(t, enc.Prepare(t.Context()))
+	_, err = enc.Encode(t.Context(), []string{"document"})
+	require.NoError(t, err)
 	mode.Store(0)
 	require.NoError(t, enc.Prepare(t.Context()))
 
