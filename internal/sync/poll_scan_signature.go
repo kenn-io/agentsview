@@ -8,14 +8,26 @@ import (
 	"os"
 )
 
-// pollScanFileSignature reads one fresh lstat. A platform without change times
-// cannot see an equal-size rewrite with a restored modification time, so it
-// leaves the root ineligible.
+// pollScanFileSignature follows only file links admitted by scanPollRoots.
 func pollScanFileSignature(path string, entry fs.DirEntry) (pollScanSignature, error) {
-	info, err := entry.Info()
+	var info fs.FileInfo
+	var err error
+	if entry.Type()&fs.ModeSymlink != 0 {
+		info, err = os.Stat(path)
+	} else {
+		info, err = entry.Info()
+	}
 	if err != nil {
 		return pollScanSignature{}, err
 	}
+	if !info.Mode().IsRegular() {
+		return pollScanSignature{}, fmt.Errorf("%w: non-regular file %s", errPollScanIneligible, path)
+	}
+	return pollScanSignatureFromInfo(path, info)
+}
+
+// Without change times an equal-size rewrite with restored mtime is invisible.
+func pollScanSignatureFromInfo(path string, info fs.FileInfo) (pollScanSignature, error) {
 	ctime, ok := fileChangeTime(path, info)
 	if !ok {
 		return pollScanSignature{}, fmt.Errorf("%w: no change time", errPollScanIneligible)
