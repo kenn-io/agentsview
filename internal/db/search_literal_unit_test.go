@@ -187,3 +187,18 @@ func TestLiteralArraySecretRedaction(t *testing.T) {
 	require.True(t, ok)
 	assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
 }
+
+func TestLiteralEncodedStrings(t *testing.T) {
+	for _, body := range []string{`"echo \"hello\""`, `{"output":"\"echo \\\"hello\\\"\""}`} {
+		text, start, end, ok := LiteralSpan(1, body, `echo "hello"`)
+		require.True(t, ok, body)
+		assert.Equal(t, `echo "hello"`, text[start:end])
+	}
+}
+
+func TestLiteralEncodedArraySecretRedaction(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	text, start, end, ok := LiteralSpan(1, `{"api_key":"[\"vZ7fK2mQ9xR4pL8sN6cY3wA5\"]"}`, secret)
+	require.True(t, ok)
+	assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+}
