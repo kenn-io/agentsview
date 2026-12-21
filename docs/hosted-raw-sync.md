@@ -800,8 +800,8 @@ To read hosted status without starting the watcher, run:
 agentsview source raw server-status
 ```
 
-`server-status` uploads nothing and changes no custody or parse state. Each run
-issues a short-lived `status` token and updates the device's `last_seen_at`, so
+`server-status` uploads nothing and changes no custody or parse state. When a run
+gets a short-lived `status` token, the server updates the device's `last_seen_at`, so
 that field can't tell a preflight from a sync. A clean preflight doesn't mean a
 particular file uploaded or parsed.
 
