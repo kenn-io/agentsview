@@ -55,13 +55,14 @@ func markdownDelegationSubtype(msg db.Message) string {
 
 // Split user harness envelopes before parsing the gaps, matching segmentsAroundFolds.
 func parseMarkdownSegmentsForExport(msg db.Message, visible bool) []markdownSegment {
-	if !visible || msg.Role != "user" || exportHookLabel(msg) != "" {
+	if !visible || exportHookLabel(msg) != "" {
 		return parseMarkdownSegments(msg)
 	}
-	text, images := parser.SplitUserImageLines(msg.Content)
-	folds := markdownEnvelopeMatches(text)
-	if len(folds) == 0 {
-		return parseMarkdownSegments(msg)
+	text, images := msg.Content, ""
+	var folds []markdownMatch
+	if msg.Role == "user" {
+		text, images = parser.SplitUserImageLines(text)
+		folds = markdownEnvelopeMatches(text)
 	}
 	var segments []markdownSegment
 	if images != "" {
@@ -75,7 +76,7 @@ func parseMarkdownSegmentsForExport(msg db.Message, visible bool) []markdownSegm
 		if at := strings.LastIndexByte(gap[:prefix], '\n'); at >= 0 {
 			gap = gap[at+1:]
 		}
-		segments = append(segments, mergeThinkingSegments(buildMarkdownSegments(gap, extractMarkdownMatches(gap, msg.HasToolUse)))...)
+		segments = append(segments, mergeThinkingSegments(buildMarkdownSegments(gap, extractMarkdownMatchesMode(gap, msg.HasToolUse, true)))...)
 	}
 	pos := 0
 	for _, fold := range folds {
@@ -161,4 +162,59 @@ func markdownEnvelopeMatches(text string) []markdownMatch {
 		}
 	}
 	return nil
+}
+
+// Scan fences as the transcript does. Keep the legacy scanner for full exports.
+func markdownFenceMatches(text string) []markdownMatch {
+	var matches []markdownMatch
+	atLineStart := func(at int) bool {
+		prefix := text[strings.LastIndex(text[:at], "\n")+1 : at]
+		return len(prefix) <= 3 && strings.Trim(prefix, " \t") == ""
+	}
+	ticks := func(at int) int { return len(text[at:]) - len(strings.TrimLeft(text[at:], "`")) }
+	for pos := 0; pos < len(text); {
+		offset := strings.Index(text[pos:], "```")
+		if offset < 0 {
+			break
+		}
+		start := pos + offset
+		pos = start + 1
+		if !atLineStart(start) {
+			continue
+		}
+		count := ticks(start)
+		infoStart := start + count
+		eol := strings.IndexByte(text[infoStart:], '\n')
+		if eol < 0 {
+			break
+		}
+		eol += infoStart
+		info := text[infoStart:eol]
+		pos = infoStart
+		if strings.Contains(info, "`") {
+			continue
+		}
+		for search := eol + 1; search < len(text); {
+			offset = strings.IndexByte(text[search:], '`')
+			if offset < 0 {
+				break
+			}
+			tick := search + offset
+			n := ticks(tick)
+			end := strings.IndexByte(text[tick:], '\n')
+			if end < 0 {
+				end = len(text)
+			} else {
+				end += tick
+			}
+			if n >= count && atLineStart(tick) && strings.Trim(text[tick+n:end], " \t") == "" {
+				contentEnd := strings.LastIndex(text[:tick], "\n") + 1
+				matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentCode, Label: strings.TrimSpace(info), Content: text[eol+1 : contentEnd]}})
+				pos = end
+				break
+			}
+			search = tick + n
+		}
+	}
+	return matches
 }

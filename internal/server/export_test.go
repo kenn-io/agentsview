@@ -1653,3 +1653,55 @@ func TestGenerateExportMarkdown_PeerMessages(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateExportMarkdown_FilteredCodeFormats(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	for _, fence := range []string{"```c++\nprivate code\n```", "```shell-session\nprivate code\n```", "````text\nprivate code\n```\nstill code\n````"} {
+		msgs := []db.Message{{Role: "assistant", Content: "public before\n\n" + fence + "\n\npublic after"}}
+		hidden := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
+		assert.NotContains(t, hidden, "private code")
+		assert.NotContains(t, hidden, "still code")
+		assert.Contains(t, hidden, "public before")
+		assert.Contains(t, hidden, "public after")
+		shown := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"assistant": true}})
+		assert.Contains(t, shown, "private code")
+		assert.NotContains(t, shown, "public before")
+		assert.NotContains(t, shown, "public after")
+		full := generateExportMarkdown(session, msgs, exportMarkdownOptions{})
+		if strings.HasPrefix(fence, "````") {
+			assert.Contains(t, full, `<code_block language="text">`)
+		} else {
+			assert.Contains(t, full, fence)
+		}
+
+	}
+}
+
+func TestGenerateExportMarkdown_FilteredLegacyContents(t *testing.T) {
+	session := &db.Session{ID: "demo", Project: "demo"}
+	for _, tc := range []struct{ block, content string }{
+		{"thinking", "[Thinking]\nprivate thought\n```ts\nprivate code\n```\n\npublic prose"},
+		{"tool", "[Bash]\nprivate command\n```sh\nprivate code\n```\n\npublic prose"},
+		{"tool", "[Bash]\n\npublic prose"},
+	} {
+		out := generateExportMarkdown(session, []db.Message{{Role: "assistant", Content: tc.content, HasToolUse: true}}, exportMarkdownOptions{Hide: map[string]bool{tc.block: true}})
+		assert.NotContains(t, out, "private")
+		assert.Contains(t, out, "public prose")
+		if strings.Contains(tc.content, "private code") {
+			shown := generateExportMarkdown(session, []db.Message{{Role: "assistant", Content: tc.content, HasToolUse: true}}, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
+			assert.Contains(t, shown, "private code")
+		}
+	}
+	for _, command := range []string{"echo '[Thinking]private[/Thinking]'", "echo '[Thinking]private'"} {
+		msgs := []db.Message{{Role: "assistant", HasToolUse: true, Content: "[Bash]\n" + command + "\n\npublic prose"}}
+		hidden := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"tool": true, "thinking": true}})
+		assert.NotContains(t, hidden, "echo")
+		assert.NotContains(t, hidden, "private")
+		assert.Contains(t, hidden, "public prose")
+		shown := generateExportMarkdown(session, msgs, exportMarkdownOptions{Hide: map[string]bool{"thinking": true}})
+		assert.Contains(t, shown, command)
+		full := generateExportMarkdown(session, msgs, exportMarkdownOptions{})
+		assert.Contains(t, full, "<thinking>")
+		assert.NotContains(t, full, "<tool_call")
+	}
+}
