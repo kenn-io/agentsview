@@ -10948,7 +10948,7 @@ func (e *Engine) providerSourceUnchangedInDB(
 	}
 	statsMatch := storedSize == fingerprint.Size && storedMtime == fingerprint.MTimeNS
 	if !statsMatch && (fingerprint.Hash == "" ||
-		!(providerFingerprintHashEstablishesFreshness(agent) || parser.HasOpenCodeStorageFingerprint(fingerprint.Hash))) {
+		(!providerFingerprintHashEstablishesFreshness(agent) && !parser.HasOpenCodeStorageFingerprint(fingerprint.Hash))) {
 		return false
 	}
 	var storedHash string
