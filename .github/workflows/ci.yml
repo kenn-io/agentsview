@@ -70,8 +70,6 @@ jobs:
         with:
           base: ${{ steps.push_base.outputs.sha }}
           filters: |
-            non-markdown:
-              - '!**/*.md'
             go:
               - '!{frontend/**,desktop/**,*.md,docs/{README,changelog,contributing}.md,docs/agents/**/*.md,docs/internal/**/!(session-format-sources).md,docs/website/**/*.md}'
               - 'desktop/src-tauri/icons/**'
@@ -705,12 +703,7 @@ jobs:
   # merge groups skip them.
   test-extended:
     needs: changes
-    # Embedded guides still need the Linux Go tests on Markdown-only PRs.
-    if: >-
-      ${{ github.event_name != 'merge_group' && !cancelled() &&
-          (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' ||
-           (contains(fromJSON(needs.changes.outputs.groups), 'go') &&
-            (github.event_name != 'pull_request' || contains(fromJSON(needs.changes.outputs.groups), 'non-markdown')))) }}
+    if: &go-lane-outside-queue ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
     name: *go-test-name
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -751,7 +744,7 @@ jobs:
   # Isolated Windows suites share setup; each matrix entry gets its own runner.
   test-isolated-packages-windows:
     needs: changes
-    if: &go-lane-outside-queue ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
+    if: *go-lane-outside-queue
     name: Go Test (windows-latest, ${{ matrix.name }})
     runs-on: windows-latest
     timeout-minutes: 30
