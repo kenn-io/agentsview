@@ -37,6 +37,7 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_updater::UpdaterExt;
 
+mod desktop_settings;
 #[cfg(all(test, windows))]
 mod update_archive_tests;
 #[cfg(test)]
@@ -402,7 +403,11 @@ pub fn run() {
             claude_auth_connect,
             claude_auth_fetch,
             claude_auth_close,
-            claude_auth_fetch_result
+            claude_auth_fetch_result,
+            desktop_settings::read_remote_selection,
+            desktop_settings::persist_remote_selection,
+            desktop_settings::read_desktop_preferences,
+            desktop_settings::persist_desktop_preferences
         ]);
 
     #[cfg(target_os = "macos")]
@@ -1080,6 +1085,11 @@ fn combined_preflight_output(stdout: &str, stderr: &str) -> Option<String> {
 
 fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     PluginBuilder::new("navigation-guard")
+        // An older desktop can load a newer daemon's UI. Advertise the settings
+        // commands before any of that page's scripts run, only on the local UI.
+        .js_init_script(
+            "if (location.protocol === 'http:') window.__AGENTSVIEW_DESKTOP_SETTINGS__ = true;",
+        )
         .on_navigation(|webview, url| {
             if webview.label() == CLAUDE_AUTH_WINDOW_LABEL {
                 return url.scheme() == "https";

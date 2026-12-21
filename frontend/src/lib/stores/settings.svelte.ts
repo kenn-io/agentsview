@@ -109,7 +109,7 @@ class SettingsStore {
   private loadVersion = 0;
   /** Counts applied responses, so a background refresh never overwrites a newer one. */
   private appliedVersion = 0;
-  private serverUrl = getServerUrl();
+  private serverUrl?: string;
   agentDirs: Record<string, string[]> = $state({});
   sessionProviders: SessionProvider[] = $state([]);
   disabledAgents: string[] = $state([]);
@@ -158,11 +158,11 @@ class SettingsStore {
 
   async load(): Promise<void> {
     const serverUrl = getServerUrl();
-    if (serverUrl !== this.serverUrl) {
-      this.serverUrl = serverUrl;
+    if (this.serverUrl !== undefined && serverUrl !== this.serverUrl) {
       insights.resetAgent();
       if (this.frictionEnableServer !== serverUrl) this.clearRestartRecovery();
     }
+    this.serverUrl = serverUrl;
     if (this.saving && this.mutationQueue) {
       await this.mutationQueue;
       return this.load();
