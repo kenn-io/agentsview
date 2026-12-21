@@ -5,6 +5,7 @@ package postgres
 import (
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -217,6 +218,17 @@ func dumpNewSessionBatchTables(t *testing.T, syncer *Sync) map[string][]string {
 		for rows.Next() {
 			var row string
 			require.NoError(t, rows.Scan(&row))
+			if table.name == "sessions" {
+				var fields map[string]any
+				require.NoError(t, json.Unmarshal([]byte(row), &fields))
+				// Independent edits rotate each archive copy's random witness.
+				if revision, valid := db.ParseSourceRevision(fields["transcript_revision"].(string), fields["source_archive_id"].(string), fields["source_database_generation"].(string)); valid {
+					fields["transcript_revision"] = revision
+				}
+				encoded, err := json.Marshal(fields)
+				require.NoError(t, err)
+				row = string(encoded)
+			}
 			dump = append(dump, row)
 		}
 		require.NoError(t, rows.Err())

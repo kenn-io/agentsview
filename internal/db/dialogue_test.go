@@ -238,12 +238,21 @@ func TestDialogueFTSTriggerSync(t *testing.T) {
 					messages[1].OutputTokens = 7
 					messages[1].HasOutputTokens = true
 					require.NoError(t, d.ReplaceSessionMessages(t.Context(), "search", messages))
+					var markerBefore, markerAfter string
+					require.NoError(t, d.getWriter().QueryRow(t.Context(), "SELECT sync_marker FROM sessions WHERE id='search'").Scan(&markerBefore))
 					before := totalWriterChanges(t, d)
 					_, err := d.getWriter().Exec(t.Context(), `UPDATE messages
 SET content = content, dialogue_text = dialogue_text, output_tokens = output_tokens
 WHERE session_id = 'search' AND ordinal = 1`)
 					require.NoError(t, err)
-					assert.Equal(t, int64(1), totalWriterChanges(t, d)-before, "unchanged text must skip both FTS indexes")
+					require.NoError(t, d.getWriter().QueryRow(t.Context(), "SELECT sync_marker FROM sessions WHERE id='search'").Scan(&markerAfter))
+					// The message write also rotates its source witness and may
+					// advance the session marker when the clock has moved.
+					expectedChanges := int64(2)
+					if markerAfter != markerBefore {
+						expectedChanges++
+					}
+					assert.Equal(t, expectedChanges, totalWriterChanges(t, d)-before, "unchanged text must skip both FTS indexes")
 				case "update":
 					messages[1].Content = tc.dialogue + " [Thinking] " + tc.replacement
 					require.NoError(t, d.ReplaceSessionMessages(t.Context(), "search", messages))

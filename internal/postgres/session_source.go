@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -19,8 +18,8 @@ func (s *Store) SessionSourceRevision(ctx context.Context, id string) (string, b
 	if err != nil {
 		return "", false, err
 	}
-	if _, err := strconv.ParseUint(token.String, 10, 64); err != nil || archive.String == "" || generation.String == "" {
+	if _, valid := db.ParseSourceRevision(token.String, archive.String, generation.String); !valid {
 		return "", false, db.ErrSessionRevisionUnavailable
 	}
-	return db.SourceToken(archive.String, generation.String, token.String), true, nil
+	return token.String, true, nil
 }
