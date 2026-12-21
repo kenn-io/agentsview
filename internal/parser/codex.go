@@ -3618,3 +3618,31 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 		return agentID != "" && text != ""
 	}
 }
+
+// ApplyPatchSection returns only the patch section naming file, including a move destination.
+func ApplyPatchSection(patch, file string) string {
+	lines := strings.Split(patch, "\n")
+	start := -1
+	matches := false
+	for i, line := range lines {
+		header := strings.HasPrefix(line, "*** Add File: ") || strings.HasPrefix(line, "*** Update File: ") || strings.HasPrefix(line, "*** Delete File: ")
+		if header || line == "*** End Patch" {
+			if start >= 0 && matches {
+				return strings.Join(lines[start:i], "\n")
+			}
+			start = -1
+			matches = false
+			if header {
+				start = i
+				_, name, _ := strings.Cut(line, ": ")
+				matches = strings.TrimSpace(name) == file
+			}
+		} else if start >= 0 && strings.HasPrefix(line, "*** Move to: ") && strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: ")) == file {
+			matches = true
+		}
+	}
+	if start >= 0 && matches {
+		return strings.TrimRight(strings.Join(lines[start:], "\n"), "\n")
+	}
+	return ""
+}

@@ -170,6 +170,20 @@ func foldFilePath(path string) string {
 	}, path)
 }
 
+func filePathSearchClause(search string, b *QueryBuilder) string {
+	if b.dialect.name == "sqlite" && strings.ContainsFunc(search, needsUnicodePathFold) {
+		// Keep ASCII paths in SQLite to avoid a Go callback per tool call.
+		return `AND instr(CASE
+      WHEN length(tc.file_path) = octet_length(tc.file_path) THEN upper(tc.file_path)
+      ELSE agentsview_fold_path(tc.file_path)
+    END, ` + b.Add(foldFilePath(search)) + ") > 0"
+	}
+	if search != "" {
+		return "AND " + strings.TrimSpace(b.ContainsPredicate("tc.file_path", search))
+	}
+	return ""
+}
+
 // BuildRecentFileActivityQuery renders normalized parameters with the backend-owned message join.
 func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, messageJoin string) string {
 	categoryClause := "tc.category IN ('Edit','Write')"
@@ -180,15 +194,7 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, m
 	if p.Project != "" {
 		projectClause = "AND s.project = " + b.Add(p.Project)
 	}
-	if b.dialect.name == "sqlite" && strings.ContainsFunc(p.Search, needsUnicodePathFold) {
-		// Keep ASCII paths in SQLite to avoid a Go callback per tool call.
-		searchClause = `AND instr(CASE
-      WHEN length(tc.file_path) = octet_length(tc.file_path) THEN upper(tc.file_path)
-      ELSE agentsview_fold_path(tc.file_path)
-    END, ` + b.Add(foldFilePath(p.Search)) + ") > 0"
-	} else if p.Search != "" {
-		searchClause = "AND " + strings.TrimSpace(b.ContainsPredicate("tc.file_path", p.Search))
-	}
+	searchClause = filePathSearchClause(p.Search, b)
 	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
 	rowNumber, rowSuffix := "ROW_NUMBER()", ""
 	countExpr := "COUNT(*) OVER (PARTITION BY s.project, tc.file_path)"

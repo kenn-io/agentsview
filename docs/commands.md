@@ -586,6 +586,27 @@ links recorded earlier.
 
 ______________________________________________________________________
 
+### `agentsview file history`
+
+List archived calls on one file across projects and synced machines, without a
+Git checkout or access to the file:
+
+```bash
+agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
+```
+
+Use `--diff` to include redacted archived diffs. Use `--limit` and `--offset`
+to page through calls. The command reads the local archive, even when the
+server is stopped. Calls are recorded attempts; they do not confirm an edit
+succeeded. Shell commands that mention a path without recording a file path
+are not listed.
+
+Paths are matched lexically without following symlinks. Relative paths use the
+session's recorded working directory, which can change when the session resumes;
+earlier calls may therefore resolve using the later directory.
+
+______________________________________________________________________
+
 ### `agentsview daemon`
 
 Manage the writable SQLite server, which runs the web UI, API, session sync,
