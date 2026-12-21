@@ -1031,5 +1031,6 @@ func pgToolPrefilter(f db.ContentSearchFilter, col string, lit []db.RegexText, p
 	b := db.NewQueryBuilder(db.PostgresQueryDialect(), len(pb.args))
 	clause := b.ToolLiteralPredicate(col, f.Pattern, codeMode)
 	pb.args = append(pb.args, b.Args()...)
+	pb.n += len(b.Args())
 	return clause
 }
