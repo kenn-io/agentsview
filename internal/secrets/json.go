@@ -32,7 +32,8 @@ func RedactJSON(text string) string {
 
 func redactJSON(text string, secretKey bool) string {
 	dec := jsontext.NewDecoder(strings.NewReader(text), jsonScanOptions...)
-	var inherited, keys []bool
+	inherited := []bool{}
+	keys := []bool{}
 	var out []byte
 	copied := 0 // bytes of text already written to out
 	for {
@@ -149,7 +150,7 @@ func RedactJSONLines(text string) string {
 }
 
 func anySecret(inherited, keys []bool) bool {
-	for i := range inherited {
+	for i := range min(len(inherited), len(keys)) {
 		if inherited[i] || keys[i] {
 			return true
 		}
