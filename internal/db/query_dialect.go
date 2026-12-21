@@ -491,7 +491,7 @@ func (b *QueryBuilder) RegexLiteralFilter(col string, texts []RegexText) string 
 		}
 		filter.WriteString(b.ContainsPredicate(col, text.Text))
 		if text.Decoded {
-			for _, alt := range []string{`\u00`, "tools."} {
+			for _, alt := range LiteralEscapedText {
 				filter.WriteString(" OR ")
 				filter.WriteString(b.ContainsPredicate(col, alt))
 			}

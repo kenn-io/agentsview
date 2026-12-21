@@ -667,7 +667,7 @@ func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string 
 			p := pb.add(escapeLike(text.Text))
 			clause := fmt.Sprintf("%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, p)
 			if text.Decoded {
-				for _, alt := range []string{`\u00`, "tools."} {
+				for _, alt := range db.LiteralEscapedText {
 					clause += fmt.Sprintf(" OR %s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, pb.add(escapeLike(alt)))
 				}
 				clause = "(" + clause + ")"

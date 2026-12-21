@@ -1284,7 +1284,7 @@ func regexCandidateRows(
 			for _, literal := range capRegexLiterals(group) {
 				args = append(args, literal.Text)
 				if literal.Decoded {
-					args = append(args, `\u00`, "tools.")
+					args = append(args, literalEscapedArgs()...)
 				}
 			}
 		}
@@ -1305,7 +1305,7 @@ func regexCandidateRows(
 				}
 				condition := "instr(" + column + ", ?) > 0"
 				if literal.Decoded {
-					condition = "(" + condition + " OR instr(" + col + ", ?) > 0 OR instr(" + col + ", ?) > 0)"
+					condition = "(" + condition + strings.Repeat(" OR instr("+col+", ?) > 0", len(LiteralEscapedText)) + ")"
 				}
 				conditions = append(conditions, condition)
 			}
@@ -1607,6 +1607,19 @@ func regexLiteralTexts(literals []RegexText) []string {
 		texts[i] = literal.Text
 	}
 	return texts
+}
+
+// LiteralEscapedText is raw text a decoded literal match can hide in: JSON
+// escapes of printable ASCII (\u0020 through \u007e) and code-mode calls.
+// Escapes of control characters, such as ANSI colour, don't qualify a row.
+var LiteralEscapedText = []string{`\u002`, `\u003`, `\u004`, `\u005`, `\u006`, `\u007`, "tools."}
+
+func literalEscapedArgs() []any {
+	args := make([]any, len(LiteralEscapedText))
+	for i, text := range LiteralEscapedText {
+		args[i] = text
+	}
+	return args
 }
 
 // RegexText is text required by every match and whether it folds case.

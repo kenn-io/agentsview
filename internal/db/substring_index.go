@@ -651,6 +651,16 @@ func substringIndexQuery(literals ...string) (string, bool) {
 	return strings.Join(terms, " AND "), len(terms) > 0
 }
 
+// literalEscapedQuery widens query to rows holding LiteralEscapedText.
+func literalEscapedQuery(query string) string {
+	query = "(" + query + ")"
+	for _, alt := range LiteralEscapedText {
+		alternate, _ := substringIndexQuery(alt)
+		query += " OR (" + alternate + ")"
+	}
+	return query
+}
+
 func substringIndexGroupsQuery(groups [][]string) (string, bool) {
 	if len(groups) == 1 {
 		return substringIndexQuery(groups[0]...)
@@ -759,9 +769,7 @@ func (db *DB) substringCandidates(
 	}
 	if hasToolSubstringIndex(ctx, tx) {
 		if f.Mode == "literal" {
-			escapeQuery, _ := substringIndexQuery(`\u00`)
-			codeQuery, _ := substringIndexQuery("tools.")
-			query = "(" + query + ") OR (" + escapeQuery + ") OR (" + codeQuery + ")"
+			query = literalEscapedQuery(query)
 		}
 		initialLimit := min(initialToolLimit, toolLimit)
 		branches := []struct {
