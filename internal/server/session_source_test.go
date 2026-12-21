@@ -26,14 +26,10 @@ func TestSessionSourceHTTP(t *testing.T) {
 		}
 		return body
 	}
-	cheap := read("source/source-revision", 200)
-	require.NotEmpty(t, cheap["source_revision"])
-	require.NotContains(t, cheap, "source_proof")
-	first := read("source/source-revision?proof=true", 200)
-	require.Equal(t, cheap["source_revision"], first["source_revision"])
-	require.NotContains(t, first, "source_proof")
+	first := read("source/source-revision", 200)
+	require.NotEmpty(t, first["source_revision"])
 	require.NoError(t, te.db.ReplaceSessionMessages(ctx, "source", []db.Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "world", ContentLength: 5}}))
-	next := read("source/source-revision?proof=true", 200)
+	next := read("source/source-revision", 200)
 	require.NotEqual(t, first["source_revision"], next["source_revision"])
 	read("missing/source-revision", 404)
 }

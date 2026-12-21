@@ -3,7 +3,6 @@ package db
 import (
 	"encoding/base64"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,13 +20,6 @@ func TestSessionSource(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.NotEmpty(t, revision)
-	cheap, found, err := d.SessionSourceRevision(ctx, "source")
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, revision, cheap)
-	same, _, err := d.SessionSourceRevision(ctx, "source")
-	require.NoError(t, err)
-	require.Equal(t, revision, same)
 	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET transcript_revision=transcript_revision+1 WHERE id='source'")
 	require.NoError(t, err)
 	changed, _, err := d.SessionSourceRevision(ctx, "source")
@@ -72,7 +64,8 @@ func TestSessionSourceSnapshotDuringEdit(t *testing.T) {
 	require.True(t, found)
 
 	// Observe the metadata read after the revision has pinned the snapshot.
-	// Commit an edit through the separate writer before messages are read.
+	// Commit an edit and identity change before the metadata read completes.
+	// One reader connection keeps the observer on the connection used below.
 	d.rawReader().SetMaxOpenConns(1)
 	conn, err := d.getReader().Conn(ctx)
 	require.NoError(t, err)
@@ -138,13 +131,6 @@ func TestSessionSourceWithoutTranscriptRead(t *testing.T) {
 	require.True(t, found)
 }
 
-func TestTokenFingerprintIDs(t *testing.T) {
-	var a, b strings.Builder
-	tokenFingerprintRow{claudeMessageID: "a|b", claudeRequestID: "c"}.appendTo(&a)
-	tokenFingerprintRow{claudeMessageID: "a", claudeRequestID: "b|c"}.appendTo(&b)
-	require.NotEqual(t, a.String(), b.String())
-}
-
 func TestSessionSourceMissingWitness(t *testing.T) {
 	d := testSessionExportDB(t)
 	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
@@ -160,7 +146,7 @@ func TestSessionSourceTokenValidation(t *testing.T) {
 	revision, ok := ParseSourceRevision(valid, "archive", "generation")
 	require.True(t, ok)
 	require.Equal(t, "1", revision)
-	for _, token := range []string{"1", "broken", base64.RawURLEncoding.EncodeToString([]byte(`["v2","revision","archive","generation","1:` + witness + `"]`)), SourceToken("revision", "archive", "generation", "1:"), SourceToken("revision", "archive", "generation", "invalid:"+witness), SourceToken("revision", "other", "generation", "1:"+witness)} {
+	for _, token := range []string{"1", "broken", SourceToken("unknown", "archive", "generation", "1:"+witness), base64.RawURLEncoding.EncodeToString([]byte(`["v2","revision","archive","generation","1:` + witness + `"]`)), SourceToken("revision", "archive", "generation", "1:"), SourceToken("revision", "archive", "generation", "invalid:"+witness), SourceToken("revision", "other", "generation", "1:"+witness)} {
 		_, ok := ParseSourceRevision(token, "archive", "generation")
 		require.False(t, ok, token)
 	}

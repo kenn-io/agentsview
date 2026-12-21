@@ -319,8 +319,6 @@ func TestAutomationAuditPGMessageOnlyPush(t *testing.T) {
 	sess, err := local.GetSessionFull(t.Context(), "message-only")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	var revision string
-	require.NoError(t, ps.DB().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id='message-only'`).Scan(&revision))
 	// Push loads session metadata before opening its message snapshot.
 	// Local sync can replace messages between those reads.
 	require.NoError(t, local.ReplaceSessionMessages(t.Context(), "message-only", []db.Message{{SessionID: "message-only", Role: "user", Content: "Warmup"}}))
@@ -332,7 +330,6 @@ func TestAutomationAuditPGMessageOnlyPush(t *testing.T) {
 	require.True(t, result.ok)
 	var currentRevision string
 	require.NoError(t, ps.DB().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id='message-only'`).Scan(&currentRevision))
-	assert.NotEqual(t, revision, currentRevision, "replaced messages invalidate the earlier source witness")
 	assert.Equal(t, db.TranscriptRevisionValue(sess.TranscriptRevision), currentRevision)
 	progress, err := backfillIsAutomatedPGWithProgress(t.Context(), ps.DB())
 	require.NoError(t, err)

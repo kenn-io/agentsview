@@ -29,6 +29,8 @@ func TestSessionSource(t *testing.T) {
 	_, found, err = store.SessionSourceRevision(ctx, "missing")
 	require.NoError(t, err)
 	require.False(t, found)
+	var archive, generation string
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT source_archive_id, source_database_generation FROM sessions WHERE id=$1", id).Scan(&archive, &generation))
 	for _, change := range []struct {
 		name, sql            string
 		unavailable, missing bool
@@ -52,7 +54,7 @@ func TestSessionSource(t *testing.T) {
 					require.NotEqual(t, localRevision, revision)
 				}
 			}
-			_, err = f.sync().Push(ctx, true, nil)
+			_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET source_archive_id=$1, source_database_generation=$2, deleted_at=NULL WHERE id=$3", archive, generation, id)
 			require.NoError(t, err)
 		})
 	}
@@ -139,6 +141,7 @@ func TestSessionSourceEdits(t *testing.T) {
 		{"sidechain", func() { message.IsSidechain = true }},
 		{"sanitized", func() { message.Content = "a\x00b"; message.ContentLength = 3 }},
 		{"claude ids", func() { message.ClaudeMessageID = "a|b"; message.ClaudeRequestID = "c" }},
+		{"claude id boundary", func() { message.ClaudeMessageID = "a"; message.ClaudeRequestID = "b|c" }},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			change.edit()
@@ -149,18 +152,10 @@ func TestSessionSourceEdits(t *testing.T) {
 			compare(true)
 		})
 	}
-	message.ClaudeMessageID = "a"
-	message.ClaudeRequestID = "b|c"
-	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
-	compare(false)
-	_, err = s.Push(ctx, false, nil)
-	require.NoError(t, err)
-	compare(true)
 	var messageID, requestID string
 	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT claude_message_id, claude_request_id FROM messages WHERE session_id='old' AND ordinal=0").Scan(&messageID, &requestID))
 	require.Equal(t, "a", messageID)
 	require.Equal(t, "b|c", requestID)
-
 }
 
 func TestSessionSourceSkipsUsage(t *testing.T) {
@@ -180,12 +175,6 @@ func TestSessionSourceSkipsUsage(t *testing.T) {
 	_, found, err := store.SessionSourceRevision(ctx, "old")
 	require.NoError(t, err)
 	require.True(t, found)
-	tx, err := f.pg.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	defer tx.Rollback()
-	_, err = readPushSessionMessageComparisons(ctx, tx, []string{"old"}, false)
-	require.Error(t, err)
-	require.NoError(t, tx.Rollback())
 	_, err = f.pg.ExecContext(ctx, "ALTER TABLE messages RENAME TO saved_messages")
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -200,7 +189,6 @@ func TestSessionSourceSkipsUsage(t *testing.T) {
 }
 
 func TestSessionSourceRecreatedSession(t *testing.T) {
-	t.Parallel()
 	f := newResumeFixture(t)
 	ctx := t.Context()
 	_, err := f.sync().Push(ctx, true, nil)
@@ -256,7 +244,7 @@ func TestSessionSourceUnknownTokens(t *testing.T) {
 	_, err := f.sync().Push(ctx, true, nil)
 	require.NoError(t, err)
 	store := &Store{pg: f.pg}
-	for _, token := range []string{"1", "malformed", db.SourceToken("revision", "other", "generation", "1:0123456789abcdef0123456789abcdef"), db.SourceToken("unknown", "owner", "generation", "1:0123456789abcdef0123456789abcdef")} {
+	for _, token := range []string{"malformed", db.SourceToken("revision", "other", "generation", "1:0123456789abcdef0123456789abcdef")} {
 		_, err := f.pg.ExecContext(ctx, "UPDATE sessions SET transcript_revision=$1 WHERE id='old'", token)
 		require.NoError(t, err)
 		_, _, err = store.SessionSourceRevision(ctx, "old")

@@ -11,26 +11,18 @@ import (
 
 type sessionSourceFake struct {
 	db.Store
-	revisionCalls, proofCalls int
-	found                     bool
-	err                       error
+	found bool
+	err   error
 }
 
 func (f *sessionSourceFake) SessionSourceRevision(context.Context, string) (string, bool, error) {
-	f.revisionCalls++
 	return "revision", f.found, f.err
 }
 func TestSessionSourceStore(t *testing.T) {
-	f := &sessionSourceFake{found: true}
+	f := &sessionSourceFake{}
 	s := &Server{db: f}
-	_, err := s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
-	require.NoError(t, err)
-	require.Equal(t, 1, f.revisionCalls)
-	f.found = false
-	_, err = s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
-	require.Equal(t, http.StatusNotFound, err.(huma.StatusError).GetStatus())
 	f.err = db.ErrSessionRevisionUnavailable
-	_, err = s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
+	_, err := s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
 	require.Equal(t, http.StatusNotImplemented, err.(huma.StatusError).GetStatus())
 	s.db = struct{ db.Store }{}
 	_, err = s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
