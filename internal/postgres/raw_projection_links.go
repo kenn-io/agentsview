@@ -61,6 +61,12 @@ func writeRawLinks(ctx context.Context, tx *sql.Tx, branch string, p ingest.Prep
 // that historical authority may use a unique materialized content cohort from
 // the same immutable capture scope. Count per owner edge before merging owners:
 // equal proofs coalesce, while independently proven plural parents survive.
+var rawLinkProviderScopeSQL = `(owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
+ OR (owner_source.provider='antigravity-cli'
+   AND replace(owner_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.](pb|db)|implicit/[^/]+[.]pb)$'
+   AND replace(target_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.](pb|db)|implicit/[^/]+[.]pb)$'
+   AND regexp_replace(replace(owner_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '') = regexp_replace(replace(target_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '')))`
+
 var hostedLinkFromSQL = ` FROM raw_session_links e
  JOIN raw_session_branches owner ON owner.branch_id=e.branch_id AND owner.active
  JOIN sessions own_session ON own_session.id=owner.session_id
@@ -85,11 +91,7 @@ var hostedLinkFromSQL = ` FROM raw_session_links e
      JOIN sessions materialized ON materialized.id=b.session_id
      WHERE a.alias_id=e.target_alias
        AND (b.source_id=owner.source_id OR (NOT authority.exact
-         AND (owner_source.provider NOT IN (` + rawSourceLocalProvidersSQL + `)
-           OR (owner_source.provider='antigravity-cli'
-             AND replace(owner_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.](pb|db)|implicit/[^/]+[.]pb)$'
-             AND replace(target_manifest.source_key, chr(92), '/') ~ '/(conversations/[^/]+[.](pb|db)|implicit/[^/]+[.]pb)$'
-             AND regexp_replace(replace(owner_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '') = regexp_replace(replace(target_manifest.source_key, chr(92), '/'), '/(conversations|implicit)/[^/]+$', '')))
+         AND ` + rawLinkProviderScopeSQL + `
          AND target_source.tenant_id=owner_source.tenant_id
          AND target_source.device_id=owner_source.device_id
          AND target_source.provider=owner_source.provider

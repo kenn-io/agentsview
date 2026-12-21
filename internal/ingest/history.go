@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -142,9 +143,38 @@ func ReconcileProviderHistory(
 		if err := prior.loadMessages(ctx); err != nil {
 			return HistoryResult{}, err
 		}
+		if len(prior.Messages) == 0 {
+			events, added, err := reconcileAntigravityUsage(ctx, slices.Clone(candidate.Parsed.UsageEvents), prior, nil)
+			if err != nil {
+				return HistoryResult{}, err
+			}
+			candidate.Parsed.UsageEvents = events
+			if len(events) > 0 {
+				candidate.Session.TotalOutputTokens, candidate.Session.HasTotalOutputTokens,
+					candidate.Session.PeakContextTokens, candidate.Session.HasPeakContextTokens, err = UsageEventTokenTotalsContext(ctx, events, false)
+				if err != nil {
+					return HistoryResult{}, err
+				}
+			}
+			if !candidate.Session.HasTotalOutputTokens {
+				candidate.Session.TotalOutputTokens = prior.Session.TotalOutputTokens
+				candidate.Session.HasTotalOutputTokens = prior.Session.HasTotalOutputTokens
+			}
+			if !candidate.Session.HasPeakContextTokens {
+				candidate.Session.PeakContextTokens = prior.Session.PeakContextTokens
+				candidate.Session.HasPeakContextTokens = prior.Session.HasPeakContextTokens
+			}
+			result.Candidate = candidate
+			result.PriorContributed = result.PriorContributed || added || prior.Session.HasTotalOutputTokens || prior.Session.HasPeakContextTokens
+			return result, ctx.Err()
+		}
 		if len(prior.Messages) > 0 {
 			candidate.Parsed.UsageEvents = slices.Clone(candidate.Parsed.UsageEvents)
 			messages := slices.Clone(prior.Messages)
+			nextOrdinal := 0
+			for _, message := range messages {
+				nextOrdinal = max(nextOrdinal, message.Ordinal+1)
+			}
 			// Match each occurrence once. Timestamp and source identity distinguish
 			// repeated replies when the fallback contains only a later turn.
 			ordinals := make(map[int]int)
@@ -164,19 +194,21 @@ func ReconcileProviderHistory(
 						used[i] = true
 						break
 					}
-					if old.Content != current.Content {
+					if !options.ArchiveContent.UsageOnly() && old.Content != current.Content {
 						continue
 					}
 					if old.SourceUUID != current.SourceUUID || old.Timestamp != current.Timestamp {
 						continue
 					}
+					messages[i] = mergeAntigravityMessage(old, current)
 					ordinals[current.Ordinal] = old.Ordinal
 					used[i] = true
 					break
 				}
-				if _, matched := ordinals[current.Ordinal]; !matched && (prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary || strings.HasPrefix(current.SourceUUID, "brain-artifact:")) {
+				if _, matched := ordinals[current.Ordinal]; !matched && (prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary || strings.HasPrefix(current.SourceUUID, "brain-artifact:") || antigravityMessageAfterArchive(current, prior.Messages)) {
 					oldOrdinal := current.Ordinal
-					current.Ordinal = len(messages)
+					current.Ordinal = nextOrdinal
+					nextOrdinal++
 					ordinals[oldOrdinal] = current.Ordinal
 					messages = append(messages, current)
 				}
@@ -327,6 +359,88 @@ func ReconcileProviderHistory(
 	default:
 		return result, ctx.Err()
 	}
+}
+
+// antigravityMessageAfterArchive requires a timestamp later than every retained
+// row. Missing timestamps cannot prove that a fallback row is a new turn.
+func antigravityMessageAfterArchive(current db.Message, archived []db.Message) bool {
+	at, err := time.Parse(time.RFC3339Nano, current.Timestamp)
+	if err != nil {
+		return false
+	}
+	for _, old := range archived {
+		before, err := time.Parse(time.RFC3339Nano, old.Timestamp)
+		if err != nil || !at.After(before) {
+			return false
+		}
+	}
+	return true
+}
+
+// mergeAntigravityMessage enriches a matched row without losing fields that a
+// partial parse omitted. Copy slices before extending them to preserve prior.
+func mergeAntigravityMessage(old, current db.Message) db.Message {
+	merged := old
+	if current.ThinkingText != "" {
+		merged.ThinkingText = current.ThinkingText
+	}
+	merged.HasThinking = old.HasThinking || current.HasThinking
+	merged.HasToolUse = old.HasToolUse || current.HasToolUse
+	if current.Model != "" {
+		merged.Model = current.Model
+	}
+	if current.ProviderID != "" {
+		merged.ProviderID = current.ProviderID
+	}
+	if current.ReasoningEffort != "" {
+		merged.ReasoningEffort = current.ReasoningEffort
+	}
+	if len(current.TokenUsage) > 0 {
+		merged.TokenUsage = current.TokenUsage
+	}
+	if current.HasContextTokens {
+		merged.ContextTokens, merged.HasContextTokens = current.ContextTokens, true
+	}
+	if current.HasOutputTokens {
+		merged.OutputTokens, merged.HasOutputTokens = current.OutputTokens, true
+	}
+	if current.DialogueText != nil {
+		merged.DialogueText = current.DialogueText
+	}
+	merged.ToolCalls = slices.Clone(old.ToolCalls)
+	for _, call := range current.ToolCalls {
+		index := slices.IndexFunc(merged.ToolCalls, func(saved db.ToolCall) bool {
+			return saved.ToolUseID == call.ToolUseID && saved.CallIndex == call.CallIndex && saved.ToolName == call.ToolName
+		})
+		if index < 0 {
+			merged.ToolCalls = append(merged.ToolCalls, call)
+			continue
+		}
+		saved := merged.ToolCalls[index]
+		if call.InputJSON != "" {
+			saved.InputJSON = call.InputJSON
+		}
+		if call.ResultContent != "" {
+			saved.ResultContent, saved.ResultContentLength = call.ResultContent, call.ResultContentLength
+		}
+		if call.SubagentSessionID != "" {
+			saved.SubagentSessionID = call.SubagentSessionID
+		}
+		saved.ResultEvents = slices.Clone(saved.ResultEvents)
+		for _, event := range call.ResultEvents {
+			if !slices.ContainsFunc(saved.ResultEvents, func(existing db.ToolResultEvent) bool { return reflect.DeepEqual(existing, event) }) {
+				saved.ResultEvents = append(saved.ResultEvents, event)
+			}
+		}
+		merged.ToolCalls[index] = saved
+	}
+	merged.ToolResults = slices.Clone(old.ToolResults)
+	for _, result := range current.ToolResults {
+		if !slices.Contains(merged.ToolResults, result) {
+			merged.ToolResults = append(merged.ToolResults, result)
+		}
+	}
+	return merged
 }
 
 // reconcileAntigravityUsage retains unmatched archived usage, optionally remapping its message references.
