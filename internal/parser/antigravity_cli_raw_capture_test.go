@@ -152,6 +152,8 @@ func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {
 	selected := `{"conversationId":"` + id + `","display":"Selected prompt","timestamp":1}` + "\n"
 	nudge := fmt.Sprintf("{\"display\":%q,\"timestamp\":2,\"workspace\":\"/work/demo\"}\n", antigravityCLINoToolCallNudge)
 	history := selected + nudge + "{\"conversationId\":\"other\",\"display\":\"Other prompt\",\"timestamp\":3}\n{\"display\":\"Untagged prompt\",\"timestamp\":4}\n"
+	history += "{\"display\":\"Unrelated workspace prompt\",\"timestamp\":5,\"workspace\":\"/work/other\"}\n"
+	history += "{\"display\":\"Unrelated prompt in the same workspace\",\"timestamp\":6,\"workspace\":\"/work/demo\"}\n"
 	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(history), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "cache"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "cache", "last_conversations.json"), []byte(`{"/work/demo":"`+id+`","/work/other":"other"}`), 0o600))
