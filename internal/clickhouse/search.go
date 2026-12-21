@@ -97,7 +97,7 @@ func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
 		args = append(args, f.Tool)
 	}
 	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
-		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + db.CodeModePatchSQL("position(tc.input_json, 'apply_patch') > 0") + ")"
+		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + db.CodeModePatchSQL("position(tc.input_json, 'apply_patch') > 0", "tc.message_ordinal") + ")"
 		for _, c := range categories {
 			args = append(args, c)
 		}
@@ -742,6 +742,15 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 	return literals
 }
 
+// operationPrefixFilter lets rows through that literals cannot judge from
+// stored input, as db.OperationPrefilterSQL does.
+func operationPrefixFilter(f db.ContentSearchFilter, filter string) string {
+	if f.Operation == "" || filter == "" {
+		return filter
+	}
+	return " AND " + db.OperationPrefilterSQL(f, `position(tc.input_json, '\\u') > 0`, strings.TrimPrefix(filter, " AND "))
+}
+
 func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
@@ -802,7 +811,7 @@ func (s *Store) collectContentSource(
 			FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 			` + toolCallMessageJoin + `
 			WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) +
-			prefixFilter("tc.input_json")
+			operationPrefixFilter(f, prefixFilter("tc.input_json"))
 		callSQL, callArgs := chToolCallFilter(f)
 		query += callSQL + `
 			ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index`

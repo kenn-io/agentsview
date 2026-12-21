@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
@@ -534,7 +535,7 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 		args = append(args, f.Tool)
 	}
 	if categories, _ := FileOperationCategories(f.Operation); len(categories) > 0 {
-		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + CodeModePatchSQL("instr(tc.input_json, 'apply_patch') > 0") + ")"
+		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + CodeModePatchSQL("instr(tc.input_json, 'apply_patch') > 0", "mm.ordinal") + ")"
 		for _, c := range categories {
 			args = append(args, c)
 		}
@@ -542,9 +543,12 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 	return sql, args
 }
 
-// CodeModePatchSQL also admits code-mode exec calls whose script names apply_patch.
-func CodeModePatchSQL(named string) string {
-	return " OR (tc.tool_name = 'exec' AND " + named + ")"
+// CodeModePatchSQL also admits code-mode exec calls whose script names
+// apply_patch, unless the patch event Codex records right after the call
+// already holds each file as an apply_patch call. named is the dialect's
+// substring test on tc.input_json and ordinal the call's message ordinal.
+func CodeModePatchSQL(named, ordinal string) string {
+	return " OR (tc.tool_name = 'exec' AND " + named + " AND (tc.session_id, " + ordinal + " + 1) NOT IN (SELECT session_id, ordinal FROM messages WHERE source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "'))"
 }
 
 // toolEventFilterSQL narrows tool_result_events rows aliased tre. An event
@@ -1176,7 +1180,7 @@ func (db *DB) searchContentRegex(
 	texts := make([][]string, len(groups))
 	for i := range groups {
 		groups[i] = OperationLiterals(f, regexBodyLiterals(re, groups[i]))
-		texts[i] = regexLiteralTexts(groups[i])
+		texts[i] = operationIndexTexts(f, regexLiteralTexts(groups[i]))
 	}
 	out, err := searchWithSubstringCandidates(ctx, db, f, texts,
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
@@ -1390,7 +1394,7 @@ func regexCandidateRows(
 			WHERE m.%s AND %s AND m.thinking_text <> '' AND %s`, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
 	}
 	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
-		w := prefilterClause("tc.input_json") + candidates.toolInput.sql
+		w := OperationPrefilterSQL(f, "instr(tc.input_json, '\\u') > 0", prefilterClause("tc.input_json")) + candidates.toolInput.sql
 		args = append(args, candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
@@ -1749,12 +1753,38 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 	return visit(re)
 }
 
-// OperationLiterals avoids filtering encoded input before operation text is decoded.
+// OperationLiterals keeps the literals that stored input holds as written.
+// Operation text is decoded before it is matched, so a literal JSON would
+// escape can be absent from the stored text of a row that matches.
 func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText {
+	return slices.DeleteFunc(slices.Clone(literals), func(l RegexText) bool {
+		return f.Operation != "" && strings.ContainsFunc(l.Text, jsonEscapes)
+	})
+}
+
+// jsonEscapes reports whether encoders may write r other than as itself.
+func jsonEscapes(r rune) bool {
+	return r < 0x20 || r > 0x7e || strings.ContainsRune(`"\/<>&`, r)
+}
+
+// OperationPrefilterSQL lets rows through that the literals cannot judge from
+// stored input: any row with a \u escape, which spells a character the
+// literal contains, and code-mode scripts, whose string escapes decode too.
+// escaped is the dialect's test for a \u in tc.input_json.
+func OperationPrefilterSQL(f ContentSearchFilter, escaped, prefilter string) string {
+	if f.Operation == "" {
+		return prefilter
+	}
+	return "(" + escaped + " OR tc.tool_name = 'exec' OR " + prefilter + ")"
+}
+
+// operationIndexTexts withholds literals from the substring index for
+// operation searches, because the index sees stored text only.
+func operationIndexTexts(f ContentSearchFilter, texts []string) []string {
 	if f.Operation != "" {
 		return nil
 	}
-	return literals
+	return texts
 }
 
 // RegexRequiredText returns a usable prefix or sole required run for replica filters.

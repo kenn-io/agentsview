@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const toolFilterProject = "tool-filters"
@@ -123,6 +124,7 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 func SeedOperationFilters(t *testing.T, d *db.DB) {
 	t.Helper()
 	seedArchivedOperationFilters(t, d)
+	seedCodeModePatches(t, d)
 	SeedSession(t, d, "operations", "operations", func(s *db.Session) {
 		s.UserMessageCount = 2
 		s.MessageCount = 3
@@ -148,6 +150,7 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 func AssertOperationFilters(t *testing.T, store db.Store) {
 	t.Helper()
 	assertArchivedOperationFilters(t, store)
+	assertCodeModePatches(t, store)
 	for _, mode := range []string{"substring", "regex"} {
 		for _, session := range []string{"", "operations"} {
 			f := db.ContentSearchFilter{Pattern: "model_reasoning_effort", Mode: mode, Project: "operations", SessionID: session, Limit: 50, Sources: []string{"tool_input"}}
@@ -280,4 +283,68 @@ func assertArchivedOperationFilters(t *testing.T, store db.Store) {
 		require.Len(t, read.Matches, 1)
 		assert.Empty(t, read.Matches[0].FilePath)
 	}
+}
+
+// seedOperationSession records one assistant turn of tool calls after a prompt.
+func seedOperationSession(t *testing.T, d *db.DB, id string, assistant ...db.Message) {
+	t.Helper()
+	SeedSession(t, d, id, id, func(s *db.Session) {
+		s.UserMessageCount = 2
+		s.MessageCount = 3
+		s.StartedAt = new("2024-06-15T10:00:00Z")
+		s.EndedAt = new("2024-06-15T11:00:00Z")
+	})
+	msgs := []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "edit files"}}
+	for i, m := range assistant {
+		m.SessionID, m.Ordinal, m.Role, m.HasToolUse = id, i+1, "assistant", true
+		msgs = append(msgs, m)
+	}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, msgs))
+}
+
+// seedCodeModePatches records patches that code-mode exec scripts apply, one
+// with and one without the patch event Codex writes after it, and an edit
+// whose stored input spells a letter as a JSON escape.
+func seedCodeModePatches(t *testing.T, d *db.DB) {
+	t.Helper()
+	patch := func(files ...string) string {
+		text := "*** Begin Patch\n"
+		for _, file := range files {
+			text += "*** Update File: " + file + "\n@@\n+shared-value " + strings.TrimSuffix(file, ".txt") + "-only\n"
+		}
+		return "await tools.exec_command({cmd: 'echo shell-only'}); await tools.apply_patch(`" + text + "*** End Patch`)"
+	}
+	exec := func(script string) db.Message {
+		return db.Message{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script, ObservedOutcome: new("success")}}}
+	}
+	seedOperationSession(t, d, "code-mode", exec(patch("first.txt", "second.txt")))
+	event := db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "event.txt", InputJSON: `{"path":"event.txt","kind":"update","diff":"+shared-value event-only"}`, ObservedOutcome: new("success")}}}
+	seedOperationSession(t, d, "code-mode-event", exec(patch("event.txt")), event)
+	seedOperationSession(t, d, "escaped-input", db.Message{ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", FilePath: "esc.txt", InputJSON: `{"new_string":"\u0061bc-escaped"}`}}})
+}
+
+func assertCodeModePatches(t *testing.T, store db.Store) {
+	t.Helper()
+	search := func(session, pattern string, cursor int) db.ContentSearchPage {
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{SessionID: session, Operation: "write", Pattern: pattern, Limit: 1, Cursor: cursor})
+		require.NoError(t, err)
+		return page
+	}
+	first := search("code-mode", "shared-value", 0)
+	require.Len(t, first.Matches, 1)
+	assert.Equal(t, "first.txt", first.Matches[0].FilePath)
+	require.NotZero(t, first.NextCursor)
+	second := search("code-mode", "shared-value", first.NextCursor)
+	require.Len(t, second.Matches, 1)
+	assert.Equal(t, "second.txt", second.Matches[0].FilePath)
+	assert.Empty(t, search("code-mode", "shell-only", 0).Matches)
+	// A recorded patch event is the one match for its exec script's patch.
+	recorded := search("code-mode-event", "shared-value", 0)
+	require.Len(t, recorded.Matches, 1)
+	assert.Equal(t, "apply_patch", recorded.Matches[0].ToolName)
+	assert.Zero(t, recorded.NextCursor)
+	// The pattern matches the decoded input, not the stored escape.
+	escaped := search("escaped-input", "abc-escaped", 0)
+	require.Len(t, escaped.Matches, 1)
+	assert.Equal(t, "esc.txt", escaped.Matches[0].FilePath)
 }

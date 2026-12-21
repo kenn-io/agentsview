@@ -139,7 +139,7 @@ func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 		for i, c := range categories {
 			params[i] = pb.add(c)
 		}
-		sql += " AND (tc.category IN (" + strings.Join(params, ", ") + ")" + db.CodeModePatchSQL("strpos(tc.input_json, 'apply_patch') > 0") + ")"
+		sql += " AND (tc.category IN (" + strings.Join(params, ", ") + ")" + db.CodeModePatchSQL("strpos(tc.input_json, 'apply_patch') > 0", "tc.message_ordinal") + ")"
 	}
 	return sql
 }
@@ -738,10 +738,10 @@ func pgToolInputCandidateBranch(
 			break
 		}
 	}
-	prefilter := pgPrefilterClause("tc.input_json", lit, pb)
+	prefilter := db.OperationPrefilterSQL(f, "strpos(tc.input_json, chr(92) || 'u') > 0", pgPrefilterClause("tc.input_json", lit, pb))
 	from := "tool_calls tc"
 	where := prefilter + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
-	if selective && !pgToolInputScoped(f) {
+	if selective && f.Operation == "" && !pgToolInputScoped(f) {
 		from = "(SELECT * FROM tool_calls tc WHERE " + prefilter + " OFFSET 0) tc"
 		where = db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	}
