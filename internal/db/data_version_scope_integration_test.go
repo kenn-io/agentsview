@@ -1374,11 +1374,9 @@ review the auth module`
 	oldUser.Ordinal = 0
 	oldUser.Content = expansion
 	oldUser.ContentLength = len(expansion)
-	oldUser.SourceUUID = "entry-1"
 	oldUser.SourceParentUUID = ""
 	oldAssistant := msgs[2]
 	oldAssistant.Ordinal = 1
-	oldAssistant.SourceUUID = "entry-2"
 	oldAssistant.SourceParentUUID = oldUser.SourceUUID
 	require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{oldUser, oldAssistant}))
 
