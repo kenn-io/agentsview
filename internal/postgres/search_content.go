@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -586,16 +587,16 @@ func (s *Store) searchContentMatchPG(
 
 // pgEncodableRegexText keeps predicates PostgreSQL can receive in its server encoding.
 func (s *Store) pgEncodableRegexText(literals []db.RegexText) []db.RegexText {
-	if s.cockroach || s.serverEncoding == "UTF8" {
-		return literals
-	}
 	maxRune := rune(127)
-	if s.serverEncoding == "LATIN1" {
+	if s.cockroach || s.serverEncoding == "UTF8" {
+		maxRune = utf8.MaxRune
+	} else if s.serverEncoding == "LATIN1" {
 		maxRune = 255
 	}
 	filtered := literals[:0]
 	for _, literal := range literals {
-		if strings.IndexFunc(literal.Text, func(r rune) bool { return r > maxRune }) < 0 {
+		// PostgreSQL text cannot contain NUL, including in UTF8 databases.
+		if strings.IndexFunc(literal.Text, func(r rune) bool { return r == 0 || r > maxRune }) < 0 {
 			filtered = append(filtered, literal)
 		}
 	}
