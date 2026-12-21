@@ -1772,7 +1772,12 @@ func (e *Engine) processProviderFile(
 		!e.forceParseRequested(file) {
 		res.claudeRowlessFreshnessKey = e.claudeRowlessFreshnessCacheKey(file.Path, fingerprint.Hash)
 	}
-	if storageStateOK {
+	if storageStateOK && fingerprint.ContentDigest != "" &&
+		(fingerprint.Hash == "" || admission.firstHash != fingerprint.Hash) {
+		// The parser observed different bytes from the fingerprint. The
+		// archive may hold either snapshot, so require another verification.
+		e.dropOpenCodeStorageTrust(file.Path)
+	} else if storageStateOK {
 		if fingerprint.ContentDigest != "" {
 			storageState = "content:" + fingerprint.ContentDigest
 		}

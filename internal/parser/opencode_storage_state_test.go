@@ -173,7 +173,7 @@ func TestContentOpenCodeStorageStateFileChanges(t *testing.T) {
 				raw, err := os.ReadFile(part)
 				require.NoError(t, err)
 				raw[len(raw)-2] ^= 1
-				require.NoError(t, os.WriteFile(part, raw, 0600))
+				require.NoError(t, os.WriteFile(part, raw, 0o600))
 			case "rename part":
 				require.NoError(t, os.Rename(part, filepath.Join(filepath.Dir(part), "renamed.json")))
 			case "remove part":
@@ -184,7 +184,7 @@ func TestContentOpenCodeStorageStateFileChanges(t *testing.T) {
 			case "add message":
 				writeOpenCodeStorageFile(t, filepath.Join(filepath.Dir(message), "new.json"), map[string]any{"id": "new"})
 			case "add part":
-				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(part), "new.json"), []byte(`{}`), 0600))
+				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(part), "new.json"), []byte(`{}`), 0o600))
 			case "remove message":
 				require.NoError(t, os.Remove(message))
 			}

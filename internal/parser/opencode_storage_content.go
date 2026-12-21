@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"hash"
 	"os"
@@ -118,7 +119,7 @@ func ContentOpenCodeStorageSessionState(path string) (string, bool) {
 				return "", err
 			}
 			if msg.ID == "" {
-				return "", fmt.Errorf("missing id")
+				return "", errors.New("missing id")
 			}
 			return msg.ID, nil
 		},

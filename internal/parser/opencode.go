@@ -2144,7 +2144,7 @@ func loadOpenCodeStorageMessagesAndParts(
 				return "", err
 			}
 			if mf.ID == "" {
-				return "", fmt.Errorf("missing id")
+				return "", errors.New("missing id")
 			}
 			msgs = append(msgs, openCodeMessageRow{id: mf.ID, data: string(raw), contentHash: hex.EncodeToString(sum[:]), timeCreated: mf.Time.messageSortTime(), fileMtime: mustEntryMtime(entry)})
 			return mf.ID, nil
@@ -2157,7 +2157,7 @@ func loadOpenCodeStorageMessagesAndParts(
 				return err
 			}
 			if pf.ID == "" {
-				return fmt.Errorf("missing id")
+				return errors.New("missing id")
 			}
 			if pf.MessageID == "" {
 				pf.MessageID = id
