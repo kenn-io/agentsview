@@ -30,69 +30,124 @@ func RedactJSON(text string) string {
 	return redactJSON(text, false)
 }
 
-func redactJSON(text string, secretKey bool) string {
-	dec := jsontext.NewDecoder(strings.NewReader(text), jsonScanOptions...)
-	inherited := []bool{}
-	keys := []bool{}
-	var out []byte
-	copied := 0 // bytes of text already written to out
-	for {
-		prevEnd := dec.InputOffset()
-		tok, err := dec.ReadToken()
-		if errors.Is(err, io.EOF) {
-			break
+type jsonSecretStack struct {
+	inherited, keys []bool
+}
+
+func (s *jsonSecretStack) context(dec *jsontext.Decoder, tok jsontext.Token, secretKey bool) bool {
+	depth := dec.StackDepth()
+	switch tok.Kind() {
+	case '{', '[':
+		parent := secretKey
+		if depth > 1 {
+			parent = parent || s.inherited[depth-2] || s.keys[depth-2]
 		}
-		if err != nil {
-			return string(out) + redactWithContext(text[copied:], secretKey || anySecret(inherited, keys))
-		}
-		depth := dec.StackDepth()
-		switch tok.Kind() {
-		case '{', '[':
-			parentSecret := secretKey
-			if depth > 1 {
-				parentSecret = parentSecret || inherited[depth-2] || keys[depth-2]
-			}
-			inherited = append(inherited[:depth-1], parentSecret)
-			keys = append(keys[:depth-1], false)
-			continue
-		case '}', ']':
-			inherited = inherited[:depth]
-			keys = keys[:depth]
-			continue
-		case '"':
-		default:
-			continue
-		}
-		value := tok.String()
-		context := secretKey
+		s.inherited = append(s.inherited[:depth-1], parent)
+		s.keys = append(s.keys[:depth-1], false)
+	case '}', ']':
+		s.inherited = s.inherited[:depth]
+		s.keys = s.keys[:depth]
+	case '"':
 		if depth > 0 {
 			kind, length := dec.StackIndex(depth)
 			if kind == '{' && length%2 == 1 {
-				keys[depth-1] = namesSecret(strings.ToLower(value))
-				context = false
-			} else {
-				context = context || inherited[depth-1] || keys[depth-1]
+				s.keys[depth-1] = namesSecret(strings.ToLower(tok.String()))
+				return false
+			}
+			return secretKey || s.inherited[depth-1] || s.keys[depth-1]
+		}
+		return secretKey
+	}
+	return false
+}
+
+func (s *jsonSecretStack) anySecret() bool { return anySecret(s.inherited, s.keys) }
+
+func redactJSON(text string, secretKey bool) string {
+	out, _ := redactJSONBounded(text, secretKey, -1)
+	return out
+}
+
+// RedactJSONPrefix masks a bounded prefix of JSON, reporting a partial result.
+func RedactJSONPrefix(raw string, bound int) (string, bool) {
+	return redactJSONBounded(raw, false, bound)
+}
+
+func redactJSONBounded(text string, secretKey bool, bound int) (string, bool) {
+	dec := jsontext.NewDecoder(strings.NewReader(text), jsonScanOptions...)
+	stack := jsonSecretStack{inherited: []bool{}, keys: []bool{}}
+	var out []byte
+	copied, checked := 0, 0
+	for bound < 0 || checked <= bound {
+		tok, err := dec.ReadToken()
+		if errors.Is(err, io.EOF) {
+			if out == nil && bound < 0 {
+				return text, false
+			}
+			return string(append(out, text[copied:]...)), false
+		}
+		if err != nil {
+			if bound >= 0 {
+				if checked == 0 {
+					return redactWithContext(text, secretKey), false
+				}
+				break
+			}
+			return string(out) + redactWithContext(text[copied:], secretKey || stack.anySecret()), false
+		}
+		end := int(dec.InputOffset())
+		context := stack.context(dec, tok, secretKey)
+		if tok.Kind() == '"' {
+			value := tok.String()
+			masked := redactJSONString(value, context)
+			if masked != value {
+				start := checked + strings.IndexByte(text[checked:end], '"')
+				quoted, err := jsontext.AppendQuote(nil, masked)
+				if err != nil {
+					return string(out) + redactWithContext(text[copied:], secretKey || stack.anySecret()), false
+				}
+				out = append(append(out, text[copied:start]...), quoted...)
+				copied = end
 			}
 		}
-		masked := redactJSONString(value, context)
-		if masked == value {
-			continue
-		}
-		// Only whitespace, ',' and ':' separate the previous token from this
-		// string, so its opening quote is the first '"' after prevEnd.
-		end := dec.InputOffset()
-		start := prevEnd + int64(strings.IndexByte(text[prevEnd:end], '"'))
-		quoted, err := jsontext.AppendQuote(nil, masked)
-		if err != nil {
-			return string(out) + redactWithContext(text[copied:], secretKey || anySecret(inherited, keys))
-		}
-		out = append(append(out, text[copied:start]...), quoted...)
-		copied = int(end)
+		checked = end
 	}
-	if out == nil {
-		return text
+	return string(append(out, text[copied:checked]...)), true
+}
+
+func enclosingJSONSecretKey(text string, pos int) bool {
+	if strings.IndexByte(text[:pos], '{') < 0 {
+		return false
 	}
-	return string(append(out, text[copied:]...))
+	for offset := 0; offset < pos; {
+		next := strings.IndexByte(text[offset:pos], '{')
+		if next < 0 {
+			break
+		}
+		offset += next
+		dec := jsontext.NewDecoder(strings.NewReader(text[offset:]), jsonScanOptions...)
+		stack := jsonSecretStack{inherited: []bool{}, keys: []bool{}}
+		for {
+			prev := int(dec.InputOffset())
+			tok, err := dec.ReadToken()
+			if err != nil {
+				break
+			}
+			end := int(dec.InputOffset())
+			context := stack.context(dec, tok, false)
+			if offset+end > pos {
+				if tok.Kind() == '"' {
+					start := prev + strings.IndexByte(text[offset+prev:offset+end], '"')
+					if offset+start <= pos {
+						return context
+					}
+				}
+				return false
+			}
+		}
+		offset++
+	}
+	return false
 }
 
 // RedactJSONString masks one decoded JSON string value. A value that itself

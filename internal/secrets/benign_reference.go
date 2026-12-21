@@ -33,6 +33,9 @@ func isRepositoryReference(text string, m Match) bool {
 	if !strings.Contains(v, "/") || strings.ContainsAny(v, "+=") {
 		return false
 	}
+	if enclosingJSONSecretKey(text, m.Start) {
+		return false
+	}
 	gitStart, isGitHost := afterGitHost(text, m.Start)
 	key := strings.ToLower(assignmentKey(text, m.Start))
 	if (!isGitHost && namesSecret(key)) || (isGitHost && namesSecret(strings.ToLower(assignmentKey(text, gitStart)))) {

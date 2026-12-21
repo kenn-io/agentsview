@@ -122,3 +122,23 @@ func TestJSONKeepsPublicReferences(t *testing.T) {
 	got := RedactJSON(`{"normal":{"password":"git@example.invalid:octo-org-20261207/sample-service.git","remote":"git@example.invalid:octo-org-20261207/sample-service.git"}}`)
 	assert.Equal(t, 1, strings.Count(got, "octo-org-20261207/sample-service"))
 }
+
+func TestRedactRepositoryInSecretJSON(t *testing.T) {
+	const repo = "octo-org-20261207/sample-service"
+	for _, text := range []string{
+		`See config:
+{"password":{"nested":"git@example.invalid:octo-org-20261207/sample-service.git"}}`,
+		`{"password":"{\"remote\":\"git@example.invalid:octo-org-20261207/sample-service.git\"}"}`,
+	} {
+		assert.NotContains(t, Redact(text), repo)
+	}
+	text := `msg: {"normal":{"password":"git@example.invalid:octo-org-20261207/sample-service.git","remote":"git@example.invalid:octo-org-20261207/sample-service.git"}}`
+	assert.Equal(t, 1, strings.Count(Redact(text), repo))
+	for _, text := range []string{`prefix {"repository":"octo-org-20261207/sample-service"}`, `prefix {"remote":"git@example.invalid:octo-org-20261207/sample-service.git"}`} {
+		assert.Contains(t, Redact(text), repo)
+	}
+	for _, text := range []string{`prefix {"password":{"nested":"git@example.invalid:octo-org-20261207/sample-service.git"}}`, `{"password":"git@example.invalid:octo-org-20261207/sample-service.git"}`} {
+		assert.NotContains(t, RedactJSONString(text), repo)
+	}
+	assert.NotContains(t, RedactJSON(`{"msg":"prefix {\"password\":{\"nested\":\"git@example.invalid:octo-org-20261207/sample-service.git\"}}"}`), repo)
+}
