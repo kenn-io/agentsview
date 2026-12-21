@@ -378,3 +378,20 @@ func TestLiteralRedactionUnusualFieldsAndNestedAssignments(t *testing.T) {
 		})
 	}
 }
+
+func TestLiteralSnippetKeepsAssetsAndUnrelatedText(t *testing.T) {
+	asset := "asset://ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc.png"
+	for _, tc := range []struct{ value, match string }{
+		{asset, asset},
+		{strings.Repeat("ordinary: ", 20) + "visible result", "visible result"},
+		{strings.Repeat("id=", 20) + "vZ7fK2mQ9xR4pL8sN6cY3wA5", "id="},
+	} {
+		body, err := json.Marshal(map[string]string{"command": tc.value})
+		require.NoError(t, err)
+		text, start, end, context, ok := LiteralSpan(1, string(body), tc.match)
+		require.True(t, ok)
+		snippet := (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context)
+		assert.Contains(t, snippet, tc.match)
+		assert.NotContains(t, snippet, "vZ7fK2mQ9xR4pL8sN6cY3wA5")
+	}
+}

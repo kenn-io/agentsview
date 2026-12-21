@@ -390,7 +390,11 @@ type Insertion struct {
 func RedactWindowWithInsertions(full string, lo, hi int, insertions []Insertion) string {
 	var augmented strings.Builder
 	prev := 0
-	for _, in := range insertions {
+	starts := make([]int, len(insertions))
+	shifts := make([]int, len(insertions)+1)
+	for i, in := range insertions {
+		starts[i] = in.Offset + shifts[i]
+		shifts[i+1] = shifts[i] + len(in.Text)
 		augmented.WriteString(full[prev:in.Offset])
 		augmented.WriteString(in.Text)
 		prev = in.Offset
@@ -400,33 +404,23 @@ func RedactWindowWithInsertions(full string, lo, hi int, insertions []Insertion)
 	// original maps an offset in the augmented text to full. An offset inside
 	// inserted text maps to where that text was inserted.
 	original := func(pos int) int {
-		shift := 0
-		for _, in := range insertions {
-			start := in.Offset + shift
-			if pos <= start {
-				break
-			}
-			shift += min(len(in.Text), pos-start)
+		i := sort.Search(len(starts), func(i int) bool { return starts[i] >= pos })
+		if i > 0 {
+			j := i - 1
+			return pos - shifts[j] - min(len(insertions[j].Text), pos-starts[j])
 		}
-		return pos - shift
+		return pos
 	}
 	touches := func(start, end int) bool {
-		shift := 0
-		for _, in := range insertions {
-			at := in.Offset + shift
-			if start < at+len(in.Text) && at < end {
-				return true
-			}
-			shift += len(in.Text)
-		}
-		return false
+		i := sort.Search(len(starts), func(i int) bool { return starts[i]+len(insertions[i].Text) > start })
+		return i < len(starts) && starts[i] < end
 	}
 
 	raw := maskableSpans(full)
 	for _, m := range maskableSpans(augmented.String()) {
 		touched := touches(m.Start, m.End)
 		m.Start, m.End = original(m.Start), original(m.End)
-		if m.Start == m.End {
+		if m.Start == m.End || isAssetReferencePath(full, m) {
 			continue
 		}
 		if touched {
