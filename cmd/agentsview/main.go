@@ -392,9 +392,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	var ingestion *daemonIngestion
 	var frictionReviews *frictionReviewer
-	if !hosted && cfg.Friction.Enabled {
+	if !hosted && !archiveOnly && cfg.Friction.Enabled {
 		frictionReviews = newFrictionReviewer()
-		emitter = notifyTeeEmitter{primary: emitter, notify: frictionReviews.Notify}
+		emitter = sync.NotifyTeeEmitter{Primary: emitter, Notify: frictionReviews.Notify}
 	}
 
 	var engine *sync.Engine
@@ -432,7 +432,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		})
 		defer engine.Close()
 		if frictionReviews != nil {
-			frictionReviews.start(ctx, engine, idleTracker)
+			frictionReviews.start(ctx, func() *sync.Engine { return engine }, idleTracker)
 			defer frictionReviews.stop()
 			// Review sessions left stale before this start, such as an
 			// archive that has just enabled the setting.
@@ -813,6 +813,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if ingestion != nil {
 		srvOpts = append(srvOpts, server.WithIngestionFreshness(ingestion))
 	}
+	if frictionReviews != nil && engine == nil {
+		srvOpts = append(srvOpts, server.WithOnDemandSyncDone(frictionReviews.Notify))
+	}
 	srv = server.New(cfg, database, engine, srvOpts...)
 	if !hosted && !database.ReadOnly() && cfg.AssetsMaxMB > 0 {
 		jobs = append(jobs, assetsCapJob(cfg.DataDir, cfg.AssetsMaxMB, database, srv))
@@ -835,6 +838,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		requestRestart(nil)
 		waitFriction()
 	}()
+
+	if frictionReviews != nil && engine == nil {
+		frictionReviews.start(ctx, srv.OnDemandSyncEngine, idleTracker)
+		defer frictionReviews.stop()
+		// Review sessions left stale before this start.
+		frictionReviews.Notify()
+	}
 
 	stopAudit := func() {}
 	if engine != nil {
@@ -4297,7 +4307,7 @@ func (r *frictionReviewer) Notify() {
 // start runs reviews for engine. Each drain holds an idle work lease, so a
 // detached daemon does not shut down partway through a review backlog.
 func (r *frictionReviewer) start(
-	ctx context.Context, engine *sync.Engine, idle *server.IdleTracker,
+	ctx context.Context, engine func() *sync.Engine, idle *server.IdleTracker,
 ) {
 	ctx, r.cancel = context.WithCancel(ctx)
 	go func() {
@@ -4308,7 +4318,11 @@ func (r *frictionReviewer) start(
 				return
 			case <-r.kick:
 			}
-			idle.Do(func() { drainFrictionReviews(ctx, engine) })
+			idle.Do(func() {
+				if e := engine(); e != nil {
+					drainFrictionReviews(ctx, e)
+				}
+			})
 		}
 	}()
 }
