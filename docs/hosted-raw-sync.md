@@ -800,7 +800,7 @@ To read hosted status without starting the watcher, run:
 agentsview source raw server-status
 ```
 
-`server-status` uploads nothing and changes no custody or parse state. Each run issues a short-lived `status` token and updates the device's `last_seen_at`, so the preflight looks like a sync in that field. Custody appears in `devices`, `source_heads`, and `uploads`; parsing appears in `parse_jobs` and `last_parse_completed_at`. The status-scoped `GET /api/v1/raw-sync/health` also reports parse health and requires positive `max_attempts` and `stale_after_seconds` values. A clean preflight doesn't mean a particular file uploaded or parsed.
+`server-status` uploads nothing and changes no custody or parse state. Each run issues a short-lived `status` token and updates the device's `last_seen_at`, so the preflight looks like a sync in that field. Custody appears in `devices`, `source_heads`, and `uploads`; parsing appears in `parse_jobs` and `last_parse_completed_at`. To read parse health, request a separate status-scoped token: send `POST /api/v1/raw-sync/tokens` with `Authorization: Bearer <device credential>`, `X-AgentsView-Device-ID: <device ID>`, and JSON body `{"scopes":["status"]}`. Send the returned token as `Authorization: Bearer <token>` to `GET /api/v1/raw-sync/health?max_attempts=3&stale_after_seconds=3600`; both query values must be positive. `server-status` does not expose its token. A clean preflight doesn't mean a particular file uploaded or parsed.
 
 ## Upload maintenance
 

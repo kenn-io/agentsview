@@ -212,7 +212,7 @@ func TestRawSyncStatusRejectsUnauthorizedBeforeReader(t *testing.T) {
 
 			assert.Equal(t, http.StatusUnauthorized, recorder.Code, recorder.Body.String())
 			assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
-			assert.JSONEq(t, `{"code":"unauthorized","error":"Unauthorized: check the device ID and credential"}`, recorder.Body.String())
+			assert.JSONEq(t, `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, recorder.Body.String())
 			assert.Equal(t, tt.wantAuthCalls, auth.authenticateCalls)
 			assert.Zero(t, statusReader.readCalls)
 		})
