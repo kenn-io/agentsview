@@ -1796,7 +1796,7 @@ func PatchSection(patch, path string) string {
 			sections = append(sections, text)
 		}
 	}
-	for _, line := range strings.Split(patch, "\n") {
+	for line := range strings.SplitSeq(patch, "\n") {
 		if strings.HasPrefix(line, "*** Add File: ") || strings.HasPrefix(line, "*** Update File: ") || strings.HasPrefix(line, "*** Delete File: ") {
 			flush()
 			section = nil

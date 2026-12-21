@@ -3,8 +3,8 @@ package dbtest
 import (
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -149,7 +149,7 @@ func SeedOperationFilters(t *testing.T, d *db.DB) {
 		if i == 3 || i == 6 {
 			name = "apply_patch"
 		}
-		calls = append(calls, db.ToolCall{ToolName: name, Category: category, ToolUseID: fmt.Sprint(i), FilePath: fmt.Sprintf("file%d.toml", i), InputJSON: input, ResultContent: "model_reasoning_effort", ObservedOutcome: new("success")})
+		calls = append(calls, db.ToolCall{ToolName: name, Category: category, ToolUseID: strconv.Itoa(i), FilePath: "file" + strconv.Itoa(i) + ".toml", InputJSON: input, ResultContent: "model_reasoning_effort", ObservedOutcome: new("success")})
 	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operations", []db.Message{{SessionID: "operations", Ordinal: 0, Role: "user", Content: "change settings"}, {SessionID: "operations", Ordinal: 1, Role: "assistant", Content: "tools", HasToolUse: true, ToolCalls: calls}, {SessionID: "operations", Ordinal: 2, Role: "user", Content: "thanks"}}))
 }
