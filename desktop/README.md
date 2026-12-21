@@ -6,8 +6,18 @@ The wrapper does not reimplement the web app. Instead, it:
 
 1. Builds the existing Go `agentsview` binary.
 1. Packages it as a Tauri sidecar.
-1. Starts it with `serve --background --host 127.0.0.1` on a local port.
+1. Starts it with `serve --background --host 127.0.0.1 --port 0` so the system
+   can choose a free port.
 1. Loads the local URL in a native webview.
+1. Restores your remote server or your choice to use the local server before
+   loading sessions. Desktop saves the address and token in
+   `remote-settings.json` in the app configuration directory. The file contains
+   the token in plain text and is readable only by its owner on Unix.
+
+Desktop saves the theme, contrast, sidebar width and grouping, message layout,
+reading width, and up to 500 sessions' read markers in `ui-preferences.json`
+in the same directory. It batches updates during scrolling and resizing.
+Other browser preferences still belong to the current address and port.
 
 On macOS and Windows, the same desktop process also provides a system tray item
 for showing the AgentsView window, opening logs, checking for updates, and

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { fireEvent, screen } from "@testing-library/svelte";
 import { analytics } from "./lib/stores/analytics.svelte.js";
 import { activity } from "./lib/stores/activity.svelte.js";
 import { analyticsPageDates } from "./lib/stores/analyticsPageDates.js";
@@ -21,6 +22,8 @@ import { codexCloudStatus } from "./lib/stores/codexCloud.svelte.js";
 import { ui } from "./lib/stores/ui.svelte.js";
 import { usage } from "./lib/stores/usage.svelte.js";
 import { yokedDates } from "./lib/stores/yokedDates.svelte.js";
+import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
+import { stubPendingDesktopSave } from "./lib/test-support/desktop-save.js";
 import type { DbMessage as Message } from "./lib/api/generated/index.js";
 import { hasVisibleSegments } from "./lib/utils/content-parser.js";
 import { SessionsService } from "./lib/api/generated/index.js";
@@ -167,6 +170,7 @@ afterEach(() => {
     unmount(component);
     component = undefined;
   }
+  remoteChange.pending = false;
   sync.serverVersion = null;
   sessions.sessions = [];
   events.setAvailable(false);
@@ -2387,5 +2391,58 @@ describe("App telemetry", () => {
     await vi.waitFor(() =>
       expect(postedFor("analytics_viewed")).toEqual([{ page: "usage" }, { page: "activity" }]),
     );
+  });
+});
+
+describe("remote authentication", () => {
+  const serverUrl = "https://remote.example.test";
+
+  function openPrompt(route: "sessions" | "settings") {
+    stubAppDependencies();
+    router.route = route;
+    settings.needsAuth = true;
+    settings.loaded = true;
+    localStorage.setItem("agentsview-server-url", serverUrl);
+    const desktop = stubPendingDesktopSave();
+    component = mount(App, { target: document.body });
+    return desktop;
+  }
+
+  it("lets the user retry a failed save and keeps the retry pending across views", async () => {
+    const { invoke, finishSave, reload } = openPrompt("settings");
+    const input = await screen.findByLabelText<HTMLInputElement>("Paste auth token");
+    await fireEvent.input(input, { target: { value: "fresh-token" } });
+    const submit = screen.getByRole("button", { name: "Authenticate" });
+    invoke.mockRejectedValueOnce(new Error("disk full"));
+    await fireEvent.click(submit);
+    await screen.findByText(/Couldn't save the server choice/);
+    invoke.mockClear();
+    expect(reload).not.toHaveBeenCalled();
+
+    await fireEvent.click(submit);
+    router.route = "sessions";
+    await flushEffects();
+    const other = screen.getByLabelText<HTMLInputElement>("Paste auth token");
+    expect(other.value).toBe("fresh-token");
+    const reset = screen.getByRole<HTMLButtonElement>("button", { name: "Disconnect and reset" });
+    expect(reset.disabled).toBe(true);
+    other.form!.requestSubmit();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("persist_remote_selection", {
+      selection: { serverUrl, token: "fresh-token" },
+    });
+    expect(reload).not.toHaveBeenCalled();
+    finishSave();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  });
+
+  it("saves a disconnect before reloading the archive after a remote 401", async () => {
+    const { invoke, finishSave, reload } = openPrompt("sessions");
+    await fireEvent.click(await screen.findByRole("button", { name: "Disconnect and reset" }));
+    expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
+      selection: { serverUrl: "", token: "" },
+    });
+    expect(reload).not.toHaveBeenCalled();
+    finishSave();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
   });
 });
