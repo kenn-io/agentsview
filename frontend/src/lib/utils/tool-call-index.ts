@@ -13,4 +13,3 @@ export function findToolCallByIndex<T extends { call_index?: number }>(
   }
   return calls.find((item, position) => resolvedToolCallIndex(position, item) === callIndex);
 }
-

@@ -218,8 +218,8 @@
         toolCallFingerprint(held.tool_name, held.input_json ?? "") === e.call_fingerprint;
     } catch (err) {
       if (isAbortError(err) || !jumpRead.isCurrent(signal)) return;
-      // Verification failed; keep the list open and offer a reload.
-      holds = false;
+      // No answer; the transcript still rejects a changed call.
+      holds = true;
     }
     jumpRead.finish(signal);
     if (holds) open(e);
