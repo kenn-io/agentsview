@@ -71,6 +71,7 @@ func (s *Server) humaRawSyncStatus(
 	if err != nil {
 		return nil, rawSyncHTTPError(err)
 	}
+	status.DerivationEnabled = s.rawSyncDerivation
 	return &jsonOutput[rawsync.Status]{Body: status}, nil
 }
 

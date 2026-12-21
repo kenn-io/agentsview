@@ -1314,3 +1314,32 @@ func TestRawSyncUnauthorizedMatchesAcrossAuthPaths(t *testing.T) {
 		assert.JSONEq(t, `{"code":"unauthorized","error":"Unauthorized: check the device ID and credential"}`, response.Body.String())
 	}
 }
+
+func TestRawSyncStatusDerivationConfiguration(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		options []Option
+		want    string
+	}{
+		{name: "enabled", options: []Option{WithRawSyncDerivation(true)}, want: `"derivation_enabled":true`},
+		{name: "disabled", options: []Option{WithRawSyncDerivation(false)}, want: `"derivation_enabled":false`},
+		{name: "unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			auth := &rawSyncAuthStub{authenticateToken: func(_ context.Context, _ string, scope rawsync.DeviceTokenScope) (rawsync.AuthIdentity, error) {
+				assert.Equal(t, rawsync.ScopeStatus, scope)
+				return rawsync.AuthIdentity{TenantID: "tenant-a", DeviceID: "dev-a"}, nil
+			}}
+			reader := &rawSyncStatusStub{readRawSyncStatus: func(context.Context, rawsync.AuthIdentity) (rawsync.Status, error) { return rawsync.Status{}, nil }}
+			opts := append([]Option{WithRawSyncStatus(reader)}, tt.options...)
+			srv := newRawSyncHTTPTestServer(t, auth, new(rawSyncCustodyStub), opts...)
+			recorder := serveRawSyncStatusRequest(t, srv, "Bearer avdt_status")
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			if tt.want == "" {
+				assert.NotContains(t, recorder.Body.String(), "derivation_enabled")
+			} else {
+				assert.Contains(t, recorder.Body.String(), tt.want)
+			}
+		})
+	}
+}
