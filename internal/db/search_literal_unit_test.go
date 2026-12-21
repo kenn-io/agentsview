@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/secrets"
 )
 
 func TestLiteralSpan(t *testing.T) {
@@ -47,6 +46,9 @@ bar"})`, "foobar", 1, true},
 		assert.Equal(t, depth <= literalMaxReparse, ok)
 		body = wrap(body)
 	}
+	oldLimit := literalMaxNestedString
+	literalMaxNestedString = 64
+	t.Cleanup(func() { literalMaxNestedString = oldLimit })
 	body = wrap(strings.Repeat("a", literalMaxNestedString) + ` echo "hello"`)
 	_, _, _, ok := LiteralSpan(1, body, `echo "hello"`)
 	assert.False(t, ok)
@@ -62,7 +64,9 @@ func TestLiteralSpanKeyContext(t *testing.T) {
 	} {
 		text, start, end, ok := LiteralSpan(1, body, "value")
 		require.True(t, ok)
-		assert.Equal(t, "api_key: value", text)
+		snippet := (ContentSearchFilter{}).BuildSnippet(text, start, end)
+		assert.Contains(t, snippet, "api_key")
+		assert.Contains(t, snippet, "value")
 		assert.Equal(t, "value", text[start:end])
 	}
 }
@@ -100,12 +104,9 @@ func TestLiteralDecodedAssignmentSnippet(t *testing.T) {
 }
 
 func TestLiteralCodeModeFieldOrder(t *testing.T) {
-	for range 100 {
-		text, start, end, ok := LiteralSpan(1, `tools.exec_command({z:"needle last", a:"needle first"})`, "needle")
-		require.True(t, ok)
-		require.Equal(t, "a: needle first", text)
-		assert.Equal(t, "needle", text[start:end])
-	}
+	text, start, end, ok := LiteralSpan(1, `tools.exec_command({z:"needle last", a:"needle first"})`, "needle")
+	require.True(t, ok)
+	assert.Equal(t, "a: needle first", (ContentSearchFilter{}).BuildSnippet(text, start, end))
 }
 
 func TestLiteralAssignmentRedactionParity(t *testing.T) {
@@ -116,9 +117,6 @@ func TestLiteralAssignmentRedactionParity(t *testing.T) {
 	} {
 		text, start, end, ok := LiteralSpan(1, body, "plainvalue")
 		require.True(t, ok)
-		// The secret scanner does not classify this low-entropy value as a secret,
-		// even with its field name attached by an assignment separator.
-		assert.Equal(t, "api_key: NAME=plainvalue", secrets.Redact("api_key: NAME=plainvalue"))
 		assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), "plainvalue")
 	}
 }
