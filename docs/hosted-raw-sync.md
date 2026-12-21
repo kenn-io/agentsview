@@ -805,6 +805,22 @@ issues a short-lived `status` token and updates the device's `last_seen_at`, so
 that field can't tell a preflight from a sync. A clean preflight doesn't mean a
 particular file uploaded or parsed.
 
+Check custody and parsing separately in the output. Custody is in `devices`, `source_heads`, and `uploads`. Parsing is in `parse_jobs` and each head's `last_parse_completed_at`.
+
+`server-status` doesn't check parse health or show its token. To check health, request your own token with the `status` scope and call the health route, as [HTTP control plane](#http-control-plane) describes:
+
+```bash
+curl -X POST "$SERVER/api/v1/raw-sync/tokens" \
+  -H "Authorization: Bearer $AGENTSVIEW_RAW_SYNC_CREDENTIAL" \
+  -H "X-AgentsView-Device-ID: $DEVICE_ID" \
+  -H "Content-Type: application/json" \
+  -d '{"scopes":["status"]}'
+curl "$SERVER/api/v1/raw-sync/health?max_attempts=3&stale_after_seconds=3600" \
+  -H "Authorization: Bearer $TOKEN"  # the "token" field from the first response
+```
+
+Both query values must be positive.
+
 ## Upload maintenance
 
 When raw-sync routes are active, `agentsview replica pg serve` cleans upload
