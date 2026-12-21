@@ -345,9 +345,12 @@ own `agents.<id>.dirs` settings and agent environment variables, and an
 environment variable wins over the setting. Those settings live in the remote's
 `config.toml`, in `~/.agentsview/` or the directory `AGENTSVIEW_DATA_DIR` names
 on the remote. The same settings on the collector don't apply to SSH hosts.
-Write remote dirs as absolute paths or `~/...`. To see what a host sent, check
-the collector's `debug.log` for one `advertised roots` line per agent, or a
-`no agent roots advertised` line.
+Write remote dirs as absolute paths or `~/...`. To see which directories a host
+offered, check the collector's log for one `advertised roots` line per agent, or
+a `no agent roots advertised` line. The log is `debug.log` in the collector's
+data directory, or `<backend>-watch.log` there when a replica push watcher runs
+the sync. The line is written before any sessions transfer, so a later error can
+leave roots listed with nothing synced.
 
 ### Where the binary comes from
 
