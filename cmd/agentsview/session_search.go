@@ -46,7 +46,7 @@ func newSessionSearchCommand() *cobra.Command {
 			"On SQLite, PostgreSQL, and ClickHouse, a search of several words lists exact text first, then messages holding every word, then those holding more of the words; " +
 			"a fully quoted search matches its text only. " +
 			"Choose at most one of --literal, --regex, --fts, --semantic, or --hybrid. " +
-			"--literal matches exact, case-sensitive text, including decoded JSON tool inputs and results. " +
+			"--literal matches exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped. " +
 			"FTS and semantic/hybrid modes search messages only. " +
 			"--semantic needs an embedding index; without one, --hybrid returns keyword matches with a note on stderr. " +
 			"JSON returns a numeric next_cursor for further matches; repeat the query, search mode, backend, and filters when continuing.",
@@ -147,7 +147,7 @@ func newSessionSearchCommand() *cobra.Command {
 		},
 	}
 	flags := cmd.Flags()
-	flags.BoolVar(&useLiteral, "literal", false, "Match the pattern exactly and case-sensitively, including inside JSON tool inputs and results")
+	flags.BoolVar(&useLiteral, "literal", false, "Match exact, case-sensitive text, including inside JSON tool inputs and results where quotes are escaped")
 	flags.BoolVar(&useRegex, "regex", false, "Treat pattern as an RE2 regex")
 	flags.BoolVar(&useFTS, "fts", false, "Fast tokenized FTS over messages only")
 	flags.BoolVar(&useSemantic, "semantic", false,
