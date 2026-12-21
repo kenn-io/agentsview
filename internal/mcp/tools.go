@@ -582,7 +582,7 @@ func (t *toolset) sessionOverview(
 	}
 	out.Status, out.StatusGuess = sessionStatus(
 		strval(detail.TerminationStatus),
-		cmp.Or(strval(detail.EndedAt), strval(detail.StartedAt)),
+		sessionActivity(detail.Session),
 		exited, replyState(detail.Session), t.clock(),
 	)
 	return nil, out, nil
