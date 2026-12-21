@@ -169,9 +169,10 @@ func TestHostedAntigravityPreviewSurvivesKeyLoss(t *testing.T) {
 	id := rawBaseAlias(first, db.Session{ID: "antigravity-cli:one", Agent: string(parser.AgentAntigravityCLI)})
 	messages, err := h.GetAllMessages(t.Context(), id)
 	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "updated prompt", messages[0].Content)
+	require.Len(t, messages, 3)
+	assert.Equal(t, "old prompt", messages[0].Content)
 	assert.Contains(t, messages[1].Content, "readable reply")
+	assert.Equal(t, "updated prompt", messages[2].Content)
 }
 
 func TestHostedAntigravityFallbackRetainsUsage(t *testing.T) {
