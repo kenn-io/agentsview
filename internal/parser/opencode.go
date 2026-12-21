@@ -651,13 +651,6 @@ func openCodeProjectPath(sessionPath string) string {
 func resolveOpenCodeStorageWorktree(
 	sessionPath, sessionDirectory string,
 ) (string, error) {
-	return resolveOpenCodeStorageWorktreeRecorded(sessionPath, sessionDirectory, nil)
-}
-
-// resolveOpenCodeStorageWorktreeRecorded also records project bytes used by the parser.
-func resolveOpenCodeStorageWorktreeRecorded(
-	sessionPath, sessionDirectory string, rec *storageContentRecorder,
-) (string, error) {
 	if openCodeUsableWorktree(sessionDirectory) {
 		return resolveOpenCodeWorktree(sessionDirectory, ""), nil
 	}
@@ -671,7 +664,6 @@ func resolveOpenCodeStorageWorktreeRecorded(
 			)
 		}
 	} else {
-		rec.add("project", filepath.Base(projectPath), raw)
 		var project openCodeProjectFile
 		if err := json.Unmarshal(raw, &project); err != nil {
 			return "", fmt.Errorf(
@@ -698,7 +690,7 @@ func parseOpenCodeStorageFile(
 func parseOpenCodeStorageFileContext(
 	ctx context.Context, sessionPath, machine string,
 ) (*ParsedSession, []ParsedMessage, error) {
-	snapshot, err := loadOpenCodeStorageSnapshot(ctx, sessionPath, true, false)
+	snapshot, err := loadOpenCodeStorageSnapshot(ctx, sessionPath, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -723,7 +715,7 @@ func parseOpenCodeStorageFileContext(
 
 // openCodeStorageSessionFingerprint hashes raw storage rows without parsing messages.
 func openCodeStorageSessionFingerprint(ctx context.Context, sessionPath string) (string, error) {
-	snapshot, err := loadOpenCodeStorageSnapshot(ctx, sessionPath, false, false)
+	snapshot, err := loadOpenCodeStorageSnapshot(ctx, sessionPath, false)
 	if err != nil {
 		return "", err
 	}
@@ -1162,7 +1154,6 @@ func loadOneOpenCodeSession(ctx context.Context,
 // openCodeMessageRow is a row from the opencode message table.
 // The role is extracted from the JSON data column.
 type openCodeMessageRow struct {
-	contentHash string
 	id          string
 	data        string
 	timeCreated int64
@@ -1186,7 +1177,6 @@ type openCodeMessageData struct {
 // openCodePartRow is a row from the opencode part table.
 // The part type is extracted from the JSON data column.
 type openCodePartRow struct {
-	contentHash string
 	id          string
 	messageID   string
 	data        string
@@ -2002,13 +1992,11 @@ type openCodeStorageSnapshot struct {
 	worktree    string
 	messages    []openCodeMessageRow
 	parts       map[string][]openCodePartRow
-
-	contentDigest string
 }
 
 func loadOpenCodeStorageSnapshot(ctx context.Context,
 	sessionPath string,
-	includeMtime, recordContent bool,
+	includeMtime bool,
 ) (openCodeStorageSnapshot, error) {
 	raw, err := os.ReadFile(sessionPath)
 	if err != nil {
@@ -2018,11 +2006,6 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 		)
 	}
 
-	var rec *storageContentRecorder
-	if recordContent {
-		rec = &storageContentRecorder{}
-	}
-	rec.add("session", filepath.Base(sessionPath), raw)
 	var sf openCodeStorageSessionFile
 	if err := json.Unmarshal(raw, &sf); err != nil {
 		return openCodeStorageSnapshot{}, fmt.Errorf(
@@ -2040,11 +2023,11 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 	root := filepath.Dir(filepath.Dir(filepath.Dir(
 		filepath.Dir(sessionPath),
 	)))
-	msgs, err := loadOpenCodeStorageMessages(root, sf.ID, rec)
+	msgs, err := loadOpenCodeStorageMessages(root, sf.ID)
 	if err != nil {
 		return openCodeStorageSnapshot{}, err
 	}
-	parts, err := loadOpenCodeStorageParts(root, msgs, rec)
+	parts, err := loadOpenCodeStorageParts(root, msgs)
 	if err != nil {
 		return openCodeStorageSnapshot{}, err
 	}
@@ -2055,16 +2038,15 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 			return openCodeStorageSnapshot{}, err
 		}
 	}
-	worktree, err := resolveOpenCodeStorageWorktreeRecorded(sessionPath, sf.Directory, rec)
+	worktree, err := resolveOpenCodeStorageWorktree(sessionPath, sf.Directory)
 	if err != nil {
 		return openCodeStorageSnapshot{}, err
 	}
 
 	return openCodeStorageSnapshot{
-		contentDigest: rec.sum(),
-		sessionPath:   sessionPath,
-		fileSize:      int64(len(raw)),
-		fileMtime:     fileMtime,
+		sessionPath: sessionPath,
+		fileSize:    int64(len(raw)),
+		fileMtime:   fileMtime,
 		session: openCodeSessionRow{
 			id:          sf.ID,
 			parentID:    sf.ParentID,
@@ -2135,7 +2117,7 @@ type openCodeStoragePartFile struct {
 }
 
 func loadOpenCodeStorageMessages(
-	root, sessionID string, rec *storageContentRecorder,
+	root, sessionID string,
 ) ([]openCodeMessageRow, error) {
 	dir := filepath.Join(root, "storage", "message", sessionID)
 	entries, err := os.ReadDir(dir)
@@ -2162,7 +2144,6 @@ func loadOpenCodeStorageMessages(
 				path, err,
 			)
 		}
-		contentHash := rec.add("message", entry.Name(), raw)
 		var mf openCodeStorageMessageFile
 		if err := json.Unmarshal(raw, &mf); err != nil {
 			return nil, fmt.Errorf(
@@ -2177,7 +2158,6 @@ func loadOpenCodeStorageMessages(
 			)
 		}
 		msgs = append(msgs, openCodeMessageRow{
-			contentHash: contentHash,
 			id:          mf.ID,
 			data:        string(raw),
 			timeCreated: mf.Time.messageSortTime(),
@@ -2195,7 +2175,7 @@ func loadOpenCodeStorageMessages(
 }
 
 func loadOpenCodeStorageParts(
-	root string, msgs []openCodeMessageRow, rec *storageContentRecorder,
+	root string, msgs []openCodeMessageRow,
 ) (map[string][]openCodePartRow, error) {
 	parts := make(map[string][]openCodePartRow, len(msgs))
 	for _, msg := range msgs {
@@ -2222,7 +2202,6 @@ func loadOpenCodeStorageParts(
 					path, err,
 				)
 			}
-			contentHash := rec.add("part", msg.id+"/"+entry.Name(), raw)
 			var pf openCodeStoragePartFile
 			if err := json.Unmarshal(raw, &pf); err != nil {
 				return nil, fmt.Errorf(
@@ -2240,7 +2219,6 @@ func loadOpenCodeStorageParts(
 				pf.MessageID = msg.id
 			}
 			parts[msg.id] = append(parts[msg.id], openCodePartRow{
-				contentHash: contentHash,
 				id:          pf.ID,
 				messageID:   pf.MessageID,
 				data:        string(raw),
@@ -2366,14 +2344,14 @@ func buildOpenCodeStorageFingerprintWithSession(
 		fpMsg := openCodeStorageFingerprintMessage{
 			ID:   msg.id,
 			Time: msg.timeCreated,
-			Hash: openCodeStorageRowHash(msg.data, msg.contentHash),
+			Hash: openCodeStorageFingerprintHash(msg.data),
 		}
 		for _, part := range partRows {
 			fpMsg.Parts = append(fpMsg.Parts,
 				openCodeStorageFingerprintPart{
 					ID:   part.id,
 					Time: part.timeCreated,
-					Hash: openCodeStorageRowHash(part.data, part.contentHash),
+					Hash: openCodeStorageFingerprintHash(part.data),
 				},
 			)
 		}
@@ -2398,13 +2376,6 @@ func decodeOpenCodeStorageFingerprint(
 		return openCodeStorageFingerprint{}, false
 	}
 	return fp, true
-}
-
-func openCodeStorageRowHash(raw, contentHash string) string {
-	if contentHash != "" {
-		return contentHash
-	}
-	return openCodeStorageFingerprintHash(raw)
 }
 
 func openCodeStorageFingerprintHash(raw string) string {

@@ -30,8 +30,8 @@ import (
 // covered on the watcher path by invalidating trust for a session whenever
 // a changed-path event resolves to it, so an event-signaled change always
 // re-verifies by content. Trust is in-memory only: a restart re-verifies
-// every session once, mirroring the shared-SQLite container gate.
-// Sessions verified unchanged against the archive instead retain a content digest.
+// every session once, mirroring the shared-SQLite container gate. On unwatched
+// roots, same-size rewrites with restored mtime wait for resync.
 
 // openCodeStorageSessionPath returns the discovered file's path when it is
 // a file-backed OpenCode-format storage session JSON under a storage-mode
@@ -112,15 +112,6 @@ func (e *Engine) openCodeStorageSessionGateState(
 		return "", storageTrustSnapshot{}, false
 	}
 	snap := e.storageTrustSnapshotFor(sessionPath)
-	e.storageTrustMu.Lock()
-	trusted := e.trustedStorageSessions[sessionPath]
-	e.storageTrustMu.Unlock()
-	if strings.HasPrefix(trusted, "content:") {
-		digest, ok := parser.ContentOpenCodeStorageSessionState(sessionPath)
-		if ok && "content:"+digest == trusted {
-			return trusted, snap, true
-		}
-	}
 	state, ok := parser.StatOpenCodeStorageSessionState(sessionPath)
 	if !ok {
 		return "", storageTrustSnapshot{}, false

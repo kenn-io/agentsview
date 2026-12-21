@@ -3454,9 +3454,8 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   such as `:27b-mlx` or `:latest` stay unpriced.
 
 - **Agentsview:** `internal/parser/opencode.go`,
-  `internal/parser/opencode_provider.go`,
-  `internal/parser/opencode_storage_state.go`, and
-  `internal/parser/opencode_storage_content.go`; legacy and database layouts are
+  `internal/parser/opencode_provider.go`, and
+  `internal/parser/opencode_storage_state.go`; legacy and database layouts are
   both intentional compatibility targets. File-backed snapshots retain the
   session JSON byte length in parsed session metadata so persisted `file_size`
   matches the provider fingerprint and an unchanged cold-start sync stops

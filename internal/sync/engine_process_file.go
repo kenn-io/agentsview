@@ -635,7 +635,7 @@ func (e *Engine) processProviderFile(
 	storageState, storageSnap, storageStateOK := e.openCodeStorageSessionGateState(file)
 	if storageStateOK &&
 		e.openCodeStorageSessionFresh(file.Path, storageState) &&
-		(!strings.HasPrefix(storageState, "content:") || !e.pathNeedsCachedSkipBypass(ctx, file.Agent, file.Path)) {
+		!e.pathNeedsCachedSkipBypass(ctx, file.Agent, file.Path) {
 		return processResult{skip: true}, true
 	}
 
@@ -1279,8 +1279,8 @@ func (e *Engine) processProviderFile(
 		(e.providerDBBackedWorkerSourceFresh(ctx, file.Agent, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
 		)) {
-		if storageStateOK && providerSemantics.FingerprintHashRequiredForFreshness && fingerprint.ContentDigest != "" {
-			e.promoteOpenCodeStorageSession(file.Path, "content:"+fingerprint.ContentDigest, storageSnap)
+		if storageStateOK && providerSemantics.FingerprintHashRequiredForFreshness {
+			e.promoteOpenCodeStorageSession(file.Path, storageState, storageSnap)
 		}
 		return processResult{
 			skip:      true,

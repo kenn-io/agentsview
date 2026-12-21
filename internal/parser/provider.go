@@ -1052,8 +1052,6 @@ type SourceFingerprint struct {
 	Inode   uint64
 	Device  uint64
 	Hash    string
-
-	ContentDigest string
 }
 
 // ParseRequest is the full-parse provider input.
