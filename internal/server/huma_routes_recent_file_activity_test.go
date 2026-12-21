@@ -19,6 +19,7 @@ func seedRecentEdit(
 	project, sessionID string,
 	ordinal, callIndex int,
 	filePath, ts string,
+	events ...db.ToolResultEvent,
 ) {
 	t.Helper()
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
@@ -38,11 +39,12 @@ func seedRecentEdit(
 		HasToolUse:    true,
 		ToolCalls: []db.ToolCall{
 			{
-				SessionID: sessionID,
-				ToolName:  "Edit",
-				Category:  "Edit",
-				FilePath:  filePath,
-				CallIndex: callIndex,
+				SessionID:    sessionID,
+				ToolName:     "Edit",
+				Category:     "Edit",
+				FilePath:     filePath,
+				CallIndex:    callIndex,
+				ResultEvents: events,
 			},
 		},
 	}
@@ -56,19 +58,25 @@ func TestRecentEditsReturnsFiles(t *testing.T) {
 	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
-	seedRecentEdit(t, database, "proj", "s1", 1, 0, "main.go", "2026-06-24T10:00:00Z")
+	seedRecentEdit(t, database, "proj", "s1", 1, 0, "ticket.txt", "2026-06-24T10:00:00Z",
+		db.ToolResultEvent{Source: "tool_result", Content: "Saved"})
+	seedRecentEdit(t, database, "proj", "s2", 1, 0, "ticket.txt", "2026-06-24T10:01:00Z",
+		db.ToolResultEvent{Source: "tool_result", Status: "errored"})
 
 	s := newRoutedTestServerWithStore(t, database)
-	w := serveGet(t, s, "/api/v1/recent-edits")
+	w := serveGet(t, s, "/api/v1/recent-edits?search=ticket")
 	assertRecorderStatus(t, w, http.StatusOK)
 
 	var result db.RecentFileActivityResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Len(t, result.Files, 1)
 	assert.Equal(t, "proj", result.Files[0].Project)
-	assert.Equal(t, "main.go", result.Files[0].FilePath)
-	assert.Equal(t, 1, result.Files[0].CallCount)
-	assert.Equal(t, 1, result.Files[0].SessionCount)
+	f := result.Files[0]
+	assert.Equal(t, "ticket.txt", f.FilePath)
+	assert.Equal(t, "errored", f.LastOutcome)
+	assert.Equal(t, "s1", f.LastCompletedSessionID)
+	require.Len(t, f.Calls, 2)
+	assert.Equal(t, "errored", f.Calls[0].Outcome)
 	assert.False(t, result.HasMore)
 }
 

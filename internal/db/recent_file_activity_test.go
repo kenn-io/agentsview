@@ -1,6 +1,7 @@
 package db
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -60,6 +61,7 @@ func seedEdit(
 	project, sessionID string,
 	ordinal, callIndex int,
 	filePath, ts string,
+	events ...ToolResultEvent,
 ) {
 	t.Helper()
 	// UpsertSession is idempotent; call for every seedEdit so the same
@@ -83,11 +85,12 @@ func seedEdit(
 		HasToolUse:    true,
 		ToolCalls: []ToolCall{
 			{
-				SessionID: sessionID,
-				ToolName:  "Edit",
-				Category:  "Edit",
-				FilePath:  filePath,
-				CallIndex: callIndex,
+				SessionID:    sessionID,
+				ToolName:     "Edit",
+				Category:     "Edit",
+				FilePath:     filePath,
+				CallIndex:    callIndex,
+				ResultEvents: events,
 			},
 		},
 	}
@@ -156,6 +159,160 @@ func TestRecentFileActivityOrdersWithinOneSecond(t *testing.T) {
 		order = append(order, c.SessionID)
 	}
 	assert.Equal(t, []string{"s500", "s319", "s310", "s000"}, order)
+}
+
+func TestRecentFileActivityMixedOutcomes(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	seedEdit(t, d, "proj", "sA", 1, 0, "ticket.txt", "2026-06-24T10:00:00Z",
+		ToolResultEvent{Source: "tool_result", Content: "Saved"})
+	seedEdit(t, d, "proj", "sB", 1, 0, "ticket.txt", "2026-06-24T10:01:00Z",
+		ToolResultEvent{Source: "tool_result", Status: "errored", Content: "Cannot edit: No matching text"})
+
+	res, err := d.RecentFileActivity(t.Context(), RecentFileActivityParams{Search: "ticket"})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	file := res.Files[0]
+	assert.Equal(t, 2, file.CallCount)
+	assert.Equal(t, "sB", file.LastSessionID)
+	assert.Equal(t, "errored", file.LastOutcome)
+	assert.Equal(t, "sA", file.LastCompletedSessionID)
+	assert.Equal(t, "2026-06-24T10:00:00Z", file.LastCompletedAt)
+	require.Len(t, file.Calls, 2)
+	assert.Equal(t, "errored", file.Calls[0].Outcome)
+	assert.Equal(t, "completed", file.Calls[1].Outcome)
+}
+
+func TestRecentFileActivityCodexPatchProjections(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, agent, tool, firstID, secondID, secondStatus, want string }{
+		{"shared", "codex", "apply_patch", "patch", "patch", "", "errored"},
+		{"distinct missing", "codex", "apply_patch", "patch#1", "patch#2", "", "unknown"},
+		{"distinct result", "codex", "apply_patch", "patch#1", "patch#2", "completed", "completed"},
+		{"noncodex", "claude", "apply_patch", "same", "same", "", "unknown"},
+		{"other", "codex", "Edit", "same", "same", "", "unknown"},
+		{"blank", "codex", "apply_patch", "", "", "", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "s", Project: "proj", Machine: defaultMachine, Agent: tc.agent}))
+			calls := []ToolCall{
+				{ToolName: "apply_patch", Category: "Edit", ToolUseID: tc.firstID, FilePath: "first.txt", ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: "errored"}}},
+				{ToolName: tc.tool, Category: "Edit", ToolUseID: tc.secondID, FilePath: "second.txt", CallIndex: 1},
+			}
+			if tc.secondStatus != "" {
+				calls[1].ResultEvents = []ToolResultEvent{{Source: "tool_result", Status: tc.secondStatus}}
+			}
+			require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: calls}}))
+			res, err := d.RecentFileActivity(t.Context(), RecentFileActivityParams{Search: "second.txt"})
+			require.NoError(t, err)
+			require.Len(t, res.Files, 1)
+			assert.Equal(t, tc.want, res.Files[0].LastOutcome)
+		})
+	}
+}
+
+func TestRecentFileActivityRecordedSuccessIgnoresAnalysis(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	seedEdit(t, d, "proj", "old", 1, 0, "ticket.txt", "2026-06-24T10:00:00Z", ToolResultEvent{Source: "tool_result", Content: "Saved"})
+	seedEdit(t, d, "proj", "failed", 1, 0, "ticket.txt", "2026-06-24T10:01:00Z", ToolResultEvent{Source: "tool_result", Content: "FAILED"})
+	_, err := d.getWriter().Exec(t.Context(), `UPDATE tool_calls SET observed_outcome = 'errored' WHERE session_id = 'failed'`)
+	require.NoError(t, err)
+	res, err := d.RecentFileActivity(t.Context(), RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, "completed", res.Files[0].LastOutcome)
+	assert.Equal(t, "failed", res.Files[0].LastCompletedSessionID)
+	assert.Equal(t, 2, res.Files[0].CallCount)
+}
+
+func TestRecentFileActivityPagedCompletion(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	seedEdit(t, d, "proj", "old", 1, 0, "page.txt", "2026-06-24T10:00:00Z", ToolResultEvent{Source: "tool_result", Status: "completed"})
+	seedEdit(t, d, "proj", "new", 1, 0, "page.txt", "2026-06-24T10:01:00Z", ToolResultEvent{Source: "tool_result", Status: "errored"})
+	seedEdit(t, d, "proj", "newer", 1, 0, "other.txt", "2026-06-24T10:02:00Z")
+	res, err := d.RecentFileActivity(t.Context(), RecentFileActivityParams{Limit: 1, Offset: 1, MaxCallsPerFile: 1})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	f := res.Files[0]
+	assert.Equal(t, "page.txt", f.FilePath)
+	assert.Equal(t, 2, f.CallCount)
+	assert.Equal(t, 2, f.SessionCount)
+	assert.Equal(t, "errored", f.LastOutcome)
+	assert.Equal(t, "old", f.LastCompletedSessionID)
+	assert.Equal(t, "2026-06-24T10:00:00Z", f.LastCompletedAt)
+	require.Len(t, f.Calls, 1)
+	assert.Equal(t, "new", f.Calls[0].SessionID)
+}
+
+func TestRecentFileActivityTerminalEvent(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for _, tc := range []struct {
+		name     string
+		statuses []string
+		want     string
+		content  string
+	}{
+		{"missing", nil, "unknown", ""},
+		{"pending", []string{"running"}, "unknown", ""},
+		{"failed", []string{"denied"}, "errored", ""},
+		{"retried", []string{"errored", "completed"}, "completed", ""},
+		{"success", []string{"success"}, "completed", ""},
+		{"failure text", []string{""}, "completed", "FAILED"},
+	} {
+		var events []ToolResultEvent
+		for _, status := range tc.statuses {
+			events = append(events, ToolResultEvent{Source: "tool_result", Status: status, Content: tc.content})
+		}
+		seedEdit(t, d, "proj", tc.name, 1, 0, tc.name, "", events...)
+		res, err := d.RecentFileActivity(t.Context(), RecentFileActivityParams{Search: tc.name})
+		require.NoError(t, err)
+		require.Len(t, res.Files, 1)
+		f := res.Files[0]
+		require.Len(t, f.Calls, 1)
+		assert.Equal(t, tc.want, f.Calls[0].Outcome, tc.name)
+		assert.Equal(t, tc.want, f.LastOutcome, tc.name)
+		if tc.want == "completed" {
+			assert.Empty(t, f.LastCompletedAt)
+			assert.Equal(t, tc.name, f.LastCompletedSessionID)
+		} else {
+			assert.Empty(t, f.LastCompletedSessionID)
+		}
+	}
+	// Independent calls in one message retain their own result events.
+	insertSession(t, d, "sTie", "proj")
+	msg := Message{
+		SessionID:     "sTie",
+		Ordinal:       1,
+		Role:          "assistant",
+		Content:       "[Edit: tie.go x2]",
+		ContentLength: 17,
+		Timestamp:     "2026-06-24T10:00:00Z",
+		HasToolUse:    true,
+		ToolCalls: []ToolCall{
+			{
+				SessionID: "sTie", ToolName: "Edit", Category: "Edit",
+				FilePath: "tie.go", CallIndex: 0,
+				ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: "success"}},
+			},
+			{
+				SessionID: "sTie", ToolName: "Edit", Category: "Edit",
+				FilePath: "tie.go", CallIndex: 1,
+				ResultEvents: []ToolResultEvent{{Source: "tool_result", Status: "error"}},
+			},
+		},
+	}
+	require.NoError(t, d.InsertMessages(t.Context(), []Message{msg}), "insert tie message")
+
+	res, err := d.RecentFileActivity(t.Context(), RecentFileActivityParams{Search: "tie.go", MaxCallsPerFile: 5})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	require.Len(t, res.Files[0].Calls, 2, "both edits inlined")
+	assert.Equal(t, "errored", res.Files[0].LastOutcome)
+	assert.Equal(t, "completed", res.Files[0].Calls[1].Outcome)
 }
 
 func TestRecentFileActivityExcludesTrash(t *testing.T) {
@@ -492,4 +649,53 @@ func TestResolveRecordedPathLiteralTilde(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "/repo/~/.config/app", ResolveRecordedPath("~/.config/app", "/repo"))
 	assert.Equal(t, "c:/repo/~/.config/app", ResolveRecordedPath("~/.config/app", "C:/repo"))
+}
+
+func TestRecentFileActivityArchivedCodexOutcomes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, agent, tool, source, status, content, want string }{
+		{"verification", "codex", "apply_patch", "custom_tool_call_output", "completed", "apply_patch verification failed: missing", "errored"},
+		{"exit one", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1\nWall time: 1\nOutput:\n", "errored"},
+		{"exit zero", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 0\n", "completed"},
+		{"empty failure", "codex", "apply_patch", "custom_tool_call_output", "", "Exit code: 1", "errored"},
+		{"empty success", "codex", "apply_patch", "custom_tool_call_output", "", "ok", "completed"},
+		{"not prefix", "codex", "apply_patch", "custom_tool_call_output", "completed", "prefix Exit code: 1", "completed"},
+		{"wrong agent", "claude", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1", "completed"},
+		{"wrong tool", "codex", "Edit", "custom_tool_call_output", "completed", "Exit code: 1", "completed"},
+		{"wrong source", "codex", "apply_patch", "tool_result", "completed", "Exit code: 1", "completed"},
+		{"explicit failure", "codex", "apply_patch", "custom_tool_call_output", "errored", "ok", "errored"},
+		{"garbage", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1garbage", "errored"},
+		{"truncated", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1\nWall", "errored"},
+		{"zero zero", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 00\n", "completed"},
+		{"zero one", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 01\n", "completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "archived", Project: "proj", Machine: defaultMachine, Agent: tc.agent}))
+			require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "archived", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolName: tc.tool, Category: "Edit", FilePath: "file.txt", ResultEvents: []ToolResultEvent{{Source: tc.source, Status: tc.status, Content: tc.content}}}}}}))
+			res, err := d.RecentFileActivity(t.Context(), RecentFileActivityParams{})
+			require.NoError(t, err)
+			require.Len(t, res.Files, 1)
+			assert.Equal(t, tc.want, res.Files[0].LastOutcome)
+		})
+	}
+}
+
+func TestRecentFileActivityEventIndex(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	query := BuildRecentFileActivityQuery(NormalizeRecentFileActivityParams(RecentFileActivityParams{}), b, b.Add(`[["","a","a","a","a"]]`))
+	rows, err := d.getReader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, b.Args()...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+	assert.Contains(t, strings.Join(plan, "\n"), "idx_tool_result_events_call")
 }

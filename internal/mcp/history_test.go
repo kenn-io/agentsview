@@ -145,7 +145,8 @@ func TestGetRecentEdits_PagesByFile(t *testing.T) {
 func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
 	const files = `[{"project":"proj","file_path":"a.go","last_session_id":"s1",
 		"last_activity_at":"2024-06-01T10:00:00Z","call_count":21,"session_count":2,
-		"calls":[{"session_id":"s1","ordinal":1,"call_index":0,"tool_name":"Edit","category":"Edit","call_fingerprint":"12345678"}],
+		"last_outcome":"errored","last_completed_session_id":"s2","last_completed_at":"2024-06-01T09:00:00Z",
+		"calls":[{"session_id":"s1","ordinal":1,"call_index":0,"tool_name":"Edit","category":"Edit","outcome":"errored","call_fingerprint":"12345678"}],
 		"calls_truncated":true}]`
 	const body = `{"files":` + files + `,"has_more":false}`
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +157,7 @@ func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(h.Close)
-	backend := servicehttp.NewHTTPBackendForServer(h.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 77})
+	backend := servicehttp.NewHTTPBackendForServer(h.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 82})
 	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: backend}))
 	t.Cleanup(func() {
 		assert.NoError(t, ct.Close())
