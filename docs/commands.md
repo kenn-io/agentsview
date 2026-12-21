@@ -3502,8 +3502,8 @@ and MCP `search_content` takes `operation`.
 
 The filter works in substring and regex modes and can't be combined with
 `--failed`, which searches tool results instead.
-For JSON tool inputs other than file patches, it searches decoded string values
-in alphabetical order, separated by newlines, rather than in their original field order.
+For tool inputs other than file patches, it searches the input's text values,
+sorted alphabetically and one per line, so a regex can't rely on field order.
 
 - `write` covers edit and write tools across agents, including patches and file
   deletions. Shell commands that change files, such as `sed -i` or a heredoc,
