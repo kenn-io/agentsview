@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -260,16 +261,13 @@ func sqliteSnapshotTargets(targets TargetSet) map[string]struct{} {
 // antigravitySummaryStores names each home's store, expanding a configured
 // parent folder to the homes it holds.
 func antigravitySummaryStores(roots []string, agent parser.AgentType) map[string]struct{} {
-	expand := parser.ExpandAntigravityRoot
-	if agent == parser.AgentAntigravityCLI {
-		expand = parser.ExpandAntigravityCLIRoot
+	homes, err := parser.ExpandAntigravityRoots(agent, roots)
+	if err != nil {
+		log.Printf("%s summary stores: %v", agent, err)
 	}
-	out := make(map[string]struct{})
-	for _, root := range roots {
-		homes, _ := expand(root)
-		for _, home := range homes {
-			out[filepath.Join(home, parser.AntigravitySummariesDBName)] = struct{}{}
-		}
+	out := make(map[string]struct{}, len(homes))
+	for _, home := range homes {
+		out[filepath.Join(home, parser.AntigravitySummariesDBName)] = struct{}{}
 	}
 	return out
 }

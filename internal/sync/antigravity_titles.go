@@ -179,21 +179,9 @@ func (e *Engine) queueFailedAntigravitySummaryStoreRetriesLocked(
 }
 
 func antigravityTitleRoots(agent parser.AgentType, configured []string) []string {
-	expand := parser.ExpandAntigravityRoot
-	if agent == parser.AgentAntigravityCLI {
-		expand = parser.ExpandAntigravityCLIRoot
-	}
-	var roots []string
-	seen := make(map[string]struct{}, len(configured))
-	for _, root := range configured {
-		expanded, _ := expand(root)
-		for _, candidate := range expanded {
-			if _, dup := seen[candidate]; dup {
-				continue
-			}
-			seen[candidate] = struct{}{}
-			roots = append(roots, candidate)
-		}
+	roots, err := parser.ExpandAntigravityRoots(agent, configured)
+	if err != nil {
+		log.Printf("%s title roots: %v", agent, err)
 	}
 	return roots
 }

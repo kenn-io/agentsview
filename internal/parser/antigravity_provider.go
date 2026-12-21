@@ -217,6 +217,16 @@ func ExpandAntigravityRoot(root string) ([]string, error) {
 	return roots, err
 }
 
+// ExpandAntigravityRoots expands each configured root for agent into its
+// homes, joining the errors of roots that could not be fully read.
+func ExpandAntigravityRoots(agent AgentType, configured []string) ([]string, error) {
+	spec := antigravityContainerSpec
+	if agent == AgentAntigravityCLI {
+		spec = antigravityCLIContainerSpec
+	}
+	return expandedAntigravityRoots(configured, spec)
+}
+
 func antigravityChangedRoot(root string, req ChangedPathRequest, spec InstanceContainerSpec, matches func(string, string) bool) (string, bool) {
 	if child, ok := spec.InstanceRootForPath(root, req.Path); ok {
 		return child, req.WatchRoot == "" || samePath(root, req.WatchRoot) || matches(child, req.WatchRoot)
