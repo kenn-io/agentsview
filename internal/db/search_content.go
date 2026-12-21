@@ -1668,6 +1668,8 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 				result = product
 			}
 			return result
+		default:
+			return empty
 		}
 		return empty
 	}
