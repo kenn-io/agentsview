@@ -16,9 +16,11 @@ import (
 // StatOpenCodeStorageSessionState captures a change-detection state for a
 // file-backed OpenCode-format storage session: a digest over the name, size,
 // and nanosecond mtime of the session JSON and of every message and part
-// file its parse would read (the same .json filters as
-// walkOpenCodeStorageFiles). Two equal
-// states mean the parse inputs carry an identical stat signature, so a
+// file under the session's message and part directories. It takes each
+// message's part directory from the message filename, while the parser uses
+// the id inside the message JSON, so the two can cover different files when
+// they disagree. Two equal states mean those files carry an identical stat
+// signature, so a
 // session whose state matches a previously verified one can skip re-parsing.
 //
 // The signature is deliberately per-file rather than an aggregate max-mtime:
