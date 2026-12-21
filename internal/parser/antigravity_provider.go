@@ -384,10 +384,12 @@ func (s antigravitySourceSet) findSourceFile(root, id string) string {
 }
 
 func antigravityContainerWatchRoot(root string) WatchRoot {
-	return WatchRoot{Path: root, Recursive: true, MaxDepth: 1,
+	return WatchRoot{
+		Path: root, Recursive: true, MaxDepth: 1,
 		ExtraDirectories: []string{"*/annotations", "*/conversations", "*/brain/*", "*/brain/*/" + antigravityBrainGeneratedDir + "/" + antigravityBrainLogsDir},
 		IncludeGlobs:     []string{"*.pbtxt", "*.db", "*.db-wal", "*.trajectory.json", "*.md", "*.md.metadata.json", antigravityBrainTranscriptName, AntigravitySummariesDBName, AntigravitySummariesDBName + "-wal"},
-		DebounceKey:      string(AgentAntigravity) + ":container:" + root}
+		DebounceKey:      string(AgentAntigravity) + ":container:" + root,
+	}
 }
 
 func (s antigravitySourceSet) WatchPlan(context.Context) (WatchPlan, error) {

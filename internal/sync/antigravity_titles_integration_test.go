@@ -431,6 +431,7 @@ func TestAntigravityIDEBrainOnlyAnnotationEventIsTitleOnly(t *testing.T) {
 		nested bool
 	}{{"direct", false}, {"nested home", true}} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			configured := t.TempDir()
 			root := configured
 			if tc.nested {
