@@ -1756,7 +1756,22 @@ func extractPatchedFiles(patch string) []string {
 
 	var files []string
 	seen := make(map[string]struct{})
-	for line := range strings.SplitSeq(patch, "\n") {
+	forEachPatchHeader(strings.Split(patch, "\n"), func(_ int, _ bool, file string) bool {
+		if file != "" {
+			if _, ok := seen[file]; !ok {
+				seen[file] = struct{}{}
+				files = append(files, file)
+			}
+		}
+		return true
+	})
+	return files
+}
+
+// forEachPatchHeader visits file headers and move destinations in patch order.
+// section is true for a header that starts a new file section.
+func forEachPatchHeader(lines []string, visit func(index int, section bool, file string) bool) {
+	for i, line := range lines {
 		for _, prefix := range []string{
 			"*** Add File: ",
 			"*** Update File: ",
@@ -1766,21 +1781,13 @@ func extractPatchedFiles(patch string) []string {
 			if !strings.HasPrefix(line, prefix) {
 				continue
 			}
-			file := strings.TrimSpace(
-				strings.TrimPrefix(line, prefix),
-			)
-			if file == "" {
-				continue
+			file := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+			if !visit(i, prefix != "*** Move to: ", file) {
+				return
 			}
-			if _, ok := seen[file]; ok {
-				continue
-			}
-			seen[file] = struct{}{}
-			files = append(files, file)
 			break
 		}
 	}
-	return files
 }
 
 func summarizePatchedFiles(files []string) string {
@@ -3624,25 +3631,32 @@ func ApplyPatchSection(patch, file string) string {
 	lines := strings.Split(patch, "\n")
 	start := -1
 	matches := false
+	end := len(lines)
 	for i, line := range lines {
-		header := strings.HasPrefix(line, "*** Add File: ") || strings.HasPrefix(line, "*** Update File: ") || strings.HasPrefix(line, "*** Delete File: ")
-		if header || line == "*** End Patch" {
-			if start >= 0 && matches {
-				return strings.Join(lines[start:i], "\n")
-			}
-			start = -1
-			matches = false
-			if header {
-				start = i
-				_, name, _ := strings.Cut(line, ": ")
-				matches = strings.TrimSpace(name) == file
-			}
-		} else if start >= 0 && strings.HasPrefix(line, "*** Move to: ") && strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: ")) == file {
-			matches = true
+		if line == "*** End Patch" {
+			end = i
+			break
 		}
 	}
+	forEachPatchHeader(lines[:end], func(i int, section bool, name string) bool {
+		if section {
+			if start >= 0 && matches {
+				end = i
+				return false
+			}
+			start = i
+			matches = name == file
+		} else if start >= 0 && name == file {
+			matches = true
+		}
+		return true
+	})
 	if start >= 0 && matches {
-		return strings.TrimRight(strings.Join(lines[start:], "\n"), "\n")
+		section := strings.Join(lines[start:end], "\n")
+		if end == len(lines) {
+			section = strings.TrimRight(section, "\n")
+		}
+		return section
 	}
 	return ""
 }
