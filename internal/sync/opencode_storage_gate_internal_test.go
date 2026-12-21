@@ -1,7 +1,14 @@
 package sync
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -87,4 +94,54 @@ func TestOpenCodeStorageWatcherInvalidatesBothTrustKinds(t *testing.T) {
 			assert.False(t, e.openCodeStorageSessionFresh(path, state))
 		})
 	}
+}
+
+func TestOpenCodeStorageWatcherEventRevokesContentTrust(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "storage", "session", "global", "session-id.json")
+	message := filepath.Join(root, "storage", "message", "session-id", "message-id.json")
+	part := filepath.Join(root, "storage", "part", "message-id", "part-id.json")
+	for path, contents := range map[string]string{
+		session: `{"id":"session-id","directory":"/workspace/app","title":"watch","time":{"created":1704067200000,"updated":1704067205000}}`,
+		message: `{"id":"message-id","sessionID":"session-id","role":"assistant","time":{"created":1704067201000}}`,
+		part:    `{"id":"part-id","sessionID":"session-id","messageID":"message-id","type":"text","text":"original","time":{"created":1704067201000}}`,
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
+		require.NoError(t, os.WriteFile(path, []byte(contents), 0644))
+	}
+	archive := openTestDB(t)
+	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"}
+	first := NewEngine(t.Context(), archive, config)
+	require.Equal(t, 1, first.SyncAll(t.Context(), nil).Synced)
+	first.Close()
+	engine := NewEngine(t.Context(), archive, config)
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	require.True(t, strings.HasPrefix(engine.trustedStorageSessions[session], "content:"))
+	before := engine.storageTrustSnapshotFor(session)
+	events := make(chan error, 1)
+	watcher, err := NewWatcherWithInterval(10*time.Millisecond, 0, func(batch WatchBatch) {
+		err := engine.SyncPathsContext(t.Context(), batch.Paths)
+		select {
+		case events <- err:
+		default:
+		}
+	}, nil)
+	require.NoError(t, err)
+	_, _, err = watcher.WatchRecursive(root)
+	require.NoError(t, err)
+	watcher.Start()
+	t.Cleanup(watcher.Stop)
+	data, err := os.ReadFile(part)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(part, data, 0644))
+	select {
+	case err := <-events:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("watcher did not deliver event")
+	}
+	watcher.Stop()
+	after := engine.storageTrustSnapshotFor(session)
+	require.Greater(t, after.gen, before.gen, "changed-path event must revoke content trust")
 }
