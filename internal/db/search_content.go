@@ -535,7 +535,7 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 		args = append(args, f.Tool)
 	}
 	if categories, _ := FileOperationCategories(f.Operation); len(categories) > 0 {
-		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + CodeModePatchSQL("instr(tc.input_json, 'apply_patch') > 0", "mm.ordinal") + ")"
+		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + CodeModePatchSQL("instr(tc.input_json, 'apply_patch') > 0") + ")"
 		for _, c := range categories {
 			args = append(args, c)
 		}
@@ -544,11 +544,9 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 }
 
 // CodeModePatchSQL also admits code-mode exec calls whose script names
-// apply_patch, unless the patch event Codex records right after the call
-// already holds each file as an apply_patch call. named is the dialect's
-// substring test on tc.input_json and ordinal the call's message ordinal.
-func CodeModePatchSQL(named, ordinal string) string {
-	return " OR (tc.tool_name = 'exec' AND " + named + " AND (tc.session_id, " + ordinal + " + 1) NOT IN (SELECT session_id, ordinal FROM messages WHERE source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "'))"
+// apply_patch. named is the dialect's substring test on tc.input_json.
+func CodeModePatchSQL(named string) string {
+	return " OR (tc.tool_name = 'exec' AND " + named + ")"
 }
 
 // toolEventFilterSQL narrows tool_result_events rows aliased tre. An event
@@ -1307,7 +1305,7 @@ func regexCandidateRows(
 	callSQL, callArgs := toolCallFilterSQL(f)
 	body := "tc.input_json"
 	if f.Operation != "" {
-		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''))"
+		body = "json_object('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''), 'recorded', CASE WHEN tc.tool_name = 'exec' THEN (SELECT group_concat(pc.file_path, char(10)) FROM tool_calls pc JOIN messages pm ON pm.id = pc.message_id WHERE pc.session_id = tc.session_id AND pm.ordinal > mm.ordinal AND pm.source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "') ELSE '' END)"
 	}
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 

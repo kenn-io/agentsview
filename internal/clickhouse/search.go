@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -97,7 +98,7 @@ func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
 		args = append(args, f.Tool)
 	}
 	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
-		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + db.CodeModePatchSQL("position(tc.input_json, 'apply_patch') > 0", "tc.message_ordinal") + ")"
+		sql += " AND (tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")" + db.CodeModePatchSQL("position(tc.input_json, 'apply_patch') > 0") + ")"
 		for _, c := range categories {
 			args = append(args, c)
 		}
@@ -800,7 +801,7 @@ func (s *Store) collectContentSource(
 	case "tool_input":
 		body := "tc.input_json"
 		if f.Operation != "" {
-			body = "toJSONString(map('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, '')))"
+			body = "toJSONString(map('input', tc.input_json, 'path', COALESCE(tc.file_path, ''), 'outcome', COALESCE(tc.observed_outcome, ''), 'recorded', if(tc.tool_name = 'exec', (SELECT arrayStringConcat(groupArray(pc.file_path), '\\n') FROM tool_calls pc JOIN messages pm ON pm.session_id = pc.session_id AND pm.ordinal = pc.message_ordinal WHERE pc.session_id = tc.session_id AND pm.ordinal > m.ordinal AND pm.source_subtype = '" + parser.SourceSubtypeCodexPatchEvent + "'), '')))"
 		}
 		query = `SELECT tc.session_id, s.project, s.agent, 'tool_input',
 			'assistant', tc.tool_name, m.ordinal, m.timestamp,

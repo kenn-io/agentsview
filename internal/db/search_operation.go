@@ -18,13 +18,19 @@ func OperationPattern(f ContentSearchFilter) string {
 	return f.Pattern
 }
 
+// operationEnvelope is the candidate row of an operation search.
+type operationEnvelope struct {
+	Input   string `json:"input"`
+	Path    string `json:"path"`
+	Outcome string `json:"outcome"`
+	// Recorded lists, one per line, the files that patch events after a
+	// code-mode exec call recorded.
+	Recorded string `json:"recorded"`
+}
+
 // OperationBody returns the input, file path, and outcome from a candidate row.
 func OperationBody(body, tool string) (string, string, string, bool) {
-	var envelope struct {
-		Input   string `json:"input"`
-		Path    string `json:"path"`
-		Outcome string `json:"outcome"`
-	}
+	var envelope operationEnvelope
 	if json.Unmarshal([]byte(body), &envelope) != nil {
 		return "", "", "", false
 	}
@@ -40,25 +46,37 @@ func OperationBody(body, tool string) (string, string, string, bool) {
 type OperationText struct{ Input, Path, Outcome string }
 
 // OperationTexts splits a candidate row into the file operations it records.
-// A code-mode exec script yields one per file its literal patches touch, and
-// none when it patches nothing.
+// A code-mode exec script yields one per file its literal patches touch that
+// no patch event recorded, and none when it patches nothing.
 func OperationTexts(body, tool string) []OperationText {
 	input, path, outcome, ok := OperationBody(body, tool)
-	if !ok {
+	var envelope operationEnvelope
+	_ = json.Unmarshal([]byte(body), &envelope)
+	switch {
+	case !ok:
 		return nil
+	case tool == "exec":
+		return codeModeTexts(input, outcome, strings.Split(envelope.Recorded, "\n"))
 	}
-	if tool != "exec" {
-		return []OperationText{{input, path, outcome}}
-	}
+	return []OperationText{{input, path, outcome}}
+}
+
+func codeModeTexts(script, outcome string, recorded []string) []OperationText {
 	var texts []OperationText
-	for _, call := range parser.CodeModeCalls(input) {
+	for _, call := range parser.CodeModeCalls(script) {
 		for _, file := range parser.ExtractPatchedFiles(call.Patch()) {
-			if call.Tool == "apply_patch" {
+			if call.Tool == "apply_patch" && !slices.ContainsFunc(recorded, func(r string) bool { return samePatchedFile(r, file) }) {
 				texts = append(texts, OperationText{parser.PatchSection(call.Patch(), file), file, outcome})
 			}
 		}
 	}
 	return texts
+}
+
+// samePatchedFile reports whether a path names the same file as another that
+// is relative to some directory above it.
+func samePatchedFile(a, b string) bool {
+	return a == b || strings.HasSuffix(a, "/"+b) || strings.HasSuffix(b, "/"+a)
 }
 
 func operationInput(input, path string) string {

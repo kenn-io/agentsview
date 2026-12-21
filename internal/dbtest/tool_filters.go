@@ -296,7 +296,7 @@ func seedOperationSession(t *testing.T, d *db.DB, id string, assistant ...db.Mes
 	})
 	msgs := []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "edit files"}}
 	for i, m := range assistant {
-		m.SessionID, m.Ordinal, m.Role, m.HasToolUse = id, i+1, "assistant", true
+		m.SessionID, m.Ordinal, m.Role, m.HasToolUse = id, i+1, "assistant", len(m.ToolCalls) > 0
 		msgs = append(msgs, m)
 	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, msgs))
@@ -318,8 +318,10 @@ func seedCodeModePatches(t *testing.T, d *db.DB) {
 		return db.Message{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script, ObservedOutcome: new("success")}}}
 	}
 	seedOperationSession(t, d, "code-mode", exec(patch("first.txt", "second.txt")))
-	event := db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "event.txt", InputJSON: `{"path":"event.txt","kind":"update","diff":"+shared-value event-only"}`, ObservedOutcome: new("success")}}}
-	seedOperationSession(t, d, "code-mode-event", exec(patch("event.txt")), event)
+	// The event names its file by absolute path, comes after another message,
+	// and records only one of the script's two patches.
+	event := db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "/work/event.txt", InputJSON: `{"path":"/work/event.txt","kind":"update","diff":"+shared-value event-only"}`, ObservedOutcome: new("success")}}}
+	seedOperationSession(t, d, "code-mode-event", exec(patch("event.txt", "other.txt")), db.Message{Content: "still running"}, event)
 	seedOperationSession(t, d, "escaped-input", db.Message{ToolCalls: []db.ToolCall{{ToolName: "Edit", Category: "Edit", FilePath: "esc.txt", InputJSON: `{"new_string":"\u0061bc-escaped"}`}}})
 }
 
@@ -338,11 +340,15 @@ func assertCodeModePatches(t *testing.T, store db.Store) {
 	require.Len(t, second.Matches, 1)
 	assert.Equal(t, "second.txt", second.Matches[0].FilePath)
 	assert.Empty(t, search("code-mode", "shell-only", 0).Matches)
-	// A recorded patch event is the one match for its exec script's patch.
-	recorded := search("code-mode-event", "shared-value", 0)
-	require.Len(t, recorded.Matches, 1)
-	assert.Equal(t, "apply_patch", recorded.Matches[0].ToolName)
-	assert.Zero(t, recorded.NextCursor)
+	// A file a patch event recorded matches once, through the event.
+	recorded, err := store.SearchContent(t.Context(), db.ContentSearchFilter{SessionID: "code-mode-event", Operation: "write", Pattern: "shared-value", Limit: 10})
+	require.NoError(t, err)
+	found := map[string]string{}
+	for _, m := range recorded.Matches {
+		found[m.FilePath] = m.ToolName
+	}
+	assert.Len(t, recorded.Matches, 2)
+	assert.Equal(t, map[string]string{"/work/event.txt": "apply_patch", "other.txt": "exec"}, found)
 	// The pattern matches the decoded input, not the stored escape.
 	escaped := search("escaped-input", "abc-escaped", 0)
 	require.Len(t, escaped.Matches, 1)
