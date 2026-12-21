@@ -196,9 +196,13 @@
         const zoom = menu.currentCSSZoom ?? 1;
         const view = menu.getBoundingClientRect();
         const box = item.getBoundingClientRect();
-        if (menu.hasAttribute("data-kit-scroll-fade-bottom") && box.bottom > view.bottom - fade) {
+        // The kit's fade attributes lag a frame behind scrolling, so read the
+        // scroll position itself.
+        const moreBelow = menu.scrollHeight - menu.clientHeight - menu.scrollTop > 1;
+        const moreAbove = menu.scrollTop > 1;
+        if (moreBelow && box.bottom > view.bottom - fade) {
           menu.scrollTop += (box.bottom - (view.bottom - fade)) / zoom;
-        } else if (menu.hasAttribute("data-kit-scroll-fade-top") && box.top < view.top + fade) {
+        } else if (moreAbove && box.top < view.top + fade) {
           menu.scrollTop -= (view.top + fade - box.top) / zoom;
         }
       });

@@ -476,6 +476,43 @@ test.describe("phone top bar", () => {
     expect(record.clickedScrollTop).toBe(record.scrollTop);
   });
 
+  test("fast keyboard steps keep the focused More actions item clear of the scroll fade at 200% zoom", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "200"));
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto(SESSION);
+    await page.getByRole("button", { name: /^More actions/ }).click();
+    const menu = page.locator(".kit-menu__content");
+    await expect(menu.getByRole("menuitem", { name: /visible blocks/ })).toBeVisible();
+
+    // To the last item, and wait for the menu's fade to follow.
+    await page.keyboard.press("End");
+    await expect(menu).toHaveAttribute("data-kit-scroll-fade-top", "");
+    await expect(menu).not.toHaveAttribute("data-kit-scroll-fade-bottom", "");
+
+    // Back up and down again before the next frame, so the fade attributes
+    // still describe the end of the list.
+    const clearance = await menu.evaluate(async (el) => {
+      const press = async (key: string) => {
+        (document.activeElement ?? el).dispatchEvent(
+          new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+        );
+        for (let i = 0; i < 3; i++) await Promise.resolve();
+      };
+      for (let i = 0; i < 9; i++) await press("ArrowUp");
+      for (let i = 0; i < 6; i++) await press("ArrowDown");
+      const fade = Number.parseFloat(
+        getComputedStyle(el).getPropertyValue("--kit-scroll-fade-size"),
+      );
+      const item = document.activeElement!.getBoundingClientRect();
+      const hiddenBelow = el.scrollHeight - el.clientHeight - el.scrollTop;
+      return { fade, hiddenBelow, gap: el.getBoundingClientRect().bottom - item.bottom };
+    });
+    expect(clearance.hiddenBelow).toBeGreaterThan(1);
+    expect(clearance.gap).toBeGreaterThanOrEqual(clearance.fade - 0.5);
+  });
+
   test("the session details fit beside the title at 320px", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(SESSION);
