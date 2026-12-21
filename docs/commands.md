@@ -1087,6 +1087,7 @@ with their descendants. Any descendant that fails a filter keeps all of its
 ancestors. Without `--agent` or `--id`, prune skips trash, so a trashed descendant keeps
 its ancestors; with either flag, prune includes matching sessions in trash and
 shows in the summary how many matches came from trash.
+An ID is skipped if any of its descendants isn't also selected, and the preview lists only the IDs that will be deleted.
 
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
 agent from entering the archive, add it to
