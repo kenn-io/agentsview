@@ -214,6 +214,14 @@ export class InSessionSearchStore {
     this.selectCurrent();
   }
 
+  /** Applies a query still waiting for its debounce. Returns whether one was. */
+  private applyPendingQuery(): boolean {
+    const query = this.query.trim() ? this.query : "";
+    if (query === this.debouncedQuery) return false;
+    this.applyQuery(query);
+    return true;
+  }
+
   private selectCurrent(): void {
     const match = this.resolvedCurrent;
     if (!match) return;
@@ -300,6 +308,7 @@ export class InSessionSearchStore {
 
   toggleWholeWord(): void {
     this.wholeWord = !this.wholeWord;
+    if (this.isOpen && !this.composing && this.applyPendingQuery()) return;
     this.current = null;
     this.navigationRevision++;
     this.selectCurrent();
@@ -328,9 +337,7 @@ export class InSessionSearchStore {
 
   private step(delta: 1 | -1): void {
     if (!this.isOpen || this.composing) return;
-    const query = this.query.trim() ? this.query : "";
-    const freshQuery = query !== this.debouncedQuery;
-    if (freshQuery) this.applyQuery(query);
+    const freshQuery = this.applyPendingQuery();
     const match = stepSearchMatch(this.orderedMatches, this.resolvedCurrent, delta, freshQuery);
     if (match) this.goTo(match);
   }
