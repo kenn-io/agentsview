@@ -660,15 +660,12 @@ func substringIndexQueryLimit(limit int, literals ...string) (string, bool) {
 }
 
 func substringIndexGroupsQuery(groups [][]string) (string, bool) {
-	if len(groups) == 0 {
-		return "", false
-	}
 	if len(groups) == 1 {
 		return substringIndexQuery(groups[0]...)
 	}
 	var parts []string
 	for _, group := range groups {
-		query, ok := substringIndexQueryLimit(max(1, maxSubstringIndexTrigrams/len(groups)), group...)
+		query, ok := substringIndexQueryLimit(maxSubstringIndexTrigrams/len(groups), group...)
 		if !ok {
 			return "", false
 		}

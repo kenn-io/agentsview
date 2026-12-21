@@ -187,21 +187,28 @@ func BenchmarkSearchContentSubstringLargeToolOutputs(b *testing.B) {
 
 func BenchmarkSearchContentRegexAlternatives(b *testing.B) {
 	d := seedSubstringSearchBenchmark(b)
+	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE messages SET content = 'settings ' || content WHERE ordinal = 9 AND CAST(substr(session_id, 8) AS INTEGER) % 100 = 0`)
+	require.NoError(b, err)
 	benchmarkRegexAlternatives(b, d, "deploy-window", "settings", 20)
 }
 
 func BenchmarkSearchContentRegexToolAlternatives(b *testing.B) {
 	d := seedToolOutputSearchBenchmark(b)
+	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = 'opens ' || result_content WHERE message_id IN (SELECT id FROM messages WHERE ordinal = 9 AND CAST(substr(session_id, 7) AS INTEGER) >= 1975)`)
+	require.NoError(b, err)
 	benchmarkRegexAlternatives(b, d, "deploy window", "opens", 25)
 }
 
 func benchmarkRegexAlternatives(b *testing.B, d *DB, first, second string, matches int) {
 	b.Helper()
-	for _, tc := range []struct{ name, pattern string }{
-		{"first", first},
-		{"second", second},
-		{"combined", first + "|" + second},
-		{"seven-groups", `deploy.{0,50}(window|settings)|deploy.{0,12}(settings|opens)|window opens|window.{0,20}opens|opens.{0,30}never`},
+	for _, tc := range []struct {
+		name, pattern string
+		matches       int
+	}{
+		{"first", first, matches},
+		{"second", second, 2 * matches},
+		{"combined", first + "|" + second, 2 * matches},
+		{"seven-groups", `deploy.{0,50}(window|settings)|deploy.{0,12}(settings|opens)|window opens|window.{0,20}opens|opens.{0,30}never`, matches},
 	} {
 		for _, limit := range []int{20, 50, 500} {
 			b.Run(fmt.Sprintf("%s/limit%d", tc.name, limit), func(b *testing.B) {
@@ -210,7 +217,7 @@ func benchmarkRegexAlternatives(b *testing.B, d *DB, first, second string, match
 				for b.Loop() {
 					page, err := d.SearchContent(b.Context(), f)
 					require.NoError(b, err)
-					require.Len(b, page.Matches, min(limit, matches))
+					require.Len(b, page.Matches, min(limit, tc.matches))
 				}
 			})
 		}
