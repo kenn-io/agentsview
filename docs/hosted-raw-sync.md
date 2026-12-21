@@ -810,13 +810,13 @@ Check custody and parsing separately in the output. Custody is in `devices`, `so
 `server-status` doesn't check parse health or show its token. To check health, request your own token with the `status` scope and call the health route, as [HTTP control plane](#http-control-plane) describes:
 
 ```bash
-curl -X POST "$SERVER/api/v1/raw-sync/tokens" \
+TOKEN=$(curl -fsS -X POST "$AGENTSVIEW_RAW_SYNC_URL/api/v1/raw-sync/tokens" \
   -H "Authorization: Bearer $AGENTSVIEW_RAW_SYNC_CREDENTIAL" \
-  -H "X-AgentsView-Device-ID: $DEVICE_ID" \
+  -H "X-AgentsView-Device-ID: $AGENTSVIEW_RAW_SYNC_DEVICE_ID" \
   -H "Content-Type: application/json" \
-  -d '{"scopes":["status"]}'
-curl "$SERVER/api/v1/raw-sync/health?max_attempts=3&stale_after_seconds=3600" \
-  -H "Authorization: Bearer $TOKEN"  # the "token" field from the first response
+  -d '{"scopes":["status"]}' | jq -r .token)
+curl -fsS "$AGENTSVIEW_RAW_SYNC_URL/api/v1/raw-sync/health?max_attempts=3&stale_after_seconds=3600" \
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 Both query values must be positive.
