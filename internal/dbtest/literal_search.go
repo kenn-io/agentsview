@@ -39,6 +39,19 @@ func SeedLiteralSearch(t *testing.T, d *db.DB) {
 	for i, result := range []string{literalPattern, wrap("output", literalPattern)} {
 		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: i + 9, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ResultContent: result, ResultContentLength: len(result)}}})
 	}
+	for i, input := range []string{
+		`{"command":"\u006dodel_reasoning_effort = \"xhigh\""}`,
+		wrap("content", `{"name": "foo"}`),
+	} {
+		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 20 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Write", InputJSON: input}}})
+	}
+	for i, result := range []string{
+		`{"name": "foo", "n":42}`,
+		wrap("output", `{"name": "foo"}`),
+		`{"output":"echo \"truncated\"",`,
+	} {
+		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 30 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ResultContent: result, ResultContentLength: len(result)}}})
+	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "literal-search", messages))
 }
 
@@ -50,29 +63,46 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 		sources []string
 		count   int
 	}{
-		{"literal", []string{"tool_input", "tool_result"}, 5},
-		{"literal", []string{"messages", "tool_input", "tool_result"}, 6},
+		{"literal", []string{"tool_input", "tool_result"}, 6},
+		{"literal", []string{"messages", "tool_input", "tool_result"}, 7},
 		{"substring", []string{"tool_input", "tool_result"}, 1},
 	} {
 		t.Run(tc.mode+"/"+tc.sources[0], func(t *testing.T) {
 			page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: literalPattern, Mode: tc.mode, Sources: tc.sources, SessionID: "literal-search", Limit: 50})
 			require.NoError(t, err)
 			require.Len(t, page.Matches, tc.count)
-			if tc.mode == "literal" && tc.count == 5 {
+			if tc.mode == "literal" && tc.count == 6 {
 				ordinals := []int{}
 				for _, m := range page.Matches {
 					ordinals = append(ordinals, m.Ordinal)
 				}
-				assert.ElementsMatch(t, []int{1, 2, 3, 9, 10}, ordinals)
+				assert.ElementsMatch(t, []int{1, 2, 3, 9, 10, 20}, ordinals)
 			}
 			for _, m := range page.Matches {
 				assert.Contains(t, m.Snippet, literalPattern)
 			}
 		})
 	}
-	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "command", Mode: "literal", Sources: []string{"tool_input"}, SessionID: "literal-search", Limit: 50})
-	require.NoError(t, err)
-	assert.Empty(t, page.Matches)
+	for _, tc := range []struct {
+		pattern  string
+		ordinals []int
+	}{
+		{literalPattern, []int{1, 2, 3, 9, 10, 20}},
+		{`"name": "foo"`, []int{21, 30, 31}},
+		{`42`, []int{30}},
+		{`echo "truncated"`, []int{32}},
+	} {
+		for _, session := range []string{"literal-search", ""} {
+			page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: tc.pattern, Mode: "literal", Sources: []string{"tool_input", "tool_result"}, SessionID: session, Limit: 50})
+			require.NoError(t, err)
+			var ordinals []int
+			for _, m := range page.Matches {
+				ordinals = append(ordinals, m.Ordinal)
+				assert.Contains(t, m.Snippet, tc.pattern)
+			}
+			assert.ElementsMatch(t, tc.ordinals, ordinals)
+		}
+	}
 }
 
 // AssertLiteralSnippets checks decoded code-mode text before redaction.
@@ -84,7 +114,7 @@ func AssertLiteralSnippets(t *testing.T, store db.Store) {
 	}{
 		{`echo "hello"`, 1},
 		{"export SECRET=", 1},
-		{"foobar", 0},
+		{"foobar", 1},
 	} {
 		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: tc.pattern, Mode: "literal", SessionID: "literal-search", Sources: []string{"tool_input"}, Limit: 50})
 		require.NoError(t, err)

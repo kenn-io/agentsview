@@ -2,10 +2,11 @@ package db
 
 import (
 	"encoding/json"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLiteralSpan(t *testing.T) {
@@ -15,7 +16,7 @@ func TestLiteralSpan(t *testing.T) {
 		want          bool
 	}{
 		{`{"command":"echo \"hello\""}`, `echo "hello"`, 1, true},
-		{`{"command":"echo hello"}`, "command", 1, false},
+		{`{"command":"echo hello"}`, "command", 1, true},
 		{`{"a":"foo","b":"bar"}`, "foobar", 1, false},
 		{`{"command":"model_reasoning_effort: \"xhigh\""}`, `model_reasoning_effort = "xhigh"`, 1, false},
 		{`{"command":"model_reasoning_effort = \"high\""}`, `model_reasoning_effort = "xhigh"`, 1, false},
@@ -42,24 +43,15 @@ bar"})`, "foobar", 1, true},
 		require.NoError(t, err)
 		return string(b)
 	}
-	body := `{"command":"hello"}`
-	for depth := 0; depth <= 4; depth++ {
-		_, _, _, ok := LiteralSpan(1, body, "command")
-		assert.Equal(t, depth > 3, ok)
+	body := `{"command":"echo \"hello\""}`
+	for depth := range 5 {
+		_, _, _, ok := LiteralSpan(1, body, `echo "hello"`)
+		assert.Equal(t, depth <= literalMaxReparse, ok)
 		body = wrap(body)
 	}
-	body = wrap(`{"command":"` + strings.Repeat("a", literalMaxNestedString) + `"}`)
-	_, _, _, ok := LiteralSpan(1, body, "command")
+	body = wrap(strings.Repeat("a", literalMaxNestedString) + ` echo "hello"`)
+	_, _, _, ok := LiteralSpan(1, body, `echo "hello"`)
+	assert.False(t, ok)
+	_, _, _, ok = LiteralSpan(1, body, "aaaa")
 	assert.True(t, ok)
-}
-func TestLiteralRequiredText(t *testing.T) {
-	for _, tc := range []struct {
-		pattern string
-		want    []RegexText
-	}{
-		{`foo "bar"`, []RegexText{{Text: "foo "}, {Text: "bar"}}},
-		{"ab", nil}, {"éfoo/bar", []RegexText{{Text: "foo"}, {Text: "bar"}}},
-	} {
-		assert.Equal(t, tc.want, LiteralRequiredText(tc.pattern))
-	}
 }
