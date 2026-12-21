@@ -81,7 +81,7 @@
   "header_actions_toggle_sort": "Toggle sort order (o)",
   "header_actions_download_html": "Download HTML export",
   "header_actions_copy_markdown_link": "Copy markdown export link",
-  "header_actions_copy_markdown_link_visible": "Copy markdown link (visible blocks)",
+  "header_actions_copy_markdown_link_visible": "Copy visible markdown link",
   "header_actions_copy_as_markdown": "Copy as Markdown",
   "header_actions_copy_source_path": "Copy source file path",
   "header_actions_publish_public": "Publish public Gist",

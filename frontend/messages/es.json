@@ -83,7 +83,7 @@
   "header_actions_toggle_sort": "Invertir el orden (o)",
   "header_actions_download_html": "Descargar la exportación HTML",
   "header_actions_copy_markdown_link": "Copiar el enlace de exportación markdown",
-  "header_actions_copy_markdown_link_visible": "Copiar enlace markdown (bloques visibles)",
+  "header_actions_copy_markdown_link_visible": "Copiar enlace markdown visible",
   "header_actions_copy_as_markdown": "Copiar como Markdown",
   "header_actions_copy_source_path": "Copiar la ruta del archivo de origen",
   "header_actions_publish_public": "Publicar un Gist público",

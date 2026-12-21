@@ -81,7 +81,7 @@
   "header_actions_toggle_sort": "정렬 순서 전환 (o)",
   "header_actions_download_html": "HTML 내보내기 다운로드",
   "header_actions_copy_markdown_link": "마크다운 내보내기 링크 복사",
-  "header_actions_copy_markdown_link_visible": "마크다운 링크 복사 (보이는 블록)",
+  "header_actions_copy_markdown_link_visible": "표시된 마크다운 링크 복사",
   "header_actions_copy_as_markdown": "마크다운으로 복사",
   "header_actions_copy_source_path": "소스 파일 경로 복사",
   "header_actions_publish_public": "공개 Gist 게시",

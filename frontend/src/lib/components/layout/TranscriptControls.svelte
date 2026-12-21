@@ -71,8 +71,8 @@
     <button
       class="control-btn"
       onclick={copyAsMarkdown}
-      title={copied ? m.common_copied() : m.header_actions_copy_as_markdown()}
-      aria-label={copied ? m.common_copied() : m.header_actions_copy_as_markdown()}
+      title={m.header_actions_copy_as_markdown()}
+      aria-label={m.header_actions_copy_as_markdown()}
     >
       {#if copied}
         <CheckIcon size="14" aria-hidden="true" />
@@ -114,8 +114,7 @@
     color: var(--text-primary);
   }
 
-  /* The 44px touch target narrows with zoom, so all four controls still
-     share one row on a 360px screen at 200%. */
+  /* Narrow touch targets at zoom to fit the header. */
   @media (pointer: coarse) {
     .control-btn {
       width: min(44px, calc(44px * var(--agentsview-zoom-compensation, 1)));
