@@ -176,6 +176,31 @@
   // phone, the menu tightens its rows and note so every action fits on the
   // screen with the note readable.
   const MENU_ROOMY_SCREEN_HEIGHT = 560;
+
+  // The kit scrolls a focused item only to the menu's edge, which is under
+  // the compact menu's fade. After focus moves, scroll it clear of any fade
+  // that is showing.
+  function keepFocusClearOfFade(probe: HTMLElement) {
+    const menu = probe.closest<HTMLElement>(".kit-menu__content");
+    if (!menu) return;
+    function clear(event: FocusEvent) {
+      const item = event.target;
+      if (!menu || !(item instanceof HTMLElement) || !menu.classList.contains("more-menu--compact")) return;
+      queueMicrotask(() => {
+        const fade = Number.parseFloat(getComputedStyle(menu).getPropertyValue("--kit-scroll-fade-size")) || 0;
+        const zoom = menu.currentCSSZoom ?? 1;
+        const view = menu.getBoundingClientRect();
+        const box = item.getBoundingClientRect();
+        if (menu.hasAttribute("data-kit-scroll-fade-bottom") && box.bottom > view.bottom - fade) {
+          menu.scrollTop += (box.bottom - (view.bottom - fade)) / zoom;
+        } else if (menu.hasAttribute("data-kit-scroll-fade-top") && box.top < view.top + fade) {
+          menu.scrollTop -= (view.top + fade - box.top) / zoom;
+        }
+      });
+    }
+    menu.addEventListener("focusin", clear);
+    return () => menu.removeEventListener("focusin", clear);
+  }
   let windowHeight = $state(0);
 
   function menuIsCompact(height: number): boolean {
@@ -335,6 +360,7 @@
         class={menuIsCompact(windowHeight) ? "more-menu--compact" : ""}
       >
         {#if hasActiveSession}
+          <span hidden {@attach keepFocusClearOfFade}></span>
           <MenuItem onselect={handleExport} keyshortcuts="E">
             {#snippet icon()}<FileDownIcon size="14" />{/snippet}
             {#snippet trailing()}<span class="menu-key">E</span>{/snippet}
