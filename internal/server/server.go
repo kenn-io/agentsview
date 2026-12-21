@@ -268,7 +268,7 @@ type Server struct {
 	rawSyncDeviceAuth RawSyncDeviceAuth
 	rawSyncCustody    RawSyncCustody
 	rawSyncStatus     RawSyncStatusReader
-	rawSyncDerivation *bool
+	rawSyncDerivation bool
 	rawCaptureStatus  *rawwatch.StatusBoard
 	codexCloudStatus  *codexcloud.StatusBoard
 	rawSyncSchemaOnly bool
@@ -550,7 +550,7 @@ func WithRawSyncStatus(status RawSyncStatusReader) Option {
 
 // WithRawSyncDerivation reports the hosted raw derivation configuration.
 func WithRawSyncDerivation(enabled bool) Option {
-	return func(s *Server) { s.rawSyncDerivation = &enabled }
+	return func(s *Server) { s.rawSyncDerivation = enabled }
 }
 
 // WithRawSyncJobHealth enables the scoped raw parse-job health read.
