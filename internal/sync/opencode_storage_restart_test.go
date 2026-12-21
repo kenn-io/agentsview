@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,9 +109,17 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 }
 
 func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
+	three := checkOpenCodeStorageRestartSkipsUnchangedPeers(t, 3)
+	six := checkOpenCodeStorageRestartSkipsUnchangedPeers(t, 6)
+	require.Equal(t, three, six, "snapshot reads must not grow with the number of sessions")
+}
+
+func checkOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T, count int) int32 {
+	t.Helper()
 	root := t.TempDir()
 	var changedPart string
-	for _, id := range []string{"one", "two", "three"} {
+	for i := range count {
+		id := fmt.Sprintf("session-%d", i)
 		part := filepath.Join(root, "storage", "part", id, "part.json")
 		for path, contents := range map[string]string{
 			filepath.Join(root, "storage", "session", "global", id+".json"): `{"id":"` + id + `","directory":"/workspace/app","time":{"created":1704067200000}}`,
@@ -120,7 +129,7 @@ func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 			require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
 		}
-		if id == "one" {
+		if i == 0 {
 			changedPart = part
 		}
 	}
@@ -133,15 +142,16 @@ func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}, parser.AgentClaude: {claudeRoot}}, Machine: "local"}
 	first := NewEngine(t.Context(), archive, cfg)
 	t.Cleanup(first.Close)
-	require.Equal(t, 4, first.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, count+1, first.SyncAll(t.Context(), nil).Synced)
 	first.Close()
 	engine := NewEngine(t.Context(), archive, cfg)
 	t.Cleanup(engine.Close)
+	engine.SetSoleArchiveWriter(true)
 	calls := &atomic.Int64{}
 	factories := engine.sources().providerFactories
 	factories[parser.AgentOpenCode] = storageCountingFactory{factories[parser.AgentOpenCode], calls}
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
-	require.EqualValues(t, 3, calls.Load())
+	require.EqualValues(t, count, calls.Load())
 	require.NoError(t, archive.CloseConnections(t.Context()))
 	require.NoError(t, archive.Reopen())
 	var reads atomic.Int32
@@ -169,15 +179,16 @@ func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
 		require.NoError(t, conn.Close())
 	}
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
-	require.EqualValues(t, 3, calls.Load())
-	require.EqualValues(t, 3, reads.Load(), "mixed pass should use batch snapshots without per-session storage reads")
+	require.EqualValues(t, count, calls.Load())
+	readCount := reads.Load()
 	raw, err := os.ReadFile(changedPart)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(changedPart, []byte(strings.Replace(string(raw), "original", "longer changed text", 1)), 0o600))
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-	require.EqualValues(t, 4, calls.Load())
+	require.EqualValues(t, count+1, calls.Load())
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
-	require.EqualValues(t, 4, calls.Load())
+	require.EqualValues(t, count+1, calls.Load())
+	return readCount
 }
 
 func TestOpenCodeStorageRestartDetectsChangesWithMismatchedIDs(t *testing.T) {

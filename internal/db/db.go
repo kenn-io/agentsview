@@ -1902,6 +1902,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		err = ensureUsageIndexesLocked(ctx, d.getWriter())
 	}
 	if err == nil {
+		err = ensureSourceFreshnessIndexLocked(ctx, d.getWriter())
+	}
+	if err == nil {
 		err = d.ensureUsageEventsSchemaLocked(ctx, d.getWriter())
 	}
 	d.mu.Unlock()
@@ -4220,6 +4223,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := ensureUsageIndexesLocked(ctx, w); err != nil {
 			return err
 		}
+		if err := ensureSourceFreshnessIndexLocked(ctx, w); err != nil {
+			return err
+		}
 	} else {
 		if err := db.createPartialIndexesLocked(ctx, w); err != nil {
 			return err
@@ -4924,6 +4930,9 @@ func (db *DB) createPartialIndexesLocked(ctx context.Context, w *writerHandle) e
 	if err := ensureUsageIndexesLocked(ctx, w); err != nil {
 		return err
 	}
+	if err := ensureSourceFreshnessIndexLocked(ctx, w); err != nil {
+		return err
+	}
 	for _, spec := range widenedArchiveIndexSpecs {
 		if err := ensureIndexColumnsLocked(ctx, w, spec.name, spec.columns, spec.ddl); err != nil {
 			return err
@@ -4948,6 +4957,13 @@ var usageSessionCoveringIndexColumns = []string{
 	"session_id", "ordinal", "timestamp", "role", "model",
 	"provider_id", "claude_message_id", "claude_request_id", "token_usage", "source_uuid",
 	"usage_output_tokens", "usage_web_search_requests",
+}
+
+func ensureSourceFreshnessIndexLocked(ctx context.Context, w *writerHandle) error {
+	_, err := w.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_sessions_source_freshness
+		ON sessions(file_path, agent, project, data_version, file_mtime, file_size, deleted_at, source_missing_at)
+		WHERE file_path IS NOT NULL`)
+	return err
 }
 
 func ensureUsageIndexesLocked(ctx context.Context, w *writerHandle) error {

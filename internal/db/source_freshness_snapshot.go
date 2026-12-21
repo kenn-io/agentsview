@@ -27,6 +27,11 @@ type sourceFreshnessRow struct {
 	newestFileSize  sql.NullInt64
 }
 
+const sourceFreshnessSessionsQuery = "SELECT agent, file_path, project, data_version," +
+	" file_mtime, file_size, deleted_at IS NULL" +
+	" FROM sessions INDEXED BY idx_sessions_source_freshness" +
+	" WHERE file_path IS NOT NULL AND source_missing_at IS NULL AND agent IN "
+
 // LoadSourceFreshnessSnapshot reads only the requested providers, their stored
 // agents, and discovered lookup paths through one reader transaction.
 func (db *DB) LoadSourceFreshnessSnapshot(ctx context.Context, agents []parser.AgentType, paths []string) (*SourceFreshnessSnapshot, error) {
@@ -76,12 +81,8 @@ func (db *DB) LoadSourceFreshnessSnapshot(ctx context.Context, agents []parser.A
 	}
 	_ = hashRows.Close()
 
-	sessRows, err := tx.QueryContext(ctx,
-		"SELECT agent, file_path, project, data_version,"+
-			" file_mtime, file_size, deleted_at IS NULL"+
-			" FROM sessions INDEXED BY idx_sessions_file_path"+
-			" WHERE file_path IS NOT NULL AND source_missing_at IS NULL AND agent IN "+storedIn+
-			" AND file_path IN (SELECT value FROM json_each(?))", storedArgs...)
+	sessRows, err := tx.QueryContext(ctx, sourceFreshnessSessionsQuery+storedIn+
+		" AND file_path IN (SELECT value FROM json_each(?))", storedArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("loading source freshness rows: %w", err)
 	}
