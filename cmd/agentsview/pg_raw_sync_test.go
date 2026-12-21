@@ -159,9 +159,11 @@ type statusTestAuth struct{}
 func (statusTestAuth) AuthenticateCredential(context.Context, string, string) (rawsync.AuthIdentity, error) {
 	return rawsync.AuthIdentity{}, rawsync.ErrUnauthorized
 }
+
 func (statusTestAuth) IssueToken(context.Context, string, string, rawsync.DeviceTokenScope) (rawsync.IssuedDeviceToken, error) {
 	return rawsync.IssuedDeviceToken{}, rawsync.ErrUnauthorized
 }
+
 func (statusTestAuth) AuthenticateToken(_ context.Context, _ string, scope rawsync.DeviceTokenScope) (rawsync.AuthIdentity, error) {
 	if scope != rawsync.ScopeStatus {
 		return rawsync.AuthIdentity{}, rawsync.ErrUnauthorized
