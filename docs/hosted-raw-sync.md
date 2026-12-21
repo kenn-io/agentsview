@@ -28,6 +28,11 @@ captured from providers remain valid source artifacts. Hosted raw sync does not
 carry archive labels or launcher parent links, and label filters match nothing
 on hosted sessions.
 
+Hosted project attribution uses session metadata and lexical path rules without
+checking the source machine's filesystem. For example, a workspace at
+`/home/user/myrepo/subdir` is attributed to `subdir` on the hosted server,
+while local Git discovery can attribute it to `myrepo`.
+
 When you configure embeddings, the server builds vectors from uploaded sessions
 for meaning search. The embedding worker checks stored session progress instead
 of reading the raw embedding outbox. Permanently rejected messages stay
