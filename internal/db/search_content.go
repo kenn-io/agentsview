@@ -1147,7 +1147,7 @@ func (db *DB) searchContentMatched(ctx context.Context, f ContentSearchFilter, m
 			if err != nil {
 				return nil, false, err
 			}
-			page := regexPage{f: f, re: re}
+			page := regexPage{f: f, match: matcher}
 			err = walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, args []any) (bool, error) {
 				rows, err := regexCandidateRows(ctx, tx, f, groups, scope, args, substringCandidateFilters{})
 				if err != nil {

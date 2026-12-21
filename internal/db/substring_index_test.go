@@ -1136,7 +1136,7 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 			require.NoError(t, err)
 			sessions, err := newContentSessions(ctx, snapshot.tx, f)
 			require.NoError(t, err)
-			matches, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), [][]RegexText{nil}, substringCandidateFilters{sessions: sessions})
+			matches, err := d.matchSearchRows(ctx, snapshot.tx, f, RegexMatcher(regexp.MustCompile(pattern)), [][]RegexText{nil}, substringCandidateFilters{sessions: sessions})
 			require.NoError(t, err)
 			require.NoError(t, snapshot.Close())
 			page := f.Page(matches)
