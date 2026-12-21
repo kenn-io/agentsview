@@ -1128,8 +1128,8 @@ func TestParsePiSession_UsageEntries(t *testing.T) {
 	assert.Equal(t, 22, sess.TotalOutputTokens)
 
 	warm := msgs[2]
-	assert.Equal(t, "w1", warm.SourceUUID)
-	assert.Equal(t, "a1", warm.SourceParentUUID)
+	assert.Equal(t, "w1@2026-12-14T10:05:00Z", warm.SourceUUID)
+	assert.Equal(t, "a1@2026-12-14T10:00:02Z", warm.SourceParentUUID)
 	assert.Equal(t, RoleAssistant, warm.Role)
 	assert.True(t, warm.IsSystem)
 	assert.Empty(t, warm.Content)
@@ -1150,13 +1150,13 @@ func TestParsePiSession_UsageEntries(t *testing.T) {
 	assert.Equal(t, int64(250_000), cost.Microdollars)
 
 	unknownKind := msgs[3]
-	assert.Equal(t, "w2", unknownKind.SourceUUID)
-	assert.Equal(t, "a1", unknownKind.SourceParentUUID)
+	assert.Equal(t, "w2@2026-12-14T10:09:30Z", unknownKind.SourceUUID)
+	assert.Equal(t, "a1@2026-12-14T10:00:02Z", unknownKind.SourceParentUUID)
 	assert.True(t, unknownKind.IsSystem)
 	assert.Equal(t, 7000, unknownKind.ContextTokens)
 
-	assert.Equal(t, "u2", msgs[4].SourceUUID)
-	assert.Equal(t, "a1", msgs[4].SourceParentUUID,
+	assert.Equal(t, "u2@2026-12-14T10:10:00Z", msgs[4].SourceUUID)
+	assert.Equal(t, "a1@2026-12-14T10:00:02Z", msgs[4].SourceParentUUID,
 		"hidden usage rows bridge to the nearest visible ancestor")
 	assert.Equal(t, 4, msgs[4].Ordinal)
 }
