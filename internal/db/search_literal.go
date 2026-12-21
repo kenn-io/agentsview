@@ -2,6 +2,8 @@ package db
 
 import (
 	"encoding/json/jsontext"
+	"errors"
+	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -44,7 +46,7 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 	}
 	if src >= literalSrcToolInput && src <= literalSrcToolEvent && len(body) <= literalMaxNestedString {
 		if literalHoldsJSON(body) {
-			if t, s, e, ok := literalWalk(body, pattern, 0); ok {
+			if t, s, e, ok := literalWalk(body, pattern, 0, ""); ok {
 				return t, s, e, true
 			}
 		}
@@ -54,12 +56,8 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 				maps.Copy(values, call.Fields)
 				for _, name := range slices.Sorted(maps.Keys(values)) {
 					if len(values[name]) <= literalMaxNestedString && literalHoldsJSON(values[name]) {
-						if t, s, e, ok := literalWalk(values[name], pattern, 1); ok {
-							prefix := ""
-							if name != "" {
-								prefix = literalFieldPrefix(name, t)
-							}
-							return prefix + t, len(prefix) + s, len(prefix) + e, true
+						if t, s, e, ok := literalWalk(values[name], pattern, 1, name); ok {
+							return t, s, e, true
 						}
 					}
 					if i := strings.Index(values[name], pattern); i >= 0 {
@@ -82,7 +80,9 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 // literalWalk reads every token of the JSON document text and returns the
 // first one holding pattern. A string that holds a JSON object, array, or string is
 // walked in turn, up to literalMaxReparse levels, then matched whole on a miss.
-func literalWalk(text, pattern string, level int) (string, int, int, bool) {
+// Join enclosing field names into one assignment key so short nested keys
+// cannot separate a secret from the context used to redact it.
+func literalWalk(text, pattern string, level int, context string) (string, int, int, bool) {
 	dec := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...)
 	var key string
 	for {
@@ -99,20 +99,23 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 			continue
 		}
 
+		field := context
+		if kind == '{' {
+			if field != "" {
+				field += "_"
+			}
+			field += key
+		}
 		value := tok.String()
 		if level < literalMaxReparse && (len(value) <= literalMaxNestedString && literalHoldsJSON(value)) {
-			if t, s, e, ok := literalWalk(value, pattern, level+1); ok {
-				if kind == '{' {
-					prefix := literalFieldPrefix(key, t)
-					return prefix + t, len(prefix) + s, len(prefix) + e, true
-				}
+			if t, s, e, ok := literalWalk(value, pattern, level+1, field); ok {
 				return t, s, e, true
 			}
 		}
 		if i := strings.Index(value, pattern); i >= 0 {
 			prefix := ""
-			if kind == '{' {
-				prefix = literalFieldPrefix(key, value)
+			if field != "" {
+				prefix = literalFieldPrefix(field, value)
 			}
 			return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true
 		}
@@ -121,7 +124,15 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 
 func literalHoldsJSON(value string) bool {
 	trimmed := strings.TrimLeft(value, " \t\r\n")
-	return trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"')
+	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[' && trimmed[0] != '"') {
+		return false
+	}
+	dec := jsontext.NewDecoder(strings.NewReader(value), secrets.JSONScanOptions()...)
+	if _, err := dec.ReadValue(); err != nil {
+		return false
+	}
+	_, err := dec.ReadToken()
+	return errors.Is(err, io.EOF)
 }
 
 // A decoded assignment already supplies its own redaction context. Separate
