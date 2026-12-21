@@ -276,7 +276,7 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 	limitPH, offsetPH := b.Add(p.Limit+1), b.Add(p.Offset)
 	failed := inPredicate("e.status", signals.FailureEventStatuses(), b)
 	completed := inPredicate("e.status", append(signals.CompletedToolStatuses(), ""), b)
-	patchPrefixes := []string{"apply_patch verification failed: "}
+	patchPrefixes := []string{"apply_patch verification failed: "} // Keep in sync with friction.codexPatchFailed.
 	for digit := '1'; digit <= '9'; digit++ {
 		patchPrefixes = append(patchPrefixes, "Exit code: "+string(digit))
 	}
@@ -352,7 +352,7 @@ terminal AS (
          c.call_key AS call_key, c.rn AS rn, c.call_count AS call_count,
          CASE WHEN e.session_id IS NULL OR e.session_id = '' THEN 'unknown'
               WHEN ` + failed + ` THEN 'errored'
-              WHEN c.agent = 'codex' AND c.tool_name = 'apply_patch' AND e.source = 'custom_tool_call_output' AND (e.status = 'completed' OR e.status = '') AND e.patch_failed = 1 THEN 'errored'
+              WHEN c.agent = 'codex' AND c.tool_name = 'apply_patch' AND e.source = 'custom_tool_call_output' AND (e.status = 'completed' OR e.status = '') AND e.patch_state IN (1, 2) THEN CASE WHEN e.patch_state = 1 THEN 'errored' ELSE 'unknown' END
               WHEN ` + completed + ` THEN 'completed'
               ELSE 'unknown' END AS outcome,
          row_number() OVER (
@@ -363,7 +363,7 @@ terminal AS (
   LEFT JOIN (
     SELECT e.session_id, e.tool_call_message_ordinal, e.call_index, e.tool_use_id,
            e.event_index, e.status, e.source,
-           CASE WHEN e.source = 'custom_tool_call_output' THEN CASE WHEN (` + strings.Join(prefixTests, " OR ") + `) THEN 1 ELSE 0 END ELSE 0 END AS patch_failed
+           CASE WHEN e.source = 'custom_tool_call_output' THEN CASE WHEN (` + strings.Join(prefixTests, " OR ") + `) THEN 1 WHEN e.content = '' THEN 2 ELSE 0 END ELSE 0 END AS patch_state
     FROM tool_result_events e
     WHERE (e.session_id, e.tool_call_message_ordinal) IN
       (SELECT DISTINCT c.session_id, c.ordinal FROM calls c JOIN file_page fp ON fp.project = c.project AND fp.path_key = c.path_key)

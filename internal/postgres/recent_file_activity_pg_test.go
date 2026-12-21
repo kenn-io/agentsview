@@ -163,7 +163,7 @@ func TestPGRecentFileActivityCodexPatchProjections(t *testing.T) {
 		require.NoError(t, err)
 		_, err = pg.ExecContext(t.Context(), `INSERT INTO tool_calls (session_id, message_ordinal, call_index, tool_name, category, tool_use_id, file_path) VALUES ($1, 1, 0, 'apply_patch', 'Edit', 'patch', 'ticket.txt'), ($1, 1, 1, 'apply_patch', 'Edit', 'patch', 'other.txt'), ($1, 1, 2, 'apply_patch', 'Edit', 'patch#2', 'distinct.txt')`, id)
 		require.NoError(t, err)
-		_, err = pg.ExecContext(t.Context(), `INSERT INTO tool_result_events (session_id, tool_call_message_ordinal, call_index, tool_use_id, source, status, content) VALUES ($1, 1, 0, 'patch', 'custom_tool_call_output', 'completed', $2), ($1, 1, 2, 'patch#2', 'tool_result', 'completed', '')`, id, []string{"Exit code: 0\n", "Exit code: 1\nWall time: 1\nOutput:\n"}[i])
+		_, err = pg.ExecContext(t.Context(), `INSERT INTO tool_result_events (session_id, tool_call_message_ordinal, call_index, tool_use_id, source, status, content) VALUES ($1, 1, 0, 'patch', 'custom_tool_call_output', 'completed', $2), ($1, 1, 2, 'patch#2', 'tool_result', 'completed', '')`, id, []string{"Exit code: 0\n", "Exit code: 1\nWall time: 1.0 seconds\nOutput:\n"}[i])
 		require.NoError(t, err)
 	}
 	store := reNewStore(t, pgURL)

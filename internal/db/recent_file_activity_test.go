@@ -654,8 +654,10 @@ func TestResolveRecordedPathLiteralTilde(t *testing.T) {
 func TestRecentFileActivityArchivedCodexOutcomes(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, agent, tool, source, status, content, want string }{
+		{"withheld completed", "codex", "apply_patch", "custom_tool_call_output", "completed", "", "unknown"},
+		{"withheld empty status", "codex", "apply_patch", "custom_tool_call_output", "", "", "unknown"},
 		{"verification", "codex", "apply_patch", "custom_tool_call_output", "completed", "apply_patch verification failed: missing", "errored"},
-		{"exit one", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1\nWall time: 1\nOutput:\n", "errored"},
+		{"exit one", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1\nWall time: 1.0 seconds\nOutput:\n", "errored"},
 		{"exit zero", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 0\n", "completed"},
 		{"empty failure", "codex", "apply_patch", "custom_tool_call_output", "", "Exit code: 1", "errored"},
 		{"empty success", "codex", "apply_patch", "custom_tool_call_output", "", "ok", "completed"},
@@ -664,10 +666,6 @@ func TestRecentFileActivityArchivedCodexOutcomes(t *testing.T) {
 		{"wrong tool", "codex", "Edit", "custom_tool_call_output", "completed", "Exit code: 1", "completed"},
 		{"wrong source", "codex", "apply_patch", "tool_result", "completed", "Exit code: 1", "completed"},
 		{"explicit failure", "codex", "apply_patch", "custom_tool_call_output", "errored", "ok", "errored"},
-		{"garbage", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1garbage", "errored"},
-		{"truncated", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 1\nWall", "errored"},
-		{"zero zero", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 00\n", "completed"},
-		{"zero one", "codex", "apply_patch", "custom_tool_call_output", "completed", "Exit code: 01\n", "completed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)

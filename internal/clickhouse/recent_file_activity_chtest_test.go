@@ -61,7 +61,7 @@ func TestRecentFileActivityCodexPatchProjections(t *testing.T) {
 		session := fixtureSession(id, "proj", "Patch", ts, 1)
 		session.Agent = "codex"
 		calls := []db.ToolCall{
-			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "patch", FilePath: "ticket.txt", ResultEvents: []db.ToolResultEvent{{Source: "custom_tool_call_output", Status: "completed", Content: []string{"Exit code: 0\n", "Exit code: 1\nWall time: 1\nOutput:\n"}[i]}}},
+			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "patch", FilePath: "ticket.txt", ResultEvents: []db.ToolResultEvent{{Source: "custom_tool_call_output", Status: "completed", Content: []string{"Exit code: 0\n", "Exit code: 1\nWall time: 1.0 seconds\nOutput:\n"}[i]}}},
 			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "patch", FilePath: "other.txt", CallIndex: 1},
 			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "patch#2", FilePath: "distinct.txt", CallIndex: 2, ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Status: "completed"}}},
 		}
