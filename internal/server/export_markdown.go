@@ -959,7 +959,8 @@ func consumedBashPrefix(rendered, content string) int {
 // structured command in rendered, and where the consumed part now ends. A text
 // segment that finishes the command and goes on keeps only what follows it.
 func absorbBashSegment(rendered string, pos int, seg *markdownSegment) (int, bool) {
-	src, ok := "", true
+	var src string
+	var ok bool
 	rest := strings.TrimLeft(rendered[max(pos, 0):], " \t\r\n")
 	switch seg.Type {
 	case markdownSegmentText:
