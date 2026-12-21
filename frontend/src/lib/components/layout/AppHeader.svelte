@@ -314,7 +314,7 @@
           <MoreHorizontalIcon size="16" aria-hidden="true" />
         {/if}
       </MenuTrigger>
-      <MenuContent ariaLabel={m.header_actions_more_actions()}>
+      <MenuContent class="header-menu" ariaLabel={m.header_actions_more_actions()}>
         {#if hasActiveSession}
           <MenuItem onselect={handleExport} keyshortcuts="E">
             {#snippet icon()}<FileDownIcon size="14" />{/snippet}
@@ -635,6 +635,18 @@
     border-color: transparent;
     background-color: var(--bg-surface-hover);
     color: var(--text-primary);
+  }
+
+  /* At a large interface zoom the menu keeps its viewport-width cap, so
+     labels wrap instead of running off its right edge. */
+  :global(:root .header-menu .kit-menu__item) {
+    white-space: normal;
+    text-align: left;
+  }
+
+  :global(:root .header-menu .kit-menu__trailing) {
+    flex-shrink: 0;
+    margin-left: auto;
   }
 
   .menu-key {
