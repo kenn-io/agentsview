@@ -75,6 +75,8 @@ func TestHostedAntigravityFormatTransition(t *testing.T) {
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, sqlite), sqlite, partial))
 	pageBefore, err := h.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
 	require.NoError(t, err)
+	require.Len(t, pageBefore.Sessions, 1)
+	assert.Equal(t, id, pageBefore.Sessions[0].ID)
 	var contents []string
 	for _, session := range pageBefore.Sessions {
 		messages, err := h.GetAllMessages(t.Context(), session.ID)
@@ -111,6 +113,39 @@ func TestHostedAntigravityFormatTransition(t *testing.T) {
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), "SELECT count(*), count(DISTINCT session_id) FROM session_sources WHERE physical_session_id=(SELECT session_id FROM raw_session_branches WHERE source_id=$1)", rawSourceID(sqlite)).Scan(&sources, &revisions))
 	assert.Equal(t, 2, sources)
 	assert.Equal(t, 2, revisions)
+}
+
+func TestHostedAntigravityIncompleteDatabaseKeepsLinksAndDeletion(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	pb, _ := f.acceptScoped(t, "device-a", "preview", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/one.pb")
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, pb), pb, antigravityOutcome("one", "preview")))
+	child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/child.db")
+	out := antigravityOutcome("child", "child")
+	out.Outcome.Results[0].Result.Session.ParentSessionID = "antigravity-cli:one"
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, out))
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	id := rawBaseAlias(pb, db.Session{ID: "antigravity-cli:one", Agent: string(parser.AgentAntigravityCLI)})
+	childID := rawBaseAlias(child, db.Session{ID: "antigravity-cli:child", Agent: string(parser.AgentAntigravityCLI)})
+	sqlite, _ := f.acceptScoped(t, "device-a", "partial", "", parser.AgentAntigravityCLI, "root", "/instances/a/conversations/one.db")
+	partial := antigravityOutcome("one", "partial")
+	partial.Outcome.Results[0].Result.Session.TranscriptFidelity = parser.TranscriptFidelitySummary
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, sqlite), sqlite, partial))
+	got, err := h.GetSessionFull(t.Context(), childID)
+	require.NoError(t, err)
+	require.NotNil(t, got.ParentSessionID)
+	assert.Equal(t, id, *got.ParentSessionID)
+	children, err := h.GetChildSessions(t.Context(), id)
+	require.NoError(t, err)
+	assert.Len(t, children, 1)
+	require.NoError(t, h.SoftDeleteSession(t.Context(), id))
+	deleted, err := h.DeleteSessionIfTrashed(t.Context(), id)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, deleted)
+	resolved, err := f.sink.Resolve(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, RawIdentityGone, resolved.State)
 }
 
 func TestHostedAntigravityPreviewSurvivesKeyLoss(t *testing.T) {

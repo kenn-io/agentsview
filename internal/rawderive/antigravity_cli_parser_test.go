@@ -109,6 +109,9 @@ func TestProviderParserHostedAntigravityCLI(t *testing.T) {
 				require.NoError(t, os.RemoveAll(configured))
 				hosted := derivePiManifest(t, manifest, objects)
 				require.Len(t, hosted.Outcome.Results, 1)
+				if sqlite {
+					assert.True(t, hosted.Outcome.ForceReplace)
+				}
 				got := hosted.Outcome.Results[0].Result
 				assert.Equal(t, local.Results[0].Result.Messages, got.Messages)
 				assert.Equal(t, local.Results[0].Result.UsageEvents, got.UsageEvents)
@@ -181,4 +184,5 @@ func TestHostedAntigravityImplicitKeyLossRetainsMembership(t *testing.T) {
 	missing := derivePiManifest(t, second, objects)
 	assert.Empty(t, missing.Outcome.Results)
 	assert.False(t, missing.Outcome.ForceReplace, "a skipped unreadable implicit session must remain archived")
+	assert.True(t, missing.Outcome.ResultSetComplete)
 }

@@ -414,7 +414,7 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 		}
 		stepPositions[idx] = len(steps)
 		steps = append(steps, antigravityLoadedStep{
-			idx: idx, kind: kind, msg: msg, decoded: decoded,
+			idx: idx, kind: kind, msg: msg, decoded: decoded, malformed: !parsed,
 			ranCall: ranCall, createdAt: createdAt,
 		})
 		result.rawStepCount++
@@ -474,10 +474,11 @@ func decodedAntigravityMessages(steps []antigravityLoadedStep) []ParsedMessage {
 }
 
 type antigravityLoadedStep struct {
-	idx     int
-	kind    antigravityStepKind
-	msg     ParsedMessage
-	decoded bool
+	idx       int
+	kind      antigravityStepKind
+	msg       ParsedMessage
+	decoded   bool
+	malformed bool
 	// ranCall is the call a tool step ran, from its metadata.tool_call.
 	ranCall   ParsedToolCall
 	createdAt time.Time

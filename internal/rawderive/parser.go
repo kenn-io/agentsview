@@ -368,6 +368,11 @@ func (p *ProviderParser) parseRawSnapshotSessions(
 		aggregate.ExcludedSessionIDs = append(aggregate.ExcludedSessionIDs, outcome.ExcludedSessionIDs...)
 		aggregate.SourceErrors = append(aggregate.SourceErrors, outcome.SourceErrors...)
 		aggregate.ResultSetComplete = aggregate.ResultSetComplete && outcome.ResultSetComplete
+		// An unreadable implicit Antigravity session is an empty placeholder
+		// locally, but a hosted snapshot must retain its prior membership.
+		if provider.Definition().Type == parser.AgentAntigravityCLI && len(outcome.EmptyPlaceholderSessionIDs) > 0 {
+			aggregate.ForceReplace = false
+		}
 	}
 	rewriteParseOutcome(&aggregate, paths, materialized.Root())
 	return ParsedManifest{Outcome: aggregate, ReplaceSessionContent: true}, nil

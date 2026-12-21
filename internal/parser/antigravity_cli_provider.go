@@ -1045,9 +1045,6 @@ func antigravityCLIProviderCapabilities() Capabilities {
 	source := jsonlFileProviderSourceCapabilities()
 	source.StreamingDiscovery = CapabilitySupported
 	source.ForceReplaceOnParse = CapabilitySupported
-	// An implicit encrypted session can disappear from parse results when its
-	// key is unavailable; retain previously archived members in that case.
-	source.ExplicitDeletionOnly = CapabilitySupported
 	source.ChangedPathRelevance = CapabilitySupported
 	return Capabilities{
 		Source:     source,

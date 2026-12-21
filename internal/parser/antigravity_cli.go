@@ -218,8 +218,14 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			tRes.rawSteps >= dbResult.rawStepCount
 		brainTranscriptCovers := dbErr == nil &&
 			antigravityBrainTranscriptCoversDB(brainTranscriptSteps, dbResult.steps)
+		dbComplete := dbOK
+		for _, step := range dbResult.steps {
+			if step.malformed || !step.decoded && (step.kind == antigravityStepKindUserInput || step.kind == antigravityStepKindPlannerResponse) {
+				dbComplete = false
+			}
+		}
 		switch {
-		case dbOK:
+		case dbComplete:
 			messages = mergeAntigravityDBHistoryMessages(
 				dbResult.messages, historyMsgs,
 			)
@@ -243,6 +249,11 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			stepMsgIdx = antigravityBrainStepMessageIndices(brainTranscriptSteps)
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
+		case dbOK:
+			messages = mergeAntigravityDBHistoryMessages(dbResult.messages, historyMsgs)
+			stepMsgIdx = antigravityDBStepMessageIndices(dbResult.steps)
+			hasTrajectory = true
+			status.NeedsRetry = true
 		case sidecarOK:
 			// Partial sidecar and an undecodable DB: store the best
 			// available transcript but leave the row stale so the next

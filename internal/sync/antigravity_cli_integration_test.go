@@ -1184,6 +1184,32 @@ func TestAntigravityCLIT3ContainerSyncsRuntimeCreatedInstance(t *testing.T) {
 	assert.Equal(t, []string{"Initial prompt from T3 ACP", "Initial reply from Gemini 4 Neon", "Follow-up prompt"}, msgs)
 }
 
+func TestAntigravityCLIReconcileMissingDatabase(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const id = "cccccccc-1111-4222-8333-444444444441"
+	path := filepath.Join(root, "conversations", id+".db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	createAntigravityCLIDisplayStepDB(t, path, "Archived prompt")
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
+		Machine:   "devbox",
+	})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	stored, err := database.GetSessionFull(t.Context(), "antigravity-cli:"+id)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	stored, err = database.GetSessionFull(t.Context(), "antigravity-cli:"+id)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.NotNil(t, stored.SourceMissingAt)
+	assert.Equal(t, []string{"Archived prompt"}, antigravityCLIMessageContents(fetchMessages(t, database, stored.ID)))
+}
+
 func TestAntigravityCLIPartialDiscoverySyncsHealthyStandaloneWhenContainerUnreadable(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
