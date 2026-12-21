@@ -622,13 +622,14 @@ func (s *Store) pgRegexCandidateRows(
 		args: append([]any{}, scopeArgs...),
 	}
 
+	plain := s.pgEncodableRegexText(f.PlainTextLiterals(lit))
 	var branches []string
 	if pgHasSource(f, "messages") {
-		branches = append(branches, pgMessagesCandidateBranch(f, lit, pb))
+		branches = append(branches, pgMessagesCandidateBranch(f, plain, pb))
 		branches = append(branches, pgPromptImageBranch(f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking"))
 	}
 	if pgHasSource(f, "thinking") {
-		branches = append(branches, pgThinkingCandidateBranch(f, lit, pb))
+		branches = append(branches, pgThinkingCandidateBranch(f, plain, pb))
 	}
 	if pgHasSource(f, "tool_input") {
 		branches = append(branches, pgToolInputCandidateBranch(f, lit, pb)+pgToolCallFilter(f, pb))

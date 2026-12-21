@@ -70,6 +70,17 @@ func BenchmarkSearchContentRegexRareText(b *testing.B) {
 	}
 }
 
+func BenchmarkSearchContentLiteralRareText(b *testing.B) {
+	d := seedSubstringSearchBenchmark(b)
+	f := ContentSearchFilter{Pattern: "deploy-window settings", Mode: "literal", Limit: 50}
+	b.ReportAllocs()
+	for b.Loop() {
+		page, err := d.SearchContent(b.Context(), f)
+		require.NoError(b, err)
+		require.Len(b, page.Matches, 20)
+	}
+}
+
 func BenchmarkSearchContentSubstringCommonText(b *testing.B) {
 	d := seedSubstringSearchBenchmark(b)
 	f := ContentSearchFilter{Pattern: "handler", Limit: 50}

@@ -714,7 +714,7 @@ func TestRegexSearchScansWhenImportDropsIndexBeforeFirstRow(t *testing.T) {
 					if len(usedIndex) == 1 {
 						require.NoError(t, archive.DropFTS(ctx))
 					}
-					return d.regexSearchRows(ctx, tx, f, re, literals, candidates)
+					return d.matchSearchRows(ctx, tx, f, RegexMatcher(re), literals, candidates)
 				})
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantIndex, usedIndex)
@@ -981,7 +981,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	require.NoError(t, err)
 	sessions, err := newContentSessions(ctx, snapshot.tx, f)
 	require.NoError(t, err)
-	toolOnly, err := d.regexSearchRows(ctx, snapshot.tx, f, re, literals, substringCandidateFilters{
+	toolOnly, err := d.matchSearchRows(ctx, snapshot.tx, f, RegexMatcher(re), literals, substringCandidateFilters{
 		message: substringFilter{empty: true}, thinking: substringFilter{empty: true}, sessions: sessions,
 	})
 	require.NoError(t, snapshot.Close())
@@ -1005,7 +1005,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		require.NoError(t, err)
 		sessions, err := newContentSessions(ctx, snapshot.tx, f)
 		require.NoError(t, err)
-		fullScan, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), nil, substringCandidateFilters{sessions: sessions})
+		fullScan, err := d.matchSearchRows(ctx, snapshot.tx, f, RegexMatcher(regexp.MustCompile(pattern)), nil, substringCandidateFilters{sessions: sessions})
 		require.NoError(t, snapshot.Close())
 		require.NoError(t, err)
 		scanPage := f.Page(fullScan)

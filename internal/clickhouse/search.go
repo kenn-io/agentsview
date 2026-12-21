@@ -747,6 +747,15 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 	return literals
 }
 
+// literalFilter renders the ClickHouse filter requiring col to hold literals and
+// appends its arguments to args.
+func literalFilter(args *[]any, col string, literals []db.RegexText) string {
+	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+	filter := b.RegexLiteralFilter(col, literals)
+	*args = append(*args, b.Args()...)
+	return filter
+}
+
 func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
@@ -755,11 +764,9 @@ func (s *Store) collectContentSource(
 	args := append([]any{}, scopeArgs...)
 	// Call prefixFilter in SQL text order: its arguments follow the
 	// placeholders already in args.
-	prefixFilter := func(col string) string {
-		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-		filter := b.RegexLiteralFilter(col, literals)
-		args = append(args, b.Args()...)
-		return filter
+	prefixFilter := func(col string) string { return literalFilter(&args, col, literals) }
+	plainFilter := func(col string) string {
+		return literalFilter(&args, col, boundRegexRequiredText(f.PlainTextLiterals(literals)))
 	}
 
 	switch source {
@@ -775,7 +782,7 @@ func (s *Store) collectContentSource(
 		if f.ExcludeSystem {
 			query += " AND " + embeddableMessagePredicate("m")
 		}
-		query += prefixFilter("COALESCE(m.dialogue_text, m.content)")
+		query += plainFilter("COALESCE(m.dialogue_text, m.content)")
 		args = append(args, scopeArgs...)
 		imageFilter := prefixFilter("it.text")
 		query = "SELECT * FROM (" + query + " UNION ALL " + promptImageBranch(f, scopeWhere, imageFilter, ", false AS legacy_thinking") + ") ORDER BY session_id, ordinal, row_id"
@@ -791,7 +798,7 @@ func (s *Store) collectContentSource(
 		if f.ExcludeSystem {
 			query += " AND " + embeddableMessagePredicate("m")
 		}
-		query += prefixFilter("m.thinking_text")
+		query += plainFilter("m.thinking_text")
 		query += " ORDER BY m.session_id, m.ordinal, m.id"
 	case "tool_input":
 		query = `SELECT tc.session_id, s.project, s.agent, 'tool_input',
