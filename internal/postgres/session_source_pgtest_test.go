@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -93,4 +94,69 @@ func TestSessionSource(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestSessionSourceRecreatedSession(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	_, err := f.sync().Push(ctx, true, nil)
+	require.NoError(t, err)
+	store := &Store{pg: f.pg, ownedDB: f.pg}
+	revision, found, err := store.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	// Model an archive restored or re-ingested under an existing session ID.
+	// DeleteSession records an intentional permanent exclusion, so use SQL here.
+	raw, err := sql.Open("sqlite3", f.local.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(ctx, "PRAGMA foreign_keys=ON; DELETE FROM sessions WHERE id='old'")
+	require.NoError(t, err)
+	require.NoError(t, f.local.UpsertSession(ctx, db.Session{ID: "old", Project: "proj", Machine: "machine", Agent: "claude", MessageCount: 1, UserMessageCount: 1}))
+	require.NoError(t, f.local.InsertMessages(ctx, []db.Message{{SessionID: "old", Role: "user", Content: "recreated", ContentLength: 9, Timestamp: "2026-01-01T00:00:00Z"}}))
+	localRevision, found, err := f.local.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEqual(t, revision, localRevision)
+	_, err = f.sync().Push(ctx, true, nil)
+	require.NoError(t, err)
+	revision, found, err = store.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, localRevision, revision)
+}
+
+func TestSessionSourceOldPublisher(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	s := f.sync()
+	_, err := s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	sess, err := f.local.GetSession(ctx, "old")
+	require.NoError(t, err)
+	tx, err := f.pg.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	// The old writer's session upsert always writes the numeric local revision,
+	// even when owner, generation, and transcript counter are unchanged.
+	markerID, err := s.pushMarkerID(ctx)
+	require.NoError(t, err)
+	require.NoError(t, s.pushSession(ctx, tx, *sess, markerID, nil))
+	_, err = tx.ExecContext(ctx, "UPDATE messages SET content='divergent' WHERE session_id='old'")
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	store := &Store{pg: f.pg}
+	_, _, err = store.SessionSourceRevision(ctx, "old")
+	require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
+	_, err = s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	local, _, err := f.local.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	remote, found, err := store.SessionSourceRevision(ctx, "old")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, local, remote)
+	var content string
+	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT content FROM messages WHERE session_id='old'").Scan(&content))
+	require.Equal(t, "old", content)
 }
