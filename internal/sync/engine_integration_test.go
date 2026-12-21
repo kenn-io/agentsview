@@ -1067,7 +1067,18 @@ func TestSyncEngineOpenCodeStorageWatcherEventDoesNotRewriteUnchanged(
 
 type openCodeStorageParseCountingProvider struct {
 	parser.Provider
-	parseCalls atomic.Int64
+	parseCalls       atomic.Int64
+	fingerprintCalls atomic.Int64
+	afterFingerprint func()
+}
+
+func (p *openCodeStorageParseCountingProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
+	p.fingerprintCalls.Add(1)
+	fp, err := p.Provider.Fingerprint(ctx, source)
+	if p.afterFingerprint != nil {
+		p.afterFingerprint()
+	}
+	return fp, err
 }
 
 func (p *openCodeStorageParseCountingProvider) Parse(
@@ -1266,6 +1277,38 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 	assert.Zero(t, stats.Synced, "unchanged restart must not rewrite the session")
 	assert.Zero(t, counting.parseCalls.Load(),
 		"unchanged restart must stop after fingerprinting")
+
+	require.EqualValues(t, 1, counting.fingerprintCalls.Load())
+	stats = restarted.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	require.EqualValues(t, 1, counting.fingerprintCalls.Load(), "trusted session skips fingerprinting")
+	part := filepath.Join(env.opencodeDir, "storage", "part", "msg-a1", "part-a1.json")
+	infoBefore, err := os.Stat(part)
+	require.NoError(t, err)
+	storage.addTextPart(t, sessionID, "msg-a1", "part-a1", "steady storage REPLY", 1704067201000)
+	setFileMtime(t, part, infoBefore.ModTime().UnixNano())
+	stats = restarted.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	require.Greater(t, counting.fingerprintCalls.Load(), int64(1))
+	assertMessageContent(t, env.db, "opencode:"+sessionID, "steady storage REPLY")
+
+	// Revert the file after fingerprinting but before promotion.
+	another := &openCodeStorageParseCountingProvider{Provider: inner}
+	another.afterFingerprint = func() {
+		another.afterFingerprint = nil
+		storage.addTextPart(t, sessionID, "msg-a1", "part-a1", "steady storage reply", 1704067201000)
+		setFileMtime(t, part, infoBefore.ModTime().UnixNano())
+	}
+	restartAgain := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {env.opencodeDir}},
+		Machine:   "local", ProviderFactories: []parser.ProviderFactory{openCodeStorageParseCountingFactory{provider: another}},
+	})
+	t.Cleanup(restartAgain.Close)
+	stats = restartAgain.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	stats = restartAgain.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	assertMessageContent(t, env.db, "opencode:"+sessionID, "steady storage reply")
 
 	stored, err := env.db.GetSessionFull(t.Context(), "opencode:"+sessionID)
 	require.NoError(t, err)

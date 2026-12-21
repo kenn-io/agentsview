@@ -165,3 +165,24 @@ func TestContentOpenCodeStorageSessionStateMatchesFingerprintInputs(t *testing.T
 	require.True(t, ok)
 	require.NotEqual(t, state, changed)
 }
+
+func TestContentOpenCodeStorageStateFileChanges(t *testing.T) {
+	root := t.TempDir()
+	path := writeOpenCodeProviderStorageSession(t, root, "session", "ses_state", "state-app", "State Session")
+	part := filepath.Join(root, "storage", "part", "msg_1", "prt_1.json")
+	before, ok := ContentOpenCodeStorageSessionState(path)
+	require.True(t, ok)
+	renamed := filepath.Join(filepath.Dir(part), "renamed.json")
+	require.NoError(t, os.Rename(part, renamed))
+	after, ok := ContentOpenCodeStorageSessionState(path)
+	require.True(t, ok)
+	require.NotEqual(t, before, after)
+	require.NoError(t, os.Remove(renamed))
+	removed, ok := ContentOpenCodeStorageSessionState(path)
+	require.True(t, ok)
+	require.NotEqual(t, after, removed)
+	require.NoError(t, os.Remove(filepath.Dir(part)))
+	empty, ok := ContentOpenCodeStorageSessionState(path)
+	require.True(t, ok)
+	require.Equal(t, removed, empty)
+}

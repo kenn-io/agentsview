@@ -19,18 +19,10 @@ import (
 // an idle archive, and every watcher event on a streaming session
 // re-parsed its entire history.
 //
-// The gate restores a cheap answer for the unchanged case using
-// parser.StatOpenCodeStorageSessionState, a per-file (name, size, mtimeNS)
-// signature over exactly the files the parse would read. A session is
-// skipped before fingerprinting only when its current signature equals one
-// captured before a parse whose outcome the archive then absorbed: either
-// every parsed result was dropped as already stored, or the results were
-// confirmed fully written by the batch write path. The remaining blind
-// spot — an in-place child rewrite preserving both size and mtime — is
-// covered on the watcher path by invalidating trust for a session whenever
-// a changed-path event resolves to it, so an event-signaled change always
-// re-verifies by content. Trust is in-memory only: a restart re-verifies
-// every session once, mirroring the shared-SQLite container gate.
+// Parsed and written sessions retain stat-based trust, which can miss a
+// same-size rewrite with a restored mtime. Sessions verified against the
+// archive use a content digest of the bytes used for the fingerprint. Watcher
+// events revoke both kinds of trust. Trust is in memory and ends on restart.
 
 // openCodeStorageSessionPath returns the discovered file's path when it is
 // a file-backed OpenCode-format storage session JSON under a storage-mode
@@ -94,8 +86,8 @@ func (e *Engine) storageTrustSnapshotFor(path string) storageTrustSnapshot {
 	}
 }
 
-// openCodeStorageSessionGateState captures the session's current stat
-// signature for the gate, along with the invalidation snapshot that any
+// openCodeStorageSessionGateState captures the trusted kind of state for
+// the gate, along with the invalidation snapshot that any
 // later promotion of this capture must present. It returns ok=false when
 // the file is not a gateable storage session, this run force-parses, or
 // the signature cannot be captured; such sessions never skip and never
@@ -111,31 +103,34 @@ func (e *Engine) openCodeStorageSessionGateState(
 		return "", storageTrustSnapshot{}, false
 	}
 	snap := e.storageTrustSnapshotFor(sessionPath)
-	state, ok := parser.StatOpenCodeStorageSessionState(sessionPath)
+	e.storageTrustMu.Lock()
+	trusted := e.trustedStorageSessions[sessionPath]
+	e.storageTrustMu.Unlock()
+	var state string
+	var ok bool
+	if strings.HasPrefix(trusted, "content:") {
+		state, ok = parser.ContentOpenCodeStorageSessionState(sessionPath)
+		state = "content:" + state
+	} else {
+		state, ok = parser.StatOpenCodeStorageSessionState(sessionPath)
+	}
 	if !ok {
 		return "", storageTrustSnapshot{}, false
 	}
 	return state, snap, true
 }
 
-// openCodeStorageSessionFresh reports whether the session's captured stat
-// signature matches the last verified one, in which case its parse inputs
+// openCodeStorageSessionFresh reports whether the captured state matches
+// the last verified one, in which case its parse inputs
 // are unchanged and it skips before fingerprinting.
 func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 	if state == "" {
 		return false
 	}
 	e.storageTrustMu.Lock()
+	defer e.storageTrustMu.Unlock()
 	trusted, ok := e.trustedStorageSessions[path]
-	e.storageTrustMu.Unlock()
-	if !ok {
-		return false
-	}
-	if strings.HasPrefix(trusted, "content:") {
-		digest, ok := parser.ContentOpenCodeStorageSessionState(path)
-		return ok && trusted == "content:"+digest
-	}
-	return trusted == state
+	return ok && trusted == state
 }
 
 // promoteOpenCodeStorageSession records a stat signature that was captured

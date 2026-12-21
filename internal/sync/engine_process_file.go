@@ -638,6 +638,10 @@ func (e *Engine) processProviderFile(
 		return processResult{skip: true}, true
 	}
 
+	if storageStateOK && strings.HasPrefix(storageState, "content:") {
+		storageState, storageStateOK = parser.StatOpenCodeStorageSessionState(file.Path)
+	}
+
 	factory, ok := e.sources().providerFactories[file.Agent]
 	if !ok {
 		return processResult{
