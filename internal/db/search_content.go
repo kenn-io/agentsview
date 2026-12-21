@@ -1118,36 +1118,17 @@ func (db *DB) searchContentRegex(
 	if err != nil {
 		return ContentSearchPage{}, searchInputErrorf("search: invalid regex: %v", err)
 	}
-	if f.SessionID == "" {
-		release, err := db.acquireContentScanLane(ctx)
-		if err != nil {
-			return ContentSearchPage{}, err
-		}
-		defer release()
-	}
-
 	literals := regexBodyLiterals(re, requiredLiterals(f.Pattern))
-	out, err := searchWithSubstringCandidates(ctx, db, f, regexLiteralTexts(literals),
-		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-			return db.regexSearchRows(ctx, tx, f, re, literals, candidates)
-		})
-	if err != nil {
-		return ContentSearchPage{}, err
-	}
-	page := f.Page(out)
-	if err := db.deriveLexicalUnits(ctx, page.Matches); err != nil {
-		return ContentSearchPage{}, err
-	}
-	return page, nil
+	return db.searchContentMatched(ctx, f, RegexMatcher(re), literals)
 }
 
-// searchContentDecodedLiteral finds the pattern exactly, case-sensitively, in the
-// stored text and in the decoded values of JSON tool inputs and results. It
-// reads candidate rows like regex search. Encoded text cannot safely be filtered
-// by raw pattern runs, since JSON can escape any character.
-func (db *DB) searchContentDecodedLiteral(
-	ctx context.Context, f ContentSearchFilter,
-) (ContentSearchPage, error) {
+// searchContentDecodedLiteral scans decoded tool values without a raw prefilter,
+// since JSON can escape any character.
+func (db *DB) searchContentDecodedLiteral(ctx context.Context, f ContentSearchFilter) (ContentSearchPage, error) {
+	return db.searchContentMatched(ctx, f, LiteralMatcher(f.Pattern), nil)
+}
+
+func (db *DB) searchContentMatched(ctx context.Context, f ContentSearchFilter, matcher ContentMatcher, literals []RegexText) (ContentSearchPage, error) {
 	if f.SessionID == "" {
 		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
@@ -1155,11 +1136,7 @@ func (db *DB) searchContentDecodedLiteral(
 		}
 		defer release()
 	}
-
-	var literals []RegexText
-	var indexed []string
-	matcher := LiteralMatcher(f.Pattern)
-	out, err := searchWithSubstringCandidates(ctx, db, f, indexed,
+	out, err := searchWithSubstringCandidates(ctx, db, f, regexLiteralTexts(literals),
 		func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
 			return db.matchSearchRows(ctx, tx, f, matcher, literals, candidates)
 		})

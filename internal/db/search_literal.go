@@ -40,7 +40,7 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 		return "", 0, 0, false
 	}
 	if src >= literalSrcToolInput && src <= literalSrcToolEvent && len(body) <= literalMaxNestedString {
-		if literalHoldsJSON(body) {
+		if literalHoldsContainer(body) {
 			if t, s, e, ok := literalWalk(body, pattern, 0); ok {
 				return t, s, e, true
 			}
@@ -88,7 +88,7 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 		}
 
 		value := tok.String()
-		if level < literalMaxReparse && literalHoldsJSON(value) {
+		if level < literalMaxReparse && (len(value) <= literalMaxNestedString && literalHoldsContainer(value)) {
 			if t, s, e, ok := literalWalk(value, pattern, level+1); ok {
 				return t, s, e, true
 			}
@@ -101,15 +101,6 @@ func literalWalk(text, pattern string, level int) (string, int, int, bool) {
 			return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true
 		}
 	}
-}
-
-// literalHoldsJSON reports whether a decoded string is a JSON object or array
-// small enough to parse again.
-func literalHoldsJSON(value string) bool {
-	if len(value) > literalMaxNestedString {
-		return false
-	}
-	return literalHoldsContainer(value)
 }
 
 func literalHoldsContainer(value string) bool {
