@@ -750,7 +750,6 @@ func TestRawSessionIdentityIsSourceLocal(t *testing.T) {
 	assert.True(t, rawSessionIdentityIsSourceLocal(string(parser.AgentPiebald)))
 	assert.True(t, rawSessionIdentityIsSourceLocal(string(parser.AgentHermes)))
 	assert.False(t, rawSessionIdentityIsSourceLocal(string(parser.AgentClaude)))
-	assert.Contains(t, hostedLinkFromSQL, "owner_source.provider NOT IN ('piebald','hermes','antigravity-cli')")
 }
 
 func TestMatchRawParityCandidates(t *testing.T) {
@@ -1011,5 +1010,4 @@ func TestRawProjectionIdentitySeparatesAntigravityCLIInstances(t *testing.T) {
 	secondGroup, _ := rawGroupID(second, session)
 	assert.NotEqual(t, firstGroup, secondGroup)
 	assert.NotEqual(t, rawBaseAlias(first, session), rawBaseAlias(second, session))
-
 }

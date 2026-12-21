@@ -1393,8 +1393,8 @@ a separate source, and capture needs no decryption key. A corrupt
 `conversation_summaries.db` leaves out a conversation's title, workspace, and
 parent without blocking its upload.
 
-Changes to the shared `history.jsonl` and `cache/last_conversations.json` reach
-a conversation on its next write or when an audit pass reaches it. Large roots
+Changes to the shared `history.jsonl`, `cache/last_conversations.json`, and
+`conversation_summaries.db` reach a conversation on its next write or when an audit pass reaches it. Large roots
 take several audit passes.
 
 Upgrade the hosted worker before uploading these archives.

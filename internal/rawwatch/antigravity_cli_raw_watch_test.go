@@ -1,7 +1,6 @@
 package rawwatch
 
 import (
-	"bytes"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -15,64 +14,6 @@ import (
 	"go.kenn.io/agentsview/internal/rawupload"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
-
-func TestAntigravityCLIAuditCapturesUpdatedSummaries(t *testing.T) {
-	root := t.TempDir()
-	const id = "11111111-2222-3333-4444-555555555551"
-	primary := filepath.Join(root, "conversations", id+".db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
-	db, err := sql.Open("sqlite3", primary)
-	require.NoError(t, err)
-	_, err = db.ExecContext(t.Context(), `CREATE TABLE steps (idx INTEGER PRIMARY KEY)`)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-	summaries, err := sql.Open("sqlite3", filepath.Join(root, "conversation_summaries.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, summaries.Close()) })
-	_, err = summaries.ExecContext(t.Context(), `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_uris TEXT NOT NULL, parent_conversation_id TEXT NOT NULL DEFAULT '', app_data_dir TEXT NOT NULL DEFAULT ''); INSERT INTO conversation_summaries VALUES (?, 'First title', '[]', '', '')`, id)
-	require.NoError(t, err)
-	store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	capturer := rawcapture.New(store)
-	transport := newBackfillCustody(t)
-	auditor := NewAuditor(store, capturer, 128)
-	t.Cleanup(auditor.Close)
-	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, rawupload.New(store, transport, "device-a"))
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{primary}}))
-	_, err = summaries.ExecContext(t.Context(), `UPDATE conversation_summaries SET title = 'Updated title' WHERE conversation_id = ?`, id)
-	require.NoError(t, err)
-	require.NoError(t, worker.AuditAll(t.Context()))
-	require.Equal(t, 2, transport.commitCalls)
-	var found bool
-	for _, head := range transport.metadata.heads {
-		manifest := transport.metadata.manifests[head.ManifestID]
-		for _, entry := range manifest.Manifest.Entries {
-			if entry.Path != "conversation_summaries.db" {
-				continue
-			}
-			var data bytes.Buffer
-			for _, object := range entry.Objects {
-				_, err = transport.objects.CopyObject(t.Context(), backfillIdentity.TenantID, object, &data)
-				require.NoError(t, err)
-			}
-			copyPath := filepath.Join(t.TempDir(), "summaries.db")
-			require.NoError(t, os.WriteFile(copyPath, data.Bytes(), 0o600))
-			copyDB, err := sql.Open("sqlite3", copyPath)
-			require.NoError(t, err)
-			var title string
-			err = copyDB.QueryRowContext(t.Context(), `SELECT title FROM conversation_summaries WHERE conversation_id = ?`, id).Scan(&title)
-			require.NoError(t, err)
-			require.NoError(t, copyDB.Close())
-			assert.Equal(t, "Updated title", title)
-			found = true
-		}
-	}
-	assert.True(t, found, "the audited manifest must include the summaries database")
-}
 
 func TestAntigravityCLIWorkerWALUpdatesOneSource(t *testing.T) {
 	root := t.TempDir()

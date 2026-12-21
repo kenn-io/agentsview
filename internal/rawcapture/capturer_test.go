@@ -137,46 +137,6 @@ func TestCapturerPersistsStableGenerationWithoutParsing(t *testing.T) {
 	assert.Equal(t, []byte("one\n"), content)
 }
 
-func TestCapturerAntigravityHistoryGrowth(t *testing.T) {
-	store, _ := openCapturerTestStore(t, 4<<20)
-	root := t.TempDir()
-	primary := filepath.Join(root, "implicit", "11111111-2222-3333-4444-555555555551.pb")
-	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
-	require.NoError(t, os.WriteFile(primary, []byte("legacy"), 0o600))
-	history := filepath.Join(root, "history.jsonl")
-	require.NoError(t, os.WriteFile(history, []byte(`{"conversationId":"11111111-2222-3333-4444-555555555551","display":"first","timestamp":1}`+"\n"), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	raw, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
-	require.NoError(t, err)
-	require.Len(t, raw.Sources, 1)
-	capturer := New(store)
-	first, err := capturer.Capture(t.Context(), provider, raw.Sources[0])
-	require.NoError(t, err)
-	before, ok, err := store.CaptureBase(t.Context(), first.Source)
-	require.NoError(t, err)
-	require.True(t, ok)
-	const tail = `{"conversationId":"11111111-2222-3333-4444-555555555551","display":"next","timestamp":2}` + "\n"
-	require.NoError(t, appendFile(history, tail))
-	_, err = capturer.Capture(t.Context(), provider, raw.Sources[0])
-	require.NoError(t, err)
-	after, ok, err := store.CaptureBase(t.Context(), first.Source)
-	require.NoError(t, err)
-	require.True(t, ok)
-	for _, entry := range after.Entries {
-		if entry.Path == "history.jsonl" {
-			require.Len(t, entry.Objects, 1)
-			assert.NotEqual(t, before.Entries, after.Entries)
-			content, err := os.ReadFile(store.ObjectPath(entry.Objects[0]))
-			require.NoError(t, err)
-			assert.Contains(t, string(content), `"display":"first"`)
-			assert.Contains(t, string(content), tail)
-			return
-		}
-	}
-	require.FailNow(t, "history missing from capture")
-}
-
 func TestCapturerClaudeLineageParentGrowthReusesFork(t *testing.T) {
 	store, _ := openCapturerTestStore(t, 1<<20)
 	root := t.TempDir()

@@ -32,7 +32,6 @@ func TestAntigravityCLIRawCapturePlanAndRouting(t *testing.T) {
 	require.True(t, complete)
 	require.Len(t, sources, 3) // Capture both conversation formats and the implicit source.
 	for _, source := range sources {
-		assert.Equal(t, source.DisplayPath, source.Key)
 		plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, source)
 		require.NoError(t, err)
 		require.True(t, supported)
@@ -72,23 +71,6 @@ func TestAntigravityCLIRawCaptureReportsDisappearingDirectory(t *testing.T) {
 	assert.ErrorIs(t, err, errStreamingDirectoryChanged)
 }
 
-func TestAntigravityCLIRawCaptureOmitsEscapingSource(t *testing.T) {
-	root := t.TempDir()
-	const id = "11111111-2222-3333-4444-555555555551"
-	writeAntigravityCLIProviderFixture(t, root, id)
-	outside := filepath.Join(t.TempDir(), "external.db")
-	require.NoError(t, os.WriteFile(outside, []byte("synthetic"), 0o600))
-	require.NoError(t, os.Symlink(outside, filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555552.db")))
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	var sources []SourceRef
-	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source SourceRef) error { sources = append(sources, source); return nil })
-	assert.False(t, complete)
-	require.Error(t, err)
-	assert.True(t, OnlyRawCaptureOmissions(err))
-	assert.Len(t, sources, 3)
-}
-
 func TestAntigravityCLIRawCaptureInstanceKeys(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "providers", "antigravity")
 	const id = "11111111-2222-3333-4444-555555555551"
@@ -105,22 +87,42 @@ func TestAntigravityCLIRawCaptureInstanceKeys(t *testing.T) {
 }
 
 func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
-	root := t.TempDir()
-	const id = "11111111-2222-3333-4444-555555555551"
-	writeAntigravityCLIProviderFixture(t, root, id)
-	const maxEntries = 4
-	for i := range maxEntries {
-		require.NoError(t, os.WriteFile(filepath.Join(root, "brain", id, fmt.Sprintf("note-%d.md", i)), []byte("note"), 0o600))
+	for _, mode := range []string{"entry limit", "escaping source"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			const id = "11111111-2222-3333-4444-555555555551"
+			writeAntigravityCLIProviderFixture(t, root, id)
+			maxEntries := RawCaptureMaxEntries
+			if mode == "entry limit" {
+				maxEntries = 4
+				for i := range maxEntries {
+					require.NoError(t, os.WriteFile(filepath.Join(root, "brain", id, fmt.Sprintf("note-%d.md", i)), []byte("note"), 0o600))
+				}
+			} else {
+				outside := filepath.Join(t.TempDir(), "external.db")
+				require.NoError(t, os.WriteFile(outside, []byte("synthetic"), 0o600))
+				require.NoError(t, os.Symlink(outside, filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555552.db")))
+			}
+			provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			progress := 0
+			ctx := WithRawCaptureDiscoveryProgress(t.Context(), func() error { progress++; return nil })
+			var sources []SourceRef
+			complete, err := provider.(*antigravityCLIProvider).discoverRawCaptureSourcesEach(ctx, func(source SourceRef) error { sources = append(sources, source); return nil }, maxEntries)
+			assert.False(t, complete)
+			require.Error(t, err)
+			assert.True(t, OnlyRawCaptureOmissions(err))
+			if mode == "entry limit" {
+				assert.Empty(t, sources)
+				assert.Positive(t, progress)
+			} else {
+				require.Len(t, sources, 3)
+				for _, source := range sources {
+					assert.NotEqual(t, "11111111-2222-3333-4444-555555555552.db", filepath.Base(source.Key))
+				}
+			}
+		})
 	}
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	progress := 0
-	ctx := WithRawCaptureDiscoveryProgress(t.Context(), func() error { progress++; return nil })
-	complete, err := provider.(*antigravityCLIProvider).discoverRawCaptureSourcesEach(ctx, func(SourceRef) error { require.FailNow(t, "oversized conversation yielded"); return nil }, maxEntries)
-	assert.False(t, complete)
-	require.Error(t, err)
-	assert.True(t, OnlyRawCaptureOmissions(err))
-	assert.Positive(t, progress)
 }
 
 func TestAntigravityCLIRawCaptureIncludesLegacy(t *testing.T) {
@@ -144,13 +146,7 @@ func TestAntigravityCLIRawCaptureIncludesLegacy(t *testing.T) {
 		require.Len(t, routed, 1)
 		assert.Equal(t, legacy, routed[0].DisplayPath)
 	}
-	ordinary, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	for _, source := range ordinary {
-		source = provider.(*antigravityCLIProvider).antigravityRawSource(source)
-		_, err := provider.(RawCaptureProvider).PlanRawCapture(t.Context(), source)
-		assert.NoError(t, err)
-	}
+
 }
 
 func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {

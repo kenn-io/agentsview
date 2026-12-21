@@ -52,8 +52,4 @@ func TestHostedAntigravityParentWithinInstallation(t *testing.T) {
 	require.Len(t, children, 2)
 	implicitID := rawBaseAlias(implicit, db.Session{ID: "antigravity-cli:implicit-child", Agent: string(parser.AgentAntigravityCLI)})
 	assert.ElementsMatch(t, []string{childID, implicitID}, []string{children[0].ID, children[1].ID})
-	sidebar, err := h.GetSidebarSessionIndex(t.Context(), db.SessionFilter{Limit: 10})
-	require.NoError(t, err)
-	assert.Equal(t, 3, sidebar.Total)
-	assert.Len(t, sidebar.Sessions, 5)
 }

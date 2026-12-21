@@ -33,11 +33,12 @@ func TestCapturerAntigravitySummaries(t *testing.T) {
 	require.Len(t, sources.Sources, 1)
 	store, _ := openCapturerTestStore(t, 1<<20)
 	capturer := New(store)
-	capture := func(want Status) {
+	capture := func(want Status) Result {
 		t.Helper()
 		result, err := capturer.Capture(t.Context(), provider, sources.Sources[0])
 		require.NoError(t, err)
 		require.Equal(t, want, result.Status)
+		return result
 	}
 	capture(StatusCaptured)
 	capture(StatusUnchanged)
@@ -62,6 +63,22 @@ func TestCapturerAntigravitySummaries(t *testing.T) {
 	require.NoError(t, os.WriteFile(historyPath, []byte(history), 0o600))
 	require.NoError(t, os.WriteFile(cachePath, []byte(`{"/work/demo":"`+id+`","/work/other":"other"}`), 0o600))
 	capture(StatusUnchanged)
+	const tail = `{"conversationId":"` + id + `","display":"Next prompt","timestamp":3}` + "\n"
+	require.NoError(t, appendFile(historyPath, tail))
+	changed := capture(StatusCaptured)
+	base, ok, err := store.CaptureBase(t.Context(), changed.Source)
+	require.NoError(t, err)
+	require.True(t, ok)
+	var capturedHistory string
+	for _, entry := range base.Entries {
+		if entry.Path == "history.jsonl" {
+			require.Len(t, entry.Objects, 1)
+			content, err := os.ReadFile(store.ObjectPath(entry.Objects[0]))
+			require.NoError(t, err)
+			capturedHistory = string(content)
+		}
+	}
+	assert.Equal(t, `{"conversationId":"`+id+`","display":"Selected prompt","timestamp":1}`+"\n"+tail, capturedHistory)
 	_, err = summaries.ExecContext(t.Context(), `UPDATE conversation_summaries SET workspace_uris = '["file:///work/else"]' WHERE conversation_id = 'other'`)
 	require.NoError(t, err)
 	capture(StatusUnchanged)
@@ -69,10 +86,27 @@ func TestCapturerAntigravitySummaries(t *testing.T) {
 	require.NoError(t, err)
 	capture(StatusCaptured)
 	capture(StatusUnchanged)
+	_, err = summaries.ExecContext(t.Context(), `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0`)
+	require.NoError(t, err)
 	_, err = summaries.ExecContext(t.Context(), `UPDATE conversation_summaries SET title = 'Changed title' WHERE conversation_id = ?`, id)
 	require.NoError(t, err)
-	capture(StatusCaptured)
+	updated := capture(StatusCaptured)
 	capture(StatusUnchanged)
+	base, ok, err = store.CaptureBase(t.Context(), updated.Source)
+	require.NoError(t, err)
+	require.True(t, ok)
+	var capturedTitle string
+	for _, entry := range base.Entries {
+		if entry.Path == parser.AntigravitySummariesDBName {
+			require.Len(t, entry.Objects, 1)
+			snapshot, err := sql.Open("sqlite3", store.ObjectPath(entry.Objects[0]))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, snapshot.Close()) })
+			err = snapshot.QueryRowContext(t.Context(), `SELECT title FROM conversation_summaries WHERE conversation_id = ?`, id).Scan(&capturedTitle)
+			require.NoError(t, err)
+		}
+	}
+	assert.Equal(t, "Changed title", capturedTitle)
 	dirs, err := os.ReadDir(store.CaptureTempDir())
 	require.NoError(t, err)
 	assert.Empty(t, dirs)
