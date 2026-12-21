@@ -345,6 +345,10 @@ func TestLiteralAssignmentCollision(t *testing.T) {
 		"abc=Q7h2L8v4Y9m3W5k6P1c0B3tF=" + secret,
 		"abc=Q7h2L8v4Y9m3W5k6P1c0B3tF=Q7h2L8v4Y9m3W5k6P1c0B3tF=" + secret,
 		"abc=Q7h2L8v4Y9m3W5k6P1c0B3tF=id=" + secret,
+		"abc=7h2L8v4Y9m3W5k6P1c0B3tF=" + secret,
+		"abc=Q7h2L8v4Y9m3W5k6P1c0B3tF=1d=" + secret,
+		"abc=12=" + secret,
+		"abc=1=2=3=" + secret,
 	} {
 		body, err := json.Marshal(map[string]string{"api_key": value})
 		require.NoError(t, err)
