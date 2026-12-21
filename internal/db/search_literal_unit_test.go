@@ -316,3 +316,23 @@ func TestLiteralIndentedAssignmentKeepsMatchAndMasksNestedSecret(t *testing.T) {
 		})
 	}
 }
+
+func TestLiteralAssignmentWithNonLetterField(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	for _, key := range []string{"_key", "123key"} {
+		for _, ident := range []string{"id", "_id"} {
+			body := `{"` + key + `":"` + ident + `=` + secret + `"}`
+			pattern := ident + "=" + secret
+			t.Run(key+"/"+ident, func(t *testing.T) {
+				text, start, end, context, ok := LiteralSpan(1, body, pattern)
+				require.True(t, ok)
+				assert.Equal(t, pattern, text[start:end])
+				masked := (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context)
+				assert.Contains(t, masked, ident+"=")
+				assert.NotContains(t, masked, secret)
+				revealed := (ContentSearchFilter{RevealSecrets: true}).BuildSnippetWithContext(text, start, end, context)
+				assert.Contains(t, revealed, pattern)
+			})
+		}
+	}
+}
