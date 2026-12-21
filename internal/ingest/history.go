@@ -205,7 +205,7 @@ func ReconcileProviderHistory(
 					used[i] = true
 					break
 				}
-				if _, matched := ordinals[current.Ordinal]; !matched && (prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary || strings.HasPrefix(current.SourceUUID, "brain-artifact:") || antigravityMessageAfterArchive(current, prior.Messages)) {
+				if _, matched := ordinals[current.Ordinal]; !matched && (prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary || strings.HasPrefix(current.SourceUUID, "brain-artifact:") || antigravityMessageAfterArchive(current, prior.Messages, used)) {
 					oldOrdinal := current.Ordinal
 					current.Ordinal = nextOrdinal
 					nextOrdinal++
@@ -362,17 +362,18 @@ func ReconcileProviderHistory(
 }
 
 // antigravityMessageAfterArchive compares dated conversation turns.
-func antigravityMessageAfterArchive(current db.Message, archived []db.Message) bool {
+func antigravityMessageAfterArchive(current db.Message, archived []db.Message, used map[int]bool) bool {
 	at, err := time.Parse(time.RFC3339Nano, current.Timestamp)
 	if err != nil {
 		return false
 	}
-	for _, old := range archived {
-		if strings.HasPrefix(old.SourceUUID, "brain-artifact:") {
+	for i, old := range archived {
+		if used[i] || old.Role != current.Role {
 			continue
 		}
-		before, err := time.Parse(time.RFC3339Nano, old.Timestamp)
-		if err != nil || !at.After(before) {
+		oldTime, err := time.Parse(time.RFC3339Nano, old.Timestamp)
+		if err == nil && at.Equal(oldTime) {
+			used[i] = true
 			return false
 		}
 	}
@@ -478,9 +479,20 @@ func reconcileAntigravityUsage(ctx context.Context, events []parser.ParsedUsageE
 			continue
 		}
 		matched := false
-		if event.DedupKey == "" && event.OccurredAt != "" {
+		if event.DedupKey == "" {
 			for i, current := range events[:len(used)] {
-				if !used[i] && current.OccurredAt == event.OccurredAt && current.Model == event.Model {
+				if used[i] {
+					continue
+				}
+				matching := event.OccurredAt != "" && current.OccurredAt == event.OccurredAt && current.Model == event.Model
+				if event.OccurredAt == "" {
+					matching = current.Source == event.Source && current.Model == event.Model && current.ProviderID == event.ProviderID &&
+						current.InputTokens == event.InputTokens && current.OutputTokens == event.OutputTokens &&
+						current.CacheCreationInputTokens == event.CacheCreationInputTokens && current.CacheReadInputTokens == event.CacheReadInputTokens &&
+						current.ReasoningTokens == event.ReasoningTokens && current.CostStatus == event.CostStatus && current.CostSource == event.CostSource &&
+						((current.Cost == nil && event.Cost == nil) || (current.Cost != nil && event.Cost != nil && *current.Cost == *event.Cost))
+				}
+				if matching {
 					used[i] = true
 					matched = true
 					break

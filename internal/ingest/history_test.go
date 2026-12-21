@@ -1678,3 +1678,27 @@ func TestAntigravityMatchedMessageAddsMetadata(t *testing.T) {
 	}
 	assert.Empty(t, old.ToolCalls[0].ResultContent)
 }
+
+func TestAntigravityUndatedLegacyUsageRefresh(t *testing.T) {
+	prior := &ingest.PriorSession{UsageEvents: []db.UsageEvent{{Source: "generation", Model: "model", OutputTokens: 20}}}
+	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}, UsageEvents: []parser.ParsedUsageEvent{{Source: "generation", DedupKey: "antigravity-generation:2", Model: "model", OutputTokens: 20}}}}
+	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Len(t, got.Candidate.Parsed.UsageEvents, 1)
+	prior.UsageEvents = append(prior.UsageEvents, prior.UsageEvents[0])
+	got, err = ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Len(t, got.Candidate.Parsed.UsageEvents, 2)
+}
+
+func TestAntigravityRecoversIntermediateTurn(t *testing.T) {
+	prior := &ingest.PriorSession{Session: db.Session{TranscriptFidelity: parser.TranscriptFidelityFull}, Messages: []db.Message{{Ordinal: 0, Role: "user", Content: "first", Timestamp: "2026-01-01T00:00:00Z"}, {Ordinal: 1, Role: "assistant", Content: "last", Timestamp: "2026-01-03T00:00:00Z"}}}
+	candidate := ingest.Candidate{Messages: []db.Message{{Ordinal: 0, Role: "assistant", Content: "recovered", Timestamp: "2026-01-02T00:00:00Z"}}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentAntigravityCLI, TranscriptFidelity: parser.TranscriptFidelitySummary}}}
+	got, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Len(t, got.Candidate.Messages, 3)
+	candidate.Messages[0].Timestamp = prior.Messages[1].Timestamp
+	got, err = ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Len(t, got.Candidate.Messages, 2)
+}
