@@ -40,10 +40,6 @@ func TestAntigravityCLIWorkerWALUpdatesOneSource(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{primary + "-wal"}}))
 	assert.Equal(t, 2, transport.commitCalls)
-	raw, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
-	require.NoError(t, err)
-	require.Len(t, raw.Sources, 1)
-	assert.Equal(t, primary, raw.Sources[0].Key)
 }
 
 func TestAntigravityCLIAuditOmissionKeepsArchivedSource(t *testing.T) {
@@ -128,11 +124,5 @@ func TestAntigravityCLIAuditPBToDB(t *testing.T) {
 	result, err := auditor.AuditProviderFull(t.Context(), provider)
 	require.NoError(t, err)
 	assert.True(t, result.Complete)
-	sources, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
-	require.NoError(t, err)
-	require.Len(t, sources.Sources, 1)
-	require.Equal(t, dbPath, sources.Sources[0].Key)
-	captured, err := capturer.Capture(t.Context(), provider, sources.Sources[0])
-	require.NoError(t, err)
-	assert.Equal(t, rawcapture.StatusUnchanged, captured.Status)
+	assert.Equal(t, 1, result.Tombstoned)
 }

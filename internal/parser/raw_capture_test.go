@@ -699,7 +699,7 @@ func TestResolveRawCapturePlanDoesNotExposeLocalPathInFilesystemError(t *testing
 
 func TestSQLiteArchiveCapturePlanMembership(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"state.db", "session.jsonl"} {
+	for _, name := range []string{"state.db", "second.db", "session.jsonl"} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0o600))
 	}
 	for _, tc := range []struct {
@@ -712,11 +712,14 @@ func TestSQLiteArchiveCapturePlanMembership(t *testing.T) {
 		{name: "file only", shape: RawCaptureShapeSQLiteArchive},
 		{name: "missing snapshot", snapshots: []string{"missing.db"}, shape: RawCaptureShapeSQLiteArchive, wantError: true},
 		{name: "appendable archive", snapshots: []string{"state.db"}, shape: RawCaptureShapeSQLiteArchive, appendable: true, wantError: true},
-		{name: "two snapshots", snapshots: []string{"state.db", "session.jsonl"}, shape: RawCaptureShapeSQLiteArchive},
+		{name: "two snapshots", snapshots: []string{"state.db", "second.db"}, shape: RawCaptureShapeSQLiteArchive},
 		{name: "single database shape unchanged", shape: RawCaptureShapeSQLite, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &rawCaptureTestProvider{Def: AgentDef{Type: AgentHermes}, Caps: Capabilities{RawCapture: RawCaptureCapabilities{Support: CapabilitySupported, Shape: tc.shape, Snapshot: RawCaptureSnapshotOnlineBackup}}, plan: RawCapturePlan{ConfiguredRoot: root, CaptureRoot: root, SourceKey: "archive", SnapshotPaths: tc.snapshots, Entries: []RawCaptureEntry{{Path: "state.db", LocalPath: filepath.Join(root, "state.db")}, {Path: "session.jsonl", LocalPath: filepath.Join(root, "session.jsonl"), Appendable: tc.appendable}}}}
+			if tc.name == "two snapshots" {
+				provider.plan.Entries[1] = RawCaptureEntry{Path: "second.db", LocalPath: filepath.Join(root, "second.db")}
+			}
 			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, SourceRef{Provider: AgentHermes, Key: "archive"})
 			if tc.wantError {
 				require.ErrorIs(t, err, ErrInvalidRawCapturePlan)
