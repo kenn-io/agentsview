@@ -494,7 +494,7 @@ func TestRawSyncServerStatusUnauthorized(t *testing.T) {
 	for _, tc := range []struct{ name, credential, body, want string }{
 		{"agentsview", "credential-marker", `{"code":"unauthorized","error":"Unauthorized: check the device ID, credential, and shared server token"}`, "raw-sync unauthorized error"},
 		{"credential in code", "auth", `{"code":"unauthorized","error":"Unauthorized"}`, "raw-sync unauthorized error"},
-		{"plain", "credential-marker", "Unauthorized", "readiness is unverified"},
+		{"plain", "credential-marker", "Unauthorized", "server was reached but returned HTTP 401"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
@@ -505,6 +505,10 @@ func TestRawSyncServerStatusUnauthorized(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 			assert.Contains(t, err.Error(), "HTTP 401")
 			assert.NotContains(t, err.Error(), "shared server token")
+			if tc.name == "plain" {
+				assert.Contains(t, err.Error(), "reverse proxy returned the 401 before forwarding")
+				assert.Contains(t, err.Error(), "older AgentsView server")
+			}
 		})
 	}
 }
