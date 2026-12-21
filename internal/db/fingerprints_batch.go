@@ -29,8 +29,12 @@ const sessionFingerprintBatchSize = 900
 func forEachSessionIDBatch(
 	sessionIDs []string, fn func(chunk []string) error,
 ) error {
-	for start := 0; start < len(sessionIDs); start += sessionFingerprintBatchSize {
-		end := min(start+sessionFingerprintBatchSize, len(sessionIDs))
+	return forEachSessionIDBatchSize(sessionIDs, sessionFingerprintBatchSize, fn)
+}
+
+func forEachSessionIDBatchSize(sessionIDs []string, batchSize int, fn func(chunk []string) error) error {
+	for start := 0; start < len(sessionIDs); start += batchSize {
+		end := min(start+batchSize, len(sessionIDs))
 		if err := fn(sessionIDs[start:end]); err != nil {
 			return err
 		}

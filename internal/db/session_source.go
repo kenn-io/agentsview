@@ -51,13 +51,17 @@ func (db *DB) SessionSourceRevision(ctx context.Context, id string) (string, boo
 // from the map. When the archive cannot attest revisions at all, it returns
 // an empty map and ErrSessionRevisionUnavailable.
 func (db *DB) SessionSourceRevisions(ctx context.Context, ids []string) (map[string]string, error) {
+	return db.sessionSourceRevisions(ctx, ids, sessionFingerprintBatchSize)
+}
+
+func (db *DB) sessionSourceRevisions(ctx context.Context, ids []string, batchSize int) (map[string]string, error) {
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	suffixes := make(map[string]string, len(ids))
-	err = forEachSessionIDBatch(ids, func(chunk []string) error {
+	err = forEachSessionIDBatchSize(ids, batchSize, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
 		rows, err := tx.QueryContext(ctx, "SELECT id, transcript_revision, COALESCE((SELECT witness FROM session_source_witnesses WHERE session_id=sessions.id AND NOT EXISTS (SELECT 1 FROM session_source_witness_batches b WHERE b.session_id=sessions.id)), '') FROM sessions WHERE deleted_at IS NULL AND id IN ("+ph+")", args...)
 		if err != nil {

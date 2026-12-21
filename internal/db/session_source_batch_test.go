@@ -15,7 +15,8 @@ import (
 func TestSessionSourceRevisionBatchQueryCost(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
-	ids := make([]string, sessionFingerprintBatchSize+1)
+	const batchSize = 3
+	ids := make([]string, batchSize+1)
 	want := make(map[string]string, len(ids))
 	for i := range ids {
 		ids[i] = fmt.Sprintf("source-%d", i)
@@ -37,15 +38,37 @@ func TestSessionSourceRevisionBatchQueryCost(t *testing.T) {
 		d.reader.Store(original)
 		require.NoError(t, reader.Close())
 	})
-	for _, count := range []int{3, sessionFingerprintBatchSize + 1} {
+	for _, count := range []int{batchSize, batchSize + 1} {
 		recorder.reads.Store(0)
-		revisions, err := d.SessionSourceRevisions(ctx, ids[:count])
+		revisions, err := d.sessionSourceRevisions(ctx, ids[:count], batchSize)
 		require.NoError(t, err)
 		assert.Len(t, revisions, count)
 		for _, id := range ids[:count] {
 			assert.Equal(t, want[id], revisions[id], id)
 		}
-		chunks := (count + sessionFingerprintBatchSize - 1) / sessionFingerprintBatchSize
-		assert.LessOrEqual(t, recorder.reads.Load(), int64(chunks+2), "read archive and database identity once, and session revisions once per chunk")
+		chunks := (count + batchSize - 1) / batchSize
+		assert.Equal(t, int64(chunks+2), recorder.reads.Load(), "read archive and database identity once, and session revisions once per chunk")
+	}
+}
+
+func BenchmarkSessionSourceRevisions(b *testing.B) {
+	for _, count := range []int{3, sessionFingerprintBatchSize + 1} {
+		b.Run(fmt.Sprintf("sessions-%d", count), func(b *testing.B) {
+			d := testDB(b)
+			ctx := b.Context()
+			require.NoError(b, d.SetDatabaseIDForTest(ctx, "source-revisions-bench"))
+			ids := make([]string, count)
+			for i := range ids {
+				ids[i] = fmt.Sprintf("source-%d", i)
+				require.NoError(b, d.UpsertSession(ctx, Session{ID: ids[i], Project: "demo", Machine: defaultMachine, Agent: defaultAgent, MessageCount: 1}))
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				revisions, err := d.SessionSourceRevisions(ctx, ids)
+				require.NoError(b, err)
+				require.Len(b, revisions, count)
+			}
+		})
 	}
 }
