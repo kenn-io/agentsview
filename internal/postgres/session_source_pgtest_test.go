@@ -14,6 +14,12 @@ import (
 )
 
 func TestSessionSourceConcurrentDivergedCopies(t *testing.T) {
+	t.Run("existing session", func(t *testing.T) { testSessionSourceConcurrentDivergedCopies(t, false) })
+	t.Run("absent session", func(t *testing.T) { testSessionSourceConcurrentDivergedCopies(t, true) })
+}
+
+func testSessionSourceConcurrentDivergedCopies(t *testing.T, absent bool) {
+	t.Helper()
 	f := newResumeFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -33,6 +39,10 @@ func TestSessionSourceConcurrentDivergedCopies(t *testing.T) {
 	b.local = copyDB
 	_, err = b.Push(ctx, true, nil)
 	require.NoError(t, err)
+	if absent {
+		_, err = f.pg.ExecContext(ctx, "DELETE FROM sessions WHERE id='old'")
+		require.NoError(t, err)
+	}
 	require.Equal(t, a.archiveID, b.archiveID)
 	require.Equal(t, a.databaseGeneration, b.databaseGeneration)
 	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{{SessionID: "old", Role: "user", Content: "diverged", ContentLength: 8}}))
