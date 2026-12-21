@@ -32,23 +32,22 @@ const (
 
 // LiteralRequiredText returns a safe raw-text prefilter for decoded matches.
 func LiteralRequiredText(pattern string) []RegexText {
-	var best, run string
-	for _, r := range pattern {
-		if r >= 0x20 && r <= 0x7e && !strings.ContainsRune(`"\/<>&'`, r) {
-			run += string(r)
-		} else {
-			if len(run) > len(best) {
-				best = run
+	bestStart, bestEnd, runStart := 0, 0, 0
+	for i := 0; i < len(pattern); i++ {
+		if c := pattern[i]; c < 0x20 || c > 0x7e || strings.ContainsRune(`"\/<>&'`, rune(c)) {
+			if i-runStart > bestEnd-bestStart {
+				bestStart, bestEnd = runStart, i
 			}
-			run = ""
+			runStart = i + 1
 		}
 	}
-	if len(run) > len(best) {
-		best = run
+	if len(pattern)-runStart > bestEnd-bestStart {
+		bestStart, bestEnd = runStart, len(pattern)
 	}
-	if best == "" {
+	if bestStart == bestEnd {
 		return nil
 	}
+	best := pattern[bestStart:bestEnd]
 	return []RegexText{{Text: best, Decoded: true}}
 }
 

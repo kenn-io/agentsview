@@ -157,6 +157,9 @@ func TestLiteralRequiredText(t *testing.T) {
 			}
 		})
 	}
+	long := strings.Repeat("a", 65536)
+	assert.Equal(t, []RegexText{{Text: long, Decoded: true}}, LiteralRequiredText("abé"+long))
+	assert.Equal(t, []RegexText{{Text: "abc", Decoded: true}}, LiteralRequiredText("\xffabc"))
 }
 
 func TestLiteralInputEncodingFallback(t *testing.T) {
