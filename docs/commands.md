@@ -3496,14 +3496,15 @@ instead of extracted text.
 agentsview session search config.toml --operation write --json
 ```
 
-Each match includes the call's `tool_name`, plus `file_path` and `outcome` when
+With `--json`, each match includes the call's `tool_name`, plus `file_path` and `outcome` when
 they were recorded. HTTP search takes `operation=read` or `operation=write`,
 and MCP `search_content` takes `operation`.
 
 The filter works in substring and regex modes and can't be combined with
 `--failed`, which searches tool results instead. Substring search ignores case
-and matches plain text, quotes and backslashes included; regex search matches
-the decoded input. A multi-word query matches only that exact phrase, so
+and matches plain text, so backslashes match as typed and a fully quoted
+query such as `'"alpha beta"'` matches the text inside the quotes; regex search
+matches the decoded input. A multi-word query matches only that exact phrase, so
 `alpha beta` misses `beta alpha`; use a regex such as `alpha.*beta|beta.*alpha`
 to match either order.
 
