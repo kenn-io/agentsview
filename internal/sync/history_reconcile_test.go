@@ -40,11 +40,13 @@ func (s *providerHistoryReadSpy) GetAllMessages(
 }
 
 func TestReconcileAntigravityPartialLoadsSavedPreview(t *testing.T) {
+	store := openTestDB(t)
 	archive := &providerHistoryReadSpy{
+		Store:    store,
 		session:  &db.Session{TranscriptFidelity: parser.TranscriptFidelitySummary},
 		messages: []db.Message{{Role: "assistant", Content: "[Antigravity CLI: decrypted transcript preview]\nreply", Timestamp: "2026-01-01T00:00:00Z"}},
 	}
-	engine := &Engine{db: openTestDB(t), archiveStore: archive}
+	engine := &Engine{db: store, archiveStore: archive}
 	candidate := ingest.Candidate{
 		Session:  db.Session{ID: "antigravity-cli:one"},
 		Messages: []db.Message{{Role: "user", Content: "prompt", Timestamp: "2026-01-02T00:00:00Z"}},
