@@ -104,14 +104,14 @@ func newFileCommand() *cobra.Command {
 			return json.MarshalEncode(jsontext.NewEncoder(w), out)
 		}
 		if len(out.Calls) > 0 {
-			fmt.Fprint(w, "TIME\tMACHINE\tSESSION\tORDINAL\tTOOL\tCATEGORY\tRECORDED PATH")
+			fmt.Fprint(w, "TIME\tMACHINE\tSESSION\tORDINAL\tTOOL\tCATEGORY\tOUTCOME\tRECORDED PATH")
 			if base != "" {
 				fmt.Fprint(w, "\tURL")
 			}
 			fmt.Fprintln(w)
 		}
 		for _, c := range out.Calls {
-			fmt.Fprintf(w, "%s\t%s\t%s\t#%d\t%s\t%s", sanitizeTerminal(c.Timestamp), sanitizeTerminal(c.Machine), sanitizeTerminal(c.SessionID), c.Ordinal, sanitizeTerminal(c.ToolName), sanitizeTerminal(c.Category))
+			fmt.Fprintf(w, "%s\t%s\t%s\t#%d\t%s\t%s\t%s", sanitizeTerminal(c.Timestamp), sanitizeTerminal(c.Machine), sanitizeTerminal(c.SessionID), c.Ordinal, sanitizeTerminal(c.ToolName), sanitizeTerminal(c.Category), sanitizeTerminal(c.Outcome))
 			fmt.Fprintf(w, "\t%s", sanitizeTerminal(c.FilePath))
 			if base != "" {
 				fmt.Fprintf(w, "\t%s", sanitizeTerminal(c.WebURL))

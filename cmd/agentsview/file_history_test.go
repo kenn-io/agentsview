@@ -39,8 +39,8 @@ func TestFileHistoryCommand(t *testing.T) {
 	assert.Equal(t, "codex:read", result.Calls[0].SessionID)
 	out, err = executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", "--writes-only")
 	require.NoError(t, err)
-	assert.Contains(t, out, "CATEGORY\tRECORDED PATH")
-	assert.Contains(t, out, "Edit\tcfg.toml")
+	assert.Contains(t, out, "CATEGORY\tOUTCOME\tRECORDED PATH")
+	assert.Contains(t, out, "Edit\tunknown\tcfg.toml")
 	assert.Contains(t, out, "+new")
 	out, err = executeCommand(newRootCommand(), "file", "history", "/w/read-only", "--writes-only", "--offset", "10")
 	require.NoError(t, err)
@@ -57,4 +57,29 @@ func TestFileHistoryCommand(t *testing.T) {
 		_, err = executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", flag)
 		require.ErrorContains(t, err, "unknown flag")
 	}
+}
+
+func TestFileHistoryFailedWrites(t *testing.T) {
+	archive, err := db.Open(t.Context(), filepath.Join(newAgentDataDir(t), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = archive.Close() })
+	for _, v := range []struct{ id, outcome string }{{"success", "content"}, {"failed", "errored"}} {
+		require.NoError(t, archive.UpsertSession(t.Context(), db.Session{ID: v.id, Project: "project", Agent: "codex", Cwd: "/w"}))
+		require.NoError(t, archive.InsertMessages(t.Context(), []db.Message{{SessionID: v.id, Ordinal: 1, Role: "assistant", Timestamp: "2024-01-01T00:00:00Z", HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: v.id, ToolName: "Edit", Category: "Edit", FilePath: "/w/cfg.toml", ObservedOutcome: &v.outcome}}}}))
+	}
+	out, err := executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", "--json")
+	require.NoError(t, err)
+	result := decodeCLIJSON[map[string]any](t, out)
+	assert.EqualValues(t, 1, result["edit_count"])
+	assert.Contains(t, out, `"outcome":"errored"`)
+	assert.Contains(t, out, `"outcome":"content"`)
+	out, err = executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", "--writes-only", "--json")
+	require.NoError(t, err)
+	result = decodeCLIJSON[map[string]any](t, out)
+	assert.EqualValues(t, 1, result["total"])
+	assert.NotContains(t, out, `"session_id":"failed"`)
+	out, err = executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml")
+	require.NoError(t, err)
+	assert.Contains(t, out, "OUTCOME")
+	assert.Contains(t, out, "errored")
 }

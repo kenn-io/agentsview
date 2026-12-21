@@ -21,6 +21,7 @@ type FileHistoryCall struct {
 	Machine   string `json:"machine"`
 	Project   string `json:"project"`
 	FilePath  string `json:"file_path"`
+	Outcome   string `json:"outcome"`
 	InputJSON string `json:"-"`
 	id        int64
 	instant   time.Time
@@ -85,7 +86,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 	name := path.Base(strings.ReplaceAll(p.Path, `\`, "/"))
 	target := ResolveRecordedPath(p.Path, "")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.project FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' `
+	query := `SELECT tc.id, tc.tool_use_id, tc.session_id, m.ordinal, tc.call_index, tc.tool_name, tc.category, tc.file_path, m.timestamp, s.cwd, s.machine, s.project, COALESCE(tc.observed_outcome, 'unknown') FROM tool_calls tc JOIN messages m ON m.id=tc.message_id JOIN sessions s ON s.id=tc.session_id WHERE s.deleted_at IS NULL AND tc.file_path IS NOT NULL AND tc.file_path <> '' `
 	// SQLite LIKE folds only ASCII; Windows path normalization also folds Unicode.
 	if !IsWindowsAbsolutePath(p.Path) {
 		query += filePathSearchClause(name, b)
@@ -100,7 +101,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		var toolID, stamp sql.NullString
 		var index sql.NullInt64
 		var cwd string
-		if err = rows.Scan(&c.id, &toolID, &c.SessionID, &c.Ordinal, &index, &c.ToolName, &c.Category, &c.FilePath, &stamp, &cwd, &c.Machine, &c.Project); err != nil {
+		if err = rows.Scan(&c.id, &toolID, &c.SessionID, &c.Ordinal, &index, &c.ToolName, &c.Category, &c.FilePath, &stamp, &cwd, &c.Machine, &c.Project, &c.Outcome); err != nil {
 			rows.Close()
 			return result, err
 		}
@@ -118,7 +119,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		}
 		all = append(all, c)
 		result.Total++
-		if c.Category == "Edit" || c.Category == "Write" {
+		if (c.Category == "Edit" || c.Category == "Write") && c.Outcome != "errored" {
 			result.EditCount++
 		}
 	}
@@ -148,7 +149,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 	})
 	filtered := all[:0]
 	for _, c := range all {
-		if !p.WritesOnly || c.Category == "Edit" || c.Category == "Write" {
+		if !p.WritesOnly || ((c.Category == "Edit" || c.Category == "Write") && c.Outcome != "errored") {
 			filtered = append(filtered, c)
 		}
 	}
