@@ -106,7 +106,7 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 // first one holding pattern. A string that holds JSON is
 // walked in turn, up to literalMaxReparse levels, then matched whole on a miss.
 func literalWalk(text, pattern, key string, level int) (string, int, int, bool, bool) {
-	dec := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...)
+	dec, inherited := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...), key
 	for {
 		tok, err := dec.ReadToken()
 		if err != nil {
@@ -117,7 +117,7 @@ func literalWalk(text, pattern, key string, level int) (string, int, int, bool, 
 		}
 		kind, count := dec.StackIndex(dec.StackDepth())
 		if kind == '{' && count%2 == 1 {
-			key = tok.String()
+			key = strings.TrimPrefix(inherited+"_"+tok.String(), "_")
 			continue
 		}
 
@@ -129,7 +129,7 @@ func literalWalk(text, pattern, key string, level int) (string, int, int, bool, 
 		}
 		if i := strings.Index(value, pattern); i >= 0 {
 			prefix := ""
-			if kind == '{' || kind == '[' {
+			if key != "" {
 				prefix = literalFieldPrefix(key, value)
 			}
 			return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true, false
