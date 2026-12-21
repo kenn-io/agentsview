@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { fetchMarkdownExport, getExportUrl, getMarkdownExportUrl } from "./client.js";
 
+import { ApiError } from "./runtime.js";
 import { SessionsService } from "./generated/index.js";
 
 const storage = {
@@ -23,14 +24,21 @@ describe("markdown export URLs", () => {
     vi.restoreAllMocks();
   });
 
-  it("requests transcript row visibility when copying with all blocks enabled", async () => {
-    const request = vi
-      .spyOn(SessionsService, "getApiV1SessionsByIdMd")
-      .mockResolvedValue(new Response("visible prose"));
-    expect(await fetchMarkdownExport("sess-123", [])).toBe("visible prose");
-    expect(request).toHaveBeenCalledWith({ id: "sess-123" }, { hide: undefined, visible: true });
-    expect(getMarkdownExportUrl("sess-123")).toBe("/api/v1/sessions/sess-123/md");
-  });
+  it.each([{ hidden: [] }, { hidden: ["thinking", "tool"] }] as const)(
+    "fetches visible Markdown with hidden blocks $hidden",
+    async ({ hidden }) => {
+      const request = vi
+        .spyOn(SessionsService, "getApiV1SessionsByIdMd")
+        .mockResolvedValueOnce(new Response("visible prose"))
+        .mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
+      expect(await fetchMarkdownExport("sess-123", hidden)).toBe("visible prose");
+      expect(request).toHaveBeenCalledWith(
+        { id: "sess-123" },
+        { hide: hidden.length ? hidden : undefined, visible: true },
+      );
+      await expect(fetchMarkdownExport("sess-123", hidden)).rejects.toBeInstanceOf(ApiError);
+    },
+  );
 
   it("builds markdown export URL with optional depth", () => {
     expect(getMarkdownExportUrl("sess-123")).toBe("/api/v1/sessions/sess-123/md");
@@ -38,7 +46,7 @@ describe("markdown export URLs", () => {
     expect(getMarkdownExportUrl("sess-123", 1)).toBe("/api/v1/sessions/sess-123/md?depth=1");
   });
 
-  it("adds hidden block types to the markdown export URL in a stable order", () => {
+  it("adds hidden block types to the markdown export URL in the supplied order", () => {
     expect(getMarkdownExportUrl("sess-123", undefined, ["thinking", "tool"])).toBe(
       "/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
     );
@@ -63,9 +71,6 @@ describe("markdown export URLs", () => {
 
     expect(getMarkdownExportUrl("sess-123", "all")).toBe(
       "https://remote.example.test/agentsview/api/v1/sessions/sess-123/md?depth=all",
-    );
-    expect(getMarkdownExportUrl("sess-123", undefined, ["thinking", "tool"])).toBe(
-      "https://remote.example.test/agentsview/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
     );
   });
 

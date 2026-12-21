@@ -264,48 +264,28 @@ describe("AppHeader export actions", () => {
     );
   });
 
-  it("copies a visible-blocks link while every block type shows", async () => {
+  it.each([false, true])("copies a visible-blocks link with hidden blocks=%s", async (filtered) => {
+    if (filtered) {
+      ui.setBlockVisible("tool", false);
+      ui.setBlockVisible("thinking", false);
+      onTestFinished(() => ui.showAllBlocks());
+    }
     component = mount(AppHeader, { target: document.body });
     await tick();
-    mocks.getMarkdownExportUrl.mockReturnValue("/api/v1/sessions/sess-123/md?visible=true");
-
+    const path = filtered
+      ? "/api/v1/sessions/sess-123/md?hide=thinking&hide=tool&visible=true"
+      : "/api/v1/sessions/sess-123/md?visible=true";
+    mocks.getMarkdownExportUrl.mockReturnValue(path);
     await openMoreActions();
-    expect(menuItem("Copy markdown export link")).toBeTruthy();
     menuItem("Copy markdown link (visible blocks)")!.click();
     await tick();
-
-    expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith("sess-123", undefined, [], true);
-    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
-      "http://localhost:3000/api/v1/sessions/sess-123/md?visible=true",
-    );
-  });
-
-  it("copies a visible-blocks link while a block type is hidden", async () => {
-    component = mount(AppHeader, { target: document.body });
-    await tick();
-
-    ui.setBlockVisible("tool", false);
-    ui.setBlockVisible("thinking", false);
-    onTestFinished(() => ui.showAllBlocks());
-    await tick();
-    mocks.getMarkdownExportUrl.mockReturnValue(
-      "/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
-    );
-
-    await openMoreActions();
-    expect(menuItem("Copy markdown export link")).toBeTruthy();
-    menuItem("Copy markdown link (visible blocks)")!.click();
-    await tick();
-
     expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith(
       "sess-123",
       undefined,
-      ["thinking", "tool"],
+      filtered ? ["thinking", "tool"] : [],
       true,
     );
-    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
-      "http://localhost:3000/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
-    );
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(`http://localhost:3000${path}`);
   });
 
   it("keeps the page's link when the host app reports no local origin, as for an SSH-forwarded server", async () => {

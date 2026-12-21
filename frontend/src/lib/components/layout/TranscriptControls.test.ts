@@ -51,13 +51,16 @@ describe("TranscriptControls copy as Markdown", () => {
     expect(mocks.fetchMarkdownExport).toHaveBeenCalledWith("sess-123", ["thinking", "tool"]);
   });
 
-  it("copies the full export while every block shows", async () => {
+  it("copies and confirms the export while every block shows", async () => {
     component = mount(TranscriptControls, { target: document.body });
     await tick();
 
     copyButton()!.click();
     await vi.waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalled());
     expect(mocks.fetchMarkdownExport).toHaveBeenCalledWith("sess-123", []);
+    await vi.waitFor(() =>
+      expect(document.querySelector('button[aria-label="Copied!"]')).toBeTruthy(),
+    );
   });
 
   it("copies nothing when the export fails", async () => {
@@ -68,16 +71,6 @@ describe("TranscriptControls copy as Markdown", () => {
     copyButton()!.click();
     await vi.waitFor(() => expect(console.error).toHaveBeenCalled());
     expect(mocks.copyToClipboard).not.toHaveBeenCalled();
-  });
-
-  it("confirms a copy", async () => {
-    component = mount(TranscriptControls, { target: document.body });
-    await tick();
-
-    copyButton()!.click();
-    await vi.waitFor(() =>
-      expect(document.querySelector('button[aria-label="Copied!"]')).toBeTruthy(),
-    );
   });
 
   it("is hidden without an open session", async () => {
