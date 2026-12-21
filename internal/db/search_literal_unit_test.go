@@ -359,3 +359,22 @@ func TestLiteralAssignmentCollision(t *testing.T) {
 		assert.Contains(t, (ContentSearchFilter{RevealSecrets: true}).BuildSnippetWithContext(text, start, end, context), value)
 	}
 }
+
+func TestLiteralRedactionUnusualFieldsAndNestedAssignments(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	for _, tc := range []struct{ key, value string }{
+		{"x", secret}, {"123", secret}, {"_", secret}, {"空", secret},
+		{"command", "abc=id = " + secret},
+		{"command", "run abc=id = " + secret},
+		{"command", "abc=" + strings.Repeat("id=", 20) + secret},
+	} {
+		t.Run(tc.key+tc.value[:min(10, len(tc.value))], func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{tc.key: tc.value})
+			require.NoError(t, err)
+			text, start, end, context, ok := LiteralSpan(1, string(body), secret)
+			require.True(t, ok)
+			assert.NotContains(t, (ContentSearchFilter{}).BuildSnippetWithContext(text, start, end, context), secret[:len(secret)-4])
+			assert.Contains(t, (ContentSearchFilter{RevealSecrets: true}).BuildSnippetWithContext(text, start, end, context), secret)
+		})
+	}
+}

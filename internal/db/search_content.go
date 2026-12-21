@@ -1475,6 +1475,9 @@ func (f ContentSearchFilter) BuildSnippet(body string, start, end int) string {
 
 // BuildSnippetWithContext scans with extra context that is not displayed.
 func (f ContentSearchFilter) BuildSnippetWithContext(body string, start, end int, context RedactionContext) string {
+	if context.MaskValue && !f.RevealSecrets {
+		return "[redacted]"
+	}
 	if f.RevealSecrets || len(context.Insertions) == 0 {
 		return f.BuildSnippet(body, start, end)
 	}
