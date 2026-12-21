@@ -352,6 +352,31 @@ func TestSessionSourceBulkWitnessAndLegacyDeletes(t *testing.T) {
 	}
 }
 
+func TestSessionSourceBatchReplacementDefersWitnessOnce(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{messageCountWrite("source", 1)})
+	require.NoError(t, err)
+	before, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	// BEFORE INSERT observes even attempts ignored by the primary key.
+	_, err = d.getWriter().ExecContext(ctx, `CREATE TABLE witness_deferrals(session_id TEXT);
+CREATE TRIGGER count_witness_deferrals BEFORE INSERT ON session_source_witness_batches BEGIN
+ INSERT INTO witness_deferrals VALUES(NEW.session_id);
+END`)
+	require.NoError(t, err)
+	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{messageCountWrite("source", 2)})
+	require.NoError(t, err)
+	var attempts int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM witness_deferrals").Scan(&attempts))
+	require.Equal(t, 1, attempts)
+	after, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEqual(t, before, after)
+}
+
 func TestSessionSourceDeferredWitnessFailsClosed(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()

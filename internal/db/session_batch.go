@@ -722,7 +722,7 @@ func (db *DB) writeOneSessionBatchTx(
 		transcriptChanged = replacementTranscriptChanged
 	}
 
-	if transcriptChanged {
+	if transcriptChanged && !replacementTranscriptChanged {
 		if err := deferSourceWitnessTx(queries, write.Session.ID); err != nil {
 			return 0, err
 		}
