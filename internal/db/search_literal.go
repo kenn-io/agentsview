@@ -84,23 +84,34 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 // cannot separate a secret from the context used to redact it.
 func literalWalk(text, pattern string, level int, context string) (string, int, int, bool) {
 	dec := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...)
-	var key string
+	fields := []string{context}
 	for {
 		tok, err := dec.ReadToken()
 		if err != nil {
 			return "", 0, 0, false
+		}
+		switch tok.Kind() {
+		case '{', '[':
+			fields = append(fields, "")
+			continue
+		case '}', ']':
+			fields = fields[:len(fields)-1]
+			continue
 		}
 		if tok.Kind() != '"' {
 			continue
 		}
 		kind, count := dec.StackIndex(dec.StackDepth())
 		if kind == '{' && count%2 == 1 {
-			key = tok.String()
+			fields[len(fields)-1] = tok.String()
 			continue
 		}
 
-		field := context
-		if kind == '{' {
+		field := ""
+		for _, key := range fields {
+			if key == "" {
+				continue
+			}
 			if field != "" {
 				field += "_"
 			}
@@ -135,14 +146,13 @@ func literalHoldsJSON(value string) bool {
 	return errors.Is(err, io.EOF)
 }
 
-// A decoded assignment already supplies its own redaction context. Separate
-// its field name with a newline so it cannot turn the assignment's identifier
-// into a high-entropy value assigned to the enclosing field.
+// Join the field to a decoded assignment's identifier so its value keeps the
+// enclosing context without treating the identifier itself as a secret value.
 var literalAssignment = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*\s*=`)
 
 func literalFieldPrefix(key, value string) string {
 	if literalAssignment.MatchString(value) {
-		return key + "\n"
+		return key + "_"
 	}
 	return key + ": "
 }
