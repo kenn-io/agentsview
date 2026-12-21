@@ -124,20 +124,20 @@ func benignReference(text string, m Match) bool {
 
 // assignmentKey returns the key of the assignment whose value starts at
 // text[valueStart]: it reads back over an opening quote, the "=" or ":", and
-// the spaces around it. It returns "" when no key stands there.
+// the whitespace around it. It returns "" when no key stands there.
 func assignmentKey(text string, valueStart int) string {
 	i := valueStart
 	if i > 0 && (text[i-1] == '"' || text[i-1] == '\'') {
 		i--
 	}
-	for i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') {
+	for i > 0 && isAssignmentSpaceByte(text[i-1]) {
 		i--
 	}
 	if i == 0 || (text[i-1] != '=' && text[i-1] != ':') {
 		return ""
 	}
 	i--
-	for i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') {
+	for i > 0 && isAssignmentSpaceByte(text[i-1]) {
 		i--
 	}
 	end := i
@@ -145,6 +145,10 @@ func assignmentKey(text string, valueStart int) string {
 		i--
 	}
 	return text[i:end]
+}
+
+func isAssignmentSpaceByte(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
 }
 
 func isAssignmentKeyByte(c byte) bool {

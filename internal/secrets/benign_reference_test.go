@@ -60,6 +60,8 @@ func TestRedactStillMasksSecretsShapedLikeRepositoryPaths(t *testing.T) {
 		"secret.repo=octo-org-20261207/" + fakeSecret(20, 16, testAlnum),
 		"api_key=" + value + ".git",
 		"api-key=" + value + ".git",
+		"password:\n  " + value + ".git",
+		"api_key\n  =\n  " + value + ".git",
 		"alice@example.invalid:" + value,
 		"deploy_key: " + value,
 		"password=" + value + ".github",
