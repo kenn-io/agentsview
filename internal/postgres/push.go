@@ -1662,12 +1662,9 @@ func (s *Sync) pushBatchAttempt(
 	// Compare against the transcript we will actually update. Another archive
 	// copy can share our push identity while holding divergent messages, so its
 	// writes must not land between comparison and source-token publication.
-	// Order locks consistently across batches and hold them through commit.
-	// Row locks cannot protect sessions that haven't been inserted yet.
-	if _, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended(id, 0))
-		 FROM (SELECT unnest($1::text[]) AS id ORDER BY id) AS push_sessions`, batchIDs,
-	); err != nil {
+	// Serialize batches within this schema, including sessions not yet inserted,
+	// before taking session row locks, and hold the lock through commit.
+	if err := lockSyncMetadataRow(ctx, tx, "push_sessions_lock"); err != nil {
 		return batchResult{}, wrapTransientPGConn(ctx, fmt.Errorf("locking push session IDs: %w", err))
 	}
 	if _, err := tx.ExecContext(ctx,
