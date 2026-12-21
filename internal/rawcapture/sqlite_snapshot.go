@@ -19,17 +19,21 @@ const (
 	sqliteBackupRetryDelay = 25 * time.Millisecond
 )
 
+// sqliteSnapshotTarget is one pinned database an online backup copies.
+type sqliteSnapshotTarget struct {
+	path   string
+	source *sqliteSnapshotSource
+	bytes  int64
+}
+
+// snapshotSQLitePlan backs up each target in turn into its own file and
+// points the plan's entries at the copies.
 func (c *Capturer) snapshotSQLitePlan(
 	ctx context.Context,
 	plan parser.RawCapturePlan,
-	source *sql.Conn,
-	maxBytes int64,
+	targets []sqliteSnapshotTarget,
 ) (parser.RawCapturePlan, func() error, error) {
-	snapshotPath := plan.SnapshotPath
-	if snapshotPath == "" && len(plan.Entries) == 1 {
-		snapshotPath = plan.Entries[0].Path
-	}
-	if snapshotPath == "" {
+	if len(targets) == 0 {
 		return parser.RawCapturePlan{}, nil, ErrUnsupportedSnapshot
 	}
 	temporary, err := os.MkdirTemp(c.store.CaptureTempDir(), "sqlite-")
@@ -42,23 +46,27 @@ func (c *Capturer) snapshotSQLitePlan(
 		}
 		return nil
 	}
-	destination := filepath.Join(temporary, "snapshot.db")
 	backupCtx, cancel := context.WithTimeout(ctx, sqliteBackupTimeout)
 	defer cancel()
-	if err := c.sqliteBackup(
-		backupCtx, source, destination, maxBytes,
-	); err != nil {
-		return parser.RawCapturePlan{}, nil, errors.Join(err, cleanup())
-	}
-	if plan.SnapshotPath != "" {
-		if err := standaloneSQLiteSnapshot(ctx, destination); err != nil {
+	destinations := make(map[string]string, len(targets))
+	for i, target := range targets {
+		destination := filepath.Join(temporary, fmt.Sprintf("snapshot-%d.db", i))
+		if err := c.sqliteBackup(
+			backupCtx, target.source.connection, destination, target.bytes,
+		); err != nil {
 			return parser.RawCapturePlan{}, nil, errors.Join(err, cleanup())
 		}
+		if len(plan.SnapshotPaths) != 0 {
+			if err := standaloneSQLiteSnapshot(ctx, destination); err != nil {
+				return parser.RawCapturePlan{}, nil, errors.Join(err, cleanup())
+			}
+		}
+		destinations[target.path] = destination
 	}
 	plan.Entries = append([]parser.RawCaptureEntry(nil), plan.Entries...)
 	plan.SidecarRoots = append(append([]string(nil), plan.SidecarRoots...), temporary)
 	for i := range plan.Entries {
-		if plan.Entries[i].Path == snapshotPath {
+		if destination, ok := destinations[plan.Entries[i].Path]; ok {
 			plan.Entries[i].LocalPath = destination
 		}
 	}

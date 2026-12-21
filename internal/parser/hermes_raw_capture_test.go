@@ -49,7 +49,7 @@ func TestHermesRawCaptureCompleteHomeAndStableAnchor(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, canonical, plan.ConfiguredRoot)
 	assert.Equal(t, canonical, plan.CaptureRoot)
-	assert.Empty(t, plan.SnapshotPath)
+	assert.Empty(t, plan.SnapshotPaths)
 	var paths []string
 	for _, e := range plan.Entries {
 		paths = append(paths, e.Path)
@@ -62,7 +62,7 @@ func TestHermesRawCaptureCompleteHomeAndStableAnchor(t *testing.T) {
 	plan, ok, err = ResolveRawCapturePlan(t.Context(), p, after)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, "state.db", plan.SnapshotPath)
+	assert.Equal(t, []string{"state.db"}, plan.SnapshotPaths)
 	require.Len(t, plan.Entries, 3)
 	require.NoError(t, os.Remove(filepath.Join(root, "state.db")))
 	require.NoError(t, os.Remove(filepath.Join(root, "sessions", "one.jsonl")))

@@ -703,18 +703,21 @@ func TestSQLiteArchiveCapturePlanMembership(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0o600))
 	}
 	for _, tc := range []struct {
-		name, snapshot        string
+		name                  string
+		snapshots             []string
 		shape                 RawCaptureShape
 		appendable, wantError bool
 	}{
-		{name: "database and companion", snapshot: "state.db", shape: RawCaptureShapeSQLiteArchive},
+		{name: "database and companion", snapshots: []string{"state.db"}, shape: RawCaptureShapeSQLiteArchive},
 		{name: "file only", shape: RawCaptureShapeSQLiteArchive},
-		{name: "missing snapshot", snapshot: "missing.db", shape: RawCaptureShapeSQLiteArchive, wantError: true},
-		{name: "appendable archive", snapshot: "state.db", shape: RawCaptureShapeSQLiteArchive, appendable: true, wantError: true},
+		{name: "missing snapshot", snapshots: []string{"missing.db"}, shape: RawCaptureShapeSQLiteArchive, wantError: true},
+		{name: "appendable archive", snapshots: []string{"state.db"}, shape: RawCaptureShapeSQLiteArchive, appendable: true, wantError: true},
+		{name: "two snapshots", snapshots: []string{"state.db", "session.jsonl"}, shape: RawCaptureShapeSQLiteArchive},
+		{name: "duplicate snapshot", snapshots: []string{"state.db", "state.db"}, shape: RawCaptureShapeSQLiteArchive, wantError: true},
 		{name: "single database shape unchanged", shape: RawCaptureShapeSQLite, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			provider := &rawCaptureTestProvider{Def: AgentDef{Type: AgentHermes}, Caps: Capabilities{RawCapture: RawCaptureCapabilities{Support: CapabilitySupported, Shape: tc.shape, Snapshot: RawCaptureSnapshotOnlineBackup}}, plan: RawCapturePlan{ConfiguredRoot: root, CaptureRoot: root, SourceKey: "archive", SnapshotPath: tc.snapshot, Entries: []RawCaptureEntry{{Path: "state.db", LocalPath: filepath.Join(root, "state.db")}, {Path: "session.jsonl", LocalPath: filepath.Join(root, "session.jsonl"), Appendable: tc.appendable}}}}
+			provider := &rawCaptureTestProvider{Def: AgentDef{Type: AgentHermes}, Caps: Capabilities{RawCapture: RawCaptureCapabilities{Support: CapabilitySupported, Shape: tc.shape, Snapshot: RawCaptureSnapshotOnlineBackup}}, plan: RawCapturePlan{ConfiguredRoot: root, CaptureRoot: root, SourceKey: "archive", SnapshotPaths: tc.snapshots, Entries: []RawCaptureEntry{{Path: "state.db", LocalPath: filepath.Join(root, "state.db")}, {Path: "session.jsonl", LocalPath: filepath.Join(root, "session.jsonl"), Appendable: tc.appendable}}}}
 			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, SourceRef{Provider: AgentHermes, Key: "archive"})
 			if tc.wantError {
 				require.ErrorIs(t, err, ErrInvalidRawCapturePlan)
@@ -722,7 +725,7 @@ func TestSQLiteArchiveCapturePlanMembership(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.True(t, supported)
-			assert.Equal(t, tc.snapshot, plan.SnapshotPath)
+			assert.Equal(t, tc.snapshots, plan.SnapshotPaths)
 			require.Len(t, plan.Entries, 2)
 		})
 	}

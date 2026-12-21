@@ -82,9 +82,8 @@ type RawCapturePlan struct {
 	// provider reads as inputs for this source, such as a second Codex
 	// home's session_index.jsonl. Entries may live under any of them.
 	SidecarRoots []string
-	// SnapshotPath names the SQLite archive entry requiring online backup.
-	// Empty means the archive currently contains files only.
-	SnapshotPath string
+	// SnapshotPaths names SQLite archive entries requiring online backup.
+	SnapshotPaths []string
 }
 
 // RawCaptureDiscovery reports physical sources and whether every configured
@@ -436,13 +435,18 @@ func validateRawCapturePlan(
 	if capabilities.Shape == RawCaptureShapeSQLite && len(entries) != 1 {
 		return RawCapturePlan{}, invalidRawCapturePlan("SQLite source must have exactly one entry")
 	}
-	if plan.SnapshotPath != "" {
+	seenSnapshots := make(map[string]struct{}, len(plan.SnapshotPaths))
+	for _, snapshotPath := range plan.SnapshotPaths {
 		if capabilities.Shape != RawCaptureShapeSQLiteArchive {
 			return RawCapturePlan{}, invalidRawCapturePlan("snapshot path requires a SQLite archive")
 		}
-		if _, ok := seen[plan.SnapshotPath]; !ok {
+		if _, ok := seen[snapshotPath]; !ok {
 			return RawCapturePlan{}, invalidRawCapturePlan("snapshot path does not name an archive entry")
 		}
+		if _, ok := seenSnapshots[snapshotPath]; ok {
+			return RawCapturePlan{}, invalidRawCapturePlan("duplicate snapshot path")
+		}
+		seenSnapshots[snapshotPath] = struct{}{}
 	}
 	slices.SortFunc(entries, func(a, b RawCaptureEntry) int {
 		return strings.Compare(a.Path, b.Path)
@@ -453,7 +457,7 @@ func validateRawCapturePlan(
 		SourceKey:      plan.SourceKey,
 		Entries:        entries,
 		SidecarRoots:   sidecarRoots,
-		SnapshotPath:   plan.SnapshotPath,
+		SnapshotPaths:  append([]string(nil), plan.SnapshotPaths...),
 	}, nil
 }
 

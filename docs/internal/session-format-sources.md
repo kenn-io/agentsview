@@ -6307,6 +6307,8 @@ schemas keep their existing ordering behavior.
 
 ## Antigravity CLI (`antigravity-cli`)
 
+- **Hosted raw capture:** Capture one conversation and its parser companions per archive, using online backups for the conversation and summaries databases. Discover standalone roots and T3 Code instances through the existing source set. Shared metadata changes are captured on the next audit or conversation write. Hosted projects use lexical paths, so git worktrees can have different project names from local parsing.
+
 - **Format:** Newer per-session SQLite databases or older encrypted protobuf
   files, with trajectory/history/brain sidecars when present.
 

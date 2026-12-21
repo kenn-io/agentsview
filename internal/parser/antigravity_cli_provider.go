@@ -405,6 +405,10 @@ func (s antigravityCLISourceSet) discoverRootEach(
 		if callbackErr != nil {
 			return nil, callbackErr
 		}
+		// A captured conversation need not have the other session directory.
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -1042,7 +1046,8 @@ func antigravityCLIProviderCapabilities() Capabilities {
 	source.ForceReplaceOnParse = CapabilitySupported
 	source.ChangedPathRelevance = CapabilitySupported
 	return Capabilities{
-		Source: source,
+		Source:     source,
+		RawCapture: RawCaptureCapabilities{Support: CapabilitySupported, Shape: RawCaptureShapeSQLiteArchive, Append: RawCaptureAppendReplaceOnly, Snapshot: RawCaptureSnapshotOnlineBackup},
 		Content: ContentCapabilities{
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,

@@ -1383,3 +1383,9 @@ older archive schema blocks hosted archive reads until you disable hosted mode
 and `AGENTSVIEW_RAW_SYNC_HOSTED`, restart local ingestion to complete recovery
 or upgrade, verify uploads and hosted reads, and enable hosted mode again.
 `--local` does not re-enable local derivation.
+
+## Antigravity CLI and T3 Code instances
+
+Raw backfill and watch support standalone Antigravity CLI roots, configured `antigravity_cli_dirs`, and T3 Code provider containers. Each conversation is a separate replace-only source, including legacy and implicit `.pb` files. A SQLite conversation and its summaries store use online backups that include committed WAL writes. Shared history, cache, and summaries files travel with each conversation; shared-file changes are picked up by the periodic audit or the conversation's next write.
+
+Upgrade the hosted worker before uploading these archives. Hosted project names use lexical path rules rather than the worker's filesystem, so a workspace inside a git worktree can have a different project name from a local parse on the capturing machine.

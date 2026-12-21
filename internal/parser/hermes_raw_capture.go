@@ -247,7 +247,7 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 		if !info.Mode().IsRegular() {
 			return RawCapturePlan{}, rawCaptureOmittedSourceError{database + " is not a regular file; replace it with the Hermes database file or remove it"}
 		}
-		plan.SnapshotPath = "state.db"
+		plan.SnapshotPaths = []string{"state.db"}
 		if err := addEntry(RawCaptureEntry{Path: "state.db", LocalPath: database}); err != nil {
 			return RawCapturePlan{}, err
 		}
@@ -270,7 +270,7 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 	} else if errors.Is(err, os.ErrNotExist) {
 		// Match the legacy parser: a DB home uses sessions/, while a file-only
 		// configured root can directly contain the supported transcript files.
-		if plan.SnapshotPath != "" {
+		if len(plan.SnapshotPaths) != 0 {
 			return plan, nil
 		}
 		transcripts = raw.Home

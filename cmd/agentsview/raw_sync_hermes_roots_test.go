@@ -262,7 +262,7 @@ func TestRawSyncHermesSessionsAliasFromConfigKeepsTranscriptRootRole(t *testing.
 		}
 		assert.Equal(t, []string{filepath.Join(sessions, "transcript-only.jsonl")}, locals,
 			"the plan must exclude the sibling %s", filepath.Join(home, "state.db"))
-		assert.Empty(t, plan.SnapshotPath)
+		assert.Empty(t, plan.SnapshotPaths)
 	}
 
 	cfg := loadHermesRootConfig(t, link)
