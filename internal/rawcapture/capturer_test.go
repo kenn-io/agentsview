@@ -171,7 +171,7 @@ func TestCapturerAntigravityHistoryGrowth(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("history missing from capture")
+	require.FailNow(t, "history missing from capture")
 }
 
 func TestCapturerClaudeLineageParentGrowthReusesFork(t *testing.T) {
