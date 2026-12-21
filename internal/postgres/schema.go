@@ -1111,24 +1111,26 @@ func rekeyMigratedCursorUsageEventsPG(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// lockSyncMetadataRow holds a row lock on the sync_metadata row named key
-// until tx ends, creating the row first if needed. A row lock is used instead
-// of pg_advisory_xact_lock because supported CockroachDB versions do not
+// lockSyncMetadataRow holds row locks on the named sync_metadata keys
+// until tx ends, creating rows first if needed and locking in key order.
+// A row lock is used instead of pg_advisory_xact_lock because supported
+// CockroachDB versions do not
 // implement advisory locks, and sync_metadata lives in the target schema, so
 // the lock is schema-scoped.
-func lockSyncMetadataRow(ctx context.Context, tx *sql.Tx, key string) error {
+func lockSyncMetadataRow(ctx context.Context, tx *sql.Tx, keys ...string) error {
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sync_metadata (key, value) VALUES ($1, '')
+		`INSERT INTO sync_metadata (key, value)
+		 SELECT key, '' FROM unnest($1::text[]) AS locks(key) ORDER BY key
 		 ON CONFLICT (key) DO NOTHING`,
-		key,
+		keys,
 	); err != nil {
-		return fmt.Errorf("creating sync_metadata lock row %q: %w", key, err)
+		return fmt.Errorf("creating sync_metadata lock rows %q: %w", keys, err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`SELECT value FROM sync_metadata WHERE key = $1 FOR UPDATE`,
-		key,
+		`SELECT value FROM sync_metadata WHERE key = ANY($1) ORDER BY key FOR UPDATE`,
+		keys,
 	); err != nil {
-		return fmt.Errorf("locking sync_metadata row %q: %w", key, err)
+		return fmt.Errorf("locking sync_metadata rows %q: %w", keys, err)
 	}
 	return nil
 }

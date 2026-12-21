@@ -1662,10 +1662,12 @@ func (s *Sync) pushBatchAttempt(
 	// Another archive copy can share our push identity but have divergent messages.
 	// Lock sorted IDs through commit, including sessions not yet inserted.
 	slices.Sort(batchIDs)
-	for _, id := range batchIDs {
-		if err := lockSyncMetadataRow(ctx, tx, "push_session:"+id); err != nil {
-			return batchResult{}, wrapTransientPGConn(ctx, fmt.Errorf("locking push session IDs: %w", err))
-		}
+	lockKeys := make([]string, len(batchIDs))
+	for i, id := range batchIDs {
+		lockKeys[i] = "push_session:" + id
+	}
+	if err := lockSyncMetadataRow(ctx, tx, lockKeys...); err != nil {
+		return batchResult{}, wrapTransientPGConn(ctx, fmt.Errorf("locking push session IDs: %w", err))
 	}
 	if _, err := tx.ExecContext(ctx,
 		`SELECT 1 FROM sessions WHERE id = ANY($1) ORDER BY id FOR UPDATE`, batchIDs,
