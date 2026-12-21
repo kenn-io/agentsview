@@ -134,6 +134,7 @@ func pgToolCallFilter(f db.ContentSearchFilter, pb *paramBuilder) string {
 	if f.Tool != "" {
 		sql += " AND tc.tool_name = " + pb.add(f.Tool)
 	}
+	// ApplyToolFilters validates the operation before search builds this filter.
 	if categories, _ := db.FileOperationCategories(f.Operation); len(categories) > 0 {
 		params := make([]string, len(categories))
 		for i, c := range categories {

@@ -533,6 +533,7 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 		sql += " AND tc.tool_name = ?"
 		args = append(args, f.Tool)
 	}
+	// ApplyToolFilters validates the operation before search builds this filter.
 	if categories, _ := FileOperationCategories(f.Operation); len(categories) > 0 {
 		sql += " AND tc.category IN (?" + strings.Repeat(", ?", len(categories)-1) + ")"
 		for _, c := range categories {
