@@ -522,7 +522,9 @@ with the `status` token scope and prints the server fields along with
 `pipeline_depth` and `last_parse_latency_seconds`. That latency measures the
 most recently completed current head, not the age of pending work. It reads its
 credential only from `AGENTSVIEW_RAW_SYNC_CREDENTIAL`. A server HTTP 404 is an
-error; to read local state, run `raw-sync status`. A deployment operator must
+error; to read local state, run `raw-sync status`. On HTTP 401, it tells you to
+check the device ID and credentials; a 401 without a raw-sync error may come from
+a reverse proxy or an older AgentsView server. A deployment operator must
 provision the device ID and credential, because there is no public enrollment
 command yet. See [Hosted Raw Sync](/docs/hosted-raw-sync/) for the current
 boundary.

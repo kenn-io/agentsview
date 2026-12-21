@@ -489,3 +489,25 @@ func mustReadFile(t *testing.T, path string) []byte {
 	require.NoError(t, err)
 	return data
 }
+
+func TestRawSyncServerStatusUnauthorized(t *testing.T) {
+	for _, tc := range []struct{ name, credential, body, want string }{
+		{"agentsview", "credential-marker", `{"code":"unauthorized","error":"Unauthorized: check the device ID and credential"}`, "raw-sync unauthorized error"},
+		{"credential in code", "auth", `{"code":"unauthorized","error":"Unauthorized"}`, "raw-sync unauthorized error"},
+		{"plain", "credential-marker", "Unauthorized", "server was reached but returned HTTP 401"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
+			t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", tc.credential)
+			server := httptest.NewServer(rawSyncStatusErrorHandler([]int{http.StatusUnauthorized}, []int{http.StatusOK}, tc.body))
+			t.Cleanup(server.Close)
+			_, err := executeCommand(newRootCommand(), "source", "raw", "server-status", "--server", server.URL, "--device-id", "device-a", "--allow-insecure-http")
+			require.ErrorContains(t, err, tc.want)
+			assert.Contains(t, err.Error(), "HTTP 401")
+			if tc.name == "plain" {
+				assert.Contains(t, err.Error(), "reverse proxy returned the 401 before forwarding")
+				assert.Contains(t, err.Error(), "older AgentsView server")
+			}
+		})
+	}
+}
