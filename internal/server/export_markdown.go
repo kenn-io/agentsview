@@ -21,6 +21,10 @@ type exportMarkdownOptions struct {
 	Visible bool
 }
 
+func (o exportMarkdownOptions) filtering() bool {
+	return o.Visible || len(o.Hide) > 0
+}
+
 type exportSessionTree struct {
 	Session          *db.Session
 	Messages         []db.Message
@@ -277,10 +281,10 @@ func renderMarkdownMessage(
 	opts exportMarkdownOptions,
 	renderedAnchors map[string]bool,
 ) {
-	if (opts.Visible || len(opts.Hide) > 0) && markdownHiddenRow(*msg) {
+	if opts.filtering() && markdownHiddenRow(*msg) {
 		return
 	}
-	segments := parseMarkdownSegments(*msg)
+	segments := parseMarkdownSegments(*msg, opts.filtering())
 	visible := segments[:0]
 	for _, seg := range segments {
 		if markdownBlockVisible(*msg, seg, opts.Hide) {
@@ -633,7 +637,7 @@ func markdownSessionAttrs(s *db.Session, root bool, opts exportMarkdownOptions) 
 	if s.EndedAt != nil && *s.EndedAt != "" {
 		attrs["ended_at"] = *s.EndedAt
 	}
-	if s.MessageCount > 0 && !opts.Visible && len(opts.Hide) == 0 {
+	if s.MessageCount > 0 && !opts.filtering() {
 		attrs["message_count"] = strconv.Itoa(s.MessageCount)
 	}
 	return attrs
@@ -665,12 +669,12 @@ func markdownAgentDisplay(agent string) string {
 	return agent
 }
 
-func parseMarkdownSegments(msg db.Message) []markdownSegment {
+func parseMarkdownSegments(msg db.Message, fold bool) []markdownSegment {
 	msg.Content = exportMessageContent(msg)
 	if exportHookLabel(msg) != "" {
 		return []markdownSegment{{Type: markdownSegmentText, Content: msg.Content}}
 	}
-	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, msg.Role == "user"), msg.ToolCalls)
+	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, fold && msg.Role == "user"), msg.ToolCalls)
 }
 
 func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {

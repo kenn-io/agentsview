@@ -28,3 +28,12 @@ func TestExportHiddenNestedFence(t *testing.T) {
 	assert.Contains(t, out, "after")
 	assert.NotContains(t, out, "private code")
 }
+
+func TestExportDefaultKeepsHarnessEnvelopeVerbatim(t *testing.T) {
+	session := &db.Session{ID: "session", Project: "demo", Agent: "grok"}
+	content := "<t3_code_instructions>\ninstructions\n\n\n</t3_code_instructions>\n\n<user_request>\nrequest\n</user_request>\n<runtime_info>\nruntime\n</runtime_info>\n<pull_request_linking>\nlinking\n</pull_request_linking>"
+	message := db.Message{Role: "user", Content: content}
+
+	out := generateExportMarkdown(session, []db.Message{message}, exportMarkdownOptions{})
+	assert.Contains(t, out, "<message role=\"user\" ordinal=\"0\">\n"+escapeXMLText(content)+"\n</message>")
+}

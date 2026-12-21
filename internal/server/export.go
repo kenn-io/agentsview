@@ -843,7 +843,7 @@ func isExportToolOnly(m db.Message) bool {
 	if m.Role != "assistant" || !m.HasToolUse {
 		return false
 	}
-	for _, segment := range parseMarkdownSegments(m) {
+	for _, segment := range parseMarkdownSegments(m, false) {
 		switch segment.Type {
 		case markdownSegmentThinking, markdownSegmentTool:
 			continue
