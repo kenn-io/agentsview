@@ -7022,6 +7022,15 @@ func escapeLike(s string) string {
 func (db *DB) FindPruneCandidates(ctx context.Context,
 	f PruneFilter,
 ) ([]Session, error) {
+	return db.findPruneSessions(ctx, f, true)
+}
+
+// FindPruneMatches includes matches protected by unselected descendants.
+func (db *DB) FindPruneMatches(ctx context.Context, f PruneFilter) ([]Session, error) {
+	return db.findPruneSessions(ctx, f, false)
+}
+
+func (db *DB) findPruneSessions(ctx context.Context, f PruneFilter, protect bool) ([]Session, error) {
 	if !f.HasFilters() {
 		return nil, errors.New("at least one filter is required")
 	}
@@ -7082,7 +7091,10 @@ func (db *DB) FindPruneCandidates(ctx context.Context,
 			  AND a.deleted_at IS NOT NULL
 			  AND a.trash_includes_codex_pages = 1
 		) `
-	where = "id IN (SELECT id FROM matched) AND id NOT IN (SELECT id FROM protected)"
+	where = "id IN (SELECT id FROM matched)"
+	if protect {
+		where += " AND id NOT IN (SELECT id FROM protected)"
+	}
 
 	query := prefix + "SELECT " + sessionPruneCols +
 		" FROM sessions WHERE " + where + `
@@ -7141,6 +7153,28 @@ func (db *DB) FindPruneCandidates(ctx context.Context,
 		sessions = append(sessions, s)
 	}
 	return sessions, rows.Err()
+}
+
+// PruneSharedPaths returns source paths still referenced by sessions outside ids.
+func (db *DB) PruneSharedPaths(ctx context.Context, ids []string) (map[string]bool, error) {
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.getReader().Query(ctx, `SELECT DISTINCT file_path FROM sessions WHERE file_path IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?)) AND file_path IN (SELECT file_path FROM sessions WHERE id IN (SELECT value FROM json_each(?)))`, string(encoded), string(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("finding shared source paths: %w", err)
+	}
+	defer rows.Close()
+	paths := make(map[string]bool)
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		paths[path] = true
+	}
+	return paths, rows.Err()
 }
 
 // SoftDeleteSession moves an active session to user trash. Source availability

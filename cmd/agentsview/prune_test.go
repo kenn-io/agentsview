@@ -446,6 +446,35 @@ func TestPrunerIDs(t *testing.T) {
 	}
 }
 
+func TestPrunerIDsRejectIncompleteSelection(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "parent", "test")
+	dbtest.SeedSession(t, d, "child", "test", func(s *db.Session) { s.ParentSessionID = new("parent") })
+	pruner, _ := newTestPruner(t, d, "")
+	err := pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"parent", "missing", ""}}, Yes: true})
+	require.ErrorContains(t, err, `"parent": select its unselected descendants too`)
+	require.ErrorContains(t, err, `"missing": not found`)
+	require.ErrorContains(t, err, `"": not found`)
+	parent, err := d.GetSession(t.Context(), "parent")
+	require.NoError(t, err)
+	require.NotNil(t, parent)
+}
+
+func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	path := filepath.Join(t.TempDir(), "shared.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
+	for _, id := range []string{"parent", "fork"} {
+		dbtest.SeedSession(t, d, id, "test", func(s *db.Session) { s.Agent = "claude"; s.FilePath = new(path) })
+	}
+	pruner, _ := newTestPruner(t, d, "")
+	require.NoError(t, pruner.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{IDs: []string{"fork"}}, Yes: true}))
+	assert.FileExists(t, path)
+	parent, err := d.GetSession(t.Context(), "parent")
+	require.NoError(t, err)
+	require.NotNil(t, parent)
+}
+
 func TestDeleteFilesRemovesFiles(t *testing.T) {
 	dir := t.TempDir()
 	subdir := filepath.Join(dir, "session1")
