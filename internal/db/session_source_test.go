@@ -177,7 +177,7 @@ func TestSessionSourceMaintenanceKeepsRevision(t *testing.T) {
 	ctx := t.Context()
 	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "source", Role: "user", Content: "hello", TokenUsage: []byte(`{"output_tokens":12}`)}}))
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,call_index) SELECT id,session_id,'Read','read',0 FROM messages WHERE session_id='source'; UPDATE messages SET usage_output_tokens=0 WHERE session_id='source'`)
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,call_index) SELECT id,session_id,'Read','read',0 FROM messages WHERE session_id='source'; UPDATE messages SET usage_output_tokens=0, dialogue_is_content=1 WHERE session_id='source'`)
 	require.NoError(t, err)
 	before, found, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
@@ -254,4 +254,22 @@ func TestSessionSourceTranscriptUpdatesRotateWitness(t *testing.T) {
 		require.NotEqual(t, before, after, statement)
 		before = after
 	}
+}
+
+func TestSessionSourceDialogueBecomesContent(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "source", Role: "user", Content: "hello"}}))
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE messages SET dialogue_text=NULL, dialogue_is_content=0 WHERE session_id='source'`)
+	require.NoError(t, err)
+	before, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET dialogue_is_content=1 WHERE session_id='source'`)
+	require.NoError(t, err)
+	after, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEqual(t, before, after)
 }
