@@ -124,7 +124,7 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 		}
 		s.IsAutomated = false
 		s.RelationshipType = db.PersistedParserRelationship(*s)
-		copyRawSignalFields(s, db.SessionSignalUpdate{})
+		clearRawContinuationFields(s)
 		s.QualitySignals = nil
 		p.Signals = db.SessionSignalUpdate{}
 		p.Findings = nil
@@ -136,6 +136,15 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 	}
 	b, err := key(long)
 	return a == b, err
+}
+
+// clearRawContinuationFields drops fields that describe how a file was decoded
+// or derived rather than what the conversation says, so a capture in a newer
+// file format (for example an Antigravity database after its protobuf) still
+// continues the older one.
+func clearRawContinuationFields(s *db.Session) {
+	copyRawSignalFields(s, db.SessionSignalUpdate{})
+	s.SourceVersion, s.TranscriptFidelity = "", ""
 }
 
 // rawAutomationNormalizationRank orders equal-length captures that differ only
