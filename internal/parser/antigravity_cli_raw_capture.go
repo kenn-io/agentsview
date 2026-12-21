@@ -30,8 +30,23 @@ func (p *antigravityCLIProvider) DiscoverRawCaptureSourcesEach(ctx context.Conte
 			return invalidRawCapturePlan("Antigravity source unavailable")
 		}
 		if filepath.Base(filepath.Dir(src.Path)) == "conversations" && strings.HasSuffix(src.Path, ".pb") {
-			if _, err := os.Stat(strings.TrimSuffix(src.Path, ".pb") + ".db"); err == nil {
-				return nil
+			dbPath := strings.TrimSuffix(src.Path, ".pb") + ".db"
+			if info, err := os.Stat(dbPath); err == nil {
+				if info.Mode().IsRegular() {
+					dbSource := source
+					dbSource.DisplayPath = dbPath
+					dbSrc := src
+					dbSrc.Path = dbPath
+					dbSource.Opaque = dbSrc
+					dbSource = p.antigravityRawSource(dbSource)
+					if plan, err := p.PlanRawCapture(ctx, dbSource); err == nil {
+						for _, entry := range plan.Entries {
+							if entry.LocalPath == dbPath {
+								return nil
+							}
+						}
+					}
+				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}

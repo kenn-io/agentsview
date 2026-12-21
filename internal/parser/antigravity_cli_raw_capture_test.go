@@ -69,6 +69,25 @@ func TestAntigravityCLIRawCaptureReportsDisappearingDirectory(t *testing.T) {
 	assert.ErrorIs(t, err, errStreamingDirectoryChanged)
 }
 
+func TestAntigravityCLIRawCaptureKeepsPBWhenDBIsDirectory(t *testing.T) {
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555551"
+	conversations := filepath.Join(root, "conversations")
+	require.NoError(t, os.MkdirAll(filepath.Join(conversations, id+".db"), 0700))
+	pb := filepath.Join(conversations, id+".pb")
+	require.NoError(t, os.WriteFile(pb, []byte("synthetic"), 0600))
+	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	var paths []string
+	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source SourceRef) error {
+		paths = append(paths, source.DisplayPath)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.True(t, complete)
+	assert.Contains(t, paths, pb)
+}
+
 func TestAntigravityCLIRawCaptureOmitsEscapingSource(t *testing.T) {
 	root := t.TempDir()
 	const id = "11111111-2222-3333-4444-555555555551"

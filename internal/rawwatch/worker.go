@@ -172,9 +172,6 @@ func (w *Worker) HandleBatch(
 					w.recordCaptureErrorLocked(ctx, providerType, err)
 					return err
 				}
-				if len(sources) == 0 {
-					needsAudit = true
-				}
 				for _, source := range sources {
 					key := rawWatchSourceDedupKey(source)
 					if _, exists := seen[key]; exists {
