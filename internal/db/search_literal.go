@@ -40,14 +40,14 @@ const (
 // itself holds a JSON object, array, or string is also walked through its values.
 // Each decode site also matches its original text, preserving plain JSON output.
 // Bodies larger than 4 MiB are matched only as stored. src is the candidate row's source number.
-func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok bool) {
+func LiteralSpan(src int, body, pattern string) (text string, start, end int, context RedactionContext, ok bool) {
 	if pattern == "" {
-		return "", 0, 0, false
+		return "", 0, 0, RedactionContext{}, false
 	}
 	if src >= literalSrcToolInput && src <= literalSrcToolEvent && len(body) <= literalMaxNestedString {
 		if literalHoldsJSON(body) {
-			if t, s, e, ok := literalWalk(body, pattern, 0, ""); ok {
-				return t, s, e, true
+			if t, s, e, c, ok := literalWalk(body, pattern, 0, ""); ok {
+				return t, s, e, c, true
 			}
 		}
 		if src == literalSrcToolInput && parser.CodeModeToolCallRE.MatchString(body) {
@@ -56,22 +56,22 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 				maps.Copy(values, call.Fields)
 				for _, name := range slices.Sorted(maps.Keys(values)) {
 					if len(values[name]) <= literalMaxNestedString && literalHoldsJSON(values[name]) {
-						if t, s, e, ok := literalWalk(values[name], pattern, 1, name); ok {
-							return t, s, e, true
+						if t, s, e, c, ok := literalWalk(values[name], pattern, 1, name); ok {
+							return t, s, e, c, true
 						}
 					}
 					if i := strings.Index(values[name], pattern); i >= 0 {
-						text, start, end := literalFieldText(name, values[name], i, i+len(pattern))
-						return text, start, end, true
+						text, start, end, context := literalFieldText(name, values[name], i, i+len(pattern))
+						return text, start, end, context, true
 					}
 				}
 			}
 		}
 	}
 	if i := strings.Index(body, pattern); i >= 0 {
-		return body, i, i + len(pattern), true
+		return body, i, i + len(pattern), RedactionContext{}, true
 	}
-	return "", 0, 0, false
+	return "", 0, 0, RedactionContext{}, false
 }
 
 // literalWalk reads every token of the JSON document text and returns the
@@ -79,13 +79,13 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 // walked in turn, up to literalMaxReparse levels, then matched whole on a miss.
 // Join enclosing field names into one assignment key so short nested keys
 // cannot separate a secret from the context used to redact it.
-func literalWalk(text, pattern string, level int, context string) (string, int, int, bool) {
+func literalWalk(text, pattern string, level int, context string) (string, int, int, RedactionContext, bool) {
 	dec := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...)
 	fields := []string{context}
 	for {
 		tok, err := dec.ReadToken()
 		if err != nil {
-			return "", 0, 0, false
+			return "", 0, 0, RedactionContext{}, false
 		}
 		switch tok.Kind() {
 		case '{', '[':
@@ -116,13 +116,13 @@ func literalWalk(text, pattern string, level int, context string) (string, int, 
 		}
 		value := tok.String()
 		if level < literalMaxReparse && (len(value) <= literalMaxNestedString && literalHoldsJSON(value)) {
-			if t, s, e, ok := literalWalk(value, pattern, level+1, field); ok {
-				return t, s, e, true
+			if t, s, e, c, ok := literalWalk(value, pattern, level+1, field); ok {
+				return t, s, e, c, true
 			}
 		}
 		if i := strings.Index(value, pattern); i >= 0 {
-			text, start, end := literalFieldText(field, value, i, i+len(pattern))
-			return text, start, end, true
+			text, start, end, context := literalFieldText(field, value, i, i+len(pattern))
+			return text, start, end, context, true
 		}
 	}
 }
@@ -140,40 +140,27 @@ func literalHoldsJSON(value string) bool {
 	return errors.Is(err, io.EOF)
 }
 
-// Keep assignments intact on their own line. The secret detector reads a key
-// of three or more characters that starts with a letter, so a shorter or
-// underscore-led identifier needs the enclosing field joined to it.
+// RedactionContext supplies text used only when scanning the displayed text.
+type RedactionContext struct {
+	Offset int
+	Text   string
+}
+
 var literalAssignment = regexp.MustCompile(`^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 
-func literalFieldText(key, value string, start, end int) (string, int, int) {
+func literalFieldText(key, value string, start, end int) (string, int, int, RedactionContext) {
 	if key == "" {
-		return value, start, end
+		return value, start, end, RedactionContext{}
 	}
 	if assignment := literalAssignment.FindStringSubmatchIndex(value); assignment != nil {
 		identStart, identEnd := assignment[4], assignment[5]
-		if identEnd-identStart >= 3 && value[identStart] != '_' {
-			prefix := key + "\n"
-			return prefix + value, start + len(prefix), end + len(prefix)
+		prefix := key + "\n"
+		context := RedactionContext{}
+		if identEnd-identStart < 3 || value[identStart] == '_' {
+			context = RedactionContext{Offset: len(prefix) + identStart, Text: key + "_"}
 		}
-		// Join the field to the identifier at the side the match does not
-		// cross, so the matched decoded text stays contiguous. An identifier
-		// that starts with a letter takes the field after it when the match
-		// ends inside it; otherwise the field goes before it.
-		if value[identStart] != '_' && end <= identEnd {
-			suffix := "_" + key
-			return value[:identEnd] + suffix + value[identEnd:], start, end
-		}
-		prefix := key + "_"
-		// Shift each boundary independently. A match spanning the insertion
-		// includes the added context; indentation-only matches stay in place.
-		if start >= identStart {
-			start += len(prefix)
-		}
-		if end > identStart {
-			end += len(prefix)
-		}
-		return value[:identStart] + prefix + value[identStart:], start, end
+		return prefix + value, start + len(prefix), end + len(prefix), context
 	}
 	prefix := key + ": "
-	return prefix + value, start + len(prefix), end + len(prefix)
+	return prefix + value, start + len(prefix), end + len(prefix), RedactionContext{}
 }

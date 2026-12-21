@@ -1154,23 +1154,23 @@ func (db *DB) searchContentMatched(ctx context.Context, f ContentSearchFilter, m
 // ContentMatcher finds the first match in a candidate body. src is the row's
 // source number, text is the string the match is in (body, or a decoded form
 // of it), and [start,end) is the match within text.
-type ContentMatcher func(src int, body string) (text string, start, end int, ok bool)
+type ContentMatcher func(src int, body string) (text string, start, end int, context RedactionContext, ok bool)
 
 // RegexMatcher matches a compiled pattern against the stored body.
 func RegexMatcher(re *regexp.Regexp) ContentMatcher {
-	return func(_ int, body string) (string, int, int, bool) {
+	return func(_ int, body string) (string, int, int, RedactionContext, bool) {
 		loc := re.FindStringIndex(body)
 		if loc == nil {
-			return "", 0, 0, false
+			return "", 0, 0, RedactionContext{}, false
 		}
-		return body, loc[0], loc[1], true
+		return body, loc[0], loc[1], RedactionContext{}, true
 	}
 }
 
 // LiteralMatcher matches pattern exactly, decoding JSON tool text with
 // LiteralSpan.
 func LiteralMatcher(pattern string) ContentMatcher {
-	return func(src int, body string) (string, int, int, bool) {
+	return func(src int, body string) (string, int, int, RedactionContext, bool) {
 		return LiteralSpan(src, body, pattern)
 	}
 }
@@ -1230,7 +1230,7 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			&m.Timestamp, &body, &src, &rowID, &legacyThinking); err != nil {
 			return fmt.Errorf("scan candidate: %w", err)
 		}
-		text, start, end, ok := p.match(src, body)
+		text, start, end, context, ok := p.match(src, body)
 		if !ok {
 			continue
 		}
@@ -1243,7 +1243,7 @@ func (p *regexPage) read(rows *sql.Rows) error {
 			p.seen++
 			continue
 		}
-		m.Snippet = f.BuildSnippet(text, start, end)
+		m.Snippet = f.BuildSnippetWithContext(text, start, end, context)
 		p.out = append(p.out, m)
 		if len(p.out) > f.Limit {
 			break
@@ -1471,6 +1471,15 @@ func SnippetBounds(text string, start, end, radius int) (int, int) {
 func (f ContentSearchFilter) BuildSnippet(body string, start, end int) string {
 	lo, hi := SnippetBounds(body, start, end, ContentSnippetRadius)
 	return f.redactedWindow(body, lo, hi)
+}
+
+// BuildSnippetWithContext scans with extra context that is not displayed.
+func (f ContentSearchFilter) BuildSnippetWithContext(body string, start, end int, context RedactionContext) string {
+	if f.RevealSecrets || context.Text == "" {
+		return f.BuildSnippet(body, start, end)
+	}
+	lo, hi := SnippetBounds(body, start, end, ContentSnippetRadius)
+	return secrets.RedactWindowWithInsertion(body, lo, hi, context.Offset, context.Text)
 }
 
 // redactedWindow returns body[lo:hi] with secrets masked unless the filter
