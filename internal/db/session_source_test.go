@@ -305,3 +305,115 @@ func TestSessionSourceRevisionsMatchPerSession(t *testing.T) {
 	require.ErrorIs(t, err, ErrSessionRevisionUnavailable)
 	require.Empty(t, got)
 }
+
+// A bulk replacement must use one witness rotation, while raw SQL writers
+// still invalidate the published token without advancing transcript_revision.
+func TestSessionSourceBulkWitnessAndLegacyDeletes(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	_, err := d.getWriter().ExecContext(ctx, `CREATE TABLE witness_rotations(value TEXT); CREATE TRIGGER count_witness_rotations AFTER UPDATE OF witness ON session_source_witnesses BEGIN INSERT INTO witness_rotations VALUES(NEW.witness); END`)
+	require.NoError(t, err)
+	msgs := make([]Message, 20)
+	for i := range msgs {
+		msgs[i] = Message{SessionID: "source", Ordinal: i, Role: "user", Content: "hello"}
+	}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "source", msgs))
+	var rotations int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM witness_rotations`).Scan(&rotations))
+	require.Equal(t, 1, rotations)
+	for _, stmt := range []string{`DELETE FROM messages WHERE session_id='source' AND ordinal=19`, `DELETE FROM messages WHERE session_id='source'`} {
+		before, found, err := d.SessionSourceRevision(ctx, "source")
+		require.NoError(t, err)
+		require.True(t, found)
+		_, err = d.getWriter().ExecContext(ctx, stmt)
+		require.NoError(t, err)
+		after, found, err := d.SessionSourceRevision(ctx, "source")
+		require.NoError(t, err)
+		require.True(t, found)
+		require.NotEqual(t, before, after)
+	}
+}
+
+func TestSessionSourceDeferredWitnessFailsClosed(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	before, _, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	tx, err := d.getWriter().Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	require.NoError(t, deferSourceWitnessTx(tx, "source"))
+	require.NoError(t, tx.Rollback())
+	after, _, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	// Even an incorrectly committed unfinished batch must never report a match.
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO session_source_witness_batches VALUES('source')`)
+	require.NoError(t, err)
+	_, _, err = d.SessionSourceRevision(ctx, "source")
+	require.ErrorIs(t, err, ErrSessionRevisionUnavailable)
+	revisions, err := d.SessionSourceRevisions(ctx, []string{"source"})
+	require.NoError(t, err)
+	require.Empty(t, revisions)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET transcript_revision=transcript_revision+1 WHERE id='source'`)
+	require.NoError(t, err)
+	after, found, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotEqual(t, before, after)
+}
+
+func TestSessionSourceLegacyToolResults(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
+	before, _, err := d.SessionSourceRevision(ctx, "source")
+	require.NoError(t, err)
+	for _, stmt := range []string{
+		`INSERT INTO tool_result_events(session_id, tool_call_message_ordinal, source, status, content, content_length) VALUES('source',0,'tool','completed','result',6)`,
+		`UPDATE tool_result_events SET content='edited' WHERE session_id='source'`,
+		`DELETE FROM tool_result_events WHERE session_id='source'`,
+	} {
+		_, err := d.getWriter().ExecContext(ctx, stmt)
+		require.NoError(t, err)
+		after, found, err := d.SessionSourceRevision(ctx, "source")
+		require.NoError(t, err)
+		require.True(t, found)
+		require.NotEqual(t, before, after, stmt)
+		before = after
+	}
+}
+
+func BenchmarkSessionSourceWitnessWrites(b *testing.B) {
+	for _, mode := range []string{"per-row", "revision-bump"} {
+		b.Run(mode, func(b *testing.B) {
+			d := testDB(b)
+			ctx := b.Context()
+			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO sessions(id,project,agent) VALUES('source','demo','claude')`)
+			require.NoError(b, err)
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				tx, err := d.getWriter().Begin(ctx)
+				require.NoError(b, err)
+				if mode == "revision-bump" {
+					require.NoError(b, deferSourceWitnessTx(tx, "source"))
+				}
+				for _, stmt := range []string{
+					`DELETE FROM tool_result_events WHERE session_id='source'`,
+					`DELETE FROM tool_calls WHERE session_id='source'`,
+					`DELETE FROM messages WHERE session_id='source'`,
+					`WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<99) INSERT INTO messages(session_id,ordinal,role,content) SELECT 'source',i,'assistant','synthetic message' FROM n`,
+					`INSERT INTO tool_calls(session_id,message_id,tool_name,category,input_json,call_index) SELECT session_id,id,'Read','read','{}',0 FROM messages WHERE ordinal%2=0`,
+					`INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,source,status,content,content_length) SELECT session_id,ordinal,'tool_execution','completed','synthetic result',16 FROM messages WHERE ordinal%2=0`,
+				} {
+					_, err := tx.ExecContext(ctx, stmt)
+					require.NoError(b, err)
+				}
+				require.NoError(b, bumpTranscriptRevisionTx(tx, "source"))
+				require.NoError(b, tx.Commit())
+			}
+		})
+	}
+}
