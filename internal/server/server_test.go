@@ -6749,3 +6749,14 @@ func TestSearchLongTokenSnippet(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkdownSessionExport_HiddenBlocks(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "s1", "my-app", 3)
+	te.seedMessages(t, "s1", 3)
+	w := te.get(t, "/api/v1/sessions/s1/md?hide=user&hide=assistant")
+	assertStatus(t, w, http.StatusOK)
+	assert.NotContains(t, w.Body.String(), "<message")
+	w = te.get(t, "/api/v1/sessions/s1/md?hide=bogus")
+	assertStatus(t, w, http.StatusBadRequest)
+}

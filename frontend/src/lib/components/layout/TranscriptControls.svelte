@@ -1,16 +1,44 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { m } from "../../i18n/index.js";
   import {
     ArrowDownToLineIcon,
     ArrowDownWideNarrowIcon,
     ArrowUpNarrowWideIcon,
+    CheckIcon,
+    CopyIcon,
   } from "../../icons.js";
+  import { fetchMarkdownExport } from "../../api/client.js";
+  import { sessions } from "../../stores/sessions.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
+  import { copyToClipboard } from "../../utils/clipboard.js";
   import TranscriptViewMenu from "./TranscriptViewMenu.svelte";
 
   // Controls that act on the open transcript: what it shows, whether it
   // follows new messages, and its order. SessionBreadcrumb places them in
   // the session header.
+
+  let copied = $state(false);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onDestroy(() => clearTimeout(copyTimer));
+
+  async function copyAsMarkdown() {
+    const id = sessions.activeSessionId;
+    if (!id) return;
+    try {
+      const text = await fetchMarkdownExport(id, ui.hiddenBlocks);
+      if (!(await copyToClipboard(text))) return;
+    } catch (e) {
+      console.error("Copy as Markdown failed:", e);
+      return;
+    }
+    copied = true;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      copied = false;
+    }, 1500);
+  }
 </script>
 
 <span class="transcript-controls">
@@ -39,6 +67,20 @@
       <ArrowUpNarrowWideIcon size="14" aria-hidden="true" />
     {/if}
   </button>
+  {#if sessions.activeSessionId}
+    <button
+      class="control-btn"
+      onclick={copyAsMarkdown}
+      title={m.header_actions_copy_as_markdown()}
+      aria-label={m.header_actions_copy_as_markdown()}
+    >
+      {#if copied}
+        <CheckIcon size="14" aria-hidden="true" />
+      {:else}
+        <CopyIcon size="14" aria-hidden="true" />
+      {/if}
+    </button>
+  {/if}
 </span>
 
 <style>

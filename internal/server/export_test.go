@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // testSession returns a *db.Session with sensible defaults.
@@ -1517,4 +1518,119 @@ func TestGithubHTTPClientUsesIsolatedTransport(t *testing.T) {
 	require.NotNil(t, client.Transport)
 	assert.NotSame(t, http.DefaultTransport, client.Transport,
 		"github API clients must not share the package default transport")
+}
+
+func TestGenerateExportMarkdown_HiddenBlocks(t *testing.T) {
+	session := &db.Session{ID: "filtered", Project: "demo"}
+	messages := []db.Message{
+		{Role: "user", Content: "user prose", Ordinal: 0},
+		{Role: "assistant", Content: "assistant prose\n\n[Thinking]\nprivate reasoning\n[/Thinking]\n\n```ts\ncode sample\n```\n\n[Bash]\ncommand", HasToolUse: true, Ordinal: 1, ToolCalls: []db.ToolCall{{ToolName: "Bash", ResultContent: "result"}}},
+		{Role: "user", IsSystem: true, Content: "system row", Ordinal: 2},
+		{Role: "user", IsSystem: true, SourceType: "attachment", SourceSubtype: "hook_success", Content: "hook row", Ordinal: 3},
+		{Role: "user", IsSystem: true, IsCompactBoundary: true, Content: "compact row", Ordinal: 4},
+		{Role: "assistant", Content: "[Thinking]\nonly thought\n[/Thinking]", Ordinal: 5},
+		{Role: "assistant", Ordinal: 6},
+	}
+	cases := []struct {
+		name       string
+		hide       []string
+		keep, drop []string
+	}{
+		{"handoff", []string{"tool", "thinking"}, []string{"user prose", "assistant prose", "code sample"}, []string{"<thinking>", "<tool_call", "<tool_result", "ordinal=\"5\""}},
+		{"assistant", []string{"assistant"}, []string{"<tool_call", "<thinking>", "code sample"}, []string{"assistant prose", "ordinal=\"6\""}},
+		{"system", []string{"system"}, []string{"hook row", "compact row"}, []string{"system row"}},
+		{"hook", []string{"hook"}, []string{"system row", "compact row"}, []string{"hook row"}},
+		{"user", []string{"user"}, []string{"assistant prose", "system row", "hook row"}, []string{"user prose", "compact row"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hide := map[string]bool{}
+			for _, typ := range tc.hide {
+				hide[typ] = true
+			}
+			out := generateExportMarkdown(session, messages, exportMarkdownOptions{Hide: hide})
+			for _, keep := range tc.keep {
+				assert.Contains(t, out, keep)
+			}
+			for _, drop := range tc.drop {
+				assert.NotContains(t, out, drop)
+			}
+		})
+	}
+	assert.Equal(t, generateExportMarkdown(session, messages, exportMarkdownOptions{}), generateExportMarkdown(session, messages, exportMarkdownOptions{Hide: map[string]bool{}}))
+}
+
+func TestGenerateExportMarkdown_FilteredFencesAndEnvelopes(t *testing.T) {
+	session := &db.Session{ID: "filtered", Project: "demo"}
+	envelope := "<t3_code_instructions>\n[Thinking]\nharness ]]> body\n</t3_code_instructions>\n<user_request>\nrequest text\n```ts\nconst x = 1;\n```\n[/Thinking]\n</user_request>"
+	for _, image := range []bool{false, true} {
+		content := envelope
+		if image {
+			content = parser.PrependUserImageLines(content, parser.ImageUnavailable)
+		}
+		msg := []db.Message{{Role: "user", Content: content}}
+		out := generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"system": true}})
+		assert.NotContains(t, out, "harness")
+		assert.Contains(t, out, "request text")
+		if image {
+			assert.Contains(t, out, parser.ImageUnavailable)
+		}
+		out = generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"user": true}})
+		assert.NotContains(t, out, "request text")
+		assert.NotContains(t, out, "harness")
+		assert.Contains(t, out, "<code_block")
+		out = generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"thinking": true}})
+		assert.Contains(t, out, renderXMLBodyTag("t3_code_instructions", nil, "[Thinking]\nharness ]]> body"))
+		assert.Contains(t, out, "request text")
+		assert.Contains(t, out, "<code_block")
+		out = generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
+		assert.NotContains(t, out, "const x")
+		assert.Contains(t, out, "request text")
+	}
+	for _, fence := range []string{"```c++\nint x;\n```", "````ts\n[Thinking]\nliteral\n[/Thinking]\n````"} {
+		msg := []db.Message{{Role: "assistant", Content: fence}}
+		out := generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"code": true}})
+		assert.NotContains(t, out, "<message")
+		out = generateExportMarkdown(session, msg, exportMarkdownOptions{Hide: map[string]bool{"thinking": true}})
+		assert.Contains(t, out, "<code_block")
+		assert.NotContains(t, out, "<thinking>")
+	}
+	msg := db.Message{Role: "assistant", Content: "```c++\nint x;\n```"}
+	assert.Contains(t, generateExportMarkdown(session, []db.Message{msg}, exportMarkdownOptions{}), "```c++")
+	assert.Equal(t, parseMarkdownSegments(msg), parseMarkdownSegmentsForExport(msg, false))
+}
+
+func TestGenerateExportMarkdown_FilteredChildren(t *testing.T) {
+	child := &exportSessionTree{Session: &db.Session{ID: "child", Project: "demo"}, Messages: []db.Message{{Role: "assistant", Content: "child prose\n\n[Thinking]\nchild reasoning\n[/Thinking]"}}}
+	tree := &exportSessionTree{Session: &db.Session{ID: "parent", Project: "demo"}, Messages: []db.Message{{Role: "assistant", Content: "[Task]\ndelegate", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Task", SubagentSessionID: "child"}}}}, AnchoredChildren: map[string]*exportSessionTree{"child": child}}
+	out := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: "all", Hide: map[string]bool{"tool": true}})
+	assert.NotContains(t, out, "child prose")
+	assert.NotContains(t, out, "<subagent_anchor")
+	out = generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: "all", Hide: map[string]bool{"thinking": true}})
+	assert.Contains(t, out, "child prose")
+	assert.NotContains(t, out, "child reasoning")
+	tree.AppendedChildren = []*exportSessionTree{child}
+	tree.AnchoredChildren = nil
+	out = generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: "all", Hide: map[string]bool{"thinking": true}})
+	assert.Contains(t, out, "child prose")
+	assert.NotContains(t, out, "child reasoning")
+}
+
+func TestMarkdownEnvelopeMatches_Layouts(t *testing.T) {
+	head := "<t3_code_instructions>\ninstructions\n</t3_code_instructions>\n"
+	request := "<user_request>\nrequest\n</user_request>"
+	tail := "\n<runtime_info>runtime</runtime_info>\n<pull_request_linking>links</pull_request_linking>"
+	for _, tc := range []struct {
+		name, content string
+		count         int
+	}{
+		{"head", head + request, 1},
+		{"tail", head + request + tail, 3},
+		{"muse", strings.TrimSpace(tail) + "\nrequest", 2},
+		{"pasted", "prefix\n" + head + request, 0},
+		{"trailing prose", head + request + "\nmore", 0},
+		{"nested opener", "<t3_code_instructions><t3_code_instructions>body</t3_code_instructions>\n" + request, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Len(t, markdownEnvelopeMatches(tc.content), tc.count) })
+	}
 }

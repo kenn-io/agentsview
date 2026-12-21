@@ -360,6 +360,7 @@ export * from "./getApiV1SessionsByIdExportParams.ts";
 export * from "./getApiV1SessionsByIdExportPathParameters.ts";
 export * from "./getApiV1SessionsByIdFileReferencesPathParameters.ts";
 export * from "./getApiV1SessionsByIdMdDepth.ts";
+export * from "./getApiV1SessionsByIdMdHideItem.ts";
 export * from "./getApiV1SessionsByIdMdParams.ts";
 export * from "./getApiV1SessionsByIdMdPathParameters.ts";
 export * from "./getApiV1SessionsByIdMessagesDirection.ts";

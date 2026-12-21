@@ -264,6 +264,41 @@ describe("AppHeader export actions", () => {
     );
   });
 
+  it("offers no visible-blocks link while every block type shows", async () => {
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+
+    await openMoreActions();
+    expect(menuItem("Copy markdown export link")).toBeTruthy();
+    expect(menuItem("Copy markdown link (visible blocks)")).toBeFalsy();
+  });
+
+  it("copies a visible-blocks link while a block type is hidden", async () => {
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+
+    ui.setBlockVisible("tool", false);
+    ui.setBlockVisible("thinking", false);
+    onTestFinished(() => ui.showAllBlocks());
+    await tick();
+    mocks.getMarkdownExportUrl.mockReturnValue(
+      "/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
+    );
+
+    await openMoreActions();
+    expect(menuItem("Copy markdown export link")).toBeTruthy();
+    menuItem("Copy markdown link (visible blocks)")!.click();
+    await tick();
+
+    expect(mocks.getMarkdownExportUrl).toHaveBeenCalledWith("sess-123", undefined, [
+      "thinking",
+      "tool",
+    ]);
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+      "http://localhost:3000/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
+    );
+  });
+
   it("keeps the page's link when the host app reports no local origin, as for an SSH-forwarded server", async () => {
     vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
     onTestFinished(() => {

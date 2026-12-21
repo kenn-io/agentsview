@@ -1376,10 +1376,13 @@ type uploadSessionResponse struct {
 	Sessions  int    `json:"sessions"`
 }
 
+type markdownBlock string
+
 type markdownInput struct {
-	ID     string        `path:"id" required:"true" doc:"Session ID"`
-	Depth  markdownDepth `query:"depth" enum:"1,all" doc:"Child session depth"`
-	Reveal bool          `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
+	Hide   []markdownBlock `query:"hide,explode" enum:"user,assistant,thinking,tool,code,system,hook" doc:"Block types to leave out, matching the transcript View menu"`
+	ID     string          `path:"id" required:"true" doc:"Session ID"`
+	Depth  markdownDepth   `query:"depth" enum:"1,all" doc:"Child session depth"`
+	Reveal bool            `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
 }
 
 type exportSessionInput struct {
@@ -1466,7 +1469,11 @@ func (s *Server) humaMarkdownSession(
 	if tree == nil || tree.Session == nil {
 		return nil, apiError(http.StatusNotFound, "session not found")
 	}
-	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth})
+	hide := map[string]bool{}
+	for _, block := range in.Hide {
+		hide[string(block)] = true
+	}
+	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth, Hide: hide})
 	filename := sanitizeFilename(tree.Session.Project + "-" + formatDateShort(tree.Session.StartedAt) + ".md")
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",

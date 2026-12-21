@@ -26,6 +26,15 @@ describe("markdown export URLs", () => {
     expect(getMarkdownExportUrl("sess-123", 1)).toBe("/api/v1/sessions/sess-123/md?depth=1");
   });
 
+  it("adds hidden block types to the markdown export URL in a stable order", () => {
+    expect(getMarkdownExportUrl("sess-123", undefined, ["thinking", "tool"])).toBe(
+      "/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
+    );
+    expect(getMarkdownExportUrl("sess-123", "all", [])).toBe(
+      "/api/v1/sessions/sess-123/md?depth=all",
+    );
+  });
+
   it("keeps the configured remote origin in markdown export URLs", () => {
     storage.getItem.mockImplementation((key: string) =>
       key === "agentsview-server-url" ? "https://remote.example.test/agentsview" : "",
@@ -33,6 +42,9 @@ describe("markdown export URLs", () => {
 
     expect(getMarkdownExportUrl("sess-123", "all")).toBe(
       "https://remote.example.test/agentsview/api/v1/sessions/sess-123/md?depth=all",
+    );
+    expect(getMarkdownExportUrl("sess-123", undefined, ["thinking", "tool"])).toBe(
+      "https://remote.example.test/agentsview/api/v1/sessions/sess-123/md?hide=thinking&hide=tool",
     );
   });
 

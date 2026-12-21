@@ -501,6 +501,11 @@ class UIStore {
     return ALL_BLOCK_TYPES.length - this.visibleBlocks.size;
   }
 
+  /** Hidden block types in View menu order. */
+  get hiddenBlocks(): BlockType[] {
+    return ALL_BLOCK_TYPES.filter((type) => !this.visibleBlocks.has(type));
+  }
+
   get hasBlockFilters(): boolean {
     return this.visibleBlocks.size < ALL_BLOCK_TYPES.length;
   }

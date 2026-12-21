@@ -17,6 +17,7 @@ import (
 
 type exportMarkdownOptions struct {
 	Depth string
+	Hide  map[string]bool
 }
 
 type exportSessionTree struct {
@@ -29,6 +30,7 @@ type exportSessionTree struct {
 type markdownSegmentType string
 
 const (
+	markdownSegmentFold     markdownSegmentType = "fold"
 	markdownSegmentText     markdownSegmentType = "text"
 	markdownSegmentThinking markdownSegmentType = "thinking"
 	markdownSegmentTool     markdownSegmentType = "tool"
@@ -276,6 +278,18 @@ func renderMarkdownMessage(
 	opts exportMarkdownOptions,
 	renderedAnchors map[string]bool,
 ) {
+	segments := parseMarkdownSegmentsForExport(*msg, len(opts.Hide) > 0)
+	visible := segments[:0]
+	for _, seg := range segments {
+		if markdownBlockVisible(*msg, seg, opts.Hide) {
+			visible = append(visible, seg)
+		}
+	}
+	if len(segments) > 0 && len(visible) == 0 || len(segments) == 0 && !markdownBlockVisible(*msg, markdownSegment{Type: markdownSegmentText}, opts.Hide) {
+		return
+	}
+	segments = visible
+
 	attrs := map[string]string{
 		"role":    msg.Role,
 		"ordinal": strconv.Itoa(msg.Ordinal),
@@ -297,7 +311,6 @@ func renderMarkdownMessage(
 	}
 	b.WriteString(openTag("message", attrs))
 
-	segments := parseMarkdownSegments(*msg)
 	if len(segments) == 0 {
 		b.WriteString(closeTag("message"))
 		b.WriteString("\n")
@@ -308,6 +321,9 @@ func renderMarkdownMessage(
 		switch seg.Type {
 		case markdownSegmentText:
 			b.WriteString(escapeXMLText(seg.Content))
+			b.WriteString("\n")
+		case markdownSegmentFold:
+			b.WriteString(renderXMLBodyTag(seg.Label, nil, seg.Content))
 			b.WriteString("\n")
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
@@ -662,8 +678,18 @@ func parseMarkdownSegments(msg db.Message) []markdownSegment {
 }
 
 func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {
+	return extractMarkdownMatchesMode(text, parseTools, false)
+}
+
+func extractMarkdownMatchesMode(text string, parseTools, transcript bool) []markdownMatch {
 	spans := scanInlineCodeSpans(text)
 	codeBlockSpans := scanCodeBlockSpans(text)
+	if transcript {
+		codeBlockSpans = nil
+		for _, m := range markdownFenceMatches(text) {
+			codeBlockSpans = append(codeBlockSpans, [2]int{m.Start, m.End})
+		}
+	}
 	matches := []markdownMatch{}
 
 	for _, m := range mdThinkingMarkedRe.FindAllStringSubmatchIndex(text, -1) {
@@ -684,18 +710,27 @@ func extractMarkdownMatches(text string, parseTools bool) []markdownMatch {
 	if parseTools {
 		matches = append(matches, extractLegacyToolMatches(text, spans, codeBlockSpans, matches)...)
 	}
-	for _, m := range mdCodeBlockRe.FindAllStringSubmatchIndex(text, -1) {
-		start, end := m[0], m[1]
-		if overlapsMarkdownMatch(start, end, matches) {
-			continue
+	if transcript {
+		for _, m := range markdownFenceMatches(text) {
+			if !overlapsMarkdownMatch(m.Start, m.End, matches) {
+				matches = append(matches, m)
+			}
 		}
-		label := ""
-		if m[2] >= 0 {
-			label = text[m[2]:m[3]]
+	} else {
+		for _, m := range mdCodeBlockRe.FindAllStringSubmatchIndex(text, -1) {
+			start, end := m[0], m[1]
+			if overlapsMarkdownMatch(start, end, matches) {
+				continue
+			}
+			label := ""
+			if m[2] >= 0 {
+				label = text[m[2]:m[3]]
+			}
+			content := strings.TrimSuffix(text[m[4]:m[5]], "\n")
+			matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentCode, Label: label, Content: content}})
 		}
-		content := strings.TrimSuffix(text[m[4]:m[5]], "\n")
-		matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentCode, Label: label, Content: content}})
 	}
+
 	return resolveMarkdownMatches(matches)
 }
 
