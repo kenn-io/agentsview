@@ -106,7 +106,7 @@ func LiteralSpan(src int, body, pattern string) (text string, start, end int, ok
 // first one holding pattern. A string that holds JSON is
 // walked in turn, up to literalMaxReparse levels, then matched whole on a miss.
 func literalWalk(text, pattern, key string, level int) (string, int, int, bool, bool) {
-	dec, inherited := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...), key
+	dec, inherited, path := jsontext.NewDecoder(strings.NewReader(text), secrets.JSONScanOptions()...), key, []string(nil)
 	for {
 		tok, err := dec.ReadToken()
 		if err != nil {
@@ -117,7 +117,7 @@ func literalWalk(text, pattern, key string, level int) (string, int, int, bool, 
 		}
 		kind, count := dec.StackIndex(dec.StackDepth())
 		if kind == '{' && count%2 == 1 {
-			key = strings.TrimPrefix(inherited+"_"+tok.String(), "_")
+			key, path = literalKey(inherited, path, dec.StackDepth(), tok.String())
 			continue
 		}
 
@@ -135,6 +135,22 @@ func literalWalk(text, pattern, key string, level int) (string, int, int, bool, 
 			return prefix + value, len(prefix) + i, len(prefix) + i + len(pattern), true, false
 		}
 	}
+}
+
+// literalKey names a field by every enclosing object name, so a secret in a
+// nested object keeps the context of its parent field.
+func literalKey(inherited string, path []string, depth int, name string) (string, []string) {
+	for len(path) < depth {
+		path = append(path, "")
+	}
+	path = append(path[:depth-1], name)
+	parts := []string{inherited}
+	for _, p := range path {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.TrimPrefix(strings.Join(parts, "_"), "_"), path
 }
 
 func literalHoldsContainer(value string) bool {
