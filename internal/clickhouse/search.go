@@ -433,7 +433,7 @@ func (s *Store) SearchContent(ctx context.Context, f db.ContentSearchFilter) (db
 	case "regex":
 		matches, err = s.collectContentRegexMatches(ctx, f)
 	case "literal":
-		// Tool text gets no raw prefilter, since JSON can escape any character.
+		// Candidate filtering preserves bodies with escapes before decoding.
 		matches, err = s.collectContentMatches(ctx, f, nil, db.LiteralMatcher(f.Pattern))
 	default:
 		matches, err = s.collectContentSubstringMatches(ctx, f)
@@ -757,6 +757,15 @@ func (s *Store) collectContentSource(
 	// Call prefixFilter in SQL text order: its arguments follow the
 	// placeholders already in args.
 	prefixFilter := func(col string) string { return literalFilter(&args, col, literals) }
+	toolFilter := func(col string, codeMode bool) string {
+		if f.Mode != "literal" {
+			return prefixFilter(col)
+		}
+		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+		clause := b.ToolLiteralPredicate(col, f.Pattern, codeMode)
+		args = append(args, b.Args()...)
+		return " AND " + clause
+	}
 	plainFilter := func(col string) string {
 		return literalFilter(&args, col, boundRegexRequiredText(f.PlainTextLiterals(literals)))
 	}
@@ -802,7 +811,7 @@ func (s *Store) collectContentSource(
 			FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 			` + toolCallMessageJoin + `
 			WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) +
-			prefixFilter("tc.input_json")
+			toolFilter("tc.input_json", true)
 		callSQL, callArgs := chToolCallFilter(f)
 		query += callSQL + `
 			ORDER BY tc.session_id, m.ordinal, tc.message_id, tc.call_index`
@@ -813,7 +822,7 @@ func (s *Store) collectContentSource(
 		var parts []string
 		if !f.FailedOnly {
 			args = append(args, scopeArgs...)
-			resultFilter := prefixFilter("tc.result_content")
+			resultFilter := toolFilter("tc.result_content", false)
 			callSQL, callArgs := chToolCallFilter(f)
 			args = append(args, callArgs...)
 			parts = append(parts, `
@@ -830,7 +839,7 @@ func (s *Store) collectContentSource(
 					AND `+toolCallWithoutEvents+resultFilter+callSQL)
 		}
 		args = append(args, scopeArgs...)
-		eventFilter := prefixFilter("tre.content")
+		eventFilter := toolFilter("tre.content", false)
 		eventSQL, eventArgs := chToolEventFilter(f)
 		args = append(args, eventArgs...)
 		parts = append(parts, `

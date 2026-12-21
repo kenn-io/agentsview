@@ -110,3 +110,11 @@ func TestPGToolInputScopedSessionVisibility(t *testing.T) {
 		assert.True(t, pgToolInputScoped(filter), "%+v", filter)
 	}
 }
+
+func TestLiteralToolCandidatePrefilter(t *testing.T) {
+	for _, branch := range []func(db.ContentSearchFilter, []db.RegexText, *paramBuilder) string{pgToolInputCandidateBranch, pgToolResultContentCandidateBranch, pgToolResultEventsCandidateBranch} {
+		pb := &paramBuilder{}
+		branch(db.ContentSearchFilter{Mode: "literal", Pattern: "needle"}, nil, pb)
+		assert.Contains(t, pb.args, "needle", "literal tool candidates must filter unrelated bodies before decoding")
+	}
+}

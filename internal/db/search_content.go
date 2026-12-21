@@ -442,7 +442,7 @@ func (db *DB) SearchContent(
 	case "regex":
 		return db.searchContentRegex(ctx, f)
 	case "literal":
-		// Tool text gets no raw prefilter, since JSON can escape any character.
+		// Candidate filtering preserves bodies with escapes before decoding.
 		return db.searchContentMatched(ctx, f, LiteralMatcher(f.Pattern), nil)
 	case "fts":
 		return db.searchContentFTS(ctx, f)
@@ -1478,17 +1478,16 @@ func appendPrefilter(args *[]any, col string, literals []RegexText) string {
 // appendToolPrefilter returns the SQL a tool body must satisfy to be worth
 // decoding. In literal mode a decoded match needs the pattern as stored, a
 // backslash for a JSON or string escape (such as \u006e), or, for tool input,
-// "tools." for Codex code-mode syntax. Other modes use the regex prefilter.
+// "tools." for Codex code-mode syntax. Patterns containing U+FFFD scan
+// every body because invalid UTF-8 can decode to it. Other modes use the regex prefilter.
 func appendToolPrefilter(args *[]any, f ContentSearchFilter, col string, regexPrefilter func(string) string, codeMode bool) string {
 	if f.Mode != "literal" || f.Pattern == "" {
 		return regexPrefilter(col)
 	}
-	*args = append(*args, f.Pattern)
-	clause := "instr(" + col + ", ?) > 0 OR instr(" + col + ", char(92)) > 0"
-	if codeMode {
-		clause += " OR instr(" + col + ", 'tools.') > 0"
-	}
-	return "(" + clause + ")"
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	clause := b.ToolLiteralPredicate(col, f.Pattern, codeMode)
+	*args = append(*args, b.Args()...)
+	return clause
 }
 
 // PlainTextLiterals returns the text a candidate row must hold for sources

@@ -1576,3 +1576,20 @@ func IsCanonicalChildRelationship(rel string) bool {
 func IsSidebarChildRelationship(rel string) bool {
 	return slices.Contains(SQLiteQueryDialect().sidebarChildRelationships, rel)
 }
+
+// ToolLiteralPredicate keeps raw matches and bodies whose decoding can introduce
+// a match. Replacement characters can come from malformed UTF-8 without escapes.
+func (b *QueryBuilder) ToolLiteralPredicate(col, pattern string, codeMode bool) string {
+	if pattern == "" || strings.ContainsRune(pattern, utf8.RuneError) {
+		return col + " IS NOT NULL"
+	}
+	position := b.dialect.Position
+	if b.dialect.name == "sqlite" {
+		position = func(haystack, needle string) string { return "instr(" + haystack + ", " + needle + ")" }
+	}
+	parts := []string{position(col, b.Add(pattern)) + " > 0", position(col, b.Add(`\`)) + " > 0"}
+	if codeMode {
+		parts = append(parts, position(col, b.Add("tools."))+" > 0")
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
+}

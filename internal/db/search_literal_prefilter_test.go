@@ -71,3 +71,23 @@ func TestLiteralToolSourcesPrefilter(t *testing.T) {
 		})
 	}
 }
+
+func TestLiteralToolInvalidUTF8(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "invalid-tool", "synthetic", func(s *Session) { s.UserMessageCount = 1; s.Agent = "claude" })
+	body := "{\"output\":\"bad" + string([]byte{0xff}) + "text\"}"
+	_, _, _, matched := LiteralSpan(1, body, "bad�text")
+	require.True(t, matched)
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "invalid-tool", []Message{{SessionID: "invalid-tool", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{{ToolName: "exec", InputJSON: body, ResultContent: body, ResultContentLength: len(body), ToolUseID: "invalid-event", ResultEvents: []ToolResultEvent{{ToolUseID: "invalid-event", Source: "tool", Status: "completed", Content: body, ContentLength: len(body)}}}}}}))
+	// Inject malformed stored text directly because ingestion sanitizes it.
+	_, err := d.getWriter().Exec(t.Context(), "UPDATE tool_calls SET input_json = ?, result_content = ? WHERE session_id = 'invalid-tool'", body, body)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), "UPDATE tool_result_events SET content = ? WHERE session_id = 'invalid-tool'", body)
+	require.NoError(t, err)
+
+	for _, source := range []string{"tool_input", "tool_result"} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{IncludeOneShot: true, Mode: "literal", Pattern: "bad�text", SessionID: "invalid-tool", Sources: []string{source}, Limit: 10})
+		require.NoError(t, err)
+		require.NotEmpty(t, page.Matches, source)
+	}
+}
