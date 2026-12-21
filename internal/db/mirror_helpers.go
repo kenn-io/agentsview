@@ -137,39 +137,6 @@ func FilterWorktreeMappingsForScope(
 	return out
 }
 
-// Common timestamp formats found in SQLite data.
-var sqliteFormats = []string{
-	time.RFC3339Nano,
-	"2006-01-02T15:04:05.000Z",
-	"2006-01-02T15:04:05Z",
-	"2006-01-02 15:04:05.999999999Z07:00",
-	"2006-01-02 15:04:05.999999999Z07",
-	"2006-01-02 15:04:05",
-}
-
-// ParseSQLiteTimestamp parses an ISO-8601 text timestamp from
-// SQLite into a time.Time. Returns zero time and false for
-// empty strings or unparseable values.
-func ParseSQLiteTimestamp(s string) (time.Time, bool) {
-	if s == "" {
-		return time.Time{}, false
-	}
-	for _, f := range sqliteFormats {
-		if t, err := time.Parse(f, s); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
-}
-
-func PGPushTimestampFingerprintText(value string) string {
-	t, ok := ParseSQLiteTimestamp(value)
-	if !ok {
-		return ""
-	}
-	return t.Truncate(time.Microsecond).UTC().Format(time.RFC3339Nano)
-}
-
 func SourceToken(kind, archiveID, generation, value string) string {
 	data, _ := json.Marshal([]string{"v1", kind, archiveID, generation, value})
 	return base64.RawURLEncoding.EncodeToString(data)

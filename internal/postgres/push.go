@@ -747,7 +747,7 @@ func (s *Sync) pushWithOptions(
 				)
 			}
 			sourceRevision, _, err := s.local.SessionSourceRevision(ctx, id)
-			if err != nil {
+			if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
 				return result, fmt.Errorf("reading source revision %s: %w", id, err)
 			}
 			sess := sessionByID[id]
@@ -1617,7 +1617,7 @@ func (s *Sync) pushBatchAttempt(
 	sourceRevisions := make(map[string]string, len(batch))
 	for _, sess := range batch {
 		revision, found, err := s.local.SessionSourceRevision(ctx, sess.ID)
-		if err != nil {
+		if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
 			return batchResult{}, err
 		}
 		if found {
@@ -1872,7 +1872,7 @@ func (s *Sync) pushBatchAttempt(
 
 	for _, sess := range (*pushed)[pushedStart:] {
 		revision, found, err := s.local.SessionSourceRevision(ctx, sess.ID)
-		if err != nil {
+		if err != nil && !errors.Is(err, db.ErrSessionRevisionUnavailable) {
 			return batchResult{}, err
 		}
 		if !found || revision != sourceRevisions[sess.ID] {
@@ -2997,7 +2997,7 @@ func optionalSQLiteTimestamp(value string) (any, error) {
 	if value == "" {
 		return nil, nil
 	}
-	t, ok := db.ParseSQLiteTimestamp(value)
+	t, ok := ParseSQLiteTimestamp(value)
 	if !ok {
 		return nil, fmt.Errorf("invalid SQLite timestamp %q", value)
 	}
@@ -3072,7 +3072,7 @@ func pgSessionUpsert(sess db.Session, markerID string, legacyMarkerMachines []st
 	parserRelationship := db.PersistedParserRelationship(sess)
 	relationshipInferred := db.SessionRelationshipInferred(sess)
 	sess.RelationshipType = db.SessionRelationship(sess)
-	createdAt, ok := db.ParseSQLiteTimestamp(sess.CreatedAt)
+	createdAt, ok := ParseSQLiteTimestamp(sess.CreatedAt)
 	if !ok {
 		return "", nil, fmt.Errorf(
 			"parsing session %s created_at: invalid SQLite timestamp %q",
@@ -4239,8 +4239,16 @@ func localMessageRoleTimePGFingerprint(ctx context.Context,
 ) (string, error) {
 	return local.MessageRoleTimeFingerprintWithTimestampNormalizer(ctx,
 		sessionID,
-		db.PGPushTimestampFingerprintText,
+		pgPushTimestampFingerprintText,
 	)
+}
+
+func pgPushTimestampFingerprintText(value string) string {
+	t, ok := ParseSQLiteTimestamp(value)
+	if !ok {
+		return ""
+	}
+	return FormatISO8601(t.Truncate(time.Microsecond))
 }
 
 const msgInsertBatch = 100
@@ -4455,7 +4463,7 @@ func bulkInsertCursorUsageEvents(
 				fmt.Fprintf(&b, ", $%d", p+14)
 			}
 			b.WriteByte(')')
-			occurredAt, ok := db.ParseSQLiteTimestamp(ev.OccurredAt)
+			occurredAt, ok := ParseSQLiteTimestamp(ev.OccurredAt)
 			if !ok {
 				return fmt.Errorf("parsing cursor usage occurred_at %q", ev.OccurredAt)
 			}
