@@ -426,35 +426,40 @@ func TestAntigravityCLIAnnotationTitleFallback(t *testing.T) {
 
 func TestAntigravityIDEBrainOnlyAnnotationEventIsTitleOnly(t *testing.T) {
 	t.Parallel()
-	for _, nested := range []bool{false, true} {
-		configured := t.TempDir()
-		root := configured
-		if nested {
-			root = filepath.Join(configured, "home")
-		}
+	for _, tc := range []struct {
+		name   string
+		nested bool
+	}{{"direct", false}, {"nested home", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			configured := t.TempDir()
+			root := configured
+			if tc.nested {
+				root = filepath.Join(configured, "home")
+			}
 
-		transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
-		dbtest.SetAntigravityTitle(t, root, "")
-		annDir := filepath.Join(root, "annotations")
-		require.NoError(t, os.MkdirAll(annDir, 0o755))
-		annPath := filepath.Join(annDir, dbtest.AntigravityTitleID+".pbtxt")
-		require.NoError(t, os.WriteFile(annPath, []byte(`title:"First"`), 0o600))
+			transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
+			dbtest.SetAntigravityTitle(t, root, "")
+			annDir := filepath.Join(root, "annotations")
+			require.NoError(t, os.MkdirAll(annDir, 0o755))
+			annPath := filepath.Join(annDir, dbtest.AntigravityTitleID+".pbtxt")
+			require.NoError(t, os.WriteFile(annPath, []byte(`title:"First"`), 0o600))
 
-		archive := dbtest.OpenTestDB(t)
-		engine := newNativeTitleEngine(t, archive, parser.AgentAntigravity, configured)
-		require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
-		require.Equal(t, new("First"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+			archive := dbtest.OpenTestDB(t)
+			engine := newNativeTitleEngine(t, archive, parser.AgentAntigravity, configured)
+			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
+			require.Equal(t, new("First"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
 
-		// No conversations/<id>.db exists, so the annotation feeds only the title.
-		require.NoError(t, os.WriteFile(annPath, []byte(`title:"Second"`), 0o600))
-		plan, err := engine.PlanChangedPathsContext(t.Context(), []string{annPath})
-		require.NoError(t, err)
-		assert.Empty(t, plan.Files)
-		assert.Empty(t, plan.FallbackProviders, "a brain-only annotation change must not scan the provider")
-		result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
-		require.NoError(t, err)
-		assert.Equal(t, 1, result.Stats.TitlesUpdated)
-		assert.Equal(t, new("Second"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+			// No conversations/<id>.db exists, so the annotation feeds only the title.
+			require.NoError(t, os.WriteFile(annPath, []byte(`title:"Second"`), 0o600))
+			plan, err := engine.PlanChangedPathsContext(t.Context(), []string{annPath})
+			require.NoError(t, err)
+			assert.Empty(t, plan.Files)
+			assert.Empty(t, plan.FallbackProviders, "a brain-only annotation change must not scan the provider")
+			result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, result.Stats.TitlesUpdated)
+			assert.Equal(t, new("Second"), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
+		})
 	}
 }
 

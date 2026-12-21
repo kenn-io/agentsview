@@ -1599,16 +1599,31 @@ func TestHTTPAntigravityCLISummaryMetadataChangeRefreshesSession(t *testing.T) {
 	assert.Equal(t, SyncStats{}, idle)
 }
 
-func TestHTTPAntigravityNestedHomesIdle(t *testing.T) {
+func TestHTTPAntigravityAppliedStatesCoverMultipleRoots(t *testing.T) {
 	remote := newMirrorTestRemote(t)
-	home := filepath.Join(remote.dir, "home")
-	require.NoError(t, os.MkdirAll(home, 0o755))
-	dbtest.WriteAntigravityTitleTranscript(t, home, "hello")
-	dbtest.SetAntigravityTitle(t, home, "Saved title")
-	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentAntigravity: {remote.dir}}
+	var roots []string
+	for i := range 2 {
+		root := filepath.Join(remote.dir, fmt.Sprintf("root-%d", i))
+		require.NoError(t, os.MkdirAll(root, 0o755))
+		home := root
+		if i == 0 {
+			home = filepath.Join(root, "home")
+			require.NoError(t, os.MkdirAll(home, 0o755))
+		}
+		dbtest.SetAntigravityTitle(t, home, "Saved title")
+		roots = append(roots, root)
+	}
+	dbtest.WriteAntigravityTitleTranscript(t, filepath.Join(roots[0], "home"), "hello")
+	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentAntigravity: roots, parser.AgentClaude: {remote.dir}}
 	database, hs := newMirrorSync(t, remote, t.TempDir())
 	_, err := hs.Run(t.Context())
 	require.NoError(t, err)
+	sidecar := mirrorAntigravityTitlesPath(MirrorDir(hs.DataDir, hs.Host))
+	raw, err := os.ReadFile(sidecar)
+	require.NoError(t, err)
+	var record antigravityTitleVerification
+	require.NoError(t, json.Unmarshal(raw, &record))
+	assert.Len(t, record.States, 2)
 	session, err := database.GetSessionFull(t.Context(), "devbox~antigravity:"+dbtest.AntigravityTitleID)
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -1627,35 +1642,6 @@ func TestHTTPAntigravityNestedHomesIdle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, SyncStats{}, idle)
 	assert.Zero(t, journalWrites)
-}
-
-func TestHTTPAntigravityAppliedStatesCoverMultipleRoots(t *testing.T) {
-	remote := newMirrorTestRemote(t)
-	var roots []string
-	for i := range 2 {
-		root := filepath.Join(remote.dir, fmt.Sprintf("root-%d", i))
-		require.NoError(t, os.MkdirAll(root, 0o755))
-		dbtest.SetAntigravityTitle(t, root, "Saved title")
-		roots = append(roots, root)
-	}
-	dbtest.WriteAntigravityTitleTranscript(t, roots[0], "hello")
-	remote.targets.Dirs = map[parser.AgentType][]string{parser.AgentAntigravity: roots, parser.AgentClaude: {remote.dir}}
-	database, hs := newMirrorSync(t, remote, t.TempDir())
-	_, err := hs.Run(t.Context())
-	require.NoError(t, err)
-	sidecar := mirrorAntigravityTitlesPath(MirrorDir(hs.DataDir, hs.Host))
-	raw, err := os.ReadFile(sidecar)
-	require.NoError(t, err)
-	var record antigravityTitleVerification
-	require.NoError(t, json.Unmarshal(raw, &record))
-	assert.Len(t, record.States, 2)
-	session, err := database.GetSessionFull(t.Context(), "devbox~antigravity:"+dbtest.AntigravityTitleID)
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Equal(t, new("Saved title"), session.SessionName)
-	idle, err := hs.Run(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, SyncStats{}, idle)
 	remote.writeSession(t, "unrelated.jsonl", time.Now(), "unrelated provider")
 	var titleReads, archiveTitleReads atomic.Int64
 	ctx := parser.WithSharedContainerScanObserver(t.Context(), func() { titleReads.Add(1) })

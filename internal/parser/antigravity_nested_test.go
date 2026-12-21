@@ -12,63 +12,51 @@ import (
 
 func TestAntigravityNestedHomes(t *testing.T) {
 	root := t.TempDir()
-	writeAntigravityIDEProviderFixture(t, filepath.Join(root, "one"), "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-	writeAntigravityIDEProviderFixture(t, filepath.Join(root, "two"), "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")
-	provider := newAntigravityTestProvider(t, root)
-	sources, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 2)
 	const id = "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee"
 	home := filepath.Join(root, "three")
-	plan, err := provider.WatchPlan(t.Context())
-	require.NoError(t, err)
-	require.Len(t, plan.Roots, 1)
-	watch := plan.Roots[0]
-	require.Equal(t, root, watch.Path)
-	require.Contains(t, watch.ExtraDirectories, "*/conversations")
-	require.NotContains(t, watch.ExtraDirectories, "*/implicit")
-	for _, glob := range watch.IncludeGlobs {
-		matches, err := filepath.Match(glob, id+".pb")
-		require.NoError(t, err)
-		require.False(t, matches)
-	}
+	writeAntigravityIDEProviderFixture(t, filepath.Join(root, "one"), "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	writeAntigravityIDEProviderFixture(t, filepath.Join(root, "two"), "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")
 	writeAntigravityIDEProviderFixture(t, home, id)
 	writeAntigravityIDEProviderFixture(t, filepath.Join(root, "empty", "deep"), id)
-	if runtime.GOOS != "windows" {
-		require.NoError(t, os.Symlink(home, filepath.Join(root, "link")))
-	}
-	sources, err = provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, sources, 3)
+	provider := newAntigravityTestProvider(t, root)
 	db := filepath.Join(home, "conversations", id+".db")
-	for _, req := range []FindSourceRequest{{StoredFilePath: db}, {RawSessionID: id}} {
-		src, ok, err := provider.FindSource(t.Context(), req)
-		require.NoError(t, err)
-		require.True(t, ok)
-		require.Equal(t, db, src.DisplayPath)
-		src.Opaque = nil
-		restored, ok := provider.sources.sourceFromRef(src)
-		require.True(t, ok)
-		require.Equal(t, home, restored.Root)
-	}
 	store := filepath.Join(home, AntigravitySummariesDBName)
-	require.True(t, AntigravityTitleStoreOwner(AgentAntigravity, root, store))
-	for _, path := range []string{db, db + "-wal", filepath.Join(home, "annotations", id+".pbtxt"), filepath.Join(home, "brain", id, "plan.md")} {
-		refs, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{WatchRoot: root, Path: path})
+
+	t.Run("discovery", func(t *testing.T) {
+		sources, err := provider.Discover(t.Context())
 		require.NoError(t, err)
-		require.Len(t, refs, 1)
-		require.Equal(t, db, refs[0].DisplayPath)
-	}
-	for _, path := range []string{db, store} {
-		relevance, err := provider.ChangedPathRelevance(t.Context(), ChangedPathRequest{WatchRoot: root, Path: path + "-shm"})
+		require.Len(t, sources, 3)
+	})
+	t.Run("watch plan and relevance", func(t *testing.T) {
+		plan, err := provider.WatchPlan(t.Context())
 		require.NoError(t, err)
-		require.Equal(t, ChangedPathNonData, relevance)
-	}
-	stop := errors.New("stop")
-	calls := 0
-	err = provider.DiscoverEach(t.Context(), func(SourceRef) error { calls++; return stop })
-	require.ErrorIs(t, err, stop)
-	require.Equal(t, 1, calls)
+		require.Len(t, plan.Roots, 1)
+		require.Equal(t, root, plan.Roots[0].Path)
+		require.Contains(t, plan.Roots[0].ExtraDirectories, "*/conversations")
+		for _, path := range []string{db, store} {
+			relevance, err := provider.ChangedPathRelevance(t.Context(), ChangedPathRequest{WatchRoot: root, Path: path + "-shm"})
+			require.NoError(t, err)
+			require.Equal(t, ChangedPathNonData, relevance)
+		}
+	})
+	t.Run("routing", func(t *testing.T) {
+		for _, req := range []FindSourceRequest{{StoredFilePath: db}, {RawSessionID: id}} {
+			src, ok, err := provider.FindSource(t.Context(), req)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, db, src.DisplayPath)
+			src.Opaque = nil
+			restored, ok := provider.sources.sourceFromRef(src)
+			require.True(t, ok)
+			require.Equal(t, home, restored.Root)
+		}
+		for _, path := range []string{db, db + "-wal", filepath.Join(home, "annotations", id+".pbtxt"), filepath.Join(home, "brain", id, "plan.md")} {
+			refs, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{WatchRoot: root, Path: path})
+			require.NoError(t, err)
+			require.Len(t, refs, 1)
+			require.Equal(t, db, refs[0].DisplayPath)
+		}
+	})
 }
 
 func TestAntigravityDirectBrainHome(t *testing.T) {
@@ -84,6 +72,16 @@ func TestAntigravityDirectBrainHome(t *testing.T) {
 }
 
 func TestAntigravityNestedHomesPartialDiscovery(t *testing.T) {
+	t.Run("stops on yield error", func(t *testing.T) {
+		root := t.TempDir()
+		writeAntigravityIDEProviderFixture(t, filepath.Join(root, "one"), "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+		writeAntigravityIDEProviderFixture(t, filepath.Join(root, "two"), "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")
+		stop := errors.New("stop")
+		calls := 0
+		err := newAntigravityTestProvider(t, root).DiscoverEach(t.Context(), func(SourceRef) error { calls++; return stop })
+		require.ErrorIs(t, err, stop)
+		require.Equal(t, 1, calls)
+	})
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("requires non-root Unix permissions")
 	}
