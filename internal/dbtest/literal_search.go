@@ -53,6 +53,9 @@ func SeedLiteralSearch(t *testing.T, d *db.DB) {
 	}
 	eventContent := wrap("output", literalPattern)
 	messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 50, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ToolUseID: "literal-event", ResultEvents: []db.ToolResultEvent{{ToolUseID: "literal-event", Source: "tool", Status: "completed", Content: eventContent, ContentLength: len(eventContent)}}}}})
+	for i, result := range []string{`"echo \"hello\""`, `{"output":"\"echo \\\"hello\\\"\""}`} {
+		messages = append(messages, db.Message{SessionID: "literal-search", Ordinal: 60 + i, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "exec", ResultContent: result, ResultContentLength: len(result)}}})
+	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "literal-search", messages))
 }
 
@@ -85,6 +88,7 @@ func AssertLiteralSearch(t *testing.T, store db.Store) {
 		{literalPattern, []int{0, 1, 2, 3, 9, 10, 20, 50}, true},
 		{`"name": "foo"`, []int{21, 30}, false},
 		{`C:\work\file`, []int{7}, false},
+		{`echo "hello"`, []int{60, 61}, false},
 	} {
 		sources := []string{"tool_input", "tool_result"}
 		if tc.messages {

@@ -140,3 +140,48 @@ func TestLiteralAssignmentRedactionParity(t *testing.T) {
 		assert.Contains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), "plainvalue")
 	}
 }
+
+func TestLiteralJSONString(t *testing.T) {
+	const pattern = `echo "hello"`
+	encode := func(value string) string {
+		b, err := json.Marshal(value)
+		require.NoError(t, err)
+		return string(b)
+	}
+	for _, src := range []int{1, 2, 3} {
+		body := encode(pattern)
+		for depth := range literalMaxReparse + 2 {
+			text, start, end, ok := LiteralSpan(src, body, pattern)
+			require.Equal(t, depth <= literalMaxReparse, ok)
+			if ok {
+				assert.Equal(t, pattern, text[start:end])
+			}
+			_, _, _, raw := LiteralSpan(src, body, body)
+			assert.True(t, raw)
+			body = encode(body)
+		}
+	}
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	for _, body := range []string{
+		`{"api_key":` + encode(encode(secret)) + `}`,
+		`{"api_key":` + encode(`[`+encode(encode(secret))+`]`) + `}`,
+		`tools.exec_command({api_key:` + encode(encode(secret)) + `})`,
+	} {
+		text, start, end, ok := LiteralSpan(1, body, secret)
+		require.True(t, ok)
+		assert.Equal(t, secret, text[start:end])
+		assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+	}
+}
+
+func TestLiteralJSONStringSizeLimit(t *testing.T) {
+	oldLimit := literalMaxNestedString
+	literalMaxNestedString = 64
+	t.Cleanup(func() { literalMaxNestedString = oldLimit })
+	body, err := json.Marshal(strings.Repeat("a", literalMaxNestedString) + `echo "hello"`)
+	require.NoError(t, err)
+	_, _, _, decoded := LiteralSpan(2, string(body), `echo "hello"`)
+	assert.False(t, decoded)
+	_, _, _, raw := LiteralSpan(2, string(body), "aaaa")
+	assert.True(t, raw)
+}
