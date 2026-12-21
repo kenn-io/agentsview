@@ -183,9 +183,14 @@
   function keepFocusClearOfFade(probe: HTMLElement) {
     const menu = probe.closest<HTMLElement>(".kit-menu__content");
     if (!menu) return;
+    // Pointer movement also focuses items; scrolling then would move an item
+    // out from under the pointer before it is clicked.
+    let byKeyboard = false;
+    const markKeyboard = () => (byKeyboard = true);
+    const markPointer = () => (byKeyboard = false);
     function clear(event: FocusEvent) {
       const item = event.target;
-      if (!menu || !(item instanceof HTMLElement) || !menu.classList.contains("more-menu--compact")) return;
+      if (!byKeyboard || !menu || !(item instanceof HTMLElement) || !menu.classList.contains("more-menu--compact")) return;
       queueMicrotask(() => {
         const fade = Number.parseFloat(getComputedStyle(menu).getPropertyValue("--kit-scroll-fade-size")) || 0;
         const zoom = menu.currentCSSZoom ?? 1;
@@ -198,8 +203,14 @@
         }
       });
     }
+    menu.addEventListener("keydown", markKeyboard, true);
+    menu.addEventListener("pointermove", markPointer, true);
     menu.addEventListener("focusin", clear);
-    return () => menu.removeEventListener("focusin", clear);
+    return () => {
+      menu.removeEventListener("keydown", markKeyboard, true);
+      menu.removeEventListener("pointermove", markPointer, true);
+      menu.removeEventListener("focusin", clear);
+    };
   }
   let windowHeight = $state(0);
 
@@ -359,8 +370,8 @@
         ariaLabel={m.header_actions_more_actions()}
         class={menuIsCompact(windowHeight) ? "more-menu--compact" : ""}
       >
+        <span hidden {@attach keepFocusClearOfFade}></span>
         {#if hasActiveSession}
-          <span hidden {@attach keepFocusClearOfFade}></span>
           <MenuItem onselect={handleExport} keyshortcuts="E">
             {#snippet icon()}<FileDownIcon size="14" />{/snippet}
             {#snippet trailing()}<span class="menu-key">E</span>{/snippet}
