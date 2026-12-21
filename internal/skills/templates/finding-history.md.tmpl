@@ -46,12 +46,13 @@ why the code exists; the repository is the authority for what it contains now.
    is `get_messages` for the top 2-5 relevant sessions{{if .DirectMCP}}, using
    the hit ordinal as `around`{{end}}. Search snippets and
    session summaries are leads, not source reads.
-4. Pass the hit's `transcript_revision` as `expected_revision` when opening it
-   by full session ID and ordinal. Drain `body_cursor` with the session ID and
-   cursor before following `next_from`. Restart the lookup on `source_changed`.
-   Expand around the matching ordinals or continue from `next_from` when the
-   initial page does not contain the decision, rationale, or correction. A short
-   or role-filtered page is not proof that the transcript ended.
+4. When using MCP, pass the hit's `transcript_revision` as `expected_revision`
+   when opening it by full session ID and ordinal. Drain `body_cursor` with the
+   session ID and cursor before following `next_from`. Restart the lookup on
+   `source_changed`. Expand around the matching ordinals or continue from
+   `next_from` when the initial page does not contain the decision, rationale,
+   or correction. A short or role-filtered page is not proof that the transcript
+   ended.
 5. Synthesize only claims supported by messages actually read. Cite the project,
    date, full session identity, ordinal range, and browser URL when present.
 

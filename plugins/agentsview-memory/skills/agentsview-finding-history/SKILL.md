@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.5 hash:5507a1e7f832ae9bbfffe2303aa57aff3d22b17818e3c37906623c565a091f05 — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.5 hash:99764adbf35c9c681cd338a4e0e28f937d3a34ad0fbc5a7bef1db7877bfc1406 — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -39,12 +39,13 @@ why the code exists; the repository is the authority for what it contains now.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions. Search snippets and
    session summaries are leads, not source reads.
-4. Pass the hit's `transcript_revision` as `expected_revision` when opening it
-   by full session ID and ordinal. Drain `body_cursor` with the session ID and
-   cursor before following `next_from`. Restart the lookup on `source_changed`.
-   Expand around the matching ordinals or continue from `next_from` when the
-   initial page does not contain the decision, rationale, or correction. A short
-   or role-filtered page is not proof that the transcript ended.
+4. When using MCP, pass the hit's `transcript_revision` as `expected_revision`
+   when opening it by full session ID and ordinal. Drain `body_cursor` with the
+   session ID and cursor before following `next_from`. Restart the lookup on
+   `source_changed`. Expand around the matching ordinals or continue from
+   `next_from` when the initial page does not contain the decision, rationale,
+   or correction. A short or role-filtered page is not proof that the transcript
+   ended.
 5. Synthesize only claims supported by messages actually read. Cite the project,
    date, full session identity, ordinal range, and browser URL when present.
 
