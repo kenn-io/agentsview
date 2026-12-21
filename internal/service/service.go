@@ -196,7 +196,7 @@ type ContentSearchRequest struct {
 	// Concepts runs one semantic search per concept and keeps only sessions
 	// with evidence for every one. See NormalizeContentSearchRequest.
 	Concepts        []string `json:"concepts,omitempty"`
-	Mode            string   `json:"mode,omitempty"` // substring|regex|fts|terms|semantic|hybrid
+	Mode            string   `json:"mode,omitempty"` // substring|regex|literal|fts|terms|semantic|hybrid
 	KeywordFallback bool     `json:"allow_keyword_fallback,omitempty"`
 	Sources         []string `json:"sources,omitempty"`
 	ExcludeSystem   bool     `json:"exclude_system,omitempty"`
@@ -482,6 +482,9 @@ const RawSessionLookupAPIVersion = 29
 // ToolSearchFilterAPIVersion is the first daemon API that applies the
 // failed_only and tool content-search filters; older daemons ignore them.
 const ToolSearchFilterAPIVersion = 55
+
+// LiteralSearchAPIVersion is the first daemon API with decoded literal search.
+const LiteralSearchAPIVersion = 81
 
 // CommitOriginAPIVersion is the first daemon API that filters commit lookups by
 // repository origin; older daemons ignore the origin field.

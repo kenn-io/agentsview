@@ -1444,7 +1444,7 @@ func (b *directBackend) SearchContent(
 	var page db.ContentSearchPage
 	candidateTruncated := false
 	if len(req.Concepts) > 0 && (req.FailedOnly || req.Tool != "") {
-		return nil, &db.SearchInputError{Msg: "search: failed and tool filters need substring or regex mode"}
+		return nil, &db.SearchInputError{Msg: "search: failed and tool filters need substring, regex, or literal mode"}
 	}
 	if len(req.Concepts) > 0 {
 		page, candidateTruncated, err = b.searchContentConcepts(ctx, filter, req.Concepts)
