@@ -599,7 +599,8 @@ Each call shows its archived diff with secrets redacted, plus an outcome:
 `errored` when the tool failed, was cancelled, or was denied, `content` when
 it returned output, `empty` when it finished with no output, and `unknown`
 when the archive holds no result it can judge. `--writes-only` keeps edit and
-write calls that didn't fail. A call without an `errored` outcome is still
+write calls that didn't fail, including `unknown` ones, and the JSON
+`edit_count` counts the same calls. A call without an `errored` outcome is still
 only a recorded attempt; it doesn't prove the file changed. Shell commands
 that mention a path without recording a file path aren't listed.
 
