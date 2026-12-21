@@ -10,7 +10,19 @@ import (
 
 func TestResolveRecordedPath(t *testing.T) {
 	for _, tc := range []struct{ p, c, w string }{
-		{"cfg.toml", "/w", "/w/cfg.toml"}, {"./cfg.toml", "/w", "/w/cfg.toml"}, {"../cfg.toml", "/w/sub", "/w/cfg.toml"}, {"/w/./cfg.toml", "", "/w/cfg.toml"}, {`/w/a\b`, "", `/w/a\b`}, {`a\b`, `C:\w`, "c:/w/a/b"}, {`C:\w\CFG.toml`, "", "c:/w/cfg.toml"}, {`C:\w\..\..\cfg`, "", "c:/cfg"}, {`\\host\share\a\..\..\cfg`, "", "//host/share/cfg"}, {"cfg.toml", "", "cfg.toml"}, {"//Tmp/Foo.txt", "/work", "/Tmp/Foo.txt"},
+		{"cfg.toml", "/w", "/w/cfg.toml"},
+		{"./cfg.toml", "/w", "/w/cfg.toml"},
+		{"../cfg.toml", "/w/sub", "/w/cfg.toml"},
+		{"/w/./cfg.toml", "", "/w/cfg.toml"},
+		{`/w/a\b`, "", `/w/a\b`},
+		{`a\b`, `C:\w`, "c:/w/a/b"},
+		{`C:\w\CFG.toml`, "", "c:/w/cfg.toml"},
+		{`C:\w\..\..\cfg`, "", "c:/cfg"},
+		{`\\host\share\a\..\..\cfg`, "", "//host/share/cfg"},
+		{"cfg.toml", "", "cfg.toml"},
+		{"//Tmp/Foo.txt", "/work", "/Tmp/Foo.txt"},
+		{"//HOST/share/file.txt", "//host/share", "//host/share/file.txt"},
+		{"file.txt", "//HOST/share", "//host/share/file.txt"},
 	} {
 		assert.Equal(t, tc.w, ResolveRecordedPath(tc.p, tc.c), "%s", tc.p)
 	}

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -40,21 +41,21 @@ func IsWindowsAbsolutePath(s string) bool {
 
 // ResolveRecordedPath resolves paths lexically using the style of the recorded cwd.
 func ResolveRecordedPath(recorded, cwd string) string {
-	win := (IsWindowsAbsolutePath(recorded) && !(strings.HasPrefix(recorded, "//") && strings.HasPrefix(cwd, "/"))) || (!strings.HasPrefix(recorded, "/") && IsWindowsAbsolutePath(cwd))
+	win := (IsWindowsAbsolutePath(recorded) && (!strings.HasPrefix(recorded, "//") || !strings.HasPrefix(cwd, "/") || strings.HasPrefix(cwd, "//"))) || (!strings.HasPrefix(recorded, "/") && IsWindowsAbsolutePath(cwd))
 	if win {
 		recorded = strings.ReplaceAll(recorded, `\`, "/")
 		cwd = strings.ReplaceAll(cwd, `\`, "/")
 		if !IsWindowsAbsolutePath(recorded) && !strings.HasPrefix(recorded, "//") && !strings.HasPrefix(recorded, "/") {
 			recorded = cwd + "/" + recorded
 		}
-		if strings.HasPrefix(recorded, "//") {
-			parts := strings.Split(strings.TrimPrefix(recorded, "//"), "/")
+		if unc, ok := strings.CutPrefix(recorded, "//"); ok {
+			parts := strings.Split(unc, "/")
 			if len(parts) >= 2 {
 				root := "//" + parts[0] + "/" + parts[1]
 				rest := path.Clean("/" + strings.Join(parts[2:], "/"))
 				return strings.ToLower(root + strings.TrimSuffix(rest, "/"))
 			}
-			return strings.ToLower("//" + path.Clean(strings.TrimPrefix(recorded, "//")))
+			return strings.ToLower("//" + path.Clean(unc))
 		}
 		if len(recorded) >= 3 && recorded[1] == ':' && recorded[2] == '/' {
 			return strings.ToLower(recorded[:2] + path.Clean("/"+recorded[3:]))
@@ -71,7 +72,7 @@ func ResolveRecordedPath(recorded, cwd string) string {
 func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistoryResult, error) {
 	result := FileHistoryResult{Calls: []FileHistoryCall{}}
 	if p.Limit < 1 || p.Limit > 200 || p.Offset < 0 || p.Path == "" {
-		return result, fmt.Errorf("invalid file history parameters")
+		return result, errors.New("invalid file history parameters")
 	}
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
@@ -82,7 +83,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 	if err != nil {
 		return result, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	name := path.Base(strings.ReplaceAll(p.Path, `\`, "/"))
 	target := ResolveRecordedPath(p.Path, "")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
@@ -95,6 +96,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 	if err != nil {
 		return result, fmt.Errorf("querying file history: %w", err)
 	}
+	defer rows.Close()
 	all := []FileHistoryCall{}
 	for rows.Next() {
 		var c FileHistoryCall
@@ -102,7 +104,6 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		var index sql.NullInt64
 		var cwd string
 		if err = rows.Scan(&c.id, &toolID, &c.SessionID, &c.Ordinal, &index, &c.ToolName, &c.Category, &c.FilePath, &stamp, &cwd, &c.Machine, &c.Project, &c.Outcome); err != nil {
-			rows.Close()
 			return result, err
 		}
 		resolved := ResolveRecordedPath(c.FilePath, cwd)
@@ -154,10 +155,7 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		}
 	}
 	if p.Offset < len(filtered) {
-		end := p.Offset + p.Limit
-		if end > len(filtered) {
-			end = len(filtered)
-		}
+		end := min(p.Offset+p.Limit, len(filtered))
 		result.HasMore = end < len(filtered)
 		result.Calls = filtered[p.Offset:end]
 	}
@@ -174,11 +172,11 @@ func (db *DB) FileHistory(ctx context.Context, p FileHistoryParams) (FileHistory
 		if err != nil {
 			return result, err
 		}
+		defer rows.Close()
 		for rows.Next() {
 			var id int64
 			var input sql.NullString
 			if err = rows.Scan(&id, &input); err != nil {
-				rows.Close()
 				return result, err
 			}
 			result.Calls[positions[id]].InputJSON = input.String

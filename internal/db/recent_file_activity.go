@@ -190,11 +190,11 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, m
 	if p.Category != "" {
 		categoryClause = "tc.category = " + b.Add(p.Category)
 	}
-	projectClause, searchClause := "", ""
+	projectClause := ""
 	if p.Project != "" {
 		projectClause = "AND s.project = " + b.Add(p.Project)
 	}
-	searchClause = filePathSearchClause(p.Search, b)
+	searchClause := filePathSearchClause(p.Search, b)
 	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
 	rowNumber, rowSuffix := "ROW_NUMBER()", ""
 	countExpr := "COUNT(*) OVER (PARTITION BY s.project, tc.file_path)"

@@ -120,7 +120,7 @@ func newFileCommand() *cobra.Command {
 			if text == "" {
 				text = "(no diff archived)"
 			}
-			for _, line := range strings.Split(text, "\n") {
+			for line := range strings.SplitSeq(text, "\n") {
 				fmt.Fprintf(w, "  %s\n", sanitizeTerminal(line))
 			}
 		}

@@ -528,6 +528,7 @@ func markdownToolFallback(tc *db.ToolCall) string {
 
 // EditDiff renders an archived edit or write. Redaction precedes truncation.
 func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) string {
+	toolName = parser.NormalizeToolCategory(normalizeMarkdownToolName(toolName))
 	var params map[string]any
 	err := json.Unmarshal([]byte(inputJSON), &params)
 	if err == nil && (normalizeMarkdownToolName(toolName) == "Edit" || stringValue(params["command"]) == "strReplace") {

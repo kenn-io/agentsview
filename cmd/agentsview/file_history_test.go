@@ -14,39 +14,42 @@ func TestFileHistoryCommand(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = archive.Close() })
 	for _, v := range []struct{ id, cat, path, ts, input string }{
-		{"codex:read", "Read", "/w/cfg.toml", "2024-01-01T00:00:00Z", ""},
+		{"codex:read", "Read", "C:/w/cfg.toml", "2024-01-01T00:00:00Z", ""},
 		{"codex:edit", "Edit", "cfg.toml", "2024-01-02T00:00:00Z", `{"old_string":"AKIA7QHWN2DKR4FYPLJM","new_string":"new"}`},
-		{"codex:read-only", "Read", "/w/read-only", "2024-01-03T00:00:00Z", ""},
-		{"codex:patch", "Edit", "/w/patch", "2024-01-03T00:00:00Z", "*** Begin Patch\n*** Update File: /w/other\n+private hunk\n*** Update File: /w/patch\n+requested hunk\n*** End Patch"},
+		{"codex:read-only", "Read", "C:/w/read-only", "2024-01-03T00:00:00Z", ""},
+		{"codex:patch", "Edit", "C:/w/patch", "2024-01-03T00:00:00Z", "*** Begin Patch\n*** Update File: C:/w/other\n+private hunk\n*** Update File: C:/w/patch\n+requested hunk\n*** End Patch"},
 	} {
-		require.NoError(t, archive.UpsertSession(t.Context(), db.Session{ID: v.id, Project: "project", Machine: "m2", Agent: "codex", Cwd: "/w"}))
+		require.NoError(t, archive.UpsertSession(t.Context(), db.Session{ID: v.id, Project: "project", Machine: "m2", Agent: "codex", Cwd: "C:/w"}))
 		tool := v.cat
 		if v.id == "codex:patch" {
 			tool = "apply_patch"
 		}
 		require.NoError(t, archive.InsertMessages(t.Context(), []db.Message{{SessionID: v.id, Ordinal: 1, Role: "assistant", Timestamp: v.ts, HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: v.id, ToolName: tool, Category: v.cat, FilePath: v.path, InputJSON: v.input}}}}))
 	}
-	out, err := executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", "--writes-only", "--json")
+	out, err := executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--writes-only", "--json")
 	require.NoError(t, err)
 	result := decodeCLIJSON[fileHistoryOutput](t, out)
 	assert.Equal(t, 1, result.Total)
 	require.Len(t, result.Calls, 1)
 	assert.NotContains(t, out, "AKIA7QHWN2DKR4FYPLJM")
-	out, err = executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", "--limit", "1", "--offset", "1", "--json")
+	assert.Contains(t, out, "AKIA…PLJM")
+	assert.Contains(t, out, "+new")
+	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--limit", "1", "--offset", "1", "--json")
 	require.NoError(t, err)
 	result = decodeCLIJSON[fileHistoryOutput](t, out)
 	assert.Equal(t, "codex:read", result.Calls[0].SessionID)
-	out, err = executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", "--writes-only")
+	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--writes-only")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Edit\tunknown\tcfg.toml")
-	out, err = executeCommand(newRootCommand(), "file", "history", "/w/read-only", "--writes-only", "--offset", "10")
+	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/read-only", "--writes-only", "--offset", "10")
 	require.NoError(t, err)
-	assert.Contains(t, out, "No successful edit or write call for /w/read-only")
+	assert.Contains(t, out, "No successful edit or write call for c:/w/read-only")
 	assert.Contains(t, out, "1 other call on it")
-	out, err = executeCommand(newRootCommand(), "file", "history", "/w/patch", "--json")
+	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/patch", "--json")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "private hunk")
-	out, err = executeCommand(newRootCommand(), "file", "history", "/w/cfg.toml", "--since", "2024-01-02T00:00:00Z", "--json")
+	assert.Contains(t, out, "requested hunk")
+	out, err = executeCommand(newRootCommand(), "file", "history", "C:/w/cfg.toml", "--since", "2024-01-02T00:00:00Z", "--json")
 	require.NoError(t, err)
 	assert.Equal(t, 1, decodeCLIJSON[fileHistoryOutput](t, out).Total)
 }
