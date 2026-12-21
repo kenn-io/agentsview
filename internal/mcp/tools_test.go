@@ -2270,6 +2270,8 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 		{"empty literal", searchContentIn{Pattern: new(""), Mode: "literal"}, "pattern or concepts required"},
 		{"blank substring", searchContentIn{Pattern: new("  "), Mode: "substring"}, "pattern or concepts required"},
 		{"both", searchContentIn{Pattern: new("x"), Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
+		{"blank literal pattern and concepts", searchContentIn{Pattern: new("  "), Mode: "literal", Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
+		{"blank literal query and concepts", searchContentIn{Query: new("  "), Mode: "literal", Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
 		{"query and concepts", searchContentIn{Query: new("x"), Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
 		{"pattern and query differ", searchContentIn{Pattern: new("login"), Query: new("timeout")}, "differ: pass only one"},
 		{"empty pattern, query set", searchContentIn{Pattern: new(""), Query: new("login timeout")}, "differ: pass only one"},
