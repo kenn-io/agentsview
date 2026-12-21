@@ -20,8 +20,7 @@ import (
 // re-parsed its entire history.
 //
 // Sessions retain content trust from fingerprint bytes after verification or
-// writing. Providers without a content digest retain the captured stat state.
-// Watcher events revoke both kinds of trust. Trust ends on restart.
+// writing. Watcher events revoke trust. Trust ends on restart.
 
 // openCodeStorageSessionPath returns the discovered file's path when it is
 // a file-backed OpenCode-format storage session JSON under a storage-mode
@@ -72,7 +71,7 @@ type storageTrustSnapshot struct {
 }
 
 // storageTrustSnapshotFor records the session's current invalidation
-// coordinates. It must be taken before the stat signature is captured:
+// coordinates. It must be taken before the content digest is captured:
 // an invalidation arriving after the snapshot then reliably blocks the
 // promotion, even when the change it signals is invisible to the stat
 // signature (a same-size, same-mtime child rewrite).
@@ -105,18 +104,11 @@ func (e *Engine) openCodeStorageSessionGateState(
 	e.storageTrustMu.Lock()
 	trusted := e.trustedStorageSessions[sessionPath]
 	e.storageTrustMu.Unlock()
-	var state string
-	var ok bool
-	if strings.HasPrefix(trusted, "content:") {
-		state, ok = parser.ContentOpenCodeStorageSessionState(sessionPath)
-		state = "content:" + state
-	} else {
-		state, ok = parser.StatOpenCodeStorageSessionState(sessionPath)
+	if trusted == "" {
+		return "", snap, true
 	}
-	if !ok {
-		return "", storageTrustSnapshot{}, false
-	}
-	return state, snap, true
+	state, ok := parser.ContentOpenCodeStorageSessionState(sessionPath)
+	return state, snap, ok
 }
 
 // openCodeStorageSessionFresh reports whether the captured state matches
@@ -132,16 +124,9 @@ func (e *Engine) openCodeStorageSessionFresh(path, state string) bool {
 	return ok && trusted == state
 }
 
-// promoteOpenCodeStorageSession records a state that was captured
-// before a parse whose outcome the archive has since absorbed (results
-// dropped as already stored, or confirmed written). The
-// capture-before-parse ordering makes overlapping writes safe: a write
-// landing between capture and parse leaves the parsed content newer than
-// the signature, so the next capture mismatches and re-verifies. The
-// snapshot check covers the writes that ordering cannot: an invalidation
-// landing between capture and promotion (a watcher event classified while
-// a full sync was mid-pass) bumps the session's generation, so the stale
-// promotion is dropped and the next pass re-verifies by content.
+// promoteOpenCodeStorageSession records content verified against the archive.
+// The snapshot rejects promotion when a watcher invalidated the session after
+// capture, so a later pass re-verifies it.
 func (e *Engine) promoteOpenCodeStorageSession(
 	path, state string, snap storageTrustSnapshot,
 ) {
@@ -225,9 +210,8 @@ func (e *Engine) dropOpenCodeStorageTrust(path string) {
 
 // invalidateOpenCodeStorageSession drops trust for one session and bumps
 // its invalidation generation. Called when a watcher changed-path event
-// resolves to the session: the event says something changed even if the
-// stat signature cannot see it, so the next pass must re-verify by
-// content. The generation bump extends that guarantee across a
+// resolves to the session, so the next pass must re-verify by content.
+// The generation bump extends that guarantee across a
 // concurrently running pass — a promotion captured before the event
 // presents a stale snapshot and is discarded, so it cannot restore the
 // trust this invalidation revoked.
@@ -246,9 +230,7 @@ func (e *Engine) invalidateOpenCodeStorageSession(path string) {
 
 // InvalidateEventDependentTrust revokes freshness trust that only a watcher
 // event can revoke. A native watcher calls it after a stream lost events and
-// before it reconciles the affected root: a dropped notification can hide a
-// same-size, same-mtime child rewrite that the storage gate's stat signature
-// cannot see. It starts a new trust epoch, so a promotion captured before the
+// before it reconciles the affected root. It starts a new trust epoch, so a promotion captured before the
 // call cannot restore trust either. The reset is in memory only and touches
 // no other cache; each storage session re-earns trust on its next verified
 // parse.

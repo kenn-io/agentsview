@@ -970,46 +970,6 @@ func TestOpenCodeStorageMtimeUsesProjectOnlyForFallback(t *testing.T) {
 		"project metadata must refresh a legacy session without a directory")
 }
 
-func TestStatOpenCodeStorageSessionStateTracksProjectContentRewrite(
-	t *testing.T,
-) {
-	root := t.TempDir()
-	sessionPath := filepath.Join(
-		root, "storage", "session", "legacy-project", "ses_state.json",
-	)
-	projectPath := filepath.Join(
-		root, "storage", "project", "legacy-project.json",
-	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
-		"id": "ses_state", "time": map[string]any{
-			"created": int64(1700000000000), "updated": int64(1700000060000),
-		},
-	})
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
-		"id": "legacy-project", "worktree": "/home/user/code/old-app",
-	})
-
-	before, ok := StatOpenCodeStorageSessionState(sessionPath)
-	require.True(t, ok)
-	info, err := os.Stat(projectPath)
-	require.NoError(t, err)
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
-		"id": "legacy-project", "worktree": "/home/user/code/new-app",
-	})
-	afterInfo, err := os.Stat(projectPath)
-	require.NoError(t, err)
-	require.Equal(t, info.Size(), afterInfo.Size())
-	require.NoError(t, os.Chtimes(
-		projectPath, info.ModTime(), info.ModTime(),
-	))
-
-	after, ok := StatOpenCodeStorageSessionState(sessionPath)
-	require.True(t, ok)
-	assert.NotEqual(t, before, after,
-		"project content must invalidate equal-size, preserved-mtime state")
-	t.Logf("project state changed after equal-size rewrite with preserved mtime")
-}
-
 func TestParseOpenCodeFile_StorageSessionInvalidChildFails(
 	t *testing.T,
 ) {

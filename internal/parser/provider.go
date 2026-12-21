@@ -1046,13 +1046,14 @@ type FindSourceRequest struct {
 // source metadata compatibility, including PostgreSQL push/read parity. Key
 // should normally match SourceRef.FingerprintKey or ParsedSession.File.Path.
 type SourceFingerprint struct {
+	Key     string
+	Size    int64
+	MTimeNS int64
+	Inode   uint64
+	Device  uint64
+	Hash    string
+
 	ContentDigest string
-	Key           string
-	Size          int64
-	MTimeNS       int64
-	Inode         uint64
-	Device        uint64
-	Hash          string
 }
 
 // ParseRequest is the full-parse provider input.

@@ -161,7 +161,7 @@ func TestOpenCodeStorageConsecutiveUnwatchedEdits(t *testing.T) {
 	engine := NewEngine(t.Context(), archive, config)
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
-	require.True(t, strings.HasPrefix(engine.trustedStorageSessions[session], "content:"))
+	require.NotEmpty(t, engine.trustedStorageSessions[session])
 	data, err := os.ReadFile(part)
 	require.NoError(t, err)
 	info, err := os.Stat(part)
@@ -175,6 +175,6 @@ func TestOpenCodeStorageConsecutiveUnwatchedEdits(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, messages, 1)
 		assert.Equal(t, text, messages[0].Content)
-		require.True(t, strings.HasPrefix(engine.trustedStorageSessions[session], "content:"))
+		require.NotEmpty(t, engine.trustedStorageSessions[session])
 	}
 }

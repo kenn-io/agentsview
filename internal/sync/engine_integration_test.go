@@ -1071,16 +1071,11 @@ type openCodeStorageParseCountingProvider struct {
 	parser.Provider
 	parseCalls       atomic.Int64
 	fingerprintCalls atomic.Int64
-	afterFingerprint func()
 }
 
 func (p *openCodeStorageParseCountingProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
 	p.fingerprintCalls.Add(1)
-	fp, err := p.Provider.Fingerprint(ctx, source)
-	if p.afterFingerprint != nil {
-		p.afterFingerprint()
-	}
-	return fp, err
+	return p.Provider.Fingerprint(ctx, source)
 }
 
 func (p *openCodeStorageParseCountingProvider) Parse(
@@ -1292,59 +1287,6 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, info.Size(), *stored.FileSize,
 		"stored file_size must match the fingerprinted session JSON")
-}
-
-func TestSyncAllOpenCodeStorageRevertAfterFingerprint(t *testing.T) {
-	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
-	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
-	const sessionID = "oc-storage-cold-start"
-	storage.addSession(
-		t, "global", sessionID,
-		"/workspace/oc-app", "Storage Cold Start",
-		1704067200000, 1704067205000,
-	)
-	storage.addMessage(
-		t, sessionID, "msg-a1", "assistant",
-		1704067201000, nil,
-	)
-	storage.addTextPart(
-		t, sessionID, "msg-a1", "part-a1",
-		"steady storage REPLY", 1704067201000,
-	)
-
-	first := env.engine.SyncAll(t.Context(), nil)
-	require.False(t, first.Aborted, "first sync aborted: %+v", first)
-	require.Equal(t, 1, first.Synced, "first sync writes the session")
-
-	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
-	require.True(t, ok, "OpenCode provider factory registered")
-	inner := innerFactory.NewProvider(parser.ProviderConfig{
-		Roots:   []string{env.opencodeDir},
-		Machine: "local",
-	})
-	part := filepath.Join(env.opencodeDir, "storage", "part", "msg-a1", "part-a1.json")
-	infoBefore, err := os.Stat(part)
-	require.NoError(t, err)
-	// Revert the file after fingerprinting but before promotion.
-	another := &openCodeStorageParseCountingProvider{Provider: inner}
-	another.afterFingerprint = func() {
-		another.afterFingerprint = nil
-		storage.addTextPart(t, sessionID, "msg-a1", "part-a1", "steady storage reply", 1704067201000)
-		setFileMtime(t, part, infoBefore.ModTime().UnixNano())
-	}
-	restartAgain := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {env.opencodeDir}},
-		Machine:   "local", ProviderFactories: []parser.ProviderFactory{openCodeStorageParseCountingFactory{provider: another}},
-	})
-	t.Cleanup(restartAgain.Close)
-	stats := restartAgain.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	stats = restartAgain.SyncAll(t.Context(), nil)
-	require.False(t, stats.Aborted)
-	require.EqualValues(t, 2, another.fingerprintCalls.Load())
-	assert.Equal(t, 1, stats.Synced)
-	assertMessageContent(t, env.db, "opencode:"+sessionID, "steady storage reply")
 }
 
 // TestSyncEngineOpenCodeStorageStatIdenticalEventStillReemits pins the

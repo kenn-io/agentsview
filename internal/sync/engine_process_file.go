@@ -136,7 +136,7 @@ type processResult struct {
 	// uses only this signal for error-suppression telemetry.
 	cachedSkip bool
 	// storageTrustPath/State/Snap carry an OpenCode-family storage
-	// session's pre-parse stat signature and invalidation snapshot to
+	// session's verified content digest and invalidation snapshot to
 	// the write path, which promotes it once the session's batch is
 	// confirmed fully written (see opencode_storage_gate.go). Empty for
 	// everything else.
@@ -628,10 +628,9 @@ func (e *Engine) processProviderFile(
 	}
 
 	// OpenCode-family file-backed storage gate: when the session's
-	// per-file stat signature matches the last verified pass, its parse
-	// inputs are unchanged, so skip before re-reading the whole message
-	// and part tree (see opencode_storage_gate.go). The captured state
-	// also feeds the post-parse promotion below.
+	// content digest matches the last verified pass, its parse
+	// inputs are unchanged, so skip fingerprinting and parsing the tree
+	// (see opencode_storage_gate.go).
 	storageState, storageSnap, storageStateOK := e.openCodeStorageSessionGateState(file)
 	if storageStateOK &&
 		e.openCodeStorageSessionFresh(file.Path, storageState) {
@@ -1278,8 +1277,8 @@ func (e *Engine) processProviderFile(
 		(e.providerDBBackedWorkerSourceFresh(ctx, file.Agent, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
 		)) {
-		if storageStateOK && providerSemantics.FingerprintHashRequiredForFreshness && fingerprint.ContentDigest != "" {
-			e.promoteOpenCodeStorageSession(file.Path, "content:"+fingerprint.ContentDigest, storageSnap)
+		if storageStateOK && providerSemantics.FingerprintHashRequiredForFreshness {
+			e.promoteOpenCodeStorageSession(file.Path, fingerprint.ContentDigest, storageSnap)
 		}
 		return processResult{
 			skip:      true,
@@ -1772,19 +1771,16 @@ func (e *Engine) processProviderFile(
 		!e.forceParseRequested(file) {
 		res.claudeRowlessFreshnessKey = e.claudeRowlessFreshnessCacheKey(file.Path, fingerprint.Hash)
 	}
-	if storageStateOK && fingerprint.ContentDigest != "" &&
-		(fingerprint.Hash == "" || admission.firstHash != fingerprint.Hash) {
-		// The parser observed different bytes from the fingerprint. The
-		// archive may hold either snapshot, so require another verification.
-		e.dropOpenCodeStorageTrust(file.Path)
-	} else if storageStateOK {
-		if fingerprint.ContentDigest != "" {
-			storageState = "content:" + fingerprint.ContentDigest
+	if storageStateOK {
+		if fingerprint.Hash == "" || admission.firstHash != fingerprint.Hash {
+			// The parser observed different bytes from the fingerprint.
+			e.dropOpenCodeStorageTrust(file.Path)
+		} else {
+			e.stageOpenCodeStorageTrust(
+				&res, file.Path, fingerprint.ContentDigest, storageSnap,
+				parsedCount, outcome.ResultSetComplete,
+			)
 		}
-		e.stageOpenCodeStorageTrust(
-			&res, file.Path, storageState, storageSnap,
-			parsedCount, outcome.ResultSetComplete,
-		)
 	}
 	return res, true
 }

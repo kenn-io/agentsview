@@ -1994,15 +1994,16 @@ type openCodeStorageSessionFile struct {
 }
 
 type openCodeStorageSnapshot struct {
+	sessionPath string
+	fileSize    int64
+	fileMtime   int64
+	session     openCodeSessionRow
+	directory   string
+	worktree    string
+	messages    []openCodeMessageRow
+	parts       map[string][]openCodePartRow
+
 	contentDigest string
-	sessionPath   string
-	fileSize      int64
-	fileMtime     int64
-	session       openCodeSessionRow
-	directory     string
-	worktree      string
-	messages      []openCodeMessageRow
-	parts         map[string][]openCodePartRow
 }
 
 func loadOpenCodeStorageSnapshot(ctx context.Context,
@@ -2057,9 +2058,10 @@ func loadOpenCodeStorageSnapshot(ctx context.Context,
 
 	return openCodeStorageSnapshot{
 		contentDigest: rec.sum(),
-		sessionPath:   sessionPath,
-		fileSize:      int64(len(raw)),
-		fileMtime:     fileMtime,
+
+		sessionPath: sessionPath,
+		fileSize:    int64(len(raw)),
+		fileMtime:   fileMtime,
 		session: openCodeSessionRow{
 			id:          sf.ID,
 			parentID:    sf.ParentID,
