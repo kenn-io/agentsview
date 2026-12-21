@@ -71,7 +71,6 @@ func TestOpenMovesExistingDuplicateDialogue(t *testing.T) {
 	// Rebuild the shape an older release wrote: the copy in dialogue_text and
 	// no marker column.
 	_, err := d.getWriter().Exec(t.Context(), `UPDATE messages SET dialogue_text = content WHERE dialogue_is_content = 1;
- DROP TRIGGER source_witness_messages_update;
  ALTER TABLE messages DROP COLUMN dialogue_is_content;`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())

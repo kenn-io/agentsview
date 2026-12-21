@@ -219,7 +219,3 @@ var (
 	_ Store                = (*DB)(nil)
 	_ BatchChildUsageStore = (*DB)(nil)
 )
-
-type SessionSourceStore interface {
-	SessionSourceRevision(context.Context, string) (string, bool, error)
-}

@@ -380,7 +380,6 @@ func TestDaemonOpenDefersMaintenanceAndDrains(t *testing.T) {
 			`INSERT INTO stats(key, value) VALUES ('is_automated_classifier_hash', 'stale-hash')
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 			// Revert dialogue_is_content so addDialogueIsContent triggers.
-			`DROP TRIGGER source_witness_messages_update`,
 			`UPDATE messages SET dialogue_text = content, dialogue_is_content = 0 WHERE session_id = 'maint-session' AND ordinal = 0`,
 			`DROP TRIGGER IF EXISTS messages_au`,
 			`DROP TRIGGER IF EXISTS messages_ad`,
@@ -649,7 +648,6 @@ func TestDeferredDialogueDedupeResumesAndRestoresTriggers(t *testing.T) {
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		for _, stmt := range []string{
 			`UPDATE messages SET dialogue_text = content, dialogue_is_content = 0 WHERE session_id = 'dedupe-session'`,
-			`DROP TRIGGER source_witness_messages_update`,
 			`DROP TRIGGER IF EXISTS messages_au`,
 			`DROP TRIGGER IF EXISTS messages_ad`,
 			`DROP TRIGGER IF EXISTS messages_ai`,

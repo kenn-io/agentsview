@@ -5,8 +5,6 @@ import "context"
 // Scope and candidate are SQL aliases for a thread decision and a page. Old
 // permanent exclusions have no owner; retain their original global meaning.
 // Marker-less sessions also recognize machine names retained across renames.
-// Bound metadata scans to marker keys so CockroachDB doesn't wait on unrelated
-// session locks in the same table.
 const pgCodexScopeOwnerMatchSQL = `(
  scope.owner_marker IS NULL
  OR (scope.owner_marker <> '' AND scope.owner_marker = candidate.owner_marker)
@@ -14,14 +12,12 @@ const pgCodexScopeOwnerMatchSQL = `(
    scope.machine IN (candidate.machine, '', 'local')
    OR EXISTS (
      SELECT 1 FROM sync_metadata m
-     WHERE m.key >= 'push_marker' AND m.key < 'push_markes'
-       AND (m.key = 'push_marker:' || candidate.owner_marker
+     WHERE (m.key = 'push_marker:' || candidate.owner_marker
        OR strpos(m.key, 'push_marker:' || candidate.owner_marker || ':scope:') = 1)
        AND m.value = scope.machine)
    OR EXISTS (
      SELECT 1 FROM sync_metadata m
-     WHERE m.key >= 'push_marker' AND m.key < 'push_markes'
-       AND CASE WHEN m.key = 'push_marker_machine_aliases:' || candidate.owner_marker
+     WHERE CASE WHEN m.key = 'push_marker_machine_aliases:' || candidate.owner_marker
        OR strpos(m.key, 'push_marker_machine_aliases:' || candidate.owner_marker || ':scope:') = 1
        THEN m.value::jsonb ? scope.machine ELSE FALSE END)
  )))`

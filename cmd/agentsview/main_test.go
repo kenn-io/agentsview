@@ -366,7 +366,7 @@ func TestServeSkipInitialSyncStillReparsesStaleArchive(t *testing.T) {
 			} else {
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
 				require.NoError(t, err)
-				_, err = conn.ExecContext(t.Context(), "DROP TRIGGER IF EXISTS source_witness_tool_calls_update; ALTER TABLE tool_calls DROP COLUMN result_content_length")
+				_, err = conn.ExecContext(t.Context(), "ALTER TABLE tool_calls DROP COLUMN result_content_length")
 				require.NoError(t, err)
 				require.NoError(t, conn.Close())
 			}

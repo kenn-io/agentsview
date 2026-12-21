@@ -151,12 +151,6 @@ func TestPGTermsSearchParity(t *testing.T) {
 					want, err := local.SearchContent(t.Context(), f)
 					require.NoError(t, err)
 					wantMatches, wantNext := page(want)
-					for i := range wantMatches {
-						revision, found, err := local.SessionSourceRevision(t.Context(), wantMatches[i].Session)
-						require.NoError(t, err)
-						require.True(t, found)
-						wantMatches[i].TranscriptRevision = revision
-					}
 					got, err := store.SearchContent(t.Context(), f)
 					require.NoError(t, err)
 					gotMatches, gotNext := page(got)

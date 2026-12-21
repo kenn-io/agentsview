@@ -16,8 +16,8 @@ type sessionSourceFake struct {
 	err   error
 }
 
-func (f *sessionSourceFake) SessionSourceRevision(context.Context, string) (string, bool, error) {
-	return "revision", f.found, f.err
+func (f *sessionSourceFake) SessionSourceRevision(context.Context, string) (db.SessionSourceRevision, bool, error) {
+	return db.SessionSourceRevision{TranscriptRevision: "1", SourceArchiveID: "archive", SourceDatabaseGeneration: "generation"}, f.found, f.err
 }
 
 func TestSessionSourceStore(t *testing.T) {
@@ -36,7 +36,9 @@ func TestSessionSourceStore(t *testing.T) {
 			result, err := s.humaSessionSourceRevision(t.Context(), &sessionSourceInput{ID: "demo"})
 			if tc.status == http.StatusOK {
 				require.NoError(t, err)
-				require.Equal(t, "revision", result.Body.SourceRevision)
+				require.Equal(t, "1", result.Body.TranscriptRevision)
+				require.Equal(t, "archive", result.Body.SourceArchiveID)
+				require.Equal(t, "generation", result.Body.SourceDatabaseGeneration)
 				return
 			}
 			var statusErr huma.StatusError

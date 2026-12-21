@@ -915,71 +915,6 @@ agentsview replica pg serve \
 
 ______________________________________________________________________
 
-## Checking that a session reached the replica
-
-A client that searches both a local archive and the replica can check one
-session without waiting for the whole push. Both the local server and
-`pg serve` answer `GET /api/v1/sessions/{id}/source-revision`.
-
-Ask the local server first, then the replica. Each returns `source_revision`.
-Equal non-empty values mean the replica had committed the transcript the local
-server held, under the same archive ID and database generation. Drop the
-pending local edit only then. An edit made after the local read counts as a new
-pending edit. A match holds only at the replica read: a later push from a
-diverged copy of the archive can replace the replica's transcript.
-
-For example, a push commits session A and stops before session B. Both servers
-return equal values for A, and the replica returns 404 for B. Editing A changes
-the local `source_revision` at once, so the values differ until another push
-carries the edit.
-
-The local server keeps a random witness per session and replaces it whenever
-the session's messages, tool calls, or tool-result events change, or the
-session is deleted or restored. `source_revision` combines that witness with
-the transcript revision, archive ID, and database generation, so two archive
-copies that diverged at the same revision never match, and neither does a
-different owner or a rebuilt archive. The witness doesn't change for renames,
-labels, pins, standalone usage events, or derived usage and tool observations.
-In-place changes to message fields `usage_output_tokens` and
-`usage_web_search_requests`, or tool-call fields `observed_outcome`,
-`observed_repeat`, `sequence_ending`, and `repository_touches`, don't change
-the witness. A match confirms transcript content, not that these derived
-values have reached the replica.
-
-A push stores the local `source_revision` in the replica's
-`sessions.transcript_revision` column, in the same transaction as the session's
-rows. It reads the value before and after reading the transcript; if a local
-edit landed in between, it stores the plain numeric revision instead, which
-never matches, and the next push retries.
-
-This changes `transcript_revision` on `pg serve`: session, message, search, and
-MCP responses now carry the opaque token, not a decimal counter. Compare it for
-equality only, for example as `get_messages`'s `expected_revision`. The local
-server still returns the decimal counter.
-
-The web UI remembers which sessions you've read by storing each session's
-`transcript_revision` in the browser. After the first push by a current
-agentsview, `pg serve` returns the new token, so sessions you'd already read
-there may show the unread dot once. Opening a session clears it.
-
-An older agentsview pushing to the same replica writes the plain counter back,
-which invalidates the token until a current agentsview pushes that session
-again. Pushes still send only new messages and keep the replica's unchanged
-transcript prefix. A session last pushed by an older agentsview gets a token the
-next time a current agentsview pushes it, for example after a new message or a
-full push.
-
-A deleted or missing session returns 404. These return HTTP 501 with code
-`revision_unavailable`:
-
-- a local archive missing its ID or a session's witness;
-- a replica session whose stored value isn't a token for its archive ID and
-  database generation, such as one last pushed by an older agentsview or
-  edited locally mid-push;
-- a ClickHouse or hosted store, which has no revision to report.
-
-______________________________________________________________________
-
 ## Limitations
 
 - **One-way sync.** Sessions flow from SQLite to PostgreSQL only. Changes in
@@ -998,3 +933,9 @@ ______________________________________________________________________
   `fastupdate = off` and alters existing indexes automatically, stopping further
   growth, though space already consumed is reclaimed only by a one-time
   `REINDEX INDEX idx_messages_content_trgm;`.
+
+### Checking a session's replica revision
+
+Request `GET /api/v1/sessions/{id}/source-revision` from the local server and the PostgreSQL replica. The session has reached the replica when `transcript_revision`, `source_archive_id`, and `source_database_generation` all match. Read the local server first, and check again after a local edit. A missing or deleted session returns 404; an unavailable revision returns 501. Other replica backends do not support this query.
+
+Copies of the same archive can diverge and reach the same revision number with different transcripts. In that case these fields cannot distinguish the copies.

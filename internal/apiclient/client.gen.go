@@ -29968,7 +29968,7 @@ type PutAPIV1SessionsIDParentErrorResponseJSON503 = APIErrorResponse
 
 type PutAPIV1SessionsIDParentErrorResponseJSON504 = APIErrorResponse
 
-type GetAPIV1SessionsIDSourceRevisionResponse = SessionSourceResponse
+type GetAPIV1SessionsIDSourceRevisionResponse = DBSessionSourceRevision
 
 type GetAPIV1SessionsIDSourceRevisionErrorResponse = APIErrorResponse
 
@@ -33299,6 +33299,16 @@ func (d DBSessionRecordedCost) Validate() error {
 	return errors
 }
 
+type DBSessionSourceRevision struct {
+	SourceArchiveID          string `json:"source_archive_id" validate:"required"`
+	SourceDatabaseGeneration string `json:"source_database_generation" validate:"required"`
+	TranscriptRevision       string `json:"transcript_revision" validate:"required"`
+}
+
+func (d DBSessionSourceRevision) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
 type DBSessionStats = db.SessionStats
 
 type DBSessionUsageTotal struct {
@@ -35880,15 +35890,6 @@ type SessionPushResponse struct {
 }
 
 func (s SessionPushResponse) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(s))
-}
-
-type SessionSourceResponse struct {
-	// SourceRevision Opaque token for the session's transcript revision, archive ID, and database generation. Compare it across servers; equal non-empty values mean the replica has committed the same transcript.
-	SourceRevision string `json:"source_revision" validate:"required"`
-}
-
-func (s SessionSourceResponse) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 

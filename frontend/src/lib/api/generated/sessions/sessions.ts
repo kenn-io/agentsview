@@ -9,6 +9,7 @@ import type {
   DbSessionCommitList,
   DbSessionExternalParent,
   DbSessionLabels,
+  DbSessionSourceRevision,
   DbSessionTiming,
   DbSidebarSessionIndex,
   DeleteApiV1SessionsByIdPathParameters,
@@ -64,7 +65,6 @@ import type {
   ServiceToolCallList,
   SessionDirectoryResponse,
   SessionPushResponse,
-  SessionSourceResponse,
   SessionToolSequencesResponse,
   SessionUsageResponse,
   SetSessionParentInputBody,
@@ -869,14 +869,14 @@ export const getGetApiV1SessionsByIdSourceRevisionUrl = ({
 };
 
 /**
- * Lets a client check whether a session has reached a PostgreSQL replica. Ask the local server and pg serve, then compare. Equal non-empty source_revision values mean the replica has committed the transcript the local server holds, under the same archive ID and database generation. Ask the local server first and the replica second; a local edit after the local read needs a new check. A match holds only at the replica read: a later push from a diverged archive copy can replace the transcript. Treat source_revision as an opaque token. On pg serve it is the session's transcript_revision, so transcript_revision there is an opaque token too rather than a decimal counter. A missing or deleted session returns HTTP 404. A store that can't answer, a session or archive with no recorded owner, or a replica session whose stored value isn't a token from this archive and generation, such as one last pushed by an older agentsview, returns HTTP 501 with code revision_unavailable.
+ * Compare all three fields with the local session to check whether the replica has committed its transcript. A missing session returns 404; an unavailable revision returns 501.
  * @summary Read session source revision
  */
 export const getApiV1SessionsByIdSourceRevision = async (
   { id }: GetApiV1SessionsByIdSourceRevisionPathParameters,
   options?: Parameters<typeof orvalFetch>[1],
-): Promise<SessionSourceResponse> => {
-  return orvalFetch<SessionSourceResponse>(getGetApiV1SessionsByIdSourceRevisionUrl({ id }), {
+): Promise<DbSessionSourceRevision> => {
+  return orvalFetch<DbSessionSourceRevision>(getGetApiV1SessionsByIdSourceRevisionUrl({ id }), {
     ...options,
     method: "GET",
   });
