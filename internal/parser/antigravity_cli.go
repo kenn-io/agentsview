@@ -330,10 +330,8 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// ANTIGRAVITY_KEY; the sidecar and history fallbacks above
 	// take precedence.
 	if ext == ".pb" && !hasTrajectory {
-		var strs []string
-		if HasAntigravityKey() {
-			strs, _ = antigravityCLIPreviewStrings(path)
-		} else {
+		strs, _ := antigravityCLIPreviewStrings(path)
+		if len(strs) == 0 {
 			data, err := os.ReadFile(strings.TrimSuffix(path, ".pb") + ".preview.json")
 			if err == nil {
 				var preview antigravityCLIPreview

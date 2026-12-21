@@ -91,6 +91,7 @@ func (p *antigravityCLIProvider) PlanRawCapture(ctx context.Context, source Sour
 	plan := RawCapturePlan{ConfiguredRoot: source.ConfiguredRoot, CaptureRoot: root, SourceKey: source.Key}
 	id := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(src.Path), ".db"), ".pb")
 	paths := append([]string{src.Path}, antigravityCLICompanionPaths(src.Path)...)
+	// Each capture backs up the shared summaries database before checking for changes, so large stores cost time on every audit pass.
 	paths = append(paths, filepath.Join(src.Root, "annotations", id+".pbtxt"), filepath.Join(src.Root, "cache", "last_conversations.json"), filepath.Join(src.Root, AntigravitySummariesDBName))
 	seen := map[string]bool{}
 	for _, local := range paths {

@@ -197,7 +197,13 @@ func TestAntigravityCLIRawCapturePreviewParity(t *testing.T) {
 			assert.Empty(t, empty)
 			previewPath := strings.TrimSuffix(path, ".pb") + ".preview.json"
 			require.NoError(t, os.WriteFile(previewPath, data, 0600))
+			t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x43}, 32)))
 			hosted, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, hosted.Results, 1)
+			assert.Equal(t, local.Results[0].Result.Messages, hosted.Results[0].Result.Messages)
+			t.Setenv("ANTIGRAVITY_KEY", "")
+			hosted, err = provider.Parse(t.Context(), ParseRequest{Source: source})
 			require.NoError(t, err)
 			require.Len(t, hosted.Results, 1)
 			assert.Equal(t, local.Results[0].Result.Messages, hosted.Results[0].Result.Messages)
@@ -209,4 +215,26 @@ func TestAntigravityCLIRawCapturePreviewParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAntigravityCLIRawCapturePreviewSymlinkRoot(t *testing.T) {
+	root := t.TempDir()
+	link := filepath.Join(t.TempDir(), "linked")
+	require.NoError(t, os.Symlink(root, link))
+	path := filepath.Join(link, "conversation.pb")
+	key := bytes.Repeat([]byte{0x42}, 32)
+	block, err := aes.NewCipher(key)
+	require.NoError(t, err)
+	gcm, err := cipher.NewGCM(block)
+	require.NoError(t, err)
+	nonce := bytes.Repeat([]byte{1}, gcm.NonceSize())
+	content := "Synthetic assistant response long enough to appear in the transcript preview."
+	plain := append([]byte{0x0a, byte(len(content))}, []byte(content)...)
+	require.NoError(t, os.WriteFile(path, append(nonce, gcm.Seal(nil, nonce, plain, nil)...), 0600))
+	t.Setenv("ANTIGRAVITY_KEY", base64.StdEncoding.EncodeToString(key))
+	plan := RawCapturePlan{CaptureRoot: root, SourceKey: path, Entries: []RawCaptureEntry{{Path: "conversation.pb", LocalPath: path}}}
+	entries, err := (&antigravityCLIProvider{}).DeriveRawCaptureEntries(t.Context(), plan, t.TempDir())
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "conversation.preview.json", entries[0].Path)
 }
