@@ -16,9 +16,10 @@ const (
 	// parsed again as JSON: the body, then a string, a string in that, and a
 	// string in that.
 	literalMaxReparse = 3
-	// literalMaxNestedString bounds each body or nested string decoded.
-	literalMaxNestedString = 4 << 20
 )
+
+// literalMaxNestedString bounds each body or nested string decoded.
+var literalMaxNestedString = 4 << 20
 
 // Candidate row sources the literal matcher decodes: a tool call's input, a
 // tool call's result, and a tool result event. Every other source is plain

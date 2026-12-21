@@ -235,17 +235,17 @@ func benchmarkRegexAlternatives(b *testing.B, d *DB, first, second string, match
 	}
 }
 
-// BenchmarkSearchContentLiteralToolRows scans 100,000 tool rows across 2,000
+// BenchmarkSearchContentToolRowModes scans 100,000 tool rows across 2,000
 // sessions. The rare encoded match forces a full archive scan; the short
 // pattern measures the same scan without an available raw text prefilter.
-func BenchmarkSearchContentLiteralToolRows(b *testing.B) {
+func BenchmarkSearchContentToolRowModes(b *testing.B) {
+	d := seedToolOutputSearchBenchmark(b)
+	_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = ? WHERE id=(SELECT min(id) FROM tool_calls)`, `{"output":"\u0065cho \"rare\""}`)
+	require.NoError(b, err)
+	var bytes int64
+	require.NoError(b, d.getReader().QueryRowContext(b.Context(), `SELECT sum(length(result_content)) FROM tool_calls`).Scan(&bytes))
 	for _, pattern := range []string{`echo "rare"`, "zz", `\b\B`} {
 		b.Run(pattern, func(b *testing.B) {
-			d := seedToolOutputSearchBenchmark(b)
-			_, err := d.getWriter().ExecContext(b.Context(), `UPDATE tool_calls SET result_content = ? WHERE id=(SELECT min(id) FROM tool_calls)`, `{"output":"\u0065cho \"rare\""}`)
-			require.NoError(b, err)
-			var bytes int64
-			require.NoError(b, d.getReader().QueryRowContext(b.Context(), `SELECT sum(length(result_content)) FROM tool_calls`).Scan(&bytes))
 			b.SetBytes(bytes)
 			f := ContentSearchFilter{Pattern: pattern, Mode: "literal", Sources: []string{"tool_result"}, Limit: 20}
 			if pattern == `\b\B` {
