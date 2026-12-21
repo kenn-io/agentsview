@@ -32,7 +32,10 @@ decision.
    relevance signals, never as truth probabilities.
 3. Choose the top 2-5 relevant sessions. Call `{{.ToolPrefix}}get_messages`{{if .AlternateToolPrefix}} or `{{.AlternateToolPrefix}}get_messages` using the same server as the search{{end}}
    to read each source around the relevant ordinal range.
-4. Follow `next_from` or expand the message range when the relevant decision or
+4. Pass the hit's `transcript_revision` as `expected_revision` when opening it
+   by full session ID and ordinal. Drain `body_cursor` with the session ID and
+   cursor before following `next_from`. Restart the lookup on `source_changed`.
+   Follow `next_from` or expand the message range when the relevant decision or
    a later correction may fall outside the first page. A snippet, summary, or
    short filtered page does not count as reading the source.
 5. Disclose explicit semantic errors. Use a lexical fallback only for an
