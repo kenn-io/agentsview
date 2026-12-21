@@ -195,7 +195,7 @@ func BenchmarkCodexParentTurnResolver(b *testing.B) {
 
 func BenchmarkCodexParentTokenCountResolver(b *testing.B) {
 	for _, counts := range []int{1000, 5000, 50000} {
-		b.Run(fmt.Sprint(counts), func(b *testing.B) {
+		b.Run(strconv.Itoa(counts), func(b *testing.B) {
 			root, childPath, parentID := writeCodexTurnContextFixture(b, 0, 0)
 			parentPath := filepath.Join(filepath.Dir(childPath), "rollout-2026-11-01T00-00-00-"+parentID+".jsonl")
 			f, err := os.OpenFile(parentPath, os.O_APPEND|os.O_WRONLY, 0o600)
