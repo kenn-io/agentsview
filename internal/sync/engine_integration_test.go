@@ -1073,6 +1073,14 @@ type openCodeStorageParseCountingProvider struct {
 	fingerprintCalls atomic.Int64
 }
 
+func (p *openCodeStorageParseCountingProvider) WatchRoots(ctx context.Context) ([]parser.WatchRoot, error) {
+	return p.Provider.(parser.WatchRootPlanner).WatchRoots(ctx)
+}
+
+func (p *openCodeStorageParseCountingProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
+	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
+}
+
 func (p *openCodeStorageParseCountingProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
 	p.fingerprintCalls.Add(1)
 	return p.Provider.Fingerprint(ctx, source)
@@ -1467,6 +1475,44 @@ func TestWatcherOverflowReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	assert.Equal(t, 1, result.Metrics.MaxRehydratedSources,
 		"overflow recovery must reparse event-sensitive storage sessions")
 	assertMessageContent(t, env.db, sessionID, "modified prompt")
+}
+
+func TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	storage.addSession(t, "proj", "drop-same-stat", "/workspace/app", "Drop Guard", 1779012000000, 1779012030000)
+	storage.addMessage(t, "drop-same-stat", "msg-user", "user", 1779012000000, nil)
+	partPath := storage.addTextPart(t, "drop-same-stat", "msg-user", "part-user", "original prompt", 1779012000000)
+	factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+	require.True(t, ok)
+	provider := &openCodeStorageParseCountingProvider{Provider: factory.NewProvider(parser.ProviderConfig{Roots: []string{env.opencodeDir}, Machine: "local"})}
+	engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {env.opencodeDir}},
+		Machine:   "local", ProviderFactories: []parser.ProviderFactory{openCodeStorageParseCountingFactory{provider: provider}},
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	roots := []string{env.opencodeDir}
+	before := provider.fingerprintCalls.Load()
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), roots, false))
+	require.Equal(t, before, provider.fingerprintCalls.Load(), "unchanged trusted session should skip fingerprinting")
+	engine.InvalidateEventDependentTrust()
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), roots, false))
+	require.Greater(t, provider.fingerprintCalls.Load(), before, "native drop must revoke trust")
+	assert.True(t, engine.LastReconciliationResult().Complete)
+	info, err := os.Stat(partPath)
+	require.NoError(t, err)
+	storage.addTextPart(t, "drop-same-stat", "msg-user", "part-user", "modified prompt", 1779012000000)
+	require.NoError(t, os.Chtimes(partPath, info.ModTime(), info.ModTime()))
+	changed, err := os.Stat(partPath)
+	require.NoError(t, err)
+	require.Equal(t, info.Size(), changed.Size())
+	require.Equal(t, info.ModTime(), changed.ModTime())
+	engine.InvalidateEventDependentTrust()
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), roots, false))
+	assert.True(t, engine.LastReconciliationResult().Complete)
+	assertMessageContent(t, env.db, "opencode:drop-same-stat", "modified prompt")
 }
 
 func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {

@@ -2148,7 +2148,10 @@ func loadOpenCodeStorageMessagesAndParts(
 			if mf.ID == "" {
 				return "", errors.New("missing id")
 			}
-			msgs = append(msgs, openCodeMessageRow{id: mf.ID, data: string(raw), contentHash: hex.EncodeToString(sum[:]), timeCreated: mf.Time.messageSortTime(), fileMtime: mustEntryMtime(entry)})
+			msgs = append(msgs, openCodeMessageRow{
+				id: mf.ID, data: string(raw), contentHash: hex.EncodeToString(sum[:]),
+				timeCreated: mf.Time.messageSortTime(), fileMtime: mustEntryMtime(entry),
+			})
 			return mf.ID, nil
 		},
 		func(id string, entry os.DirEntry, raw []byte) error {
@@ -2164,7 +2167,11 @@ func loadOpenCodeStorageMessagesAndParts(
 			if pf.MessageID == "" {
 				pf.MessageID = id
 			}
-			parts[id] = append(parts[id], openCodePartRow{id: pf.ID, messageID: pf.MessageID, data: string(raw), contentHash: hex.EncodeToString(sum[:]), timeCreated: pf.Time.partSortTime(), fileMtime: mustEntryMtime(entry)})
+			parts[id] = append(parts[id], openCodePartRow{
+				id: pf.ID, messageID: pf.MessageID, data: string(raw),
+				contentHash: hex.EncodeToString(sum[:]), timeCreated: pf.Time.partSortTime(),
+				fileMtime: mustEntryMtime(entry),
+			})
 			return nil
 		},
 	)
