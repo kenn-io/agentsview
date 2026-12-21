@@ -8,11 +8,14 @@ import (
 	"strings"
 )
 
-// jsonScanOptions accept JSON that agents really write: duplicate keys, which
-// tool arguments can carry, and invalid UTF-8 inside strings.
-var jsonScanOptions = []jsontext.Options{
-	jsontext.AllowDuplicateNames(true),
-	jsontext.AllowInvalidUTF8(true),
+// JSONScanOptions returns the decoder options for JSON that agents really
+// write: duplicate keys, which tool arguments can carry, and invalid UTF-8
+// inside strings.
+func JSONScanOptions() []jsontext.Options {
+	return []jsontext.Options{
+		jsontext.AllowDuplicateNames(true),
+		jsontext.AllowInvalidUTF8(true),
+	}
 }
 
 // RedactJSON masks secrets inside the decoded strings of a JSON document and
@@ -27,7 +30,7 @@ var jsonScanOptions = []jsontext.Options{
 // the rest is masked with Redact. Text that is not JSON at all is masked with
 // Redact.
 func RedactJSON(text string) string {
-	dec := jsontext.NewDecoder(strings.NewReader(text), jsonScanOptions...)
+	dec := jsontext.NewDecoder(strings.NewReader(text), JSONScanOptions()...)
 	var out []byte
 	copied := 0 // bytes of text already written to out
 	for {
@@ -77,7 +80,7 @@ func RedactJSONString(value string) string {
 
 // isJSONValue reports whether text is exactly one JSON value.
 func isJSONValue(text string) bool {
-	dec := jsontext.NewDecoder(strings.NewReader(text), jsonScanOptions...)
+	dec := jsontext.NewDecoder(strings.NewReader(text), JSONScanOptions()...)
 	if _, err := dec.ReadValue(); err != nil {
 		return false
 	}

@@ -2662,6 +2662,8 @@ an exact count. `excluded_combined` gives a retry with the remaining include
 flags for matches beyond the individual class hints, and failed diagnostic
 searches add no hint.
 
+Use `session search --literal` to match exact, case-sensitive text, including decoded JSON tool inputs and results.
+
 `session search` supports substring by default along with `--regex`, `--fts`,
 `--semantic`, and `--hybrid` modes. On SQLite, PostgreSQL, and ClickHouse, a
 default multi-word search puts exact-text matches first from every selected

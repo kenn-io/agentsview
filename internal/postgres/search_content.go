@@ -82,7 +82,7 @@ func (s *Store) SearchContent(
 
 	if len(f.Sources) == 0 {
 		f.Sources = []string{"messages", "tool_input", "tool_result"}
-		if f.Mode == "" || f.Mode == "substring" || f.Mode == "regex" {
+		if f.Mode == "" || f.Mode == "substring" || f.Mode == "regex" || f.Mode == "literal" {
 			f.Sources = append(f.Sources, "thinking")
 		}
 	}
@@ -100,6 +100,8 @@ func (s *Store) SearchContent(
 		return s.searchContentSubstringPG(ctx, f)
 	case "regex":
 		return s.searchContentRegexPG(ctx, f)
+	case "literal":
+		return s.searchContentLiteralPG(ctx, f)
 	default:
 		return db.ContentSearchPage{},
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid mode %q", f.Mode)}
@@ -513,7 +515,23 @@ func (s *Store) searchContentRegexPG(
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
 	lit := s.pgEncodableRegexText(db.RegexRequiredText(re))
+	return s.searchContentMatchPG(ctx, f, lit, db.RegexMatcher(re))
+}
 
+// searchContentLiteralPG filters on the required text of an exact pattern,
+// then matches it in Go, decoding JSON tool text.
+func (s *Store) searchContentLiteralPG(
+	ctx context.Context, f db.ContentSearchFilter,
+) (db.ContentSearchPage, error) {
+	lit := s.pgEncodableRegexText(db.LiteralRequiredText(f.Pattern))
+	return s.searchContentMatchPG(ctx, f, lit, db.LiteralMatcher(f.Pattern))
+}
+
+// searchContentMatchPG reads candidate rows holding the required text and
+// keeps the ones match accepts.
+func (s *Store) searchContentMatchPG(
+	ctx context.Context, f db.ContentSearchFilter, lit []db.RegexText, match db.ContentMatcher,
+) (db.ContentSearchPage, error) {
 	rows, err := s.pgRegexCandidateRows(ctx, f, lit)
 	if err != nil {
 		return db.ContentSearchPage{}, err
@@ -526,12 +544,13 @@ func (s *Store) searchContentRegexPG(
 	for rows.Next() {
 		var m db.ContentMatch
 		var body string
+		var src int
 		var legacyThinking bool
 		var ts *time.Time
 		if err := rows.Scan(
 			&m.SessionID, &m.Project, &m.Agent, &m.TranscriptRevision,
 			&m.Location, &m.Role, &m.ToolName, &m.Ordinal,
-			&ts, &body, &legacyThinking,
+			&ts, &body, &src, &legacyThinking,
 		); err != nil {
 			return db.ContentSearchPage{},
 				fmt.Errorf("scan pg regex candidate: %w", err)
@@ -539,8 +558,8 @@ func (s *Store) searchContentRegexPG(
 		if ts != nil {
 			m.Timestamp = FormatISO8601(*ts)
 		}
-		loc := re.FindStringIndex(body)
-		if loc == nil {
+		text, start, end, ok := match(src, body)
+		if !ok {
 			continue
 		}
 		if dedupe.Suppress(m, legacyThinking) {
@@ -550,7 +569,7 @@ func (s *Store) searchContentRegexPG(
 			seen++
 			continue
 		}
-		m.Snippet = f.BuildSnippet(body, loc[0], loc[1])
+		m.Snippet = f.BuildSnippet(text, start, end)
 		out = append(out, m)
 		if len(out) > f.Limit {
 			break
@@ -631,13 +650,13 @@ func (s *Store) pgRegexCandidateRows(
 		q := "SELECT '' AS session_id, '' AS project, '' AS agent, " +
 			"'' AS transcript_revision, '' AS location, '' AS role, " +
 			"'' AS tool_name, 0 AS ordinal, " +
-			"NULL::timestamptz AS ts, '' AS body, FALSE AS legacy_thinking WHERE FALSE"
+			"NULL::timestamptz AS ts, '' AS body, 0 AS src, FALSE AS legacy_thinking WHERE FALSE"
 		return s.pg.QueryContext(ctx, q)
 	}
 
 	query := "WITH scoped AS (SELECT id FROM sessions WHERE " + scopeWhere + ") " +
 		"SELECT session_id, project, agent, transcript_revision, location, role, tool_name, " +
-		"ordinal, ts, body, legacy_thinking FROM (" +
+		"ordinal, ts, body, src, legacy_thinking FROM (" +
 		strings.Join(branches, " UNION ALL ") +
 		") sub ORDER BY sort_ts DESC NULLS LAST, session_id ASC, ordinal ASC, src ASC, row_id ASC, body ASC"
 	return s.pg.QueryContext(ctx, query, pb.args...)

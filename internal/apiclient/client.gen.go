@@ -25764,6 +25764,7 @@ type GetAPIV1SearchContentQueryMode string
 const (
 	Fts       GetAPIV1SearchContentQueryMode = "fts"
 	Hybrid    GetAPIV1SearchContentQueryMode = "hybrid"
+	Literal   GetAPIV1SearchContentQueryMode = "literal"
 	Regex     GetAPIV1SearchContentQueryMode = "regex"
 	Semantic  GetAPIV1SearchContentQueryMode = "semantic"
 	Substring GetAPIV1SearchContentQueryMode = "substring"
@@ -25773,7 +25774,7 @@ const (
 // Validate checks if the GetAPIV1SearchContentQueryMode value is valid
 func (g GetAPIV1SearchContentQueryMode) Validate() error {
 	switch g {
-	case Fts, Hybrid, Regex, Semantic, Substring, Terms:
+	case Fts, Hybrid, Literal, Regex, Semantic, Substring, Terms:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid GetAPIV1SearchContentQueryMode value, got: %v", g))
