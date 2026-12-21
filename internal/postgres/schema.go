@@ -227,14 +227,6 @@ CREATE INDEX IF NOT EXISTS idx_sessions_parent
     ON sessions (parent_session_id)
     WHERE parent_session_id IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS session_source_witnesses (
- session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
- archive_id TEXT NOT NULL,
- generation TEXT NOT NULL,
- transcript_revision TEXT NOT NULL,
- revision TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS messages (
     session_id     TEXT NOT NULL,
     ordinal        INT NOT NULL,
@@ -2853,8 +2845,7 @@ func pushSchemaCurrent(ctx context.Context, db *sql.DB) bool {
 	if err := checkPushSchemaCompat(ctx, db); err != nil {
 		return false
 	}
-	if !pgHasTable(ctx, db, "session_source_witnesses") ||
-		!pgHasTable(ctx, db, "commit_links") ||
+	if !pgHasTable(ctx, db, "commit_links") ||
 		!pgHasTable(ctx, db, "retained_commit_links") ||
 		!pgHasTable(ctx, db, "model_pricing") ||
 		!pgHasTable(ctx, db, "model_pricing_bands") ||

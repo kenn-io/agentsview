@@ -62,7 +62,6 @@ var hostedTables = append([]HostedTable{
 	{Name: "hosted_tenant_binding", Key: []string{"singleton"}},
 	{Name: "sync_metadata", Key: []string{"key"}},
 	{Name: "sessions", Key: []string{"id"}},
-	{Name: "session_source_witnesses", Key: []string{"session_id"}, ForeignKeys: sessionHostedFK()},
 	{Name: "messages", Key: []string{"session_id", "ordinal"}, ForeignKeys: sessionHostedFK()},
 	{Name: "usage_events", Key: []string{"id"}, ForeignKeys: sessionHostedFK()},
 	{Name: "session_plan_usage", Key: []string{"session_id"}, ForeignKeys: sessionHostedFK()},

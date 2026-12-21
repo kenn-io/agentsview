@@ -141,7 +141,7 @@ func TestSessionSourceSkipsUsage(t *testing.T) {
 	tx, err := f.pg.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
-	_, err = readPushSessionMessageComparisons(ctx, tx, []string{"old"}, false, true)
+	_, err = readPushSessionMessageComparisons(ctx, tx, []string{"old"}, false)
 	require.Error(t, err)
 	require.NoError(t, tx.Rollback())
 	_, err = f.pg.ExecContext(ctx, "ALTER TABLE messages RENAME TO saved_messages")
@@ -193,7 +193,7 @@ func TestSessionSourceLegacyReplica(t *testing.T) {
 	ctx := t.Context()
 	_, err := f.sync().Push(ctx, true, nil)
 	require.NoError(t, err)
-	_, err = f.pg.ExecContext(ctx, "DROP TABLE session_source_witnesses")
+	_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET transcript_revision='1'")
 	require.NoError(t, err)
 	store := &Store{pg: f.pg, ownedDB: f.pg}
 	_, _, err = store.SessionSourceRevision(ctx, "old")
@@ -206,4 +206,83 @@ func TestSessionSourceLegacyReplica(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, local, remote)
+}
+
+func TestSessionSourceUnknownTokens(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	_, err := f.sync().Push(ctx, true, nil)
+	require.NoError(t, err)
+	store := &Store{pg: f.pg}
+	for _, token := range []string{"1", "malformed", db.SourceToken("revision", "other", "generation", "1:0123456789abcdef0123456789abcdef"), db.SourceToken("unknown", "owner", "generation", "1:0123456789abcdef0123456789abcdef")} {
+		_, err := f.pg.ExecContext(ctx, "UPDATE sessions SET transcript_revision=$1 WHERE id='old'", token)
+		require.NoError(t, err)
+		_, _, err = store.SessionSourceRevision(ctx, "old")
+		require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
+	}
+}
+
+func TestSessionSourceUpgradeBackfill(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	s := f.sync()
+	_, err := s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET transcript_revision='1'")
+	require.NoError(t, err)
+	// Model a replica with all old backfills complete but no source-token pass.
+	require.NoError(t, s.effectiveSyncState().SetSyncState(ctx, transcriptRevisionBackfillStateKey, ""))
+	interrupted, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.afterPushBatch = cancel
+	_, err = s.Push(interrupted, false, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	store := &Store{pg: f.pg}
+	ids := f.sessionIDs(t)
+	require.Len(t, ids, 3)
+	confirmed := 0
+	for _, id := range ids {
+		_, _, readErr := store.SessionSourceRevision(ctx, id)
+		if readErr == nil {
+			confirmed++
+		} else {
+			require.ErrorIs(t, readErr, db.ErrSessionRevisionUnavailable)
+		}
+	}
+	require.Equal(t, 1, confirmed)
+	s.afterPushBatch = nil
+	_, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	for _, id := range []string{"old", "mid", "new"} {
+		local, _, err := f.local.SessionSourceRevision(ctx, id)
+		require.NoError(t, err)
+		remote, found, err := store.SessionSourceRevision(ctx, id)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, local, remote)
+	}
+}
+
+func TestSessionSourceOldPublisher(t *testing.T) {
+	f := newResumeFixture(t)
+	ctx := t.Context()
+	s := f.sync()
+	_, err := s.Push(ctx, true, nil)
+	require.NoError(t, err)
+	sess, err := f.local.GetSession(ctx, "old")
+	require.NoError(t, err)
+	tx, err := f.pg.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	// The old writer's session upsert always writes the numeric local revision,
+	// even when owner, generation, and transcript counter are unchanged.
+	markerID, err := s.pushMarkerID(ctx)
+	require.NoError(t, err)
+	require.NoError(t, s.pushSession(ctx, tx, *sess, markerID, nil))
+	_, err = tx.ExecContext(ctx, "UPDATE messages SET content='divergent' WHERE session_id='old'")
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	store := &Store{pg: f.pg}
+	_, _, err = store.SessionSourceRevision(ctx, "old")
+	require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
 }

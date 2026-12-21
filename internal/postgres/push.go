@@ -36,7 +36,7 @@ const (
 	commitLinksBackfillStateKey            = "pg_commit_links_backfill_v3"
 	messageDialogueBackfillStateKey        = "pg_message_dialogue_backfill_v1"
 	dialogueCopyBackfillStateKey           = "pg_dialogue_copy_backfill_v1"
-	transcriptRevisionBackfillStateKey     = "pg_transcript_revision_backfill_v1"
+	transcriptRevisionBackfillStateKey     = "pg_transcript_revision_backfill_v2"
 	sessionProvenanceBackfillStateKey      = "pg_session_provenance_backfill_v2"
 	timestampNormalizationBackfillStateKey = "pg_timestamp_normalization_backfill_v1"
 	unfilteredPublicationScope             = "all-projects"
@@ -1625,6 +1625,14 @@ func (s *Sync) pushBatchAttempt(
 		}
 	}
 
+	// A source token captured after session selection cannot attest to older metadata.
+	for _, sess := range batch {
+		numeric, valid := db.ParseSourceRevision(sourceRevisions[sess.ID], s.archiveID, s.databaseGeneration)
+		if !valid || sess.TranscriptRevision == nil || numeric != *sess.TranscriptRevision {
+			delete(sourceRevisions, sess.ID)
+		}
+	}
+
 	// A dedicated connection lets batched preloads and writes reach the pgx
 	// connection that holds this transaction.
 	conn, err := s.pg.Conn(ctx)
@@ -1672,7 +1680,7 @@ func (s *Sync) pushBatchAttempt(
 	comparisons := (*pushMessageComparison)(nil)
 	if preloadComparisons && len(sessionIDs) > 0 {
 		comparisonsBatch, err := readPushSessionMessageComparisonsWithConn(
-			ctx, conn, tx, sessionIDs, true, true,
+			ctx, conn, tx, sessionIDs, true,
 		)
 		if err != nil {
 			_ = tx.Rollback()
@@ -1684,6 +1692,31 @@ func (s *Sync) pushBatchAttempt(
 			)
 		}
 		comparisons = comparisonsBatch
+	}
+
+	// Compare before the session upsert overwrites the prior publisher's token.
+	verified := make(map[string]bool, len(batch))
+	rows, err := tx.QueryContext(ctx, "SELECT id, COALESCE(transcript_revision, '') FROM sessions WHERE id=ANY($1) FOR UPDATE", sessionIDs)
+	if err != nil {
+		return batchResult{}, err
+	}
+	for rows.Next() {
+		var id, prior string
+		if err := rows.Scan(&id, &prior); err != nil {
+			rows.Close()
+			return batchResult{}, err
+		}
+		verified[id] = sourceRevisions[id] != "" && prior == sourceRevisions[id]
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return batchResult{}, err
+	}
+	for _, sess := range batch {
+		if !verified[sess.ID] {
+			batchExistingSessions = false
+		}
 	}
 
 	var newSessions *newSessionBatch
@@ -1782,7 +1815,7 @@ func (s *Sync) pushBatchAttempt(
 		}
 
 		msgCount, messagesChanged, err := s.pushMessages(
-			ctx, tx, sess.ID, rewriteTranscripts,
+			ctx, tx, sess.ID, rewriteTranscripts || !verified[sess.ID],
 			sessionUsageFingerprints, comparisons,
 		)
 		if err != nil {
@@ -1868,14 +1901,10 @@ func (s *Sync) pushBatchAttempt(
 			return batchResult{}, err
 		}
 		if !found || revision != sourceRevisions[sess.ID] {
-			revision = ""
+			revision = db.TranscriptRevisionValue(sess.TranscriptRevision)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO session_source_witnesses
-   (session_id, archive_id, generation, transcript_revision, revision)
-   SELECT id, source_archive_id, source_database_generation, transcript_revision, $2
-   FROM sessions WHERE id=$1 AND source_archive_id=$3 AND source_database_generation=$4
-   ON CONFLICT(session_id) DO UPDATE SET archive_id=EXCLUDED.archive_id,
-   generation=EXCLUDED.generation, transcript_revision=EXCLUDED.transcript_revision, revision=EXCLUDED.revision`,
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET transcript_revision=$2
+ WHERE id=$1 AND source_archive_id=$3 AND source_database_generation=$4`,
 			sess.ID, revision, s.archiveID, s.databaseGeneration)
 		if err != nil {
 			return batchResult{}, err
@@ -3577,7 +3606,7 @@ func (s *Sync) pushMessages(
 	usageChanged := true
 	if !rewriteTranscripts {
 		if comparisons == nil {
-			comparisons, err = readPushSessionMessageComparisons(ctx, tx, []string{sessionID}, false, true)
+			comparisons, err = readPushSessionMessageComparisons(ctx, tx, []string{sessionID}, false)
 			if err != nil {
 				return 0, false, fmt.Errorf("reading pg message comparison: %w", err)
 			}

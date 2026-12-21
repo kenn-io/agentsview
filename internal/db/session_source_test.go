@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/base64"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -142,4 +143,16 @@ func TestSessionSourceMissingWitness(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = d.SessionSourceRevision(t.Context(), "source")
 	require.ErrorIs(t, err, ErrSessionRevisionUnavailable)
+}
+
+func TestSessionSourceTokenValidation(t *testing.T) {
+	const witness = "0123456789abcdef0123456789abcdef"
+	valid := SourceToken("revision", "archive", "generation", "1:"+witness)
+	revision, ok := ParseSourceRevision(valid, "archive", "generation")
+	require.True(t, ok)
+	require.Equal(t, "1", revision)
+	for _, token := range []string{"1", "broken", base64.RawURLEncoding.EncodeToString([]byte(`["v2","revision","archive","generation","1:` + witness + `"]`)), SourceToken("revision", "archive", "generation", "1:"), SourceToken("revision", "archive", "generation", "invalid:"+witness), SourceToken("revision", "other", "generation", "1:"+witness)} {
+		_, ok := ParseSourceRevision(token, "archive", "generation")
+		require.False(t, ok, token)
+	}
 }

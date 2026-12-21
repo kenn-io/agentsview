@@ -352,9 +352,8 @@ func readPushSessionMessageComparisons(
 	tx *sql.Tx,
 	sessionIDs []string,
 	includeFriction bool,
-	includeUsage bool,
 ) (*pushMessageComparison, error) {
-	return readPushSessionMessageComparisonsWithConn(ctx, nil, tx, sessionIDs, includeFriction, includeUsage)
+	return readPushSessionMessageComparisonsWithConn(ctx, nil, tx, sessionIDs, includeFriction)
 }
 
 func readPushSessionMessageComparisonsWithConn(
@@ -363,7 +362,6 @@ func readPushSessionMessageComparisonsWithConn(
 	tx *sql.Tx,
 	sessionIDs []string,
 	includeFriction bool,
-	includeUsage bool,
 ) (*pushMessageComparison, error) {
 	comparisons := &pushMessageComparison{
 		MessageContentHash:      make(map[string]string, len(sessionIDs)),
@@ -389,9 +387,7 @@ func readPushSessionMessageComparisonsWithConn(
 		wave1 = append(wave1,
 			pushMessageContentHashQuery(chunk, comparisons.MessageContentHash),
 		)
-		if includeUsage {
-			wave1 = append(wave1, pushUsageEventFingerprintQuery(chunk, comparisons.UsageEventFingerprint))
-		}
+		wave1 = append(wave1, pushUsageEventFingerprintQuery(chunk, comparisons.UsageEventFingerprint))
 		if err := runPGBatchQueries(ctx, conn, tx, wave1); err != nil {
 			return nil, err
 		}
