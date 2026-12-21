@@ -921,11 +921,12 @@ A client that searches both a local archive and the replica can check one
 session without waiting for the whole push. Both the local server and
 `pg serve` answer `GET /api/v1/sessions/{id}/source-revision`.
 
-Ask the replica first, then the local server. Each returns `source_revision`.
-Equal non-empty values mean the replica has committed the transcript the local
-server holds now, under the same archive ID and database generation. Drop the
+Ask the local server first, then the replica. Each returns `source_revision`.
+Equal non-empty values mean the replica had committed the transcript the local
+server held, under the same archive ID and database generation. Drop the
 pending local edit only then. An edit made after the local read counts as a new
-pending edit.
+pending edit. A match holds only at the replica read: a later push from a
+diverged copy of the archive can replace the replica's transcript.
 
 For example, a push commits session A and stops before session B. Both servers
 return equal values for A, and the replica returns 404 for B. Editing A changes
