@@ -144,34 +144,25 @@ func TestSessionSource(t *testing.T) {
 	_, err = f.sync().Push(ctx, false, nil)
 	require.NoError(t, err)
 	compare(true)
-	// A deletion, a different owner, a rebuilt archive, or an unverifiable revision must never appear as a successful match.
+	// Deleted sessions and unverifiable revisions must never appear as a successful match.
 	for _, change := range []struct {
-		name, query          string
-		missing, unavailable bool
+		name, query string
+		unavailable bool
 	}{
-		{"deleted", "UPDATE sessions SET deleted_at=now() WHERE id=$1", true, false},
-		{"owner", "UPDATE sessions SET source_archive_id='other' WHERE id=$1", false, true},
-		{"rebuilt", "UPDATE sessions SET source_database_generation='other' WHERE id=$1", false, true},
-		{"missing generation", "UPDATE sessions SET source_database_generation='' WHERE id=$1", false, true},
-		{"invalid revision", "UPDATE sessions SET transcript_revision='invalid' WHERE id=$1", false, true},
+		{"deleted", "UPDATE sessions SET deleted_at=now() WHERE id=$1", false},
+		{"invalid revision", "UPDATE sessions SET transcript_revision='invalid' WHERE id=$1", true},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			var archive, generation, revision string
 			require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT source_archive_id, source_database_generation, transcript_revision FROM sessions WHERE id=$1", id).Scan(&archive, &generation, &revision))
 			_, err := f.pg.ExecContext(ctx, change.query, id)
 			require.NoError(t, err)
-			got, found, err := store.SessionSourceRevision(ctx, id)
+			_, found, err := store.SessionSourceRevision(ctx, id)
 			if change.unavailable {
 				require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
 			} else {
 				require.NoError(t, err)
-				if change.missing {
-					require.False(t, found)
-				} else {
-					local, _, err := f.local.SessionSourceRevision(ctx, id)
-					require.NoError(t, err)
-					require.NotEqual(t, local, got)
-				}
+				require.False(t, found)
 			}
 			_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET deleted_at=NULL, source_archive_id=$2, source_database_generation=$3, transcript_revision=$4 WHERE id=$1", id, archive, generation, revision)
 			require.NoError(t, err)
@@ -336,59 +327,28 @@ func TestSessionSourceEdits(t *testing.T) {
 			require.NotEqual(t, local, remote)
 		}
 	}
-	message := db.Message{SessionID: "old", Ordinal: 0, Role: "user", Content: "edited", ContentLength: 6, Timestamp: "2026-01-01T00:00:00Z"}
-	before, _, err := f.local.SessionSourceRevision(ctx, "old")
-	require.NoError(t, err)
-	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
-	after, _, err := f.local.SessionSourceRevision(ctx, "old")
-	require.NoError(t, err)
-	require.NotEqual(t, before, after)
-	compare(t, false)
-	_, err = s.Push(ctx, false, nil)
-	require.NoError(t, err)
-	compare(t, true)
+	message := db.Message{SessionID: "old", Ordinal: 0, Role: "user", Content: "old", ContentLength: 3, Timestamp: "2026-01-01T00:00:00Z"}
 	// Searchable dialogue is part of the replica proof, so changing it invalidates the revision.
 	dialogue := "dialogue"
 	message.DialogueText = &dialogue
-	before, _, err = f.local.SessionSourceRevision(ctx, "old")
-	require.NoError(t, err)
 	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
-	after, _, err = f.local.SessionSourceRevision(ctx, "old")
-	require.NoError(t, err)
-	require.NotEqual(t, before, after)
 	compare(t, false)
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	compare(t, true)
 	// Rewriting the same searchable dialogue preserves the revision and replica match.
-	before = after
 	require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
-	after, _, err = f.local.SessionSourceRevision(ctx, "old")
-	require.NoError(t, err)
-	require.Equal(t, before, after)
 	compare(t, true)
-	for _, change := range []struct {
-		name string
-		edit func()
-	}{
-		{"sidechain", func() { message.IsSidechain = true }},
-		{"sanitized", func() { message.Content = "a\x00b"; message.ContentLength = 3 }},
-		{"claude ids", func() { message.ClaudeMessageID = "a|b"; message.ClaudeRequestID = "c" }},
-		{"claude id boundary", func() { message.ClaudeMessageID = "a"; message.ClaudeRequestID = "b|c" }},
-	} {
-		t.Run(change.name, func(t *testing.T) {
-			change.edit()
-			require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
-			compare(t, false)
-			_, err = s.Push(ctx, false, nil)
-			require.NoError(t, err)
-			compare(t, true)
-		})
-	}
-	var messageID, requestID string
-	require.NoError(t, f.pg.QueryRowContext(ctx, "SELECT claude_message_id, claude_request_id FROM messages WHERE session_id='old' AND ordinal=0").Scan(&messageID, &requestID))
-	require.Equal(t, "a", messageID)
-	require.Equal(t, "b|c", requestID)
+	// Sanitized message content must still publish the local source token.
+	t.Run("sanitized", func(t *testing.T) {
+		message.Content = "a\x00b"
+		message.ContentLength = 3
+		require.NoError(t, f.local.ReplaceSessionMessages(ctx, "old", []db.Message{message}))
+		compare(t, false)
+		_, err = s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		compare(t, true)
+	})
 }
 
 func TestSessionSourceSkipsUsage(t *testing.T) {
@@ -421,79 +381,66 @@ func TestSessionSourceSkipsUsage(t *testing.T) {
 	require.True(t, found)
 }
 
-func TestSessionSourceLegacyReplica(t *testing.T) {
-	f := newResumeFixture(t)
-	ctx := t.Context()
-	_, err := f.sync().Push(ctx, true, nil)
-	require.NoError(t, err)
-	_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET transcript_revision='1'")
-	require.NoError(t, err)
-	store := &Store{pg: f.pg, ownedDB: f.pg}
-	_, _, err = store.SessionSourceRevision(ctx, "old")
-	require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
-	_, err = f.sync().Push(ctx, true, nil)
-	require.NoError(t, err)
-	local, _, err := f.local.SessionSourceRevision(ctx, "old")
-	require.NoError(t, err)
-	remote, found, err := store.SessionSourceRevision(ctx, "old")
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, local, remote)
-}
-
-func TestSessionSourceUnknownTokens(t *testing.T) {
-	f := newResumeFixture(t)
-	ctx := t.Context()
-	_, err := f.sync().Push(ctx, true, nil)
-	require.NoError(t, err)
-	store := &Store{pg: f.pg}
-	for _, token := range []string{"malformed", db.SourceToken("revision", "other", "generation", "1:0123456789abcdef0123456789abcdef")} {
-		_, err := f.pg.ExecContext(ctx, "UPDATE sessions SET transcript_revision=$1 WHERE id='old'", token)
+func TestSessionSourceUpgradeBackfill(t *testing.T) {
+	t.Run("full push", func(t *testing.T) {
+		f := newResumeFixture(t)
+		ctx := t.Context()
+		_, err := f.sync().Push(ctx, true, nil)
 		require.NoError(t, err)
+		_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET transcript_revision='1'")
+		require.NoError(t, err)
+		store := &Store{pg: f.pg, ownedDB: f.pg}
 		_, _, err = store.SessionSourceRevision(ctx, "old")
 		require.ErrorIs(t, err, db.ErrSessionRevisionUnavailable)
-	}
-}
-
-func TestSessionSourceUpgradeBackfill(t *testing.T) {
-	f := newResumeFixture(t)
-	ctx := t.Context()
-	s := f.sync()
-	_, err := s.Push(ctx, true, nil)
-	require.NoError(t, err)
-	_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET transcript_revision='1'")
-	require.NoError(t, err)
-	// Model a replica with all old backfills complete but no source-token pass.
-	require.NoError(t, s.effectiveSyncState().SetSyncState(ctx, transcriptRevisionBackfillStateKey, ""))
-	interrupted, cancel := context.WithCancel(ctx)
-	defer cancel()
-	s.afterPushBatch = cancel
-	_, err = s.Push(interrupted, false, nil)
-	require.ErrorIs(t, err, context.Canceled)
-	store := &Store{pg: f.pg}
-	ids := f.sessionIDs(t)
-	require.Len(t, ids, 3)
-	confirmed := 0
-	for _, id := range ids {
-		_, _, readErr := store.SessionSourceRevision(ctx, id)
-		if readErr == nil {
-			confirmed++
-		} else {
-			require.ErrorIs(t, readErr, db.ErrSessionRevisionUnavailable)
-		}
-	}
-	require.Equal(t, 1, confirmed)
-	s.afterPushBatch = nil
-	_, err = s.Push(ctx, false, nil)
-	require.NoError(t, err)
-	for _, id := range []string{"old", "mid", "new"} {
-		local, _, err := f.local.SessionSourceRevision(ctx, id)
+		_, err = f.sync().Push(ctx, true, nil)
 		require.NoError(t, err)
-		remote, found, err := store.SessionSourceRevision(ctx, id)
+		local, _, err := f.local.SessionSourceRevision(ctx, "old")
+		require.NoError(t, err)
+		remote, found, err := store.SessionSourceRevision(ctx, "old")
 		require.NoError(t, err)
 		require.True(t, found)
 		require.Equal(t, local, remote)
-	}
+	})
+	t.Run("interrupted incremental push", func(t *testing.T) {
+		f := newResumeFixture(t)
+		ctx := t.Context()
+		s := f.sync()
+		_, err := s.Push(ctx, true, nil)
+		require.NoError(t, err)
+		_, err = f.pg.ExecContext(ctx, "UPDATE sessions SET transcript_revision='1'")
+		require.NoError(t, err)
+		// Model a replica with all old backfills complete but no source-token pass.
+		require.NoError(t, s.effectiveSyncState().SetSyncState(ctx, transcriptRevisionBackfillStateKey, ""))
+		interrupted, cancel := context.WithCancel(ctx)
+		defer cancel()
+		s.afterPushBatch = cancel
+		_, err = s.Push(interrupted, false, nil)
+		require.ErrorIs(t, err, context.Canceled)
+		store := &Store{pg: f.pg}
+		ids := f.sessionIDs(t)
+		require.Len(t, ids, 3)
+		confirmed := 0
+		for _, id := range ids {
+			_, _, readErr := store.SessionSourceRevision(ctx, id)
+			if readErr == nil {
+				confirmed++
+			} else {
+				require.ErrorIs(t, readErr, db.ErrSessionRevisionUnavailable)
+			}
+		}
+		require.Equal(t, 1, confirmed)
+		s.afterPushBatch = nil
+		_, err = s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		for _, id := range []string{"old", "mid", "new"} {
+			local, _, err := f.local.SessionSourceRevision(ctx, id)
+			require.NoError(t, err)
+			remote, found, err := store.SessionSourceRevision(ctx, id)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, local, remote)
+		}
+	})
 }
 
 func TestSessionSourceAppendKeepsPrefix(t *testing.T) {

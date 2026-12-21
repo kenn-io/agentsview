@@ -215,7 +215,7 @@ func TestPGPushExistingSessionBatchHandlesConcurrentOwnershipAndExclusion(t *tes
 		wantOwnerAfter string
 	}{
 		{
-			name: "concurrent_owner_takeover_on_noop_upsert",
+			name: "concurrent_owner_takeover_waits_for_push_lock",
 			inject: func(t *testing.T, s *Sync) <-chan error {
 				done := make(chan error, 1)
 				go func() {

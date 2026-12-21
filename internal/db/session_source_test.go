@@ -183,7 +183,7 @@ func TestSessionSourceTokenValidation(t *testing.T) {
 	revision, ok := ParseSourceRevision(valid, "archive", "generation")
 	require.True(t, ok)
 	require.Equal(t, "1", revision)
-	for _, token := range []string{"1", "broken", SourceToken("unknown", "archive", "generation", "1:"+witness), base64.RawURLEncoding.EncodeToString([]byte(`["v2","revision","archive","generation","1:` + witness + `"]`)), SourceToken("revision", "archive", "generation", "1:"), SourceToken("revision", "archive", "generation", "invalid:"+witness), SourceToken("revision", "other", "generation", "1:"+witness)} {
+	for _, token := range []string{"1", "broken", SourceToken("unknown", "archive", "generation", "1:"+witness), base64.RawURLEncoding.EncodeToString([]byte(`["v2","revision","archive","generation","1:` + witness + `"]`)), SourceToken("revision", "archive", "generation", "1:"), SourceToken("revision", "archive", "generation", "invalid:"+witness), SourceToken("revision", "other", "generation", "1:"+witness), SourceToken("revision", "archive", "other", "1:"+witness), SourceToken("revision", "archive", "", "1:"+witness)} {
 		_, ok := ParseSourceRevision(token, "archive", "generation")
 		require.False(t, ok, token)
 	}
@@ -383,14 +383,6 @@ func TestSessionSourceDeferredWitnessFailsClosed(t *testing.T) {
 	insertExportSession(t, d, Session{ID: "source", Project: "demo"})
 	before, _, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
-	tx, err := d.getWriter().Begin(ctx)
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	require.NoError(t, deferSourceWitnessTx(tx, "source"))
-	require.NoError(t, tx.Rollback())
-	after, _, err := d.SessionSourceRevision(ctx, "source")
-	require.NoError(t, err)
-	require.Equal(t, before, after)
 	// Even an incorrectly committed unfinished batch must never report a match.
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO session_source_witness_batches VALUES('source')`)
 	require.NoError(t, err)

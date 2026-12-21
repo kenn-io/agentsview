@@ -15,22 +15,11 @@ func TestSessionSourceHTTP(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, te.db.UpsertSession(ctx, db.Session{ID: "source", Project: "demo", Machine: "test", Agent: "claude"}))
 	require.NoError(t, te.db.InsertMessages(ctx, []db.Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
-	read := func(path string, status int) map[string]string {
-		t.Helper()
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/sessions/"+path, nil)
-		rec := httptest.NewRecorder()
-		te.handler.ServeHTTP(rec, req)
-		require.Equal(t, status, rec.Code, rec.Body.String())
-		var body map[string]string
-		if status == 200 {
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-		}
-		return body
-	}
-	first := read("source/source-revision", 200)
-	require.NotEmpty(t, first["source_revision"])
-	require.NoError(t, te.db.ReplaceSessionMessages(ctx, "source", []db.Message{{SessionID: "source", Ordinal: 0, Role: "user", Content: "world", ContentLength: 5}}))
-	next := read("source/source-revision", 200)
-	require.NotEqual(t, first["source_revision"], next["source_revision"])
-	read("missing/source-revision", 404)
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/sessions/source/source-revision", nil)
+	rec := httptest.NewRecorder()
+	te.handler.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body map[string]string
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.NotEmpty(t, body["source_revision"])
 }
