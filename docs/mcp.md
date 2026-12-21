@@ -485,8 +485,7 @@ captured in the same storage query as the evidence, and a `revision_bound`
 response flag tells you whether every returned match carries that guarantee.
 Pass a match's revision as `expected_revision` to `get_messages`. If the
 transcript changed in the meantime, `get_messages` returns `source_changed`, so
-repeat the search and use the updated citation. On PostgreSQL the revision is
-an opaque token, so compare it for equality only.
+repeat the search and use the updated citation.
 
 `get_messages` returns archived message text by default (`text_mode: "stored"`).
 Set `text_mode: "visible"` to read conversation text without inline thinking or

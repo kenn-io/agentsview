@@ -1878,9 +1878,6 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.getWriter().ExecContext(ctx, toolsGenerationSchemaSQL)
 	}
 	if err == nil {
-		err = installSyncMarkerSchemaLocked(ctx, d.getWriter())
-	}
-	if err == nil {
 		_, err = d.getWriter().ExecContext(ctx, sessionPRLinksTriggersSQL)
 	}
 	if err == nil {
@@ -4794,7 +4791,7 @@ func installSyncMarkerSchemaLocked(ctx context.Context, w *writerHandle) error {
 		return fmt.Errorf("beginning sync_marker schema transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, syncMarkerSchemaSQL+sessionSourceWitnessSchemaSQL); err != nil {
+	if _, err := tx.ExecContext(ctx, syncMarkerSchemaSQL); err != nil {
 		return fmt.Errorf("creating sync_marker index and triggers: %w", err)
 	}
 	// Install column-dependent triggers after migrations in the same transaction.
