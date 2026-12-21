@@ -11398,7 +11398,9 @@ func (e *Engine) providerFreshDigestSourceCurrentInDB(ctx context.Context,
 			project, dataVersion, active, ok = storageSnap.State(string(owned), lookupPath)
 		}
 		if !ok || !active {
-			if _, _, found := e.db.GetFileInfoByAgentPath(ctx, lookupPath, string(owned)); !found {
+			if _, _, ok := e.db.GetFileInfoByAgentPath(ctx,
+				lookupPath, string(owned),
+			); !ok {
 				continue
 			}
 			project, dataVersion, _, _, active = e.db.GetSourceRepairStateByAgentPath(ctx,

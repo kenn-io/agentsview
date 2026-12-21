@@ -634,14 +634,10 @@ func (e *Engine) processProviderFile(
 	// also feeds the post-parse promotion below. Check archive repair state
 	// on each pass: project and data-version changes need no file change.
 	storageState, storageSnap, storageStateOK := e.openCodeStorageSessionGateState(file)
-	if storageStateOK && e.openCodeStorageSessionFresh(file.Path, storageState) {
-		lookupPath := file.Path
-		if e.pathRewriter != nil {
-			lookupPath = e.pathRewriter(lookupPath)
-		}
-		if e.providerFreshDigestSourceCurrentInDB(ctx, file.Agent, lookupPath) {
-			return processResult{skip: true}, true
-		}
+	if storageStateOK &&
+		e.openCodeStorageSessionFresh(file.Path, storageState) &&
+		e.providerFreshDigestSourceCurrentInDB(ctx, file.Agent, e.effectiveSourcePath(file.Path)) {
+		return processResult{skip: true}, true
 	}
 
 	factory, ok := e.sources().providerFactories[file.Agent]
