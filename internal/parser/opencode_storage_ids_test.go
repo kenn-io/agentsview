@@ -25,9 +25,9 @@ func TestOpenCodeStorageFingerprintMatchesNames(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			session := filepath.Join(root, "storage", "session", "global", tc.sessionName+".json")
-			writeOpenCodeStorageFile(t, session, map[string]any{"id": tc.sessionID})
-			for name, id := range map[string]string{"one": tc.firstID, "two": tc.secondID} {
-				writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "message", tc.sessionID, name+".json"), map[string]any{"id": id})
+			for _, path := range []string{session, filepath.Join(root, "storage", "message", tc.sessionID, "one.json"), filepath.Join(root, "storage", "message", tc.sessionID, "two.json")} {
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, nil, 0o600))
 			}
 			hash := buildOpenCodeStorageFingerprintWithSession(&openCodeStorageFingerprintSession{ID: tc.sessionID}, []openCodeMessageRow{{id: tc.firstID}, {id: tc.secondID}}, nil)
 			if tc.hash == "empty" {

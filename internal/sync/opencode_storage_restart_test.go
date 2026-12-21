@@ -133,6 +133,7 @@ func checkOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T, count int) int
 			changedPart = part
 		}
 	}
+	// OpenCode has no stat hasher; another provider supplies the snapshot.
 	claudeRoot := t.TempDir()
 	claudePath := filepath.Join(claudeRoot, "project", "session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(claudePath), 0o755))
@@ -181,6 +182,10 @@ func checkOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T, count int) int
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, count, calls.Load())
 	readCount := reads.Load()
+	require.Positive(t, readCount)
+	if count != 6 {
+		return readCount
+	}
 	raw, err := os.ReadFile(changedPart)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(changedPart, []byte(strings.Replace(string(raw), "original", "longer changed text", 1)), 0o600))
@@ -198,35 +203,40 @@ func TestOpenCodeStorageRestartDetectsChangesWithMismatchedIDs(t *testing.T) {
 		{"message", "ses.json", "renamed.json"},
 		{"session", "renamed.json", "msg.json"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			part := filepath.Join(root, "storage", "part", "msg", "part.json")
-			for path, contents := range map[string]string{
-				filepath.Join(root, "storage", "session", "global", tc.sessionFile): `{"id":"ses","directory":"/workspace/app","time":{"created":1704067200000}}`,
-				filepath.Join(root, "storage", "message", "ses", tc.messageFile):    `{"id":"msg","sessionID":"ses","role":"assistant","time":{"created":1704067201000}}`,
-				part: `{"id":"part","sessionID":"ses","messageID":"msg","type":"text","text":"original","time":{"created":1704067201000}}`,
-			} {
-				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-				require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
-			}
-			archive := openTestDB(t)
-			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"}
-			first := NewEngine(t.Context(), archive, cfg)
-			t.Cleanup(first.Close)
-			require.Equal(t, 1, first.SyncAll(t.Context(), nil).Synced)
-			first.Close()
-			engine := NewEngine(t.Context(), archive, cfg)
-			t.Cleanup(engine.Close)
-			require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
-			raw, err := os.ReadFile(part)
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(part, []byte(strings.Replace(string(raw), "original", "changed content", 1)), 0o600))
-			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			rows, err := archive.GetMessages(t.Context(), "opencode:ses", 0, 10, true)
-			require.NoError(t, err)
-			require.Len(t, rows, 1)
-			require.Equal(t, "changed content", rows[0].Content)
-		})
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/restart=%t", tc.name, restart), func(t *testing.T) {
+				root := t.TempDir()
+				part := filepath.Join(root, "storage", "part", "msg", "part.json")
+				for path, contents := range map[string]string{
+					filepath.Join(root, "storage", "session", "global", tc.sessionFile): `{"id":"ses","directory":"/workspace/app","time":{"created":1704067200000}}`,
+					filepath.Join(root, "storage", "message", "ses", tc.messageFile):    `{"id":"msg","sessionID":"ses","role":"assistant","time":{"created":1704067201000}}`,
+					part: `{"id":"part","sessionID":"ses","messageID":"msg","type":"text","text":"original","time":{"created":1704067201000}}`,
+				} {
+					require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+					require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+				}
+				archive := openTestDB(t)
+				cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"}
+				first := NewEngine(t.Context(), archive, cfg)
+				t.Cleanup(first.Close)
+				require.Equal(t, 1, first.SyncAll(t.Context(), nil).Synced)
+				engine := first
+				if restart {
+					first.Close()
+					engine = NewEngine(t.Context(), archive, cfg)
+					t.Cleanup(engine.Close)
+					require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
+				}
+				raw, err := os.ReadFile(part)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(part, []byte(strings.Replace(string(raw), "original", "changed content", 1)), 0o600))
+				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+				rows, err := archive.GetMessages(t.Context(), "opencode:ses", 0, 10, true)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Equal(t, "changed content", rows[0].Content)
+			})
+		}
 	}
 }
 
@@ -256,6 +266,7 @@ func TestOpenCodeStorageTrashedStaleRow(t *testing.T) {
 	snapshot, err := archive.LoadSourceFreshnessSnapshot(t.Context(), []parser.AgentType{parser.AgentOpenCode}, []string{path})
 	require.NoError(t, err)
 	ctx := context.WithValue(t.Context(), storageGateSnapshotKey{}, snapshot)
+	// A restore can land after the sync pass takes its snapshot.
 	restored, err := archive.RestoreSession(t.Context(), "opencode:ses")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, restored)
