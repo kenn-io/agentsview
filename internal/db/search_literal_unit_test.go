@@ -185,3 +185,30 @@ func TestLiteralJSONStringSizeLimit(t *testing.T) {
 	_, _, _, raw := LiteralSpan(2, string(body), "aaaa")
 	assert.True(t, raw)
 }
+
+func TestLiteralJSONStringTrailingText(t *testing.T) {
+	for _, src := range []int{1, 2, 3} {
+		body := `"hello" and goodbye`
+		text, start, end, ok := LiteralSpan(src, body, "hello")
+		require.True(t, ok)
+		assert.Equal(t, body, text)
+		assert.Equal(t, "hello", text[start:end])
+		_, _, _, ok = LiteralSpan(src, `"\u0068ello" suffix`, "hello")
+		assert.False(t, ok)
+	}
+}
+
+func TestLiteralNestedShortKeyRedaction(t *testing.T) {
+	const secret = "vZ7fK2mQ9xR4pL8sN6cY3wA5"
+	nested, err := json.Marshal(`{"id":"\u0076Z7fK2mQ9xR4pL8sN6cY3wA5"}`)
+	require.NoError(t, err)
+	for _, body := range []string{
+		`{"api_key":` + string(nested) + `}`,
+		`tools.exec_command({api_key:` + string(nested) + `})`,
+	} {
+		text, start, end, ok := LiteralSpan(1, body, secret)
+		require.True(t, ok)
+		assert.Equal(t, secret, text[start:end])
+		assert.NotContains(t, (ContentSearchFilter{}).BuildSnippet(text, start, end), secret)
+	}
+}
