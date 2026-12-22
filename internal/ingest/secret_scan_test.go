@@ -66,3 +66,21 @@ func TestScanSecretsFromMessagesParallelKeepsFieldPositions(t *testing.T) {
 	}, got)
 	assert.Equal(t, 4, definite)
 }
+
+func TestScanSecretsFromMessagesSplitPatch(t *testing.T) {
+	for _, field := range []string{"patchText", "input"} {
+		t.Run(field, func(t *testing.T) {
+			input := `{"` + field + `":"*** Begin Patch\n*** Add File: a\n+AKIA7QHWN2DKR4FYPLJM\n*** Delete File: b\n*** Delete File: c\n*** End Patch"}`
+			var calls []db.ToolCall
+			for _, path := range []string{"a", "b", "c"} {
+				calls = append(calls, db.ToolCall{ToolName: "apply_patch", ToolUseID: "same", FilePath: path, InputJSON: input})
+			}
+			calls = append(calls, db.ToolCall{ToolName: "apply_patch", ToolUseID: "same", FilePath: "d", InputJSON: strings.Replace(input, "File: a", "File: d", 1)})
+			findings, count := ingest.ScanSecretsFromMessages(db.Session{}, []db.Message{{ToolCalls: calls}}, secrets.ScanDefinite)
+			require.Equal(t, 2, count)
+			require.Len(t, findings, 2)
+			assert.Equal(t, 0, *findings[0].CallIndex)
+			assert.Equal(t, 3, *findings[1].CallIndex)
+		})
+	}
+}
