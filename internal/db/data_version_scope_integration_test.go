@@ -3824,6 +3824,14 @@ func TestSyntheticStopUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, "awaiting_user", *stopped.TerminationStatus)
 }
 
+func writePlainPiSession(t *testing.T, root string) {
+	t.Helper()
+	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T11-00-00-000Z_plain.jsonl"), []byte(
+		`{"type":"session","version":3,"id":"pi-plain-session","timestamp":"2026-12-14T11:00:00.000Z","cwd":"/work/project"}`+"\n"+
+			`{"type":"message","id":"p1","parentId":null,"timestamp":"2026-12-14T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`+"\n"+
+			`{"type":"message","id":"p2","parentId":"p1","timestamp":"2026-12-14T11:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"model":"gpt-5.4","usage":{"input":5,"output":2,"cacheRead":0,"cacheWrite":0}}}`+"\n"))
+}
+
 func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 	ctx := t.Context()
 	assert.ElementsMatch(t, []parser.AgentType{
@@ -3835,10 +3843,7 @@ func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 	corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", "session-cache-warm.jsonl"))
 	require.NoError(t, err)
 	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T10-00-00-000Z_warm.jsonl"), corpus)
-	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T11-00-00-000Z_plain.jsonl"), []byte(
-		`{"type":"session","version":3,"id":"pi-plain-session","timestamp":"2026-12-14T11:00:00.000Z","cwd":"/work/project"}`+"\n"+
-			`{"type":"message","id":"p1","parentId":null,"timestamp":"2026-12-14T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`+"\n"+
-			`{"type":"message","id":"p2","parentId":"p1","timestamp":"2026-12-14T11:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"model":"gpt-5.4","usage":{"input":5,"output":2,"cacheRead":0,"cacheWrite":0}}}`+"\n"))
+	writePlainPiSession(t, root)
 
 	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{
@@ -3906,10 +3911,7 @@ func TestPiBashUpgradeReparsesOnlyShellSessions(t *testing.T) {
 	corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", "session-bash.jsonl"))
 	require.NoError(t, err)
 	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T10-00-00-000Z_release.jsonl"), corpus)
-	dbtest.WriteTestFile(t, filepath.Join(root, "encoded-cwd", "2026-12-14T11-00-00-000Z_plain.jsonl"), []byte(
-		`{"type":"session","version":3,"id":"pi-plain-session","timestamp":"2026-12-14T11:00:00.000Z","cwd":"/work/project"}`+"\n"+
-			`{"type":"message","id":"p1","parentId":null,"timestamp":"2026-12-14T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`+"\n"+
-			`{"type":"message","id":"p2","parentId":"p1","timestamp":"2026-12-14T11:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"model":"gpt-5.4","usage":{"input":5,"output":2,"cacheRead":0,"cacheWrite":0}}}`+"\n"))
+	writePlainPiSession(t, root)
 
 	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{

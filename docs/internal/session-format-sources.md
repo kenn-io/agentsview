@@ -4319,8 +4319,8 @@ schemas keep their existing ordering behavior.
   keeps them from the model, so Agentsview omits them and links their children
   to the nearest visible ancestor. For other commands, `parsePiBashExecution`
   writes a `<bash-input>` user row (source UUID `<entry id>:command`) and a
-  `<bash-stdout>` child row (source UUID `<entry id>`) marked as tool output,
-  so output doesn't count as a prompt. Cancellation, nonzero exit, and
+  `<bash-stdout>` child row (source UUID `<entry id>`).
+  Both rows are tool output, so neither counts as a prompt. Cancellation, nonzero exit, and
   truncation notes use Pi's wording and follow the output block. Data version
   241 reparses OMP, OMO, StepCode, Direct API, and Prime Agent archives, and
   Pi sessions whose transcripts may contain `bashExecution`.

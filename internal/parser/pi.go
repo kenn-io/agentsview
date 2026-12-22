@@ -486,9 +486,8 @@ func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedM
 	if id != "" {
 		commandID = id + ":command"
 	}
-	// Keep literal closing tags inside the transcript's bash blocks.
-	command := strings.ReplaceAll(msg.Get("command").Str, "</bash-input>", "</\u200bbash-input>")
-	output := strings.ReplaceAll(msg.Get("output").Str, "</bash-stdout>", "</\u200bbash-stdout>")
+	command := msg.Get("command").Str
+	output := msg.Get("output").Str
 	if output == "" {
 		output = "(no output)"
 	}
@@ -509,6 +508,7 @@ func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedM
 	}
 	input := newPiUserMessage(line, ordinal, "<bash-input>"+command+"</bash-input>", commandID, parent)
 	result := newPiUserMessage(line, ordinal+1, text, id, commandID)
+	input.SourceSubtype = SourceSubtypeToolResult
 	result.SourceSubtype = SourceSubtypeToolResult
 	return []ParsedMessage{input, result}
 }

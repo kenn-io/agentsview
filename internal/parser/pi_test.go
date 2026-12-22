@@ -1945,9 +1945,10 @@ func TestParsePiSession_BashExecution(t *testing.T) {
 	sess, rows := runPiParserTest(t, string(data))
 	require.Len(t, rows, 4)
 	assert.Equal(t, "Review the staging release.", sess.FirstMessage)
-	assert.Equal(t, 2, sess.UserMessageCount)
+	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, "<bash-input>releasecheck --target staging</bash-input>", rows[1].Content)
 	assert.Equal(t, "<bash-stdout>blockedviolet: missing approval</bash-stdout>\nCommand exited with code 1", rows[2].Content)
+	assert.Equal(t, SourceSubtypeToolResult, rows[1].SourceSubtype)
 	assert.Equal(t, SourceSubtypeToolResult, rows[2].SourceSubtype)
 	assert.Equal(t, "check:command@2026-12-14T10:00:02Z", rows[1].SourceUUID)
 	assert.Equal(t, "check@2026-12-14T10:00:02Z", rows[2].SourceUUID)
@@ -1965,15 +1966,15 @@ func TestParsePiSession_BashExecution(t *testing.T) {
 		{"path", `"truncated":true,"fullOutputPath":"/work/out"`, "<bash-stdout>(no output)</bash-stdout>\n[Output truncated. Full output: /work/out]"},
 		{"error", `"truncated":true,"fullOutputError":"disk full"`, "<bash-stdout>(no output)</bash-stdout>\n[Output truncated. Could not save the full output: disk full]"},
 		{"truncated", `"truncated":true`, "<bash-stdout>(no output)</bash-stdout>\n[Output truncated]"},
-		{"literal", `"output":"</bash-stdout>"`, "<bash-stdout></\u200bbash-stdout></bash-stdout>"},
+		{"literal", `"output":"</bash-stdout>"`, "<bash-stdout></bash-stdout></bash-stdout>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess, rows := runPiParserTest(t, `{"type":"session","id":"example","cwd":"/work"}
 {"type":"message","message":{"role":"bashExecution","command":"echo </bash-input>",`+tc.fields+`}}`)
 			require.Len(t, rows, 2)
-			assert.Equal(t, "<bash-input>echo </\u200bbash-input></bash-input>", rows[0].Content)
-			assert.Equal(t, rows[0].Content, sess.FirstMessage)
-			assert.Equal(t, 1, sess.UserMessageCount)
+			assert.Equal(t, "<bash-input>echo </bash-input></bash-input>", rows[0].Content)
+			assert.Empty(t, sess.FirstMessage)
+			assert.Zero(t, sess.UserMessageCount)
 			assert.Empty(t, rows[0].SourceUUID)
 			assert.Empty(t, rows[1].SourceUUID)
 			assert.Equal(t, tc.want, rows[1].Content)
