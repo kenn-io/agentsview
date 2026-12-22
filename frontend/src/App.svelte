@@ -52,7 +52,7 @@
   import { m } from "./lib/i18n/index.js";
   import { XIcon } from "./lib/icons.js";
   import { documentTitle } from "./lib/utils/documentTitle.js";
-  import { setAuthToken, getAuthToken, setServerUrl } from "./lib/api/runtime.js";
+  import AuthPrompt from "./lib/components/settings/AuthPrompt.svelte";
   import { setupVisibilityHealthCheck } from "./lib/utils/health.js";
   import { LIVE_SESSION_API_VERSION } from "./lib/api/remoteVersion.js";
   import { reportTelemetry, setupTelemetryReporting } from "./lib/utils/telemetry.js";
@@ -68,21 +68,12 @@
     sessionRouteParamsForFilters,
   } from "./lib/stores/sessionRouteParams.js";
 
-  let globalAuthToken: string = $state("");
   let remoteLiveAllowed = $derived(sync.remoteLiveAllowed);
   let title = $derived(documentTitle({
     route: router.route,
     needsAuth: settings.needsAuth,
     sessionId: router.sessionId,
   }));
-  function handleGlobalAuth() {
-    const token = globalAuthToken.trim();
-    if (!token) return;
-    setAuthToken(token);
-    // Full reload ensures all stores (settings, sessions, starred,
-    // sync, pins, etc.) reinitialize with the new credentials.
-    window.location.reload();
-  }
   import {
     findUserPromptOrdinal,
     primaryOrdinal,
@@ -173,20 +164,31 @@
           if (!seen && current) sessions.loadChildSessions(id);
         });
         sessionTiming.load(id);
-        pins.loadForSession(id);
       } else {
         sessionActivity.clear();
         sessionTiming.reset();
         messages.clear();
         sessions.childSessions = new Map();
         sync.unwatchSession();
-        pins.clearSession();
       }
     });
     return () => {
       current = false;
     };
   });
+
+  $effect(() => {
+    if (router.route !== "sessions") return;
+    const id = sessions.activeSessionId;
+    // A replacement transcript can reuse a pinned row ID for a different reply.
+    if (!id) {
+      pins.clearSession();
+    } else if (messages.sessionId === id && (messages.loadedRevision !== null || !messages.loading)) {
+      void pins.loadForSession(id);
+    }
+  });
+
+  const LAST_MESSAGE = -1;
 
   // Scroll to pending ordinal once messages finish loading.
   // If the target message is hidden specifically because thinking
@@ -198,7 +200,7 @@
     const loading = messages.loading;
     const thinkingVisible = ui.isBlockVisible("thinking");
     untrack(() => {
-      if (ordinal === null || loading || !messageListRef) return;
+      if (ordinal === null || ordinal === LAST_MESSAGE || loading || !messageListRef) return;
       // A missing session keeps the anchor armed: recovery reloads
       // messages and re-runs this effect with them present.
       if (
@@ -662,9 +664,13 @@
     const call = parseScrollCall(linkedCallParam, linkedToolUseId, linkedRevision, linkedFingerprint);
     untrack(() => {
       ui.linkedMessage = null;
+      if (sid && !msgParam && ui.pendingScrollOrdinal === LAST_MESSAGE && ui.pendingScrollSession === sid) {
+        // The link was dropped before it resolved, so cancel the pending jump.
+        ui.clearScrollState();
+      }
       if (!sid || !msgParam) return;
       if (msgParam === "last") {
-        ui.pendingScrollOrdinal = -1;
+        ui.pendingScrollOrdinal = LAST_MESSAGE;
         ui.pendingScrollSession = sid;
       } else if (/^\d+$/.test(msgParam)) {
         const ordinal = Number(msgParam);
@@ -679,12 +685,17 @@
     const pending = ui.pendingScrollOrdinal;
     const loading = messages.loading;
     const msgs = messages.messages;
+    // A complete history or a newest-first window includes the final message.
+    const hasLast = messages.historyComplete || messages.hasOlder;
     untrack(() => {
-      if (pending !== -1 || loading || msgs.length === 0) return;
+      if (pending !== LAST_MESSAGE || loading || !hasLast || msgs.length === 0) return;
       const target = ui.pendingScrollSession;
-      if (target !== null && target !== messages.sessionId) return;
+      // Only the msg=last link queues this sentinel, and it always names its session.
+      if (target === null || target !== messages.sessionId) return;
       const lastOrdinal = msgs[msgs.length - 1]!.ordinal;
-      ui.scrollToOrdinal(lastOrdinal, target ?? undefined);
+      // Reveal the last message even if the filters would hide it, like a numeric link.
+      ui.linkedMessage = { sessionId: target, ordinal: lastOrdinal };
+      ui.scrollToOrdinal(lastOrdinal, target);
     });
   });
 
@@ -790,7 +801,6 @@
   let pageScrollHost: HTMLDivElement | undefined = $state(undefined);
 
   onMount(() => {
-    globalAuthToken = getAuthToken();
     settings.load();
     starred.load();
     sync.loadStatus();
@@ -821,47 +831,17 @@
 
 <svelte:head><title>{title}</title></svelte:head>
 
+<FlashBanner toneLabels={{ danger: m.settings_save_error_label() }} />
+
 {#if settings.needsAuth && router.route !== "settings"}
   <div class="auth-overlay">
     <div class="auth-card">
-      <h2 class="auth-card-title">{m.app_auth_title()}</h2>
-      <p class="auth-card-desc">
-        {m.app_auth_description()}
-      </p>
-      <div class="auth-card-field">
-        <input
-          class="auth-card-input"
-          type="password"
-          placeholder={m.app_auth_placeholder()}
-          bind:value={globalAuthToken}
-          onkeydown={(e) => { if (e.key === "Enter") handleGlobalAuth(); }}
-        />
-        <button
-          class="auth-card-btn"
-          disabled={!globalAuthToken.trim()}
-          onclick={handleGlobalAuth}
-        >
-          {m.app_auth_authenticate()}
-        </button>
-      </div>
-      <button
-        class="auth-card-disconnect"
-        onclick={() => {
-          setAuthToken("");
-          setServerUrl("");
-          settings.needsAuth = false;
-          settings.load();
-        }}
-      >
-        {m.app_auth_disconnect_reset()}
-      </button>
+      <AuthPrompt />
     </div>
   </div>
 {:else}
 
 <AppHeader />
-
-<FlashBanner toneLabels={{ danger: m.settings_save_error_label() }} />
 
 {#if router.route === "usage" || router.route === "token-usage" || router.route === "activity" || router.route === "recall" || router.route === "quality" || router.route === "friction" || router.route === "pinned" || router.route === "trash" || router.route === "recent-edits"}
   <div class="page-scroll-host" bind:this={pageScrollHost}>
@@ -1120,76 +1100,5 @@
     border: 1px solid var(--border-default);
     border-radius: 12px;
     box-shadow: var(--shadow-lg);
-  }
-
-  .auth-card-title {
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin: 0 0 8px;
-  }
-
-  .auth-card-desc {
-    font-size: 13px;
-    color: var(--text-muted);
-    margin: 0 0 20px;
-  }
-
-  .auth-card-field {
-    display: flex;
-    gap: 8px;
-  }
-
-  .auth-card-input {
-    flex: 1;
-    height: 34px;
-    padding: 0 12px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-family: var(--font-mono, monospace);
-    color: var(--text-primary);
-    background: var(--bg-inset);
-    border: 1px solid var(--border-muted);
-  }
-
-  .auth-card-input:focus {
-    outline: none;
-    border-color: var(--accent-blue);
-  }
-
-  .auth-card-btn {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--accent-blue-foreground);
-    background: var(--accent-blue);
-    border: none;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .auth-card-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
-  }
-
-  .auth-card-btn:hover:not(:disabled) {
-    opacity: 0.9;
-  }
-
-  .auth-card-disconnect {
-    margin-top: 12px;
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    font-size: 12px;
-    cursor: pointer;
-    text-decoration: underline;
-  }
-
-  .auth-card-disconnect:hover {
-    color: var(--text-secondary);
   }
 </style>

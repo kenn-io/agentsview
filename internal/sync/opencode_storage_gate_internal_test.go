@@ -24,7 +24,7 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 		e := &Engine{}
 		snap := e.storageTrustSnapshotFor(path)
 		e.invalidateOpenCodeStorageSession(path)
-		e.promoteOpenCodeStorageSession(path, state, snap)
+		e.trustOpenCodeStorageSession(path, state, snap)
 		assert.False(t, e.openCodeStorageSessionFresh(path, state),
 			"a promotion captured before the invalidation must be discarded")
 	})
@@ -34,7 +34,7 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 		e := &Engine{}
 		snap := e.storageTrustSnapshotFor(path)
 		e.clearTrustedOpenCodeStorageSessions()
-		e.promoteOpenCodeStorageSession(path, state, snap)
+		e.trustOpenCodeStorageSession(path, state, snap)
 		assert.False(t, e.openCodeStorageSessionFresh(path, state),
 			"a promotion captured before a resync clear must be discarded")
 	})
@@ -43,7 +43,7 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 		t.Parallel()
 		e := &Engine{}
 		snap := e.storageTrustSnapshotFor(path)
-		e.promoteOpenCodeStorageSession(path, state, snap)
+		e.trustOpenCodeStorageSession(path, state, snap)
 		assert.True(t, e.openCodeStorageSessionFresh(path, state),
 			"a promotion with no intervening invalidation must land")
 	})
@@ -56,7 +56,7 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 		// in flight to the write batch; that drop belongs to the same
 		// pass and must not block the pass's own promotion.
 		e.dropOpenCodeStorageTrust(path)
-		e.promoteOpenCodeStorageSession(path, state, snap)
+		e.trustOpenCodeStorageSession(path, state, snap)
 		assert.True(t, e.openCodeStorageSessionFresh(path, state),
 			"the staging drop must not veto the same pass's promotion")
 	})
@@ -67,7 +67,7 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 		const other = "/data/storage/session/proj/ses_2.json"
 		snap := e.storageTrustSnapshotFor(path)
 		e.invalidateOpenCodeStorageSession(other)
-		e.promoteOpenCodeStorageSession(path, state, snap)
+		e.trustOpenCodeStorageSession(path, state, snap)
 		assert.True(t, e.openCodeStorageSessionFresh(path, state),
 			"an unrelated session's invalidation must not veto this promotion")
 	})

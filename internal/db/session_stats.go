@@ -4,6 +4,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -106,8 +107,12 @@ func (db *DB) GetSessionStats(
 	// (tool_mix, model_mix.by_tokens) so they count subagent spend and
 	// reconcile with the subagent-inclusive Totals.
 	sessionIDs := make([]string, 0, len(rows))
+	geminiApps := make(map[string]bool)
 	for _, r := range rows {
 		sessionIDs = append(sessionIDs, r.id)
+		if r.agent == "gemini-apps" {
+			geminiApps[r.id] = true
+		}
 	}
 	slices.Sort(sessionIDs)
 	sessionIDsAll := make([]string, 0, len(rowsWithSubagents))
@@ -118,7 +123,9 @@ func (db *DB) GetSessionStats(
 	for _, id := range sessionIDs {
 		v := facts.session(id).velocity
 		accum.turnCycles = append(accum.turnCycles, v.turnCycles...)
-		accum.firstResponses = append(accum.firstResponses, v.firstResponses...)
+		if !geminiApps[id] {
+			accum.firstResponses = append(accum.firstResponses, v.firstResponses...)
+		}
 		accum.totalMsgs += v.totalMsgs
 		accum.activeMinutes += v.activeMinutes
 	}
@@ -431,6 +438,14 @@ func windowBounds(
 		if err != nil {
 			return time.Time{}, time.Time{}, 0,
 				fmt.Errorf("parsing until %q: %w", f.Until, err)
+		}
+		// The query excludes its upper bound, so include the full UTC day.
+		if f.Until == to.Format(time.DateOnly) {
+			to = to.AddDate(0, 0, 1)
+			if to.Year() > 9999 {
+				return time.Time{}, time.Time{}, 0,
+					errors.New("until date must be before 9999-12-31")
+			}
 		}
 	}
 

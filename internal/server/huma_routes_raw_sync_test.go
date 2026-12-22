@@ -930,6 +930,8 @@ func TestRawSyncAuthExemptionDoesNotApplyToOtherAPIs(t *testing.T) {
 	)
 
 	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+	assert.Equal(t, "Unauthorized\n", recorder.Body.String())
+	assert.Contains(t, recorder.Header().Get("Content-Type"), "text/plain")
 }
 
 func TestRawSyncBearerRejectsOversizedHeader(t *testing.T) {
@@ -1290,5 +1292,25 @@ func TestRawSyncRejectsOtherTenantBeforeCustody(t *testing.T) {
 			assert.Zero(t, custody.commitCalls)
 			assert.Zero(t, uploads.startCalls)
 		})
+	}
+}
+
+func TestRawSyncUnauthorizedMatchesAcrossAuthPaths(t *testing.T) {
+	cfg := config.Config{Host: "127.0.0.1", Port: 8080, RequireAuth: true, AuthToken: "shared-token"}
+	auth := &rawSyncAuthStub{authenticateCredential: func(context.Context, string, string) (rawsync.AuthIdentity, error) {
+		return rawsync.AuthIdentity{TenantID: "tenant", DeviceID: "device"}, nil
+	}, issueToken: func(context.Context, string, string, rawsync.DeviceTokenScope) (rawsync.IssuedDeviceToken, error) {
+		return rawsync.IssuedDeviceToken{}, rawsync.ErrUnauthorized
+	}}
+	enabled := New(cfg, nil, nil, WithRawSyncServices(auth, new(rawSyncCustodyStub)), WithRawSyncStatus(new(rawSyncStatusStub)))
+	disabled := New(cfg, nil, nil)
+	missing := serveRawSyncJSON(t, enabled, http.MethodGet, "/api/v1/raw-sync/status", "", "", "")
+	sharedMissing := serveRawSyncJSON(t, disabled, http.MethodGet, "/api/v1/raw-sync/status", "", "", "")
+	sharedWrong := serveRawSyncJSON(t, disabled, http.MethodGet, "/api/v1/raw-sync/status", "", "wrong", "")
+	credential := serveRawSyncJSON(t, enabled, http.MethodPost, "/api/v1/raw-sync/tokens", `{"scopes":["status"]}`, "wrong", "device")
+	for _, response := range []*httptest.ResponseRecorder{missing, sharedMissing, sharedWrong, credential} {
+		assert.Equal(t, http.StatusUnauthorized, response.Code)
+		assert.Equal(t, "application/json", response.Header().Get("Content-Type"))
+		assert.JSONEq(t, `{"code":"unauthorized","error":"Unauthorized: check the device ID and credential"}`, response.Body.String())
 	}
 }

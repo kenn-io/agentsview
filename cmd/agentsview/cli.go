@@ -501,11 +501,16 @@ func newPruneCommand() *cobra.Command {
 
 func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Command {
 	var agent, project, before, firstMessage string
+	var ids []string
 	var maxMessages int
 	var dryRun, yes bool
 	cmd := &cobra.Command{
-		Use:          "prune",
-		Short:        "Delete sessions matching filters",
+		Use:   "prune",
+		Short: "Delete sessions matching filters",
+		Long: "Prune sessions from the local archive using the selected filters.\n" +
+			"Pruning also deletes the agents' original transcript files from disk. It keeps\n" +
+			"files still used by sessions you aren't pruning, and databases where an app\n" +
+			"stores many sessions. Use --dry-run to see how many files it would delete.",
 		GroupID:      groupCore,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
@@ -519,6 +524,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 			}
 			run(cmd.Context(), PruneConfig{
 				Filter: db.PruneFilter{
+					IDs:          ids,
 					Agent:        agent,
 					Project:      project,
 					MaxMessages:  mm,
@@ -532,6 +538,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		},
 	}
 	cmd.Flags().StringVar(&agent, "agent", "", "Exact agent name; includes matching trash")
+	cmd.Flags().StringArrayVar(&ids, "id", nil, "Exact session ID, including trash (repeatable)")
 	cmd.Flags().StringVar(&project, "project", "", "Sessions whose project contains this substring")
 	cmd.Flags().IntVar(&maxMessages, "max-messages", -1, "Sessions with at most N user messages")
 	cmd.Flags().StringVar(&before, "before", "", "Sessions that ended before this date (YYYY-MM-DD)")

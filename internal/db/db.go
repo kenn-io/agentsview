@@ -820,9 +820,15 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // identities are unchanged.)
 // (236: reparse Copilot receipts and their following replies in place.)
 // (237: record direct skill uses and Copilot tool skill names in place.)
+// (238: scope Pi message IDs by entry timestamp and reparse Pi in place.
+// V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
+// (239: recover late WorkBuddy tool results.)
+// (240: recover plain-text Codex agent launch and wait results.)
+// (241: reparse Pi-family tool results in place to retain explicit outcomes.)
+// (242: recover Kimi string prompts and mid-turn corrections.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 237
+	dataVersion                         = 242
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1900,6 +1906,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		// requires them. schema.sql cannot create them, because it runs
 		// before older archives gain the columns they cover.
 		err = ensureUsageIndexesLocked(ctx, d.getWriter())
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, sourceFreshnessIndexSQL)
 	}
 	if err == nil {
 		err = d.ensureUsageEventsSchemaLocked(ctx, d.getWriter())
@@ -4268,6 +4277,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
 		return err
 	}
+	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
+		return err
+	}
 
 	if !deferWork {
 		for _, spec := range deferredMigrationIndexSpecs {
@@ -5555,6 +5567,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {

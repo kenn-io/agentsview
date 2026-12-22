@@ -152,6 +152,7 @@ func (s *Server) humaGetSettings(
 		SyncIncludeCwdPrefixes:         append([]string{}, s.cfg.SyncIncludeCwdPrefixes...),
 		ResultContentBlockedCategories: append([]string{}, s.cfg.ResultContentBlockedCategories...),
 		ToolResultImages:               toolResultImagesValue(s.cfg.ToolResultImages),
+		DisableUpdateCheck:             s.cfg.DisableUpdateCheck,
 		InsightDefaultAgent:            resolvedInsightDefaultAgent(s.cfg),
 		RecallExtract:                  s.recallExtractSettings(),
 		RequireAuth:                    s.cfg.RequireAuth,
@@ -276,6 +277,9 @@ func (s *Server) humaUpdateSettings(
 	if in.Body.ToolResultImages != nil {
 		// SaveSettings revalidates values for callers that bypass the HTTP enum.
 		patch["tool_result_images"] = config.ToolResultImages(*in.Body.ToolResultImages)
+	}
+	if in.Body.DisableUpdateCheck != nil {
+		patch["disable_update_check"] = *in.Body.DisableUpdateCheck
 	}
 	if in.Body.DisabledAgents != nil {
 		disabled, err := config.NormalizeDisabledAgents(*in.Body.DisabledAgents)
@@ -511,6 +515,7 @@ func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 		"sync_include_cwd_prefixes":         append([]string{}, s.cfg.SyncIncludeCwdPrefixes...),
 		"result_content_blocked_categories": append([]string{}, s.cfg.ResultContentBlockedCategories...),
 		"tool_result_images":                s.cfg.ToolResultImages,
+		"disable_update_check":              s.cfg.DisableUpdateCheck,
 	} {
 		if _, ok := patch[key]; ok {
 			rollback[key] = value

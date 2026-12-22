@@ -96,6 +96,18 @@ func TestStoreStarsAndPins(t *testing.T) {
 	for _, id := range ids {
 		assert.True(t, wantStars[id], "unexpected starred id %q in %v", id, ids)
 	}
+	// Hiding a trashed session must not clear its persisted star.
+	require.NoError(t, store.SoftDeleteSession(ctx, "cur-star-1"))
+	ids, err = store.ListStarredSessionIDs(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cur-star-2"}, ids)
+	restored, err := store.RestoreSession(ctx, "cur-star-1")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, restored)
+	ids, err = store.ListStarredSessionIDs(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"cur-star-1", "cur-star-2"}, ids)
+
 	require.NoError(t, store.UnstarSession(t.Context(), "cur-star-1"), "UnstarSession")
 	ids, err = store.ListStarredSessionIDs(ctx)
 	require.NoError(t, err, "ListStarredSessionIDs after unstar")
@@ -1366,26 +1378,25 @@ func TestPinMessageRepinRefreshesSourceUUID(t *testing.T) {
 	assert.Equal(t, initialCreatedAt, gotCreatedAt, "created_at must be preserved")
 }
 
-// TestPushRestoresDevinPinAcrossSourceUUIDRescope covers a Devin session
-// pushed while its stored source uuids were bare node ids: the PG pin
-// records that bare uuid, and the next push — carrying the re-parsed
-// session-scoped uuids the parser emits since data version 111 — must
-// re-attach the pin instead of dropping it. Remote sessions reach the
-// same outcome under a "host~devin:<raw>" id; a non-Devin host-prefixed
-// session gets no translation, so its pin on a bare uuid drops when the
-// replacement rows no longer carry it.
-func TestPushRestoresDevinPinAcrossSourceUUIDRescope(t *testing.T) {
+func TestPushRestoresPinAcrossSourceUUIDRescope(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, "agentsview")
 
+	const stamp = "@2026-12-10T10:00:00Z"
 	tests := []struct {
-		name      string
-		sessionID string
-		wantPin   bool
+		name, agent, sessionID string
+		oldID, newID           string
+		wantPin                bool
 	}{
-		{"local devin session", "devin:pg-pin-rescope", true},
-		{"remote devin session", "host~devin:pg-pin-rescope", true},
-		{"non-devin host session", "host~other:pg-pin-rescope", false},
+		{"local devin session", "devin", "devin:pg-pin-rescope", "2", "pg-pin-rescope:2", true},
+		{"remote devin session", "devin", "host~devin:pg-pin-rescope", "2", "pg-pin-rescope:2", true},
+		{"non-devin host session", "devin", "host~other:pg-pin-rescope", "2", "pg-pin-rescope:2", false},
+		{"Pi reply", "pi", "pi:local", "deadbeef", "deadbeef" + stamp, true},
+		{"remote Pi reply", "pi", "host~pi:remote", "deadbeef", "deadbeef" + stamp, true},
+		{"Pi skill", "pi", "pi:local", "deadbeef:skill", "deadbeef:skill" + stamp, true},
+		{"Pi skill is distinct", "pi", "pi:local", "deadbeef", "deadbeef:skill" + stamp, false},
+		{"Pi scoped", "pi", "pi:local", "deadbeef" + stamp, "deadbeef@2026-12-10T11:00:00Z", false},
+		{"OMP unchanged", "omp", "omp:local", "deadbeef", "deadbeef" + stamp, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1408,23 +1419,18 @@ func TestPushRestoresDevinPinAcrossSourceUUIDRescope(t *testing.T) {
 				ID:           tt.sessionID,
 				Project:      "proj-curation",
 				Machine:      "local",
-				Agent:        "devin",
+				Agent:        tt.agent,
 				MessageCount: 2,
 				CreatedAt:    "2026-05-01T00:00:00Z",
 			}
 			require.NoError(t, local.UpsertSession(t.Context(), sess), "UpsertSession old")
-			require.NoError(t, local.InsertMessages(t.Context(), []db.Message{
-				{
-					SessionID: tt.sessionID, Ordinal: 0,
-					Role: "user", Content: "task",
-					SourceUUID: "1",
-				},
-				{
-					SessionID: tt.sessionID, Ordinal: 1,
-					Role: "assistant", Content: "working",
-					SourceUUID: "2",
-				},
-			}), "InsertMessages old")
+			messages := func(uuid string) []db.Message {
+				return []db.Message{
+					{SessionID: tt.sessionID, Ordinal: 0, Role: "user", Content: "task", SourceUUID: "1"},
+					{SessionID: tt.sessionID, Ordinal: 1, Role: "assistant", Content: "working", SourceUUID: uuid},
+				}
+			}
+			require.NoError(t, local.InsertMessages(ctx, messages(tt.oldID)))
 			_, err = ps.Push(ctx, false, nil)
 			require.NoError(t, err, "Push old")
 
@@ -1434,30 +1440,14 @@ func TestPushRestoresDevinPinAcrossSourceUUIDRescope(t *testing.T) {
 			_, err = store.PinMessage(t.Context(), tt.sessionID, 1, nil)
 			require.NoError(t, err, "PinMessage")
 
-			// The re-parse stores the same messages under
-			// session-scoped uuids; the changed uuid forces the full
-			// replace path that snapshots and restores pins.
-			require.NoError(t, local.ReplaceSessionMessages(t.Context(),
-				tt.sessionID, []db.Message{
-					{
-						SessionID: tt.sessionID, Ordinal: 0,
-						Role: "user", Content: "task",
-						SourceUUID: "pg-pin-rescope:1",
-					},
-					{
-						SessionID: tt.sessionID, Ordinal: 1,
-						Role: "assistant", Content: "working",
-						SourceUUID: "pg-pin-rescope:2",
-					},
-				}), "ReplaceSessionMessages")
+			require.NoError(t, local.ReplaceSessionMessages(ctx, tt.sessionID, messages(tt.newID)))
 			_, err = ps.Push(ctx, true, nil)
 			require.NoError(t, err, "Push new")
 
 			pins, err := store.ListPinnedMessages(ctx, tt.sessionID, "")
 			require.NoError(t, err, "ListPinnedMessages")
 			if !tt.wantPin {
-				assert.Empty(t, pins,
-					"a non-Devin session must not translate a bare uuid")
+				assert.Empty(t, pins)
 				return
 			}
 			require.Len(t, pins, 1,

@@ -23,7 +23,10 @@ const saveChatGPTProject = vi.hoisted(() => vi.fn());
 const saveChatGPTProjectSelection = vi.hoisted(() => vi.fn());
 const removeChatGPTProject = vi.hoisted(() => vi.fn());
 const syncBrowser = vi.hoisted(() => vi.fn());
-vi.mock("../../api/browserHost.js", () => ({ getBrowserHost }));
+vi.mock("../../api/browserHost.js", async (original) => ({
+  ...(await original<typeof import("../../api/browserHost.js")>()),
+  getBrowserHost,
+}));
 vi.mock("../../api/runtime.js", async (original) => ({
   ...(await original<typeof import("../../api/runtime.js")>()),
   isRemoteConnection,

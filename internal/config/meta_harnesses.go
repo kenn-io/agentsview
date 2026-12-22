@@ -3,7 +3,9 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -16,15 +18,11 @@ import (
 // entry here (and ensuring the target provider expands container roots).
 type metaHarnessRoot struct {
 	Agent parser.AgentType
-	// EnvVar, when set to an absolute path, replaces HomeRelBase as the
+	// EnvVar, when set to an absolute path, replaces DefaultBase as the
 	// meta-harness base directory (for example, T3CODE_HOME replaces ~/.t3).
-	EnvVar string
-	// HomeRelBase is the default base directory relative to $HOME, in slash
-	// form (for example, ".t3").
-	HomeRelBase string
-	// Subpath is the container directory relative to the base directory, in
-	// slash form (for example, "userdata/providers/antigravity").
-	Subpath string
+	EnvVar      string
+	DefaultBase func(home string) string
+	Subpaths    []string
 }
 
 var t3CodeRoot = metaHarnessRoot{
@@ -36,21 +34,48 @@ var t3CodeRoot = metaHarnessRoot{
 	// and watch instances created after startup without restarting.
 	Agent:       parser.AgentAntigravityCLI,
 	EnvVar:      "T3CODE_HOME",
-	HomeRelBase: ".t3",
-	Subpath:     "userdata/providers/antigravity",
+	DefaultBase: func(home string) string { return filepath.Join(home, ".t3") },
+	Subpaths:    []string{"userdata/providers/antigravity"},
 }
 
-var defaultMetaHarnessRoots = []metaHarnessRoot{t3CodeRoot}
+// Orca keeps new chats in per-session homes and older chats in a shared
+// ACP home. Its desktop app and headless server use separate data directories.
+var orcaAntigravityHomes = []string{"agy-sessions", "antigravity-chat/antigravity-acp"}
 
-// base returns the meta-harness base directory: the environment override when
-// it is absolute, else HomeRelBase under home.
+var defaultMetaHarnessRoots = []metaHarnessRoot{
+	t3CodeRoot,
+	{
+		Agent:  parser.AgentAntigravity,
+		EnvVar: "ORCA_USER_DATA_PATH",
+		DefaultBase: func(_ string) string {
+			dir, err := os.UserConfigDir()
+			if err != nil || !filepath.IsAbs(dir) {
+				return ""
+			}
+			return filepath.Join(dir, "orca")
+		},
+		Subpaths: orcaAntigravityHomes,
+	},
+	{
+		Agent:  parser.AgentAntigravity,
+		EnvVar: "ORCA_USER_DATA",
+		DefaultBase: func(home string) string {
+			if dir := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(dir) {
+				return filepath.Join(dir, "Orca")
+			}
+			return filepath.Join(home, ".orca")
+		},
+		Subpaths: orcaAntigravityHomes,
+	},
+}
+
 func (r metaHarnessRoot) base(home string) string {
 	if r.EnvVar != "" {
 		if envVal := os.Getenv(r.EnvVar); envVal != "" && filepath.IsAbs(envVal) {
 			return envVal
 		}
 	}
-	return filepath.Join(home, filepath.FromSlash(r.HomeRelBase))
+	return r.DefaultBase(home)
 }
 
 // T3StateDBPath returns T3 Code's state database, or "" when no home
@@ -75,9 +100,24 @@ func resolveMetaHarnessDefaultDirs(agent parser.AgentType, home string) []string
 		if entry.Agent != agent {
 			continue
 		}
-		dir := filepath.Join(entry.base(home), filepath.FromSlash(entry.Subpath))
-		if !slices.Contains(dirs, dir) {
-			dirs = append(dirs, dir)
+		base := entry.base(home)
+		if base == "" {
+			continue
+		}
+		for _, subpath := range entry.Subpaths {
+			dir := filepath.Join(base, filepath.FromSlash(subpath))
+			if !slices.Contains(dirs, dir) {
+				dirs = append(dirs, dir)
+			}
+		}
+		// agy requires a path relative to the Gemini home. Across Windows
+		// volumes Orca places the chat under that home instead.
+		if agent == parser.AgentAntigravity && runtime.GOOS == "windows" &&
+			!strings.EqualFold(filepath.VolumeName(base), filepath.VolumeName(home)) {
+			fallback := filepath.Join(home, ".gemini", "sessions")
+			if !slices.Contains(dirs, fallback) {
+				dirs = append(dirs, fallback)
+			}
 		}
 	}
 	return dirs

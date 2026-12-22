@@ -1444,7 +1444,7 @@ func TestHermesFingerprintSeedingDoesNotParseSiblingTranscripts(t *testing.T) {
 }
 
 // TestHermesFingerprintCacheRootEligibility proves
-// providerFingerprintCacheRootEligible/withProviderFingerprintCache decide
+// withProviderFingerprintCache decides
 // whether to attach the batch fingerprint cache correctly across every root
 // shape Hermes and Augure Desktop can be configured with: a flat root that
 // exists on disk, a root that does not exist anywhere, a "sessions"
@@ -1459,9 +1459,8 @@ func TestHermesFingerprintSeedingDoesNotParseSiblingTranscripts(t *testing.T) {
 // database opens instead.
 func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 	for _, test := range []struct {
-		name             string
-		buildRoots       func(t *testing.T) (archiveRoot, configuredRoot string)
-		wantBoundedOpens bool
+		name       string
+		buildRoots func(t *testing.T) (archiveRoot, configuredRoot string)
 	}{
 		{
 			name: "existing root",
@@ -1470,7 +1469,6 @@ func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 				root := t.TempDir()
 				return root, root
 			},
-			wantBoundedOpens: true,
 		},
 		{
 			name: "missing root",
@@ -1478,7 +1476,6 @@ func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 				t.Helper()
 				return t.TempDir(), filepath.Join(t.TempDir(), "missing")
 			},
-			wantBoundedOpens: false,
 		},
 		{
 			name: "sessions dir not yet created",
@@ -1487,7 +1484,6 @@ func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 				root := t.TempDir()
 				return root, filepath.Join(root, "sessions")
 			},
-			wantBoundedOpens: true,
 		},
 		{
 			name: "profiles container",
@@ -1498,7 +1494,6 @@ func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 				require.NoError(t, os.MkdirAll(profileRoot, 0o755))
 				return profileRoot, profilesRoot
 			},
-			wantBoundedOpens: true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1535,13 +1530,8 @@ func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 						require.NoError(t, err)
 					}
 
-					if test.wantBoundedOpens {
-						assert.LessOrEqual(t, scans.Load(), int64(1),
-							"a root the cache recognizes must bound the two siblings to one database open")
-					} else {
-						assert.Equal(t, int64(2), scans.Load(),
-							"without an eligible root each sibling must open the database on its own")
-					}
+					assert.LessOrEqual(t, scans.Load(), int64(1),
+						"the cache must bound the two siblings to one database open")
 				})
 			}
 		})

@@ -437,6 +437,39 @@ func TestBuildScopeChangeToIncludeAutomatedForcesFullRefreshAndEmbedsOlderDoc(t 
 		"the older automated doc must be picked up despite predating the stored refresh watermark")
 }
 
+func TestBuildEmbedsLateImportBehindWatermark(t *testing.T) {
+	for _, cursor := range []string{"current", "missing", "foreign"} {
+		t.Run(cursor, func(t *testing.T) {
+			ctx := t.Context()
+			archive := dbtest.OpenTestDB(t)
+			ix := openTestIndex(t)
+			gen := fakeGeneration("fake-model")
+			seedEndedSession(t, archive, "recent", "recent content", "2024-01-02T00:00:00Z")
+			_, err := ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{})
+			require.NoError(t, err)
+
+			seedEndedSession(t, archive, "import", "older content", "2024-01-01T00:00:00Z")
+			switch cursor {
+			case "missing":
+				require.NoError(t, ix.metaDelete(ctx, sessionChangeCursorKey))
+			case "foreign":
+				revision, err := archive.UsageChangeRevision(ctx)
+				require.NoError(t, err)
+				require.NoError(t, ix.metaSet(ctx, sessionChangeCursorKey, fmt.Sprintf("other:%d", revision)))
+			}
+			result, err := ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, 1, result.Fill.Documents)
+			assert.ElementsMatch(t, []string{"recent", "import"}, mirrorSessionIDs(t, ix))
+
+			result, err = ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{})
+			require.NoError(t, err)
+			assert.Zero(t, result.Fill.Documents)
+			assert.Equal(t, 1, result.Refresh.Unchanged, "only the end-time boundary is revisited")
+		})
+	}
+}
+
 func TestBuildMatchingClassifierAuditEmbedsLateWorker(t *testing.T) {
 	for _, automated := range []bool{true, false} {
 		t.Run(fmt.Sprintf("automation=%t", automated), func(t *testing.T) {

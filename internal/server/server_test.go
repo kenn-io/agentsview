@@ -3914,6 +3914,7 @@ func TestReadOnlySettingsAcceptDisplayPreferences(t *testing.T) {
 		{"disabled agents", `{"disabled_agents":["codex"]}`, http.StatusNotImplemented},
 		{"tool result images", `{"tool_result_images":"drop"}`, http.StatusNotImplemented},
 		{"archive content", `{"archive_content":"usage"}`, http.StatusNotImplemented},
+		{"update checks", `{"disable_update_check":true}`, http.StatusNotImplemented},
 		{"project folders", `{"sync_include_cwd_prefixes":[]}`, http.StatusNotImplemented},
 		{"blocked categories", `{"result_content_blocked_categories":[]}`, http.StatusNotImplemented},
 		{"require auth", `{"require_auth":true}`, http.StatusNotImplemented},
