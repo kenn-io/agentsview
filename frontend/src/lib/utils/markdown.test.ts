@@ -125,15 +125,20 @@ describe("renderMarkdown", () => {
         ),
       );
       expect(reply.querySelector("script, style")).toBeNull();
-      expect(reply.textContent).toContain('<script>console.log("SCRIPT_BODY")</script>');
-      expect(reply.textContent).toContain("<style>.STYLE_BODY { color: red }</style>");
-      expect(reply.querySelectorAll("br")).toHaveLength(4);
+      expect(Array.from(reply.querySelectorAll("pre code"), (el) => el.textContent)).toEqual([
+        '<script>\nconsole.log("SCRIPT_BODY")\n</script>',
+        "<style>\n.STYLE_BODY { color: red }\n</style>",
+      ]);
 
       const card = '<div class="card">\n  <span>Total</span>\n</div>\nwhy is this not centred?';
-      expect(parseHTML(renderMarkdown(card)).textContent?.trim()).toBe(card.replaceAll("\n", ""));
+      expect(parseHTML(renderMarkdown(card)).textContent?.trim()).toBe(card);
     });
 
     it.each([
+      "<table><tr><td>Cell</td></tr></table>",
+      "<td>Cell</td>",
+      "<tr><td>Row</td></tr>",
+      "why is the <a> tag not clickable?",
       'Use <span title="A &amp; B"> here.',
       "Try <script>a<b && c>d</script> or <td> here.",
       '<script>alert("xss")</script>',
@@ -145,10 +150,8 @@ describe("renderMarkdown", () => {
 
     it("renders formatting blocks even with tag names in attributes", () => {
       const details = '<details title="Use <span>"><summary>More</summary>Text</details>';
-      const table = "<table><tr><td>Cell</td></tr></table>";
-      const dom = parseHTML(renderMarkdown(`${details}\n\n${table}`));
+      const dom = parseHTML(renderMarkdown(details));
       expect(dom.querySelector("details summary")?.textContent).toBe("More");
-      expect(dom.querySelector("table td")?.textContent).toBe("Cell");
     });
 
     it("strips event handlers (XSS)", () => {
@@ -706,7 +709,10 @@ describe("renderMarkdown", () => {
         }),
       );
 
-      expect(dom.querySelector("pre > code")?.textContent).toBe("<policy>\n# heading\n</policy>\n");
+      expect(Array.from(dom.querySelectorAll("pre > code"), (el) => el.textContent)).toEqual([
+        "  </div>\n</span>",
+        "<policy>\n# heading\n</policy>\n",
+      ]);
       expect(dom.textContent).toContain("</div>");
     });
 

@@ -916,18 +916,12 @@ function shouldEscapeCustomXmlLiteral(raw: string | undefined): boolean {
   return !isPreservedHtmlTag(name);
 }
 
-const FORMATTING_TAGS = new Set(
-  (
-    "a abbr b blockquote br code dd del details dl dt em h1 h2 h3 h4 h5 h6 hr i img ins kbd " +
-    "li mark ol p picture pre q s samp small source strong sub summary sup table u ul var"
-  ).split(" "),
-);
-const TABLE_PARTS = new Set("caption col colgroup tbody td tfoot th thead tr".split(" "));
+const FORMATTING_TAGS = new Set(["details", "summary", "p", "img"]);
 
-function isLiteralHtml(raw: string, block: boolean): boolean {
+function isLiteralHtml(raw: string): boolean {
   for (const match of raw.matchAll(XML_TAG_ESCAPE_RE)) {
     const name = match[1]!.toLowerCase();
-    if (!FORMATTING_TAGS.has(name) && !(block && TABLE_PARTS.has(name))) return true;
+    if (!FORMATTING_TAGS.has(name)) return true;
   }
   return /<[!?]/.test(raw.replace(XML_TAG_ESCAPE_RE, ""));
 }
@@ -967,9 +961,14 @@ function escapeTokenValue(value: unknown): unknown {
 }
 
 function escapeCustomXmlToken(token: MarkdownToken): MarkdownToken {
-  if (token.type === "html" && isLiteralHtml(token.raw, !!token.block)) {
-    if (!token.block) return toEscapedTextToken(token.raw);
-    return { ...token, text: `<p>${escapeHTML(token.raw.trimEnd()).replace(/\n/g, "<br>")}</p>` };
+  if (token.type === "html" && isLiteralHtml(token.raw)) {
+    if (!token.block || shouldEscapeCustomXmlLiteral(token.raw)) {
+      return toEscapedTextToken(token.raw);
+    }
+    return {
+      ...token,
+      text: `<pre class="unknown-xml-block"><code>${escapeHTML(token.raw.trimEnd())}</code></pre>`,
+    };
   }
 
   // Marked passes text inside inline script and code tags through unescaped.
