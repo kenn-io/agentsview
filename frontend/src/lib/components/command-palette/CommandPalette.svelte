@@ -18,11 +18,7 @@
   import { searchStore } from "../../stores/search.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
-  import {
-    ignoreShortcut,
-    protectFindInput,
-    type FindCompositionState,
-  } from "../../search/find-input.js";
+  import { ignoreShortcut, protectFindInput } from "../../search/find-input.js";
   import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
   import {
@@ -75,7 +71,7 @@
   let selectedIndex: number = $state(restored?.selectedIndex ?? 0);
   // 0: the result itself; 1: its copy-session-ID cell.
   let selectedColumn = $state<0 | 1>(0);
-  let composition = $state<FindCompositionState>({ composing: false });
+  const composition = { composing: false };
   const uid = $props.id();
   const gridId = `${uid}-results`;
   let inputValue: string = $state(restored?.query ?? "");

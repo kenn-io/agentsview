@@ -497,9 +497,16 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
-  function pressOnInput(key: string) {
+  function pressOnInput(key: string, init: KeyboardEventInit = {}) {
     const input = document.querySelector<HTMLInputElement>(".palette-input")!;
-    input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    input.dispatchEvent(event);
+    return event;
   }
 
   function activeCell(): HTMLElement | null {
@@ -598,20 +605,10 @@ describe("CommandPalette", () => {
     const component = mount(CommandPalette, { target: document.body });
     await tick();
     const input = document.querySelector<HTMLInputElement>(".palette-input")!;
-    const press = (key: string, extra: KeyboardEventInit = {}) => {
-      const event = new KeyboardEvent("keydown", {
-        key,
-        bubbles: true,
-        cancelable: true,
-        ...extra,
-      });
-      input.dispatchEvent(event);
-      return event;
-    };
     if (start) input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
 
     for (const key of ["ArrowDown", "Enter", "Escape"]) {
-      expect(press(key, init).defaultPrevented).toBe(false);
+      expect(pressOnInput(key, init).defaultPrevented).toBe(false);
     }
     await tick();
     const items = document.querySelectorAll(".palette-item");
@@ -620,8 +617,26 @@ describe("CommandPalette", () => {
     expect(mockUi.activeModal).toBe("commandPalette");
 
     input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-    press("Enter");
+    pressOnInput("Enter");
     expect(mockRouter.navigateToSession).toHaveBeenCalledExactlyOnceWith("s1");
+
+    unmount(component);
+  });
+
+  it("leaves a composing Escape on window to the input method", async () => {
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    const escape = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, ...init });
+      window.dispatchEvent(event);
+      return event;
+    };
+
+    expect(escape({ isComposing: true }).defaultPrevented).toBe(false);
+    expect(mockUi.activeModal).toBe("commandPalette");
+
+    escape({});
+    expect(mockUi.activeModal).toBeNull();
 
     unmount(component);
   });
