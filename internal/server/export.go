@@ -885,13 +885,13 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 		html.EscapeString(summary))
 
 	writeExportToolText(b, shown)
-	if diff == "" && tc.InputJSON != "" && tc.InputJSON != shown {
+	if tc.InputJSON != "" && tc.InputJSON != shown {
 		b.WriteString(`<div class="tool-section">Arguments</div>`)
 		writeExportToolText(b, tc.InputJSON)
 	}
 	if tc.ResultContent != "" {
 		b.WriteString(`<div class="tool-section">Output</div>`)
-		writeExportToolText(b, tc.ResultContent)
+		writeExportToolText(b, exportToolOutput(tc.ToolName, tc.ResultContent))
 	}
 	for _, ev := range tc.ResultEvents {
 		// Empty timing marks only carry timestamps.
@@ -900,9 +900,30 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 		}
 		fmt.Fprintf(b, `<div class="tool-section">%s</div>`,
 			html.EscapeString(strings.TrimSpace("Output "+ev.Status)))
-		writeExportToolText(b, ev.Content)
+		writeExportToolText(b, exportToolOutput(tc.ToolName, ev.Content))
 	}
 	b.WriteString("</details>")
+}
+
+func exportToolOutput(name, content string) string {
+	if name != "exec" && name != "wait" {
+		return content
+	}
+	var blocks []struct {
+		Type string  `json:"type"`
+		Text *string `json:"text"`
+	}
+	if json.Unmarshal([]byte(content), &blocks) != nil || len(blocks) == 0 {
+		return content
+	}
+	lines := make([]string, len(blocks))
+	for i, block := range blocks {
+		if block.Text == nil || (block.Type != "input_text" && block.Type != "text") {
+			return content
+		}
+		lines[i] = *block.Text
+	}
+	return strings.Join(lines, "\n")
 }
 
 func writeExportToolText(b *strings.Builder, text string) {

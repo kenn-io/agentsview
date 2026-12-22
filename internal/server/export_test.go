@@ -450,7 +450,7 @@ func TestGenerateExportHTML_ShowsToolInputsAndResults(t *testing.T) {
 		ToolCalls: []db.ToolCall{
 			{
 				ToolName: "Edit", Category: "Edit",
-				InputJSON: `{"file_path":"cart.py","old_string":"discount=None","new_string":"discount=<0>"}`,
+				InputJSON: `{"file_path":"cart.py","old_string":"discount=None","new_string":"discount=<0>","replace_all":true}`,
 			},
 			{
 				ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"pytest -q"}`,
@@ -464,12 +464,27 @@ func TestGenerateExportHTML_ShowsToolInputsAndResults(t *testing.T) {
 	assertContainsAll(t, out, []string{
 		"Fixing it.",
 		`<details class="tool-block tool-call"><summary>[Edit] cart.py</summary>` +
-			`<pre><code>@@ -1,1 +1,1 @@` + "\n-discount=None\n+discount=&lt;0&gt;</code></pre></details>",
+			`<pre><code>@@ -1,1 +1,1 @@` + "\n-discount=None\n+discount=&lt;0&gt;</code></pre>",
+		`&#34;replace_all&#34;:true}`,
 		`<summary>[Bash] $ pytest -q</summary><pre><code>$ pytest -q</code></pre>` +
 			`<div class="tool-section">Arguments</div>` +
 			`<pre><code>{&#34;command&#34;:&#34;pytest -q&#34;}</code></pre>` +
 			`<div class="tool-section">Output errored</div><pre><code>2 failed</code></pre></details>`,
 	})
+}
+
+func TestExportCodeModeOutput(t *testing.T) {
+	t.Parallel()
+	const blocks = `[{"type":"input_text","text":"first\nsecond"},{"type":"text","text":"<third>"}]`
+	const mixed = `[{"type":"text","text":"ok"},{"type":"image"}]`
+	out := formatToolCallsForExport([]db.ToolCall{
+		{ToolName: "exec", ResultContent: blocks},
+		{ToolName: "wait", ResultEvents: []db.ToolResultEvent{{Content: blocks}, {Content: mixed}}},
+		{ToolName: "Bash", ResultContent: blocks},
+	})
+	assert.Equal(t, 2, strings.Count(out, "<pre><code>first\nsecond\n&lt;third&gt;</code></pre>"))
+	assert.Contains(t, out, escapeXMLText(mixed))
+	assert.Equal(t, 1, strings.Count(out, escapeXMLText(blocks)))
 }
 
 func TestGenerateExportHTML_MessageTextNeverPlacesToolOutput(t *testing.T) {
@@ -532,7 +547,7 @@ func TestGenerateExportHTML_ShowsLongToolInputsWhole(t *testing.T) {
 	})
 }
 
-func TestGenerateExportHTML_ShowsOnlyEachCallsPatchSection(t *testing.T) {
+func TestGenerateExportHTML_ShowsEachCallsPatchSectionAndArguments(t *testing.T) {
 	t.Parallel()
 	patch := "*** Begin Patch\n*** Update File: a.go\n+only a\n" +
 		"*** Update File: b.go\n+only b\n*** End Patch"
@@ -551,10 +566,12 @@ func TestGenerateExportHTML_ShowsOnlyEachCallsPatchSection(t *testing.T) {
 
 			out := generateExportHTML(testSession(), msgs)
 
-			assert.Contains(t, out, `<summary>[apply_patch] *** Update File: a.go</summary>`+
-				"<pre><code>*** Update File: a.go\n+only a</code></pre></details>"+
-				`<details class="tool-block tool-call"><summary>[apply_patch] *** Update File: b.go</summary>`+
-				"<pre><code>*** Update File: b.go\n+only b</code></pre></details>")
+			arguments := `<div class="tool-section">Arguments</div><pre><code>` + escapeXMLText(input) + "</code></pre></details>"
+			for _, file := range []string{"a", "b"} {
+				header := "*** Update File: " + file + ".go"
+				assert.Contains(t, out, "<summary>[apply_patch] "+header+"</summary>"+
+					"<pre><code>"+header+"\n+only "+file+"</code></pre>"+arguments)
+			}
 		})
 	}
 }
