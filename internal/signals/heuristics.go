@@ -265,7 +265,7 @@ func userPrompts(msgs []HeuristicMessage) []promptInfo {
 		if m.Role != "user" {
 			continue
 		}
-		text, _ := parser.SplitUserImageLines(m.Content)
+		text := parser.PromptText(m.Content)
 		normalized := normalizePrompt(text)
 		if normalized == "" {
 			continue

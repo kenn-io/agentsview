@@ -4858,6 +4858,17 @@ func TestBuildSignalExamplesUsesObservedOrdinal(t *testing.T) {
 			want: 1,
 		},
 		{
+			name:   "short prompts skip command envelopes and their output",
+			signal: "short_prompt_count",
+			row:    SignalRow{ID: "envelope", ShortPromptCount: 1},
+			msgs: []SignalMessage{
+				{SessionID: "envelope", Ordinal: 0, Role: "user", Content: "<command-name>/model</command-name>\n<command-args></command-args>"},
+				{SessionID: "envelope", Ordinal: 1, Role: "user", Content: "<local-command-stdout>Set model to opus</local-command-stdout>"},
+				{SessionID: "envelope", Ordinal: 2, Role: "user", Content: "fix bug"},
+			},
+			want: 2,
+		},
+		{
 			name:   "short prompts skip ticket lookups",
 			signal: "short_prompt_count",
 			row:    SignalRow{ID: "ticket", ShortPromptCount: 1},

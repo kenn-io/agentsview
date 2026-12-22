@@ -4767,12 +4767,12 @@ func firstShortPrompt(
 			continue
 		}
 		firstAfterAssistant := !userSinceLastAssistant
-		normalized := normalizeEvidenceText(m.Content)
-		if signals.IsControlPrompt(normalized) {
+		text := parser.PromptText(m.Content)
+		normalized := normalizeEvidenceText(text)
+		if normalized == "" || signals.IsControlPrompt(normalized) {
 			continue
 		}
 		userSinceLastAssistant = true
-		text, _ := parser.SplitUserImageLines(m.Content)
 		if len(normalized) >= 30 || signals.IsTicketLookup(text) {
 			continue
 		}
@@ -4896,8 +4896,11 @@ func firstSubstantiveUserMessage(
 	messages []SignalMessage,
 ) (string, *int, bool) {
 	for _, m := range messages {
-		if !isUserEvidenceMessage(m) ||
-			signals.IsControlPrompt(normalizeEvidenceText(m.Content)) {
+		if !isUserEvidenceMessage(m) {
+			continue
+		}
+		normalized := normalizeEvidenceText(parser.PromptText(m.Content))
+		if normalized == "" || signals.IsControlPrompt(normalized) {
 			continue
 		}
 		content, ordinal := messageEvidence(m)
@@ -4918,7 +4921,7 @@ func isSubstantiveEvidence(content string) bool {
 }
 
 func evidencePromptKey(content string) string {
-	key := normalizeEvidenceText(content)
+	key := normalizeEvidenceText(parser.PromptText(content))
 	if len(key) < 20 || signals.IsControlPrompt(key) {
 		return ""
 	}

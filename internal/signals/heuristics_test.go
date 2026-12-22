@@ -106,6 +106,14 @@ func TestAnalyzeHeuristics_ShortStartExemptions(t *testing.T) {
 		{"clear in prose", []string{"clear the cache"}, 1},
 		{"skill command", []string{"/triage-pr"}, 1},
 		{"command that takes a task", []string{"/plan fix bug"}, 1},
+		{"enveloped command", []string{"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>"}, 0},
+		{"short task after enveloped command", []string{"<command-name>/model</command-name>\n<command-args></command-args>", "fix bug"}, 1},
+		{
+			"short task after enveloped command output",
+			[]string{"<command-name>/model</command-name>", "<local-command-stdout>Set model to opus</local-command-stdout>", "fix bug"},
+			1,
+		},
+		{"enveloped command that takes a task", []string{"<command-name>/plan</command-name><command-args>fix bug</command-args>"}, 1},
 
 		{"bare ticket", []string{"ENG-123"}, 0},
 		{"check ticket", []string{"check ENG-123"}, 0},
