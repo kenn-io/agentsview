@@ -1858,6 +1858,7 @@ func (s *Server) humaUploadSession(
 	for i, pr := range results {
 		writes[i] = sessionBatchWriteFromParsed(pr.Session, pr.Messages)
 		writes[i].RejectMessageCountDecrease = !in.AllowShorter
+		writes[i].KeepTrashedCopyOnlyOnPinLoss = true
 	}
 	var commitErr error
 	var uploadCommit committedUpload

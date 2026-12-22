@@ -19139,7 +19139,7 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 }
 
 func TestClaudeRewindPins(t *testing.T) {
-	for _, mode := range []string{"all", "paths", "single", "retained only", "append"} {
+	for _, mode := range []string{"all", "paths", "single", "rebuild", "retained only", "append"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -19169,6 +19169,9 @@ func TestClaudeRewindPins(t *testing.T) {
 				t.Helper()
 				env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
 				switch mode {
+				case "rebuild":
+					stats := env.engine.ResyncAll(ctx, nil)
+					require.False(t, stats.Aborted, "%+v", stats)
 				case "single", "append":
 					require.NoError(t, env.engine.SyncSingleSession("s1"))
 				case "paths":

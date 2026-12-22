@@ -495,8 +495,12 @@ func (db *DB) replaceSessionContentStaged(
 	if err := reconcileRewrittenConversationTx(tx, sessionID, stored, msgs, false); err != nil {
 		return err
 	}
+	pins, err := savePinsTx(tx, sessionID, msgs)
+	if err != nil {
+		return err
+	}
 	if err := replaceSessionMessagesTxStaged(
-		ctx, tx, sessionID, msgs, staged, blocked, write,
+		ctx, tx, sessionID, msgs, staged, blocked, write, pins,
 	); err != nil {
 		return err
 	}
@@ -528,6 +532,18 @@ func (db *DB) replaceSessionContentStaged(
 		return db.commitStagedDerivedStateAndCheckpoint(
 			ctx, conn, sessionID, signals, findings, cp, blobs, msgs, write,
 		)
+	}
+	if len(pins) > 0 {
+		valid := slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
+		var restored int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?", sessionID).Scan(&restored); err != nil {
+			return err
+		}
+		if restored < len(valid) {
+			if _, err := db.copyPriorSessionTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, db, sessionID, nil, valid, &pendingRecallRevocations); err != nil {
+				return err
+			}
+		}
 	}
 	// Summary resolution above recorded per-call content-failure
 	// verdicts; fold them into the final signal update and findings now,
@@ -643,12 +659,8 @@ func detachStagedConn(ctx context.Context, conn *sql.Conn) {
 // the fly, and the event rows come from the staged handle.
 func replaceSessionMessagesTxStaged(
 	ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message,
-	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite,
+	staged StagedToolResults, blocked map[string]bool, write *SessionBatchWrite, pins []savedPin,
 ) error {
-	pins, err := savePinsTx(tx, sessionID, msgs)
-	if err != nil {
-		return err
-	}
 	if err := deleteSessionMessagesTx(tx, sessionID); err != nil {
 		return err
 	}

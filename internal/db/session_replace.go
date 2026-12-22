@@ -88,13 +88,13 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	var pins []savedPin
+	var snapshot replacementSnapshot
 	if _, err := db.writeOneSessionBatchTx(
-		ctx, tx, ctxTx, write, &pending, db.usageOnlyStorage(), &pins,
+		ctx, tx, ctxTx, write, &pending, db.usageOnlyStorage(), &snapshot,
 	); err != nil {
 		return "", err
 	}
-	pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
+	pins := slices.DeleteFunc(snapshot.pins, func(pin savedPin) bool { return pin.messageFound == 0 })
 	keepCopy := !write.KeepTrashedCopyOnlyOnPinLoss
 	if !keepCopy {
 		var restored int
@@ -271,4 +271,52 @@ func copySessionPinsTx(ctx context.Context, tx *sql.Tx, pins []savedPin, toID st
 		}
 	}
 	return nil
+}
+
+type replacementSnapshot struct {
+	stored []Message
+	pins   []savedPin
+}
+
+// Read the last committed version while the writer holds the replacement
+// transaction. Staged writes only load the old transcript after pin loss.
+func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, source *DB, id string, stored []Message, pins []savedPin, pending *recallEvidenceRevocationEvents) (string, error) {
+	src, err := source.GetArtifactExportSession(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if src == nil {
+		return "", fmt.Errorf("missing pinned session %s", id)
+	}
+	old, err := source.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return "", err
+	}
+	defer old.Rollback()
+	if stored == nil {
+		stored, err = sessionMessagesTx(ctx, old, id)
+		if err != nil {
+			return "", err
+		}
+	}
+	if pins == nil {
+		pins, err = savePinsTx(old, id, nil)
+		if err != nil {
+			return "", err
+		}
+		pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
+	}
+	events, err := usageEventsWithQuerier(ctx, old, id, 0)
+	if err != nil {
+		return "", err
+	}
+	plan, err := sessionPlanUsageWithQuerier(ctx, old, id)
+	if err != nil {
+		return "", err
+	}
+	parent, err := loadSessionExternalParent(ctx, old, id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	return db.writeTrashedSessionCopyTx(ctx, tx, queries, *src, stored, events, plan, pins, parent, pending)
 }
