@@ -58,7 +58,6 @@ type copilotCharge struct {
 
 type copilotSessionBuilder struct {
 	charges                  []copilotCharge
-	shutdownWeights          []*int64
 	pendingSkills            []SkillInvocation
 	children                 map[string]*copilotSessionBuilder
 	skillCompleteEvents      map[string]string
@@ -454,16 +453,12 @@ func (b *copilotSessionBuilder) handleShutdown(
 
 	occurredAt := timeString(ts, b.startedAt)
 	var events []ParsedUsageEvent
-	weights := make(map[string]*int64)
 	data.Get("modelMetrics").ForEach(
 		func(modelKey, metrics gjson.Result) bool {
 			event, ok := copilotTokenUsage(metrics.Get("usage"))
 			if ok {
 				event.Source = "shutdown"
 				event.Model = normalizeCopilotModel(modelKey.Str)
-				if total := metrics.Get("totalNanoAiu"); hasReportedCost && total.Type == gjson.Number && total.Int() >= 0 {
-					weights[event.Model] = new(total.Int())
-				}
 				event.OccurredAt = occurredAt
 				events = append(events, event)
 			}
@@ -506,9 +501,6 @@ func (b *copilotSessionBuilder) handleShutdown(
 		events[0].CostStatus = "exact"
 		events[0].CostSource = copilotReportedCostSource
 	}
-	for _, event := range events {
-		b.shutdownWeights = append(b.shutdownWeights, weights[event.Model])
-	}
 	b.usageEvents = append(b.usageEvents, events...)
 }
 
@@ -521,15 +513,9 @@ func (b *copilotSessionBuilder) hasUncoveredReply() bool {
 // A resumed session needs row costs so later replies can still be priced.
 // Work backward because a later cumulative bill can correct an earlier one.
 func (b *copilotSessionBuilder) settleCoveredRows() {
-	// Weigh by the rise in a model's cumulative charge, else by the row's tokens.
-	last := make(map[string]int64)
-	weights := make([]money.Money, len(b.shutdownWeights))
-	for i, row := range b.usageEvents[:len(b.shutdownWeights)] {
+	weights := make([]money.Money, b.charges[len(b.charges)-1].end)
+	for i, row := range b.usageEvents[:len(weights)] {
 		weights[i].Microdollars = int64(row.InputTokens + row.OutputTokens + row.CacheReadInputTokens + row.CacheCreationInputTokens)
-		if total := b.shutdownWeights[i]; total != nil {
-			weights[i].Microdollars = max(0, *total-last[row.Model])
-			last[row.Model] = *total
-		}
 	}
 	for i, charge := range slices.Backward(b.charges) {
 		var previous copilotCharge

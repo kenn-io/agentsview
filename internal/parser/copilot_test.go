@@ -1333,7 +1333,7 @@ func TestCopilotReceiptReplyBoundary(t *testing.T) {
 
 func TestCopilotResumedCharges(t *testing.T) {
 	const start = `{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"resumed"}}`
-	const first = `{"type":"session.shutdown","timestamp":"2026-09-01T10:01:00Z","data":{"totalNanoAiu":8000000000,"modelMetrics":{"z":{"totalNanoAiu":6000000000,"usage":{"outputTokens":3}},"a":{"totalNanoAiu":2000000000,"usage":{"outputTokens":4}}}}}`
+	const first = `{"type":"session.shutdown","timestamp":"2026-09-01T10:01:00Z","data":{"totalNanoAiu":8000000000,"modelMetrics":{"z":{"totalNanoAiu":6000000000,"usage":{"outputTokens":3}},"a":{"totalNanoAiu":2000000000,"usage":{"inputTokens":5,"outputTokens":4}}}}}`
 	const second = `{"type":"session.shutdown","timestamp":"2026-09-02T10:01:00Z","data":{"totalNanoAiu":%d,"modelMetrics":{"m":{"usage":{"outputTokens":5}}}}}`
 	const reply = `{"type":"assistant.message","timestamp":"2026-09-03T10:01:00Z","data":{"model":"m","content":"later","outputTokens":7}}`
 	for _, tc := range []struct {
@@ -1341,8 +1341,8 @@ func TestCopilotResumedCharges(t *testing.T) {
 		total int64
 		want  []int64
 	}{
-		{"increase", 12000000000, []int64{20000, 60000, 40000}},
-		{"correction", 4000000000, []int64{10000, 30000, 0}},
+		{"increase", 12000000000, []int64{60000, 20000, 40000}},
+		{"correction", 4000000000, []int64{30000, 10000, 0}},
 		{"zero", 0, []int64{0, 0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1368,8 +1368,8 @@ func TestCopilotResumedCharges(t *testing.T) {
 		assert.Equal(t, int64(80000), rows[2].Cost.Microdollars)
 		assert.Equal(t, copilotReportedCostSource, rows[2].CostSource)
 	})
-	t.Run("model increases", func(t *testing.T) {
-		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":12000000000,"modelMetrics":{"a":{"totalNanoAiu":5000000000,"usage":{"outputTokens":3}},"z":{"totalNanoAiu":7000000000,"usage":{"outputTokens":1}}}}}`, reply)
+	t.Run("partial model charges", func(t *testing.T) {
+		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":12000000000,"modelMetrics":{"a":{"totalNanoAiu":5000000000,"usage":{"outputTokens":3}},"z":{"usage":{"outputTokens":1}}}}}`, reply)
 		_, _, rows := parseCopilotFull(t, path, "local")
 		require.Len(t, rows, 4)
 		require.NotNil(t, rows[2].Cost)
