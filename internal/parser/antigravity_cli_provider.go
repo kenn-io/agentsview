@@ -69,15 +69,9 @@ func (p *antigravityCLIProvider) ChangedPathRelevance(
 	if err := ctx.Err(); err != nil {
 		return ChangedPathUnclassified, err
 	}
-	for _, root := range p.sources.roots {
-		sessionRoot := root
-		if instanceRoot, ok := antigravityCLIContainerSpec.InstanceRootForPath(root, req.Path); ok {
-			sessionRoot = instanceRoot
-			if req.WatchRoot != "" && !samePath(root, req.WatchRoot) &&
-				!antigravityCLIWatchRootMatches(sessionRoot, req.WatchRoot) {
-				continue
-			}
-		} else if req.WatchRoot != "" && !antigravityCLIWatchRootMatches(root, req.WatchRoot) {
+	for _, configured := range p.sources.roots {
+		sessionRoot, ok := antigravityChangedRoot(configured, req, antigravityCLIContainerSpec, antigravityCLIWatchRootMatches)
+		if !ok {
 			continue
 		}
 		rel, ok := relUnder(sessionRoot, filepath.Clean(req.Path))
@@ -245,23 +239,7 @@ func ExpandAntigravityCLIRoot(root string) ([]string, error) {
 }
 
 func (s antigravityCLISourceSet) expandedRoots() ([]string, error) {
-	var roots []string
-	var expandErr error
-	seen := make(map[string]struct{}, len(s.roots))
-	for _, root := range s.roots {
-		expanded, _, err := antigravityCLIContainerSpec.ExpandRoot(root)
-		if err != nil {
-			expandErr = errors.Join(expandErr, err)
-		}
-		for _, candidate := range expanded {
-			if _, dup := seen[candidate]; dup {
-				continue
-			}
-			seen[candidate] = struct{}{}
-			roots = append(roots, candidate)
-		}
-	}
-	return roots, expandErr
+	return expandedAntigravityRoots(s.roots, antigravityCLIContainerSpec)
 }
 
 func (s antigravityCLISourceSet) isRemoteRoot(root string) bool {
@@ -652,15 +630,9 @@ func (s antigravityCLISourceSet) SourcesForChangedPath(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	for _, root := range s.roots {
-		sessionRoot := root
-		if instanceRoot, ok := antigravityCLIContainerSpec.InstanceRootForPath(root, req.Path); ok {
-			sessionRoot = instanceRoot
-			if req.WatchRoot != "" && !samePath(root, req.WatchRoot) &&
-				!antigravityCLIWatchRootMatches(sessionRoot, req.WatchRoot) {
-				continue
-			}
-		} else if req.WatchRoot != "" && !antigravityCLIWatchRootMatches(root, req.WatchRoot) {
+	for _, configured := range s.roots {
+		sessionRoot, ok := antigravityChangedRoot(configured, req, antigravityCLIContainerSpec, antigravityCLIWatchRootMatches)
+		if !ok {
 			continue
 		}
 		if sources := s.sourcesForChangedPath(sessionRoot, req); len(sources) > 0 {

@@ -82,7 +82,8 @@ func newAntigravityCLITestProvider(t *testing.T, roots ...string) *antigravityCL
 // It replaces the removed package-level DiscoverAntigravitySessions entrypoint.
 func discoverAntigravityTestSessions(t *testing.T, root string) []DiscoveredFile {
 	t.Helper()
-	paths := newAntigravityTestProvider(t, root).sources.discoverSessionPaths(root)
+	paths, err := newAntigravityTestProvider(t, root).sources.discoverSessionPaths(root)
+	require.NoError(t, err)
 	files := make([]DiscoveredFile, 0, len(paths))
 	for _, path := range paths {
 		files = append(files, DiscoveredFile{Path: path, Agent: AgentAntigravity})

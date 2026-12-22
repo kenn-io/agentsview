@@ -1,5 +1,5 @@
 import { Setting, type SettingCodec } from "@kenn-io/kit-ui";
-import { parseLocalDate, rollingRange, today } from "../utils/dates.js";
+import { localDateStr, parseLocalDate, rollingRange, today } from "../utils/dates.js";
 
 export type YokedDateMode = "fixed" | "rolling";
 
@@ -258,9 +258,13 @@ export function sessionParamsToPanelDate(
     });
   }
   if (params["date_from"] || params["date_to"]) {
-    const from =
-      dateOnly(params["date_from"]) ?? dateOnly(bounds.earliest) ?? dateOnly(params["date_to"])!;
     const to = dateOnly(params["date_to"]) ?? dateOnly(bounds.latest) ?? today();
+    let from = dateOnly(params["date_from"]);
+    if (!from) {
+      if (!bounds.earliest) return null;
+      const earliest = localDateStr(new Date(bounds.earliest));
+      from = earliest > to ? to : earliest;
+    }
     return panelDateState(from, to, {
       mode: "fixed",
     });

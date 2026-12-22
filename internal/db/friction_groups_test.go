@@ -3,11 +3,52 @@ package db
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/friction"
 )
+
+func TestFrictionErrorGroupsLatestPosition(t *testing.T) {
+	at := time.Date(2026, 7, 8, 3, 20, 43, 0, time.UTC)
+	for _, tc := range []struct {
+		name          string
+		times         []*time.Time
+		ordinal, call int
+	}{
+		{"equal", []*time.Time{&at, &at, &at, &at}, 2, 1},
+		{"missing", []*time.Time{nil, nil, nil, nil}, 2, 1},
+		{"distinct", []*time.Time{new(at.Add(time.Second)), &at, &at, &at}, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archive := testDB(t)
+			insertSession(t, archive, "s1", "project")
+			key := friction.ErrorGroupKey("claude", "Bash", "tool_result", "build failed")
+			var findings []FrictionFinding
+			for ordinal := range 3 {
+				message := asstMsg("s1", ordinal, "build")
+				message.ToolCalls = []ToolCall{{ToolName: "Bash", Category: "Bash"}}
+				if ordinal == 2 {
+					message.ToolCalls = append(message.ToolCalls, ToolCall{ToolName: "Bash", Category: "Bash"})
+				}
+				insertMessages(t, archive, message)
+				for call := range message.ToolCalls {
+					findings = append(findings, FrictionFinding{SessionID: "s1", Kind: "error", Detector: "error", MessageOrdinal: new(ordinal), CallIndex: new(call), ToolName: "Bash", Title: "build error", Fingerprint: "fl1:build", ErrorGroupKey: &key, OccurredAt: tc.times[len(findings)], Seq: len(findings)})
+				}
+			}
+			require.NoError(t, archive.replaceSessionFriction(t.Context(), "s1", findings, friction.RulesVersion, FrictionHash(findings, friction.RulesVersion)))
+			for _, filter := range []string{"", "s1"} {
+				got, err := archive.FrictionErrorGroups(t.Context(), filter, 100)
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, 4, got[0].OccurrenceCount)
+				assert.Equal(t, tc.ordinal, got[0].MessageOrdinal)
+				assert.Equal(t, tc.call, got[0].CallIndex)
+			}
+		})
+	}
+}
 
 func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
 	ctx := t.Context()

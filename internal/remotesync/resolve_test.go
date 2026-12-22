@@ -403,6 +403,92 @@ func TestResolveTargetsIncludesFlatCustomHermesRoot(t *testing.T) {
 	assert.Empty(t, targets.ExtraFiles)
 }
 
+func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AGENTSVIEW_DATA_DIR", filepath.Join(home, "data"))
+	t.Setenv("ANTIGRAVITY_DIR", "")
+	t.Setenv("ORCA_USER_DATA_PATH", filepath.Join(home, "orca"))
+	t.Setenv("ORCA_USER_DATA", filepath.Join(home, "orca"))
+	standard := filepath.Join(home, ".gemini", "antigravity")
+	chats := filepath.Join(home, "orca", "agy-sessions")
+	shared := filepath.Join(home, "orca", "antigravity-chat", "antigravity-acp")
+	one, two := filepath.Join(chats, "one"), filepath.Join(chats, "two")
+	for _, dir := range []string{standard, shared, filepath.Join(one, "conversations"), filepath.Join(two, "conversations")} {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+	require.Contains(t, cfg.ResolveDirs(parser.AgentAntigravity), chats)
+	targets := resolveTargetsForTest(t, cfg)
+	assert.Equal(t, []string{standard}, targets.Dirs[parser.AgentAntigravity])
+
+	t.Run("explicit sources", func(t *testing.T) {
+		dataDir := t.TempDir()
+		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+		for _, root := range []string{chats, one} {
+			data := fmt.Appendf(nil, "[[session_sources]]\nagent = \"antigravity\"\ndir = %q\n", root)
+			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), data, 0o600))
+			selected, err := config.LoadMinimal()
+			require.NoError(t, err)
+			got := resolveTargetsForTest(t, selected)
+			want := []string{standard, one}
+			if root == chats {
+				want = append(want, two)
+			}
+			assert.ElementsMatch(t, want, got.Dirs[parser.AgentAntigravity])
+		}
+	})
+
+	t.Run("default alias", func(t *testing.T) {
+		if err := os.Symlink(shared, filepath.Join(home, ".gemini", "antigravity-ide")); err != nil {
+			t.Skipf("cannot create directory symlink: %v", err)
+		}
+		aliased, err := config.LoadMinimal()
+		require.NoError(t, err)
+		got := resolveTargetsForTest(t, aliased)
+		assert.Equal(t, []string{standard}, got.Dirs[parser.AgentAntigravity])
+	})
+
+	t.Run("overlapping roots", func(t *testing.T) {
+		dataDir := t.TempDir()
+		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+		t.Setenv("HOME", dataDir)
+		t.Setenv("USERPROFILE", dataDir)
+		require.NoError(t, os.MkdirAll(filepath.Join(dataDir, ".gemini"), 0o700))
+		if err := os.Symlink(two, filepath.Join(dataDir, ".gemini", "antigravity-ide")); err != nil && runtime.GOOS != "windows" {
+			require.NoError(t, err)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(one, "selected.txt"), []byte("selected chat"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(two, "login.json"), []byte("private sibling"), 0o600))
+		data := fmt.Appendf(nil, "[[session_sources]]\nagent = \"antigravity\"\ndir = %q\n", one)
+		require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), data, 0o600))
+		selected, err := config.LoadMinimal()
+		require.NoError(t, err)
+		selected.AgentDirs = map[parser.AgentType][]string{
+			parser.AgentAntigravity: selected.ResolveDirs(parser.AgentAntigravity),
+			parser.AgentCopilot:     {filepath.Dir(chats)},
+		}
+		got := resolveTargetsForTest(t, selected)
+		require.Contains(t, got.Dirs[parser.AgentCopilot], filepath.Dir(chats))
+		assert.Equal(t, []string{one}, got.Dirs[parser.AgentAntigravity])
+		_, allowed := remotesync.SelectAllowedFiles(got, []string{filepath.Join(two, "login.json")})
+		assert.False(t, allowed)
+		var buf bytes.Buffer
+		require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, got))
+		assert.True(t, bytes.Contains(buf.Bytes(), []byte("selected chat")))
+		assert.False(t, bytes.Contains(buf.Bytes(), []byte("private sibling")))
+	})
+
+	t.Setenv("ANTIGRAVITY_DIR", chats)
+	cfg, err = config.LoadMinimal()
+	require.NoError(t, err)
+	targets = resolveTargetsForTest(t, cfg)
+	assert.ElementsMatch(t, []string{one, two}, targets.Dirs[parser.AgentAntigravity])
+}
+
 func TestResolveTargetsExpandsAntigravityCLIMetaHarnessContainer(t *testing.T) {
 	container := filepath.Join(t.TempDir(), ".t3", "userdata", "providers", "antigravity")
 	acpA := filepath.Join(container, "inst-a", "antigravity-acp")
@@ -1604,4 +1690,127 @@ func TestResolveTargetsForbidsCodexCloudMirror(t *testing.T) {
 	assert.NotContains(t, targets.Dirs, parser.AgentCodexCloud)
 	assert.NotContains(t, targets.Files, parser.AgentCodexCloud)
 	assert.Equal(t, []string{filepath.Clean(root)}, targets.ForbiddenRoots)
+}
+
+func TestResolveTargetsSessionInputsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		agent  parser.AgentType
+		login  string
+		inputs []string
+	}{
+		{parser.AgentAntigravity, "mcp_oauth_tokens.json", []string{"conversations/a.pb", "brain/a/log", "annotations/a.pb"}},
+		{parser.AgentAntigravityCLI, "antigravity-oauth-token", []string{"conversations/a.pb", "implicit/b.pb", "history.jsonl", "cache/last_conversations.json"}},
+		{parser.AgentOpenCode, "auth.json", []string{"storage/session/a.json", "opencode-dev.db", "opencode-dev.db-wal"}},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			root := t.TempDir()
+			var want []string
+			for _, name := range tc.inputs {
+				path := filepath.Join(root, name)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, []byte("session"), 0o600))
+				want = append(want, path)
+			}
+			login := filepath.Join(root, tc.login)
+			require.NoError(t, os.WriteFile(login, []byte("private login"), 0o600))
+			targets := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}})
+			manifest, err := remotesync.BuildManifest(t.Context(), targets)
+			require.NoError(t, err)
+			var got []string
+			for _, f := range manifest.Files {
+				got = append(got, f.Path)
+			}
+			assert.ElementsMatch(t, want, got)
+			_, ok := remotesync.SelectAllowedFiles(targets, []string{login})
+			assert.False(t, ok)
+			_, ok = remotesync.SelectAllowedFiles(targets, want)
+			assert.True(t, ok)
+			var buf bytes.Buffer
+			require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, targets))
+			assert.NotContains(t, buf.String(), "private login")
+		})
+	}
+}
+
+func TestRemoteSyncOverlappingHomes(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".gemini")
+	ide := filepath.Join(root, "antigravity")
+	cli := filepath.Join(root, "antigravity-cli")
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}, parser.AgentAntigravity: {ide}, parser.AgentAntigravityCLI: {cli}}}
+	inputs := []string{"projects.json", "trustedFolders.json", "tmp/project/chats/session-a.jsonl", "antigravity/conversations/a.pb", "antigravity-cli/history.jsonl"}
+	excluded := []string{"oauth_creds.json", "antigravity/mcp_oauth_tokens.json", "antigravity-cli/antigravity-oauth-token", "antigravity/old/brain/unrelated.txt"}
+	for _, names := range [][]string{inputs, excluded} {
+		for i, name := range names {
+			path := filepath.Join(root, name)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte(name), 0o600))
+			names[i] = path
+		}
+	}
+	targets := resolveTargetsForTest(t, cfg)
+	manifest, err := remotesync.BuildManifest(t.Context(), targets)
+	require.NoError(t, err)
+	var got []string
+	for _, f := range manifest.Files {
+		got = append(got, f.Path)
+	}
+	assert.ElementsMatch(t, inputs, got)
+	var buf bytes.Buffer
+	require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, targets))
+	for _, path := range excluded {
+		assert.NotContains(t, buf.String(), filepath.Base(path))
+		_, ok := remotesync.SelectAllowedFiles(targets, []string{path})
+		assert.False(t, ok)
+	}
+}
+
+func TestRemoteSyncVanishedWAL(t *testing.T) {
+	root := t.TempDir()
+	wal := filepath.Join(root, "opencode.db-wal")
+	require.NoError(t, os.WriteFile(wal, []byte("wal"), 0o600))
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}}
+	targets := resolveTargetsForTest(t, cfg)
+	manifest, err := remotesync.BuildManifest(t.Context(), targets)
+	require.NoError(t, err)
+	require.Len(t, manifest.Files, 1)
+	require.NoError(t, os.Remove(wal))
+	t.Run("archive", func(t *testing.T) { require.NoError(t, remotesync.WriteArchive(t.Context(), io.Discard, targets)) })
+	t.Run("delta", func(t *testing.T) {
+		fresh := resolveTargetsForTest(t, cfg)
+		files, ok := remotesync.SelectAllowedFiles(fresh, []string{manifest.Files[0].Path})
+		require.True(t, ok)
+		require.NoError(t, remotesync.WriteArchiveFiles(t.Context(), io.Discard, fresh, files))
+	})
+}
+
+func TestRemoteSyncUnreadableAntigravityContainer(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "agy-sessions")
+	require.NoError(t, os.Mkdir(root, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0o700)) })
+	if _, err := os.ReadDir(root); err == nil {
+		t.Skip("can read mode 000")
+	}
+	_, err := remotesync.ResolveTargets(t.Context(), config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}})
+	require.ErrorIs(t, err, os.ErrPermission)
+}
+
+func TestRemoteSyncUnreadableSiblingHome(t *testing.T) {
+	root := t.TempDir()
+	for _, home := range []string{"good", "bad"} {
+		dir := filepath.Join(root, home, "conversations")
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.pb"), []byte(home), 0o600))
+	}
+	bad := filepath.Join(root, "bad")
+	require.NoError(t, os.Chmod(bad, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(bad, 0o700)) })
+	if _, err := os.ReadDir(bad); err == nil {
+		t.Skip("can read mode 000")
+	}
+	targets := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}})
+	manifest, err := remotesync.BuildManifest(t.Context(), targets)
+	require.NoError(t, err)
+	require.Len(t, manifest.Files, 1)
+	assert.Equal(t, filepath.Join(root, "good", "conversations", "a.pb"), manifest.Files[0].Path)
+	require.NoError(t, remotesync.WriteArchive(t.Context(), io.Discard, targets))
 }

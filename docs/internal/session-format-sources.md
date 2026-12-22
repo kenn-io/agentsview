@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-22
 ---
 
 # Session Format Source Inventory
@@ -894,6 +894,8 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Search and shell calls (checked 2026-12-22):** The [Codex response item definitions](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs) put web searches in `web_search_call.action` (`query`, `queries`, or a page URL and optional pattern), shell arguments in `local_shell_call.action.command` (an array), and tool searches in `tool_search_call.arguments`. The parser prefers `call_id` to `id` and keeps only the command from a shell action, which can also carry environment variables.
+
 - **Completed patch events (checked 2026-12-13):** Codex records completed
   `FileChange` items with an ID, status, and a path-keyed change map; legacy
   `patch_apply_end` events carry the call ID, success, and the same map. The
@@ -1091,9 +1093,23 @@ fixtures retain this field; missing identities remain source-local.
   `targets` arguments as code-mode polls and stores their output as normal
   tool results. Subagent waits keep their existing `status` handling,
   including empty timeout statuses. They add no result event when `status` is
-  absent. Synthetic coverage in `TestParseCodexSession_FunctionCalls` and
+  absent, except when the output is plain text. Synthetic coverage in
+  `TestParseCodexSession_FunctionCalls` and
   `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and
   an in-place reparse for Codex at data version 164.
+
+- **Refused agent launches and aborted waits (checked 2026-12-21):** When Codex
+  refuses a `spawn_agent` call or aborts a `wait_agent` call,
+  `function_call_output.output` can be plain text giving the reason instead of
+  a JSON object, as
+  [issue #4193](https://github.com/kenn-io/agentsview/issues/4193) reports.
+  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as a
+  normal tool result with no status or agent link. JSON results keep their
+  existing handling. Data version 240 reparses Codex, TraeX, Augure Code, and
+  Open Interpreter sources in place. The corpus uses synthetic text.
+  `TestParseCodexSession_FunctionCalls` covers the stored results, and
+  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` checks which agents
+  version 240 reparses.
 
 - **Code-mode waits (checked 2026-11-03 at
   `b34808060a51e98b8cb3dcf77824703757737cda`):** The pinned
@@ -2382,6 +2398,11 @@ fixtures retain this field; missing identities remain source-local.
   records a thoughts-only or empty reply as a `gemini` message with empty
   `content`, and the queued tokens attach to it. Agentsview stores it as a
   hidden usage-only row.
+- **Tool failures:** In [tool-executor.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/tool-executor.ts#L471-L662),
+  `createErrorResponse` writes `functionResponse.response.error`.
+  `createCancelledResult` writes the same field and keeps `output` alongside
+  it when the tool produced output before cancellation.
+  `toCancelled` in [state-manager.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/state-manager.ts) also writes `response.error`.
 - **Agentsview:** `internal/parser/gemini.go` and
   `internal/parser/gemini_provider.go`; both JSON and JSONL generations remain
   supported. Reverified the pinned recording source on 2026-09-11: token
@@ -4124,6 +4145,13 @@ schemas keep their existing ordering behavior.
 
 ## Pi (`pi`)
 
+- **Tool results (2026-12-19):** Pi's
+  [agent loop](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/agent/src/agent-loop.ts#L774-L787)
+  writes `isError` on each `toolResult`. The
+  [session manager](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/coding-agent/src/core/session-manager.ts#L1053-L1061)
+  stores it under `message`. Data version 241 reparses the Pi family so
+  explicit success or failure takes precedence over text in tool output.
+  Results without a flag keep content-based detection.
 - **Raw capture (2026-12-09):** Reverified against the pinned upstream sources
   and synthetic capture, upload, and hosted replay fixtures across Pi, Oh My
   Pi, OMO, StepCode, and Prime Agent. Raw plans preserve primary physical
@@ -4295,6 +4323,17 @@ schemas keep their existing ordering behavior.
   reparses Pi, OMP, OMO, StepCode, Direct API, and Prime Agent in place. Data
   version 237 also records the expansion name on the user row so each
   invocation counts once, independently of the system row.
+- **User shell commands (2026-12-22):** Checked against Pi's
+  [message types](https://github.com/earendil-works/pi/blob/fae3cd3f980d74370c01f2e8569d2dd4bc48bad7/packages/coding-agent/src/core/messages.ts)
+  at `fae3cd3f980d74370c01f2e8569d2dd4bc48bad7` (`BashExecutionMessage`,
+  `bashExecutionToText`, `bashTruncationNote`). A `!` command is a `message`
+  entry with role `bashExecution` and the fields `command`, `output`,
+  `exitCode`, `cancelled`, `truncated`, `fullOutputPath`, `fullOutputError`,
+  and `excludeFromContext`. Pi sets `excludeFromContext` for `!!` commands and
+  keeps them from the model, so Agentsview omits them and links their children
+  to the nearest visible ancestor. Data version 241 reparses OMP, OMO,
+  StepCode, Direct API, and Prime Agent archives, and Pi sessions whose
+  transcripts may contain `bashExecution`.
 - **Agentsview:** `internal/parser/pi.go` and `internal/parser/pi_provider.go`;
   alternate branches remain in the file but only the active ancestry is a
   conversation. Reverified 2026-09-03 against 156 local Pi transcripts: the
@@ -4557,6 +4596,9 @@ schemas keep their existing ordering behavior.
   [chatRecordingService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/chatRecordingService.ts)
   and
   [tokenUsageService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/tokenUsageService.ts).
+- **Tool results:** [coreToolScheduler.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/coreToolScheduler.ts#L897-L934)
+  writes failures and cancellations to `functionResponse.response.error`.
+  Agentsview reads that text when `response.output` is absent.
 - **Usage and cost:** `usageMetadata` supplies prompt, candidate/output,
   cached-content, thoughts, and total tokens. Streaming records may repeat
   cumulative values, so Agentsview aggregates carefully. Price is
@@ -4778,10 +4820,15 @@ schemas keep their existing ordering behavior.
     and keeps across every representation, including generation migrations.
 
 - **Usage and cost:** Each model response and summarizing compaction can persist
-  disjoint input, output, cache-read, cache-write, and reasoning token counts.
-  Assistant provenance, request headers, and compaction summaries carry model
-  IDs. Harness persists no USD amount; Agentsview prices recognized models
-  from its catalog.
+  input, output, cache-read, cache-write, and reasoning token counts.
+  [Uncached input, cache reads, and cache writes are separate buckets](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/llm/src/types.ts#L177-L180).
+  Per the producer,
+  [reasoning is a subset of output](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/token-meter/src/turn-usage.ts#L23-L24),
+  and the producer's usage normalizer
+  [rejects reasoning greater than output](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/token-meter/src/turn-usage.ts#L88-L90),
+  so adding reasoning to output counts it twice. Assistant provenance,
+  request headers, and compaction summaries carry model IDs. Harness persists
+  no USD amount; Agentsview prices recognized models from its catalog.
 
 - **Agentsview:** `internal/parser/deepseek_harness.go`,
   `internal/parser/deepseek_harness_format.go`, and
@@ -4934,6 +4981,10 @@ schemas keep their existing ordering behavior.
   2026-11-11).
 
 ## Kimi CLI (`kimi`)
+
+- **Legacy prompts:**
+  [TurnBegin and SteerInput](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/wire/types.py)
+  both carry `user_input` as a string or a list of content parts.
 
 - **Format:** Session directories containing `wire.jsonl`, with both current and
   legacy wire layouts.
@@ -5119,8 +5170,8 @@ schemas keep their existing ordering behavior.
   updates and send session refresh notifications. Reverified 2026-10-11 with
   reconstructed fixtures in `TestSyncClaudeAIZipTitleFreshness` and
   `TestClaudeAISyncMutationNotifications`. Sync stores messages in the same
-  shape as zip import, without source UUIDs. Pins match by role, text, and
-  occurrence rank. Reverified 2026-10-08 against the reconstructed list and
+  shape as zip import, with source UUIDs. Pins match by UUID, or on older rows
+  by turn or text. Reverified 2026-10-08 against the reconstructed list and
   detail fixtures and `TestSyncClaudeAIResyncRestoresTranscript`,
   `TestSyncClaudeAIZipFreshness`, `TestSyncClaudeAIZipSameCountFreshness`, and
   `TestSyncClaudeAIBranchSwitch`. Usage-only message and user-turn counts
@@ -5454,7 +5505,13 @@ schemas keep their existing ordering behavior.
   `https://github.com/aws/amazon-q-developer-cli.git` at
   `15cc8f3cd18c4272925ce1c7053268eedff1ea0a`, but its pinned
   [conversation migration](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/database/sqlite_migrations/007_conversations_table.sql)
-  does not establish either Kiro generation. Useful independent format
+  does not establish either Kiro generation. For SQLite user turns, the
+  parser follows Amazon Q Developer CLI’s [message types](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/cli/chat/message.rs)
+  for `ToolUseResults`, `CancelledToolUses`, and the `Success` and `Error`
+  statuses. Its [shell tool](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/chat-cli/src/cli/chat/tools/execute/mod.rs#L150-L164)
+  returns `exit_status`, `stdout`, and `stderr` in a `Json` block.
+  No output from a current Kiro release was checked for these SQLite fields.
+  Useful independent format
   evidence can be cloned from `https://github.com/ingo-eichhorst/Irrlicht.git`
   at `12375a273a289c131a45b4fd3eb1ad6483b4e9d4`; see its pinned
   [Kiro JSONL parser](https://github.com/ingo-eichhorst/Irrlicht/blob/12375a273a289c131a45b4fd3eb1ad6483b4e9d4/core/adapters/inbound/agents/kirocli/parser.go),
@@ -6153,6 +6210,25 @@ schemas keep their existing ordering behavior.
   and
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/antigravity.ts).
 
+- **Orca homes (checked 2026-12-21):** Orca 1.4.214 resolves its
+  [desktop profile](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/cli/runtime/profile/metadata.ts#L72-L102)
+  and
+  [headless profile](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/orcad/host-runtime/orcad-app-paths.ts#L17-L24)
+  separately. Its
+  [session store](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/antigravity-session-store.ts#L129-L144)
+  runs `agy acp` with a per-chat `--app-data-dir` under
+  [`agy-sessions`](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/agy-stranded-login.ts#L239-L240).
+  Its
+  [history scanner](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/ai-vault/discovery/ai-vault-scan-roots.ts#L96-L98)
+  includes the
+  [shared ACP home](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/antigravity-chat-home.ts)
+  and the
+  [Windows cross-drive fallback](https://github.com/stablyai/orca/blob/8db3827bb1cecb9d7a25855cbc0dcc1181b142a0/src/main/antigravity/antigravity-session-slot-lookup.ts#L72-L89).
+  AgentsView uses the Antigravity IDE provider for these homes, matching the
+  [reported imports](https://github.com/kenn-io/agentsview/issues/4032) and
+  preserving their session IDs. Orca's source establishes the directory layout
+  only.
+
 - **Usage and cost:** Decoded generation metadata or sidecars provide uncached
   input, output (including thinking), cache-read, and model data. There is no
   separate reliable reasoning counter or reported USD cost; Agentsview
@@ -6742,6 +6818,18 @@ schemas keep their existing ordering behavior.
   that gptme removes before sending the model to the API. Agentsview strips
   it before pricing. Parser data version 140 reparses unchanged gptme sources
   in place without changing source or session identities.
+- **Tool output:** gptme writes tool output as `system` messages; its only
+  roles are `system`, `user`, and `assistant`. Injected `system` messages can
+  carry `pinned`, `hide`, or `ui_only`, each written only when true. Agentsview
+  skips `system` messages with any of these flags and stores the rest as tool
+  output, including notices gptme leaves unmarked. Verified 2026-12-22 against
+  gptme commit `e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5`:
+  [roles](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py#L563),
+  [flags](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py#L658-L679),
+  and
+  [tool results](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/tools/base.py#L1043).
+  Parser data version 242 reparses unchanged gptme sources in place to import
+  this output without changing source or session identities.
 - **Agentsview:** `internal/parser/gptme.go` and
   `internal/parser/gptme_provider.go`.
 

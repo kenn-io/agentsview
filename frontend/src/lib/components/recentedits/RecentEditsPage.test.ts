@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { RecentFileActivityService } from "../../api/generated/index";
+import { toolCallFingerprint } from "../../utils/tool-call-fingerprint.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { setLocale } from "../../i18n/index.js";
@@ -8,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   scrollToOrdinal: vi.fn(),
   navigateToSession: vi.fn(),
   navigate: vi.fn(),
+  getMessages: vi.fn(),
   setProjectFilter: vi.fn(),
   getApiV1RecentEdits: vi.fn(async () => ({
     files: [
@@ -26,6 +28,7 @@ const mocks = vi.hoisted(() => ({
             call_index: 0,
             tool_name: "Edit",
             category: "Edit",
+            call_fingerprint: "00000000",
             timestamp: "2026-06-24T12:00:00Z",
           },
         ],
@@ -38,6 +41,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../api/generated/index", () => ({
   RecentFileActivityService: {
     getApiV1RecentEdits: mocks.getApiV1RecentEdits,
+  },
+  SessionsService: {
+    getApiV1SessionsByIdMessages: mocks.getMessages,
   },
 }));
 
@@ -86,6 +92,7 @@ function responseForPath(filePath: string) {
             call_index: 0,
             tool_name: "Edit",
             category: "Edit",
+            call_fingerprint: "00000000",
             timestamp: "2026-06-24T12:00:00Z",
           },
         ],
@@ -194,22 +201,261 @@ describe("RecentEditsPage", () => {
     expect(truncated).not.toBeNull();
   });
 
-  it("calls scrollToOrdinal and navigateToSession on edit click", async () => {
-    component = mount(RecentEditsPage, { target: document.body });
-    await tick();
-    await tick();
+  describe("opening an edit", () => {
+    const EDIT_INPUT = '{"file_path":"/a/b/config.go","new_string":"x"}';
+    const OTHER_INPUT = '{"file_path":"/a/b/config.go","new_string":"y"}';
+    const FP = toolCallFingerprint("Edit", EDIT_INPUT);
 
-    const fileRowBtn = document.querySelector<HTMLButtonElement>(".re-file-row");
-    fileRowBtn!.click();
-    await tick();
+    function savedEdit(over: Record<string, unknown> = {}) {
+      return {
+        session_id: "s1",
+        ordinal: 1,
+        call_index: 0,
+        tool_name: "Edit",
+        category: "Edit",
+        tool_use_id: "tu1",
+        call_fingerprint: FP,
+        timestamp: "2026-06-24T12:00:00Z",
+        ...over,
+      };
+    }
 
-    const editBtn = document.querySelector<HTMLButtonElement>(".re-edit");
-    expect(editBtn).not.toBeNull();
-    editBtn!.click();
-    await tick();
+    function list(calls: ReturnType<typeof savedEdit>[]) {
+      return {
+        files: [
+          {
+            project: "agentsview",
+            file_path: "/a/b/config.go",
+            call_count: calls.length,
+            session_count: 1,
+            last_activity_at: "2026-06-24T12:00:00Z",
+            last_session_id: "s1",
+            calls_truncated: false,
+            calls,
+          },
+        ],
+        has_more: false,
+      };
+    }
 
-    expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(12, "s1");
-    expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+    function toolCall(over: Record<string, unknown> = {}) {
+      return {
+        tool_name: "Edit",
+        input_json: EDIT_INPUT,
+        tool_use_id: "tu1",
+        call_index: 0,
+        ...over,
+      };
+    }
+
+    function message(ordinal: number, toolCalls: Record<string, unknown>[] = []) {
+      return { messages: [{ ordinal, tool_calls: toolCalls }], count: 1 };
+    }
+
+    async function mountAndExpand(calls: ReturnType<typeof savedEdit>[]) {
+      mocks.getApiV1RecentEdits.mockResolvedValueOnce(list(calls));
+      component = mount(RecentEditsPage, { target: document.body });
+      await tick();
+      await tick();
+      document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
+      await tick();
+    }
+
+    async function settle() {
+      for (let i = 0; i < 4; i++) await tick();
+    }
+
+    async function clickEdit(index = 0) {
+      document.querySelectorAll<HTMLButtonElement>(".re-edit")[index]!.click();
+      await settle();
+    }
+
+    const changedNotice = () =>
+      [...document.querySelectorAll(".re-changed")].map((el) => el.textContent ?? "");
+
+    function reloadButton() {
+      return document.querySelector<HTMLButtonElement>(".re-changed button")!;
+    }
+
+    it("opens the third of three parallel edits on its own call", async () => {
+      const inputs = ["a", "b", "c"].map(
+        (v) => `{"file_path":"/a/b/config.go","new_string":"${v}"}`,
+      );
+      const calls = inputs.map((input, i) =>
+        savedEdit({
+          call_index: i,
+          tool_use_id: `tu${i}`,
+          call_fingerprint: toolCallFingerprint("Edit", input),
+        }),
+      );
+      mocks.getMessages.mockResolvedValueOnce(
+        message(
+          1,
+          inputs.map((input, i) =>
+            toolCall({ input_json: input, tool_use_id: `tu${i}`, call_index: i }),
+          ),
+        ),
+      );
+      await mountAndExpand(calls);
+      await clickEdit(2);
+
+      expect(mocks.getMessages).toHaveBeenCalledWith(
+        { id: "s1" },
+        { from: 1, limit: 1, direction: "asc" },
+        { signal: expect.any(AbortSignal) as AbortSignal },
+      );
+      expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
+        index: 2,
+        toolUseId: "tu2",
+        fingerprint: toolCallFingerprint("Edit", inputs[2]!),
+      });
+      expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+    });
+
+    it("shows a notice instead of selecting the plain text that replaced the edit, then jumps from the reloaded list", async () => {
+      mocks.getMessages
+        .mockResolvedValueOnce(message(1))
+        .mockResolvedValueOnce(message(3, [toolCall()]));
+      await mountAndExpand([savedEdit()]);
+      await clickEdit();
+
+      expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+      expect(mocks.navigateToSession).not.toHaveBeenCalled();
+      expect(changedNotice()).toHaveLength(1);
+      expect(changedNotice()[0]).toContain("This edit has changed.");
+      // The notice sits right below the clicked edit.
+      const edit = document.querySelector(".re-edit")!;
+      expect(edit.nextElementSibling?.classList.contains("re-changed")).toBe(true);
+
+      mocks.getApiV1RecentEdits.mockResolvedValueOnce(list([savedEdit({ ordinal: 3 })]));
+      reloadButton().click();
+      await settle();
+      expect(changedNotice()).toEqual([]);
+
+      await clickEdit();
+      expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(3, "s1", {
+        index: 0,
+        toolUseId: "tu1",
+        fingerprint: FP,
+      });
+      expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+    });
+
+    it.each([
+      [
+        "a reused tool ID holds a different input",
+        () => message(1, [toolCall({ input_json: OTHER_INPUT })]),
+      ],
+      ["the tool ID differs", () => message(1, [toolCall({ tool_use_id: "other" })])],
+      ["the saved ordinal is gone", () => message(2, [toolCall()])],
+    ])("shows the notice when %s", async (_description, response) => {
+      mocks.getMessages.mockResolvedValueOnce(response());
+      await mountAndExpand([savedEdit()]);
+      await clickEdit();
+
+      expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+      expect(mocks.navigateToSession).not.toHaveBeenCalled();
+      expect(changedNotice()).toHaveLength(1);
+    });
+
+    it("opens the session anyway when the read fails", async () => {
+      mocks.getMessages.mockRejectedValueOnce(new Error("offline"));
+      await mountAndExpand([savedEdit()]);
+      await clickEdit();
+
+      expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
+        index: 0,
+        toolUseId: "tu1",
+        fingerprint: FP,
+      });
+      expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+      expect(changedNotice()).toEqual([]);
+    });
+
+    describe("while the check is still reading", () => {
+      let finish: (value: unknown) => void;
+
+      async function startPendingJump() {
+        mocks.getMessages.mockImplementationOnce(
+          () => new Promise((resolve) => (finish = resolve)),
+        );
+        await mountAndExpand([savedEdit()]);
+        await clickEdit();
+      }
+
+      async function finishRead() {
+        finish(message(1, [toolCall()]));
+        await settle();
+      }
+
+      it("does not jump after Reload list", async () => {
+        await startPendingJump();
+        const signal = (mocks.getMessages.mock.calls[0]![2] as { signal: AbortSignal }).signal;
+        mocks.getApiV1RecentEdits.mockResolvedValueOnce(list([savedEdit()]));
+        document.querySelector<HTMLButtonElement>(".re-refresh")!.click();
+        await settle();
+        await finishRead();
+
+        expect(signal.aborted).toBe(true);
+        expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+        expect(mocks.navigateToSession).not.toHaveBeenCalled();
+      });
+
+      it("still opens the session after the edits are collapsed", async () => {
+        await startPendingJump();
+        document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
+        await settle();
+        await finishRead();
+
+        expect(mocks.scrollToOrdinal).toHaveBeenCalledWith(1, "s1", {
+          index: 0,
+          toolUseId: "tu1",
+          fingerprint: FP,
+        });
+        expect(mocks.navigateToSession).toHaveBeenCalledWith("s1");
+      });
+
+      it("does not jump after the search changes", async () => {
+        vi.useFakeTimers();
+        try {
+          await startPendingJump();
+          const input = document.querySelector<HTMLInputElement>(".re-search input")!;
+          input.value = "config";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          await finishRead();
+
+          expect(mocks.scrollToOrdinal).not.toHaveBeenCalled();
+          expect(mocks.navigateToSession).not.toHaveBeenCalled();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("does not jump after the page unmounts", async () => {
+        await startPendingJump();
+        const signal = (mocks.getMessages.mock.calls[0]![2] as { signal: AbortSignal }).signal;
+        unmount(component!);
+        component = undefined;
+        await finishRead();
+
+        expect(signal.aborted).toBe(true);
+        expect(mocks.navigateToSession).not.toHaveBeenCalled();
+      });
+    });
+
+    it("hides the notice while the edits are collapsed and shows it again on expand", async () => {
+      mocks.getMessages.mockResolvedValueOnce(message(1));
+      await mountAndExpand([savedEdit()]);
+      await clickEdit();
+      expect(changedNotice()).toHaveLength(1);
+
+      document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
+      await settle();
+      expect(changedNotice()).toEqual([]);
+      document.querySelector<HTMLButtonElement>(".re-file-row")!.click();
+      await settle();
+      expect(changedNotice()).toHaveLength(1);
+    });
   });
 
   it("derives the load-more offset from the loaded file count", async () => {

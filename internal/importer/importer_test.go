@@ -2259,6 +2259,28 @@ func messageContents(msgs []db.Message) []string {
 	return out
 }
 
+func TestImportChatGPTReplaceFencedAnswerPin(t *testing.T) {
+	const id = "chatgpt:cg-1"
+	const code = "```\n“text”\n```"
+	ctx := t.Context()
+	f := newChatGPTReplaceFixture(t, chatGPTMarkupConv(strconv.Quote("```\n\"text\"\n```")))
+	before, err := f.d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	_, err = f.d.PinMessage(ctx, id, before[1].ID, nil)
+	require.NoError(t, err)
+
+	f.write(t, strings.Replace(chatGPTMarkupConv(strconv.Quote(code)), "Hello", "Edited", 1))
+	require.Equal(t, 1, f.importWith(t, f.d, id).Updated)
+	after, err := f.d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, []string{"Edited", code}, messageContents(after))
+	pins, err := f.d.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, after[1].ID, pins[0].MessageID)
+}
+
 func TestImportChatGPTReplaceListedSession(t *testing.T) {
 	const id = "chatgpt:cg-1"
 	f := newChatGPTReplaceFixture(t, truncatedChatGPTConv("cg-1"))
@@ -2819,4 +2841,165 @@ func TestImportChatGPTDropKeepsGeneratedImages(t *testing.T) {
 	require.Len(t, messages, 2)
 	assert.Contains(t, messages[0].Content, parser.ImageUnavailable)
 	assert.Equal(t, 2, strings.Count(messages[1].Content, "asset://"))
+}
+
+func TestImportChatGPTReimportFencedQuotes(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	dir := t.TempDir()
+	assetsDir := t.TempDir()
+	importChat := func(code string, appendMessage bool) {
+		t.Helper()
+		answer := "Use <Entity category=\"software\" value=\"Example Synth\"/>.\n" + code
+		chat := strings.Replace(chatGPTMarkupConv(strconv.Quote(answer)), `"Hello"`, strconv.Quote(code), 1)
+		if appendMessage {
+			chat = strings.NewReplacer(
+				`"current_node":"n2"`, `"current_node":"n3"`,
+				`"children":[]`, `"children":["n3"]`,
+				`"mapping":{`, `"mapping":{"n3":{"id":"n3","parent":"n2","children":[],"message":{
+					"id":"m3","author":{"role":"user"},"create_time":1706745670.0,
+					"content":{"content_type":"text","parts":["Thanks"]},"status":"finished_successfully"}},`,
+			).Replace(chat)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(chat), 0o644))
+		stats, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
+		require.NoError(t, err)
+		require.Empty(t, stats.Refusals)
+	}
+	importChat("```\n\"text\"\n```", false)
+	const code = "```\n“text”\n```"
+	importChat(code, true)
+	rows, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, code, rows[0].Content)
+	assert.Equal(t, "Use Example Synth.\n"+code, rows[1].Content)
+	assert.Equal(t, "Thanks", rows[2].Content)
+}
+
+func TestChatGPTLegacyFencedImages(t *testing.T) {
+	at := time.Unix(1706745600, 0).UTC()
+	stored := db.Message{Role: "user", Timestamp: at.Format(time.RFC3339Nano), Content: "![image](asset://photo)\n```\n\"text\"\n```"}
+	stored.ContentLength = len(stored.Content)
+	in := stored
+	in.Content = "[image unavailable]\n```\n“text”\n```"
+	in.ContentLength = len(in.Content)
+	t.Run("file", func(t *testing.T) {
+		completed, ok := compareSyncedPrefix([]db.Message{stored}, []db.Message{in}, false)
+		require.True(t, ok)
+		assert.Empty(t, completed)
+	})
+	t.Run("sync", func(t *testing.T) {
+		content := in.Content
+		msgs := []parser.ParsedMessage{{Role: parser.RoleUser, Timestamp: at, Content: content, ContentLength: len(content)}}
+		keepChatGPTImages(msgs, []db.Message{stored})
+		assert.Equal(t, stored.Content, msgs[0].Content)
+		assert.Equal(t, len(msgs[0].Content), msgs[0].ContentLength)
+	})
+	t.Run("sync extended text", func(t *testing.T) {
+		content := in.Content + " more"
+		msgs := []parser.ParsedMessage{{Role: parser.RoleUser, Timestamp: at, Content: content, ContentLength: len(content)}}
+		keepChatGPTImages(msgs, []db.Message{stored})
+		assert.Equal(t, stored.Content+" more", msgs[0].Content)
+		assert.Equal(t, len(msgs[0].Content), msgs[0].ContentLength)
+	})
+	t.Run("sync without saved image", func(t *testing.T) {
+		archived := in
+		archived.Content = "[image unavailable]\n```\n\"text\"\n```"
+		archived.ContentLength = len(archived.Content)
+		msgs := []parser.ParsedMessage{{Role: parser.RoleUser, Timestamp: at, Content: in.Content, ContentLength: in.ContentLength}}
+		keepChatGPTImages(msgs, []db.Message{archived})
+		assert.Equal(t, in.Content, msgs[0].Content)
+		assert.Equal(t, in.ContentLength, msgs[0].ContentLength)
+	})
+}
+
+const attachmentChatID = "claude-ai:22222222-2222-4222-8222-222222222222"
+
+func attachmentChat(first string) string {
+	return strings.Replace(syncDetail, `"attachments":[]`, `"attachments":[{"file_name":"a","extracted_content":"`+first+`"},{"file_name":"b","extracted_content":"second"}]`, 1)
+}
+
+func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
+	for _, tc := range []struct {
+		name, prompt, updated string
+	}{
+		{"first attachment", "Hello", "Hello"},
+		{"skip ID-only reimport before update", "Hello", "Hello"},
+		{"append message", "Hello", "Hello"},
+		{"empty prompt", "", ""},
+		{"replace shorter", "Hello", "Hello"},
+		{"different prompt without timestamps", "Hello", "Changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, d := t.Context(), testDB(t)
+			before := strings.Replace(attachmentChat(""), "Hello", tc.prompt, 1)
+			after := strings.Replace(attachmentChat("first"), "Hello", tc.updated, 1)
+			if tc.prompt != tc.updated {
+				before = strings.Replace(before, `"created_at":"2026-03-01T10:00:00Z","attachments"`, `"attachments"`, 1)
+				after = strings.Replace(after, `"created_at":"2026-03-01T10:00:00Z","attachments"`, `"attachments"`, 1)
+			}
+			withoutIDs := strings.NewReplacer(`"uuid":"root",`, "", `"uuid":"reply",`, "")
+			var opts ImportOptions
+			const extra = `,{"uuid":"more","sender":"human","text":"More"}]}`
+			before = withoutIDs.Replace(before)
+			switch tc.name {
+			case "empty prompt":
+				before = strings.Replace(before, `"extracted_content":"second"`, `"extracted_content":""`, 1)
+			case "append message":
+				after = strings.TrimSuffix(after, "]}") + extra
+			case "replace shorter":
+				before = strings.TrimSuffix(before, "]}") + extra
+				opts.Replace = []string{attachmentChatID}
+			}
+			load := func(chat string) []db.Message {
+				t.Helper()
+				stats, err := ImportClaudeAIWithOptions(ctx, d, strings.NewReader("["+chat+"]"), nil, opts)
+				require.NoError(t, err)
+				require.Zero(t, stats.Errors)
+				rows, err := d.GetAllMessages(ctx, attachmentChatID)
+				require.NoError(t, err)
+				require.GreaterOrEqual(t, len(rows), 2)
+				return rows
+			}
+			rows := load(before)
+			require.Empty(t, rows[0].SourceUUID)
+			for i, note := range []string{"prompt", "answer"} {
+				_, err := d.PinMessage(ctx, attachmentChatID, rows[i].ID, &note)
+				require.NoError(t, err)
+			}
+			if tc.name == "skip ID-only reimport before update" {
+				stats, err := ImportClaudeAIWithOptions(ctx, d, strings.NewReader("["+attachmentChat("")+"]"), nil, opts)
+				require.NoError(t, err)
+				require.Equal(t, 1, stats.Skipped)
+			}
+			rows = load(after)
+			want := "[Attachment: a]\nfirst\n\n[Attachment: b]\nsecond"
+			if tc.name == "replace shorter" {
+				require.Len(t, replacedCopies(t, d, attachmentChatID), 1)
+			}
+			if tc.name == "append message" {
+				require.Len(t, rows, 3)
+				assert.Equal(t, "more", rows[2].SourceUUID)
+			}
+			assert.Equal(t, "root", rows[0].SourceUUID)
+			assert.Equal(t, "reply", rows[1].SourceUUID)
+			if tc.updated != "" {
+				want = tc.updated + "\n\n" + want
+			}
+			assert.Equal(t, want, rows[0].Content)
+			pins, err := d.ListPinnedMessages(ctx, attachmentChatID, "")
+			require.NoError(t, err)
+			notes := map[int64]string{}
+			for _, pin := range pins {
+				require.NotNil(t, pin.Note)
+				notes[pin.MessageID] = *pin.Note
+			}
+			expected := map[int64]string{rows[1].ID: "answer"}
+			if tc.prompt == tc.updated {
+				expected[rows[0].ID] = "prompt"
+			}
+			assert.Equal(t, expected, notes)
+		})
+	}
 }

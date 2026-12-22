@@ -823,9 +823,15 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (238: scope Pi message IDs by entry timestamp and reparse Pi in place.
 // V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
 // (239: recover late WorkBuddy tool results.)
+// (240: recover plain-text Codex agent launch and wait results.)
+// (241: reparse Pi-family tool results in place to retain explicit outcomes.)
+// (242: recover Kimi string prompts and mid-turn corrections.)
+// (243: recover OpenHands tool errors and rejection reasons.)
+// (244: recover tool calls and results for Qwen, Pi, Codex, Gemini, gptme, Kiro, and OpenHands.)
+// (245: classify Gemini and Qwen read_many_files results as Read.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 239
+	dataVersion                         = 245
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1903,6 +1909,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		// requires them. schema.sql cannot create them, because it runs
 		// before older archives gain the columns they cover.
 		err = ensureUsageIndexesLocked(ctx, d.getWriter())
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, sourceFreshnessIndexSQL)
 	}
 	if err == nil {
 		err = d.ensureUsageEventsSchemaLocked(ctx, d.getWriter())
@@ -5561,6 +5570,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {

@@ -458,6 +458,34 @@ func TestStoreGetSessionHidesTrash(t *testing.T) {
 	assert.Equal(t, fixtureBetaID, trash[0].ID)
 }
 
+func TestStoreStarredSessionsHideTrashUntilRestorePush(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	for _, id := range []string{fixtureAlphaID, fixtureBetaID} {
+		ok, err := local.StarSession(ctx, id)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	checkAfterPush := func(want ...string) {
+		t.Helper()
+		result, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Zero(t, result.Errors)
+		ids, err := store.ListStarredSessionIDs(ctx)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, want, ids)
+	}
+
+	checkAfterPush(fixtureAlphaID, fixtureBetaID)
+	require.NoError(t, local.SoftDeleteSession(ctx, fixtureBetaID))
+	checkAfterPush(fixtureAlphaID)
+	restored, err := local.RestoreSession(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, restored)
+	checkAfterPush(fixtureAlphaID, fixtureBetaID)
+}
+
 func TestStoreGetSessionVersionChangesAfterPush(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -643,4 +671,24 @@ func TestStoreMessageWindowCompactBoundary(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, 2, got[0].Ordinal)
+}
+
+func TestSearchExactPhraseTie(t *testing.T) {
+	store, syncer, local := newPushedStore(t)
+	ctx := t.Context()
+	for _, id := range []string{"tie-a", "tie-b"} {
+		messages := []db.Message{fixtureMessage(id, 11, "user", "Replace violet with amber.", "2026-01-10T00:06:00.000Z")}
+		if id == "tie-b" {
+			messages = append(messages, fixtureMessage(id, 31, "user", " Replace amber with violet.", "2026-01-10T00:06:00.000Z"))
+		}
+		_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: fixtureSession(id, "project", "first", "2026-01-10T00:06:00.000Z", len(messages)), Messages: messages, DataVersion: 1, ReplaceMessages: true}})
+		require.NoError(t, err)
+	}
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	page, err := store.Search(ctx, db.SearchFilter{Query: "Replace amber with violet", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	require.Equal(t, "tie-b", page.Results[0].SessionID)
+	require.Equal(t, 31, page.Results[0].Ordinal)
 }

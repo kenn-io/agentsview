@@ -1,16 +1,9 @@
 // ABOUTME: Builds a structured one-line summary for a tool call header.
 // ABOUTME: Pure; reads input_json + result_content, conservative on counts.
 import type { DbToolCall as ToolCall } from "../api/generated/index.js";
-import { isAbsolutePath, pathDisplayValue } from "./tool-params.js";
+import { editLines, isAbsolutePath, pathDisplayValue } from "./tool-params.js";
 
 const MAX = 100;
-
-/** Count lines, ignoring a single trailing newline. "" -> 0, "a\nb\n" -> 2. */
-function countLines(s: string): number {
-  if (s === "") return 0;
-  const body = s.endsWith("\n") ? s.slice(0, -1) : s;
-  return body === "" ? 0 : body.split("\n").length;
-}
 
 /** Replies Claude Code and OpenCode give when a search finds nothing. */
 const EMPTY_SEARCH_REPLIES = new Set(["No files found", "No matches found"]);
@@ -134,6 +127,12 @@ function specialSummary(name: string, p: Params): string | null {
     const query = asString(p.query);
     return query ? firstLine(query) : null;
   }
+  if (name === "web_search" || name === "tool_search") {
+    const queries = Array.isArray(p.queries) ? p.queries : [];
+    const query =
+      asString(p.query) ?? asString(queries[0]) ?? asString(p.pattern) ?? asString(p.url);
+    return query ? firstLine(query) : null;
+  }
   return null;
 }
 
@@ -174,7 +173,7 @@ export function summarizeToolCall(toolCall: ToolCall): string | null {
   if (key === "Read") {
     const file = fileArg(p);
     if (!file) return null;
-    const lines = toolCall.result_content ? countLines(toolCall.result_content) : 0;
+    const lines = toolCall.result_content ? editLines(toolCall.result_content).length : 0;
     const suffix = lines > 0 ? ` (${lines} lines)` : "";
     return `${pathDisplayValue(file)}${suffix}`;
   }
@@ -185,8 +184,8 @@ export function summarizeToolCall(toolCall: ToolCall): string | null {
     const newS = p.new_string ?? p.newString;
     let suffix = "";
     if (typeof oldS === "string" && typeof newS === "string") {
-      const added = countLines(newS);
-      const removed = countLines(oldS);
+      const added = editLines(newS).length;
+      const removed = editLines(oldS).length;
       if (added > 0 || removed > 0) suffix = ` (+${added} -${removed})`;
     }
     return `${pathDisplayValue(file)}${suffix}`;
@@ -194,7 +193,7 @@ export function summarizeToolCall(toolCall: ToolCall): string | null {
   if (key === "Write") {
     const file = fileArg(p);
     if (!file) return null;
-    const added = typeof p.content === "string" ? countLines(p.content) : 0;
+    const added = typeof p.content === "string" ? editLines(p.content).length : 0;
     const suffix = added > 0 ? ` (+${added})` : "";
     return `${pathDisplayValue(file)}${suffix}`;
   }

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-22
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -9,19 +9,179 @@ The latest release is
 
 ## Unreleased
 
+**Upgrade notes**
+
+- **Breaking change:** `GET /api/v1/recent-edits` and MCP `get_recent_edits`
+  replace `edit_count`, `edits`, `edits_truncated`, and `last_edited_at` with
+  `call_count`, `calls`, `calls_truncated`, and `last_activity_at`, and add
+  `session_count`. Both `get_recent_edits` and `get_recent_reads` require daemon
+  API version 77 or later over HTTP. See [Recent Edits](/docs/recent-edits/) and
+  [MCP Server](/docs/mcp/).
+- The Claude Code memory plugin and `agentsview agent setup` now register the
+  full MCP tool set (`agentsview mcp`) instead of `--profile memory` so agents
+  can resolve the current project before searching history (`--profile memory`
+  stays available as an opt-in for clients that preload every tool definition,
+  and rerunning `agentsview agent setup` migrates earlier `--profile memory`
+  entries without `--force`). `AGENTSVIEW_MEMORY_SERVER`,
+  `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and `AGENTSVIEW_MEMORY_PG` now select
+  the archive under any profile unless an explicit target flag (`--server`,
+  `--server-token-file`, `--pg`, or `--local`) overrides them.
+- Hybrid history search in the command palette and the bundled memory
+  skill/agent now excludes automated sessions by default, matching the search
+  API. In the command palette, Hybrid follows the sidebar's **Include automated
+  sessions** toggle.
+- The Activity page removes the always-on **Branch** breakdown panel, leaving
+  **Project**, **Model**, and **Agent**. Activity keeps its **Branch** filter,
+  Usage keeps **Group by Branch**, and `/api/v1/activity/report` and
+  `agentsview report activity` keep `by_branch`.
+- Restricted runtime roles on hosted PostgreSQL archives now need
+  `UPDATE (dialogue_text, dialogue_is_content)` on `messages` (previously
+  `dialogue_text` only) so pushes and provisioning can restore dialogue markers.
+  See [Hosted Raw Sync](/docs/hosted-raw-sync/).
+- `agentsview git-hook install` now pins installed hooks to the installing
+  binary's path instead of looking up `agentsview` on `PATH`; if you move the
+  binary later, update the hook line or reinstall.
+- ClickHouse mirrors advance to schema version 15 (direct skill invocations),
+  the HTTP API advances from 69 to 81 (`70` friction skipped sessions, `71`
+  reporting `--mark-start-folder`, `72` `include_dialogue`, `73` project
+  resolution and `project_key`, `74` friction error groups, `75`
+  `/api/v1/usage/hourly`, `76` `setup.recall_auto_enabled`, `77` shared file
+  activity fields, `79` palette local-day filtering, `80` `prompt_skills`, `81`
+  `call_fingerprint`), the local usage cache upgrades in place from format 24 to
+  25, and the parser data version advances from 228 to 239 with scoped in-place
+  reparses on upgrade.
+
+**New features**
+
+- **Prompt screenshots, search, export, and storage cap:** Pasted PNG, JPEG,
+  WebP, and GIF screenshots (up to 20 MiB) from Claude, Codex, and local T3 Code
+  sessions now render inline in transcripts and open full size on click (remote
+  URLs are never fetched). Enable `[image_text]` (supported with
+  `archive_content = "full"` or `"transcripts"`) to search text inside pasted
+  screenshots alongside tool-result images, and pass `--images` to
+  `agentsview export conversations message|session` plus
+  `agentsview export conversations image <sha256>` to export exact unmasked
+  image bytes. Cap `{dataDir}/assets/` storage with `assets_max_mb` in
+  `config.toml` (default `0`, unlimited; applies after restart; evicts oldest
+  images to 90% of the cap while showing `[image unavailable]` and keeping all
+  text), and use `tool_result_images = "drop"`, `agentsview db strip --images`,
+  or **Settings > Privacy & storage** to remove pasted screenshots along with
+  tool-result images. See [Data](/docs/data/#ingest-time-image-offload) and
+  [Conversation Export](/docs/conversation-export/).
+- **File history and exact session pruning:** Inspect recorded tool calls and
+  archived diffs for any file—even outside a Git repository—with
+  `agentsview file history <path>` (`--writes-only`, `--since`, `--limit`,
+  `--offset`, `--json`; works while the server is stopped; matches paths
+  lexically without following symlinks and skips shell commands that don't
+  record a file path). Remove specific sessions with repeatable
+  `agentsview session prune --id <session-id>` (works with `--dry-run` and other
+  filters, includes trashed sessions, aborts without changes if any named ID or
+  descendant fails a filter, and keeps source files shared with remaining
+  sessions). See [CLI Reference](/docs/commands/#agentsview-file-history).
+- **Project resolution and `project_key` filtering:** Resolve a local working
+  directory (including linked Git worktrees and active mapping rules) to its
+  project label and `project_key` with `agentsview project resolve [path]`,
+  `GET /api/v1/projects/resolve?cwd=<path>`, or MCP `resolve_project` (same
+  machine only; refused on read-only mirrors and bearer-authenticated MCP HTTP
+  listeners), and filter session lists and searches by `project_key` /
+  `--project-key` (cannot be combined with `project`; requires API version 73 or
+  later). See [Session API](/docs/session-api/) and [MCP Server](/docs/mcp/).
+- **New MCP tools and filters:** The full MCP profile adds `get_recent_reads`
+  (backed by `GET /api/v1/recent-edits?category=Read`, API 77+),
+  `get_session_commits`, `get_commit_sessions`, `get_skill_usage`, and
+  `list_friction_error_groups` (backed by `GET /api/v1/friction/groups` and
+  `agentsview friction groups --server`, API 74+; unavailable on hosted
+  PostgreSQL and restricted ingress). `get_messages` adds `text_mode: "visible"`
+  (backed by `include_dialogue=true`, API 72+) to spend the byte budget on
+  conversation dialogue, and `search_content` adds `sources` (for example
+  `["tool_result"]`) when searching with a pattern or concepts. See
+  [MCP Server](/docs/mcp/).
+- **Agent and provider coverage:** Import Grok CLI 2.x agent-host sessions
+  (including compacted history and resumed 1.x usage), fx 0.0.15+ v2 log
+  sessions (`~/.fx/sessions/v2/<id>/log.jsonl`), and Orca's per-chat Antigravity
+  homes automatically—or point `agents.antigravity.dirs` / `ANTIGRAVITY_DIR` at
+  a parent folder containing per-chat child homes (auto-discovered Orca homes
+  are excluded from whole-directory remote sync). Copilot CLI delegated
+  subagents now appear as separate child sessions linked from their launching
+  `task` call with their own transcripts and usage (data version 231). See
+  [Configuration](/docs/configuration/#session-discovery).
+- **Per-prompt skill tracking:** Track direct skill invocations (Copilot CLI
+  slash commands, Pi expansions, Hermes prefixes, Zencoder skill blocks)
+  alongside tool-backed calls in Top Skills, usage trends, conversation exports,
+  and per-prompt `prompt_skills` on `GET /api/v1/sessions/{id}/timing` and
+  `session.timing` events (API 80+, ClickHouse schema 15, data version 237;
+  direct uses have no model and are excluded by model filters).
+- **Hourly usage API and reporting exports:** Query usage-cache-backed hourly
+  totals across SQLite, PostgreSQL, and ClickHouse with
+  `GET /api/v1/usage/hourly` (API 75+, defaults to today in the requested
+  timezone, up to 31 inclusive calendar days), and check
+  `setup.recall_auto_enabled` in embeddings status (API 76+). In
+  `agentsview export day --by-machine`, reporting schema 9 adds
+  `--mark-start-folder <path>` to set `start_folder_only: true` on projects
+  whose work all started in that folder, and schema 10 splits each session into
+  its own cell tagged with `session_id`. See
+  [Token Usage & Costs](/docs/token-usage/#hourly-usage-api) and
+  [Reporting Export](/docs/reporting-export/).
+- **Sync, embeddings, and ClickHouse tuning:** Set
+  `disable_commit_trailer_scan = true` in `config.toml` (takes effect after
+  restart) to stop periodic `git log` commit-trailer scans while keeping
+  previously recorded links; set `[vector.embed] settle_after` (for example
+  `"10m"`, default `"0s"`) to wait for growing replies to settle before
+  re-embedding them (pending replies can delay `pg push --embed`); and tune
+  ClickHouse Activity reads and pools with `max_open_conns`, `max_threads`,
+  `activity_pairing_max_slices`, `activity_pairing_slice_sessions`, and
+  `activity_session_memo_mib` (or `AGENTSVIEW_CLICKHOUSE_*`). See
+  [Configuration](/docs/configuration/), [Semantic Search](/docs/semantic-search/),
+  and [ClickHouse Sync](/docs/clickhouse-sync/).
+- **Web UI capabilities:** Command palette full-text search now loads pages past
+  the first 30 results via **Show more results**, `diff` code fences highlight
+  removed and added lines with inline word diffs, and Friction Log digests list
+  sessions skipped by the review budget (API 70+).
+
 **Bug fixes**
 
 - AgentsView Desktop remembers your remote server or your choice to disconnect
-  when the local server restarts on another port. It also keeps your theme,
-  sidebar width and grouping, message layout, reading width, and read progress.
-  If the port changed during an upgrade, you may need to connect once more.
-- Semantic search no longer polls a loopback embeddings server that is not
-  Ollama, such as LM Studio or llama-swap, for Ollama's model status every four
-  minutes. The first reply that is not Ollama's stops the checks until the
-  endpoint or model changes.
-- OpenCode sessions that report `amazon/ergo-1.0` now show estimated cost at
-  Amazon Bedrock Global cross-Region list rates instead of `$0`. Existing
-  databases pick up the new rate on startup.
+  when the local server restarts on another port, preventing silent switches
+  back to the local archive. It also keeps your theme, high contrast, sidebar
+  width and grouping, message layout, reading width, and read progress. If the
+  port changed during an upgrade, you may need to connect once more.
+- Security: MCP `get_tool_calls` now masks secrets inside JSON text carried in
+  tool call inputs; ZIP chat imports reject path-traversal, absolute, and
+  drive-prefixed entries and skip symlinks (while allowing valid `./` root
+  entries); Kata rejects `.`, `..`, and backslash issue refs; SSH remote
+  provisioning rejects dot-prefixed binary identities; and raw-sync paths reject
+  Windows-forbidden characters and spaced DOS device names.
+- `agentsview report stats` Outcomes and Cache Economics now count every agent
+  rather than Claude Code only (Adoption stays Claude-only; `claude_only`
+  remains in JSON as `false`).
+- Usage and cost accuracy: Antigravity versionless Gemini models normalize to
+  versioned IDs and price at Google catalog rates (data version 235), OpenCode
+  `amazon/ergo-1.0` prices at Amazon Bedrock Global cross-Region list rates
+  instead of `$0`, Copilot CLI sessions without subagents or per-call store rows
+  no longer double-count the last reply's output tokens (data version 236), and
+  Pi usage now counts prompt cache-warm requests (data version 230) and
+  unrelated replies that share a short entry ID (data version 238).
+- Branch and archive totals: sessions from providers that omit Git branch
+  metadata (such as `antigravity-cli`, `opencode`, and `pi`) inherit their
+  checkout branch from `.git/HEAD` snapshots across Activity, Usage, session
+  lists, and mirrors (remaining empty branches are labeled `(unknown branch)`),
+  local-only repository edits count under their repository (data version 229),
+  and status bar totals include orphaned subagent sessions.
+- Transcript and sync recovery: late WorkBuddy tool results apply to
+  already-synced calls (data version 239); edited Claude transcripts that grow
+  reparse instead of keeping stale text (within the 128 KiB checkpoint tail);
+  Codex follows rollouts compressed to `.zst` after discovery; Claude.ai browser
+  sync keeps branches whose root message has a null or missing parent; and
+  restoring a watched local Claude session refreshes messages written while it
+  was in Trash.
+- Scrolling up at the top of a long session now loads older messages; Windows
+  config reads and saves open `config.toml` with delete sharing to avoid sharing
+  violations; local `serve` daemons shut down within five minutes if their
+  runtime record is removed; `--no-sync` servers with Friction Log enabled
+  review sessions after manual syncs; and semantic search stops polling
+  non-Ollama loopback servers (such as LM Studio or llama-swap) for `/api/ps`
+  and skips full archive rescans while a configured embeddings endpoint is
+  unreachable.
 
 ## 0.52.0
 

@@ -27555,7 +27555,7 @@ type GetAPIV1SessionStatsQuery struct {
 	// Since Start of window
 	Since *string `json:"since,omitempty"`
 
-	// Until End of window
+	// Until End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now.
 	Until *string `json:"until,omitempty"`
 
 	// Agent Filter by agent
@@ -33030,13 +33030,15 @@ func (d DBFileActivity) Validate() error {
 }
 
 type DBFileToolCall struct {
-	CallIndex int64   `json:"call_index"`
-	Category  string  `json:"category" validate:"required"`
-	Ordinal   int64   `json:"ordinal"`
-	SessionID string  `json:"session_id" validate:"required"`
-	Timestamp *string `json:"timestamp,omitempty"`
-	ToolName  string  `json:"tool_name" validate:"required"`
-	ToolUseID *string `json:"tool_use_id,omitempty"`
+	// CallFingerprint Tool name and input fingerprint a jump checks, since some agents derive tool IDs from position
+	CallFingerprint string  `json:"call_fingerprint" validate:"required"`
+	CallIndex       int64   `json:"call_index"`
+	Category        string  `json:"category" validate:"required"`
+	Ordinal         int64   `json:"ordinal"`
+	SessionID       string  `json:"session_id" validate:"required"`
+	Timestamp       *string `json:"timestamp,omitempty"`
+	ToolName        string  `json:"tool_name" validate:"required"`
+	ToolUseID       *string `json:"tool_use_id,omitempty"`
 }
 
 func (d DBFileToolCall) Validate() error {
@@ -35275,6 +35277,7 @@ func (r RawsyncSourceHeadStatus) Validate() error {
 
 type RawsyncStatus struct {
 	ActiveDeviceCount int64                      `json:"active_device_count"`
+	DerivationEnabled *bool                      `json:"derivation_enabled,omitempty"`
 	Devices           []RawsyncDeviceStatus      `json:"devices" validate:"required"`
 	ParseJobs         RawsyncParseJobCounts      `json:"parse_jobs"`
 	SourceHeads       []RawsyncSourceHeadStatus  `json:"source_heads" validate:"required"`
@@ -36313,9 +36316,12 @@ type SettingsResponse struct {
 	AuthToken              *string                        `json:"auth_token,omitempty"`
 	BackgroundSyncInterval string                         `json:"background_sync_interval" validate:"required"`
 	ChartPalette           string                         `json:"chart_palette" validate:"required"`
-	DisabledAgents         []string                       `json:"disabled_agents" validate:"required"`
-	GithubConfigured       bool                           `json:"github_configured"`
-	Host                   string                         `json:"host" validate:"required"`
+
+	// DisableUpdateCheck Whether automatic update checks are turned off
+	DisableUpdateCheck bool     `json:"disable_update_check"`
+	DisabledAgents     []string `json:"disabled_agents" validate:"required"`
+	GithubConfigured   bool     `json:"github_configured"`
+	Host               string   `json:"host" validate:"required"`
 
 	// InsightDefaultAgent Agent CLI used when an insight generation request does not choose one
 	InsightDefaultAgent            string                    `json:"insight_default_agent" validate:"required"`
@@ -36410,13 +36416,16 @@ func (s SettingsResponse) Validate() error {
 }
 
 type SettingsUpdateRequest struct {
-	AgentHomes             map[string][]string                   `json:"agent_homes,omitempty"`
-	ArchiveContent         *SettingsUpdateRequestArchiveContent  `json:"archive_content,omitempty"`
-	AuthToken              *string                               `json:"auth_token,omitempty"`
-	BackgroundSyncInterval *string                               `json:"background_sync_interval,omitempty"`
-	ChartPalette           *string                               `json:"chart_palette,omitempty"`
-	DisabledAgents         []string                              `json:"disabled_agents,omitempty"`
-	FrictionEnabled        *SettingsUpdateRequestFrictionEnabled `json:"friction_enabled,omitempty"`
+	AgentHomes             map[string][]string                  `json:"agent_homes,omitempty"`
+	ArchiveContent         *SettingsUpdateRequestArchiveContent `json:"archive_content,omitempty"`
+	AuthToken              *string                              `json:"auth_token,omitempty"`
+	BackgroundSyncInterval *string                              `json:"background_sync_interval,omitempty"`
+	ChartPalette           *string                              `json:"chart_palette,omitempty"`
+
+	// DisableUpdateCheck Turns automatic update checks off or on
+	DisableUpdateCheck *bool                                 `json:"disable_update_check,omitempty"`
+	DisabledAgents     []string                              `json:"disabled_agents,omitempty"`
+	FrictionEnabled    *SettingsUpdateRequestFrictionEnabled `json:"friction_enabled,omitempty"`
 
 	// FrictionRunDate With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone
 	FrictionRunDate                *string              `json:"friction_run_date,omitempty"`

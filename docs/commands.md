@@ -588,6 +588,35 @@ links recorded earlier.
 
 ______________________________________________________________________
 
+### `agentsview file history`
+
+List recorded tool calls on one file across projects and synced machines,
+without a Git checkout or access to the file:
+
+```bash
+agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
+```
+
+Each call shows its archived diff with secrets redacted, plus an outcome:
+`errored` when the tool failed, was cancelled, or was denied, `content` when
+it returned output, `empty` when it finished with no output, and `unknown`
+when the archive holds no result it can judge. `--writes-only` keeps edit and
+write calls that didn't fail, including `unknown` ones, and the JSON
+`edit_count` counts the same calls. A call without an `errored` outcome is still
+only a recorded attempt; it doesn't prove the file changed. Shell commands
+that mention a path without recording a file path aren't listed.
+
+A relative path argument resolves against the current working directory.
+Paths are matched lexically without following symlinks. Recorded relative
+paths resolve against their session's working directory, which can change
+when the session resumes, so earlier calls may resolve under the later
+directory. Use `--limit` and `--offset` to page through calls. Each page reads
+the archive again, so a call recorded between pages can make the next page
+repeat or skip an entry.
+The command reads the local archive, so it works while the server is stopped.
+
+______________________________________________________________________
+
 ### `agentsview daemon`
 
 Manage the writable SQLite server, which runs the web UI, API, session sync,
@@ -1546,6 +1575,10 @@ agentsview report usage daily [flags]
 | `--server`            |               | Remote daemon URL                                                        |
 | `--server-token-file` |               | File containing bearer token for explicit `--server` requests            |
 
+Report dates start at the first instant of the selected day in the requested
+timezone, even when the clock skips midnight. A day that never occurred has no
+sessions.
+
 When the window includes Codex Cloud sessions that have only plan usage, the
 report leaves them out of the totals and prints "note: N sessions billed as plan
 usage, not priced, are left out of these totals." Sessions whose turns were
@@ -2123,7 +2156,7 @@ agentsview report stats [flags]
 | `--format`            | `human` | Output format: `human` or `json`                                      |
 | `--json`              | `false` | Alias for `--format json`                                             |
 | `--since`             | `28d`   | Start of window, either `YYYY-MM-DD` or a compact duration like `28d` |
-| `--until`             |         | End of window as `YYYY-MM-DD`                                         |
+| `--until`             |         | End of window; a `YYYY-MM-DD` date includes that whole UTC day        |
 | `--agent`             | `all`   | Restrict to one agent or use `all`                                    |
 | `--include-project`   |         | Repeatable project allowlist                                          |
 | `--exclude-project`   |         | Repeatable project blocklist                                          |
@@ -2131,6 +2164,9 @@ agentsview report stats [flags]
 | `--local`             | `false` | Read the local archive instead of the saved remote                    |
 | `--server`            |         | Remote daemon URL                                                     |
 | `--server-token-file` |         | File containing bearer token for explicit `--server` requests         |
+
+`--until` also accepts durations (`Nd` or `Nh`) and RFC3339 timestamps, which set
+an exact end.
 
 **Examples:**
 

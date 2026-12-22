@@ -301,6 +301,29 @@ describe("registerShortcuts", () => {
   });
 
   describe("arrow target", () => {
+    it.each(["ArrowDown", "ArrowUp"])("leaves %s to a focused Usage region", (key) => {
+      const previousRoute = router.route;
+      router.route = "usage";
+      const region = document.createElement("div");
+      region.tabIndex = 0;
+      document.body.appendChild(region);
+      region.focus();
+      try {
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        expect(navigateMessage).not.toHaveBeenCalled();
+      } finally {
+        router.route = previousRoute;
+      }
+    });
+
+    it.each(["ArrowDown", "ArrowUp"])(
+      "leaves %s to the dashboard when no session is open",
+      (key) => {
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        expect(navigateMessage).not.toHaveBeenCalled();
+      },
+    );
+
     function mountSessionList(
       navigate = (delta: number) =>
         sessions.navigateSession(
@@ -330,6 +353,7 @@ describe("registerShortcuts", () => {
     });
 
     it("switches panes after deliberate pointer interaction, not hover", () => {
+      sessions.activeSessionId = "s1";
       const navigateSessions = vi.fn();
       const list = mountSessionList(navigateSessions);
       const row = document.createElement("button");
@@ -364,6 +388,7 @@ describe("registerShortcuts", () => {
     });
 
     it("uses session navigation after a sidebar control interaction", () => {
+      sessions.activeSessionId = "s1";
       const navigateSessions = vi.fn();
       const sidebar = document.createElement("aside");
       sidebar.id = "session-sidebar";
@@ -384,6 +409,23 @@ describe("registerShortcuts", () => {
       expect(navigateSessions).toHaveBeenCalledWith(1);
       expect(navigateMessage).not.toHaveBeenCalled();
     });
+
+    it.each(["ArrowDown", "ArrowUp"])(
+      "leaves %s to the dashboard after sidebar interaction and closing a session",
+      (key) => {
+        const navigateSessions = vi.fn();
+        const list = mountSessionList(navigateSessions);
+        list.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        sessions.activeSessionId = "s1";
+        fireKey("Escape");
+        expect(sessions.activeSessionId).toBeNull();
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        expect(navigateSessions).not.toHaveBeenCalled();
+        expect(navigateMessage).not.toHaveBeenCalled();
+      },
+    );
 
     it("keeps arrow navigation within the starred-only list", () => {
       const list = mountSessionList();
@@ -425,6 +467,7 @@ describe("registerShortcuts", () => {
     });
 
     it("keeps message fallback and native vetoes", () => {
+      sessions.activeSessionId = "s1";
       const list = mountSessionList();
       list.appendChild(document.createElement("button"));
       fireKey("ArrowDown");
@@ -435,7 +478,7 @@ describe("registerShortcuts", () => {
       input.focus();
       fireKey("ArrowDown");
       expect(navigateMessage).toHaveBeenCalledTimes(1);
-      expect(sessions.activeSessionId).toBeNull();
+      expect(sessions.activeSessionId).toBe("s1");
     });
 
     it("does not route arrows from a dialog through the message fallback", () => {
@@ -454,6 +497,7 @@ describe("registerShortcuts", () => {
     });
 
     it("clears the list route when the component disconnects", () => {
+      sessions.activeSessionId = "s1";
       const list = mountSessionList();
       list.remove();
       fireKey("ArrowDown");
@@ -461,6 +505,7 @@ describe("registerShortcuts", () => {
     });
 
     it("routes arrows to messages after mobile auto-close hides the sidebar", () => {
+      sessions.activeSessionId = "s1";
       const navigateSessions = vi.fn();
       const sidebar = document.createElement("aside");
       document.body.appendChild(sidebar);
@@ -476,13 +521,14 @@ describe("registerShortcuts", () => {
     });
 
     it("clears the list route when registration is unregistered", () => {
+      sessions.activeSessionId = "s1";
       const list = mountSessionList();
       detachSessionList?.();
       detachSessionList = undefined;
       list.appendChild(document.createElement("button"));
       fireKey("ArrowDown");
       expect(navigateMessage).toHaveBeenCalledWith(1);
-      expect(sessions.activeSessionId).toBeNull();
+      expect(sessions.activeSessionId).toBe("s1");
     });
   });
 

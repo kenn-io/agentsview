@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-22
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -233,7 +233,10 @@ every project instead of scoping to the current one.
 
 `AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
 `AGENTSVIEW_MEMORY_PG` select the archive for either profile when you pass no
-`--server`, `--server-token-file`, `--pg`, or `--local` flag. The profile only
+`--server`, `--server-token-file`, `--pg`, or `--local` flag. Explicit command
+flags always take precedence. Setting `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`
+without a server returns an error instead of falling back to the local archive,
+and PostgreSQL reads use your configured `default_pg` target. The profile only
 chooses which tools the client sees.
 
 The memory profile's tool list is about 25.9 KB, and the same test holds it
@@ -266,32 +269,6 @@ You can also use `--force` to replace a different MCP entry. Other MCP entries
 stay unchanged. To install or check skills without touching your MCP
 configuration, run `agent setup` with `--mcp=false`. `--print` requires MCP
 setup.
-
-### Memory everywhere, full tools in some projects
-
-Install the plugin at user scope first. Then, in each project where you want the
-full tool list, run:
-
-```bash
-claude mcp add --scope project agentsview -- agentsview mcp
-```
-
-Approve the project's `.mcp.json` (or use `--scope local` instead of
-`--scope project` to keep the entry out of the repository). Next, open `/mcp` in
-that project and turn off `plugin:agentsview-memory:agentsview`. Because Claude
-Code stores this project setting in `~/.claude.json`, repeat that toggle on each
-machine you use. The plugin's skill, agent, and hook continue working while the
-agent talks to your project server, and all other projects keep using the
-plugin's memory server. If you read from a remote archive, add `--server <url>`
-and, when needed, `--server-token-file <path>` to the full server command, or
-pass `--pg` for PostgreSQL. The `AGENTSVIEW_MEMORY_*` environment variables only
-apply to the memory profile and do not affect the full server.
-
-For a remote archive with the focused profile, set `AGENTSVIEW_MEMORY_SERVER`,
-`AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, or `AGENTSVIEW_MEMORY_PG`. Explicit
-command flags always take precedence. Setting a token file without a server
-returns an error instead of falling back to the local archive, and PostgreSQL
-reads use your configured `default_pg` target.
 
 To check both this server's status and your installed client integrations, run
 `agentsview doctor memory`. Pass `--plugin-root` with the native package root to
@@ -543,9 +520,10 @@ follow `next_cursor` for the next call, or raise `limit` (maximum 200).
 `content` separately. If a summary or event is truncated, it includes its own
 `result_cursor`. To read the next chunk of that one summary or event, pass the
 cursor back to `get_tool_calls` with the same session ID. New messages in the
-session do not invalidate a cursor, but if a result changes, the cursor becomes
-invalid and the call fails with `source_changed`. When that happens, restart
-from `get_tool_calls` with `include_results`.
+session do not invalidate a cursor, but if a result, its agent, or its child
+session changes, the cursor becomes invalid and the call fails with
+`source_changed`. When that happens, restart from `get_tool_calls` with
+`include_results`.
 
 `get_recent_edits` matches `path` as a case-insensitive substring of edited file
 paths, or lists every recently edited file if you omit `path`. Files come back

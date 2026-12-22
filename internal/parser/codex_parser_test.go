@@ -786,6 +786,18 @@ func TestParseCodexSession_FunctionCalls(t *testing.T) {
 			}},
 		},
 		{
+			name:       "refused agent launch",
+			toolName:   "spawn_agent",
+			output:     "agent type is currently not available",
+			wantOutput: "agent type is currently not available",
+		},
+		{
+			name:       "aborted agent wait",
+			toolName:   "wait_agent",
+			output:     "aborted before dispatch",
+			wantOutput: "aborted before dispatch",
+		},
+		{
 			name:     "subagent wait completion adds no result",
 			toolName: "wait_agent",
 			args:     map[string]any{"timeout_ms": 300000},
@@ -4570,4 +4582,74 @@ func TestCodexPatchEventDoesNotTakeTokenUsage(t *testing.T) {
 	require.Len(t, msgs, 3)
 	assert.Equal(t, 500, msgs[1].OutputTokens)
 	assert.Empty(t, msgs[2].TokenUsage)
+}
+
+func TestCodexHostedToolCalls(t *testing.T) {
+	data, err := os.ReadFile("testdata/data-version-corpus/codex/2026/12/21/rollout-2026-12-21T01-00-00-12345678-1234-4234-8234-123456789abd.jsonl")
+	require.NoError(t, err)
+	session, msgs := runCodexParserTest(t, "test.jsonl", string(data), false)
+	assert.Contains(t, session.ID, "12345678-1234-4234-8234-123456789abd")
+	require.Len(t, msgs, 4)
+	for i, want := range []struct{ name, id, text string }{
+		{"web_search", "web", "fts syntax"},
+		{"local_shell", "cmd", "git status"},
+		{"tool_search", "tools", "lookup manual"},
+	} {
+		msg := msgs[i+1]
+		require.Len(t, msg.ToolCalls, 1)
+		call := msg.ToolCalls[0]
+		assert.Equal(t, want.name, call.ToolName)
+		assert.Equal(t, want.id, call.ToolUseID)
+		assert.Contains(t, msg.Content, want.text)
+		if call.ToolName == "local_shell" {
+			assert.JSONEq(t, `["git","status"]`, gjson.Get(call.InputJSON, "command").Raw)
+			assert.Contains(t, call.InputJSON, "git status")
+			assert.Equal(t, "[Bash]\n$ git status", msg.Content)
+		} else {
+			assert.Contains(t, call.InputJSON, want.text)
+		}
+		for _, agent := range []AgentType{AgentCodex, ""} {
+			assert.Contains(t, ToolUseRenderingCandidates(agent, call.Category, call.ToolName, call.InputJSON),
+				ToolUseRenderingPair{Full: msg.Content, Redacted: "[" + call.Category + "]"})
+		}
+		assert.NotContains(t, call.InputJSON, "private")
+	}
+}
+
+func TestCodexSearchCallsKeepCheckpoint(t *testing.T) {
+	b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+	for i := range 10 {
+		for _, kind := range []string{"web_search_call", "tool_search_call"} {
+			payload := gjson.Parse(fmt.Sprintf(`{"type":%q,"id":"%s%d"}`, kind, kind, i))
+			b.handleResponseItem(t.Context(), payload, time.Time{})
+		}
+	}
+	assert.Zero(t, b.pendingCallCount)
+	assert.False(t, b.pendingCallsOverflow)
+	assert.Empty(t, b.callNames)
+}
+
+func TestCodexLocalShellLaunchNeedsFullParse(t *testing.T) {
+	b := newCodexSessionBuilder(AgentCodex, false, nil, NewCodexCollectingSink(0))
+	assert.True(t, b.codexIncrementalNeedsFullParse(`{"type":"response_item","payload":{"type":"local_shell_call","action":{"type":"exec","command":["claude","-p","--session-id","`+launchedID+`","hello"]}}}`))
+}
+
+func TestCodexWebSearchQueryAppearsOnce(t *testing.T) {
+	assert.Equal(t, "[Tool: web_search]\nfirst\nsecond", codexHostedRendering("web_search", `{"query":"first","queries":["first","second"]}`))
+}
+
+func TestCodexLocalShellSkillRead(t *testing.T) {
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("shell-skill", "/workspace", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "read skill", tsEarlyS1),
+		`{"type":"response_item","payload":{"type":"local_shell_call","action":{"type":"exec","command":["cat","skills/inspect/SKILL.md"]}}}`,
+	)
+	_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "inspect", msgs[1].ToolCalls[0].SkillName)
+}
+
+func TestCodexHostedSearchKeepsQuerySpacing(t *testing.T) {
+	assert.Equal(t, "[Tool: tool_search]\n find docs ", codexHostedRendering("tool_search", `{"query":" find docs "}`))
 }
