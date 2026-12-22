@@ -482,8 +482,8 @@ func isTrendWordRune(r rune) bool {
 	if unicode.IsDigit(r) {
 		return true
 	}
-	return (unicode.IsLetter(r) || unicode.IsMark(r)) && !unicode.In(r,
-		unicode.Common,
+	return (unicode.IsLetter(r) || unicode.IsMark(r)) &&
+		!strings.ContainsRune("ーｰﾞﾟ", r) && !unicode.In(r,
 		unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
 		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
