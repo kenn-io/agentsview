@@ -9,6 +9,7 @@ import (
 	"html"
 	"html/template"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"regexp"
@@ -397,9 +398,6 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
 .tool-call summary { cursor: pointer; }
 .message-content .tool-call pre { max-height: 400px; overflow: auto; white-space: pre-wrap; }
 .tool-section { margin-top: 16px; font-weight: 600; }
-.diff-add { color: #34d399; }
-.diff-del { color: #fb7185; }
-.diff-hunk { color: #9ca3af; }
 #sort-toggle:checked ~ main .messages {
   flex-direction: column-reverse;
 }
@@ -866,7 +864,9 @@ func formatToolCallsForExport(calls []db.ToolCall) string {
 }
 
 func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
-	diff := EditDiff(tc.Category, tc.InputJSON, "", nil)
+	// A patch over several files is stored as one call per file, so FilePath
+	// picks this call's section.
+	diff := EditDiff(tc.Category, tc.InputJSON, tc.FilePath, nil, math.MaxInt)
 	shown := diff
 	if shown == "" {
 		shown = markdownToolBody(markdownSegment{ToolCall: &tc})
@@ -884,12 +884,8 @@ func writeExportToolCall(b *strings.Builder, tc db.ToolCall) {
 	fmt.Fprintf(b, `<details class="tool-block tool-call"><summary>%s</summary>`,
 		html.EscapeString(summary))
 
-	if diff != "" {
-		writeExportDiff(b, diff)
-	} else {
-		writeExportToolText(b, shown)
-	}
-	if tc.InputJSON != "" && tc.InputJSON != shown {
+	writeExportToolText(b, shown)
+	if diff == "" && tc.InputJSON != "" && tc.InputJSON != shown {
 		b.WriteString(`<div class="tool-section">Arguments</div>`)
 		writeExportToolText(b, tc.InputJSON)
 	}
@@ -913,27 +909,6 @@ func writeExportToolText(b *strings.Builder, text string) {
 	if text != "" {
 		fmt.Fprintf(b, "<pre><code>%s</code></pre>", escapeXMLText(text))
 	}
-}
-
-func writeExportDiff(b *strings.Builder, diff string) {
-	b.WriteString("<pre><code>")
-	for line := range strings.Lines(diff) {
-		class := ""
-		switch {
-		case strings.HasPrefix(line, "+"):
-			class = "diff-add"
-		case strings.HasPrefix(line, "-"):
-			class = "diff-del"
-		case strings.HasPrefix(line, "@@"):
-			class = "diff-hunk"
-		}
-		if class == "" {
-			b.WriteString(escapeXMLText(line))
-		} else {
-			fmt.Fprintf(b, `<span class="%s">%s</span>`, class, escapeXMLText(line))
-		}
-	}
-	b.WriteString("</code></pre>")
 }
 
 func isThinkingOnly(content string) bool {

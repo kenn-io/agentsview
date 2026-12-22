@@ -463,10 +463,8 @@ func TestGenerateExportHTML_ShowsToolInputsAndResults(t *testing.T) {
 
 	assertContainsAll(t, out, []string{
 		"Fixing it.",
-		`<details class="tool-block tool-call"><summary>[Edit] cart.py</summary>`,
-		`<span class="diff-del">-discount=None`,
-		`<span class="diff-add">+discount=&lt;0&gt;</span>`,
-		`<div class="tool-section">Arguments</div>`,
+		`<details class="tool-block tool-call"><summary>[Edit] cart.py</summary>` +
+			`<pre><code>@@ -1,1 +1,1 @@` + "\n-discount=None\n+discount=&lt;0&gt;</code></pre></details>",
 		`<summary>[Bash] $ pytest -q</summary><pre><code>$ pytest -q</code></pre>` +
 			`<div class="tool-section">Arguments</div>` +
 			`<pre><code>{&#34;command&#34;:&#34;pytest -q&#34;}</code></pre>` +
@@ -507,6 +505,19 @@ func TestGenerateExportHTML_ShowsLongToolInputsWhole(t *testing.T) {
 				InputJSON: `{"file_path":"a.txt","content":"` + lines + `last-written-line"}`,
 			},
 			{
+				ToolName: "Edit", Category: "Edit",
+				InputJSON: `{"file_path":"b.txt","old_string":"` + lines + `","new_string":"replacement-line"}`,
+			},
+			{
+				ToolName: "apply_patch", Category: "Edit",
+				InputJSON: `{"path":"c.txt","diff":"` + lines + `last-diff-line"}`,
+			},
+			{
+				ToolName: "apply_patch", Category: "Edit",
+				InputJSON: "*** Begin Patch\n*** Add File: d.txt\n" +
+					strings.Repeat("+line\n", 300) + "+last-patch-line\n*** End Patch",
+			},
+			{
 				ToolName: "mcp__notes__save", Category: "Other",
 				InputJSON: `{"body":"` + long + `end-of-body"}`,
 			},
@@ -515,7 +526,37 @@ func TestGenerateExportHTML_ShowsLongToolInputsWhole(t *testing.T) {
 
 	out := generateExportHTML(testSession(), msgs)
 
-	assertContainsAll(t, out, []string{"last-written-line", long + "end-of-body"})
+	assertContainsAll(t, out, []string{
+		"+last-written-line", "+replacement-line", "last-diff-line", "+last-patch-line",
+		long + "end-of-body",
+	})
+}
+
+func TestGenerateExportHTML_ShowsOnlyEachCallsPatchSection(t *testing.T) {
+	t.Parallel()
+	patch := "*** Begin Patch\n*** Update File: a.go\n+only a\n" +
+		"*** Update File: b.go\n+only b\n*** End Patch"
+	wrapped, err := json.Marshal(map[string]string{"patch": patch})
+	require.NoError(t, err)
+	for name, input := range map[string]string{"raw": patch, "JSON argument": string(wrapped)} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			msgs := []db.Message{{
+				Role: "assistant", HasToolUse: true,
+				ToolCalls: []db.ToolCall{
+					{ToolName: "apply_patch", Category: "Edit", InputJSON: input, FilePath: "a.go"},
+					{ToolName: "apply_patch", Category: "Edit", InputJSON: input, FilePath: "b.go"},
+				},
+			}}
+
+			out := generateExportHTML(testSession(), msgs)
+
+			assert.Contains(t, out, `<summary>[apply_patch] *** Update File: a.go</summary>`+
+				"<pre><code>*** Update File: a.go\n+only a</code></pre></details>"+
+				`<details class="tool-block tool-call"><summary>[apply_patch] *** Update File: b.go</summary>`+
+				"<pre><code>*** Update File: b.go\n+only b</code></pre></details>")
+		})
+	}
 }
 
 func TestGenerateExportHTML_ThinkingOnlyClass(t *testing.T) {

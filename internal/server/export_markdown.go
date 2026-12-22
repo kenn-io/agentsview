@@ -483,7 +483,7 @@ func markdownToolFallback(tc *db.ToolCall) string {
 		return ""
 	}
 	if toolName == "Edit" || toolName == "Write" || stringValue(params["command"]) == "strReplace" {
-		if diff := EditDiff(toolName, tc.InputJSON, "", nil); diff != "" {
+		if diff := EditDiff(toolName, tc.InputJSON, "", nil, 200); diff != "" {
 			return diff
 		}
 	}
@@ -520,7 +520,9 @@ func markdownToolFallback(tc *db.ToolCall) string {
 }
 
 // EditDiff renders an archived edit or write. Redaction precedes truncation.
-func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) string {
+func EditDiff(
+	toolName, inputJSON, filePath string, redact func(string) string, maxLines int,
+) string {
 	var params map[string]any
 	err := json.Unmarshal([]byte(inputJSON), &params)
 	if err == nil && (toolName == "Edit" || stringValue(params["command"]) == "strReplace") {
@@ -528,7 +530,7 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			if redact != nil {
 				diff = redact(diff)
 			}
-			return capLines(diff, 200)
+			return capLines(diff, maxLines)
 		}
 	}
 	patch := ""
@@ -546,7 +548,7 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 		if redact != nil {
 			patch = redact(patch)
 		}
-		return capLines(patch, 200)
+		return capLines(patch, maxLines)
 	}
 	if err != nil {
 		return ""
@@ -555,7 +557,7 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 		if redact != nil {
 			text = redact(text)
 		}
-		return capLines(text, 200)
+		return capLines(text, maxLines)
 	}
 	if toolName == "Edit" || stringValue(params["command"]) == "strReplace" {
 		if patch != "" {
@@ -595,8 +597,8 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			}
 			allLines := strings.Split(text, "\n")
 			show := allLines
-			if len(show) > 200 {
-				show = show[:200]
+			if len(show) > maxLines {
+				show = show[:maxLines]
 			}
 			body := []string{fmt.Sprintf("@@ -0,0 +1,%d @@", len(allLines))}
 			for _, line := range show {
