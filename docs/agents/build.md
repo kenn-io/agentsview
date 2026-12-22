@@ -13,9 +13,11 @@ cancelled push.
 
 ## Merge queue checks
 
-Every PR runs the full CI suite before it can join the merge queue, and every
-push to `main` runs it again. A merge group therefore runs only the checks that
-two PRs, each green on its own, are likely to break together:
+Every PR runs the CI suite, except the
+[checks that wait for `main`](#checks-that-wait-for-main), before it can join
+the merge queue, and every push to `main` runs all of it. A merge group
+therefore runs only the checks that two PRs, each green on its own, are likely
+to break together:
 
 - `lint` (golangci-lint with the Huma API contract check, and NilAway)
 - `frontend` (formatting, type checks, design-system checks, unit tests)
@@ -43,6 +45,17 @@ drop an `include` entry by event, so split queue entries into their own job (as
 `test` and `test-extended` share steps through a YAML anchor), or list the
 matrix values in an expression (as `e2e` does). Branch protection requires
 `CI gate`, not individual CI jobs, so these changes need no ruleset update.
+
+## Checks that wait for main
+
+Pull requests skip the race detector, WebKit e2e, and the x86-64-v2 startup
+check. They run on every push to `main`, so a failure appears after the merge.
+Before merging a change to locking, goroutines, or browser-specific behavior,
+run every check on its branch:
+
+```bash
+gh workflow run ci.yml --ref <branch>
+```
 
 ## Go test jobs
 
