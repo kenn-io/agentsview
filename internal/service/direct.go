@@ -1629,7 +1629,10 @@ func (b *directBackend) enrichContentContext(
 		}
 		group.Go(func() error {
 			anchor := m.Ordinal
-			msgs, revision, err := b.contentContextWindow(groupCtx, m.SessionID, anchor, n, excludeSystem)
+			var revision string
+			msgs, err := b.db.GetMessagesWindow(groupCtx, m.SessionID, db.MessageWindow{
+				Around: &anchor, Before: n, After: n, ExcludeSystem: excludeSystem, ObservedRevision: &revision,
+			})
 			if err != nil {
 				return fmt.Errorf("content search context: %w", err)
 			}
@@ -1652,54 +1655,6 @@ func (b *directBackend) enrichContentContext(
 		return false, err
 	}
 	return !slices.Contains(stale, true), nil
-}
-
-// Widen only a side that filled its raw window but lacked visible messages.
-// Keep both sides from the same read so they share one transcript revision.
-func (b *directBackend) contentContextWindow(
-	ctx context.Context, sessionID string, anchor, n int, excludeSystem bool,
-) ([]db.Message, string, error) {
-	before, after := n, n
-	for {
-		var revision string
-		msgs, err := b.db.GetMessagesWindow(ctx, sessionID, db.MessageWindow{
-			Around: &anchor, Before: before, After: after, ObservedRevision: &revision,
-		})
-		if err != nil || !excludeSystem {
-			return msgs, revision, err
-		}
-		var rawBefore, rawAfter, visibleBefore int
-		var visible []db.Message
-		for _, msg := range msgs {
-			switch {
-			case msg.Ordinal < anchor:
-				rawBefore++
-			case msg.Ordinal > anchor:
-				rawAfter++
-			default:
-				continue
-			}
-			if msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role) {
-				continue
-			}
-			if msg.Ordinal < anchor {
-				visibleBefore++
-			}
-			visible = append(visible, msg)
-		}
-		visibleAfter := len(visible) - visibleBefore
-		moreBefore := visibleBefore < n && rawBefore == before
-		moreAfter := visibleAfter < n && rawAfter == after
-		if !moreBefore && !moreAfter {
-			return visible[max(0, visibleBefore-n) : visibleBefore+min(n, visibleAfter)], revision, nil
-		}
-		if moreBefore {
-			before *= 2
-		}
-		if moreAfter {
-			after *= 2
-		}
-	}
 }
 
 // RedactMessageSecrets returns a copy of m with every secret-shaped span

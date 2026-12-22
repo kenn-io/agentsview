@@ -381,32 +381,43 @@ func TestDirectSearchContentContextCountsVisibleMessages(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	const id = "review"
 	msgs := []db.Message{
-		dbtest.UserMsg(id, 0, "Which migration?"),
-		dbtest.UserMsg(id, 1, "Notes loaded"),
-		dbtest.AsstMsg(id, 2, "I propose amber"),
+		dbtest.UserMsg(id, 0, "Start"),
+		dbtest.AsstMsg(id, 1, "Which migration?"),
+		dbtest.UserMsg(id, 2, "Notes loaded"),
 		dbtest.UserMsg(id, 3, "<system-reminder>Notes saved</system-reminder>"),
-		dbtest.UserMsg(id, 4, "Approved"),
+		dbtest.UserMsg(id, 4, "Settings loaded"),
+		dbtest.AsstMsg(id, 5, "I propose amber"),
+		dbtest.UserMsg(id, 6, "Notes loaded"),
+		dbtest.UserMsg(id, 7, "<system-reminder>Notes saved</system-reminder>"),
+		dbtest.UserMsg(id, 8, "Approved"),
+		dbtest.AsstMsg(id, 9, "Done"),
 	}
-	msgs[1].IsSystem = true
+	msgs[2].IsSystem, msgs[4].IsSystem, msgs[6].IsSystem = true, true, true
 	dbtest.SeedSessionWithMessages(t, d, id, "proj", msgs, dbtest.WithMessageCounts(len(msgs), 2))
 	be := service.NewReadOnlyBackend(d)
 	for _, tc := range []struct {
+		pattern       string
 		exclude       bool
-		before, after int
+		before, after []int
 	}{
-		{true, 0, 4},
-		{false, 1, 3},
+		{"amber", true, []int{0, 1}, []int{8, 9}},
+		{"amber", false, []int{3, 4}, []int{6, 7}},
+		{"Which", true, []int{0}, []int{5, 8}},
 	} {
 		res, err := be.SearchContent(t.Context(), service.ContentSearchRequest{
-			Pattern: "amber", Mode: "substring", Context: 1, ExcludeSystem: tc.exclude,
+			Pattern: tc.pattern, Mode: "substring", Context: 2, ExcludeSystem: tc.exclude,
 		})
 		require.NoError(t, err)
 		require.Len(t, res.Matches, 1)
 		m := res.Matches[0]
-		require.Len(t, m.ContextBefore, 1)
-		require.Len(t, m.ContextAfter, 1)
-		assert.Equal(t, tc.before, m.ContextBefore[0].Ordinal)
-		assert.Equal(t, tc.after, m.ContextAfter[0].Ordinal)
+		require.Len(t, m.ContextBefore, len(tc.before))
+		require.Len(t, m.ContextAfter, len(tc.after))
+		for i, ordinal := range tc.before {
+			assert.Equal(t, ordinal, m.ContextBefore[i].Ordinal)
+		}
+		for i, ordinal := range tc.after {
+			assert.Equal(t, ordinal, m.ContextAfter[i].Ordinal)
+		}
 	}
 }
 

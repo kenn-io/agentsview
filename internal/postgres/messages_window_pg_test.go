@@ -422,3 +422,28 @@ func TestPGGetMessagesWindow_CompactBoundary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int{3, 8}, mwOrdinalsOf(msgs))
 }
+
+func TestPGGetMessagesWindow_ExcludeSystem(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGURL(t)
+	pg := mwEnsureSchema(t, pgURL)
+	defer pg.Close()
+	mwSeedWindowMessages(t, pg, "visible")
+	_, err := pg.ExecContext(t.Context(), `UPDATE messages SET is_system = ordinal IN (2,4,6), content = CASE WHEN ordinal IN (3,7) THEN '<system-reminder>Notes saved</system-reminder>' ELSE 'msg' END, role = 'user' WHERE session_id = 'visible'`)
+	require.NoError(t, err)
+	store := mwNewStore(t, pgURL)
+	defer store.Close()
+
+	for _, tc := range []struct {
+		anchor int
+		want   []int
+	}{
+		{5, []int{0, 1, 5, 8, 9}},
+		{1, []int{0, 1, 5, 8}},
+		{4, []int{0, 1, 4, 5, 8}},
+	} {
+		msgs, err := store.GetMessagesWindow(t.Context(), "visible", db.MessageWindow{Around: &tc.anchor, Before: 2, After: 2, ExcludeSystem: true})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, mwOrdinalsOf(msgs))
+	}
+}

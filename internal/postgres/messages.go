@@ -139,6 +139,9 @@ func (s *Store) getMessagesAroundAnchor(
 ) ([]db.Message, error) {
 	anchor := *w.Around
 	roleClause, roleArgs := pgRoleFilterClause(w.Roles, 4)
+	if w.ExcludeSystem {
+		roleClause += " AND is_system = FALSE AND " + db.PostgresSystemPrefixSQL("content", "role")
+	}
 	query := fmt.Sprintf(`
 		SELECT %s, w.*
 		FROM (
@@ -159,7 +162,7 @@ func (s *Store) getMessagesAroundAnchor(
 		pgMessageCols, roleClause, len(roleArgs)+4)
 	args := append([]any{sessionID, anchor, max(w.Before, 0)}, roleArgs...)
 	args = append(args, max(w.After, 0))
-	msgs, err := db.QueryMessagesWithRevision(ctx, s.pg.QueryContext, scanPGMessages, w.ObservedRevision, query, args...)
+	msgs, err := db.QueryMessagesWithRevision(ctx, s.pg.QueryContext, scanPGMessages, w.ObservedRevision, s.latin1SearchSQL(query), args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying around-window messages: %w", err)
 	}

@@ -762,6 +762,8 @@ type MessageWindow struct {
 	Before int // used only with Around; default handled by caller
 	After  int
 	Roles  []string // empty = all roles
+	// ExcludeSystem hides system messages before counting Around neighbors, keeping the anchor.
+	ExcludeSystem bool
 	// CompactBoundaryOnly limits linear reads to compact-boundary rows.
 	CompactBoundaryOnly bool
 	// ObservedRevision, when non-nil, receives the session transcript
@@ -851,6 +853,9 @@ func (db *DB) getMessagesAroundAnchor(
 ) ([]Message, error) {
 	anchor := *w.Around
 	roleClause, roleArgs := roleFilterClause(w.Roles)
+	if w.ExcludeSystem {
+		roleClause += " AND is_system = 0 AND " + SystemPrefixSQL("content", "role")
+	}
 	query := fmt.Sprintf(`
 		SELECT %[1]s, w.*
 		FROM (

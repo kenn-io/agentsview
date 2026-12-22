@@ -693,26 +693,38 @@ func TestSearchExactPhraseTie(t *testing.T) {
 	require.Equal(t, 31, page.Results[0].Ordinal)
 }
 
-func TestListSessions_RecentMessageCursor(t *testing.T) {
+func TestStoreMessageWindowExcludeSystem(t *testing.T) {
 	t.Parallel()
 	store, syncer, local := newPushedStore(t)
 	ctx := t.Context()
-	session := fixtureSession("ongoing", "alpha", "hello", "2026-01-01T11:00:00Z", 1)
-	session.EndedAt = nil
-	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
-		Session: session, Messages: []db.Message{fixtureMessage(session.ID, 0, "user", "hello", "2026-02-01T12:30:00Z")},
-		DataVersion: 1, ReplaceMessages: true,
-	}})
+	const ts = "2026-01-10T00:06:00.000Z"
+	var messages []db.Message
+	for i := range 10 {
+		msg := fixtureMessage("visible", i, "user", "msg", ts)
+		msg.IsSystem = i == 2 || i == 4 || i == 6
+		if i == 3 || i == 7 {
+			msg.Content = "<system-reminder>Notes saved</system-reminder>"
+		}
+		messages = append(messages, msg)
+	}
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: fixtureSession("visible", "project", "first", ts, len(messages)), Messages: messages, DataVersion: 1, ReplaceMessages: true}})
 	require.NoError(t, err)
 	_, err = syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
-	f := db.SessionFilter{Limit: 1, IDs: []string{session.ID, fixtureBetaID}}
-	for _, id := range []string{session.ID, fixtureBetaID} {
-		page, err := store.ListSessions(ctx, f)
+
+	for _, tc := range []struct {
+		anchor int
+		want   []int
+	}{
+		{5, []int{0, 1, 5, 8, 9}},
+		{1, []int{0, 1, 5, 8}},
+		{4, []int{0, 1, 4, 5, 8}},
+	} {
+		msgs, err := store.GetMessagesWindow(t.Context(), "visible", db.MessageWindow{Around: &tc.anchor, Before: 2, After: 2, ExcludeSystem: true})
 		require.NoError(t, err)
-		require.Len(t, page.Sessions, 1)
-		require.Equal(t, id, page.Sessions[0].ID)
-		f.Cursor = page.NextCursor
+		require.Len(t, msgs, len(tc.want))
+		for i, ordinal := range tc.want {
+			assert.Equal(t, ordinal, msgs[i].Ordinal)
+		}
 	}
-	require.Empty(t, f.Cursor)
 }
