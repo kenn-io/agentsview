@@ -42,16 +42,13 @@ func TestCodexPatchFailureStreakPreservesEditChurn(t *testing.T) {
 	assert.Equal(t, 1, delta.EditChurnCount)
 }
 
-func TestPairMultiFilePatchResult(t *testing.T) {
-	for _, blocked := range []bool{false, true} {
-		calls := []db.ToolCall{{ToolUseID: "p", Category: "Edit", FilePath: "a"}, {ToolUseID: "p", Category: "Edit", FilePath: "b"}}
-		messages := []db.Message{{ToolCalls: calls}, {Role: "user", ToolResults: []db.ToolResult{{ToolUseID: "p", Source: "function_call_output", ContentRaw: `"done"`, ContentLength: 4}}}}
-		_, err := PairAndFilterContext(t.Context(), messages, map[string]bool{"Edit": blocked})
-		require.NoError(t, err)
-		require.Len(t, calls[0].ResultEvents, 1)
-		assert.Equal(t, 4, calls[0].ResultContentLength)
-		assert.Equal(t, !blocked, calls[0].ResultContent == "done")
-		assert.Empty(t, calls[1].ResultEvents)
-		assert.Zero(t, calls[1].ResultContentLength)
+func TestCommandOutcomesWithReusedID(t *testing.T) {
+	rows := []signals.ToolCallRow{
+		{ToolUseID: "cmd", ToolName: "exec", EventStatus: "errored"},
+		{ToolUseID: "cmd", ToolName: "exec", CallIndex: 1, EventStatus: "completed", ResultContent: "ok"},
 	}
+	got := ComputeToolObservations(db.Session{}, rows)
+	require.Len(t, got, 2)
+	assert.Equal(t, "errored", got[0].Outcome)
+	assert.Equal(t, "content", got[1].Outcome)
 }

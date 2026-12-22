@@ -675,12 +675,3 @@ func BenchmarkIsUnknownResultContentFastReject(b *testing.B) {
 		})
 	}
 }
-
-func TestProviderCallsMultiFilePatch(t *testing.T) {
-	calls := []ToolCallRow{
-		{ToolUseID: "p", FilePath: "a"},
-		{ToolUseID: "p", FilePath: "b"},
-		{ToolUseID: "p", MessageOrdinal: 1, FilePath: "c"},
-	}
-	assert.Equal(t, []ToolCallRow{calls[0], calls[2]}, ProviderCalls(calls))
-}

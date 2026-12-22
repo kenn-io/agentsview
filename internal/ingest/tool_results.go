@@ -43,8 +43,7 @@ func PairToolResultsContext(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// Visit files in reverse so the first row owns a shared result.
-		for j := len(messages[i].ToolCalls) - 1; j >= 0; j-- {
+		for j := range messages[i].ToolCalls {
 			call := &messages[i].ToolCalls[j]
 			if call.ToolUseID != "" {
 				calls[call.ToolUseID] = call

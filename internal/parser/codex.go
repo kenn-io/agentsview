@@ -357,7 +357,7 @@ func (b *codexSessionBuilder) refreshPendingCallPositions() {
 	positionsByID := make(map[string][]ParsedToolCallPosition)
 	for _, msg := range b.sink.Messages() {
 		for callIndex, call := range msg.ToolCalls {
-			if call.ToolUseID == "" || (callIndex > 0 && msg.ToolCalls[callIndex-1].ToolUseID == call.ToolUseID) {
+			if call.ToolUseID == "" {
 				continue
 			}
 			positionsByID[call.ToolUseID] = append(

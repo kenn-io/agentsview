@@ -490,7 +490,7 @@ func formatBash(input gjson.Result) string {
 	return "[Bash]\n$ " + cmd
 }
 
-// Expand after pairing so only the first file carries the result.
+// Expand after pairing so every file carries the result.
 func expandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
 	var expanded []ParsedToolCall
 	start := 0
@@ -516,7 +516,6 @@ func appendPatchFiles(dst []ParsedToolCall, call ParsedToolCall, files []string)
 	for _, file := range files {
 		call.FilePath = file
 		dst = append(dst, call)
-		call.ResultEvents = nil
 	}
 	return dst
 }

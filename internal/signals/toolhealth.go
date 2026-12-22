@@ -2,6 +2,7 @@ package signals
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -212,23 +213,13 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 	return runs
 }
 
-// IsAdditionalFile reports whether a row continues the preceding multi-file call.
-func IsAdditionalFile(calls []ToolCallRow, i int) bool {
-	c := calls[i]
-	return i > 0 && c.ToolUseID != "" && calls[i-1].ToolUseID == c.ToolUseID && calls[i-1].MessageOrdinal == c.MessageOrdinal
-}
-
-// ProviderCalls excludes presentation events and counts each multi-file patch once.
-// Edit churn still reads every row.
+// ProviderCalls drops Codex patch presentation rows, which sit between calls
+// without being model tool calls and must not break failure streaks, retry
+// runs, or tool sequences. Edit churn still reads every row.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
-	out := make([]ToolCallRow, 0, len(calls))
-	for i, c := range calls {
-		if c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent || IsAdditionalFile(calls, i) {
-			continue
-		}
-		out = append(out, c)
-	}
-	return out
+	return slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
+		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent
+	})
 }
 
 // sameRetryInput reports whether b repeats a. A call without retained
