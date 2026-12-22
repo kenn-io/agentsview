@@ -226,10 +226,14 @@ func (b *copilotSessionBuilder) handleAssistantMessage(
 			if name == "skill" {
 				skillName = strings.Clone(strings.TrimSpace(gjson.Get(inputJSON, "skill").Str))
 			}
+			category := NormalizeToolCategory(name)
+			if name == "create" {
+				category = "Write"
+			}
 			toolCalls = append(toolCalls, ParsedToolCall{
 				ToolUseID: req.Get("toolCallId").Str,
 				ToolName:  name,
-				Category:  NormalizeToolCategory(name),
+				Category:  category,
 				InputJSON: inputJSON,
 				SkillName: skillName,
 			})
@@ -300,14 +304,13 @@ func (b *copilotSessionBuilder) handleToolComplete(
 		return
 	}
 
-	r := data.Get("result")
-	content := r.Str
-	if r.Type != gjson.String && r.Raw != "" {
-		content = r.Raw
-	}
+	content := copilotResultText(data.Get("result"))
 	status := "completed"
 	if success := data.Get("success"); success.Exists() && !success.Bool() {
 		status = "errored"
+		if content == "" {
+			content = data.Get("error.message").Str
+		}
 	}
 	call := b.appendToolExecutionEvent(toolCallID, status, content, ts)
 	if call != nil && call.ToolName == "skill" && status == "completed" && eventID != "" {
@@ -327,6 +330,7 @@ func (b *copilotSessionBuilder) handleToolComplete(
 		ToolResults: []ParsedToolResult{{
 			ToolUseID:     toolCallID,
 			ContentLength: contentLen,
+			ContentText:   content,
 		}},
 	})
 	b.ordinal++
@@ -357,6 +361,23 @@ func (b *copilotSessionBuilder) handleSkillInvoked(
 
 	// Slash commands precede the prompt (or the reply for a bare command).
 	b.pendingSkills = append(b.pendingSkills, SkillInvocation{SkillName: name, Timestamp: timeutil.Format(ts)})
+}
+
+func copilotResultText(result gjson.Result) string {
+	if result.Type == gjson.String || result.Type == gjson.Null {
+		return result.Str
+	}
+	if result.IsObject() {
+		detail := result.Get("detailedContent")
+		if detail.Str != "" {
+			return detail.Str
+		}
+		content := result.Get("content")
+		if content.Type == gjson.String || detail.Type == gjson.String {
+			return content.Str
+		}
+	}
+	return result.Raw
 }
 
 func (b *copilotSessionBuilder) findToolCall(toolCallID string) *ParsedToolCall {
