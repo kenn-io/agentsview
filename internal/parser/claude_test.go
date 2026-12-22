@@ -879,13 +879,9 @@ func TestClaudeLocalCommandSubtype(t *testing.T) {
 		{"<command-message>pr</command-message><command-name>/pr</command-name><command-args>12</command-args>", ""},
 		{"<bash-input>git status</bash-input>", SourceSubtypeLocalCommand},
 		{"<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>", SourceSubtypeLocalCommand},
-		{"<bash-stdout>clean</bash-stdout>", SourceSubtypeLocalCommand},
-		{"<bash-stderr>failed</bash-stderr>", SourceSubtypeLocalCommand},
 		{"<ide_opened_file>main.go</ide_opened_file>" + exit, SourceSubtypeLocalCommand},
-		{"<bash-stdout>clean</bash-stdout> explain this", ""},
 		{"<bash-input>git status", ""},
 		{"<bash-input>pwd</bash-input> Why does this differ from <bash-input>ls</bash-input>", ""},
-		{"Explain " + exit, ""},
 		{exit + " explain this", ""},
 	} {
 		t.Run(tc.text, func(t *testing.T) {

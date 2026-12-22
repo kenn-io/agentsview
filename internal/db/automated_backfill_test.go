@@ -1358,6 +1358,21 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	// 4. A local command after an API error leaves the error visible.
+	insertSession(t, d, "error", "project", func(s *Session) {
+		s.Agent = "claude"
+		s.FirstMessage = Ptr("Explain this function.")
+		s.MessageCount = 3
+		s.UserMessageCount = 2
+	})
+	require.NoError(t, d.InsertMessages(ctx, []Message{
+		{SessionID: "error", Ordinal: 0, Role: "user", Content: "Explain this function."},
+		{SessionID: "error", Ordinal: 1, Role: "assistant", Content: "API error: rate limited"},
+		{SessionID: "error", Ordinal: 2, Role: "user", Content: "/exit", SourceSubtype: parser.SourceSubtypeLocalCommand},
+	}))
+	_, err = d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 1, outcome = 'unknown', ended_with_role = 'assistant', quality_signal_version = ? WHERE id = 'error'`, CurrentQualitySignalVersion)
+	require.NoError(t, err)
+
 	_, err = d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
 	require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.getWriter()))
@@ -1387,6 +1402,11 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 	assert.Empty(t, usageOnly.OutcomeConfidence)
 	assert.Nil(t, usageOnly.HealthScore)
 	assert.Nil(t, usageOnly.HealthGrade)
+
+	failed, err := d.GetSessionFull(ctx, "error")
+	require.NoError(t, err)
+	require.NotNil(t, failed)
+	assert.Equal(t, "errored", failed.Outcome)
 }
 
 func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) {
@@ -1539,29 +1559,4 @@ func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
 		assert.True(t, conclusive, tc.name)
 		assert.Equal(t, tc.want, got, tc.name)
 	}
-}
-
-func TestAutomatedBackfillLocalCommandAfterAPIError(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	insertSession(t, d, "error", "project", func(s *Session) {
-		s.Agent = "claude"
-		s.FirstMessage = Ptr("Explain this function.")
-		s.MessageCount = 3
-		s.UserMessageCount = 2
-	})
-	require.NoError(t, d.InsertMessages(ctx, []Message{
-		{SessionID: "error", Ordinal: 0, Role: "user", Content: "Explain this function."},
-		{SessionID: "error", Ordinal: 1, Role: "assistant", Content: "API error: rate limited"},
-		{SessionID: "error", Ordinal: 2, Role: "user", Content: "/exit", SourceSubtype: parser.SourceSubtypeLocalCommand},
-	}))
-	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 1, outcome = 'unknown', ended_with_role = 'assistant', quality_signal_version = ? WHERE id = 'error'`, CurrentQualitySignalVersion)
-	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
-	require.NoError(t, err)
-	require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.getWriter()))
-	s, err := d.GetSessionFull(ctx, "error")
-	require.NoError(t, err)
-	require.NotNil(t, s)
-	assert.Equal(t, "errored", s.Outcome)
 }
