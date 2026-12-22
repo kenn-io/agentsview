@@ -4340,7 +4340,7 @@ schemas keep their existing ordering behavior.
   Pi sessions to repair lineage edges and fork classification.
 - **Copied fork messages:** A Pi fork gets a new header timestamp and keeps the
   original timestamps on copied entries. When the parent named by
-  `parentSession` or legacy `branchedFrom` has a readable session header,
+  `parentSession` or legacy `branchedFrom` has a session header with valid JSON,
   Agentsview treats messages timestamped before the fork's header as copied: it
   stores them with `source_type = 'inherited'` and no usage, and skips copied
   usage entries. Otherwise copied entries keep their usage, since they may be

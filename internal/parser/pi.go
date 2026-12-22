@@ -441,7 +441,7 @@ func (read piHeaderLookup) primeParentID(
 		headerID, ok := read.id(localSibling)
 		found = ok
 		if headerID != "" {
-			return headerID, true
+			return headerID, ok
 		}
 	}
 	if allowAbsoluteFallback && filepath.IsAbs(persistedPath) &&
@@ -450,7 +450,7 @@ func (read piHeaderLookup) primeParentID(
 		headerID, ok := read.id(persistedPath)
 		found = found || ok
 		if headerID != "" {
-			return headerID, true
+			return headerID, ok
 		}
 	}
 	return strings.TrimSuffix(base, filepath.Ext(base)), found
@@ -1174,7 +1174,7 @@ type piHeaderLookup func(string) (string, bool)
 
 func (read piHeaderLookup) id(path string) (string, bool) {
 	header, ok := read(path)
-	return gjson.Get(header, "id").Str, ok
+	return gjson.Get(header, "id").Str, ok && gjson.Valid(header)
 }
 
 func (read piHeaderLookup) transcriptID(path string, strict bool) string {

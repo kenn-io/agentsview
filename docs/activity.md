@@ -73,7 +73,7 @@ concurrency, agent-minutes, or message counts. The fork's transcript still shows
 them. If a Pi fork's original is readable but outside the configured Pi folders,
 the copied messages aren't counted until you add that folder.
 
-If AgentsView can't read a Pi fork's original when it first reads the fork, the
+If the original is missing, unreadable, or has a malformed JSON header when AgentsView first reads a Pi fork, the
 copied messages count in the fork, and ordinary syncs don't change that after
 the original arrives. If the original's file is gone when a full resync rereads
 the fork, they count in the fork too, even while AgentsView still holds the
