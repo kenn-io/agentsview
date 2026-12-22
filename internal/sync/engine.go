@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -5071,7 +5072,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			retErr = err
 			break
 		}
-		page, err := spool.Page(ctx, cursor, e.reconcilePageSize)
+		page, err := spool.Page(ctx, cursor, cmp.Or(e.reconcilePageSize, reconciliationPageSize))
 		if err != nil {
 			stats.Aborted = true
 			retErr = err
