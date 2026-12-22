@@ -4780,12 +4780,13 @@ schemas keep their existing ordering behavior.
 - **Usage and cost:** Each model response and summarizing compaction can persist
   input, output, cache-read, cache-write, and reasoning token counts.
   [Uncached input, cache reads, and cache writes are separate buckets](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/llm/src/types.ts#L177-L180).
-  [Reasoning is a subset of output](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/token-meter/src/turn-usage.ts#L23-L24),
+  Per the producer,
+  [reasoning is a subset of output](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/token-meter/src/turn-usage.ts#L23-L24),
   and the producer's usage normalizer
   [rejects reasoning greater than output](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/llm/token-meter/src/turn-usage.ts#L88-L90),
-  so adding reasoning to output counts it twice. Assistant provenance, request
-  headers, and compaction summaries carry model IDs. Harness persists no
-  USD amount; Agentsview prices recognized models from its catalog.
+  so adding reasoning to output counts it twice. Assistant provenance,
+  request headers, and compaction summaries carry model IDs. Harness persists
+  no USD amount; Agentsview prices recognized models from its catalog.
 
 - **Agentsview:** `internal/parser/deepseek_harness.go`,
   `internal/parser/deepseek_harness_format.go`, and
