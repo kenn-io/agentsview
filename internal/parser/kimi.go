@@ -524,28 +524,14 @@ func parseKimiSessionWithFallbackModel(
 		}
 
 		switch msgType {
-		case "TurnBegin":
-			// Flush any pending assistant content from a
-			// previous turn.
+		case "TurnBegin", "SteerInput":
 			flushAssistantTurn()
 
-			// Extract user input text.
-			var userParts []string
-			payload.Get("user_input").ForEach(
-				func(_, block gjson.Result) bool {
-					if block.Get("type").Str == "text" {
-						text := block.Get("text").Str
-						if text != "" {
-							userParts = append(
-								userParts, text,
-							)
-						}
-					}
-					return true
-				},
-			)
-
-			userText := strings.Join(userParts, "\n")
+			input := payload.Get("user_input")
+			userText := input.Str
+			if input.IsArray() {
+				userText = kimiContentPartsText(input)
+			}
 			if userText == "" {
 				continue
 			}

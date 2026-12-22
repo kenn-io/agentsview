@@ -4587,7 +4587,7 @@ schemas keep their existing ordering behavior.
   text, thought, or a tool call is therefore one request. Agentsview stores it
   as one usage record with that request's model and timestamp, even when a
   visible reply combines several requests. The reply keeps the summed output
-  and largest prompt for display. Data version 242 reparses available Qwen
+  and largest prompt for display. Data version 243 reparses available Qwen
   Code sources in place; sessions whose source is gone keep their combined
   usage.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
@@ -4968,6 +4968,10 @@ schemas keep their existing ordering behavior.
   2026-11-11).
 
 ## Kimi CLI (`kimi`)
+
+- **Legacy prompts:**
+  [TurnBegin and SteerInput](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/wire/types.py)
+  both carry `user_input` as a string or a list of content parts.
 
 - **Format:** Session directories containing `wire.jsonl`, with both current and
   legacy wire layouts.
