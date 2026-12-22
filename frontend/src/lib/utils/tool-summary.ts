@@ -127,6 +127,12 @@ function specialSummary(name: string, p: Params): string | null {
     const query = asString(p.query);
     return query ? firstLine(query) : null;
   }
+  if (name === "web_search" || name === "tool_search") {
+    const queries = Array.isArray(p.queries) ? p.queries : [];
+    const query =
+      asString(p.query) ?? asString(queries[0]) ?? asString(p.pattern) ?? asString(p.url);
+    return query ? firstLine(query) : null;
+  }
   return null;
 }
 
