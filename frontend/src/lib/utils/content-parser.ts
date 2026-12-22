@@ -362,15 +362,15 @@ function closingFence(
   return undefined;
 }
 
-function quotedOnLine(text: string, index: number): boolean {
-  const start = text.lastIndexOf("\n", index - 1) + 1;
-  const end = text.indexOf("\n", index);
-  const line = text.slice(start, end < 0 ? undefined : end);
-  return insideInlineCode(index - start, scanInlineCodeSpans(line));
+function quotedInParagraph(text: string, index: number): boolean {
+  const boundary = /\r?\n[ \t]*\r?\n|^[ \t]{0,3}(?:`{3,}[^`\r\n]*|~{3,}.*)\r?\n/m;
+  const before = text.slice(0, index).split(boundary).at(-1)!;
+  const after = text.slice(index).split(boundary, 1)[0]!;
+  return insideInlineCode(before.length, scanInlineCodeSpans(before + after));
 }
 
 function unquotedBlocks(text: string, blocks: RegExpExecArray[]): RegExpExecArray[] {
-  return blocks.filter((m) => !quotedOnLine(text, m.index));
+  return blocks.filter((m) => !quotedInParagraph(text, m.index));
 }
 
 function codeBlockMatches(text: string, blocks: RegExpExecArray[]): Match[] {

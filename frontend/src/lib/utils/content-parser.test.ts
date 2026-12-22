@@ -1655,6 +1655,15 @@ describe("transcript markers", () => {
   });
 });
 
+it.each(["\n", "\r\n"])("keeps the fence after multiline inline thinking intact (%j)", (nl) => {
+  const prose = ["`example", "[Thinking]`"].join(nl);
+  const code = ["[/Thinking]", "[Bash]", ""].join(nl);
+  expect(parseContent([prose, "```txt", code + "```"].join(nl))).toMatchObject([
+    { type: "text", content: prose },
+    { type: "code", content: code },
+  ]);
+});
+
 it.each([
   ["Thinking", "Thinking"],
   ["Skill: x", "Skill"],
