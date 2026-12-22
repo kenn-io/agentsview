@@ -848,6 +848,41 @@ func TestCodexServiceTierUpgradeReparsesCodexInPlace(t *testing.T) {
 	assert.False(t, needsSync)
 }
 
+func TestCodexHostedToolCallUpgradeScope(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	const id = "12345678-1234-4234-8234-123456789abd"
+	data, err := os.ReadFile("../parser/testdata/data-version-corpus/codex/2026/12/21/rollout-2026-12-21T01-00-00-" + id + ".jsonl")
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, filepath.Join(root, "rollout-"+id+".jsonl"), data)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	// Version 243 saw only the user message in this rollout.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM tool_calls; DELETE FROM messages WHERE ordinal > 0; UPDATE sessions SET message_count=1, data_version=243; PRAGMA user_version=243")
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	messages, err := database.GetAllMessages(ctx, "codex:"+id)
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	for i, name := range []string{"web_search", "local_shell", "tool_search"} {
+		require.Len(t, messages[i+1].ToolCalls, 1)
+		assert.Equal(t, name, messages[i+1].ToolCalls[0].ToolName)
+	}
+}
+
 func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
