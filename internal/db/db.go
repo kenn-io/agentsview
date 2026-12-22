@@ -4326,7 +4326,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
 		return err
 	}
-	if err := scheduleClaudeFastPricingLocked(ctx, w); err != nil {
+	if err := restoreClaudeFastPricingLocked(ctx, w); err != nil {
 		return err
 	}
 	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {

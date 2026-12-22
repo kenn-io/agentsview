@@ -9,28 +9,6 @@ import (
 
 const claudeFastStatsKey = "claude_fast_pricing_v1"
 
-// Retry interrupted restores even if sync already advanced user_version.
-func scheduleClaudeFastPricingLocked(ctx context.Context, w *writerHandle) error {
-	var raw int
-	if err := w.QueryRow(ctx, "PRAGMA user_version").Scan(&raw); err != nil {
-		return err
-	}
-	if version, _ := DecodeUserVersion(raw); version < 241 {
-		if _, err := w.Exec(ctx, `INSERT OR IGNORE INTO stats(key, value)
-			SELECT ?, 0 WHERE EXISTS (SELECT 1 FROM sessions)`, claudeFastStatsKey); err != nil {
-			return err
-		}
-	}
-	var pending bool
-	if err := w.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 0)`, claudeFastStatsKey).Scan(&pending); err != nil {
-		return err
-	}
-	if pending {
-		return restoreClaudeFastPricingLocked(ctx, w)
-	}
-	return nil
-}
-
 // Source files may have expired, so recover speed directly from archived usage.
 func restoreClaudeFastPricingLocked(ctx context.Context, w *writerHandle) error {
 	tx, err := w.Begin(ctx)
@@ -38,7 +16,13 @@ func restoreClaudeFastPricingLocked(ctx context.Context, w *writerHandle) error 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	result, err := tx.ExecContext(ctx, `UPDATE stats SET value = 1 WHERE key = ? AND value = 0`, claudeFastStatsKey)
+	version, _, err := readUserVersion(ctx, tx)
+	if err != nil || version >= 241 {
+		return err
+	}
+	// Sync can leave user_version below 241, so record completion separately.
+	result, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO stats(key, value)
+		SELECT ?, 1 WHERE EXISTS (SELECT 1 FROM sessions)`, claudeFastStatsKey)
 	if err != nil {
 		return err
 	}
