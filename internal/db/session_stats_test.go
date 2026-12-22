@@ -3345,3 +3345,25 @@ func TestGetSessionStats_CacheEconomicsUndatedSnapshots(t *testing.T) {
 	require.NotNil(t, stats.CacheEconomics)
 	assert.Equal(t, int64(1900), stats.CacheEconomics.DollarsSpent.Microdollars)
 }
+
+func TestGetSessionStats_CacheEconomicsSnapshotHistogram(t *testing.T) {
+	d := testDB(t)
+	insertSessionFixture(t, d, sessionFixture{id: "root", agent: "claude", userMsgs: 3, startedAt: hoursAgo(2)})
+	first := asstMsg("root", 1, "partial")
+	first.ClaudeMessageID, first.ClaudeRequestID = "msg_one", "req_one"
+	first.TokenUsage = jsontext.Value(`{"input_tokens":100,"cache_read_input_tokens":900,"output_tokens":1}`)
+	last := asstMsg("root", 2, "complete")
+	last.ClaudeMessageID, last.ClaudeRequestID = first.ClaudeMessageID, first.ClaudeRequestID
+	last.TokenUsage = jsontext.Value(`{"input_tokens":100,"cache_read_input_tokens":900,"output_tokens":2}`)
+	other := asstMsg("root", 3, "other")
+	first.Model, last.Model, other.Model = "claude-test", "claude-test", "claude-test"
+	other.TokenUsage = jsontext.Value(`{"input_tokens":1000,"output_tokens":1}`)
+	require.NoError(t, d.InsertMessages(t.Context(), []Message{first, last, other}))
+
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
+	require.NoError(t, err)
+	require.NotNil(t, stats.CacheEconomics)
+	ratio := stats.CacheEconomics.CacheHitRatio
+	assert.InDelta(t, 0.45, ratio.Overall, 1e-9)
+	assert.Equal(t, 1, ratio.Buckets[1].Count)
+}

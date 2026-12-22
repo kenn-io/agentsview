@@ -1009,9 +1009,8 @@ func pickPrimaryAgent(bySessions map[string]int) string {
 // Keep identified responses separate until the report's session set is known.
 // A cached session can appear with or without another copy of its responses.
 type sessionCacheTotals struct {
-	anonymous         cacheContribution
-	responses         []cacheResponse
-	read, denominator int64
+	anonymous cacheContribution
+	responses []cacheResponse
 }
 
 type cacheContribution struct {
@@ -1081,16 +1080,43 @@ func computeCacheEconomics(ctx context.Context, stats *SessionStats, ids, rootID
 		if err := total.add(session.anonymous); err != nil {
 			return err
 		}
+		start := len(responses)
 		for i := range session.responses {
 			responses = append(responses, &session.responses[i])
 		}
-		if _, root := slices.BinarySearch(rootIDs, id); root && session.denominator > 0 {
-			addBucket(ce.CacheHitRatio.Buckets, cacheHitRatioEdges, float64(session.read)/float64(session.denominator))
+		if _, root := slices.BinarySearch(rootIDs, id); root {
+			local := session.anonymous
+			if err := addCacheResponses(ctx, &local, responses[start:]); err != nil {
+				return err
+			}
+			if local.denominator > 0 {
+				addBucket(ce.CacheHitRatio.Buckets, cacheHitRatioEdges, float64(local.read)/float64(local.denominator))
+			}
 		}
 	}
 	if !hasUsage {
 		return nil
 	}
+	if err := addCacheResponses(ctx, &total, responses); err != nil {
+		return err
+	}
+	if total.denominator > 0 {
+		ce.CacheHitRatio.Overall = float64(total.read) / float64(total.denominator)
+	}
+	ce.DollarsSpent = total.spent
+	// Negative savings are a legitimate outcome for write-heavy
+	// workloads where cache_creation premiums outweigh cache_read
+	// discounts. The existing usage views (internal/db/usage.go,
+	// frontend/src/lib/utils/usageSavings.ts) surface that "costlier
+	// than uncached" state directly, so do not clamp it away here —
+	// hiding it would mask real cache-efficiency regressions.
+	ce.DollarsSavedVsUncached = total.saved
+
+	stats.CacheEconomics = ce
+	return nil
+}
+
+func addCacheResponses(ctx context.Context, total *cacheContribution, responses []*cacheResponse) error {
 	// Daily usage takes the first source UUID in timestamp, session, ordinal order.
 	// Sessions and ordinals are already sorted, so preserve ties.
 	sort.SliceStable(responses, func(i, j int) bool { return responses[i].timestamp < responses[j].timestamp })
@@ -1122,19 +1148,6 @@ func computeCacheEconomics(ctx context.Context, stats *SessionStats, ids, rootID
 			return err
 		}
 	}
-	if total.denominator > 0 {
-		ce.CacheHitRatio.Overall = float64(total.read) / float64(total.denominator)
-	}
-	ce.DollarsSpent = total.spent
-	// Negative savings are a legitimate outcome for write-heavy
-	// workloads where cache_creation premiums outweigh cache_read
-	// discounts. The existing usage views (internal/db/usage.go,
-	// frontend/src/lib/utils/usageSavings.ts) surface that "costlier
-	// than uncached" state directly, so do not clamp it away here —
-	// hiding it would mask real cache-efficiency regressions.
-	ce.DollarsSavedVsUncached = total.saved
-
-	stats.CacheEconomics = ce
 	return nil
 }
 
@@ -1222,8 +1235,6 @@ func addMessageToCacheTotals(
 	r.read = fact.CacheReadTokens
 	r.denominator = fact.InputTokens + fact.CacheCreationTokens + r.read
 	r.spent, r.saved = priced.Cost, priced.Savings
-	totals.read += r.read
-	totals.denominator += r.denominator
 	if _, ok := activity.SessionUsageDedupTokenForRow(r.identity); !ok {
 		return totals.anonymous.add(r.cacheContribution)
 	}
