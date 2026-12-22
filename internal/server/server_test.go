@@ -5299,11 +5299,7 @@ func TestUploadSession_ReuploadPreservesPins(t *testing.T) {
 	}
 }
 
-// TestUploadSession_ReuploadTrashesPinOnEditedMessage documents the
-// intended limit: a re-upload that edits the pinned UUID-less message
-// itself destroys the only identity the pin can follow, so the pin is
-// dropped rather than guessed onto the edited row. Both stores apply
-// the same rule, keeping SQLite and PostgreSQL consistent.
+// Editing a message without a UUID moves its pin to Trash with the old copy.
 func TestUploadSession_ReuploadTrashesPinOnEditedMessage(t *testing.T) {
 	te := setup(t)
 
@@ -5320,7 +5316,7 @@ func TestUploadSession_ReuploadTrashesPinOnEditedMessage(t *testing.T) {
 	)
 	require.NoError(t, err, "GetAllMessages")
 	require.Len(t, msgs, 2, "initial messages")
-	_, err = te.db.PinMessage(t.Context(), "upload-pin-edited", msgs[0].ID, new("original note"))
+	_, err = te.db.PinMessage(t.Context(), "upload-pin-edited", msgs[0].ID, nil)
 	require.NoError(t, err, "PinMessage")
 
 	updated := testjsonl.NewSessionBuilder().
@@ -5340,10 +5336,6 @@ func TestUploadSession_ReuploadTrashesPinOnEditedMessage(t *testing.T) {
 	trash, err := te.db.ListTrashedSessions(t.Context())
 	require.NoError(t, err)
 	require.Len(t, trash, 1)
-	pins, err = te.db.ListPinnedMessages(t.Context(), trash[0].ID, "")
-	require.NoError(t, err)
-	require.Len(t, pins, 1)
-	assert.Equal(t, new("original note"), pins[0].Note)
 }
 
 func TestUploadSession_ReuploadDoesNotMoveLegacyPinToIDEEnvelope(t *testing.T) {

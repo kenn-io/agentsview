@@ -358,28 +358,8 @@ func TestReplaceSessionKeepingTrashedCopyWhenRowsGainSourceUUIDs(t *testing.T) {
 	assert.Equal(t, "note", *copyPins[0].Note)
 }
 
-func TestBatchStaleReplacementKeepsLostPins(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedReplaceSession(t, d)
-	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET data_version = ? WHERE id = 'replace'", CurrentDataVersion()-1)
-	require.NoError(t, err)
-	write := replaceWrite("new branch")
-	write.ReplaceMessages = false
-	write.ReplaceIfStale = true
-	write.KeepTrashedCopyOnlyOnPinLoss = true
-	result, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{write})
-	require.NoError(t, err)
-	require.Equal(t, 1, result.WrittenSessions)
-	ids := trashedSessionIDs(t, d)
-	require.Len(t, ids, 1)
-	pins, err := d.ListPinnedMessages(ctx, ids[0], "")
-	require.NoError(t, err)
-	assert.Len(t, pins, 2)
-}
-
 func TestRewindCopyNotifications(t *testing.T) {
-	for _, path := range []string{"artifact", "atomic"} {
+	for _, path := range []string{"artifact", "atomic", "stale"} {
 		t.Run(path, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
@@ -398,12 +378,19 @@ func TestRewindCopyNotifications(t *testing.T) {
 			defer func() { d.usageCache = old }()
 			write = messageCountWrite(id, 1)
 			write.Session.Machine = "peer"
-			if path == "artifact" {
+			write.KeepTrashedCopyOnlyOnPinLoss = path != "artifact"
+			switch path {
+			case "stale":
+				_, err = d.getWriter().Exec(ctx, "UPDATE sessions SET data_version = ? WHERE id = ?", CurrentDataVersion()-1, id)
+				require.NoError(t, err)
+				write.ReplaceMessages = false
+				write.ReplaceIfStale = true
+				_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{write})
+			case "artifact":
 				_, err = d.ApplyArtifactImportedSession(ctx, ArtifactImportedSession{
 					Origin: "peer", GID: id, ImportedSessionID: id, ManifestHash: strings.Repeat("a", 64),
 				}, write)
-			} else {
-				write.KeepTrashedCopyOnlyOnPinLoss = true
+			case "atomic":
 				_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
 			}
 			require.NoError(t, err)

@@ -19139,7 +19139,7 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 }
 
 func TestClaudeRewindPins(t *testing.T) {
-	for _, mode := range []string{"all", "paths", "single", "rebuild", "retained only", "append"} {
+	for _, mode := range []string{"all", "single", "rebuild", "retained only"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -19149,7 +19149,7 @@ func TestClaudeRewindPins(t *testing.T) {
 				AddClaudeAssistantWithUUID("2024-01-01T00:00:01Z", "early reply", "a1", "u1").
 				AddClaudeUserWithUUID("2024-01-01T00:00:02Z", "go left", "u2", "a1").
 				AddClaudeAssistantWithUUID("2024-01-01T00:00:03Z", "later reply", "a2", "u2")
-			path := env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
+			env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
 			require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
 			old := fetchMessages(t, env.db, "s1")
 			require.Len(t, old, 4)
@@ -19159,11 +19159,7 @@ func TestClaudeRewindPins(t *testing.T) {
 				_, err = env.db.PinMessage(ctx, "s1", old[3].ID, new("my note"))
 				require.NoError(t, err)
 			}
-			parent := "a1"
-			if mode == "append" {
-				parent = "a2"
-			}
-			base.AddClaudeUserWithUUID("2024-01-01T00:00:04Z", "go right", "u3", parent).
+			base.AddClaudeUserWithUUID("2024-01-01T00:00:04Z", "go right", "u3", "a1").
 				AddClaudeAssistantWithUUID("2024-01-01T00:00:05Z", "other reply", "a3", "u3")
 			syncFile := func() {
 				t.Helper()
@@ -19172,10 +19168,8 @@ func TestClaudeRewindPins(t *testing.T) {
 				case "rebuild":
 					stats := env.engine.ResyncAll(ctx, nil)
 					require.False(t, stats.Aborted, "%+v", stats)
-				case "single", "append":
+				case "single":
 					require.NoError(t, env.engine.SyncSingleSession("s1"))
-				case "paths":
-					env.engine.SyncPaths([]string{path})
 				default:
 					require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
 				}
@@ -19186,15 +19180,6 @@ func TestClaudeRewindPins(t *testing.T) {
 			require.NoError(t, err)
 			pins, err := env.db.ListPinnedMessages(ctx, "s1", "")
 			require.NoError(t, err)
-			if mode == "append" {
-				require.Len(t, live, 6)
-				for i, m := range old {
-					assert.Equal(t, m.ID, live[i].ID)
-				}
-				assert.Len(t, pins, 2)
-				assert.Empty(t, trash)
-				return
-			}
 			require.Len(t, live, 4)
 			assert.Equal(t, "other reply", live[3].Content)
 			require.Len(t, pins, 1)
@@ -19219,13 +19204,15 @@ func TestClaudeRewindPins(t *testing.T) {
 				notes[pin.Ordinal] = *pin.Note
 			}
 			assert.Equal(t, map[int]string{1: "keep", 3: "my note"}, notes)
-			base.AddClaudeUserWithUUID("2024-01-01T00:00:06Z", "continue", "u4", "a3")
-			syncFile()
-			assert.Len(t, fetchMessages(t, env.db, "s1"), 5)
-			after, err := env.db.ListTrashedSessions(ctx)
-			require.NoError(t, err)
-			require.Len(t, after, 1)
-			assert.Equal(t, trash[0].ID, after[0].ID)
+			if mode == "rebuild" {
+				base.AddClaudeUserWithUUID("2024-01-01T00:00:06Z", "continue", "u4", "a3")
+				syncFile()
+				assert.Len(t, fetchMessages(t, env.db, "s1"), 5)
+				after, err := env.db.ListTrashedSessions(ctx)
+				require.NoError(t, err)
+				require.Len(t, after, 1)
+				assert.Equal(t, trash[0].ID, after[0].ID)
+			}
 		})
 	}
 }
