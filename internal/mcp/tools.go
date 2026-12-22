@@ -548,31 +548,40 @@ func (t *toolset) sessionOverview(
 	// Tail of the conversation: how did it end? desc returns
 	// newest-first; collect the newest few then restore chronological
 	// order for display.
-	msgs, err := t.svc.Messages(ctx, detail.ID, service.MessageFilter{
-		Direction: "desc",
-		Limit:     overviewTailFetch,
-	})
-	if err != nil {
-		return nil, sessionOverviewOut{}, err
-	}
-	for _, m := range msgs.Messages {
-		if isSystemMessage(m) || !roleAllowed(m.Role, nil) {
-			continue
+	filter := service.MessageFilter{Direction: "desc", Limit: overviewTailFetch}
+	for {
+		msgs, err := t.svc.Messages(ctx, detail.ID, filter)
+		if err != nil {
+			return nil, sessionOverviewOut{}, err
 		}
-		content, cut := truncate(m.Content, overviewMaxChars)
-		out.LastMessages = append(out.LastMessages, overviewMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content, Truncated: cut,
-		})
-		if len(out.LastMessages) == overviewLastMessages {
+		if filter.From == nil && len(msgs.Messages) > 0 {
+			out.LastMessageAt = msgs.Messages[0].Timestamp
+		}
+		for _, m := range msgs.Messages {
+			if isSystemMessage(m) || !roleAllowed(m.Role, nil) {
+				continue
+			}
+			content, cut := truncate(m.Content, overviewMaxChars)
+			out.LastMessages = append(out.LastMessages, overviewMessage{
+				Ordinal: m.Ordinal, Role: m.Role, Content: content, Truncated: cut,
+			})
+			if len(out.LastMessages) == overviewLastMessages {
+				break
+			}
+		}
+		if len(out.LastMessages) == overviewLastMessages || len(msgs.Messages) < overviewTailFetch {
 			break
 		}
+		last := msgs.Messages[len(msgs.Messages)-1].Ordinal
+		if last <= 0 {
+			break
+		}
+		next := last - 1
+		filter.From = &next
 	}
 	for i, j := 0, len(out.LastMessages)-1; i < j; i, j = i+1, j-1 {
 		out.LastMessages[i], out.LastMessages[j] =
 			out.LastMessages[j], out.LastMessages[i]
-	}
-	if len(msgs.Messages) > 0 {
-		out.LastMessageAt = msgs.Messages[0].Timestamp
 	}
 	exited := false
 	if n := len(out.LastMessages); n > 0 {
