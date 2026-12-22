@@ -194,6 +194,22 @@ describe("CostTimeSeriesChart", () => {
     document.body.innerHTML = "";
   });
 
+  it.each([8_000, 20_000, 40_000, 1])("shows distinct cost ticks for a %i microdollar peak", async (peak) => {
+    const entry = dailyEntry(0);
+    entry.totalCost = { microdollars: peak };
+    entry.projectBreakdowns![0]!.cost = { microdollars: peak };
+    usage.summary = usageSummary([entry]);
+    for (const locale of ["en", "fr"] as const) {
+      setLocale(locale);
+      const component = mountChart();
+      await tick();
+      const labels = Array.from(document.querySelectorAll("text.y-label"), (label) => label.textContent?.trim());
+      expect(labels.length).toBeGreaterThan(1);
+      expect(new Set(labels).size).toBe(labels.length);
+      unmount(component);
+    }
+  });
+
   it("renders localized French currency labels", async () => {
     setLocale("fr");
     const component = mountChart();

@@ -11,7 +11,7 @@
   import { usage } from "../../stores/usage.svelte.js";
   import type { GroupBy, TimeSeriesView } from "../../stores/usagePreferences.js";
   import { branchLabel, branchFilterToken } from "../../branchFilters.js";
-  import { formatDateTime, m } from "../../i18n/index.js";
+  import { formatDateTime, getLocale, m } from "../../i18n/index.js";
   import { formatMoney, moneyFromMicrodollars } from "../../money.js";
   import { sumSelectedTokens } from "../../stores/usageTokenTypes.js";
   import { addDays } from "../../utils/dates.js";
@@ -36,7 +36,7 @@
   const PLOT_H = 160;
   const X_LABEL_H = 18;
   const MIN_Y_LABEL_W = 32;
-  const Y_LABEL_CHAR_W = 6;
+  const Y_LABEL_CHAR_W = 7;
   const Y_LABEL_GAP = 6;
   const RIGHT_PAD = 16;
   const TICK_TARGET = 4;
@@ -500,6 +500,15 @@
   });
 
   function fmtCostYLabel(v: number): string {
+    if (scale.step < 10_000) {
+      const digits = Math.min(20, Math.max(2, Math.ceil(-Math.log10(scale.step / 1_000_000))));
+      return new Intl.NumberFormat(getLocale(), {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      }).format(v / 1_000_000);
+    }
     return formatMoney(moneyFromMicrodollars(v));
   }
 
