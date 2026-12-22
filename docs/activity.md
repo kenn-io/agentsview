@@ -75,11 +75,12 @@ the copied messages aren't counted until you add that folder. If AgentsView neve
 read a Command Code fork's original, the copied messages aren't counted in
 Activity.
 
-If the original is missing, unreadable, or has a malformed JSON header when AgentsView first reads a Pi fork, the
-copied messages count in the fork, and ordinary syncs don't change that after
-the original arrives. If the original's file is gone when a full resync rereads
-the fork, they count in the fork too, even while AgentsView still holds the
-original.
+If the original is missing, unreadable, or has a malformed JSON header when
+AgentsView reads a Pi fork, the copied messages also count in the fork. If the
+original becomes readable and the fork is then continued, the fork can drop out
+of earlier days in Activity and show fewer session tokens until a full resync.
+If the original's file is gone when a full resync rereads the fork, the copied
+messages count in the fork too, even while AgentsView still holds the original.
 
 Analytics dates a fork by its first new message and still includes the copied
 messages in its message counts.
