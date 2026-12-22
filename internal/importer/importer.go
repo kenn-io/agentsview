@@ -479,7 +479,7 @@ func upsertChatGPTConversation(
 	// can differ from an unchanged archived copy.
 	canonical := canonicalChatGPTMessages(store, importedSession(s), msgs, policy)
 	if restoresChatGPTVoice(store, result, archived, canonical) {
-		return replaceSyncedConversation(ctx, store, result, identityMessages(s.ID, result.Messages), false)
+		return replaceSyncedConversation(ctx, store, result, identityMessages(s.ID, result.Messages), true)
 	}
 	if len(canonical) < len(archived) {
 		return importNew, refuse(RefusalShorterExport, fmt.Errorf(

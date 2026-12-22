@@ -146,6 +146,27 @@ func TestImportChatGPTRecoverVoiceRows(t *testing.T) {
 	}
 }
 
+func TestImportChatGPTRecoverVoiceKeepsCodeResultInTrash(t *testing.T) {
+	const id = "chatgpt:cg-1"
+	chain := []chatGPTNodeSpec{
+		{"user", "multimodal_text", "Run print(42)"},
+		{"assistant", "text", "Running it."},
+		{"tool", "code", "print(42)"},
+	}
+	old := chatGPTVoiceConv(append(chain, chatGPTNodeSpec{"tool", "execution_output", "42"})...)
+	f := newChatGPTReplaceFixture(t, strings.ReplaceAll(old, "audio_transcription", "unread"))
+	f.write(t, chatGPTVoiceConv(chain...))
+	require.Equal(t, 1, f.importWith(t, f.d).Updated)
+	copies := replacedCopies(t, f.d, id)
+	require.Len(t, copies, 1)
+	rows, err := f.d.GetAllMessages(t.Context(), copies[0].ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, rows)
+	reply := rows[len(rows)-1]
+	require.Len(t, reply.ToolCalls, 1)
+	assert.Equal(t, "```\n42\n```", reply.ToolCalls[0].ResultContent)
+}
+
 func TestImportChatGPTRefusesRewriteOfBlankPrompt(t *testing.T) {
 	const id = "chatgpt:cg-1"
 	f := newChatGPTReplaceFixture(t, chatGPTChainConvID("cg-1",
