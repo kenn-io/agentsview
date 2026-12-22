@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-21
+last_edited: 2026-12-22
 ---
 
 # Session Format Source Inventory
@@ -1093,16 +1093,16 @@ fixtures retain this field; missing identities remain source-local.
   including empty timeout statuses. They add no result event when `status` is
   absent, except when the output is plain text. Synthetic coverage in
   `TestParseCodexSession_FunctionCalls` and
-  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and
-  an in-place reparse for Codex at data version 164.
+  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and an
+  in-place reparse for Codex at data version 164.
 
 - **Refused agent launches and aborted waits (checked 2026-12-21):** When Codex
   refuses a `spawn_agent` call or aborts a `wait_agent` call,
   `function_call_output.output` can be plain text giving the reason instead of
   a JSON object, as
   [issue #4193](https://github.com/kenn-io/agentsview/issues/4193) reports.
-  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as a
-  normal tool result with no status or agent link. JSON results keep their
+  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as
+  a normal tool result with no status or agent link. JSON results keep their
   existing handling. Data version 240 reparses Codex, TraeX, Augure Code, and
   Open Interpreter sources in place. The corpus uses synthetic text.
   `TestParseCodexSession_FunctionCalls` covers the stored results, and
@@ -4579,9 +4579,17 @@ schemas keep their existing ordering behavior.
   and
   [tokenUsageService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/tokenUsageService.ts).
 - **Usage and cost:** `usageMetadata` supplies prompt, candidate/output,
-  cached-content, thoughts, and total tokens. Streaming records may repeat
-  cumulative values, so Agentsview aggregates carefully. Price is
-  catalog-derived.
+  cached-content, thoughts, and total tokens. Price is catalog-derived.
+- **Request boundaries (2026-12-22 at the pinned commit):**
+  [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3944-L3984)
+  records one assistant turn after each model stream ends, with the last
+  usage the stream reported. Each assistant record with token counts and with
+  text, thought, or a tool call is therefore one request. Agentsview stores it
+  as one usage record with that request's model and timestamp, even when a
+  visible reply combines several requests. The reply keeps the summed output
+  and largest prompt for display. Data version 241 reparses available Qwen
+  Code sources in place; sessions whose source is gone keep their combined
+  usage.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3906-L3931)
   throws before recording a reply with no text, thought, or function call,
