@@ -215,6 +215,29 @@ describe("MessageContent", () => {
     expect(placeholder.compareDocumentPosition(images[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it("labels attached output and shows its text by the tool filter", async () => {
+    const show = async () => {
+      const target = document.createElement("div");
+      components.push(
+        mount(MessageContent, {
+          target,
+          props: { message: message({ role: "tool", content: "rotate the signing key" }) },
+        }),
+      );
+      await tick();
+      return target;
+    };
+
+    uiState.hideBlock("assistant");
+    const shown = await show();
+    expect(shown.querySelector(".role-label")?.textContent).toBe("Tool output");
+    expect(shown.textContent).toContain("rotate the signing key");
+
+    uiState.showAllBlocks();
+    uiState.hideBlock("tool");
+    expect((await show()).textContent).not.toContain("rotate the signing key");
+  });
+
   it("searches the text a file link is shown as", async () => {
     const source = message({ content: "See [tip.py](/home/me/app/tip.py:12)." });
     await render(source);

@@ -304,6 +304,7 @@
   "message_content_role_agent": "Agent",
   "message_content_role_teammate": "Coéquipier",
   "message_content_role_user": "Utilisateur",
+  "message_content_role_tool": "Sortie d’outil",
   "message_content_copy_message": "Copier le message",
   "message_content_copy_link": "Copier le lien du message",
   "message_content_copied_message": "Message copié",
