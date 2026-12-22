@@ -61,7 +61,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
 			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + callPredicate, `
 				SELECT DISTINCT it.session_id AS session_id, s.project AS project, s.agent AS agent,
-					'tool_result' AS location, 'assistant' AS role, '' AS tool_name,
+					'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 					tre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,
 					it.text AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
@@ -69,7 +69,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 					tre.call_index AS call_index, tre.event_index AS event_index` + extra + `
 				FROM tool_result_events tre ` + imageTextEventJoin + `
 				JOIN sessions s ON s.id = tre.session_id
-				` + db.LexicalEventAnchorJoinSQL(f.Scope) + `
+				` + db.MirrorToolEventJoinSQL(f.Scope) + `
 				WHERE it.source_kind = 'event' AND it.push_version >= s.content_version
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
 			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventPredicate,
@@ -78,8 +78,8 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 
 // toolCallWithoutEvents excludes tool calls whose result events are stored
 // separately, so a result is not reported twice.
-const toolCallWithoutEvents = `NOT (tc.tool_use_id <> '' AND (tc.session_id, tc.tool_use_id) IN (
-				SELECT session_id, tool_use_id FROM tool_result_events))`
+const toolCallWithoutEvents = `(tc.session_id, tc.message_ordinal, tc.call_index) NOT IN (
+				SELECT session_id, tool_call_message_ordinal, call_index FROM tool_result_events)`
 
 // chImageTextSearched mirrors SQLite: image text records no result status.
 // Tool filters apply through the owning call or event.
@@ -96,9 +96,7 @@ func chToolCallFilter(f db.ContentSearchFilter) (string, []any) {
 	return " AND tc.tool_name = ?", []any{f.Tool}
 }
 
-// chToolEventFilter narrows a branch over tool_result_events aliased tre. An
-// event names its tool only through its call, found by position: tool_use_id
-// can be empty or reused within a session.
+// chToolEventFilter narrows events by status and the owning call's tool.
 func chToolEventFilter(f db.ContentSearchFilter) (string, []any) {
 	sql := ""
 	var args []any
@@ -106,8 +104,7 @@ func chToolEventFilter(f db.ContentSearchFilter) (string, []any) {
 		sql += " AND tre.status = 'errored'"
 	}
 	if f.Tool != "" {
-		sql += " AND (tre.session_id, tre.tool_call_message_ordinal, tre.call_index) IN (" +
-			"SELECT session_id, message_ordinal, call_index FROM tool_calls WHERE tool_name = ?)"
+		sql += " AND tc.tool_name = ?"
 		args = append(args, f.Tool)
 	}
 	return sql, args
@@ -489,7 +486,7 @@ func (s *Store) collectContentSubstringMatches(
 func (s *Store) collectContentSubstringPass(
 	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked, all bool,
 ) ([]db.ContentMatch, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := db.MirrorToolEventJoinSQL(f.Scope)
 
 	scopeWhere, scopeArgs := contentScope(f)
 	callSQL, callArgs := chToolCallFilter(f)
@@ -594,7 +591,7 @@ func (s *Store) collectContentSubstringPass(
 			eventPred := addSearchArgs("tre.content")
 			branches = append(branches, `
 				SELECT tre.session_id AS session_id, s.project AS project, s.agent AS agent,
-					'tool_result' AS location, 'assistant' AS role, '' AS tool_name,
+					'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 					tre.tool_call_message_ordinal AS ordinal,
 					tre.timestamp AS ts,
 					tre.content AS body,
@@ -729,7 +726,7 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := db.MirrorToolEventJoinSQL(f.Scope)
 
 	var query string
 	args := append([]any{}, scopeArgs...)
@@ -815,7 +812,7 @@ func (s *Store) collectContentSource(
 		args = append(args, eventArgs...)
 		parts = append(parts, `
 				SELECT tre.session_id AS session_id, s.project AS project, s.agent AS agent,
-					'tool_result' AS location, 'assistant' AS role, '' AS tool_name,
+					'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 					tre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,
 					tre.content AS body,
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,

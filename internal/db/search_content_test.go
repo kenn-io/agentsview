@@ -302,8 +302,7 @@ func TestSearchContentToolIO(t *testing.T) {
 
 // TestSearchContentEmptyToolUseIDNotSuppressed guards the tool-result dedup:
 // when one empty-tool_use_id call has a result event, it must not suppress the
-// result_content of a different empty-tool_use_id call. The dedup is keyed on
-// tool_use_id, so one empty ID matching another would hide the second result.
+// result_content of a different empty-tool_use_id call.
 func TestSearchContentEmptyToolUseIDNotSuppressed(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "empti", "proj", func(s *Session) {
@@ -1535,6 +1534,7 @@ func TestSearchContentToolResultEventsDerived(t *testing.T) {
 	require.NoError(t, err, "orphan search")
 	require.Len(t, orph.Matches, 1, "orphaned event row must not be dropped")
 	m := orph.Matches[0]
+	assert.Empty(t, m.ToolName, "orphaned event has no tool")
 	assert.Equal(t, 7, m.Ordinal, "event ordinal")
 	assert.Equal(t, [2]int{7, 7}, m.OrdinalRange, "missing anchor falls back to [o, o]")
 	assert.False(t, m.Sidechain, "missing anchor has no sidechain flag")
@@ -1563,6 +1563,7 @@ func TestSearchContentToolResultEventsDerived(t *testing.T) {
 	})
 	require.NoError(t, err, "event search")
 	require.Len(t, ev.Matches, 1, "event matches")
+	assert.Equal(t, "Bash", ev.Matches[0].ToolName)
 	assert.Equal(t, 1, ev.Matches[0].Ordinal, "anchor ordinal")
 	assert.Equal(t, [2]int{1, 2}, ev.Matches[0].OrdinalRange,
 		"event with a message row inside a run gets the run's range")

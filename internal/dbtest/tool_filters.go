@@ -21,7 +21,7 @@ func SeedToolFilters(t *testing.T, d *db.DB) {
 	const id = "tool-filters"
 	SeedSession(t, d, id, toolFilterProject, func(s *db.Session) {
 		s.UserMessageCount = 2
-		s.MessageCount = 3
+		s.MessageCount = 4
 		s.StartedAt = new("2024-06-15T10:00:00Z")
 		s.EndedAt = new("2024-06-15T11:00:00Z")
 	})
@@ -31,6 +31,10 @@ func SeedToolFilters(t *testing.T, d *db.DB) {
 	call := func(tool, useID, input string) db.ToolCall {
 		return db.ToolCall{ToolName: tool, Category: tool, ToolUseID: useID, InputJSON: input}
 	}
+	// The next message reuses the ID at the same call index.
+	earlier := call("Edit", "bash-failed", `{}`)
+	earlier.ResultContent = "TS2322 edit earlier message"
+	earlier.ResultContentLength = len(earlier.ResultContent)
 	bashFailed := call("Bash", "bash-failed", `{"command":"tsc"}`)
 	bashFailed.ResultEvents = event("bash-failed", "errored", "main.ts: error TS2322 bash failed")
 	bashOK := call("Bash", "bash-ok", `{"command":"grep"}`)
@@ -39,20 +43,26 @@ func SeedToolFilters(t *testing.T, d *db.DB) {
 	readFailed.ResultEvents = event("read-failed", "errored", "TS2322 read failed")
 	emptyID := call("Bash", "", `{"command":"npm test"}`)
 	emptyID.ResultEvents = event("", "errored", "TS2322 bash empty id")
-	// Codex can reuse a call ID; the event belongs to the Read call.
+	emptyID.ResultContent = emptyID.ResultEvents[0].Content
+	emptyID.ResultContentLength = len(emptyID.ResultContent)
+	// The Read event must not hide the Edit result with the same ID.
 	reusedEdit := call("Edit", "reused", `{"note":"other"}`)
+	reusedEdit.ResultContent = "TS2322 edit legacy result"
+	reusedEdit.ResultContentLength = len(reusedEdit.ResultContent)
 	reusedRead := call("Read", "reused", `{"path":"b.ts"}`)
 	reusedRead.ResultEvents = event("reused", "errored", "TS2322 read reused id")
-	legacy := call("Bash", "bash-legacy", `{"command":"make"}`)
+	// A different empty-ID call still needs its legacy result.
+	legacy := call("Bash", "", `{"command":"make"}`)
 	legacy.ResultContent = "TS2322 bash legacy result"
 	legacy.ResultContentLength = len(legacy.ResultContent)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "fix the build"},
-		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "trying", HasToolUse: true, ToolCalls: []db.ToolCall{
+		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "editing", HasToolUse: true, ToolCalls: []db.ToolCall{earlier}},
+		{SessionID: id, Ordinal: 2, Role: "assistant", Content: "trying", HasToolUse: true, ToolCalls: []db.ToolCall{
 			bashFailed, bashOK, readFailed, emptyID, reusedEdit, reusedRead, legacy,
 			call("Edit", "edit", `{"note":"TS2322 edit input"}`),
 		}},
-		{SessionID: id, Ordinal: 2, Role: "user", Content: "thanks"},
+		{SessionID: id, Ordinal: 3, Role: "user", Content: "thanks"},
 	}))
 }
 
@@ -69,6 +79,9 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 					require.NoError(t, err)
 					var got []string
 					for _, m := range page.Matches {
+						if f.Tool != "" {
+							assert.Equal(t, f.Tool, m.ToolName, "tool for %q", m.Snippet)
+						}
 						_, after, _ := strings.Cut(m.Snippet, "TS2322 ")
 						got = append(got, m.Location+": "+after)
 					}
@@ -93,6 +106,8 @@ func AssertToolFilters(t *testing.T, store db.Store) {
 				}, search(db.ContentSearchFilter{Tool: "Bash"}))
 				assert.Equal(t, []string{
 					"tool_input: edit input\"}",
+					"tool_result: edit earlier message",
+					"tool_result: edit legacy result",
 				}, search(db.ContentSearchFilter{Tool: "Edit"}), "a reused call ID does not lend its result to another tool")
 				assert.Equal(t, []string{
 					"tool_result: read failed",

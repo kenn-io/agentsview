@@ -499,9 +499,20 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 	return " AND tc.tool_name = ?", []any{f.Tool}
 }
 
-// toolEventFilterSQL narrows tool_result_events rows aliased tre. An event
-// names its tool only through its call, found by position: tool_use_id can be
-// empty or reused within a session.
+// A tool_use_id can be empty or reused. Match an event (tre) to its call
+// (tc) by the call's position in the session.
+const toolResultPositionSQL = `tre.session_id = tc.session_id
+	AND tre.tool_call_message_ordinal = mm.ordinal AND tre.call_index = tc.call_index`
+
+// Prefer events over result_content and images stored on the same call.
+const noToolResultEventsSQL = `NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE ` + toolResultPositionSQL + `)`
+
+// A scalar lookup keeps one row per event, including orphans with no tool name.
+const toolEventNameSQL = `COALESCE((SELECT tc.tool_name
+	FROM messages mm JOIN tool_calls tc ON tc.message_id = mm.id
+	WHERE mm.session_id = tre.session_id AND ` + toolResultPositionSQL + ` LIMIT 1), '')`
+
+// toolEventFilterSQL narrows tool_result_events rows aliased tre.
 func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
 	sql := ""
 	var args []any
@@ -509,9 +520,7 @@ func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
 		sql += " AND tre.status = 'errored'"
 	}
 	if f.Tool != "" {
-		sql += ` AND EXISTS (SELECT 1 FROM tool_calls ttc JOIN messages tm ON tm.id = ttc.message_id
-			WHERE ttc.session_id = tre.session_id AND tm.ordinal = tre.tool_call_message_ordinal
-			  AND ttc.call_index = tre.call_index AND ttc.tool_name = ?)`
+		sql += " AND " + toolEventNameSQL + " = ?"
 		args = append(args, f.Tool)
 	}
 	return sql, args
@@ -647,15 +656,6 @@ func substringUnion(
 		args = append(args, callArgs...)
 	}
 	if hasSource(f, "tool_result") {
-		// Canonical output: result_content only when the call has no result
-		// events (those are matched in the events branch below). The dedup is
-		// keyed on tool_use_id and applied only when that ID is non-empty: many
-		// agents leave tool_use_id blank, and matching '' = '' would let one
-		// empty-ID result event suppress the result_content of every other
-		// empty-ID call in the session. Empty-ID calls therefore skip the dedup
-		// -- they may surface in both branches (a harmless duplicate) but are
-		// never missed. A precise per-call key would need a call_index on
-		// tool_calls, which SQLite does not store.
 		if !candidates.toolResult.empty && f.toolResultLegacyBranches() {
 			branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
@@ -669,10 +669,7 @@ func substringUnion(
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND tc.result_content LIKE ? ESCAPE '\'
-			  AND NOT EXISTS (SELECT 1 FROM tool_result_events tre
-			    WHERE tre.session_id = tc.session_id
-			      AND tre.tool_use_id = tc.tool_use_id
-			      AND tc.tool_use_id <> '')%s`,
+			  AND `+noToolResultEventsSQL+`%s`,
 				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql, callSQL))
 			args = append(args, scopeArgs...)
 			args = append(args, candidates.toolResult.args...)
@@ -684,7 +681,7 @@ func substringUnion(
 			SELECT tre.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
-				'assistant' AS role, '' AS tool_name,
+				'assistant' AS role, `+toolEventNameSQL+` AS tool_name,
 				tre.tool_call_message_ordinal AS ordinal,
 				COALESCE(tre.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
@@ -1380,10 +1377,7 @@ func regexCandidateRows(
 				2 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre
-			    WHERE tre.session_id = tc.session_id AND tre.tool_use_id = tc.tool_use_id
-			      AND tc.tool_use_id <> '')
-			  AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
+			WHERE %s AND `+noToolResultEventsSQL+` AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
@@ -1395,7 +1389,7 @@ func regexCandidateRows(
 				s.agent AS agent,
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
-				'assistant' AS role, '' AS tool_name,
+				'assistant' AS role, `+toolEventNameSQL+` AS tool_name,
 				tre.tool_call_message_ordinal AS ordinal,
 				COALESCE(tre.timestamp,'') AS ts,
 				tre.content AS body,
@@ -2062,6 +2056,14 @@ func LexicalEventAnchorJoinSQL(scope string) string {
 		return ""
 	}
 	return " LEFT JOIN messages m ON m.session_id = tre.session_id AND m.ordinal = tre.tool_call_message_ordinal "
+}
+
+// MirrorToolEventJoinSQL keeps orphaned events and identifies their tool
+// when available. Both mirrors store the message ordinal on the call.
+func MirrorToolEventJoinSQL(scope string) string {
+	return ` LEFT JOIN tool_calls tc ON tc.session_id = tre.session_id
+		AND tc.message_ordinal = tre.tool_call_message_ordinal
+		AND tc.call_index = tre.call_index` + LexicalEventAnchorJoinSQL(scope)
 }
 
 // LexicalAnchorScopeSQL filters anchors before pagination. The anchor may
@@ -2967,8 +2969,8 @@ func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, pred
  JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1`
 	call := fmt.Sprintf(`SELECT DISTINCT tc.session_id AS session_id,s.project AS project,s.agent AS agent,s.transcript_revision AS transcript_revision,'tool_result' AS location,'assistant' AS role,tc.tool_name AS tool_name,mm.ordinal AS ordinal,COALESCE(mm.timestamp,'') AS ts,c.text AS %s,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,5 AS src,tc.id AS row_id%s
  FROM tool_calls tc JOIN messages mm ON mm.id=tc.message_id JOIN sessions s ON s.id=tc.session_id %s
- WHERE o.call_id=tc.id AND %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_use_id=tc.tool_use_id AND tc.tool_use_id<>'') AND tc.%s%s`, textAlias, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callFilter)
-	event := fmt.Sprintf(`SELECT DISTINCT tre.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant','',tre.tool_call_message_ordinal,COALESCE(tre.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),6 AS src,tre.id AS row_id%s
+ WHERE o.call_id=tc.id AND %s AND `+noToolResultEventsSQL+` AND tc.%s%s`, textAlias, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callFilter)
+	event := fmt.Sprintf(`SELECT DISTINCT tre.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant',`+toolEventNameSQL+`,tre.tool_call_message_ordinal,COALESCE(tre.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),6 AS src,tre.id AS row_id%s
  FROM tool_result_events tre JOIN sessions s ON s.id=tre.session_id %s %s
  WHERE o.event_id=tre.id AND %s AND tre.%s%s`, legacy, eventAnchorJoin, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventFilter)
 	return []string{call, event}
