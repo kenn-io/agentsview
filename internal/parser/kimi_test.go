@@ -63,6 +63,20 @@ func kimiConfigUpdateCwdLine(t *testing.T) string {
 	return line
 }
 
+func TestParseKimiSession_SteerInput(t *testing.T) {
+	sess, msgs, err := parseKimiSessionForTest(t, "testdata/data-version-corpus/kimi/abc123/steer/wire.jsonl", "myproject", "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assertSessionMeta(t, sess, "kimi:abc123:steer", "myproject", AgentKimi)
+	assert.Equal(t, "Read the file", sess.FirstMessage)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	require.Len(t, msgs, 4)
+	assertMessage(t, msgs[0], RoleUser, "Read the file")
+	assertMessage(t, msgs[1], RoleAssistant, "Reading main.go")
+	assertMessage(t, msgs[2], RoleUser, "Read main_test.go instead")
+	assertMessage(t, msgs[3], RoleAssistant, "Reading main_test.go")
+}
+
 func TestParseKimiSession_Basic(t *testing.T) {
 	path := writeKimiWireJSONL(t,
 		"abc123", "sess-uuid-1234",

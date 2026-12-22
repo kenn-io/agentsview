@@ -1348,7 +1348,7 @@ func TestPiSkillExpansionUpgradeReparsesInPlace(t *testing.T) {
 		parser.AgentDirectAPI, parser.AgentPrimeAgent,
 	}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(188))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1394,7 +1394,7 @@ review the auth module`
 	require.NotZero(t, pinID)
 
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=187; PRAGMA user_version=187")
 		return err
 	}))
 	path := database.Path()
@@ -4012,7 +4012,7 @@ func TestLocalCommandUpgradeReparsesInPlace(t *testing.T) {
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		for _, stmt := range []string{"UPDATE sessions SET data_version = 240", "UPDATE messages SET source_subtype = ''", "PRAGMA user_version = 240"} {
+		for _, stmt := range []string{"UPDATE sessions SET data_version = 243", "UPDATE messages SET source_subtype = ''", "PRAGMA user_version = 243"} {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return err
 			}

@@ -824,10 +824,13 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
 // (239: recover late WorkBuddy tool results.)
 // (240: recover plain-text Codex agent launch and wait results.)
-// (241: distinguish local Claude commands from unanswered prompts.)
+// (241: reparse Pi-family tool results in place to retain explicit outcomes.)
+// (242: recover Kimi string prompts and mid-turn corrections.)
+// (243: recover OpenHands tool errors and rejection reasons.)
+// (244: distinguish local Claude commands from unanswered prompts.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 241
+	dataVersion                         = 244
 )
 
 const archiveOnlyVersionBase = 1 << 20
