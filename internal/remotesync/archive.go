@@ -56,7 +56,7 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 		if targets.isFileScoped(agent) {
 			continue
 		}
-		for _, root := range dirs {
+		for _, root := range targets.walkRoots(agent, dirs) {
 			if err := writePath(root, false); err != nil {
 				return err
 			}

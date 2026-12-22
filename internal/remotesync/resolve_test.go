@@ -1691,3 +1691,43 @@ func TestResolveTargetsForbidsCodexCloudMirror(t *testing.T) {
 	assert.NotContains(t, targets.Files, parser.AgentCodexCloud)
 	assert.Equal(t, []string{filepath.Clean(root)}, targets.ForbiddenRoots)
 }
+
+func TestResolveTargetsSessionInputsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		agent  parser.AgentType
+		login  string
+		inputs []string
+	}{
+		{parser.AgentAntigravity, "mcp_oauth_tokens.json", []string{"conversations/a.pb", "brain/a/log", "annotations/a.pb"}},
+		{parser.AgentAntigravityCLI, "antigravity-oauth-token", []string{"conversations/a.pb", "implicit/b.pb", "history.jsonl", "cache/last_conversations.json"}},
+		{parser.AgentOpenCode, "auth.json", []string{"storage/session/a.json", "opencode-dev.db", "opencode-dev.db-wal"}},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			root := t.TempDir()
+			var want []string
+			for _, name := range tc.inputs {
+				path := filepath.Join(root, name)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+				require.NoError(t, os.WriteFile(path, []byte("session"), 0600))
+				want = append(want, path)
+			}
+			login := filepath.Join(root, tc.login)
+			require.NoError(t, os.WriteFile(login, []byte("private login"), 0600))
+			targets := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}})
+			manifest, err := remotesync.BuildManifest(t.Context(), targets)
+			require.NoError(t, err)
+			var got []string
+			for _, f := range manifest.Files {
+				got = append(got, f.Path)
+			}
+			assert.ElementsMatch(t, want, got)
+			_, ok := remotesync.SelectAllowedFiles(targets, []string{login})
+			assert.False(t, ok)
+			_, ok = remotesync.SelectAllowedFiles(targets, want)
+			assert.True(t, ok)
+			var buf bytes.Buffer
+			require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, targets))
+			assert.NotContains(t, buf.String(), "private login")
+		})
+	}
+}

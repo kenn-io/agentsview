@@ -211,13 +211,79 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 			}
 		}
 	}
-	return filterForbiddenTargets(TargetSet{
+	targets := filterForbiddenTargets(TargetSet{
 		Dirs: dirs, Files: files, ProviderExtraFiles: providerExtraFiles,
 		CodexIndexFiles:         codexIndexFiles,
 		ForbiddenRoots:          forbiddenRoots,
 		InstallationID:          cfg.InstallationID,
 		OriginMetadataSupported: true,
-	}), nil
+	})
+	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI, parser.AgentOpenCode} {
+		for _, root := range targets.Dirs[agent] {
+			paths, err := sessionTransferRoots(agent, root)
+			if err != nil {
+				return TargetSet{}, err
+			}
+			if targets.transferRoots == nil {
+				targets.transferRoots = make(map[parser.AgentType]map[string][]string)
+			}
+			if targets.transferRoots[agent] == nil {
+				targets.transferRoots[agent] = make(map[string][]string)
+			}
+			targets.transferRoots[agent][root] = paths
+		}
+	}
+	return targets, nil
+}
+
+func (t TargetSet) walkRoots(agent parser.AgentType, dirs []string) []string {
+	scoped := t.transferRoots[agent]
+	if scoped == nil {
+		return dirs
+	}
+	var paths []string
+	for _, dir := range dirs {
+		paths = append(paths, scoped[dir]...)
+	}
+	return paths
+}
+
+// These providers keep credentials beside the session data. Preserve the
+// home for import and SQLite snapshots, but only walk parser inputs.
+func sessionTransferRoots(agent parser.AgentType, root string) ([]string, error) {
+	homes := []string{root}
+	if agent == parser.AgentAntigravity {
+		var err error
+		homes, err = parser.ExpandAntigravityRoot(root)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var paths []string
+	for _, home := range homes {
+		entries, err := os.ReadDir(home)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if agent == parser.AgentOpenCode {
+				if !(entry.IsDir() && name == "storage" || !entry.IsDir() && parser.OpenCodeDatabaseEntry(name)) {
+					continue
+				}
+			} else if !parser.AntigravitySessionEntry(agent, name, entry.IsDir()) {
+				continue
+			}
+			path := filepath.Join(home, name)
+			if entry.Type()&os.ModeSymlink == 0 && !symlinkEscapesRoot(root, path) {
+				paths = append(paths, path)
+			}
+		}
+	}
+	return paths, nil
 }
 
 // resolveFileScopedTarget asks the provider for the exact session files it
@@ -982,6 +1048,7 @@ func SelectAllowedTargets(allowed TargetSet, requested TargetSet) (TargetSet, bo
 	selected := TargetSet{
 		Dirs:           make(map[parser.AgentType][]string),
 		ForbiddenRoots: append([]string(nil), allowed.ForbiddenRoots...),
+		transferRoots:  allowed.transferRoots,
 	}
 	forbidden := newForbiddenRootMatcher(selected.ForbiddenRoots)
 	for agent, dirs := range requested.Dirs {
@@ -1514,7 +1581,7 @@ func selectAllowedFile(
 			// client never requests these as deltas.
 			continue
 		}
-		for _, dir := range dirs {
+		for _, dir := range allowed.walkRoots(agent, dirs) {
 			if remotePathDialect(file) != remotePathDialect(dir) {
 				// Archive-name remapping flattens dialects into one
 				// namespace (`C:\x` and `/__drive_C/x` both remap to

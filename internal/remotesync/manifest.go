@@ -93,7 +93,7 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 		if targets.isFileScoped(agent) {
 			continue
 		}
-		for _, root := range dirs {
+		for _, root := range targets.walkRoots(agent, dirs) {
 			if _, ok := snapshotPaths[filepath.Clean(root)]; ok {
 				continue
 			}
