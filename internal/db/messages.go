@@ -3364,13 +3364,14 @@ func restoreLegacyPinByRankTx(
 					COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
 				FROM prompts WHERE text = ?
 			), attached AS (
-				SELECT p.id, p.ordinal, instr(?, p.content) = 1 AS starts_prompt
+				SELECT p.id, p.ordinal, a.content = '' OR ? IN (p.content || char(10) || a.content, p.content || char(10, 10) || a.content) AS starts_prompt
 				FROM prompts p JOIN messages a ON a.session_id = ? AND a.ordinal = p.ordinal + 1
 				JOIN sessions s ON s.id = a.session_id
 				WHERE NOT EXISTS (SELECT 1 FROM matching)
 					AND s.agent IN ('gemini', 'qwen', 'codex')
 					AND a.role = 'tool' AND a.source_subtype = 'tool_result'
-					AND a.content != '' AND substr(?, -length(a.content)) = a.content
+					AND ((a.content != '' AND substr(?, -length(a.content)) = a.content)
+						OR (a.content = '' AND s.agent IN ('gemini', 'qwen') AND instr(?, p.content || char(10)) = 1))
 			), candidates AS (
 				SELECT id, ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank FROM attached
 				WHERE starts_prompt OR (SELECT COUNT(*) FROM attached) = 1
@@ -3380,8 +3381,7 @@ func restoreLegacyPinByRankTx(
 			WHERE size = ? AND rank = ?
 			UNION ALL
 			SELECT ?, id, ordinal, ?, ? FROM candidates WHERE size = ? AND rank = ?`,
-			sessionID, promptPinText(sp.content), sp.content, sessionID, sp.content,
-			sessionID, sp.note, sp.createdAt,
+			sessionID, promptPinText(sp.content), sp.content, sessionID, sp.content, sp.content, sessionID, sp.note, sp.createdAt,
 			sp.promptIdentityCount, sp.promptIdentityRank, sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
 		)
 		if err != nil {
@@ -3429,6 +3429,13 @@ func restoreLegacyPinByRankTx(
 func promptPinText(content string) string {
 	if text, images := parser.SplitUserImageLines(content); images != "" {
 		return text
+	}
+	return legacyCodexPinText(content)
+}
+
+func legacyCodexPinText(content string) string {
+	if command, ok := parser.CodexShellPrompt(content); ok {
+		return command
 	}
 	return parser.StripLegacyCodexImageWrappers(content)
 }

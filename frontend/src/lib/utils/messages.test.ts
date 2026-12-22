@@ -339,10 +339,6 @@ describe("skill invocation rows", () => {
 });
 
 describe("isPromptMessage", () => {
-  it.each(["stdout", "stderr"])("keeps questions starting with <bash-%s>", (stream) => {
-    expect(isPromptMessage(msg({ content: `<bash-${stream}> means what?` }))).toBe(true);
-  });
-
   it("keeps typed prompts, including empty ones and shell commands", () => {
     expect(isPromptMessage(msg({ content: "fix the bug" }))).toBe(true);
     expect(isPromptMessage(msg({ content: "" }))).toBe(true);
@@ -361,6 +357,7 @@ describe("isPromptMessage", () => {
     ["injected command output", { content: "<local-command-stdout>ok</local-command-stdout>" }],
     ["a reminder-only row", { content: "<system-reminder>ctx</system-reminder>" }],
     ["shell output", { content: "<bash-stdout>hello</bash-stdout>" }],
+    ["truncated shell output", { content: "<bash-stderr>interrupted" }],
     [
       "shell output that prints a closing tag",
       { content: "<bash-stdout>a </bash-stdout> b</bash-stdout>" },

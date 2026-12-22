@@ -10487,3 +10487,36 @@ func TestLegacyFilePromptPinUpgrade(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyPromptPinWithSharedPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		agent, old, prompt, output string
+	}{
+		{"gemini", "review @notes\n\nfile contents", "review @notes", ""},
+		{"qwen", "review @notes\nfile contents", "review @notes", ""},
+		{"codex", "<user_shell_command><command>git status</command><result>clean</result></user_shell_command>", "!git status", ""},
+		{"qwen", "review @notes\nfile contents", "review @notes", "file contents"},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = tc.agent })
+			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old})
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NoError(t, err)
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+				{SessionID: "s", Role: "user", Content: "review"},
+				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: tc.output},
+				{SessionID: "s", Ordinal: 2, Role: "user", Content: tc.prompt},
+				{SessionID: "s", Ordinal: 3, Role: "tool", SourceSubtype: "tool_result", Content: tc.output},
+			}))
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 2, pins[0].Ordinal)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}

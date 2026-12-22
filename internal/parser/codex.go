@@ -638,16 +638,12 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	var shellRecord string
 	if msgRole == RoleUser {
 		_, msg.IsSystem = wrappedText(content, "user_action")
-		if body, ok := wrappedText(content, "user_shell_command"); ok {
-			command, rest, closed := strings.Cut(body, "</command>")
-			command, opened := strings.CutPrefix(command, "<command>")
-			if _, result := wrappedText(rest, "result"); opened && closed && result {
-				shellRecord = content
-				content = "!" + strings.TrimSpace(command)
-				msg.Content = content
-				msg.ContentLength = len(msg.Content)
-				msg.DialogueText = new(msg.Content)
-			}
+		if command, ok := CodexShellPrompt(content); ok {
+			shellRecord = content
+			content = command
+			msg.Content = content
+			msg.ContentLength = len(msg.Content)
+			msg.DialogueText = new(msg.Content)
 		}
 		if !msg.IsSystem {
 			if b.observeUserPrompt(msg.Content) {
@@ -2102,6 +2098,18 @@ func isCodexSubagentFunctionOutput(output gjson.Result) bool {
 
 func isCodexImageOpening(text string) bool {
 	return text == "<image>" || strings.HasPrefix(text, "<image ") && strings.HasSuffix(text, ">")
+}
+
+// CodexShellPrompt returns the typed shortcut from a shell command record.
+func CodexShellPrompt(content string) (string, bool) {
+	if body, ok := wrappedText(content, "user_shell_command"); ok {
+		command, rest, closed := strings.Cut(body, "</command>")
+		command, opened := strings.CutPrefix(command, "<command>")
+		if _, result := wrappedText(rest, "result"); opened && closed && result {
+			return "!" + strings.TrimSpace(command), true
+		}
+	}
+	return "", false
 }
 
 // StripLegacyCodexImageWrappers removes adjacent marker lines left by older
