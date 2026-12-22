@@ -92,6 +92,11 @@ func New(d db.Store, engine *sync.Engine) *Watcher {
 
 // Events signals session version changes. For local sessions it also
 // syncs the source file on writes, independently of the archive watcher.
+//
+// As a fallback when file watching or incremental sync misses a
+// DB update, it also monitors the source file's mtime and
+// triggers a direct sync when the DB hasn't been updated within
+// SyncFallbackDelay.
 func (w *Watcher) Events(
 	ctx context.Context, sessionID string,
 ) <-chan struct{} {
@@ -372,7 +377,8 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		*sourcePath = w.engine.FindSourceFile(ctx, sessionID)
 		*lastFileMtime = mtime
 		if fileMtimeChangedAt.IsZero() {
-			*fileMtimeChangedAt = time.Now()
+			now := time.Now()
+			*fileMtimeChangedAt = now
 		}
 	}
 

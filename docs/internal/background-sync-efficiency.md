@@ -46,11 +46,7 @@ Startup signal backfill holds the sync lock for one session at a time.
   and syncs it on the first check and when its modification time changes. This
   check misses replies written to a sibling file, as Cline and Roo Code do,
   and does nothing for database-backed sessions, whose `db#id` paths can't be
-  statted. The 1.5 s database poll covers both: it picks up syncs from the
-  archive watcher and other processes, and compares `Engine.SourceMtime`,
-  which includes those siblings and database sessions. If that value changes
-  and the database hasn't caught up after 5 s (`SyncFallbackDelay`), the
-  stream syncs the session itself.
+  statted. The 1.5 s database poll covers both.
 - An archive read flushes the pending set through `Watcher.FlushPending` before
   it is served, so a reader never waits out the background interval. It also
   runs one live-activity poll, unless one ran in the last 30 seconds, because
