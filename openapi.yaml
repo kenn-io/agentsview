@@ -7180,6 +7180,8 @@ components:
         active_device_count:
           format: int64
           type: integer
+        derivation_enabled:
+          type: boolean
         devices:
           items:
             $ref: "#/components/schemas/RawsyncDeviceStatus"
@@ -22625,12 +22627,12 @@ paths:
           schema:
             description: Start of window
             type: string
-        - description: End of window
+        - description: "End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now."
           explode: false
           in: query
           name: until
           schema:
-            description: End of window
+            description: "End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now."
             type: string
         - description: Filter by agent
           explode: false

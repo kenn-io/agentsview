@@ -985,6 +985,10 @@ has a `null` `last_accepted_at` and false parse flags. Status reads use one
 read-only PostgreSQL transaction and do not expire uploads, alter leases, or
 change any raw-sync state.
 
+The status response also includes `derivation_enabled`, which is `true` or
+`false` to match the `raw_derivation` setting and is missing when the server
+doesn't report it. It says nothing about worker health or whether a file has parsed.
+
 `agentsview source raw server-status` adds `pipeline_depth`, which is the sum of
 `ready`, `leased`, and `retrying` parse jobs, including jobs from historical
 generations that the server has not yet superseded. It also adds
