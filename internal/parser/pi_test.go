@@ -1965,22 +1965,23 @@ func TestPiInheritedMessages(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, sess)
 			assert.Equal(t, tc.parent, sess.ParentSessionID)
+			require.Len(t, rows, 3)
 			if tc.truncated {
-				require.Len(t, rows, 3)
 				assert.NotEmpty(t, rows[0].TokenUsage)
+				assert.NotEmpty(t, rows[1].TokenUsage)
 				for _, row := range rows {
 					assert.NotEqual(t, SourceTypeInherited, row.SourceType)
 				}
 				return
 			}
-			require.Len(t, rows, 2)
-			row := rows[0]
-			assert.Equal(t, SourceTypeInherited, row.SourceType)
-			assert.Empty(t, row.TokenUsage)
-			assert.False(t, row.HasOutputTokens)
-			assert.False(t, row.HasContextTokens)
-			assert.NotEqual(t, SourceTypeInherited, rows[1].SourceType)
-			assert.Equal(t, rows[1].Timestamp, sess.StartedAt)
+			for _, row := range rows[:2] {
+				assert.Equal(t, SourceTypeInherited, row.SourceType)
+				assert.Empty(t, row.TokenUsage)
+				assert.False(t, row.HasOutputTokens)
+				assert.False(t, row.HasContextTokens)
+			}
+			assert.NotEqual(t, SourceTypeInherited, rows[2].SourceType)
+			assert.Equal(t, rows[2].Timestamp, sess.StartedAt)
 			assert.Equal(t, sess.StartedAt, sess.EndedAt)
 		})
 	}

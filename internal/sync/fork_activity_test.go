@@ -107,3 +107,40 @@ func TestPiForkActivity(t *testing.T) {
 	assert.EqualValues(t, 35000, daily.Totals.TotalCost.Microdollars)
 	assert.Equal(t, 1000, daily.Totals.OutputTokens)
 }
+
+func TestPiForkUsagePositions(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	dir := filepath.Join(root, "--code-reader--")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	parent := filepath.Join(dir, "parent.jsonl")
+	path := filepath.Join(dir, "fork.jsonl")
+	body := fmt.Sprintf(`{"type":"session","version":3,"id":"fork","timestamp":"2026-10-15T09:00:00Z","parentSession":%q}
+{"type":"usage","id":"warm","timestamp":"2026-10-14T09:00:00Z","model":"custom","usage":{"input":2,"output":1}}
+`, parent)
+	var want []string
+	for i, turn := range []string{"first", "second", "third"} {
+		switch i {
+		case 1:
+			require.NoError(t, os.WriteFile(parent, []byte(`{"type":"session","version":3,"id":"parent","timestamp":"2026-10-14T08:00:00Z"}`+"\n"), 0o600))
+		case 2:
+			require.NoError(t, os.Remove(parent))
+		}
+		body += fmt.Sprintf(`{"type":"message","id":%q,"timestamp":"2026-10-15T10:0%d:00Z","message":{"role":"user","content":%q}}`+"\n", turn, i, turn)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		engine.SyncPaths([]string{path})
+		rows, err := database.GetMessages(t.Context(), "pi:fork", 0, 10, true)
+		require.NoError(t, err)
+		var got []string
+		for _, row := range rows {
+			if row.Role == "user" {
+				got = append(got, row.Content)
+			}
+		}
+		want = append(want, turn)
+		assert.Equal(t, want, got)
+	}
+}

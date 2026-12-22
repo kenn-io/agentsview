@@ -265,7 +265,7 @@ func parsePiLikeSessionContext(
 			msg, ok := parsePiUsageEntry(
 				line, ordinal, entryID, sourceParentUUID,
 			)
-			if !ok || inherited(msg.Timestamp) {
+			if !ok {
 				continue
 			}
 			messages = append(messages, msg)
