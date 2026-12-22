@@ -659,7 +659,8 @@ describe("ToolBlock input source and copy", () => {
         category: "Edit",
         file_path: "src/routes.ts",
         input_json: JSON.stringify({
-          patchText: "*** Begin Patch\n*** Delete File: src/app.ts\n*** Delete File: src/routes.ts\n*** End Patch",
+          patchText:
+            "*** Begin Patch\n*** Delete File: src/app.ts\n*** Delete File: src/routes.ts\n*** End Patch",
         }),
       },
     });
