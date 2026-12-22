@@ -68,7 +68,7 @@ type sessionStatsFactsMemo struct {
 }
 
 func newSessionStatsFactsMemo() *sessionStatsFactsMemo {
-	return &sessionStatsFactsMemo{rows: kept.Memo[*sessionStatsFacts]{MaxBytes: 128 << 20, Size: func(f *sessionStatsFacts) int64 { return f.size() }}}
+	return &sessionStatsFactsMemo{rows: kept.Memo[*sessionStatsFacts]{MaxBytes: 512 << 20, Size: func(f *sessionStatsFacts) int64 { return f.size() }}}
 }
 
 func (m *sessionStatsFactsMemo) Generation() uint64 {

@@ -1161,7 +1161,7 @@ func accumulateCacheTotals(
 ) error {
 	ph, args := InPlaceholders(sessionIDs)
 	q := `SELECT m.session_id, m.model, m.provider_id, m.token_usage,
-			COALESCE(m.timestamp, ''), m.ordinal, s.agent, m.claude_message_id, m.claude_request_id, m.source_uuid
+			COALESCE(NULLIF(m.timestamp, ''), s.started_at, ''), m.ordinal, s.agent, m.claude_message_id, m.claude_request_id, m.source_uuid
 		FROM messages m JOIN sessions s ON s.id = m.session_id
 		WHERE m.session_id IN ` + ph + `
 		AND m.token_usage != '' AND m.model != '' AND m.model != '<synthetic>'
