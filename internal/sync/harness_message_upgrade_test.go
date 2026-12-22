@@ -92,6 +92,7 @@ func reparseStaleSession(t *testing.T, archivePath string, cfg sync.EngineConfig
 }
 
 func TestForkMessageUpgradeReparsesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		agent parser.AgentType
 		dir   string
@@ -102,7 +103,7 @@ func TestForkMessageUpgradeReparsesInPlace(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			project := filepath.Join(root, tc.dir)
-			require.NoError(t, os.Mkdir(project, 0700))
+			require.NoError(t, os.Mkdir(project, 0o700))
 			files := []string{"fork.jsonl"}
 			if tc.agent == parser.AgentPi {
 				files = append(files, "session-123.jsonl")
@@ -110,7 +111,7 @@ func TestForkMessageUpgradeReparsesInPlace(t *testing.T) {
 			for _, file := range files {
 				data, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", string(tc.agent), tc.dir, file))
 				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(filepath.Join(project, file), data, 0600))
+				require.NoError(t, os.WriteFile(filepath.Join(project, file), data, 0o600))
 			}
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
 			database, err := db.OpenIsolated(t.Context(), archivePath)
@@ -121,7 +122,7 @@ func TestForkMessageUpgradeReparsesInPlace(t *testing.T) {
 			engine.Close()
 			require.NoError(t, database.Close())
 			require.Equal(t, len(files), stats.Synced)
-			messages := reparseStaleSession(t, archivePath, cfg, filepath.Join(project, "fork.jsonl"), string(tc.agent)+":fork", 240)
+			messages := reparseStaleSession(t, archivePath, cfg, filepath.Join(project, "fork.jsonl"), string(tc.agent)+":fork", 241)
 			require.Len(t, messages, 2)
 			assert.Equal(t, parser.SourceTypeInherited, messages[0].SourceType)
 			assert.NotEqual(t, parser.SourceTypeInherited, messages[1].SourceType)

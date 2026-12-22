@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func forkActivity(t *testing.T, database *db.DB, day string, turns, output int) 
 	assert.Equal(t, output, r.Totals.OutputTokens)
 	if day == "2026-10-14" {
 		assert.Equal(t, 1, r.Totals.Sessions)
-		assert.Equal(t, float64(2*turns-1), r.Totals.AgentMinutes)
+		assert.InDelta(t, float64(2*turns-1), r.Totals.AgentMinutes, 1e-9)
 	}
 }
 
@@ -42,16 +43,16 @@ func TestCommandCodeForkActivity(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "review")
-	require.NoError(t, os.Mkdir(dir, 0700))
+	require.NoError(t, os.Mkdir(dir, 0o700))
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCommandCode: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
 	turn := func(day int) string {
-		var body string
+		var body strings.Builder
 		for i, role := range []string{"user", "assistant"} {
-			body += fmt.Sprintf(`{"type":"message","timestamp":"2026-10-%02dT10:%02d:00Z","message":{"role":"%s","content":[{"type":"text","text":"review"}]},"model":"custom","usage":{"inputTokens":1,"outputTokens":100}}`+"\n", day, i, role)
+			fmt.Fprintf(&body, `{"type":"message","timestamp":"2026-10-%02dT10:%02d:00Z","message":{"role":"%s","content":[{"type":"text","text":"review"}]},"model":"custom","usage":{"inputTokens":1,"outputTokens":100}}`+"\n", day, i, role)
 		}
-		return body
+		return body.String()
 	}
 	copied := turn(14)
 	for _, i := range []int{2, 1} {
@@ -63,7 +64,7 @@ func TestCommandCodeForkActivity(t *testing.T) {
 			header = `{"type":"session","version":3,"parentSession":"00000000-0000-0000-0000-000000000001.jsonl","timestamp":"2026-10-15T09:00:00Z"}`
 			body += turn(15)
 		}
-		require.NoError(t, os.WriteFile(path, []byte(header+"\n"+body), 0600))
+		require.NoError(t, os.WriteFile(path, []byte(header+"\n"+body), 0o600))
 		engine.SyncPaths([]string{path})
 		if i != 1 {
 			rows, err := database.GetMessages(t.Context(), "commandcode:"+id, 0, 100, true)
@@ -82,17 +83,18 @@ func TestPiForkActivity(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	var body, previousPath string
+	var body strings.Builder
+	var previousPath string
 	for i, project := range []string{"reader", "writer"} {
 		dir := filepath.Join(root, "--code-"+project+"--")
-		require.NoError(t, os.Mkdir(dir, 0700))
+		require.NoError(t, os.Mkdir(dir, 0o700))
 		id := []string{"original", "001-review"}[i]
 		path := filepath.Join(dir, id+".jsonl")
 		header := fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-10-%dT09:00:00Z","cwd":"/code/%s","parentSession":%q}`, id, 14+i, project, previousPath)
 		for j, role := range []string{"user", "assistant"} {
-			body += fmt.Sprintf(`{"type":"message","id":"%d-%d","timestamp":"2026-10-%dT10:%02d:00Z","message":{"role":"%s","content":"review","model":"custom","usage":{"input":1,"output":1000,"cost":{"total":0.035}}}}`+"\n", i, j, 14+i, j, role)
+			fmt.Fprintf(&body, `{"type":"message","id":"%d-%d","timestamp":"2026-10-%dT10:%02d:00Z","message":{"role":"%s","content":"review","model":"custom","usage":{"input":1,"output":1000,"cost":{"total":0.035}}}}`+"\n", i, j, 14+i, j, role)
 		}
-		require.NoError(t, os.WriteFile(path, []byte(header+"\n"+body), 0600))
+		require.NoError(t, os.WriteFile(path, []byte(header+"\n"+body.String()), 0o600))
 		previousPath = path
 		engine.SyncPaths([]string{path})
 	}
