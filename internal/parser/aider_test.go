@@ -47,7 +47,7 @@ func TestParseAiderRunsPerRun(t *testing.T) {
 	assert.Equal(t, time.Date(2026, 6, 9, 14, 1, 0, 0, time.UTC), r0.Session.StartedAt)
 	assert.Equal(t, r0.Session.StartedAt, r0.Session.EndedAt,
 		"a run has no separate end time")
-	assert.Equal(t, r0.Session.FirstMessage, "add a retry to the webhook")
+	assert.Equal(t, "add a retry to the webhook", r0.Session.FirstMessage)
 	assert.Equal(t, 1, r0.Session.UserMessageCount)
 	rawID, ok := AiderRawIDAt(fixtureAider(), 0)
 	require.True(t, ok)

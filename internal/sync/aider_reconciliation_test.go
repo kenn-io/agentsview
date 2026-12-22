@@ -197,6 +197,7 @@ func TestAiderReparseKeepsPinnedReplyFragmentInTrash(t *testing.T) {
 	require.Len(t, old, 4)
 	_, err = database.PinMessage(ctx, id, old[3].ID, new("keep this note"))
 	require.NoError(t, err)
+	require.NoError(t, database.SetSessionDataVersion(ctx, id, 240))
 
 	require.NoError(t, os.WriteFile(path, []byte(start+"#### Step 1\nWrap the call.\n"), 0o644))
 	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
@@ -210,5 +211,43 @@ func TestAiderReparseKeepsPinnedReplyFragmentInTrash(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	assert.Equal(t, 3, pins[0].Ordinal)
+	assert.Equal(t, new("keep this note"), pins[0].Note)
+}
+
+func TestAiderAppendKeepsPinnedRepeatedPrompt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, parser.AiderHistoryFileName())
+	const start = "# aider chat started at 2026-06-09 14:01:00\n\n#### explain  \nPlan:\n"
+	require.NoError(t, os.WriteFile(path, []byte(start), 0o644))
+	rawID, ok := parser.AiderRawIDAt(path, 0)
+	require.True(t, ok)
+	id := "aider:" + rawID
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}},
+		Machine:   "test-machine",
+	})
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	old, err := database.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, old, 2)
+	_, err = database.PinMessage(ctx, id, old[0].ID, new("keep this note"))
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(path, []byte(start+"\n#### explain  \nMore detail.\n"), 0o644))
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	active, err := database.GetMessages(ctx, id, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, active, 4)
+	trashed, err := database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, trashed)
+	pins, err := database.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 0, pins[0].Ordinal)
 	assert.Equal(t, new("keep this note"), pins[0].Note)
 }
