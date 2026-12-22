@@ -52,7 +52,7 @@ const PIN_BETA = {
 };
 
 describe("PinsStore mutations", () => {
-  it("ignores a delayed pin response after the same session replaces its reply", async () => {
+  it("keeps a saved pin after a same-session reload when the final refetch fails", async () => {
     const store = createPinsStore();
     await store.loadForSession("s1");
     const write = Promise.withResolvers<{ id: number }>();
@@ -61,8 +61,8 @@ describe("PinsStore mutations", () => {
     await store.loadForSession("s1");
     pinsService.getApiV1SessionsByIdPins.mockRejectedValueOnce(new Error("offline"));
     write.resolve({ id: 1 });
-    await pending;
-    expect(store.isPinned(10)).toBe(false);
+    await expect(pending).resolves.toBe(true);
+    expect(store.isPinned(10)).toBe(true);
   });
 
   it.each(["pin", "unpin", "reference"])(

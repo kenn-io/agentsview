@@ -168,14 +168,12 @@ class PinsStore {
     } else {
       this.#inflight.add(messageId);
       this.#mutationVersion++;
-      const loadVer = this.#loadVersion;
       try {
         const result = await PinsService.postApiV1SessionsByIdMessagesByMessageIdPin(
           { id: sessionId, messageId },
           {},
         );
-        // A newer read may already have replaced this reply in the same session.
-        if (this.#loadVersion === loadVer) {
+        if (this.#currentSessionId === sessionId) {
           const next = new Set(this.sessionPinIds);
           next.add(messageId);
           this.sessionPinIds = next;
