@@ -1143,10 +1143,12 @@ filters and exempts child sessions from the one-shot exclusion.
 You cannot combine `--regex`, `--fts`, `--semantic`, and `--hybrid`. `--fts`
 is the fastest mode on large archives, though it searches message bodies only.
 Substring (the default) and regex modes also scan `tool_calls.input_json`,
-`tool_calls.result_content`, and `tool_result_events` rows. When an agent saves
-tool output as a separate message, substring and regex searches find it under
-`--in tool_result`. Both `--failed` and `--tool` skip it because it has no
-status or tool name.
+`tool_calls.result_content`, and `tool_result_events` rows.
+
+Some agents record tool output as a separate message with no tool name or
+status. Substring and regex searches return that output as `tool_result`, so
+`--in tool_result` finds it and `--in messages` does not. `--failed` and
+`--tool` skip it, and the other modes never search it.
 
 `--failed` (`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
 ClickHouse in substring and regex modes only; passing them with other modes or

@@ -1103,10 +1103,10 @@ The MCP `search_content` tool also supports a `terms` mode for literal
 multi-term recall without an embedding query. It splits `pattern` on whitespace
 and requires every term to appear within one exchange, meaning a user message
 plus the assistant run that follows it on the same main or sidechain branch.
-Terms can appear in different messages. Search ignores system messages and
-tool output, even when the agent saves output as a user or assistant message.
-Search treats `%`, `_`, and backslashes as ordinary characters
-rather than wildcards.
+Terms can appear in different messages. System messages and tool output never
+match, even when an agent records the output as a user or assistant message.
+`%`, `_`, and backslashes are treated as ordinary characters rather than
+wildcards.
 
 Terms results appear with top-level exchanges first, then newest session
 activity, with stable session and ordinal tie breaks. `scope=top`, `all`, or
