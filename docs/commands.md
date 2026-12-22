@@ -2705,7 +2705,7 @@ an exact count. `excluded_combined` gives a retry with the remaining include
 flags for matches beyond the individual class hints, and failed diagnostic
 searches add no hint.
 
-Use `session search --literal` to match exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped, such as `model_reasoning_effort = "xhigh"`. JSON tool inputs match decoded string values; plain inputs and tool results also match stored text. Complete strings before a truncated JSON tail can match. Decoding stops after three nested strings or when a body exceeds 4 MiB; stored text still matches beyond those limits.
+Use `session search --literal` to match exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped, such as `model_reasoning_effort = "xhigh"`. JSON tool inputs match decoded string values; plain inputs and tool results also match stored text. Complete strings before a truncated JSON tail can match. Decoding stops after three nested strings; bodies over 4 MiB match only as stored text.
 
 `session search` supports substring by default along with `--regex`, `--fts`,
 `--semantic`, and `--hybrid` modes. On SQLite, PostgreSQL, and ClickHouse, a
