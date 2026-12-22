@@ -2,8 +2,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { DbMessage as Message } from "../api/generated/index.js";
 import type { BlockType } from "../stores/ui.svelte.js";
-import { isPromptMessage, systemBoundarySubtype } from "../utils/messages.js";
-import { collectSearchBlocks } from "./block-text.js";
 import { keepsAnswerBeforeTrailingTools, projectSessionScope } from "./session-scope.js";
 
 const ALL: ReadonlySet<BlockType> = new Set([
@@ -56,27 +54,6 @@ function filtered(visible: BlockType[]) {
 }
 
 describe("session search scope", () => {
-  it.each(["normal", "focused"] as const)(
-    "shows and finds shell command output without making it a prompt in %s mode",
-    (transcriptMode) => {
-      const command = message(0, "<bash-input>git status</bash-input>", { role: "user" });
-      const output = message(1, "<bash-stdout>tree is clean</bash-stdout>", {
-        role: "user",
-        is_system: true,
-        source_subtype: "tool_result",
-      });
-
-      const view = scope([command, output], { transcriptMode });
-
-      expect(view.items.flatMap((item) => item.ordinals)).toEqual([0, 1]);
-      expect(collectSearchBlocks(output).map((block) => block.text)).toEqual([
-        expect.stringContaining("tree is clean"),
-      ]);
-      expect(systemBoundarySubtype(output)).toBeUndefined();
-      expect(isPromptMessage(output)).toBe(false);
-    },
-  );
-
   it("shows and searches attached output by the tool filter, not the assistant filter", () => {
     const prompt = message(0, "review @notes.txt", { role: "user" });
     const output = message(1, "rotate the signing key\n\n```\nkey\n```", { role: "tool" });

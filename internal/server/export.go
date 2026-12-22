@@ -661,7 +661,7 @@ func generateExportHTML(
 			extraClass = " thinking-only"
 		}
 		role := m.Role
-		if m.Role == "tool" || isExportShellOutput(m) {
+		if m.Role == "tool" {
 			roleClass, role = "tool", "Tool output"
 		}
 		var contentHTML string
@@ -882,7 +882,7 @@ func focusedExportOrdinals(
 			continue
 		}
 
-		if (m.IsSystem && !isExportShellOutput(m)) || m.Role == "tool" ||
+		if m.IsSystem || m.Role == "tool" ||
 			db.IsGoalContextPrefixed(m.Content, m.Role) ||
 			isThinkingOnly(m.Content) {
 			continue
@@ -910,12 +910,6 @@ func focusedExportOrdinals(
 
 	flushPending()
 	return visible
-}
-
-// isExportShellOutput reports whether a system row is a shell command's
-// output, which the transcript keeps visible.
-func isExportShellOutput(m db.Message) bool {
-	return m.Role == "user" && m.SourceSubtype == "tool_result"
 }
 
 func isExportToolOnly(m db.Message) bool {

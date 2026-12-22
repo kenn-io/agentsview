@@ -675,14 +675,10 @@ func TestGenerateExportHTML_HookRows(t *testing.T) {
 
 func TestGenerateExportHTML_LabelsToolOutput(t *testing.T) {
 	t.Parallel()
-	for _, msg := range []db.Message{
-		{Role: "tool", Content: "file body"},
-		{Role: "user", IsSystem: true, SourceSubtype: "tool_result", Content: "clean"},
-	} {
-		out := generateExportHTML(&db.Session{Agent: "claude"}, []db.Message{msg})
-		assert.Contains(t, out, `<div class="message tool`)
-		assert.Contains(t, out, `<span class="message-role">Tool output</span>`)
-	}
+	msg := db.Message{Role: "tool", Content: "file body"}
+	out := generateExportHTML(&db.Session{Agent: "claude"}, []db.Message{msg})
+	assert.Contains(t, out, `<div class="message tool`)
+	assert.Contains(t, out, `<span class="message-role">Tool output</span>`)
 }
 
 func TestFocusedExportOrdinals(t *testing.T) {
@@ -703,15 +699,6 @@ func TestFocusedExportOrdinals(t *testing.T) {
 				exportUserMsg(4),
 			},
 			want: []int{0, 3, 4},
-		},
-		{
-			name: "keeps shell command output",
-			msgs: []db.Message{
-				exportUserMsg(0),
-				{Ordinal: 1, Role: "user", IsSystem: true, SourceSubtype: "tool_result"},
-				exportAssistantMsg(2, "answer"),
-			},
-			want: []int{0, 1, 2},
 		},
 		{
 			name: "attached output never replaces or becomes the answer",

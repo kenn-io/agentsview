@@ -58,7 +58,6 @@ const VISIBLE_SYSTEM_SUBTYPES = new Set([
   "task_notification",
   "stop_hook",
   "peer_message",
-  "tool_result",
   ...HOOK_SUBTYPES,
 ]);
 
@@ -72,14 +71,6 @@ export function isSkillInvocationMessage(m: Message): boolean {
 }
 
 /**
- * Reports whether the message is a shell command's output. It renders as an
- * ordinary message row but is not a prompt.
- */
-export function isShellOutputMessage(m: Message): boolean {
-  return m.is_system === true && m.source_subtype === "tool_result";
-}
-
-/**
  * Reports whether the transcript renders this message as a system boundary
  * card instead of ordinary message content. The Claude parser keeps these
  * rows on role "user" so analytics do not count them as assistant replies,
@@ -87,7 +78,7 @@ export function isShellOutputMessage(m: Message): boolean {
  */
 export function systemBoundarySubtype(m: Message): string | undefined {
   if (m.is_compact_boundary || !m.is_system || isSkillInvocationMessage(m)) return undefined;
-  const subtype = isShellOutputMessage(m) ? undefined : delegationSubtype(m);
+  const subtype = delegationSubtype(m);
   return subtype && subtype !== "compact_boundary" ? subtype : undefined;
 }
 
