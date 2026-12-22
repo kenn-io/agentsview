@@ -1918,6 +1918,23 @@ func TestParseRooCodeSessionNewTaskBoundsCheck(t *testing.T) {
 		"second newTask with no remaining childIds should have empty link")
 }
 
+func TestRooCodeLegacyCumulativeInput(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteJSON(t, filepath.Join(dir, "history_item.json"), rooCodeHistoryItem{
+		ID: "legacy", Timestamp: 1759276800000, TokensIn: 6000, CacheReads: 1200,
+	})
+	mustWriteJSON(t, filepath.Join(dir, "ui_messages.json"), []rooCodeMessage{
+		{Timestamp: 1759276800000, Type: "say", Say: "text", Text: "Review this file."},
+		{Timestamp: 1759276801000, Type: "say", Say: "api_req_started", Text: `{"tokensIn":1000,"cacheReads":1200}`},
+		{Timestamp: 1759276802000, Type: "say", Say: "api_req_started", Text: `{"tokensIn":5000}`},
+	})
+	sess, _, err := parseRooCodeSession(t.Context(), dir, "", "")
+	require.NoError(t, err)
+	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, 6000, sess.UsageEvents[0].InputTokens)
+	assert.Equal(t, 5000, sess.PeakContextTokens)
+}
+
 func TestParseRooCodeSessionPeakContextFromApiReqStarted(t *testing.T) {
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-peakctx")

@@ -3592,6 +3592,9 @@ schemas keep their existing ordering behavior.
   cache for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged
   when it is below the cache total. Older uncached records at or above the
   cache total can't be told apart and are undercounted.
+  When any request in a task has `tokensIn` below its cache total, Agentsview
+  also keeps the task's total `tokensIn` unchanged. A task resumed across that
+  change then counts cache twice in its total.
 - **Agentsview:** `internal/parser/roocode.go` and
   `internal/parser/roocode_provider.go`; observed older Roo/Cline message
   variants remain covered by the parser's colocated fixtures.

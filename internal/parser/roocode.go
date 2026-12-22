@@ -49,6 +49,15 @@ type rooCodeHistoryItem struct {
 	CompletionResultSummary string          `json:"completionResultSummary,omitempty"`
 }
 
+// uncachedTokensIn splits cache out of the task total, unless a request
+// showed that the task stored uncached input.
+func (h rooCodeHistoryItem) uncachedTokensIn(oldInput bool) int {
+	if oldInput {
+		return h.TokensIn
+	}
+	return uncachedInput(h.TokensIn, h.CacheReads, h.CacheWrites)
+}
+
 // rooCodeMessage mirrors the ClineMessage in ui_messages.json.
 type rooCodeMessage struct {
 	Timestamp int64    `json:"ts"`
@@ -96,7 +105,7 @@ func parseRooCodeSession(
 	model := historyItem.APIConfigName
 
 	// Read and parse ui_messages.json (may not exist for empty sessions).
-	parsedMessages, peakCtx, maxTS, err := parseRooCodeMessages(
+	parsedMessages, peakCtx, maxTS, oldInput, err := parseRooCodeMessages(
 		ctx, messagesPath, model,
 	)
 	if err != nil && !os.IsNotExist(err) {
@@ -246,7 +255,7 @@ func parseRooCodeSession(
 	// across all API requests. We map tokensOut to TotalOutputTokens
 	// (cumulative output) and use the peak from api_req_started
 	// entries (extracted above) for PeakContextTokens. Split cached tokens out of the
-	// cumulative input count for pricing.
+	// cumulative input count for pricing, except on old tasks.
 	if peakCtx > 0 {
 		sess.PeakContextTokens = peakCtx
 		sess.HasPeakContextTokens = true
@@ -286,7 +295,7 @@ func parseRooCodeSession(
 			DedupKey: "session:" + sessionID,
 		}
 		if historyItem.TokensIn > 0 {
-			event.InputTokens = uncachedInput(historyItem.TokensIn, historyItem.CacheReads, historyItem.CacheWrites)
+			event.InputTokens = historyItem.uncachedTokensIn(oldInput)
 		}
 		if historyItem.TokensOut > 0 {
 			event.OutputTokens = historyItem.TokensOut
@@ -339,10 +348,10 @@ func parseRooCodeSession(
 //     skipped.
 func parseRooCodeMessages(
 	ctx context.Context, path string, model string,
-) ([]ParsedMessage, int, time.Time, error) {
+) ([]ParsedMessage, int, time.Time, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, 0, time.Time{}, err
+		return nil, 0, time.Time{}, false, err
 	}
 
 	var rawMessages []jsontext.Value
@@ -350,7 +359,7 @@ func parseRooCodeMessages(
 		// Try parsing as a single message.
 		var single rooCodeMessage
 		if err2 := json.Unmarshal(data, &single); err2 != nil {
-			return nil, 0, time.Time{}, fmt.Errorf(
+			return nil, 0, time.Time{}, false, fmt.Errorf(
 				"parsing ui_messages.json: %w", err,
 			)
 		}
@@ -361,6 +370,7 @@ func parseRooCodeMessages(
 	ordinal := 0
 	isFirst := true
 	peakCtx := 0
+	oldInput := false
 	// maxTS tracks the latest raw transcript timestamp across all
 	// parsed messages, including paired command/MCP responses that are
 	// consumed during pairing and never emitted as standalone messages.
@@ -400,14 +410,9 @@ func parseRooCodeMessages(
 		// context from api_req_started before skipping.
 		if rooCodeIsMetadataSay(msg.Say) {
 			if msg.Say == "api_req_started" && msg.Text != "" {
-				var reqData map[string]any
-				if json.Unmarshal([]byte(msg.Text), &reqData) == nil {
-					reads, writes := floatInt(reqData["cacheReads"]), floatInt(reqData["cacheWrites"])
-					ctx := uncachedInput(floatInt(reqData["tokensIn"]), reads, writes) + reads + writes
-					if ctx > peakCtx {
-						peakCtx = ctx
-					}
-				}
+				ctx, old := rooCodeRequestContext(msg.Text)
+				peakCtx = max(peakCtx, ctx)
+				oldInput = oldInput || old
 			}
 			continue
 		}
@@ -773,7 +778,7 @@ func parseRooCodeMessages(
 	// last activity was a command).
 	finalizeRooCommandStream(parsedMessages, pendingCmdMsgIdx, pendingCmdErrored)
 
-	return parsedMessages, peakCtx, maxTS, nil
+	return parsedMessages, peakCtx, maxTS, oldInput, nil
 }
 
 // finalizeRooCommandStream closes a streamed command_output sequence by
@@ -1051,6 +1056,18 @@ func floatInt(v any) int {
 		return int(f)
 	}
 	return 0
+}
+
+// rooCodeRequestContext returns an api_req_started payload's prompt size and
+// whether its cache alone exceeds tokensIn, which only the old count does.
+func rooCodeRequestContext(text string) (int, bool) {
+	var reqData map[string]any
+	if json.Unmarshal([]byte(text), &reqData) != nil {
+		return 0, false
+	}
+	total := floatInt(reqData["tokensIn"])
+	reads, writes := floatInt(reqData["cacheReads"]), floatInt(reqData["cacheWrites"])
+	return uncachedInput(total, reads, writes) + reads + writes, total < reads+writes
 }
 
 // rooCodeIsMetadataSay reports whether the say type is internal metadata
