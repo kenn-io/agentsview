@@ -438,6 +438,10 @@ func windowBounds(
 			return time.Time{}, time.Time{}, 0,
 				fmt.Errorf("parsing until %q: %w", f.Until, err)
 		}
+		// The query excludes its upper bound, so include the full UTC day.
+		if f.Until == to.Format(time.DateOnly) {
+			to = to.AddDate(0, 0, 1)
+		}
 	}
 
 	from = to.Add(-28 * 24 * time.Hour)

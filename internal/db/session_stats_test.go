@@ -644,6 +644,14 @@ func TestWindowBounds(t *testing.T) {
 	// Fixed reference time so the tests are deterministic.
 	now := time.Date(2026, 4, 18, 12, 0, 0, 0, time.UTC)
 
+	t.Run("same UTC day", func(t *testing.T) {
+		from, to, days, err := windowBounds(StatsFilter{Since: "2026-12-31", Until: "2026-12-31"}, now)
+		require.NoError(t, err)
+		assert.Equal(t, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), from)
+		assert.Equal(t, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), to)
+		assert.Equal(t, 1, days)
+	})
+
 	t.Run("default 28d", func(t *testing.T) {
 		from, to, days, err := windowBounds(StatsFilter{}, now)
 		require.NoError(t, err, "windowBounds")
