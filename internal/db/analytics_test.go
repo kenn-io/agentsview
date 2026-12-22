@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type seedStats struct {
@@ -5752,6 +5754,30 @@ func TestGetAnalyticsSignalSessionsExcerptMatchesStoredMessage(t *testing.T) {
 			assert.Equal(t, tc.want, resp.Sessions[0].Excerpt)
 		})
 	}
+}
+
+func TestGetAnalyticsSignalSessionsMultiFilePatch(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "p", "project", func(s *Session) { s.Agent = "codex" })
+	other := "a/" + strings.Repeat("long/", 40) + "other.go"
+	edit := func(path string) ToolCall {
+		return ToolCall{SessionID: "p", ToolName: "apply_patch", Category: "Edit", FilePath: path, InputJSON: `{"path":"` + path + `"}`}
+	}
+	var msgs []Message
+	for i, calls := range [][]ToolCall{{edit("z.go")}, {edit("z.go")}, {edit(other), edit("z.go")}} {
+		content := "[Edit: z.go]"
+		if len(calls) == 2 {
+			content = "[Edit: " + other + "]\n" + content
+		}
+		msgs = append(msgs, Message{SessionID: "p", Ordinal: i, Role: "assistant", HasToolUse: true, SourceSubtype: parser.SourceSubtypeCodexPatchEvent, Content: content, ToolCalls: calls})
+	}
+	insertMessages(t, d, msgs...)
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "p", SessionSignalUpdate{EditChurnCount: 1}))
+	resp, err := d.GetAnalyticsSignalSessions(t.Context(), AnalyticsFilter{}, "edit_churn", 1)
+	require.NoError(t, err)
+	require.Len(t, resp.Sessions, 1)
+	assert.Equal(t, new(2), resp.Sessions[0].MessageOrdinal)
+	assert.Equal(t, "[Edit: z.go]", resp.Sessions[0].Excerpt)
 }
 
 func TestGetAnalyticsSignalSessionsBlockedFailure(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -5885,20 +5886,21 @@ func LoadSignalMessages(
 		if err != nil {
 			return nil, err
 		}
-		calls := ExtractToolCallRows(msgs)
-		if len(calls) == 0 {
+		call, ok := toolSignalCall(signal, ExtractToolCallRows(msgs))
+		if !ok {
 			legacy = append(legacy, row)
 			continue
 		}
-		call, ok := toolSignalCall(signal, calls)
-		if !ok {
-			continue
+		stored := ToolCall{Category: call.Category, ToolName: call.ToolName, InputJSON: call.InputJSON}
+		if call.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
+			// The message has one header per file the patch changed.
+			stored.Rendering = "[Edit: " + call.FilePath + "]"
 		}
 		for _, m := range msgs {
 			if m.Ordinal != call.MessageOrdinal {
 				continue
 			}
-			full, _ := toolUseRenderingToReplace(m.Content, ToolCall{Category: call.Category, ToolName: call.ToolName, InputJSON: call.InputJSON})
+			full, _ := toolUseRenderingToReplace(m.Content, stored)
 			out[row.ID] = []SignalMessage{{
 				SessionID: row.ID, Ordinal: m.Ordinal, Content: cmp.Or(full, m.Content),
 				IsSystem: m.IsSystem, SourceSubtype: m.SourceSubtype, HasToolUse: m.HasToolUse,
@@ -5911,9 +5913,7 @@ func LoadSignalMessages(
 		if err != nil {
 			return nil, err
 		}
-		for id, msgs := range messages {
-			out[id] = msgs
-		}
+		maps.Copy(out, messages)
 	}
 	return out, nil
 }
