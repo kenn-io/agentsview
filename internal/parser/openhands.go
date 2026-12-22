@@ -15,9 +15,11 @@ import (
 )
 
 const (
-	openHandsMessageEvent     = "MessageEvent"
-	openHandsActionEvent      = "ActionEvent"
-	openHandsObservationEvent = "ObservationEvent"
+	openHandsMessageEvent          = "MessageEvent"
+	openHandsActionEvent           = "ActionEvent"
+	openHandsObservationEvent      = "ObservationEvent"
+	openHandsAgentErrorEvent       = "AgentErrorEvent"
+	openHandsUserRejectObservation = "UserRejectObservation"
 )
 
 // OpenHandsSnapshot computes synthetic file metadata for an
@@ -219,7 +221,7 @@ func (p *openHandsProvider) parseSession(
 			msg, ok, discovered = parseOpenHandsActionEvent(
 				ctx, ev, ordinal, model, ts,
 			)
-		case openHandsObservationEvent:
+		case openHandsObservationEvent, openHandsAgentErrorEvent, openHandsUserRejectObservation:
 			msg, ok, discovered = parseOpenHandsObservationEvent(
 				ev, ordinal, ts,
 			)
@@ -372,9 +374,15 @@ func parseOpenHandsObservationEvent(
 	ts time.Time,
 ) (ParsedMessage, bool, string) {
 	observation := ev.Get("observation")
-	raw, display := openHandsObservationContent(
-		observation,
-	)
+	var raw, display, status string
+	switch ev.Get("kind").Str {
+	case openHandsAgentErrorEvent:
+		display, status = ev.Get("error").Str, "failed"
+	case openHandsUserRejectObservation:
+		display, status = ev.Get("rejection_reason").Str, "rejected"
+	default:
+		raw, display = openHandsObservationContent(observation)
+	}
 	display = strings.TrimSpace(display)
 	workingDir := observation.Get(
 		"metadata.working_dir",
@@ -412,6 +420,7 @@ func parseOpenHandsObservationEvent(
 		Timestamp: ts,
 		ToolResults: []ParsedToolResult{{
 			ToolUseID:     toolUseID,
+			Status:        status,
 			ContentLength: contentLength,
 			ContentRaw:    raw,
 		}},

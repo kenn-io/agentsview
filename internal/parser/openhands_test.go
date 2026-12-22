@@ -211,3 +211,32 @@ func TestParseOpenHandsObservationWithoutToolCallIsMarkedToolOutput(t *testing.T
 	assert.Equal(t, SourceSubtypeToolResult, msg.SourceSubtype,
 		"an observation with no tool call to pair with is still tool output")
 }
+
+func TestParseOpenHandsToolFailures(t *testing.T) {
+	for _, tc := range []struct {
+		kind, field, status string
+	}{
+		{"AgentErrorEvent", "error", "failed"},
+		{"UserRejectObservation", "rejection_reason", "rejected"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			dir := t.TempDir()
+			writeSourceFile(t, filepath.Join(dir, "base_state.json"), `{"id":"session"}`)
+			const reason = "Check the \"path\" argument"
+			event, err := json.Marshal(map[string]string{
+				"kind": tc.kind, "tool_call_id": "call-1", tc.field: reason,
+			})
+			require.NoError(t, err)
+			writeSourceFile(t, filepath.Join(dir, "events", "event-00001.json"), string(event))
+			_, msgs, err := new(openHandsProvider).parseSession(t.Context(), dir, "local")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolResults, 1)
+			result := msgs[0].ToolResults[0]
+			assert.Equal(t, "call-1", result.ToolUseID)
+			assert.Equal(t, tc.status, result.Status)
+			assert.Equal(t, reason, result.DecodedContent())
+			assert.Equal(t, len(reason), result.ContentLength)
+		})
+	}
+}
