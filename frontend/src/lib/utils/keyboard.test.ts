@@ -301,6 +301,21 @@ describe("registerShortcuts", () => {
   });
 
   describe("arrow target", () => {
+    it.each(["ArrowDown", "ArrowUp"])("leaves %s to a focused Usage region", (key) => {
+      const previousRoute = router.route;
+      router.route = "usage";
+      const region = document.createElement("div");
+      region.tabIndex = 0;
+      document.body.appendChild(region);
+      region.focus();
+      try {
+        expect(fireCancelableKey(key).defaultPrevented).toBe(false);
+        expect(navigateMessage).not.toHaveBeenCalled();
+      } finally {
+        router.route = previousRoute;
+      }
+    });
+
     function mountSessionList(
       navigate = (delta: number) =>
         sessions.navigateSession(
