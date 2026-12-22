@@ -1698,12 +1698,12 @@ func (e *Engine) processProviderFile(
 		stagedGCRelease()
 		stagedGCRelease = nil
 	}
-	// Aider changed prompt boundaries in data version 244.
+	// Aider changed prompt boundaries in data version 246.
 	aiderUpgrade := false
 	if file.Agent == parser.AgentAider {
 		for _, r := range parsedResults {
 			id := applyIDPrefixToID(e.idPrefix, r.Session.ID)
-			if version := e.db.GetSessionDataVersion(ctx, id); version > 0 && version < 244 {
+			if version := e.db.GetSessionDataVersion(ctx, id); version > 0 && version < 246 {
 				aiderUpgrade = true
 				break
 			}
