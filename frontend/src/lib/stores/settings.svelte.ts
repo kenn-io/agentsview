@@ -127,6 +127,8 @@ class SettingsStore {
   syncIncludeCwdPrefixes: string[] = $state([]);
   resultContentBlockedCategories: string[] = $state([]);
   toolResultImages: ToolResultImagesPolicy = $state("keep");
+  /** Null when the server predates this setting. */
+  disableUpdateCheck: boolean | null = $state(null);
   /** Go duration text, such as "5s" or "10m0s". */
   syncInterval: string = $state("");
   backgroundSyncInterval: string = $state("");
@@ -249,6 +251,7 @@ class SettingsStore {
     this.syncIdleAfter = data.sync_idle_after ?? "";
     this.archiveContent = data.archive_content ?? null;
     this.recallExtract = data.recall_extract ?? null;
+    this.disableUpdateCheck = data.disable_update_check ?? null;
     this.syncIncludeCwdPrefixes = data.sync_include_cwd_prefixes ?? [];
     this.resultContentBlockedCategories = data.result_content_blocked_categories ?? [];
     this.toolResultImages =

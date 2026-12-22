@@ -1,9 +1,0 @@
-{
-  "version": 240,
-  "digest": "d7dd017ffc21ca518e244523a09bc673738061c9ab912fd6b6958c62311747e2",
-  "providers": {
-    "aider": {
-      "prompts/.aider.chat.history.md": "8327353c0b87e435adf3c4dcf47ea4775b6205f6c6ee1b30c9b2bc48ccd1d259"
-    }
-  }
-}

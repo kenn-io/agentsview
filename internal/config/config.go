@@ -4684,6 +4684,9 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				c.ToolResultImages = policy
 			}
 		}
+		if v, ok := patch["disable_update_check"].(bool); ok {
+			c.DisableUpdateCheck = v
+		}
 		if v, ok := patch["disabled_agents"]; ok {
 			if agents, ok := v.([]parser.AgentType); ok {
 				c.DisabledAgents = append([]parser.AgentType(nil), agents...)
