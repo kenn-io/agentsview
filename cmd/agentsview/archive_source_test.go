@@ -581,3 +581,50 @@ func TestArchiveSourceSessionRefreshReportsRequiredCommand(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 }
+
+func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "access denied", http.StatusForbidden)
+	}))
+	t.Cleanup(remote.Close)
+	t.Setenv("AWS_S3_ENDPOINT", remote.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+	t.Setenv("AWS_REGION", "us-east-1")
+	for _, mode := range []string{"direct", "worker"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			cfg := testConfigWithClaudeFixture(t)
+			cfg.AgentDirs[parser.AgentClaude] = append(cfg.AgentDirs[parser.AgentClaude], "s3://bucket/sessions")
+			cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
+			database, lock := openTestWriteDB(t, cfg)
+			var err error
+			if mode == "direct" {
+				_, _, err = runLocalSyncResult(ctx, cfg, database, false)
+			} else {
+				engine := sync.NewEngine(ctx, database, localSyncEngineConfig(cfg))
+				t.Cleanup(engine.Close)
+				attached, setupErr := archivesource.NewManager(ctx, cfg, database, engine, nil)
+				require.NoError(t, setupErr)
+				t.Cleanup(attached.Close)
+				defer stubLaunchSyncWorker(t, func(ctx context.Context, c config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+					var wire bytes.Buffer
+					_ = runSyncWorkerContext(ctx, c, request, &wire)
+					result, readErr := readWorkerResult(&wire, nil)
+					require.NoError(t, readErr)
+					require.Equal(t, "failed", result.Status)
+					return result, reportedWorkerError(request.Mode, result)
+				})()
+				runner := withAttachedSources(attached, func(ctx context.Context, _ func(sync.Progress)) (sync.SyncStats, error) {
+					stats, _, err := runForegroundWorkerSyncPass(ctx, ctx, cfg, engine, database, lock, nil)
+					return stats, err
+				})
+				_, err = runner(ctx, nil)
+			}
+			require.ErrorContains(t, err, "s3://bucket/sessions")
+			messages, err := database.GetAllMessages(ctx, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~saved")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+		})
+	}
+}

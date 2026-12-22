@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -1038,16 +1039,14 @@ func coordinateLocalSync(
 		return didResync, stats, err
 	}
 	if stats.Aborted && !fallbackOnAbort {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return didResync, stats, ctxErr
-		}
-		return didResync, stats, unifiedRebuildAbortError(stats.Warnings)
+		return didResync, stats, cmp.Or(ctx.Err(), errUnifiedRebuildAborted)
 	}
 	if !stats.ProcessingCompleteOrRetrying() {
-		return didResync, stats, fmt.Errorf("local sync processing incomplete: %s", stats.IncompleteCause())
+		err = fmt.Errorf("local sync processing incomplete: %s", stats.IncompleteCause())
 	}
-	archiveStats, err := attached.Drain(ctx, progress)
-	stats.Merge(archiveStats)
+	if !stats.Aborted {
+		stats, err = drainAttachedSources(ctx, attached, progress, stats, err)
+	}
 	return didResync, stats, err
 }
 
