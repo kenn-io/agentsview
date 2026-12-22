@@ -2449,15 +2449,15 @@ it backfills the index on the next writable open.
 
 Without the index, CJK searches still find words inside unspaced sentences.
 AgentsView looks for each word you type anywhere in the same message, without
-Chinese word segmentation. For example, `검색 기능` finds messages
-containing both `검색` and `기능`. Quoted phrases containing spaces and explicit
-FTS5 expressions use the standard FTS5 index, which can miss words inside
-unspaced text.
+Chinese word segmentation. For example, `검색 기능` finds messages containing both
+`검색` and `기능`. Quoted phrases containing spaces and explicit FTS5 expressions
+use the standard FTS5 index, which can miss words inside unspaced text.
 
 AgentsView fingerprints the native library and all cppjieba dictionaries and
-rebuilds the index atomically whenever that fingerprint changes; writers running with a different fingerprint leave a freshness marker
-instead of mixing incompatible token streams. Pinyin expansion stays off in the
-derived index because ASCII-only queries continue to use the Porter index.
+rebuilds the index atomically whenever that fingerprint changes; writers running
+with a different fingerprint leave a freshness marker instead of mixing
+incompatible token streams. Pinyin expansion stays off in the derived index
+because ASCII-only queries continue to use the Porter index.
 
 CJK full-text search applies only to SQLite message search, including the HTTP,
 CLI, and MCP search paths. PostgreSQL/CockroachDB and ClickHouse do not load
