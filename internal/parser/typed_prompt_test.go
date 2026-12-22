@@ -98,7 +98,7 @@ func TestTypedPrompt(t *testing.T) {
 		path := t.TempDir() + "/session.jsonl"
 		require.NoError(t, os.WriteFile(path, []byte(`{"type":"system","subtype":"at_command","systemPayload":{"status":"error","userText":"review @missing"}}
 {"type":"user","message":{"role":"user","parts":[{"text":"ordinary"},{"text":"prompt"}]}}
-`), 0600))
+`), 0o600))
 		s, m, err := parseQwenSession(t.Context(), path, "project", "local")
 		require.NoError(t, err)
 		require.Len(t, m, 1)
@@ -119,7 +119,7 @@ func TestTypedPrompt(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"quote"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<user_action> means what?"}]}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<user_shell_command><command>ls</command> means what?"}]}}
-`), 0600))
+`), 0o600))
 		s, m, err := parseCodexTestSession(t, path, "local", true)
 		require.NoError(t, err)
 		assert.Equal(t, 2, s.UserMessageCount)

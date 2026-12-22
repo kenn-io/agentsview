@@ -2839,7 +2839,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT id FROM sessions WHERE agent=?`, string(tc.agent)).Scan(&session))
 			before, err := database.GetAllMessages(ctx, session)
 			require.NoError(t, err)
-			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
+			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "junie", Project: "notes"}))
 			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
 			unaffected, err := database.GetAllMessages(ctx, "unaffected")
 			require.NoError(t, err)

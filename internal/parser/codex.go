@@ -643,7 +643,8 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 			command, opened := strings.CutPrefix(command, "<command>")
 			if _, result := wrappedText(rest, "result"); opened && closed && result {
 				shellRecord = content
-				msg.Content = "!" + strings.TrimSpace(command)
+				content = "!" + strings.TrimSpace(command)
+				msg.Content = content
 				msg.ContentLength = len(msg.Content)
 				msg.DialogueText = new(msg.Content)
 			}
@@ -657,7 +658,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 				// not the truncated first-message preview.
 				return
 			}
-			b.observeFirstMessage(msg.Content)
+			b.observeFirstMessage(content)
 		}
 		b.committedUsageTarget = nil
 		b.committedReasoningTarget = nil

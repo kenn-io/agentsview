@@ -111,9 +111,7 @@ func parseGeminiJSONObject(
 	startTime := parseTimestamp(root.Get("startTime").Str)
 	lastUpdated := parseTimestamp(root.Get("lastUpdated").Str)
 
-	var (
-		messages []ParsedMessage
-	)
+	var messages []ParsedMessage
 	appendMessage := func(msg gjson.Result) {
 		messages = append(messages, parseGeminiMessage(msg, len(messages))...)
 	}
