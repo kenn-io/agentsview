@@ -175,7 +175,7 @@ func TestSessionBatchWriteFromParsedPreservesCompactBoundary(t *testing.T) {
 
 func mustUploadWrite(t *testing.T, sess parser.ParsedSession, msgs []parser.ParsedMessage) db.SessionBatchWrite {
 	t.Helper()
-	write, err := sessionBatchWriteFromParsed(t.Context(), sess, msgs)
+	write, err := sessionBatchWriteFromParsed(t.Context(), sess, msgs, nil)
 	require.NoError(t, err)
 	return write
 }

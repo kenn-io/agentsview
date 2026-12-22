@@ -7072,3 +7072,21 @@ func TestUploadSession_PreservesToolCallsAndThinking(t *testing.T) {
 		assert.Equal(t, "One file.", msgs[2].Content)
 	}
 }
+
+func TestUploadSession_BlockedToolResult(t *testing.T) {
+	te := setup(t, func(c *config.Config) {
+		c.ResultContentBlockedCategories = []string{"Bash"}
+	})
+	const transcript = `{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
+`
+	w := te.upload(t, "blocked.jsonl", transcript, "project=myproj&machine=remote")
+	assertStatus(t, w, http.StatusOK)
+	msgs, err := te.db.GetAllMessages(t.Context(), "blocked")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	call := msgs[0].ToolCalls[0]
+	assert.Empty(t, call.ResultContent)
+	assert.Equal(t, len("example.txt"), call.ResultContentLength)
+}
