@@ -3441,6 +3441,9 @@ func TestHumaLocalSyncReportsFailedS3Listing(t *testing.T) {
 	assert.NotContains(t, body, "event: done")
 	assert.Contains(t, body, root)
 	assert.NotContains(t, body, "disabled_agents")
+	assert.Contains(t, body, S3ListingFailedCode)
+	stats := f.srv.syncEngineForLocal(t.Context(), f.db).LastSyncStats()
+	assert.Contains(t, strings.Join(stats.Warnings, " "), root)
 }
 
 func TestManualSyncReportsArchiveAndS3ListingErrors(t *testing.T) {
@@ -3457,6 +3460,31 @@ func TestManualSyncReportsArchiveAndS3ListingErrors(t *testing.T) {
 			assert.Contains(t, body, "missing")
 			assert.Contains(t, body, root)
 			assert.Contains(t, body, "unsupported S3 endpoint scheme")
+		})
+	}
+}
+
+func TestRemoteSyncS3ListingFailure(t *testing.T) {
+	t.Setenv("AWS_S3_ENDPOINT", "invalid://example.com")
+	const root = "s3://bucket/laptop/raw/claude"
+	for _, mode := range []string{"listing", "missing archive"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{
+				parser.AgentClaude: {t.TempDir(), root},
+			}), func(c *syncRouteFixtureConfig) { c.noSync = true })
+			if mode == "missing archive" {
+				f.srv.cfg.ArchiveSources = []config.ArchiveSource{{Name: "missing", Directory: filepath.Join(f.dir, "missing")}}
+			}
+			response := f.srv.runRemoteSyncRequest(t.Context(), f.db, f.srv.syncEngineForLocal(t.Context(), f.db), remoteSyncRequest{IncludeLocal: true}, nil)
+			assert.Contains(t, response.Error, root)
+			if mode == "missing archive" {
+				assert.Empty(t, response.ErrorCode)
+				assert.Contains(t, response.Error, "local sync failed")
+				assert.NotContains(t, response.Error, f.dir)
+				assert.ErrorContains(t, response.cause, "missing")
+			} else {
+				assert.Equal(t, S3ListingFailedCode, response.ErrorCode)
+			}
 		})
 	}
 }

@@ -83,7 +83,7 @@ type SyncStats struct {
 	// run-local completion state, not a durable or API field.
 	Deferred        int      `json:"-"`
 	OrphanedCopied  int      `json:"orphaned_copied,omitempty"`
-	S3ListingErrors []string `json:"s3_listing_errors,omitempty"`
+	S3ListingErrors []string `json:"s3_listing_errors,omitempty" hidden:"true"`
 	Warnings        []string `json:"warnings,omitempty"`
 	Aborted         bool     `json:"aborted,omitempty"`
 	// ChangesOnly marks a sync that applied only the changes the daemon's
@@ -861,10 +861,15 @@ func (s *SyncStats) recordS3ListingErrors(messages []string) {
 	}
 }
 
+// ListingError marks a skipped S3 root that need not block folder exchange.
+type ListingError string
+
+func (e ListingError) Error() string { return string(e) }
+
 // S3ListingError reports skipped roots after a manual sync finishes.
 func (s *SyncStats) S3ListingError() error {
 	if len(s.S3ListingErrors) == 0 {
 		return nil
 	}
-	return fmt.Errorf("S3 listing failed: %s", strings.Join(s.S3ListingErrors, "; "))
+	return ListingError("S3 listing failed: " + strings.Join(s.S3ListingErrors, "; "))
 }

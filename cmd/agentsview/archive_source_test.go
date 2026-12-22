@@ -584,6 +584,7 @@ func TestArchiveSourceSessionRefreshReportsRequiredCommand(t *testing.T) {
 }
 
 func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
+	isolateDirectCLISources(t)
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "access denied", http.StatusForbidden)
 	}))
@@ -592,7 +593,7 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
 	t.Setenv("AWS_REGION", "us-east-1")
-	for _, mode := range []string{"direct", "worker", "missing archive"} {
+	for _, mode := range []string{"direct", "worker", "missing archive", "folder", "fanout"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			cfg := testConfigWithClaudeFixture(t)
@@ -600,9 +601,21 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 			cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 			database, lock := openTestWriteDB(t, cfg)
 			var err error
-			if mode == "missing archive" {
+			if mode != "direct" && mode != "worker" {
 				cfg.ArchiveSources[0].Repository = filepath.Join(t.TempDir(), "missing")
-				_, err = runLocalSync(ctx, cfg, database, false)
+				switch mode {
+				case "folder":
+					_, err = runLocalAndArtifactFolderSync(ctx, cfg, database, SyncConfig{Target: t.TempDir()})
+				case "fanout":
+					_, err = runLocalSyncWithRebuild(ctx, cfg, database, false, nil,
+						func() (sync.RebuildOptions, sync.RebuildCleanup, error) { return sync.RebuildOptions{}, nil, nil },
+						func(bool, bool) error { return nil })
+				default:
+					_, err = runLocalSync(ctx, cfg, database, false)
+				}
+				if mode != "missing archive" {
+					require.ErrorContains(t, err, "missing")
+				}
 				require.ErrorContains(t, err, "s3://bucket/sessions")
 				return
 			}

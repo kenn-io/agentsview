@@ -241,7 +241,7 @@ func runLocalAndArtifactFolderSync(
 		cfg.Full,
 	)
 	if err != nil {
-		return artifact.SyncResult{}, err
+		return artifact.SyncResult{}, errors.Join(err, stats.S3ListingError())
 	}
 	result, err := runArtifactFolderSync(ctx, appCfg, database, cfg)
 	return result, errors.Join(err, stats.S3ListingError())

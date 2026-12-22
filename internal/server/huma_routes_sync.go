@@ -89,9 +89,21 @@ type remoteSyncRequest struct {
 // read transaction on the archive, so the WAL checkpoint could not finish.
 const archiveBusyCode = "archive_busy"
 
+const S3ListingFailedCode = "s3_listing_failed"
+
+func manualSyncError(stats syncpkg.SyncStats, err error) error {
+	if err != nil {
+		return errors.Join(err, stats.S3ListingError())
+	}
+	return stats.S3ListingError()
+}
+
 func syncErrorPayload(err error) map[string]string {
 	payload := map[string]string{"error": err.Error()}
+	_, listingOnly := err.(syncpkg.ListingError)
 	switch {
+	case listingOnly:
+		payload["code"] = S3ListingFailedCode
 	case errors.Is(err, syncpkg.ErrSyncInProgress):
 		payload["code"] = "sync_running"
 	case errors.Is(err, db.ErrWALCheckpointBusy):
@@ -439,7 +451,7 @@ func (s *Server) humaTriggerSync(
 			s.notifyAfterSync(stats, err)
 			if err != nil {
 				writeHumaJSON(hctx, http.StatusInternalServerError,
-					apiResponseError{Message: err.Error()})
+					syncErrorPayload(err))
 				return
 			}
 			writeHumaJSON(hctx, http.StatusOK, stats)
@@ -483,7 +495,7 @@ func (s *Server) runSyncWhenReady(
 		stats, err := s.runSyncWithResyncFallback(ctx, engine, progress)
 		if !in.Wait || !errors.Is(err, syncpkg.ErrSyncInProgress) {
 			if !in.StartupOnly {
-				err = errors.Join(err, stats.S3ListingError())
+				err = manualSyncError(stats, err)
 			}
 			return stats, err
 		}
@@ -617,7 +629,7 @@ func (s *Server) humaTriggerResync(
 			stats, err := s.runResyncRoute(ctx, engine, nil)
 			if err != nil {
 				writeHumaJSON(hctx, http.StatusInternalServerError,
-					apiResponseError{Message: err.Error()})
+					syncErrorPayload(err))
 				return
 			}
 			writeHumaJSON(hctx, http.StatusOK, stats)
@@ -731,7 +743,7 @@ func (s *Server) runResyncRoute(
 		err = errors.Join(refused, err)
 	}
 	s.notifyAfterSync(stats, err)
-	return stats, errors.Join(err, stats.S3ListingError())
+	return stats, manualSyncError(stats, err)
 }
 
 func (s *Server) humaSyncRemotes(
@@ -1010,9 +1022,15 @@ func (s *Server) runRemoteSyncRequest(
 	if (blocked == nil && ctx.Err() == nil) || remoteStats.SessionsSynced > 0 || (localStats != nil && localStats.ChangedArchive()) {
 		s.notifyOnDemandSyncDone()
 	}
-	if blocked == nil && localStats != nil {
+	if localStats != nil {
 		if err := localStats.S3ListingError(); err != nil {
-			response.cause, response.Error = err, err.Error()
+			response.cause = errors.Join(blocked, err)
+			if blocked == nil {
+				response.ErrorCode = S3ListingFailedCode
+				response.Error = err.Error()
+			} else {
+				response.Error += "; " + err.Error()
+			}
 		}
 	}
 	if errors.Is(blocked, syncpkg.ErrUnifiedRebuildAborted) {
