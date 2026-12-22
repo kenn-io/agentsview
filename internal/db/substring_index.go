@@ -800,6 +800,10 @@ func (db *DB) substringCandidates(
 				branch.filter.empty = true
 				continue
 			}
+			// Common operation matches fill a page faster by scanning than by growing the candidate list.
+			if f.Operation != "" && n > initialLimit {
+				continue
+			}
 			candidateLimit := initialLimit
 			// Each fill returns at most candidateLimit+1 IDs; the extra ID signals overflow.
 			// count.rows is exact when complete and a lower bound otherwise.
