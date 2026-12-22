@@ -6081,11 +6081,7 @@ func TestDailyUnpricedSessionCosts(t *testing.T) {
 			event.CostStatus = ""
 			event.InputTokens = 0
 		}
-		events := []UsageEvent{event}
-		if id == "copilot:reported" {
-			events = append(events, UsageEvent{Source: event.Source, Model: event.Model, OccurredAt: event.OccurredAt, DedupKey: "empty"})
-		}
-		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, events))
+		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, []UsageEvent{event}))
 	}
 	f := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC", Breakdowns: true, BranchBreakdowns: true}
 	result, err := d.GetDailyUsage(ctx, f)
@@ -6114,5 +6110,46 @@ func TestDailyUnpricedSessionCosts(t *testing.T) {
 	require.NotEmpty(t, top)
 	for _, row := range top {
 		assert.Equal(t, row.SessionID == "copilot:total", row.Unpriced, row.SessionID)
+	}
+}
+
+func TestMixedRecordedAndUnpricedUsage(t *testing.T) {
+	for _, scope := range []string{"same session", "separate sessions"} {
+		t.Run(scope, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			cost := money.MustParseDollars("1")
+			recorded := UsageEvent{Source: "shutdown", Model: "custom-unknown", InputTokens: 100, OccurredAt: "2026-05-20T10:10:00Z", DedupKey: "recorded", Cost: &cost, CostStatus: "exact"}
+			missing := UsageEvent{Source: recorded.Source, Model: recorded.Model, InputTokens: 50, OccurredAt: recorded.OccurredAt, DedupKey: "missing"}
+			bySession := map[string][]UsageEvent{"copilot:first": {recorded, missing}}
+			if scope == "separate sessions" {
+				bySession = map[string][]UsageEvent{"copilot:first": {recorded}, "copilot:second": {missing}}
+			}
+			for id, events := range bySession {
+				insertSession(t, d, id, "proj", func(s *Session) {
+					s.Agent = "copilot"
+					s.StartedAt = new("2026-05-20T10:00:00Z")
+					s.EndedAt = new(recorded.OccurredAt)
+				})
+				require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, events))
+			}
+			f := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC"}
+			legacy, err := d.getDailyUsageLegacy(ctx, f)
+			require.NoError(t, err)
+			require.Equal(t, []string{missing.Model}, legacy.UnpricedModels)
+			warmJournaledUsage(t, d, f)
+			got, err := d.GetDailyUsage(ctx, f)
+			require.NoError(t, err)
+			assert.Equal(t, legacy.UnpricedModels, got.UnpricedModels)
+			for _, activeSince := range []string{"", "2026-05-20T09:00:00Z"} {
+				f.ActiveSince = activeSince
+				top, err := d.GetTopSessionsByCost(ctx, f, 10)
+				require.NoError(t, err)
+				require.Len(t, top, len(bySession))
+				for _, row := range top {
+					assert.Equal(t, scope == "same session" || row.SessionID == "copilot:second", row.Unpriced, row.SessionID)
+				}
+			}
+		})
 	}
 }

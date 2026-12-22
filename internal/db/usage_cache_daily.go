@@ -254,7 +254,7 @@ func recordUsageFactsPricing(
 		return false, fmt.Errorf("resolving billed pricing for model %q: %w", group.Model, err)
 	}
 	resolver.RecordResolvedCounts(group.Model, group.PricedModel, computedLookup, 0, requestCount, group.ComputedAggregateCount, group.BandThreshold)
-	return group.ReportedCount == 0 && !computedLookup.OK, nil
+	return !computedLookup.OK, nil
 }
 
 func buildDailyUsageFactsEntries(
