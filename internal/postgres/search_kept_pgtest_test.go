@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -527,7 +528,7 @@ func TestSearchExactPhraseTie(t *testing.T) {
 		require.NoError(t, local.UpsertSession(ctx, db.Session{ID: id, Project: "project", Machine: "device", Agent: "claude", MessageCount: 2}))
 		messages := []db.Message{{SessionID: id, Ordinal: 11, Role: "user", Content: "Replace violet with amber."}}
 		if id == "b" {
-			messages = append(messages, db.Message{SessionID: id, Ordinal: 31, Role: "user", Content: "Replace amber with violet."})
+			messages = append(messages, db.Message{SessionID: id, Ordinal: 31, Role: "user", Content: " Replace amber with violet."})
 		}
 		require.NoError(t, local.ReplaceSessionMessages(ctx, id, messages))
 	}
@@ -537,4 +538,21 @@ func TestSearchExactPhraseTie(t *testing.T) {
 	require.Len(t, page.Results, 1)
 	require.Equal(t, "b", page.Results[0].SessionID)
 	require.Equal(t, 31, page.Results[0].Ordinal)
+}
+
+func TestSearchRejectsOldDiskPage(t *testing.T) {
+	local, syncer, s := newUsageJournalFixture(t)
+	ctx := t.Context()
+	require.NoError(t, s.ConfigureUsageCache(ctx, t.TempDir(), testPGURL(t), syncer.schema))
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "session", Project: "project", Agent: "claude", MessageCount: 1}))
+	require.NoError(t, local.ReplaceSessionMessages(ctx, "session", []db.Message{{SessionID: "session", Role: "user", Content: "needle"}}))
+	pgKeptPush(t, syncer, false)
+	f := db.SearchFilter{Query: "needle", Limit: db.DefaultSearchLimit}
+	version := snapshotUsageVersion(ctx, s.pg, s.runtimeState().pricingGeneration)
+	old, err := json.Marshal(db.SearchPage{Results: []db.SearchResult{{SessionID: "old"}}})
+	require.NoError(t, err)
+	require.True(t, s.trendsDisk.Put("search|"+f.Slot(), version, old))
+	page, err := s.Search(ctx, f)
+	require.NoError(t, err)
+	require.Equal(t, "session", page.Results[0].SessionID)
 }

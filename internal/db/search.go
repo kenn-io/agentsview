@@ -521,7 +521,7 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	if cjk {
 		fingerprint = simpleFTSRuntimeConfig.fingerprint
 	}
-	return fmt.Sprintf("rank-v2|%s|%s|%s", id, token, fingerprint)
+	return fmt.Sprintf("rank-v3|%s|%s|%s", id, token, fingerprint)
 }
 
 // Private FTS delimiters have the same byte lengths as their rendered tags.
@@ -645,7 +645,7 @@ func (db *DB) searchAttempt(
 	// lexicographic misorderings from variable fractional-second precision
 	// (e.g. "…T12:00:00Z" vs "…T12:00:00.123Z"). SQLite NULLs sort smaller
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
-	orderBy := "rank ASC, (match_pos = 0 AND image_rowid IS NULL) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
+	orderBy := "rank ASC, (match_pos = 0) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
 	matchPosSQL := "CASE WHEN agentsview_terms_contains(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query) THEN max(instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query)), 1) ELSE 0 END"
 	if f.Sort == "recency" {
 		orderBy = "julianday(session_ended_at) DESC, session_id ASC"

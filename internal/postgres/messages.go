@@ -328,7 +328,7 @@ func (s *Store) Search(
 
 	runtime := s.runtimeState()
 	page, handled, err := snapshotRetained(ctx, s, "search|"+f.Slot(), &runtime.search, &runtime.standbySearch, func(ctx context.Context, view *Store, version string) (db.SearchPage, error) {
-		page, _, err := kept.LoadJSON(&s.trendsDisk, "search|"+f.Slot(), version, nil, func() (db.SearchPage, error) { return s.searchKept(ctx, view, f) })
+		page, _, err := kept.LoadJSON(&s.trendsDisk, "search-v2|"+f.Slot(), version, nil, func() (db.SearchPage, error) { return s.searchKept(ctx, view, f) })
 		return page, err
 	})
 	if handled && err == nil {
@@ -344,7 +344,7 @@ func searchOrderBy(sort string) string {
 	if sort == "recency" {
 		return "session_ended_at DESC NULLS LAST, session_id ASC"
 	}
-	return "match_priority ASC, match_pos ASC, session_ended_at DESC NULLS LAST, session_id ASC"
+	return "match_priority ASC, (match_pos < 0) ASC, ABS(match_pos) ASC, session_ended_at DESC NULLS LAST, session_id ASC"
 }
 
 func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string, []any) {
@@ -447,7 +447,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				m.session_id,
 				COALESCE(s.ended_at, s.started_at) AS session_ended_at,
 				m.ordinal,
-				(2 * POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) + CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN 1 ELSE 0 END) AS match_pos,
+				(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) * CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN -1 ELSE 1 END) AS match_pos,
 				'message' AS kind,
 				NULL::text AS source_kind, NULL::integer AS call_index,
 				NULL::integer AS event_index, NULL::integer AS image_index, NULL::text AS processor
@@ -459,7 +459,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
 				%s
 			ORDER BY m.session_id,
-				(2 * POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) + CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN 1 ELSE 0 END) ASC,
+				(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) * CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN -1 ELSE 1 END) < 0 ASC, ABS(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END))) ASC,
 				m.ordinal ASC
 		),
 		-- Image text matches sessions without a message match. It ranks with

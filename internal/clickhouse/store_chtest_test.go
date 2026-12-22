@@ -651,7 +651,7 @@ func TestSearchExactPhraseTie(t *testing.T) {
 	for _, id := range []string{"tie-a", "tie-b"} {
 		messages := []db.Message{fixtureMessage(id, 11, "user", "Replace violet with amber.", "2026-01-10T00:06:00.000Z")}
 		if id == "tie-b" {
-			messages = append(messages, fixtureMessage(id, 31, "user", "Replace amber with violet.", "2026-01-10T00:06:00.000Z"))
+			messages = append(messages, fixtureMessage(id, 31, "user", " Replace amber with violet.", "2026-01-10T00:06:00.000Z"))
 		}
 		_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: fixtureSession(id, "project", "first", "2026-01-10T00:06:00.000Z", len(messages)), Messages: messages, DataVersion: 1, ReplaceMessages: true}})
 		require.NoError(t, err)
