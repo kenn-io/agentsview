@@ -4138,6 +4138,13 @@ schemas keep their existing ordering behavior.
 
 ## Pi (`pi`)
 
+- **Provider errors:** When `message.stopReason` is `"error"`, prefix the
+  assistant reply and dialogue with `API Error: ` and `message.errorMessage`
+  so the outcome classifier sees the failure even after a partial reply.
+  See `AssistantMessage` in [Pi's types](https://github.com/earendil-works/pi/blob/acaa253cc8e3f159e6100b6f3874861b1f0bfc99/packages/ai/src/types.ts),
+  the same file in the pinned Oh My Pi, OMO (senpi), and Prime Agent sources,
+  and StepCode's pinned session format below.
+
 - **Raw capture (2026-12-09):** Reverified against the pinned upstream sources
   and synthetic capture, upload, and hosted replay fixtures across Pi, Oh My
   Pi, OMO, StepCode, and Prime Agent. Raw plans preserve primary physical

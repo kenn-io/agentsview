@@ -3998,3 +3998,55 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, 498, after.TotalOutputTokens)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 }
+
+func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	source := filepath.Join(root, "encoded-cwd", "session-provider-error.jsonl")
+	const failed = `{"type":"session","version":3,"id":"failed","timestamp":"2026-01-01T10:00:00Z","cwd":"/work/project"}
+{"type":"message","id":"a","timestamp":"2026-01-01T10:01:00Z","message":{"role":"user","content":"Review this change"}}
+{"type":"message","id":"b","parentId":"a","timestamp":"2026-01-01T10:02:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Looks safe, but"}],"stopReason":"error","errorMessage":"Provider unavailable"}}
+`
+	dbtest.WriteTestFile(t, source, []byte(failed))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	const id = "pi:failed"
+	msgs, err := database.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	msgs[1].Content = "Looks safe, but"
+	msgs[1].ContentLength = len(msgs[1].Content)
+	require.NoError(t, database.ReplaceSessionMessages(ctx, id, msgs))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=240, outcome='completed'; PRAGMA user_version=240")
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	check := func(outcome string, count int) {
+		t.Helper()
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		session, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, outcome, session.Outcome)
+		msgs, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, msgs, count)
+		assert.Equal(t, "API Error: Provider unavailable\nLooks safe, but", msgs[1].Content)
+	}
+	check("errored", 2)
+	const retry = `{"type":"message","id":"c","parentId":"b","timestamp":"2026-01-01T10:03:00Z","message":{"role":"assistant","content":"Looks safe.","stopReason":"stop"}}
+`
+	dbtest.WriteTestFile(t, source, []byte(failed+retry))
+	check("completed", 3)
+}
