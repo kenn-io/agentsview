@@ -122,8 +122,9 @@ func TestSyncKeepsStoredMessagesWhenSourceShrinks(t *testing.T) {
 	}
 
 	t.Run("smaller file with as many messages", func(t *testing.T) {
-		_, msgs := syncEach(t, config.ArchiveContentFull, full,
-			header+user("m1")+reply("m2", "cut", 5)+user("m3")+reply("m4", "second", 7))
+		cut := header + user("m1") + reply("m2", "cut", 5) + user("m3") + reply("m4", "second", 7)
+		// The shortened file is parsed a second time when it is touched.
+		_, msgs := syncEach(t, config.ArchiveContentFull, full, cut, cut)
 		require.Len(t, msgs, 4)
 		require.Contains(t, msgs[1].Content, long)
 	})

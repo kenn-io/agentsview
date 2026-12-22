@@ -13578,10 +13578,11 @@ func (e *Engine) reconcileRevisedHistory(
 	log.Printf("preserve %s %s: source looks incomplete (%d stored messages, %d parsed messages)",
 		candidate.Parsed.Session.Agent, candidate.Session.ID, len(messages), len(candidate.Messages))
 	candidate.Messages = messages
-	// Usage-only storage holds fewer rows than the session counts, so the
-	// counts and totals come from the stored session.
+	// Counts and totals come from the stored session: usage-only storage holds
+	// fewer rows than it counts. The larger file size stays, so parsing the
+	// shortened file again does not replace the stored messages.
 	s := &candidate.Session
-	s.MessageCount, s.UserMessageCount = stored.MessageCount, stored.UserMessageCount
+	s.MessageCount, s.UserMessageCount, s.FileSize = stored.MessageCount, stored.UserMessageCount, largerFileSize(stored.FileSize, s.FileSize)
 	s.TotalOutputTokens, s.HasTotalOutputTokens = stored.TotalOutputTokens, stored.HasTotalOutputTokens
 	s.PeakContextTokens, s.HasPeakContextTokens = stored.PeakContextTokens, stored.HasPeakContextTokens
 	candidate.Parsed.Session.CountsAuthoritative = true
@@ -13589,6 +13590,13 @@ func (e *Engine) reconcileRevisedHistory(
 		return ingest.HistoryResult{}, err
 	}
 	return ingest.HistoryResult{Candidate: candidate, Action: ingest.HistoryMerge}, nil
+}
+
+func largerFileSize(stored, parsed *int64) *int64 {
+	if stored != nil && (parsed == nil || *stored > *parsed) {
+		return stored
+	}
+	return parsed
 }
 
 type visualStudioCopilotArchiveReconcile struct {
