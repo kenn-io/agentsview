@@ -268,6 +268,14 @@ func TestSandboxAntigravityCompanions(t *testing.T) {
 			assert.Equal(t, local.Results[0].Result.Session.Cwd, expected.Outcome.Results[0].Result.Session.Cwd)
 			assert.Equal(t, local.Results[0].Result.Session.Project, expected.Outcome.Results[0].Result.Session.Project)
 			assert.Equal(t, local.Results[0].Result.Messages, expected.Outcome.Results[0].Result.Messages)
+			// Exercise the sandbox's change of root even without kernel isolation.
+			other, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, other.Cleanup()) })
+			relocated, err := plain.Parse(t.Context(), manifest, other)
+			require.NoError(t, err)
+			require.Len(t, relocated.Outcome.Results, 1)
+			assert.Equal(t, expected.Outcome.Results[0].Result.Session.File.Hash, relocated.Outcome.Results[0].Result.Session.File.Hash)
 			t.Run("sandbox", func(t *testing.T) {
 				if sandboxErr != nil {
 					if os.Getenv("RAW_SANDBOX_REQUIRED") == "1" {

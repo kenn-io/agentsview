@@ -179,14 +179,14 @@ type antigravityCLISource struct {
 
 type antigravityCLISourceSet struct {
 	roots       []string
-	remote      bool
+	rewritePath func(string) string
 	remoteRoots map[string]bool
 }
 
 func newAntigravityCLISourceSet(cfg ProviderConfig) antigravityCLISourceSet {
 	return antigravityCLISourceSet{
 		roots:       cleanJSONLRoots(cfg.Roots),
-		remote:      cfg.PathRewriter != nil,
+		rewritePath: cfg.PathRewriter,
 		remoteRoots: antigravityRemoteRoots(cfg),
 	}
 }
@@ -243,7 +243,7 @@ func (s antigravityCLISourceSet) expandedRoots() ([]string, error) {
 }
 
 func (s antigravityCLISourceSet) isRemoteRoot(root string) bool {
-	return s.remote || antigravityRemoteRoot(s.remoteRoots, root)
+	return s.rewritePath != nil || antigravityRemoteRoot(s.remoteRoots, root)
 }
 
 func antigravityRemoteRoot(remoteRoots map[string]bool, root string) bool {
@@ -716,7 +716,7 @@ func (s antigravityCLISourceSet) Fingerprint(
 		}
 		return SourceFingerprint{}, err
 	}
-	hash, err := antigravityCLICompositeHash(ctx, src.Path, src.ID, src.Workspace)
+	hash, err := antigravityCLICompositeHash(ctx, src.Path, src.ID, src.Workspace, s.rewritePath)
 	if err != nil {
 		return SourceFingerprint{}, err
 	}
