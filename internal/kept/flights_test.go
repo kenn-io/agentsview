@@ -121,7 +121,7 @@ func TestFlightsStopWaitsForAbandonedBuild(t *testing.T) {
 		synctest.Wait()
 		select {
 		case <-stopped:
-			t.Fatal("Stop returned before the abandoned load finished")
+			require.FailNow(t, "Stop returned before the abandoned load finished")
 		default:
 		}
 		_, err := group.Do(t.Context(), "new", func(context.Context) (int, error) { return 0, nil })

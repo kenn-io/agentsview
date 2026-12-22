@@ -605,7 +605,7 @@ func TestCloseWaitsForAbandonedAnalyticsCacheWrite(t *testing.T) {
 		synctest.Wait()
 		select {
 		case <-closed:
-			t.Fatal("database closed while the cache write was still running")
+			require.FailNow(t, "database closed while the cache write was still running")
 		default:
 		}
 		releaseOnce.Do(func() { close(release) })

@@ -59,7 +59,7 @@ func TestReadsStopWaitsForSavingMemoryHit(t *testing.T) {
 		synctest.Wait()
 		select {
 		case <-stopped:
-			t.Fatal("Stop returned while the cached result was being saved")
+			require.FailNow(t, "Stop returned while the cached result was being saved")
 		default:
 		}
 		_, err := reads.Do(t.Context(), "new", "version", func(context.Context) (string, error) { return "", nil })
