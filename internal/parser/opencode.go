@@ -1906,7 +1906,8 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 	started := state.Time.Start > 0
 	ordered := state.Time.End >= state.Time.Start
 	interrupted := metadataValid && metadata.Interrupted
-	if interrupted {
+	if state.Status == "error" && gjson.ParseBytes(state.Output).Str == "" {
+		// A failed or interrupted call keeps what it streamed in its metadata.
 		if output := gjson.GetBytes(state.Metadata, "output").Str; output != "" {
 			content = output
 			if errorText != "" {

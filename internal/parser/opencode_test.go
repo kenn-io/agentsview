@@ -1540,6 +1540,13 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 			wantContent: "building\naborted",
 		},
 		{
+			name:       "failed-with-streamed-output",
+			tool:       "bash",
+			state:      `{"status":"error","error":"failed","metadata":{"output":"building"},"time":{"start":41000,"end":44000}}`,
+			wantEvents: 2, wantStatus: "errored", wantStart: 41000, wantEnd: 44000,
+			wantContent: "building\nfailed",
+		},
+		{
 			name:       "interrupted-with-structured-output",
 			tool:       "read",
 			state:      `{"status":"error","error":"aborted","metadata":{"interrupted":true,"output":{}},"time":{"start":45000,"end":45000}}`,
