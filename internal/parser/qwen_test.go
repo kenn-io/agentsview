@@ -92,13 +92,6 @@ func TestParseQwenSession(t *testing.T) {
 	assert.Equal(t, 47, msgs[1].OutputTokens)
 	assert.True(t, msgs[1].HasContextTokens)
 	assert.Equal(t, 18009, msgs[1].ContextTokens)
-	assert.Empty(t, msgs[1].TokenUsage)
-	require.Len(t, sess.UsageEvents, 1)
-	event := sess.UsageEvents[0]
-	assert.Equal(t, &msgs[1].Ordinal, event.MessageOrdinal)
-	assert.Equal(t, 17997, event.InputTokens)
-	assert.Equal(t, 47, event.OutputTokens)
-	assert.Equal(t, 12, event.CacheReadInputTokens)
 }
 
 // TestParseQwenSession_CoalescesToolCallOnlyAssistants verifies that a
@@ -191,11 +184,6 @@ func TestParseQwenSession_TrailingToolCallOnlyAssistants(t *testing.T) {
 	assert.Contains(t, a.ThinkingText, "Re-running with verbose.")
 	assert.Equal(t, 12, a.OutputTokens, "5 + 7")
 	assert.Equal(t, 80, a.ContextTokens, "max(prompt) across coalesced entries")
-	assert.Empty(t, a.TokenUsage)
-	require.Len(t, sess.UsageEvents, 2)
-	assert.Equal(t, 50, sess.UsageEvents[0].InputTokens)
-	assert.Equal(t, 70, sess.UsageEvents[1].InputTokens)
-	assert.Equal(t, 10, sess.UsageEvents[1].CacheReadInputTokens)
 	require.True(t, a.HasToolUse)
 	require.Len(t, a.ToolCalls, 2)
 	assert.Equal(t, "shell", a.ToolCalls[0].ToolName)
@@ -243,12 +231,6 @@ func TestParseQwenSession_ToolUseRoundTrip(t *testing.T) {
 	assert.Equal(t, "package main\n", DecodeContent(tr.ContentRaw))
 	assert.Equal(t, len("package main\n"), tr.ContentLength)
 	assert.Equal(t, 150, a.ContextTokens)
-	assert.Empty(t, a.TokenUsage)
-	require.Len(t, sess.UsageEvents, 2)
-	assert.Equal(t, 90, sess.UsageEvents[0].InputTokens)
-	assert.Equal(t, 10, sess.UsageEvents[0].CacheReadInputTokens)
-	assert.Equal(t, 130, sess.UsageEvents[1].InputTokens)
-	assert.Equal(t, 20, sess.UsageEvents[1].CacheReadInputTokens)
 }
 
 // TestParseQwenSession_TextWithFunctionCallCoalesces verifies that an

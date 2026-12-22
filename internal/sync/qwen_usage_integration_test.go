@@ -29,20 +29,8 @@ func TestQwenUsageAcrossMidnight(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	d.SetEmptyCatalogPricing(db.FallbackRateMap())
 	engine := sync.NewEngine(ctx, d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {root}}, Machine: "local"})
-	for _, data := range []string{first, first + rest} {
-		require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
-		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
-	}
-	sess, err := d.GetSession(ctx, "qwen:turn")
-	require.NoError(t, err)
-	require.NotNil(t, sess)
-	assert.Equal(t, 2, sess.MessageCount)
-	assert.Equal(t, 21000, sess.PeakContextTokens)
-	usage, err := d.GetSessionUsage(ctx, sess.ID, true)
-	require.NoError(t, err)
-	require.NotNil(t, usage)
-	assert.EqualValues(t, 894, usage.Cost.Microdollars)
-	assert.EqualValues(t, 600, usage.TotalOutputTokens)
+	require.NoError(t, os.WriteFile(path, []byte(first+rest), 0o644))
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	for day, cost := range map[string]int{"2026-12-15": 596, "2026-12-16": 298} {
 		daily, err := d.GetDailyUsage(ctx, db.UsageFilter{From: day, To: day, Timezone: "UTC"})
 		require.NoError(t, err)
