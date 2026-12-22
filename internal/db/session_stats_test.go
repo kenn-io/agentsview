@@ -3279,7 +3279,7 @@ func TestGetSessionStats_CacheEconomics_Subagent(t *testing.T) {
 	seedCacheEconomicsMessage(t, d, "parent", 1, model, cacheTokenBreakdown{input: 10})
 	seedCacheEconomicsMessage(t, d, "child", 1, model, cacheTokenBreakdown{input: 990, cacheRead: 9000})
 
-	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d", ApplyDefaultVisibility: true})
 	require.NoError(t, err)
 	ce := stats.CacheEconomics
 	require.NotNil(t, ce)

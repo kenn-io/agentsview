@@ -252,15 +252,20 @@ func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents b
 	}
 	if f.ApplyDefaultVisibility {
 		visibilityBuilder := NewQueryBuilder(SQLiteQueryDialect(), len(args))
-		preds, _ = appendSessionVisibilityPredicates(
+		var oneShot string
+		preds, oneShot = appendSessionVisibilityPredicates(
 			preds,
 			SessionFilter{
+				IncludeChildren:  includeSubagents,
 				ExcludeOneShot:   !f.IncludeOneShot,
 				ExcludeAutomated: !f.IncludeAutomated,
 			},
 			visibilityBuilder,
 			func(col string) string { return "s." + col },
 		)
+		if oneShot != "" {
+			preds = append(preds, "("+oneShot+" OR s.relationship_type = 'subagent')")
+		}
 		args = append(args, visibilityBuilder.Args()...)
 	}
 
