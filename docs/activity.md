@@ -71,7 +71,9 @@ Messages that a Command Code or Pi fork copied from its original count only in
 the original session, so forking a session later doesn't change an earlier day's
 concurrency, agent-minutes, or message counts. The fork's transcript still shows
 them. If a Pi fork's original is readable but outside the configured Pi folders,
-the copied messages aren't counted until you add that folder.
+the copied messages aren't counted until you add that folder. If AgentsView never
+read a Command Code fork's original, the copied messages aren't counted in
+Activity.
 
 If the original is missing, unreadable, or has a malformed JSON header when AgentsView first reads a Pi fork, the
 copied messages count in the fork, and ordinary syncs don't change that after
