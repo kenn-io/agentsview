@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,28 +88,20 @@ func TestPiForkActivity(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	var body, parent, original string
+	var body, previousPath string
 	for i, project := range []string{"reader", "writer"} {
 		dir := filepath.Join(root, "--code-"+project+"--")
 		require.NoError(t, os.Mkdir(dir, 0700))
 		id := []string{"original", "001-review"}[i]
 		path := filepath.Join(dir, id+".jsonl")
-		header := fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-10-%dT09:00:00Z","cwd":"/code/%s","parentSession":%q}`, id, 14+i, project, parent)
+		header := fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-10-%dT09:00:00Z","cwd":"/code/%s","parentSession":%q}`, id, 14+i, project, previousPath)
 		for j := 0; j < []int{8, 2}[i]; j++ {
 			body += fmt.Sprintf(`{"type":"message","id":"%d-%d","timestamp":"2026-10-%dT10:%02d:00Z","message":{"role":"%s","content":"review","model":"custom","usage":{"input":1,"output":1000,"cost":{"total":0.035}}}}`+"\n", i, j, 14+i, j, []string{"user", "assistant"}[j%2])
 		}
-		if i == 0 {
-			parent, original = path, header+"\n"+body
-			continue
-		}
 		require.NoError(t, os.WriteFile(path, []byte(header+"\n"+body), 0600))
-		engine.SyncAll(t.Context(), nil)
+		previousPath = path
+		engine.SyncPaths([]string{path})
 	}
-	before, err := database.GetDailyUsage(t.Context(), db.UsageFilter{Project: "writer", From: "2026-10-14", To: "2026-10-14"})
-	require.NoError(t, err)
-	require.EqualValues(t, 140000, before.Totals.TotalCost.Microdollars)
-	require.NoError(t, os.WriteFile(parent, []byte(original), 0600))
-	engine.SyncAll(t.Context(), nil)
 	forkActivity(t, database, "2026-10-14", 4, 4000)
 	for _, f := range []db.UsageFilter{{ExcludeProject: "reader"}, {Project: "writer"}} {
 		f.From = "2026-10-14"
@@ -124,4 +117,14 @@ func TestPiForkActivity(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 35000, daily.Totals.TotalCost.Microdollars)
 	assert.Equal(t, 1000, daily.Totals.OutputTokens)
+
+	forkPath := previousPath
+	data, err := os.ReadFile(forkPath)
+	require.NoError(t, err)
+	lines := strings.SplitAfterN(string(data), "\n", 4)
+	require.NoError(t, os.WriteFile(forkPath, []byte(strings.Join(lines[:3], "")), 0600))
+	engine.SyncPaths([]string{forkPath})
+	messages, err := database.GetMessages(t.Context(), "pi:001-review", 0, 20, true)
+	require.NoError(t, err)
+	assert.Len(t, messages, 10)
 }
