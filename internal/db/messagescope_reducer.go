@@ -1,11 +1,6 @@
 package db
 
-import (
-	"fmt"
-	"time"
-
-	"go.kenn.io/agentsview/internal/parser"
-)
+import "fmt"
 
 // ScopeReducer applies model membership, user-turn pairing, and the day/hour
 // match to a stream of candidate rows, calling emit for each matched
@@ -29,7 +24,6 @@ type ScopeReducer struct {
 	session     string
 	lastOrd     int
 	timingGroup int
-	toolTimes   []time.Time
 	started     bool
 	pending     []ScopedMessage
 	seen        map[string]struct{}
@@ -64,7 +58,6 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 		r.seen[r.session] = struct{}{}
 		r.session = row.SessionID
 		r.timingGroup = 0
-		r.toolTimes = nil
 		r.pending = r.pending[:0]
 	}
 	r.lastOrd = row.Ordinal
@@ -73,14 +66,6 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 	// Mark gaps in ordinal order, before a buffered prompt can be
 	// overtaken by a selected tool row.
 	scoped.timingGroup = r.timingGroup
-	// gptme stores tool output as model-less assistant rows. Keep their
-	// timestamps for gap capping without counting them as selected messages.
-	if row.Model == "" && (row.Role == "tool" || row.SourceSubtype == parser.SourceSubtypeToolResult) && row.HasLocalTime && r.filter.MatchesDayHour(row.LocalTime, true) {
-		r.toolTimes = append(r.toolTimes, row.LocalTime)
-	} else {
-		scoped.toolTimes = r.toolTimes
-		r.toolTimes = nil
-	}
 	if row.Role == "user" && !row.IsSystem && row.Model == "" {
 		r.pending = append(r.pending, scoped)
 		return nil

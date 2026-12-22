@@ -6,8 +6,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestScopeFilterMatchesDayHour(t *testing.T) {
@@ -100,7 +98,6 @@ func TestScopeActiveSeconds(t *testing.T) {
 		want float64
 	}{
 		{"other reply", [][2]string{{"assistant", "alpha"}, {"assistant", "beta"}, {"assistant", "alpha"}}, 0},
-		{"unnamed tool", [][2]string{{"assistant", "alpha"}, {"tool", ""}, {"assistant", "alpha"}}, 120},
 		{"buffered prompt", [][2]string{{"assistant", "alpha"}, {"assistant", "beta"}, {"user", ""}, {"tool", "alpha"}, {"assistant", "alpha"}}, 120},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,18 +109,4 @@ func TestScopeActiveSeconds(t *testing.T) {
 			assert.InDelta(t, tc.want, ScopeActiveSeconds(rows), 1e-9)
 		})
 	}
-}
-
-func TestScopeActiveSecondsToolResult(t *testing.T) {
-	var rows []ScopedMessage
-	reducer := NewScopeReducer(ScopeFilter{Models: map[string]struct{}{"alpha": {}}}, func(row ScopedMessage) { rows = append(rows, row) })
-	for i, model := range []string{"alpha", "", "alpha"} {
-		row := MessageInput{SessionID: "s", Ordinal: i, Role: "assistant", Model: model, HasLocalTime: true, LocalTime: time.Unix(int64(i*240), 0)}
-		if model == "" {
-			row.SourceSubtype = parser.SourceSubtypeToolResult
-		}
-		require.NoError(t, reducer.Push(row))
-	}
-	require.Len(t, rows, 2)
-	assert.InDelta(t, 480, ScopeActiveSeconds(rows), 1e-9)
 }

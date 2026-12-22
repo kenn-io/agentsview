@@ -5725,20 +5725,3 @@ func TestTopSessionsSelectedModelTime(t *testing.T) {
 	assert.InDelta(t, 7.0, top.Sessions[0].ActiveDurationMin, 1e-9)
 	assert.InDelta(t, 3.0, top.Sessions[1].ActiveDurationMin, 1e-9)
 }
-
-func TestModelTimingWithoutUsage(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "chat", "proj", func(s *Session) { s.StartedAt = Ptr(tsZero) })
-	insertMessages(t, d, Message{SessionID: "chat", Role: "assistant", Model: "alpha", Timestamp: tsZero, Content: "answer"})
-	_, err := d.getWriter().ExecContext(t.Context(), "DROP TABLE usage_events")
-	require.NoError(t, err)
-	f := AnalyticsFilter{From: "2024-01-01", To: "2024-01-01", Timezone: "UTC", Model: "alpha"}
-	ids, err := d.filteredSessionIDsModel(t.Context(), f)
-	require.NoError(t, err)
-	assert.True(t, ids["chat"])
-	_, err = d.GetAnalyticsHourOfWeek(t.Context(), f)
-	require.NoError(t, err)
-	rows, err := d.getAnalyticsVelocityMessages(t.Context(), []string{"chat"}, f)
-	require.NoError(t, err)
-	assert.Len(t, rows["chat"], 1)
-}

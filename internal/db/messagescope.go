@@ -53,7 +53,6 @@ type MessageInput struct {
 // time used for the day/hour match.
 type ScopedMessage struct {
 	timingGroup     int
-	toolTimes       []time.Time
 	SessionID       string
 	Ordinal         int
 	Role            string
@@ -175,12 +174,7 @@ func ScopeActiveSeconds(rows []ScopedMessage) float64 {
 			continue
 		}
 		if prev.timingGroup == row.timingGroup && prev.HasLocalTime && row.HasLocalTime {
-			start := prev.LocalTime
-			for _, at := range row.toolTimes {
-				seconds += min(ActiveGapCapSec, max(0, at.Sub(start).Seconds()))
-				start = at
-			}
-			seconds += min(ActiveGapCapSec, max(0, row.LocalTime.Sub(start).Seconds()))
+			seconds += min(ActiveGapCapSec, max(0, row.LocalTime.Sub(prev.LocalTime).Seconds()))
 		}
 		prev = row
 	}
