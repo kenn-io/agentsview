@@ -84,7 +84,6 @@ func TestUsageCacheGenerationCreatesIdentifiedSchema(t *testing.T) {
 }
 
 func TestUsageCacheProbeFailsClosed(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		seed func(*testing.T, string)

@@ -40,7 +40,6 @@ func TestPaddedUTCBoundClampsBeforeYearOne(t *testing.T) {
 }
 
 func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name            string
 		usageSource     string
@@ -192,7 +191,6 @@ func TestDailyUsageAmountsPricingBandApplicationCounts(t *testing.T) {
 }
 
 func TestDailyUsageAmountsRecordsChargedLookup(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		reported   sql.NullInt64
@@ -2084,7 +2082,6 @@ func querySnapshotRankedRows(
 }
 
 func TestSnapshotRankedDailyUsageRowsOrdersTimestamps(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		zTimestamp   string
@@ -2196,7 +2193,6 @@ func TestSnapshotRankedDailyUsageRowsRanksOnlyDuplicatedRequests(t *testing.T) {
 }
 
 func TestDailyTopSessionsAndSessionCountsDedupClaudeKeyVariants(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, requestID, sourceUUID string }{
 		{"complete Claude pair", "req_dup", ""},
 		{"message ID and source UUID without request ID", "", "source-1"},
@@ -3036,7 +3032,6 @@ func TestGetUsageSessionCountsFiltersAfterCrossSessionSnapshotSelection(
 }
 
 func TestGetUsageMatchingSessionCount(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4627,7 +4622,6 @@ price_as = "model-c"
 }
 
 func TestGetDailyUsage_PricingPrecedence(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4964,7 +4958,6 @@ func TestGetSessionUsage_BreakdownOrderingAndBuckets(t *testing.T) {
 }
 
 func TestGetSessionUsage_PricesClaudeKeyVariants(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, requestID, cost   string
 		firstOutput, lastOutput int
@@ -5336,7 +5329,6 @@ func TestGetDailyUsage_CopilotAICredits(t *testing.T) {
 }
 
 func TestAICreditsFromCost(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name  string
 		agent string
@@ -5363,7 +5355,6 @@ func TestAICreditsFromCost(t *testing.T) {
 // this single function, so this is the one place the arithmetic is
 // pinned.
 func TestCostUSDFromCost(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name    string
 		hasCost bool
@@ -5781,7 +5772,6 @@ func TestGetDailyUsage_CodexAutoReviewLunaPricing(t *testing.T) {
 }
 
 func TestGetDailyUsage_CodexNamespacedPricing(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	d.SetEmptyCatalogPricing(FallbackRateMap())
 	// This region-qualified row is newer than the embedded snapshot.
@@ -5940,7 +5930,6 @@ func TestDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
 }
 
 func TestGroupTopSessions(t *testing.T) {
-	t.Parallel()
 	entries := []TopSessionEntry{
 		{GroupKey: "job-a", InputTokens: 5, OutputTokens: 1, CacheCreationTokens: 2, CacheReadTokens: 3, TotalTokens: 11, Cost: money.Money{Microdollars: 4_000_000}},
 		{GroupKey: "job-a", InputTokens: 5, OutputTokens: 1, CacheCreationTokens: 2, CacheReadTokens: 3, TotalTokens: 11, Cost: money.Money{Microdollars: 4_000_000}},
@@ -6058,7 +6047,6 @@ func TestGroupTopSessions(t *testing.T) {
 }
 
 func TestSortedUsageEventFingerprints(t *testing.T) {
-	t.Parallel()
 	record := func(inputTokens int, occurredAt string) string {
 		return fmt.Sprintf(
 			"false|0|7:session|5:model|0:|%d|0|0|0|0|false|0|0:|0:|%d:%s|0:;",

@@ -10,7 +10,6 @@ import (
 )
 
 func TestParsedSessionName(t *testing.T) {
-	t.Parallel()
 	t.Run("no name extracted returns nil", func(t *testing.T) {
 		name := db.ParsedSessionName(parser.ParsedSession{})
 		require.Nil(t, name)

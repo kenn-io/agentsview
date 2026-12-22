@@ -238,7 +238,6 @@ func TestOpenCodeV2Projection(t *testing.T) {
 }
 
 func TestOpenCodeV2MixedDatabase(t *testing.T) {
-	t.Parallel()
 	path, seed, writer := newTestDB(t)
 	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
 	require.NoError(t, err)
@@ -262,7 +261,6 @@ func TestOpenCodeV2MixedDatabase(t *testing.T) {
 }
 
 func TestOpenCodeV2ToolStates(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, tool, state, status, text string }{
 		{"structured", "custom", `{"status":"completed","input":{},"structured":{"content":[1,2],"exit":"other"},"content":[{"type":"text","text":"Done"}]}`, "completed", "Done"},
 		{"pending", "bash", `{"status":"pending","input":"{\"command\":"}`, "", ""},
@@ -297,7 +295,6 @@ func TestOpenCodeV2ToolStates(t *testing.T) {
 }
 
 func TestOpenCodeV2DispatchTiming(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, status   string
 		ran, completed int64
@@ -351,7 +348,6 @@ func TestOpenCodeV2DispatchTiming(t *testing.T) {
 }
 
 func TestOpenCodeV2MessageKinds(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		kind, data, content                   string
 		system, compact, tool, usage, invalid bool
@@ -560,7 +556,6 @@ func TestOpenCodeV2CapturedAttachmentCompaction(t *testing.T) {
 }
 
 func TestOpenCodeV2ToolFiles(t *testing.T) {
-	t.Parallel()
 	// The file records follow the beta read tool's toModelContent output.
 	raw, err := os.ReadFile("testdata/opencode_v2/tool_files.json")
 	require.NoError(t, err)
@@ -789,7 +784,6 @@ func TestOpenCodeV2SessionPartFreshness(t *testing.T) {
 }
 
 func TestOpenCodeV2RecordedCost(t *testing.T) {
-	t.Parallel()
 	const tokens = `"tokens":{"input":1000,"output":200,"reasoning":0,"cache":{"read":0,"write":0}}`
 	for _, tc := range []struct {
 		name, data string

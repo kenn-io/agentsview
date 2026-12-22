@@ -16,7 +16,6 @@ import (
 )
 
 func TestActivityMemoReuseAndReset(t *testing.T) {
-	t.Parallel()
 	for _, action := range []string{"recreate", "stale store", "truncate"} {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)
@@ -80,7 +79,6 @@ func TestActivityMemoReuseAndReset(t *testing.T) {
 }
 
 func TestActivityMemoWindow(t *testing.T) {
-	t.Parallel()
 	t.Run("extend", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "s", "p")
@@ -296,7 +294,6 @@ func TestActivityMemoEmptyIDsWithCanceledContext(t *testing.T) {
 }
 
 func TestActivityMemoRefreshPreservesTies(t *testing.T) {
-	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		t.Run(strconv.FormatBool(terminal), func(t *testing.T) {
 			d := testDB(t)

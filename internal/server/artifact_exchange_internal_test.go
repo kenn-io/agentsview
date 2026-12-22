@@ -65,7 +65,6 @@ func TestArtifactExchangeAcceptsAuthenticatedLoopbackRequest(t *testing.T) {
 }
 
 func TestArtifactExchangeRejectsNonLoopbackBeforeRunner(t *testing.T) {
-	t.Parallel()
 	called := false
 	srv := testArtifactExchangeServer(t, func(
 		context.Context,
@@ -135,7 +134,6 @@ func TestArtifactExchangeRequiresBearerAuthWhenAuthIsOptional(t *testing.T) {
 }
 
 func TestArtifactExchangeRejectsInvalidBodies(t *testing.T) {
-	t.Parallel()
 	srv := testArtifactExchangeServer(t, func(
 		context.Context,
 		ArtifactExchangeRequest,
@@ -335,7 +333,6 @@ func artifactExchangeBody(t *testing.T, target string, full bool) string {
 }
 
 func TestArtifactExchangeRejectsNonPost(t *testing.T) {
-	t.Parallel()
 	calls := 0
 	srv := testArtifactExchangeServer(t, func(context.Context, ArtifactExchangeRequest) (artifact.SyncResult, error) {
 		calls++

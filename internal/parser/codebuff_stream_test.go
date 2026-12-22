@@ -24,7 +24,6 @@ func TestDecodeCodebuffMessagesSkipsNonObjectElements(t *testing.T) {
 }
 
 func TestDecodeCodebuffMessagesInvalidJSON(t *testing.T) {
-	t.Parallel()
 	sessionDate := time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC)
 	const user = `{"id":"u1","variant":"user","content":"hello","timestamp":"10:00 AM"}`
 	tests := []struct {

@@ -635,7 +635,6 @@ func TestZencoderProviderParsesToolResultSystemTags(t *testing.T) {
 }
 
 func TestZencoderProviderParsesToolResultTaggedBlocksFilteredFromContentRaw(t *testing.T) {
-	t.Parallel()
 	// Verify that tagged text blocks in tool-result content are
 	// stripped from ContentRaw (to avoid double-rendering) and
 	// emitted as a separate system message instead.

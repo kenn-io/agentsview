@@ -143,7 +143,6 @@ func TestCursorIDEComposerHashFormat(t *testing.T) {
 }
 
 func TestCursorIDEChangedPathListsOnlyChangedComposers(t *testing.T) {
-	t.Parallel()
 	composers := []cursorIDETestComposer{
 		{id: "one-0000", updatedAt: 1782026791522, bubbles: []cursorIDETestBubble{
 			{id: "u1", bubbleType: cursorIDEBubbleTypeUser, text: "first"},

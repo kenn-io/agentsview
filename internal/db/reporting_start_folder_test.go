@@ -10,7 +10,6 @@ import (
 )
 
 func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, folder, machine, sourceProject, repository string
 		marked                                           bool
@@ -118,7 +117,6 @@ func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
 }
 
 func TestReportingStartFolderChild(t *testing.T) {
-	t.Parallel()
 	for _, folder := range []struct {
 		name, path string
 		marked     bool

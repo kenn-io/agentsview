@@ -28,7 +28,6 @@ import (
 )
 
 func TestServeBackgroundChildArgsRemovesBackgroundFlag(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		args []string
@@ -750,7 +749,6 @@ func TestServeCommandParsesBackgroundFlag(t *testing.T) {
 }
 
 func TestServeBackgroundArgsWithNoSyncKeepsExplicitFalse(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		args []string

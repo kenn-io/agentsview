@@ -157,7 +157,6 @@ func TestDBBackedProviderRawCaptureUsesOnePhysicalDatabaseSource(t *testing.T) {
 }
 
 func TestDBBackedProviderRawCaptureReportsDiscoveryCompleteness(t *testing.T) {
-	t.Parallel()
 	dbPath, _, db := newForgeTestDB(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	healthyRoot := filepath.Dir(dbPath)
@@ -738,7 +737,6 @@ func seedPiebaldProviderBasicChat(t *testing.T, dbPath string) {
 }
 
 func TestDBBackedSQLiteReadModes(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []AgentType{AgentGoose, AgentZCode, AgentForge, AgentPiebald, AgentWarp} {
 		for _, stableSnapshot := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stable=%t", agent, stableSnapshot), func(t *testing.T) {

@@ -495,7 +495,6 @@ func TestGeminiProviderParse(t *testing.T) {
 // reconciliation treats a clean DiscoverEach as authoritative and would
 // tombstone every session beneath the symlink.
 func TestGeminiProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testing.T) {
-	t.Parallel()
 	writeGeminiSession := func(t *testing.T, root, dir, id string) {
 		t.Helper()
 		path := filepath.Join(

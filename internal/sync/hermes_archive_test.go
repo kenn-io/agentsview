@@ -1314,7 +1314,6 @@ func writeHermesTranscriptFile(t *testing.T, dir, sessionID string) {
 }
 
 func TestHermesIncrementalSyncBoundsSiblingWrites(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop} {
 		for _, mode := range []string{"full sync", "state event", "WAL event", "transcript event"} {
 			t.Run(string(agent)+"/"+mode, func(t *testing.T) {
@@ -1459,7 +1458,6 @@ func TestHermesFingerprintSeedingDoesNotParseSiblingTranscripts(t *testing.T) {
 // would pass a bare context-identity check, so every case counts real
 // database opens instead.
 func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		buildRoots func(t *testing.T) (archiveRoot, configuredRoot string)

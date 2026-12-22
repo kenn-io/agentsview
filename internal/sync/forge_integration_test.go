@@ -201,7 +201,6 @@ func TestSyncEngineForgeBulkSync(t *testing.T) {
 }
 
 func TestForgeRebuildPreservesPushedSession(t *testing.T) {
-	t.Parallel()
 	for _, scenario := range []string{"reserved only", "with unreserved"} {
 		t.Run(scenario, func(t *testing.T) {
 			env := setupTestEnv(t)

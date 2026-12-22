@@ -63,7 +63,6 @@ func TestDialogueFTSUpgradePreservesMessages(t *testing.T) {
 }
 
 func TestDialogueFTSCorpusVersion(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, marker string
 		rebuild      bool
@@ -168,7 +167,6 @@ func TestDropFTSInterruptedKeepsIndexConsistent(t *testing.T) {
 }
 
 func TestDialogueProjectionSeparatesMessagesAndThinking(t *testing.T) {
-	t.Parallel()
 	for _, classified := range []bool{true, false} {
 		t.Run(strconv.FormatBool(classified), func(t *testing.T) {
 			d := testDB(t)
@@ -215,7 +213,6 @@ func TestDialogueProjectionSeparatesMessagesAndThinking(t *testing.T) {
 }
 
 func TestDialogueFTSTriggerSync(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, dialogue, hidden, replacement string }{
 		{"porter", "answerneedle", "reasoningneedle", "replacementneedle"},
 		{"cjk", "中文搜索", "工具输出", "秘密推理"},
@@ -329,7 +326,6 @@ func TestProjectionOnlyReparsePreservesTranscriptFreshness(t *testing.T) {
 }
 
 func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
-	t.Parallel()
 	for _, state := range []string{"missing", "stale", "current"} {
 		t.Run(state, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "archive.db")
@@ -380,7 +376,6 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 }
 
 func TestRepairMessageFTSInvalidatesSavedSearchPage(t *testing.T) {
-	t.Parallel()
 	t.Run("deferred rebuild", func(t *testing.T) {
 		d := testDB(t)
 		seedSearchSession(t, d, "session", "project", nil)

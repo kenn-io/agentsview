@@ -51,7 +51,6 @@ func bindRuntimePollingRecorder(t *testing.T, backend *fsnotifyBackend) (*[]Poll
 }
 
 func TestFSNotifyBackendVanishedFoldersSkipStartupAndRuntimePolling(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -104,7 +103,6 @@ func TestFSNotifyBackendVanishedFoldersSkipStartupAndRuntimePolling(t *testing.T
 }
 
 func TestFSNotifyBackendDeletePendingUsesDeferredRetry(t *testing.T) {
-	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows delete-pending errors")
 	}
@@ -135,7 +133,6 @@ func TestFSNotifyBackendDeletePendingUsesDeferredRetry(t *testing.T) {
 }
 
 func TestFSNotifyBackendDeferredReplacementRecovery(t *testing.T) {
-	t.Parallel()
 	for _, replacement := range []string{"file", "ancestor file", "symlink"} {
 		t.Run(replacement, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)
@@ -194,7 +191,6 @@ func TestFSNotifyBackendRuntimeFailureWithoutPollingCallback(t *testing.T) {
 }
 
 func TestFSNotifyBackendRuntimeFolderRecovery(t *testing.T) {
-	t.Parallel()
 	t.Run("root removed during acquisition", func(t *testing.T) {
 		backend := testFSNotifyBackend(t)
 		root := filepath.Clean(t.TempDir())
@@ -357,7 +353,6 @@ func TestFSNotifyBackendRuntimeFolderRetryBackoffSchedule(t *testing.T) {
 }
 
 func TestFSNotifyBackendFolderPollingReconcilesOnlyFailedSubtree(t *testing.T) {
-	t.Parallel()
 	for _, phase := range []string{"startup", "runtime"} {
 		t.Run(phase, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)
@@ -414,7 +409,6 @@ func TestFSNotifyBackendNestedClaudeFailurePollsProject(t *testing.T) {
 }
 
 func TestFSNotifyBackendRuntimeFailedSubtreeWalkCoversSiblings(t *testing.T) {
-	t.Parallel()
 	for _, cause := range []error{syscall.ENOSPC, os.ErrPermission} {
 		name := cause.Error()
 		t.Run(name, func(t *testing.T) {
@@ -456,7 +450,6 @@ func requireFailedRuntimeFolder(t *testing.T, backend *fsnotifyBackend, root str
 }
 
 func TestFSNotifyBackendRuntimeFolderRecoveryPreservesRootDegradation(t *testing.T) {
-	t.Parallel()
 	for _, cause := range []string{"overflow", "lost root"} {
 		t.Run(cause, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)
@@ -617,7 +610,6 @@ func TestFSNotifyBackendRemoveShallowRootClearsOwnership(t *testing.T) {
 }
 
 func TestFSNotifyBackendRemoveRecursiveRootRemovesDescendantWatches(t *testing.T) {
-	t.Parallel()
 	for _, coverage := range []string{"native", "deferred", "overflow", "deferred release error", "overflow release error", "missing release"} {
 		t.Run(coverage, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)
@@ -1588,7 +1580,6 @@ func TestFSNotifyBackendQueueOverflowRequestsFullSync(t *testing.T) {
 }
 
 func TestFSNotifyBackendEnumerationFailureKeepsPollingUntilSubtreeCovered(t *testing.T) {
-	t.Parallel()
 	for _, phase := range []string{"startup", "runtime"} {
 		t.Run(phase, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)

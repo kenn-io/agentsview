@@ -15,7 +15,6 @@ import (
 )
 
 func TestExtractProjectFromCwd_Git(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, root string) string
@@ -788,7 +787,6 @@ func TestExtractProjectFromCwdWithBranch_NestedWorktree(
 }
 
 func TestExtractProjectFromCwd_HostingWorktreeLayouts(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	tests := []struct {
 		name  string
@@ -872,7 +870,6 @@ func TestProjectFromWorktreeLayoutRequiresWorktreeLeaf(t *testing.T) {
 }
 
 func TestExtractProjectFromCwdWithBranch(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		cwd    string

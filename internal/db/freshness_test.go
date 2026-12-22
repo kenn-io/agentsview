@@ -80,7 +80,6 @@ func TestRestoreSessionStalesSourceAndClearsFreshness(t *testing.T) {
 }
 
 func TestGetSessionFilePathNotSourceMissing(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	path := "/sessions/project/transcript.jsonl"

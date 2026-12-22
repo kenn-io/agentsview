@@ -309,7 +309,6 @@ func TestArtifactPeerCheckpointHeadIsMonotonic(t *testing.T) {
 }
 
 func TestArtifactImportQueueRejectsInvalidClaims(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	tests := []struct {

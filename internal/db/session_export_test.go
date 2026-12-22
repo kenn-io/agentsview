@@ -1597,7 +1597,6 @@ func TestSessionExportUsageUsesPageReadSnapshot(t *testing.T) {
 }
 
 func TestSessionSummaryExportSelectsCompleteClaudeSnapshotBeforeDedup(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                string
 		excludedPeer, paged bool
@@ -2281,7 +2280,6 @@ func TestSessionExportCursorAllowsEquivalentFilters(t *testing.T) {
 }
 
 func TestSessionExportCursorPreservesTimezoneFilter(t *testing.T) {
-	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	for _, row := range []struct {
@@ -2805,7 +2803,6 @@ func TestSessionExportStartFolders(t *testing.T) {
 }
 
 func TestSessionExportFilterStartingFolder(t *testing.T) {
-	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "this-machine"))
@@ -2875,7 +2872,6 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 }
 
 func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, legacyFolder, legacyProject string
 		identity                          bool
@@ -2932,7 +2928,6 @@ func TestSessionExportRejectsInvalidUTF8StartFolder(t *testing.T) {
 }
 
 func TestSessionExportProjectRoot(t *testing.T) {
-	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)

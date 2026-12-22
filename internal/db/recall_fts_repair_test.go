@@ -12,7 +12,6 @@ import (
 )
 
 func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
-	t.Parallel()
 	for _, index := range []string{"entries", "evidence"} {
 		t.Run(index, func(t *testing.T) {
 			ctx := t.Context()
@@ -84,7 +83,6 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 }
 
 func TestRecallFallbackExcludesLookalikesFromBoundedCandidates(t *testing.T) {
-	t.Parallel()
 	for _, index := range []string{"entries", "evidence"} {
 		t.Run(index, func(t *testing.T) {
 			searcher := openRecallFallbackSearcher(t, index, func(d *DB) {

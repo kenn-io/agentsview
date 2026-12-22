@@ -264,7 +264,6 @@ func TestMigrateStatsFailurePreservesReport(t *testing.T) {
 // TestMigratedReferenceMatchesStoredFile verifies that migration repairs a
 // same-size corrupt object before removing the inline source.
 func TestMigratedReferenceMatchesStoredFile(t *testing.T) {
-	t.Parallel()
 	decoded, err := base64.StdEncoding.DecodeString("AAEC")
 	require.NoError(t, err)
 	sum := sha256.Sum256(decoded)
@@ -491,7 +490,6 @@ func TestMigrateSkipsStrippedAndUnservable(t *testing.T) {
 // checks: image/bmp and the non-canonical image/jpg spelling providers emit both
 // stay inline. Boundary: 0 files written per media type.
 func TestMigrateRejectsUnsupportedImageMediaTypes(t *testing.T) {
-	t.Parallel()
 	for _, mediaType := range []string{"image/bmp", "image/jpg"} {
 		t.Run(mediaType, func(t *testing.T) {
 			d := testDB(t)
@@ -735,7 +733,6 @@ func TestMigrateDeduplicatesAcrossSessions(t *testing.T) {
 // TestMigrateStateMatrix covers keep, drop, tombstoned-session, and orphan
 // rows over stored content.
 func TestMigrateStateMatrix(t *testing.T) {
-	t.Parallel()
 	// keep: inline payload migrated.
 	t.Run("keep", func(t *testing.T) {
 		d := testDB(t)

@@ -106,7 +106,6 @@ func TestSessionDeletionJournalIgnoresSoftDeleteAndClearsOnReinsert(t *testing.T
 }
 
 func TestClassificationJournalCommitsChangesAndIgnoresNoOps(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		open func(testing.TB) *DB

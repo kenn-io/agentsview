@@ -53,7 +53,6 @@ func callParseClaudeSessionFromWithLinks(
 // as CodexBar's ClaudeProbe) are skipped during parsing, while sessions
 // that also contain a real prompt or a different command are kept.
 func TestParseClaudeSession_UsageProbe(t *testing.T) {
-	t.Parallel()
 	const usageCmd = "<command-name>/usage</command-name>\n" +
 		"            <command-message>usage</command-message>\n" +
 		"            <command-args></command-args>"
@@ -183,7 +182,6 @@ func TestParseClaudeSession_HyphenatedFilename(t *testing.T) {
 }
 
 func TestParseClaudeSession_EdgeCases(t *testing.T) {
-	t.Parallel()
 	t.Run("empty file", func(t *testing.T) {
 		sess, msgs := runClaudeParserTest(t, "test.jsonl", "")
 		assert.Empty(t, msgs)
@@ -247,7 +245,6 @@ func TestParseClaudeSession_EdgeCases(t *testing.T) {
 }
 
 func TestParseClaudeSession_SkippedMessages(t *testing.T) {
-	t.Parallel()
 	t.Run("skips isMeta user messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.ClaudeMetaUserJSON("meta context", tsZero, true, false),
@@ -549,7 +546,6 @@ func TestParseClaudeSession_SkippedMessages(t *testing.T) {
 }
 
 func TestParseClaudeSession_QueuedCommand(t *testing.T) {
-	t.Parallel()
 	t.Run("carries top-level promptSource when present", func(t *testing.T) {
 		queued := `{"type":"attachment","timestamp":"` + tsZeroS2 + `",` +
 			`"promptSource":"queued","attachment":{"type":"queued_command",` +
@@ -758,7 +754,6 @@ func TestParseClaudeSession_QueuedSystemMessagesDoNotCount(t *testing.T) {
 // first message or raise the user-message count. Full and incremental
 // parses must agree.
 func TestParseClaudeSession_QueuedPeerMessagesDoNotCount(t *testing.T) {
-	t.Parallel()
 	content := loadFixture(t, "claude/queued_peer_messages.jsonl")
 
 	assertMessages := func(t *testing.T, msgs []ParsedMessage) {
@@ -884,7 +879,6 @@ func TestParseClaudeSession_QueuedSystemMessageKinds(t *testing.T) {
 }
 
 func TestParseClaudeSession_ParentSessionID(t *testing.T) {
-	t.Parallel()
 	t.Run("sessionId != fileId sets ParentSessionID", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.ClaudeUserWithSessionIDJSON("hello", tsZero, "parent-uuid"),
@@ -2456,7 +2450,6 @@ func TestParseClaudeSessionFrom_BenignAppendNoFallback(t *testing.T) {
 }
 
 func TestParseClaudeSession_TerminationStatus(t *testing.T) {
-	t.Parallel()
 	t.Run("clean", func(t *testing.T) {
 		content := loadFixture(t, "claude/valid_session.jsonl")
 		sess, _ := runClaudeParserTest(t, "test.jsonl", content)
@@ -2490,7 +2483,6 @@ func TestParseClaudeSession_TerminationStatus(t *testing.T) {
 }
 
 func TestParseClaudeSession_TokenUsage(t *testing.T) {
-	t.Parallel()
 	t.Run("explicit parser presence beats fallback inference", func(t *testing.T) {
 		msg := ParsedMessage{
 			TokenUsage:         jsontext.Value(`{"input_tokens":100,"output_tokens":50}`),
@@ -2617,7 +2609,6 @@ func loadFixture(t *testing.T, name string) string {
 }
 
 func TestTruncateRespectsRuneBoundaries(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		input  string
@@ -3140,7 +3131,6 @@ func TestParseClaudeSession_PromotesSystemSubtypes(t *testing.T) {
 }
 
 func TestIsSkippablePreviewCommand(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name    string
 		content string
@@ -3184,7 +3174,6 @@ func TestIsSkippablePreviewCommand(t *testing.T) {
 }
 
 func TestParseClaudeSession_SkipClearEffortFirstMessage(t *testing.T) {
-	t.Parallel()
 	t.Run("single /clear followed by real message", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.ClaudeUserJSON(
@@ -3323,7 +3312,6 @@ func TestParseClaudeSession_GenuineOutputMatchingTagShapeStaysUnflagged(
 // signature. The record renders no text, but its usage belongs to a
 // distinct provider response and must survive as a hidden row.
 func TestParseClaudeSession_BlankThinkingKeepsUsage(t *testing.T) {
-	t.Parallel()
 	content := loadFixture(t, "claude/blank_thinking_usage.jsonl")
 
 	assertBlankUsageRow := func(t *testing.T, msgs []ParsedMessage) {

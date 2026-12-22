@@ -202,7 +202,6 @@ func TestQueryRecallHybridWithFilterReturnsPartialAtVectorCandidateCeiling(t *te
 }
 
 func TestQueryRecallMapsSemanticAvailabilityErrors(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		searcher   db.RecallVectorSearcher
@@ -1199,7 +1198,6 @@ func TestGetRecallEntryFoundAndMissing(t *testing.T) {
 }
 
 func TestReviewRecallEntryApproveAndArchive(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		action     string
@@ -1240,7 +1238,6 @@ func TestReviewRecallEntryApproveAndArchive(t *testing.T) {
 }
 
 func TestReviewRecallEntryMapsRequestAndTransitionErrors(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		id         string
@@ -1336,7 +1333,6 @@ func TestReviewRecallEntryAllowsRevokedArchive(t *testing.T) {
 }
 
 func TestReviewRecallEntryMapsUnavailableWriters(t *testing.T) {
-	t.Parallel()
 	t.Run("usage only", func(t *testing.T) {
 		var notifications atomic.Int32
 		te := setupWithServerOpts(t, []server.Option{

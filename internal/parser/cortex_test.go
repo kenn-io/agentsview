@@ -367,7 +367,6 @@ func TestDiscoverCortexSessions_EmptyDir(t *testing.T) {
 }
 
 func TestFindCortexSourceFile(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	fpath := filepath.Join(dir, cortexTestUUID+".json")
 	require.NoError(t, os.WriteFile(fpath, []byte("{}"), 0o644))
@@ -408,7 +407,6 @@ func TestFindCortexSourceFile(t *testing.T) {
 // --- Tool detail formatting ---
 
 func TestCortexToolDetail(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		tool  string
@@ -455,7 +453,6 @@ func TestCortexToolDetail(t *testing.T) {
 }
 
 func TestExtractCortexProject(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		meta cortexSessionJSON

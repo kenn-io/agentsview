@@ -196,7 +196,6 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='remote' OR i<=2 T
 }
 
 func TestToolSubstringSelectivityThreshold(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		rows       int
@@ -684,7 +683,6 @@ func TestSubstringSearchScansWhenImportDropsIndexMidSearch(t *testing.T) {
 // Import can drop the search index after candidate selection but before the
 // query starts. Both serving and cold read-only queries must retry as a scan.
 func TestRegexSearchScansWhenImportDropsIndexBeforeFirstRow(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		cold      bool
@@ -838,7 +836,6 @@ func TestDaemonOpenBuildsIndexesForEmptyArchive(t *testing.T) {
 }
 
 func TestRequiredLiterals(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		pattern string
 		want    []RegexText
@@ -1201,7 +1198,6 @@ func TestToolSubstringIndexMatchesScanAndTracksWrites(t *testing.T) {
 }
 
 func TestToolSubstringMultiwordMatchesScan(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, pattern string
 		indexed       bool
@@ -1381,7 +1377,6 @@ func TestToolSubstringConcurrentBuilds(t *testing.T) {
 }
 
 func TestToolSubstringUnknownVersionsRemainUntouched(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "s", "project", [][2]string{{"assistant", "running"}})
@@ -1405,7 +1400,6 @@ func TestToolSubstringUnknownVersionsRemainUntouched(t *testing.T) {
 }
 
 func TestToolSubstringSelectivity(t *testing.T) {
-	t.Parallel()
 	t.Run("scope and fields", func(t *testing.T) {
 		d := testDB(t)
 		ctx := t.Context()
@@ -1612,7 +1606,6 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 }
 
 func TestRegexRequiredText(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		pattern string
 		want    []RegexText
@@ -1686,7 +1679,6 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 }
 
 func TestToolSubstringUpgradeRetry(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, trigger, triggerName string
 		pending, repairPending     bool
@@ -1972,7 +1964,6 @@ SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=2 T
 }
 
 func TestRequiredLiteralGroups(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		pattern string
 		want    [][]RegexText

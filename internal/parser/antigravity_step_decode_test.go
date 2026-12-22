@@ -14,7 +14,6 @@ import (
 // TestDecodeAntigravityStepBodies pins how each gemini_coder.Step body
 // becomes a message.
 func TestDecodeAntigravityStepBodies(t *testing.T) {
-	t.Parallel()
 	read := agTestToolCall{id: "call_read", name: "read_file", args: `{"Path":"/w/a.go"}`}
 	tests := []struct {
 		name    string
@@ -309,7 +308,6 @@ func TestAntigravityDBFillsTypedToolOutput(t *testing.T) {
 // user-role rows as history prompts, which is when history used to be copied
 // onto them by position.
 func TestMergeAntigravityDBHistoryKeepsSystemRowsAndToolResults(t *testing.T) {
-	t.Parallel()
 	prompt := ParsedMessage{Role: RoleUser, Content: "first prompt", antigravityTypedPrompt: true}
 	history := []ParsedMessage{
 		{Role: RoleUser, Content: "first prompt"},
@@ -399,7 +397,6 @@ func agTestToolResultText(msgs []ParsedMessage, id string) string {
 }
 
 func TestAntigravityProvidersSelectSources(t *testing.T) {
-	t.Parallel()
 	const id = "eeeecccc-ffff-0000-1111-222222222222"
 	view := agTestToolCall{id: "call_view", name: "view_file", args: `{"AbsolutePath":"/w/a.go"}`}
 	brainOutput := agTestBrainLine(t, map[string]any{"step_index": 2, "source": "MODEL", "type": "VIEW_FILE", "content": "brain: package a"})
@@ -450,7 +447,6 @@ func TestAntigravityProvidersSelectSources(t *testing.T) {
 // the parse in both providers, so the archived transcript is kept, rather than
 // storing nothing.
 func TestAntigravityFailsWhenNeededBrainTranscriptIsUnreadable(t *testing.T) {
-	t.Parallel()
 	const id = "eeeedddd-ffff-0000-1111-222222222222"
 	for _, p := range agTestParsers {
 		t.Run(p.name, func(t *testing.T) {
@@ -467,7 +463,6 @@ func TestAntigravityFailsWhenNeededBrainTranscriptIsUnreadable(t *testing.T) {
 }
 
 func TestAntigravityDialogueTextAcrossPaths(t *testing.T) {
-	t.Parallel()
 	t.Run("cli db normalizes user request envelope and keeps brain artifact dialogue", func(t *testing.T) {
 		const id = "eeeeaaaa-ffff-0000-1111-222222222222"
 		wrapped := "<USER_REQUEST>\nFix the visible export\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>"

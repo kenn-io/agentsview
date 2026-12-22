@@ -632,7 +632,6 @@ func canonicalTempDir(t *testing.T) string {
 }
 
 func TestResolveServiceBinPath(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, root string) (exe string, want string)

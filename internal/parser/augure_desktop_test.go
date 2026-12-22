@@ -269,7 +269,6 @@ func TestAugureDesktopTranscriptProjectRelabel(t *testing.T) {
 // TestAugureDesktopSessionIDRelabel guards the prefix swap semantics shared
 // with the TraeX and Augure CLI relabels.
 func TestAugureDesktopSessionIDRelabel(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		id   string

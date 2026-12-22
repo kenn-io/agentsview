@@ -159,7 +159,6 @@ func TestCoworkProviderDiscoversSessions(t *testing.T) {
 }
 
 func TestCoworkStreamingDiscoveryPropagatesMetadataErrors(t *testing.T) {
-	t.Parallel()
 	t.Run("decode", func(t *testing.T) {
 		root := t.TempDir()
 		dir := filepath.Join(root, "org", "workspace")

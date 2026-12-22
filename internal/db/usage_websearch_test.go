@@ -16,7 +16,6 @@ import (
 )
 
 func TestParseUsageWebSearchRequests(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		tokenJSON string

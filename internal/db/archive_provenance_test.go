@@ -31,7 +31,6 @@ func archiveProvenanceWrite(t *testing.T, database *DB) SessionBatchWrite {
 }
 
 func TestArchiveProvenanceCommitsWithContent(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"batch", "staged"} {
 		t.Run(mode, func(t *testing.T) {
 			for _, fault := range []string{"success", "content failure", "existing unowned", "different source", "different manifest", "receiver alias", "publication authority", "cancelled"} {
@@ -134,7 +133,6 @@ func TestArchiveProvenanceCommitsWithContent(t *testing.T) {
 }
 
 func TestArchiveProvenanceNewWriteRollsBack(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"batch", "staged"} {
 		t.Run(mode, func(t *testing.T) {
 			database := testDB(t)
@@ -162,7 +160,6 @@ func TestArchiveProvenanceNewWriteRollsBack(t *testing.T) {
 }
 
 func TestArchiveProvenanceRefusesOrdinaryWriters(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"upsert", "project identity", "incremental"} {
 		t.Run(mode, func(t *testing.T) {
 			database := testDB(t)
@@ -194,7 +191,6 @@ func TestArchiveProvenanceRefusesOrdinaryWriters(t *testing.T) {
 }
 
 func TestArchiveRebuildReservesAttachedSessionOwnership(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"batch", "atomic", "staged", "upsert", "project identity", "incremental", "parser exclusion"} {
 		t.Run(mode, func(t *testing.T) {
 			original := testDB(t)
@@ -269,7 +265,6 @@ func TestParserExclusionPreservesAttachedArchiveAtomically(t *testing.T) {
 }
 
 func TestArchiveRebuildRetainsOwnerAuthority(t *testing.T) {
-	t.Parallel()
 	for _, source := range []string{"source", "other-source"} {
 		t.Run(source, func(t *testing.T) {
 			sameOwner := source == "source"

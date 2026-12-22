@@ -514,7 +514,6 @@ func TestBackfillIsAutomatedFreshArchiveQueryPlans(t *testing.T) {
 }
 
 func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
-	t.Parallel()
 	const reviewPrompt = "You are a code reviewer. Review the code."
 	for _, tc := range []struct {
 		name   string
@@ -1198,7 +1197,6 @@ func TestForceBackfillIsAutomatedRunsDespiteMatchingHash(t *testing.T) {
 }
 
 func TestAutomationIgnoresToolResultAsFirstPrompt(t *testing.T) {
-	t.Parallel()
 	for _, automated := range []bool{false, true} {
 		name := "interactive"
 		prompt, result := "Explain this code.", "You are a code reviewer. Review the diff."
@@ -1231,7 +1229,6 @@ func TestAutomationIgnoresToolResultAsFirstPrompt(t *testing.T) {
 }
 
 func TestSpawnedHeadlessWorkerStaysSubagentAfterParentDeletion(t *testing.T) {
-	t.Parallel()
 	for _, link := range []string{"spawn edge", "launcher"} {
 		t.Run(link, func(t *testing.T) {
 			d := testDB(t)

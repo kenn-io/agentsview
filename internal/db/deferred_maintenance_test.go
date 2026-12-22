@@ -74,7 +74,6 @@ func TestDeferredMaintenanceBackfillsReadPaths(t *testing.T) {
 }
 
 func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
-	t.Parallel()
 	for _, signal := range []string{
 		conversationVisibleBackfillPendingKey,
 		conversationUsageKeyBackfillPendingKey,
@@ -223,7 +222,6 @@ func TestSettledDaemonOptimizesAfterArchiveGrows(t *testing.T) {
 }
 
 func TestInterruptedDeferredMaintenanceRetry(t *testing.T) {
-	t.Parallel()
 	for _, scenario := range []string{"marker failure", "eager marker", "tool backfill failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
@@ -1062,7 +1060,6 @@ func pendingUsageRevision(t *testing.T, db *DB, id string) pendingUsageRevisionS
 }
 
 func TestDeferredConversationUsageKeyBackfillEdgeCases(t *testing.T) {
-	t.Parallel()
 	t.Run("unchanged touch does not publish", func(t *testing.T) {
 		db, _, _, ids := pendingUsageRewriteFixture(t)
 		before := pendingUsageRevision(t, db, ids[0]).global
@@ -1089,7 +1086,6 @@ func TestDeferredConversationUsageKeyBackfillEdgeCases(t *testing.T) {
 }
 
 func TestDeferredConversationUsageKeyRewrites(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name              string
 		usage, swap, edit bool

@@ -156,7 +156,6 @@ func TestStartupStateWriterNilReceiver(t *testing.T) {
 }
 
 func TestServeStartingStatusLines(t *testing.T) {
-	t.Parallel()
 	base := time.Date(2026, 7, 2, 22, 0, 0, 0, time.UTC)
 	now := base.Add(72 * time.Second)
 	logPath := filepath.Join("data", "serve.log")

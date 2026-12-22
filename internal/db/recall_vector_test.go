@@ -246,7 +246,6 @@ func TestScanRecallEmbeddingUnitsFindsBackdatedMutationByRevision(t *testing.T) 
 }
 
 func TestRecallEmbeddingIncrementalPlanStaysBoundedAcrossCorpusSizes(t *testing.T) {
-	t.Parallel()
 	var plans []string
 	for _, size := range []int{10, 5000} {
 		t.Run(fmt.Sprintf("entries_%d", size), func(t *testing.T) {
@@ -480,7 +479,6 @@ func TestScanRecallEmbeddingUnitsTracksDeleteAndReinsert(t *testing.T) {
 }
 
 func TestRecallCorpusRevisionLag(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		completed string

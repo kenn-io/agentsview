@@ -11,7 +11,6 @@ import (
 )
 
 func TestConversationUsageKeysPrepareOnlyReplacedRange(t *testing.T) {
-	t.Parallel()
 	for _, legacy := range []bool{false, true} {
 		name := "pending backfill"
 		if legacy {

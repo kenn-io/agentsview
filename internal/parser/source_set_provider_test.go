@@ -9,7 +9,6 @@ import (
 )
 
 func TestSourceSetProviderPreservesSQLiteEventRelevance(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)

@@ -10,7 +10,6 @@ import (
 )
 
 func TestTrailerCommitLinksSessionResolution(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name, agent, owner string
 		trailers           []string

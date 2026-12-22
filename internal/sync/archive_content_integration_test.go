@@ -867,7 +867,6 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 }
 
 func TestArchivePolicyOrphanToolResultsDoNotChangeAutomation(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "rollout-orphan-prompts.jsonl")
 	prompt := "You are a code reviewer. Review the diff."
@@ -896,7 +895,6 @@ func TestArchivePolicyOrphanToolResultsDoNotChangeAutomation(t *testing.T) {
 }
 
 func TestArchivePolicyCortexToolResultsDoNotChangeAutomation(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		userTextBlock string

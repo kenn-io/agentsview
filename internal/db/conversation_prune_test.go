@@ -279,7 +279,6 @@ func TestPruneExpiredConversationTombstonesKeepsRetentionWindow(t *testing.T) {
 }
 
 func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	seedConversationTombstones(t, d)
 	_, removed := conversationTombstoneCounts(t, d)
@@ -380,7 +379,6 @@ func TestConversationChurnPageCountsLiveRevisions(t *testing.T) {
 }
 
 func TestPruneChurnedConversationTombstonesState(t *testing.T) {
-	t.Parallel()
 	inactive := testDB(t)
 	n, err := inactive.PruneChurnedConversationTombstones(t.Context())
 	require.NoError(t, err)
@@ -476,7 +474,6 @@ func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testi
 }
 
 func TestConversationChurnCutoffThresholds(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                  string
 		live, removed, native int

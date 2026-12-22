@@ -13,7 +13,6 @@ import (
 )
 
 func TestLineReader(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		input       string
@@ -118,7 +117,6 @@ func TestLineReader(t *testing.T) {
 }
 
 func TestLineReaderBytesRead(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		input string

@@ -114,7 +114,6 @@ func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 }
 
 func TestReplaceSessionKeepingTrashedCopyPreservesLauncherParent(t *testing.T) {
-	t.Parallel()
 	for _, prior := range []string{"", "subagent"} {
 		t.Run(prior, func(t *testing.T) {
 			d := testDB(t)
@@ -152,7 +151,6 @@ func TestReplaceSessionKeepingTrashedCopyPreservesLauncherParent(t *testing.T) {
 }
 
 func TestReplaceSessionKeepingTrashedCopyRollsBack(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		pinLoss bool
@@ -217,7 +215,6 @@ func TestReplaceSessionKeepingTrashedCopyOnlyOnPinLoss(t *testing.T) {
 }
 
 func TestReplaceSessionKeepingTrashedCopyRefusals(t *testing.T) {
-	t.Parallel()
 	t.Run("unchanged", func(t *testing.T) {
 		d := testDB(t)
 		write := replaceWrite()

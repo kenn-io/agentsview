@@ -76,7 +76,6 @@ func TestParseGrokWebConversation(t *testing.T) {
 }
 
 func TestParseGrokWebConversationEdges(t *testing.T) {
-	t.Parallel()
 	const at = "2026-10-21T08:00:00Z"
 	tests := []struct {
 		name     string
@@ -177,7 +176,6 @@ func TestParseGrokWebConversationEdges(t *testing.T) {
 // reply on a branch the web app no longer shows does not keep the chat stale,
 // while an empty partial reply under the end of the shown branch does.
 func TestGrokWebPending(t *testing.T) {
-	t.Parallel()
 	const at = "2026-10-21T08:00:00Z"
 	partial := func(id, parent, message string) map[string]any {
 		r := grokTestResponse(id, parent, "assistant", message, "2026-10-21T08:02:00Z")

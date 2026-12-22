@@ -12,7 +12,6 @@ import (
 )
 
 func TestCursorAccountQueriesUseIndexes(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct{ name, query, index, rangeCondition string }{
 		{"poll hours", cursorAccountHoursQuery, "idx_cursor_account_polls_hour", "hour_start>? AND hour_start<?"},
@@ -27,7 +26,6 @@ func TestCursorAccountQueriesUseIndexes(t *testing.T) {
 }
 
 func TestCursorAccountPollStatementsUseDedupIndex(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct {
 		name, query string
@@ -47,7 +45,6 @@ func TestCursorAccountPollStatementsUseDedupIndex(t *testing.T) {
 }
 
 func TestCursorAccountReassignmentAndClearing(t *testing.T) {
-	t.Parallel()
 	for _, owner := range []string{"", "34"} {
 		t.Run("new owner "+owner, func(t *testing.T) {
 			d := testDB(t)
@@ -203,7 +200,6 @@ func TestCursorAccountReporting(t *testing.T) {
 }
 
 func TestCursorAccountOverlappingArchivesEvidence(t *testing.T) {
-	t.Parallel()
 	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
 	poll := start.Add(24 * time.Hour)
 	events := []CursorUsageEvent{

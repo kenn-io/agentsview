@@ -485,7 +485,6 @@ func TestIcodemateCLISourceMethods(t *testing.T) {
 }
 
 func TestIcodemateCLIProviderHonorsContextDuringWork(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "cancel.jsonl")
 	writeSourceFile(t, path, claudeProviderFixture("cancel work"))

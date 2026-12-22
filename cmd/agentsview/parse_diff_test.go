@@ -377,7 +377,6 @@ func TestDoParseDiff_FailOnChangeFalseOnEmptyArchive(t *testing.T) {
 // archive) is a gate failure, not a passing vet, with an explanation on
 // stderr that also reaches --json callers.
 func TestParseDiffExitFailure(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		totals       sync.ParseDiffTotals
@@ -576,7 +575,6 @@ func TestRenderParseDiffReport_FieldCountOrdering(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_CapAndVerbose(t *testing.T) {
-	t.Parallel()
 	// IDs stay at 7 chars so shortID does not truncate them and
 	// each compact line keeps a distinguishable id.
 	var sessions []sync.SessionDiff
@@ -641,7 +639,6 @@ func TestRenderParseDiffReport_CapAndVerbose(t *testing.T) {
 }
 
 func TestRenderParseDiffReport_IncrementalSkewCapAndVerbose(t *testing.T) {
-	t.Parallel()
 	var sessions []sync.SessionDiff
 	for i := range parseDiffChangedCap + 5 {
 		sessions = append(sessions, skewSession(
@@ -699,7 +696,6 @@ func TestRenderParseDiffReport_IncrementalSkewCapAndVerbose(t *testing.T) {
 // recommendation: the note appears only when the report carries
 // incremental-skew sessions, and is absent otherwise.
 func TestRenderParseDiffReport_ResyncNote(t *testing.T) {
-	t.Parallel()
 	t.Run("note present when incremental skew > 0", func(t *testing.T) {
 		r := &sync.ParseDiffReport{
 			Totals: sync.ParseDiffTotals{

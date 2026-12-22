@@ -81,7 +81,6 @@ func TestGrokSubagentMissingMetadataStaysTopLevel(t *testing.T) {
 }
 
 func TestGrokSubagentKindsWithoutMetadata(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		kind       string
 		want       RelationshipType
@@ -148,7 +147,6 @@ func TestGrokSubagentParentsWhenParentSessionIsNotParsed(t *testing.T) {
 }
 
 func TestGrokMalformedSubagentMetaDoesNotParent(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, meta string
 	}{

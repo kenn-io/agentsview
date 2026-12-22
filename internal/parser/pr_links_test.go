@@ -121,7 +121,6 @@ func TestClaudePRLinksDeduplicateWithoutCappingDistinctLinks(t *testing.T) {
 }
 
 func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
-	t.Parallel()
 	stored := map[string]struct{}{
 		"https://github.com/owner/repo/pull/123": {},
 	}
@@ -188,7 +187,6 @@ func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
 }
 
 func TestPromptPRLinks(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		text string
 		want []string

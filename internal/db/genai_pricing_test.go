@@ -33,7 +33,6 @@ func TestGenAIPricingPreservesUpstreamJSON(t *testing.T) {
 }
 
 func TestInsertMissingGenAIPricingRefreshesEmbeddedDocument(t *testing.T) {
-	t.Parallel()
 	initial := GenAIPricingDocument{
 		Version:   "old-version",
 		SourceRef: "old-ref",

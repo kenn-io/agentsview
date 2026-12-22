@@ -69,7 +69,6 @@ func showTabCalls(block string) []string {
 }
 
 func TestResumeInRex(t *testing.T) {
-	t.Parallel()
 	const (
 		listBlocks   = testRexBin + " block ls --all --quiet --short=false"
 		recordsA     = testRexBin + " block call --block " + testRexBlockA + " program_resume_records"
@@ -196,7 +195,6 @@ func TestResumeInRexKeepsQuotedArgumentWhole(t *testing.T) {
 }
 
 func TestResumeInRexReportsFailure(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		rex     fakeRex

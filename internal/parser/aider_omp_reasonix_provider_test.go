@@ -177,7 +177,6 @@ func TestReasonixProviderChangedPathSidecar(t *testing.T) {
 }
 
 func TestReasonixProviderChangedPathLayouts(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	tests := []struct {
 		name        string

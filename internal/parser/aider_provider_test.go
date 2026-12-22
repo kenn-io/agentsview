@@ -13,7 +13,6 @@ import (
 )
 
 func TestAiderStreamingDiscoveryReportsTraversalLimits(t *testing.T) {
-	t.Parallel()
 	writeHistory := func(t *testing.T, root, project string) {
 		t.Helper()
 		dir := filepath.Join(root, project)

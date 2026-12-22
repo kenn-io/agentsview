@@ -12,7 +12,6 @@ import (
 // Claude Code ends a run it can't continue with a message it writes itself.
 // A real model's stop_sequence doesn't show that the turn is finished.
 func TestClaudeStopSequenceTermination(t *testing.T) {
-	t.Parallel()
 	prompt := `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Summarize the open issues"}}` + "\n"
 	reply := func(model string) string {
 		return `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:02Z","message":{"id":"msg_a1","role":"assistant","model":"` + model + `","stop_reason":"stop_sequence","content":[{"type":"text","text":"Not logged in."}]}}` + "\n"

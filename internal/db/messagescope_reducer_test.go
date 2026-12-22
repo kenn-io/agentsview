@@ -30,7 +30,6 @@ func scopeAssistant(session string, ord int, model string) MessageInput {
 }
 
 func TestScopeReducerPairing(t *testing.T) {
-	t.Parallel()
 	f := ScopeFilter{Models: map[string]struct{}{"sonnet": {}}}
 
 	t.Run("selected assistant flushes preceding user", func(t *testing.T) {
@@ -115,7 +114,6 @@ func TestScopeReducerPairing(t *testing.T) {
 }
 
 func TestScopeReducerOrdering(t *testing.T) {
-	t.Parallel()
 	f := ScopeFilter{Models: map[string]struct{}{"sonnet": {}}}
 
 	t.Run("decreasing ordinal within session errors", func(t *testing.T) {

@@ -278,7 +278,6 @@ func TestJunieFingerprintKeepsExistingSummaryEncoding(t *testing.T) {
 }
 
 func TestJunieScopedDiscoveryPreparesOnlyRequestedRoots(t *testing.T) {
-	t.Parallel()
 	for _, warm := range []bool{false, true} {
 		t.Run(fmt.Sprintf("warm=%t", warm), func(t *testing.T) {
 			root := t.TempDir()
@@ -379,7 +378,6 @@ func TestJunieSourceSetReusesIndexSnapshotWhileParsing(t *testing.T) {
 }
 
 func TestJunieIndexChangeWorkIsBoundedByChangedSessions(t *testing.T) {
-	t.Parallel()
 	for _, sessionCount := range []int{2, 128} {
 		t.Run(fmt.Sprintf("sessions-%d", sessionCount), func(t *testing.T) {
 			root := t.TempDir()
@@ -724,7 +722,6 @@ func TestJunieFindSourceRefreshesIndexSummary(t *testing.T) {
 }
 
 func TestJunieFindSourcePreservesPendingIndexChanges(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		request FindSourceRequest
@@ -871,7 +868,6 @@ func TestJunieUnavailableIndexSessionDoesNotStayPending(t *testing.T) {
 }
 
 func TestJunieIndexStatErrorPreservesBaseline(t *testing.T) {
-	t.Parallel()
 	for _, blockRoot := range []bool{false, true} {
 		name := "event stream"
 		if blockRoot {
@@ -937,7 +933,6 @@ func TestOpenJuniePinnedFileRejectsReplacement(t *testing.T) {
 }
 
 func TestJunieOversizedRecords(t *testing.T) {
-	t.Parallel()
 	for _, target := range []string{"events.jsonl", "index.jsonl"} {
 		t.Run(target, func(t *testing.T) {
 			root := t.TempDir()

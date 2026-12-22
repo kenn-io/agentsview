@@ -103,7 +103,6 @@ func TestHermesRawCapturePlanKeepsProfilesIsolatedFromLinks(t *testing.T) {
 }
 
 func TestHermesRawCapturePlanLinkedSessionsDirectory(t *testing.T) {
-	t.Parallel()
 	t.Run("inside the home", func(t *testing.T) {
 		home := canonicalRawCaptureTestPath(t, t.TempDir())
 		createHermesStateDB(t, home)

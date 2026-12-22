@@ -362,7 +362,6 @@ func TestAgentByPrefixShelley(t *testing.T) {
 }
 
 func TestShelleyTokenCount(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   jsontext.Value

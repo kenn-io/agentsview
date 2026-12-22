@@ -26,7 +26,6 @@ func writeCodeBuddyFixture(t *testing.T, root, workspace, id string) string {
 }
 
 func TestCodeBuddySourceContent(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, envelope, extra, content, cwd string }{
 		{"multiple blocks", "Workspace Folder: /workspace/demo\n", `{"sourceContentBlocks":[{"text":"first"},{"text":"second"}]}`, "first\nsecond", "/workspace/demo"},
 		{"blank source fallback", "<user_query>hello</user_query>", `{"sourceContentBlocks":[{"text":"  "}]}`, "hello", ""},
@@ -76,7 +75,6 @@ func TestCodeBuddyDiscoveryParseFingerprint(t *testing.T) {
 }
 
 func TestCodeBuddyChangedPaths(t *testing.T) {
-	t.Parallel()
 	for _, unrelated := range []int{1, 100} {
 		t.Run(strconv.Itoa(unrelated), func(t *testing.T) {
 			root := t.TempDir()

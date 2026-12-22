@@ -377,7 +377,6 @@ func TestAntigravityCLIProviderUsesLastConversationsWorkspace(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderPreservesRemoteCwd(t *testing.T) {
-	t.Parallel()
 	tests := map[string]func(string) ProviderConfig{
 		"path rewriter": func(root string) ProviderConfig {
 			return ProviderConfig{
@@ -1144,7 +1143,6 @@ func antigravitySQLiteProviderCases() map[string]antigravitySQLiteProviderCase {
 // each parse schedule the next one. Committed writes land in the main file
 // or the -wal and must keep resolving.
 func TestAntigravityProvidersIgnoreBareShmEvents(t *testing.T) {
-	t.Parallel()
 	for name, tc := range antigravitySQLiteProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1199,7 +1197,6 @@ func TestAntigravityProvidersIgnoreBareShmEvents(t *testing.T) {
 // -shm index leaves both the provider fingerprint and the legacy effective
 // file info unchanged, while -wal and main-file writes still move them.
 func TestAntigravityProvidersFingerprintIgnoresShm(t *testing.T) {
-	t.Parallel()
 	for name, tc := range antigravitySQLiteProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1266,7 +1263,6 @@ func TestAntigravityProvidersFingerprintIgnoresShm(t *testing.T) {
 // the -shm index, so the parse must not move the fingerprint it was
 // scheduled from.
 func TestAntigravityProvidersParseLeavesFingerprintStable(t *testing.T) {
-	t.Parallel()
 	for name, tc := range antigravitySQLiteProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1340,7 +1336,6 @@ func leaveAntigravityWALSidecars(t *testing.T, dbPath string) {
 }
 
 func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
-	t.Parallel()
 	for name, tc := range antigravitySQLiteProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1371,7 +1366,6 @@ func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
 }
 
 func TestAntigravityCLIBrainTranscriptPromptEnvelope(t *testing.T) {
-	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	const prompt = "What is the capital of Türkiye? Answer in one word, do not use tools."
 	const envelope = `<USER_REQUEST>
@@ -1443,7 +1437,6 @@ The user changed setting Model Selection from None to Gemini 3.8 Flash (Low). No
 }
 
 func TestAntigravityCLIProducerLiteralEnvelopeHistory(t *testing.T) {
-	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	const literal = "<USER_REQUEST>Prompt</USER_REQUEST><ADDITIONAL_METADATA>literal context</ADDITIONAL_METADATA>"
 	line, err := json.Marshal(map[string]any{
@@ -1498,7 +1491,6 @@ func TestAntigravityCLISQLiteLiteralEnvelopeWhitespaceHistory(t *testing.T) {
 }
 
 func TestAntigravityCLIBrainTranscriptAndFailClosed(t *testing.T) {
-	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	tests := []struct {
 		name      string
@@ -1626,7 +1618,6 @@ func (f antigravityCLIBrainFixture) write(t *testing.T, id string) string {
 }
 
 func TestAntigravityCLIBrainTranscriptSourceSelection(t *testing.T) {
-	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	const coveringSidecar = `{"steps":[
 		{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"2026-05-17T06:40:00Z"},"userInput":{"userResponse":"Check deployment"}},
@@ -1809,7 +1800,6 @@ func TestAntigravityGenMetadataDoesNotAttachToNonPlannerStep(t *testing.T) {
 // missing output step; one whose last step is a known non-planner step stays
 // an event.
 func TestAntigravityBrainTranscriptGenMetadataTargetsModelEntry(t *testing.T) {
-	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	transcript := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-05-17T06:40:00Z","content":"Check deployment"}` + "\n" +
 		`{"step_index":1,"source":"MODEL","type":"RUN_COMMAND","created_at":"2026-05-17T06:40:20Z","content":"ran the deployment check"}` + "\n"

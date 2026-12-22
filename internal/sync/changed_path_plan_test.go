@@ -400,7 +400,6 @@ func TestPlanChangedPathsClaudeProcessesOnlyChangedSession(t *testing.T) {
 // must select its owning transcript instead of re-reading every Claude
 // session on the host.
 func TestPlanChangedPathsClaudeToolResultSelectsOwningSession(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project-a")
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
@@ -996,7 +995,6 @@ func TestDiscoverChangedPathFallbackIsProviderBounded(t *testing.T) {
 }
 
 func TestPlanChangedPathsAntigravityCompanions(t *testing.T) {
-	t.Parallel()
 	for _, provider := range []struct {
 		agent parser.AgentType
 		dir   string

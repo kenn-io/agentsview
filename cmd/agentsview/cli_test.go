@@ -117,7 +117,6 @@ func TestPruneCommandFilters(t *testing.T) {
 }
 
 func TestPruneCommandRejectsEmptyAgent(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -399,7 +398,6 @@ func TestExecuteCLIWithLegacyFlagCompatWarnsOnce(t *testing.T) {
 // on an unknown flag. The deprecated top-level aliases are separate command
 // instances and are covered too.
 func TestServeCommandsAcceptHiddenPprofFlag(t *testing.T) {
-	t.Parallel()
 	for _, path := range []string{
 		"serve",
 		"replica clickhouse serve", "clickhouse serve",

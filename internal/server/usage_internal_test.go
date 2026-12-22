@@ -87,7 +87,6 @@ func (s usageProjectCatalogFailureStore) GetActiveProjectLabels(context.Context)
 }
 
 func TestUsageStreamMapsCatalogFailures(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		err     error
@@ -611,7 +610,6 @@ func TestUsagePairwiseComparisonOpenAPIAllowsNullCostPerSessionDelta(
 }
 
 func TestUsageRoutesRejectUnknownProjectKeysBeforeQuerying(t *testing.T) {
-	t.Parallel()
 	for _, path := range []string{
 		"/api/v1/usage/summary", "/api/v1/usage/summary/stream",
 		"/api/v1/usage/comparison",
@@ -641,7 +639,6 @@ func TestUsageRoutesRejectUnknownProjectKeysBeforeQuerying(t *testing.T) {
 }
 
 func TestUsageSummaryPartialOptIn(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, suffix     string
 		partial          bool

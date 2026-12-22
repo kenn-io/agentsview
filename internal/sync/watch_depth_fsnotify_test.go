@@ -235,7 +235,6 @@ func TestFSNotifyBackendRuntimeCreateFollowsExtraDirectories(t *testing.T) {
 }
 
 func TestFSNotifyBackendAntigravityCLIContainerWatchPlan(t *testing.T) {
-	t.Parallel()
 	const id = "66666666-7777-8888-9999-aaaaaaaaaaaa"
 
 	layouts := []struct {

@@ -48,7 +48,6 @@ func TestTrendsTermsEndpoint(t *testing.T) {
 }
 
 func TestTrendsTermsValidation(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	t.Run("missing term", func(t *testing.T) {

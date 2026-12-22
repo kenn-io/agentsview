@@ -986,7 +986,6 @@ func TestCodexTranscriptFidelityUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
-	t.Parallel()
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode},
 		db.ScopedDataVersionProviders(137, 138))
@@ -2809,7 +2808,6 @@ func TestZCodeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
 }
 
 func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		agent       parser.AgentType
 		unavailable string
@@ -3728,7 +3726,6 @@ func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
 }
 
 func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
-	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			ctx := t.Context()

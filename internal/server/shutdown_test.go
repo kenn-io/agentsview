@@ -64,7 +64,6 @@ func TestShutdownCancelsOnDemandArchiveSources(t *testing.T) {
 }
 
 func TestOnDemandEngineInitializationSurvivesRequestCancellation(t *testing.T) {
-	t.Parallel()
 	for _, withBase := range []bool{false, true} {
 		name := "default_lifecycle"
 		if withBase {

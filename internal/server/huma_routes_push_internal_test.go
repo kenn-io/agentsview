@@ -87,7 +87,6 @@ func TestPGPushProgressLoggerThrottlesAndReportsPhases(t *testing.T) {
 }
 
 func TestPGPushVectorSourceGating(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		wired     bool
@@ -309,7 +308,6 @@ func TestPGPushEnsuresPricingAfterLocalSync(t *testing.T) {
 }
 
 func TestReplicaPushUnreachableTargetFailsBeforeDiscoveryAndSync(t *testing.T) {
-	t.Parallel()
 	for _, backend := range []struct {
 		name    string
 		path    string
@@ -563,7 +561,6 @@ func TestSyncThenRunForPushRunnerErrorSkipsPush(t *testing.T) {
 }
 
 func TestSyncThenRunForPushCopiesHealthyArchiveBesideCorruptSource(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{
 		parser.AgentDeepSeekHarness: {root},
@@ -798,7 +795,6 @@ func TestSyncThenRunForPushStaleArchiveIgnoresBatchAndUsesWorker(t *testing.T) {
 }
 
 func TestPGPushRejectsMalformedWatchScopeBeforeSSE(t *testing.T) {
-	t.Parallel()
 	f := newSyncRouteFixture(t)
 	tests := []struct {
 		name  string
@@ -853,7 +849,6 @@ func TestPGPushRejectsMalformedWatchScopeBeforeSSE(t *testing.T) {
 }
 
 func TestPGPushRejectsWatchPathsOutsideStartupProviderRoots(t *testing.T) {
-	t.Parallel()
 	f := newSyncRouteFixture(t)
 	outside := filepath.Join(t.TempDir(), "session.jsonl")
 	for _, tt := range []struct {
@@ -1042,7 +1037,6 @@ func TestValidatePushWatchScopeAcceptsAliasIndexWithoutEngine(t *testing.T) {
 // a delegated push that leaves push_vectors out keeps the vector phase on,
 // matching the [pg] config default, while an explicit false still opts out.
 func TestReplicaPushTargetOmittedPushVectorsDefaultsOn(t *testing.T) {
-	t.Parallel()
 	s := testServerWithConfig(config.Config{})
 	for _, tt := range []struct {
 		name string
@@ -1067,7 +1061,6 @@ func TestReplicaPushTargetOmittedPushVectorsDefaultsOn(t *testing.T) {
 // the target's push_batch_size to the pusher, and that omitting it selects
 // the push default.
 func TestReplicaPushTargetCarriesPushBatchSize(t *testing.T) {
-	t.Parallel()
 	s := testServerWithConfig(config.Config{})
 	for _, tt := range []struct {
 		name string

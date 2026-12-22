@@ -1298,7 +1298,6 @@ func TestKiroProviderIgnoresBareShmSibling(t *testing.T) {
 // permission-only errors to warnings, so the malformed database must survive
 // in the returned error in either root order instead of being dropped.
 func TestKiroProviderDiscoveryKeepsLaterFailureAfterPermissionDenial(t *testing.T) {
-	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
 	}

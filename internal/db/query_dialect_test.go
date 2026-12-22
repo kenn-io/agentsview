@@ -29,7 +29,6 @@ func encodeBranchFilterTokensForTest(branches ...BranchInfo) string {
 }
 
 func TestBuildSessionFilterSQLRendersEquivalentDialectFilters(t *testing.T) {
-	t.Parallel()
 	minToolFailures := 2
 	filter := SessionFilter{
 		Project:              "proj-a",
@@ -146,7 +145,6 @@ func TestBuildSessionFilterSQLRendersEquivalentDialectFilters(t *testing.T) {
 }
 
 func TestBuildSessionFilterSQLResolvesDSTDateBounds(t *testing.T) {
-	t.Parallel()
 	filter := SessionFilter{
 		DateFrom: "2024-03-10",
 		DateTo:   "2024-03-10",
@@ -172,7 +170,6 @@ func TestBuildSessionFilterSQLResolvesDSTDateBounds(t *testing.T) {
 }
 
 func TestBuildSessionFilterSQLRendersIncludeChildrenCTE(t *testing.T) {
-	t.Parallel()
 	filter := SessionFilter{
 		IncludeChildren:  true,
 		Machine:          "laptop,server",
@@ -221,7 +218,6 @@ func TestBuildSessionFilterSQLHandlesEmptyCSVFilters(t *testing.T) {
 }
 
 func TestBuildSessionFilterSQLRendersBranchPairs(t *testing.T) {
-	t.Parallel()
 	filter := SessionFilter{
 		Machine: "laptop",
 		GitBranch: encodeBranchFilterTokensForTest(
@@ -334,7 +330,6 @@ func TestBranchPairClauseArgsNoMatchDiscardsEarlierBindings(t *testing.T) {
 }
 
 func TestSessionCursorFragmentsAreParameterized(t *testing.T) {
-	t.Parallel()
 	cursor := SessionCursor{
 		EndedAt: "2026-06-08T12:00:00Z",
 		ID:      "sess-123",
@@ -378,7 +373,6 @@ func TestSessionCursorFragmentsAreParameterized(t *testing.T) {
 }
 
 func TestQueryDialectPredicatesKeepUserValuesParameterized(t *testing.T) {
-	t.Parallel()
 	userPattern := "secret%' OR 1=1 --"
 	userRegex := "(?i)secret.*token"
 
@@ -437,7 +431,6 @@ func normalizeSQL(s string) string {
 }
 
 func TestBuildSessionFilterSQLPRHost(t *testing.T) {
-	t.Parallel()
 	for _, dialect := range []QueryDialect{SQLiteQueryDialect(), PostgresQueryDialect(), ClickHouseQueryDialect()} {
 		t.Run(dialect.name, func(t *testing.T) {
 			where, args := BuildSessionFilterSQL(SessionFilter{PR: PRFilter{Number: 12}}, dialect)

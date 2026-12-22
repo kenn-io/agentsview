@@ -637,7 +637,6 @@ func TestInsightHumanOutputSanitizesStoredFields(t *testing.T) {
 }
 
 func TestInsightHumanOutputOmitsNilAndEmptyModelPrompt(t *testing.T) {
-	t.Parallel()
 	empty := ""
 	for _, tc := range []struct {
 		name   string

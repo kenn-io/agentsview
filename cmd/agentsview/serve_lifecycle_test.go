@@ -825,7 +825,6 @@ func TestStopTargetConfirmedRejectsReusedPID(t *testing.T) {
 }
 
 func TestServeStatusLinesLifetime(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		timeout time.Duration
 		want    string

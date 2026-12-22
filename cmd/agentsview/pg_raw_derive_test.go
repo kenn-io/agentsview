@@ -28,7 +28,6 @@ import (
 )
 
 func TestPGRawReparseRequiresNonemptyRunID(t *testing.T) {
-	t.Parallel()
 	for _, args := range [][]string{{"--run-id", ""}, {"--run-id", " "}, {"--repair=false"}} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			cmd := newPGRawReparseCommand()
@@ -256,7 +255,6 @@ func TestPGRawRuntimeReadinessFailureCleansBeforeReturn(t *testing.T) {
 }
 
 func TestHostedProjectionConfiguredContentPolicies(t *testing.T) {
-	t.Parallel()
 	parsed := parser.ParseResult{Session: parser.ParsedSession{ID: "policy-session", Agent: parser.AgentClaude}, Messages: []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleAssistant, Content: "checking", ToolCalls: []parser.ParsedToolCall{{ToolUseID: "read", ToolName: "Read", Category: "Read", InputJSON: `{"path":"file"}`}, {ToolUseID: "bash", ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"true"}`}, {ToolUseID: "mcp", ToolName: "mcp__example__lookup", Category: "MCP"}}},
 		{Ordinal: 1, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{ToolUseID: "read", ContentRaw: `"private result"`, ContentLength: 14}, {ToolUseID: "bash", ContentRaw: `[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`}, {ToolUseID: "mcp", ContentRaw: `"mcp result"`}}},

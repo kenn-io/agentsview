@@ -446,7 +446,6 @@ func TestPiProviderDiscoversSymlinkedCWDDirectory(t *testing.T) {
 }
 
 func TestPiProviderSkipsSubagentArtifacts(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []AgentType{AgentPi, AgentOMO, AgentStepCode} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
@@ -786,7 +785,6 @@ func TestOMPProviderDiscoversNestedSubagents(t *testing.T) {
 }
 
 func TestOMPProviderDiscoversPathParentSubagentTree(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name                string
 		parentReference     string
@@ -1064,7 +1062,6 @@ func piChildFixture(t *testing.T, sessionID, parentPath string) string {
 // Toggle-provable: guarding the run-directory lineage on an empty
 // parentSessionID types these children as forks.
 func TestPiProviderMarksHeaderParentedSubagentRunsAsSubagents(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []AgentType{AgentPi, AgentOMO} {
 		t.Run(string(agent), func(t *testing.T) {
 			prefix := string(agent) + ":"
@@ -1099,7 +1096,6 @@ func TestPiProviderMarksHeaderParentedSubagentRunsAsSubagents(t *testing.T) {
 // a run under an explicit sessionDir has no parent transcript above it, and a
 // session outside a run-N directory is a /fork or /clone.
 func TestPiProviderKeepsHeaderParentOutsideSubagentRunsAsFork(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "encoded-cwd")
 	parentPath := filepath.Join(proj, "2026-10-09T10-00-00-000Z_parent-uuid.jsonl")
@@ -1167,7 +1163,6 @@ func TestPiProviderDiscoversNestedSubagentsWithoutDuplicates(t *testing.T) {
 // transcript at <parent>.jsonl. An explicit pi-subagents sessionDir has no
 // parent transcript above the run, so it must stay a standalone session.
 func TestPiProviderLeavesUnmatchedSubagentShapesUnlinked(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		child string

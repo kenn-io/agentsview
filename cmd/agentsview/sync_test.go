@@ -378,7 +378,6 @@ func TestDoSyncUnknownCoordinatorFailureRemainsLocalError(t *testing.T) {
 }
 
 func TestConfiguredHTTPCoordinatorFailureUsesPrimaryOperationOnly(t *testing.T) {
-	t.Parallel()
 	hosts := []config.RemoteHost{
 		{Host: "alpha", Transport: config.RemoteTransportHTTP},
 		{Host: "cleanup", Transport: config.RemoteTransportHTTP},
@@ -1266,7 +1265,6 @@ func (e *syncTransportCleanupError) RetryCleanup() error {
 }
 
 func TestSyncLocalAndRemotes_ResyncForcesRemoteFull(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		cfgFull   bool
@@ -1302,7 +1300,6 @@ func TestSyncLocalAndRemotes_ResyncForcesRemoteFull(t *testing.T) {
 }
 
 func TestUseDaemonForSync(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		readOnly bool
@@ -1574,7 +1571,6 @@ func TestNonTerminalProgressOutputIsBounded(t *testing.T) {
 }
 
 func TestResyncProgressPrinterShowsRepairCounts(t *testing.T) {
-	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		t.Run(fmt.Sprintf("terminal=%t", terminal), func(t *testing.T) {
 			var out bytes.Buffer

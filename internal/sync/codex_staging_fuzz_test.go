@@ -113,7 +113,6 @@ func (f *failingStagedResults) InsertEventsTx(
 // resolution or event insert), the archive keeps the complete prior
 // content — never a partial rewrite.
 func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
-	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")

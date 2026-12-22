@@ -11,7 +11,6 @@ import (
 )
 
 func TestSourceMissingSchemaStartsAndMigratesWithoutDataLoss(t *testing.T) {
-	t.Parallel()
 	t.Run("new database", func(t *testing.T) {
 		d := testDB(t)
 		assertSourceTombstoneSchema(t, d)

@@ -114,7 +114,6 @@ func TestReplicaWatchHealthRecordsPushOutcomes(t *testing.T) {
 }
 
 func TestReplicaWatchStall(t *testing.T) {
-	t.Parallel()
 	now := time.Date(2026, 10, 26, 21, 30, 0, 0, time.UTC)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	// The watcher pushes at least every 15 minutes; the check allows 10
@@ -214,7 +213,6 @@ func TestReplicaWatchStall(t *testing.T) {
 // TestReplicaPushWatchOwnersRecordHealth runs both archive owners' watch
 // loops and checks that each push they run lands in the health record.
 func TestReplicaPushWatchOwnersRecordHealth(t *testing.T) {
-	t.Parallel()
 	local := testLocalArchiveWriteBackend(t)
 	owners := []struct {
 		name string

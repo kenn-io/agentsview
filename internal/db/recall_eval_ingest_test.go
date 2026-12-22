@@ -13,7 +13,6 @@ import (
 )
 
 func TestFlattenTrajectoryText(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -62,7 +61,6 @@ func TestFlattenTrajectoryTextDeterministic(t *testing.T) {
 }
 
 func TestChunkText(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   string

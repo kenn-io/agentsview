@@ -36,7 +36,6 @@ func assertSameDir(t *testing.T, label, got, want string) {
 }
 
 func TestShellQuote(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -99,7 +98,6 @@ func TestResumeCommandCopilotSubagent(t *testing.T) {
 }
 
 func TestResumeCommandCodexRevertPage(t *testing.T) {
-	t.Parallel()
 	const (
 		thread = "11111111-1111-4111-8111-111111111111"
 		page   = thread + "_22222222-2222-4222-8222-222222222222"
@@ -278,7 +276,6 @@ func TestDetectTerminalLinux_EnvTerminalWithArgs(t *testing.T) {
 }
 
 func TestLaunchClaudeDesktop(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		sessionID string
@@ -379,7 +376,6 @@ func TestReadCursorLastWorkingDir(t *testing.T) {
 }
 
 func TestCursorProjectDirNameFromTranscriptPath(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		path string
@@ -610,7 +606,6 @@ func TestResolveCursorProjectDirNameFromRootHintSymlinkMatch(
 }
 
 func TestResolveSessionDir(t *testing.T) {
-	t.Parallel()
 	// Create a real temp directory for the "absolute path" cases.
 	tmpDir := t.TempDir()
 
@@ -1110,7 +1105,6 @@ func TestResolveSessionDirCursorProjectFallbackCanonicalizesSymlink(t *testing.T
 }
 
 func TestResumeLaunchCwd(t *testing.T) {
-	t.Parallel()
 	cwd := t.TempDir()
 
 	tests := []struct {

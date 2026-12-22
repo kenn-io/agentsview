@@ -35,7 +35,6 @@ func TestImportOnlyProviderExportCapabilitiesAreAgentSpecific(t *testing.T) {
 // that uses every feature each format can carry, so a declaration that claims
 // a field the parser never fills, or misses one it does, fails here.
 func TestImportOnlyProviderContentCapabilitiesMatchParsedExports(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	writeChatGPTFixture(t, dir, "conversations-001.json", `[{
   "conversation_id": "caps", "title": "Caps", "current_node": "n4",

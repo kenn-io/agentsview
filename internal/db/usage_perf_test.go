@@ -332,7 +332,6 @@ func signedUint64Delta(after, before uint64) int64 {
 }
 
 func TestDumpSidebarJSONRejectsDBAndSidecars(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "sessions.db")
 	require.NoError(t, os.WriteFile(dbPath, []byte("db"), 0o644))

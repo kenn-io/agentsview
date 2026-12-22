@@ -11,7 +11,6 @@ import (
 )
 
 func TestFrictionErrorGroupsLatestPosition(t *testing.T) {
-	t.Parallel()
 	at := time.Date(2026, 7, 8, 3, 20, 43, 0, time.UTC)
 	for _, tc := range []struct {
 		name          string

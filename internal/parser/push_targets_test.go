@@ -8,7 +8,6 @@ import (
 )
 
 func TestPushTargets(t *testing.T) {
-	t.Parallel()
 	good := []PushTarget{{"example/project", "feature"}}
 	porcelain := " \trefs/heads/local:refs/heads/feature\tabc1234..def5678"
 	for _, tt := range []struct {

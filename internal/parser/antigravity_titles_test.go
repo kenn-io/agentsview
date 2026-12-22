@@ -56,7 +56,6 @@ func TestAntigravityTitleCacheExpiresMatchingMarkers(t *testing.T) {
 }
 
 func TestAntigravityCLISessionRoot(t *testing.T) {
-	t.Parallel()
 	const id = "11111111-2222-3333-4444-555555555555"
 	root := filepath.Join(t.TempDir(), "profile", "antigravity-acp")
 	tests := []struct {
@@ -104,7 +103,6 @@ func TestAntigravityCLISessionRoot(t *testing.T) {
 }
 
 func TestAntigravityTitleStoreOwner(t *testing.T) {
-	t.Parallel()
 	base := t.TempDir()
 	direct := filepath.Join(base, "direct")
 	require.NoError(t, os.MkdirAll(filepath.Join(direct, "conversations"), 0o755))
@@ -208,7 +206,6 @@ func TestPreservesStoredSessionNameAntigravityCLI(t *testing.T) {
 }
 
 func TestParseAntigravityAnnotationTitle(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		input   string
@@ -289,7 +286,6 @@ func TestParseAntigravityAnnotationTitle(t *testing.T) {
 }
 
 func TestAntigravityAnnotationTitleStore(t *testing.T) {
-	t.Parallel()
 	const id = "11111111-2222-3333-4444-555555555555"
 	base := t.TempDir()
 	direct := filepath.Join(base, "direct")
@@ -429,7 +425,6 @@ func TestAntigravityResolvedTitlesKeepsReadableAnnotationsWhenOneFails(t *testin
 }
 
 func TestAntigravityResolvedTitlesFor(t *testing.T) {
-	t.Parallel()
 	const (
 		idSummary = "11111111-1111-1111-1111-111111111111"
 		idAnn     = "22222222-2222-2222-2222-222222222222"

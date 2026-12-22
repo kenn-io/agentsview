@@ -154,7 +154,6 @@ func insertInsightFixtures(t *testing.T, d *DB, entries []Insight) []int64 {
 }
 
 func TestListInsights(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 
 	seedFiltersData := func(t *testing.T, d *DB) []int64 {

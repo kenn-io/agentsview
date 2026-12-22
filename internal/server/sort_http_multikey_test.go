@@ -35,7 +35,6 @@ func seedForMultiKey(t *testing.T, te *testEnv) {
 // TestListSessions_OrderBy_MultiKey exercises the comma-separated key:dir spec
 // and the descending fallback for unsuffixed keys over HTTP.
 func TestListSessions_OrderBy_MultiKey(t *testing.T) {
-	t.Parallel()
 	t.Run("explicit per-key directions", func(t *testing.T) {
 		te := setup(t)
 		seedForMultiKey(t, te)
@@ -89,7 +88,6 @@ func TestListSessions_OrderBy_MultiKeyPagination(t *testing.T) {
 
 // TestListSessions_OrderBy_Invalid rejects malformed order_by specs with 400.
 func TestListSessions_OrderBy_Invalid(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "p", 3)
 

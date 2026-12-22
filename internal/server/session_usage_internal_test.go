@@ -93,7 +93,6 @@ func FuzzSessionUsageRawFallback(f *testing.F) {
 type rawUsageContextKey struct{}
 
 func TestSessionUsageRawResolverErrors(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                string
 		exactErr, suffixErr error
@@ -155,7 +154,6 @@ func (s canonicalUsageStore) FindSessionIDsByRawSuffix(context.Context, string, 
 }
 
 func TestSessionUsageCanonicalMissSkipsResolver(t *testing.T) {
-	t.Parallel()
 	for _, id := range []string{"codex:missing", "freebuff:missing", "host~missing"} {
 		t.Run(id, func(t *testing.T) {
 			store := canonicalUsageStore{t: t, id: id}
@@ -169,7 +167,6 @@ func TestSessionUsageCanonicalMissSkipsResolver(t *testing.T) {
 }
 
 func TestSessionUsageRawCanonicalRetryStops(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		err    error

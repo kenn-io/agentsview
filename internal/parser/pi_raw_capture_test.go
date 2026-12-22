@@ -40,7 +40,6 @@ func planPiRawCapture(t *testing.T, agent AgentType, roots []string, changed str
 }
 
 func TestPiRawCaptureFamily(t *testing.T) {
-	t.Parallel()
 	sibling := func(_, dir, _ string) string { return filepath.Join(dir, "parent-file.jsonl") }
 	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
@@ -118,7 +117,6 @@ func TestPiRawCaptureFamily(t *testing.T) {
 }
 
 func TestPiRawCaptureRejectsUnsupportedLayoutsAndDirectAPI(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		agent AgentType
 		rel   string
@@ -261,7 +259,6 @@ func TestPiRawCaptureDiscoveryErrorsAndSymlinkCycles(t *testing.T) {
 }
 
 func TestPiRawCaptureParentSafetyAndValidation(t *testing.T) {
-	t.Parallel()
 	link := func(t *testing.T, target, path string) {
 		t.Helper()
 		if err := os.Symlink(target, path); err != nil {
@@ -390,7 +387,6 @@ func TestPiRawCaptureParentSafetyAndValidation(t *testing.T) {
 }
 
 func TestPiRawCaptureStructuralParentAndCollisions(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		agent AgentType
 		child string

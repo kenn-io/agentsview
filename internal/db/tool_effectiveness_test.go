@@ -45,7 +45,6 @@ func seedToolRateFixture(t *testing.T, d *DB) {
 }
 
 func TestToolEffectivenessFilteredRatesAndEvidence(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	seedToolRateFixture(t, d)
 	for _, tc := range []struct {
@@ -249,7 +248,6 @@ func TestToolObservationsReplacementFingerprintAndOrphanCopy(t *testing.T) {
 }
 
 func TestToolObservationsFullReplaceWritesWithCalls(t *testing.T) {
-	t.Parallel()
 	for _, route := range []string{"single", "batch", "batch-transcripts", "observations-transcripts"} {
 		t.Run(route, func(t *testing.T) {
 			d := testDB(t)
@@ -317,7 +315,6 @@ func TestToolObservationDeltaPointUpdatesAndRollback(t *testing.T) {
 }
 
 func TestBuildToolMetricEvidenceLinksOnlyStoredMessages(t *testing.T) {
-	t.Parallel()
 	counts := ToolEffectivenessCounts{EmptyCalls: 1}
 	for _, tc := range []struct {
 		name    string

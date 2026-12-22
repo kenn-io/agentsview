@@ -231,7 +231,6 @@ func TestFactoryCompanionMapping(t *testing.T) {
 }
 
 func TestFactoryProviderParseHonorsFilesystemProjectDiscoveryPolicy(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repository")
 	cwd := filepath.Join(repo, "nested")
@@ -286,7 +285,6 @@ func TestParseFactorySessionStopsWhenCanceled(t *testing.T) {
 }
 
 func TestParseFactorySessionIdentityAndSidecarBounds(t *testing.T) {
-	t.Parallel()
 	const (
 		id    = "eeeeeeee-5555-4555-8555-555555555555"
 		other = "ffffffff-6666-4666-8666-666666666666"

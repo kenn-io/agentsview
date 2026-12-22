@@ -18,7 +18,6 @@ import (
 // point of consequence: reaching the encoder with one panics the handler,
 // and internal/server installs no recover().
 func TestDecodeStoredTokenUsage(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		raw  string

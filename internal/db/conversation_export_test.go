@@ -19,7 +19,6 @@ import (
 )
 
 func TestConversationExportUsesStoredMessagesForEveryAgent(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []string{"claude", "codex", "gemini", "opencode", "other-agent"} {
 		t.Run(agent, func(t *testing.T) {
 			d := testDB(t)
@@ -84,7 +83,6 @@ func TestConversationExportFreshArchiveSurvivesReopen(t *testing.T) {
 }
 
 func TestConversationExportUsageReopenRejectsStoredBodies(t *testing.T) {
-	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
 		t.Run(string(policy), func(t *testing.T) {
 			d := testDB(t)
@@ -417,7 +415,6 @@ func TestConversationExportUpgradeRetiresStoredBodies(t *testing.T) {
 }
 
 func TestConversationExportCopiedUsagePolicyDropsBody(t *testing.T) {
-	t.Parallel()
 	// A rebuild takes its source's cold or active state before copying.
 	for _, sourceExported := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sourceExported=%t", sourceExported), func(t *testing.T) {
@@ -457,7 +454,6 @@ func TestConversationExportCopiedUsagePolicyDropsBody(t *testing.T) {
 }
 
 func TestConversationExportUsesFinalCopiedContent(t *testing.T) {
-	t.Parallel()
 	for _, trashed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("trashed=%t", trashed), func(t *testing.T) {
 			source := testDB(t)
@@ -503,7 +499,6 @@ func TestConversationExportUsesFinalCopiedContent(t *testing.T) {
 }
 
 func TestConversationExportCopyRefreshesSanitizedMessages(t *testing.T) {
-	t.Parallel()
 	for _, trashed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("trashed=%t", trashed), func(t *testing.T) {
 			source := testDB(t)
@@ -557,7 +552,6 @@ func TestConversationExportCopyRefreshesSanitizedMessages(t *testing.T) {
 }
 
 func TestConversationExportResyncPreservesCopiedPolicyGap(t *testing.T) {
-	t.Parallel()
 	for _, trashed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("trashed=%t", trashed), func(t *testing.T) {
 			source := testDB(t)
@@ -587,7 +581,6 @@ func TestConversationExportResyncPreservesCopiedPolicyGap(t *testing.T) {
 }
 
 func TestConversationExportFullRewriteClearsPolicyGap(t *testing.T) {
-	t.Parallel()
 	for _, sourceID := range []string{"", "source-one"} {
 		t.Run("source="+sourceID, func(t *testing.T) {
 			d := testDB(t)
@@ -637,7 +630,6 @@ func TestConversationExportFullRewriteClearsPolicyGap(t *testing.T) {
 }
 
 func TestConversationExportUsageRewritePreservesPolicyGaps(t *testing.T) {
-	t.Parallel()
 	for _, writer := range []string{"messages", "content", "batch", "atomic", "rebuild"} {
 		t.Run(writer, func(t *testing.T) {
 			d := testDB(t)
@@ -793,7 +785,6 @@ func TestConversationExportDeletionAndRestore(t *testing.T) {
 }
 
 func TestConversationExportWriterLifecycle(t *testing.T) {
-	t.Parallel()
 	for _, writer := range []string{"content", "batch", "atomic", "staged"} {
 		t.Run(writer, func(t *testing.T) {
 			d := testDB(t)
@@ -1051,7 +1042,6 @@ func TestConversationExportInitializationBatchesAcrossSessions(t *testing.T) {
 }
 
 func TestConversationExportResyncRetainsHardDeletion(t *testing.T) {
-	t.Parallel()
 	// A message deleted before its archive ever exported was never published,
 	// so only an active archive carries its tombstone into the rebuild.
 	for _, exported := range []bool{false, true} {
@@ -1094,7 +1084,6 @@ func TestConversationExportResyncRetainsHardDeletion(t *testing.T) {
 }
 
 func TestConversationExportInitializesFromStoredArchive(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"upgrade", "interrupted-upgrade", "orphan-copy", "usage-upgrade"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -1263,7 +1252,6 @@ func TestConversationExportActiveArchiveExportsWhileWriterClosed(t *testing.T) {
 }
 
 func TestEnsureConversationExportInitializedWithClosedWriter(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, wantError             string
 		active, pending, lockWriter bool
@@ -1537,7 +1525,6 @@ var replacingConversationWrites = map[string]func(*testing.T, *DB, []Message) er
 }
 
 func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
-	t.Parallel()
 	for name, write := range replacingConversationWrites {
 		for _, scenario := range []string{"append", "earlier edit"} {
 			t.Run(name+"/"+scenario, func(t *testing.T) {
@@ -1579,7 +1566,6 @@ func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
 }
 
 func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
-	t.Parallel()
 	for name, write := range replacingConversationWrites {
 		t.Run(name, func(t *testing.T) {
 			d := testDB(t)
@@ -1637,7 +1623,6 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 
 // Unchanged positions retain their IDs across replacements.
 func TestConversationExportUnchangedPositionsAcrossWriters(t *testing.T) {
-	t.Parallel()
 	cases := map[string]struct {
 		stored, next  []string
 		deleted, live []int
@@ -1691,7 +1676,6 @@ func TestConversationExportUnchangedPositionsAcrossWriters(t *testing.T) {
 // A native source ID reused by a new message marks the unchanged earlier
 // occurrence below the diff ambiguous too.
 func TestConversationExportReplaceReusingSourceID(t *testing.T) {
-	t.Parallel()
 	for name, write := range replacingConversationWrites {
 		t.Run(name, func(t *testing.T) {
 			d := testDB(t)

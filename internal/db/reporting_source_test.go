@@ -16,7 +16,6 @@ import (
 )
 
 func TestReportingDigestMatchesPerDateExport(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	seedReportingSourceFixture(t, d)
 	now := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
@@ -112,7 +111,6 @@ func TestReportingDigestUsesOneReadSnapshot(t *testing.T) {
 }
 
 func TestReportingDigestSourceLoadObserver(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	seedReportingLongRangeFixture(t, d)
 	now := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)

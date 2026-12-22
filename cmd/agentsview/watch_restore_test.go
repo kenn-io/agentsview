@@ -99,7 +99,6 @@ func TestWatchRestoreRefreshesChangedSession(t *testing.T) {
 }
 
 func TestQueueRestoredSessionRejectsSourcesOutsideRoots(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	external := filepath.Join(outside, "external.jsonl")

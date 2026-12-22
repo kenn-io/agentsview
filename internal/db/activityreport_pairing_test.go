@@ -98,7 +98,6 @@ func legacyActivityReportCandidates(
 }
 
 func TestSQLiteActivityReportPairingMatchesSQLPairing(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	sessions := map[string][]struct{ role, ts, model string }{
 		"a-mixed": {

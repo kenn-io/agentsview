@@ -131,7 +131,6 @@ func seedSearchSession(t *testing.T, d *DB, id, project string, msgs [][2]string
 }
 
 func TestSearchContentThinkingDedupeMatches(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"substring", "regex"} {
 		for _, tc := range []struct {
 			name      string
@@ -485,7 +484,6 @@ func TestSearchContentFTS(t *testing.T) {
 }
 
 func TestSearchContentFTSContentColumnFilter(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"fts", "hybrid"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -526,7 +524,6 @@ func TestSearchContentFTSContentColumnFilter(t *testing.T) {
 }
 
 func TestSearchContentTermsUnicodeCase(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "unicode-terms", "proj", func(s *Session) { s.UserMessageCount = 3 })
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "unicode-terms", []Message{
@@ -953,7 +950,6 @@ func TestSearchContentFTSPhraseSnippetFallsBackToFirstToken(t *testing.T) {
 // matching operand past the opening snippet window, after text that holds a
 // non-matching operand, a negated operand, or an operator word.
 func TestSearchContentFTSBooleanSnippetCentersOnMatchedOperand(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -1276,7 +1272,6 @@ func TestSnippetWindowRuneBoundaries(t *testing.T) {
 }
 
 func TestFTSSnippetCentersOnPhrase(t *testing.T) {
-	t.Parallel()
 	// A stray first token ("error") sits at the start; the real phrase ("error
 	// handler") is far past the snippet radius. Centering on the first token
 	// alone would window the stray match and drop the phrase.

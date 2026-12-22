@@ -281,7 +281,6 @@ func TestCodexProviderIncrementalTargetsLatestDuplicateCallIDOccurrence(t *testi
 }
 
 func TestCodexCheckpointRecoversAfterPendingCallBurst(t *testing.T) {
-	t.Parallel()
 	for _, outputs := range []int{0, 1, 8, 9} {
 		t.Run(strconv.Itoa(outputs), func(t *testing.T) {
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a09"

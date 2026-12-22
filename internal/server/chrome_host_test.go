@@ -145,7 +145,6 @@ func TestChromeHostAbsent(t *testing.T) {
 }
 
 func TestBrowserSyncRejectsUnknownPlatform(t *testing.T) {
-	t.Parallel()
 	for _, platform := range []string{"claude", "codex", "unknown"} {
 		t.Run(platform, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second)
@@ -184,7 +183,6 @@ func TestClaudeAISyncRefusesInvalidOrganizations(t *testing.T) {
 }
 
 func TestClaudeAIChromeStatus(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		connected bool
@@ -251,7 +249,6 @@ func TestClaudeAIChromeStatusArchiveChecks(t *testing.T) {
 }
 
 func TestClaudeAIChromeSetup(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		opts     []Option
@@ -320,7 +317,6 @@ func TestChromeHostLocalOnly(t *testing.T) {
 }
 
 func TestChromeHostIncompatibleReply(t *testing.T) {
-	t.Parallel()
 	for _, reply := range []struct{ name, body string }{
 		{"missing revision", `{"status":0,"error":"Unsupported Claude fetch path"}`},
 		{"wrong revision", `{"version":3,"status":600,"body":"private"}`},
@@ -367,7 +363,6 @@ func TestChromeHostIncompatibleReply(t *testing.T) {
 }
 
 func TestChromeHostDisconnect(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"negative status", "status above 599", "EOF"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -622,7 +617,6 @@ func TestChromeHostCloseRemovesEndpointFiles(t *testing.T) {
 // on a known platform. Only that request fails; the connection stays for what
 // the extension serves.
 func TestChromeHostUnsupportedPlatformReply(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		reply map[string]any

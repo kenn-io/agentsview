@@ -75,7 +75,6 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 }
 
 func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, repo, worktree                           string
 		exact, remote, linked, legacyResolved, renamed bool
@@ -205,7 +204,6 @@ func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
 }
 
 func TestRecordedCwdDoesNotVerifyCheckoutPaths(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
@@ -244,7 +242,6 @@ func TestRecordedCwdDoesNotVerifyCheckoutPaths(t *testing.T) {
 }
 
 func TestSourceRecordedRemotePreservesCheckoutEvidence(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                    string
 		verified, earlierSource bool

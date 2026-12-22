@@ -194,7 +194,6 @@ func seedActivityUsageParity(t *testing.T, d *DB) {
 // from the usage cache to the raw archive path: same pricing, sessions read
 // for invalidation, and whole report, across filters and time zones.
 func TestActivityReportCachedUsageMatchesRawUsage(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedActivityUsageParity(t, d)

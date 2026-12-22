@@ -11,7 +11,6 @@ import (
 // per-agent sync behavior. Providers not listed in wantSync are expected to
 // carry the zero-value ProviderSyncSemantics.
 func TestProviderSyncSemanticsDeclarations(t *testing.T) {
-	t.Parallel()
 	wantSync := map[AgentType]ProviderSyncSemantics{
 		// The summary store's workspace and parent are in the fingerprint and
 		// change without touching a conversation's own files.

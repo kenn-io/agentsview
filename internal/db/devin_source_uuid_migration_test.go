@@ -17,7 +17,6 @@ import (
 // values and non-Devin sessions are untouched, rewritten sessions get a
 // transcript revision bump, and a repeated stale open is a no-op.
 func TestOpenScopesLegacyDevinSourceUUIDs(t *testing.T) {
-	t.Parallel()
 	for _, archiveOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("archiveOnly=%t", archiveOnly), func(t *testing.T) {
 			ctx := t.Context()

@@ -748,7 +748,6 @@ func blockReloadEngine(t *testing.T, engine *agentsync.Engine) (func(), <-chan s
 }
 
 func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
-	t.Parallel()
 	t.Run("returns without waiting for sync", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)
 		releaseOnce, _ := blockReloadEngine(t, f.engine)
@@ -888,7 +887,6 @@ func TestAddedSourceRootsExcludesS3(t *testing.T) {
 }
 
 func TestReloadKeepsSessionsWhenEnabledRootIsUnavailable(t *testing.T) {
-	t.Parallel()
 	for _, missing := range []string{"root", "session subtree"} {
 		t.Run(missing, func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
@@ -925,7 +923,6 @@ func TestReloadKeepsSessionsWhenEnabledRootIsUnavailable(t *testing.T) {
 }
 
 func TestCollectionGapFollowsSyncInterval(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		syncInterval time.Duration

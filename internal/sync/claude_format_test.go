@@ -200,7 +200,6 @@ func TestClaudeCandidateHasAppendProgress(t *testing.T) {
 // disabled provider's sessions. The scoped variant covers contributor-backed
 // rebuild accounting.
 func TestProtectedFileSessionCountDisabledIcodemate(t *testing.T) {
-	t.Parallel()
 	database := openTestDB(t)
 	containerPath := "/data/icodemate/icodemate.db"
 	cliPath := "/data/icodemate/cli/projects/proj/abc.jsonl"

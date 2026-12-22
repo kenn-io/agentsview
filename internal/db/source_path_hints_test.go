@@ -938,7 +938,6 @@ func TestSessionSourceOwnershipAPIsHonorCanceledContext(t *testing.T) {
 }
 
 func TestSourceMissingStateClearsThroughEverySessionUpsert(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		upsert func(*testing.T, *DB, Session) error
@@ -1173,7 +1172,6 @@ func listBaselineOwnership(
 }
 
 func TestBaselineActiveSessionSourcePathsSeeksAdmittedPaths(t *testing.T) {
-	t.Parallel()
 	for _, stats := range []string{"missing", "stale", "fresh"} {
 		t.Run(stats, func(t *testing.T) {
 			var d *DB
@@ -1221,7 +1219,6 @@ func TestBaselineActiveSessionSourcePathsSeeksAdmittedPaths(t *testing.T) {
 // the changed batch, never the archive. Rejection (proof withdrawal) and
 // tombstoned-session cleanup must keep working in the same pass.
 func TestReplaceActiveSessionSourceBaselinesWarmPassWritesBounded(t *testing.T) {
-	t.Parallel()
 	for _, total := range []int{3, 2*baselinePairChunk + 7} {
 		t.Run(fmt.Sprintf("sessions-%d", total), func(t *testing.T) {
 			d := testDB(t)

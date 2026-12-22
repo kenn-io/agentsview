@@ -122,7 +122,6 @@ func TestCodeBuddyCBCParseTranscriptAndUsage(t *testing.T) {
 }
 
 func TestCodeBuddyCBCReplayRewindAndCompaction(t *testing.T) {
-	t.Parallel()
 	t.Run("mid-file rewind follows new branch", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "projects", "p", "s1.jsonl")

@@ -338,7 +338,6 @@ func TestUpdateSessionSignalsPreservesSecretColumns(t *testing.T) {
 }
 
 func TestSecretScanCandidates(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "scanned", "proj", func(s *Session) { s.MessageCount = 1 })
 	insertSession(t, d, "stale", "proj", func(s *Session) { s.MessageCount = 1 })
@@ -485,7 +484,6 @@ func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
 }
 
 func TestSecretFindingSource(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj", func(s *Session) { s.Agent = "claude" })
 	msgs := []Message{{

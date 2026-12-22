@@ -386,7 +386,6 @@ func TestDaemonStartLateStartupLockDoesNotReportSuccess(t *testing.T) {
 }
 
 func TestDaemonStartLaunchContentionTerminalStates(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		observation daemonLaunchObservation
@@ -446,7 +445,6 @@ func TestDaemonStartLaunchContentionTerminalStates(t *testing.T) {
 }
 
 func TestDaemonStatusRendersStoppedStartingReadOnlyAndIncompatible(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		setup    func(*daemonCommandDeps)
@@ -614,7 +612,6 @@ func TestDaemonStatusNotRespondingIsUseful(t *testing.T) {
 }
 
 func TestDaemonStatusUsesPingVersionAsAuthoritative(t *testing.T) {
-	t.Parallel()
 	endpoint := newPingDaemon(t)
 	for _, tt := range []struct {
 		name          string
@@ -1313,7 +1310,6 @@ func TestDaemonStartPromotesAutomaticDaemon(t *testing.T) {
 }
 
 func TestRestartCommandSelectsLifetime(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		command                    string
 		persistent, wantPersistent bool

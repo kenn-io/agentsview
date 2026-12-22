@@ -16,7 +16,6 @@ import (
 )
 
 func TestServiceParentEditsDuringSync(t *testing.T) {
-	t.Parallel()
 	for _, condition := range []string{"held lock", "swapped handle"} {
 		t.Run(condition, func(t *testing.T) {
 			archive := dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "sessions.db"))

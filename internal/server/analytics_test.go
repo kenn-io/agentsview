@@ -402,7 +402,6 @@ func TestAnalyticsSummary_OutputTokenCoverage(t *testing.T) {
 }
 
 func TestAnalyticsSummary_DateValidation(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -545,7 +544,6 @@ func TestAnalyticsEndpoints_DefaultParams(t *testing.T) {
 }
 
 func TestSessionsDateValidation(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -584,7 +582,6 @@ func TestSessionsDateValidation(t *testing.T) {
 }
 
 func TestActiveSinceValidation(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -637,7 +634,6 @@ func TestActiveSinceValidation(t *testing.T) {
 // endpoints reject malformed date filters with 400 instead of forwarding them
 // to the DB, where a date/timestamptz cast failure would surface as a 500.
 func TestDateFilterValidation(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {

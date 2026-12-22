@@ -35,7 +35,6 @@ func kiloLegacyDiscoverMatchesForTest(t *testing.T, root string) []singleFileMat
 // enumeration, which would tombstone baselined sessions locally and
 // let remote sync evict valid mirror data.
 func TestKiloLegacyDiscoveryUnreadableDirsFail(t *testing.T) {
-	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory-permission read failures are not portable to Windows")
 	}
@@ -238,7 +237,6 @@ func TestParseKiloLegacySessionProjectFromAPIHistoryFallback(t *testing.T) {
 }
 
 func TestExtractKiloLegacyWorkspaceDir(t *testing.T) {
-	t.Parallel()
 	taskDir := t.TempDir()
 	apiPath := filepath.Join(taskDir, "api_conversation_history.json")
 
@@ -1390,7 +1388,6 @@ func TestParseKiloLegacySessionCodebaseSearchResultStandalone(t *testing.T) {
 }
 
 func TestKiloUnwrapJSONEnvelope(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		input    string

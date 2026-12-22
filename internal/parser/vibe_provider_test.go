@@ -11,7 +11,6 @@ import (
 )
 
 func TestVibeProviderSourceMethods(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sessionDir := "session_20260613_123456_abc123def"
 	messagesPath := filepath.Join(root, sessionDir, "messages.jsonl")
@@ -191,7 +190,6 @@ func TestVibeProviderDiscoversSymlinkedSessionDirectory(t *testing.T) {
 // reconciliation treats a clean DiscoverEach as authoritative and would
 // tombstone every session beneath the symlink.
 func TestVibeProviderStreamingDiscoveryPropagatesSessionSymlinkErrors(t *testing.T) {
-	t.Parallel()
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
 		provider, ok := NewProvider(AgentVibe, ProviderConfig{

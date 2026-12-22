@@ -29,7 +29,6 @@ func setCursorTestResolver(t *testing.T, provider Provider, root string) {
 }
 
 func TestCursorProviderSourceMethods(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	resolverRoot := filepath.Join(root, "resolver")
@@ -231,7 +230,6 @@ func TestCursorProviderParseCarriesPathDerivedCwd(t *testing.T) {
 }
 
 func TestCursorStreamingDiscoveryPropagatesAuthoritativeResolutionErrors(t *testing.T) {
-	t.Parallel()
 	t.Run("configured root", func(t *testing.T) {
 		parent := t.TempDir()
 		root := filepath.Join(parent, "broken-root")
@@ -702,7 +700,6 @@ func (f cursorSubagentFixture) newProvider(t *testing.T) Provider {
 }
 
 func TestCursorProviderDiscoversSubagentTranscriptsInBothWalks(t *testing.T) {
-	t.Parallel()
 	f := newCursorSubagentFixture(t)
 	provider := f.newProvider(t)
 
@@ -738,7 +735,6 @@ func TestCursorProviderDiscoversSubagentTranscriptsInBothWalks(t *testing.T) {
 }
 
 func TestCursorProviderParseLinksSubagentToParentSession(t *testing.T) {
-	t.Parallel()
 	f := newCursorSubagentFixture(t)
 	provider := f.newProvider(t)
 
@@ -785,7 +781,6 @@ func TestCursorProviderParseLinksSubagentToParentSession(t *testing.T) {
 }
 
 func TestCursorDiscoveryPrefersTopLevelOverSubagentStem(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	if filepath.Separator == '\\' {
@@ -828,7 +823,6 @@ func TestCursorDiscoveryPrefersTopLevelOverSubagentStem(t *testing.T) {
 }
 
 func TestCursorTopLevelTranscriptOutranksSubagentCopyRegardlessOfExtension(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	if filepath.Separator == '\\' {
@@ -888,7 +882,6 @@ func TestCursorTopLevelTranscriptOutranksSubagentCopyRegardlessOfExtension(t *te
 }
 
 func TestCursorDiscoverySkipsSymlinkedTranscriptsInBothWalks(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	transcriptsDir := filepath.Join(root, "Users-demo", "agent-transcripts")
 	parent := cursorProviderWriteJSONLTranscript(
@@ -934,7 +927,6 @@ func TestCursorDiscoverySkipsSymlinkedTranscriptsInBothWalks(t *testing.T) {
 }
 
 func TestCursorProviderDeduplicatesChildStemAcrossParents(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	transcriptsDir := filepath.Join(root, "Users-demo", "agent-transcripts")
 	parentA := cursorProviderWriteJSONLTranscript(t, transcriptsDir, filepath.Join("aaa", "aaa.jsonl"), "a")

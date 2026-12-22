@@ -149,7 +149,6 @@ func TestProviderCapabilitiesStoredMemberFreshnessListingMatchConsumers(t *testi
 }
 
 func TestWatchSourceProvidersDiscoverEachDirectly(t *testing.T) {
-	t.Parallel()
 	for _, factory := range ProviderFactories() {
 		t.Run(string(factory.Definition().Type), func(t *testing.T) {
 			caps := factory.Capabilities().Source

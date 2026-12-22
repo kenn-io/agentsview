@@ -541,7 +541,6 @@ func TestHandleUsageTopSessionsGroupsByProjectKey(t *testing.T) {
 }
 
 func TestUsageSummaryModelGroups(t *testing.T) {
-	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.ModelAliases = map[string]string{"claude-sonnet-4-20250514": "group", "gpt-4o": "group"}
 	})

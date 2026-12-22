@@ -7,7 +7,6 @@ import (
 )
 
 func TestAgentScopedSourceQueriesSeekByFilePath(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 
 	tests := []struct {

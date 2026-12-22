@@ -262,7 +262,6 @@ func TestParseWarpDB_NonExistent(t *testing.T) {
 }
 
 func TestExtractWarpQueryText(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		input string

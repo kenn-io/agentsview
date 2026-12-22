@@ -307,7 +307,6 @@ func TestParseRooCodeSessionWithAPIConfigModel(t *testing.T) {
 }
 
 func TestParseRooCodeSessionCostPresence(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		totalCost *jsontext.Value
@@ -2503,7 +2502,6 @@ func TestParseRooCodeSessionFileToolResult(t *testing.T) {
 }
 
 func TestParseRooCodeSessionResultBearingReadToolsComplete(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		toolName   string
@@ -2866,7 +2864,6 @@ func TestParseRooCodeSessionErrorTypes(t *testing.T) {
 }
 
 func TestParseRooCodeSessionToolSpecificErrorPairing(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		toolPayload  string
@@ -3291,7 +3288,6 @@ func TestParseRooCodeSessionErrorEmptyText(t *testing.T) {
 }
 
 func TestClassifyRooCodeTermination(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		status   string
@@ -3632,7 +3628,6 @@ func TestParseRooCodeSessionEmptySubtaskResultResolvesNewTask(t *testing.T) {
 }
 
 func TestParseRooCodeSessionMultibyteSessionName(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		task string

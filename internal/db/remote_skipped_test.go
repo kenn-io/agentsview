@@ -11,7 +11,6 @@ import (
 )
 
 func TestRemoteSkippedFiles(t *testing.T) {
-	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 
 	t.Run("initially empty", func(t *testing.T) {

@@ -273,7 +273,6 @@ func TestWALStallNotReportedWhenWALStartsOverBetweenChecks(t *testing.T) {
 }
 
 func TestWALStallTrackerRestartsCountWhenCheckpointMoves(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		next walCheckpointProgress
@@ -325,7 +324,6 @@ func TestWALCheckpointProgressOutsideWALModeHasNoUnmovedPages(t *testing.T) {
 }
 
 func TestReaderPoolWaitDelta(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		previous   sql.DBStats

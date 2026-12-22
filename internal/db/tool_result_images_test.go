@@ -20,7 +20,6 @@ import (
 )
 
 func TestReadRetainedImageLimit(t *testing.T) {
-	t.Parallel()
 	t.Run("inline", func(t *testing.T) {
 		body := bytes.Repeat([]byte("x"), 1024*1024)
 		uri := "data:image/png;base64," + base64.StdEncoding.EncodeToString(body)
@@ -408,7 +407,6 @@ func TestToolResultImagesDedupAndLengths(t *testing.T) {
 }
 
 func TestDropImagesPreservesEmptySummaryMeaning(t *testing.T) {
-	t.Parallel()
 	const raw = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
 	const projected = `[{"byte_size":3,"media_type":"image/png","sha256":"","text":"[Image: image/png, 3 bytes]","type":"agentsview_image","version":1}]`
 	for _, tt := range []struct {
@@ -588,7 +586,6 @@ func TestStripToolResultSummarySections(t *testing.T) {
 }
 
 func TestStripToolResultSummaryPreservesSectionBoundaries(t *testing.T) {
-	t.Parallel()
 	const image = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
 	const splitImage = `[{"type":
 "input_image","image_url":"data:image/png;base64,AAEC"}]`
@@ -627,7 +624,6 @@ func assertOffloadedImage(t *testing.T, content, dir string) {
 }
 
 func TestProjectToolResultImageContent(t *testing.T) {
-	t.Parallel()
 	raw := testInlineImageContent()
 	for _, mode := range []config.ToolResultImages{config.ToolResultImagesKeep, config.ToolResultImagesDrop, config.ToolResultImagesOffload, "unknown"} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -664,7 +660,6 @@ func TestProjectToolResultImageContent(t *testing.T) {
 }
 
 func TestToolResultImagesOffloadWriteRoutes(t *testing.T) {
-	t.Parallel()
 	for _, route := range []string{"insert", "incremental", "replacement", "content", "batch", "atomic"} {
 		t.Run(route, func(t *testing.T) {
 			d := testDB(t)
@@ -708,7 +703,6 @@ func TestToolResultImagesOffloadWriteRoutes(t *testing.T) {
 }
 
 func TestToolResultImagesOffloadLateAndLinked(t *testing.T) {
-	t.Parallel()
 	for _, blocked := range []bool{false, true} {
 		for _, linked := range []bool{false, true} {
 			t.Run(fmt.Sprintf("blocked=%t/linked=%t", blocked, linked), func(t *testing.T) {
@@ -752,7 +746,6 @@ func TestToolResultImagesOffloadLateAndLinked(t *testing.T) {
 }
 
 func TestToolResultImagesResyncRoute(t *testing.T) {
-	t.Parallel()
 	for _, failed := range []bool{false, true} {
 		t.Run(strconv.FormatBool(failed), func(t *testing.T) {
 			d := testDB(t)
@@ -782,7 +775,6 @@ func TestToolResultImagesResyncRoute(t *testing.T) {
 }
 
 func TestToolResultImagesOffloadOmittedArchives(t *testing.T) {
-	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			d := testDB(t)
@@ -865,7 +857,6 @@ func TestOffloadOmittedLateResultDoesNotPublishOlderImages(t *testing.T) {
 }
 
 func TestToolImageDelimiterVariantsRemovePayload(t *testing.T) {
-	t.Parallel()
 	for _, field := range []string{"image-url", "imageurl", "IMAGE_URL"} {
 		t.Run(field, func(t *testing.T) {
 			content := `[{"type":"input_image","` + field + `":"data:image/png;base64,AAEC"}]`

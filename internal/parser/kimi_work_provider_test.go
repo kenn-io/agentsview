@@ -107,7 +107,6 @@ func TestKimiWorkProviderDiscoveryFiltersAuxSessions(t *testing.T) {
 }
 
 func TestKimiWorkProviderFindSourceRoundTrip(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	wd := "wd_workspace_3dc191b7d233"
 	sessionDir := "conv-8d3c0d67139455f66adebb1e"
@@ -257,7 +256,6 @@ func TestKimiWorkProviderParseRetainsProviderCwd(t *testing.T) {
 }
 
 func TestKimiWorkProviderMissingModelUsesDateAmbiguousAlias(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		timestamp int64

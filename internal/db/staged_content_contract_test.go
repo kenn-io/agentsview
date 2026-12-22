@@ -73,7 +73,6 @@ func (s *cancellingStagedResults) InsertEventsTx(
 }
 
 func TestStagedPublishCancellationPreservesTranscript(t *testing.T) {
-	t.Parallel()
 	for _, phase := range []string{"summary", "events"} {
 		t.Run(phase, func(t *testing.T) {
 			d := testDB(t)

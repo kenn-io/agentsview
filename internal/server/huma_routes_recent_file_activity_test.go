@@ -73,7 +73,6 @@ func TestRecentEditsReturnsFiles(t *testing.T) {
 }
 
 func TestRecentEditsCategory(t *testing.T) {
-	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	for _, id := range []string{"first", "second"} {
 		dbtest.SeedSession(t, d, id, "proj")

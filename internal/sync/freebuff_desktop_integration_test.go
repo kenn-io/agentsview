@@ -145,7 +145,6 @@ func TestSyncFreebuffDesktopUsageCountsTurnsAcrossProjects(t *testing.T) {
 // change, reach the archive only through scheduled checks. A desktop-v2.db
 // root must cover the <db>#<thread> sessions inside it.
 func TestFreebuffDesktopDatabaseFileReconcileScopeCoversThreads(t *testing.T) {
-	t.Parallel()
 	// A '#' in a parent folder name must not be read as a session separator.
 	for _, slug := range []string{"proj-a", "team#1"} {
 		t.Run(slug, func(t *testing.T) {

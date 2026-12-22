@@ -321,7 +321,6 @@ func TestChangeStreamResumesAfterCursorWithoutRepeats(t *testing.T) {
 }
 
 func TestChangeStreamResetsForeignAndInvalidCursors(t *testing.T) {
-	t.Parallel()
 	te := setupChangeStream(t)
 	head := openChangeStream(t, te, "").ready(t).Head
 	// The archive's own head, but naming another database generation.
@@ -404,7 +403,6 @@ func lateUsageMessageID(t *testing.T, replay changeStreamChangesWire) string {
 var lateUsage = &changeStreamUsageWire{InputTokens: 2000, OutputTokens: 100, CostMicrodollars: 7500, Priced: true}
 
 func TestChangeStreamResendsMessagesWhoseUsageChangesWithoutText(t *testing.T) {
-	t.Parallel()
 	for name, write := range map[string]func(*testing.T, *testEnv, []db.Message){
 		"token-only rewrite": func(t *testing.T, te *testEnv, msgs []db.Message) {
 			t.Helper()
@@ -582,7 +580,6 @@ func TestChangeStreamReportsTrashedSessionsAsDeleted(t *testing.T) {
 }
 
 func TestChangeStreamInitializesAColdArchive(t *testing.T) {
-	t.Parallel()
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pending=%t", pending), func(t *testing.T) {
 			te := setup(t)

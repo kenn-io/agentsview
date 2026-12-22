@@ -103,7 +103,6 @@ func TestRemoteMachineWorktreeMappingsAPI(t *testing.T) {
 }
 
 func TestWorktreeMappingsAPIHandlesLayouts(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ layout, pattern string }{
 		{db.WorktreeMappingLayoutRepoDotWorktrees, ""},
 		{db.WorktreeMappingLayoutPattern, "{repo}/*"},
@@ -225,7 +224,6 @@ func TestWorktreeMappingsAPIApply(t *testing.T) {
 }
 
 func TestWorktreeMappingsAPIApplyWithoutStoredRules(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, project string
 		rules         []worktree.Rule

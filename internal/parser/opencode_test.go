@@ -678,7 +678,6 @@ func TestParseOpenCodeFile_LegacySessionUsesProjectWorktree(t *testing.T) {
 }
 
 func TestOpenCodeStorageFingerprintTracksRawRows(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	const (
 		projectID = "fingerprint-project"
@@ -781,7 +780,6 @@ func TestOpenCodeStorageFingerprintTracksRawRows(t *testing.T) {
 }
 
 func TestResolveOpenCodeWorktreeUsesSharedPrecedence(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name             string
 		sessionDirectory string
@@ -1481,7 +1479,6 @@ func TestParseOpenCodeDB_ToolParts(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
-	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 
@@ -1662,7 +1659,6 @@ func TestParseOpenCodeDB_InvalidToolCall(t *testing.T) {
 // when the output text lacks an "exit status N" marker, and that a
 // successful or exit-less part stays clean.
 func TestParseOpenCodeDB_BashExitFailure(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		tool        string
@@ -2513,7 +2509,6 @@ func TestParseOpenCodeDB_TokenUsage(t *testing.T) {
 // filter skips the row, rather than fabricating a zero-valued
 // record that pollutes the dashboard.
 func TestParseOpenCodeDB_UnknownTokensShape(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name      string
 		tokensRaw string
@@ -2637,7 +2632,6 @@ func TestParseOpenCodeDB_ZeroTokens(t *testing.T) {
 // 300; later builds store 180 and bill reasoning separately. Stored output
 // must be 300 either way, with reasoning recorded as its subset.
 func TestParseOpenCodeDB_ReasoningTokens(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name          string
 		messageTokens string
@@ -2811,7 +2805,6 @@ func TestOpenCodeStorageFingerprintMissingDetectsContentRewrite(
 }
 
 func TestParseOpenCodeDB_CountsUndecodableMessageRows(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		withV2       bool

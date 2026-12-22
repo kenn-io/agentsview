@@ -85,7 +85,6 @@ func codexUsageFixture(t *testing.T, rows ...string) string {
 }
 
 func TestCodexTokenUsageRecordAndMirror(t *testing.T) {
-	t.Parallel()
 	const usage = `{"input_tokens":60,"output_tokens":12,"cache_read_input_tokens":40,"reasoning_tokens":5}`
 	for _, tc := range []struct {
 		name string
@@ -307,7 +306,6 @@ func assertCodexUsageCount(t *testing.T, prefix, tail string, want int) {
 }
 
 func TestCodexRecordMirrorUsesCumulativeTotal(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		calls int
@@ -336,7 +334,6 @@ func TestCodexRecordMirrorUsesCumulativeTotal(t *testing.T) {
 // token_count, including when the thread total carries usage from history
 // this file does not contain, as in a fork or a revert page.
 func TestCodexRecordMirrorUsesRecordThreadTotal(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		threadTotal int
@@ -585,7 +582,6 @@ func codexCompactedResponseLine(t *testing.T, ts, message, responseID string, wi
 // mirrored token_count still trails thread_token_usage by the compaction's
 // tokens and must still be recognized as a mirror.
 func TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce(t *testing.T) {
-	t.Parallel()
 	t.Run("compaction with zero-counter recompute token_count", func(t *testing.T) {
 		content := codexUsageFixture(t,
 			testjsonl.CodexMsgJSON("assistant", "Hello.", "2026-12-01T15:00:03Z"),
@@ -890,7 +886,6 @@ func TestCodexRecordMirrorAfterCompactionCountsEachResponseOnce(t *testing.T) {
 }
 
 func TestCodexPostCompactionIncrementalMatchesFullParse(t *testing.T) {
-	t.Parallel()
 	const uuid = "0198c0de-0000-7000-8000-00000000c0df"
 	lines := []string{
 		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex_cli_rs", "2026-12-01T15:00:00Z"),

@@ -9,7 +9,6 @@ import (
 )
 
 func TestSanitizeSessionDropsSelfParent(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name             string
 		parent           *string
@@ -68,7 +67,6 @@ func TestSanitizeSessionDropsSelfParent(t *testing.T) {
 // parent stores a NULL parent, so the row stays a hierarchy root instead of
 // disappearing under itself.
 func TestSelfParentNeverPersists(t *testing.T) {
-	t.Parallel()
 	const origin = "peer-a1b2c3"
 	selfParented := func(id string) Session {
 		return Session{
@@ -142,7 +140,6 @@ func TestSelfParentNeverPersists(t *testing.T) {
 // Dialogue classification survives sanitization and persistence, including
 // ordinary prose whose dialogue and display text happen to be identical.
 func TestSanitizeMessagePreservesDialogueClassification(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, content, thinking string
 		dialogue, want          *string

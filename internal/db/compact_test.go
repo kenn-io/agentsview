@@ -669,7 +669,6 @@ func TestRecoverCompactPreparedManifestKeepsVerifiedArchive(t *testing.T) {
 }
 
 func TestRestoreOriginalArchiveReinstatesSidelinedOriginal(t *testing.T) {
-	t.Parallel()
 	// A Windows install failure leaves the original renamed aside as .failed.
 	// The restore must move that file back intact — on Windows the generic
 	// replace helper clears target+".failed" as scratch, so routing the
@@ -814,7 +813,6 @@ func TestLinkStagedFileRejectsSymlink(t *testing.T) {
 }
 
 func TestCompactBusyBeforeAndAfterPreflight(t *testing.T) {
-	t.Parallel()
 	for _, busyCall := range []int{1, 2} {
 		t.Run(fmt.Sprintf("call-%d", busyCall), func(t *testing.T) {
 			database := testDB(t)

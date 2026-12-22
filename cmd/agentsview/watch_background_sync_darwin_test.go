@@ -15,7 +15,6 @@ import (
 // acts on, and Windows refuses to rename a watched directory, so this outcome
 // is specific to macOS.
 func TestIdleWakeReportsRootRemovedDuringPause(t *testing.T) {
-	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	pauseAfterStartup(t, f.ingestion)
 	require.NoError(t, os.Rename(f.root, filepath.Join(t.TempDir(), "offline")))

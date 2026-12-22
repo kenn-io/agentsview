@@ -17,7 +17,6 @@ import (
 )
 
 func TestLegacyPromptPinMatchingWithImages(t *testing.T) {
-	t.Parallel()
 	imageA := "![image](asset://" + strings.Repeat("a", 64) + ".png)\n\nhello"
 	imageB := "![image](asset://" + strings.Repeat("b", 64) + ".png)\n\nhello"
 	for _, tc := range []struct {
@@ -160,7 +159,6 @@ func TestPromptImageSearchUsesTypedText(t *testing.T) {
 }
 
 func TestDropPushedPromptImages(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	content := "![image](data:image/png;base64,aGVsbG8=)\n\nSee this:"
 	original := []Message{{Role: "user", Content: content, ContentLength: len(content), DialogueText: new("See this:")}, {Role: "assistant", Content: content}}

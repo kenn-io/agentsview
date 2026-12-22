@@ -87,7 +87,6 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 }
 
 func TestReadGitCheckout(t *testing.T) {
-	t.Parallel()
 	const branchPrefix = "ref: refs/heads/"
 	maxBranch := strings.Repeat("a", maxGitHEADBytes-len(branchPrefix))
 

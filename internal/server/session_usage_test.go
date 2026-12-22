@@ -100,7 +100,6 @@ func TestHandleSessionUsage_PricedSession(t *testing.T) {
 }
 
 func TestHandleSessionUsage_SubagentResponseModes(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		query   string
@@ -491,7 +490,6 @@ func TestHandleSessionUsage_BreakdownRoundTripsWebSearchRequests(t *testing.T) {
 
 // Raw lookup must preserve aggregation flags and return archive identities.
 func TestHandleSessionUsage_RawIDModes(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	seedSessionUsagePricing(t, te.db)
 	te.seedSession(t, "codex:native:thread", "project", 1, func(s *db.Session) { s.Agent = "codex" })
@@ -537,7 +535,6 @@ func TestHandleSessionUsage_RawIDModes(t *testing.T) {
 }
 
 func TestHandleSessionUsage_RawIDIdentity(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	for _, id := range []string{"archive~codex:hosted", "archive-a~codex:shared", "archive-b~codex:shared", "claude-id", "codex:claude-id", "codex:portable", "codex:codex:missing", "codex:freebuff:missing"} {
 		te.seedSession(t, id, "project", 0)

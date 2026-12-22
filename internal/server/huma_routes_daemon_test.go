@@ -149,7 +149,6 @@ func TestDaemonPersistencePublishedWriteFailureKeepsDaemonRunning(t *testing.T) 
 }
 
 func TestDaemonRawSyncStatusRoute(t *testing.T) {
-	t.Parallel()
 	t.Run("disabled by default when no board configured", func(t *testing.T) {
 		s := New(config.Config{Host: "127.0.0.1"}, nil, nil)
 		res := serveJSON(t, s.Handler(), http.MethodGet, "/api/v1/daemon/raw-sync", nil)

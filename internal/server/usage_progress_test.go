@@ -39,7 +39,6 @@ func (s delayedUsageStore) GetTopSessionsByCost(ctx context.Context, f db.UsageF
 }
 
 func TestUsageSummaryWaitsForPreparationBeyondWriteTimeout(t *testing.T) {
-	t.Parallel()
 	for _, path := range []string{
 		"/summary", "/summary/stream", "/top-sessions",
 		"/comparison", "/pairwise-comparison",

@@ -14,7 +14,6 @@ import (
 )
 
 func TestProjectIdentityBackfillFailureRecording(t *testing.T) {
-	t.Parallel()
 	for _, state := range []string{"pending", "not_needed", "completed"} {
 		t.Run(state, func(t *testing.T) {
 			d := testDB(t)
@@ -421,7 +420,6 @@ func TestProjectIdentityBackfillPersistsUnknownSnapshotForEmptyProject(
 }
 
 func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, archivedRemote, rebuiltRemote, machine, root, repo, worktree string
 		resolution                                                         export.ProjectResolution

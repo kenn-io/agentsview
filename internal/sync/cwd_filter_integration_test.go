@@ -313,7 +313,6 @@ func TestSyncEngineCursorCwdEmptyFilterKeepsLowConfidenceSession(
 }
 
 func TestSyncEngineCursorCwdConsumerPaths(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

@@ -21,7 +21,6 @@ import (
 )
 
 func TestAntigravityCLIUserRequestContent(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name, content, want string
 		assistant           bool
@@ -295,7 +294,6 @@ func TestAgProtoParseAndExtract(t *testing.T) {
 // cast to int32 could go negative and shift time.Unix results outside
 // the plausibility window callers check on seconds alone.
 func TestAgProtoTimestampNanosRange(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		nanos  uint64
@@ -556,7 +554,6 @@ func TestAntigravityCLIDBPreservesTypedPromptMissingFromHistory(t *testing.T) {
 }
 
 func TestAntigravityCLIDBNoToolCallNudgeIsNotAUserTurn(t *testing.T) {
-	t.Parallel()
 	const id = "33333333-4444-5555-6666-777777777777"
 	const prompt = "You are a code reviewer. Review the diff."
 	// The runner text as agy stores it, with surrounding whitespace and a
@@ -728,7 +725,6 @@ func TestAntigravityCLIDBNoToolCallNudgeIsNotAUserTurn(t *testing.T) {
 }
 
 func TestAntigravityCLIHistoryKeepsTurnOrder(t *testing.T) {
-	t.Parallel()
 	type historyRow struct {
 		prompt    string
 		timestamp int64
@@ -1101,7 +1097,6 @@ func TestAntigravityCLIDBFileInfoIgnoresFramelessWAL(t *testing.T) {
 }
 
 func TestAntigravityCLIFileInfoIncludesHistoryForLegacySync(t *testing.T) {
-	t.Parallel()
 	early := time.Unix(1779000000, 0)
 	late := time.Unix(1779000300, 0)
 	history := []byte(`{"display":"history prompt","timestamp":1779000000000,` +
@@ -1169,7 +1164,6 @@ func TestAntigravityCLIFileInfoIncludesWorkspaceCacheMtime(t *testing.T) {
 // add/edit/delete must change the effective file info or skip checks
 // keep stale brain messages.
 func TestAntigravityCLIFileInfoIncludesBrainArtifacts(t *testing.T) {
-	t.Parallel()
 	early := time.Unix(1779000000, 0)
 	late := time.Unix(1779000300, 0)
 
@@ -1401,7 +1395,6 @@ func TestDecryptAesGCMSkip(t *testing.T) {
 }
 
 func TestStripPKCS7(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name string
 		in   []byte
@@ -1533,7 +1526,6 @@ func TestAntigravityCLIImplicitSessionIDDistinct(t *testing.T) {
 // SkipNoSession instead of persisting an empty placeholder row, while implicit
 // files backed by history prompts or sidecar usage events still parse normally.
 func TestAntigravityCLIImplicitEmptyPlaceholderSkipped(t *testing.T) {
-	t.Parallel()
 	t.Run("empty implicit pb returns SkipNoSession", func(t *testing.T) {
 		root := t.TempDir()
 		id := "11111111-2222-3333-4444-555555555555"
@@ -1662,7 +1654,6 @@ func TestAntigravityProjectMapFromLastConversations(t *testing.T) {
 }
 
 func TestNormalizeAntigravityCLIWorkspaceAcceptsForeignAbsolutePaths(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		workspace string
 		want      string
@@ -1944,7 +1935,6 @@ func TestAntigravityCLITrajectoryParse(t *testing.T) {
 }
 
 func TestAntigravityCLITrajectoryWithoutSupportedMessagesFallsBack(t *testing.T) {
-	t.Parallel()
 	tcs := []struct {
 		name    string
 		sidecar string
@@ -2016,7 +2006,6 @@ func TestAntigravityCLITrajectoryWithoutSupportedMessagesFallsBack(t *testing.T)
 }
 
 func TestAntigravityCLIReadsAgyReaderParentLink(t *testing.T) {
-	t.Parallel()
 	const (
 		childID  = "12121212-3434-5656-7878-909090909090"
 		parentID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -2636,7 +2625,6 @@ func TestAntigravityCLIDBWithoutGenMetadataGetsSidecarUsage(t *testing.T) {
 }
 
 func TestAntigravityCLISidecarModelUsesCoveringExecutorEffort(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name                  string
 		executorLastStepIndex int
@@ -2752,7 +2740,6 @@ func TestAntigravityCLINonCoveringSidecarUsageRejected(t *testing.T) {
 }
 
 func TestAgyTokenCountUnmarshal(t *testing.T) {
-	t.Parallel()
 	tcs := []struct {
 		name string
 		json string
@@ -2787,7 +2774,6 @@ func TestAgyTokenCountUnmarshal(t *testing.T) {
 }
 
 func TestAntigravityCLISidecarUsageStepIndexEdgeCases(t *testing.T) {
-	t.Parallel()
 	const usageJSON = `"usage":{"inputTokens":"100","outputTokens":"10"}`
 	tcs := []struct {
 		name        string
@@ -3017,7 +3003,6 @@ func TestAntigravityTokenUsage(t *testing.T) {
 }
 
 func TestAntigravityCLIGenerationMetadataMapsToPlannerStepAndExecutorModel(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name            string
 		generationModel string
@@ -3324,7 +3309,6 @@ func TestResolveAntigravityModel(t *testing.T) {
 }
 
 func TestExtractAntigravityStepIndicesDistinguishesAbsentAndMalformed(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		data        []byte
@@ -3632,7 +3616,6 @@ func undecodableAntigravityGenMetadata() []byte {
 // gen_metadata rows that decoded into zero usage events. An absent or empty
 // gen_metadata table, or rows that decode into usage, leave it false.
 func TestAntigravityGenMetadataWithoutUsageFlag(t *testing.T) {
-	t.Parallel()
 	decodableStep := func(t *testing.T, db *sql.DB) {
 		t.Helper()
 		asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
@@ -3722,7 +3705,6 @@ func TestAntigravityGenMetadataWithoutUsageFlag(t *testing.T) {
 // but whose sidecar supplied usage is NOT flagged; a session with neither
 // source of usage is.
 func TestAntigravityCLIGenMetadataWithoutUsageFlag(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		setup    func(t *testing.T, root, id, dbPath string)
@@ -4021,7 +4003,6 @@ func createAntigravityMockExecutorMetadata(
 // token fields are missing or implausible, so the walk continues to the
 // real token block instead of stopping early with junk values.
 func TestExtractTokenUsageFalsePositiveGuards(t *testing.T) {
-	t.Parallel()
 	realToken := encodePB([]pbField{
 		{num: 1, wire: pbWireVarint, varint: 1187},
 		{num: 2, wire: pbWireVarint, varint: 5529},  // uncached input
@@ -4261,7 +4242,6 @@ func TestExtractTokenUsageLargeValueFalsePositive(t *testing.T) {
 }
 
 func TestAntigravityCLITranscriptFidelity(t *testing.T) {
-	t.Parallel()
 	t.Run("covering sidecar is full", func(t *testing.T) {
 		root := t.TempDir()
 		id := "11111111-2222-3333-4444-555555555555"
@@ -4575,7 +4555,6 @@ func TestAntigravityIDEUnreadableStepsWithoutSidecarStillFails(t *testing.T) {
 // content would clobber a previously stored full transcript whenever
 // the steps query fails transiently.
 func TestAntigravityIDEUnreadableStepsFailsClosed(t *testing.T) {
-	t.Parallel()
 	makeNoStepsDB := func(t *testing.T, root, id string) string {
 		t.Helper()
 		mustMkdir(t, filepath.Join(root, "conversations"))

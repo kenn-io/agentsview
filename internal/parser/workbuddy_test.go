@@ -113,7 +113,6 @@ func TestParseWorkBuddySession(t *testing.T) {
 }
 
 func TestParseWorkBuddySessionAITitle(t *testing.T) {
-	t.Parallel()
 	t.Run("provider_title", func(t *testing.T) {
 		root := t.TempDir()
 		sessionID := "11111111-1111-4111-8111-111111111111"
@@ -414,7 +413,6 @@ func TestParseWorkBuddySessionFallsBackToDiscoveredProjectWhenCwdHasNoProject(t 
 }
 
 func TestWorkBuddyProviderParseHonorsFilesystemProjectDiscoveryPolicy(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repository")
 	cwd := filepath.Join(repo, "nested")

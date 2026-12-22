@@ -245,7 +245,6 @@ func TestCheckAPIVersionContract(t *testing.T) {
 }
 
 func TestOpenAPIProsePreservesSchemaValues(t *testing.T) {
-	t.Parallel()
 	for _, key := range []string{"default", "const", "enum"} {
 		t.Run(key, func(t *testing.T) {
 			left, err := stripOpenAPIProse(jsontext.Value(`{"`+key+`":{"description":"first"}}`), false)

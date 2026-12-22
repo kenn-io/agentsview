@@ -14,7 +14,6 @@ import (
 )
 
 func TestCodexThreadWatchPath(t *testing.T) {
-	t.Parallel()
 	tail := strings.Repeat(`directory\`, 30)
 	for _, tc := range []struct{ name, path, want string }{
 		{"short", `C:\sessions`, `C:\sessions`},
@@ -93,7 +92,6 @@ func TestCodexThreadWatchFindsChangesWithUnchangedDirectoryTimes(t *testing.T) {
 }
 
 func TestCodexThreadWatchClosesInvalidatedRoot(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "2026", "09", "01"), 0o700))
 	var cache codexThreadFileCache

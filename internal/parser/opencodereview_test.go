@@ -78,7 +78,6 @@ func TestOpenCodeReviewIssue1612Sample(t *testing.T) {
 }
 
 func TestOpenCodeReviewTaskDoneWithoutSessionEnd(t *testing.T) {
-	t.Parallel()
 	raw := openCodeReviewFixtureBytes(t)
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	path := filepath.Join(t.TempDir(), "session.jsonl")
@@ -143,7 +142,6 @@ func TestOpenCodeReviewCompressionAndAuxiliaryPrompts(t *testing.T) {
 }
 
 func TestOpenCodeReviewUserTurnsAfterHistoryReset(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		response string

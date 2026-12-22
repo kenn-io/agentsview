@@ -215,7 +215,6 @@ func TestOpenReadOnlyNonWALJournalMode(t *testing.T) {
 }
 
 func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
-	t.Parallel()
 	pricing := testModelPricing("model-a")
 	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), func(d *DB) {
 		require.NoError(t, d.UpsertModelPricing([]ModelPricing{pricing}))
@@ -294,7 +293,6 @@ func TestOpenReadOnlyRejectsMissingMigratedColumn(t *testing.T) {
 }
 
 func TestOpenReadOnlyRejectsMissingUsageCacheIndexes(t *testing.T) {
-	t.Parallel()
 	for _, index := range []string{
 		"idx_messages_usage_timestamp",
 		"idx_messages_usage_session_covering",
@@ -309,7 +307,6 @@ func TestOpenReadOnlyRejectsMissingUsageCacheIndexes(t *testing.T) {
 }
 
 func TestReadOnlySchemaCompatibilityRejectsMissingReadColumn(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		table  string
@@ -356,7 +353,6 @@ func TestReadOnlySchemaCompatibilityRejectsMissingReadColumn(t *testing.T) {
 }
 
 func TestOpenReadOnlyRejectsMissingReadTable(t *testing.T) {
-	t.Parallel()
 	basePath := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
 	tests := []struct {
 		table  string
@@ -469,7 +465,6 @@ func TestOpenReadOnlyAllowsMissingFTSTable(t *testing.T) {
 }
 
 func TestOpenReadOnlyCopyHelpersReturnErrReadOnly(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "source.db")
 	createClosedTestDB(t, srcPath, nil)

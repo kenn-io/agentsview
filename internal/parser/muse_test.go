@@ -147,7 +147,6 @@ func TestParseMuseSessionIgnoresLogWithoutOwnStream(t *testing.T) {
 }
 
 func TestMuseToolCall(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		call         string

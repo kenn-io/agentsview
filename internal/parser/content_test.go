@@ -7,7 +7,6 @@ import (
 )
 
 func TestResolveFilePathFromJSON(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -39,7 +38,6 @@ func TestResolveFilePathFromJSON(t *testing.T) {
 }
 
 func TestRedactedToolUseRenderingKeepsPathsAndDropsArguments(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name, tool, input, wantFull, wantRedacted string
 	}{
@@ -102,7 +100,6 @@ func TestToolUseRenderingCandidatesRebuildGrokSummaries(t *testing.T) {
 }
 
 func TestRedactToolUseRenderingHandlesProviderRenderers(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name, full, category, tool, input, want string
 	}{

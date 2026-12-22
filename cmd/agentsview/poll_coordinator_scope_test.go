@@ -116,7 +116,6 @@ func (s *groupedCountingPollSyncer) snapshot() [][]agentsync.ProviderRootsGroup 
 }
 
 func TestUnwatchedPollFolderRelease(t *testing.T) {
-	t.Parallel()
 	for _, removed := range []string{"transcript", "project"} {
 		t.Run(fmt.Sprintf("missing %s reconciled before release", removed), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -371,7 +370,6 @@ func TestUnwatchedPollFolderRelease(t *testing.T) {
 // per-pass work (skip-cache persistence, global subagent linking) stays
 // constant as the number of providers holding obligations grows.
 func TestUnwatchedPollIssuesOneGroupedReconcilePerPass(t *testing.T) {
-	t.Parallel()
 	for _, providerCount := range []int{2, 8} {
 		t.Run(fmt.Sprintf("providers=%d", providerCount), func(t *testing.T) {
 			parent := t.TempDir()

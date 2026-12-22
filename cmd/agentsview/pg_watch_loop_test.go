@@ -572,7 +572,6 @@ func TestPushLoop_NewPushLoopWithLabelBackoffAndCap(t *testing.T) {
 // overdue tick buffered. The tick must keep its periodic work queued but wait
 // for the retry delay instead of retrying the expensive push at once.
 func TestPushLoop_SlowFailureOverdueFloorTickWaitsForRetryDelay(t *testing.T) {
-	t.Parallel()
 	for _, drainDirty := range []bool{true, false} {
 		name := "dirty signal pending"
 		if drainDirty {
@@ -777,7 +776,6 @@ func TestPushLoop_ShutdownFlushHonorsTimeout(t *testing.T) {
 }
 
 func TestPushLoop_FailedRetryCappedAtIntervalWhenDebounceExceedsInterval(t *testing.T) {
-	t.Parallel()
 	t.Run("preserves change debounce before and after backoff", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())

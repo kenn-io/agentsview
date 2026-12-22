@@ -205,7 +205,6 @@ func TestUsageDayTotalsDeleteFirstPricingTimestamp(t *testing.T) {
 }
 
 func TestUsageDayTotalsHistoricalRateCollisionMatchesLegacy(t *testing.T) {
-	t.Parallel()
 	for _, sameSession := range []bool{false, true} {
 		name := "separate sessions"
 		if sameSession {

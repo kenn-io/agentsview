@@ -37,7 +37,6 @@ func writeAntigravitySummaryRow(t *testing.T, root, id, workspacePath string) {
 }
 
 func TestAntigravityCLIProviderExpandsMetaHarnessContainers(t *testing.T) {
-	t.Parallel()
 	const (
 		idA = "11111111-2222-3333-4444-555555555551"
 		idB = "11111111-2222-3333-4444-555555555552"
@@ -373,7 +372,6 @@ func TestAntigravityCLIProviderContainerForeignMachinePreservesRemoteCwd(t *test
 }
 
 func TestAntigravityCLIProviderContainerInstanceNamedCacheOrBrain(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name           string
 		instanceName   string

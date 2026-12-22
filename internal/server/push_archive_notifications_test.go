@@ -58,7 +58,6 @@ func TestDaemonPushCopiesCommittedArchiveWithoutScanningSources(t *testing.T) {
 }
 
 func TestDaemonArchivePushDoesNotBypassRequiredRebuild(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		full bool

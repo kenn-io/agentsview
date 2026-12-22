@@ -12,7 +12,6 @@ import (
 )
 
 func TestReportingIdentityGroupsDoNotInventProjects(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, project string
 		newProjects   int
@@ -51,7 +50,6 @@ func TestReportingIdentityGroupsDoNotInventProjects(t *testing.T) {
 }
 
 func TestReportingIdentityGroupsKeepVerifiedContributionsSelectable(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, remote, snapshotLabel string
 		resolution                  export.ProjectResolution

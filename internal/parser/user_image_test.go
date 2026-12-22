@@ -15,7 +15,6 @@ import (
 )
 
 func TestClaudePromptImages(t *testing.T) {
-	t.Parallel()
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
 	image := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}`
 	const typed = "Review this screenshot"
@@ -53,7 +52,6 @@ func TestClaudePromptImages(t *testing.T) {
 }
 
 func TestCodexPromptImages(t *testing.T) {
-	t.Parallel()
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
 	for _, opener := range []string{`<image>`, `<image name=[Image #1]>`} {
 		t.Run(opener, func(t *testing.T) {
@@ -89,7 +87,6 @@ func TestPromptImagesKeepAttachmentOrder(t *testing.T) {
 }
 
 func TestPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {
-	t.Parallel()
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
 	for _, tc := range []struct {
 		name, payload, mediaType string

@@ -14,7 +14,6 @@ import (
 )
 
 func TestTraeXSessionIDRelabel(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		id   string
@@ -449,7 +448,6 @@ func TestTraeXProviderIgnoresCodexSidecars(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationUsage(t *testing.T) {
-	t.Parallel()
 	const uuid = "019fcf70-1111-7000-8000-000000000002"
 	const reply = `{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Reply"}]}]}}`
 	const usage = `"usage":{"input_tokens":100,"cached_input_tokens":40,"cache_creation_input_tokens":0,"output_tokens":12}`
@@ -508,7 +506,6 @@ func TestTraeXProviderHistoryMutationUsage(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationValidation(t *testing.T) {
-	t.Parallel()
 	const uuid = "019fcf70-1111-7000-8000-000000000005"
 	tests := []struct {
 		name    string
@@ -567,7 +564,6 @@ func TestTraeXProviderHistoryMutationValidation(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationReplay(t *testing.T) {
-	t.Parallel()
 	const parent = "019fcf70-1111-7000-8000-000000000006"
 	const child = "019fcf70-1111-7000-8000-000000000007"
 	for _, tt := range []struct{ name, lineage string }{
@@ -685,7 +681,6 @@ func TestTraeXProviderHistoryMutationIncremental(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		tool         string

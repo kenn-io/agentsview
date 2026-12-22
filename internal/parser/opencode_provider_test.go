@@ -74,7 +74,6 @@ func TestOpenCodeDiscoverContinuesAfterUnreadableDatabase(t *testing.T) {
 }
 
 func TestOpenCodeHybridStreamingIncompleteRootContinuesLaterRoots(t *testing.T) {
-	t.Parallel()
 	setup := func(t *testing.T) (Provider, string, string) {
 		t.Helper()
 		incompleteRoot := t.TempDir()
@@ -328,7 +327,6 @@ func TestOpenCodeHybridStreamingDiscoveryPropagatesNestedStorageFailure(t *testi
 // reconciliation treats a clean DiscoverEach as authoritative and would
 // tombstone every session beneath the symlink.
 func TestOpenCodeStorageStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testing.T) {
-	t.Parallel()
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
 		provider, ok := NewProvider(AgentOpenCode, ProviderConfig{
@@ -436,7 +434,6 @@ func TestOpenCodeStorageReconciliationRejectsSymlinkedSessionFile(t *testing.T) 
 }
 
 func TestOpenCodeProviderStorageSourceMethods(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sessionPath := writeOpenCodeProviderStorageSession(
 		t, root, "session", "ses_provider", "opencode-app", "Provider Session",
@@ -1079,7 +1076,6 @@ func TestOpenCodeProviderIgnoresNonDataSQLiteSidecars(t *testing.T) {
 }
 
 func TestOpenCodeFormatWatchPathRelevance(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		agent AgentType
@@ -1408,7 +1404,6 @@ func TestOpenCodeHybridStreamingDedupUsesStorageTraversalSnapshot(t *testing.T) 
 }
 
 func TestOpenCodeHybridStreamingDiskMembershipFailuresPropagate(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		inject func(context.Context, error) context.Context
@@ -1498,7 +1493,6 @@ func TestOpenCodeProviderDiscoveryToleratesCorruptSQLiteDB(t *testing.T) {
 }
 
 func TestOpenCodeFamilyProviderRelabelsForks(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		agent         AgentType
 		sessionSubdir string
@@ -1553,7 +1547,6 @@ func TestOpenCodeFamilyProviderRelabelsForks(t *testing.T) {
 }
 
 func TestOpenCodeFamilyProviderFallsBackToProjectMetadata(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		agent         AgentType
 		sessionSubdir string
@@ -1791,7 +1784,6 @@ func TestOpenCodeReconciliationSourceStateRoundTrips(t *testing.T) {
 }
 
 func TestOpenCodeReconciliationRejectsInvalidSourceState(t *testing.T) {
-	t.Parallel()
 	sources := newOpenCodeFormatSourceSet(
 		[]string{t.TempDir()}, openCodeProviderSpecForAgent(AgentOpenCode), nil,
 	)
@@ -2160,7 +2152,6 @@ func TestSQLiteContainerListsWatermarkOnlyNilKeepsFullFidelity(t *testing.T) {
 }
 
 func TestOpenCodeFamilyVariantsHonorWatermarkListing(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []AgentType{
 		AgentOpenCode, AgentKilo, AgentMiMoCode, AgentIcodemate,
 	} {

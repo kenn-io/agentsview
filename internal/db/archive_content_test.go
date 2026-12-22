@@ -18,7 +18,6 @@ import (
 )
 
 func TestOpenUsageOnlyPreservesStoredAutomationClassification(t *testing.T) {
-	t.Parallel()
 	for name, reopen := range map[string]func(context.Context, string, config.ArchiveContent) (*DB, error){
 		"maintained": OpenWithArchiveContent,
 		"isolated":   OpenIsolatedWithArchiveContent,
@@ -50,7 +49,6 @@ func TestOpenUsageOnlyPreservesStoredAutomationClassification(t *testing.T) {
 }
 
 func TestUsageOnlyAuditPreservesLegacyHeadlessAutomation(t *testing.T) {
-	t.Parallel()
 	for _, hash := range []string{"old-classifier", ClassifierHash()} {
 		t.Run(hash, func(t *testing.T) {
 			database := testDB(t)
@@ -73,7 +71,6 @@ func TestUsageOnlyAuditPreservesLegacyHeadlessAutomation(t *testing.T) {
 }
 
 func TestUsageOnlyUpsertsPreserveAutomationWithoutPreview(t *testing.T) {
-	t.Parallel()
 	for _, writeKind := range []string{"direct", "identity", "batch", "prepared"} {
 		t.Run(writeKind, func(t *testing.T) {
 			for _, tc := range []struct {
@@ -535,7 +532,6 @@ func TestTranscriptsArchiveContentKeepsTextAndDropsToolPayloads(t *testing.T) {
 }
 
 func TestTranscriptArchiveRedactsQuotedToolRenderingFromDialogue(t *testing.T) {
-	t.Parallel()
 	for _, path := range []string{"write", "orphaned", "trashed"} {
 		for _, tc := range []struct{ name, content string }{
 			{"both-fields", "Kept prose.\n[Bash]\n$ cat archiveargumentsecret"},
@@ -603,7 +599,6 @@ func TestTranscriptArchiveRedactsQuotedToolRenderingFromDialogue(t *testing.T) {
 }
 
 func TestTranscriptArchiveRedactsOverlappingToolRenderings(t *testing.T) {
-	t.Parallel()
 	for _, path := range []string{"write", "orphaned", "trashed"} {
 		for _, reverseCalls := range []bool{false, true} {
 			name := path + "/short-first"
@@ -668,7 +663,6 @@ func TestTranscriptArchiveRedactsOverlappingToolRenderings(t *testing.T) {
 // These are persisted row shapes from the provider parsers. Rendering is
 // deliberately absent: the archive does not store ParsedToolCall.Rendering.
 func TestCopiedTranscriptsDropUnrecoverableToolText(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name, agent string
 		version     int
@@ -858,7 +852,6 @@ func TestCopiedTranscriptsDropUnrecoverableToolText(t *testing.T) {
 // which reads a full archive with ATTACH and therefore bypasses the
 // write-time projection.
 func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
-	t.Parallel()
 	prompt := "please inspect the repository"
 	startedAt := "2026-08-31T10:00:00Z"
 	seedSource := func(t *testing.T, sourcePath string) {
@@ -1362,7 +1355,6 @@ func TestUsageArchiveClearsTextLeftByAnEarlierPolicy(t *testing.T) {
 }
 
 func TestUsageOnlyTitleChangesRollBackWhenCleanupFails(t *testing.T) {
-	t.Parallel()
 	for _, name := range []string{"refresh", "rename"} {
 		t.Run(name, func(t *testing.T) {
 			database := testDB(t)
@@ -1422,7 +1414,6 @@ func TestUsageOnlyTitleChangesRollBackWhenCleanupFails(t *testing.T) {
 }
 
 func TestUsageOnlyPreservesModelMix(t *testing.T) {
-	t.Parallel()
 	for _, path := range []string{"write", "orphan copy", "trash copy"} {
 		t.Run(path, func(t *testing.T) {
 			source := testDB(t)
@@ -1475,7 +1466,6 @@ func TestUsageOnlyPreservesModelMix(t *testing.T) {
 }
 
 func TestArchiveProjectionOfLateToolResults(t *testing.T) {
-	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			database := testDB(t)
@@ -1535,7 +1525,6 @@ func assertUsageOnlyGroup(t *testing.T, database *DB, project string, keys ...st
 }
 
 func TestUsageOnlyReplyBoundariesOnlySupportedAgents(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		agent string
 		want  bool
@@ -1550,7 +1539,6 @@ func TestUsageOnlyReplyBoundariesOnlySupportedAgents(t *testing.T) {
 }
 
 func TestCodexUsageProjectionRetainsClassification(t *testing.T) {
-	t.Parallel()
 	for _, agent := range parser.CodexFormatAgents() {
 		t.Run(string(agent), func(t *testing.T) {
 			input := []Message{
@@ -1625,7 +1613,6 @@ func countPromptRows(t *testing.T, database *DB, sessionID string) int {
 }
 
 func TestUsageOnlyBoundariesKeepHarnessDeliveryOutOfPromptCount(t *testing.T) {
-	t.Parallel()
 	t.Run("projection", func(t *testing.T) {
 		database := testDB(t)
 		database.SetArchiveContent(config.ArchiveContentUsage)

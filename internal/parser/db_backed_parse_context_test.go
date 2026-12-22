@@ -23,7 +23,6 @@ import (
 // helper-chain propagation past that first query is pinned separately for the
 // mtime path by TestZCodeMtimeQueryPropagatesCanceledContext below.
 func TestDBBackedParsePropagatesCanceledContext(t *testing.T) {
-	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -105,7 +104,6 @@ func TestDBBackedParsePropagatesCanceledContext(t *testing.T) {
 // parse. This reaches the usage-mtime query itself: the session row is loaded
 // under a live context and only the mtime lookup observes the dead one.
 func TestZCodeMtimeQueryPropagatesCanceledContext(t *testing.T) {
-	t.Parallel()
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t, "session-mtime-ctx", "/workspace/app", "Canceled",

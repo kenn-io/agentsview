@@ -16,7 +16,6 @@ import (
 )
 
 func TestHostedSkillInferenceKeepsNamesLexical(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		parse func(*testing.T, context.Context, string) string
@@ -114,7 +113,6 @@ func TestInferCursorSkillNameUsesFrontmatterName(t *testing.T) {
 }
 
 func TestInferCursorSkillNameIgnoresDiscoveryAndNonSkillPaths(t *testing.T) {
-	t.Parallel()
 	path := writeTestSkill(t, "foo", "foo")
 
 	tests := []struct {
@@ -150,7 +148,6 @@ func TestInferCursorSkillNameIgnoresDiscoveryAndNonSkillPaths(t *testing.T) {
 }
 
 func TestInferCodexSkillNameFromReadCommands(t *testing.T) {
-	t.Parallel()
 	path := writeTestSkill(t, "foo", "foo")
 
 	for _, cmd := range []string{
@@ -173,7 +170,6 @@ func TestInferCodexSkillNameFromReadCommands(t *testing.T) {
 }
 
 func TestInferCodexSkillNameIgnoresWriteCommands(t *testing.T) {
-	t.Parallel()
 	path := writeTestSkill(t, "foo", "foo")
 
 	for _, cmd := range []string{
@@ -198,7 +194,6 @@ func TestInferCodexSkillNameIgnoresWriteCommands(t *testing.T) {
 }
 
 func TestInferCodexSkillNameMixedWriteThenRead(t *testing.T) {
-	t.Parallel()
 	// A write segment earlier in the command must not suppress a real
 	// skill read in a later segment; each segment is classified on its
 	// own leading verb rather than rejecting the whole command.
@@ -220,7 +215,6 @@ func TestInferCodexSkillNameMixedWriteThenRead(t *testing.T) {
 }
 
 func TestInferCodexSkillNameIgnoresGlobDiscovery(t *testing.T) {
-	t.Parallel()
 	for _, cmd := range []string{
 		"rg --files -g '**/SKILL.md'",
 		"cat **/SKILL.md",
@@ -280,7 +274,6 @@ func TestInferCodexSkillNameBareSkillPatternWithoutFileIgnored(t *testing.T) {
 }
 
 func TestInferCodexSkillNameBareSkillSearchPatternIgnoredEvenWithFile(t *testing.T) {
-	t.Parallel()
 	// grep/rg take the search pattern as their first operand, so a bare
 	// "SKILL.md" there is the pattern, not a file to read. It must not be
 	// inferred even when the workdir holds a readable SKILL.md.
@@ -307,7 +300,6 @@ func TestInferCodexSkillNameBareSkillSearchPatternIgnoredEvenWithFile(t *testing
 }
 
 func TestInferCodexSkillNameSearchCommandReadsFileOperand(t *testing.T) {
-	t.Parallel()
 	// When a pattern precedes SKILL.md (or -e/-f supplies the pattern),
 	// SKILL.md is a file operand and a workdir-local read is inferred.
 	path := writeTestSkill(t, "data-analytics", "data-analytics:index")
@@ -332,7 +324,6 @@ func TestInferCodexSkillNameSearchCommandReadsFileOperand(t *testing.T) {
 }
 
 func TestInferCodexSkillNameSearchQuotedPatternIgnored(t *testing.T) {
-	t.Parallel()
 	// A quoted multi-word search pattern containing SKILL.md must not be
 	// split into fields and read as a file, even with a workdir SKILL.md.
 	path := writeTestSkill(t, "data-analytics", "data-analytics:index")
@@ -355,7 +346,6 @@ func TestInferCodexSkillNameSearchQuotedPatternIgnored(t *testing.T) {
 }
 
 func TestInferCodexSkillNameIgnoresNonReadSegments(t *testing.T) {
-	t.Parallel()
 	// A read command elsewhere in the line must not let SKILL.md in an
 	// unrelated segment (echo, ls, ...) be inferred as a read.
 	path := writeTestSkill(t, "data-analytics", "data-analytics:index")
@@ -384,7 +374,6 @@ func TestSkillPathsFromCommandPreservesWindowsPaths(t *testing.T) {
 }
 
 func TestInferCodexSkillNameIgnoresRedirectTargets(t *testing.T) {
-	t.Parallel()
 	// A redirect destination (>, >>, 2> ...) is written, not read, so a
 	// SKILL.md target must not be inferred even with a workdir file. The
 	// operator may be attached to the target (>SKILL.md) or to the source
@@ -586,7 +575,6 @@ func TestExtractTextContentInfersCursorJSONLSkillNameFromShellRead(t *testing.T)
 }
 
 func TestExtractTextContentDoesNotInferCursorJSONLNonUsage(t *testing.T) {
-	t.Parallel()
 	path := writeTestSkill(t, "foo", "foo")
 	templatePath := filepath.Join(t.TempDir(), "SKILL.md.tmpl")
 	require.NoError(t, os.WriteFile(templatePath, []byte("template"), 0o644))
@@ -704,7 +692,6 @@ func TestInferCodexSkillNameRelativePathNoWorkdirUsesParentFallback(t *testing.T
 }
 
 func TestExpandSkillHome(t *testing.T) {
-	t.Parallel()
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 
@@ -730,7 +717,6 @@ func TestExpandSkillHome(t *testing.T) {
 }
 
 func TestResolveSkillPath(t *testing.T) {
-	t.Parallel()
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 	absSkillPath := filepath.Join(t.TempDir(), "a", "b", "SKILL.md")
@@ -790,7 +776,6 @@ func TestSkillNameFromFrontmatterBoundsReadSize(t *testing.T) {
 }
 
 func TestInferSkillNameRejectsUnknowableNames(t *testing.T) {
-	t.Parallel()
 	const store = "/nix/store/"
 	tests := []struct {
 		name string
@@ -832,7 +817,6 @@ func TestInferSkillNameRejectsUnknowableNames(t *testing.T) {
 }
 
 func TestInferSkillNameValidatesReadToolPaths(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		path string
 		want string
@@ -872,7 +856,6 @@ func TestSkillNameFromPathValidatesFrontmatterAndRetries(t *testing.T) {
 }
 
 func TestInferCodexSkillNameRespectsQuotesAndRedirectsWhenSplitting(t *testing.T) {
-	t.Parallel()
 	path := writeTestSkill(t, "foo", "foo")
 	ampPath := writeTestSkill(t, "foo&bar", "foo")
 

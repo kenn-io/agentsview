@@ -709,7 +709,6 @@ func TestOmnigentFingerprintChangesWithContent(t *testing.T) {
 // the fan-out stays the same when the unchanged archive grows from 130
 // conversations to 1030.
 func TestOmnigentChangedPathParsingIsBounded(t *testing.T) {
-	t.Parallel()
 	for _, archiveSize := range []int{130, 1030} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			path := writeOmnigentSingleWorkspaceCardinalityDB(t, archiveSize)
@@ -1059,7 +1058,6 @@ func TestOmnigentSplitMetadataOnlyChangesDeferToContainerParse(t *testing.T) {
 }
 
 func TestOmnigentSplitWorkspaceChangeWorkIsArchiveIndependent(t *testing.T) {
-	t.Parallel()
 	for _, archiveSize := range []int{130, 1030} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			path := writeOmnigentSplitWorkspaceCardinalityDB(t, archiveSize)
@@ -1103,7 +1101,6 @@ func TestOmnigentSplitWorkspaceChangeWorkIsArchiveIndependent(t *testing.T) {
 }
 
 func TestOmnigentSplitWorkspaceReusedTailRowIDsAreRecovered(t *testing.T) {
-	t.Parallel()
 	t.Run("item", func(t *testing.T) {
 		path := writeOmnigentSplitWorkspaceCardinalityDB(t, 10)
 		conn, err := openOmnigentDB(path)
@@ -1256,7 +1253,6 @@ func omnigentTrackerAtCurrentHighWater(
 // PLAN's "SCAN <table>" vocabulary alone: see
 // TestOmnigentIncrementalQueriesAvoidFullTableScans below.
 func TestOmnigentIncrementalRowQueriesReturnOnlyRowsPastCursor(t *testing.T) {
-	t.Parallel()
 	for _, archiveSize := range []int{130, 1030} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
 			path := writeOmnigentSingleWorkspaceCardinalityDB(t, archiveSize)
@@ -1335,7 +1331,6 @@ func TestOmnigentIncrementalRowQueriesReturnOnlyRowsPastCursor(t *testing.T) {
 // guards against) would actually read as; omnigentNewItemQuery has no alias,
 // so its bare table name is checked directly.
 func TestOmnigentIncrementalQueriesAvoidFullTableScans(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		query      func(omnigentSchema) string
@@ -1618,7 +1613,6 @@ func TestOmnigentBinaryIDChangedPathScanAndTombstones(t *testing.T) {
 }
 
 func TestOmnigentUsageEventsTrackCostPresence(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		payload  string

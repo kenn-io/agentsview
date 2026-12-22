@@ -205,7 +205,6 @@ func TestReplaceSessionFrictionAtRevisionUnchangedPreservesModification(t *testi
 }
 
 func TestFrictionHash(t *testing.T) {
-	t.Parallel()
 	findings := frictionFixture("s1")
 	base := FrictionHash(findings, friction.RulesVersion)
 	require.Len(t, base, 64)
@@ -380,7 +379,6 @@ func TestReplaceSessionFrictionAtRevision(t *testing.T) {
 }
 
 func TestReplaceSessionFrictionAtRevisionRejectsDerivedInputChanges(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		query string
@@ -464,7 +462,6 @@ func TestUpsertSessionHierarchyChangeInvalidatesFriction(t *testing.T) {
 }
 
 func TestUpsertSessionFrictionFreshness(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		update    func(*Session)
@@ -576,7 +573,6 @@ func TestFrictionBackfillStateRoundTrip(t *testing.T) {
 }
 
 func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
-	t.Parallel()
 	for _, size := range []int{1, 200} {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			d := testDB(t)

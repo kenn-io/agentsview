@@ -177,7 +177,6 @@ func TestParseGrokChatHistoryUnknownTypeFallsBackToLegacyRole(t *testing.T) {
 }
 
 func TestParseGrokChatHistoryReasoningShapes(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		history   []string
@@ -299,7 +298,6 @@ func TestParseGrokChatHistoryPreservesCodeInterpreterInput(t *testing.T) {
 }
 
 func TestParseGrokChatHistoryDropsOrphanReasoning(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		trailing  []string
@@ -347,7 +345,6 @@ func TestParseGrokChatHistoryDropsOrphanReasoning(t *testing.T) {
 // absent: reconciliation treats a clean DiscoverEach as authoritative and
 // would tombstone every session beneath the symlink.
 func TestGrokProviderStreamingDiscoveryPropagatesDirectorySymlinkErrors(t *testing.T) {
-	t.Parallel()
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
 		provider := newGrokTestProvider(t, root)
@@ -1410,7 +1407,6 @@ func TestGrokProviderCountsOversizedUpdatesRecordOnce(t *testing.T) {
 }
 
 func TestGrokSourceRepository(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	repository := filepath.Join(root, "repo")
 	base := grokSummaryFields{ProducerSessionKind: "worktree", GitRootDir: filepath.Join(root, "worktree"), Cwd: filepath.Join(root, "worktree"), SourceWorkspaceDir: repository}

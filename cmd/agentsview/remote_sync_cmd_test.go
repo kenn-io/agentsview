@@ -78,7 +78,6 @@ func TestRemoteSyncServeHelperProcess(t *testing.T) {
 }
 
 func TestRemoteSyncServeReportsFailureAsOneJSONLine(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		stdin    string

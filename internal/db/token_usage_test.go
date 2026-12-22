@@ -309,7 +309,6 @@ func TestListSessionsTokenUsage(t *testing.T) {
 }
 
 func TestIncrementalUpdatePreservesTokenTotals(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 

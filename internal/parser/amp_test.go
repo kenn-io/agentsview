@@ -163,7 +163,6 @@ func TestAmpProviderParsesToolUseAndThinking(t *testing.T) {
 }
 
 func TestSerializeAmpResult(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -208,7 +207,6 @@ func TestSerializeAmpResult(t *testing.T) {
 }
 
 func TestExtractAmpToolResults(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		input  string
@@ -527,7 +525,6 @@ func TestAmpProviderParsesFirstMessageTruncation(t *testing.T) {
 }
 
 func TestAmpProviderParsesInvalidCreated(t *testing.T) {
-	t.Parallel()
 	t.Run("missing created", func(t *testing.T) {
 		content := `{
 			"v": 1,
@@ -589,7 +586,6 @@ func TestAmpProviderParsesInvalidCreated(t *testing.T) {
 }
 
 func TestAmpProviderParsesErrors(t *testing.T) {
-	t.Parallel()
 	t.Run("missing file", func(t *testing.T) {
 		_, _, err := parseAmpTestSession(t, "/nonexistent/T-xxx.json", "local")
 		assert.Error(t, err)
@@ -620,7 +616,6 @@ func TestAmpProviderParsesErrors(t *testing.T) {
 }
 
 func TestAmpProviderParsesMismatchedID(t *testing.T) {
-	t.Parallel()
 	t.Run("invalid JSON id", func(t *testing.T) {
 		content := `{
 			"v": 1,

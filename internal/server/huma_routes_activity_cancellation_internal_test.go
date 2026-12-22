@@ -105,7 +105,6 @@ func TestActivityReportRedactsProbeErrors(t *testing.T) {
 }
 
 func TestActivityReportRedactsBuildErrors(t *testing.T) {
-	t.Parallel()
 	const privateDetail = "sql: failed to read /private/archive.db"
 	for _, test := range []struct {
 		name   string

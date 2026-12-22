@@ -11,7 +11,6 @@ import (
 )
 
 func TestConfiguredAndArchiveWorktreeMappingPrecedence(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.ToSlash(t.TempDir())

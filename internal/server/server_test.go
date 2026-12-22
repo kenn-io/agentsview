@@ -1933,7 +1933,6 @@ func TestSidebarIndexPaginatesByDescendantFreshness(t *testing.T) {
 }
 
 func TestSidebarIndexValidatesParams(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []string{
@@ -1998,7 +1997,6 @@ func TestSessionDateFilterUsesRequestedTimezoneAndDefaultsToUTC(t *testing.T) {
 }
 
 func TestSearchDateRangeUsesRequestedTimezone(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
 	for _, slot := range []struct{ id, minute string }{
@@ -2356,7 +2354,6 @@ func TestGetMessages_Pagination(t *testing.T) {
 }
 
 func TestGetMessages_InvalidParams(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -2391,7 +2388,6 @@ func TestListSessions_InvalidCursor(t *testing.T) {
 }
 
 func TestSearch_InvalidParams(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -2413,7 +2409,6 @@ func TestSearch_InvalidParams(t *testing.T) {
 // A query that starts with a quote reaches FTS5 as written, so a malformed one
 // is the caller's mistake, as it is in content search, not a server failure.
 func TestSearch_MalformedQuotedQueryIsBadRequest(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
 	te.seedSession(t, "s1", "my-app", 1)
@@ -3187,7 +3182,6 @@ func TestCORSAllowsLocalhost(t *testing.T) {
 }
 
 func TestHostHeaderBindAllPort80AllowsPortlessLoopback(t *testing.T) {
-	t.Parallel()
 	for _, bindHost := range []string{"0.0.0.0", "::"} {
 		t.Run(bindHost, func(t *testing.T) {
 			te := setupHostOnly(t, func(c *config.Config) {
@@ -3212,7 +3206,6 @@ func TestHostHeaderBindAllPort80AllowsPortlessLoopback(t *testing.T) {
 }
 
 func TestCORSBindAllPort80AllowsPortlessLoopbackOrigins(t *testing.T) {
-	t.Parallel()
 	for _, bindHost := range []string{"0.0.0.0", "::"} {
 		t.Run(bindHost, func(t *testing.T) {
 			te := setupHostOnly(t, func(c *config.Config) {
@@ -3245,7 +3238,6 @@ func TestCORSBindAllPort80AllowsPortlessLoopbackOrigins(t *testing.T) {
 }
 
 func TestCORSBindAllPort80AllowsPortlessLANOrigin(t *testing.T) {
-	t.Parallel()
 	lanIP := firstNonLoopbackIP(t)
 	origin := "http://" + hostLiteral(lanIP)
 
@@ -3269,7 +3261,6 @@ func TestCORSBindAllPort80AllowsPortlessLANOrigin(t *testing.T) {
 }
 
 func TestHostHeaderBindAllPort80AllowsPortlessLANIP(t *testing.T) {
-	t.Parallel()
 	lanIP := firstNonLoopbackIP(t)
 	host := hostLiteral(lanIP)
 
@@ -3288,7 +3279,6 @@ func TestHostHeaderBindAllPort80AllowsPortlessLANIP(t *testing.T) {
 }
 
 func TestCORSBindAllPort80RejectsNonLocalIPOrigin(t *testing.T) {
-	t.Parallel()
 	const origin = "http://198.51.100.10"
 
 	for _, bindHost := range []string{"0.0.0.0", "::"} {
@@ -3306,7 +3296,6 @@ func TestCORSBindAllPort80RejectsNonLocalIPOrigin(t *testing.T) {
 }
 
 func TestHostHeaderBindAllPort80RejectsNonLocalIP(t *testing.T) {
-	t.Parallel()
 	const host = "198.51.100.10"
 
 	for _, bindHost := range []string{"0.0.0.0", "::"} {
@@ -3324,7 +3313,6 @@ func TestHostHeaderBindAllPort80RejectsNonLocalIP(t *testing.T) {
 }
 
 func TestCORSBindAllInterfaces(t *testing.T) {
-	t.Parallel()
 	for _, bindHost := range []string{"0.0.0.0", "::"} {
 		t.Run(bindHost, func(t *testing.T) {
 			te := setupHostOnly(t, func(c *config.Config) {
@@ -3352,7 +3340,6 @@ func TestCORSBindAllInterfaces(t *testing.T) {
 }
 
 func TestCORSBindAllAllowsLANIPOrigin(t *testing.T) {
-	t.Parallel()
 	lanIP := firstNonLoopbackIP(t)
 	origin := "http://" + net.JoinHostPort(lanIP, "0")
 
@@ -3375,7 +3362,6 @@ func TestCORSBindAllAllowsLANIPOrigin(t *testing.T) {
 }
 
 func TestHostHeaderBindAllAllowsLANIP(t *testing.T) {
-	t.Parallel()
 	lanIP := firstNonLoopbackIP(t)
 	host := net.JoinHostPort(lanIP, "0")
 
@@ -3393,7 +3379,6 @@ func TestHostHeaderBindAllAllowsLANIP(t *testing.T) {
 }
 
 func TestCORSBindAllRejectsNonLocalIPOrigin(t *testing.T) {
-	t.Parallel()
 	const origin = "http://198.51.100.10:0"
 
 	for _, bindHost := range []string{"0.0.0.0", "::"} {
@@ -3410,7 +3395,6 @@ func TestCORSBindAllRejectsNonLocalIPOrigin(t *testing.T) {
 }
 
 func TestHostHeaderBindAllRejectsNonLocalIP(t *testing.T) {
-	t.Parallel()
 	const host = "198.51.100.10:0"
 
 	for _, bindHost := range []string{"0.0.0.0", "::"} {
@@ -3427,7 +3411,6 @@ func TestHostHeaderBindAllRejectsNonLocalIP(t *testing.T) {
 }
 
 func TestCORSBindAllRejectsForeignOrigin(t *testing.T) {
-	t.Parallel()
 	for _, bindHost := range []string{"0.0.0.0", "::"} {
 		t.Run(bindHost, func(t *testing.T) {
 			te := setupHostOnly(t, func(c *config.Config) {
@@ -3442,7 +3425,6 @@ func TestCORSBindAllRejectsForeignOrigin(t *testing.T) {
 }
 
 func TestHostHeaderBindAllRejectsDNSRebinding(t *testing.T) {
-	t.Parallel()
 	for _, bindHost := range []string{"0.0.0.0", "::"} {
 		t.Run(bindHost, func(t *testing.T) {
 			te := setupHostOnly(t, func(c *config.Config) {
@@ -3610,7 +3592,6 @@ func TestAuthRequiredProtectsPing(t *testing.T) {
 }
 
 func TestAuthRequiredMatchesWholeToken(t *testing.T) {
-	t.Parallel()
 	te := setup(t, withAuth("secret-token"))
 
 	tests := []struct {
@@ -4219,7 +4200,6 @@ func TestSettingsToolResultImagesRoundTrip(t *testing.T) {
 }
 
 func TestSettingsRestartRequired(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	check := func(want bool) {
 		t.Helper()
@@ -4674,7 +4654,6 @@ exit 1
 }
 
 func TestSetGithubConfig_InvalidInput(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -4731,7 +4710,6 @@ func TestExportSession_HTMLContent(t *testing.T) {
 }
 
 func TestUploadSessionVariants(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	t.Run("stores token metadata", func(t *testing.T) {
@@ -4922,7 +4900,6 @@ func TestUploadSessionVariants(t *testing.T) {
 }
 
 func TestUploadSession_Errors(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -4970,7 +4947,6 @@ func TestUploadSession_Errors(t *testing.T) {
 }
 
 func TestUploadSession_ExcludedOrTrashedConflict(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, te *testEnv, id string)
@@ -5874,7 +5850,6 @@ func TestListSessions_Limits(t *testing.T) {
 }
 
 func TestGetMessages_Limits(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", db.MaxMessageLimit+5)
 	te.seedMessages(t, "s1", db.MaxMessageLimit+5)
@@ -5970,7 +5945,6 @@ func TestGetVersion(t *testing.T) {
 }
 
 func TestGetVersionSessionStatsAvailability(t *testing.T) {
-	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	reader, err := db.OpenReadOnly(t.Context(), database.Path())
 	require.NoError(t, err)
@@ -6777,7 +6751,6 @@ func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
 }
 
 func TestFrictionEnableCapability(t *testing.T) {
-	t.Parallel()
 	restart := server.WithDaemonRestart(func(context.Context, config.Config) error { return nil })
 	for _, tc := range []struct {
 		name      string
@@ -6876,7 +6849,6 @@ func TestFrictionEnableCapability(t *testing.T) {
 }
 
 func TestSearchLongTokenSnippet(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
 	te.seedSession(t, "long-snippet", "project", 2)

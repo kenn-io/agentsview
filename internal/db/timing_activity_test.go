@@ -10,7 +10,6 @@ import (
 )
 
 func TestActivityTiming_MissingPhaseEvidenceStaysUnattributed(t *testing.T) {
-	t.Parallel()
 	for _, paired := range []bool{true, false} {
 		name := "missing execution evidence"
 		if paired {
@@ -61,7 +60,6 @@ func TestActivityTiming_MissingPhaseEvidenceStaysUnattributed(t *testing.T) {
 }
 
 func TestActivityTiming_SessionBoundsPreserveCallEvidence(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                                 string
 		call                                 CallRow
@@ -109,7 +107,6 @@ func TestActivityTiming_SessionBoundsPreserveCallEvidence(t *testing.T) {
 }
 
 func TestActivityTiming_Intervals(t *testing.T) {
-	t.Parallel()
 	stamp := func(offset time.Duration) string {
 		return time.Date(2026, 4, 26, 10, 0, 0, 0, time.UTC).Add(offset).Format(time.RFC3339Nano)
 	}
@@ -205,7 +202,6 @@ func TestActivityTiming_Intervals(t *testing.T) {
 }
 
 func TestActivityTiming_StoredExecutionEvidence(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, start, end, source, status string
 		want                             *int64
@@ -282,7 +278,6 @@ func TestActivityTiming_ClosedSubagentEvidence(t *testing.T) {
 }
 
 func TestActivityTiming_InvalidChildFallsBackToExecution(t *testing.T) {
-	t.Parallel()
 	start := "2026-04-26T10:00:00Z"
 	end := "2026-04-26T10:00:06Z"
 	child := "child"
@@ -345,7 +340,6 @@ func TestActivityTiming_PreservesEvidenceBeforeFirstPrompt(t *testing.T) {
 }
 
 func TestActivityTiming_VisiblePrompts(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, role, content, subtype, timestamp string
 		system                                  bool

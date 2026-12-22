@@ -27,7 +27,6 @@ func TestParseSessionExportFields(t *testing.T) {
 }
 
 func TestSessionExportFieldsSkipUnrequestedData(t *testing.T) {
-	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	seedSessionExportPricing(t, d)
@@ -134,7 +133,6 @@ func mustMarshal(t *testing.T, v any) []byte {
 // Each field exported on its own must carry the value the full export
 // reports, so a field list never drops a column its value depends on.
 func TestSessionExportSingleFieldMatchesFullExport(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	d, _ := seedRichUsageCacheExportArchive(t)
 	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)

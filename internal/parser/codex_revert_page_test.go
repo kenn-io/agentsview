@@ -67,7 +67,6 @@ func sessionIDField(sessionID string) map[string]any {
 }
 
 func TestCodexRevertPageParentFollowsHistoryBase(t *testing.T) {
-	t.Parallel()
 	pageKey := revertThread + "_" + revertRollout
 	tests := []struct {
 		name       string
@@ -114,7 +113,6 @@ func TestCodexRevertPageParentFollowsHistoryBase(t *testing.T) {
 // history the thread inherited, so the page continues the thread it was forked
 // from; a base ending past it is one of the thread's own rollouts.
 func TestCodexRevertPageOfForkedThreadFollowsInheritedBase(t *testing.T) {
-	t.Parallel()
 	pageKey := revertThread + "_" + revertRollout
 	tests := []struct {
 		name       string
@@ -162,7 +160,6 @@ func TestCodexRevertPageOfForkedThreadFollowsInheritedBase(t *testing.T) {
 }
 
 func TestCodexRevertPageHelperRejectsNonPages(t *testing.T) {
-	t.Parallel()
 	plain := "rollout-2026-09-01T10-00-00-" + revertThread + ".jsonl"
 	page := "rollout-2026-09-01T10-00-00-" + revertThread + "_" + revertRollout + ".jsonl"
 	for _, tc := range []struct {
@@ -298,7 +295,6 @@ func TestCodexReadThreadNameMapsRevertPageKeyToThread(t *testing.T) {
 // A fork copies the thread's live history, which spans the head rollout and
 // its revert pages, so turns replayed from a page must be recognized too.
 func TestCodexForkOfRevertedThreadDropsReplayedPageTurns(t *testing.T) {
-	t.Parallel()
 	const (
 		forkID      = "66666666-6666-4666-8666-666666666666"
 		headTurn    = "head-turn"

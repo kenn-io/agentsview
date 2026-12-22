@@ -13,7 +13,6 @@ import (
 )
 
 func TestPinMessageOpenAPIParameter(test *testing.T) {
-	test.Parallel()
 	env := setup(test)
 	response := env.get(test, "/api/openapi.json")
 	require.Equal(test, http.StatusOK, response.Code)
@@ -94,7 +93,6 @@ func pinSessionMessage(t *testing.T, te *testEnv, sessionID string) {
 }
 
 func TestHandleListPins_ProjectFilter(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "a1", "alpha", 2)
 	te.seedSession(t, "a2", "alpha", 2)

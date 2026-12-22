@@ -346,7 +346,6 @@ func TestParseHermesArchiveOpenStateSessionEndsAtLatestMessage(t *testing.T) {
 }
 
 func TestParseHermesArchiveReconcilesTranscriptAndStateEndedAt(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name        string
 		messageTime float64
@@ -803,7 +802,6 @@ func TestWriteHermesSessionJSONL_FallsBackWhenStoredStateDBUnreadable(t *testing
 }
 
 func TestWriteHermesSessionJSONL_PrioritizesAdjacentTranscriptBeforeRoots(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name        string
 		prepareRoot func(t *testing.T, root string)
@@ -941,7 +939,6 @@ func TestParseHermesArchiveIncludesTranscriptsMissingFromStateDB(
 }
 
 func TestHermesCronTranscriptProjects(t *testing.T) {
-	t.Parallel()
 	for _, format := range []string{"json", "jsonl"} {
 		for _, tc := range []struct {
 			id, source, project, group string
@@ -1023,7 +1020,6 @@ func TestBuildHermesStateResultReturnsFalseWhenNoMessagesAndNoUsage(t *testing.T
 }
 
 func TestBuildHermesStateResultReconcilesRecordedEndedAt(t *testing.T) {
-	t.Parallel()
 	t.Run("ended_at later than every message", func(t *testing.T) {
 		res, ok := buildHermesStateResult(
 			hermesStateSession{
@@ -1088,7 +1084,6 @@ func TestBuildHermesStateResultKeepsEndedAtZeroWhenMessageTimestampsAreNonPositi
 // after) and EndedAt correctly stays zero, using a whole-second timestamp
 // so the float64 round trip is exact.
 func TestBuildHermesStateResultKeepsEndedAtZeroWhenNewestMessagePrecedesStartedAt(t *testing.T) {
-	t.Parallel()
 	t.Run("newest message strictly before started_at", func(t *testing.T) {
 		res, ok := buildHermesStateResult(
 			hermesStateSession{
@@ -1398,7 +1393,6 @@ func TestParseHermesSession_JSONL_ToolCalls(t *testing.T) {
 }
 
 func TestParseHermesSkillViewSetsSkillName(t *testing.T) {
-	t.Parallel()
 	const skillName = "debugging"
 	const skillToolCall = `{"id":"skill-1","function":{"name":"skill_view","arguments":"{\"name\":\"debugging\"}"}}`
 
@@ -1457,7 +1451,6 @@ func TestParseHermesSkillViewSetsSkillName(t *testing.T) {
 }
 
 func TestParseHermesSkillViewInputEncodings(t *testing.T) {
-	t.Parallel()
 	testCases := []struct {
 		name     string
 		toolCall string
@@ -1657,7 +1650,6 @@ func TestParseHermesSession_JSONL_FirstMessageTruncation(t *testing.T) {
 }
 
 func TestParseHermesSession_JSONL_Errors(t *testing.T) {
-	t.Parallel()
 	t.Run("missing file", func(t *testing.T) {
 		_, _, err := parseHermesTestSession(
 			t, "/nonexistent/file.jsonl", "", "local",
@@ -1792,7 +1784,6 @@ func TestParseHermesSession_JSON_MessageTimestampsExtendBounds(
 }
 
 func TestParseHermesSession_JSON_Errors(t *testing.T) {
-	t.Parallel()
 	t.Run("missing file", func(t *testing.T) {
 		_, _, err := parseHermesTestSession(
 			t, "/nonexistent/file.json", "", "local",
@@ -1813,7 +1804,6 @@ func TestParseHermesSession_JSON_Errors(t *testing.T) {
 // --- Routing test ---
 
 func TestParseHermesSession_RoutesOnExtension(t *testing.T) {
-	t.Parallel()
 	jsonlContent := strings.Join([]string{
 		`{"role":"session_meta","platform":"linux"}`,
 		`{"role":"user","content":"jsonl path","timestamp":"2026-04-03T15:00:00.000000"}`,
@@ -1845,7 +1835,6 @@ func TestParseHermesSession_RoutesOnExtension(t *testing.T) {
 // --- HermesSessionID ---
 
 func TestHermesSessionID(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		want string
@@ -1874,7 +1863,6 @@ func TestHermesSessionID(t *testing.T) {
 // --- parseHermesTimestamp ---
 
 func TestParseHermesTimestamp(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -1938,7 +1926,6 @@ func TestParseHermesTimestamp(t *testing.T) {
 // --- parseHermesSkillPrefix ---
 
 func TestStripHermesSkillPrefix(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -1988,7 +1975,6 @@ func TestStripHermesSkillPrefix(t *testing.T) {
 // --- DiscoverHermesSessions ---
 
 func TestDiscoverHermesSessions(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		files     map[string]string
@@ -2080,7 +2066,6 @@ func TestDiscoverHermesSessions(t *testing.T) {
 // --- FindHermesSourceFile ---
 
 func TestFindHermesSourceFile(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		files     map[string]string
@@ -2152,7 +2137,6 @@ func TestFindHermesSourceFile(t *testing.T) {
 // --- Taxonomy ---
 
 func TestHermesToolTaxonomy(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		tool     string
 		category string
@@ -2218,7 +2202,6 @@ func TestParseHermesSession_FileInfo(t *testing.T) {
 }
 
 func TestHermesCronRecordedNames(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ title, want string }{
 		{"Daily digest · Oct 07 12:00", "Daily digest"},
 		{"Research · daily · Oct 08 12:00", "Research · daily"},
@@ -2243,7 +2226,6 @@ func TestHermesCronRecordedNames(t *testing.T) {
 // virtual member and skipped the legacy-aggregate-path protection
 // HermesStoredPathIsAggregateArchive exists to provide.
 func TestHermesStoredPathIsAggregateArchive(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		path string
@@ -2282,7 +2264,6 @@ func TestHermesStoredPathIsAggregateArchive(t *testing.T) {
 }
 
 func TestHermesLedgerSummaryRemainder(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, summary, rows string
 		want                map[string][5]int
@@ -2370,7 +2351,6 @@ func TestHermesLedgerSummaryRemainder(t *testing.T) {
 }
 
 func TestHermesLedgerMalformedNumberFallsBackPerSession(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, task, update string
 		readable           bool
@@ -2441,7 +2421,6 @@ func TestHermesLedgerZeroCostSources(t *testing.T) {
 }
 
 func TestIsHermesCompactBoundary(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		text string
@@ -2593,7 +2572,6 @@ func TestHermesCompactedStateDBExcludesArchivedOrdersByDisplayOrderAndFiltersRes
 }
 
 func TestHermesCompactedStateDBBeatsUnfilteredCompanionTranscript(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name           string
 		insertMsgsSQL  string

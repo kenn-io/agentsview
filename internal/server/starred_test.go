@@ -42,7 +42,6 @@ func (te *testEnv) requestJSON(
 }
 
 func TestStarSessionReturns503WhileWriterClosed(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "alpha", 2)
 

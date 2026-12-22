@@ -188,7 +188,6 @@ func TestFetchHTTPDailyUsageStreamsProgressAndResult(t *testing.T) {
 }
 
 func TestFetchHTTPDailyUsageReportsStreamFailures(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, input, want string }{
 		{"failed query", "event: error\ndata: {\"error\":\"could not read usage data\"}\n\n", "could not read usage data"},
 		{"interrupted report", "event: progress\ndata: {\"detail\":\"Calculating daily totals\"}\n\n", "missing done event"},

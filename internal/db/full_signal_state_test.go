@@ -10,7 +10,6 @@ import (
 )
 
 func TestFullContentCommitsSignalStateOnce(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"replace", "bulk", "staged"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)

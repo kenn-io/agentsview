@@ -73,7 +73,6 @@ func TestExportJointProjectScopeAgreesAcrossHourDayAndDigest(t *testing.T) {
 }
 
 func TestExportJointRejectsScopeOnOldVersionBeforeOpening(t *testing.T) {
-	t.Parallel()
 	for _, args := range [][]string{
 		{"export", "hour", "2026-07-28-12"},
 		{"export", "day", "2026-07-28"},
@@ -163,7 +162,6 @@ func TestExportJointBucketResolutionAcrossCommands(t *testing.T) {
 }
 
 func TestExportJointRejectsInvalidBucketBeforeOpening(t *testing.T) {
-	t.Parallel()
 	for _, args := range [][]string{
 		{"export", "hour", "2026-07-28-12"},
 		{"export", "day", "2026-07-28"},

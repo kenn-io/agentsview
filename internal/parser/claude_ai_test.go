@@ -404,7 +404,6 @@ func TestParseClaudeAIExport_InvalidJSON(t *testing.T) {
 }
 
 func TestParseClaudeAIDetail_SelectedPath(t *testing.T) {
-	t.Parallel()
 	const question = `{"uuid":"q","parent_message_uuid":"00000000-0000-4000-8000-000000000000","sender":"human","content":[{"type":"text","text":"Question"}]}`
 	const first = `{"uuid":"a","parent_message_uuid":"q","sender":"assistant","content":[{"type":"text","text":"First"}]}`
 	const retry = `{"uuid":"retry","parent_message_uuid":"q","sender":"assistant","content":[{"type":"text","text":"Retry"}]}`
@@ -434,7 +433,6 @@ func TestParseClaudeAIDetail_SelectedPath(t *testing.T) {
 }
 
 func TestParseClaudeAIDetail_NullableRoot(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		parent string
@@ -462,7 +460,6 @@ func TestParseClaudeAIDetail_NullableRoot(t *testing.T) {
 }
 
 func TestParseClaudeAIDetail_InvalidTree(t *testing.T) {
-	t.Parallel()
 	const question = `{"uuid":"q","parent_message_uuid":"00000000-0000-4000-8000-000000000000","sender":"human"}`
 	const answer = `{"uuid":"a","parent_message_uuid":"q","sender":"assistant"}`
 	for _, tt := range []struct{ name, leaf, messages, err string }{
@@ -487,7 +484,6 @@ func TestParseClaudeAIDetail_InvalidTree(t *testing.T) {
 }
 
 func TestParseClaudeAIExport_IgnoresTreeFields(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name, messages, leaf string
 		want                 []string

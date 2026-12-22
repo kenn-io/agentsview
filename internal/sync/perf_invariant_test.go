@@ -98,7 +98,6 @@ func writeCoworkCorpus(t *testing.T, root string, n int) []coworkCorpusSession {
 // (Cowork) does the same work regardless of how large an unrelated provider's
 // archive is, and still tombstones a deleted Cowork source within scope.
 func TestScheduledReconcileWorkIsClaudeCardinalityIndependent(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -175,7 +174,6 @@ func TestScheduledReconcileWorkIsClaudeCardinalityIndependent(t *testing.T) {
 }
 
 func TestSourceHashSkipMutationWorkIsArchiveCardinalityIndependent(t *testing.T) {
-	t.Parallel()
 	type workCounts struct {
 		insert int
 		remove int
@@ -257,7 +255,6 @@ func TestWarmFullSyncDoesNoBulkWriteWork(t *testing.T) {
 // discovered session through batched writes. A remote contributor accidentally
 // restored to the active-archive write mode would report zero batched writes.
 func TestRebuildLocalAndRemoteContributorsBulkWriteDiscoveredCount(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

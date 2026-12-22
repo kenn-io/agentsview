@@ -9,7 +9,6 @@ import (
 )
 
 func TestActivityReportTerminalLookupIndex(t *testing.T) {
-	t.Parallel()
 	for _, upgrade := range []bool{false, true} {
 		name := "fresh"
 		if upgrade {

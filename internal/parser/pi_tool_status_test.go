@@ -14,7 +14,6 @@ import (
 )
 
 func TestPiToolResultStatus(t *testing.T) {
-	t.Parallel()
 	const session = `{"type":"session","version":3,"id":"status","cwd":"/project"}
 {"type":"message","id":"a","message":{"role":"assistant","content":[{"type":"toolCall","id":"one","name":"bash","arguments":{}},{"type":"toolCall","id":"two","name":"bash","arguments":{}},{"type":"toolCall","id":"three","name":"bash","arguments":{}}]}}
 {"type":"message","id":"b","parentId":"a","message":{"role":"toolResult","toolName":"bash","toolCallId":"one","isError":false,"content":[{"type":"text","text":"Manual: demo: command not found"}]}}

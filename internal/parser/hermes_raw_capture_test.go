@@ -71,7 +71,6 @@ func TestHermesRawCaptureCompleteHomeAndStableAnchor(t *testing.T) {
 }
 
 func TestHermesRawCaptureRootAliasesAndFirstOwner(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		roots []string
@@ -187,7 +186,6 @@ func TestHermesRawCaptureBareSessionsRootWithOwnDatabaseIsRefused(t *testing.T) 
 // An explicit .../state.db names its directory as the home whether the
 // database is present, missing or back, and never adopts a parent database.
 func TestHermesRawCaptureExplicitStateDBKeepsHomeIdentity(t *testing.T) {
-	t.Parallel()
 	parent := canonicalRawCaptureTestPath(t, t.TempDir())
 	home := filepath.Join(parent, "sessions")
 	require.NoError(t, os.MkdirAll(home, 0o700))
@@ -240,7 +238,6 @@ func TestHermesRawCaptureExplicitStateDBKeepsHomeIdentity(t *testing.T) {
 }
 
 func TestHermesRawCaptureIncompleteAndInterrupted(t *testing.T) {
-	t.Parallel()
 	t.Run("missing configured root", func(t *testing.T) {
 		missingRoot := filepath.Join(t.TempDir(), "missing")
 		healthyRoot := t.TempDir()

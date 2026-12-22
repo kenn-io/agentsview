@@ -210,7 +210,6 @@ func requireHourlyMatchesDaily(t *testing.T, database *DB, f UsageFilter) Hourly
 }
 
 func TestGetHourlyUsageMatchesDailyUsage(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	seedHourlyUsageArchive(t, database)
 
@@ -238,7 +237,6 @@ func TestGetHourlyUsageMatchesDailyUsage(t *testing.T) {
 }
 
 func TestGetHourlyUsageDSTAndHalfHourTimezones(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{
 		{
@@ -351,7 +349,6 @@ func TestGetHourlyUsageDSTAndHalfHourTimezones(t *testing.T) {
 }
 
 func TestGetHourlyUsageCrossMidnightClaudeSnapshotsMatchDaily(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{
 		{
@@ -509,7 +506,6 @@ func TestHourlyWindowSessionsDetectsStaleFactRevisions(t *testing.T) {
 }
 
 func TestGetHourlyUsageWarmCacheActiveSinceAndTerminationFilters(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{
 		{

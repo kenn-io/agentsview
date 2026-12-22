@@ -69,7 +69,6 @@ func mustCodexLine(t *testing.T, v any) string {
 }
 
 func TestCodexReasoningKeptAsThinking(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		summary   []string
@@ -116,7 +115,6 @@ func TestCodexReasoningKeptAsThinking(t *testing.T) {
 }
 
 func TestCodexReasoningUsageAttachment(t *testing.T) {
-	t.Parallel()
 	head := func(id string) []string {
 		return []string{
 			testjsonl.CodexSessionMetaJSON(id, "/tmp", "user", tsEarly),
@@ -173,7 +171,6 @@ func TestCodexReasoningUsageAttachment(t *testing.T) {
 }
 
 func TestCodexCompactedRecordBecomesBoundary(t *testing.T) {
-	t.Parallel()
 	const summary = "Another language model started to solve this problem and produced a summary of its thinking process.\n## Progress\nParser read."
 	for _, tc := range []struct {
 		name, message, want string
@@ -217,7 +214,6 @@ func TestCodexCompactedRecordBecomesBoundary(t *testing.T) {
 }
 
 func TestCodexTokenCountDedupUsesCumulativeTotal(t *testing.T) {
-	t.Parallel()
 	head := []string{
 		testjsonl.CodexSessionMetaJSON("dedup-total", "/tmp", "user", tsEarly),
 		testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),

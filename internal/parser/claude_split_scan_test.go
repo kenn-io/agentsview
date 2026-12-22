@@ -8,7 +8,6 @@ import (
 )
 
 func TestClaudeSplitRunStart(t *testing.T) {
-	t.Parallel()
 	line := func(s string) string { return s + "\n" }
 	user := line(`{"type":"user","uuid":"u1","message":{"content":"hi"}}`)
 	run1 := line(`{"type":"assistant","uuid":"a1","message":{"id":"m","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}`)

@@ -76,7 +76,6 @@ func TestPositAssistantProviderDiscoverAndWatch(t *testing.T) {
 }
 
 func TestPositAssistantProviderFindSource(t *testing.T) {
-	t.Parallel()
 	root := positAssistantTestRoot(t)
 	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
@@ -128,7 +127,6 @@ func TestPositAssistantProviderFindSource(t *testing.T) {
 }
 
 func TestPositAssistantProviderClassifiesChangedPaths(t *testing.T) {
-	t.Parallel()
 	root := positAssistantTestRoot(t)
 	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
@@ -377,7 +375,6 @@ func TestPositAssistantProviderParseDefaultWorkspace(t *testing.T) {
 }
 
 func TestPositAssistantProviderParseEdgeCases(t *testing.T) {
-	t.Parallel()
 	convJSON := `{
 		"schemaVersion": "3",
 		"root": {"id": "44444444-4444-4444-8444-444444444444",
@@ -509,7 +506,6 @@ func TestPositAssistantProviderParseSparseTokenUsage(t *testing.T) {
 }
 
 func TestPositAssistantProviderNormalizesInferredCacheWrites(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		positai     string
@@ -917,7 +913,6 @@ func TestPositAssistantProviderFingerprintTracksUsageEventsSidecar(t *testing.T)
 }
 
 func TestPositAssistantProviderReasoningEffort(t *testing.T) {
-	t.Parallel()
 	const convID = "99999999-9999-4999-8999-999999999999"
 	assistant := func(id int, extra string) string {
 		return fmt.Sprintf(

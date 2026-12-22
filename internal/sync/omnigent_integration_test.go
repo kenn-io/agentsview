@@ -796,7 +796,6 @@ func TestSyncOmnigentFullSyncWritesOnlyChangedMembers(t *testing.T) {
 }
 
 func TestSyncOmnigentRestartCacheWarmsBoundedChangeTracker(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1391,7 +1390,6 @@ func TestAuditOmnigentDetectsMultiWorkspaceMetadataOnlyEdit(t *testing.T) {
 }
 
 func TestScheduledOmnigentReconciliationCatchesMetadataOnlyUsageEdit(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1460,7 +1458,6 @@ func TestScheduledOmnigentReconciliationCatchesMetadataOnlyUsageEdit(t *testing.
 }
 
 func TestSyncPathsOmnigentRootMetadataRefreshesExistingSubagent(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1552,7 +1549,6 @@ func TestSyncPathsOmnigentRootMetadataRefreshesExistingSubagent(t *testing.T) {
 }
 
 func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

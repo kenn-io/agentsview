@@ -102,7 +102,6 @@ func TestOpenClawUnchangedSourcesSkipStoredRankLookup(t *testing.T) {
 }
 
 func TestStoredSourceRankUsesPhysicalPathsWhenAvailable(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	other := t.TempDir()
 	stored := writeSourceRankOpenClawSession(t, root, "duplicate", "preferred question")

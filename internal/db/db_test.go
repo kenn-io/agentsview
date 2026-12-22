@@ -495,7 +495,6 @@ func writeOneSession(ctx context.Context, d *DB) error {
 }
 
 func TestCloseWriterKeepsReadersServing(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	seedOneSession(t, database)
 
@@ -1250,7 +1249,6 @@ func TestArchiveResyncState(t *testing.T) {
 }
 
 func TestOpenProbeErrorPropagates(t *testing.T) {
-	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("skipping: chmod semantics differ on Windows")
 	}
@@ -1341,7 +1339,6 @@ func TestSessionCRUD(t *testing.T) {
 }
 
 func TestSessionParentSessionID(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	t.Run("UpsertWithParent", func(t *testing.T) {
@@ -1428,7 +1425,6 @@ func TestUpsertSessionRefreshesParserParentSessionID(t *testing.T) {
 }
 
 func TestGetChildSessions(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	// Insert a parent session.
@@ -2678,7 +2674,6 @@ func TestSearchExcludesSystemMessages(t *testing.T) {
 }
 
 func TestCanceledContext(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p", func(s *Session) {
@@ -2881,7 +2876,6 @@ func setupPruneData(t *testing.T, d *DB) {
 }
 
 func TestFindPruneCandidates(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	setupPruneData(t, d)
 	insertSession(t, d, "trashed", "test")
@@ -3028,7 +3022,6 @@ func collectIDs(sessions []Session) []string {
 }
 
 func TestFindPruneCandidatesAgentTrees(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		filter PruneFilter
@@ -3080,7 +3073,6 @@ func TestFindPruneCandidatesAgentTrees(t *testing.T) {
 }
 
 func TestFindPruneCandidatesLikeEscaping(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "e1", "my%project", func(s *Session) {
@@ -3152,7 +3144,6 @@ func TestFindPruneCandidatesLikeEscaping(t *testing.T) {
 }
 
 func TestFindPruneCandidatesMaxMessagesSentinel(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	// m1: 0 user messages
@@ -3328,7 +3319,6 @@ func TestSessionFileInfo(t *testing.T) {
 }
 
 func TestGetSessionFull(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -6098,7 +6088,6 @@ func TestCopyModelPricingFromRollsBackParentWhenBandCopyFails(t *testing.T) {
 }
 
 func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
-	t.Parallel()
 	t.Run("old source without account columns", func(t *testing.T) {
 		ctx := t.Context()
 		path := filepath.Join(t.TempDir(), "source.db")
@@ -6539,7 +6528,6 @@ func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
 }
 
 func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 
 	srcPath := filepath.Join(dir, "old.db")
@@ -7070,7 +7058,6 @@ func TestDeleteSyncStateByPrefixEscapesLikeMetacharacters(t *testing.T) {
 }
 
 func TestRestoreSession(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -7141,7 +7128,6 @@ func TestDeleteSessionExcludes(t *testing.T) {
 }
 
 func TestVibeCanonicalDeleteExcludesFallbackAlias(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name       string
 		id         string
@@ -7579,7 +7565,6 @@ func TestCopySessionMetadataFrom(t *testing.T) {
 // A stale thread row can hold page messages even when the original head
 // survives. Pins follow the page's identity and occurrence rank, not the head.
 func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
-	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	for _, tt := range []struct {
@@ -8837,7 +8822,6 @@ func TestOpenBackfillSessionTokenCoverageSkipsMessageScanWithoutCandidates(
 }
 
 func TestGetSessionForIncremental(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	s := Session{
@@ -9000,7 +8984,6 @@ func TestFileIdentityChanged(t *testing.T) {
 }
 
 func TestGetSessionForIncrementalReturnsImmutableSourceProject(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct {
 		name          string
@@ -9121,7 +9104,6 @@ func TestUpdateSessionIncremental(t *testing.T) {
 }
 
 func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name              string
 		seed              string
@@ -9695,7 +9677,6 @@ func TestToolCallParseDiffFingerprintIncludesFilePath(t *testing.T) {
 }
 
 func TestListSessionsModifiedBetween_ProjectFilter(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -10590,7 +10571,6 @@ func TestSessionGroupColumnsMigrateWithoutLosingRuns(t *testing.T) {
 }
 
 func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
-	t.Parallel()
 	type usageRow struct {
 		role     string
 		thinking bool

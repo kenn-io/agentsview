@@ -16,7 +16,6 @@ import (
 )
 
 func TestGetProjectName(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		dir  string
@@ -76,7 +75,6 @@ func TestGetProjectName(t *testing.T) {
 }
 
 func TestExtractProjectFromCwd(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		cwd  string
 		want string
@@ -115,7 +113,6 @@ func TestExtractProjectFromCwd(t *testing.T) {
 }
 
 func TestNeedsProjectReparse(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		project string
 		want    bool
@@ -142,7 +139,6 @@ func TestNeedsProjectReparse(t *testing.T) {
 }
 
 func TestExtractTextContent(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name          string
 		json          string
@@ -269,7 +265,6 @@ func TestExtractTextContent_AmpSkillNameExtraction(t *testing.T) {
 }
 
 func TestExtractToolResults(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		json        string
@@ -317,7 +312,6 @@ func TestExtractToolResults(t *testing.T) {
 }
 
 func TestDecodeContent(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		raw  string
@@ -348,7 +342,6 @@ func TestDecodeContent(t *testing.T) {
 }
 
 func TestDecodeContent_ToolResultImages(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		raw  string
@@ -438,7 +431,6 @@ func TestExtractTextContent_IflowToolResult(t *testing.T) {
 }
 
 func TestFormatToolUseVariants(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		toolName string
 		json     string
@@ -707,7 +699,6 @@ func TestFormatToolUseVariants(t *testing.T) {
 }
 
 func TestParseTimestamp(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		input   string
@@ -908,7 +899,6 @@ func createTestFile(
 }
 
 func TestIsClaudeSystemMessage(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		content string
@@ -1239,7 +1229,6 @@ func TestParseCodexSessionOversizedLineSkipped(t *testing.T) {
 }
 
 func TestExtractCwdFromSession(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		content string // empty means use nonexistent file
@@ -1284,7 +1273,6 @@ func TestParseCodexSession_WorktreeBranchFallback(t *testing.T) {
 }
 
 func TestExtractClaudeProjectHints(t *testing.T) {
-	t.Parallel()
 	t.Run("extracts cwd and gitBranch", func(t *testing.T) {
 		content := `{"type":"user","timestamp":"2024-01-01T00:00:00Z","cwd":"/Users/alice/code/my-app-worktree-fix","gitBranch":"worktree-fix","message":{"content":"hi"}}` + "\n"
 		path := createTestFile(t, "hints.jsonl", content)
@@ -1313,7 +1301,6 @@ func TestExtractClaudeProjectHints(t *testing.T) {
 }
 
 func TestFormatGeminiToolCall(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		toolName string
 		json     string
@@ -1450,7 +1437,6 @@ func TestGeminiSessionID(t *testing.T) {
 }
 
 func TestClaudeUserMessageCount(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name          string
 		content       string

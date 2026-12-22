@@ -129,7 +129,6 @@ func symlinkOrSkip(t *testing.T, target, link string) {
 }
 
 func TestJSONLSourceSetCompanionSymlinkPolicy(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		strict bool

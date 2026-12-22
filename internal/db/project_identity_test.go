@@ -779,7 +779,6 @@ func TestProjectObservationSessionBatchExplicitEmptyProjectOmitsSnapshot(
 }
 
 func TestSessionBatchWritesRejectMismatchedIdentityOwnership(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	for _, tc := range []struct {
 		name       string
@@ -1006,7 +1005,6 @@ func TestUpsertSessionWithProjectIdentityRejectsInvalidIdentityBeforeWrite(
 }
 
 func TestExplicitSnapshotProjectCorrectsOnlyLegacyProjectLabel(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	recordedAt := time.Date(2026, 7, 17, 9, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -1173,7 +1171,6 @@ func TestResyncKeepsMappedProjectForTrashedSession(t *testing.T) {
 }
 
 func TestSessionIdentityWritesReconcileChangedProject(t *testing.T) {
-	t.Parallel()
 	const (
 		sessionID     = "reclassified-session"
 		sourceProject = "source-project"
@@ -1975,7 +1972,6 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 }
 
 func TestNestedCheckoutBoundariesOnLiveRemoteUpdates(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 

@@ -109,7 +109,6 @@ func TestListenProbesRejectOccupiedPort(t *testing.T) {
 }
 
 func TestListenProbesWildcardRejectOccupiedPort(t *testing.T) {
-	t.Parallel()
 	// A dual-stack wildcard listen can succeed on IPv6 while an unrelated
 	// process still owns the port on IPv4 (observed on macOS), so wildcard
 	// availability must check the IPv4 wildcard address on its own.

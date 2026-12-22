@@ -319,7 +319,6 @@ func TestCrushRawDiscoveryRefreshesRegistryAfterProviderConstruction(t *testing.
 // holds virtual session members, so reconciliation can prove the whole
 // membership rather than the bare crush.db path.
 func TestCrushResolveReconciliationScopesMapsDatabaseFileRoot(t *testing.T) {
-	t.Parallel()
 	fixture := newCrushTestFixture(t)
 	factory := newCrushProviderFactory(AgentDef{
 		Type: AgentCrush, IDPrefix: "crush:",

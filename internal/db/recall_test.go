@@ -108,7 +108,6 @@ func (f *fakeRecallVectorSearcher) MaxRecallSearchCandidates() int {
 }
 
 func TestClampRecallVectorCandidates(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		k       int
@@ -671,7 +670,6 @@ func TestQueryRecallEntriesFiltersTrustedOnly(t *testing.T) {
 }
 
 func TestRecallQueriesTrustedOnlyRejectArchivedStatus(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "trusted-status-session", "agentsview")
@@ -1109,7 +1107,6 @@ func TestQueryRecallEntriesPromptInjectionOnlyReturnsNoResults(t *testing.T) {
 }
 
 func TestQueryRecallEntriesAcceptsLegitimateCommandQueries(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview")
@@ -1873,7 +1870,6 @@ func TestQueryRecallEntriesVectorRejectsCorpusMutationAfterSearch(t *testing.T) 
 }
 
 func TestQueryRecallEntriesHybridSeesEntriesChangedBetweenRankings(t *testing.T) {
-	t.Parallel()
 	newEntry := func(id string) RecallEntry {
 		return RecallEntry{
 			ID: id, Type: "fact", Scope: "project", Status: "accepted",
@@ -2220,7 +2216,6 @@ func TestValidateRecallQueryRejectsUnknownMode(t *testing.T) {
 }
 
 func TestValidateRecallQueryRejectsNonServedStatusForSemanticModes(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{RecallQueryModeVector, RecallQueryModeHybrid} {
 		t.Run(mode, func(t *testing.T) {
 			err := ValidateRecallQuery(RecallQuery{
@@ -3089,7 +3084,6 @@ func TestVacuumPreservesRecallEntriesFTSSearchable(t *testing.T) {
 }
 
 func TestRecallEntryLifecycleBucket(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		supersedes   string
@@ -3123,7 +3117,6 @@ func TestRecallEntryLifecycleBucket(t *testing.T) {
 }
 
 func TestRecallListTimeBounds(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "time-session", "project")
 	for _, row := range []struct{ id, status, created, updated string }{

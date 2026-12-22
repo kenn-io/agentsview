@@ -9,7 +9,6 @@ import (
 )
 
 func TestScopeFilterMatchesDayHour(t *testing.T) {
-	t.Parallel()
 	// 2024-01-01 is a Monday (ISO day 0); hour 14 UTC.
 	mon14 := time.Date(2024, 1, 1, 14, 0, 0, 0, time.UTC)
 	tests := []struct {

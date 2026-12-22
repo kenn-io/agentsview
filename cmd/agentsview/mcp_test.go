@@ -756,7 +756,6 @@ func splitTestServerURL(t *testing.T, raw string) (string, int) {
 }
 
 func TestMCPDaemonServiceFrictionCapabilityFollowsReadOnlyDaemon(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		readable bool

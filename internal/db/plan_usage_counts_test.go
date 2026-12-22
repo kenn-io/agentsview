@@ -14,7 +14,6 @@ import (
 // Every branch must start with plan usage so an empty plan table avoids
 // scanning the archive's sessions, messages, and usage events.
 func TestPlanUsageCountQueryStartsFromPlanUsage(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct {
 		name     string
@@ -130,7 +129,6 @@ func seedPlanUsageCountSessions(t *testing.T, d *DB) {
 }
 
 func TestPlanOnlyCountFilters(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	seedPlanUsageCountSessions(t, d)
 
@@ -218,7 +216,6 @@ func TestPlanOnlyCountFilters(t *testing.T) {
 }
 
 func TestPartlyCapturedCount(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	seedPlanUsageCountSessions(t, d)
 
@@ -353,7 +350,6 @@ func TestPlanUsageCountTallyCountsFor(t *testing.T) {
 }
 
 func TestPlanUsageCountSummaryModelSets(t *testing.T) {
-	t.Parallel()
 	tally := NewPlanUsageCountTally(UsageFilter{From: "2026-01-01", To: "2026-01-01"})
 	for _, row := range [][4]string{
 		{PlanUsageCountKindPlanOnly, "a", "model-a", "2026-01-01"},

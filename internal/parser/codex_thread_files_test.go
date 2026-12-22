@@ -131,7 +131,6 @@ func BenchmarkCodexStagedForkInventory(b *testing.B) {
 }
 
 func TestCodexForkInventoryCompletionChecksOnlyUsedParents(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		thread string
@@ -259,7 +258,6 @@ func TestCodexForkInventoryConcurrentProviders(t *testing.T) {
 }
 
 func TestCodexForkInventoryFindsNewAndMovedPages(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		dir             string
 		preserveModTime bool

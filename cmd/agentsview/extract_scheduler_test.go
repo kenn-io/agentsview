@@ -436,7 +436,6 @@ func TestExtractSchedulerRunsStartupPass(t *testing.T) {
 }
 
 func TestExtractSchedulerReconcilesOnBatteryAndCarriesFullPass(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                       string
 		battery, resume, notify    bool
@@ -514,7 +513,6 @@ func TestExtractSchedulerBatteryShortBackstopReleasesStartupLease(t *testing.T) 
 }
 
 func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
-	t.Parallel()
 	mgr, reconciler := &fakePassManager{}, &fakePassManager{}
 	s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
 	var callsAtPrepare []int
@@ -671,7 +669,6 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 }
 
 func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	mgr := &fakePassManager{}

@@ -21,7 +21,6 @@ import (
 )
 
 func TestWarmOllamaRetention(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                                              string
 		expiry                                            time.Duration
@@ -424,7 +423,6 @@ func TestWarmOllamaSkipsNonLoopback(t *testing.T) {
 }
 
 func TestQueryKeepWarmSkipsKitAndLocal(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		server config.VectorEmbeddingsServerConfig

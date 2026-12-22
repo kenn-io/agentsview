@@ -171,7 +171,6 @@ func TestConversationExportToolSummaryCatchesUpAfterWalkWithoutIt(t *testing.T) 
 }
 
 func TestConversationExportToolSummaryFollowsToolCallChanges(t *testing.T) {
-	t.Parallel()
 	bash := func(t *testing.T, d *DB, checkpoint string) (ConversationToolCategory, string) {
 		t.Helper()
 		summaries, _, next := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Checkpoint: checkpoint})
@@ -254,7 +253,6 @@ func TestConversationExportToolSummaryFollowsToolCallChanges(t *testing.T) {
 // tool calls it touches from the parsed messages, which carry no
 // classification unless the write recomputes it. The summary must follow.
 func TestConversationExportToolSummaryFollowsClassificationDroppedByRewrite(t *testing.T) {
-	t.Parallel()
 	// Changing parser metadata on one of two rows updates that row in place;
 	// changing it on both replaces every row.
 	rewrite := func(both bool) []Message {
@@ -322,7 +320,6 @@ func TestConversationExportToolSummaryFollowsClassificationDroppedByRewrite(t *t
 }
 
 func TestConversationExportToolSummaryIsUnavailableUnderUsagePolicy(t *testing.T) {
-	t.Parallel()
 	metadata := func(t *testing.T, d *DB) {
 		t.Helper()
 		started, ended := "2026-03-01T10:00:00Z", "2026-03-01T11:00:00Z"
@@ -616,7 +613,6 @@ func TestConversationRepositoriesSkipTouchWithoutIdentity(t *testing.T) {
 }
 
 func TestConversationRepositoriesCursorKeepsFlag(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	toolSession(t, d, "chat")
 	for _, enabled := range []bool{false, true} {

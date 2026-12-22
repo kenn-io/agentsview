@@ -25,7 +25,6 @@ import (
 )
 
 func TestFSEventsFlagMapping(t *testing.T) {
-	t.Parallel()
 	const (
 		mustScanSubDirs = uint32(0x00000001)
 		userDropped     = uint32(0x00000002)
@@ -89,7 +88,6 @@ func TestFSEventsFlagMapping(t *testing.T) {
 }
 
 func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
-	t.Parallel()
 	backend := newDarwinDirectTestBackend()
 	batches := make(chan WatchBatch, 3)
 	consumerEntered := make(chan struct{})
@@ -167,7 +165,6 @@ func TestDarwinWatcherNativeSinkCollapsesBlockedConsumerOverflow(t *testing.T) {
 }
 
 func TestDarwinWatcherNativeSinkContentionUsesBoundedHandoff(t *testing.T) {
-	t.Parallel()
 	backend := newDarwinDirectTestBackend()
 	batches := make(chan WatchBatch, 1)
 	watcher, err := newWatcherWithBackend(
@@ -209,7 +206,6 @@ func TestDarwinWatcherNativeSinkContentionUsesBoundedHandoff(t *testing.T) {
 }
 
 func TestDarwinWatcherMeaningfulNativeDeliveryAdvancesShallowTimer(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const batchDelay = 300 * time.Millisecond
 		backend := newDarwinDirectTestBackend()
@@ -252,7 +248,6 @@ func TestDarwinWatcherMeaningfulNativeDeliveryAdvancesShallowTimer(t *testing.T)
 }
 
 func TestWatchEventSinkFilteredNativeDeliveryDoesNotWakePendingShallow(t *testing.T) {
-	t.Parallel()
 	sink := newWatchEventSink(
 		defaultWatchBatchMaxEntries,
 		defaultWatchBatchMaxPathBytes,
@@ -274,7 +269,6 @@ func TestWatchEventSinkFilteredNativeDeliveryDoesNotWakePendingShallow(t *testin
 }
 
 func TestDarwinWatcherFilteredNativeDeliveryPreservesShallowTimer(t *testing.T) {
-	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const batchDelay = 180 * time.Millisecond
 		backend := newDarwinDirectTestBackend()
@@ -314,7 +308,6 @@ func TestDarwinWatcherFilteredNativeDeliveryPreservesShallowTimer(t *testing.T) 
 }
 
 func TestDarwinWatcherFileLifecycleAndNativeLatency(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	backend, err := newDarwinWatchBackend(nil, darwinFSEventsLatency)
 	require.NoError(t, err)
@@ -377,7 +370,6 @@ func TestDarwinWatcherFileLifecycleAndNativeLatency(t *testing.T) {
 }
 
 func TestDarwinWatcherColdArchiveCardinalityUsesOneRecursiveStream(t *testing.T) {
-	t.Parallel()
 	type observation struct {
 		streams        int
 		roots          int
@@ -557,7 +549,6 @@ func TestDarwinWatcherColdArchiveCardinalityUsesOneRecursiveStream(t *testing.T)
 }
 
 func TestDarwinWatcherDirectoryRenameCarriesFullSyncMetadata(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	watcher, batches := newDarwinTestWatcher(t, root, nil, 50*time.Millisecond)
 	watcher.Start()
@@ -582,7 +573,6 @@ func TestDarwinWatcherDirectoryRenameCarriesFullSyncMetadata(t *testing.T) {
 }
 
 func TestDarwinWatcherExcludesRecursiveEvents(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	excluded := filepath.Join(root, ".git")
 	require.NoError(t, os.Mkdir(excluded, 0o700))
@@ -613,7 +603,6 @@ func TestDarwinWatcherExcludesRecursiveEvents(t *testing.T) {
 // must bypass root matching or the events it stands in for are never
 // reconciled.
 func TestDarwinWatcherShallowLostEventsReachConsumer(t *testing.T) {
-	t.Parallel()
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
 	require.NoError(t, err)
 	watcher, batches := newDarwinTestWatcherWithBackend(t, backend)
@@ -633,7 +622,6 @@ func TestDarwinWatcherShallowLostEventsReachConsumer(t *testing.T) {
 // shallow root lost so lifecycle recovery revalidates its watch or hands it to
 // polling.
 func TestDarwinWatcherLostShallowEventsInvalidateRoots(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
 	require.NoError(t, err)
@@ -680,7 +668,6 @@ func TestDarwinWatcherLostShallowEventsInvalidateRoots(t *testing.T) {
 // happen before fallback collection or a dropped root removal permanently
 // loses coverage once fallback ends.
 func TestDarwinHandleShallowFullSyncDuringFallbackMarksShallowRootsLost(t *testing.T) {
-	t.Parallel()
 	for _, phase := range []darwinFallbackPhase{
 		darwinFallbackCollecting, darwinFallbackReconciling,
 	} {
@@ -709,7 +696,6 @@ func TestDarwinHandleShallowFullSyncDuringFallbackMarksShallowRootsLost(t *testi
 }
 
 func TestDarwinWatcherExcludedDirectoryRenameIsFiltered(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	backend, err := newDarwinWatchBackend([]string{".git"}, 50*time.Millisecond)
 	require.NoError(t, err)
@@ -739,7 +725,6 @@ func TestDarwinWatcherExcludedDirectoryRenameIsFiltered(t *testing.T) {
 }
 
 func TestDarwinWatcherStopsMappingAfterAccumulatorOverflow(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sink := &stopAfterOneDirectSink{}
 	backend := &darwinWatchBackend{sink: sink}
@@ -765,7 +750,6 @@ func TestDarwinWatcherStopsMappingAfterAccumulatorOverflow(t *testing.T) {
 }
 
 func TestDarwinWatcherMostSpecificRecursiveRootOwnsRename(t *testing.T) {
-	t.Parallel()
 	parent := t.TempDir()
 	nested := filepath.Join(parent, "nested")
 	renamedPath := filepath.Join(nested, "after.jsonl")
@@ -904,7 +888,6 @@ func TestDarwinWatchBackendConsumeFSEventsEnforcesMaxDepthAndExtraDirectories(t 
 }
 
 func TestDarwinWatcherNestedShallowRootDoesNotShadowRecursiveStream(t *testing.T) {
-	t.Parallel()
 	parent := t.TempDir()
 	shallow := filepath.Join(parent, "metadata")
 	changedPath := filepath.Join(shallow, "nested", "session.jsonl")
@@ -992,7 +975,6 @@ func setDarwinLifecycleRunningForTest(t *testing.T, backend *darwinWatchBackend)
 }
 
 func TestDarwinWatcherHybridRegistrationUsesShallowAndPendingCoverage(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	shallow := filepath.Join(ancestor, "metadata")
 	require.NoError(t, os.Mkdir(shallow, 0o700))
@@ -1020,7 +1002,6 @@ func TestDarwinWatcherHybridRegistrationUsesShallowAndPendingCoverage(t *testing
 }
 
 func TestDarwinWatcherRegistrationOwnsRootCreatedAfterCollection(t *testing.T) {
-	t.Parallel()
 	parent := t.TempDir()
 	root := filepath.Join(parent, "sessions")
 	plan := WatchRoot{
@@ -1053,7 +1034,6 @@ func TestDarwinWatcherRegistrationOwnsRootCreatedAfterCollection(t *testing.T) {
 }
 
 func TestDarwinWatcherPendingRootRetriesWithoutNativeShallowDelivery(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "state", "sessions")
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
@@ -1104,7 +1084,6 @@ func TestDarwinWatcherPendingRootRetriesWithoutNativeShallowDelivery(t *testing.
 }
 
 func TestDarwinWatcherMissingIntermediateMovesCoverageBeforeRelease(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	intermediate := filepath.Join(ancestor, "state")
 	root := filepath.Join(intermediate, "sessions")
@@ -1133,7 +1112,6 @@ func TestDarwinWatcherMissingIntermediateMovesCoverageBeforeRelease(t *testing.T
 }
 
 func TestDarwinWatcherMissingRootStartsCollectingBeforeReleaseAndDispatch(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	var trace []string
@@ -1164,7 +1142,6 @@ func TestDarwinWatcherMissingRootStartsCollectingBeforeReleaseAndDispatch(t *tes
 }
 
 func TestDarwinWatcherHybridHandoffRetainsWritesFromEveryPhase(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	paths := []string{
@@ -1203,7 +1180,6 @@ func TestDarwinWatcherHybridHandoffRetainsWritesFromEveryPhase(t *testing.T) {
 }
 
 func TestDarwinWatcherRootDeletionBridgesTeardownAndRecreation(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))
@@ -1265,7 +1241,6 @@ func TestDarwinWatcherRootDeletionBridgesTeardownAndRecreation(t *testing.T) {
 }
 
 func TestDarwinWatcherRootDeletionHandoffRetainsWrites(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))
@@ -1307,7 +1282,6 @@ func TestDarwinWatcherRootDeletionHandoffRetainsWrites(t *testing.T) {
 }
 
 func TestDarwinWatcherRetiredStreamLossDoesNotRetireReplacement(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))
@@ -1354,7 +1328,6 @@ func TestDarwinWatcherRetiredStreamLossDoesNotRetireReplacement(t *testing.T) {
 }
 
 func TestDarwinWatcherMissingRootAncestorAvoidsPerEntryWatch(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	for i := range 50 {
 		require.NoError(t, os.WriteFile(
@@ -1380,7 +1353,6 @@ func TestDarwinWatcherMissingRootAncestorAvoidsPerEntryWatch(t *testing.T) {
 }
 
 func TestDarwinWatcherMissingRootRealCreationDeletionRecreation(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	intermediate := filepath.Join(ancestor, "state")
 	root := filepath.Join(intermediate, "sessions")
@@ -1442,7 +1414,6 @@ func TestDarwinWatcherMissingRootRealCreationDeletionRecreation(t *testing.T) {
 }
 
 func TestDarwinWatcherRootShallowRenameAndRecreation(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "metadata")
 	require.NoError(t, os.Mkdir(root, 0o700))
@@ -1483,7 +1454,6 @@ func TestDarwinWatcherRootShallowRenameAndRecreation(t *testing.T) {
 }
 
 func TestDarwinWatcherNativeCallbackDoesNotWaitForLifecycleLock(t *testing.T) {
-	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
@@ -1533,7 +1503,6 @@ func TestDarwinWatcherNativeCallbackDoesNotWaitForLifecycleLock(t *testing.T) {
 }
 
 func TestDarwinWatcherHybridTransitionDoesNotSuppressOtherShallowRootEvent(t *testing.T) {
-	t.Parallel()
 	shallow := t.TempDir()
 	pending := filepath.Join(shallow, "sessions")
 	var trace []string
@@ -1557,7 +1526,6 @@ func TestDarwinWatcherHybridTransitionDoesNotSuppressOtherShallowRootEvent(t *te
 }
 
 func TestDarwinWatcherCollectingGateWaitsForSuccessfulReconciliation(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
@@ -1624,7 +1592,6 @@ func TestDarwinWatcherCollectingGateWaitsForSuccessfulReconciliation(t *testing.
 }
 
 func TestDarwinWatcherRootChangedABAReplacesRecursiveCoverageAfterTombstone(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))
@@ -1667,7 +1634,6 @@ func TestDarwinWatcherRootChangedABAReplacesRecursiveCoverageAfterTombstone(t *t
 }
 
 func TestDarwinWatcherShallowRenameABAReplacesCoverage(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "metadata")
 	require.NoError(t, os.Mkdir(root, 0o700))
@@ -1782,7 +1748,6 @@ func TestDarwinWatcherRuntimeStreamAcquisitionFailureFallsBack(t *testing.T) {
 }
 
 func TestDarwinWatcherFallbackRecoversNativeStreamsAndReleasesPolling(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
 	require.NoError(t, err)
@@ -1868,7 +1833,6 @@ func TestDarwinWatcherFallbackRecoversNativeStreamsAndReleasesPolling(t *testing
 }
 
 func TestDarwinWatcherFallbackKeepsPollingUntilNativeRetrySucceeds(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
 	require.NoError(t, err)
@@ -1944,7 +1908,6 @@ func TestDarwinWatcherFallbackKeepsPollingUntilNativeRetrySucceeds(t *testing.T)
 // goroutine has exited; a premature close panics with a send on a closed
 // channel.
 func TestDarwinWatcherStopDuringRecoveryReleaseDoesNotPanic(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
 	require.NoError(t, err)
@@ -1997,7 +1960,6 @@ func TestDarwinWatcherStopDuringRecoveryReleaseDoesNotPanic(t *testing.T) {
 }
 
 func TestDarwinWatcherFallbackTransfersMissingRootPollingBeforeRecovery(t *testing.T) {
-	t.Parallel()
 	parent := t.TempDir()
 	present := filepath.Join(parent, "present")
 	missing := filepath.Join(parent, "missing")
@@ -2082,7 +2044,6 @@ func TestDarwinWatcherFallbackTransfersMissingRootPollingBeforeRecovery(t *testi
 }
 
 func TestDarwinWatcherStartupCreateFailureSelectsRecursiveFallbackOnce(t *testing.T) {
-	t.Parallel()
 	parent := t.TempDir()
 	first := filepath.Join(parent, "first")
 	second := filepath.Join(parent, "second")
@@ -2124,7 +2085,6 @@ func TestDarwinWatcherStartupCreateFailureSelectsRecursiveFallbackOnce(t *testin
 }
 
 func TestDarwinWatcherStartupFallbackRetainsMissingShallowRootLifecycle(t *testing.T) {
-	t.Parallel()
 	parent := t.TempDir()
 	recursive := filepath.Join(parent, "recursive")
 	missingShallow := filepath.Join(parent, "metadata")
@@ -2195,7 +2155,6 @@ func TestDarwinWatcherStartupFallbackRetainsMissingShallowRootLifecycle(t *testi
 }
 
 func TestDarwinWatcherStartupStreamStartFailureFallsBack(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
 	require.NoError(t, err)
@@ -2232,7 +2191,6 @@ func TestDarwinWatcherStartupStreamStartFailureFallsBack(t *testing.T) {
 }
 
 func TestDarwinWatcherStartupFallbackShallowFailurePollsEveryScope(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	shallow := t.TempDir()
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
@@ -2401,7 +2359,6 @@ func TestDarwinWatcherRuntimeFallbackOrdersCoverageAndRetainsReconciliation(t *t
 }
 
 func TestDarwinWatcherFallbackLifecycleTokenSurvivesSinkContention(t *testing.T) {
-	t.Parallel()
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
 	require.NoError(t, err)
 	t.Cleanup(backend.Stop)
@@ -2432,7 +2389,6 @@ func TestDarwinWatcherFallbackLifecycleTokenSurvivesSinkContention(t *testing.T)
 }
 
 func TestDarwinWatcherRuntimeFallbackWaitsForPollingRegistration(t *testing.T) {
-	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)
@@ -2491,7 +2447,6 @@ func TestDarwinWatcherRuntimeFallbackWaitsForPollingRegistration(t *testing.T) {
 // root. The polling callbacks block forever, so a native callback that reached
 // them would also fail the prompt-return check.
 func TestDarwinWatcherNativeDropReconcilesOnlyThatRoot(t *testing.T) {
-	t.Parallel()
 	base := t.TempDir()
 	roots := []string{
 		filepath.Join(base, "agent-a"),
@@ -2644,7 +2599,6 @@ func TestDarwinWatcherNativeDropReconcilesOnlyThatRoot(t *testing.T) {
 // recovery: close only that stream and hand only that root to polling. A
 // replaced root then gets a new stream and releases its polling.
 func TestDarwinWatcherNativeDropRecoversHiddenRootLoss(t *testing.T) {
-	t.Parallel()
 	replace := func(t *testing.T, root string) {
 		t.Helper()
 		require.NoError(t, os.Rename(root, root+".old"))
@@ -2764,7 +2718,6 @@ func TestDarwinWatcherNativeDropRecoversHiddenRootLoss(t *testing.T) {
 }
 
 func TestDarwinWatcherShallowStartFailureFallbackPollsBeforeInvalidation(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	shallow := filepath.Join(root, "shallow")
 	require.NoError(t, os.Mkdir(shallow, 0o700))
@@ -2821,7 +2774,6 @@ func TestDarwinWatcherShallowStartFailureFallbackPollsBeforeInvalidation(t *test
 }
 
 func TestDarwinWatcherLifecycleFailureFallsBackToPolling(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	intermediate := filepath.Join(ancestor, "state")
 	root := filepath.Join(intermediate, "sessions")
@@ -2878,7 +2830,6 @@ func TestDarwinWatcherLifecycleFailureFallsBackToPolling(t *testing.T) {
 }
 
 func TestDarwinWatcherShallowLifecycleFailureFallbackPollsScope(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	intermediate := filepath.Join(ancestor, "state")
 	root := filepath.Join(intermediate, "sessions")
@@ -2919,7 +2870,6 @@ func TestDarwinWatcherShallowLifecycleFailureFallbackPollsScope(t *testing.T) {
 }
 
 func TestDarwinWatcherMissingRecursiveSymlinkStaysPolled(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	target := t.TempDir()
@@ -2981,7 +2931,6 @@ func TestDarwinWatcherMissingRecursiveSymlinkStaysPolled(t *testing.T) {
 }
 
 func TestDarwinWatcherMissingShallowSymlinkActivatesAndRestoresCoverage(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	target := t.TempDir()
@@ -3027,7 +2976,6 @@ func TestDarwinWatcherMissingShallowSymlinkActivatesAndRestoresCoverage(t *testi
 }
 
 func TestDarwinWatcherPendingLossWinsOverActivationAcknowledgement(t *testing.T) {
-	t.Parallel()
 	ancestor := t.TempDir()
 	root := filepath.Join(ancestor, "sessions")
 	backend, err := newDarwinWatchBackend(nil, 20*time.Millisecond)

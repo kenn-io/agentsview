@@ -9,7 +9,6 @@ import (
 )
 
 func TestCodexSessionIdentityIgnoresForeignMetadata(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, firstID, laterID, cwd, branch string }{
 		{"foreign_id", "own-thread", "other-thread", "/work/project-a", "feature-a"},
 		{"empty_later_id", "own-thread", "", "/work/project-a", "feature-a"},

@@ -138,7 +138,6 @@ func TestParseZedSessions_JSON(t *testing.T) {
 }
 
 func TestExtractZedDocMeta(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		doc          map[string]any

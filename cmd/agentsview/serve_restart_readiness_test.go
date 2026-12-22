@@ -86,7 +86,6 @@ func TestRestartDuringRuntimePublication(t *testing.T) {
 }
 
 func TestRestartLaunchLockRespectsCancellation(t *testing.T) {
-	t.Parallel()
 	t.Run("already canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()

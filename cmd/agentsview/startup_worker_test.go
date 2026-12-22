@@ -368,7 +368,6 @@ func TestStartupWorkerReportsDatabaseUpgradeBeforeSync(t *testing.T) {
 // worker that ran and reported failure is carried forward as an aborted result
 // so the caller surfaces it without re-syncing.
 func TestStartupWorkerOutcomeDiscriminatesSpawnFromRanFailed(t *testing.T) {
-	t.Parallel()
 	ok := workerResult{Status: "ok", Synced: 3, DiscoveryComplete: true}
 
 	tests := []struct {
@@ -719,7 +718,6 @@ func TestSyncWorkerMainHelperProcess(t *testing.T) {
 }
 
 func TestStartDeferredArchiveTaskAfterWaitsForStartupWorker(t *testing.T) {
-	t.Parallel()
 	t.Run("waits until ready closes", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ready := make(chan struct{})

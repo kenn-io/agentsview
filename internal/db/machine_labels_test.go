@@ -37,7 +37,6 @@ func TestMachineLabelsPersistUpdatesAndSurviveResync(t *testing.T) {
 }
 
 func TestResolveMachineFilter(t *testing.T) {
-	t.Parallel()
 	const id = "0123456789abcdef0123456789abcdef"
 	d := testDB(t)
 	ctx := t.Context()

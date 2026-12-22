@@ -92,7 +92,6 @@ func Test_loadSessionsInWindow_isAutomated(t *testing.T) {
 }
 
 func Test_loadSessionsInWindow_DateIndexWindow(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSessionFixture(t, d, sessionFixture{
 		id: "old", userMsgs: 5, startedAt: "2023-01-01T12:00:00Z",
@@ -650,7 +649,6 @@ func TestGetSessionStats_FilterByProject(t *testing.T) {
 }
 
 func TestWindowBounds(t *testing.T) {
-	t.Parallel()
 	// Fixed reference time so the tests are deterministic.
 	now := time.Date(2026, 4, 18, 12, 0, 0, 0, time.UTC)
 
@@ -716,7 +714,6 @@ func TestWindowBounds(t *testing.T) {
 }
 
 func TestParseWindowPoint(t *testing.T) {
-	t.Parallel()
 	now := time.Date(2026, 4, 18, 12, 0, 0, 0, time.UTC)
 
 	tests := []struct {
@@ -2047,7 +2044,6 @@ func TestGetSessionStats_CacheEconomics_ZeroDenominatorSkipped(t *testing.T) {
 }
 
 func TestPickPrimaryAgent(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name  string
 		input map[string]int

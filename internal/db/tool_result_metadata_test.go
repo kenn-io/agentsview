@@ -109,7 +109,6 @@ func TestLateResultAgentBackfillWithinSQLiteVariableLimit(t *testing.T) {
 }
 
 func TestWriteSessionIncrementalPreservesRawResultContract(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name        string
 		contents    []string

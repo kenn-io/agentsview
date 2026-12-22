@@ -27,7 +27,6 @@ func testCitationRefs() []jsontext.Value {
 }
 
 func TestCleanChatGPTMarkup(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name, in, want string
 	}{

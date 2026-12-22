@@ -22,7 +22,6 @@ func TestPromptImageSearchBatchUsesOccurrenceIndex(t *testing.T) {
 // session listing: every unnamed scope reads the wide recency index alone, in
 // its order, without touching session rows or sorting.
 func TestContentScopeSessionsUseCoveringRecencyIndex(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for name, f := range map[string]ContentSearchFilter{
 		"default":          {Pattern: "x"},

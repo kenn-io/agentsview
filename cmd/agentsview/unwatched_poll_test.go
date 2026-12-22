@@ -151,7 +151,6 @@ func (s *recordingUnwatchedPollSyncer) snapshot() [][]string {
 }
 
 func TestFormatUnwatchedPollScopes(t *testing.T) {
-	t.Parallel()
 	rootA := filepath.Join(t.TempDir(), "sessions")
 	rootB := filepath.Join(t.TempDir(), "projects")
 	for _, tc := range []struct {
@@ -431,7 +430,6 @@ func TestUnwatchedPollDefersSharedScopeWhileAnyProbeMissing(t *testing.T) {
 // descendant root from another obligation would pull the deferred scope back
 // into an authoritative pass and tombstone its sessions.
 func TestAvailableUnwatchedPollRootsDefersRootsOverlappingBlockedScopes(t *testing.T) {
-	t.Parallel()
 	base := t.TempDir()
 	nested := requireExistingPollRoot(t, base, "nested")
 	missingProbe := filepath.Join(nested, "missing-probe")
@@ -788,7 +786,6 @@ func TestUnwatchedPollRemovingOneOverlappingObligationKeepsSharedRoot(t *testing
 }
 
 func TestUnwatchedPollEmptyObligationNeverExpandsToFullReconciliation(t *testing.T) {
-	t.Parallel()
 	t.Run("empty poll", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			syncer := &recordingUnwatchedPollSyncer{wake: make(chan struct{}, 1)}
@@ -930,7 +927,6 @@ func availableUnwatchedPollRootsFlat(obligations []pollingObligation) []string {
 // overlapsDeferredScope is load-bearing: plain string equality between the
 // blocked root and the candidate root would leave those cases unprotected.
 func TestCrossAgentBlockingBothDirections(t *testing.T) {
-	t.Parallel()
 	parent := t.TempDir()
 	dir := requireExistingPollRoot(t, parent, "shared-dir")
 	childDir := requireExistingPollRoot(t, dir, "child")

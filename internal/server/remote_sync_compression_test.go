@@ -21,7 +21,6 @@ import (
 )
 
 func TestRemoteSyncArchiveEncoding(t *testing.T) {
-	t.Parallel()
 	_, handler, sessionPath := newRemoteSyncServer(t)
 	payload, err := json.Marshal(remotesync.ArchiveRequest{
 		Dirs:       map[parser.AgentType][]string{parser.AgentClaude: {filepath.Dir(sessionPath)}},

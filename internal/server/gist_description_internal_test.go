@@ -11,7 +11,6 @@ import (
 // block loses its END line and masking cannot match it. The description must
 // not carry the key material that is left.
 func TestGistDescriptionMasksFirstPrompt(t *testing.T) {
-	t.Parallel()
 	// Claude previews flatten newlines to spaces before cutting to 300.
 	cutKey := "use this key -----BEGIN RSA PRIVATE KEY----- " +
 		strings.Repeat("MIIBSECRETKEYMATERIAL0123456789ABCDEF ", 7)[:250]

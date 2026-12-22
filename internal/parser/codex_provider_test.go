@@ -131,7 +131,6 @@ func TestCodexProviderUnresolvedParentNeedsRetry(t *testing.T) {
 }
 
 func TestCodexProviderTurnlessParentResolvesWithoutRetry(t *testing.T) {
-	t.Parallel()
 	// Codex Desktop writes a rollout when a thread opens; forking before the
 	// first prompt produces a parent holding only session_meta and settings
 	// events. Such a parent is present and fully readable, so the fork must
@@ -759,7 +758,6 @@ func TestCodexProviderIncrementalRejectsFingerprintIdentityMismatch(t *testing.T
 }
 
 func TestCodexProviderIncrementalFirstGenuinePrompt(t *testing.T) {
-	t.Parallel()
 	const childID = "019c9c96-6ee7-77c0-ba4c-380f844289d5"
 	orphanNotification := "<subagent_notification>\n" +
 		`{"agent_id":"` + childID +
@@ -868,7 +866,6 @@ func testCodexIncrementalFirstGenuinePrompt(
 }
 
 func TestCodexProviderIncrementalCustomToolOutputUpdatesStoredCall(t *testing.T) {
-	t.Parallel()
 	const (
 		uuid   = "019eb791-cf7d-75c1-8439-9ed74c1229f7"
 		call   = `{"timestamp":"2026-08-02T09:00:02Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"call_patch","input":"*** Begin Patch\n*** End Patch"}}`
@@ -1174,7 +1171,6 @@ func TestCodexProviderParseIncrementalSuccess(t *testing.T) {
 }
 
 func TestCodexProviderTokenCountCursorParity(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name            string
 		uuid            string
@@ -2316,7 +2312,6 @@ func appendCodexProviderContent(t *testing.T, path, content string) {
 }
 
 func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *testing.T) {
-	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f9"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
@@ -2409,7 +2404,6 @@ func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *te
 // logs, and lock files. Only the index, and the transcript roots inside the
 // home directory, may keep a watch event alive.
 func TestCodexChangedPathRelevance(t *testing.T) {
-	t.Parallel()
 	home := t.TempDir()
 	sessions := filepath.Join(home, "sessions")
 	archived := filepath.Join(home, "archived_sessions")
@@ -2454,7 +2448,6 @@ func TestCodexChangedPathRelevance(t *testing.T) {
 }
 
 func TestCodexLabeledRunDiscoveryAndParse(t *testing.T) {
-	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	for _, tc := range []struct {
 		name, homeDir, metadata, project, kind string
@@ -2604,7 +2597,6 @@ func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
 }
 
 func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
-	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f9"
 	reasoningRow := `{"timestamp":"2024-01-01T10:01:00Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}}`
 	count := testjsonl.CodexTokenCountJSON(tsLateS5, 100_000, 250, 64_000)

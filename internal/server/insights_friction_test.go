@@ -339,7 +339,6 @@ func TestGenerateFrictionReviewInsight_RerenderedDigestMissesCache(t *testing.T)
 }
 
 func TestGenerateFrictionReviewInsight_Validation(t *testing.T) {
-	t.Parallel()
 	var calls atomic.Int32
 	te := newFrictionReviewEnv(t, &calls, nil)
 	tests := []struct {

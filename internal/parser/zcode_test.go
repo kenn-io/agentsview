@@ -316,7 +316,6 @@ func TestZCodeConfiguredRootWithoutDBDirKeepsAppendingDB(t *testing.T) {
 }
 
 func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
-	t.Parallel()
 	t.Run("discovery uses session activity", func(t *testing.T) {
 		fixture := newZCodeTestFixture(t)
 		fixture.insertSession(t, "session-older", "/project", "older", "2026-07-06T13:00:00Z", "2026-07-06T13:10:00Z", "", "")

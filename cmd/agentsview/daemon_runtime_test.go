@@ -313,7 +313,6 @@ func mismatchedProcessIdentityForTest(
 }
 
 func TestRuntimeRecordIdentityState(t *testing.T) {
-	t.Parallel()
 	identity, ok := daemon.ReadProcessIdentity(os.Getpid())
 	require.True(t, ok, "must be able to read this process identity")
 	createTime, ok := processCreateTimeMillis(os.Getpid())
@@ -1699,7 +1698,6 @@ func TestIsDaemonStarting_LegacyStartupLock(t *testing.T) {
 }
 
 func TestReadOnlyStartupProbe(t *testing.T) {
-	t.Parallel()
 	t.Run("unknown lock", func(t *testing.T) {
 		assert.True(t, isExternalDaemonStartingReadOnly(t.Context(), "relative"))
 	})
@@ -1744,7 +1742,6 @@ func TestLiveWritableRuntimeWithMismatchedCreateTimeIsRemoved(t *testing.T) {
 }
 
 func TestCompareProcessCreateTime(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		recorded string
@@ -2111,7 +2108,6 @@ func TestBasePathDaemonDiscoveryAndAPITransport(t *testing.T) {
 }
 
 func TestDaemonRuntimePublishesLifetime(t *testing.T) {
-	t.Parallel()
 	for _, lifetime := range []daemonLifetime{{IdleTimeout: 2 * time.Second}, {Persistent: true}} {
 		t.Run(strconv.FormatBool(lifetime.Persistent), func(t *testing.T) {
 			dir := runtimeTestDir(t)

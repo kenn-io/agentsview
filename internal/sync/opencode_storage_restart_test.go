@@ -199,7 +199,6 @@ func checkOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T, count int) int
 }
 
 func TestOpenCodeStorageRestartDetectsChangesWithMismatchedIDs(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, sessionFile, messageFile string
 	}{

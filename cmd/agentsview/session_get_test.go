@@ -120,7 +120,6 @@ func (s *stubGetService) FindSessionIDsByRawSuffix(_ context.Context, _ string, 
 }
 
 func TestResolveServiceSessionID(t *testing.T) {
-	t.Parallel()
 	lookupErr := errors.New("lookup failed")
 	capped := make([]string, 500)
 	for i := range capped {

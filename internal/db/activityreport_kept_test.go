@@ -201,7 +201,6 @@ func TestActivityReportKeptManyFacts(t *testing.T) {
 }
 
 func TestActivityReportKeptReinsertsOnlyWhenWatermarkAdvances(t *testing.T) {
-	t.Parallel()
 	for _, partial := range []bool{false, true} {
 		name := "ended"
 		if partial {
@@ -254,7 +253,6 @@ func TestActivityReportKeptReinsertsOnlyWhenWatermarkAdvances(t *testing.T) {
 }
 
 func TestActivityReportKeptResumedSessionPeerChanges(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		messageID string
@@ -453,7 +451,6 @@ func TestActivityReportKeptValidationWaitsForBulkReadPermit(t *testing.T) {
 }
 
 func TestActivityReportKeptChanges(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		prepare func(*testing.T, *DB)
@@ -670,7 +667,6 @@ func TestActivityOngoingUsageClock(t *testing.T) {
 }
 
 func TestActivityOngoingUsageChanges(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		write  func(*testing.T, *DB)

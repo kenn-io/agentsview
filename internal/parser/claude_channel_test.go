@@ -11,7 +11,6 @@ import (
 )
 
 func TestClaudeChannelMessages(t *testing.T) {
-	t.Parallel()
 	content := loadFixture(t, "claude/channel_messages.jsonl")
 	for _, incremental := range []bool{false, true} {
 		t.Run(strconv.FormatBool(incremental), func(t *testing.T) {
@@ -41,7 +40,6 @@ func TestClaudeChannelMessages(t *testing.T) {
 }
 
 func TestClaudeChannelPreviewEnvelopes(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name, content, preview string
 		typed                  bool

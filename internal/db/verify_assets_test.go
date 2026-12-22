@@ -13,7 +13,6 @@ import (
 )
 
 func TestVerifyAssets(t *testing.T) {
-	t.Parallel()
 	for _, location := range []string{"message", "tool", "event", "quoted-code", "example-reference", "unsupported extension", "directory"} {
 		t.Run(location, func(t *testing.T) {
 			database := testDB(t)

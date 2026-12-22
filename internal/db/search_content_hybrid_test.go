@@ -390,7 +390,6 @@ func TestRRFMergeDeterministicTieBreak(t *testing.T) {
 // gone give their places to later units, and each window holds only as many
 // units as there are open places, so a page that loses none is enriched once.
 func TestFillFusedMatches(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		keys, gone  []string
@@ -796,7 +795,6 @@ func TestSearchContentHybridFTSLegCollapseRefillsFromDeeperRanks(t *testing.T) {
 // rows are all top-level (and so all dropped), a subordinate match ranked
 // below them must still be fetched and returned.
 func TestSearchContentHybridFTSLegScopeExcludedRowsRefill(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -894,7 +892,6 @@ func TestSearchContentHybridKeywordOnlyIgnoresMirrorScope(t *testing.T) {
 }
 
 func TestSearchContentHybridWordPreviews(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	prefix := "startmarker " + strings.Repeat("padding ", 80)

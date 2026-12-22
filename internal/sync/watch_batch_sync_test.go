@@ -310,7 +310,6 @@ func TestWatchBatchFixtureMatchesUpsertSession(t *testing.T) {
 }
 
 func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.T) {
-	t.Parallel()
 	const agent parser.AgentType = "watch-batch-cardinality"
 	type outcome struct {
 		classifications int32
@@ -390,7 +389,6 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 }
 
 func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testing.T) {
-	t.Parallel()
 	const agent parser.AgentType = "watch-batch-delete"
 	var classifications []int32
 	for _, unrelated := range []int{1, 10_000} {

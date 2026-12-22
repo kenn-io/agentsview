@@ -476,7 +476,6 @@ func TestStripToolImagesRefreshesSecretFindings(t *testing.T) {
 }
 
 func TestStripToolImagesRescansStoredEventCoordinates(t *testing.T) {
-	t.Parallel()
 	for _, orphan := range []bool{false, true} {
 		name := "attached"
 		if orphan {

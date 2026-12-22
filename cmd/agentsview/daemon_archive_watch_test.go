@@ -219,7 +219,6 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 }
 
 func TestDaemonPushWatchFollowsArchiveWithoutClientSourceRoots(t *testing.T) {
-	t.Parallel()
 	for _, backendName := range []string{"pg", "clickhouse"} {
 		t.Run(backendName, func(t *testing.T) {
 			events := make(chan struct{}, 1)

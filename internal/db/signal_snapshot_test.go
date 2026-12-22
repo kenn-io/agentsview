@@ -78,7 +78,6 @@ func TestReplaceSessionSignalsIfRevisionRejectsStaleSnapshot(t *testing.T) {
 }
 
 func TestReplaceSessionSignalsIfInputsMatchRejectsMetadataOnlyRace(t *testing.T) {
-	t.Parallel()
 	for _, mutation := range []string{
 		"ended_at = '2026-08-18T12:00:00Z', is_automated = 1, message_count = 7, peak_context_tokens = 12345, has_peak_context_tokens = 1",
 		"termination_status = 'clean'",
@@ -147,7 +146,6 @@ func TestReplaceSessionSignalsIfInputsMatchRejectsMetadataOnlyRace(t *testing.T)
 }
 
 func TestReplaceSessionSignalsIfInputsMatchFrictionInputs(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		query       string

@@ -69,7 +69,6 @@ func TestClineDiscovery_DirectSessionsRoot(t *testing.T) {
 }
 
 func TestClineClassifyPath(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "data", "sessions")
 	sessionID := "1789000000004_ddd"
@@ -190,7 +189,6 @@ func TestClineFingerprintSource(t *testing.T) {
 }
 
 func TestClinePrimarySymlinksAreRejected(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "data", "sessions")
 	sessionID := "1789000000007_symlink"
@@ -351,7 +349,6 @@ func TestClineClassifyPath_Teammates(t *testing.T) {
 }
 
 func TestClineStoredSourceHintScope(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "data", "sessions")
 	sessionID := "1789000000001_scope"
@@ -439,7 +436,6 @@ func TestClineStoredSourceHintScope(t *testing.T) {
 }
 
 func TestClineFindFile_Teammates(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sessionID := "sess-find-1"
 	sessDir := filepath.Join(root, "data", "sessions", sessionID)

@@ -60,7 +60,6 @@ func wordHits(page ContentSearchPage) []wordHit {
 }
 
 func TestSearchContentKeepsSubstringSearch(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj",
@@ -213,7 +212,6 @@ func TestSearchContentWordPagesFollowExactTotal(t *testing.T) {
 }
 
 func TestSearchContentWordTierOrder(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		filter  ContentSearchFilter

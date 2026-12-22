@@ -350,7 +350,6 @@ func TestReconcileModelPricing(t *testing.T) {
 }
 
 func TestPlanModelPricingSync(t *testing.T) {
-	t.Parallel()
 	model := func(pattern, dollars string) ModelPricing {
 		return ModelPricing{
 			ModelPattern: pattern,

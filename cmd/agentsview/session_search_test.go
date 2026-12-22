@@ -182,7 +182,6 @@ func TestSessionSearchFTSWithToolSource(t *testing.T) {
 }
 
 func TestResolveContentSearchModeMapping(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name                                     string
 		useRegex, useFTS, useSemantic, useHybrid bool
@@ -592,7 +591,6 @@ func TestPrintContentMatchesTableEmptyAndCursor(t *testing.T) {
 // unknown terminal (untruncated), otherwise the remaining width after the
 // fixed columns with a readability floor on narrow terminals.
 func TestContentSnippetBudget(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		termWidth   int
@@ -1013,7 +1011,6 @@ func TestSessionSearchUnavailableStatusKeepsFTSHint(t *testing.T) {
 }
 
 func TestSessionSearchRetryQuotesForPlatform(t *testing.T) {
-	t.Parallel()
 	root := newRootCommand()
 	cmd, _, err := root.Find([]string{"session", "search"})
 	require.NoError(t, err)

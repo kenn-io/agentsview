@@ -12,7 +12,6 @@ import (
 )
 
 func TestInferPiSkillNameReadSKILLMD(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		toolName   string
@@ -88,7 +87,6 @@ func TestInferPiSkillNameReadFrontmatter(t *testing.T) {
 }
 
 func TestInferPiSkillNameSkillURI(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		toolName  string
@@ -141,7 +139,6 @@ func TestInferPiSkillNameSkillURI(t *testing.T) {
 }
 
 func TestInferPiSkillNameShellCommand(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		toolName   string

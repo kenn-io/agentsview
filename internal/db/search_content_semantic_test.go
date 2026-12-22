@@ -509,7 +509,6 @@ func TestContentMatchJSONUnitFieldsOmittedForLexicalMatches(t *testing.T) {
 // flag, the same as lexical matches, so a caller can tell archived system
 // content such as hook output from conversation.
 func TestSearchContentSemanticAndHybridMarkSystemAnchors(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"semantic", "hybrid"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -555,7 +554,6 @@ func (s *projectConceptTestSearcher) PrepareProjectConceptSearch(ctx context.Con
 }
 
 func TestSelectSurvivingVectorHitsProjectConcept(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		project    string

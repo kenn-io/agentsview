@@ -47,7 +47,6 @@ func (ctx *cancelOnErrCheckContext) Err() error {
 }
 
 func TestJSONLProviderFingerprintStopsAfterContextCancellation(t *testing.T) {
-	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	require.NoError(t, os.WriteFile(
 		path, []byte(strings.Repeat("x", 256*1024)), 0o600,
@@ -199,7 +198,6 @@ func TestTokenCoverageStopsAfterContextCancellation(t *testing.T) {
 }
 
 func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
-	t.Parallel()
 	blanks := strings.Repeat("\n", 256*1024)
 	for _, tc := range []struct {
 		name   string

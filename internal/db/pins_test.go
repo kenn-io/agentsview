@@ -75,7 +75,6 @@ func TestListPinnedMessages_NoFilter(t *testing.T) {
 }
 
 func TestListPinnedMessages_ProjectFilter(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 

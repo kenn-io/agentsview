@@ -16,7 +16,6 @@ import (
 )
 
 func TestTranscriptContains(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "transcript.jsonl")
 	const needle = "it's here"
@@ -125,7 +124,6 @@ func TestTranscriptContains(t *testing.T) {
 }
 
 func TestTranscriptContainsEscapedDependencies(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	d := testDB(t)
 	for _, tc := range []struct {
@@ -306,7 +304,6 @@ func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 }
 
 func TestValidateDataVersionScopes(t *testing.T) {
-	t.Parallel()
 	require.NoError(t, validateDataVersionScopes(dataVersionScopes),
 		"declared parser upgrades must stay within the scoped-upgrade rules")
 	require.NoError(t, validateDataVersionScopes(dataVersionUsageOnlyProviders),
@@ -529,7 +526,6 @@ func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
 }
 
 func TestCodexUsageVersionScope(t *testing.T) {
-	t.Parallel()
 	for _, usageOnly := range []bool{false, true} {
 		t.Run(strconv.FormatBool(usageOnly), func(t *testing.T) {
 			d := testDB(t)
@@ -654,7 +650,6 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
 }
 
 func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
-	t.Parallel()
 	for _, usageOnly := range []bool{false, true} {
 		t.Run("usageOnly="+strconv.FormatBool(usageOnly), func(t *testing.T) {
 			d := testDB(t)

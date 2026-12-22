@@ -11,7 +11,6 @@ import (
 )
 
 func TestSetRecordedCostKeepsTokenCounters(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		usage string

@@ -580,7 +580,6 @@ func setUsageModelPrice(t *testing.T, database *DB, model string, microdollars i
 }
 
 func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		rewarm bool
@@ -903,7 +902,6 @@ func TestUsageBackfillJournalCapture(t *testing.T) {
 }
 
 func TestUsageBackfillCaptureStopsAfterFirstPendingSession(t *testing.T) {
-	t.Parallel()
 	t.Run("invalidations", func(t *testing.T) {
 		database := testDB(t)
 		for _, id := range []string{"one", "two", "three"} {

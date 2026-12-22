@@ -131,7 +131,6 @@ func TestGrokProviderGoldenCompactedTranscript(t *testing.T) {
 }
 
 func TestGrokProviderGoldenCompactedToolCalls(t *testing.T) {
-	t.Parallel()
 	result := parseGrokGolden(t, "compacted")
 	calls := map[string]ParsedToolCall{}
 	results := map[string]string{}
@@ -356,7 +355,6 @@ func TestGrokLateToolInputRefreshesRendering(t *testing.T) {
 }
 
 func TestGrokNativeToolRenderingsAreRedactionCandidates(t *testing.T) {
-	t.Parallel()
 	tests := []struct{ name, input string }{
 		{"read_file", `{"target_file":"/workspace/fetchkit/fetch.go"}`},
 		{"run_terminal_command", `{"command":"echo \"for now\"","description":"Print a note"}`},
@@ -438,7 +436,6 @@ func TestGrokRebuiltRowsCarryTheirTurnModel(t *testing.T) {
 }
 
 func TestGrokRebuiltTurnModel(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		modelUsage string
@@ -499,7 +496,6 @@ func TestGrokRebuiltWebSearchKeepsItsQuery(t *testing.T) {
 }
 
 func TestGrokParseReplacesStoredRowsOnlyWhenComplete(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		remove string

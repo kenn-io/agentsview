@@ -109,7 +109,6 @@ func frictionTestPatterns(sigs []friction.Signal, date string) []db.FrictionPatt
 }
 
 func TestFrictionDigestRoutes(t *testing.T) {
-	t.Parallel()
 	// public_url is an origin; links add the --base-path prefix.
 	te := setupWithServerOpts(t, []server.Option{server.WithBasePath("/base")},
 		withPublicURL("https://av.example.test"))
@@ -220,7 +219,6 @@ func TestFrictionDigestRoutes(t *testing.T) {
 }
 
 func TestFrictionListRoutes(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	seedFrictionDigest(t, te.db, "2026-09-14")
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{ID: "claude:s1", Project: "p", Machine: "m", Agent: "claude", MessageCount: 1}))
@@ -271,7 +269,6 @@ func TestFrictionListRoutes(t *testing.T) {
 }
 
 func TestFrictionRunRoute(t *testing.T) {
-	t.Parallel()
 	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
 	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
 	te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
@@ -354,7 +351,6 @@ func TestFrictionRunRoute(t *testing.T) {
 // The page offers Build now from friction_build_allowed, so the flag must
 // match what the run route does with the same caller.
 func TestVersionFrictionBuildAllowedMatchesRunRoute(t *testing.T) {
-	t.Parallel()
 	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
 	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
 	te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
@@ -461,7 +457,6 @@ func TestFrictionRunRouteReportsSavedDaysOnLaterFailure(t *testing.T) {
 }
 
 func TestFrictionRunRouteDisabled(t *testing.T) {
-	t.Parallel()
 	restart := server.WithDaemonRestart(func(context.Context, config.Config) error { return nil })
 	for _, tc := range []struct {
 		name    string

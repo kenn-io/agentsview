@@ -47,7 +47,6 @@ func TestDiscoverVisualStudioCopilotSessions(t *testing.T) {
 }
 
 func TestDiscoverVisualStudioCopilot2026Sessions_SupportedRootLayouts(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	conversationID := "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20"
 	sessionPath := filepath.Join(
@@ -172,7 +171,6 @@ func TestVisualStudioCopilotLookupMatchesDiscoveryWhenMtimeAndPathDisagree(t *te
 }
 
 func TestFindVisualStudioCopilotSourceFile_2026SupportedRootLayouts(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	conversationID := "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20"
 	sessionPath := filepath.Join(

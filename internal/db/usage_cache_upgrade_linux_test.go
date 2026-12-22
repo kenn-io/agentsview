@@ -20,7 +20,6 @@ import (
 )
 
 func TestUsageCacheUpgradeCopyFailure(t *testing.T) {
-	t.Parallel()
 	if archive := os.Getenv("USAGE_UPGRADE_LIMIT_ARCHIVE"); archive != "" {
 		signal.Ignore(syscall.SIGXFSZ)
 		require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 1 << 20, Max: 1 << 20}))
@@ -54,7 +53,6 @@ func TestUsageCacheUpgradeCopyFailure(t *testing.T) {
 }
 
 func TestUsageCacheUpgradeCandidateModeDuringCopy(t *testing.T) {
-	t.Parallel()
 	if archive := os.Getenv("USAGE_UPGRADE_MODE_ARCHIVE"); archive != "" {
 		syscall.Umask(0o022)
 		fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)

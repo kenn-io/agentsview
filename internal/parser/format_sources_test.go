@@ -105,7 +105,6 @@ func TestSessionFormatSourcesRejectMalformedEvidenceDeclaration(t *testing.T) {
 }
 
 func TestSessionFormatSourcesRequireEvidenceMetadata(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		evidence string
@@ -163,7 +162,6 @@ func TestSessionFormatSourcesRequireEvidenceMetadata(t *testing.T) {
 }
 
 func TestSessionFormatSourcesRequireFieldsOnceInOrder(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		raw  string

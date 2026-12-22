@@ -212,7 +212,6 @@ func TestParsePoolsideSessionEmpty(t *testing.T) {
 }
 
 func TestParsePoolsideSessionTermination(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		reason   string
@@ -360,7 +359,6 @@ func TestParsePoolsideMalformedFinalLineSetsTruncated(t *testing.T) {
 }
 
 func TestPoolsideToolCategory(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		toolName string
 		expected string
@@ -488,7 +486,6 @@ func TestParsePoolsideDeniedToolCall(t *testing.T) {
 }
 
 func TestParsePoolsideSkillToolName(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		args         string
@@ -787,7 +784,6 @@ func TestPoolsideInferenceSourceAndDedupKeyShape(t *testing.T) {
 }
 
 func TestPoolsideTrajectoriesDir(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		root     string

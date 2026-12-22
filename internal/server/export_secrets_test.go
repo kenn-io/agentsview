@@ -28,7 +28,6 @@ func seedSecretSession(t *testing.T, te *testEnv) {
 }
 
 func TestSessionExportsMaskSecretsUnlessRevealed(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	seedSecretSession(t, te)
 
@@ -70,7 +69,6 @@ func TestMarkdownExportMasksSecretsInToolArguments(t *testing.T) {
 }
 
 func TestSessionExportRevealRejectsProxiedCallers(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	seedSecretSession(t, te)
 
@@ -117,7 +115,6 @@ func TestMarkdownExportPreservesDistinctMaskedToolResults(t *testing.T) {
 }
 
 func TestMarkdownExportToolResultSummaries(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name, summary string
 		events        []db.ToolResultEvent

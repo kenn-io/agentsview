@@ -54,7 +54,6 @@ func TestSessionFilterIncludesEmptyForProjectMapping(t *testing.T) {
 }
 
 func TestSessionFilterDateFields(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	sessionSet(t, d)
 
@@ -124,7 +123,6 @@ func TestSessionFilterDateFields(t *testing.T) {
 }
 
 func TestSessionFilterActiveSince(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	// Session that started and ended long ago.
@@ -216,7 +214,6 @@ func TestSessionFilterFlatActiveChildren(t *testing.T) {
 }
 
 func TestSessionFilterMinUserMessages(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "one-shot", "proj", func(s *Session) {
@@ -256,7 +253,6 @@ func TestSessionFilterMinUserMessages(t *testing.T) {
 }
 
 func TestSessionFilterExcludeProject(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "known", "my_project", func(s *Session) {
@@ -291,7 +287,6 @@ func TestSessionFilterExcludeProject(t *testing.T) {
 }
 
 func TestSessionFilterMachineMultiSelect(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "laptop", "proj", func(s *Session) {
@@ -386,7 +381,6 @@ func TestListSessionsExcludesRelationshipTypes(t *testing.T) {
 }
 
 func TestIncludeChildrenBypassesFilters(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	// Parent session: claude agent, dated 2024-06-01, 10 messages.
@@ -467,7 +461,6 @@ func TestIncludeChildrenBypassesFilters(t *testing.T) {
 }
 
 func TestIncludeChildrenScopesToMatchingParent(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	// Parent A: claude agent — matches agent filter.
@@ -641,7 +634,6 @@ func TestIncludeChildrenExcludesOrphanSubagents(t *testing.T) {
 // surface as synthetic roots when IncludeOrphans is enabled, and remain
 // hidden when IncludeOrphans is false.
 func TestIncludeOrphansPromotesToRoot(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	// Control: legitimate root with a subagent child.
@@ -876,7 +868,6 @@ func TestIncludeChildrenNoFiltersExcludesOrphanChildren(t *testing.T) {
 }
 
 func TestIncludeChildrenExcludeOneShotAgent(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	// Multi-message claude root.
@@ -949,7 +940,6 @@ func TestIncludeChildrenExcludeOneShotAgent(t *testing.T) {
 }
 
 func TestSessionDateFilterIncludesOverlappingSessions(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "before", "proj", func(s *Session) {
@@ -1032,7 +1022,6 @@ func TestSessionDateFilterIncludesOverlappingSessions(t *testing.T) {
 }
 
 func TestSessionFilterExcludeOneShot(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "zero", "proj", func(s *Session) {
@@ -1131,7 +1120,6 @@ func TestGetStatsExcludeOneShot(t *testing.T) {
 }
 
 func TestSessionFilterExcludeAutomated(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "normal", "proj", func(s *Session) {
@@ -1183,7 +1171,6 @@ func TestSessionFilterExcludeAutomated(t *testing.T) {
 }
 
 func TestExcludeOneShotWithIncludeAutomated(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	// Normal multi-turn session.

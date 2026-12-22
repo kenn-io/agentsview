@@ -97,7 +97,6 @@ func TestValidateProviderSessionID_FreebuffPrefix(t *testing.T) {
 }
 
 func TestProviderResultAdmissionKeepsIdentityOfDroppedMembers(t *testing.T) {
-	t.Parallel()
 	database := openTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared.db#member")
 	size := int64(10)

@@ -38,7 +38,6 @@ func TestSessionPushSharedSourceImportsUnreservedMember(t *testing.T) {
 }
 
 func TestSessionPushContributorMergePreservesRebuildDecision(t *testing.T) {
-	t.Parallel()
 	for name, merge := range map[string]func(*SyncStats, SyncStats){"contributors": mergeSyncStats, "reconciliation": mergeReconciliationSyncStats} {
 		t.Run(name, func(t *testing.T) {
 			var aggregate SyncStats

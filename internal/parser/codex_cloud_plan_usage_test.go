@@ -77,7 +77,6 @@ func TestPlanUsageRowWithoutFiveHourLimit(t *testing.T) {
 }
 
 func TestStaleOutcomeAfterRow(t *testing.T) {
-	t.Parallel()
 	outcomeAt := time.Date(2026, 10, 3, 8, 0, 0, 0, time.UTC)
 	for _, kind := range []string{
 		mirror.OutcomeLeftOut,
@@ -157,7 +156,6 @@ func TestCountedUnderOlderThanRowIsDropped(t *testing.T) {
 // must rebuild them from it alone: each parse of a file with outcome
 // records and no row reports the newest outcome.
 func TestOutcomesSurviveReparse(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{
 		mirror.OutcomeLeftOut,
 		mirror.OutcomeSettledNoRow,
@@ -182,7 +180,6 @@ func TestOutcomesSurviveReparse(t *testing.T) {
 // plan usage entry, so it has a row that usage reports count as billed as
 // plan usage. Any record that gives the chat a row of its own replaces it.
 func TestNotCheckedYetPlaceholder(t *testing.T) {
-	t.Parallel()
 	tokens := ccTokens("join-a", "turn-1", ccCounts(1000, 0, 100), ccCounts(1000, 0, 100), 0)
 	tests := []struct {
 		name    string

@@ -11,7 +11,6 @@ import (
 )
 
 func TestDiscoveryDiskMapReusesLookupSQL(t *testing.T) {
-	t.Parallel()
 	var compilations [2]int64
 	for i, tc := range []struct {
 		name     string

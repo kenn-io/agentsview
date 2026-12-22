@@ -16,7 +16,6 @@ import (
 )
 
 func TestConversationImagesExport(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	dir := t.TempDir()

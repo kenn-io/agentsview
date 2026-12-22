@@ -31,7 +31,6 @@ func TestParseTrendTerms(t *testing.T) {
 }
 
 func TestParseTrendTermsValidation(t *testing.T) {
-	t.Parallel()
 	t.Run("empty input", func(t *testing.T) {
 		_, err := ParseTrendTerms(nil)
 		require.Error(t, err)
@@ -68,7 +67,6 @@ func TestParseTrendTermsValidation(t *testing.T) {
 }
 
 func TestCountTrendOccurrences(t *testing.T) {
-	t.Parallel()
 	term := TrendTermInput{
 		Term:     "seam",
 		Variants: []string{"seam"},
@@ -539,7 +537,6 @@ func trendPointCounts(points []TrendPoint) []int {
 }
 
 func TestGetTrendsTermsSQLiteSessionWindowMatchesMessageDates(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	cases := testutil.TrendsSessionWindowCases()

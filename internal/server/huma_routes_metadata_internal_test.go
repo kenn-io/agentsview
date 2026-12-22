@@ -51,7 +51,6 @@ func (s *longRouteSpyService) Search(ctx context.Context, _ service.SearchReques
 }
 
 func TestLongRoutesOutliveWriteTimeout(t *testing.T) {
-	t.Parallel()
 	for _, route := range []struct{ name, path string }{
 		{"stats", "/api/v1/session-stats?include_github_outcomes=true"},
 		{"search", "/api/v1/search?q=needle"},

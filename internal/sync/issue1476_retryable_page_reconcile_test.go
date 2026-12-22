@@ -355,7 +355,6 @@ func TestSyncWatchBatchThenRunDeferredHardFailureSuppressesRoots(t *testing.T) {
 }
 
 func TestIssue1476SourceProofWithheldCoversDeferredAndHardFailures(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		job  processResult
@@ -404,7 +403,6 @@ func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 }
 
 func TestReconciliationOverflowRetainsCompletedAndFailedRoots(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		deferredLength int

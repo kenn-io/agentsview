@@ -27,7 +27,6 @@ func seedArtifactOrigin(t *testing.T, database *DB) {
 }
 
 func TestArtifactPublicationChangesRejectMismatchedPersistedOrigin(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		removeOrigin  bool
@@ -320,7 +319,6 @@ func TestArtifactCheckpointHeadAndRejectionsCommitAtomically(t *testing.T) {
 }
 
 func TestArtifactRequeueLifecycleClearsRejection(t *testing.T) {
-	t.Parallel()
 	t.Run("origin adoption", func(t *testing.T) {
 		database := testDB(t)
 		ctx := t.Context()
@@ -694,7 +692,6 @@ func TestConfigureArtifactLocalMachineRequeuesExistingInstallationSession(t *tes
 }
 
 func TestArtifactQueueUsesAdoptedInstallationOwnership(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	seedArtifactOrigin(t, database)
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_machine_name", "workstation.example"))
@@ -808,7 +805,6 @@ func TestEnsureArtifactOriginPublishesOriginWithBootstrapQueue(t *testing.T) {
 }
 
 func TestEnsureArtifactOriginRequeuesExistingLedgerWhenOriginStateIsEmpty(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name        string
 		clearOrigin func(*testing.T, *DB)
@@ -1321,7 +1317,6 @@ func TestArtifactPublicationQueueGenerationSurvivesAcknowledgementABA(t *testing
 }
 
 func TestArtifactPublicationUsageOnlyAtomicBatchEnqueuesExactlyOnce(t *testing.T) {
-	t.Parallel()
 	for _, machine := range []string{"local", "peer-a1b2c3"} {
 		t.Run(machine, func(t *testing.T) {
 			database := testDB(t)
@@ -1770,7 +1765,6 @@ func TestArtifactPublicationStateCopyAcceptsPreRevisionCheckpointHead(t *testing
 }
 
 func TestArtifactPublicationExportCardinalityIsQueueBounded(t *testing.T) {
-	t.Parallel()
 	for _, unrelated := range []int{20, 2000} {
 		t.Run(strconv.Itoa(unrelated), func(t *testing.T) {
 			database := testDB(t)
@@ -1951,7 +1945,6 @@ func TestArtifactPublicationQueueTracksMessagesUsageAndCascadeDeletion(t *testin
 }
 
 func TestArtifactPublicationQueueMessageReplacementIsBatchBounded(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{2, 2000} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			database := testDB(t)
@@ -1978,7 +1971,6 @@ func TestArtifactPublicationQueueMessageReplacementIsBatchBounded(t *testing.T) 
 }
 
 func TestArtifactPublicationQueueTracksMetadataOnlyStandaloneReplacements(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		replace func(*DB, string, []Message) error

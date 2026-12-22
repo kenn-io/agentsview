@@ -16,7 +16,6 @@ import (
 )
 
 func TestTranslateShallowFSEventKeepsRootAndDirectChildren(t *testing.T) {
-	t.Parallel()
 	const root = "/sessions"
 	for _, tc := range []struct {
 		name  string
@@ -90,7 +89,6 @@ func TestTranslateShallowFSEventKeepsRootAndDirectChildren(t *testing.T) {
 }
 
 func TestDarwinShallowWatcherCollapsesOverflowToOneFullSync(t *testing.T) {
-	t.Parallel()
 	watcher := newDarwinShallowWatcher(nil, nil)
 	t.Cleanup(watcher.Stop)
 
@@ -136,7 +134,6 @@ func (s *drainingStream) Close() error {
 }
 
 func TestDarwinShallowWatcherFailedStartDoesNotDeadlockCallbacks(t *testing.T) {
-	t.Parallel()
 	other := darwinShallowRoot{logicalPath: "/other", nativePath: "/other"}
 	inFlight := make(chan struct{})
 	startErr := errors.New("start refused")
@@ -172,7 +169,6 @@ func TestDarwinShallowWatcherFailedStartDoesNotDeadlockCallbacks(t *testing.T) {
 }
 
 func TestDarwinWatcherShallowRootIgnoresNestedWrites(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	conversation := filepath.Join(root, "conversation")
 	require.NoError(t, os.Mkdir(conversation, 0o700))

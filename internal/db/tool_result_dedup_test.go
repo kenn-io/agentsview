@@ -12,7 +12,6 @@ import (
 // like to every consumer. The loaded ResultContent must match what the
 // column held back when the summary was written twice.
 func TestToolCallResultSummaryStorage(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name          string
 		call          ToolCall
@@ -236,7 +235,6 @@ func TestSearchSessionFindsDedupedResultContent(t *testing.T) {
 }
 
 func TestRestoreToolCallResultContent(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		call ToolCall
@@ -300,7 +298,6 @@ func TestRestoreToolCallResultContent(t *testing.T) {
 }
 
 func TestSubagentLinkResultEventInheritsChild(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name, storedChild, linkedChild, eventChild, want string
 	}{
@@ -425,7 +422,6 @@ func TestSubagentLinkKeepsDedupedSummary(t *testing.T) {
 // only for withheld text. The length is what tells the loader to refill a
 // summary the dedup dropped, so a caller cannot break the round trip.
 func TestOmittedResultContentLengthRoundTrips(t *testing.T) {
-	t.Parallel()
 	const summary = "output without a declared length"
 	call := func(id string) ToolCall {
 		return ToolCall{

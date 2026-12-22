@@ -31,7 +31,6 @@ import (
 )
 
 func TestBulkReadEntryPointsWaitInLane(t *testing.T) {
-	t.Parallel()
 	t.Run("saturated lane", func(t *testing.T) { testBulkReadEntryPoints(t, true) })
 	t.Run("one reader connection", func(t *testing.T) { testBulkReadEntryPoints(t, false) })
 }
@@ -560,7 +559,6 @@ func installUsageFactFixture(tb testing.TB, conn *sql.Conn, sessionIDs ...string
 }
 
 func TestUsageFactInstallPreservesUnchangedRows(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{8, 2048} {
 		t.Run(fmt.Sprintf("facts=%d", count), func(t *testing.T) {
 			conn, spool := usageFactInstallFixture(t, count)
@@ -733,7 +731,6 @@ func usageSpoolFactValues(t *testing.T, database *sql.DB, query string, args ...
 }
 
 func TestUsageSpoolRetainsOnlyChangedFacts(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{8, 2048} {
 		t.Run(fmt.Sprintf("messages=%d", count), func(t *testing.T) {
 			database, cache := usageSpoolExtractionFixture(t, count)
@@ -819,7 +816,6 @@ func TestUsageSpoolRetainsOnlyChangedFacts(t *testing.T) {
 }
 
 func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
-	t.Parallel()
 	t.Run("routing", func(t *testing.T) {
 		_, cache := usageSpoolExtractionFixture(t, 1)
 		spool, err := newUsageFactSpool(t.Context())
@@ -893,7 +889,6 @@ func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
 }
 
 func TestUsageSpoolFallsBackAfterCacheRevisionChanges(t *testing.T) {
-	t.Parallel()
 	t.Run("new cache entry", func(t *testing.T) {
 		database := usageCandidateFixture(t)
 		snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -1865,7 +1860,6 @@ func dumpCachedFacts(t *testing.T, cache *usageCache, sessionID string) [][]any 
 }
 
 func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{8, 2048} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			database, cache := usageSpoolExtractionFixture(t, count)
@@ -1944,7 +1938,6 @@ func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
 }
 
 func TestUsageSpoolAppendFallbacks(t *testing.T) {
-	t.Parallel()
 	mutate := func(query string) func(*testing.T, *DB, *usageCache) {
 		return func(t *testing.T, database *DB, _ *usageCache) {
 			t.Helper()

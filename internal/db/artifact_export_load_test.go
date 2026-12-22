@@ -19,7 +19,6 @@ func smallArtifactExportLoadLimits() ArtifactExportLoadLimits {
 }
 
 func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
-	t.Parallel()
 	t.Run("messages", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
 		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{
@@ -210,7 +209,6 @@ func TestLoadArtifactExportDataCardinalityBoundaries(t *testing.T) {
 }
 
 func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
-	t.Parallel()
 	t.Run("repository references", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
 		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read"}}}}))

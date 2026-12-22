@@ -119,7 +119,6 @@ func TestKiloSQLiteVirtualPathRoundTrips(t *testing.T) {
 }
 
 func TestKiloSQLiteProjectionWithoutSequence(t *testing.T) {
-	t.Parallel()
 	for _, projection := range []bool{false, true} {
 		t.Run(fmt.Sprint("projection=", projection), func(t *testing.T) {
 			path, seed, writer := newTestDB(t)

@@ -49,7 +49,6 @@ func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
 }
 
 func TestHermesRawProfilesIsolateOverLimitAndSymlinkedProfiles(t *testing.T) {
-	t.Parallel()
 	container := filepath.Join(canonicalRawCaptureTestPath(t, t.TempDir()), ".hermes", "profiles")
 	alpha := filepath.Join(container, "alpha")
 	beta := filepath.Join(container, "beta")

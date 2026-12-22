@@ -2468,7 +2468,6 @@ func TestStartFileWatcherKeepsPollingForIndependentReasonAfterPendingCoverage(t 
 }
 
 func TestWatchPollingObligationsMissingRootLifecycleCardinality(t *testing.T) {
-	t.Parallel()
 	for _, rootCount := range []int{1, 128} {
 		t.Run(fmt.Sprintf("roots=%d", rootCount), func(t *testing.T) {
 			base := t.TempDir()
@@ -2501,7 +2500,6 @@ func TestWatchPollingObligationsMissingRootLifecycleCardinality(t *testing.T) {
 }
 
 func TestOpenCodeFormatMissingRootsUseNativeLifecycleWithoutPolling(t *testing.T) {
-	t.Parallel()
 	for _, rootCount := range []int{1, 128} {
 		t.Run(fmt.Sprintf("roots=%d", rootCount), func(t *testing.T) {
 			base := t.TempDir()
@@ -3010,7 +3008,6 @@ func findCollectedWatchRoot(roots []watchRoot, path string) (watchRoot, bool) {
 }
 
 func TestResyncCoversSignals(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		stats    agentsync.SyncStats
@@ -3082,7 +3079,6 @@ func TestFinishInitialResyncSkipsMarkerWhenSignalsNeedBackfill(t *testing.T) {
 }
 
 func TestFormatAnomalySummary(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		anomalies   agentsync.AnomalyStats
@@ -3877,7 +3873,6 @@ func TestGapReconciliationRetryBatch(t *testing.T) {
 }
 
 func TestSyncWatchBatchReportsClassifiedReconciliationRetryScope(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	tempDir := t.TempDir()
 	filePath := filepath.Join(tempDir, "session.jsonl")
@@ -4023,7 +4018,6 @@ func TestReconcileRootPathsDefersUnavailableScopes(t *testing.T) {
 // scope would therefore pull that scope back into an authoritative pass that
 // reads it as empty, so the probe must defer the overlapping present path too.
 func TestReconcileRootPathsDefersOverlapWithDeferredScopes(t *testing.T) {
-	t.Parallel()
 	t.Run("present root over a deferred nested configured root", func(t *testing.T) {
 		base := t.TempDir()
 		nested := filepath.Join(base, "mounted")
@@ -4601,7 +4595,6 @@ func TestCollectWatchRootsWatchesAliasHomeIndexes(t *testing.T) {
 }
 
 func TestNoSyncRebuildNotice(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                           string
 		noSync, archiveOnly, needsSync bool

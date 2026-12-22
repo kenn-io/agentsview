@@ -235,7 +235,6 @@ func sha256StateAfter(t *testing.T, n int) []byte {
 }
 
 func TestRestrictedArchiveKeepsOnlySourceFreeCheckpoints(t *testing.T) {
-	t.Parallel()
 	writes := map[string]func(t *testing.T, d *DB, cp ParserCheckpoint, blobs ParserCheckpointBlobs){
 		"upsert": func(t *testing.T, d *DB, cp ParserCheckpoint, blobs ParserCheckpointBlobs) {
 			t.Helper()
@@ -331,7 +330,6 @@ func TestParserCheckpointBlobsKeptUnderCodexCursor(t *testing.T) {
 }
 
 func TestParserCheckpointBlobsKeptUnderRestrictedArchives(t *testing.T) {
-	t.Parallel()
 	stateAfter := func(n int) []byte { return sha256StateAfter(t, n) }
 	for _, tc := range []struct {
 		name  string

@@ -72,7 +72,6 @@ func TestLegacyCodexTrashBlocksAbsentPageWrites(t *testing.T) {
 }
 
 func TestRestoreLegacyCodexTrashEndsThreadScope(t *testing.T) {
-	t.Parallel()
 	for _, restoreID := range []string{legacyTrashThread, legacyTrashPage} {
 		t.Run(restoreID, func(t *testing.T) {
 			d := upgradedCodexTrash(t)
@@ -107,7 +106,6 @@ func TestRestoreLegacyCodexTrashEndsThreadScope(t *testing.T) {
 }
 
 func TestPurgeLegacyCodexTrashRetainsThreadExclusion(t *testing.T) {
-	t.Parallel()
 	for _, method := range []string{"delete", "delete_trashed", "delete_many", "empty_trash"} {
 		t.Run(method, func(t *testing.T) {
 			d := upgradedCodexTrash(t)

@@ -20,7 +20,6 @@ import (
 )
 
 func TestClaudeProviderScopedDiscoveryBoundsTraversal(t *testing.T) {
-	t.Parallel()
 	base := filepath.Clean(t.TempDir())
 	for i := range 128 {
 		writeSourceFile(t, filepath.Join(base, fmt.Sprintf("sibling-%d", i), "other.jsonl"), claudeProviderFixture("other"))
@@ -310,7 +309,6 @@ func TestClaudeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 // reconciliation treats a clean DiscoverEach as authoritative and would
 // tombstone every session beneath the symlink.
 func TestClaudeProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testing.T) {
-	t.Parallel()
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
 		provider, ok := NewProvider(AgentClaude, ProviderConfig{
@@ -390,7 +388,6 @@ func TestClaudeProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testi
 }
 
 func TestClaudeRawCaptureRootReplacementIsIncomplete(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		file bool
@@ -538,7 +535,6 @@ func TestClaudeProviderParse(t *testing.T) {
 }
 
 func TestClaudeProviderParseAdoptsAITitle(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		extra []string
@@ -636,7 +632,6 @@ func TestClaudeProviderUploadAndTitleBoundaries(t *testing.T) {
 }
 
 func TestClaudeProviderIncrementalTitleEscalation(t *testing.T) {
-	t.Parallel()
 	emptyName := ""
 	existingName := "Existing title"
 	tests := []struct {
@@ -1084,7 +1079,6 @@ func TestClaudeProviderParseIncremental(t *testing.T) {
 }
 
 func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		kind string
 		want IncrementalStatus
@@ -1125,7 +1119,6 @@ func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
 // An append with no new conversation message (bookkeeping, or a system row such
 // as a compact summary) says nothing and returns no verdict.
 func TestClaudeProviderParseIncrementalTerminationStatus(t *testing.T) {
-	t.Parallel()
 	const (
 		prompt      = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Read both files"}}`
 		toolCalls   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}},{"type":"tool_use","id":"toolu_2","name":"Read","input":{}}]}}`
@@ -1434,7 +1427,6 @@ func TestClaudeProviderParseIncrementalEmptyTruncationNeedsFullParse(t *testing.
 }
 
 func TestClaudeSubagentMetaTitle(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		relPath   string
@@ -1673,7 +1665,6 @@ func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
 }
 
 func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
-	t.Parallel()
 	t.Run("discovery populates pass-scoped index without re-scanning disk", func(t *testing.T) {
 		root := t.TempDir()
 		p1 := filepath.Join(root, "proj", "parent-1", "subagents", "agent-a1.jsonl")

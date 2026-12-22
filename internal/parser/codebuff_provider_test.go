@@ -16,7 +16,6 @@ import (
 // the root, which is exactly where "..:<ts>" would land if the
 // single-component checks were removed.
 func TestCodebuffFindFile_RejectsHostileRawIDs(t *testing.T) {
-	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "root")
 	ts := "2026-07-15T20-01-32.065Z"
@@ -90,7 +89,6 @@ func TestCodebuffFindFile_ResolvesValidIDs(t *testing.T) {
 }
 
 func TestCodebuffChangedPathRelevance(t *testing.T) {
-	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	ts := "2026-07-15T10-00-00.000Z"

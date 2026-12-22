@@ -53,7 +53,6 @@ func TestUsageTopSessionsConcurrentRefreshLoadsOnlyReturnedMetadata(t *testing.T
 }
 
 func TestUsageTopSessionsLoadsOnlyReturnedMetadata(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	for i := range 128 {
 		id := fmt.Sprintf("owner-%03d", i)
@@ -344,7 +343,6 @@ func TestUsageTopSessionsUngroupedRenameKeepsEmptyInstalledLabel(t *testing.T) {
 
 // CheckUsageSessionCountsJournaled checks that direct count reads override skipped summary counts.
 func TestUsageTopSessionsGroupRenameAfterWarmup(t *testing.T) {
-	t.Parallel()
 	for _, authoritative := range []bool{false, true} {
 		t.Run(strconv.FormatBool(authoritative), func(t *testing.T) {
 			database := testDB(t)
@@ -401,7 +399,6 @@ func TestUsageTopSessionsGroupRenameAfterWarmup(t *testing.T) {
 }
 
 func TestUsageTopSessionsGroupAgentMatchesAcrossReaders(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	for i := range 8 {
 		id := fmt.Sprintf("member-%d", i)

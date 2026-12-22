@@ -12,7 +12,6 @@ import (
 )
 
 func TestTopSessionMemoCountsGroupMetadata(t *testing.T) {
-	t.Parallel()
 	base := db.TopSessionBytes(db.TopSessionEntry{})
 	for _, tc := range []struct {
 		name  string

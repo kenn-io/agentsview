@@ -520,7 +520,6 @@ func TestLinearizeDAG_MissingNode(t *testing.T) {
 
 // Verify assembleContent handles all content types.
 func TestAssembleContent(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		c    chatGPTContent
@@ -648,7 +647,6 @@ func TestAssembleContent_ImageAsset_NilResolver(t *testing.T) {
 }
 
 func TestUnixFloatToTime(t *testing.T) {
-	t.Parallel()
 	t.Run("nil", func(t *testing.T) {
 		assert.True(t, unixFloatToTime(nil).IsZero())
 	})

@@ -30,7 +30,6 @@ func TestPathExactRepublishesConversation(t *testing.T) {
 }
 
 func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
-	t.Parallel()
 	for _, active := range []bool{false, true} {
 		t.Run(strconv.FormatBool(active), func(t *testing.T) {
 			ctx := t.Context()

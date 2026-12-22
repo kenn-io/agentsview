@@ -11,7 +11,6 @@ import (
 )
 
 func TestStatOpenCodeStorageSessionState(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sessionPath := writeOpenCodeProviderStorageSession(
 		t, root, "session", "ses_state", "state-app", "State Session",

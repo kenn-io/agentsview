@@ -759,7 +759,6 @@ func TestImportAcceptedRecallEntriesJSONLSupersedesExistingRecallEntry(t *testin
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsPlaceholderSupersession(t *testing.T) {
-	t.Parallel()
 	for _, dryRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dry_run=%t", dryRun), func(t *testing.T) {
 			d := testDB(t)
@@ -805,7 +804,6 @@ func TestImportAcceptedRecallEntriesJSONLRejectsPlaceholderSupersession(t *testi
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsAlreadySupersededTarget(t *testing.T) {
-	t.Parallel()
 	for _, dryRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dry_run=%t", dryRun), func(t *testing.T) {
 			d := testDB(t)
@@ -851,7 +849,6 @@ func TestImportAcceptedRecallEntriesJSONLRejectsAlreadySupersededTarget(t *testi
 }
 
 func TestImportAcceptedRecallEntriesJSONLDryRunTracksSupersessionWithinStream(t *testing.T) {
-	t.Parallel()
 	for _, dryRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dry_run=%t", dryRun), func(t *testing.T) {
 			d := testDB(t)

@@ -32,7 +32,6 @@ func reportSessionIDs(sessions []activity.SessionRow) map[string]struct{} {
 }
 
 func TestActivityReportSecondReadLane(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s", "project-a", func(s *Session) {
 		s.Agent = "claude"
@@ -146,7 +145,6 @@ func TestGetActivityReportAutomatedSubagentPrecedence(t *testing.T) {
 }
 
 func TestActivityReportMessageCounts(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"conversation", "lone", "delivery-only", "automated", "subagent", "other-project"} {
 		insertSession(t, d, id, "project-a", func(s *Session) {
@@ -1074,7 +1072,6 @@ func TestSQLiteSessionUsageRowLessEquivalentInstantUsesSessionOrder(t *testing.T
 }
 
 func TestSQLiteActivityReportRowStatusCanonicalizesKimiAliasByTimestamp(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		timestamp    string
@@ -1585,7 +1582,6 @@ func TestGetActivityReport_HourlyRange(t *testing.T) {
 
 // TestGetActivityReport_UsageDedupOrdering checks parsed time and session-ID ties before source UUID deduplication.
 func TestGetActivityReport_UsageDedupOrdering(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, firstID, secondID, secondTimestamp string
 		firstOutput, secondOutput, wantOutput    int
@@ -1721,7 +1717,6 @@ func TestGetActivityReport_OpenSessionWithInRangeMessageIncluded(t *testing.T) {
 // both classes; ExcludeAutomated keeps only interactive sessions;
 // ExcludeInteractive (the mirror predicate) keeps only automated ones.
 func TestGetActivityReport_AutomationFilterAndSessionSplit(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1890,7 +1885,6 @@ func TestActivityReportLauncherFiltersAndLinkChanges(t *testing.T) {
 }
 
 func TestActivityReportFilteredRunsKeepMatchingLauncherActive(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                     string
 		filter                   AnalyticsFilter
@@ -1952,7 +1946,6 @@ func TestActivityReportEvidenceIncludesLaunchedRuns(t *testing.T) {
 }
 
 func TestGetActivityReport_SubagentFallsBackToParentTitle(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	tests := []struct {
 		name      string

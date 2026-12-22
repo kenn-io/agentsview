@@ -294,7 +294,6 @@ func TestPiProviderParsesToolResults(t *testing.T) {
 }
 
 func TestPiProviderParsesStringContent(t *testing.T) {
-	t.Parallel()
 	header := `{"type":"session","id":"str-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
 
 	t.Run("assistant string content", func(t *testing.T) {
@@ -324,7 +323,6 @@ func TestPiProviderParsesStringContent(t *testing.T) {
 // TestPiProviderParsesThinkingBlocks verifies both explicit and redacted
 // thinking blocks (PRSR-06).
 func TestPiProviderParsesThinkingBlocks(t *testing.T) {
-	t.Parallel()
 	fixturePath := createTestFile(
 		t, "pi-session.jsonl",
 		loadFixture(t, "pi/session.jsonl"),
@@ -453,7 +451,6 @@ func TestParsePiSession_V1MessageLineageStaysEmpty(t *testing.T) {
 // TestPiProviderParsesBranchedFrom verifies the exact ParentSessionID value
 // extracted from the branchedFrom field (PRSR-10).
 func TestPiProviderParsesBranchedFrom(t *testing.T) {
-	t.Parallel()
 	fixturePath := createTestFile(
 		t, "pi-session.jsonl",
 		loadFixture(t, "pi/session.jsonl"),
@@ -512,7 +509,6 @@ func parsePiLikeTestSession(
 // parentSession is a fallback, while branchedFrom keeps precedence. Native Pi
 // persisted paths use the same filename identity convention as branchedFrom.
 func TestPiProviderParsesOMPParentSession(t *testing.T) {
-	t.Parallel()
 	const ts = `"timestamp":"2026-07-03T06:30:58.508Z"`
 	tests := []struct {
 		name    string
@@ -763,7 +759,6 @@ func TestPiProviderOMPSubagentFollowsSymlinkedParent(t *testing.T) {
 }
 
 func TestPiProviderOMPPathParentsUseTranscriptIdentity(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name            string
 		parentDir       string
@@ -855,7 +850,6 @@ func TestPiProviderOMPPathParentsUseTranscriptIdentity(t *testing.T) {
 }
 
 func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name            string
 		parentReference string
@@ -976,7 +970,6 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 }
 
 func TestPiProviderOMPInvalidParentTargetsKeepChildAvailable(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		content string
@@ -1020,7 +1013,6 @@ func TestPiProviderOMPInvalidParentTargetsKeepChildAvailable(t *testing.T) {
 }
 
 func TestPiProviderOMPPathParentDoesNotLinkToChild(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		reference string
@@ -1196,7 +1188,6 @@ func TestParsePiSession_UsageEntries(t *testing.T) {
 // TestPiProviderParsesIOError verifies that I/O errors encountered after the
 // session header are surfaced and that the error string contains "reading pi".
 func TestPiProviderParsesIOError(t *testing.T) {
-	t.Parallel()
 	t.Run("error message format contains reading pi", func(t *testing.T) {
 		ioErr := errors.New("disk read failed")
 		err := fmt.Errorf("reading pi %s: %w", "/some/path/session.jsonl", ioErr)
@@ -1253,7 +1244,6 @@ func TestParsePiAssistantMessage_BlockOrder(t *testing.T) {
 }
 
 func TestFormatPiToolUse(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		tool    string
@@ -1348,7 +1338,6 @@ func TestParsePiAssistantMessage_IntentInToolMarker(t *testing.T) {
 // TestPiProviderParsesErrorCases verifies error handling for missing, empty,
 // and invalid session files.
 func TestNormalizePiIntent(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -1408,7 +1397,6 @@ func TestNormalizePiIntent(t *testing.T) {
 }
 
 func TestPiProviderParsesErrorCases(t *testing.T) {
-	t.Parallel()
 	t.Run("missing file", func(t *testing.T) {
 		_, _, err := parsePiTestSession(t, "/nonexistent/path/session.jsonl", "proj", "local")
 		assert.Error(t, err, "missing file must return error")
@@ -1526,7 +1514,6 @@ func TestPiProviderParsesModelFromModelChange(t *testing.T) {
 // so the usage query filter skips the row, rather than
 // fabricating a zero-valued record.
 func TestPiProviderParsesUnknownUsageShape(t *testing.T) {
-	t.Parallel()
 	header := `{"type":"session","id":"uu-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
 
 	cases := []struct {
@@ -1621,7 +1608,6 @@ func TestPiProviderParsesNoUsageNoTokenUsage(t *testing.T) {
 }
 
 func TestPiParserReasoningEffort(t *testing.T) {
-	t.Parallel()
 	header := `{"type":"session","id":"re-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
 	user := func(id string) string {
 		return `{"type":"message","id":"` + id + `","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"hi"}}` + "\n"
@@ -1702,7 +1688,6 @@ type piWantMessage struct {
 }
 
 func TestParsePiSession_SkillExpansion(t *testing.T) {
-	t.Parallel()
 	scoped := map[string]string{
 		"u0":       "u0@2025-01-01T10:00:00Z",
 		"u1":       "u1@2025-01-01T10:00:01Z",

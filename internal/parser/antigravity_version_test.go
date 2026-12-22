@@ -83,7 +83,6 @@ func openSchemaDB(
 const agyBaselineFullFingerprint = "1ca98426f561fe73223c8620a238405030fdb3014444d970e1300a6009f72f43"
 
 func TestAntigravitySchemaLabel(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		fingerprint string
@@ -121,7 +120,6 @@ func TestAntigravitySchemaLabel(t *testing.T) {
 // derived from an agent name and its source_version label. It covers the
 // agent gate against SourceVersion being a generic field set by other parsers.
 func TestDecodeConfidence(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name          string
 		agent         string
@@ -209,7 +207,6 @@ func TestAntigravitySchemaFingerprintBaseline(t *testing.T) {
 }
 
 func TestAntigravitySchemaFingerprintCases(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 
 	tests := []struct {

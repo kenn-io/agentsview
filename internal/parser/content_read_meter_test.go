@@ -13,7 +13,6 @@ import (
 // TestCopilotTranscriptMetersBytesRead checks that the Copilot transcript
 // fingerprint reports the bytes it hashed, not the size from an earlier stat.
 func TestCopilotTranscriptMetersBytesRead(t *testing.T) {
-	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session-state", "a", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	first := `{"type":"session.start","timestamp":"2026-09-04T17:00:00Z","data":{"sessionId":"a"}}` + "\n"

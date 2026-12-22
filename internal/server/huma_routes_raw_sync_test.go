@@ -1280,7 +1280,6 @@ var (
 )
 
 func TestRawSyncRejectsOtherTenantBeforeCustody(t *testing.T) {
-	t.Parallel()
 	other := rawsync.AuthIdentity{TenantID: "other", DeviceID: "device"}
 	for _, path := range []string{"/api/v1/raw-sync/tokens", "/api/v1/raw-sync/objects/missing", "/api/v1/raw-sync/manifests", "/api/v1/raw-sync/uploads"} {
 		t.Run(path, func(t *testing.T) {

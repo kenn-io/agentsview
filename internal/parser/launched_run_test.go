@@ -21,7 +21,6 @@ func codexBannerFor(id string) string {
 }
 
 func TestLaunchedRunID(t *testing.T) {
-	t.Parallel()
 	banner := codexBannerFor(launchedID)
 	thread := `{"type":"thread.started","thread_id":"` + launchedID + `"}`
 	result := `{"type":"result","session_id":"` + launchedID + `"}`

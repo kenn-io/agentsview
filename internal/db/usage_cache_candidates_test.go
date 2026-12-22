@@ -100,7 +100,6 @@ func TestCaptureUsageQueryRelaxedAndAllHistoryCandidates(t *testing.T) {
 }
 
 func TestUsageCandidateDiscoveryQueryPlans(t *testing.T) {
-	t.Parallel()
 	database := usageCandidateFixture(t)
 	bounds := usageBoundsForFilter(UsageFilter{
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
@@ -155,7 +154,6 @@ func TestUsageCandidateDiscoveryQueryPlans(t *testing.T) {
 }
 
 func TestUsageWindowsFollowCalendarIntervals(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		zone, date, start, end string
 	}{

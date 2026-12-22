@@ -26,7 +26,6 @@ func repoDotWorktreesMapping(machine, prefix string) WorktreeProjectMapping {
 }
 
 func TestEvaluateGovernedSessions(t *testing.T) {
-	t.Parallel()
 	t.Run("boundary foo vs foobar", func(t *testing.T) {
 		got := EvaluateGovernedSessions(
 			[]ArchiveMappings{{Mappings: []WorktreeProjectMapping{

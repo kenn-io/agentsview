@@ -9,7 +9,6 @@ import (
 )
 
 func TestFrictionPublicURLIncludesBasePath(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name, publicURL, basePath, want string
 	}{

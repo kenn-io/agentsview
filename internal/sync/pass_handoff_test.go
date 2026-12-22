@@ -175,7 +175,6 @@ func TestHandoffRefreshesUnparsedWindsurfMember(t *testing.T) {
 }
 
 func TestLiveSyncYieldsToLiveRequests(t *testing.T) {
-	t.Parallel()
 	t.Run("sync-all", liveSyncDuringSyncAll)
 }
 
@@ -352,7 +351,6 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 }
 
 func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
-	t.Parallel()
 	t.Run("all", func(t *testing.T) {
 		base := t.TempDir()
 		blockRoot, blockRoot2 := filepath.Join(base, "a"), filepath.Join(base, "b")
@@ -709,7 +707,6 @@ func TestPassHandsOffWhenItsTurnEnds(t *testing.T) {
 }
 
 func TestPassGateAdmitsReadsDuringTurn(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		turn  time.Duration

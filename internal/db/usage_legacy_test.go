@@ -10,7 +10,6 @@ import (
 )
 
 func TestDailyUsageFactsMatchesLegacy(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		filter UsageFilter

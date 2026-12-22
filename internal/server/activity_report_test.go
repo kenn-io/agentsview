@@ -49,7 +49,6 @@ func TestActivityReportEndpointAllSessions(t *testing.T) {
 }
 
 func TestActivityReportValidatesSizeBeforeResolvingMachine(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	for _, tt := range []struct {
 		name, message string
@@ -70,7 +69,6 @@ func TestActivityReportValidatesSizeBeforeResolvingMachine(t *testing.T) {
 }
 
 func TestActivityReportRejectsFilterWhoseSignedIDExceedsLimit(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	values := url.Values{
 		"preset":     {"day"},
@@ -217,7 +215,6 @@ func TestActivityReportEndpoint_ModelAliases(t *testing.T) {
 }
 
 func TestActivityReportEndpoint_Presets(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	seedActivityReportFixture(t, te)
 
@@ -458,7 +455,6 @@ func TestActivityReportEndpoint_IncludesOneShotAndAutomated(t *testing.T) {
 }
 
 func TestActivityReportEndpoint_Validation(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	ts := activityDate + "T00:00:00Z"
@@ -538,7 +534,6 @@ func TestActivityReportEndpoint_Validation(t *testing.T) {
 // "automated" drops interactive ones. It also confirms the response Totals
 // carry the automated/interactive session-count split.
 func TestActivityReportEndpoint_AutomationFilter(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	// Automated: a single-turn session whose first message matches a known
@@ -664,7 +659,6 @@ func TestActivityReportEndpoint_GitBranchFilter(t *testing.T) {
 }
 
 func TestActivityReportEndpointNegotiatesProgressAndPagesSessions(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	seedActivityReportFixture(t, te)
 	path := "/api/v1/activity/report?preset=day&date=" + activityDate + "&timezone=UTC"

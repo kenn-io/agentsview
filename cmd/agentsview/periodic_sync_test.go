@@ -47,7 +47,6 @@ func TestScheduledReconcileTargetsSelectsOnlyOptedInProviders(t *testing.T) {
 }
 
 func TestScheduledReconcileDefersUnavailableOptedInRoots(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		agent      parser.AgentType

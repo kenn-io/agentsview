@@ -69,7 +69,6 @@ func claudeAIRelayBody(t *testing.T, status int, body, retryAfter string) io.Rea
 }
 
 func TestClaudeAISyncRelay(t *testing.T) {
-	t.Parallel()
 	t.Run("Retry-After in JSON", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second)
@@ -420,7 +419,6 @@ func TestImportStopsIndexingOnDaemonShutdown(t *testing.T) {
 // the stream body opens with the transient 503 + Retry-After instead of a
 // misleading 500 or an HTTP-200 SSE error event.
 func TestHandleImportRejectsWriterClosedBeforeStream(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		path     string
@@ -633,7 +631,6 @@ func postChatGPTExport(t *testing.T, srv *Server, conversations string) map[stri
 }
 
 func TestHandleImportChatGPTReportsRefusalReasons(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		data   string
@@ -755,7 +752,6 @@ func postImport(t *testing.T, srv *Server, path, filename string, data []byte, s
 }
 
 func TestHandleImportReplaceQuery(t *testing.T) {
-	t.Parallel()
 	const claudeAIMessage = `{"uuid":"m%d","text":"turn %d","sender":"human","content":[{"type":"text","text":"turn %d"}],"created_at":"2026-03-01T10:0%d:00.000000Z"}`
 	claudeAIExport := func(n int) []byte {
 		msgs := make([]string, n)
@@ -796,7 +792,6 @@ func TestHandleImportReplaceQuery(t *testing.T) {
 }
 
 func TestClaudeAISyncMutationNotifications(t *testing.T) {
-	t.Parallel()
 	const detail = `{"uuid":"22222222-2222-4222-8222-222222222222","name":"Current title","created_at":"2026-03-01T10:00:00Z","updated_at":"2026-03-01T10:05:00Z","current_leaf_message_uuid":"m","chat_messages":[{"uuid":"m","parent_message_uuid":"00000000-0000-4000-8000-000000000000","sender":"human","text":"Committed chat"}]}`
 	for _, ending := range []string{"done", "title only", "cancel"} {
 		t.Run(ending, func(t *testing.T) {
@@ -906,7 +901,6 @@ func TestClaudeAISyncMutationNotifications(t *testing.T) {
 // import can still commit title-only changes. Uploads rejected before the
 // importer runs leave open lists alone.
 func TestHandleImportBroadcastsAfterImportAttempts(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name, path, file string
 		data             []byte

@@ -382,7 +382,6 @@ func TestAiderRawIDAtDetectsShiftedIndex(t *testing.T) {
 }
 
 func TestParseAiderTimestamp(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name string
 		in   string
@@ -486,7 +485,6 @@ func TestParseAiderTurnsBlankLinesDoNotSplit(t *testing.T) {
 }
 
 func TestParseAiderRunsEmptyAndGarbage(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 
 	cases := []struct {

@@ -121,7 +121,6 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 }
 
 func TestRecentFileActivitySearchFilter(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 

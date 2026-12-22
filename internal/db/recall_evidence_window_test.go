@@ -91,7 +91,6 @@ func TestRecallEvidenceWindowBindsContainedSelection(t *testing.T) {
 }
 
 func TestRecallEvidenceWindowRejectsSelectionOutsideAuthorization(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "window-session", 10, "source-a", "")
 	window, err := d.BuildRecallEvidenceWindow(
@@ -197,7 +196,6 @@ func TestRecallEvidenceWindowContentDigestIgnoresCoordinatesAndStorageMetadata(
 }
 
 func TestRecallEvidenceReplaceRemapsStableEndpoints(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		replace func(*DB, string, []Message) error
@@ -743,7 +741,6 @@ func TestRecallEvidenceReconciliationLogsOnlyFirstRevocation(t *testing.T) {
 }
 
 func TestRecallEvidenceReplaceRevokesMissingOrAmbiguousEndpoints(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func([]Message) []Message

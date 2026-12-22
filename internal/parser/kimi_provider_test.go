@@ -257,7 +257,6 @@ func TestKimiProviderFingerprintIncludesContentHash(t *testing.T) {
 }
 
 func TestKimiProviderSessionTitle(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		state    string

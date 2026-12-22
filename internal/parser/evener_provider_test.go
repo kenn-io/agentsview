@@ -361,7 +361,6 @@ func TestEvenerProviderMetadataRemovalClearsSourceTitle(t *testing.T) {
 }
 
 func TestEvenerProviderUnavailableParentRetainsChild(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"symlink", "directory", "unreadable"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
@@ -458,7 +457,6 @@ func TestEvenerProviderTruncatedTranscriptDefersReplacement(t *testing.T) {
 }
 
 func TestEvenerProviderRemoteChangesRequestReconciliation(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "session.transcript.jsonl")
 	writeSourceFile(t, path, "{}\n")
@@ -491,7 +489,6 @@ func TestEvenerProviderRemoteChangesRequestReconciliation(t *testing.T) {
 }
 
 func TestEvenerProviderParentMetadataFingerprint(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -549,7 +546,6 @@ func TestEvenerProviderParentMetadataFingerprint(t *testing.T) {
 }
 
 func TestEvenerRawDiscoveryStreamsWithProgress(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{1, 200} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			root := t.TempDir()

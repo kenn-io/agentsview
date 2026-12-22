@@ -59,7 +59,6 @@ func TestSessionPushRejectsArchiveAwaitingRebuild(t *testing.T) {
 }
 
 func TestSessionPushTranscriptsArchiveInvalidatesDiscardedToolSignals(t *testing.T) {
-	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
 		t.Run(string(policy), func(t *testing.T) {
 			d := testDB(t)
@@ -171,7 +170,6 @@ func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
 }
 
 func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"hash", "origin", "unowned", "trash", "excluded", "inherited-trash", "machine-adopted"} {
 		t.Run(kind, func(t *testing.T) {
 			d := testDB(t)
@@ -242,7 +240,6 @@ func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
 }
 
 func TestSessionPushWriteFailuresRollBack(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, table, message string
 	}{
@@ -277,7 +274,6 @@ func TestSessionPushWriteFailuresRollBack(t *testing.T) {
 }
 
 func TestSessionPushParentWithExistingLinks(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"sender", "receiver", "receiver wins"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -431,7 +427,6 @@ func TestLoadSessionPushDataExactLiveSession(t *testing.T) {
 }
 
 func TestSessionPushQueuedCleanupPreservesSnapshot(t *testing.T) {
-	t.Parallel()
 	for _, rebuild := range []bool{false, true} {
 		name := "immediate"
 		if rebuild {
@@ -477,7 +472,6 @@ func TestSessionPushQueuedCleanupPreservesSnapshot(t *testing.T) {
 }
 
 func TestSessionPushRejectsDirectTranscriptMutation(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"batch", "append", "replace", "replace content", "incremental", "usage", "plan", "total", "staged"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -538,7 +532,6 @@ func TestSessionPushRejectsDirectTranscriptMutation(t *testing.T) {
 }
 
 func TestSessionPushLauncherParentEditableAfterNativeSpawnReference(t *testing.T) {
-	t.Parallel()
 	for _, action := range []string{"clear", "move"} {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)
@@ -595,7 +588,6 @@ func TestLoadSessionPushDataCarriesStructuredPRLinks(t *testing.T) {
 }
 
 func TestSessionPushKeepsAcceptedPlanVisible(t *testing.T) {
-	t.Parallel()
 	const prompt = "Implement the following plan:\n\n# Plan\n- step"
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		for _, tc := range []struct {

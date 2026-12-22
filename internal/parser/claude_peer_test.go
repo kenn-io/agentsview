@@ -12,7 +12,6 @@ import (
 )
 
 func TestClaudeProviderPeerUserMessages(t *testing.T) {
-	t.Parallel()
 	// Synthetic records based on the Claude Code 2.1.310 artifact in #2718.
 	const peerText = "Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/peer.sock\" from-name=\"peer-a\" from-mode=\"prompting\">\nPING\n</cross-session-message>\n\nThis came from another Claude session."
 	const humanText = "Explain <cross-session-message> in the documentation."

@@ -108,7 +108,6 @@ func TestGptmeProviderFindsFixtureSource(t *testing.T) {
 }
 
 func TestGptmeProjectFromSessionName(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name string
 		want string
@@ -128,7 +127,6 @@ func TestGptmeProjectFromSessionName(t *testing.T) {
 }
 
 func TestGptmeModelID(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		model string
 		want  string

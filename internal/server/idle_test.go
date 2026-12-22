@@ -225,7 +225,6 @@ func TestIdleTrackerNilReceiverIsNoop(t *testing.T) {
 }
 
 func TestIdleTrackerSyncSuspensionTracksExternalRequestsAndOutsideWork(t *testing.T) {
-	t.Parallel()
 	for _, name := range []string{"external request", "outside work", "base-path ping"} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

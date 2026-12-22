@@ -62,7 +62,6 @@ func TestMachineLabelsAndAliasesAcrossHTTP(t *testing.T) {
 }
 
 func TestMachinesResolveWholeSelectors(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	for _, machine := range []string{"id-a", "id-b"} {
 		te.seedSession(t, machine, "project", 5, func(s *db.Session) {
@@ -92,7 +91,6 @@ func TestMachinesResolveWholeSelectors(t *testing.T) {
 }
 
 func TestMachineFilterErrorsBeforeHTTPResponse(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	for _, path := range []string{
 		"/api/v1/machines",

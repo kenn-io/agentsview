@@ -246,7 +246,6 @@ func TestDevinProviderMissingTranscriptUsesMessageNodeFallback(t *testing.T) {
 }
 
 func TestDevinProviderSkipsEmptyMessageNodeFallback(t *testing.T) {
-	t.Parallel()
 	const sessionID = "session-db-only-empty"
 	tests := []struct {
 		name        string
@@ -281,7 +280,6 @@ func TestDevinProviderSkipsEmptyMessageNodeFallback(t *testing.T) {
 }
 
 func TestDevinProviderMessageNodeScanErrors(t *testing.T) {
-	t.Parallel()
 	const sessionID = "private-session-id"
 	const sentinel = "/private/SYNTHETIC-SECRET-SENTINEL"
 	fixture := newDevinTestFixture(t, devinSessionRow{ID: sessionID})

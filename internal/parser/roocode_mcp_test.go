@@ -218,7 +218,6 @@ func TestRooCodeIsMetadataSayIncludesMCP(t *testing.T) {
 }
 
 func TestParseRooCodeSessionCanonicalMCPPayloads(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		payload      string

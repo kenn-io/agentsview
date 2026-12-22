@@ -203,7 +203,6 @@ func TestChatGPTProjectRoutesRefuseInvalidTable(t *testing.T) {
 }
 
 func TestSavedChatGPTProjectRoutesArchiveChecks(t *testing.T) {
-	t.Parallel()
 	const id = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	for _, tc := range []struct {
 		name     string

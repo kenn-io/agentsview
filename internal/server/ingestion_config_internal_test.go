@@ -118,7 +118,6 @@ func TestScanFolderValidationDoesNotBlockSettingsRead(t *testing.T) {
 }
 
 func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
-	t.Parallel()
 	t.Run("overlapping saves apply latest folders", func(t *testing.T) {
 		first, latest := t.TempDir(), t.TempDir()
 		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})

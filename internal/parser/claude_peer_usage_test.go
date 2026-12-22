@@ -10,7 +10,6 @@ import (
 )
 
 func TestClaudeUsagePeerConversationIsNotExcluded(t *testing.T) {
-	t.Parallel()
 	fixture := loadFixture(t, "claude/usage_peer_conversation.jsonl")
 	lines := strings.Split(strings.TrimSpace(fixture), "\n")
 	const peerText = "Another Claude session sent a message: Please review the retry logic."

@@ -291,7 +291,6 @@ func TestTrendsKeptTracksContentAndSelection(t *testing.T) {
 }
 
 func TestAnalyticsKeptSourceEvents(t *testing.T) {
-	t.Parallel()
 	scope := &AnalyticsFilter{Timezone: "UTC", From: "2026-06-14", To: "2026-06-14", Model: "model-a", Project: "project", Hour: new(10), DayOfWeek: new(6)}
 	for _, tc := range []struct {
 		name, query string
@@ -559,7 +558,6 @@ func openedDB(t *testing.T) *DB {
 }
 
 func TestAnalyticsKeptHeldLoad(t *testing.T) {
-	t.Parallel()
 	t.Run("closing connections cancels it", func(t *testing.T) {
 		d := openedDB(t)
 		fill := timeOutAnalyticsLoad(t, d, "velocity", AnalyticsFilter{}, nil)

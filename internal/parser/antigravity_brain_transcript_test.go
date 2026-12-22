@@ -181,7 +181,6 @@ func mustDiscoverAntigravity(t *testing.T, provider Provider) []SourceRef {
 }
 
 func TestAntigravityBrainTranscriptDiscoveryStreams(t *testing.T) {
-	t.Parallel()
 	for _, sessions := range []int{8, 130} {
 		t.Run(fmt.Sprintf("%d sessions", sessions), func(t *testing.T) {
 			root := t.TempDir()
@@ -215,7 +214,6 @@ func TestAntigravityBrainTranscriptDiscoveryStreams(t *testing.T) {
 // session exactly as before; a transcript routes to the database session when
 // one exists and to itself when none does.
 func TestAntigravityBrainChangedPathRouting(t *testing.T) {
-	t.Parallel()
 	t.Run("artifact and transcript route to the database session", func(t *testing.T) {
 		root := t.TempDir()
 		id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -394,7 +392,6 @@ func TestAntigravityEncryptedStreamsStayUnstored(t *testing.T) {
 // logs as MODEL steps, pair with their calls: in call order, with IDs derived
 // from the step. An output with no pending call keeps its text.
 func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
-	t.Parallel()
 	planner := antigravityBrainTranscriptEntry{
 		stepIndex: 3, source: "MODEL", stepType: "PLANNER_RESPONSE",
 		toolCalls: []ParsedToolCall{

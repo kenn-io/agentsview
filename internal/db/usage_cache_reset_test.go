@@ -30,7 +30,6 @@ func (s *pausedResetAccounts) StreamUsageAccounts(ctx context.Context, emit func
 }
 
 func TestUsageResetRejectsOldPublications(t *testing.T) {
-	t.Parallel()
 	t.Run("session spool", func(t *testing.T) {
 		_, cache := usageSpoolExtractionFixture(t, 2)
 		_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_cached_sessions`)

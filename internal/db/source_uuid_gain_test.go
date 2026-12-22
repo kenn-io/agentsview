@@ -11,7 +11,6 @@ import (
 // that only gain source IDs must stay in place there too, so pins and notes
 // survive, including on system rows that the legacy pin match skips.
 func TestWriteSessionBatchKeepsRowsThatGainSourceUUIDs(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		refresh func(*Message)
@@ -126,7 +125,6 @@ func liveConversationMessageID(t *testing.T, d *DB, sessionID string, ordinal in
 }
 
 func TestTranscriptMessagesGainSourceIDs(t *testing.T) {
-	t.Parallel()
 	withID := func(id string) func(*Message) {
 		return func(m *Message) { m.SourceUUID = id }
 	}

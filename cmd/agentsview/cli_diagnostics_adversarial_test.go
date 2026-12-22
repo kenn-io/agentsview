@@ -114,7 +114,6 @@ func TestCLIRecoverySelectorsIgnoreStringFlagValues(t *testing.T) {
 }
 
 func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
-	t.Parallel()
 	root := newRootCommand()
 	sessionSearch, _, err := root.Find([]string{"session", "search"})
 	require.NoError(t, err)
@@ -259,7 +258,6 @@ func TestCLIRecoveryHiddenLineagesKeepProtocol(t *testing.T) {
 }
 
 func TestCLIRecoveryWALCheckpointBusyNamesTheReader(t *testing.T) {
-	t.Parallel()
 	cmd, _, err := newRootCommand().Find([]string{"source", "sync"})
 	require.NoError(t, err)
 	_, daemonErr := consumeDaemonSyncEvents(daemonEventStream(strings.NewReader(

@@ -445,7 +445,6 @@ func TestParseKimiSession_MessageTimestamps(t *testing.T) {
 }
 
 func TestParseKimiSession_EmptyFragmentTimestamp(t *testing.T) {
-	t.Parallel()
 	t.Run("cross-turn", func(t *testing.T) {
 		// Empty ContentPart followed by TurnEnd, then a real
 		// turn. The second turn must use its own timestamp.
@@ -769,7 +768,6 @@ func TestParseKimiSession_NativeKimiCodeEvents(t *testing.T) {
 }
 
 func TestParseKimiSession_ConfigUpdateCwd(t *testing.T) {
-	t.Parallel()
 	cwdLine := kimiConfigUpdateCwdLine(t)
 	tests := []struct {
 		name  string
@@ -995,7 +993,6 @@ func TestDiscoverKimiSessions_MixedLayouts(t *testing.T) {
 }
 
 func TestKimiSessionIDFromPath(t *testing.T) {
-	t.Parallel()
 	t.Run("legacy", func(t *testing.T) {
 		path := filepath.Join("/home", "user", ".kimi", "sessions", "abc123", "uuid-1", "wire.jsonl")
 		assert.Equal(t, "abc123:uuid-1", kimiSessionIDFromPath(path))
@@ -1013,7 +1010,6 @@ func TestKimiSessionIDFromPath(t *testing.T) {
 }
 
 func TestDecodeKimiProjectDir(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		input string
 		want  string

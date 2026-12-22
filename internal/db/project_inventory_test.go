@@ -320,7 +320,6 @@ func TestGetProjectInventoryManyDistinctProjects(t *testing.T) {
 }
 
 func TestProjectInventorySingleAggregationPass(t *testing.T) {
-	t.Parallel()
 	t.Run("aggregation query is a single sessions scan", func(t *testing.T) {
 		d := testDB(t)
 		rows, err := d.getReader().Query(t.Context(),

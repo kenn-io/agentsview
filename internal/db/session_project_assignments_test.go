@@ -189,7 +189,6 @@ func TestCopySessionMetadataFromPreservesSessionProjectAssignment(t *testing.T) 
 }
 
 func TestCodexPageUpgradePreservesProjectAssignment(t *testing.T) {
-	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	for _, tc := range []struct {

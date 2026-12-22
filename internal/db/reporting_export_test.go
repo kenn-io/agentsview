@@ -784,7 +784,6 @@ func TestReportingExportUsesAttributedSessionMetadataForCompleteSnapshot(
 }
 
 func TestReportingExportDeduplicatesMergedUsageInputs(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, sessionTimestamp, cursorTimestamp string }{
 		{"equal precision", "2026-07-28T09:05:00Z", "2026-07-28T09:05:00Z"},
 		{"mixed precision", "2026-07-28T09:00:00Z", "2026-07-28T09:00:00.123Z"},
@@ -909,7 +908,6 @@ func TestReportingExportPreservesMessageOrdinalForDedup(t *testing.T) {
 }
 
 func TestFinalizeReportingUsageOrdering(t *testing.T) {
-	t.Parallel()
 	query := activity.Query{
 		RangeStart: time.Date(2026, 7, 28, 9, 0, 0, 0, time.UTC),
 		RangeEnd:   time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC),
@@ -1238,7 +1236,6 @@ func TestReportingHourDerivesAgentMinutes(t *testing.T) {
 }
 
 func TestReportingHourRejectsInvalidAgentMinutes(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		original    float64
@@ -1376,7 +1373,6 @@ func TestReportingFirstSeenUsesEffectiveIntervals(t *testing.T) {
 }
 
 func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
-	t.Parallel()
 	for _, days := range []int{2, 15, 40} {
 		t.Run(strconv.Itoa(days), func(t *testing.T) {
 			d := testDB(t)

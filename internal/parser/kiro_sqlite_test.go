@@ -126,7 +126,6 @@ func TestKiroSQLiteSourceMtime(t *testing.T) {
 }
 
 func TestKiroSQLiteVirtualPathParts(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		dbPath    string

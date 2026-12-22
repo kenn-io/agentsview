@@ -388,7 +388,6 @@ func TestTraeMissingContainerReturnsCompleteNoSessionOutcome(t *testing.T) {
 }
 
 func TestTraeUnknownStoragePreservesArchiveUntilExplicitList(t *testing.T) {
-	t.Parallel()
 	for _, value := range []string{`{}`, `{"list":null}`} {
 		t.Run(value, func(t *testing.T) {
 			root := t.TempDir()
@@ -514,7 +513,6 @@ func TestTraeMalformedSessionEntryKeepsContainerIncomplete(t *testing.T) {
 }
 
 func TestTraeEncryptedLayoutOutcomeUnsupported(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, path string)
@@ -599,7 +597,6 @@ func TestTraeMixedLegacyAndEmptyStubPreservesInlineSession(t *testing.T) {
 // real sessions. A draft holds no transcript, so it does not make the
 // container incomplete.
 func TestTraeLegacyDraftsKeepContainerComplete(t *testing.T) {
-	t.Parallel()
 	draft := func(id string) map[string]any {
 		return map[string]any{
 			"sessionId": id,
@@ -671,7 +668,6 @@ func TestTraeLegacyDraftsKeepContainerComplete(t *testing.T) {
 // sync mark that chat missing, alone or beside a readable chat, under the
 // default profile root or a custom one.
 func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
-	t.Parallel()
 	stub := map[string]any{"isCurrent": true, "sessionId": "archived", "messages": []any{}}
 	readable := map[string]any{
 		"sessionId": "readable",
@@ -756,7 +752,6 @@ func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
 }
 
 func TestTraeUnparseableSessionStatesKeepContainerIncomplete(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name    string
 		session map[string]any
@@ -836,7 +831,6 @@ func TestTraeUnparseableSessionStatesKeepContainerIncomplete(t *testing.T) {
 }
 
 func TestTraeUnparseableEncryptedSessionsStayIncomplete(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name    string
 		session map[string]any

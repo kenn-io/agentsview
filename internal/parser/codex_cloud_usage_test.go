@@ -70,7 +70,6 @@ func TestUsageIncrementsAndBaselines(t *testing.T) {
 }
 
 func TestRequestScopedWhenIncreaseEqualsLast(t *testing.T) {
-	t.Parallel()
 	const request = usagefacts.CodexCloudRequestSource
 	tests := []struct {
 		name string
@@ -123,7 +122,6 @@ func TestRequestScopedWhenIncreaseEqualsLast(t *testing.T) {
 }
 
 func TestUsageEventFieldsAndModel(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		total    mirror.TokenCounts
@@ -261,7 +259,6 @@ func ccCompleted(join, turn string, minute int) mirror.TurnCompletedData {
 }
 
 func TestCoverageRules(t *testing.T) {
-	t.Parallel()
 	small, big := ccCounts(1000, 0, 100), ccCounts(2000, 0, 200)
 	tests := []struct {
 		name        string

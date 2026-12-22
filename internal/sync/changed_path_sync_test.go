@@ -455,7 +455,6 @@ func (p *claudeIndexObservingProvider) Parse(
 }
 
 func TestClaudeSubagentIndexAttachedInChangedPathAndParseDiffPasses(t *testing.T) {
-	t.Parallel()
 	var baseClaudeFactory parser.ProviderFactory
 	for _, factory := range parser.ProviderFactories() {
 		if factory.Definition().Type == parser.AgentClaude {

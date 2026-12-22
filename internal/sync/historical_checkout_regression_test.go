@@ -16,7 +16,6 @@ import (
 )
 
 func TestFullParseKeepsFoundCheckout(t *testing.T) {
-	t.Parallel()
 	git := func(args ...string) {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()

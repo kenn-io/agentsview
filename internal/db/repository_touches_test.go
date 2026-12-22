@@ -84,7 +84,6 @@ func savedTouchLabels(t *testing.T, d *DB, sessionID string) map[int]string {
 }
 
 func TestRepositoryTouchesFollowUniqueCalls(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "session", Agent: "codex", Machine: "local"}))
@@ -273,7 +272,6 @@ func TestCopyRepositoryTouchesMatchesRepeatedAndMissingIDs(t *testing.T) {
 }
 
 func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
-	t.Parallel()
 	for _, fresh := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fresh=%t", fresh), func(t *testing.T) {
 			ctx := t.Context()
@@ -304,7 +302,6 @@ func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
 }
 
 func TestSavedTouchSurvivesLooseningUsagePolicy(t *testing.T) {
-	t.Parallel()
 	for _, fresh := range []bool{false, true} {
 		for _, rebuild := range []bool{false, true} {
 			t.Run(fmt.Sprintf("fresh=%t/rebuild=%t", fresh, rebuild), func(t *testing.T) {
@@ -391,7 +388,6 @@ func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
 }
 
 func TestReplacementCheckoutTouchRemainsUnknown(t *testing.T) {
-	t.Parallel()
 	old, replacement := testTouch("original")[0], testTouch("replacement")[0]
 	old.Identity.RootKey, replacement.Identity.RootKey = "same-checkout-path", "same-checkout-path"
 	merged := MergeRepositoryTouchEvidence([]export.ProjectReference{old}, []export.ProjectReference{replacement})

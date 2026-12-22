@@ -15,7 +15,6 @@ import (
 )
 
 func TestWorktreeMappingSessionScopeQueryIgnoresStats(t *testing.T) {
-	t.Parallel()
 	for _, stats := range []string{"missing", "stale"} {
 		t.Run(stats, func(t *testing.T) {
 			d := testDB(t)
@@ -530,7 +529,6 @@ func TestResolveWorktreeProjectMappingMatchesRootPrefix(t *testing.T) {
 }
 
 func TestResolveWorktreeProjectMappingPreservesPortableRootIdentity(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		prefix      string

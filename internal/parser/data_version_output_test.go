@@ -192,7 +192,6 @@ func outputDigest(providers map[string]map[string]string) (string, string, error
 }
 
 func TestParsedOutputMatchesDataVersion(t *testing.T) {
-	t.Parallel()
 	// Stored-output digests depend on the zone of local wall-clock timestamps.
 	if !parser.InPinnedZone(t, 0) {
 		return

@@ -854,7 +854,6 @@ func TestRunWorkerSyncPassWorkerFailureStillRecords(t *testing.T) {
 // handoff — may trigger the in-process fallback; a worker that ran and failed
 // must be surfaced without re-running.
 func TestWorkerNeverRanClassifiesFallbackErrors(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		err  error

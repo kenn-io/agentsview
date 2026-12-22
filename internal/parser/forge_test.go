@@ -303,7 +303,6 @@ func TestForgeDBPath(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestForgeTokenFallbacks(t *testing.T) {
-	t.Parallel()
 	// Case 1: no metrics column but per-message usage populated.
 	// accumulateMessageTokenUsage should aggregate from messages.
 	t.Run("no_metrics_per_message_usage", func(t *testing.T) {
@@ -488,7 +487,6 @@ func TestForgeTokenFallbacks(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestForgeDegenerate(t *testing.T) {
-	t.Parallel()
 	// Sub-case 1: assistant message with empty content, no reasoning, no tool_calls → skipped.
 	t.Run("empty_assistant_no_tools", func(t *testing.T) {
 		dbPath, seeder, db := newForgeTestDB(t)
@@ -612,7 +610,6 @@ func TestForgeDegenerate(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestForgeCwdEdgeCases(t *testing.T) {
-	t.Parallel()
 	// Case 1: no system message at all → Cwd and Project empty.
 	t.Run("no_system_message", func(t *testing.T) {
 		dbPath, seeder, db := newForgeTestDB(t)
@@ -765,7 +762,6 @@ func TestForgeCwdEdgeCases(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestParseForgeTimestamp(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		input string
 		empty bool
@@ -840,7 +836,6 @@ func TestForgeEndedAtFallback(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestForgeToolOutputText(t *testing.T) {
-	t.Parallel()
 	// values[].text covered in standard test; test top-level text fallback.
 	t.Run("top_level_text", func(t *testing.T) {
 		dbPath, seeder, db := newForgeTestDB(t)
@@ -892,7 +887,6 @@ func TestForgeToolOutputText(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestForgeSkillToolName(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name      string
 		args      string
@@ -1020,7 +1014,6 @@ func TestForgeReasoningNoText(t *testing.T) {
 }
 
 func TestForgeCountsDamagedContext(t *testing.T) {
-	t.Parallel()
 	complete := `{"messages":[` +
 		`{"message":{"text":{"role":"User","content":"First question","timestamp":"2026-05-02T10:00:00Z"}}},` +
 		`{"message":{"text":{"role":"Assistant","content":"First answer","timestamp":"2026-05-02T10:00:01Z"}}},` +

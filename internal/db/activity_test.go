@@ -172,7 +172,6 @@ func TestGetSessionActivity_FractionalTimestamps(t *testing.T) {
 }
 
 func TestSnapInterval(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		duration int64 // seconds

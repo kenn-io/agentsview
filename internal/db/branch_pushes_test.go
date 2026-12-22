@@ -90,7 +90,6 @@ func TestBranchPushLateResultAndReplacement(t *testing.T) {
 }
 
 func TestBranchPushRebuildKeepsOnlyMatchingEvidence(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, repo, branch, timestamp string
 		wantLink                      bool
@@ -207,7 +206,6 @@ func TestBranchPushUpgrade(t *testing.T) {
 }
 
 func TestBranchPushResolvePending(t *testing.T) {
-	t.Parallel()
 	t.Run("older groups are not starved", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "push-session", "project-a")
@@ -280,7 +278,6 @@ func TestBranchPushOrphanPreservesResolvedLinks(t *testing.T) {
 }
 
 func TestBranchPushCopyFromArchiveWithoutEvidence(t *testing.T) {
-	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		for _, trash := range []bool{false, true} {
 			for _, reset := range []string{`DROP TABLE branch_pushes`, `DELETE FROM branch_pushes`} {
@@ -376,7 +373,6 @@ func seedPendingBranchPush(t *testing.T, d *DB, session, branch, callAt, attempt
 }
 
 func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "push", "project-a")
 	insertSession(t, d, "other", "project-a")

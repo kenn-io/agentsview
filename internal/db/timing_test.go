@@ -39,7 +39,6 @@ func TestAssembleTiming_HermesBackfilledEndedAtStopsReportingRunning(t *testing.
 }
 
 func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -302,7 +301,6 @@ func TestActiveGapCapConstantsAgree(t *testing.T) {
 }
 
 func TestMakeInputPreview(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name      string
 		category  string

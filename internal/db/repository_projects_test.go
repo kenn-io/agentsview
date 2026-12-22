@@ -15,7 +15,6 @@ import (
 )
 
 func TestRepositoryProjectUpgradeOnOpen(t *testing.T) {
-	t.Parallel()
 	for _, archiveOnly := range []bool{false, true} {
 		name := "local"
 		if archiveOnly {
@@ -196,7 +195,6 @@ func TestRepositoryProjectAttribution(t *testing.T) {
 }
 
 func TestRepositoryProjectAttributionPreservesFolderRules(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		enabled    bool
@@ -244,7 +242,6 @@ func TestRepositoryProjectAttributionPreservesFolderRules(t *testing.T) {
 }
 
 func TestRepositoryProjectAttributionPreservesKnownCheckoutOnReparse(t *testing.T) {
-	t.Parallel()
 	for _, relationship := range []export.WorktreeRelationship{export.WorktreeMain, export.WorktreeLinked} {
 		for _, mode := range []string{"ordinary", "batch"} {
 			t.Run(string(relationship)+"/"+mode, func(t *testing.T) {

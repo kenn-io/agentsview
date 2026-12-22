@@ -116,7 +116,6 @@ func currentStateBlob(t *testing.T) []byte {
 // the stored state and session versions agree with each other but are both
 // stale.
 func TestIncrementalMaintainerDeclinesStaleVersions(t *testing.T) {
-	t.Parallel()
 	blob := currentStateBlob(t)
 	cases := []struct {
 		name            string
@@ -358,7 +357,6 @@ func TestIncrementalMaintainerTargetsDuplicateCallIDOccurrence(t *testing.T) {
 // an explicit compact boundary suppresses token-drop compactions, so a
 // session with both must count only the boundary.
 func TestIncrementalMaintainerCompactionExplicitBoundaryParity(t *testing.T) {
-	t.Parallel()
 	boundary := db.Message{
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
 		IsCompactBoundary: true,

@@ -15,7 +15,6 @@ import (
 )
 
 func TestGradeCell(t *testing.T) {
-	t.Parallel()
 	a := "A"
 	tests := []struct {
 		name string
@@ -34,7 +33,6 @@ func TestGradeCell(t *testing.T) {
 }
 
 func TestFormatPressure(t *testing.T) {
-	t.Parallel()
 	half := 0.5
 	tests := []struct {
 		name string
@@ -59,7 +57,6 @@ func TestFormatScore(t *testing.T) {
 }
 
 func TestFormatConfidence(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		conf      string
@@ -92,7 +89,6 @@ func TestFormatConfidence(t *testing.T) {
 }
 
 func TestShortDate(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -114,7 +110,6 @@ func TestShortDate(t *testing.T) {
 }
 
 func TestTruncate(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -137,7 +132,6 @@ func TestTruncate(t *testing.T) {
 }
 
 func TestShortID(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -274,7 +268,6 @@ func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
 }
 
 func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
-	t.Parallel()
 	t.Run("strips control bytes from displayed fields", func(t *testing.T) {
 		sess := db.Session{
 			ID:        "sess\x1b-1234\x00",

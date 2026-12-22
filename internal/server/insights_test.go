@@ -102,7 +102,6 @@ func (f *failFirstWriteRecorder) Flush() {
 }
 
 func TestListInsights(t *testing.T) {
-	t.Parallel()
 	assertList := func(
 		t *testing.T,
 		te *testEnv,
@@ -334,7 +333,6 @@ func TestInsightPublish(t *testing.T) {
 }
 
 func TestGenerateInsight_Validation(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -422,7 +420,6 @@ func TestGenerateCannedInsight_ConfiguredDefaultAgent(t *testing.T) {
 }
 
 func TestGenerateInsight_InvalidConfiguredDefaultAgent(t *testing.T) {
-	t.Parallel()
 	for _, body := range []string{
 		`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`,
 		`{"type":"llm_canned","kind":"prompt_maturity_review","date_from":"2025-01-15","date_to":"2025-01-15","llm_opt_in":true}`,
@@ -657,7 +654,6 @@ func TestGenerateCannedInsight_RejectsInvalidFilterTimezone(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_RejectsInvalidPartialSessionFilterValues(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -1176,7 +1172,6 @@ func TestGenerateCannedInsight_UsesSessionFilterPayload(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_CoachSummaryUsesTimezone(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		payload string
@@ -2030,7 +2025,6 @@ func TestDeleteInsight_Found(t *testing.T) {
 }
 
 func TestInsight_ResourceErrors(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		method string
@@ -2083,7 +2077,6 @@ func (te *testEnv) seedInsight(
 }
 
 func TestGenerateInsight_ArchiveContentCapability(t *testing.T) {
-	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			called := false

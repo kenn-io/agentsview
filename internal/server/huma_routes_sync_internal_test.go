@@ -2022,7 +2022,6 @@ func TestHumaTriggerSyncRetryDecision(t *testing.T) {
 
 // Serial: waits only one second for real startup maintenance.
 func TestForegroundSyncReleasesDeferredStartupMaintenance(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		run  func(*Server, *syncpkg.Engine)
@@ -3073,7 +3072,6 @@ func TestUsageRefreshValidationPrecedesStartupGate(t *testing.T) {
 }
 
 func TestSyncStatusRemoteHosts(t *testing.T) {
-	t.Parallel()
 	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "alpha"}, config.RemoteHost{Host: "beta"}, config.RemoteHost{Host: "alpha"}, config.RemoteHost{Host: ""}))
 	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, ""))
@@ -3105,7 +3103,6 @@ func TestSyncStatusRemoteHosts(t *testing.T) {
 }
 
 func TestCollectionOffStatusAndHeaders(t *testing.T) {
-	t.Parallel()
 	for _, off := range []bool{false, true} {
 		t.Run(strconv.FormatBool(off), func(t *testing.T) {
 			f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = off })
@@ -3181,7 +3178,6 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 }
 
 func TestOnDemandSyncDone(t *testing.T) {
-	t.Parallel()
 	for _, path := range []string{"/api/v1/sync", "/api/v1/resync", "/api/v1/sync/remotes"} {
 		t.Run(path, func(t *testing.T) {
 			f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = true })
@@ -3207,7 +3203,6 @@ func TestOnDemandSyncDone(t *testing.T) {
 }
 
 func TestOnDemandSyncDoneFailures(t *testing.T) {
-	t.Parallel()
 	for _, path := range []string{"/api/v1/sync", "/api/v1/resync"} {
 		for _, tc := range []struct {
 			name  string

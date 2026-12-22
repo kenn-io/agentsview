@@ -100,7 +100,6 @@ func TestConversationVisibleProjectionAndRevisions(t *testing.T) {
 }
 
 func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
-	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
@@ -238,7 +237,6 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 }
 
 func TestConversationVisibleCopyAndPolicy(t *testing.T) {
-	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			source := testDB(t)
@@ -279,7 +277,6 @@ func TestConversationVisibleCopyAndPolicy(t *testing.T) {
 }
 
 func TestConversationVisibleCarriesSessionClassification(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct {
 		id, relationship, want string
@@ -345,7 +342,6 @@ func TestConversationVisibleCarriesSessionClassification(t *testing.T) {
 }
 
 func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"startup", "export", "maintenance"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()

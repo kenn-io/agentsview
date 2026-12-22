@@ -18,7 +18,6 @@ import (
 )
 
 func TestFrictionPendingDatesSeeksActivityWindow(t *testing.T) {
-	t.Parallel()
 	for _, history := range []int{1, 1024} {
 		t.Run(strconv.Itoa(history), func(t *testing.T) {
 			d := testDB(t)
@@ -77,7 +76,6 @@ func subjectIDs(subjects []FrictionSubject) []string {
 }
 
 func TestFrictionSubjectsForDate(t *testing.T) {
-	t.Parallel()
 	ny, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	tests := []struct {
@@ -237,7 +235,6 @@ func testDigest(date string, revision int) FrictionDigest {
 }
 
 func TestSaveFrictionDigest(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		run  func(t *testing.T, d *DB)
@@ -359,7 +356,6 @@ func TestEarliestSessionDateUsesInstantAcrossOffsets(t *testing.T) {
 }
 
 func TestFrictionActivityTimesIgnoreInvalidRows(t *testing.T) {
-	t.Parallel()
 	for _, invalid := range []string{"", "not-a-time", "2000-02-30T12:00:00Z", "2026-09-15invalid"} {
 		t.Run(invalid, func(t *testing.T) {
 			d := testDB(t)
@@ -387,7 +383,6 @@ func TestFrictionActivityTimesIgnoreInvalidRows(t *testing.T) {
 }
 
 func TestFrictionMembershipConflictRollsBack(t *testing.T) {
-	t.Parallel()
 	for _, revision := range []int{1, 2} {
 		t.Run(strconv.Itoa(revision), func(t *testing.T) {
 			d := testDB(t)
@@ -579,7 +574,6 @@ func TestFrictionDigestWritesRespectArchiveContent(t *testing.T) {
 // releases rewrite future rules: Cuba falls back on November 1, 2026 in
 // tzdata 2026c but stays on daylight time through that winter in 2026f.
 func TestFrictionDayBounds(t *testing.T) {
-	t.Parallel()
 	// zone returns a location at offset from until the instant at, then at offset to.
 	zone := func(t *testing.T, at string, from, to time.Duration) *time.Location {
 		t.Helper()
@@ -646,7 +640,6 @@ func TestFrictionSubjectsAcrossMissingMidnight(t *testing.T) {
 }
 
 func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
-	t.Parallel()
 	for _, history := range []int{1, 1024} {
 		t.Run(strconv.Itoa(history), func(t *testing.T) {
 			d := testDB(t)

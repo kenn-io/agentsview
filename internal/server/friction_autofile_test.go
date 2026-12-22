@@ -45,7 +45,6 @@ func seedClosedFrictionIssue(t *testing.T, d *db.DB, s *katatest.Server, fp stri
 }
 
 func TestFrictionJobFilesAutomaticallyOnTheHub(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		autoFile bool

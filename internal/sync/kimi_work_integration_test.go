@@ -84,7 +84,6 @@ func TestSyncPathsAndSingleSession_KimiWork(t *testing.T) {
 }
 
 func TestSyncKimiWorkMissingModelPricesAcrossK3Cutoff(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

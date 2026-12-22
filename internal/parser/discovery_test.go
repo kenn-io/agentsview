@@ -79,7 +79,6 @@ func assertSourceRefs(t *testing.T, got []SourceRef, wantFilenames []string, wan
 }
 
 func TestDiscoverClaudeProjects(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		files     map[string]string
@@ -158,7 +157,6 @@ func TestDiscoverClaudeProjects(t *testing.T) {
 }
 
 func TestDiscoverCodexSessions(t *testing.T) {
-	t.Parallel()
 	file1 := "rollout-123-abc-def-ghi-jkl-mno.jsonl"
 	file2 := "rollout-456-abc-def-ghi-jkl-mno.jsonl"
 	flat := "rollout-2026-05-04T02-10-04-019df19b-ad1a-7f82-bfc3-38701744cc66.jsonl"
@@ -203,7 +201,6 @@ func TestDiscoverCodexSessions(t *testing.T) {
 }
 
 func TestAmpProviderDiscoversSessions(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		files     map[string]string
@@ -260,7 +257,6 @@ func TestAmpProviderDiscoversSessions(t *testing.T) {
 }
 
 func TestFindClaudeSourceFile(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		files    map[string]string
@@ -327,7 +323,6 @@ func TestFindClaudeSourceFile(t *testing.T) {
 }
 
 func TestAmpProviderFindsSourceFile(t *testing.T) {
-	t.Parallel()
 	t.Run("Found", func(t *testing.T) {
 		dir := t.TempDir()
 		rel := "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json"
@@ -394,7 +389,6 @@ func TestAmpProviderFindsSourceFile(t *testing.T) {
 }
 
 func TestFindCodexSourceFile(t *testing.T) {
-	t.Parallel()
 	uuid := "abc12345-1234-5678-9abc-def012345678"
 	filename := "rollout-20240115-" + uuid + ".jsonl"
 	relPath := filepath.Join("2024", "01", "15", filename)
@@ -452,7 +446,6 @@ func TestFindCodexSourceFile(t *testing.T) {
 }
 
 func TestExtractUUIDFromRollout(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		filename string
 		want     string
@@ -501,7 +494,6 @@ func TestExtractUUIDFromRollout(t *testing.T) {
 }
 
 func TestCodexThreadIDFromSessionKey(t *testing.T) {
-	t.Parallel()
 	const (
 		thread  = "11111111-1111-4111-8111-111111111111"
 		rollout = "22222222-2222-4222-8222-222222222222"
@@ -525,7 +517,6 @@ func TestCodexThreadIDFromSessionKey(t *testing.T) {
 }
 
 func TestIsValidSessionID(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		id   string
 		want bool
@@ -548,7 +539,6 @@ func TestIsValidSessionID(t *testing.T) {
 }
 
 func TestIsDigits(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		s    string
 		want bool
@@ -570,7 +560,6 @@ func TestIsDigits(t *testing.T) {
 }
 
 func TestDiscoverGeminiSessions(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		files     map[string]string
@@ -688,7 +677,6 @@ func TestDiscoverGeminiBuildsProjectMapOncePerRoot(t *testing.T) {
 }
 
 func TestFindGeminiSourceFile(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		files    map[string]string
@@ -804,7 +792,6 @@ func TestBuildGeminiProjectMapMissingFile(t *testing.T) {
 }
 
 func TestResolveGeminiProject(t *testing.T) {
-	t.Parallel()
 	projectMap := map[string]string{
 		geminiPathHash("/Users/alice/code/my-app"): "my_app",
 		"my-app":    "my_app",
@@ -921,7 +908,6 @@ func TestBuildGeminiProjectMapProjectsWin(t *testing.T) {
 // --- Copilot discovery tests ---
 
 func TestDiscoverCopilotSessions(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		files     map[string]string
@@ -1023,7 +1009,6 @@ func TestDiscoverCopilotSessions(t *testing.T) {
 }
 
 func TestFindCopilotSourceFile(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		files    map[string]string
@@ -1159,7 +1144,6 @@ func TestFindClaudeSourceFile_Symlink(t *testing.T) {
 }
 
 func TestIsContainedIn(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		child, root string
@@ -1212,7 +1196,6 @@ func TestIsContainedIn(t *testing.T) {
 }
 
 func TestDiscoverCursorSessions(t *testing.T) {
-	t.Parallel()
 	cursorTranscripts := filepath.Join(
 		"proj-dir", "agent-transcripts",
 	)
@@ -1266,7 +1249,6 @@ func TestDiscoverCursorSessions(t *testing.T) {
 }
 
 func TestDiscoverCursorSessions_NestedLayout(t *testing.T) {
-	t.Parallel()
 	cursorTranscripts := filepath.Join(
 		"proj-dir", "agent-transcripts",
 	)
@@ -1355,7 +1337,6 @@ func TestDiscoverCursorSessions_DedupPrefersJsonl(t *testing.T) {
 }
 
 func TestParseCursorTranscriptRelPath(t *testing.T) {
-	t.Parallel()
 	// Layout coverage lives in TestParseCursorTranscriptRel; this pins the
 	// exported wrapper's contract of returning only the project directory.
 	tests := []struct {
@@ -1393,7 +1374,6 @@ func TestParseCursorTranscriptRelPath(t *testing.T) {
 }
 
 func TestFindCursorSourceFile(t *testing.T) {
-	t.Parallel()
 	cursorTranscripts := filepath.Join(
 		"proj-dir", "agent-transcripts",
 	)
@@ -1459,7 +1439,6 @@ func TestFindCursorSourceFile(t *testing.T) {
 }
 
 func TestIsPiSessionFile(t *testing.T) {
-	t.Parallel()
 	t.Run("ValidSession", func(t *testing.T) {
 		f, err := os.CreateTemp(t.TempDir(), "pi-*.jsonl")
 		require.NoError(t, err)
@@ -1560,7 +1539,6 @@ func TestFindVibeSourceFileIntegration(t *testing.T) {
 }
 
 func TestClaudeSubagentTranscriptPaths(t *testing.T) {
-	t.Parallel()
 	files := map[string]string{
 		filepath.Join("project-a", "parent-session.jsonl"): "{}",
 		filepath.Join("project-a", "parent-session", "subagents",

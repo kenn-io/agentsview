@@ -113,7 +113,6 @@ func writeQwenPawSession(
 }
 
 func TestParseQwenPawTimestamp(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -335,7 +334,6 @@ func TestParseQwenPawSession_MalformedJsonReturnsError(t *testing.T) {
 }
 
 func TestParseQwenPawSession_RejectsColonInIDParts(t *testing.T) {
-	t.Parallel()
 	content := `{"agent":{"memory":{"content":[]}}}`
 	t.Run("workspace", func(t *testing.T) {
 		// The workspace is passed as an argument, not derived from the

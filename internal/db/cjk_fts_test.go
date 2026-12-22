@@ -306,7 +306,6 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 }
 
 func TestCJKFTSContentSnippetCentersOnMatch(t *testing.T) {
-	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
@@ -629,7 +628,6 @@ func TestCJKFTSSurvivesCompaction(t *testing.T) {
 }
 
 func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
-	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}

@@ -23,7 +23,6 @@ func writeTraeModularData(t *testing.T, root string, header string) {
 }
 
 func TestClassifyTraeLayout(t *testing.T) {
-	t.Parallel()
 	root := traeProfileRoot(t)
 	writeTraeModularData(t, root, "encrypted header")
 	tests := []struct {
@@ -48,7 +47,6 @@ func TestClassifyTraeLayout(t *testing.T) {
 }
 
 func TestTraeLayoutStateMatrix(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		root  func(t *testing.T) string

@@ -118,7 +118,6 @@ func (noQueryUnitQuerier) RunExtents(
 }
 
 func TestSubordinateSession(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name             string
 		relationshipType string
@@ -392,7 +391,6 @@ func TestDeriveUnitRangesReducerEquivalenceDenseFlow(t *testing.T) {
 // TestDeriveUnitRangesLocalAnchors asserts rule-1, rule-3, and missing
 // anchors resolve to [o, o] without ever touching the backend seam.
 func TestDeriveUnitRangesLocalAnchors(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		anchor UnitAnchor

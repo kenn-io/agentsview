@@ -24,7 +24,6 @@ func listSortedIDs(t *testing.T, d *DB, f SessionFilter) []string {
 // explicit absolute Descending so the default-direction logic is exercised
 // separately (TestListSessions_SortDefaultDirection).
 func TestListSessions_SortAscDesc(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name    string
 		orderBy string
@@ -270,7 +269,6 @@ func TestListSessions_SortDefaultDirection(t *testing.T) {
 // TestListSessions_SortPaginationWalk paginates through a non-default sort and
 // asserts the full ordered set is returned exactly once.
 func TestListSessions_SortPaginationWalk(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	const n = 7
 	for i := 1; i <= n; i++ {

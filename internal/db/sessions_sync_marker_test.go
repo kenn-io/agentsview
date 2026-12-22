@@ -55,7 +55,6 @@ func usageVersionMessage(id string, tokenUsage string) Message {
 }
 
 func TestMessageMutationAdvancesUsageVersion(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(*testing.T, *DB, string, Message)
@@ -665,7 +664,6 @@ func TestWaitForWriterReportsALongWait(t *testing.T) {
 }
 
 func TestRetryAcrossHandoffWaitsForRepeatedHandoffs(t *testing.T) {
-	t.Parallel()
 	for _, cancelWrite := range []bool{false, true} {
 		name := "reopen twice"
 		if cancelWrite {

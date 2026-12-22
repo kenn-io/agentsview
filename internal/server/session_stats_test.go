@@ -8,7 +8,6 @@ import (
 )
 
 func TestSessionStatsInvalidInputsReturnBadRequest(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {

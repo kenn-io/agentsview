@@ -103,7 +103,6 @@ func kiroTestToolResults(result ParseResult) map[string]string {
 }
 
 func TestKiroProviderParsesSubagentTranscriptsAsSubagentSessions(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	transcript := writeKiroTestSession(t, root,
 		testjsonl.KiroUserJSON("2026-06-01T10:00:00Z", "parent prompt"),
@@ -194,7 +193,6 @@ func TestKiroProviderParsesSubagentTranscriptsAsSubagentSessions(t *testing.T) {
 // falls back to errorMessage when response is empty, and its status maps
 // kiro-cli's success and error so tool health can count a failed spawn.
 func TestKiroProviderSubagentCompletionResult(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		subID  string
@@ -275,7 +273,6 @@ func TestKiroProviderSubagentCompletionResult(t *testing.T) {
 }
 
 func TestKiroProviderSubagentPathsAcrossSeams(t *testing.T) {
-	t.Parallel()
 	const (
 		rootSessionRawID = kiroTestSessionShapedID
 		nestedID         = "00000000-0000-4000-8000-000000000001"
@@ -496,7 +493,6 @@ func TestKiroProviderSessionMetadataEventRefreshesSubagents(t *testing.T) {
 }
 
 func TestKiroProviderFindSourceResolvesSubagentID(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		breakDir func(t *testing.T, dir string)

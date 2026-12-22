@@ -31,7 +31,6 @@ func scanUnits(
 }
 
 func TestScanEmbeddableUnitsRunCap(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		contents []string
@@ -294,7 +293,6 @@ func TestScanEmbeddableUnitsSidechainTransitionSplitsRun(t *testing.T) {
 // empty relationship_type is subordinate, and a session with neither a
 // parent nor a relationship is top-level.
 func TestScanEmbeddableUnitsSubordinateClassification(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name             string
 		relationshipType string
@@ -457,7 +455,6 @@ func TestScanEmbeddableUnitsMixedFractionalPrecisionSinceAndMaxEnded(t *testing.
 // index's default scope, mirroring session search's default exclusion of
 // automated sessions) and included when true.
 func TestScanEmbeddableUnitsExcludesAutomatedByDefault(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "human-sess", "proj", func(s *Session) {
 		s.EndedAt = Ptr(tsHour1)

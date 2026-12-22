@@ -55,7 +55,6 @@ func TestUsageJournaledWindowDiscoverySeeksDates(t *testing.T) {
 }
 
 func TestUsageJournaledWindowDiscoveryBoundaries(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "inside")
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{{SessionID: "inside", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-11T00:30:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":50}`)}}))
@@ -150,7 +149,6 @@ func assertJournaledUsageLegacy(t *testing.T, database *DB, filter UsageFilter) 
 }
 
 func TestUsageJournaledFreshness(t *testing.T) {
-	t.Parallel()
 	for _, name := range []string{"append", "soft delete", "hard delete", "restore", "start date", "message date", "agent", "project", "machine", "branch", "automation", "user messages", "price with filter", "second handle"} {
 		t.Run(name, func(t *testing.T) {
 			database := testDB(t)
@@ -305,7 +303,6 @@ func TestUsageJournaledConfiguredAliasChanges(t *testing.T) {
 }
 
 func TestUsageJournaledTrustBoundaries(t *testing.T) {
-	t.Parallel()
 	for _, name := range []string{"new generation", "revision above archive", "custom pricing"} {
 		t.Run(name, func(t *testing.T) {
 			database := testDB(t)
@@ -503,7 +500,6 @@ func TestUsageJournaledStaleDeletionAfterPeerRestore(t *testing.T) {
 }
 
 func TestUsageJournaledClaimSurvivingInstalls(t *testing.T) {
-	t.Parallel()
 	for _, scenario := range []string{"backfill", "reused-id"} {
 		t.Run(scenario, func(t *testing.T) {
 			database := testDB(t)
@@ -744,7 +740,6 @@ func TestUsageJournaledPartialRefresh(t *testing.T) {
 }
 
 func TestUsageJournaledForeignInstall(t *testing.T) {
-	t.Parallel()
 	for _, name := range []string{"newer install revision", "lost install"} {
 		t.Run(name, func(t *testing.T) {
 			database := testDB(t)
@@ -786,7 +781,6 @@ func TestUsageJournaledForeignInstall(t *testing.T) {
 }
 
 func TestUsageJournaledNotificationCapturesNewerMetadata(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []usageQueryKind{usageQueryKindToken, usageQueryKindDayTotals} {
 		for _, field := range []string{"started_at", "agent"} {
 			t.Run(fmt.Sprintf("%d/%s", kind, field), func(t *testing.T) {
@@ -901,7 +895,6 @@ func TestUsageJournaledOlderRollupRepaired(t *testing.T) {
 }
 
 func TestUsageJournaledPassUsesCapturedPrices(t *testing.T) {
-	t.Parallel()
 	for _, revert := range []bool{false, true} {
 		t.Run(strconv.FormatBool(revert), func(t *testing.T) {
 			database := testDB(t)
@@ -1009,7 +1002,6 @@ func TestUsageJournaledPassRejectsForeignCatalog(t *testing.T) {
 }
 
 func TestUsageJournaledMemoSeparatesTotalsFromTop(t *testing.T) {
-	t.Parallel()
 	t.Run("metadata", func(t *testing.T) {
 		database := openDailyUsageFixtureDB(t)
 		filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "UTC"}
@@ -1057,7 +1049,6 @@ func TestUsageJournaledMemoSeparatesTotalsFromTop(t *testing.T) {
 }
 
 func TestUsageJournaledDelayedBuildAfterPeerInvalidation(t *testing.T) {
-	t.Parallel()
 	for _, consumer := range []string{"daily", "matching", "pass"} {
 		t.Run(consumer, func(t *testing.T) {
 			database := testDB(t)
@@ -1397,7 +1388,6 @@ func TestUsageJournaledWarmSevenDaysReuseInstalledTotals(t *testing.T) {
 // unchanged catalog during both usage reads and startup backfill, even when
 // GenAI Prices lacks matching rates, without rebuilding unrelated sessions.
 func TestUsageJournaledRepricesSavedZeroCostGemini4AfterUpgrade(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"usage read", "startup backfill"} {
 		t.Run(mode, func(t *testing.T) {
 			database := testDB(t)
@@ -1570,7 +1560,6 @@ func TestUsageJournaledRepricesSavedZeroCostGemini4AfterUpgrade(t *testing.T) {
 // against gemini-3.1-pro-preview with an unchanged catalog during both usage
 // reads and startup backfill, without rebuilding unrelated sessions.
 func TestUsageJournaledRepricesSavedZeroCostGemini31ProAfterUpgrade(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"usage read", "startup backfill"} {
 		t.Run(mode, func(t *testing.T) {
 			database := testDB(t)
@@ -1735,7 +1724,6 @@ func TestUsageJournaledRepricesSavedZeroCostGemini31ProAfterUpgrade(t *testing.T
 // with an unchanged catalog during both usage reads and startup backfill,
 // without rebuilding unrelated sessions.
 func TestUsageJournaledRepricesSavedZeroCostVersionlessGeminiAfterUpgrade(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"usage read", "startup backfill"} {
 		t.Run(mode, func(t *testing.T) {
 			database := testDB(t)
@@ -1908,7 +1896,6 @@ func replacementUsageMessages900Tokens() []Message {
 }
 
 func TestUsageJournaledPartialReads(t *testing.T) {
-	t.Parallel()
 	changedMessages := replacementUsageMessages900Tokens()
 	for _, tc := range []struct {
 		name             string

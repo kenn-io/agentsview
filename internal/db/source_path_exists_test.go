@@ -10,7 +10,6 @@ import (
 )
 
 func TestHasActiveSessionSourceBelow(t *testing.T) {
-	t.Parallel()
 	database := testDB(t)
 	base := filepath.Join(t.TempDir(), "sessions%_用户")
 	activePath := filepath.Join(base, "nested", "active.jsonl")

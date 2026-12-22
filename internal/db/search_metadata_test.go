@@ -9,7 +9,6 @@ import (
 )
 
 func TestSearchContentSessionMetadata(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"custom", "provider", "unnamed"} {
 		seedSearchSession(t, d, id, "app", [][2]string{{"user", "find fleetneedle"}, {"assistant", "fleetneedle answer"}})

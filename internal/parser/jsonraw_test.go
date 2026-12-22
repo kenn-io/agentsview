@@ -38,7 +38,6 @@ var jsonStringSeeds = []string{
 }
 
 func TestDecodeJSONStringLiterals(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		raw  string
@@ -179,7 +178,6 @@ func FuzzForEachObjectMember(f *testing.F) {
 }
 
 func TestObjectMemberRaw(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		obj    string

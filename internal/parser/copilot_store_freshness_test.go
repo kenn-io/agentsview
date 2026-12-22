@@ -13,7 +13,6 @@ import (
 )
 
 func TestCopilotStoreFingerprintWorkScalesWithChangedUsage(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{8, 800} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			root := t.TempDir()

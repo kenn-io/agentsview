@@ -234,7 +234,6 @@ func TestReconcileProviderRootsSharedGatewayTraversesOnce(t *testing.T) {
 // negative-space rows: blank, unrelated, remote, and empty requests complete
 // before any spool allocation and never widen into other scopes.
 func TestReconcileProviderRootsUnresolvedRootsAreBoundedNoOp(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

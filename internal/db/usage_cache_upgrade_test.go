@@ -112,7 +112,6 @@ func assertUsageMatchesFresh(t *testing.T, fresh, upgraded *DB) DailyUsageResult
 }
 
 func TestUsageCacheUpgradeRejectsInvalidCandidate(t *testing.T) {
-	t.Parallel()
 	for _, variant := range []string{"source", "conversion error", "cancelled"} {
 		t.Run(variant, func(t *testing.T) {
 			archive, old, id := copyUsageFixture(t, 23)
@@ -276,7 +275,6 @@ func TestUsageCacheUpgradeReleasedFacts(t *testing.T) {
 }
 
 func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
-	t.Parallel()
 	for _, format := range []int{21, 22} {
 		t.Run(strconv.Itoa(format), func(t *testing.T) {
 			path, old, id := copyUsageFixtureNamed(t, 21, "costs-")
@@ -326,7 +324,6 @@ func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
 }
 
 func TestRelabelCopiedUsageRollupsSupportsOldFormats(t *testing.T) {
-	t.Parallel()
 	for _, format := range []int{21, 23} {
 		t.Run(strconv.Itoa(format), func(t *testing.T) {
 			archivePath, cachePath, id := copyUsageFixture(t, format)
@@ -349,7 +346,6 @@ func TestRelabelCopiedUsageRollupsSupportsOldFormats(t *testing.T) {
 }
 
 func TestUsableCopiedUsageCache(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"wrong archive", "missing schema", "unrelated"} {
 		t.Run(kind, func(t *testing.T) {
 			archivePath := filepath.Join(t.TempDir(), "sessions.db")

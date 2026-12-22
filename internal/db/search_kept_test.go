@@ -154,7 +154,6 @@ func TestSearchKeptFirstMessageEdit(t *testing.T) {
 }
 
 func TestSearchKeptSearchableEdits(t *testing.T) {
-	t.Parallel()
 	dialogue := func(content string, text *string, messagesOnly bool) func(*testing.T, *DB) {
 		return func(t *testing.T, d *DB) {
 			t.Helper()
@@ -311,7 +310,6 @@ func TestSearchRejectsOldRankDiskPage(t *testing.T) {
 }
 
 func TestSearchKeptHistoryToken(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name, setup, query string
 		wantChange         bool

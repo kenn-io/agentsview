@@ -12,7 +12,6 @@ import (
 )
 
 func TestUsageCacheFormatRecordGuidance(t *testing.T) {
-	t.Parallel()
 	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	files := func(names ...string) fstest.MapFS {
 		f := fstest.MapFS{}

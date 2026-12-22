@@ -100,7 +100,6 @@ func TestHermesProviderTranscriptSourceMethods(t *testing.T) {
 }
 
 func TestHermesProviderStateDBSourceMethods(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -305,7 +304,6 @@ func TestHermesStreamingDiscoveryPreservesStateYieldError(t *testing.T) {
 }
 
 func TestHermesStreamingFallbackErrorPrecedence(t *testing.T) {
-	t.Parallel()
 	newDiscoverer := func(t *testing.T) StreamingDiscoverer {
 		t.Helper()
 
@@ -515,7 +513,6 @@ func TestHermesProfilesContainerEnumerationFailureIsIncompleteDiscovery(t *testi
 }
 
 func TestHermesStreamingArchiveTranscriptFailureContinuesLaterRoots(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		state func(*testing.T, string)
@@ -794,7 +791,6 @@ func TestHermesStateMemberFingerprintIncludesStateMetadataWhenTranscriptWins(t *
 }
 
 func TestHermesStateMemberFingerprintIncludesCronAncestry(t *testing.T) {
-	t.Parallel()
 	for _, seeded := range []bool{false, true} {
 		t.Run(fmt.Sprintf("seeded=%t", seeded), func(t *testing.T) {
 			root := t.TempDir()
@@ -853,7 +849,6 @@ func TestHermesStateMemberFingerprintIncludesCronAncestry(t *testing.T) {
 }
 
 func TestHermesProviderArchiveWatchRoots(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -1004,7 +999,6 @@ func BenchmarkHermesProfileChangedPath(b *testing.B) {
 }
 
 func TestHermesMemberCoreSeedRetainedIDBytesStayBounded(t *testing.T) {
-	t.Parallel()
 	measure := func(t *testing.T, source string, sessionCount int) int64 {
 		t.Helper()
 
@@ -1143,7 +1137,6 @@ func TestHermesMemberCoreSeedMatchesBulkCronAncestry(t *testing.T) {
 }
 
 func TestHermesProviderArchiveWatchRootsBeforeArchiveComplete(t *testing.T) {
-	t.Parallel()
 	t.Run("state db exists before sessions directory", func(t *testing.T) {
 		root := t.TempDir()
 		createHermesStateDB(t, root)
@@ -1334,7 +1327,6 @@ func TestHermesProviderParseStateDB(t *testing.T) {
 }
 
 func TestHermesDefaultRootsDiscoverWindowsStateDB(t *testing.T) {
-	t.Parallel()
 	newProvider := func(t *testing.T) (Provider, string, string) {
 		t.Helper()
 		home := t.TempDir()
@@ -1588,7 +1580,6 @@ func TestHermesProviderFindSourceResolvesStoredTranscriptInItsOwnRoot(t *testing
 // session-ID lookup must try the owning root before an unrelated root that
 // happens to hold the same ID.
 func TestHermesProviderFindSourcePrefersArchiveHintOwningRoot(t *testing.T) {
-	t.Parallel()
 	newRoots := func(t *testing.T) (firstRoot, secondRoot string) {
 		t.Helper()
 		firstRoot = t.TempDir()
@@ -1675,7 +1666,6 @@ func hermesProviderJSONFixture(firstMessage string) string {
 }
 
 func TestHermesCronStateGroups(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	createHermesStateDB(t, root)
 	stateDB := filepath.Join(root, "state.db")
@@ -1855,7 +1845,6 @@ func TestHermesCronStateGroups(t *testing.T) {
 }
 
 func TestHermesChangedPathIgnoresReaderWALEvents(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []AgentType{AgentHermes, AgentAugureDesktop} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
@@ -1896,7 +1885,6 @@ func TestHermesChangedPathIgnoresReaderWALEvents(t *testing.T) {
 }
 
 func TestHermesStandaloneEventsPreferJSONL(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []AgentType{AgentHermes, AgentAugureDesktop} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()

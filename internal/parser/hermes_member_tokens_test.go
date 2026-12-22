@@ -68,7 +68,6 @@ func TestHermesMemberTokensMatchDirectFingerprint(t *testing.T) {
 // A content edit made before native revision tracking is installed must not
 // become invisible when the watcher first sees the supported schema.
 func TestHermesMemberTrackingTransition(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"legacy", "incomplete triggers"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
@@ -124,7 +123,6 @@ func TestHermesMemberTrackingTransition(t *testing.T) {
 }
 
 func TestHermesMemberTokenChanges(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, setup, statement string
 		changed                bool
@@ -165,7 +163,6 @@ func TestHermesMemberTokenChanges(t *testing.T) {
 }
 
 func TestHermesMemberListingFallbacksAndDeletion(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"deleted", "duplicate snapshot", "malformed", "legacy", "future token", "suppressed cron", "pager error", "trigger removed", "missing session index", "missing id index", "empty authority"} {
 		t.Run(kind, func(t *testing.T) {
 			c, path := hermesTokenFixture(t)
@@ -291,7 +288,6 @@ func TestHermesMemberTokenLedgerOnlyWrite(t *testing.T) {
 }
 
 func TestHermesMemberSchemaGate(t *testing.T) {
-	t.Parallel()
 	for _, setup := range []string{
 		`UPDATE schema_version SET version=33`, `UPDATE schema_version SET version=34`,
 		`UPDATE schema_version SET version=NULL`, `UPDATE schema_version SET version='bad'`,

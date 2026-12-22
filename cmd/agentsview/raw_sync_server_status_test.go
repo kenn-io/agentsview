@@ -79,7 +79,6 @@ func TestRawSyncServerStatusJSON(t *testing.T) {
 }
 
 func TestRawSyncServerStatusParseLatency(t *testing.T) {
-	t.Parallel()
 	acceptedA := time.Date(2026, 9, 18, 10, 0, 0, 0, time.UTC)
 	completedA := acceptedA.Add(2 * time.Second)
 	acceptedB := time.Date(2026, 9, 18, 9, 0, 0, 0, time.UTC)

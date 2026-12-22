@@ -268,7 +268,6 @@ func TestExportReportingSchemaVersions(t *testing.T) {
 }
 
 func TestExportReportingSchemaVersionRejectsBeforeOpen(t *testing.T) {
-	t.Parallel()
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
 	for _, args := range [][]string{
 		{"export", "hour", "2026-07-28-10"},

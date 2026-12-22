@@ -216,7 +216,6 @@ func TestParseReasonixSession_MetadataFields(t *testing.T) {
 }
 
 func TestParseReasonixSession_PartialMetadataFallsBackToFileMtime(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		meta reasonixMetadata

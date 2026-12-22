@@ -14,7 +14,6 @@ import (
 )
 
 func TestCursorSourceCwdDecisionUsesGenericStates(t *testing.T) {
-	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{})
 	t.Cleanup(func() { e.Close() })

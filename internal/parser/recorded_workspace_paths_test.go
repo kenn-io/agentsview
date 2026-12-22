@@ -12,7 +12,6 @@ import (
 )
 
 func TestRecordedWorkspacePathsPreserveSpaces(t *testing.T) {
-	t.Parallel()
 	const path = "/work/project "
 	t.Run("opencode", func(t *testing.T) {
 		stored, err := resolveOpenCodeStorageWorktree(filepath.Join(t.TempDir(), "session.json"), path)

@@ -120,7 +120,6 @@ func TestFrictionIssueRoutes(t *testing.T) {
 }
 
 func TestFrictionIssueRoutesRefuse(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		cfg    kata.Config

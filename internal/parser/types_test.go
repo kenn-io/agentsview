@@ -12,7 +12,6 @@ import (
 )
 
 func TestInferTokenPresence(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		tokenUsage  []byte
@@ -131,7 +130,6 @@ func TestInferTokenPresence(t *testing.T) {
 }
 
 func TestAgentUsageCapabilities(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		agent       AgentType
@@ -172,7 +170,6 @@ func TestAgentUsageCapabilities(t *testing.T) {
 }
 
 func TestAgentCopilotIdentity(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		agent AgentType
@@ -194,7 +191,6 @@ func TestAgentCopilotIdentity(t *testing.T) {
 }
 
 func TestAgentFilterIsCopilot(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		filter string
@@ -226,7 +222,6 @@ func TestAgentByType(t *testing.T) {
 }
 
 func TestAgentByPrefix(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		sessionID string
@@ -466,7 +461,6 @@ func TestAgentByPrefix(t *testing.T) {
 }
 
 func TestInferRelationshipTypes(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		inputs []ParseResult
@@ -729,7 +723,6 @@ func TestFindOpenCodeSourceFilePureSQLiteOnlyForExistingSession(t *testing.T) {
 }
 
 func TestResolveCodexShallowWatchRoots(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		root string
@@ -846,7 +839,6 @@ func TestResolveOpenCodeWatchRootsSQLite(t *testing.T) {
 }
 
 func TestResolveOpenCodeWatchRootsMissingRoot(t *testing.T) {
-	t.Parallel()
 	root := filepath.Join(t.TempDir(), "missing")
 	for _, tc := range []struct {
 		name    string
@@ -886,7 +878,6 @@ func TestParseOpenCodeSQLiteVirtualPath(t *testing.T) {
 }
 
 func TestStripHostPrefix(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		id       string
@@ -946,7 +937,6 @@ func TestStripHostPrefix(t *testing.T) {
 }
 
 func TestAgentByPrefixRemote(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		sessionID string

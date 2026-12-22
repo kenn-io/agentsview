@@ -21,7 +21,6 @@ import (
 const deepSeekHarnessFixtureCwd = "/workspace/example"
 
 func TestDeepSeekHarnessPathEncodingMatchesPinnedFormat(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		raw  string
 		want string
@@ -47,7 +46,6 @@ func TestDeepSeekHarnessPathEncodingMatchesPinnedFormat(t *testing.T) {
 }
 
 func TestDeepSeekHarnessSafeIntegerJSONSemantics(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		raw     string
@@ -108,7 +106,6 @@ func TestDeepSeekHarnessLineReaderReturnsBlankLine(t *testing.T) {
 }
 
 func TestDeepSeekHarnessPlainAndMultiframeZstdNormalizeTheSameSession(t *testing.T) {
-	t.Parallel()
 	records := deepSeekHarnessCompleteFixture("session:one", nil)
 
 	for _, compression := range []string{"plain", "zstd", "zstd-unchecked"} {
@@ -187,7 +184,6 @@ func TestDeepSeekHarnessPlainAndMultiframeZstdNormalizeTheSameSession(t *testing
 }
 
 func TestDeepSeekHarnessCanonicalIDEscapesRemoteSeparator(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	const rawID = "child~branch%7E1%25/part?#"
 	records := deepSeekHarnessCompleteFixture(rawID, map[string]any{
@@ -440,7 +436,6 @@ func TestDeepSeekHarnessPreservesExtensibleCloseReasons(t *testing.T) {
 }
 
 func TestDeepSeekHarnessSeedBoundaryOwnsMessagesAndUsage(t *testing.T) {
-	t.Parallel()
 	for _, origin := range []struct {
 		name  string
 		value any
@@ -714,7 +709,6 @@ func TestDeepSeekHarnessTornZstdFrameRetainsRecoveredEvents(t *testing.T) {
 }
 
 func TestDeepSeekHarnessKnownV0Events(t *testing.T) {
-	t.Parallel()
 	for _, eventType := range []string{
 		"model/selection", "session-log-deepseek/delivery-accepted",
 		"subagent/model-selection-policy", "team/member",
@@ -738,7 +732,6 @@ func TestDeepSeekHarnessKnownV0Events(t *testing.T) {
 }
 
 func TestDeepSeekHarnessSourceEventSeqs(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		raw     string
@@ -793,7 +786,6 @@ func TestDeepSeekHarnessSourceEventSeqs(t *testing.T) {
 }
 
 func TestDeepSeekHarnessFormatErrorsAndCrashTails(t *testing.T) {
-	t.Parallel()
 	t.Run("foreign version", func(t *testing.T) {
 		records := deepSeekHarnessCompleteFixture("foreign", nil)
 		records[0].(map[string]any)["version"] = deepSeekHarnessNewestFormatVersion + 1
@@ -1753,7 +1745,6 @@ func TestDeepSeekHarnessV4SessionWithJobEventsParses(t *testing.T) {
 }
 
 func TestDeepSeekHarnessV4ToolResultValidation(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		change    func(map[string]any)
@@ -1790,7 +1781,6 @@ func TestDeepSeekHarnessV4ToolResultValidation(t *testing.T) {
 }
 
 func TestDeepSeekHarnessV4DeveloperValidation(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		change    func(map[string]any)

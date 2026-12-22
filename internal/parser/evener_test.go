@@ -75,7 +75,6 @@ func TestEvenerSemanticSession(t *testing.T) {
 }
 
 func TestEvenerKindsAndContent(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		kind, source string
 		role         RoleType
@@ -215,7 +214,6 @@ func TestEvenerModelTimelineAndUsagePresence(t *testing.T) {
 }
 
 func TestEvenerValidationAndFraming(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, tail         string
 		truncated, wantErr bool
@@ -283,7 +281,6 @@ func TestEvenerValidationAndFraming(t *testing.T) {
 }
 
 func TestEvenerVerifiedForkPrefix(t *testing.T) {
-	t.Parallel()
 	for _, variant := range []string{"verified", "missing parent", "different timestamp", "different kind", "nested", "subagent", "symlink parent", "invalid parent metadata", "mismatched parent metadata", "symlink parent metadata"} {
 		t.Run(variant, func(t *testing.T) {
 			dir := t.TempDir()
@@ -351,7 +348,6 @@ func TestEvenerVerifiedForkPrefix(t *testing.T) {
 }
 
 func TestEvenerDelegateStructuredState(t *testing.T) {
-	t.Parallel()
 	for _, name := range []string{"delegate", "delegate_send", "job_status"} {
 		t.Run(name, func(t *testing.T) {
 			call := evenerTestTurn("ASSISTANT", "")
@@ -426,7 +422,6 @@ func TestEvenerHeaderContextPreservesInitialInstructions(t *testing.T) {
 }
 
 func TestEvenerCompactionMarksBoundaryWithoutRemovingHistory(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"CHECKPOINT", "SUMMARY"} {
 		t.Run(kind, func(t *testing.T) {
 			path := writeEvenerFixture(t, t.TempDir(), "session", nil, evenerTestTurn("USER_INPUT", "Before"), evenerTestTurn(kind, "Retained summary"), evenerTestTurn("USER_INPUT", "After"))
@@ -443,7 +438,6 @@ func TestEvenerCompactionMarksBoundaryWithoutRemovingHistory(t *testing.T) {
 }
 
 func TestEvenerRelationshipRequiresMetadataEvidence(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		meta map[string]any

@@ -12,7 +12,6 @@ import (
 )
 
 func TestSessionExclusionCountsSelectiveProject(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct {
 		name   string

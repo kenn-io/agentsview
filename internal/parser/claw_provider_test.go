@@ -20,7 +20,6 @@ func TestOpenClawProviderSourceMethods(t *testing.T) {
 }
 
 func TestOpenClawLegacyDiscoveryStopsBeforeNextEntry(t *testing.T) {
-	t.Parallel()
 	for _, members := range []int{2, 200} {
 		for _, cancelDiscovery := range []bool{false, true} {
 			t.Run(strconv.Itoa(members)+"/cancel="+strconv.FormatBool(cancelDiscovery), func(t *testing.T) {
@@ -77,7 +76,6 @@ func TestOpenClawLegacyDiscoveryStopsBeforeNextEntry(t *testing.T) {
 }
 
 func TestOpenClawLegacyLookupUsesDiscoveryRanking(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, firstName, secondName string
 		symlink                     bool
@@ -125,7 +123,6 @@ func TestOpenClawLegacyLookupUsesDiscoveryRanking(t *testing.T) {
 }
 
 func TestOpenClawLegacyLookupValidatesStoredHintIdentity(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	wanted := filepath.Join(root, "main", "sessions", "wanted.jsonl")
 	other := filepath.Join(root, "main", "sessions", "other.jsonl")
@@ -182,13 +179,11 @@ func TestQClawProviderDiscoversSymlinkedAgentDirectory(t *testing.T) {
 }
 
 func TestOpenClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(t *testing.T) {
-	t.Parallel()
 	spec := openClawProviderTestSpec()
 	assertClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(t, spec)
 }
 
 func TestQClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(t *testing.T) {
-	t.Parallel()
 	spec := qClawProviderTestSpec()
 	assertClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(t, spec)
 }

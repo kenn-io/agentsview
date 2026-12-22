@@ -10,7 +10,6 @@ import (
 )
 
 func TestAugureCodeSessionIDRelabel(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		id   string

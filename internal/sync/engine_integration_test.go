@@ -2936,7 +2936,6 @@ func TestOpenClawSQLiteRemoteFullSyncRetainsArchivedMessagesWhenStaleJSONLRemain
 }
 
 func TestOpenClawSQLiteChangedPathArbitratesConfiguredRoots(t *testing.T) {
-	t.Parallel()
 	firstRoot := t.TempDir()
 	firstDB := createOpenClawSyncSQLiteFixture(t, firstRoot, "duplicate")
 	secondRoot := t.TempDir()
@@ -3293,7 +3292,6 @@ func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *test
 }
 
 func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -4862,7 +4860,6 @@ func (f mappingLifecycleFactory) NewProvider(parser.ProviderConfig) parser.Provi
 }
 
 func TestReclassificationSurvivesRemoteResyncLifecycle(t *testing.T) {
-	t.Parallel()
 	const (
 		machine       = "remote-example-host"
 		sourceProject = "source_project"
@@ -14373,7 +14370,6 @@ func TestIncrementalSync_ClaudePathRewriterIgnoresTempInodeChange(t *testing.T) 
 // content guard hashes the materialized download, so an unchanged copy must
 // still skip while a genuine same-size same-mtime rewrite must full-parse.
 func TestIncrementalSync_ClaudePathRewriterSameSizeSameMtimeRewrite(t *testing.T) {
-	t.Parallel()
 	original := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("first", tsZero),
 		testjsonl.ClaudeAssistantJSON("alpha", tsZeroS5),
@@ -19085,7 +19081,6 @@ func syncAppendWhileRetentionIsHeld(
 }
 
 func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, prompt string }{
 		{"imported continuation", "This session is being continued from a previous conversation"},
 		{"imported wrapper", "<system-reminder>context</system-reminder>"},

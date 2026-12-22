@@ -158,7 +158,6 @@ func TestGetDailyUsageMalformedGitBranchTokenFailsClosed(t *testing.T) {
 }
 
 func TestSplitBranchFilterTokens(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -205,7 +204,6 @@ func TestSplitBranchFilterTokens(t *testing.T) {
 }
 
 func TestIntersectBranchFilterTokens(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name, left, right, want string
 	}{

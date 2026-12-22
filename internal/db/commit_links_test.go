@@ -163,7 +163,6 @@ func TestCommitLinksLookupAndLifecycle(t *testing.T) {
 }
 
 func TestCommitLinksBackfill(t *testing.T) {
-	t.Parallel()
 	t.Run("reopen clears legacy commit_links and invalid trailers", func(t *testing.T) {
 		archive := filepath.Join(t.TempDir(), "archive.db")
 		d, err := Open(t.Context(), archive)
@@ -331,7 +330,6 @@ func TestCommitLinkMirrorRows(t *testing.T) {
 }
 
 func TestTrailerCommitTurnRecency(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name, authorTime, activityTime string
 		wantOrdinal                    int
@@ -372,7 +370,6 @@ func TestTrailerCommitTurnRecency(t *testing.T) {
 }
 
 func TestTrailerCommitUpsert(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name                       string
 		branches, repositories     []string
@@ -425,7 +422,6 @@ func TestTrailerCommitUpsert(t *testing.T) {
 }
 
 func TestTrailerCommitProjectSurvivesPurge(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		storeAfter bool
@@ -487,7 +483,6 @@ func TestTrailerCommitProjectSurvivesPurge(t *testing.T) {
 }
 
 func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		raw     string
 		want    string

@@ -168,7 +168,6 @@ func TestOpenClawSQLiteStoreLayouts(t *testing.T) {
 }
 
 func TestOpenClawSQLiteConfiguredRootWinner(t *testing.T) {
-	t.Parallel()
 	firstRoot := t.TempDir()
 	firstDB := createOpenClawSQLiteFixture(t, firstRoot, "main", map[string][]string{
 		"duplicate": openClawSQLiteFixtureEvents("first"),
@@ -348,7 +347,6 @@ func TestOpenClawSQLitePublicLookupContinuesPastRootError(t *testing.T) {
 }
 
 func TestOpenClawSQLiteChangedPathExpandsAndRemapsRoots(t *testing.T) {
-	t.Parallel()
 	firstRoot := t.TempDir()
 	firstDB := createOpenClawSQLiteFixture(t, firstRoot, "main", map[string][]string{
 		"duplicate": openClawSQLiteFixtureEvents("first"),
@@ -692,7 +690,6 @@ func TestOpenClawSQLiteDiscoveryStopsOnCancellationAfterMember(t *testing.T) {
 }
 
 func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
-	t.Parallel()
 	hintFields := []struct {
 		name string
 		set  func(*FindSourceRequest, string)
@@ -1088,7 +1085,6 @@ func TestOpenClawSQLiteFindMemberReturnsRememberedRootError(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreDiscoveryAndLookupErrors(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		make func(t *testing.T, path string)
@@ -1307,7 +1303,6 @@ func TestOpenClawSQLiteDecoderParity(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreChangedPathRouting(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"routing": openClawSQLiteFixtureEvents("routing"),
@@ -2031,7 +2026,6 @@ func TestOpenClawSQLiteNavigationJSONEvents(t *testing.T) {
 }
 
 func TestOpenClawSQLiteNavigationJSONVariants(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name      string
 		navJSON   string

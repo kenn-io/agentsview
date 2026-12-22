@@ -15,7 +15,6 @@ import (
 // Literal public paths protect the registration boundary, including subtrees
 // with their own inherited flags. Never execute source ingestion here.
 func TestCommandGroupsCanonicalHelp(t *testing.T) {
-	t.Parallel()
 	for _, path := range []string{
 		"source list", "source sync", "source import", "source chrome setup",
 		"source raw watch", "source raw backfill", "source raw status",

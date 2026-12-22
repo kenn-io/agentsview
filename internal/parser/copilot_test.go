@@ -219,7 +219,6 @@ func TestParseCopilotSession_ToolCalls(t *testing.T) {
 }
 
 func TestParseCopilotSession_ToolResultTypes(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		resultJSON  string
@@ -553,7 +552,6 @@ func TestCopilotUserMessageCount(t *testing.T) {
 }
 
 func TestParseCopilotSession_SkipsSyntheticSkillMessages(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		dataJSON string
@@ -672,7 +670,6 @@ func TestParseCopilotSession_ModelReset(t *testing.T) {
 }
 
 func TestNormalizeCopilotModel(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		input string
 		want  string
@@ -695,7 +692,6 @@ func TestNormalizeCopilotModel(t *testing.T) {
 }
 
 func TestSessionIDFromPath(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		path string
 		want string
@@ -794,7 +790,6 @@ func TestParseCopilotSession_ShutdownUsageEvents(t *testing.T) {
 }
 
 func TestParseCopilotSession_ReportedCostPricingCutoff(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		startedAt    string
@@ -1075,7 +1070,6 @@ func TestParseCopilotSession_UsageRecords(t *testing.T) {
 }
 
 func TestParseCopilotSession_UsageRecordsKeepUncoveredShutdown(t *testing.T) {
-	t.Parallel()
 	const coveredShutdown = `{"type":"session.shutdown","timestamp":"2026-09-01T12:03:00Z","data":{"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":100,"outputTokens":7}}}}}`
 	const laterShutdown = `{"type":"session.shutdown","timestamp":"2026-09-01T12:04:00Z","data":{"modelMetrics":{"gpt-5.4":{"usage":{"inputTokens":100,"outputTokens":7}}}}}`
 	for _, tc := range []struct {
@@ -1120,7 +1114,6 @@ func TestParseCopilotSession_UsageRecordsKeepUncoveredShutdown(t *testing.T) {
 }
 
 func TestParseCopilotSession_UsageRecordReportedCost(t *testing.T) {
-	t.Parallel()
 	const receipt = `{"type":"session.usage_record","timestamp":"2026-09-01T12:01:00Z","data":{"usage":{"model":"gpt-5.4","inputTokens":100,"outputTokens":7}}}`
 	const emptyReceipt = `{"type":"session.usage_record","data":{"usage":{}}}`
 	const costOnly = `{"type":"session.shutdown","timestamp":"2026-09-01T12:02:00Z","data":{"totalNanoAiu":100000000}}`
@@ -1285,7 +1278,6 @@ func TestParseCopilotSession_SubagentSkillOwnershipAndEmptyChildPruned(t *testin
 }
 
 func TestCopilotReceiptReplyOutput(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, firstReceipt, secondReceipt, firstReplyTime, secondReplyTime string
 		wantOutput                                                         int
@@ -1335,7 +1327,6 @@ func TestCopilotReceiptReplyOutput(t *testing.T) {
 }
 
 func TestCopilotReceiptReplyBoundary(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		lines []string

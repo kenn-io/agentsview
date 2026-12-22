@@ -76,7 +76,6 @@ func TestBuildHeatmapResponse(t *testing.T) {
 }
 
 func TestTrendAccumulator(t *testing.T) {
-	t.Parallel()
 	terms, err := ParseTrendTerms([]string{"cat"})
 	require.NoError(t, err)
 	at := func(date string) time.Time {

@@ -434,7 +434,6 @@ func TestFreebuffDesktopTokenUsageAndRecordedCost(t *testing.T) {
 }
 
 func TestFreebuffDesktopModelResolution(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		threadModel string

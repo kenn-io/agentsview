@@ -74,7 +74,6 @@ func TestImageAndMissingPhraseTie(t *testing.T) {
 }
 
 func TestImageTextCanOutrankMessageInSameSession(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))

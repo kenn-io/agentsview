@@ -139,7 +139,6 @@ func TestReplaceSessionMessagesUpdatesChangedRowsInPlace(t *testing.T) {
 // the in-place diff, the append path, and the full-replace
 // fallbacks (truncation, wholesale rewrites).
 func TestReplaceSessionMessagesDiffMatchesFullReplace(t *testing.T) {
-	t.Parallel()
 	base := func(sid string) []Message {
 		return []Message{
 			diffTestMsg(sid, 0, "user", "question",
@@ -294,7 +293,6 @@ func TestReplaceSessionMessagesKeepsPinOnMergedRow(t *testing.T) {
 // row identity is preserved and the pin must survive the in-place
 // merge instead of being remapped and dropped.
 func TestReplaceSessionMessagesKeepsPinOnCompletedRow(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		sourceUUIDs   []string
@@ -351,7 +349,6 @@ func TestReplaceSessionMessagesKeepsPinOnCompletedRow(t *testing.T) {
 }
 
 func TestReplaceSessionMessagesDropsPinOnAmbiguousChangedRow(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		sourceUUIDs []string
@@ -430,7 +427,6 @@ func TestIsTextExtension(t *testing.T) {
 }
 
 func TestRestoresImages(t *testing.T) {
-	t.Parallel()
 	const missing = "[image unavailable]"
 	const link = "![image](asset://0123.png)"
 	for _, tt := range []struct {
@@ -461,7 +457,6 @@ func TestRestoresImages(t *testing.T) {
 }
 
 func TestCompletesStoredText(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name, stored string
 		incoming     Message

@@ -88,7 +88,6 @@ func TestCodexForeignMetadataKeepsSessionsSeparate(t *testing.T) {
 }
 
 func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
-	t.Parallel()
 	const (
 		a       = "codex:" + identityThreadA
 		b       = "codex:" + identityThreadB

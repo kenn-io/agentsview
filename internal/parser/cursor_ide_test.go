@@ -320,7 +320,6 @@ func TestCursorIDEProviderObjectToolResult(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_ResultValues(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, field, want, wantRaw string
 	}{
@@ -605,7 +604,6 @@ func TestParseCursorIDEComposer_EndedAtNotBeforeLastMessage(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_SessionBounds(t *testing.T) {
-	t.Parallel()
 	const composerID = "session-bounds-0000-0000-000000000000"
 	tests := []struct {
 		name      string
@@ -726,7 +724,6 @@ func TestParseCursorIDEComposer_SessionBounds(t *testing.T) {
 }
 
 func TestCursorIDEParseContainerKeepsSiblingsPastNullComposer(t *testing.T) {
-	t.Parallel()
 	// NULL and a stored zero-length BLOB both scan into a zero-length []byte,
 	// but they are distinct SQLite storage shapes (sql.ErrNoRows never fires
 	// for either). The guard is len(raw) == 0, not raw == nil, precisely so a
@@ -843,7 +840,6 @@ func TestCursorIDEParseContainerKeepsSiblingsPastNullComposer(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_NullBubbleValueBecomesGap(t *testing.T) {
-	t.Parallel()
 	// NULL and a stored zero-length BLOB are distinct storage shapes but must
 	// take the same absent path; see the guard-boundary note in
 	// TestCursorIDEParseContainerKeepsSiblingsPastNullComposer.
@@ -930,7 +926,6 @@ func TestParseCursorIDEComposer_NullBubbleValueBecomesGap(t *testing.T) {
 }
 
 func TestCursorIDEEmptyJSONObjectValuesTakeExistingPaths(t *testing.T) {
-	t.Parallel()
 	t.Run("composer", func(t *testing.T) {
 		dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 			id: "empty-object-composer-0000-00000000",
@@ -1038,7 +1033,6 @@ func TestCursorIDEEmptyJSONObjectValuesTakeExistingPaths(t *testing.T) {
 }
 
 func TestLoadCursorIDEComposerMetaNullValueReportsNotFound(t *testing.T) {
-	t.Parallel()
 	// NULL and a stored zero-length BLOB are distinct storage shapes but must
 	// take the same absent path; see the guard-boundary note in
 	// TestCursorIDEParseContainerKeepsSiblingsPastNullComposer.
@@ -1135,7 +1129,6 @@ func TestParseCursorIDEComposer_TypelessBubbleFallsBackToHeaderType(t *testing.T
 }
 
 func TestCursorIDEParseEachReadsComposersOneAtATime(t *testing.T) {
-	t.Parallel()
 	composer := func(id string) cursorIDETestComposer {
 		return cursorIDETestComposer{
 			id: id, name: id, createdAt: 1782026756842, updatedAt: 1782026791522,
@@ -1291,7 +1284,6 @@ func TestCursorIDEClassifyPathIgnoresEmptyWALEvents(t *testing.T) {
 }
 
 func TestCursorIDEHeaderChunks(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, root, first, second       string
 		want                            []string

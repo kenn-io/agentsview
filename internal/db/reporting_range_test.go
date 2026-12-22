@@ -11,7 +11,6 @@ import (
 )
 
 func TestReportingRangeCoversDatedReportingSources(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		seed string
@@ -128,7 +127,6 @@ func TestReportingRangeCoversDatedReportingSources(t *testing.T) {
 }
 
 func TestReportingRangeUntimedEvidence(t *testing.T) {
-	t.Parallel()
 	for _, source := range []struct {
 		name         string
 		messageCount int

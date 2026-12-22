@@ -14,7 +14,6 @@ import (
 // Port of jilog archive_spend.rs:270 parses_daily_rows_and_summarizes_yesterday_and_week,
 // fed as the native DailyUsageResult instead of `usage daily --json`.
 func TestFrictionArchiveSpendFromDaily(t *testing.T) {
-	t.Parallel()
 	m := func(micros int64) money.Money { return money.Money{Microdollars: micros} }
 	daily := DailyUsageResult{Daily: []DailyUsageEntry{
 		{
@@ -80,7 +79,6 @@ func TestFrictionArchiveSpendFromDaily(t *testing.T) {
 }
 
 func TestFrictionUsageFromSessionUsage(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		in     *SessionUsage
@@ -200,7 +198,6 @@ func (s *failingFrictionUsageSource) GetSessionUsage(ctx context.Context, id str
 }
 
 func TestFrictionUsagePreservesOtherSessionsAfterLookupFailure(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"before", "after"} {
 		seedFrictionSession(t, d, id, "", "2026-09-15T12:00:00Z", nil)

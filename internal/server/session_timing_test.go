@@ -19,7 +19,6 @@ import (
 )
 
 func TestHandleSessionTiming_OK(t *testing.T) {
-	t.Parallel()
 	for _, measured := range []bool{false, true} {
 		name := "unknown"
 		if measured {

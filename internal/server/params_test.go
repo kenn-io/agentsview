@@ -8,7 +8,6 @@ import (
 )
 
 func TestParseIntParam(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		query      string
@@ -72,7 +71,6 @@ func TestParseIntParam(t *testing.T) {
 }
 
 func TestParseBoolParam(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		query      string
@@ -140,7 +138,6 @@ func TestParseBoolParam(t *testing.T) {
 // negative integers, which would flow through to SQL OFFSET and 500
 // on PostgreSQL, must be rejected with a 400 at the handler.
 func TestParseNonNegativeIntParam(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		query      string
@@ -196,7 +193,6 @@ func TestParseNonNegativeIntParam(t *testing.T) {
 }
 
 func TestClampLimit(t *testing.T) {
-	t.Parallel()
 	const maximum = 1000
 	const defaultLimit = 100
 	tests := []struct {

@@ -126,7 +126,6 @@ func TestCodexCloudTriggerCoalesces(t *testing.T) {
 // A background daemon reaps itself when idle. Each Codex cloud job holds
 // a work lease while it runs, so a long import is not cut off.
 func TestCodexCloudJobsKeepTheDaemonAwakeWhileRunning(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		job  func(gates func() codexcloud.Gates, idle *server.IdleTracker) poller.Job

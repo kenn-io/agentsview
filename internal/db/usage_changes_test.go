@@ -85,7 +85,6 @@ func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {
 }
 
 func TestUsageChangeJournal(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []struct {
 		name string
 		open func(testing.TB) *DB
@@ -397,7 +396,6 @@ func TestUsageChangeJournalSpawnEdgeUpdates(t *testing.T) {
 }
 
 func TestUsageChangeJournalUsageEventUpdates(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		mutation string
@@ -545,7 +543,6 @@ func TestUsageChangeJournalSurvivesCanceledMigration(t *testing.T) {
 }
 
 func TestUsageChangeJournalPricingIgnoresMetadataAndUnchangedRows(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	before, err := d.UsageChangeRevision(ctx)

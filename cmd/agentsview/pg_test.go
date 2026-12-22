@@ -445,7 +445,6 @@ func TestWritePGPushSummaryReportsFullPushReason(t *testing.T) {
 }
 
 func TestWritePGPushSummaryVectorPhase(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		vectors     storage.VectorPushResult
@@ -522,7 +521,6 @@ func TestWritePGPushSummaryVectorPhase(t *testing.T) {
 }
 
 func TestWritePGPushSummaryReportsErrorCount(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		result      storage.PushResult

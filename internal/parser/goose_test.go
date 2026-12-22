@@ -319,7 +319,6 @@ func TestGooseUsesAccumulatedUsageWhenLedgerIsUnavailable(t *testing.T) {
 }
 
 func TestGooseChangedPathWorkStaysProportionalToNewRows(t *testing.T) {
-	t.Parallel()
 	for _, sessionCount := range []int{2, 200} {
 		t.Run(strconv.Itoa(sessionCount), func(t *testing.T) {
 			fixture := newGooseTestFixture(t)
@@ -358,7 +357,6 @@ func TestGooseChangedPathWorkStaysProportionalToNewRows(t *testing.T) {
 }
 
 func TestGooseTailDeletionWatcherWorkStaysBounded(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		delete func(*testing.T, *gooseTestFixture)
@@ -594,7 +592,6 @@ func TestGooseFailedDiscoveryDoesNotPublishWatermark(t *testing.T) {
 }
 
 func TestGooseChangedSchemaReenumeratesOnce(t *testing.T) {
-	t.Parallel()
 	for _, change := range []struct{ name, sql string }{
 		{"version", "UPDATE schema_version SET version = 16"},
 		{"optional usage table", "DROP TABLE usage_ledger"},

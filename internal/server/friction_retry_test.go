@@ -39,7 +39,6 @@ func readFxRetryFindings(t *testing.T, te *testEnv) []service.FrictionFindingVie
 }
 
 func TestFrictionObservedRetry(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		policy config.ArchiveContent
@@ -127,7 +126,6 @@ func TestFrictionObservedRetryRequiresReparseOfLegacyEvidence(t *testing.T) {
 }
 
 func TestFrictionObservedRetryIgnoresCodexTextBoundaries(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	ctx := t.Context()
 	const header = "Exit code: 0\nWall time: 1 second\nOutput:"

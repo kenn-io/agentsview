@@ -65,7 +65,6 @@ func TestClassifyUsageRollupFactsFinalizesSafeGeneralGroups(t *testing.T) {
 }
 
 func TestClassifyUsageRollupFactsKeepsIrreducibleGroups(t *testing.T) {
-	t.Parallel()
 	crossSnapshot := newUsageDedupIdentitySet()
 	crossSnapshot.add("message-id", "request-id", "", "")
 	crossSource := newUsageDedupIdentitySet()
@@ -452,7 +451,6 @@ func rollupGeneralFact(
 }
 
 func TestPriceCopilotRequestsWithoutMessageOrdinal(t *testing.T) {
-	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "gpt-5.4",
 		Rates: export.ModelRates{

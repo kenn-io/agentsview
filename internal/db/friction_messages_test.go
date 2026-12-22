@@ -9,7 +9,6 @@ import (
 )
 
 func TestGetFrictionMessagesBoundsCompleteHistory(t *testing.T) {
-	t.Parallel()
 	for _, field := range []string{"content", "thinking", "input", "result", "event", "rows"} {
 		t.Run(field, func(t *testing.T) {
 			d := testDB(t)

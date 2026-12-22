@@ -710,7 +710,6 @@ func TestCommitExtractedUnitBindsEvidenceAndAdvances(t *testing.T) {
 }
 
 func TestSessionAnnotationsAdvanceSyncMarkerPreservingExtractedCoverage(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedCommitUnitSession(t, d, "sess-1")
@@ -1320,7 +1319,6 @@ func TestRefreshExtractedSessionCoverageRefusesDrift(t *testing.T) {
 }
 
 func TestExtractMutationsWaitForDBMutex(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -1570,7 +1568,6 @@ func seedExtractCandidate(
 // misjudged here is skipped while the discovery watermark advances past
 // its last write, stranding it until a daemon restart resets watermarks.
 func TestExtractCandidatesMixedPrecisionEndedAt(t *testing.T) {
-	t.Parallel()
 	cases := map[string]struct {
 		endedAt string
 		cutoff  time.Time
@@ -1693,7 +1690,6 @@ func TestExtractCandidatesFiltersIneligibleSessions(t *testing.T) {
 }
 
 func TestExtractCandidatesProjectFilter(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractCandidate(t, d, "lower", time.Hour, func(s *Session) { s.Project = "alpha" })
@@ -2672,7 +2668,6 @@ func TestExtractCandidatesDoneRevisitBoundedByWatermark(t *testing.T) {
 }
 
 func TestExtractCandidatesFullScanPlanIsIndexBounded(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 
 	for _, tc := range []struct {
@@ -3079,7 +3074,6 @@ func TestActivateExtractGenerationRefusesDriftedDoneCoverage(t *testing.T) {
 // Partial and failed sessions can retain staged entries after a session write.
 // Activation must wait for extraction to refresh that output.
 func TestActivateExtractGenerationRefusesStaleStagedCoverage(t *testing.T) {
-	t.Parallel()
 	for _, state := range []string{ExtractProgressPartial, ExtractProgressFailed} {
 		t.Run(state, func(t *testing.T) {
 			d := testDB(t)
@@ -3773,7 +3767,6 @@ func TestActivateExtractGenerationServesFirstPartialCorpus(t *testing.T) {
 // generation must still cover everything eligible before it takes over, so
 // a complete corpus is never retired around a fragment.
 func TestActivateExtractGenerationRefusesPartialReplacementCorpus(t *testing.T) {
-	t.Parallel()
 	for name, incomplete := range map[string]func(*testing.T, *DB){
 		"a session never extracted": func(t *testing.T, d *DB) {
 			t.Helper()

@@ -572,7 +572,6 @@ func TestParseCodebuffSessionEmptyChatMetaLeavesCountsNonAuthoritative(
 // TestParseCodebuffSessionGitBranch covers branch capture from run-state.json;
 // gitChanges is absent when git is unavailable.
 func TestParseCodebuffSessionGitBranch(t *testing.T) {
-	t.Parallel()
 	chatMessages := `[
 		{"id":"user-1","variant":"user","content":"hi","timestamp":"03:04 PM"}
 	]`
@@ -610,7 +609,6 @@ func TestParseCodebuffSessionGitBranch(t *testing.T) {
 // TestParseCodebuffSessionTerminationStatus covers the ending
 // classification from the last assistant turn.
 func TestParseCodebuffSessionTerminationStatus(t *testing.T) {
-	t.Parallel()
 	runState := `{
 		"sessionState": {
 			"mainAgentState": {"agentType": "base2-deepseek"}
@@ -761,7 +759,6 @@ func TestParseCodebuffSession_JoinedTextContent(t *testing.T) {
 }
 
 func TestParseCodebuffSession_TimestampVariants(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		ts       string
@@ -814,7 +811,6 @@ func TestIsCodebuffTimestamp(t *testing.T) {
 }
 
 func TestParseCodebuffSessionDate_Formats(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		session string
@@ -1227,7 +1223,6 @@ func TestCodebuffAttachSkillNames_WordBoundaryMatch(t *testing.T) {
 }
 
 func TestCodebuffToolCategories(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		tool     string
 		category string
@@ -1297,7 +1292,6 @@ func TestParseCodebuffSession_ErrorVariant(t *testing.T) {
 }
 
 func TestParseCodebuffSessionTurnCostTable(t *testing.T) {
-	t.Parallel()
 	ai := func(id, creditsRaw string) string {
 		credits := ""
 		if creditsRaw != "" {
@@ -1410,7 +1404,6 @@ func TestParseCodebuffSessionTurnCostTable(t *testing.T) {
 }
 
 func TestParseCodebuffSessionTurnModelResolution(t *testing.T) {
-	t.Parallel()
 	const billedTurn = `{"id":"ai-1","variant":"ai","timestamp":"03:04 PM","credits":10%s}`
 	const legacyTranscript = `[{"id":"user-1","variant":"user","content":"hi","timestamp":"03:04 PM"}]`
 	const hostOnly = `{"sessionState":{"mainAgentState":{"agentType":"base2-deepseek"}}}`
@@ -1790,7 +1783,6 @@ func TestParseCodebuffSession_SessionNameRuneSafeTruncation(t *testing.T) {
 // TestParseCodebuffSessionAgentVariant covers variant routing: agent and
 // unknown future variants render as assistant content.
 func TestParseCodebuffSessionAgentVariant(t *testing.T) {
-	t.Parallel()
 	runState := `{"sessionState":{"mainAgentState":{"agentType":"base2-free-mimo"}}}`
 
 	t.Run("agent content renders as assistant", func(t *testing.T) {
@@ -1875,7 +1867,6 @@ func TestParseCodebuffSessionValidationErrors(t *testing.T) {
 // file attachment markers, the privacy exclusions (no paths, no full pasted
 // content), and the envelope-only message counting as a user message.
 func TestParseCodebuffSessionAttachmentEnvelope(t *testing.T) {
-	t.Parallel()
 	runState := `{"sessionState":{"mainAgentState":{"agentType":"base2-free-mimo"}}}`
 
 	t.Run("image attachments with and without filename", func(t *testing.T) {
@@ -1950,7 +1941,6 @@ func TestParseCodebuffSessionAttachmentEnvelope(t *testing.T) {
 }
 
 func TestParseCodebuffSessionAskUser(t *testing.T) {
-	t.Parallel()
 	const questions = `"questions":[
 		{"question":"Which database?","header":"Database","options":[{"label":"Postgres"}]},
 		{"question":"long question long question long question"}]`
@@ -2003,7 +1993,6 @@ func TestParseCodebuffSessionAskUser(t *testing.T) {
 // TestParseCodebuffSessionSponsoredAndAgentList covers the two new block
 // types and their privacy exclusions.
 func TestParseCodebuffSessionSponsoredAndAgentList(t *testing.T) {
-	t.Parallel()
 	runState := `{"sessionState":{"mainAgentState":{"agentType":"base2-free-mimo"}}}`
 
 	t.Run("sponsored proposal with consent", func(t *testing.T) {

@@ -365,7 +365,6 @@ func ccListingWithEnvironments(environments string) string {
 }
 
 func TestCodexCloudCwdKeepsNewestEnvironmentFolder(t *testing.T) {
-	t.Parallel()
 	first := ccListingWithEnvironments(`[{"environmentId":"env-1","cwd":"/workspace/project-a"}]`)
 	tests := []struct {
 		name  string
@@ -388,7 +387,6 @@ func TestCodexCloudCwdKeepsNewestEnvironmentFolder(t *testing.T) {
 }
 
 func TestCodexCloudToolResultStatus(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		item string
@@ -439,7 +437,6 @@ func TestCodexCloudSkipsEmptyReasoning(t *testing.T) {
 }
 
 func TestCodexCloudDelegatedParent(t *testing.T) {
-	t.Parallel()
 	const parentID = "0f8e1c2a-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
 	const childID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 	delegation := func(id string) string {
@@ -487,7 +484,6 @@ func TestCodexCloudDelegatedParent(t *testing.T) {
 }
 
 func TestCodexCloudAccountFromPath(t *testing.T) {
-	t.Parallel()
 	const key = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 	tests := []struct {
 		name string

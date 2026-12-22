@@ -83,7 +83,6 @@ func TestCopyReparsedFrustrationCounts(t *testing.T) {
 }
 
 func TestCopyOrphanedDataCodexTrashIsNotAReparse(t *testing.T) {
-	t.Parallel()
 	for _, trash := range []bool{false, true} {
 		t.Run(fmt.Sprintf("trash=%t", trash), func(t *testing.T) {
 			ctx := t.Context()
@@ -351,7 +350,6 @@ func TestCopySyncStateAcceptsDatabaseWithoutArtifactImportTables(t *testing.T) {
 }
 
 func TestCopySyncStateRejectsIncompatibleCheckpointStages(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name               string
 		sourceEntries      []ArtifactCheckpointSession
@@ -537,7 +535,6 @@ func TestExecWithoutCancelDropsTempTableWithCanceledContext(t *testing.T) {
 }
 
 func TestCopyOrphanedDataPreservesHermesCronGroups(t *testing.T) {
-	t.Parallel()
 	for _, legacySchema := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy schema=%t", legacySchema), func(t *testing.T) {
 			ctx := t.Context()
@@ -794,7 +791,6 @@ func TestCopyOrphanedDataSanitizesCopiedContent(t *testing.T) {
 // sanitizedInputSourceDataVersion — and skipped rows survive the
 // copy verbatim.
 func TestCopySkipsSanitizeForSanitizedSource(t *testing.T) {
-	t.Parallel()
 	const rawContent = "nul\x00byte\x01kept"
 	const rawToolInput = "{\"cmd\":\"a\x00b\x01\"}"
 	const rawToolResult = "result\x00kept\x01"

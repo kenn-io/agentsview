@@ -74,7 +74,6 @@ func TestPrimeAgentProviderParsesFlatSessionAndAttributedUsage(t *testing.T) {
 }
 
 func TestPrimeAgentParentSessionPathSeparators(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		header string
@@ -123,7 +122,6 @@ func TestPrimeAgentAttributedUsageUsesLastKnownTargetAggregate(t *testing.T) {
 }
 
 func TestPrimeAgentFindSourceVerifiesDirectFilenameHeader(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		directID   string
@@ -169,7 +167,6 @@ func TestPrimeAgentFindSourceVerifiesDirectFilenameHeader(t *testing.T) {
 }
 
 func TestPrimeAgentFindSourceRejectsMismatchedStoredHints(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name           string
 		useFingerprint bool

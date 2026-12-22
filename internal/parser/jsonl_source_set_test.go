@@ -58,7 +58,6 @@ func TestJSONLSourceSetDiscoverRecursiveStableSources(t *testing.T) {
 }
 
 func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T) {
-	t.Parallel()
 	t.Run("configured root is not a directory", func(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "root.jsonl")
 		writeSourceFile(t, root, "{}\n")
@@ -252,7 +251,6 @@ func TestJSONLScopedDiscoveryRetainsConfiguredSourceIdentity(t *testing.T) {
 }
 
 func TestJSONLScopedDiscoveryPreservesSymlinkPolicy(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	target := t.TempDir()
 	writeSourceFile(t, filepath.Join(target, "session.jsonl"), "{}\n")
@@ -691,7 +689,6 @@ func sourceDisplayPaths(sources []SourceRef) []string {
 }
 
 func TestCleanJSONLRootsPreservesS3Scheme(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		roots []string

@@ -49,7 +49,6 @@ const (
 var goldenCursorSecret = []byte("agentsview-export-golden-secret-v1")
 
 func TestFmtCost(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -513,7 +512,6 @@ func assertCatalogGolden(t *testing.T, name string, got []byte) {
 }
 
 func TestDefaultUsageDateRange(t *testing.T) {
-	t.Parallel()
 	now := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
 
 	tests := []struct {
@@ -981,7 +979,6 @@ func TestResolveUsageWindow(t *testing.T) {
 }
 
 func TestResolveUsageWindowUsesReportTimezone(t *testing.T) {
-	t.Parallel()
 	loc, err := time.LoadLocation("America/Los_Angeles")
 	require.NoError(t, err)
 	now := time.Date(2026, 4, 17, 19, 0, 0, 0, loc)

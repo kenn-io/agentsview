@@ -68,7 +68,6 @@ func TestDeferredStartupOpensWatcherDispatchDuringSync(t *testing.T) {
 }
 
 func TestRunDeferredStartupSyncFallbackPerformsSkippedSync(t *testing.T) {
-	t.Parallel()
 	for _, firstImport := range []bool{false, true} {
 		t.Run(fmt.Sprintf("first-import-%t", firstImport), func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)

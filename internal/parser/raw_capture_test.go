@@ -172,7 +172,6 @@ func TestResolveRawCapturePlanRequiresDeclaredInterface(t *testing.T) {
 }
 
 func TestResolveRawCapturePlanValidatesProviderOwnedPlan(t *testing.T) {
-	t.Parallel()
 	captureRoot := t.TempDir()
 	localPath := filepath.Join(captureRoot, "project", "session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(localPath), 0o755))
@@ -454,7 +453,6 @@ func TestCodexProviderPlansTranscriptWithOptionalIndex(t *testing.T) {
 }
 
 func TestCodexReplayParentIDUsesOwningMetadata(t *testing.T) {
-	t.Parallel()
 	const own = `{"type":"session_meta","payload":{"id":"child"}}`
 	const foreignFork = `{"type":"session_meta","payload":{"id":"foreign","forked_from_id":"parent"}}`
 	const foreignSubagent = `{"type":"session_meta","payload":{"id":"foreign","source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent"}}}}}`
@@ -713,7 +711,6 @@ func TestResolveRawCapturePlanDoesNotExposeLocalPathInFilesystemError(t *testing
 }
 
 func TestSQLiteArchiveCapturePlanMembership(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"state.db", "session.jsonl"} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0o600))

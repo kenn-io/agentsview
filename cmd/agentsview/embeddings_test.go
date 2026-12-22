@@ -1102,7 +1102,6 @@ func TestEmbeddingsBuildDirectPrintsProgress(t *testing.T) {
 // prints the scan line instead of a misleading "0/0 chunks", while the
 // embedding phase prints chunk counters.
 func TestPrintBuildProgressPhases(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		phase string

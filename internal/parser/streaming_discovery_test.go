@@ -13,7 +13,6 @@ import (
 )
 
 func TestIncompleteDiscoveryScopesRequireCompleteFailureCoverage(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	scope := DiscoveryScope{Root: root, Path: filepath.Join(root, "unavailable"), Subtree: true}
 	localised := incompleteDiscoveryScope(AgentType("filesystem"), scope, "read subtree", os.ErrNotExist)

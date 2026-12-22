@@ -81,7 +81,6 @@ func TestCodexCloudMultiFileChangeEveryFileGetsItsResult(t *testing.T) {
 }
 
 func TestSessionTotalsCountEachIncreaseOnce(t *testing.T) {
-	t.Parallel()
 	counts := func(input, output int64) mirror.TokenCounts {
 		return mirror.TokenCounts{Input: input, Output: output, Total: input + output}
 	}
@@ -148,7 +147,6 @@ func TestSessionTotalsCountEachIncreaseOnce(t *testing.T) {
 }
 
 func TestCodexCloudGeneratedImageBecomesImageResult(t *testing.T) {
-	t.Parallel()
 	png := testjsonl.SolidPNGBase64(4, 3, color.RGBA{R: 200, G: 40, B: 90, A: 255})
 	text := base64.StdEncoding.EncodeToString([]byte("plain text, not an image"))
 	item := func(result string) string {

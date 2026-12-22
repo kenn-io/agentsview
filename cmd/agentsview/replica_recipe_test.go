@@ -84,7 +84,6 @@ func TestAdoptReplicaRecipe(t *testing.T) {
 }
 
 func TestAdoptReplicaRecipeFailsClosed(t *testing.T) {
-	t.Parallel()
 	other := func() storage.VectorGenerationInfo {
 		gen := vectorGeneration(publishedRecipeConfig("other-model"))
 		return storage.VectorGenerationInfo{

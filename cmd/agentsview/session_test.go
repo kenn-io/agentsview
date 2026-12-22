@@ -2514,7 +2514,6 @@ func TestSessionWatch_RejectsFormatFlag(t *testing.T) {
 // so "./session.jsonl" works on Windows and bare session IDs stay
 // classified as IDs regardless of platform.
 func TestLooksLikePath(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		in   string
 		want bool

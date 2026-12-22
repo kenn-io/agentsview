@@ -160,7 +160,6 @@ func TestRestoreAttachedSessionsInvalidatesMatchingAttachments(t *testing.T) {
 }
 
 func TestArchiveAttachmentRefusesLocalAuthority(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"installation", "machine alias", "retained publication authority", "archive-only"} {
 		t.Run(kind, func(t *testing.T) {
 			database := testDB(t)

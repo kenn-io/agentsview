@@ -109,7 +109,6 @@ func TestSearchContentWalksSessionBatchesInOrder(t *testing.T) {
 }
 
 func TestSearchContentSubstringPageParity(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
@@ -339,7 +338,6 @@ func TestContentSessionsStopsEarly(t *testing.T) {
 }
 
 func TestSubstringSessionNarrowerBranches(t *testing.T) {
-	t.Parallel()
 	materialized := substringFilter{sessions: "SELECT session_id FROM messages"}
 	for _, tc := range []struct {
 		name string

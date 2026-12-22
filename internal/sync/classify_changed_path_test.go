@@ -9,7 +9,6 @@ import (
 )
 
 func TestChangedPathWithinRoot(t *testing.T) {
-	t.Parallel()
 	sep := string(filepath.Separator)
 	cases := []struct {
 		name string

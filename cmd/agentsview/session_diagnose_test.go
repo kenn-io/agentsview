@@ -221,7 +221,6 @@ func TestSessionDiagnosisMissingEvidence(t *testing.T) {
 }
 
 func TestSessionDiagnosisInferredCompactions(t *testing.T) {
-	t.Parallel()
 	messages := make([]db.Message, db.MaxMessageLimit+1)
 	for i := range messages {
 		messages[i].Ordinal = i

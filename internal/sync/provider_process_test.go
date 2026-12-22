@@ -904,7 +904,6 @@ func TestPiebaldAuthoritativeRootsSkipUnverifiedStats(t *testing.T) {
 }
 
 func TestPiebaldTransientFailureClassesAreNotMemoized(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	dbPath, _ := writeProcessProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"

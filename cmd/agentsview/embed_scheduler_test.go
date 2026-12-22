@@ -167,7 +167,6 @@ func (m *collisionEmbedManager) BuildState() (<-chan struct{}, bool) {
 }
 
 func TestEmbedSchedulerRemembersFinishedBuildBeforeReceivingNotification(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name               string
 		runBeforeBuildEnds bool
@@ -208,7 +207,6 @@ func TestEmbedSchedulerRemembersFinishedBuildBeforeReceivingNotification(t *test
 }
 
 func TestEmbedSchedulerCollisionWaitsForBuild(t *testing.T) {
-	t.Parallel()
 	for _, backstop := range []bool{false, true} {
 		t.Run(fmt.Sprintf("backstop=%t", backstop), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -301,7 +299,6 @@ func TestEmbedSchedulerIncludeAutomatedThreadsIntoBuildRequests(t *testing.T) {
 }
 
 func TestEmbedSchedulerCollisionRetryUsesPauseState(t *testing.T) {
-	t.Parallel()
 	for _, paused := range []bool{false, true} {
 		t.Run(fmt.Sprintf("paused=%t", paused), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -346,7 +343,6 @@ func TestEmbedSchedulerBackstopTickIssuesBackstopBuild(t *testing.T) {
 }
 
 func TestEmbedSchedulerBuildsHoldIdleWorkLease(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		debounce time.Duration
@@ -890,7 +886,6 @@ func TestEmbeddingSyncEmitterForwardsThenNotifiesBothStores(t *testing.T) {
 }
 
 func TestLiveVectorServingNotify(t *testing.T) {
-	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("run_after_sync=%t", enabled), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1885,7 +1880,6 @@ func TestRecallSearchServesIndexWithinRevisionLag(t *testing.T) {
 }
 
 func TestRecallRevisionFresh(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		maxLag    int
@@ -2358,7 +2352,6 @@ func TestInstallDirectVectorSearcherVersionMismatchServesRebuildRequired(t *test
 }
 
 func TestEmbedSchedulerDefersBuildOnBatteryUntilAC(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name                     string
 		notify, backstop, replay bool

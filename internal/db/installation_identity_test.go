@@ -157,7 +157,6 @@ func TestInstallationResetDoesNotClaimPreviousIdentity(t *testing.T) {
 }
 
 func TestInstallationAdoptionKeepsNewestRootObservation(t *testing.T) {
-	t.Parallel()
 	const identity = "0123456789abcdef0123456789abcdef"
 	for _, newestMachine := range []string{"oldhost.example", identity} {
 		t.Run(newestMachine, func(t *testing.T) {

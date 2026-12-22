@@ -726,7 +726,6 @@ func TestDataStripImagesReadOnlyArchive(t *testing.T) {
 }
 
 func TestDataCompactEndpointUsesDaemonRunner(t *testing.T) {
-	t.Parallel()
 	for _, accept := range []string{"application/json", "text/event-stream"} {
 		t.Run(accept, func(t *testing.T) {
 			called := false
@@ -773,7 +772,6 @@ func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
 }
 
 func TestDataCompactEndpointMapsErrors(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		failure  error

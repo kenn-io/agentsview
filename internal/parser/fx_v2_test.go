@@ -70,7 +70,6 @@ func TestFxV2Discovery(t *testing.T) {
 }
 
 func TestFxV2SupersededTurn(t *testing.T) {
-	t.Parallel()
 	call := fxV2Item(1, "tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
 	result := fxV2Item(1, "tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
 	for _, repeated := range []bool{false, true} {
@@ -94,7 +93,6 @@ func TestFxV2SupersededTurn(t *testing.T) {
 }
 
 func TestFxV2MalformedFrames(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, tail, errContains string
 		wantError               bool
@@ -127,7 +125,6 @@ func TestFxV2MalformedFrames(t *testing.T) {
 }
 
 func TestFxV2Usage(t *testing.T) {
-	t.Parallel()
 	path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":2,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3}}`)
 	session, _, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
@@ -157,7 +154,6 @@ func TestFxV2Usage(t *testing.T) {
 }
 
 func TestFxV2LargeMessageBlob(t *testing.T) {
-	t.Parallel()
 	for _, role := range []string{"user", "assistant"} {
 		t.Run(role, func(t *testing.T) {
 			hash := strings.Repeat("a", 64)
@@ -184,7 +180,6 @@ func TestFxV2UsageModel(t *testing.T) {
 }
 
 func TestFxV2BlobsAndMovedFiles(t *testing.T) {
-	t.Parallel()
 	hash, mapHash := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	for _, mode := range []string{"native", "converted", "missing-map", "invalid-map", "missing-blob"} {
 		t.Run(mode, func(t *testing.T) {
@@ -233,7 +228,6 @@ func TestFxV2MetadataAndInterruption(t *testing.T) {
 }
 
 func TestFxV2CompactionSummary(t *testing.T) {
-	t.Parallel()
 	for name, summary := range map[string]string{
 		"string": `"Summary with \"quotes\"\nNext line"`,
 		"object": `{"text":"Summary with \"quotes\"\nNext line"}`,
@@ -361,7 +355,6 @@ func TestFxV2LegacyUsageRefresh(t *testing.T) {
 }
 
 func TestFxV2ContinuedTurns(t *testing.T) {
-	t.Parallel()
 	call := fxV2Item(1, "tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
 	result := fxV2Item(1, "tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
 	user := fxV2Item(1, "user", `{"text":"Hello"}`)

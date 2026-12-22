@@ -205,7 +205,6 @@ func TestGitTrailerAmend(t *testing.T) {
 }
 
 func TestGitTrailerUnavailable(t *testing.T) {
-	t.Parallel()
 	for _, state := range []string{"missing", "failure", "no session", "ambiguous"} {
 		t.Run(state, func(t *testing.T) {
 			f := newGitTrailerFixture(t)
@@ -246,7 +245,6 @@ func TestGitHookInstallExecutableError(t *testing.T) {
 }
 
 func TestGitHookInstall(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct{ hooksDir, subdir string }{
 		{".git/hooks", ""}, {"custom-hooks", ""}, {"custom-hooks ", ""}, {"custom-hooks", "nested/dir"},
 	} {

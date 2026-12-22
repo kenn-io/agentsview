@@ -199,7 +199,6 @@ func TestHandleToolSequences_NoSequences(t *testing.T) {
 }
 
 func TestHandleToolSequences_Termination(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	tests := []struct {
 		name       string
@@ -320,7 +319,6 @@ func TestHandleToolSequences_ScopeAndPresence(t *testing.T) {
 }
 
 func TestHandleToolSequences_RetainedEvidence(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	t.Run("labelled image and staged summary stays unknown", func(t *testing.T) {
 		id := "tool-sequences-labelled-summary"
@@ -406,7 +404,6 @@ func TestHandleToolSequences_ReadOnly(t *testing.T) {
 }
 
 func TestHandleToolSequences_ReadErrors(t *testing.T) {
-	t.Parallel()
 	for _, failure := range []string{"session", "messages"} {
 		t.Run(failure, func(t *testing.T) {
 			te := setup(t)
@@ -554,7 +551,6 @@ func (s *toolSequenceChangingStore) GetAllMessages(ctx context.Context, id strin
 }
 
 func TestHandleToolSequences_SyncDuringRead(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		changes int
@@ -597,7 +593,6 @@ func TestHandleToolSequences_SyncDuringRead(t *testing.T) {
 }
 
 func TestHandleToolSequences_ReadBinding(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		change string
 		status int
@@ -669,7 +664,6 @@ func (s *toolSequenceBinderStore) SessionSourceChanged(err error) bool {
 }
 
 func TestHandleToolSequences_SourceBinding(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		moves   map[int]bool

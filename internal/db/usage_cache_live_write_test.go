@@ -65,7 +65,6 @@ func liveWriteDailyInput(t *testing.T, database *DB, project string) int {
 // beforeEnsure seam runs on the detached build goroutine, after this request's
 // facts are already filled, which is exactly the window that used to fail.
 func TestUsageSummarySurvivesArchiveWriteDuringRollupBuild(t *testing.T) {
-	t.Parallel()
 	for _, testCase := range []struct {
 		name          string
 		writtenID     string
@@ -457,7 +456,6 @@ func TestUsageCoverageTickNeedsBackfillEnabled(t *testing.T) {
 }
 
 func TestUsageNotificationRefreshesWrittenSession(t *testing.T) {
-	t.Parallel()
 	for _, daemon := range []bool{false, true} {
 		t.Run(strconv.FormatBool(daemon), func(t *testing.T) {
 			database := testDB(t)
@@ -596,7 +594,6 @@ func TestUsageNotificationRequeuesPeersWhenChannelFull(t *testing.T) {
 }
 
 func TestUsageNotificationRefreshChunks(t *testing.T) {
-	t.Parallel()
 	for _, testCase := range []struct {
 		name         string
 		sessions     int
@@ -647,7 +644,6 @@ func TestUsageNotificationRefreshChunks(t *testing.T) {
 }
 
 func TestUsageNotificationLargeBurstBoundsOverflow(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{4096, 20000} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			database := testDB(t)
@@ -944,7 +940,6 @@ func TestUsageCacheFillSerializesBehindHeldCacheWriter(t *testing.T) {
 // Reproduces continuous live Codex sync updating a session's rollup between
 // prepareUsageWindow and usageRollupQuery on every attempt.
 func TestUsageSummarySurvivesContinuousLiveSyncBeforeRead(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		journal bool
@@ -1032,7 +1027,6 @@ func TestUsageSummarySurvivesContinuousLiveSyncBeforeRead(t *testing.T) {
 // and must apply refreshed baked metadata/filter membership from accepted
 // forward installs.
 func TestUsageRollupForwardInstallSafety(t *testing.T) {
-	t.Parallel()
 	t.Run("rejects older revision and foreign pricing", func(t *testing.T) {
 		database := testDB(t)
 		ctx := t.Context()

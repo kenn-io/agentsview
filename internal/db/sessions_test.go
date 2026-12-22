@@ -424,7 +424,6 @@ func TestSessionTranscriptFidelityRoundTrips(t *testing.T) {
 }
 
 func TestUpsertSessionTerminationStatus(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -469,7 +468,6 @@ func TestUpsertSessionTerminationStatus(t *testing.T) {
 }
 
 func TestListSessionsTerminationFilter(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -790,7 +788,6 @@ func TestSessionKindAndPromptSourceDefaultEmpty(t *testing.T) {
 }
 
 func TestGetSessionName(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -952,7 +949,6 @@ func TestRecentSessionSourcesFiltersToLiveLocalAgentSources(t *testing.T) {
 }
 
 func TestRecentSessionSourcesUsesBoundedRangeAfterReopen(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{10, 200} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			ctx := t.Context()

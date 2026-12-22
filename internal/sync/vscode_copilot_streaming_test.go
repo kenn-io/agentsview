@@ -24,7 +24,6 @@ const growingCopilotFinish = `{"kind":2,"k":["requests",0,"response"],"v":[{"kin
 `
 
 func TestVSCodeCopilotGrowingResponsePins(t *testing.T) {
-	t.Parallel()
 	initial, todo, _ := strings.Cut(growingCopilotStart, "\n")
 	textStart := initial + "\n" + `{"kind":2,"k":["requests",0,"response"],"v":[{"value":"Let me check."}]}` + "\n"
 	for _, agent := range []parser.AgentType{parser.AgentVSCodeCopilot, parser.AgentPositron} {

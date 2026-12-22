@@ -10,7 +10,6 @@ import (
 )
 
 func TestOpenCodeStorageFingerprintMatchesNames(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, sessionName, sessionID, firstID, secondID, hash string
 		want                                                  bool

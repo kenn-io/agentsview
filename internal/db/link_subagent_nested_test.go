@@ -111,7 +111,6 @@ func TestLinkSubagentSessionsReParentsNestedGrandchild(t *testing.T) {
 }
 
 func TestSubagentFinalizationHonorsCanceledContext(t *testing.T) {
-	t.Parallel()
 	t.Run("link", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "spawner", "p", func(s *Session) {
@@ -343,7 +342,6 @@ func forceBackfilledSelfParent(t *testing.T, d *DB, id string) {
 }
 
 func TestLinkSubagentSessionsRejectsSelfEdges(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		link       func(*DB) error
@@ -575,7 +573,6 @@ func TestLinkSubagentSessionsRollsBackLegacyRepairOnFailure(t *testing.T) {
 // earliest-started spawner is the real one, which makes the resolution
 // deterministic in both ingestion orders below.
 func TestLinkSubagentSessionsConvergesAcrossIngestionOrder(t *testing.T) {
-	t.Parallel()
 	const (
 		realSpawner = "real-spawner"
 		copySpawner = "copied-spawner"
@@ -790,7 +787,6 @@ func TestLinkSubagentSessionsEqualStartTieKeepsEstablishedParent(
 // provisional parent as evidence. Both the global and watcher-scoped linkers
 // must converge to the real spawner.
 func TestLinkSubagentSessionsCopyFirstTieUsesParserParent(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		start *string
@@ -927,7 +923,6 @@ func TestLinkSubagentSessionsSubMillisecondTieKeepsEstablishedParent(
 // Both archive sizes are exercised so the assertion cannot pass merely
 // because the planner had no statistics to work with.
 func TestLinkSubagentSessionsPlanScalesWithSpawnEdges(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		sessions int
@@ -971,7 +966,6 @@ func TestLinkSubagentSessionsPlanScalesWithSpawnEdges(t *testing.T) {
 // must be left alone; that skip is what bounds a single-session watcher sync
 // by the changed batch instead of the archive.
 func TestLinkSubagentSessionsForSessionsScopesToBatch(t *testing.T) {
-	t.Parallel()
 	setup := func(t *testing.T) *DB {
 		t.Helper()
 		d := testDB(t)
@@ -1109,7 +1103,6 @@ func TestLinkSubagentSessionsForSessionsChunksLargeBatches(t *testing.T) {
 }
 
 func TestParentRepairCountsExcludeRolledBackChunks(t *testing.T) {
-	t.Parallel()
 	for _, queued := range []bool{false, true} {
 		name := "scoped"
 		if queued {
@@ -1391,7 +1384,6 @@ func TestRepairQueuedSubagentParentsMigratesLegacyCleanupIntent(t *testing.T) {
 // sessions nor tool_calls may be scanned — both UNION branches have to seek
 // their index and the archive's size must never enter the plan.
 func TestLinkSubagentSessionsForSessionsPlanIsBatchBounded(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		sessions int

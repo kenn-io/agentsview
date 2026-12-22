@@ -56,7 +56,6 @@ func TestBuildSessionToolSequences_UTF8AndCallCap(t *testing.T) {
 }
 
 func TestBuildSessionToolSequences_ResultLengthSemantics(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		row       signals.ToolCallRow

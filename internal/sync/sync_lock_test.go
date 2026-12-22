@@ -130,7 +130,6 @@ func TestEngineSyncLockOverlappingYieldsAllResume(t *testing.T) {
 }
 
 func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
-	t.Parallel()
 	waitFor := func(t *testing.T, lock *engineSyncLock, count int) {
 		t.Helper()
 		require.Eventually(t, func() bool { return lock.waiting() == count }, 10*time.Second, time.Millisecond)

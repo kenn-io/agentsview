@@ -419,7 +419,6 @@ func TestCursorStoreMalformedMetaKeepsTranscript(t *testing.T) {
 }
 
 func TestCursorStoreMissingTableKeepsTranscript(t *testing.T) {
-	t.Parallel()
 	for _, missing := range []string{"meta", "blobs"} {
 		t.Run(missing, func(t *testing.T) {
 			fx := setupCursorStoreFixture(t, false)
@@ -457,7 +456,6 @@ func TestCursorStoreMissingMetadataKeepsTranscript(t *testing.T) {
 }
 
 func TestCursorStoreMissingColumnKeepsTranscript(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		missing string
 		schema  string
@@ -549,7 +547,6 @@ func TestCursorStoreMissingSelectedRootKeepsTranscript(t *testing.T) {
 }
 
 func TestCursorStoreUnsupportedRootKeepsTranscript(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		root []byte
@@ -579,7 +576,6 @@ func TestCursorStoreUnsupportedRootKeepsTranscript(t *testing.T) {
 }
 
 func TestCursorStoreIndexFailureKeepsTranscripts(t *testing.T) {
-	t.Parallel()
 	for _, failure := range []string{"chats is a file", "unreadable workspace"} {
 		t.Run(failure, func(t *testing.T) {
 			fx := setupCursorStoreFixture(t, false)
@@ -647,7 +643,6 @@ func TestCursorStoreUnreadableMatchingStoreReturnsError(t *testing.T) {
 }
 
 func TestCursorStoreAccessFailureKeepsEnrichmentRetryable(t *testing.T) {
-	t.Parallel()
 	for _, target := range []string{"store", "session directory"} {
 		t.Run(target, func(t *testing.T) {
 			fx := setupCursorStoreFixture(t, false)
@@ -700,7 +695,6 @@ func TestCursorStoreAccessFailureKeepsEnrichmentRetryable(t *testing.T) {
 }
 
 func TestCursorStoreUncachedEventAccessFailureRemainsRetryable(t *testing.T) {
-	t.Parallel()
 	for _, discovery := range []string{"before discovery", "after transcript-only discovery"} {
 		t.Run(discovery, func(t *testing.T) {
 			fx := setupCursorStoreFixture(t, false)
@@ -1189,7 +1183,6 @@ func TestCursorStoreDoesNotDiscoverStoreOnlySession(t *testing.T) {
 }
 
 func TestCursorStoreResolveMetadataDir(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		root      string
 		wantChats bool

@@ -106,7 +106,6 @@ func TestSQLiteContainerStateDetectsFileReplacement(t *testing.T) {
 // the equality check sound; under any other format those bytes are opaque,
 // so the container must fail closed to "never trusted" instead.
 func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
-	t.Parallel()
 	writeWAL := func(t *testing.T, dbPath string, magic, version uint32) {
 		t.Helper()
 		header := make([]byte, 40)

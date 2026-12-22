@@ -413,7 +413,6 @@ func TestDashboardPartsReleasesScanPermitBeforeFill(t *testing.T) {
 }
 
 func TestDashboardPartsMemoOversizedBatchPreservesHotParts(t *testing.T) {
-	t.Parallel()
 	part := func(id string) kept.Part[dashboardPart] { return kept.Part[dashboardPart]{ID: id, Fingerprint: "v"} }
 	a, b, c, d := part("a"), part("b"), part("c"), part("d")
 	cases := []struct {
@@ -503,7 +502,6 @@ func TestDashboardPartsSavedFilterRefreshesMemoRecency(t *testing.T) {
 }
 
 func TestDashboardPartsMemoSkipsOversizedPart(t *testing.T) {
-	t.Parallel()
 	t.Run("larger than budget", func(t *testing.T) {
 		small := kept.Part[dashboardPart]{ID: "a", Fingerprint: "v"}
 		large := kept.Part[dashboardPart]{ID: "b", Fingerprint: "v", Value: dashboardPart{Velocity: SessionVelocity{TurnCycles: make([]float64, 1)}}}
@@ -532,7 +530,6 @@ func TestDashboardPartsMemoSkipsOversizedPart(t *testing.T) {
 }
 
 func TestDashboardPartsMemoEvictsLeastRecentlyUsed(t *testing.T) {
-	t.Parallel()
 	part := func(id, fingerprint string, cycles int) kept.Part[dashboardPart] {
 		return kept.Part[dashboardPart]{ID: id, Fingerprint: fingerprint, Value: dashboardPart{Velocity: SessionVelocity{TurnCycles: make([]float64, cycles)}}}
 	}

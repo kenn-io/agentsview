@@ -26,7 +26,6 @@ func TestCodexForkStateBeforeProvenanceSchema(t *testing.T) {
 }
 
 func TestCodexForkProvenanceFailureRollsBackContent(t *testing.T) {
-	t.Parallel()
 	for _, route := range []string{"batch", "staged"} {
 		t.Run(route, func(t *testing.T) {
 			database := testDB(t)

@@ -17,7 +17,6 @@ import (
 )
 
 func TestListSessionsIDsHTTP(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "codex:shared", "app", 2, func(s *db.Session) { s.UserMessageCount = 1 })
 	te.seedSession(t, "node-a~codex:shared", "app", 2, func(s *db.Session) { s.Machine = "node-a"; s.IsAutomated = true; s.UserMessageCount = 1 })

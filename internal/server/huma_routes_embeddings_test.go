@@ -229,7 +229,6 @@ func TestEmbeddingsRoutesSelectRecallStoreManager(t *testing.T) {
 // [vector].include_automated scope (matching scheduler and CLI builds), and
 // an explicit value overrides that scope in either direction.
 func TestEmbeddingsBuildIncludeAutomatedDefaulting(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name             string
 		configured       bool
@@ -268,7 +267,6 @@ func TestEmbeddingsBuildIncludeAutomatedDefaulting(t *testing.T) {
 }
 
 func TestEmbeddingsBuildInvalidRequestReturnsBadRequest(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		req  vector.BuildRequest

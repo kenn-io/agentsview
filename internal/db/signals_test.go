@@ -262,7 +262,6 @@ func TestBackfillSignalsMarkerOnlyOnSuccess(t *testing.T) {
 // instead of freezing pre-append derived data as current. Only the
 // signal update itself restores the version.
 func TestMessageWritesInvalidateQualitySignalVersion(t *testing.T) {
-	t.Parallel()
 	ctx := t.Context()
 	tests := []struct {
 		name  string

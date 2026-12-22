@@ -10,7 +10,6 @@ import (
 )
 
 func TestSQLiteCompanionChangedPathRelevance(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	cli := filepath.Join(root, "antigravity-cli")
 	ide := filepath.Join(root, "antigravity")

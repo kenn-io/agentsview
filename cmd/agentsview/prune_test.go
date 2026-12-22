@@ -18,7 +18,6 @@ import (
 )
 
 func TestPrunerKeepsSharedSourceFiles(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"delete", "dry run", "abort"} {
 		t.Run(mode, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
@@ -136,7 +135,6 @@ func TestPrunerRemovesClaudeAndKeepsHermes(t *testing.T) {
 }
 
 func TestPrunerRemovesStandaloneTranscripts(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []string{"hermes", "augure-desktop", "pi"} {
 		t.Run(agent, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
@@ -249,7 +247,6 @@ func TestPrunerPrunesChainsInOnePass(t *testing.T) {
 }
 
 func TestConfirm(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -298,7 +295,6 @@ By project:
 }
 
 func TestFormatBytes(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		input int64
 		want  string
@@ -369,7 +365,6 @@ func TestPrunerMaxMessagesCountsUserOnly(t *testing.T) {
 }
 
 func TestPruner_PruneScenarios(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		input      string
@@ -443,7 +438,6 @@ func TestPruner_PruneScenarios(t *testing.T) {
 }
 
 func TestPrunerIDs(t *testing.T) {
-	t.Parallel()
 	for _, dryRun := range []bool{true, false} {
 		t.Run(fmt.Sprintf("dryRun=%t", dryRun), func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
@@ -527,7 +521,6 @@ func TestPrunerDatabaseEntry(t *testing.T) {
 }
 
 func TestPrunerFilterSharedPaths(t *testing.T) {
-	t.Parallel()
 	for _, pathCount := range []int{2, 1001} {
 		t.Run(fmt.Sprintf("paths=%d", pathCount), func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)

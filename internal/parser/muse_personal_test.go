@@ -66,7 +66,6 @@ func TestMusePersonalFixture(t *testing.T) {
 // testdata/muse_personal/sources. Each models one value of the top-level
 // source that Muse Personal stamps on its first user-role item.
 func TestMusePersonalSourceSessionKind(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		fixture   string
 		wantKind  string
@@ -108,7 +107,6 @@ func TestMusePersonalSourceSessionKind(t *testing.T) {
 }
 
 func TestMusePersonalSessionKindUsesFirstUserItem(t *testing.T) {
-	t.Parallel()
 	// item omits the source key when source is empty.
 	item := func(seq int, source, role, text string) string {
 		sourceField := ""
@@ -170,7 +168,6 @@ func TestMusePersonalSessionKindUsesFirstUserItem(t *testing.T) {
 }
 
 func TestMusePersonalSubagentParentLink(t *testing.T) {
-	t.Parallel()
 	const (
 		parent   = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
 		other    = "99999999-aaaa-4bbb-8ccc-dddddddddddd"
@@ -354,7 +351,6 @@ func TestMusePersonalDefersUnterminatedTail(t *testing.T) {
 }
 
 func TestMusePersonalAdvisoryIndex(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, index, want string }{
 		{"missing", "", "2026-10-05T15:04:06Z"},
 		{"trailing JSON", `{"version":1,"sessions":[{"session_id":"11111111-2222-4333-8444-555555555555","agent_id":"66666666-7777-4888-8999-000000000000","created_at":"2026-10-05T15:04:05Z","updated_at":"2026-10-05T16:00:00Z"}]} {}`, "2026-10-05T15:04:06Z"},
@@ -408,7 +404,6 @@ func TestMusePersonalLateSignedThinkingFixture(t *testing.T) {
 }
 
 func TestMusePersonalUnknownDiscriminators(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, record, want string }{
 		{"record", `{"type":"future_record","source":"runtime.future","created_at":"2026-10-05T15:04:06Z","text":"opaque-sentinel-body"}` + "\n", "unsupported:record:future_record"},
 		{"role", musePersonalTestItem(0, `{"type":"message","role":"future_role","text":"opaque-sentinel-body"}`), "unsupported:role:future_role"},
@@ -429,7 +424,6 @@ func TestMusePersonalUnknownDiscriminators(t *testing.T) {
 }
 
 func TestMusePersonalFutureRecordTimestampShapes(t *testing.T) {
-	t.Parallel()
 	for _, timestamp := range []string{`"2026-10-05T15:04:06Z"`, `1791212646`} {
 		t.Run(timestamp, func(t *testing.T) {
 			p, _ := musePersonalTestProvider(t, `{"type":"future_record","created_at":`+timestamp+`,"opaque":"private-body"}`+"\n")

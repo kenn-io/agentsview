@@ -17,7 +17,6 @@ func resetUserAutomationPatterns() {
 }
 
 func TestIsAutomatedSessionMetadata(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name        string
 		sessionKind string
@@ -42,7 +41,6 @@ func TestIsAutomatedSessionMetadata(t *testing.T) {
 }
 
 func TestIsAutomatedSession(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		firstMessage string

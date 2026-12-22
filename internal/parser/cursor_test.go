@@ -93,7 +93,6 @@ func TestCursorTimestampNoonMidnight(t *testing.T) {
 }
 
 func TestCursorTimestampExplicitOffsets(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		tag  string
@@ -129,7 +128,6 @@ func TestCursorTimestampExplicitOffsets(t *testing.T) {
 }
 
 func TestCursorMalformedTimestampTag(t *testing.T) {
-	t.Parallel()
 	fallback := cursorTestTime(t, "2026-01-01T00:00:00Z")
 	tests := []struct {
 		name        string
@@ -268,7 +266,6 @@ func TestCursorParentAndChildTimestamps(t *testing.T) {
 }
 
 func TestExtractAssistantContent(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name             string
 		lines            []string
@@ -548,7 +545,6 @@ func TestExtractAssistantContentCursorApplyPatchDedentsRawPatch(t *testing.T) {
 }
 
 func TestIsContainedIn_EdgeCases(t *testing.T) {
-	t.Parallel()
 	// isContainedIn is in sync/discovery.go; we test
 	// isBlockBodyEnd here since it's in cursor.go.
 	tests := []struct {
@@ -571,7 +567,6 @@ func TestIsContainedIn_EdgeCases(t *testing.T) {
 }
 
 func TestCursorSessionID(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		path string
 		want string
@@ -589,7 +584,6 @@ func TestCursorSessionID(t *testing.T) {
 }
 
 func TestIsCursorJSONL(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		data string
@@ -648,7 +642,6 @@ func TestIsCursorJSONL(t *testing.T) {
 }
 
 func TestParseCursorJSONL(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name             string
 		lines            []string
@@ -806,7 +799,6 @@ func TestParseCursorJSONL(t *testing.T) {
 }
 
 func TestDecodeCursorProjectDir(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		input string
 		want  string
@@ -890,7 +882,6 @@ func TestDecodeCursorProjectDir(t *testing.T) {
 }
 
 func TestParseCursorTranscriptRel(t *testing.T) {
-	t.Parallel()
 	join := func(parts ...string) string { return filepath.Join(parts...) }
 	tests := []struct {
 		name string
@@ -948,7 +939,6 @@ func TestParseCursorTranscriptRel(t *testing.T) {
 }
 
 func TestCursorTranscriptLocationFromPath(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	tests := []struct {
 		name string

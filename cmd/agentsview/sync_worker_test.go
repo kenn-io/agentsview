@@ -647,7 +647,6 @@ func TestSyncWorkerStartupAbortedResyncFallsBackIncremental(t *testing.T) {
 // minority of permanent parse failures is a valid replacement the daemon must
 // not discard.
 func TestResyncBuildResultFromStatsToleratesMinorityParseFailures(t *testing.T) {
-	t.Parallel()
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	tests := []struct {
@@ -761,7 +760,6 @@ func TestWorkerRebuildHandsDeferredForkToWatcher(t *testing.T) {
 }
 
 func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"startup", "sync"} {
 		t.Run(mode, func(t *testing.T) {
 			const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

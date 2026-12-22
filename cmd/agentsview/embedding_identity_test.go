@@ -43,7 +43,6 @@ func assertEmbeddingIdentityCompatibility(
 }
 
 func TestEmbeddingIdentitySeparatesVectorSettings(t *testing.T) {
-	t.Parallel()
 	baseline := config.VectorEmbeddingsConfig{
 		Model: "embeddinggemma-2-914f7f89-text-768", Dimension: 768, MaxInputChars: 8192,
 		QueryPrefix: "task: search result | query: ", DocumentPrefix: "title: none | text: ",
@@ -68,7 +67,6 @@ func TestEmbeddingIdentitySeparatesVectorSettings(t *testing.T) {
 }
 
 func TestEmbeddingIdentityIgnoresOperationalSettings(t *testing.T) {
-	t.Parallel()
 	baseline := config.VectorEmbeddingsConfig{
 		Model: "nomic-embed-text", Dimension: 768, MaxInputChars: 8192,
 		Servers: map[string]config.VectorEmbeddingsServerConfig{

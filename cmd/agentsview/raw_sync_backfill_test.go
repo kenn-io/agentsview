@@ -53,7 +53,6 @@ func TestRawSyncBackfillValidatesFlagsBeforeConfigSideEffects(t *testing.T) {
 }
 
 func TestNormalizeRawSyncBackfillConfigCanonicalizesSelection(t *testing.T) {
-	t.Parallel()
 	for _, basePath := range []string{"", "/av", "/tenant%2Fname"} {
 		t.Run(basePath, func(t *testing.T) {
 			cfg, err := normalizeRawSyncBackfillConfig(rawSyncBackfillConfig{

@@ -279,7 +279,6 @@ func TestSessionUsageJSONSchemaIncludesSubagentContract(t *testing.T) {
 }
 
 func TestRenderSessionUsageHuman_SubagentLines(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name              string
 		subagentCount     int

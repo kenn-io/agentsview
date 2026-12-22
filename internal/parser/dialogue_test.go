@@ -35,7 +35,6 @@ func TestCodexDialogueExcludesStructuredPayloads(t *testing.T) {
 }
 
 func TestStructuredParsersRetainDialogueProjection(t *testing.T) {
-	t.Parallel()
 	const blocks = `[{"type":"text","text":"Literal [Read: quokka.txt] [Thinking] quotation"},{"type":"thinking","thinking":"reasoningneedle"},{"type":"tool_use","id":"call_a","name":"Read","input":{"file_path":"quokka.txt"}}]`
 	for _, tc := range []struct {
 		name  string

@@ -57,7 +57,6 @@ func TestPromptPRLinksGitHubDiffAndPatchFilter(t *testing.T) {
 }
 
 func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
-	t.Parallel()
 	t.Run("missing column", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "archive.db")
 		d, err := OpenIsolated(t.Context(), path)
@@ -282,7 +281,6 @@ func TestPromptPRLinksUsagePolicyWithRetainedHistory(t *testing.T) {
 }
 
 func TestPromptPRLinksBatchAndStagedDialogueReplacement(t *testing.T) {
-	t.Parallel()
 	for _, method := range []string{"single", "batch", "staged", "content"} {
 		t.Run(method, func(t *testing.T) {
 			d := testDB(t)
@@ -345,7 +343,6 @@ func TestPromptPRLinksMetadataUpsertPreservesLinks(t *testing.T) {
 }
 
 func TestPromptPRLinksUsageOrphanCopy(t *testing.T) {
-	t.Parallel()
 	for _, legacy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "current", true: "legacy"}[legacy], func(t *testing.T) {
 			source := testDB(t)
@@ -493,7 +490,6 @@ func TestPromptPRLinksBackfillUsesDialogue(t *testing.T) {
 }
 
 func TestToolPRLinksArchiveUpgrade(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, category, field string
 		prompt, command       string
@@ -565,7 +561,6 @@ func TestToolPRLinksStoredMessages(t *testing.T) {
 }
 
 func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
-	t.Parallel()
 	structuredLink, ok := parser.NewPRLink("https://github.com/example/repo/pull/1", "example/repo", 1)
 	require.True(t, ok)
 

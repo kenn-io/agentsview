@@ -304,7 +304,6 @@ func TestUploadedLauncherLinksChild(t *testing.T) {
 }
 
 func TestUploadSessionPrivacyPolicy(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		content config.ArchiveContent

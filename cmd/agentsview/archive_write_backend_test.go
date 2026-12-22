@@ -539,7 +539,6 @@ func TestDaemonPGPushWatchCopiesChangesAfterSuccessfulCatchup(t *testing.T) {
 }
 
 func TestDaemonPGPushWatchLifecycleAlwaysSyncs(t *testing.T) {
-	t.Parallel()
 	for _, order := range []string{"lifecycle only", "archive before lifecycle", "lifecycle before archive"} {
 		t.Run(order, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -890,7 +889,6 @@ func TestPushWatchProductionOwnersRetainPartialStartupUntilPeriodicSuccess(
 }
 
 func TestDaemonPushWatchRetriesPartialArchiveChanges(t *testing.T) {
-	t.Parallel()
 	for _, owner := range daemonPushWatchOwnerCases(t) {
 		t.Run(owner.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -930,7 +928,6 @@ func TestDaemonPushWatchRetriesPartialArchiveChanges(t *testing.T) {
 }
 
 func TestLocalPushWatchOwnersFallbackUsesActiveIntervalFloor(t *testing.T) {
-	t.Parallel()
 	for _, owner := range localPushWatchOwnerCases(t) {
 		t.Run(owner.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1081,7 +1078,6 @@ func TestDaemonPGPushWatchRetainsOpenCodeSHMWhenOverlappingUnsupportedProvider(t
 }
 
 func TestDaemonPGPushWatchSuppressesNonDataOpenCodeWALBatches(t *testing.T) {
-	t.Parallel()
 	size := func(value int) *int { return &value }
 	tests := []struct {
 		name   string
@@ -1125,7 +1121,6 @@ func TestDaemonPGPushWatchSuppressesNonDataOpenCodeWALBatches(t *testing.T) {
 }
 
 func TestDaemonPGPushWatchRetainsDataBearingMixedBatches(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1258,7 +1253,6 @@ func BenchmarkDaemonPGPushWatchRelevanceSHM(b *testing.B) {
 }
 
 func TestPushWatchRelevancePreservesAuthoritativeBatches(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{

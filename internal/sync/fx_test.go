@@ -182,7 +182,6 @@ func TestFxV2MixedModelDailyUsage(t *testing.T) {
 }
 
 func TestFxSyncV1Conversion(t *testing.T) {
-	t.Parallel()
 	for _, keepLegacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("keep legacy %t", keepLegacy), func(t *testing.T) {
 			root := t.TempDir()

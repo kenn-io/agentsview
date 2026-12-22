@@ -61,7 +61,6 @@ func TestKataHubEligibilityLoggedAtStartup(t *testing.T) {
 }
 
 func TestKataStatusRoute(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name          string
 		conn          func(t *testing.T) *kata.Conn
@@ -142,7 +141,6 @@ func TestKataStatusRouteWaitsForSlowUnavailableProbe(t *testing.T) {
 }
 
 func TestKataStatusRouteDefaultUsesConfig(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		pgURL     string

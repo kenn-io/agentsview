@@ -16,7 +16,6 @@ import (
 )
 
 func TestSearchSharesKeywordDeadlineThroughHTTP(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	searcher := &deadlineVectorSearcher{}
 	te.db.SetVectorSearcher(searcher)
@@ -305,7 +304,6 @@ func TestSearchContentConceptsIntersectDifferentExchangesThroughHTTP(t *testing.
 }
 
 func TestSearchContentConceptsRejectedRequestsThroughHTTP(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 	intent := withHeader("X-AgentsView-Search-Intent", "semantic")
 	for _, tc := range []struct {

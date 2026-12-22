@@ -68,7 +68,6 @@ func TestParseQoderSessionSidecarMetadata(t *testing.T) {
 }
 
 func TestQoderSidecarForkFromPreservesParserForkParent(t *testing.T) {
-	t.Parallel()
 	t.Run("promotes continuation parent", func(t *testing.T) {
 		sess := ParsedSession{
 			ParentSessionID:  "qoder:22222222-2222-4222-8222-222222222222",
@@ -293,7 +292,6 @@ func TestFindQoderSourceFile(t *testing.T) {
 }
 
 func TestDecodeQoderProjectDir(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		want string
@@ -357,7 +355,6 @@ func TestQoderFlatSourceFileLookup(t *testing.T) {
 }
 
 func TestIsValidQoderSessionID(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		id   string
 		want bool
@@ -385,7 +382,6 @@ func TestIsValidQoderSessionID(t *testing.T) {
 }
 
 func TestQoderFlatProjectHint(t *testing.T) {
-	t.Parallel()
 	t.Run("cli parent", func(t *testing.T) {
 		tmp := t.TempDir()
 		cliRoot := filepath.Join(tmp, "Qoder", "SharedClientCache", "cli", "projects")

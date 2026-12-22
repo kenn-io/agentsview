@@ -18,7 +18,6 @@ import (
 )
 
 func TestOpenCodeV2ToolFilesSurviveSync(t *testing.T) {
-	t.Parallel()
 	schema, err := os.ReadFile("../parser/testdata/opencode_v2/beta.sql")
 	require.NoError(t, err)
 	raw, err := os.ReadFile("../parser/testdata/opencode_v2/tool_files.json")

@@ -12,7 +12,6 @@ import (
 )
 
 func TestCoworkProviderSourceMethods(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000101"
 	metaPath, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -339,7 +338,6 @@ func TestCoworkProviderMetadataRemovalIgnoresBrokenSymlinkAmbiguity(t *testing.T
 }
 
 func TestCoworkProviderFullSessionIDPrefixLookup(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000103"
 	_, transcript := writeCoworkSession(t, root, coworkFixture{

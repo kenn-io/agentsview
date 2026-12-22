@@ -50,7 +50,6 @@ func TestSignalsFrustrationMemoReuse(t *testing.T) {
 }
 
 func TestSignalsFrustrationMemoInvalidation(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		change func(*testing.T, *DB)
@@ -258,7 +257,6 @@ func TestSignalsFrustrationStoreRejectsChangedTranscript(t *testing.T) {
 }
 
 func TestSignalsFrustrationReadOnlyStoredReuseAndLegacyFallback(t *testing.T) {
-	t.Parallel()
 	for _, stored := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stored=%t", stored), func(t *testing.T) {
 			d := testDB(t)
@@ -300,7 +298,6 @@ func TestSignalsFrustrationReadOnlyStoredReuseAndLegacyFallback(t *testing.T) {
 }
 
 func TestSignalsFrustrationCleanup(t *testing.T) {
-	t.Parallel()
 	for _, action := range []string{"usage text", "usage signals"} {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)

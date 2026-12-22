@@ -82,7 +82,6 @@ func TestListDevinSessionMetaAllowsMissingTimestamps(t *testing.T) {
 // devinApplyFileInfoTimes only ever raises Mtime, so a wrapped value can never
 // be superseded by a real file mtime and the session stops resyncing.
 func TestListDevinSessionMetaRejectsImplausibleTimestamps(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name           string
 		lastActivityAt int64
@@ -546,7 +545,6 @@ func TestParseDevinSessionMissingTranscriptFallsBackToMessageNodes(t *testing.T)
 }
 
 func TestParseDevinSessionSupportsSessionsTableWithoutMainChainID(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name       string
 		transcript string
@@ -886,7 +884,6 @@ func TestParseDevinSessionTranscriptStillWinsOverMessageNodes(t *testing.T) {
 }
 
 func TestParseDevinSessionSourceErrors(t *testing.T) {
-	t.Parallel()
 	const (
 		sessionID      = "secret-session"
 		secretSentinel = "oauth-token-SYNTHETIC-SECRET-SENTINEL"

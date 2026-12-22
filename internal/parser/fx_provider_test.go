@@ -13,7 +13,6 @@ import (
 )
 
 func TestFxProviderSessionIDs(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		id    string
 		valid bool
@@ -105,7 +104,6 @@ func TestFxProviderDiscoveryAndParse(t *testing.T) {
 }
 
 func TestFxCompanionEqualLengthRewrites(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	file := filepath.Join(root, "session.a", "events.jsonl")
 	writeSourceFile(t, file, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
@@ -144,7 +142,6 @@ func TestFxCompanionEqualLengthRewrites(t *testing.T) {
 }
 
 func TestFxParseSourceSize(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name string
 		refs string

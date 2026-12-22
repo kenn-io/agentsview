@@ -21,7 +21,6 @@ func TestVirtualSourcePathRoundTripAllowsHashInContainerPath(t *testing.T) {
 }
 
 func TestParseVirtualSourcePathRejectsMalformedPaths(t *testing.T) {
-	t.Parallel()
 	tests := []string{
 		"",
 		"/tmp/sessions.db",

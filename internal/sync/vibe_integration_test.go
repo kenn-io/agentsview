@@ -523,7 +523,6 @@ func TestSyncSingleSessionVibeMetaPromotionRemovesFallbackID(t *testing.T) {
 }
 
 func TestSyncVibeMetaPromotionHonorsHiddenFallbackIDs(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -739,7 +738,6 @@ func TestSyncVibeRemotePromotionIgnoresTrashedLocalFallbackID(t *testing.T) {
 }
 
 func TestSyncVibeMissingMetaHonorsHiddenCanonicalIDs(t *testing.T) {
-	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

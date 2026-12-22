@@ -293,7 +293,6 @@ SELECT cost_microdollars FROM usage_events WHERE dedup_key = 'mixed-money'`,
 }
 
 func TestMigrateMoneyColumnsRejectsPartialLegacyColumnSets(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name  string
 		table string

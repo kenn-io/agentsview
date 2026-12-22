@@ -29,7 +29,6 @@ func createCopilotUsageStore(t *testing.T, root string) *sql.DB {
 }
 
 func TestCopilotStoreGapRetainsOnlyAggregateOutputRemainder(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		source        string
@@ -266,7 +265,6 @@ func TestCopilotStoreUsageOwnership(t *testing.T) {
 }
 
 func TestParseCopilotSession_StoreWithoutUsageSchema(t *testing.T) {
-	t.Parallel()
 	for _, shutdown := range []bool{false, true} {
 		t.Run(fmt.Sprintf("shutdown=%t", shutdown), func(t *testing.T) {
 			storePath := filepath.Join(t.TempDir(), "session-store.db")
@@ -305,7 +303,6 @@ func TestParseCopilotSession_StoreWithoutUsageSchema(t *testing.T) {
 }
 
 func TestCopilotFingerprintRejectsUnreadableStoreState(t *testing.T) {
-	t.Parallel()
 	for _, suffix := range []string{"", "-wal"} {
 		t.Run("session-store.db"+suffix, func(t *testing.T) {
 			root := t.TempDir()

@@ -20,7 +20,6 @@ const (
 // identity. The collector must name the same origin, or a consumer that keeps
 // one copy per originating machine counts the host's activity twice.
 func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		reported string
@@ -146,7 +145,6 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 // origins must survive it, or the host's activity reverts to its host name
 // until the host can be synced again.
 func TestRemoteMachineOriginSurvivesDatabaseReplacement(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name string
 		copy func(context.Context, *DB, string) error
@@ -191,7 +189,6 @@ func TestRemoteMachineOriginSurvivesDatabaseReplacement(t *testing.T) {
 // consumer that keeps one copy per origin counts each chat once, while each
 // computer's own sessions stay under its installation.
 func TestCodexCloudSessionsReportUnderAccount(t *testing.T) {
-	t.Parallel()
 	const origin = "codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 	const keyed = "/data/sources/codex-cloud/0f1e2d3c4b5a69788796a5b4c3d2e1f0/thread-1.jsonl.zstd"
 	tests := []struct {
@@ -261,7 +258,6 @@ func TestCodexCloudSessionsReportUnderAccount(t *testing.T) {
 // it under codex-cloud-account:<key> in unscoped exports, while --project-key
 // filters the account part by the requested project keys just like machine parts.
 func TestCodexCloudRootPathSessionAccountReportingAndProjectScope(t *testing.T) {
-	t.Parallel()
 	const (
 		accountKey = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 		origin     = "codex-cloud-account:" + accountKey
@@ -538,7 +534,6 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 // local and report the restored history under the installation it came from,
 // or the history would be claimed by two computers.
 func TestReportingMachineNamesHostOfRestoredArchive(t *testing.T) {
-	t.Parallel()
 	const hostMachine = "00112233445566778899aabbccddeeff"
 	tests := []struct {
 		name      string

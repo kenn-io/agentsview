@@ -124,7 +124,6 @@ func TestParseGeminiSession_JSONLStream(t *testing.T) {
 }
 
 func TestGeminiProviderMissingSessionIDIsUnsupportedSource(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		content string
@@ -180,7 +179,6 @@ func TestParseGeminiSession_JSONLStreamLargeRecord(t *testing.T) {
 }
 
 func TestParseGeminiSession_JSONLStreamTolerantOfPartialLines(t *testing.T) {
-	t.Parallel()
 	t.Run("partial trailing write", func(t *testing.T) {
 		content := strings.Join([]string{
 			`{"sessionId":"sess-jsonl-partial","projectHash":"hash","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:12:42.783Z","kind":"main"}`,
@@ -216,7 +214,6 @@ func TestParseGeminiSession_JSONLStreamTolerantOfPartialLines(t *testing.T) {
 }
 
 func TestParseGeminiSession_ToolCalls(t *testing.T) {
-	t.Parallel()
 	t.Run("basic tool calls", func(t *testing.T) {
 		content := loadFixture(t, "gemini/tool_calls.json")
 		_, msgs := runGeminiParserTest(t, content)
@@ -366,7 +363,6 @@ func TestParseGeminiSession_ThinkingWithText(t *testing.T) {
 }
 
 func TestParseGeminiSession_TokenUsage(t *testing.T) {
-	t.Parallel()
 	t.Run("per-message tokens from fixture", func(t *testing.T) {
 		content := loadFixture(t, "gemini/standard_session.json")
 		sess, msgs := runGeminiParserTest(t, content)
@@ -531,7 +527,6 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 }
 
 func TestParseGeminiSession_EdgeCases(t *testing.T) {
-	t.Parallel()
 	t.Run("only system messages", func(t *testing.T) {
 		content := loadFixture(t, "gemini/system_messages.json")
 		sess, msgs := runGeminiParserTest(t, content)
@@ -607,7 +602,6 @@ func TestParseGeminiSession_EdgeCases(t *testing.T) {
 }
 
 func TestParseGeminiSession_ContextTokensDelta(t *testing.T) {
-	t.Parallel()
 	t.Run("multi-turn increasing cumulative", func(t *testing.T) {
 		content := `{"sessionId":"sess-ctx-delta","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:13:42.783Z","messages":[
   {"type":"user","timestamp":"2026-04-23T16:12:43Z","content":[{"text":"first question"}]},
@@ -668,7 +662,6 @@ func TestParseGeminiSession_ContextTokensDelta(t *testing.T) {
 }
 
 func TestParseGeminiSession_Summary(t *testing.T) {
-	t.Parallel()
 	user := `{"id":"u1","timestamp":"2026-04-23T16:12:43.085Z","type":"user","content":[{"text":"Fix the import path"}]}`
 	tests := []struct {
 		name    string

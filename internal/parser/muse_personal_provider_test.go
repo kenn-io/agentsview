@@ -185,7 +185,6 @@ func TestMusePersonalStrictClaimingAndCancellation(t *testing.T) {
 }
 
 func TestMusePersonalRejectsSymlinkInputs(t *testing.T) {
-	t.Parallel()
 	for _, target := range []string{"transcript", "index", "sessions directory", "agent directory"} {
 		t.Run(target, func(t *testing.T) {
 			p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"safe"}`))
@@ -297,7 +296,6 @@ func (c *musePersonalCancelAfterChecks) Err() error {
 }
 
 func TestMusePersonalCancellationDoesNotPublish(t *testing.T) {
-	t.Parallel()
 	p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"fixture"}`))
 	index := `{"version":1,"sessions":[{"session_id":"11111111-2222-4333-8444-555555555555","agent_id":"66666666-7777-4888-8999-000000000000","created_at":"2026-10-05T15:04:05Z","updated_at":"2026-10-05T16:00:00Z"}]}`
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "sessions.json"), []byte(index), 0o600))
@@ -367,7 +365,6 @@ func TestMusePersonalUnfinishedHeaderCannotReplaceDiscoveredSource(t *testing.T)
 }
 
 func TestMusePersonalIndexCacheAcrossProviders(t *testing.T) {
-	t.Parallel()
 	for _, count := range []int{2, 100} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			_, path := musePersonalTestProvider(t, "")
@@ -444,7 +441,6 @@ func TestMusePersonalIndexCacheAcrossProviders(t *testing.T) {
 }
 
 func TestMusePersonalUnverifiedIndexLoadCannotEstablishFreshness(t *testing.T) {
-	t.Parallel()
 	for _, failure := range []string{"cancel", "replace", "remove", "cache"} {
 		t.Run(failure, func(t *testing.T) {
 			p, path := musePersonalTestProvider(t, "")

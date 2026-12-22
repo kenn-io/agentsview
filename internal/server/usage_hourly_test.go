@@ -63,7 +63,6 @@ func TestHandleUsageHourlyEmptyDayReturnsEmptyArrays(t *testing.T) {
 }
 
 func TestHandleUsageHourlyValidation(t *testing.T) {
-	t.Parallel()
 	te := setup(t)
 
 	cases := []struct {

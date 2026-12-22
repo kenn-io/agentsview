@@ -408,7 +408,6 @@ func TestDirectoryPlanProvesADescendantInItsGatewaySpelling(t *testing.T) {
 // success over zero proven rows, and keeps the provider reachable instead of
 // resolving an empty plan the engine would skip silently.
 func TestReconciliationScopeRootsRejectTheWorkingDirectory(t *testing.T) {
-	t.Parallel()
 	for _, root := range []string{".", filepath.Join("foo", "..")} {
 		t.Run(root, func(t *testing.T) {
 			base := ProviderBase{
@@ -513,7 +512,6 @@ func TestHermesReconciliationPlanCanonicalizesProfileCase(t *testing.T) {
 // proves without covering, so a deleted profile's sources page and a live
 // sibling's are stat'd and kept.
 func TestHermesReconciliationPlanWidensAnUnownedChildToItsContainer(t *testing.T) {
-	t.Parallel()
 	home := t.TempDir()
 	container := filepath.Join(home, ".hermes", "profiles")
 	require.NoError(t, os.MkdirAll(container, 0o755))
@@ -596,7 +594,6 @@ func resolveOpenCodePlan(
 // and a proof of one member would let a completed pass promote
 // container-state trust over siblings it never verified.
 func TestOpenCodePlanWidensAContainerAliasToItsVirtualMembers(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "opencode.db")
 	for name, requested := range map[string]string{
@@ -630,7 +627,6 @@ func TestOpenCodePlanWidensAContainerAliasToItsVirtualMembers(t *testing.T) {
 // Windows, so a case variant that escaped widening would prove exactly one
 // member and reopen the partial-membership trust hole.
 func TestOpenCodePlanWidensACaseVariantContainerAliasOnWindows(t *testing.T) {
-	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("case-insensitive path selection is Windows behavior")
 	}
@@ -692,7 +688,6 @@ func TestOpenCodePlanKeepsAStorageDescendantProofExact(t *testing.T) {
 }
 
 func TestOpenCodeFamilyPlansWidenTheirOwnContainers(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []AgentType{
 		AgentKilo, AgentMiMoCode, AgentIcodemate,
 	} {

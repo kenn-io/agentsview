@@ -2835,7 +2835,6 @@ func TestWatcherInPlaceDrainWaitsForMinInterval(t *testing.T) {
 }
 
 func TestLiveReleaseEndsWhenPendingWorkIsTaken(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		take func(*watchEventSink)
@@ -2857,7 +2856,6 @@ func TestLiveReleaseEndsWhenPendingWorkIsTaken(t *testing.T) {
 }
 
 func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		enabled bool

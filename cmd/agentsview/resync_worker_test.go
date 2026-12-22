@@ -121,7 +121,6 @@ func TestForegroundResyncRunnerAbortedResyncFallsBackIncremental(t *testing.T) {
 // release the startup-maintenance gate, while a cancelled pass leaves the gate
 // closed so the deferred startup fallback still owns recovery.
 func TestSyncAllReleasingStartupMaintenance(t *testing.T) {
-	t.Parallel()
 	t.Run("releases after completed pass", func(t *testing.T) {
 		database := dbtest.OpenTestDB(t)
 		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{

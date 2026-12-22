@@ -49,7 +49,6 @@ func rewriteRepositoryTouch(t *testing.T, engine *Engine, write pendingWrite, or
 }
 
 func TestRepositoryTouchesRetainDeletedCheckouts(t *testing.T) {
-	t.Parallel()
 	t.Run("without call ID", checkRepositoryTouchesWithoutCallID)
 	t.Run("linked worktree", checkLinkedWorktreeTouch)
 	t.Run("local child", checkLocalChildTouch)
@@ -57,7 +56,6 @@ func TestRepositoryTouchesRetainDeletedCheckouts(t *testing.T) {
 }
 
 func TestNativeParserRepositoryTouches(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
@@ -304,7 +302,6 @@ func TestRepositoryTouchWorkingDirectoryPrecedence(t *testing.T) {
 }
 
 func TestRepositoryTouchScopeFailureRetriesSessionWrite(t *testing.T) {
-	t.Parallel()
 	for _, bulk := range []bool{false, true} {
 		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
 			ctx := t.Context()
@@ -472,7 +469,6 @@ func checkNestedCheckoutTouch(t *testing.T) {
 }
 
 func TestRepositoryTouchesSyncAndExport(t *testing.T) {
-	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		for _, rebuild := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/rebuild=%t", policy, rebuild), func(t *testing.T) {
@@ -594,7 +590,6 @@ func checkLocalChildTouch(t *testing.T) {
 }
 
 func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"app", "lib", "docs"} {
 		repo := filepath.Join(root, name)
@@ -747,7 +742,6 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 }
 
 func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
-	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"app", "lib", "docs"} {
 		repo := filepath.Join(root, name)

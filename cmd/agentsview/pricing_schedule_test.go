@@ -212,7 +212,6 @@ func (f *fakeUsageCacheRewarmer) RewarmUsageCache() error {
 }
 
 func TestRunPricingRefreshRewarmsAfterCommittedWrites(t *testing.T) {
-	t.Parallel()
 	refreshErr := errors.New("openrouter failed")
 	tests := []struct {
 		name      string

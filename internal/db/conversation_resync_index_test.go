@@ -9,7 +9,6 @@ import (
 )
 
 func TestConversationResyncSeeksOrdinalAndPreservesHistory(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		messages int

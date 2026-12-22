@@ -48,7 +48,6 @@ func TestSessionSummaryExportRevisionFields(t *testing.T) {
 }
 
 func TestSessionSummaryExportIndependentChangeSignals(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{"transcript", "usage-event", "project", "pricing"} {
 		t.Run(kind, func(t *testing.T) {
 			d := testDB(t)
@@ -130,7 +129,6 @@ func TestSessionSummaryExportIndependentChangeSignals(t *testing.T) {
 }
 
 func TestSessionSummaryExportTranscriptRevisionSurvivesResync(t *testing.T) {
-	t.Parallel()
 	for _, changed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "identical", true: "corrected-usage"}[changed], func(t *testing.T) {
 			source := testDB(t)

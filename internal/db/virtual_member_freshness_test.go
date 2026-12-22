@@ -95,7 +95,6 @@ func TestListVirtualContainerMemberFreshnessPagePagesCompleteFolds(
 }
 
 func TestVirtualContainerMemberFreshnessStreamingPlan(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	for _, op := range []string{">=", ">"} {
 		t.Run(op, func(t *testing.T) {

@@ -44,7 +44,6 @@ func requireSessionMessageCount(t *testing.T, d *DB, id string, want int) {
 }
 
 func TestWriteSessionBatchMessageCountCondition(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		incoming int
@@ -353,7 +352,6 @@ func extendTestRevision(t *testing.T, d *DB, id string) string {
 }
 
 func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
-	t.Parallel()
 	const messagesQuery = `SELECT * FROM messages WHERE session_id = ? ORDER BY ordinal`
 	const untouchedQuery = `SELECT * FROM messages WHERE session_id = ? AND ordinal != 0 ORDER BY ordinal`
 	stored := []string{"cut short", "kept text", "", "same text"}
@@ -471,7 +469,6 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 }
 
 func TestWriteSessionBatchAtomicExtendedDialogueSearch(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		dialogue *string
@@ -513,7 +510,6 @@ func TestWriteSessionBatchAtomicExtendedDialogueSearch(t *testing.T) {
 }
 
 func TestWriteSessionBatchAtomicCompletesOnlyEmptySourceIdentitiesAndModels(t *testing.T) {
-	t.Parallel()
 	for _, initial := range []Message{
 		{},
 		{SourceUUID: "original", Model: "gpt-4o"},
@@ -576,7 +572,6 @@ func extendTestExportActive(t *testing.T, d *DB) bool {
 }
 
 func TestWriteSessionBatchAtomicExtendedTextReconcilesConversationExport(t *testing.T) {
-	t.Parallel()
 	const id = "export-extend"
 	const cut = "The reply was cut"
 	const full = "The reply was cut short by the converter"
@@ -668,7 +663,6 @@ func TestWriteSessionBatchAtomicExtendedTextReconcilesConversationExport(t *test
 }
 
 func TestUsageOnlyBatchWritesClearExistingFriction(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		atomic bool

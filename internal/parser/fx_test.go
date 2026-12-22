@@ -159,7 +159,6 @@ func TestFxMetadataAndCancellation(t *testing.T) {
 }
 
 func TestFxUsageDate(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		mtime int64
@@ -188,7 +187,6 @@ func TestFxUsageDate(t *testing.T) {
 }
 
 func TestFxPersistedToolResult(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name, ref, content, want string
 		storedBytes              int64
@@ -275,7 +273,6 @@ func TestFxToolCallsKeepAssistantModel(t *testing.T) {
 }
 
 func TestFxToolResultWithoutPreview(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct{ name, result, raw string }{
 		{"absent", `{"call_id":"read-1","status":"success"}`, ""},
 		{"null", `{"call_id":"read-1","status":"success","preview":null}`, ""},
@@ -341,7 +338,6 @@ func TestFxRejectedArtifacts(t *testing.T) {
 }
 
 func TestFxSkillNames(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct{ name, arguments, want string }{
 		{"explicit", `{"name":"review","location":"/tmp/skills/other"}`, "review"},
 		{"location", `{"location":"/tmp/skills/review"}`, "review"},
@@ -362,7 +358,6 @@ func TestFxSkillNames(t *testing.T) {
 }
 
 func TestFxTornTail(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name, tail string
 		wantCount  int
@@ -391,7 +386,6 @@ func TestFxTornTail(t *testing.T) {
 }
 
 func TestFxUsageStructureAndSessionIdentity(t *testing.T) {
-	t.Parallel()
 	for _, test := range []struct {
 		name, usage string
 		wantEvents  int

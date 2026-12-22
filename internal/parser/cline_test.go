@@ -13,7 +13,6 @@ import (
 )
 
 func TestCleanClinePrompt(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -1213,7 +1212,6 @@ func TestParseClineSession_CanonicalSessionIDValidation(t *testing.T) {
 }
 
 func TestIsClineTeammateMessagesFile(t *testing.T) {
-	t.Parallel()
 	sessionID := "1789000000000_mocksess"
 	tests := []struct {
 		filename string

@@ -112,7 +112,6 @@ func TestDiscoveryDiskMapAppendDoesNotRewriteAccumulatedValue(t *testing.T) {
 }
 
 func TestDiscoveryDiskMapPutAndAppendPreserveMapSemantics(t *testing.T) {
-	t.Parallel()
 	newIndex := func(t *testing.T) *discoveryDiskMap {
 		t.Helper()
 		index, err := newDiscoveryDiskMap(t.Context())

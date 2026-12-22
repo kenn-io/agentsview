@@ -61,7 +61,6 @@ func TestListArchiveWorktreeCandidatesFallsBackAndBoundsExamples(t *testing.T) {
 }
 
 func TestBuildWorktreeCandidatesDoesNotSuggestFilesystemRoots(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		cwd       string

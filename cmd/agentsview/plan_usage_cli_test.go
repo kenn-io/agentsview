@@ -111,7 +111,6 @@ func TestPlanUsageNotesPlural(t *testing.T) {
 }
 
 func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
-	t.Parallel()
 	loc := time.FixedZone("EST", -5*60*60)
 	for _, tc := range []struct {
 		name string

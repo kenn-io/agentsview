@@ -62,7 +62,6 @@ func TestClaudeUploadIdentityAdoptsExplicitRootAndDerivesFork(t *testing.T) {
 }
 
 func TestClaudeUploadIdentityRequiresStableStrictRootEvidence(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		content string
@@ -156,7 +155,6 @@ func uploadMarkedForkTranscript(lines ...string) string {
 }
 
 func TestClaudeUploadedMarkedForkUsesItsOwnIdentity(t *testing.T) {
-	t.Parallel()
 	own := `{"type":"user","uuid":"u2","parentUuid":"u1","sessionId":"actual-fork","isSidechain":false,"timestamp":"2026-01-01T11:00:00Z","message":{"content":"own prompt"}}`
 	for _, tt := range []struct {
 		name, file, content string

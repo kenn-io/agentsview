@@ -58,7 +58,6 @@ func TestDropPolicyNoResyncChurn(t *testing.T) {
 }
 
 func TestPrepareSessionWritePreservesDecodedToolResults(t *testing.T) {
-	t.Parallel()
 	content := `[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"text","text":"after"}]`
 	for _, tt := range []struct {
 		name   string
@@ -111,7 +110,6 @@ func TestPrepareSessionWritePreservesDecodedToolResults(t *testing.T) {
 }
 
 func TestIncrementalSubagentLinksPreserveDecodedToolResults(t *testing.T) {
-	t.Parallel()
 	content := `[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"text","text":"after"}]`
 	for _, tt := range []struct {
 		name   string
@@ -506,7 +504,6 @@ func TestDropPolicyProjectsVisualStudioCopilotArchiveMerge(t *testing.T) {
 }
 
 func TestCodexImageRetentionAcrossFullAndLateResults(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []config.ToolResultImages{config.ToolResultImagesDrop, config.ToolResultImagesOffload} {
 		t.Run(string(mode), func(t *testing.T) {
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b06"
@@ -777,7 +774,6 @@ func TestToolResultImagesOffloadFrictionUsesStoredContent(t *testing.T) {
 }
 
 func TestClaudeToolResultImagesRetainedOffloadedAndIndexed(t *testing.T) {
-	t.Parallel()
 	pngB64 := testjsonl.SolidPNGBase64(1, 1, color.RGBA{R: 12, G: 34, B: 56, A: 255})
 	rawPNG, err := base64.StdEncoding.DecodeString(pngB64)
 	require.NoError(t, err)

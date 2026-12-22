@@ -68,7 +68,6 @@ func TestShelleyKeepsGatewayCost(t *testing.T) {
 }
 
 func TestFxKeepsGatewayCostOnlyWhenBillingIsComplete(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		billing  string
 		wantCost *int64

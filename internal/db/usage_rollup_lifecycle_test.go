@@ -284,7 +284,6 @@ func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
 }
 
 func TestUsageRollupSameZoneBuildsRunOneAtATime(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		queued    int
@@ -431,7 +430,6 @@ func TestUsageRollupBuildsBatchesInParallel(t *testing.T) {
 }
 
 func TestUsageRollupInstallsInBoundedBatches(t *testing.T) {
-	t.Parallel()
 	for _, cancelFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cancel_first=%t", cancelFirst), func(t *testing.T) {
 			database := testDB(t)
@@ -558,7 +556,6 @@ func TestUsageRollupCallKeyIncludesBakedSessionMetadata(t *testing.T) {
 }
 
 func TestUsageRollupCallKeyTracksOnlyGroupedSessionNames(t *testing.T) {
-	t.Parallel()
 	for _, groupKey := range []string{"", "daily:job"} {
 		t.Run(groupKey, func(t *testing.T) {
 			snapshot := usageQuerySnapshot{
@@ -584,7 +581,6 @@ func TestUsageRollupCallKeyTracksOnlyGroupedSessionNames(t *testing.T) {
 }
 
 func TestUsagePricingHashTracksPricingSemantics(t *testing.T) {
-	t.Parallel()
 	base := []export.EffectivePricingRow{{
 		ModelPattern: "model-*",
 		Rates: export.ModelRates{
@@ -1026,7 +1022,6 @@ func TestUsageRollupPublishesOnlyCurrentFactRevisions(t *testing.T) {
 }
 
 func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
-	t.Parallel()
 	setup := func(t *testing.T, id string) (*DB, *rollupRaceSource, *UsageCacheReader, usageQuerySnapshot, map[string]usageFillResult, *usageCache) {
 		t.Helper()
 		database := testDB(t)

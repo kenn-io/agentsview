@@ -82,7 +82,6 @@ func TestWriteTurnHoldDrop(t *testing.T) {
 }
 
 func TestWriteTurnLaterFailureAbortsSync(t *testing.T) {
-	t.Parallel()
 	for _, route := range []string{"full", "changed"} {
 		for _, failAt := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/turn_%d", route, failAt), func(t *testing.T) {
@@ -171,7 +170,6 @@ func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
 }
 
 func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
-	t.Parallel()
 	for _, abort := range []bool{false, true} {
 		t.Run(fmt.Sprintf("abort_%t", abort), func(t *testing.T) {
 			ctx := t.Context()
@@ -236,7 +234,6 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 }
 
 func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
-	t.Parallel()
 	for _, failSecond := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fail_second_%t", failSecond), func(t *testing.T) {
 			ctx := t.Context()

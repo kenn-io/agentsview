@@ -95,7 +95,6 @@ func TestTauParsesActiveLeafAndCanonicalFields(t *testing.T) {
 }
 
 func TestTauSourceDerivedReplayAndMetadata(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name      string
 		content   string
@@ -163,7 +162,6 @@ func TestTauSourceDerivedReplayAndMetadata(t *testing.T) {
 }
 
 func TestTauSelectedAncestryErrors(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name  string
 		lines []string
@@ -230,7 +228,6 @@ func TestTauMapsCompactionThinkingErrorsAndUsage(t *testing.T) {
 }
 
 func TestTauReadValidationAndFinalRecord(t *testing.T) {
-	t.Parallel()
 	root, path := writeTauTestSource(t, "valid.jsonl", `{"id":"info","type":"session_info"}`)
 	provider, ok := NewProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -255,7 +252,6 @@ func TestTauReadValidationAndFinalRecord(t *testing.T) {
 }
 
 func TestTauLineSizeLimit(t *testing.T) {
-	t.Parallel()
 	makeRecord := func(size int) []byte {
 		prefix := `{"id":"info","type":"session_info","padding":"`
 		suffix := `"}`
@@ -338,7 +334,6 @@ func TestTauSessionInfoCreatedAtUsesFractionalSeconds(t *testing.T) {
 }
 
 func TestTauStartedAtFallbacks(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		content string

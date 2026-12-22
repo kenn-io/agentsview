@@ -17,7 +17,6 @@ import (
 const testVSCodeCopilotHardRecordLimit = 16 * 1024
 
 func TestParseVSCodeCopilotSession(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		json         string
@@ -316,7 +315,6 @@ func TestParseVSCodeCopilotSession_VSCode132ResponseItems(t *testing.T) {
 }
 
 func TestExtractProjectFromURI(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		uri  string
 		want string
@@ -408,7 +406,6 @@ func TestDiscoverVSCodeCopilotSessions(t *testing.T) {
 }
 
 func TestNormalizeVSCodeToolName(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		input string
 		want  string
@@ -439,7 +436,6 @@ func TestNormalizeVSCodeToolName(t *testing.T) {
 }
 
 func TestExtractVSCopilotInputJSON(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name     string
 		invMsg   string
@@ -508,7 +504,6 @@ func TestExtractVSCopilotInputJSON(t *testing.T) {
 }
 
 func TestParseVSCodeCopilotSession_JSONL(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		lines        []string
@@ -614,7 +609,6 @@ func TestParseVSCodeCopilotSession_JSONL(t *testing.T) {
 }
 
 func TestReconstructJSONL(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name    string
 		lines   []string
@@ -840,7 +834,6 @@ func TestReconstructJSONLOversizedKindOneAndTwo(t *testing.T) {
 }
 
 func TestReconstructJSONLResultOutputDestinationMatrix(t *testing.T) {
-	t.Parallel()
 	resultDetails := `{"input":"keep input","output":[{"value":"drop"}],"outputLabel":"keep sibling"}`
 	initial := `{"kind":0,"v":{"sessionId":"matrix","requests":[{"response":[{"resultDetails":` + resultDetails + `,"output":"unrelated"}]}]}}`
 	tests := []struct {
@@ -906,7 +899,6 @@ func TestReconstructJSONLResultOutputDestinationMatrix(t *testing.T) {
 }
 
 func TestReconstructJSONLResultDetailsArrayProjection(t *testing.T) {
-	t.Parallel()
 	detail := func(input string) string {
 		return `{"input":` + strconv.Quote(input) + `,"output":[{"value":"drop"}],"label":"keep"}`
 	}
@@ -969,7 +961,6 @@ func TestReconstructJSONLResultDetailsArrayProjection(t *testing.T) {
 }
 
 func TestReconstructJSONLIndexedResultDetailsMutations(t *testing.T) {
-	t.Parallel()
 	initial := `{"kind":0,"v":{"requests":[{"response":[{"resultDetails":[{"input":"initial","output":[{"value":"drop"}],"label":"keep"}]}]}]}}`
 	tests := []struct {
 		name string
@@ -1011,7 +1002,6 @@ func TestReconstructJSONLIndexedResultDetailsMutations(t *testing.T) {
 }
 
 func TestReconstructJSONLNestedResultDetailsMutations(t *testing.T) {
-	t.Parallel()
 	initial := `{"kind":0,"v":{"requests":[{"response":[{"resultDetails":{"nested":{"resultDetails":{"input":"nested","output":[{"value":"drop"}],"label":"keep"}}}}]}]}}`
 	tests := []struct {
 		name string
@@ -1154,7 +1144,6 @@ func oversizedVSCodeCopilotResponse(outputSize int) string {
 }
 
 func TestVSCodeCopilotReplayLimitRejectsInvalid(t *testing.T) {
-	t.Parallel()
 	path := filepath.Join(t.TempDir(), "unused.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(`{"kind":0,"v":{}}`), 0o644))
 	for name, test := range map[string]struct {
@@ -1235,7 +1224,6 @@ func TestDiscoverVSCodeCopilot_JSONLDedup(t *testing.T) {
 }
 
 func TestFindVSCodeCopilotSourceFile(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	uuid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
@@ -1425,7 +1413,6 @@ func TestFormatVSCodeCopilotToolCallsRecordsRenderings(t *testing.T) {
 }
 
 func TestParseVSCodeCopilotSession_AssistantMessageModel(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name         string
 		requestsJSON string
@@ -1550,7 +1537,6 @@ func TestParseVSCodeCopilotSession_SharedToolCallID(t *testing.T) {
 }
 
 func TestVSCodeCopilotRequestSourceIdentity(t *testing.T) {
-	t.Parallel()
 	for _, agent := range []AgentType{AgentVSCodeCopilot, AgentPositron, AgentWindsurf} {
 		requestIDs := []string{"r1"}
 		if agent != AgentWindsurf {

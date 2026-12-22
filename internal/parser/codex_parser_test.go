@@ -150,7 +150,6 @@ func TestParseCodexSession_GitBranchFollowsLatestCwd(t *testing.T) {
 }
 
 func TestParseCodexSession_RecordedRepository(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, remote, nextMeta, want string
 	}{
@@ -202,7 +201,6 @@ func TestParseCodexSession_TracksMalformedMiddleRecord(t *testing.T) {
 }
 
 func TestParseCodexSession_SubagentLineage(t *testing.T) {
-	t.Parallel()
 	const (
 		childID  = "01900000-0000-7000-8000-000000000002"
 		parentID = "01900000-0000-7000-8000-000000000001"
@@ -636,7 +634,6 @@ func TestParseCodexSession_PreservesAssistantBlockquotes(t *testing.T) {
 }
 
 func TestParseCodexSession_ExecOriginator(t *testing.T) {
-	t.Parallel()
 	execContent := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("abc", "/tmp", "codex_exec", tsEarly),
 		testjsonl.CodexMsgJSON("user", "test", tsEarlyS1),
@@ -692,7 +689,6 @@ func TestParseCodexSession_RoborevThreadSource(t *testing.T) {
 }
 
 func TestParseCodexSession_RoborevMetadataOrdering(t *testing.T) {
-	t.Parallel()
 	untagged := `{"type":"session_meta","payload":{"id":"abc","originator":"codex_exec"}}`
 	tagged := `{"type":"session_meta","payload":{"id":"abc","originator":"codex_exec","thread_source":"roborev"}}`
 	child := `{"type":"session_meta","payload":{"id":"abc","originator":"codex_exec","source":{"subagent":"task"},"parent_thread_id":"parent"}}`
@@ -771,7 +767,6 @@ func TestCodexInsertMessage_PreservesChronologyOnSameOrdinal(t *testing.T) {
 }
 
 func TestParseCodexSession_FunctionCalls(t *testing.T) {
-	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		toolName   string
@@ -1660,7 +1655,6 @@ func TestParseCodexSession_FunctionCalls(t *testing.T) {
 }
 
 func TestParseCodexSession_InputJSON(t *testing.T) {
-	t.Parallel()
 	t.Run("object arguments populates InputJSON", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON("ij-1", "/tmp", "user", tsEarly),
@@ -1745,7 +1739,6 @@ func TestParseCodexSession_InputJSON(t *testing.T) {
 }
 
 func TestParseCodexSession_TurnContextModel(t *testing.T) {
-	t.Parallel()
 	t.Run("model from turn_context applied to subsequent messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON("m-1", "/tmp", "user", tsEarly),
@@ -1810,7 +1803,6 @@ func TestParseCodexSession_TurnContextModel(t *testing.T) {
 }
 
 func TestParseCodexSession_TokenUsage(t *testing.T) {
-	t.Parallel()
 	t.Run("token_count attached to assistant message", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON("tu-1", "/tmp", "user", tsEarly),
@@ -2002,7 +1994,6 @@ func testUUIDv7(ms int64, seq byte) string {
 }
 
 func TestParseCodexSession_ForkedSessionSkipsReplayedHistory(t *testing.T) {
-	t.Parallel()
 	// `codex fork` replays the parent's history — its session_meta,
 	// turns, messages and token_count events — into the top of the new
 	// rollout with re-stamped envelope timestamps, so the same usage
@@ -2137,7 +2128,6 @@ func TestParseCodexSession_ForkedSessionSkipsReplayedHistory(t *testing.T) {
 }
 
 func TestParseCodexSessionForkLineage(t *testing.T) {
-	t.Parallel()
 	const (
 		parentID = "a1000000-0000-4000-8000-000000000001"
 		childID  = "a1000000-0000-4000-8000-000000000002"
@@ -2290,7 +2280,6 @@ func TestParseCodexSession_ForkBoundaryTreatsTurnIDsAsOpaque(t *testing.T) {
 }
 
 func TestParseCodexSession_SubagentSessionSkipsReplayedHistory(t *testing.T) {
-	t.Parallel()
 	childCreatedMs := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC).UnixMilli()
 	childID := testUUIDv7(childCreatedMs, 1)
 	parentID := testUUIDv7(childCreatedMs-3600_000, 2)
@@ -2597,7 +2586,6 @@ func TestParseCodexSessionFrom_SubagentReplaySpansOffset(t *testing.T) {
 }
 
 func TestParseCodexSession_EdgeCases(t *testing.T) {
-	t.Parallel()
 	t.Run("skips system messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly),
@@ -2889,7 +2877,6 @@ func TestParseCodexSession_EdgeCases(t *testing.T) {
 // automated-session classification, but a normal repeated prompt
 // must be preserved unless the parser has a positive replay signal.
 func TestParseCodexSession_DeduplicatesReemittedPrompt(t *testing.T) {
-	t.Parallel()
 	const prompt = "You are a code reviewer. Review the code changes shown below."
 
 	t.Run("keeps repeated initial prompt without replay signal", func(t *testing.T) {
@@ -2980,7 +2967,6 @@ func codexEventMsgJSON(
 // session-builder wiring would silently leave Codex sessions as
 // NULL or misclassified.
 func TestParseCodexSession_TerminationStatus(t *testing.T) {
-	t.Parallel()
 	t.Run("task_complete -> awaiting_user", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON(
@@ -4111,7 +4097,6 @@ func TestSeedCodexIncrementalStatePropagatesReaderError(t *testing.T) {
 }
 
 func TestParseCodexSession_OrphanToolResultsAreNotPrompts(t *testing.T) {
-	t.Parallel()
 	prompt := "You are a code reviewer. Review the diff."
 	notification := `<subagent_notification>{"agent_id":"child-orphan","status":{"completed":"Finished successfully"}}</subagent_notification>`
 	for _, prompts := range [][]string{nil, {prompt}, {prompt, "Please explain the result."}} {
@@ -4215,7 +4200,6 @@ func TestParseCodexSession_ArrayOutputKeepsRawJSON(t *testing.T) {
 }
 
 func TestCodexServiceTierMessages(t *testing.T) {
-	t.Parallel()
 	settings := func(provider, tier string) string {
 		return `{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model_provider_id":"` + provider + `","service_tier":"` + tier + `"}}}`
 	}
@@ -4400,7 +4384,6 @@ func TestCodexUsageOnlyRowAfterReasoningKeepsResumeOrdinals(t *testing.T) {
 }
 
 func TestCodexStartCwdFirstOwnerRecord(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, first, want string }{
 		{"known", `"cwd":"/private",`, "/private"},
 		{"unknown", "", ""},
@@ -4419,7 +4402,6 @@ func TestCodexStartCwdFirstOwnerRecord(t *testing.T) {
 }
 
 func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
-	t.Parallel()
 	const (
 		model         = "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>"
 		modelWithArgs = "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>gpt-5.5 high</command-args>"
@@ -4494,7 +4476,6 @@ func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
 }
 
 func TestCodexPreviewText(t *testing.T) {
-	t.Parallel()
 	for _, tag := range []string{"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout", "task-notification", "system-reminder", "ide_opened_file", "ide_selection"} {
 		t.Run(tag, func(t *testing.T) {
 			assert.Equal(t, "repair", CodexPreviewText("<"+tag+">context</"+tag+"> repair", true))
@@ -4516,7 +4497,6 @@ func TestCodexPreviewText(t *testing.T) {
 }
 
 func TestCodexNativePreviewAfterImport(t *testing.T) {
-	t.Parallel()
 	for _, prompt := range []string{"This session is being continued"} {
 		t.Run(prompt, func(t *testing.T) {
 			lines := testjsonl.JoinJSONL(
@@ -4547,7 +4527,6 @@ func codeModeExecCall(t *testing.T, callID, script string) string {
 }
 
 func TestCodexCompletedPatchEvents(t *testing.T) {
-	t.Parallel()
 	const changes = `{"a.go":{"type":"update","unified_diff":"@@\n-old\n+new","move_path":"renamed.go"},"b.go":{"type":"add","content":"package b"}}`
 	item := func(id, status string) string {
 		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"` + id + `","status":"` + status + `","stdout":"done","changes":` + changes + `}}}`

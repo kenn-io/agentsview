@@ -35,7 +35,6 @@ func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
 }
 
 func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "with-prs", "proj", func(s *Session) {
 		s.PRLinks = []PRLink{
@@ -169,7 +168,6 @@ func TestSessionLabelsLifecycle(t *testing.T) {
 }
 
 func TestSessionLabelsRejectInvalidInput(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	tooMany := make([]string, MaxSessionLabels+1)
 	for i := range tooMany {
@@ -343,7 +341,6 @@ func TestFreshIsolatedSessionPRLinks(t *testing.T) {
 }
 
 func TestSessionPRLinksRepairMissingTriggers(t *testing.T) {
-	t.Parallel()
 	for _, version := range []int{129, 211} {
 		for _, tc := range []struct {
 			name, change   string
@@ -404,7 +401,6 @@ func TestSessionPRLinksRepairMissingTriggers(t *testing.T) {
 }
 
 func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
-	t.Parallel()
 	for _, action := range []string{"single", "batch", "trash", "empty trash", "excluded"} {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)
@@ -457,7 +453,6 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 }
 
 func TestRemovedLauncherRestoresParserRelationship(t *testing.T) {
-	t.Parallel()
 	for _, action := range []string{"delete spawner", "delete launcher", "parser exclusion", "clear vanished parent"} {
 		for _, relationship := range []string{"", "subagent"} {
 			if action == "clear vanished parent" && relationship != "" {
@@ -655,7 +650,6 @@ func TestSessionExternalParentSkipsLinkThatClosesCycle(t *testing.T) {
 }
 
 func TestSessionExternalParentRejectsInvalidLinks(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "a", "proj")
@@ -718,7 +712,6 @@ func TestCopySessionMetadataFromPreservesLabelsAndExternalParents(t *testing.T) 
 }
 
 func TestRebuildLauncherRelationshipProvenance(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name, saved, fresh       string
 		pending, copied, trashed bool
@@ -797,7 +790,6 @@ func TestRebuildLauncherRelationshipProvenance(t *testing.T) {
 }
 
 func TestAnnotationFiltersFindLaunchedWorkers(t *testing.T) {
-	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "manager", "proj", func(s *Session) {
@@ -1054,7 +1046,6 @@ func TestSessionExternalParentIgnoresPassiveSessionPushReferences(t *testing.T) 
 }
 
 func TestAnnotationTreeSkipsHiddenAncestors(t *testing.T) {
-	t.Parallel()
 	tests := []struct {
 		name   string
 		mid    func(*Session)
@@ -1139,7 +1130,6 @@ func TestParsePRFilter(t *testing.T) {
 }
 
 func TestSessionExternalParentWaitsForParentArrival(t *testing.T) {
-	t.Parallel()
 	for _, beforeWorker := range []bool{false, true} {
 		t.Run(fmt.Sprintf("before-worker=%t", beforeWorker), func(t *testing.T) {
 			d := testDB(t)
@@ -1196,7 +1186,6 @@ func TestSessionExternalParentWaitsForParentArrival(t *testing.T) {
 }
 
 func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
-	t.Parallel()
 	for _, classification := range []struct {
 		kind, relationship, want string
 		// exportEmpty marks a promoted headless run, which exports no
@@ -1293,7 +1282,6 @@ func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 }
 
 func TestVSCodeLegacyReplyPinConversion(t *testing.T) {
-	t.Parallel()
 	for _, scenario := range []string{"shifted", "duplicate-old", "duplicate-new", "changed-prompt", "zero-time"} {
 		writers := []string{"replace"}
 		if scenario == "shifted" {
