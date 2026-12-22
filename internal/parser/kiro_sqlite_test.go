@@ -193,10 +193,10 @@ func TestParseKiroSQLiteToolResults(t *testing.T) {
 	result := msgs[2].ToolResults[0]
 	assert.Equal(t, "a", result.ToolUseID)
 	assert.Equal(t, "completed", result.Status)
-	assert.Equal(t, `{"exit_status":"0","stdout":"first\nsecond\n","stderr":""}`, result.DecodedContent())
+	assert.Equal(t, "first\nsecond\n", result.DecodedContent())
 	nonzero := msgs[2].ToolResults[1]
-	assert.Equal(t, "completed", nonzero.Status)
-	assert.Equal(t, `{"exit_status":"1","stdout":"partial","stderr":"failed\ntry again"}`, nonzero.DecodedContent())
+	assert.Equal(t, "errored", nonzero.Status)
+	assert.Equal(t, "partial\nfailed\ntry again", nonzero.DecodedContent())
 	assert.Equal(t, "Stop here", msgs[4].Content)
 	require.Len(t, msgs[4].ToolResults, 2)
 	assert.Empty(t, msgs[4].ToolResults[1].ToolUseID)

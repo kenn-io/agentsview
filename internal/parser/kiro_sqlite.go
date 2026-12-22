@@ -514,11 +514,22 @@ func kiroSQLiteToolResults(results gjson.Result) []ParsedToolResult {
 	results.ForEach(func(_, result gjson.Result) bool {
 		id := result.Get("tool_use_id").Str
 		var parts []string
+		var shellFailed bool
 		result.Get("content").ForEach(func(_, block gjson.Result) bool {
 			if text := block.Get("Text"); text.Exists() {
 				parts = append(parts, text.Str)
 			} else if value := block.Get("Json"); value.Exists() {
-				parts = append(parts, value.Raw)
+				stdout, stderr := value.Get("stdout"), value.Get("stderr")
+				if exit := value.Get("exit_status"); exit.Exists() && stdout.Type == gjson.String && stderr.Type == gjson.String {
+					shellFailed = shellFailed || exit.Int() != 0
+					output := stdout.Str
+					if output != "" && stderr.Str != "" && !strings.HasSuffix(output, "\n") {
+						output += "\n"
+					}
+					parts = append(parts, output+stderr.Str)
+				} else {
+					parts = append(parts, value.Raw)
+				}
 			}
 			return true
 		})
@@ -531,6 +542,9 @@ func kiroSQLiteToolResults(results gjson.Result) []ParsedToolResult {
 		case "Success":
 			tr.Status = "completed"
 		case "Error":
+			tr.Status = "errored"
+		}
+		if shellFailed {
 			tr.Status = "errored"
 		}
 		parsed = append(parsed, tr)
