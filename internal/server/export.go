@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -21,6 +22,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/consolewindow"
 )
 
@@ -380,7 +382,8 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
 #thinking-toggle:checked ~ main .message.thinking-only {
   display: block;
 }
-#transcript-focused:checked ~ main .message.focused-hidden {
+#transcript-focused:checked ~ main .message.focused-hidden,
+#transcript-focused:checked ~ main .tool-call {
   display: none;
 }
 .tool-block {
@@ -391,6 +394,12 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
   font-family: var(--font-mono);
   font-size: 12px; color: var(--text-secondary);
 }
+.tool-call summary { cursor: pointer; }
+.message-content .tool-call pre { max-height: 400px; overflow: auto; }
+.tool-section { margin-top: 6px; font-weight: 600; }
+.diff-add { color: #34d399; }
+.diff-del { color: #fb7185; }
+.diff-hunk { color: #9ca3af; }
 #sort-toggle:checked ~ main .messages {
   flex-direction: column-reverse;
 }
@@ -657,7 +666,8 @@ func generateExportHTML(
 		}
 		extraClass := ""
 		label := exportHookLabel(m)
-		if label == "" && m.Role == "assistant" && isThinkingOnly(m.Content) {
+		if label == "" && m.Role == "assistant" && len(m.ToolCalls) == 0 &&
+			isThinkingOnly(m.Content) {
 			extraClass = " thinking-only"
 		}
 		role := m.Role
@@ -666,6 +676,8 @@ func generateExportHTML(
 		if label != "" {
 			role = label
 			contentHTML = html.EscapeString(content)
+		} else if len(m.ToolCalls) > 0 {
+			contentHTML = formatToolMessageForExport(m)
 		} else {
 			contentHTML = formatContentForExport(content)
 		}
@@ -842,6 +854,98 @@ func formatContentForExport(text string) string {
 		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
 	}
 	return s
+}
+
+// formatToolMessageForExport renders a message's tool calls where its labels
+// sit, from the same segments as the Markdown export.
+func formatToolMessageForExport(m db.Message) string {
+	var b strings.Builder
+	for _, seg := range parseMarkdownSegments(m) {
+		switch seg.Type {
+		case markdownSegmentThinking:
+			fmt.Fprintf(&b, `<div class="thinking-block"><div class="thinking-label">Thinking</div>%s</div>`,
+				formatContentForExport(seg.Content))
+		case markdownSegmentCode:
+			fmt.Fprintf(&b, "<pre><code>%s</code></pre>", html.EscapeString(seg.Content))
+		case markdownSegmentSkill:
+			b.WriteString(formatContentForExport("[Skill: " + seg.Label + "]\n" + seg.Content))
+		case markdownSegmentTool:
+			writeExportToolCall(&b, seg)
+		default:
+			b.WriteString(formatContentForExport(seg.Content))
+		}
+	}
+	return b.String()
+}
+
+func writeExportToolCall(b *strings.Builder, seg markdownSegment) {
+	header := seg.Header
+	if header == "" {
+		name, _ := markdownToolIdentity(seg)
+		header = "[" + name + "]"
+	}
+	tc := seg.ToolCall
+	if tc == nil {
+		fmt.Fprintf(b, `<div class="tool-block">%s</div>`,
+			html.EscapeString(strings.TrimSpace(header+"\n"+seg.Content)))
+		return
+	}
+
+	diff := EditDiff(tc.Category, tc.InputJSON, "", nil)
+	input := cmp.Or(diff, markdownToolBody(seg), tc.InputJSON)
+	// A header without arguments says nothing while collapsed.
+	if !strings.Contains(header, ":") {
+		first, _, _ := strings.Cut(input, "\n")
+		header += " " + stringutil.TruncateRunes(first, 100, "…")
+	}
+	fmt.Fprintf(b, `<details class="tool-block tool-call"><summary>%s</summary>`,
+		html.EscapeString(header))
+	if diff != "" {
+		writeExportDiff(b, diff)
+	} else {
+		writeExportToolText(b, input)
+	}
+	if tc.ResultContent != "" {
+		b.WriteString(`<div class="tool-section">Output</div>`)
+		writeExportToolText(b, tc.ResultContent)
+	}
+	for _, ev := range tc.ResultEvents {
+		// Empty timing marks only carry timestamps.
+		if ev.Content == "" && ev.Status != "errored" {
+			continue
+		}
+		fmt.Fprintf(b, `<div class="tool-section">%s</div>`,
+			html.EscapeString(strings.TrimSpace("Output "+ev.Status)))
+		writeExportToolText(b, ev.Content)
+	}
+	b.WriteString("</details>")
+}
+
+func writeExportToolText(b *strings.Builder, text string) {
+	if text != "" {
+		fmt.Fprintf(b, "<pre><code>%s</code></pre>", escapeXMLText(text))
+	}
+}
+
+func writeExportDiff(b *strings.Builder, diff string) {
+	b.WriteString("<pre><code>")
+	for line := range strings.Lines(diff) {
+		class := ""
+		switch {
+		case strings.HasPrefix(line, "+"):
+			class = "diff-add"
+		case strings.HasPrefix(line, "-"):
+			class = "diff-del"
+		case strings.HasPrefix(line, "@@"):
+			class = "diff-hunk"
+		}
+		if class == "" {
+			b.WriteString(escapeXMLText(line))
+		} else {
+			fmt.Fprintf(b, `<span class="%s">%s</span>`, class, escapeXMLText(line))
+		}
+	}
+	b.WriteString("</code></pre>")
 }
 
 func isThinkingOnly(content string) bool {

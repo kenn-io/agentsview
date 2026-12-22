@@ -1366,7 +1366,9 @@ ______________________________________________________________________
 
 To download the current session as a standalone HTML file, press `e`, or open
 the **More actions** menu in the header and choose **Download HTML export**. The
-exported file includes styled message rendering and works offline. It also
+exported file includes styled message rendering and works offline. Each tool call
+is a collapsed block that opens to show its input, such as a diff or command, and
+its output; Focused mode hides these blocks. The file also
 includes a **Normal / Focused** radio toggle in the document header so the
 recipient can switch to [focused mode](#focused-transcript-mode) (only user
 prompts and final assistant responses) without re-running the export.

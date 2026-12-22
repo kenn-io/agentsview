@@ -40,6 +40,7 @@ type markdownSegment struct {
 	Type     markdownSegmentType
 	Content  string
 	Label    string
+	Header   string // the tool label as the message text spells it
 	ToolName string
 	ToolCall *db.ToolCall
 }
@@ -73,13 +74,6 @@ func (s *Server) loadExportSessionTree(
 	msgs, err := s.db.GetAllMessages(ctx, sessionID)
 	if err != nil {
 		return nil, err
-	}
-	// GetAllMessages returns owned data; compare before secrets are masked.
-	for i := range msgs {
-		for j := range msgs[i].ToolCalls {
-			tc := &msgs[i].ToolCalls[j]
-			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
-		}
 	}
 	tree := &exportSessionTree{
 		Session:          sess,
@@ -838,6 +832,7 @@ func extractLegacyToolMatches(
 			Segment: markdownSegment{
 				Type:     markdownSegmentTool,
 				Label:    label,
+				Header:   text[start : start+loc[1]],
 				ToolName: normalized,
 				Content:  strings.TrimSpace(text[contentStart:end]),
 			},

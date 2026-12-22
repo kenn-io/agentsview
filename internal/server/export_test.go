@@ -441,6 +441,36 @@ func TestGenerateExportHTML_Structure(t *testing.T) {
 	})
 }
 
+func TestGenerateExportHTML_ShowsToolInputsAndResults(t *testing.T) {
+	t.Parallel()
+	msgs := []db.Message{{
+		Role:       "assistant",
+		Content:    "Fixing it.\n[Edit: cart.py]\n[Bash]\n$ pytest -q",
+		HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{
+				ToolName: "Edit", Category: "Edit",
+				InputJSON: `{"file_path":"cart.py","old_string":"discount=None","new_string":"discount=<0>"}`,
+			},
+			{
+				ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"pytest -q"}`,
+				ResultEvents: []db.ToolResultEvent{{Status: "errored", Content: "2 failed"}},
+			},
+		},
+	}}
+
+	out := generateExportHTML(testSession(), msgs)
+
+	assertContainsAll(t, out, []string{
+		"Fixing it.",
+		`<details class="tool-block tool-call"><summary>[Edit: cart.py]</summary>`,
+		`<span class="diff-del">-discount=None`,
+		`<span class="diff-add">+discount=&lt;0&gt;</span>`,
+		`<summary>[Bash] $ pytest -q</summary><pre><code>$ pytest -q</code></pre>` +
+			`<div class="tool-section">Output errored</div><pre><code>2 failed</code></pre></details>`,
+	})
+}
+
 func TestGenerateExportHTML_ThinkingOnlyClass(t *testing.T) {
 	t.Parallel()
 	session := testSession(func(s *db.Session) {
