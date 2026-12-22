@@ -3,12 +3,15 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -106,9 +109,7 @@ type tableSpec struct {
 	name    string
 	columns []columnSpec
 	indexes []indexSpec
-	// textIndexes serve content search; see ensureTextIndexes.
-	textIndexes []indexSpec
-	orderBy     []string
+	orderBy []string
 	// partitionBy is the partition key expression, empty for none.
 	partitionBy string
 }
@@ -119,7 +120,7 @@ func (t tableSpec) createSQL() string {
 		cols = append(cols, c.ddl())
 	}
 	cols = append(cols, pushVersionCol+" "+tVersion)
-	for _, i := range slices.Concat(t.indexes, t.textIndexes) {
+	for _, i := range t.indexes {
 		cols = append(cols, "INDEX "+i.definition())
 	}
 	return "CREATE TABLE IF NOT EXISTS " + t.name + " (\n\t" +
@@ -381,9 +382,9 @@ var mirrorTables = []tableSpec{
 			col("is_sidechain", tBool),
 			col("is_compact_boundary", tBool),
 		},
-		textIndexes: []indexSpec{
-			textIndex("dialogue_text_grams", messageDialogueColumn),
-			textIndex("thinking_text_grams", messageThinkingColumn),
+		indexes: []indexSpec{
+			textIndex("dialogue_pieces", "COALESCE(dialogue_text, content)"),
+			textIndex("thinking_pieces", "thinking_text"),
 		},
 		orderBy: []string{"session_id", "ordinal"},
 	},
@@ -631,10 +632,7 @@ var mirrorTables = []tableSpec{
 			col("message_model", tLowString),
 			col("message_facts", tBool),
 		},
-		textIndexes: []indexSpec{
-			textIndex("input_json_grams", toolInputColumn),
-			textIndex("result_content_grams", toolResultColumn),
-		},
+		indexes: []indexSpec{textIndex("input_pieces", "input_json"), textIndex("result_pieces", "result_content")},
 		orderBy: []string{"session_id", "message_ordinal", "call_index"},
 	},
 	{
@@ -653,9 +651,7 @@ var mirrorTables = []tableSpec{
 			col("timestamp", tNullTime),
 			col("event_index", tInt),
 		},
-		textIndexes: []indexSpec{
-			textIndex("content_grams", resultEventColumn),
-		},
+		indexes: []indexSpec{textIndex("content_pieces", "content")},
 		orderBy: []string{"session_id", "tool_call_message_ordinal", "call_index", "event_index"},
 	},
 	// SHA leads the sparse primary index; the pair identifies one session link.
@@ -682,6 +678,7 @@ var mirrorTables = []tableSpec{
 			col("provider", tString), col("model", tString),
 			col("revision", tString), col("text", tString),
 		},
+		indexes: []indexSpec{textIndex("text_pieces", "text")},
 		orderBy: []string{"session_id", "source_kind", "message_ordinal", "call_index", "event_index", "image_index", "processor"},
 	},
 	{
@@ -852,7 +849,7 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 	for _, t := range mirrorTables {
 		cols, ok := existing[t.name]
 		if !ok {
-			if _, err := conn.ExecContext(ctx, t.createSQL()); err != nil {
+			if err := execIndexDDL(ctx, conn, t.createSQL()); err != nil {
 				return fmt.Errorf("creating clickhouse table %s: %w", t.name, err)
 			}
 			continue
@@ -868,13 +865,8 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 		if err := convertToLowCardinality(ctx, conn, t.name, cols, t.columns); err != nil {
 			return err
 		}
-		for _, i := range t.indexes {
-			if _, has := existingIndexes[t.name][i.name]; has {
-				continue
-			}
-			if err := addSkipIndex(ctx, conn, t.name, i); err != nil {
-				return err
-			}
+		if err := addSkipIndexes(ctx, conn, t, existingIndexes[t.name]); err != nil {
+			return err
 		}
 	}
 	if err := ensureUsageMessages(ctx, conn, existing["usage_messages"]); err != nil {
@@ -901,9 +893,6 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 		return err
 	}
 	if err := dedupeStoredDialogue(ctx, conn); err != nil {
-		return err
-	}
-	if err := ensureTextIndexes(ctx, conn); err != nil {
 		return err
 	}
 	return writeMetadata(ctx, conn, map[string]string{
@@ -1034,21 +1023,37 @@ func readPartitionKeys(ctx context.Context, conn *sql.DB) (map[string]string, er
 	return keys, nil
 }
 
-// addSkipIndex adds a skipping index to an existing table and builds it for
-// the parts already written. New parts get the index on insert. The build
-// runs as a background mutation, so schema setup does not wait for it;
-// until it finishes, reads scan the parts that lack the index, which only
-// costs time.
-func addSkipIndex(ctx context.Context, conn *sql.DB, table string, i indexSpec) error {
-	if _, err := conn.ExecContext(ctx,
-		"ALTER TABLE "+table+" ADD INDEX IF NOT EXISTS "+i.definition()); err != nil {
-		return fmt.Errorf("adding clickhouse index %s.%s: %w", table, i.name, err)
+// addSkipIndexes adds a table's missing skipping indexes and builds them for
+// the parts already written. New parts get the indexes on insert. One
+// background mutation builds them all, so a part has every index or none of
+// them. Schema setup does not wait for it; until it finishes, reads scan the
+// parts that lack the indexes, which only costs time.
+func addSkipIndexes(ctx context.Context, conn *sql.DB, t tableSpec, existing map[string]struct{}) error {
+	var add, build []string
+	for _, i := range t.indexes {
+		if _, has := existing[i.name]; !has {
+			add = append(add, "ADD INDEX IF NOT EXISTS "+i.definition())
+			build = append(build, "MATERIALIZE INDEX "+i.name)
+		}
 	}
-	if _, err := conn.ExecContext(ctx,
-		"ALTER TABLE "+table+" MATERIALIZE INDEX "+i.name); err != nil {
-		return fmt.Errorf("building clickhouse index %s.%s: %w", table, i.name, err)
+	if len(add) == 0 {
+		return nil
 	}
+	if err := execIndexDDL(ctx, conn, "ALTER TABLE "+t.name+" "+strings.Join(append(add, build...), ", ")); err != nil {
+		return fmt.Errorf("adding clickhouse indexes to %s: %w", t.name, err)
+	}
+	log.Printf("clickhouse: building indexes on %s in the background; until they finish, searches can be slower and pushes that delete rows can wait", t.name)
 	return nil
+}
+
+// execIndexDDL runs a statement that can declare an index, and names the
+// server version that text indexes need when the server rejects one.
+func execIndexDDL(ctx context.Context, conn *sql.DB, query string) error {
+	_, err := conn.ExecContext(ctx, query)
+	if _, rejected := errors.AsType[*chdriver.Exception](err); rejected && strings.Contains(query, " TYPE text(") {
+		return fmt.Errorf("%w (content search needs ClickHouse 26.2 or later)", err)
+	}
+	return err
 }
 
 // retiredSkipIndexes lists skipping indexes that an older release created

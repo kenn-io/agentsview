@@ -97,8 +97,8 @@ func WordFilterSQL(b *QueryBuilder, column string, f ContentSearchFilter, q Cont
 
 // WordRankedSQL orders branches, ClickHouse content candidates, by
 // tier, which puts the exact text first outside fts mode, then by n, the query
-// words a row holds.
-func WordRankedSQL(b *QueryBuilder, branches []string, f ContentSearchFilter, q ContentWords, all bool) string {
+// words a row holds. It lists the rows that pass matched, a condition on both.
+func WordRankedSQL(b *QueryBuilder, branches []string, f ContentSearchFilter, q ContentWords, all bool, matched string) string {
 	n, tier := strconv.Itoa(len(q.Terms)), "1"
 	if !all && f.Mode != "fts" {
 		// The exact text counts every word. Binds follow the SQL text.
@@ -110,9 +110,9 @@ func WordRankedSQL(b *QueryBuilder, branches []string, f ContentSearchFilter, q 
 	if f.Mode != "fts" {
 		tier = "CASE WHEN " + b.ContainsPredicate("body", f.Pattern) + " THEN 0 ELSE 1 END"
 	}
-	materialized, matched := "", ""
+	materialized := ""
 	if !all {
-		materialized, matched = " MATERIALIZED", " WHERE n >= 1"
+		materialized = " MATERIALIZED"
 	}
 	return `WITH candidates AS (` + strings.Join(branches, " UNION ALL ") + `),
 			ranked AS` + materialized + ` (
@@ -120,7 +120,7 @@ func WordRankedSQL(b *QueryBuilder, branches []string, f ContentSearchFilter, q 
 			)
 			SELECT session_id, project, agent, location, role, tool_name,
 				ordinal, ts, body, n
-			FROM ranked` + matched + `
+			FROM ranked WHERE ` + matched + `
 			ORDER BY tier, n DESC, sort_ts DESC, session_id ASC, ordinal ASC,
 				src ASC, row_id ASC, call_index ASC, event_index ASC, body ASC
 			LIMIT ? OFFSET ?`

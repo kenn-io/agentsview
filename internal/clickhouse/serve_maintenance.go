@@ -65,7 +65,7 @@ func EnsureServeBaseSchemaOn(ctx context.Context, conn *sql.DB) (serveBaseResult
 	for _, t := range mirrorTables {
 		cols, ok := existing[t.name]
 		if !ok {
-			if _, err := conn.ExecContext(ctx, t.createSQL()); err != nil {
+			if err := execIndexDDL(ctx, conn, t.createSQL()); err != nil {
 				return serveBaseResult{}, fmt.Errorf("creating clickhouse table %s: %w", t.name, err)
 			}
 			continue
@@ -212,8 +212,7 @@ func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) (serveBa
 // RunServeMaintenanceOn executes deferred ClickHouse schema maintenance
 // (pending usage/terminal backfills, LowCardinality conversions, skipping
 // indexes, snapshot column materialization and table rebuilds, prepared-usage
-// refresh/projections, rollup checks, dialogue deduplication, and text
-// indexes)
+// refresh/projections, rollup checks, and dialogue deduplication)
 // asynchronously after clickhouse serve is ready.
 func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB, base serveBaseResult) error {
 	return runServeMaintenanceOnWithHooks(ctx, conn, base, nil, nil)
@@ -255,13 +254,8 @@ func runServeMaintenanceOnWithHooks(
 		if err := convertToLowCardinality(ctx, conn, t.name, cols, t.columns); err != nil {
 			return err
 		}
-		for _, i := range t.indexes {
-			if _, has := existingIndexes[t.name][i.name]; has {
-				continue
-			}
-			if err := addSkipIndex(ctx, conn, t.name, i); err != nil {
-				return err
-			}
+		if err := addSkipIndexes(ctx, conn, t, existingIndexes[t.name]); err != nil {
+			return err
 		}
 	}
 	for _, i := range retiredSkipIndexes {
@@ -297,9 +291,6 @@ func runServeMaintenanceOnWithHooks(
 		return err
 	}
 	if err := dedupeStoredDialogue(ctx, conn); err != nil {
-		return err
-	}
-	if err := ensureTextIndexes(ctx, conn); err != nil {
 		return err
 	}
 	if err := writeMetadata(ctx, conn, map[string]string{

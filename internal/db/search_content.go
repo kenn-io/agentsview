@@ -574,7 +574,7 @@ const substringOrder = "julianday(sort_ts) DESC, session_id ASC, ordinal ASC, sr
 func substringUnion(
 	f ContentSearchFilter, scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (string, []any) {
-	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope, "messages")
+	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 
 	like := "%" + escapeLike(f.Pattern) + "%"
 	callSQL, callArgs := toolCallFilterSQL(f)
@@ -1261,7 +1261,7 @@ func regexCandidateRows(
 	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, groups [][]RegexText,
 	scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (*sql.Rows, error) {
-	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope, "messages")
+	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 	callSQL, callArgs := toolCallFilterSQL(f)
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 
@@ -2055,14 +2055,13 @@ func ValidateContentSearchScope(scope string) error {
 	}
 }
 
-// LexicalEventAnchorJoinSQL resolves sidechain flags for scoped result events
-// from messages, a table name or a parenthesized subquery.
+// LexicalEventAnchorJoinSQL resolves sidechain flags for scoped result events.
 // Default and all scopes need no anchor lookup.
-func LexicalEventAnchorJoinSQL(scope, messages string) string {
+func LexicalEventAnchorJoinSQL(scope string) string {
 	if scope != "top" && scope != "subordinate" {
 		return ""
 	}
-	return " LEFT JOIN " + messages + " m ON m.session_id = tre.session_id AND m.ordinal = tre.tool_call_message_ordinal "
+	return " LEFT JOIN messages m ON m.session_id = tre.session_id AND m.ordinal = tre.tool_call_message_ordinal "
 }
 
 // LexicalAnchorScopeSQL filters anchors before pagination. The anchor may

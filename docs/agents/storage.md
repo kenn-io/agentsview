@@ -1965,13 +1965,16 @@ own metadata, which is why the docs below call the database a mirror.
   and a `text` index on `messages.content` made `ILIKE` search about 3x slower
   with 3.5x the memory. Before adding an index, measure the real query with
   `EXPLAIN indexes = 1` under `final = 1`, on more than one part.
-- Content search uses its `text` indexes in two steps (`contentCandidates`): a
+- Content search uses its `text` indexes in two steps (`newestMatches`): a
   lookup under `final = 0` that reads only the index and names candidate
   sessions, then the exact search under `final = 1` over those sessions, read
   by primary key. Keep the lookup's expression identical to the index's, keep
   every filter it applies looser than the exact search, and keep the scan as
-  the fallback for text the index cannot look up. PostgreSQL has its trigram
-  indexes and SQLite has FTS5, so neither needs this.
+  the fallback for text the index cannot look up and for parts without it. A
+  lookup on a table without its index misses matches.
+  Do not pass `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole
+  column. PostgreSQL has its trigram indexes and SQLite has FTS5, so neither
+  needs this.
 - Read rows named by a CTE or external table with `WHERE key IN (SELECT ...)`
   inside a subquery. Joining a session-keyed table directly loads all of it,
   because the join's keys do not reach that read.

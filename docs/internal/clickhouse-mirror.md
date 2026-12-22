@@ -43,8 +43,8 @@ include nullable dialogue values so later dialogue-only changes trigger another
 write. The marker is set after a clean full push.
 
 **Content search finds candidate sessions in text indexes.** `messages`,
-`tool_calls`, and `tool_result_events` carry `text` indexes over the
-three-character pieces of their lowercased text, so any literal of three
+`tool_calls`, `tool_result_events`, and `image_text` carry `text` indexes over
+the three-character pieces of their lowercased text, so any literal of three
 characters or more can be looked up, including one inside a word or path. A
 search first asks the indexes which sessions could match, newest first, with the
 number of candidate rows in each. It then runs the exact search over the fewest
@@ -55,10 +55,11 @@ so on. Results are those of a full scan.
 - A search scans, as before, when its text has no literal of three characters,
   or none without a Greek sigma, whose lowercase form depends on its
   neighbors.
-- Schema setup adds the indexes to an existing mirror as one background mutation
-  per table. `sync_metadata` records the table's highest block number at that
-  point, and searches scan until no active part is that old. A push that
-  deletes rows from one of these tables waits for that build.
+- Schema setup adds the indexes to an existing mirror and builds each table's
+  together, as one background mutation. A lookup misses matches in a table
+  without them and is slow in a part without them, so searches scan until
+  `system.parts` shows index data in every part. A push that deletes rows from
+  one of these tables waits for that build.
 - The indexes take about 14% of the size of the uncompressed text, and make bulk
   inserts of tool output about 10x slower and merges 1.3x slower.
 

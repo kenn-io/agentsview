@@ -41,10 +41,8 @@ func (s *Store) scanUserBoundaryOrdinals(
 	query := `
 		WITH spans AS (` + strings.Join(parts, " UNION ALL ") + `)
 		SELECT sp.idx, m.ordinal
-		FROM spans sp JOIN (
-			SELECT session_id, ordinal, role, is_system, content FROM messages
-			WHERE session_id IN (SELECT session_id FROM spans)
-		) m ON m.session_id = sp.session_id
+		FROM spans sp JOIN (SELECT * FROM messages WHERE session_id IN (SELECT session_id FROM spans)) m
+			ON m.session_id = sp.session_id
 		WHERE ` + clickhouseEmbeddableUserSQL("m") + systemPrefixSettings
 	rows, err := s.queryContext(ctx, query, args...)
 	if err != nil {
@@ -279,10 +277,7 @@ func (s *Store) fillAnchorMeta(
 // refMessagesSQL reads the messages named by a refs(session_id, ordinal) CTE
 // by primary key. ClickHouse does not pass a join's keys to the read of its
 // other side, so joining messages directly loads the whole table.
-const refMessagesSQL = `(
-			SELECT session_id, ordinal, role, timestamp, content, is_sidechain, is_system FROM messages
-			WHERE (session_id, ordinal) IN (SELECT session_id, ordinal FROM refs)
-		)`
+const refMessagesSQL = `(SELECT * FROM messages WHERE (session_id, ordinal) IN (SELECT session_id, ordinal FROM refs))`
 
 func (s *Store) lookupAnchorMetaChunk(
 	ctx context.Context, refs []anchorKey, out map[anchorKey]anchorMeta,
