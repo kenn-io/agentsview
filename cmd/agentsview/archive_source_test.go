@@ -591,7 +591,7 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
 	t.Setenv("AWS_REGION", "us-east-1")
-	for _, mode := range []string{"direct", "worker"} {
+	for _, mode := range []string{"direct", "worker", "missing archive"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			cfg := testConfigWithClaudeFixture(t)
@@ -599,6 +599,13 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 			cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 			database, lock := openTestWriteDB(t, cfg)
 			var err error
+			if mode == "missing archive" {
+				cfg.ArchiveSources[0].Repository = filepath.Join(t.TempDir(), "missing")
+				_, err = runLocalSync(ctx, cfg, database, false)
+				require.ErrorContains(t, err, "s3://bucket/sessions")
+				require.ErrorContains(t, err, cfg.ArchiveSources[0].Name)
+				return
+			}
 			if mode == "direct" {
 				_, _, err = runLocalSyncResult(ctx, cfg, database, false)
 			} else {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/server"
@@ -36,8 +37,12 @@ func canDrainAttachedSources(stats sync.SyncStats, err error) bool {
 func drainAttachedSources(ctx context.Context, manager *archivesource.Manager, progress sync.ProgressFunc, stats sync.SyncStats, localErr error) (sync.SyncStats, error) {
 	archiveStats, err := manager.Drain(ctx, progress)
 	stats.Merge(archiveStats)
-	if localErr != nil {
-		return stats, localErr
+	if localErr == nil {
+		return stats, err
 	}
-	return stats, err
+	if err != nil {
+		// %v: a wrapped DrainError would make the CLI exit 0.
+		return stats, fmt.Errorf("%w; %v", localErr, err) //nolint:errorlint
+	}
+	return stats, localErr
 }

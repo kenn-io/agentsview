@@ -3,7 +3,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -1039,7 +1038,10 @@ func coordinateLocalSync(
 		return didResync, stats, err
 	}
 	if stats.Aborted && !fallbackOnAbort {
-		return didResync, stats, cmp.Or(ctx.Err(), errUnifiedRebuildAborted)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return didResync, stats, ctxErr
+		}
+		return didResync, stats, errUnifiedRebuildAborted
 	}
 	if !stats.ProcessingCompleteOrRetrying() {
 		err = fmt.Errorf("local sync processing incomplete: %s", stats.IncompleteCause())
