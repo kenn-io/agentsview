@@ -26,6 +26,7 @@ type settingsResponse struct {
 	SyncIncludeCwdPrefixes         []string                  `json:"sync_include_cwd_prefixes"`
 	ResultContentBlockedCategories []string                  `json:"result_content_blocked_categories"`
 	ToolResultImages               string                    `json:"tool_result_images" enum:"keep,drop,offload" doc:"Inline tool-result image retention applied to ingestion after a daemon restart"`
+	DisableUpdateCheck             bool                      `json:"disable_update_check" doc:"Whether automatic update checks are turned off"`
 	InsightDefaultAgent            string                    `json:"insight_default_agent" doc:"Agent CLI used when an insight generation request does not choose one"`
 	RecallExtract                  recallExtractResponse     `json:"recall_extract"`
 	AuthToken                      string                    `json:"auth_token,omitempty"`
@@ -73,6 +74,7 @@ type settingsUpdateRequest struct {
 	SyncIncludeCwdPrefixes         *[]string            `json:"sync_include_cwd_prefixes,omitempty"`
 	ResultContentBlockedCategories *[]string            `json:"result_content_blocked_categories,omitempty"`
 	ToolResultImages               *string              `json:"tool_result_images,omitempty" enum:"keep,drop,offload" doc:"Inline tool-result image retention applied to ingestion after a daemon restart"`
+	DisableUpdateCheck             *bool                `json:"disable_update_check,omitempty" doc:"Turns automatic update checks off or on"`
 	DisabledAgents                 *[]string            `json:"disabled_agents,omitempty"`
 	RecallExtract                  *recallExtractUpdate `json:"recall_extract,omitempty"`
 	// AgentHomes replaces the alternate home list for each listed provider.
@@ -90,7 +92,7 @@ type settingsUpdateRequest struct {
 func (r settingsUpdateRequest) displayOnly() bool {
 	return r.Terminal == nil && r.AuthToken == nil && r.RequireAuth == nil &&
 		r.ArchiveContent == nil && r.SyncIncludeCwdPrefixes == nil && r.ResultContentBlockedCategories == nil &&
-		r.ToolResultImages == nil && r.DisabledAgents == nil && r.RecallExtract == nil && r.AgentHomes == nil &&
+		r.ToolResultImages == nil && r.DisableUpdateCheck == nil && r.DisabledAgents == nil && r.RecallExtract == nil && r.AgentHomes == nil &&
 		r.ScanDirs == nil && r.ResetScanDirs == nil && r.SyncInterval == nil && r.BackgroundSyncInterval == nil
 }
 
