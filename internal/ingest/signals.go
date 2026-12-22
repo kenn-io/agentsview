@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -394,7 +395,7 @@ func ExtractMostCommonModel(messages []db.Message) string {
 	counts := make(map[string]int)
 	firstSeen := make(map[string]int)
 	for index, message := range messages {
-		if message.Role != "assistant" || message.Model == "" {
+		if message.Role != "assistant" || message.Model == "" || strings.Contains(message.ClaudeRequestID, "/advisor/") {
 			continue
 		}
 		counts[message.Model]++

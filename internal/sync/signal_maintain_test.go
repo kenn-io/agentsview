@@ -1188,3 +1188,14 @@ func TestIncrementalMaintainerSequenceMetadataAndUnknown(t *testing.T) {
 		})
 	}
 }
+
+func TestAdvisorSignalModel(t *testing.T) {
+	msgs := []db.Message{
+		{Role: "assistant", Model: "sonnet", IsSystem: true},
+		{Role: "assistant", Model: "opus", ClaudeRequestID: "/advisor/1", IsSystem: true},
+		{Role: "assistant", Model: "opus", ClaudeRequestID: "/advisor/2", IsSystem: true},
+	}
+	assert.Equal(t, "sonnet", extractMostCommonModel(msgs))
+	counts, _, _ := extractModelCounts(msgs)
+	assert.Equal(t, map[string]int{"sonnet": 1}, counts)
+}

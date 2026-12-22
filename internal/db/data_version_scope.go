@@ -156,7 +156,7 @@ var dataVersionSessionScopes = map[int]string{
 	228: "(" + transcriptContains("apply_patch") + " OR " + transcriptContains("FileChange") + " OR " + transcriptContains("patch_apply_end") + ")",
 	// Pi writes entries with JSON.stringify, so the type key has no spaces.
 	230: transcriptContains(`"type":"usage"`),
-	243: "(" + transcriptContains("advisor_message") + " OR " + transcriptContains("advisor_tool_result") + " OR " + transcriptContains(`"name":"advisor"`) + ")",
+	243: transcriptContains(`"advisor`),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

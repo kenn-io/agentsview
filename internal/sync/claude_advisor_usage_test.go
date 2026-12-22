@@ -34,7 +34,7 @@ func TestClaudeAdvisorUsage(t *testing.T) {
 		consultations int
 	}{
 		{"single", base, 1}, {"split", split, 1}, {"two", strings.Replace(base, iteration, iteration+","+iteration, 1), 2},
-		{"duplicate sessions", base, 1}, {"append", strings.Replace(base, ","+result, "", 1), 1},
+		{"duplicate sessions", base, 1}, {"missing request ID", base, 1}, {"append", strings.Replace(base, ","+result, "", 1), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -50,8 +50,12 @@ func TestClaudeAdvisorUsage(t *testing.T) {
 			engine := sync.NewEngine(ctx, database, cfg)
 			t.Cleanup(engine.Close)
 			require.Zero(t, engine.SyncAll(ctx, nil).Failed)
-			if tc.name == "duplicate sessions" {
-				dbtest.WriteTestFile(t, filepath.Join(root, "project", "copy.jsonl"), []byte(strings.ReplaceAll(base, `"sessionId":"advisor"`, `"sessionId":"copy"`)))
+			if tc.name == "duplicate sessions" || tc.name == "missing request ID" {
+				copyBody := base
+				if tc.name == "missing request ID" {
+					copyBody = strings.Replace(base, `"requestId":"req_review",`, "", 1)
+				}
+				dbtest.WriteTestFile(t, filepath.Join(root, "project", "copy.jsonl"), []byte(strings.ReplaceAll(copyBody, `"sessionId":"advisor"`, `"sessionId":"copy"`)))
 				require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 			}
 			if tc.name == "append" {
@@ -99,7 +103,12 @@ func TestClaudeAdvisorUsage(t *testing.T) {
 			assert.Equal(t, "tool_result", hits.Matches[0].Location)
 			daily, err := database.GetDailyUsage(ctx, db.UsageFilter{From: "2026-12-10", To: "2026-12-10", Timezone: "UTC"})
 			require.NoError(t, err)
-			assert.Equal(t, 1000+500000*tc.consultations, daily.Totals.InputTokens)
+			executorInput := 1000
+			if tc.name == "missing request ID" {
+				// Executor usage groups by both message and request ID.
+				executorInput *= 2
+			}
+			assert.Equal(t, executorInput+500000*tc.consultations, daily.Totals.InputTokens)
 		})
 	}
 }

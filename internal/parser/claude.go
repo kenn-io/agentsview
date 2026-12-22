@@ -3410,7 +3410,7 @@ func addClaudeAdvisorUsage(ctx context.Context, messages []ParsedMessage) ([]Par
 				Timestamp:          m.Timestamp,
 				IsSidechain:        m.IsSidechain,
 				ClaudeMessageID:    key.id,
-				ClaudeRequestID:    m.ClaudeRequestID + "/advisor/" + strconv.Itoa(n),
+				ClaudeRequestID:    "/advisor/" + strconv.Itoa(n),
 				Model:              strings.Clone(it.Get("model").Str),
 				tokenPresenceKnown: true,
 			}

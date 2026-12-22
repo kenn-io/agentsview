@@ -4005,7 +4005,7 @@ func TestAdvisorUpgradeReparsesInPlace(t *testing.T) {
 	fixture, err := os.ReadFile("../parser/testdata/data-version-corpus/claude/project/advisor.jsonl")
 	require.NoError(t, err)
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "advisor.jsonl"), fixture)
-	for id, block := range map[string]string{"pending": `{"type":"server_tool_use","name":"advisor","id":"srv","input":{}}`, "plain": `{"type":"text","text":"Done"}`} {
+	for id, block := range map[string]string{"pending": `{"type":"server_tool_use","name": "advisor","id":"srv","input":{}}`, "plain": `{"type":"text","text":"Done"}`} {
 		dbtest.WriteTestFile(t, filepath.Join(root, "project", id+".jsonl"), []byte(testjsonl.JoinJSONL(
 			testjsonl.ClaudeUserJSON("Review", "2026-01-10T11:00:00Z"),
 			`{"type":"assistant","uuid":"reply","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","content":[`+block+`]}}`)))

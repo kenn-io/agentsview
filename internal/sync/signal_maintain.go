@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -463,7 +464,7 @@ func extractModelCounts(
 	counts = map[string]int{}
 	firstSeen = map[string]int{}
 	for i, m := range msgs {
-		if m.Role != "assistant" || m.Model == "" {
+		if m.Role != "assistant" || m.Model == "" || strings.Contains(m.ClaudeRequestID, "/advisor/") {
 			continue
 		}
 		counts[m.Model]++
