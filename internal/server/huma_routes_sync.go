@@ -482,8 +482,8 @@ func (s *Server) runSyncWhenReady(
 		}
 		stats, err := s.runSyncWithResyncFallback(ctx, engine, progress)
 		if !in.Wait || !errors.Is(err, syncpkg.ErrSyncInProgress) {
-			if !in.StartupOnly && err == nil {
-				err = stats.S3ListingError()
+			if !in.StartupOnly {
+				err = errors.Join(err, stats.S3ListingError())
 			}
 			return stats, err
 		}
@@ -731,10 +731,7 @@ func (s *Server) runResyncRoute(
 		err = errors.Join(refused, err)
 	}
 	s.notifyAfterSync(stats, err)
-	if err == nil {
-		err = stats.S3ListingError()
-	}
-	return stats, err
+	return stats, errors.Join(err, stats.S3ListingError())
 }
 
 func (s *Server) humaSyncRemotes(

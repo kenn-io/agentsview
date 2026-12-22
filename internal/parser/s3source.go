@@ -61,7 +61,7 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	u, err := url.Parse(scheme + endpoint)
 	if err != nil || u.Hostname() == "" || u.User != nil ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("invalid S3 endpoint: %q", endpoint)
+		return nil, errors.New("invalid S3 endpoint")
 	}
 	region := os.Getenv("AWS_REGION")
 	if region == "" {
@@ -138,15 +138,14 @@ func s3EndpointConfig(raw string) (endpoint string, secure bool, err error) {
 	case strings.HasPrefix(endpoint, "https://"):
 		endpoint = strings.TrimPrefix(endpoint, "https://")
 	case strings.Contains(endpoint, "://"):
-		return "", false, fmt.Errorf("unsupported S3 endpoint scheme: %q", raw)
+		return "", false, errors.New("unsupported S3 endpoint scheme")
 	}
 
 	if !secure && !isLoopbackS3Endpoint(endpoint) &&
 		!allowUnsafeS3Endpoint() {
-		return "", false, fmt.Errorf(
-			"insecure S3 endpoint %q is only allowed for loopback hosts; "+
+		return "", false, errors.New(
+			"insecure S3 endpoint is only allowed for loopback hosts; " +
 				"set AGENTSVIEW_ALLOW_INSECURE_S3_ENDPOINT=true to override",
-			raw,
 		)
 	}
 	return endpoint, secure, nil

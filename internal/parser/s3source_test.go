@@ -172,3 +172,13 @@ func TestS3SourceRefFromDiscoveredFile(t *testing.T) {
 		Fingerprint: "fp-1",
 	}, opaque)
 }
+
+func TestS3ClientOmitsEndpointSecrets(t *testing.T) {
+	t.Setenv("AGENTSVIEW_ALLOW_INSECURE_S3_ENDPOINT", "false")
+	for _, endpoint := range []string{"https://user:secret@example.com", "https://example.com?X-Amz-Signature=secret", "http://user:secret@example.com", "invalid://user:secret@example.com"} {
+		t.Setenv("AWS_S3_ENDPOINT", endpoint)
+		_, err := s3Client(t.Context(), "bucket")
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "secret")
+	}
+}

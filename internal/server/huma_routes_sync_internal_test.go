@@ -3442,3 +3442,21 @@ func TestHumaLocalSyncReportsFailedS3Listing(t *testing.T) {
 	assert.Contains(t, body, root)
 	assert.NotContains(t, body, "disabled_agents")
 }
+
+func TestManualSyncReportsArchiveAndS3ListingErrors(t *testing.T) {
+	t.Setenv("AWS_S3_ENDPOINT", "invalid://example.com")
+	const root = "s3://bucket/laptop/raw/claude"
+	for _, path := range []string{"/api/v1/sync", "/api/v1/resync"} {
+		t.Run(path, func(t *testing.T) {
+			f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{
+				parser.AgentClaude: {t.TempDir(), root},
+			}), func(c *syncRouteFixtureConfig) { c.noSync = true })
+			f.srv.cfg.ArchiveSources = []config.ArchiveSource{{Name: "missing", Directory: filepath.Join(f.dir, "missing")}}
+			body := serveJSON(t, f.handler, http.MethodPost, path, nil).Body.String()
+			assert.Contains(t, body, "event: error")
+			assert.Contains(t, body, "missing")
+			assert.Contains(t, body, root)
+			assert.Contains(t, body, "unsupported S3 endpoint scheme")
+		})
+	}
+}
