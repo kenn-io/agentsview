@@ -492,6 +492,9 @@ func formatBash(input gjson.Result) string {
 
 // Expand after pairing so only the first file carries the result.
 func expandPatchCalls(calls []ParsedToolCall, field string) []ParsedToolCall {
+	if calls == nil {
+		return nil
+	}
 	var expanded []ParsedToolCall
 	start := 0
 	for i, call := range calls {
