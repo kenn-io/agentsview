@@ -279,7 +279,7 @@ type replacementSnapshot struct {
 }
 
 // Read the last committed version while the writer holds the replacement
-// transaction. Staged writes only load the old transcript after pin loss.
+// transaction. Read the original archive during a rebuild.
 func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, source *DB, id string, stored []Message, pins []savedPin, pending *recallEvidenceRevocationEvents) (string, error) {
 	src, err := source.GetArtifactExportSession(ctx, id)
 	if err != nil {

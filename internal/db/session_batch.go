@@ -260,10 +260,7 @@ func (db *DB) WriteSessionBatchContext(
 			result.WrittenSessions++
 			result.WrittenMessages += messagesWritten
 			result.WrittenIndexes = append(result.WrittenIndexes, i)
-			writtenUsageIDs = append(writtenUsageIDs, write.Session.ID)
-			if copyID != "" {
-				writtenUsageIDs = append(writtenUsageIDs, copyID)
-			}
+			writtenUsageIDs = appendWrittenSessions(writtenUsageIDs, write.Session.ID, copyID)
 		case errors.Is(err, ErrSessionExcluded),
 			errors.Is(err, ErrSessionTrashed):
 			if rerr := rollbackSavepoint(ctxTx, savepoint); rerr != nil {
@@ -324,6 +321,14 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 	return n, copyID, err
 }
 
+func appendWrittenSessions(ids []string, id, copyID string) []string {
+	ids = append(ids, id)
+	if copyID != "" {
+		ids = append(ids, copyID)
+	}
+	return ids
+}
+
 // WriteSessionBatchAtomic writes all sessions in one
 // transaction. Any rejected or failed row rolls back the whole
 // batch.
@@ -353,14 +358,13 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	for i, write := range writes {
 		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
+		var copyID string
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized)
-			messagesWritten, _, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
+			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
 		}
 		if err != nil {
-			result.WrittenSessions = 0
-			result.WrittenMessages = 0
-			result.WrittenIndexes = nil
+			result = SessionBatchResult{}
 			switch {
 			case errors.Is(err, ErrSessionExcluded),
 				errors.Is(err, ErrSessionTrashed):
@@ -379,7 +383,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		result.WrittenSessions++
 		result.WrittenMessages += messagesWritten
 		result.WrittenIndexes = append(result.WrittenIndexes, i)
-		writtenUsageIDs = append(writtenUsageIDs, write.Session.ID)
+		writtenUsageIDs = appendWrittenSessions(writtenUsageIDs, write.Session.ID, copyID)
 	}
 
 	if _, err := linkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
@@ -388,9 +392,7 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 
 	if len(beforeCommit) > 0 && beforeCommit[0] != nil {
 		if err := beforeCommit[0](); err != nil {
-			result.WrittenSessions = 0
-			result.WrittenMessages = 0
-			result.WrittenIndexes = nil
+			result = SessionBatchResult{}
 			return result, err
 		}
 	}

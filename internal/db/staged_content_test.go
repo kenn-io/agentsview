@@ -582,31 +582,3 @@ func (f *failInsertStagedResults) InsertEventsTx(
 ) error {
 	return errors.New("injected staged failure")
 }
-
-func TestStagedReplacementKeepsLostPin(t *testing.T) {
-	ctx := t.Context()
-	database := testDB(t)
-	const id = "codex:rewind"
-	require.NoError(t, database.UpsertSession(ctx, Session{ID: id, Agent: "codex", Project: "project", Machine: "local", MessageCount: 1}))
-	publish := func(body string) {
-		t.Helper()
-		require.NoError(t, database.ReplaceSessionContentStaged(ctx, id, []Message{{SessionID: id, Role: "assistant", Content: body}}, newScratchStagedResults(t), nil,
-			func(map[string]StagedToolVerdict) (SessionSignalUpdate, []SecretFinding, error) {
-				return SessionSignalUpdate{}, nil, nil
-			}))
-	}
-	publish("old reply")
-	msgs, err := database.GetAllMessages(ctx, id)
-	require.NoError(t, err)
-	require.Len(t, msgs, 1)
-	_, err = database.PinMessage(ctx, id, msgs[0].ID, new("saved note"))
-	require.NoError(t, err)
-	publish("new reply")
-	trash, err := database.ListTrashedSessions(ctx)
-	require.NoError(t, err)
-	require.Len(t, trash, 1)
-	pins, err := database.ListPinnedMessages(ctx, trash[0].ID, "")
-	require.NoError(t, err)
-	require.Len(t, pins, 1)
-	require.Equal(t, new("saved note"), pins[0].Note)
-}

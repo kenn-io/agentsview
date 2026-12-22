@@ -110,8 +110,6 @@ type processResult struct {
 	// messages can reuse existing ordinals, so the default
 	// append-only writeMessages would silently drop the rewrite.
 	forceReplace bool
-	// ordinalDrift requires an atomic replacement so a failed recovery retries.
-	ordinalDrift bool
 	cacheKey     string
 	// retrySessionIDs carries provider per-result data-version state.
 	// Legacy parsers use needsRetry as a source-wide fallback.
@@ -1719,10 +1717,6 @@ func (e *Engine) processProviderFile(
 		cacheKey:             cacheKey,
 		noCacheSkip:          !cleanCache || truncationVerifyFailed,
 		forceReplace:         outcome.ForceReplace || incForceReplace,
-		// Splitting a previously flat Copilot transcript can move a pinned
-		// message out of the parent. Use the existing pin-loss recovery path.
-		ordinalDrift: incRes.ordinalDrift || aiderUpgrade || file.Agent == parser.AgentVSCodeCopilot || file.Agent == parser.AgentPositron ||
-			(file.Agent == parser.AgentCopilot && len(parsedResults) > 1),
 		suppressPresenceSweep: skipSuppressesPresenceSweep(outcome.SkipReason) ||
 			!outcome.ResultSetComplete,
 		providerFailureCount:     providerFailureCount,

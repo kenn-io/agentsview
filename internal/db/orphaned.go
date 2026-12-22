@@ -4142,26 +4142,23 @@ const sourceRootKeepsArchivedCwdSQL = `
 // carried over separately and must not spawn another copy on each rebuild.
 func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT p.session_id FROM old_db.pinned_messages p
-		JOIN old_db.messages m ON m.id = p.message_id AND m.session_id = p.session_id
-		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = p.session_id
-		JOIN main.sessions s ON s.id = COALESCE(mapped.target_id, p.session_id)
-		WHERE s.deleted_at IS NULL
-		GROUP BY p.session_id, s.id
-		HAVING COUNT(*) > (SELECT COUNT(*) FROM main.pinned_messages n WHERE n.session_id = s.id)`)
+		WITH prior AS (
+			SELECT p.session_id, s.id AS target, p.note, p.created_at,
+				COUNT(*) OVER (PARTITION BY s.id, p.note, p.created_at) AS expected
+			FROM old_db.pinned_messages p
+			JOIN old_db.messages m ON m.id = p.message_id AND m.session_id = p.session_id
+			LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = p.session_id
+			JOIN main.sessions s ON s.id = COALESCE(mapped.target_id, p.session_id)
+			WHERE s.deleted_at IS NULL
+		)
+		SELECT DISTINCT session_id FROM prior WHERE expected > (
+			SELECT COUNT(*) FROM main.pinned_messages n WHERE n.session_id = prior.target
+			AND n.note IS prior.note AND n.created_at = prior.created_at)`)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil || len(ids) == 0 {
+	ids, err := scanStrings(rows)
+	if err != nil || len(ids) == 0 {
 		return err
 	}
 	source, err := OpenReadOnly(ctx, path)

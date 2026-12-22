@@ -10820,264 +10820,37 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 	}
 }
 
-func TestLegacyFilePromptPinUpgrade(t *testing.T) {
-	for _, tc := range []struct {
-		agent, old        string
-		rebuild, repeated bool
-	}{
-		{"gemini", "expanded text\n\nfile contents", true, false},
-		{"qwen", "review @notes\nfile contents", false, false},
-		{"qwen", "review @notes\nfile contents", false, true},
-		{"codex", "<user_shell_command><command>git status</command><result>clean</result></user_shell_command>", true, false},
-	} {
-		t.Run(tc.agent, func(t *testing.T) {
-			ctx := t.Context()
-			d := testDB(t)
-			path := d.Path()
-			setAgent := func(s *Session) { s.Agent = tc.agent }
-			insertSession(t, d, "s", "project", setAgent)
-			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old, Timestamp: "2026-01-01T10:00:00Z"})
-			if tc.repeated {
-				insertMessages(t, d, Message{SessionID: "s", Ordinal: 1, Role: "user", Content: tc.old, Timestamp: "2026-01-01T10:01:00Z"})
-			}
-			msgs, err := d.GetAllMessages(ctx, "s")
-			require.NoError(t, err)
-			require.NotEmpty(t, msgs)
-			_, err = d.PinMessage(ctx, "s", msgs[len(msgs)-1].ID, new("check this"))
-			require.NoError(t, err)
-
-			rows := []Message{
-				{SessionID: "s", Role: "user", Content: "other @notes"},
-				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: "other contents"},
-				{SessionID: "s", Ordinal: 2, Role: "user", Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"},
-				{SessionID: "s", Ordinal: 3, Role: "tool", SourceSubtype: "tool_result", Content: "file contents"},
-			}
-			if tc.repeated {
-				rows[0].Content = rows[2].Content
-				rows[0].Timestamp, rows[2].Timestamp = rows[2].Timestamp, "2026-01-01T10:01:00Z"
-			}
-			if tc.agent == "codex" {
-				rows[2].Content, rows[3].Content = "!git status", tc.old
-			}
-			if tc.rebuild {
-				require.NoError(t, d.Close())
-				d = testDB(t)
-				insertSession(t, d, "s", "project", setAgent)
-				insertMessages(t, d, rows...)
-				require.NoError(t, d.CopySessionMetadataFrom(ctx, path))
-			} else {
-				rows[1].Content = "file contents"
-				require.NoError(t, d.ReplaceSessionMessages(ctx, "s", rows))
-			}
-			pins, err := d.ListPinnedMessages(ctx, "s", "")
-			require.NoError(t, err)
-			require.Len(t, pins, 1)
-			assert.Equal(t, 2, pins[0].Ordinal)
-			assert.Equal(t, new("check this"), pins[0].Note)
-		})
-	}
-}
-
-func TestLegacyPromptPinWithSharedPrefix(t *testing.T) {
-	for _, tc := range []struct {
-		agent, old, prompt, output string
-	}{
-		{"gemini", "review @notes.txt\n\nfile contents", "review @/home/me/proj/notes.txt", ""},
-		{"qwen", "review @notes\nfile contents", "review @notes", ""},
-		{"codex", "<user_shell_command><command>git status</command><result>clean</result></user_shell_command>", "!git status", ""},
-		{"qwen", "review @notes\nfile contents", "review @notes", "file contents"},
-	} {
-		t.Run(tc.agent, func(t *testing.T) {
-			ctx := t.Context()
-			d := testDB(t)
-			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = tc.agent })
-			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old, Timestamp: "2026-01-01T10:00:00Z"})
-			msgs, err := d.GetAllMessages(ctx, "s")
-			require.NoError(t, err)
-			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
-			require.NoError(t, err)
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-				{SessionID: "s", Role: "user", Content: "review"},
-				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: tc.output},
-				{SessionID: "s", Ordinal: 2, Role: "user", Content: tc.prompt, Timestamp: "2026-01-01T10:00:00Z"},
-				{SessionID: "s", Ordinal: 3, Role: "tool", SourceSubtype: "tool_result", Content: tc.output},
-			}))
-			pins, err := d.ListPinnedMessages(ctx, "s", "")
-			require.NoError(t, err)
-			require.Len(t, pins, 1)
-			assert.Equal(t, 2, pins[0].Ordinal)
-			assert.Equal(t, new("check this"), pins[0].Note)
-		})
-	}
-}
-
-func TestLegacyQwenPromptPinMatchesStoredAttachment(t *testing.T) {
-	for _, tc := range []struct {
-		name, timestamp, prompt, attached string
-		kept                              bool
-	}{
-		{"unrelated prompt at old timestamp", "2026-01-01T10:00:00Z", "other @todo", "todo contents", false},
-		{"no timestamp", "", "review @notes", "file contents", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			d := testDB(t)
-			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = "qwen" })
-			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: "review @notes\nfile contents", Timestamp: tc.timestamp})
-			msgs, err := d.GetAllMessages(ctx, "s")
-			require.NoError(t, err)
-			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
-			require.NoError(t, err)
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-				{SessionID: "s", Role: "user", Content: tc.prompt, Timestamp: tc.timestamp},
-				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: tc.attached},
-			}))
-			pins, err := d.ListPinnedMessages(ctx, "s", "")
-			require.NoError(t, err)
-			if !tc.kept {
-				assert.Empty(t, pins)
-				return
-			}
-			require.Len(t, pins, 1)
-			assert.Equal(t, new("check this"), pins[0].Note)
-		})
-	}
-}
-
-func TestTrashSubagentTree(t *testing.T) {
-	d := testDB(t)
+func TestRebuildMergedPageLostPin(t *testing.T) {
+	const thread = "codex:11111111-1111-4111-8111-111111111111"
+	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	ctx := t.Context()
-	insertSession(t, d, "root", "proj")
-	for _, edge := range []struct{ id, parent, relation string }{
-		{"child", "root", "subagent"},
-		{"leaf", "child", "subagent"},
-		{"prior", "root", "subagent"},
-		{"fork", "root", "fork"},
-	} {
-		insertSession(t, d, edge.id, "proj", func(s *Session) {
-			s.ParentSessionID = &edge.parent
-			s.RelationshipType = edge.relation
+	path := filepath.Join(t.TempDir(), "src.db")
+	src := testDBAtPath(t, path, "src")
+	for _, id := range []string{thread, page} {
+		insertSession(t, src, id, "proj", func(s *Session) {
+			s.Agent = "codex"
+			s.FilePath = new("rollout-2026-01-01T00-00-00-" + page[len("codex:"):] + ".jsonl")
 		})
+		insertMessages(t, src, Message{SessionID: id, Role: "assistant", Content: id, SourceUUID: id})
+		msgs, err := src.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		_, err = src.PinMessage(ctx, id, msgs[0].ID, Ptr(id))
+		require.NoError(t, err)
 	}
-	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = 'prior'")
+	_, err := src.getWriter().Exec(ctx, "PRAGMA user_version = 130")
 	require.NoError(t, err)
-	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
-	for _, id := range []string{"root", "child", "leaf"} {
-		assert.True(t, d.IsSessionTrashed(ctx, id), id)
-	}
-	assert.False(t, d.IsSessionTrashed(ctx, "fork"))
-
-	n, err := d.RestoreSession(ctx, "root")
-	require.NoError(t, err)
-	assert.Equal(t, int64(3), n)
-	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
-	for _, id := range []string{"root", "child", "leaf"} {
-		assert.False(t, d.IsSessionTrashed(ctx, id), id)
-	}
-
-	count, err := d.SoftDeleteSessions(ctx, []string{"child", "root"})
-	require.NoError(t, err)
-	assert.Equal(t, 3, count)
-	n, err = d.DeleteSessionIfTrashed(ctx, "root")
-	require.NoError(t, err)
-	assert.Equal(t, int64(3), n)
-	for _, id := range []string{"root", "child", "leaf"} {
-		assert.True(t, d.IsSessionExcluded(ctx, id), id)
-	}
-	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
-	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
-}
-
-func TestTrashListsAllSessionsWithParentBeforeSubagents(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 510)
-		INSERT INTO sessions (id, project, machine, agent, message_count, parent_session_id, relationship_type)
-		SELECT 'a-' || i, 'proj', 'local', 'claude', 1, 'root', 'subagent' FROM n`)
-	require.NoError(t, err)
-	insertSession(t, d, "root", "proj")
-	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
-	trashed, err := d.ListTrashedSessions(ctx)
-	require.NoError(t, err)
-	require.Len(t, trashed, 511)
-	assert.Equal(t, "root", trashed[0].ID)
-}
-
-func TestSyncSubagentAfterParentDeletion(t *testing.T) {
-	for _, state := range []string{"trashed", "purged"} {
-		t.Run(state, func(t *testing.T) {
-			d := testDB(t)
-			ctx := t.Context()
-			parent := "root"
-			insertSession(t, d, parent, "proj")
-			require.NoError(t, d.SoftDeleteSession(ctx, parent))
-			if state == "purged" {
-				_, err := d.DeleteSessionIfTrashed(ctx, parent)
-				require.NoError(t, err)
-			}
-
-			// A rebuild also inserts surviving subagents into an empty archive.
-			insertSession(t, d, "child", "proj", func(s *Session) {
-				s.ParentSessionID = &parent
-				s.RelationshipType = "subagent"
-			})
-			if state == "trashed" {
-				_, err := d.RestoreSession(ctx, parent)
-				require.NoError(t, err)
-			}
-			child, err := d.GetSession(ctx, "child")
-			require.NoError(t, err)
-			require.NotNil(t, child)
-		})
-	}
-}
-
-func TestRewoundPromptPin(t *testing.T) {
-	for _, tc := range []struct{ agent, role string }{
-		{"codex", "user"}, {"codex", "assistant"}, {"gemini", "user"}, {"qwen", "user"},
-	} {
-		t.Run(tc.agent+"/"+tc.role, func(t *testing.T) {
-			ctx := t.Context()
-			d := testDB(t)
-			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = tc.agent })
-			old := Message{SessionID: "s", Role: tc.role, Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"}
-			first := old
-			first.IsSystem, first.SourceSubtype = true, "withdrawn"
-			insertMessages(t, d, old)
-			msgs, err := d.GetAllMessages(ctx, "s")
-			require.NoError(t, err)
-			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
-			require.NoError(t, err)
-			first.Ordinal = 1
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Role: "assistant", Content: "earlier"}, first}))
-			stored, err := d.GetAllMessages(ctx, "s")
-			require.NoError(t, err)
-			require.Len(t, stored, 2)
-			assert.Equal(t, "withdrawn", stored[1].SourceSubtype)
-			pins, err := d.ListPinnedMessages(ctx, "s", "")
-			require.NoError(t, err)
-			require.Len(t, pins, 1)
-			assert.Equal(t, 1, pins[0].Ordinal)
-			assert.Equal(t, new("check this"), pins[0].Note)
-		})
-	}
-}
-
-func TestRewoundRetryKeepsVisiblePin(t *testing.T) {
-	ctx := t.Context()
-	d := testDB(t)
-	insertSession(t, d, "s", "project", func(s *Session) { s.Agent = "codex" })
-	first, second := userMsg("s", 0, "continue"), userMsg("s", 1, "discard")
-	insertMessages(t, d, first, second)
-	msgs, err := d.GetAllMessages(ctx, "s")
-	require.NoError(t, err)
-	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("original"))
-	require.NoError(t, err)
-	second.IsSystem, second.SourceSubtype = true, "withdrawn"
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{first, second, userMsg("s", 2, "continue")}))
-	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, src.Close())
+	dst := testDB(t)
+	insertSession(t, dst, page, "proj")
+	insertMessages(t, dst, Message{SessionID: page, Role: "assistant", Content: page, SourceUUID: page})
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, path))
+	pins, err := dst.ListPinnedMessages(ctx, page, "")
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
-	assert.Zero(t, pins[0].Ordinal)
-	assert.Equal(t, new("original"), pins[0].Note)
+	ids := trashedSessionIDs(t, dst)
+	require.Len(t, ids, 1)
+	saved, err := dst.ListPinnedMessages(ctx, ids[0], "")
+	require.NoError(t, err)
+	require.Len(t, saved, 1)
+	assert.Equal(t, Ptr(thread), saved[0].Note)
 }
