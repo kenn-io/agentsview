@@ -122,6 +122,11 @@ func newSecretsListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			switch confidence {
+			case "", secrets.ConfidenceDefinite, secrets.ConfidenceCandidate, "all":
+			default:
+				return cliValidationError(fmt.Errorf("invalid --confidence %q", confidence), "use definite, candidate, or all")
+			}
 			svc, cleanup, err := resolveService(cmd)
 			if err != nil {
 				return err

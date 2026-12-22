@@ -1,7 +1,7 @@
 {
   "version": 243,
   "bump": true,
-  "digest": "add70a5c6bf26b23ce93d495ff14402fbc62fd4351a31b10aa79ea3996af46bc",
+  "digest": "fb24580938a629540c60e62afdcf563f1041e65cc95eed00c449ef3f0e135cd6",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -35,7 +35,6 @@
     },
     "claude": {
       "project/accepted_plan.jsonl": "f887b8ba4219a0bff72c0c668f3d4750fe7a12aead6e804c61b3442799f0109c",
-      "project/advisor.jsonl": "891347a4e5ae02c3a0f23f1403ed1018641a38f678f93e0f66d9b1be9cff8521",
       "project/blank_thinking_usage.jsonl": "2180b97b53829c442555f14be2d40d171f6d06c2499e8bef60df969bf59e3a5f",
       "project/channel_messages.jsonl": "b9d2c762181d92d693a96864a106eed1229802c9cb1c3dc74b63653bfe4fc6bc",
       "project/channel_rewind.jsonl": "4706e5d79405464611fc79c58b0bff63b35209c3d470c051b65a33ec29daaf94",
@@ -246,7 +245,7 @@
       "project/11111111-1111-4111-8111-111111111111.jsonl": "292f5eac8bd2018162668147be924c14bce41bd5ed437f8bc0c93bad14716bcf"
     },
     "openhands": {
-      "086c7ecf6cb746b69fbcb900358d1247": "d47d051566ae5b0bc3e3edea9cf3f72fae2b21905056a653d2e1078654543076"
+      "086c7ecf6cb746b69fbcb900358d1247": "b7ff5b4041a9b98172667d26ce72738f6c6207211e67ab504bbb3604a251def7"
     },
     "pi": {
       "encoded-cwd/session-123.jsonl": "36db7f940b59461d792bf4a7567da7dc02369b0a5a12f942d28bfc8b700623e4",

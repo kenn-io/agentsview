@@ -4017,7 +4017,7 @@ func TestAdvisorUpgradeReparsesInPlace(t *testing.T) {
 	engine.Close()
 	require.Equal(t, 3, stats.Synced)
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version=242; UPDATE messages SET content='obsolete'; PRAGMA user_version=242`)
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version=243; UPDATE messages SET content='obsolete'; PRAGMA user_version=243`)
 		return err
 	}))
 	path := database.Path()

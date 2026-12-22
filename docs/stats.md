@@ -87,7 +87,7 @@ agentsview report stats --agent claude --include-project my-app
 | `--format`                  | `human` | Output format: `human` or `json`                                                                                 |
 | `--json`                    | `false` | Alias for `--format json`                                                                                        |
 | `--since`                   | `28d`   | Start of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` UTC day, or RFC3339 timestamp  |
-| `--until`                   | now     | End of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` UTC day, or an RFC3339 timestamp |
+| `--until`                   | now     | End of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), an inclusive `YYYY-MM-DD` UTC day, or an RFC3339 timestamp |
 | `--agent`                   | `all`   | Restrict to one agent, or leave as `all`                                                                         |
 | `--include-project`         |         | Repeatable project allowlist                                                                                     |
 | `--exclude-project`         |         | Repeatable project blocklist                                                                                     |
