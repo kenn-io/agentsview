@@ -34,10 +34,12 @@ func TestClaudeAdvisorUsage(t *testing.T) {
 		name, body    string
 		consultations int
 	}{
-		{"split", split, 1}, {"two", strings.Replace(base, iteration, iteration+","+iteration, 1), 2},
+		{"split", split, 1},
+		{"two", strings.Replace(base, iteration, iteration+","+iteration, 1), 2},
 		{"duplicate sessions", base, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			root := t.TempDir()
 			path := filepath.Join(root, "project", "advisor.jsonl")

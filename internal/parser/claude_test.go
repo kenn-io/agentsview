@@ -879,6 +879,7 @@ func TestClaudeAdvisorResults(t *testing.T) {
 		{"advisor_tool_result_error", `"error_code":"overloaded"`, "overloaded", "errored"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
+			t.Parallel()
 			line := `{"type":"assistant","uuid":"reply","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","id":"msg","content":[{"type":"text","text":"Let me consult the advisor."},{"type":"server_tool_use","name":"advisor","id":"srv","input":{}},{"type":"advisor_tool_result","tool_use_id":"srv","content":{"type":"` + tc.kind + `",` + tc.fields + `}},{"type":"text","text":"Here is the plan."}],"usage":{"iterations":[{"type":"message","output_tokens":4}]}}}`
 			results, err := parseClaudeSession(createTestFile(t, "advisor.jsonl", line+"\n"), "project", "local")
 			require.NoError(t, err)

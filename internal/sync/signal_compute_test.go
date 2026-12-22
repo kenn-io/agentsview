@@ -280,7 +280,6 @@ func TestExtractMostCommonModel(t *testing.T) {
 	assert.Equal(t, "sonnet", extractMostCommonModel(advisorMsgs))
 	counts, _, _ := extractModelCounts(advisorMsgs)
 	assert.Equal(t, map[string]int{"sonnet": 1}, counts)
-
 }
 
 func TestExtractLastMessageRole(t *testing.T) {
