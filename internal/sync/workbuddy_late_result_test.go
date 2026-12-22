@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -60,13 +61,14 @@ func TestWorkBuddyLateToolResultReplacesStoredCall(t *testing.T) {
 
 func TestWorkBuddyVersionUpgrade(t *testing.T) {
 	for _, prev := range []int{238, 242} {
-		t.Run(fmt.Sprint(prev), func(t *testing.T) {
+		t.Run(strconv.Itoa(prev), func(t *testing.T) {
 			testWorkBuddyVersionUpgrade(t, prev)
 		})
 	}
 }
 
 func testWorkBuddyVersionUpgrade(t *testing.T, prev int) {
+	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
 	project := filepath.Join(root, "demo")
