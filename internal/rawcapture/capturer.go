@@ -246,6 +246,11 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{}, err
 		}
 		observationRecorded = true
+		if source.Provider == parser.AgentAntigravityCLI {
+			if err := readAntigravitySteps(ctx, sqliteSource.connection); sqliteSourceDamaged(err) {
+				return sqliteCaptureError(identity, err)
+			}
+		}
 		companionBytes := originalBytes - databaseEntry.info.Size()
 		reservationBytes := sqliteArchiveReservationBytes(snapshotBytes, companionBytes, len(sourceObserved))
 		reservation, err = c.store.ReserveSourceCapture(ctx, identity, reservationBytes)
@@ -254,11 +259,6 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		}
 		if err != nil {
 			return Result{}, err
-		}
-		if source.Provider == parser.AgentAntigravityCLI {
-			if err := readAntigravitySteps(ctx, sqliteSource.connection); sqliteSourceDamaged(err) {
-				return sqliteCaptureError(identity, err)
-			}
 		}
 		plan, removeSnapshot, err = c.snapshotSQLitePlan(
 			ctx, plan, sqliteSource.connection, snapshotBytes,

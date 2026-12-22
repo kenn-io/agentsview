@@ -1796,8 +1796,19 @@ func TestCapturerSkipsDamagedAntigravityDatabase(t *testing.T) {
 	require.True(t, ok)
 	store, _ := openCapturerTestStore(t, 1<<20)
 	capturer := New(store)
+	smallStore, _ := openCapturerTestStore(t, 1)
+	smallQueue := New(smallStore)
 	statuses := make(map[string]Status)
 	complete, err := provider.(parser.StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source parser.SourceRef) error {
+		if source.Key == damaged || source.Key == primary {
+			result, err := smallQueue.Capture(t.Context(), provider, source)
+			require.NoError(t, err)
+			if source.Key == damaged {
+				assert.Equal(t, StatusRejected, result.Status)
+			} else {
+				assert.Equal(t, StatusDegraded, result.Status)
+			}
+		}
 		result, err := capturer.Capture(t.Context(), provider, source)
 		statuses[source.Key] = result.Status
 		return err
