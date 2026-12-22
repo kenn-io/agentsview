@@ -37,11 +37,11 @@ func IsValidDate(s string) bool {
 // IsValidTimestamp reports whether s is a well-formed RFC3339 or
 // RFC3339Nano timestamp.
 func IsValidTimestamp(s string) bool {
-	if _, err := time.Parse(time.RFC3339, s); err == nil {
-		return true
+	if _, err := time.Parse(time.RFC3339Nano, s); err != nil || s[len(s)-1] == 'Z' {
+		return err == nil
 	}
-	_, err := time.Parse(time.RFC3339Nano, s)
-	return err == nil
+	offset := s[len(s)-5:]
+	return offset[:2] < "24" && offset[3:] < "60"
 }
 
 // ParseSince resolves a --since value against now: relative forms
