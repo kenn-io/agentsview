@@ -2801,6 +2801,7 @@ func TestZCodeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
 }
 
 func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(197))
 	for _, tc := range []struct {
 		agent       parser.AgentType
 		unavailable string
