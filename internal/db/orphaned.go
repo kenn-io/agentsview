@@ -4138,8 +4138,8 @@ const sourceRootKeepsArchivedCwdSQL = `
 	AND trim(session_project_identity_snapshots.root_path) != ''
 	AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)`
 
-// Preserve only Claude Code sessions present on both sides. Existing Trash copies are
-// carried over separately and must not spawn another copy on each rebuild.
+// Preserve only Claude Code sessions present on both sides, unless the live row or one
+// Trash copy made since old_db still holds the pins. Older copies are carried over separately.
 func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string) error {
 	rows, err := tx.QueryContext(ctx, `
 		WITH prior AS (
@@ -4150,9 +4150,9 @@ func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string)
 			JOIN main.sessions s ON s.id = p.session_id
 			WHERE s.deleted_at IS NULL AND s.agent = 'claude'
 		)
-		SELECT DISTINCT session_id FROM prior WHERE expected > (
-			SELECT COUNT(*) FROM main.pinned_messages n WHERE n.session_id = prior.session_id
-			AND n.note IS prior.note AND n.created_at = prior.created_at)`)
+		SELECT DISTINCT session_id FROM prior WHERE NOT EXISTS (
+			SELECT 1 FROM main.pinned_messages n WHERE n.note IS prior.note AND n.created_at = prior.created_at AND (n.session_id = prior.session_id OR
+			instr(n.session_id, prior.session_id || ':replaced:') = 1 AND n.session_id NOT IN (SELECT id FROM old_db.sessions)) GROUP BY n.session_id HAVING COUNT(*) >= prior.expected)`)
 	if err != nil {
 		return err
 	}
