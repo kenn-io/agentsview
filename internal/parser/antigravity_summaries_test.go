@@ -545,3 +545,33 @@ func TestAntigravityStoreOutageAfterFingerprint(t *testing.T) {
 		}
 	}
 }
+
+// While Antigravity runs, its open WAL files let any process read the summary
+// store. After it exits SQLite must create them again, which fails where the
+// daemon cannot write. Both reads must fingerprint the session alike, or every
+// start and exit reparses each session under the root.
+func TestAntigravityFingerprintSurvivesAppExitOnReadOnlyStore(t *testing.T) {
+	root := t.TempDir()
+	writeAntigravityIDEProviderFixture(t, root, summaryTestID)
+	testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
+		summaryTestID: {WorkspaceURIs: `["file:///tmp/ws-proj"]`},
+	})
+	store := filepath.Join(root, AntigravitySummariesDBName)
+	app, err := sql.Open("sqlite3", store)
+	require.NoError(t, err)
+	mustExec(t, app, "PRAGMA journal_mode=WAL; PRAGMA user_version=1;")
+	provider, ok := NewProvider(AgentAntigravity, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	require.True(t, ok)
+	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: summaryTestID})
+	require.NoError(t, err)
+	require.True(t, ok)
+	running, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+
+	require.NoError(t, app.Close())
+	blockSQLiteSharedMemory(t, store)
+	InvalidateAntigravitySummaries(root)
+	exited, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	assert.Equal(t, running, exited)
+}

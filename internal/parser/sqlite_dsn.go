@@ -1,8 +1,11 @@
 package parser
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -51,13 +54,72 @@ type sqliteReadOptions struct {
 // lazy, as with sql.Open; callers retain ownership of queries and Close.
 func openSQLiteReadOnly(path string, options sqliteReadOptions) (*sql.DB, error) {
 	dsn := "file:" + sqliteURIPath(path) + "?mode=ro"
-	if options.stableSnapshot {
-		dsn += "&immutable=1"
-	}
 	if options.busyTimeoutMS != 0 {
 		dsn += "&_busy_timeout=" + strconv.Itoa(options.busyTimeoutMS)
 	}
-	return sql.Open("sqlite3", dsn)
+	if options.stableSnapshot {
+		return sql.Open("sqlite3", dsn+sqliteImmutableParam)
+	}
+	return sql.OpenDB(sqliteReadConnector{path: path, dsn: dsn}), nil
+}
+
+const sqliteImmutableParam = "&immutable=1"
+
+// sqliteReadConnector opens a live source database read-only. A WAL database
+// whose application has exited has no -wal or -shm file, and SQLite must
+// create them to read it. Where the daemon cannot write beside the database,
+// such as under a service manager's read-only home, that fails. Without WAL
+// frames or a rollback journal the main file holds exactly the committed
+// data, so the connector then opens it as immutable, which needs neither file.
+type sqliteReadConnector struct{ path, dsn string }
+
+func (sqliteReadConnector) Driver() driver.Driver { return &sqlite3.SQLiteDriver{} }
+
+func (c sqliteReadConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, openErr := c.Driver().Open(c.dsn)
+	err := openErr
+	if err == nil {
+		err = probeSQLiteConn(ctx, conn)
+	}
+	if !sqliteNeedsWritableDir(err) ||
+		sqliteWALHasFrames(c.path+"-wal") || sqliteJournalExists(c.path) {
+		// The caller's first query reports a failed probe.
+		return conn, openErr
+	}
+	if openErr == nil {
+		if err := conn.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return c.Driver().Open(c.dsn + sqliteImmutableParam)
+}
+
+// probeSQLiteConn reads the schema, which is the first point where SQLite
+// opens the WAL files.
+func probeSQLiteConn(ctx context.Context, conn driver.Conn) error {
+	rows, err := conn.(driver.QueryerContext).QueryContext(ctx, "SELECT 1 FROM sqlite_master LIMIT 1", nil)
+	if err != nil {
+		return err
+	}
+	err = rows.Next(make([]driver.Value, 1))
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return errors.Join(err, rows.Close())
+}
+
+// sqliteNeedsWritableDir reports the errors SQLite returns when it cannot
+// create or write a file beside the database.
+func sqliteNeedsWritableDir(err error) bool {
+	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
+	return ok && (sqliteErr.Code == sqlite3.ErrCantOpen || sqliteErr.Code == sqlite3.ErrReadonly)
+}
+
+// sqliteJournalExists reports a rollback journal, which means the main file
+// may hold an unfinished transaction. Stat errors count as one.
+func sqliteJournalExists(path string) bool {
+	_, err := os.Stat(path + "-journal")
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // OpenSQLiteReadOnly opens another application's live SQLite database

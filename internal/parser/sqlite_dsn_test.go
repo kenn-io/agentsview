@@ -84,3 +84,67 @@ func TestOpenSQLiteReadOnlyStableSnapshot(t *testing.T) {
 	_, err = reader.ExecContext(t.Context(), "DELETE FROM messages")
 	require.Error(t, err)
 }
+
+// blockSQLiteSharedMemory makes the directory of dbPath read-only, so SQLite
+// cannot create the -wal and -shm files it needs to read a WAL database. The
+// directory in place of -shm keeps that true for a test run as root.
+func blockSQLiteSharedMemory(t *testing.T, dbPath string) {
+	t.Helper()
+	dir := filepath.Dir(dbPath)
+	require.NoError(t, os.Mkdir(dbPath+"-shm", 0o555))
+	require.NoError(t, os.Chmod(dir, 0o555))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o755)) })
+}
+
+func TestOpenSQLiteReadOnlyWithoutSharedMemory(t *testing.T) {
+	live := filepath.Join(t.TempDir(), "live.db")
+	writer, err := sql.Open("sqlite3", live)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	writer.SetMaxOpenConns(1)
+	mustExec(t, writer, `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+		CREATE TABLE messages (content TEXT); INSERT INTO messages VALUES ('checkpointed');
+		PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO messages VALUES ('only in the WAL')`)
+
+	tests := []struct {
+		name     string
+		suffixes []string
+		want     int
+	}{
+		{name: "checkpointed database", suffixes: []string{""}, want: 1},
+		{name: "commit left in the WAL", suffixes: []string{"", "-wal"}, want: 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			copied := filepath.Join(t.TempDir(), "copy.db")
+			for _, suffix := range tc.suffixes {
+				data, err := os.ReadFile(live + suffix)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(copied+suffix, data, 0o600))
+			}
+			blockSQLiteSharedMemory(t, copied)
+			db, err := openSQLiteReadOnly(copied, sqliteReadOptions{})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			var count int
+			require.NoError(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages").Scan(&count))
+			assert.Equal(t, tc.want, count)
+		})
+	}
+}
+
+func TestOpenSQLiteReadOnlyKeepsUnfinishedTransactionUnread(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "rollback.db")
+	writer, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	mustExec(t, writer, "PRAGMA journal_mode=WAL; CREATE TABLE messages (content TEXT)")
+	require.NoError(t, writer.Close())
+	require.NoError(t, os.WriteFile(dbPath+"-journal", []byte("journal"), 0o600))
+	blockSQLiteSharedMemory(t, dbPath)
+
+	db, err := openSQLiteReadOnly(dbPath, sqliteReadOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	var count int
+	require.Error(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM messages").Scan(&count))
+}
