@@ -233,6 +233,9 @@ func (t *toolset) toolResultContinuation(ctx context.Context, in toolCallsIn) (*
 	if cursor.SessionID != detail.ID {
 		return nil, toolCallsOut{}, errors.New("invalid result_cursor")
 	}
+	if cursor.Event != nil && cursor.Version == 1 {
+		return nil, toolCallsOut{}, fmt.Errorf("%w: result changed; restart from get_tool_calls with include_results", service.ErrSourceChanged)
+	}
 	zero := 0
 	page, err := t.svc.Messages(ctx, detail.ID, service.MessageFilter{Around: &cursor.Ordinal, Before: &zero, After: &zero})
 	if err != nil {
@@ -308,6 +311,7 @@ func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text stri
 		return page, false, ""
 	}
 	if event != nil {
+		base.Version = 2
 		base.Event = &event.EventIndex
 	}
 	base.Digest = resultDigest(text, event)
@@ -400,7 +404,7 @@ func decodeToolResultCursor(raw string) (toolResultCursor, error) {
 		return toolResultCursor{}, errors.New("invalid result_cursor")
 	}
 	var cursor toolResultCursor
-	if err := json.Unmarshal(payload, &cursor); err != nil || cursor.Version != toolResultCursorVersion || cursor.SessionID == "" || len(cursor.Digest) != sha256.Size || cursor.Ordinal < 0 || cursor.Position < 0 || (cursor.Event != nil && *cursor.Event < 0) || cursor.Offset <= 0 {
+	if err := json.Unmarshal(payload, &cursor); err != nil || (cursor.Version != 1 && (cursor.Version != 2 || cursor.Event == nil)) || cursor.SessionID == "" || len(cursor.Digest) != sha256.Size || cursor.Ordinal < 0 || cursor.Position < 0 || (cursor.Event != nil && *cursor.Event < 0) || cursor.Offset <= 0 {
 		return toolResultCursor{}, errors.New("invalid result_cursor")
 	}
 	return cursor, nil
