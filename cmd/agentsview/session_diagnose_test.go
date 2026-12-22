@@ -205,6 +205,20 @@ func TestSessionDiagnosisEvidenceAndPrivacy(t *testing.T) {
 		"  Retry candidate: shell x3 (#3–#5; identical recorded arguments)\n", evidence)
 }
 
+func TestSessionDiagnosisMultiFilePatch(t *testing.T) {
+	var calls []db.ToolCall
+	for i, path := range []string{"a.go", "b.go", "c.go"} {
+		category := "PatchFile"
+		if i == 0 {
+			category = "Edit"
+		}
+		calls = append(calls, db.ToolCall{ToolName: "apply_patch", Category: category, FilePath: path, InputJSON: "patch", ResultContentLength: 20})
+	}
+	got := testSessionDiagnosis(t, "root", &service.SessionUsageReport{}, []db.Message{{ToolCalls: calls}})
+	assert.Empty(t, got.RetryRuns)
+	assert.Len(t, got.LargeResults, 1)
+}
+
 func TestSessionDiagnosisMissingEvidence(t *testing.T) {
 	messages := []db.Message{
 		{Ordinal: 0, ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"a.go"}`}}},

@@ -4557,6 +4557,7 @@ func TestCodexCompletedPatchEvents(t *testing.T) {
 			if tc.want == 2 {
 				assert.Equal(t, []string{"a.go", "b.go"}, []string{calls[0].FilePath, calls[1].FilePath})
 				assert.NotEqual(t, calls[0].ToolUseID, calls[1].ToolUseID)
+				assert.Equal(t, []string{"Edit", "PatchFile"}, []string{calls[0].Category, calls[1].Category})
 				for _, call := range calls {
 					require.Len(t, call.ResultEvents, 1)
 					assert.Equal(t, "done", call.ResultEvents[0].Content)

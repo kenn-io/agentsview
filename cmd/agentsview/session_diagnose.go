@@ -183,7 +183,7 @@ func (out *sessionDiagnosis) readMessages(ctx context.Context, svc service.Sessi
 			if m.HasContextTokens {
 				out.Context = append(out.Context, diagnosisContext{m.Ordinal, m.Timestamp, m.Model, m.ContextTokens})
 			}
-			for i, c := range m.ToolCalls {
+			for i, c := range db.ProviderToolCalls(m.ToolCalls) {
 				if c.SubagentSessionID != "" && !linked[c.SubagentSessionID] {
 					out.ChildLinks = append(out.ChildLinks, diagnosisChildLink{new(m.Ordinal), c.ToolName, c.SubagentSessionID})
 					linked[c.SubagentSessionID] = true
