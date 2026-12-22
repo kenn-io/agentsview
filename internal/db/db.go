@@ -825,10 +825,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (239: recover late WorkBuddy tool results.)
 // (240: recover plain-text Codex agent launch and wait results.)
 // (241: reparse Pi-family tool results in place to retain explicit outcomes.)
-// (242: recover Kiro SQLite tool results and cancellation prompts.)
+// (242: recover Kimi string prompts and mid-turn corrections.)
+// (243: recover Kiro SQLite tool results and cancellation prompts.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 242
+	dataVersion                         = 243
 )
 
 const archiveOnlyVersionBase = 1 << 20

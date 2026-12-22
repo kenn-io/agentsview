@@ -1,0 +1,6 @@
+{"type":"metadata","protocol_version":"1.3"}
+{"timestamp":1704067200,"message":{"type":"TurnBegin","payload":{"user_input":"Read the file"}}}
+{"timestamp":1704067201,"message":{"type":"ContentPart","payload":{"type":"text","text":"Reading main.go"}}}
+{"timestamp":1704067202,"message":{"type":"SteerInput","payload":{"user_input":[{"type":"text","text":"Read main_test.go instead"}]}}}
+{"timestamp":1704067203,"message":{"type":"ContentPart","payload":{"type":"text","text":"Reading main_test.go"}}}
+{"timestamp":1704067204,"message":{"type":"TurnEnd","payload":{}}}

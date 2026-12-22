@@ -27555,7 +27555,7 @@ type GetAPIV1SessionStatsQuery struct {
 	// Since Start of window
 	Since *string `json:"since,omitempty"`
 
-	// Until End of window
+	// Until End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now.
 	Until *string `json:"until,omitempty"`
 
 	// Agent Filter by agent
