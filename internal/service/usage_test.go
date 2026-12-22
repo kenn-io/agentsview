@@ -597,6 +597,32 @@ func TestDirectBackend_UsagePairwiseComparison_UsesRankingSides(t *testing.T) {
 	assert.EqualValues(t, 1, prepares.Load())
 }
 
+func TestDirectBackend_UsagePairwiseComparison_MixedPricing(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	seedPairwiseUsageFixture(t, d)
+	started := "2024-06-01T12:00:00Z"
+	dbtest.SeedSessionWithMessages(t, d, "unknown", "alpha", []db.Message{{
+		SessionID: "unknown", Ordinal: 0, Role: "assistant", Timestamp: started,
+		Model: "unknown-model", TokenUsage: []byte(`{"input_tokens":50}`),
+	}}, func(s *db.Session) { s.Agent = "codex"; s.StartedAt = &started })
+	catalog, err := d.BuildProjectIdentityMap(t.Context(), []string{"alpha", "beta"})
+	require.NoError(t, err)
+	backend := service.NewDirectBackend(d, nil)
+	req := service.UsagePairwiseComparisonRequest{
+		From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", IncludeOneShot: true, IncludeAutomated: true,
+		LeftDimension: "project", LeftValue: catalog["alpha"].ProjectKey,
+		RightDimension: "project", RightValue: catalog["beta"].ProjectKey,
+	}
+	direct, err := backend.UsagePairwiseComparison(t.Context(), req)
+	require.NoError(t, err)
+	require.True(t, direct.Left.Unpriced)
+	req.FallbackToDefault = true
+	ranked, err := backend.UsagePairwiseComparison(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, direct.Left, ranked.Left)
+}
+
 func TestDirectBackend_UsagePairwiseComparison_ReadsInexactSide(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	for _, row := range []struct{ id, project, model, at string }{

@@ -1233,7 +1233,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		return nil, err
 	}
 	useDefault := req.LeftDimension == "" && req.LeftValue == "" && req.RightDimension == "" && req.RightValue == ""
-	var sides *db.UsagePairwiseSides
+	var rankingResult db.DailyUsageResult
 	if req.FallbackToDefault && !useDefault {
 		if err := validatePairwiseDimension(req.LeftDimension, req.LeftValue, "left"); err != nil {
 			return nil, err
@@ -1253,11 +1253,10 @@ func (b *directBackend) UsagePairwiseComparison(
 		rankingFilter := base
 		rankingFilter.Breakdowns, rankingFilter.PairwiseSides = true, true
 		rankingFilter.SkipSessionCounts = true
-		rankingResult, err := b.db.GetDailyUsage(ctx, rankingFilter)
+		rankingResult, err = b.db.GetDailyUsage(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
 		}
-		sides = rankingResult.Pairwise
 		rankingPlanUsage, err := b.db.GetPlanUsageSessionCounts(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
@@ -1317,7 +1316,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		if dimension == "project" {
 			values = filter.ProjectFilterLabels()
 		}
-		if result, ok := sides.Side(dimension, values); ok && result.Totals.TotalCost.Microdollars != 0 {
+		if result, ok := rankingResult.Pairwise.Side(dimension, values); ok && len(rankingResult.UnpricedModels) == 0 && result.Totals.TotalCost.Microdollars != 0 {
 			return result, nil
 		}
 		return b.db.GetDailyUsage(ctx, filter)
