@@ -661,9 +661,6 @@ there.
 With [model aliases](#model-aliases), the Total Cost card lists the original
 model names, while model rows show the alias.
 
-To price a listed model, add its name to
-[custom model pricing](#custom-model-pricing).
-
 ### Custom model pricing
 
 Since 0.24.0, you can supply per-million-token rates for models missing from
@@ -1389,8 +1386,6 @@ line names them:
 ```
 $9.61 today (unpriced: my-model)
 ```
-
-With `--agent claude`, that becomes `$6.42 today (claude; unpriced: my-model)`.
 
 Pass `--json` to emit the same values for scripts, with cost in exact
 microdollars instead of a formatted string:

@@ -1638,8 +1638,7 @@ $ agentsview report usage statusline --json
 
 When the total leaves out
 [models without a price](/docs/token-usage/#models-without-a-price), the line
-names them, as in `$9.61 today (unpriced: my-model)`, and the JSON includes
-`unpricedModels`.
+names them, and the JSON includes `unpricedModels`.
 
 See [Token Usage & Costs](/docs/token-usage/#agentsview-usage-statusline) for
 Starship and tmux integration examples.

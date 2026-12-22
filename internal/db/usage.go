@@ -4014,9 +4014,6 @@ func (u UnpricedUsage) Add(session, date, model, project, agent, branch string, 
 }
 
 func (u UnpricedUsage) Mark(daily []DailyUsageEntry) []string {
-	if len(u) == 0 {
-		return nil
-	}
 	type row struct{ date, name string }
 	type branch struct{ date, project, name string }
 	models, projects, agents := map[row]bool{}, map[row]bool{}, map[row]bool{}

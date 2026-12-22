@@ -400,7 +400,7 @@ func writeUsageStatuslineJSON(
 func printUsageStatusline(w io.Writer, result db.DailyUsageResult, agent string) error {
 	var notes []string
 	if agent != "" {
-		notes = append(notes, sanitizeTerminal(agent))
+		notes = append(notes, agent)
 	}
 	if note := unpricedNote(result.UnpricedModels); note != "" {
 		notes = append(notes, note)
