@@ -34,9 +34,9 @@ func TestValidatePortablePaths(t *testing.T) {
 		"sessions/CON .jsonl", "sessions/nul   .txt", "com1 .d/session.jsonl", "LPT9  .log",
 		"sessions/COM¹.log", "sessions/a\u0085b", "sessions//file", "sessions/../file",
 	} {
-		assert.ErrorIs(t, Validate(bad, DefaultMaxBytes), ErrInvalid, bad)
+		require.ErrorIs(t, Validate(bad, DefaultMaxBytes), ErrInvalid, bad)
 	}
 	for _, good := range []string{"sessions/my file .jsonl", "sessions/console.jsonl", "sessions/com10.jsonl"} {
-		assert.NoError(t, Validate(good, DefaultMaxBytes), good)
+		require.NoError(t, Validate(good, DefaultMaxBytes), good)
 	}
 }
