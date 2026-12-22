@@ -12699,8 +12699,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			return outcome
 		}
-		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift {
-			// Keep contributing paths and content in the same transaction.
+		if pw.requiresAtomicWrite(claudeSources) {
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
 			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || stale)
@@ -14176,6 +14175,11 @@ func shouldReplaceFullParseMessages(
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path))
 }
 
+func (pw pendingWrite) requiresAtomicWrite(claudeSources []string) bool {
+	return claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift ||
+		(pw.sess.Agent == parser.AgentQwen && len(pw.usageEvents) > 0)
+}
+
 // writeSessionFull upserts a session and does a full
 // delete+reinsert of its messages. Used by explicit
 // single-session re-syncs where existing content may have
@@ -14209,7 +14213,7 @@ func (e *Engine) writeSessionFullWithResolver(
 	if err != nil {
 		return err
 	}
-	if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift {
+	if pw.requiresAtomicWrite(claudeSources) {
 		outcome := e.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{pw}, true)
 		if outcome.err != nil {
 			return outcome.err

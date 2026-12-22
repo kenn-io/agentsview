@@ -181,3 +181,38 @@ func TestWriteBatchBulkIsolatesPrepareErrorsAndCommitsPriorWrites(t *testing.T) 
 	require.NoError(t, err)
 	assert.NotNil(t, good3)
 }
+
+func TestQwenUsageWriteFailurePreservesMessageBilling(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"full", "default"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			d := openTestDB(t)
+			engine := NewEngine(ctx, d, EngineConfig{Machine: "local"})
+			t.Cleanup(engine.Close)
+			const usage = `{"input_tokens":100}`
+			pw := pendingWrite{
+				sess: parser.ParsedSession{ID: "qwen:turn", Agent: parser.AgentQwen, Machine: "local", MessageCount: 1},
+				msgs: []parser.ParsedMessage{{Role: parser.RoleAssistant, Content: "Done", TokenUsage: []byte(usage)}},
+			}
+			require.NoError(t, engine.writeSessionFull(pw))
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_usage BEFORE INSERT ON usage_events BEGIN SELECT RAISE(ABORT, 'usage failed'); END`)
+				return err
+			}))
+
+			pw.msgs[0].TokenUsage = nil
+			pw.usageEvents = []parser.ParsedUsageEvent{{Source: "qwen", InputTokens: 100, OccurredAt: "2026-12-15T23:59:52Z"}}
+			if mode == "full" {
+				require.ErrorContains(t, engine.writeSessionFull(pw), "usage failed")
+			} else {
+				outcome := engine.writeBatchWithOutcomeContext(ctx, []pendingWrite{pw}, syncWriteDefault, true)
+				require.Equal(t, 1, outcome.failedSessions)
+			}
+			msgs, err := d.GetMessages(ctx, pw.sess.ID, 0, 1, true)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			assert.JSONEq(t, usage, string(msgs[0].TokenUsage))
+		})
+	}
+}
