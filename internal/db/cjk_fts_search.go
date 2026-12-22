@@ -34,10 +34,16 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 	if !cjk && db.searchIndexRepairPending.Load() && simpleFTSRuntimeConfig.available() && containsCJK(raw) {
 		return messageFTSQuery{}, errFTSUnavailable
 	}
-	if !cjk && containsCJK(trimmed) && !strings.HasPrefix(trimmed, `"`) {
+	quotedWord := strings.Count(trimmed, `"`) == 2 && strings.HasSuffix(trimmed, `"`) && !strings.ContainsFunc(trimmed, unicode.IsSpace)
+	if !cjk && containsCJK(trimmed) && (!strings.HasPrefix(trimmed, `"`) || quotedWord) {
 		// unicode61 indexes an unspaced sentence as one token. Match each
 		// literal within the same message when the character index is absent.
-		query.literals = ParseContentSearchTerms(trimmed)
+		words := strings.FieldsFunc(trimmed, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+		})
+		query.literals = ParseContentSearchTerms(strings.Join(words, " "))
+		query.plain = strings.Join(query.literals, " ")
+		query.match = PrepareFTSQuery(query.plain)
 	}
 	if prepared == "" || !cjk {
 		return query, nil
@@ -103,7 +109,27 @@ func (q messageFTSQuery) literalWhere(column string) (string, []any) {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	var predicates []string
 	for _, term := range q.literals {
-		predicates = append(predicates, b.ContainsPredicate(column, term))
+		if uncasedCJKTerm(term) {
+			// These scripts have no case variants. Keep the scan inside SQLite.
+			predicates = append(predicates, "instr("+column+", "+b.Add(term)+") > 0")
+		} else {
+			predicates = append(predicates, termsContainsPredicate(b, column, term))
+		}
 	}
-	return strings.Join(predicates, " AND "), b.Args()
+	return predicateTree(predicates, " AND "), b.Args()
+}
+
+func (q messageFTSQuery) trigramQuery() string {
+	for _, term := range q.literals {
+		if match, ok := termsIndexQuery(term); ok {
+			return match
+		}
+	}
+	return ""
+}
+
+func uncasedCJKTerm(term string) bool {
+	return strings.IndexFunc(term, func(r rune) bool {
+		return !unicode.In(r, unicode.Han, unicode.Hangul, unicode.Hiragana, unicode.Katakana)
+	}) < 0
 }

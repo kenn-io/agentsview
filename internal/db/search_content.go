@@ -1666,10 +1666,14 @@ func RegexRequiredText(re *regexp.Regexp) []RegexText {
 // failed to load), so both modes report the same capability gate.
 var errFTSUnavailable = errors.New("search: full-text search is unavailable")
 
-func (q messageFTSQuery) contentSQL() (from, predicate, order string, args []any) {
+func (q messageFTSQuery) contentSQL(ctx context.Context, db *DB) (from, predicate, order string, args []any) {
 	if len(q.literals) != 0 {
 		predicate, args = q.literalWhere("COALESCE(m.dialogue_text, m.content)")
-		return "messages m", predicate, "", args
+		if match := q.trigramQuery(); match != "" && db.hasSubstringIndex(ctx, db.getReader()) {
+			predicate += " AND m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)"
+			args = append(args, match)
+		}
+		return "messages m", predicate, "julianday((SELECT COALESCE(ended_at, started_at) FROM sessions WHERE id = m.session_id)) DESC, m.session_id, ", args
 	}
 	return q.table + " JOIN messages m ON m.id = " + q.table + ".rowid", q.table + ".content MATCH ?", q.table + ".rank, ", []any{q.match}
 }
@@ -1720,7 +1724,7 @@ func (db *DB) searchContentFTS(
 	} else {
 		expr = nil
 	}
-	from, predicate, order, matchArgs := ftsQuery.contentSQL()
+	from, predicate, order, matchArgs := ftsQuery.contentSQL(ctx, db)
 	// Select the full content (not FTS snippet()) so the snippet is built in Go
 	// and secret redaction sees whole secrets rather than a pre-truncated window.
 	query := fmt.Sprintf(`
@@ -2540,7 +2544,7 @@ func (db *DB) fetchHybridFTSBatch(
 		return nil, err
 	}
 	scope, scopeArgs := semanticSessionScopeSubquery(f)
-	from, predicate, order, args := ftsQuery.contentSQL()
+	from, predicate, order, args := ftsQuery.contentSQL(ctx, db)
 	snippet := "''" // SemanticSnippet locates literal terms in the full message.
 	if len(ftsQuery.literals) == 0 {
 		snippet = "snippet(" + ftsQuery.table + ", 0, '', '', '...', 32)"

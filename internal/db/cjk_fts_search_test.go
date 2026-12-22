@@ -1,6 +1,8 @@
 package db
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -85,9 +87,9 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 	if d.HasCJKFTS(ctx) {
 		t.Skip("requires default tokenizer")
 	}
-	seedSearchSession(t, d, "match", "proj", [][2]string{{"assistant", "修复登录页面崩溃问题。設定画面を開く。검색합니다."}})
+	seedSearchSession(t, d, "match", "proj", [][2]string{{"assistant", "修复登录页面崩溃问题。über 設定画面を開く。검색합니다."}})
 	seedSearchSession(t, d, "other", "proj", [][2]string{{"assistant", "登录失败"}})
-	for _, query := range []string{"画面", "검색", "登录 画面"} {
+	for _, query := range []string{"画面", "검색", "登录 画面", "登录 Über", `登录 "页面崩溃"`, "问题？", `"画面"`} {
 		for _, sort := range []string{"relevance", "recency"} {
 			page, err := d.Search(ctx, SearchFilter{Query: query, Sort: sort})
 			require.NoError(t, err)
@@ -105,4 +107,29 @@ func TestCJKSearchWithoutExtension(t *testing.T) {
 		require.Len(t, hits, 1)
 		assert.Equal(t, "match", hits[0].sessionID)
 	}
+}
+
+func TestCJKSearchLongQueryAndImage(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	if d.HasCJKFTS(ctx) {
+		t.Skip("requires default tokenizer")
+	}
+	seedSearchSession(t, d, "image", "proj", [][2]string{{"assistant", "screenshot"}})
+	_, err := d.getWriter().ExecContext(ctx, `
+ INSERT INTO image_text_cache(image_hash,processor,provider,model,revision,text,succeeded)
+ VALUES ('img','processor','provider','model','revision','修复登录页面',1);
+ INSERT INTO image_text_occurrences(session_id,message_id,image_index,image_hash)
+ SELECT session_id,id,0,'img' FROM messages WHERE session_id='image'`)
+	require.NoError(t, err)
+	page, err := d.Search(ctx, SearchFilter{Query: "登录"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Contains(t, page.Results[0].Snippet, "<mark>登录</mark>")
+	var query strings.Builder
+	for i := range 1050 {
+		fmt.Fprintf(&query, "登录%d ", i)
+	}
+	_, err = d.Search(ctx, SearchFilter{Query: query.String()})
+	require.NoError(t, err)
 }

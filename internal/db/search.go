@@ -651,6 +651,10 @@ func (db *DB) searchAttempt(
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
 	orderBy := "rank ASC, (match_pos = 0) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
 	matchPosSQL := "CASE WHEN agentsview_terms_contains(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query) THEN max(instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query)), 1) ELSE 0 END"
+	if len(ftsQuery.literals) == 1 && uncasedCJKTerm(ftsQuery.plain) {
+		// Every candidate already contains this term.
+		matchPosSQL = "max(instr(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query), 1)"
+	}
 	if f.Sort == "recency" {
 		orderBy = "julianday(session_ended_at) DESC, session_id ASC"
 		matchPosSQL = "0"
@@ -719,7 +723,10 @@ func (db *DB) searchAttempt(
 	// SQLite reads a negative OFFSET as zero; count the required rows the same way.
 	f.Cursor = max(f.Cursor, 0)
 	required := f.Cursor + f.Limit + 1
-	if shortlist > 0 && f.Sort == "recency" && !literal && !cjk && !hasFTSColumnFilter(f.Query) {
+	if shortlist > 0 && f.Sort == "recency" && !cjk && !hasFTSColumnFilter(f.Query) {
+		if literal {
+			shortlist = min(shortlist, 4*required)
+		}
 		candidates, messageCounts, err := searchRecencyCandidates(ctx, tx, f, required, shortlist)
 		if err != nil {
 			return SearchPage{}, false, false, err
@@ -731,7 +738,7 @@ func (db *DB) searchAttempt(
 	// A shortlist shorter than asked for holds every eligible session.
 	exhausted := len(recentIDs) < shortlist
 	// Rare words are cheaper to read straight from the index.
-	if len(recentIDs) > 0 {
+	if !literal && len(recentIDs) > 0 {
 		_, rare, err := ftsProbeMatch(ctx, tx, "rendered", f.Query, wordRareProbeLimit)
 		if err != nil {
 			return SearchPage{}, false, false, err
@@ -814,6 +821,13 @@ func (db *DB) searchAttempt(
 	if literal {
 		bestRowsFrom = "FROM messages m2 JOIN sessions s2 ON m2.session_id = s2.id"
 		bestRank = "-1.0"
+		if match := ftsQuery.trigramQuery(); len(recentIDs) == 0 && match != "" && db.hasSubstringIndex(ctx, tx) {
+			// The index omits rendered tool and thinking text. Check non-user
+			// messages with separate dialogue directly so those hits survive.
+			bestRowsWhere += ` AND m2.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?
+				UNION ALL SELECT id FROM messages WHERE dialogue_text IS NOT NULL AND role <> 'user')`
+			ftsArgs = append(ftsArgs, match)
+		}
 	}
 	switch {
 	case walked:
@@ -825,6 +839,8 @@ func (db *DB) searchAttempt(
 					CROSS JOIN sessions s2 ON s2.id = m2.session_id`
 		bestRowsWhere += ` AND messages_fts.rowid BETWEEN
 			(SELECT min(id) FROM content_word_batch) AND (SELECT max(id) FROM content_word_batch)`
+	case literal && len(recentIDs) > 0:
+		bestRowsFrom = "FROM recent_page CROSS JOIN messages m2 ON m2.session_id = recent_page.id JOIN sessions s2 ON s2.id = m2.session_id"
 	case len(recentIDs) > 0:
 		bestRowsWhere += ` AND m2.session_id IN (SELECT id FROM recent_page)`
 	case tierOnly:
@@ -836,7 +852,7 @@ func (db *DB) searchAttempt(
 		args = append(args, floor)
 	}
 	bestPhraseOrder := "0"
-	if f.Sort != "recency" {
+	if f.Sort != "recency" && len(ftsQuery.literals) != 1 {
 		bestPhraseOrder = "(agentsview_terms_contains(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END, ?) = 0)"
 		args = append(args, plainQuery)
 	}
@@ -875,16 +891,24 @@ func (db *DB) searchAttempt(
 		// CROSS JOIN looks up only the candidates, whatever index exists.
 		nameSource = "recent_page CROSS JOIN sessions s ON s.id = recent_page.id"
 	}
+	imageRank, imageFrom, imageWhere := "messages_fts.rank", "messages_fts JOIN image_text_cache c ON c.rowid=messages_fts.rowid", "messages_fts MATCH ?"
+	imageArgs := []any{f.Query}
+	imageSnippet := fmt.Sprintf(`SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?`, snippetTokenLength)
+	if literal {
+		imageRank, imageFrom = "-1.0", "image_text_cache c"
+		imageWhere, imageArgs = ftsQuery.literalWhere("c.text")
+		imageSnippet = "SELECT text FROM image_text_cache WHERE rowid=page.image_rowid"
+	}
 	imageSelectSQL := fmt.Sprintf(`
 			SELECT s.id,s.project,s.agent,s.machine,
 			 COALESCE(s.display_name,s.session_name,s.first_message,'') AS name,
 			 COALESCE(s.ended_at,s.started_at,'') AS session_ended_at,
-			 im.ordinal,NULL,c.rowid,NULL,messages_fts.rank,0,%s AS tier
-			 FROM messages_fts JOIN image_text_cache c ON c.rowid=messages_fts.rowid AND c.succeeded=1
+			 im.ordinal,NULL,c.rowid,NULL,%s,0,%s AS tier
+			 FROM %s
 			 %s
 			 JOIN sessions s ON s.id=o.session_id
-			 WHERE messages_fts MATCH ? AND s.deleted_at IS NULL AND %s %s %s`, imageTier, imageOccurrenceSQL, imageVisibilitySQL, nameProjectClause, imageCandidateClause)
-	imageArgs := append([]any{f.Query}, nameProjectArgs...)
+			 WHERE c.succeeded=1 AND %s AND s.deleted_at IS NULL AND %s %s %s`, imageRank, imageTier, imageFrom, imageOccurrenceSQL, imageWhere, imageVisibilitySQL, nameProjectClause, imageCandidateClause)
+	imageArgs = append(imageArgs, nameProjectArgs...)
 	imageBranchSQL := `
 			UNION ALL` + imageSelectSQL
 	if tierOnly {
@@ -969,7 +993,9 @@ func (db *DB) searchAttempt(
 		}
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET
-	args = append(args, f.Query)             // image snippet
+	if !literal {
+		args = append(args, f.Query)
+	}
 	messageSnippet := fmt.Sprintf(`SELECT snippet(messages_fts, -1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d)
 				FROM messages_fts
 				WHERE messages_fts.rowid = page.best_rowid AND %s`, snippetTokenLength, matchSQL)
@@ -1009,7 +1035,7 @@ func (db *DB) searchAttempt(
 		)
 		SELECT session_id, project, agent, machine, name,
 			session_ended_at, ordinal,
-			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (%s) END AS snippet,
+			CASE WHEN image_rowid IS NOT NULL THEN (%s) WHEN best_rowid IS NULL THEN snippet ELSE (%s) END AS snippet,
 			rank, match_pos
 		FROM page
 		ORDER BY %s`,
@@ -1020,7 +1046,7 @@ func (db *DB) searchAttempt(
 		imageBranchSQL,
 		nameBranchSQL,
 		orderBy, // ORDER BY (%s)
-		snippetTokenLength,
+		imageSnippet,
 		messageSnippet,
 		orderBy,
 	)
