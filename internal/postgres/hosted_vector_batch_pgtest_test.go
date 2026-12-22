@@ -276,7 +276,7 @@ func TestHostedVectorSpoolCleanupOnFailures(t *testing.T) {
 	require.ErrorContains(t, EmbedBatch(t.Context(), f.runtime, gen, encode, 20, 1, true), "permission denied")
 	var stamp string
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT doc_agg_hash FROM vector_push_state WHERE generation_id=$1 AND session_id='session'`, id).Scan(&stamp))
-	assert.Equal(t, "rev|false", stamp)
+	assert.Equal(t, "rev|dialogue|false", stamp)
 	var count int
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM `+vectorChunkTable(id)).Scan(&count))
 	assert.Greater(t, count, 200)
