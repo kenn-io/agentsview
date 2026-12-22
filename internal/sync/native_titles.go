@@ -98,6 +98,13 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 		if _, enabled := sources.providerFactories[source.agent]; !enabled {
 			continue
 		}
+		if e.discovery.pending(source.agent, sources.agentDirs[source.agent]) {
+			// Its roots are not answering; reading titles would block the
+			// sync lock on the same volume. Stored titles stay as they are.
+			continue
+		}
+		_, staleStores := e.nativeTitleStoresStale[source.agent]
+		delete(e.nativeTitleStoresStale, source.agent)
 		seen := make(map[string]bool)
 		for _, configuredRoot := range sources.agentDirs[source.agent] {
 			roots := []string{configuredRoot}
@@ -118,6 +125,9 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					continue
 				}
 				seen[store] = true
+				if staleStores {
+					parser.InvalidateSQLiteTitles(store)
+				}
 				state, exists := parser.StatSQLiteContainerState(store)
 				var annState parser.AntigravityAnnotationsState
 				if source.hasAnnotations {
@@ -206,17 +216,14 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 	for _, source := range nativeTitleSources {
 		configuredRoots := e.sources().agentDirs[source.agent]
 		if paths == nil {
-			for _, configuredRoot := range configuredRoots {
-				roots := []string{configuredRoot}
-				if source.expandRoots != nil {
-					roots, _ = source.expandRoots(configuredRoot)
-				}
-				for _, root := range roots {
-					if store, ok := source.storePath(root); ok {
-						parser.InvalidateSQLiteTitles(store)
-					}
-				}
+			// Listing the roots here would run before this pass's bounded
+			// discovery and could hang the sync lock on a volume that is not
+			// answering. Reconcile drops each store's parsed titles just
+			// before it reads it, and skips agents whose discovery is pending.
+			if e.nativeTitleStoresStale == nil {
+				e.nativeTitleStoresStale = make(map[parser.AgentType]struct{})
 			}
+			e.nativeTitleStoresStale[source.agent] = struct{}{}
 			continue
 		}
 		var reachable map[string]bool
