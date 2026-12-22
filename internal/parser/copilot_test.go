@@ -1386,14 +1386,6 @@ func TestCopilotResumedCharges(t *testing.T) {
 		assert.Equal(t, copilotReportedCostSource, rows[0].CostSource)
 		assert.JSONEq(t, `{"output_tokens":7}`, string(msgs[0].TokenUsage))
 	})
-	t.Run("input only after shutdown output", func(t *testing.T) {
-		path := writeCopilotJSONL(t, start, first, reply, `{"type":"session.shutdown","data":{"modelMetrics":{"m":{"usage":{"inputTokens":12}}}}}`)
-		session, msgs, rows := parseCopilotFull(t, path, "local")
-		assert.Equal(t, 14, session.TotalOutputTokens)
-		require.Len(t, rows, 3)
-		assert.Equal(t, 7, rows[2].OutputTokens)
-		assert.Empty(t, msgs[0].TokenUsage)
-	})
 }
 
 func TestCopilotResumedChargeOwnership(t *testing.T) {
@@ -1440,7 +1432,7 @@ func TestCopilotShutdownReplyWithoutModel(t *testing.T) {
 		`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"unnamed"}}`,
 		`{"type":"user.message","data":{"content":"Hello"}}`,
 		`{"type":"assistant.message","data":{"content":"reply","outputTokens":100}}`,
-		`{"type":"session.shutdown","data":{"modelMetrics":{"other":{"usage":{"inputTokens":10,"outputTokens":100}}}}}`,
+		`{"type":"session.shutdown","data":{"modelMetrics":{"other":{"usage":{"inputTokens":10}}}}}`,
 	)
 	results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", "")
 	require.NoError(t, err)
@@ -1448,38 +1440,4 @@ func TestCopilotShutdownReplyWithoutModel(t *testing.T) {
 	assert.Equal(t, 100, results[0].Session.TotalOutputTokens)
 	require.Len(t, results[0].UsageEvents, 1)
 	assert.Equal(t, "other", results[0].UsageEvents[0].Model)
-}
-
-func TestCopilotShutdownMissingOutput(t *testing.T) {
-	for _, tc := range []struct {
-		name, agent, metrics string
-	}{
-		{"subagent", "worker", `"claude-sonnet-4.5":{"usage":{"inputTokens":10}}`},
-		{"model aliases", "", `"claude-sonnet-4.5":{"usage":{"inputTokens":10}},"claude-sonnet-4-5":{"usage":{"inputTokens":5}}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := writeCopilotJSONL(t,
-				`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"missing"}}`,
-				`{"type":"user.message","data":{"content":"Hello"}}`,
-				`{"type":"subagent.started","agentId":"worker","data":{"toolCallId":"launch"}}`,
-				fmt.Sprintf(`{"type":"assistant.message","agentId":%q,"data":{"content":"reply","model":"claude-sonnet-4.5","outputTokens":100}}`, tc.agent),
-				fmt.Sprintf(`{"type":"session.shutdown","data":{"modelMetrics":{%s}}}`, tc.metrics),
-			)
-			results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", "")
-			require.NoError(t, err)
-			require.NotEmpty(t, results)
-			assert.Equal(t, 100, results[0].Session.TotalOutputTokens)
-			var output int
-			for _, row := range results[0].UsageEvents {
-				if row.Model == "claude-sonnet-4-5" {
-					output += row.OutputTokens
-				}
-			}
-			assert.Equal(t, 100, output)
-			if tc.agent != "" {
-				require.Len(t, results, 2)
-				assert.Zero(t, results[1].Session.TotalOutputTokens)
-			}
-		})
-	}
 }

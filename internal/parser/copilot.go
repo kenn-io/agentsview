@@ -471,23 +471,10 @@ func (b *copilotSessionBuilder) handleShutdown(
 		},
 	)
 	if len(events) > 0 {
-		// Shutdown totals include subagents. Fill missing output once per
-		// normalized model, even if the shutdown lists multiple aliases.
-		output := make(map[string]int)
-		b.coverReplies(output)
+		// Transcript order identifies covered messages even without timestamps.
+		b.shutdownCoveredMessages = len(b.messages)
 		for _, child := range b.children {
-			child.coverReplies(output)
-		}
-		for _, event := range events {
-			if event.OutputTokens > 0 {
-				delete(output, event.Model)
-			}
-		}
-		for i, event := range events {
-			if tokens := output[event.Model]; tokens > 0 {
-				events[i].OutputTokens = tokens
-				delete(output, event.Model)
-			}
+			child.shutdownCoveredMessages = len(child.messages)
 		}
 	}
 	sort.Slice(events, func(i, j int) bool {
@@ -523,15 +510,6 @@ func (b *copilotSessionBuilder) handleShutdown(
 		b.shutdownWeights = append(b.shutdownWeights, weights[event.Model])
 	}
 	b.usageEvents = append(b.usageEvents, events...)
-}
-
-func (b *copilotSessionBuilder) coverReplies(output map[string]int) {
-	for _, m := range b.messages[b.shutdownCoveredMessages:] {
-		if m.Role == RoleAssistant && m.OutputTokens > 0 {
-			output[m.Model] += m.OutputTokens
-		}
-	}
-	b.shutdownCoveredMessages = len(b.messages)
 }
 
 func (b *copilotSessionBuilder) hasUncoveredReply() bool {
@@ -908,8 +886,15 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 	b.name = readCopilotWorkspaceName(path)
 	// In split sessions the parent owns the inclusive shutdown totals.
 	// Each session adds only its own uncovered message output.
-	useUsageTotals := len(requests) > 0 || len(b.uncoveredShutdownUsage) > 0
+	useUsageTotals := len(requests) > 0 || (len(b.children) > 0 && len(b.uncoveredShutdownUsage) > 0)
 	results := []ParseResult{b.result(sessionID, machine, file, useUsageTotals)}
+	if len(requests) == 0 && len(b.children) == 0 {
+		total, ok, _, _ := UsageEventTokenAggregate(b.usageEvents)
+		total += b.fallbackOutput
+		if ok && total > results[0].Session.TotalOutputTokens {
+			results[0].Session.TotalOutputTokens, results[0].Session.HasTotalOutputTokens = total, true
+		}
+	}
 	results[0].Session.MalformedLines = lr.SkippedLines()
 	if len(b.children) == 0 {
 		return results, nil
