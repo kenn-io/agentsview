@@ -1428,12 +1428,26 @@ func TestCopilotResumedChargeOwnership(t *testing.T) {
 	}
 }
 
+func TestCopilotShutdownReplyWithoutModel(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"unnamed"}}`,
+		`{"type":"user.message","data":{"content":"Hello"}}`,
+		`{"type":"assistant.message","data":{"content":"reply","outputTokens":100}}`,
+		`{"type":"session.shutdown","data":{"modelMetrics":{"other":{"usage":{"inputTokens":10,"outputTokens":100}}}}}`,
+	)
+	results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", "")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, 100, results[0].Session.TotalOutputTokens)
+	require.Len(t, results[0].UsageEvents, 1)
+	assert.Equal(t, "other", results[0].UsageEvents[0].Model)
+}
+
 func TestCopilotShutdownMissingOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name, agent, metrics string
 	}{
 		{"subagent", "worker", `"claude-sonnet-4.5":{"usage":{"inputTokens":10}}`},
-		{"missing model", "", `"other":{"usage":{"inputTokens":10}}`},
 		{"model aliases", "", `"claude-sonnet-4.5":{"usage":{"inputTokens":10}},"claude-sonnet-4-5":{"usage":{"inputTokens":5}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

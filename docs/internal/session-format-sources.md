@@ -2307,8 +2307,7 @@ fixtures retain this field; missing identities remain source-local.
   shutdown output plus replies after the last shutdown with usable model rows.
   Each such shutdown covers all earlier parent and subagent replies. For a
   normalized model with no output in its rows, the `data.outputTokens` of
-  replies since the previous such shutdown fill one row, or a new row when the
-  model is missing. These rows belong to the parent, so subagent sessions
+  replies since the previous such shutdown fill one row. These rows belong to the parent, so subagent sessions
   don't count the covered output again. Data version 241 reparses available
   Copilot CLI sources in place for these totals and resumed charges.
 

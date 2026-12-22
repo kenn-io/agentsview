@@ -489,11 +489,6 @@ func (b *copilotSessionBuilder) handleShutdown(
 				delete(output, event.Model)
 			}
 		}
-		for model, tokens := range output {
-			events = append(events, ParsedUsageEvent{
-				Source: "shutdown", Model: model, OccurredAt: occurredAt, OutputTokens: tokens,
-			})
-		}
 	}
 	sort.Slice(events, func(i, j int) bool {
 		return events[i].Model < events[j].Model
