@@ -2328,8 +2328,16 @@ func TestVelocityTakeoutAndMeasuredZero(t *testing.T) {
 		synced:  {Messages: 2, FirstResponse: &zero, TurnCycles: []float64{30}},
 		"other": {Messages: 2, FirstResponse: &oneMinute},
 	}
-	result := BuildVelocityResponseFromSessions([]string{takeout, web, synced, "other"}, sessions, velocities, nil)
-	assert.Equal(t, 60.0, result.Overall.FirstResponseSec.P50)
+	for _, id := range []string{takeout, web, synced} {
+		t.Run(id, func(t *testing.T) {
+			second := id + "-second"
+			sessions[second] = sessions[id]
+			velocities[second] = velocities[id]
+			result := BuildVelocityResponseFromSessions([]string{id, second, "other"}, sessions, velocities, nil)
+			assert.Equal(t, 60.0, result.Overall.FirstResponseSec.P50)
+		})
+	}
+	result := BuildVelocityResponseFromSessions([]string{synced, "other"}, sessions, velocities, nil)
 	assert.Equal(t, 30.0, result.Overall.TurnCycleSec.P50)
 	sessions["zero"] = VelocitySession{Agent: "claude", MessageCount: 2}
 	velocities["zero"] = SessionVelocity{Messages: 2, FirstResponse: &zero}
@@ -2344,6 +2352,8 @@ func TestSessionStatsGeminiAppsResponseLatency(t *testing.T) {
 	insertConversation(t, d, "normal", "proj", "claude", "2024-06-01T09:00:00Z", []time.Duration{0, time.Minute})
 	insertConversation(t, d, "origin~gemini-apps:hash", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
 	insertConversation(t, d, "gemini-apps:c_example", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
+	insertConversation(t, d, "gemini-apps:c_example2", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
+	insertConversation(t, d, "origin~gemini-apps:hash2", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
 	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "2024-06-01", Until: "2024-06-02", IncludeOneShot: true})
 	require.NoError(t, err)
 	assert.Equal(t, 60.0, stats.Velocity.FirstResponseSeconds.P50)

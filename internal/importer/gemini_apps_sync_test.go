@@ -783,3 +783,25 @@ func TestSyncGeminiUnreadableListTime(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncGeminiAppsResponseLatency(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	chat := `[{"uuid":"chat","name":"Chat","created_at":"2026-09-21T09:00:00Z","updated_at":"2026-09-21T09:01:00Z","chat_messages":[{"uuid":"u","sender":"human","text":"Hello","created_at":"2026-09-21T09:00:00Z"},{"uuid":"a","sender":"assistant","text":"Hello","created_at":"2026-09-21T09:01:00Z"}]}]`
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(chat), nil)
+	require.NoError(t, err)
+	fake := &geminiFake{t: t, listAt: 1_790_000_000, turns: []any{geminiSyncTurn("1", "Question", "Answer", 1_790_000_000)}}
+	for _, id := range []string{geminiTestChat, "c_00000000000000b2"} {
+		fetch := func(ctx context.Context, path string) (BrowserResponse, error) {
+			resp, err := fake.fetch(ctx, strings.ReplaceAll(path, id, geminiTestChat))
+			resp.Body = []byte(strings.ReplaceAll(string(resp.Body), geminiTestChat, id))
+			return resp, err
+		}
+		stats, err := syncGeminiApps(ctx, d, fetch, geminiTestOptions, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 1, stats.Imported)
+	}
+	v, err := d.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{})
+	require.NoError(t, err)
+	assert.Equal(t, 60.0, v.Overall.FirstResponseSec.P50)
+}
