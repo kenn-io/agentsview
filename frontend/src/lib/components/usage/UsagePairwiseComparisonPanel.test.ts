@@ -312,4 +312,75 @@ describe("UsagePairwiseComparisonPanel", () => {
       unmount(component);
     },
   );
+
+  it.each([
+    { side: "left", mark: "model" },
+    { side: "right", mark: "project" },
+    { side: "right", mark: "nothing" },
+  ] as const)(
+    "shows a zero cost as Unpriced only when marked: $side side, $mark",
+    async ({ side, mark }) => {
+      const summary = usageSummary();
+      if (mark === "model") {
+        summary.daily = [
+          {
+            date: "2024-01-01",
+            inputTokens: 200,
+            outputTokens: 100,
+            cacheCreationTokens: 0,
+            cacheReadTokens: 0,
+            totalCost: testMoney(0),
+            modelsUsed: [],
+            projectBreakdowns: [],
+            agentBreakdowns: [],
+            branchBreakdowns: [],
+            machineBreakdowns: [],
+            modelBreakdowns: [
+              {
+                modelName: "claude-sonnet-4-20250514",
+                inputTokens: 200,
+                outputTokens: 100,
+                cacheCreationTokens: 0,
+                cacheReadTokens: 0,
+                cost: testMoney(0),
+                unpriced: true,
+              },
+            ],
+          },
+        ];
+      } else if (mark === "project") {
+        summary.projectTotals[1]!.unpriced = true;
+      }
+      usage.summary = summary;
+      const comparison = pairwiseComparison();
+      comparison[side].totalCost = testMoney(0);
+      comparison[side].costPerSession = testMoney(0);
+      usage.pairwiseComparison = comparison;
+      const component = mount(UsagePairwiseComparisonPanel, { target: document.body });
+      await tick();
+
+      const cells = (label: string) => {
+        const row = [...document.querySelectorAll("tbody tr")].find(
+          (tr) => tr.querySelector("th")!.textContent!.trim() === label,
+        )!;
+        return [...row.querySelectorAll("td")].map((cell) =>
+          cell.textContent!.replace(/\s+/g, " ").trim(),
+        );
+      };
+      const zero = mark === "nothing" ? "$0.00" : "Unpriced";
+      const expected = (other: string, delta: string) => [
+        ...(side === "left" ? [zero, other] : [other, zero]),
+        mark === "nothing" ? delta : "None None",
+      ];
+      expect(cells("Total Cost")).toEqual(
+        expected(side === "left" ? "$5.50" : "$4.00", "+$1.50 +37.5%"),
+      );
+      expect(cells("Cost / Session")).toEqual(
+        expected(side === "left" ? "$5.50" : "$2.00", "+$3.50 +175.0%"),
+      );
+      expect(cells("Sessions")).toEqual(["2", "1", "-1 -50.0%"]);
+
+      unmount(component);
+    },
+  );
 });

@@ -96,6 +96,17 @@
       !!usage.pairwiseSelection.right.value,
   );
 
+  // Zero cost with a missing price is unknown, not free.
+  function unpricedSide(side: "left" | "right"): boolean {
+    if (usage.pairwiseComparison?.[side].totalCost.microdollars !== 0) return false;
+    const { dimension, value } = usage.pairwiseSelection[side];
+    return dimension === "project"
+      ? !!usage.summary?.projectTotals.some((p) => p.project_key === value && p.unpriced)
+      : !!usage.summary?.daily.some((day) =>
+          day.modelBreakdowns?.some((b) => b.modelName === value && b.unpriced),
+        );
+  }
+
   const rows = $derived.by((): MetricRow[] => {
     const comparison = usage.pairwiseComparison;
     if (!comparison) return [];
@@ -167,13 +178,18 @@
       ];
     }
 
+    const leftUnpriced = unpricedSide("left");
+    const rightUnpriced = unpricedSide("right");
+    // A cost delta needs both sides' costs.
+    const noCostDelta = leftUnpriced || rightUnpriced;
+
     return [
       {
         label: m.usage_total_cost(),
-        left: formatMoney(comparison.left.totalCost),
-        right: formatMoney(comparison.right.totalCost),
-        delta: formatSignedMoney(comparison.deltas.totalCostDelta),
-        ratio: fmtRatio(comparison.deltas.totalCostDeltaRatio),
+        left: leftUnpriced ? m.usage_unpriced() : formatMoney(comparison.left.totalCost),
+        right: rightUnpriced ? m.usage_unpriced() : formatMoney(comparison.right.totalCost),
+        delta: noCostDelta ? m.shared_none() : formatSignedMoney(comparison.deltas.totalCostDelta),
+        ratio: fmtRatio(noCostDelta ? null : comparison.deltas.totalCostDeltaRatio),
       },
       {
         label: m.analytics_col_sessions(),
@@ -184,10 +200,10 @@
       },
       {
         label: m.usage_pairwise_cost_per_session(),
-        left: fmtMaybeCost(comparison.left.costPerSession),
-        right: fmtMaybeCost(comparison.right.costPerSession),
-        delta: fmtMaybeSignedCost(comparison.deltas.costPerSessionDelta),
-        ratio: fmtRatio(comparison.deltas.costPerSessionRatio),
+        left: leftUnpriced ? m.usage_unpriced() : fmtMaybeCost(comparison.left.costPerSession),
+        right: rightUnpriced ? m.usage_unpriced() : fmtMaybeCost(comparison.right.costPerSession),
+        delta: fmtMaybeSignedCost(noCostDelta ? null : comparison.deltas.costPerSessionDelta),
+        ratio: fmtRatio(noCostDelta ? null : comparison.deltas.costPerSessionRatio),
       },
       {
         label: m.usage_pairwise_total_tokens(),
