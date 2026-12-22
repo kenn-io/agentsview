@@ -2311,6 +2311,54 @@ func TestGetAnalyticsVelocity_ToolUsage(t *testing.T) {
 	})
 }
 
+func TestVelocityTakeoutAndMeasuredZero(t *testing.T) {
+	takeout := "gemini-apps:" + strings.Repeat("a", 64)
+	web := "gemini-apps:c_example"
+	synced := "origin~" + takeout
+	oneMinute, zero := 60.0, 0.0
+	sessions := map[string]VelocitySession{
+		takeout: {Agent: "gemini-apps", MessageCount: 2},
+		web:     {Agent: "gemini-apps", MessageCount: 2},
+		synced:  {Agent: "gemini-apps", MessageCount: 2},
+		"other": {Agent: "claude", MessageCount: 2},
+	}
+	velocities := map[string]SessionVelocity{
+		takeout: {Messages: 2, FirstResponse: &zero},
+		web:     {Messages: 2, FirstResponse: &zero},
+		synced:  {Messages: 2, FirstResponse: &zero, TurnCycles: []float64{30}},
+		"other": {Messages: 2, FirstResponse: &oneMinute},
+	}
+	for _, id := range []string{takeout, web, synced} {
+		t.Run(id, func(t *testing.T) {
+			second := id + "-second"
+			sessions[second] = sessions[id]
+			velocities[second] = velocities[id]
+			result := BuildVelocityResponseFromSessions([]string{id, second, "other"}, sessions, velocities, nil)
+			assert.InDelta(t, 60.0, result.Overall.FirstResponseSec.P50, 0)
+		})
+	}
+	result := BuildVelocityResponseFromSessions([]string{synced, "other"}, sessions, velocities, nil)
+	assert.InDelta(t, 30.0, result.Overall.TurnCycleSec.P50, 0)
+	sessions["zero"] = VelocitySession{Agent: "claude", MessageCount: 2}
+	velocities["zero"] = SessionVelocity{Messages: 2, FirstResponse: &zero}
+	sessions["zero2"] = VelocitySession{Agent: "codex", MessageCount: 2}
+	velocities["zero2"] = SessionVelocity{Messages: 2, FirstResponse: &zero}
+	result = BuildVelocityResponseFromSessions([]string{web, "zero", "zero2", "other"}, sessions, velocities, nil)
+	assert.Zero(t, result.Overall.FirstResponseSec.P50)
+}
+
+func TestSessionStatsGeminiAppsResponseLatency(t *testing.T) {
+	d := testDB(t)
+	insertConversation(t, d, "normal", "proj", "claude", "2024-06-01T09:00:00Z", []time.Duration{0, time.Minute})
+	insertConversation(t, d, "origin~gemini-apps:hash", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
+	insertConversation(t, d, "gemini-apps:c_example", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
+	insertConversation(t, d, "gemini-apps:c_example2", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
+	insertConversation(t, d, "origin~gemini-apps:hash2", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "2024-06-01", Until: "2024-06-02", IncludeOneShot: true})
+	require.NoError(t, err)
+	assert.InDelta(t, 60.0, stats.Velocity.FirstResponseSeconds.P50, 0)
+}
+
 func TestGetAnalyticsVelocity_ModelFilterUsesMatchingRowsOnly(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

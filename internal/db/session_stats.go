@@ -106,8 +106,12 @@ func (db *DB) GetSessionStats(
 	// (tool_mix, model_mix.by_tokens) so they count subagent spend and
 	// reconcile with the subagent-inclusive Totals.
 	sessionIDs := make([]string, 0, len(rows))
+	geminiApps := make(map[string]bool)
 	for _, r := range rows {
 		sessionIDs = append(sessionIDs, r.id)
+		if r.agent == "gemini-apps" {
+			geminiApps[r.id] = true
+		}
 	}
 	slices.Sort(sessionIDs)
 	sessionIDsAll := make([]string, 0, len(rowsWithSubagents))
@@ -118,7 +122,9 @@ func (db *DB) GetSessionStats(
 	for _, id := range sessionIDs {
 		v := facts.session(id).velocity
 		accum.turnCycles = append(accum.turnCycles, v.turnCycles...)
-		accum.firstResponses = append(accum.firstResponses, v.firstResponses...)
+		if !geminiApps[id] {
+			accum.firstResponses = append(accum.firstResponses, v.firstResponses...)
+		}
 		accum.totalMsgs += v.totalMsgs
 		accum.activeMinutes += v.activeMinutes
 	}
