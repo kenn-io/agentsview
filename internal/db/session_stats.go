@@ -1094,9 +1094,6 @@ func accumulateStatsUsage(rows []usageScanRow, ids []string, facts sessionStatsF
 		if err != nil {
 			return err
 		}
-		if c.cacheReadInputTokens == 0 && c.cacheCreationInputTokens == 0 {
-			return nil
-		}
 		fact := usagefacts.Fact{
 			InputTokens: int64(c.inputTokens), OutputTokens: int64(c.outputTokens), ReasoningTokens: int64(c.reasoningTokens),
 			CacheCreationTokens: int64(c.cacheCreationInputTokens), CacheCreation1hTokens: int64(c.cacheCreation1hInputTokens),
