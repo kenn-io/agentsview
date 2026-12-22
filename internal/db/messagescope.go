@@ -53,6 +53,7 @@ type MessageInput struct {
 // time used for the day/hour match.
 type ScopedMessage struct {
 	timingGroup     int
+	toolTimes       []time.Time
 	SessionID       string
 	Ordinal         int
 	Role            string
@@ -165,7 +166,7 @@ func orderedScope(rows []ScopedMessage) []ScopedMessage {
 	return ordered
 }
 
-// ScopeActiveSeconds excludes gaps across other models and filtered times.
+// ScopeActiveSeconds excludes gaps across replies from other models.
 func ScopeActiveSeconds(rows []ScopedMessage) float64 {
 	var prev ScopedMessage
 	var seconds float64
@@ -174,7 +175,12 @@ func ScopeActiveSeconds(rows []ScopedMessage) float64 {
 			continue
 		}
 		if prev.timingGroup == row.timingGroup && prev.HasLocalTime && row.HasLocalTime {
-			seconds += activeGapSeconds(prev.LocalTime, row.LocalTime)
+			start := prev.LocalTime
+			for _, at := range row.toolTimes {
+				seconds += min(ActiveGapCapSec, max(0, at.Sub(start).Seconds()))
+				start = at
+			}
+			seconds += min(ActiveGapCapSec, max(0, row.LocalTime.Sub(start).Seconds()))
 		}
 		prev = row
 	}

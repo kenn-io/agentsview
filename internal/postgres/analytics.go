@@ -238,7 +238,7 @@ func (s *Store) getAnalyticsModelScopedMessages(
 	if scope == nil {
 		return map[string][]db.ScopedMessage{}, nil
 	}
-	return scope.Messages, nil
+	return scope, nil
 }
 
 func (s *Store) getAnalyticsFilteredMessageStats(
@@ -253,7 +253,23 @@ func (s *Store) getAnalyticsFilteredMessageStats(
 	if scope == nil {
 		return map[string]db.MessageStats{}, nil
 	}
-	return scope.StatsBySession(), nil
+	return scope.StatsBySession(nil), nil
+}
+
+func (s *Store) summaryMessageStats(
+	ctx context.Context,
+	sessionIDs []string,
+	f db.AnalyticsFilter,
+) (map[string]db.MessageStats, error) {
+	scope, err := s.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	if err != nil {
+		return nil, err
+	}
+	output, err := s.analyticsUsageOutput(ctx, scope, f)
+	if err != nil {
+		return nil, err
+	}
+	return scope.StatsBySession(output), nil
 }
 
 // analyticsLocation loads the timezone from the filter.
@@ -378,7 +394,7 @@ func (s *Store) filteredSessionIDsModel(
 		return nil, err
 	}
 	ids := make(map[string]bool)
-	for id := range scope.MessagesBySession() {
+	for id := range scope {
 		ids[id] = true
 	}
 	return ids, nil
@@ -790,7 +806,7 @@ func (s *Store) GetAnalyticsSummary(
 		for _, r := range all {
 			sessionIDs = append(sessionIDs, r.id)
 		}
-		stats, err := s.getAnalyticsFilteredMessageStats(
+		stats, err := s.summaryMessageStats(
 			ctx, sessionIDs, f,
 		)
 		if err != nil {
@@ -1533,7 +1549,7 @@ func (s *Store) getAnalyticsHourOfWeekFilteredByModel(
 	}
 
 	var grid [7][24]int
-	for _, msgs := range scope.MessagesBySession() {
+	for _, msgs := range scope {
 		for _, m := range msgs {
 			if !m.HasLocalTime {
 				continue
@@ -2567,7 +2583,11 @@ func (s *Store) GetAnalyticsTopSessions(
 		if err != nil {
 			return db.TopSessionsResponse{}, err
 		}
-		sessions = scope.RankTopSessions(sessions, metric)
+		output, err := s.analyticsUsageOutput(ctx, scope, f)
+		if err != nil {
+			return db.TopSessionsResponse{}, err
+		}
+		sessions = scope.RankTopSessions(sessions, metric, output)
 	} else {
 		sessions = rankTopSessions(sessions, needsGoSort)
 	}

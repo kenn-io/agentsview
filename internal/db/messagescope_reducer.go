@@ -1,6 +1,11 @@
 package db
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+
+	"go.kenn.io/agentsview/internal/parser"
+)
 
 // ScopeReducer applies model membership, user-turn pairing, and the day/hour
 // match to a stream of candidate rows, calling emit for each matched
@@ -24,6 +29,7 @@ type ScopeReducer struct {
 	session     string
 	lastOrd     int
 	timingGroup int
+	toolTimes   []time.Time
 	started     bool
 	pending     []ScopedMessage
 	seen        map[string]struct{}
@@ -58,6 +64,7 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 		r.seen[r.session] = struct{}{}
 		r.session = row.SessionID
 		r.timingGroup = 0
+		r.toolTimes = nil
 		r.pending = r.pending[:0]
 	}
 	r.lastOrd = row.Ordinal
@@ -66,13 +73,16 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 	// Mark gaps in ordinal order, before a buffered prompt can be
 	// overtaken by a selected tool row.
 	scoped.timingGroup = r.timingGroup
-	matches := r.filter.MatchesDayHour(row.LocalTime, row.HasLocalTime)
+	// gptme stores tool output as model-less assistant rows. Keep their
+	// timestamps for gap capping without counting them as selected messages.
+	if row.Model == "" && (row.Role == "tool" || row.SourceSubtype == parser.SourceSubtypeToolResult) && row.HasLocalTime && r.filter.MatchesDayHour(row.LocalTime, true) {
+		r.toolTimes = append(r.toolTimes, row.LocalTime)
+	} else {
+		scoped.toolTimes = r.toolTimes
+		r.toolTimes = nil
+	}
 	if row.Role == "user" && !row.IsSystem && row.Model == "" {
-		if matches {
-			r.pending = append(r.pending, scoped)
-		} else {
-			r.timingGroup++
-		}
+		r.pending = append(r.pending, scoped)
 		return nil
 	}
 	_, selected := r.filter.Models[row.Model]
@@ -80,7 +90,7 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 	case "assistant":
 		if selected {
 			r.flush()
-			r.appendMatched(scoped, matches)
+			r.appendMatched(scoped)
 			return nil
 		}
 		if row.Model != "" {
@@ -89,7 +99,7 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 		r.pending = r.pending[:0]
 	default:
 		if selected {
-			r.appendMatched(scoped, matches)
+			r.appendMatched(scoped)
 		}
 	}
 	return nil
@@ -97,14 +107,13 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 
 func (r *ScopeReducer) flush() {
 	for _, row := range r.pending {
-		r.emit(row)
+		r.appendMatched(row)
 	}
 	r.pending = r.pending[:0]
 }
 
-func (r *ScopeReducer) appendMatched(row ScopedMessage, matches bool) {
-	if !matches {
-		r.timingGroup++
+func (r *ScopeReducer) appendMatched(row ScopedMessage) {
+	if !r.filter.MatchesDayHour(row.LocalTime, row.HasLocalTime) {
 		return
 	}
 	r.emit(row)

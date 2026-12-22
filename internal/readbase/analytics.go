@@ -122,7 +122,7 @@ func (s *Analytics) analyticsSessionsModelTimeFiltered(
 	}
 	out := make([]AnalyticsSession, 0, len(sessions))
 	for _, session := range sessions {
-		if _, ok := scope.MessagesBySession()[session.ID]; ok {
+		if _, ok := scope[session.ID]; ok {
 			out = append(out, session)
 		}
 	}
@@ -138,11 +138,11 @@ func (s *Analytics) getAnalyticsFilteredMessageStats(
 	if err != nil {
 		return nil, err
 	}
-	return scope.StatsBySession(), nil
+	return scope.StatsBySession(nil), nil
 }
 
 func (s *Analytics) analyticsSessionsWithModelMessageCounts(
-	ctx context.Context, f db.AnalyticsFilter,
+	ctx context.Context, f db.AnalyticsFilter, includeOutput bool,
 ) ([]AnalyticsSession, error) {
 	sessions, err := s.analyticsSessions(ctx, f)
 	if err != nil || strings.TrimSpace(f.Model) == "" || len(sessions) == 0 {
@@ -153,12 +153,18 @@ func (s *Analytics) analyticsSessionsWithModelMessageCounts(
 	for _, session := range sessions {
 		sessionIDs = append(sessionIDs, session.ID)
 	}
-	stats, err := s.getAnalyticsFilteredMessageStats(
-		ctx, sessionIDs, f,
-	)
+	scope, err := s.ResolveMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
 	}
+	var output db.UsageOutput
+	if includeOutput {
+		output, err = s.analyticsUsageOutput(ctx, scope, f)
+		if err != nil {
+			return nil, err
+		}
+	}
+	stats := scope.StatsBySession(output)
 	for i := range sessions {
 		stat := stats[sessions[i].ID]
 		sessions[i].MessageCount = stat.Messages
@@ -171,7 +177,7 @@ func (s *Analytics) analyticsSessionsWithModelMessageCounts(
 func (s *Analytics) getAnalyticsSummaryWithModelCounts(
 	ctx context.Context, f db.AnalyticsFilter,
 ) (db.AnalyticsSummary, error) {
-	sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f)
+	sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f, true)
 	if err != nil {
 		return db.AnalyticsSummary{}, err
 	}
@@ -343,7 +349,7 @@ func (s *Analytics) GetAnalyticsProjects(
 ) (db.ProjectsAnalyticsResponse, error) {
 	// Per-project aggregate: count subagent sessions (mirrors SQLite).
 	f.IncludeSubagents = true
-	sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f)
+	sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f, false)
 	if err != nil {
 		return db.ProjectsAnalyticsResponse{}, err
 	}
@@ -421,7 +427,7 @@ func (s *Analytics) getAnalyticsHourOfWeekFilteredByModel(
 	}
 
 	var grid [7][24]int
-	for _, msgs := range scope.MessagesBySession() {
+	for _, msgs := range scope {
 		for _, m := range msgs {
 			if !m.HasLocalTime {
 				continue
@@ -683,7 +689,7 @@ func (s *Analytics) GetAnalyticsHeatmap(
 	if strings.TrimSpace(f.Model) != "" &&
 		(metric == "messages" || metric == "output_tokens" ||
 			metric == "sessions") {
-		sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f)
+		sessions, err := s.analyticsSessionsWithModelMessageCounts(ctx, f, false)
 		if err != nil {
 			return db.HeatmapResponse{}, err
 		}
@@ -880,7 +886,11 @@ func (s *Analytics) GetAnalyticsTopSessions(
 		if err != nil {
 			return db.TopSessionsResponse{}, err
 		}
-		return db.TopSessionsResponse{Metric: metric, Sessions: scope.RankTopSessions(candidates, metric)}, nil
+		output, err := s.analyticsUsageOutput(ctx, scope, f)
+		if err != nil {
+			return db.TopSessionsResponse{}, err
+		}
+		return db.TopSessionsResponse{Metric: metric, Sessions: scope.RankTopSessions(candidates, metric, output)}, nil
 	}
 	query, args := s.backend.TopSessionsSQL(f, metric)
 	query += fmt.Sprintf("\n\t\tLIMIT %d", topSessionsLimit)

@@ -91,7 +91,7 @@ func TestResolveAnalyticsMessageScope(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, scope)
 
-		bySession := scope.Messages
+		bySession := scope
 
 		// sessionA: user + assistant pair both emitted
 		rowsA := bySession[sessionA]
@@ -117,7 +117,7 @@ func TestResolveAnalyticsMessageScope(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, scope)
 
-		rows := scope.Messages[sessionA]
+		rows := scope[sessionA]
 		require.Len(t, rows, 2)
 		for _, row := range rows {
 			assert.Empty(t, row.Content, "content should be empty when includeContent=false")
@@ -136,7 +136,7 @@ func TestResolveAnalyticsMessageScope(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, scope)
 
-		rows := scope.Messages[sessionA]
+		rows := scope[sessionA]
 		assert.Len(t, rows, 2, "dedup should keep exactly 2 rows")
 	})
 }
@@ -150,6 +150,7 @@ func TestScopeUsageOutput(t *testing.T) {
 		Message{SessionID: "chat", Ordinal: 0, Role: "user", Content: "q", Timestamp: start},
 		Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "a", Model: "alpha", Timestamp: end, HasOutputTokens: true, OutputTokens: 70})
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "chat", []UsageEvent{
+		{Source: "posit-assistant-classifier", Model: "alpha", OutputTokens: 500, DedupKey: "background"},
 		{Source: "provider", Model: "alpha", OutputTokens: 10, DedupKey: "no-time"},
 		{Source: "provider", Model: "alpha", OutputTokens: 20, DedupKey: "early", OccurredAt: start},
 		{Source: "provider", Model: "alpha", OutputTokens: 40, DedupKey: "late", OccurredAt: end},
@@ -159,9 +160,9 @@ func TestScopeUsageOutput(t *testing.T) {
 		hour             *int
 		messages, tokens int
 	}{{nil, 2, 70}, {Ptr(9), 1, 30}, {Ptr(10), 1, 70}} {
-		scope, err := d.resolveAnalyticsMessageScope(t.Context(), []string{"chat"}, AnalyticsFilter{Model: "alpha", Timezone: "UTC", Hour: tc.hour}, false)
+		stats, err := d.summaryMessageStats(t.Context(), []string{"chat"}, AnalyticsFilter{Model: "alpha", Timezone: "UTC", Hour: tc.hour})
 		require.NoError(t, err)
-		stat := scope.StatsBySession()["chat"]
+		stat := stats["chat"]
 		assert.Equal(t, tc.messages, stat.Messages)
 		assert.Equal(t, tc.tokens, stat.OutputTokens)
 	}
@@ -172,9 +173,9 @@ func TestModelOutputSources(t *testing.T) {
 	insertSession(t, d, "mixed", "proj")
 	insertMessages(t, d, Message{SessionID: "mixed", Role: "assistant", Model: "alpha", Content: "a", HasOutputTokens: true, OutputTokens: 50}, Message{SessionID: "mixed", Ordinal: 1, Role: "assistant", Model: "beta", Content: "b"})
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "mixed", []UsageEvent{{Source: "provider", Model: "alpha", OutputTokens: 40, DedupKey: "a"}, {Source: "provider", Model: "beta", OutputTokens: 100, DedupKey: "b"}}))
-	scope, err := d.resolveAnalyticsMessageScope(t.Context(), []string{"mixed"}, AnalyticsFilter{Model: "alpha,beta"}, false)
+	stats, err := d.summaryMessageStats(t.Context(), []string{"mixed"}, AnalyticsFilter{Model: "alpha,beta"})
 	require.NoError(t, err)
-	assert.Equal(t, 150, scope.StatsBySession()["mixed"].OutputTokens)
+	assert.Equal(t, 150, stats["mixed"].OutputTokens)
 }
 
 func TestAnalyticsDurationCoveringIndex(t *testing.T) {

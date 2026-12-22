@@ -368,7 +368,7 @@ func (db *DB) getAnalyticsModelScopedMessages(
 	if scope == nil {
 		return map[string][]ScopedMessage{}, nil
 	}
-	return scope.Messages, nil
+	return scope, nil
 }
 
 func (db *DB) getAnalyticsFilteredMessageStats(
@@ -383,7 +383,23 @@ func (db *DB) getAnalyticsFilteredMessageStats(
 	if scope == nil {
 		return map[string]MessageStats{}, nil
 	}
-	return scope.StatsBySession(), nil
+	return scope.StatsBySession(nil), nil
+}
+
+func (db *DB) summaryMessageStats(
+	ctx context.Context,
+	sessionIDs []string,
+	f AnalyticsFilter,
+) (map[string]MessageStats, error) {
+	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	if err != nil {
+		return nil, err
+	}
+	output, err := db.analyticsUsageOutput(ctx, scope, f)
+	if err != nil {
+		return nil, err
+	}
+	return scope.StatsBySession(output), nil
 }
 
 func (f AnalyticsFilter) buildWhereWithDate(dateCol string, includeDate bool, sessionIDExpr string) (string, []any) {
@@ -801,12 +817,12 @@ func (db *DB) filteredSessionIDsModel(
 	if err != nil {
 		return nil, err
 	}
-	scope, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
+	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
 	}
 	ids := make(map[string]bool)
-	for id := range scope.Messages {
+	for id := range scope {
 		ids[id] = true
 	}
 	return ids, nil
@@ -1156,7 +1172,7 @@ func (db *DB) getAnalyticsSummaryGo(
 		for _, r := range all {
 			ids = append(ids, r.id)
 		}
-		stats, err := db.getAnalyticsFilteredMessageStats(ctx, ids, f)
+		stats, err := db.summaryMessageStats(ctx, ids, f)
 		if err != nil {
 			return AnalyticsSummary{}, err
 		}
@@ -2231,15 +2247,15 @@ func (db *DB) getAnalyticsHourOfWeekFilteredByModel(
 	scopeFilter := f
 	scopeFilter.DayOfWeek = nil
 	scopeFilter.Hour = nil
-	scope, err := db.readMessageScope(
-		ctx, sessionIDs, scopeFilter, false, true,
+	scope, err := db.resolveAnalyticsMessageScope(
+		ctx, sessionIDs, scopeFilter, false,
 	)
 	if err != nil {
 		return HourOfWeekResponse{}, err
 	}
 
 	var grid [7][24]int
-	for _, msgs := range scope.Messages {
+	for _, msgs := range scope {
 		for _, m := range msgs {
 			if !m.HasLocalTime {
 				continue
@@ -3496,7 +3512,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 		return sessionMsgs, err
 	}
 
-	scope, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
+	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 	if err != nil {
 		return nil, err
 	}
@@ -3579,6 +3595,10 @@ type SessionVelocity struct {
 // order, to its velocity contribution.
 func ComputeSessionVelocity(msgs []TimingMessage) SessionVelocity {
 	const maxCycleSec = 1800.0
+	// Shared with the Top Sessions "active duration" SQL so the two
+	// "active" definitions stay in lockstep.
+	const maxGapSec = ActiveGapCapSec
+
 	v := SessionVelocity{Messages: len(msgs)}
 
 	// Turn cycles: user→assistant transitions
@@ -3629,14 +3649,16 @@ func ComputeSessionVelocity(msgs []TimingMessage) SessionVelocity {
 			v.AssistantChars += m.ContentLength
 		}
 		if i > 0 && msgs[i-1].Valid && m.Valid {
-			v.ActiveSeconds += activeGapSeconds(msgs[i-1].Time, m.Time)
+			gap := m.Time.Sub(msgs[i-1].Time).Seconds()
+			if gap > 0 {
+				if gap > maxGapSec {
+					gap = maxGapSec
+				}
+				v.ActiveSeconds += gap
+			}
 		}
 	}
 	return v
-}
-
-func activeGapSeconds(start, end time.Time) float64 {
-	return min(ActiveGapCapSec, max(0, end.Sub(start).Seconds()))
 }
 
 // addSessionVelocity adds one session's contribution to every accumulator.
@@ -5801,7 +5823,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 			if err != nil {
 				return TopSessionsResponse{}, err
 			}
-			sessions = timing.RankTopSessions(sessions, metric)
+			sessions = timing.RankTopSessions(sessions, metric, nil)
 			sessionIDs = sessionIDs[:0]
 			for _, session := range sessions {
 				sessionIDs = append(sessionIDs, session.ID)
@@ -5811,7 +5833,11 @@ func (db *DB) getAnalyticsTopSessionsGo(
 		if err != nil {
 			return TopSessionsResponse{}, err
 		}
-		sessions = scope.RankTopSessions(sessions, metric)
+		output, err := db.analyticsUsageOutput(ctx, scope, f)
+		if err != nil {
+			return TopSessionsResponse{}, err
+		}
+		sessions = scope.RankTopSessions(sessions, metric, output)
 	} else {
 		sessions = rankTopSessions(sessions, needsGoSort)
 		sessions = sessions[:min(10, len(sessions))]
