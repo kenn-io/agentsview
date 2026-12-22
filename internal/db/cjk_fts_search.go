@@ -14,6 +14,7 @@ type messageFTSQuery struct {
 	match       string
 	plain       string
 	snippetTerm string
+	literals    []string
 }
 
 func (db *DB) prepareMessageFTSQuery(
@@ -32,6 +33,11 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 	}
 	if !cjk && db.searchIndexRepairPending.Load() && simpleFTSRuntimeConfig.available() && containsCJK(raw) {
 		return messageFTSQuery{}, errFTSUnavailable
+	}
+	if !cjk && containsCJK(trimmed) && !strings.HasPrefix(trimmed, `"`) {
+		// unicode61 indexes an unspaced sentence as one token. Match each
+		// literal within the same message when the character index is absent.
+		query.literals = ParseContentSearchTerms(trimmed)
 	}
 	if prepared == "" || !cjk {
 		return query, nil
@@ -91,4 +97,13 @@ var cjkScripts = lexical.EnableCharacterPhrase()
 
 func containsCJK(text string) bool {
 	return cjkScripts.IndexFor(text) == lexical.IndexCJK
+}
+
+func (q messageFTSQuery) literalWhere(column string) (string, []any) {
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	var predicates []string
+	for _, term := range q.literals {
+		predicates = append(predicates, b.ContainsPredicate(column, term))
+	}
+	return strings.Join(predicates, " AND "), b.Args()
 }

@@ -452,6 +452,9 @@ func (db *DB) Search(
 		return db.search(ctx, f, cjk)
 	}
 	key := fmt.Sprintf("%s|%t", f.Slot(), cjk)
+	if !cjk && containsCJK(f.Query) {
+		key += "|literal"
+	}
 	version := db.searchVersion(ctx, cjk)
 	if version == "" {
 		return db.search(ctx, f, cjk)
@@ -636,6 +639,7 @@ func (db *DB) searchAttempt(
 	if err != nil {
 		return SearchPage{}, false, false, err
 	}
+	literal := len(ftsQuery.literals) != 0
 	f.Query = ftsQuery.match
 
 	// ORDER BY for the outer query. FTS5 ranks are negative (lower = better),
@@ -657,13 +661,16 @@ func (db *DB) searchAttempt(
 	if hasFTSColumnFilter(f.Query) {
 		matchSQL = "messages_fts MATCH ?"
 	}
+	ftsArgs := []any{f.Query}
+	if literal {
+		matchSQL, ftsArgs = ftsQuery.literalWhere("CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END")
+	}
 	innerWhere := []string{
 		matchSQL,
 		"s2.deleted_at IS NULL",
 		"m2.is_system = 0",
 		SystemPrefixSQL("m2.content", "m2.role"),
 	}
-	ftsArgs := []any{f.Query} // args for one copy of innerWhere
 
 	nameProjectClause := ""
 	var nameProjectArgs []any
@@ -712,7 +719,7 @@ func (db *DB) searchAttempt(
 	// SQLite reads a negative OFFSET as zero; count the required rows the same way.
 	f.Cursor = max(f.Cursor, 0)
 	required := f.Cursor + f.Limit + 1
-	if shortlist > 0 && f.Sort == "recency" && !cjk && !hasFTSColumnFilter(f.Query) {
+	if shortlist > 0 && f.Sort == "recency" && !literal && !cjk && !hasFTSColumnFilter(f.Query) {
 		candidates, messageCounts, err := searchRecencyCandidates(ctx, tx, f, required, shortlist)
 		if err != nil {
 			return SearchPage{}, false, false, err
@@ -767,7 +774,7 @@ func (db *DB) searchAttempt(
 	var walk *searchRankWalk
 	var tierOnly bool
 	floor := int64(math.MinInt64)
-	if f.Sort != "recency" {
+	if !literal && f.Sort != "recency" {
 		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs, warmPostings)
 		if err != nil {
 			return SearchPage{}, false, false, err
@@ -777,7 +784,7 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false, err
 		}
 	}
-	if walk == nil && !walked && len(recentIDs) == 0 && floor == math.MinInt64 {
+	if !literal && walk == nil && !walked && len(recentIDs) == 0 && floor == math.MinInt64 {
 		warmPostings()
 	}
 	bestTier, rowTier, imageTier, nameTier := "0", "0", "0", "0"
@@ -803,6 +810,11 @@ func (db *DB) searchAttempt(
 					JOIN messages m2 ON messages_fts.rowid = m2.id
 					JOIN sessions s2 ON m2.session_id = s2.id`
 	bestRowsWhere := innerWhereSQL
+	bestRank := "rank"
+	if literal {
+		bestRowsFrom = "FROM messages m2 JOIN sessions s2 ON m2.session_id = s2.id"
+		bestRank = "-1.0"
+	}
 	switch {
 	case walked:
 		// CROSS JOIN keeps one text search outermost and drops other sessions'
@@ -829,9 +841,9 @@ func (db *DB) searchAttempt(
 		args = append(args, plainQuery)
 	}
 	withSQL := `WITH ` + recentPageCTE + `ranked_rows AS MATERIALIZED (
-				SELECT m2.session_id, messages_fts.rowid AS best_rowid, m2.ordinal AS best_ordinal,
-					rank AS best_rank,
-					RANK() OVER (PARTITION BY m2.session_id ORDER BY ` + bestTier + ` ASC, rank ASC) AS rank_order
+				SELECT m2.session_id, m2.id AS best_rowid, m2.ordinal AS best_ordinal,
+					` + bestRank + ` AS best_rank,
+					RANK() OVER (PARTITION BY m2.session_id ORDER BY ` + bestTier + ` ASC, ` + bestRank + ` ASC) AS rank_order
 				` + bestRowsFrom + ` WHERE ` + bestRowsWhere + `
 			), best_rows AS MATERIALIZED (
 				SELECT session_id, best_rowid, best_ordinal, best_rank FROM (
@@ -957,7 +969,15 @@ func (db *DB) searchAttempt(
 		}
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET
-	args = append(args, f.Query, f.Query)    // paged image and message snippet MATCH
+	args = append(args, f.Query)             // image snippet
+	messageSnippet := fmt.Sprintf(`SELECT snippet(messages_fts, -1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d)
+				FROM messages_fts
+				WHERE messages_fts.rowid = page.best_rowid AND %s`, snippetTokenLength, matchSQL)
+	if literal {
+		messageSnippet = "SELECT rendered FROM message_search_content WHERE id = page.best_rowid"
+	} else {
+		args = append(args, f.Query)
+	}
 
 	// Relevance ordering needs match_pos before pagination. Recency ordering
 	// does not, so it avoids scanning every matching message for the position.
@@ -989,11 +1009,7 @@ func (db *DB) searchAttempt(
 		)
 		SELECT session_id, project, agent, machine, name,
 			session_ended_at, ordinal,
-			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
-				SELECT snippet(messages_fts, -1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d)
-				FROM messages_fts
-				WHERE messages_fts.rowid = page.best_rowid AND %s
-			) END AS snippet,
+			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (%s) END AS snippet,
 			rank, match_pos
 		FROM page
 		ORDER BY %s`,
@@ -1005,8 +1021,7 @@ func (db *DB) searchAttempt(
 		nameBranchSQL,
 		orderBy, // ORDER BY (%s)
 		snippetTokenLength,
-		snippetTokenLength,
-		matchSQL,
+		messageSnippet,
 		orderBy,
 	)
 	query = strings.ReplaceAll(query, "messages_fts", ftsQuery.table)
@@ -1031,6 +1046,12 @@ func (db *DB) searchAttempt(
 		}
 		// Name matches have no highlight to center a window around.
 		if r.Ordinal != -1 {
+			if literal && !strings.Contains(r.Snippet, snippetOpen) {
+				start, end := FTSSnippetRange(ftsQuery.match, r.Snippet)
+				if end > start {
+					r.Snippet = r.Snippet[:start] + snippetOpen + r.Snippet[start:end] + snippetClose + r.Snippet[end:]
+				}
+			}
 			r.Snippet = boundSnippet(r.Snippet)
 		}
 		results = append(results, r)

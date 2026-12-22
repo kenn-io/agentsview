@@ -78,3 +78,31 @@ func TestCJKFTSJapaneseAndKoreanSearch(t *testing.T) {
 		})
 	}
 }
+
+func TestCJKSearchWithoutExtension(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	if d.HasCJKFTS(ctx) {
+		t.Skip("requires default tokenizer")
+	}
+	seedSearchSession(t, d, "match", "proj", [][2]string{{"assistant", "修复登录页面崩溃问题。設定画面を開く。검색합니다."}})
+	seedSearchSession(t, d, "other", "proj", [][2]string{{"assistant", "登录失败"}})
+	for _, query := range []string{"画面", "검색", "登录 画面"} {
+		for _, sort := range []string{"relevance", "recency"} {
+			page, err := d.Search(ctx, SearchFilter{Query: query, Sort: sort})
+			require.NoError(t, err)
+			require.Len(t, page.Results, 1)
+			assert.Equal(t, "match", page.Results[0].SessionID)
+			assert.Contains(t, page.Results[0].Snippet, "<mark>")
+		}
+		f := ContentSearchFilter{Pattern: query, Mode: "fts", Limit: 10}
+		content, err := d.SearchContent(ctx, f)
+		require.NoError(t, err)
+		require.Len(t, content.Matches, 1)
+		assert.Equal(t, "match", content.Matches[0].SessionID)
+		hits, err := d.fetchHybridFTSBatch(ctx, f, 10, 0)
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		assert.Equal(t, "match", hits[0].sessionID)
+	}
+}

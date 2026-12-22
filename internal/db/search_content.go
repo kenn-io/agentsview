@@ -1666,6 +1666,14 @@ func RegexRequiredText(re *regexp.Regexp) []RegexText {
 // failed to load), so both modes report the same capability gate.
 var errFTSUnavailable = errors.New("search: full-text search is unavailable")
 
+func (q messageFTSQuery) contentSQL() (from, predicate, order string, args []any) {
+	if len(q.literals) != 0 {
+		predicate, args = q.literalWhere("COALESCE(m.dialogue_text, m.content)")
+		return "messages m", predicate, "", args
+	}
+	return q.table + " JOIN messages m ON m.id = " + q.table + ".rowid", q.table + ".content MATCH ?", q.table + ".rank, ", []any{q.match}
+}
+
 // searchContentFTS uses messages_fts for fast tokenized matching over
 // message content only. The caller (service/CLI) guarantees Sources is
 // messages-only for fts mode.
@@ -1712,6 +1720,7 @@ func (db *DB) searchContentFTS(
 	} else {
 		expr = nil
 	}
+	from, predicate, order, matchArgs := ftsQuery.contentSQL()
 	// Select the full content (not FTS snippet()) so the snippet is built in Go
 	// and secret redaction sees whole secrets rather than a pre-truncated window.
 	query := fmt.Sprintf(`
@@ -1719,14 +1728,12 @@ func (db *DB) searchContentFTS(
 			s.transcript_revision, 'message', m.role, '',
 			m.ordinal, COALESCE(m.timestamp,'') AS ts, COALESCE(m.dialogue_text, m.content) AS snippet,
 			%s AS term_hits, 0
-		FROM messages_fts
-		JOIN messages m ON m.id = messages_fts.rowid
-		JOIN sessions s ON s.id = m.session_id
-		WHERE messages_fts.content MATCH ? AND %s AND m.%s
-		ORDER BY rank ASC, m.ordinal ASC, m.id ASC
-		LIMIT ? OFFSET ?`, termHits, sysPred, scope)
+		FROM %s JOIN sessions s ON s.id = m.session_id
+		WHERE %s AND %s AND m.%s
+		ORDER BY %sm.ordinal ASC, m.id ASC
+		LIMIT ? OFFSET ?`, termHits, from, predicate, sysPred, scope, order)
 	query = strings.ReplaceAll(query, "messages_fts", ftsQuery.table)
-	args = append(args, ftsQuery.match)
+	args = append(args, matchArgs...)
 	args = append(args, scopeArgs...)
 	args = append(args, f.Limit+1, f.Cursor)
 	page, err := db.scanContentMatches(ctx, query, args, f.Limit, f.Cursor, func(body, hits string) string {
@@ -2533,18 +2540,19 @@ func (db *DB) fetchHybridFTSBatch(
 		return nil, err
 	}
 	scope, scopeArgs := semanticSessionScopeSubquery(f)
+	from, predicate, order, args := ftsQuery.contentSQL()
+	snippet := "''" // SemanticSnippet locates literal terms in the full message.
+	if len(ftsQuery.literals) == 0 {
+		snippet = "snippet(" + ftsQuery.table + ", 0, '', '', '...', 32)"
+	}
 	query := fmt.Sprintf(`
-		SELECT m.session_id, m.ordinal,
-		       snippet(messages_fts, 0, '', '', '...', 32) AS snip
-		FROM messages_fts f JOIN messages m ON m.id = f.rowid
-		WHERE f.content MATCH ? AND m.role IN ('user','assistant')
+		SELECT m.session_id, m.ordinal, %s
+		FROM %s
+		WHERE %s AND m.role IN ('user','assistant')
 		  AND m.is_system = 0 AND %s
 		  AND m.%s
-		ORDER BY f.rank, m.id LIMIT ? OFFSET ?`,
-		SystemPrefixSQL("m.content", "m.role"), scope)
-	query = strings.ReplaceAll(query, "messages_fts", ftsQuery.table)
-
-	args := []any{ftsQuery.match}
+		ORDER BY %sm.id LIMIT ? OFFSET ?`,
+		snippet, from, predicate, SystemPrefixSQL("m.content", "m.role"), scope, order)
 	args = append(args, scopeArgs...)
 	args = append(args, k, offset)
 
