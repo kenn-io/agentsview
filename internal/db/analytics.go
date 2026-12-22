@@ -368,7 +368,7 @@ func (db *DB) getAnalyticsModelScopedMessages(
 	if scope == nil {
 		return map[string][]ScopedMessage{}, nil
 	}
-	return scope, nil
+	return scope.Messages, nil
 }
 
 func (db *DB) getAnalyticsFilteredMessageStats(
@@ -806,7 +806,7 @@ func (db *DB) filteredSessionIDsModel(
 		return nil, err
 	}
 	ids := make(map[string]bool)
-	for id := range scope {
+	for id := range scope.Messages {
 		ids[id] = true
 	}
 	return ids, nil
@@ -2239,7 +2239,7 @@ func (db *DB) getAnalyticsHourOfWeekFilteredByModel(
 	}
 
 	var grid [7][24]int
-	for _, msgs := range scope {
+	for _, msgs := range scope.Messages {
 		for _, m := range msgs {
 			if !m.HasLocalTime {
 				continue
@@ -3579,10 +3579,6 @@ type SessionVelocity struct {
 // order, to its velocity contribution.
 func ComputeSessionVelocity(msgs []TimingMessage) SessionVelocity {
 	const maxCycleSec = 1800.0
-	// Shared with the Top Sessions "active duration" SQL so the two
-	// "active" definitions stay in lockstep.
-	const maxGapSec = ActiveGapCapSec
-
 	v := SessionVelocity{Messages: len(msgs)}
 
 	// Turn cycles: user→assistant transitions
@@ -3633,16 +3629,14 @@ func ComputeSessionVelocity(msgs []TimingMessage) SessionVelocity {
 			v.AssistantChars += m.ContentLength
 		}
 		if i > 0 && msgs[i-1].Valid && m.Valid {
-			gap := m.Time.Sub(msgs[i-1].Time).Seconds()
-			if gap > 0 {
-				if gap > maxGapSec {
-					gap = maxGapSec
-				}
-				v.ActiveSeconds += gap
-			}
+			v.ActiveSeconds += activeGapSeconds(msgs[i-1].Time, m.Time)
 		}
 	}
 	return v
+}
+
+func activeGapSeconds(start, end time.Time) float64 {
+	return min(ActiveGapCapSec, max(0, end.Sub(start).Seconds()))
 }
 
 // addSessionVelocity adds one session's contribution to every accumulator.
@@ -5686,8 +5680,9 @@ func (db *DB) getAnalyticsTopSessionsGo(
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhere(dateCol)
 
+	scoped := strings.TrimSpace(f.Model) != ""
 	var timeIDs map[string]bool
-	if f.HasTimeFilter() {
+	if f.HasTimeFilter() && !scoped {
 		var err error
 		timeIDs, err = db.filteredSessionIDs(ctx, f)
 		if err != nil {
@@ -5699,7 +5694,9 @@ func (db *DB) getAnalyticsTopSessionsGo(
 	needsGoSort := metric == "duration"
 	switch metric {
 	case "output_tokens":
-		where += " AND has_total_output_tokens = TRUE"
+		if !scoped {
+			where += " AND has_total_output_tokens = TRUE"
+		}
 		orderExpr = "total_output_tokens DESC, id ASC"
 	case "duration":
 		orderExpr = `(julianday(ended_at) -
@@ -5713,9 +5710,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 	}
 
 	limitClause := " LIMIT 200"
-	if f.HasTimeFilter() || needsGoSort ||
-		(strings.TrimSpace(f.Model) != "" &&
-			(metric == "messages" || metric == "output_tokens")) {
+	if f.HasTimeFilter() || needsGoSort || scoped {
 		limitClause = ""
 	}
 
@@ -5726,7 +5721,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 	// unbounded N+1 that could exhaust the capped reader pool and deadlock
 	// under concurrent requests.
 	activeDurationSelectExpr := "0.0"
-	if needsGoSort {
+	if needsGoSort && !scoped {
 		activeDurationSelectExpr = sqliteActiveDurationExpr("sessions.id")
 	}
 	query := `SELECT id, ` + dateCol + `, project,
@@ -5796,49 +5791,31 @@ func (db *DB) getAnalyticsTopSessionsGo(
 			fmt.Errorf("iterating top sessions: %w", err)
 	}
 
-	if strings.TrimSpace(f.Model) != "" &&
-		(metric == "messages" || metric == "output_tokens") {
+	if scoped {
 		sessionIDs := make([]string, 0, len(sessions))
 		for _, session := range sessions {
 			sessionIDs = append(sessionIDs, session.ID)
 		}
-		stats, err := db.getAnalyticsFilteredMessageStats(ctx, sessionIDs, f)
+		if needsGoSort {
+			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
+			if err != nil {
+				return TopSessionsResponse{}, err
+			}
+			sessions = timing.RankTopSessions(sessions, metric)
+			sessionIDs = sessionIDs[:0]
+			for _, session := range sessions {
+				sessionIDs = append(sessionIDs, session.ID)
+			}
+		}
+		scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
 		if err != nil {
 			return TopSessionsResponse{}, err
 		}
-		filtered := sessions[:0]
-		for i := range sessions {
-			stat := stats[sessions[i].ID]
-			sessions[i].MessageCount = stat.Messages
-			sessions[i].OutputTokens = stat.OutputTokens
-			if metric == "output_tokens" && !stat.HasOutputTokens {
-				continue
-			}
-			filtered = append(filtered, sessions[i])
-		}
-		sessions = filtered
-		sort.SliceStable(sessions, func(i, j int) bool {
-			if metric == "output_tokens" {
-				if sessions[i].OutputTokens != sessions[j].OutputTokens {
-					return sessions[i].OutputTokens >
-						sessions[j].OutputTokens
-				}
-			} else if sessions[i].MessageCount != sessions[j].MessageCount {
-				return sessions[i].MessageCount >
-					sessions[j].MessageCount
-			}
-			return sessions[i].ID < sessions[j].ID
-		})
+		sessions = scope.RankTopSessions(sessions, metric)
+	} else {
+		sessions = rankTopSessions(sessions, needsGoSort)
+		sessions = sessions[:min(10, len(sessions))]
 	}
-
-	if sessions == nil {
-		sessions = []TopSession{}
-	}
-	sessions = rankTopSessions(sessions, needsGoSort)
-	if len(sessions) > 10 {
-		sessions = sessions[:10]
-	}
-
 	return TopSessionsResponse{
 		Metric:   metric,
 		Sessions: sessions,

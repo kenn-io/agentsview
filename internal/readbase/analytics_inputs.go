@@ -151,7 +151,7 @@ func (s *Analytics) signalMessages(ctx context.Context, rows []db.SignalRow, f d
 		if err != nil {
 			return nil, err
 		}
-		for id, scopedRows := range scope {
+		for id, scopedRows := range scope.Messages {
 			for _, row := range scopedRows {
 				out[id] = append(out[id], db.SignalMessage{
 					SessionID:     row.SessionID,

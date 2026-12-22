@@ -19,13 +19,14 @@ import "fmt"
 // ordinal moving backwards within a session, is a query bug and is returned as
 // an error (never a panic), since this runs in request handling.
 type ScopeReducer struct {
-	filter  ScopeFilter
-	emit    func(ScopedMessage)
-	session string
-	lastOrd int
-	started bool
-	pending []ScopedMessage
-	seen    map[string]struct{}
+	filter      ScopeFilter
+	emit        func(ScopedMessage)
+	session     string
+	lastOrd     int
+	timingGroup int
+	started     bool
+	pending     []ScopedMessage
+	seen        map[string]struct{}
 }
 
 // NewScopeReducer returns a ScopeReducer that calls emit for each matched row.
@@ -56,13 +57,22 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 		}
 		r.seen[r.session] = struct{}{}
 		r.session = row.SessionID
+		r.timingGroup = 0
 		r.pending = r.pending[:0]
 	}
 	r.lastOrd = row.Ordinal
 
 	scoped := scopedFrom(row)
+	// Mark gaps in ordinal order, before a buffered prompt can be
+	// overtaken by a selected tool row.
+	scoped.timingGroup = r.timingGroup
+	matches := r.filter.MatchesDayHour(row.LocalTime, row.HasLocalTime)
 	if row.Role == "user" && !row.IsSystem && row.Model == "" {
-		r.pending = append(r.pending, scoped)
+		if matches {
+			r.pending = append(r.pending, scoped)
+		} else {
+			r.timingGroup++
+		}
 		return nil
 	}
 	_, selected := r.filter.Models[row.Model]
@@ -70,13 +80,16 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 	case "assistant":
 		if selected {
 			r.flush()
-			r.appendMatched(scoped)
+			r.appendMatched(scoped, matches)
 			return nil
+		}
+		if row.Model != "" {
+			r.timingGroup++
 		}
 		r.pending = r.pending[:0]
 	default:
 		if selected {
-			r.appendMatched(scoped)
+			r.appendMatched(scoped, matches)
 		}
 	}
 	return nil
@@ -84,13 +97,14 @@ func (r *ScopeReducer) Push(row MessageInput) error {
 
 func (r *ScopeReducer) flush() {
 	for _, row := range r.pending {
-		r.appendMatched(row)
+		r.emit(row)
 	}
 	r.pending = r.pending[:0]
 }
 
-func (r *ScopeReducer) appendMatched(row ScopedMessage) {
-	if !r.filter.MatchesDayHour(row.LocalTime, row.HasLocalTime) {
+func (r *ScopeReducer) appendMatched(row ScopedMessage, matches bool) {
+	if !matches {
+		r.timingGroup++
 		return
 	}
 	r.emit(row)

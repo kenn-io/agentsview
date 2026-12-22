@@ -3,6 +3,8 @@ package db
 import (
 	"sort"
 	"time"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Model-scoped analytics core. The matched-message reducer
@@ -50,6 +52,7 @@ type MessageInput struct {
 // string for downstream timing (e.g. Signals evidence) alongside the localized
 // time used for the day/hour match.
 type ScopedMessage struct {
+	timingGroup     int
 	SessionID       string
 	Ordinal         int
 	Role            string
@@ -139,11 +142,7 @@ func ScopeStats(rows []ScopedMessage) MessageStats {
 // position, so the timing view is re-sorted by ordinal here without disturbing
 // the emit order the message and stats projections rely on.
 func ScopeTiming(rows []ScopedMessage) []TimingMessage {
-	ordered := make([]ScopedMessage, len(rows))
-	copy(ordered, rows)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return ordered[i].Ordinal < ordered[j].Ordinal
-	})
+	ordered := orderedScope(rows)
 	out := make([]TimingMessage, 0, len(ordered))
 	for _, row := range ordered {
 		out = append(out, TimingMessage{
@@ -154,4 +153,32 @@ func ScopeTiming(rows []ScopedMessage) []TimingMessage {
 		})
 	}
 	return out
+}
+
+func orderedScope(rows []ScopedMessage) []ScopedMessage {
+	if sort.SliceIsSorted(rows, func(i, j int) bool { return rows[i].Ordinal < rows[j].Ordinal }) {
+		return rows
+	}
+	ordered := make([]ScopedMessage, len(rows))
+	copy(ordered, rows)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return ordered[i].Ordinal < ordered[j].Ordinal
+	})
+	return ordered
+}
+
+// ScopeActiveSeconds excludes gaps across other models and filtered times.
+func ScopeActiveSeconds(rows []ScopedMessage) float64 {
+	var prev ScopedMessage
+	var seconds float64
+	for _, row := range orderedScope(rows) {
+		if parser.IsClaudeHookSubtype(row.SourceSubtype) {
+			continue
+		}
+		if prev.timingGroup == row.timingGroup && prev.HasLocalTime && row.HasLocalTime {
+			seconds += activeGapSeconds(prev.LocalTime, row.LocalTime)
+		}
+		prev = row
+	}
+	return seconds
 }

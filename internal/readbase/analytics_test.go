@@ -189,7 +189,7 @@ func (r *topSessionsRows) Next(values []driver.Value) error {
 	return nil
 }
 
-func (analyticsFixtureBackend) TopSessionsSQL(db.AnalyticsFilter, string, bool) (string, []any) {
+func (analyticsFixtureBackend) TopSessionsSQL(db.AnalyticsFilter, string) (string, []any) {
 	return "SELECT id FROM sessions", nil
 }
 

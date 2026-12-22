@@ -110,7 +110,7 @@ func TestMessageScopeProjections(t *testing.T) {
 			OutputTokens: 8, HasOutputTokens: true,
 		},
 	}
-	scope := MessageScope{"session": rows}
+	scope := MessageScope{Messages: map[string][]ScopedMessage{"session": rows}}
 	assert.Equal(t, ScopeStats(rows), scope.StatsBySession()["session"])
 	assert.Equal(t, ScopeTiming(rows), scope.TimingBySession()["session"])
 	hour := 12

@@ -325,3 +325,48 @@ func TestTrendsTermsSessionWindowParity(t *testing.T) {
 		})
 	}
 }
+
+func TestTopSessionsSelectedModelTime(t *testing.T) {
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+	for id, minutes := range map[string][]int{"mixed": {0, 1, 2, 7}, "alpha": {0, 3}} {
+		var msgs []db.Message
+		for i, m := range minutes {
+			msg := db.Message{SessionID: id, Ordinal: i, Timestamp: fmt.Sprintf("2024-06-01T09:%02d:00Z", m), Role: "user", Content: "q", ContentLength: 1}
+			if i%2 == 1 {
+				msg.Role = "assistant"
+				msg.Model = "alpha"
+				if i == 3 {
+					msg.Model = "beta"
+				}
+			}
+			msgs = append(msgs, msg)
+		}
+		sess := fixtureSession(id, "proj", "q", msgs[0].Timestamp, len(msgs))
+		sess.EndedAt = &msgs[len(msgs)-1].Timestamp
+		write := db.SessionBatchWrite{Session: sess, Messages: msgs, DataVersion: 1, ReplaceMessages: true}
+		if id == "mixed" {
+			write.UsageEvents = []db.UsageEvent{
+				{Source: "provider", Model: "alpha", OutputTokens: 42, DedupKey: "selected"},
+				{Source: "provider", Model: "beta", OutputTokens: 88, DedupKey: "other"},
+			}
+		}
+		_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
+		require.NoError(t, err)
+	}
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	filter := db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Model: "alpha"}
+	top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 2)
+	for i, want := range []float64{3, 1} {
+		row := top.Sessions[i]
+		assert.Equal(t, want, row.ActiveDurationMin)
+		assert.Equal(t, 2, row.MessageCount)
+	}
+	top, err = store.GetAnalyticsTopSessions(ctx, filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 1)
+	assert.Equal(t, 42, top.Sessions[0].OutputTokens)
+}

@@ -14,7 +14,7 @@ func (s *Analytics) ResolveMessageScope(
 	sessionIDs []string,
 	f db.AnalyticsFilter,
 	includeContent bool,
-) (db.MessageScope, error) {
+) (*db.MessageScope, error) {
 	if strings.TrimSpace(f.Model) == "" {
 		return nil, nil
 	}
@@ -23,16 +23,13 @@ func (s *Analytics) ResolveMessageScope(
 
 	flt := f.MessageScopeFilter()
 	loc := analyticsLocation(f.Timezone)
-	bySession := make(db.MessageScope, len(unique))
+	bySession := db.NewMessageScope(len(unique))
 	if len(unique) == 0 {
 		return bySession, nil
 	}
-	emit := func(m db.ScopedMessage) {
-		bySession[m.SessionID] = append(bySession[m.SessionID], m)
-	}
 
 	if err := s.backend.VisitSessionIDSets(ctx, unique, func(ctx context.Context, ph string, args []any) error {
-		reducer := db.NewScopeReducer(flt, emit)
+		reducer := db.NewScopeReducer(flt, bySession.AddMessage)
 		query := analyticsCandidateMessagesSQL(ph, includeContent)
 		rows, err := s.backend.QueryContext(ctx, query, args...)
 		if err != nil {
@@ -45,5 +42,32 @@ func (s *Analytics) ResolveMessageScope(
 		return nil, err
 	}
 
+	ids := bySession.UsageCandidates()
+	if len(ids) == 0 {
+		return bySession, nil
+	}
+	if err := s.backend.VisitSessionIDSets(ctx, ids, func(ctx context.Context, ph string, args []any) error {
+		rows, err := s.backend.QueryContext(ctx, `
+			SELECT u.session_id, u.model, u.output_tokens, COALESCE(u.occurred_at, s.started_at)
+			FROM usage_events u JOIN sessions s ON s.id = u.session_id
+			WHERE u.output_tokens > 0 AND u.session_id IN `+ph, args...)
+		if err != nil {
+			return fmt.Errorf("querying analytics usage output: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, model string
+			var tokens int
+			var ts any
+			if err := rows.Scan(&id, &model, &tokens, &ts); err != nil {
+				return fmt.Errorf("scanning analytics usage output: %w", err)
+			}
+			at, valid := analyticsLocalTime(s.backend.FormatTime(ts), loc)
+			bySession.AddUsageOutput(flt, id, model, tokens, at, valid)
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, err
+	}
 	return bySession, nil
 }

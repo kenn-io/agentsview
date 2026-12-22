@@ -213,6 +213,11 @@ volume. Session counts stay a separate metric.
 This ranked list shows your largest sessions by message count, duration, or
 output tokens. Click any session to open it in the message viewer.
 
+When sorted by duration, each row shows active time, then the whole session's
+length in parentheses. With a model filter on, active time counts only the
+selected models' turns, while the total in parentheses still covers the whole
+session.
+
 ![Top sessions](/docs/assets/generated/screenshots/top-sessions.png)
 
 ### Project breakdown

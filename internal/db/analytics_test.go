@@ -5687,3 +5687,52 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestTopSessionsSelectedModelTime(t *testing.T) {
+	ctx := t.Context()
+	store := testDB(t)
+	for id, minutes := range map[string][]int{"mixed": {0, 1, 2, 7}, "alpha": {0, 3}} {
+		var msgs []Message
+		for i, m := range minutes {
+			msg := Message{SessionID: id, Ordinal: i, Timestamp: fmt.Sprintf("2024-06-01T09:%02d:00Z", m), Role: "user", Content: "q", ContentLength: 1}
+			if i%2 == 1 {
+				msg.Role = "assistant"
+				msg.Model = "alpha"
+				if i == 3 {
+					msg.Model = "beta"
+				}
+				msg.HasOutputTokens = true
+				msg.OutputTokens = m
+			}
+			msgs = append(msgs, msg)
+		}
+		insertSession(t, store, id, "proj", func(s *Session) {
+			s.StartedAt = &msgs[0].Timestamp
+			s.EndedAt = &msgs[len(msgs)-1].Timestamp
+			s.MessageCount = len(msgs)
+			s.UserMessageCount = len(msgs) / 2
+		})
+		insertMessages(t, store, msgs...)
+	}
+	filter := AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Model: "alpha"}
+	for _, metric := range []string{"messages", "duration", "output_tokens"} {
+		top, err := store.GetAnalyticsTopSessions(ctx, filter, metric)
+		require.NoError(t, err)
+		require.Len(t, top.Sessions, 2)
+		for i, want := range []float64{3, 1} {
+			row := top.Sessions[i]
+			assert.Equal(t, want, row.ActiveDurationMin)
+			assert.Equal(t, 2, row.MessageCount)
+			assert.Equal(t, int(want), row.OutputTokens)
+		}
+	}
+	for model, want := range map[string][]float64{"beta": {5}, "alpha,beta": {7, 3}} {
+		filter.Model = model
+		top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
+		require.NoError(t, err)
+		require.Len(t, top.Sessions, len(want))
+		for i, v := range want {
+			assert.Equal(t, v, top.Sessions[i].ActiveDurationMin)
+		}
+	}
+}

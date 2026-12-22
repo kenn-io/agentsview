@@ -91,7 +91,7 @@ func TestResolveAnalyticsMessageScope(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, scope)
 
-		bySession := scope
+		bySession := scope.Messages
 
 		// sessionA: user + assistant pair both emitted
 		rowsA := bySession[sessionA]
@@ -117,7 +117,7 @@ func TestResolveAnalyticsMessageScope(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, scope)
 
-		rows := scope[sessionA]
+		rows := scope.Messages[sessionA]
 		require.Len(t, rows, 2)
 		for _, row := range rows {
 			assert.Empty(t, row.Content, "content should be empty when includeContent=false")
@@ -136,7 +136,39 @@ func TestResolveAnalyticsMessageScope(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, scope)
 
-		rows := scope[sessionA]
+		rows := scope.Messages[sessionA]
 		assert.Len(t, rows, 2, "dedup should keep exactly 2 rows")
 	})
+}
+
+func TestScopeUsageOutput(t *testing.T) {
+	d := testDB(t)
+	const start = "2026-06-10T09:59:00Z"
+	const end = "2026-06-10T10:01:00Z"
+	insertSession(t, d, "chat", "proj", func(s *Session) { s.StartedAt = Ptr(start) })
+	insertMessages(t, d,
+		Message{SessionID: "chat", Ordinal: 0, Role: "user", Content: "q", Timestamp: start},
+		Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "a", Model: "alpha", Timestamp: end, HasOutputTokens: true, OutputTokens: 70})
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "chat", []UsageEvent{
+		{Source: "provider", Model: "alpha", OutputTokens: 10, DedupKey: "no-time"},
+		{Source: "provider", Model: "alpha", OutputTokens: 20, DedupKey: "early", OccurredAt: start},
+		{Source: "provider", Model: "alpha", OutputTokens: 40, DedupKey: "late", OccurredAt: end},
+		{Source: "provider", Model: "beta", OutputTokens: 99, DedupKey: "other", OccurredAt: start},
+	}))
+	for _, tc := range []struct {
+		hour             *int
+		messages, tokens int
+	}{{nil, 2, 70}, {Ptr(9), 1, 30}, {Ptr(10), 1, 70}} {
+		scope, err := d.resolveAnalyticsMessageScope(t.Context(), []string{"chat"}, AnalyticsFilter{Model: "alpha", Timezone: "UTC", Hour: tc.hour}, false)
+		require.NoError(t, err)
+		stat := scope.StatsBySession()["chat"]
+		assert.Equal(t, tc.messages, stat.Messages)
+		assert.Equal(t, tc.tokens, stat.OutputTokens)
+	}
+}
+
+func TestAnalyticsDurationCoveringIndex(t *testing.T) {
+	d := testDB(t)
+	plan := queryPlanOf(t, d, analyticsScopeSQL("(?, ?)", false, true), "a", "b")
+	assert.Contains(t, plan, "USING COVERING INDEX idx_messages_velocity")
 }

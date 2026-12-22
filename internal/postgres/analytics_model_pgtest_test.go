@@ -1408,3 +1408,37 @@ func findPGHOWCell(cells []db.HourOfWeekCell, dow, hour int) int {
 	}
 	return -1
 }
+
+func TestTopSessionsSelectedModelTime(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	_, err := store.DB().ExecContext(ctx, `INSERT INTO sessions(id,machine,project,agent,started_at,ended_at,message_count,user_message_count) VALUES
+ ('mixed','local','proj','claude','2024-06-01T09:00:00Z','2024-06-01T09:07:00Z',4,2),
+ ('alpha','local','proj','claude','2024-06-01T09:00:00Z','2024-06-01T09:03:00Z',2,1)`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content,timestamp,content_length,is_system,model) VALUES
+ ('mixed',0,'user','q','2024-06-01T09:00:00Z',1,false,''),
+ ('mixed',1,'assistant','a','2024-06-01T09:01:00Z',1,false,'alpha'),
+ ('mixed',2,'user','q','2024-06-01T09:02:00Z',1,false,''),
+ ('mixed',3,'assistant','a','2024-06-01T09:07:00Z',1,false,'beta'),
+ ('alpha',0,'user','q','2024-06-01T09:00:00Z',1,false,''),
+ ('alpha',1,'assistant','a','2024-06-01T09:03:00Z',1,false,'alpha')`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `INSERT INTO usage_events(session_id,source,model,output_tokens,dedup_key) VALUES
+ ('mixed','provider','alpha',42,'selected'),('mixed','provider','beta',88,'other')`)
+	require.NoError(t, err)
+	filter := db.AnalyticsFilter{From: "2024-06-01", To: "2024-06-01", Timezone: "UTC", Model: "alpha"}
+	top, err := store.GetAnalyticsTopSessions(ctx, filter, "duration")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 2)
+	for i, want := range []float64{3, 1} {
+		row := top.Sessions[i]
+		assert.Equal(t, want, row.ActiveDurationMin)
+		assert.Equal(t, 2, row.MessageCount)
+	}
+	top, err = store.GetAnalyticsTopSessions(ctx, filter, "output_tokens")
+	require.NoError(t, err)
+	require.Len(t, top.Sessions, 1)
+	assert.Equal(t, 42, top.Sessions[0].OutputTokens)
+}

@@ -18,7 +18,7 @@ func (s *Store) resolveAnalyticsMessageScope(
 	sessionIDs []string,
 	f db.AnalyticsFilter,
 	includeContent bool,
-) (db.MessageScope, error) {
+) (*db.MessageScope, error) {
 	if strings.TrimSpace(f.Model) == "" {
 		return nil, nil
 	}
@@ -35,10 +35,7 @@ func (s *Store) resolveAnalyticsMessageScope(
 
 	flt := f.MessageScopeFilter()
 	loc := analyticsLocation(f)
-	bySession := make(db.MessageScope, len(unique))
-	emit := func(m db.ScopedMessage) {
-		bySession[m.SessionID] = append(bySession[m.SessionID], m)
-	}
+	bySession := db.NewMessageScope(len(unique))
 
 	contentExpr := "''"
 	if includeContent {
@@ -46,7 +43,7 @@ func (s *Store) resolveAnalyticsMessageScope(
 	}
 
 	if err := pgQueryChunked(unique, func(chunk []string) error {
-		reducer := db.NewScopeReducer(flt, emit)
+		reducer := db.NewScopeReducer(flt, bySession.AddMessage)
 		pb := &paramBuilder{}
 		placeholders := pgInPlaceholders(chunk, pb)
 		rows, err := s.pg.QueryContext(ctx, `
@@ -116,5 +113,33 @@ func (s *Store) resolveAnalyticsMessageScope(
 		return nil, err
 	}
 
+	if err := pgQueryChunked(bySession.UsageCandidates(), func(chunk []string) error {
+		pb := &paramBuilder{}
+		ph := pgInPlaceholders(chunk, pb)
+		rows, err := s.pg.QueryContext(ctx, `
+			SELECT u.session_id, u.model, u.output_tokens, COALESCE(u.occurred_at, s.started_at)
+			FROM usage_events u JOIN sessions s ON s.id = u.session_id
+			WHERE u.output_tokens > 0 AND u.session_id IN `+ph, pb.args...)
+		if err != nil {
+			return fmt.Errorf("querying analytics usage output: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, model string
+			var tokens int
+			var ts *time.Time
+			if err := rows.Scan(&id, &model, &tokens, &ts); err != nil {
+				return fmt.Errorf("scanning analytics usage output: %w", err)
+			}
+			at, valid := time.Time{}, ts != nil
+			if valid {
+				at = ts.In(loc)
+			}
+			bySession.AddUsageOutput(flt, id, model, tokens, at, valid)
+		}
+		return rows.Err()
+	}); err != nil {
+		return nil, err
+	}
 	return bySession, nil
 }
