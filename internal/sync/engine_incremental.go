@@ -483,7 +483,7 @@ func (e *Engine) tryIncrementalJSONL(
 	if agent == parser.AgentClaude {
 		maxOrdinal := e.db.MaxOrdinal(ctx, inc.ID)
 		if maxOrdinal >= inc.NextOrdinal {
-			return processResult{forceReplace: true, fullParseReason: "stored ordinals drifted"}, false
+			return processResult{forceReplace: true, ordinalDrift: true, fullParseReason: "stored ordinals drifted"}, false
 		}
 	}
 	if metaTitleChanged {

@@ -17949,8 +17949,8 @@ func TestSyncSingleSessionWriteFailureStillRepairsFormerChild(t *testing.T) {
 	syncErr := env.engine.SyncSingleSession("agent-orcha")
 
 	require.ErrorContains(t, syncErr, "injected post-replacement failure")
-	assert.Equal(t, "agent-orchb", parentSessionIDOf(t, env, "agent-kid"),
-		"a later write failure must not skip repair after removing an edge")
+	assert.Equal(t, "agent-orcha", parentSessionIDOf(t, env, "agent-kid"),
+		"rolling back the Claude write must preserve the original spawn edge")
 }
 
 func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T) {

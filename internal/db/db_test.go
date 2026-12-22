@@ -10819,38 +10819,3 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 		})
 	}
 }
-
-func TestRebuildMergedPageLostPin(t *testing.T) {
-	const thread = "codex:11111111-1111-4111-8111-111111111111"
-	const page = thread + "_22222222-2222-4222-8222-222222222222"
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "src.db")
-	src := testDBAtPath(t, path, "src")
-	for _, id := range []string{thread, page} {
-		insertSession(t, src, id, "proj", func(s *Session) {
-			s.Agent = "codex"
-			s.FilePath = new("rollout-2026-01-01T00-00-00-" + page[len("codex:"):] + ".jsonl")
-		})
-		insertMessages(t, src, Message{SessionID: id, Role: "assistant", Content: id, SourceUUID: id})
-		msgs, err := src.GetAllMessages(ctx, id)
-		require.NoError(t, err)
-		_, err = src.PinMessage(ctx, id, msgs[0].ID, Ptr(id))
-		require.NoError(t, err)
-	}
-	_, err := src.getWriter().Exec(ctx, "PRAGMA user_version = 130")
-	require.NoError(t, err)
-	require.NoError(t, src.Close())
-	dst := testDB(t)
-	insertSession(t, dst, page, "proj")
-	insertMessages(t, dst, Message{SessionID: page, Role: "assistant", Content: page, SourceUUID: page})
-	require.NoError(t, dst.CopySessionMetadataFrom(ctx, path))
-	pins, err := dst.ListPinnedMessages(ctx, page, "")
-	require.NoError(t, err)
-	require.Len(t, pins, 1)
-	ids := trashedSessionIDs(t, dst)
-	require.Len(t, ids, 1)
-	saved, err := dst.ListPinnedMessages(ctx, ids[0], "")
-	require.NoError(t, err)
-	require.Len(t, saved, 1)
-	assert.Equal(t, Ptr(thread), saved[0].Note)
-}

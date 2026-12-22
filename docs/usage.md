@@ -1252,15 +1252,11 @@ shows the message content (expandable for long messages), its session and
 project, and actions to copy the content, unpin it, or jump back to the source
 message in its session.
 
-If you rewind a session and a pinned message is no longer part of it, the
+If you rewind a Claude Code session and lose a pinned message, the
 previous version of the session stays in [Trash](#trash) with its pins and
 notes. Pins on messages that survive the rewind stay on the current session. Pins
 on the trashed copy don't appear on the Pinned page, and emptying Trash
 permanently deletes them and their notes.
-
-Very large Codex sessions, and Codex forks with saved tool calls, are an
-exception. AgentsView writes them in stages, and syncing a rewind can still
-delete a pin and its note without keeping a copy in Trash.
 
 ### Session resume menu
 

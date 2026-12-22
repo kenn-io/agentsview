@@ -10063,6 +10063,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					checkpointAnchorDigest:  pr.CheckpointAnchorDigest,
 					needsRetry:              sessionNeedsRetry || atomicDAG,
 					forceReplace:            r.forceReplace,
+					ordinalDrift:            r.ordinalDrift,
 					baselineEligible:        !sourceNeedsRetry,
 					storageTrustPath:        r.storageTrustPath,
 					storageTrustState:       r.storageTrustState,
@@ -12114,6 +12115,7 @@ type pendingWrite struct {
 	staged       *codexStagingSink
 	needsRetry   bool
 	forceReplace bool
+	ordinalDrift bool
 	// sourceIdentityUnverified marks a copy that shares a native session ID
 	// without matching the stored machine, source path, or content hash. The
 	// copy still follows native-ID deduplication, but it cannot borrow the
@@ -12705,7 +12707,13 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		if ctx.Err() != nil {
 			return outcome
 		}
-		if pw.staged == nil {
+		claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
+		if err != nil {
+			outcome.err = err
+			outcome.failedSessions++
+			return outcome
+		}
+		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude {
 			// Keep contributing paths and content in the same transaction.
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
@@ -12794,11 +12802,48 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		update := prepared.Signals
 		findings := prepared.Findings
 		var werr error
-		if replaceMessages {
+		if replaceMessages && pw.staged != nil {
 			// The staged sink owns this parse's tool-result rows, and only the
 			// staged write publishes them, so it runs even when signal
 			// recomputation is disabled.
 			werr = e.writeStagedFullParse(ctx, s, msgs, pw, nil)
+		} else if replaceMessages && !e.disableSignalRecompute {
+			update, werr = e.attachFullSignalState(s, msgs, update, nil)
+			if werr != nil {
+				log.Printf("compute full signals %s: %v", s.ID, werr)
+				outcome.failedSessions++
+				continue
+			}
+			if ctx.Err() != nil {
+				return outcome
+			}
+			if isCodexFormatAgent(pw.sess.Agent) {
+				cp, blobs, cpErr := e.buildCodexFullParseCheckpoint(
+					pw.sess.File.Path, pw,
+				)
+				if cpErr != nil {
+					log.Printf(
+						"checkpoint build %s: %v",
+						pw.sess.File.Path, cpErr,
+					)
+					cp, blobs = nil, nil
+				}
+				werr = e.db.ReplaceSessionContentWithCheckpointAndToolResultImages(ctx,
+					s.ID, msgs, update, findings, cp, blobs,
+					e.toolResultImages,
+				)
+			} else {
+				werr = e.db.ReplaceSessionContentWithToolResultImages(ctx,
+					s.ID, msgs, update, findings, e.toolResultImages,
+				)
+			}
+		} else if replaceMessages {
+			if msgs == nil {
+				msgs = []db.Message{}
+			}
+			werr = e.db.ReplaceSessionMessagesWithToolResultImages(ctx,
+				s.ID, msgs, e.toolResultImages,
+			)
 		} else {
 			if !e.disableSignalRecompute && ctx.Err() != nil {
 				return outcome
@@ -13858,7 +13903,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
-				KeepTrashedCopyOnlyOnPinLoss: true,
+				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
 				ClaudeSubagentSources:        claudeSources,
@@ -14192,7 +14237,11 @@ func (e *Engine) writeSessionFullWithResolver(
 		return err
 	}
 	pw = preserved[0]
-	if pw.staged == nil {
+	claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
+	if err != nil {
+		return err
+	}
+	if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude {
 		outcome := e.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{pw}, true)
 		if outcome.err != nil {
 			return outcome.err
@@ -14238,9 +14287,59 @@ func (e *Engine) writeSessionFullWithResolver(
 		log.Printf("upsert session %s: %v", s.ID, err)
 		return err
 	}
-	if err := e.writeStagedFullParse(ctx, s, msgs, pw, nil); err != nil {
-		log.Printf("write staged session %s: %v", s.ID, err)
-		return err
+	if pw.staged != nil {
+		// The staged sink owns this parse's tool-result rows, and only the
+		// staged write publishes them.
+		if err := e.writeStagedFullParse(ctx, s, msgs, pw, nil); err != nil {
+			log.Printf(
+				"write staged session %s: %v",
+				s.ID, err,
+			)
+			return err
+		}
+	} else if e.disableSignalRecompute {
+		if msgs == nil {
+			msgs = []db.Message{}
+		}
+		if err := e.db.ReplaceSessionMessagesWithToolResultImages(ctx,
+			s.ID, msgs, e.toolResultImages,
+		); err != nil {
+			log.Printf(
+				"replace messages for %s: %v",
+				s.ID, err,
+			)
+			return err
+		}
+	} else {
+		update, signalErr := e.attachFullSignalState(
+			s, msgs, prepared.Signals, nil,
+		)
+		if signalErr != nil {
+			return signalErr
+		}
+		var checkpoint *db.ParserCheckpoint
+		var checkpointBlobs *db.ParserCheckpointBlobs
+		if isCodexFormatAgent(pw.sess.Agent) {
+			var checkpointErr error
+			checkpoint, checkpointBlobs, checkpointErr = e.buildCodexFullParseCheckpoint(pw.sess.File.Path, pw)
+			if checkpointErr != nil {
+				log.Printf(
+					"checkpoint build %s: %v",
+					pw.sess.File.Path, checkpointErr,
+				)
+				checkpoint, checkpointBlobs = nil, nil
+			}
+		}
+		if err := e.db.ReplaceSessionContentWithCheckpointAndToolResultImages(ctx,
+			s.ID, msgs, update, prepared.Findings, checkpoint, checkpointBlobs,
+			e.toolResultImages,
+		); err != nil {
+			log.Printf(
+				"replace messages for %s: %v",
+				s.ID, err,
+			)
+			return err
+		}
 	}
 	if err := e.db.ReplaceSessionUsageEvents(ctx,
 		s.ID, prepared.UsageEvents,
@@ -15459,6 +15558,7 @@ func (e *Engine) processAndWriteSessionFile(
 			checkpointAnchorDigest: pr.CheckpointAnchorDigest,
 			needsRetry:             sessionNeedsRetry || atomicDAG,
 			forceReplace:           res.forceReplace,
+			ordinalDrift:           res.ordinalDrift,
 			sourceCwdResolution:    res.sourceCwdResolution,
 			sourceCwdStored:        res.sourceCwdStored,
 			sourceCwdStoredOK:      res.sourceCwdStoredOK,

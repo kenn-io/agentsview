@@ -4143,16 +4143,15 @@ const sourceRootKeepsArchivedCwdSQL = `
 func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string) error {
 	rows, err := tx.QueryContext(ctx, `
 		WITH prior AS (
-			SELECT p.session_id, s.id AS target, p.note, p.created_at,
+			SELECT p.session_id, p.note, p.created_at,
 				COUNT(*) OVER (PARTITION BY s.id, p.note, p.created_at) AS expected
 			FROM old_db.pinned_messages p
 			JOIN old_db.messages m ON m.id = p.message_id AND m.session_id = p.session_id
-			LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = p.session_id
-			JOIN main.sessions s ON s.id = COALESCE(mapped.target_id, p.session_id)
+			JOIN main.sessions s ON s.id = p.session_id
 			WHERE s.deleted_at IS NULL
 		)
 		SELECT DISTINCT session_id FROM prior WHERE expected > (
-			SELECT COUNT(*) FROM main.pinned_messages n WHERE n.session_id = prior.target
+			SELECT COUNT(*) FROM main.pinned_messages n WHERE n.session_id = prior.session_id
 			AND n.note IS prior.note AND n.created_at = prior.created_at)`)
 	if err != nil {
 		return err
@@ -4168,7 +4167,7 @@ func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string)
 	defer source.Close()
 	var pending recallEvidenceRevocationEvents
 	for _, id := range ids {
-		if _, err := d.copyPriorSessionTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, source, id, nil, nil, &pending); err != nil {
+		if _, err := d.copyPriorSessionTx(ctx, tx, source, id, &pending); err != nil {
 			return fmt.Errorf("preserving pins for %s: %w", id, err)
 		}
 	}

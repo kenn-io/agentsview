@@ -88,13 +88,13 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	var snapshot replacementSnapshot
+	var pins []savedPin
 	if _, err := db.writeOneSessionBatchTx(
-		ctx, tx, ctxTx, write, &pending, db.usageOnlyStorage(), &snapshot,
+		ctx, tx, ctxTx, write, &pending, db.usageOnlyStorage(), &pins,
 	); err != nil {
 		return "", err
 	}
-	pins := slices.DeleteFunc(snapshot.pins, func(pin savedPin) bool { return pin.messageFound == 0 })
+	pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
 	keepCopy := !write.KeepTrashedCopyOnlyOnPinLoss
 	if !keepCopy {
 		var restored int
@@ -273,14 +273,7 @@ func copySessionPinsTx(ctx context.Context, tx *sql.Tx, pins []savedPin, toID st
 	return nil
 }
 
-type replacementSnapshot struct {
-	stored []Message
-	pins   []savedPin
-}
-
-// Read the last committed version while the writer holds the replacement
-// transaction. Read the original archive during a rebuild.
-func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, source *DB, id string, stored []Message, pins []savedPin, pending *recallEvidenceRevocationEvents) (string, error) {
+func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, source *DB, id string, pending *recallEvidenceRevocationEvents) (string, error) {
 	src, err := source.GetArtifactExportSession(ctx, id)
 	if err != nil {
 		return "", err
@@ -293,19 +286,15 @@ func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, queries contex
 		return "", err
 	}
 	defer func() { _ = old.Rollback() }()
-	if stored == nil {
-		stored, err = sessionMessagesTx(ctx, old, id)
-		if err != nil {
-			return "", err
-		}
+	stored, err := sessionMessagesTx(ctx, old, id)
+	if err != nil {
+		return "", err
 	}
-	if pins == nil {
-		pins, err = savePinsTx(old, id, nil)
-		if err != nil {
-			return "", err
-		}
-		pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
+	pins, err := savePinsTx(old, id, nil)
+	if err != nil {
+		return "", err
 	}
+	pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
 	events, err := usageEventsWithQuerier(ctx, old, id, 0)
 	if err != nil {
 		return "", err
@@ -318,5 +307,5 @@ func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, queries contex
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	return db.writeTrashedSessionCopyTx(ctx, tx, queries, *src, stored, events, plan, pins, parent, pending)
+	return db.writeTrashedSessionCopyTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, *src, stored, events, plan, pins, parent, pending)
 }
