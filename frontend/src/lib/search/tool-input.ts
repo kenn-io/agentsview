@@ -36,7 +36,7 @@ export function parseToolInput(inputJson: string | undefined): ParsedToolInput {
   return { params: null, raw: inputJson };
 }
 
-function isTaskCall(toolCall: ToolCall | undefined): boolean {
+export function isTaskCall(toolCall: ToolCall | undefined): boolean {
   return (
     toolCall?.tool_name === "Task" ||
     toolCall?.tool_name === "Agent" ||

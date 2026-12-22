@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -474,7 +475,7 @@ func TestSearchKeptRestartAfterKeyEviction(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Results, 2)
 	selection := "search-keys|" + searchKeySlot(f)
-	payload, ok := first.trendsDisk.Get(selection, "1")
+	payload, ok := first.trendsDisk.Get(selection, "2")
 	require.True(t, ok)
 	var keyFile string
 	require.NoError(t, filepath.WalkDir(cacheDir, func(path string, entry fs.DirEntry, err error) error {
@@ -490,12 +491,12 @@ func TestSearchKeptRestartAfterKeyEviction(t *testing.T) {
 	}))
 	require.NotEmpty(t, keyFile)
 	require.NoError(t, os.Remove(keyFile))
-	_, ok = first.trendsDisk.Get(selection, "1")
+	_, ok = first.trendsDisk.Get(selection, "2")
 	require.False(t, ok)
 	got, err := first.Search(ctx, f)
 	require.NoError(t, err)
 	require.Equal(t, page, got)
-	_, ok = first.trendsDisk.Get(selection, "1")
+	_, ok = first.trendsDisk.Get(selection, "2")
 	require.True(t, ok)
 
 	s, trace := openTracedSearchStore(t, url, syncer.schema, cache)
@@ -518,4 +519,40 @@ func TestSearchKeptRestartAfterKeyEviction(t *testing.T) {
 	direct, err := s.search(ctx, f)
 	require.NoError(t, err)
 	require.Equal(t, direct, got)
+}
+
+func TestSearchExactPhraseTie(t *testing.T) {
+	local, syncer, store := newUsageJournalFixture(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		require.NoError(t, local.UpsertSession(ctx, db.Session{ID: id, Project: "project", Machine: "device", Agent: "claude", MessageCount: 2}))
+		messages := []db.Message{{SessionID: id, Ordinal: 11, Role: "user", Content: "Replace violet with amber."}}
+		if id == "b" {
+			messages = append(messages, db.Message{SessionID: id, Ordinal: 31, Role: "user", Content: " Replace amber with violet."})
+		}
+		require.NoError(t, local.ReplaceSessionMessages(ctx, id, messages))
+	}
+	pgKeptPush(t, syncer, false)
+	page, err := store.Search(ctx, db.SearchFilter{Query: "Replace amber with violet", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	require.Equal(t, "b", page.Results[0].SessionID)
+	require.Equal(t, 31, page.Results[0].Ordinal)
+}
+
+func TestSearchRejectsOldDiskPage(t *testing.T) {
+	local, syncer, s := newUsageJournalFixture(t)
+	ctx := t.Context()
+	require.NoError(t, s.ConfigureUsageCache(ctx, t.TempDir(), testPGURL(t), syncer.schema))
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "session", Project: "project", Agent: "claude", MessageCount: 1}))
+	require.NoError(t, local.ReplaceSessionMessages(ctx, "session", []db.Message{{SessionID: "session", Role: "user", Content: "needle"}}))
+	pgKeptPush(t, syncer, false)
+	f := db.SearchFilter{Query: "needle", Limit: db.DefaultSearchLimit}
+	version := snapshotUsageVersion(ctx, s.pg, s.runtimeState().pricingGeneration)
+	old, err := json.Marshal(db.SearchPage{Results: []db.SearchResult{{SessionID: "old"}}})
+	require.NoError(t, err)
+	require.True(t, s.trendsDisk.Put("search|"+f.Slot(), version, old))
+	page, err := s.Search(ctx, f)
+	require.NoError(t, err)
+	require.Equal(t, "session", page.Results[0].SessionID)
 }

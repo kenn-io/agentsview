@@ -99,17 +99,17 @@ func TestRootHelpShowsKeySectionsAndCommands(t *testing.T) {
 	}
 }
 
-func TestPruneCommandAgentFilter(t *testing.T) {
+func TestPruneCommandFilters(t *testing.T) {
 	var got []PruneConfig
 	cmd := newPruneCommandWithRunner(func(ctx context.Context, cfg PruneConfig) {
 		got = append(got, cfg)
 	})
 	_, err := executeCommand(cmd,
-		"--agent", "mimocode", "--project", "project-a", "--max-messages", "0",
+		"--id", "a", "--id", "b", "--agent", "mimocode", "--project", "project-a", "--max-messages", "0",
 		"--before", "2025-01-01", "--first-message", "hello", "--dry-run", "--yes")
 	require.NoError(t, err)
 	assert.Equal(t, []PruneConfig{{
-		Filter: db.PruneFilter{Agent: "mimocode", Project: "project-a", MaxMessages: new(0), Before: "2025-01-01", FirstMessage: "hello"},
+		Filter: db.PruneFilter{IDs: []string{"a", "b"}, Agent: "mimocode", Project: "project-a", MaxMessages: new(0), Before: "2025-01-01", FirstMessage: "hello"},
 		DryRun: true, Yes: true,
 	}}, got)
 }

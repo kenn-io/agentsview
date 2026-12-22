@@ -611,8 +611,8 @@ for (const locale of PHONE_LOCALES) {
       await route.fulfill({ response, json: index });
     });
     await trackRoute(page, "**/api/v1/sessions/*/rename", async (route) => {
-      const detail = await (await page.request.get(`/api/v1/sessions/${PHONE_SESSION}`)).json();
       savedName = route.request().postDataJSON().display_name;
+      const detail = await (await page.request.get(`/api/v1/sessions/${PHONE_SESSION}`)).json();
       await route.fulfill({ json: { ...detail, display_name: savedName } });
     });
     // Show classic scrollbars, as a desktop browser narrowed to phone

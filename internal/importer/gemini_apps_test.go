@@ -502,3 +502,52 @@ func TestImportGeminiAppsTakeoutFixture(t *testing.T) {
 	assert.Equal(t, "assistant", messages[1].Role)
 	assert.Equal(t, "Soft rain on the roof\nthe gutters hum their one song\nmorning smells of earth", messages[1].Content)
 }
+
+func TestGeminiTakeoutDoesNotChangeResponseLatency(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	chat := `[{"uuid":"chat","name":"Chat","created_at":"2025-01-02T09:00:00Z","updated_at":"2025-01-02T09:01:00Z","chat_messages":[{"uuid":"u","sender":"human","text":"Hello","created_at":"2025-01-02T09:00:00Z"},{"uuid":"a","sender":"assistant","text":"Hello","created_at":"2025-01-02T09:01:00Z"}]}]`
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(chat), nil)
+	require.NoError(t, err)
+	root := t.TempDir()
+	path := filepath.Join(root, "MyActivity.html")
+	var cells strings.Builder
+	for _, minute := range []string{"01", "02", "03", "04", "05"} {
+		cells.WriteString(geminiAppsImportPromptedCell("Jan 2, 2025, 3:"+minute+":00 PM UTC", "prompt"))
+	}
+	wrap := func(s string) []byte {
+		return []byte(`<!doctype html><html><head><title>My Activity History</title></head><body>` + s + `</body></html>`)
+	}
+	require.NoError(t, os.WriteFile(path, wrap(cells.String()), 0o644))
+	stats, err := ImportGeminiApps(ctx, d, root, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 5, stats.Imported)
+	check := func() {
+		t.Helper()
+		v, err := d.GetAnalyticsVelocity(ctx, db.AnalyticsFilter{})
+		require.NoError(t, err)
+		assert.InDelta(t, 60.0, v.Overall.FirstResponseSec.P50, 0)
+		assert.InDelta(t, 60.0, v.Overall.FirstResponseSec.P90, 0)
+		assert.InDelta(t, 60.0, v.Overall.TurnCycleSec.P50, 0)
+		stats, err := d.GetSessionStats(ctx, db.StatsFilter{Since: "2025-01-01", Until: "2025-01-03", IncludeOneShot: true})
+		require.NoError(t, err)
+		assert.InDelta(t, 60.0, stats.Velocity.FirstResponseSeconds.P50, 0)
+	}
+	check()
+	updatedCells := strings.ReplaceAll(cells.String(), `</div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">`, `<p>Detailed response.</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption">`)
+	require.NoError(t, os.WriteFile(path, wrap(updatedCells), 0o644))
+	stats, err = ImportGeminiApps(ctx, d, root, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 5, stats.Updated)
+	sessions, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})
+	require.NoError(t, err)
+	require.Len(t, sessions.Sessions, 5)
+	for _, session := range sessions.Sessions {
+		messages, err := d.GetAllMessages(ctx, session.ID)
+		require.NoError(t, err)
+		require.Len(t, messages, 2)
+		assert.Equal(t, "Detailed response.", messages[1].Content)
+		assert.Equal(t, messages[0].Timestamp, messages[1].Timestamp)
+	}
+	check()
+}

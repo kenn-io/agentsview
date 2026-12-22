@@ -847,14 +847,14 @@ func pgImageTextBranches(f db.ContentSearchFilter, predicate, body, extra string
 
 // pgSubstringSnippet builds a substring-match snippet: it locates the
 // case-insensitive pattern (the ILIKE already matched, so it is present; fall
-// back to the start) and windows it. It uses db.CaseInsensitiveSpan so both
+// back to the start) and windows it. It uses stringutil.CaseInsensitiveSpan so both
 // offsets index body directly even when lowercasing would change byte length.
 func pgSubstringSnippet(f db.ContentSearchFilter, body string) string {
 	if f.Mode == "fts" {
 		start, end := db.FTSSnippetRange(f.Pattern, body)
 		return f.BuildSnippet(body, start, end)
 	}
-	start, end, _ := db.CaseInsensitiveSpan(body, f.Pattern)
+	start, end, _ := stringutil.CaseInsensitiveSpan(body, f.Pattern)
 	return f.BuildSnippet(body, start, end)
 }
 

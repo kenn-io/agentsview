@@ -434,6 +434,24 @@ Because the dashboard reads from the same `model_pricing` table that backs the
 CLI commands below, its numbers match exactly what
 `agentsview report usage daily` prints.
 
+### Hourly usage API
+
+API version 75 adds a usage-cache-backed hourly endpoint across SQLite,
+PostgreSQL, and ClickHouse:
+
+```http
+GET /api/v1/usage/hourly
+```
+
+Pass the shared usage filters (`from`, `to`, `timezone`, `agent`, `project`,
+`project_key`, `machine`, `git_branch`, `selected_git_branch`, `model`,
+`exclude_*`, `min_user_messages`, `active_since`, `termination`,
+`include_one_shot`, and `include_automated`). When `from` and `to` are omitted,
+both default to today in `timezone` (UTC if omitted); when only one is given,
+the other matches it. A single request spans at most 31 inclusive calendar days.
+The response returns `from`, `to`, `timezone`, `totals`, `hourly`, and
+`agentTotals` (plus `schema_version` and `pricing` when present).
+
 ### PostgreSQL-backed usage
 
 Since 0.23.0, the Usage page and usage API also work when the UI is served from
@@ -720,16 +738,17 @@ summary responses include the `model_aliases` map used to display these
 selections.
 
 Model filters expand group names on `/api/v1/usage/summary`,
-`/api/v1/usage/summary/stream`, `/api/v1/usage/comparison`,
-`/api/v1/usage/pairwise-comparison`, `/api/v1/usage/top-sessions`, and the
-`/api/v1/analytics/*` endpoints. A raw member name selects only that variant
-unless it is also a group name, in which case it selects the whole group. API
-callers can request grouped report rows with `group_models=true` on usage
-endpoints. On the analytics summary, that flag adds `model_aliases` for the
-picker while keeping the model list raw. When aliases are configured, grouped
-usage summaries omit `schema_version` and `pricing`. Without the flag,
-responses, `usage daily`, exports, and MCP keep raw model names and raw
-`pricing.models` entries.
+`/api/v1/usage/summary/stream`, `/api/v1/usage/hourly`,
+`/api/v1/usage/comparison`, `/api/v1/usage/pairwise-comparison`,
+`/api/v1/usage/top-sessions`, and the `/api/v1/analytics/*` endpoints. A raw
+member name selects only that variant unless it is also a group name, in which
+case it selects the whole group. API callers can request grouped report rows
+with `group_models=true` on `/api/v1/usage/summary`,
+`/api/v1/usage/summary/stream`, and `/api/v1/usage/pairwise-comparison`. On the
+analytics summary, that flag adds `model_aliases` for the picker while keeping
+the model list raw. When aliases are configured, grouped usage summaries omit
+`schema_version` and `pricing`. Without the flag, responses, `usage daily`,
+exports, and MCP keep raw model names and raw `pricing.models` entries.
 
 ### Posit Assistant billing
 

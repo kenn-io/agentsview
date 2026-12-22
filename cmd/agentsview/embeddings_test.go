@@ -270,6 +270,200 @@ func TestNewVectorEncoderWiresOllamaCPUFallback(t *testing.T) {
 	assert.Equal(t, int32(1), cpuCalls.Load())
 }
 
+type countingEmbeddingSource struct {
+	*db.DB
+	scans int
+}
+
+func (s *countingEmbeddingSource) ScanEmbeddableUnits(ctx context.Context, since string, automated bool, agents []string, maxRunes int, fn func(db.EmbeddableUnit) error) (string, error) {
+	s.scans++
+	return s.DB.ScanEmbeddableUnits(ctx, since, automated, agents, maxRunes, fn)
+}
+
+func TestVectorManagerRemoteOutageSkipsScan(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := config.VectorEmbeddingsConfig{Model: "test-model", Dimension: 3, DefaultServer: "local", Servers: map[string]config.VectorEmbeddingsServerConfig{
+		"local": {Endpoint: srv.URL + "/v1", Timeout: "1s", MaxRetries: 1},
+	}}
+	encoders, err := vectorDocumentEncoderSet(cfg)
+	require.NoError(t, err)
+	archive := dbtest.OpenTestDB(t)
+	dbtest.SeedSessionWithMessages(t, archive, "new", "project", []db.Message{dbtest.UserMsg("new", 0, "new text")})
+	src := &countingEmbeddingSource{DB: archive}
+	ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 1000)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, ix.Close()) })
+	m := vector.NewManager(ix, src, encoders, vectorGeneration(cfg))
+	_, err = m.TryBuild(t.Context(), vector.BuildRequest{})
+	require.Error(t, err)
+	before := src.scans
+	_, err = m.TryBuild(t.Context(), vector.BuildRequest{})
+	require.Error(t, err)
+	assert.Equal(t, before, src.scans)
+}
+
+func TestVectorEncoderPrepareFailsWhileServerDown(t *testing.T) {
+	var calls atomic.Int32
+	var mode atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch mode.Load() {
+		case 1:
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		case 2:
+			body, _ := io.ReadAll(r.Body)
+			if bytes.Contains(body, []byte(`"test"`)) {
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}]}`)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := config.VectorEmbeddingsConfig{
+		Model: "test-model", Dimension: 3, DefaultServer: "local",
+		Servers: map[string]config.VectorEmbeddingsServerConfig{
+			"local": {Endpoint: srv.URL + "/v1", Timeout: "1s", MaxRetries: 1},
+		},
+	}
+	enc, err := newVectorEncoder(cfg, "local", embedconfig.RoleDocument, false)
+	require.NoError(t, err)
+	require.NoError(t, enc.Prepare(t.Context()))
+	assert.Zero(t, calls.Load())
+
+	mode.Store(1)
+	_, err = enc.Encode(t.Context(), []string{"document"})
+	require.Error(t, err)
+	err = enc.Prepare(t.Context())
+	_, ok := errors.AsType[*embedclient.TransportError](err)
+	assert.True(t, ok)
+	mode.Store(0)
+	require.NoError(t, enc.Prepare(t.Context()))
+	before := calls.Load()
+	require.NoError(t, enc.Prepare(t.Context()))
+	assert.Equal(t, before, calls.Load())
+
+	mode.Store(1)
+	_, err = enc.Encode(t.Context(), []string{"document"})
+	require.Error(t, err)
+	mode.Store(2)
+	require.NoError(t, enc.Prepare(t.Context()))
+	_, err = enc.Encode(t.Context(), []string{"document"})
+	require.NoError(t, err)
+	mode.Store(0)
+	require.NoError(t, enc.Prepare(t.Context()))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = enc.Encode(ctx, []string{"document"})
+	_, ok = errors.AsType[*embedclient.TransportError](err)
+	require.True(t, ok, "cancelled request must exercise the transport error guard")
+	before = calls.Load()
+	require.NoError(t, enc.Prepare(t.Context()))
+	assert.Equal(t, before, calls.Load())
+}
+
+func TestVectorEncoderPrepareAfterOutageAndRateLimit(t *testing.T) {
+	var unavailable atomic.Bool
+	unavailable.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if unavailable.Load() {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := config.VectorEmbeddingsConfig{
+		Model: "test-model", Dimension: 3, DefaultServer: "local",
+		Servers: map[string]config.VectorEmbeddingsServerConfig{
+			"local": {Endpoint: srv.URL + "/v1", Timeout: "1s", MaxRetries: 1},
+		},
+	}
+	enc, err := newVectorEncoder(cfg, "local", embedconfig.RoleDocument, true)
+	require.NoError(t, err)
+	_, err = enc.Encode(t.Context(), []string{"document"})
+	require.Error(t, err)
+	unavailable.Store(false)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, enc.Prepare(ctx))
+}
+
+func TestVectorEncoderPrepareConcurrentFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		clearFirst bool
+	}{
+		{"second failure lands while probe runs", false},
+		{"second prepare clears while first probe runs", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			started := make(chan struct{})
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				if n == 2 {
+					close(started)
+					<-release
+				}
+				if n == 1 || n == 3 {
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err == nil {
+						_ = conn.Close()
+					}
+					return
+				}
+				_, _ = io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2,3]}]}`)
+			}))
+			t.Cleanup(srv.Close)
+			var releaseOnce sync.Once
+			t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+			cfg := config.VectorEmbeddingsConfig{Model: "test-model", Dimension: 3, Servers: map[string]config.VectorEmbeddingsServerConfig{
+				"local": {Endpoint: srv.URL + "/v1", Timeout: "1s", MaxRetries: 1},
+			}}
+			enc, err := newVectorEncoder(cfg, "local", embedconfig.RoleDocument, false)
+			require.NoError(t, err)
+			_, err = enc.Encode(t.Context(), []string{"first"})
+			require.Error(t, err)
+			done := make(chan error, 1)
+			go func() { done <- enc.Prepare(t.Context()) }()
+			<-started
+			_, err = enc.Encode(t.Context(), []string{"second"})
+			require.Error(t, err)
+			if tc.clearFirst {
+				require.NoError(t, enc.Prepare(t.Context()))
+			}
+			releaseOnce.Do(func() { close(release) })
+			require.NoError(t, <-done)
+			before := calls.Load()
+			require.NoError(t, enc.Prepare(t.Context()))
+			if tc.clearFirst {
+				assert.Equal(t, before, calls.Load())
+			} else {
+				assert.Greater(t, calls.Load(), before)
+			}
+		})
+	}
+}
+
 func TestVectorDocumentEncoderSetWiresBuildTokenBudget(t *testing.T) {
 	encoders, err := vectorDocumentEncoderSet(config.VectorEmbeddingsConfig{
 		Model:              "voyage-4-large",

@@ -2310,7 +2310,7 @@ func (s *Store) loadAnalyticsVelocity(
 				}
 			}
 		}
-		if firstUser != nil && firstAsst != nil {
+		if info.agent != "gemini-apps" && firstUser != nil && firstAsst != nil {
 			delta := firstAsst.ts.Sub(
 				firstUser.ts,
 			).Seconds()

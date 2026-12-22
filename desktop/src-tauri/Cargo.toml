@@ -28,6 +28,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
+toml = "1"
 tokio = { version = "1", features = ["time", "sync"] }
 
 [dev-dependencies]

@@ -1161,3 +1161,35 @@ func TestDeferredConversationUsageKeyRewrites(t *testing.T) {
 		}
 	})
 }
+
+func TestSourceFreshnessIndexDeferredOnUpgrade(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_source_freshness`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
+	var count int
+	indexCount := func() int {
+		require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness'`).Scan(&count))
+		return count
+	}
+	require.Zero(t, indexCount())
+	require.True(t, daemon.DeferredMaintenancePending())
+	rows, err := daemon.getReader().QueryContext(ctx, sourceFreshnessSessionsQuery+`(?) AND file_path IN (SELECT value FROM json_each(?))`, "claude", `["/example"]`)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	require.Equal(t, 1, indexCount())
+	require.False(t, daemon.DeferredMaintenancePending())
+}

@@ -136,7 +136,12 @@ export class SearchStore {
   range: RangeSelection = $state({ mode: "relative", days: 0 });
   results: PaletteSearchResult[] = $state([]);
   isSearching: boolean = $state(false);
+  next = $state(0);
+  isLoadingMore = $state(false);
+  moreFailed = $state(false);
   error: SearchFailure | null = $state(null);
+  // Keep relative date bounds and the selected archive fixed across pages.
+  private firstPage: { params: GetApiV1SearchParams; server: string } | null = null;
   // Telemetry counts per palette open: search_run once per mode, and search_empty
   // once when the open ends on an accepted empty result. endSession() closes it.
   private reportedModes = new Set<SearchMode>();
@@ -171,6 +176,7 @@ export class SearchStore {
     if (project !== undefined) this.project = project;
 
     this.cancelInFlight();
+    this.clearContinuation();
     if (!query.trim()) {
       this.cancelQueued();
       this.results = [];
@@ -182,6 +188,38 @@ export class SearchStore {
     this.queued = true;
     this.isSearching = true;
     this.debouncedSearch(query, this.project);
+  }
+
+  async loadMore() {
+    if (!this.firstPage || this.next <= 0 || this.isLoadingMore) return;
+    const { params, server } = this.firstPage;
+    if (getServerUrl() !== server) {
+      void this.executeSearch(this.query, this.project);
+      return;
+    }
+    const requestVersion = this.requestVersion;
+    this.abortController = new AbortController();
+    const { signal } = this.abortController;
+    this.isLoadingMore = true;
+    this.moreFailed = false;
+    try {
+      const response = await searchFullText({ ...params, cursor: this.next }, signal);
+      if (requestVersion !== this.requestVersion || signal.aborted) return;
+      if (getServerUrl() !== server) {
+        void this.executeSearch(this.query, this.project);
+        return;
+      }
+      this.results.push(...normalizeFullText(response.results ?? []));
+      this.next = response.next;
+    } catch (error: unknown) {
+      if (requestVersion !== this.requestVersion || signal.aborted || isAbortError(error)) return;
+      this.moreFailed = true;
+    } finally {
+      if (requestVersion === this.requestVersion && !signal.aborted) {
+        this.isLoadingMore = false;
+        this.abortController = null;
+      }
+    }
   }
 
   setMode(mode: SearchMode) {
@@ -234,6 +272,7 @@ export class SearchStore {
     this.retainedStale = false;
     this.cancelQueued();
     this.cancelInFlight();
+    this.clearContinuation();
   }
 
   /**
@@ -290,13 +329,21 @@ export class SearchStore {
 
   private cancelInFlight() {
     this.endedEmpty = false;
+    this.isLoadingMore = false;
     this.requestVersion += 1;
     this.abortController?.abort();
     this.abortController = null;
   }
 
+  private clearContinuation() {
+    this.next = 0;
+    this.firstPage = null;
+    this.moreFailed = false;
+  }
+
   private async executeSearch(query: string, project: string) {
     this.cancelInFlight();
+    this.clearContinuation();
     const requestVersion = this.requestVersion;
     const controller = new AbortController();
     const { signal } = controller;
@@ -329,8 +376,12 @@ export class SearchStore {
           sort: this.sort,
           ...dates,
         };
+        const server = getServerUrl();
         const response = await searchFullText(params, signal);
+        if (requestVersion !== this.requestVersion || signal.aborted) return;
         results = normalizeFullText(response.results ?? []);
+        this.firstPage = { params, server };
+        this.next = response.next;
       } else {
         const response = await SearchService.getApiV1SearchContent(
           {
@@ -347,10 +398,10 @@ export class SearchStore {
             headers: { "X-AgentsView-Search-Intent": "semantic" },
           },
         );
+        if (requestVersion !== this.requestVersion || signal.aborted) return;
         results = normalizeContent(response.matches ?? []);
       }
 
-      if (requestVersion !== this.requestVersion || signal.aborted) return;
       this.results = results;
       this.endedEmpty = results.length === 0;
       this.error = null;

@@ -849,6 +849,9 @@ func TestCodexServiceTierUpgradeReparsesCodexInPlace(t *testing.T) {
 }
 
 func TestCodexCodeModeWaitOutputUpgradeReparsesInPlace(t *testing.T) {
+	assert.ElementsMatch(t,
+		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+		db.ScopedDataVersionProviders(239, 240))
 	scope := db.ScopedDataVersionProviders(163, 164)
 	assert.ElementsMatch(t,
 		[]parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode},
@@ -1345,7 +1348,7 @@ func TestPiSkillExpansionUpgradeReparsesInPlace(t *testing.T) {
 		parser.AgentDirectAPI, parser.AgentPrimeAgent,
 	}, scope)
 	version := db.CurrentDataVersion()
-	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(188))
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
@@ -1377,6 +1380,7 @@ review the auth module`
 	oldUser.SourceParentUUID = ""
 	oldAssistant := msgs[2]
 	oldAssistant.Ordinal = 1
+	oldAssistant.SourceParentUUID = oldUser.SourceUUID
 	require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{oldUser, oldAssistant}))
 
 	// Pin the archived user prompt so the upgrade has a pin to carry over.
@@ -1390,7 +1394,7 @@ review the auth module`
 	require.NotZero(t, pinID)
 
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=187; PRAGMA user_version=187")
 		return err
 	}))
 	path := database.Path()
@@ -1425,14 +1429,14 @@ review the auth module`
 	assert.Equal(t, "system", skillRow.SourceType)
 	assert.Equal(t, "skill_invocation", skillRow.SourceSubtype)
 	assert.Equal(t, "[Skill: review]\nCheck the diff.\n[/Skill]", skillRow.Content)
-	assert.Equal(t, "entry-1:skill", skillRow.SourceUUID)
+	assert.Equal(t, "entry-1:skill@2026-11-01T10:00:01Z", skillRow.SourceUUID)
 	assert.Empty(t, skillRow.SourceParentUUID)
 	userRow := msgs[1]
 	assert.Equal(t, "user", userRow.Role)
 	assert.False(t, userRow.IsSystem)
 	assert.Equal(t, "review the auth module", userRow.Content)
-	assert.Equal(t, "entry-1", userRow.SourceUUID)
-	assert.Equal(t, "entry-1:skill", userRow.SourceParentUUID)
+	assert.Equal(t, "entry-1@2026-11-01T10:00:01Z", userRow.SourceUUID)
+	assert.Equal(t, skillRow.SourceUUID, userRow.SourceParentUUID)
 	skills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-11-01", To: "2026-11-01"}, "day")
 	require.NoError(t, err)
 	require.Len(t, skills.BySkill, 1)
@@ -3850,7 +3854,7 @@ func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 	// Put the archive back in the state the version 229 parser left: no row
 	// for the usage entry.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid = 'cw-4'`, warmID)
+		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid LIKE 'cw-4@%'`, warmID)
 		if err != nil {
 			return err
 		}

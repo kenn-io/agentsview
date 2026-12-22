@@ -31,6 +31,8 @@ func TestSourceMissingSchemaStartsAndMigratesWithoutDataLoss(t *testing.T) {
 		require.NoError(t, err)
 		_, err = conn.ExecContext(t.Context(), "DROP TABLE IF EXISTS local_session_source_baselines")
 		require.NoError(t, err)
+		_, err = conn.ExecContext(t.Context(), "DROP INDEX IF EXISTS idx_sessions_source_freshness")
+		require.NoError(t, err)
 		_, err = conn.ExecContext(t.Context(), "ALTER TABLE sessions DROP COLUMN source_missing_at")
 		require.NoError(t, err)
 		_, err = conn.ExecContext(t.Context(), `
@@ -69,6 +71,10 @@ func TestSourceMissingSchemaStartsAndMigratesWithoutDataLoss(t *testing.T) {
 
 func assertSourceTombstoneSchema(t *testing.T, d *DB) {
 	t.Helper()
+
+	var freshnessIndex int
+	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness'").Scan(&freshnessIndex))
+	assert.Equal(t, 1, freshnessIndex)
 
 	var causeColumns int
 	require.NoError(t, d.getReader().QueryRow(t.Context(), `

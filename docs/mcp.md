@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-22
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -108,10 +108,13 @@ client sees these tools:
 | `get_tool_calls`              | List tool calls, inputs, result sizes, and optional result text                                           |
 | `get_recent_edits`            | Find which sessions edited a file, newest edit first                                                      |
 | `get_recent_reads`            | Find which sessions read a path, newest read first                                                        |
+| `get_session_commits`         | List Git commits linked to one session                                                                    |
+| `get_commit_sessions`         | Find sessions linked to each Git commit SHA or prefix                                                     |
 | `get_child_sessions`          | List the sub-agent and fork sessions started from one session                                             |
 | `compare_usage`               | Compare token usage and cost between two models or two projects                                           |
 | `get_activity_report`         | Report agent time, sessions, and cost for a day, week, month, or range                                    |
 | `get_tool_usage`              | Count tool calls by category, agent, and tool name                                                        |
+| `get_skill_usage`             | Count skill calls and sessions by skill and track usage over time                                         |
 | `get_quality_signals`         | Show health grades, outcomes, failures, and example sessions                                              |
 | `get_term_trends`             | Legacy term-frequency counts over time, kept for agent harnesses                                          |
 | `agentsview_skills`           | List and read the bundled conversation-history guide                                                      |
@@ -186,8 +189,8 @@ non-loopback address or `require_auth` is set, does not offer the tool, since
 its callers may be on another machine. The tool is not part of the `memory`
 profile.
 
-With Docbank and all optional tools, the full tool list is about 106 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 106 KB.
+With Docbank and all optional tools, the full tool list is about 111.3 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 111.5 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -230,7 +233,10 @@ every project instead of scoping to the current one.
 
 `AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
 `AGENTSVIEW_MEMORY_PG` select the archive for either profile when you pass no
-`--server`, `--server-token-file`, `--pg`, or `--local` flag. The profile only
+`--server`, `--server-token-file`, `--pg`, or `--local` flag. Explicit command
+flags always take precedence. Setting `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`
+without a server returns an error instead of falling back to the local archive,
+and PostgreSQL reads use your configured `default_pg` target. The profile only
 chooses which tools the client sees.
 
 The memory profile's tool list is about 25.9 KB, and the same test holds it
@@ -263,32 +269,6 @@ You can also use `--force` to replace a different MCP entry. Other MCP entries
 stay unchanged. To install or check skills without touching your MCP
 configuration, run `agent setup` with `--mcp=false`. `--print` requires MCP
 setup.
-
-### Memory everywhere, full tools in some projects
-
-Install the plugin at user scope first. Then, in each project where you want the
-full tool list, run:
-
-```bash
-claude mcp add --scope project agentsview -- agentsview mcp
-```
-
-Approve the project's `.mcp.json` (or use `--scope local` instead of
-`--scope project` to keep the entry out of the repository). Next, open `/mcp` in
-that project and turn off `plugin:agentsview-memory:agentsview`. Because Claude
-Code stores this project setting in `~/.claude.json`, repeat that toggle on each
-machine you use. The plugin's skill, agent, and hook continue working while the
-agent talks to your project server, and all other projects keep using the
-plugin's memory server. If you read from a remote archive, add `--server <url>`
-and, when needed, `--server-token-file <path>` to the full server command, or
-pass `--pg` for PostgreSQL. The `AGENTSVIEW_MEMORY_*` environment variables only
-apply to the memory profile and do not affect the full server.
-
-For a remote archive with the focused profile, set `AGENTSVIEW_MEMORY_SERVER`,
-`AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, or `AGENTSVIEW_MEMORY_PG`. Explicit
-command flags always take precedence. Setting a token file without a server
-returns an error instead of falling back to the local archive, and PostgreSQL
-reads use your configured `default_pg` target.
 
 To check both this server's status and your installed client integrations, run
 `agentsview doctor memory`. Pass `--plugin-root` with the native package root to
@@ -504,12 +484,14 @@ calling `get_messages` with that cursor until the message finishes before
 following `next_from`. The cursor retains the original text mode, so you can
 omit `text_mode` during body continuations. Use the same mode again when
 following `next_from`. The opaque body cursor binds the archive instance,
-session, revision, message ordinal, and next content offset. It stops working if
-the transcript is replaced or the archive server restarts. A change to the
-visible message body also returns `source_changed` on continuation. If a
-continuation fails with `source_changed` or `invalid body_cursor`, start a fresh
-`get_messages` call. Filtering can leave a page empty or short even when it
-includes a `next_from` cursor that you should follow.
+session, message ordinal, the message's text, and next content offset. It stops
+working if that message's text changes or the archive server restarts; messages
+added to the session after it, as in a running session, leave it valid. Pass
+`expected_revision` with the cursor to fail with `source_changed` if the session
+has changed at all. If a continuation fails with `source_changed` or
+`invalid body_cursor`, start a fresh `get_messages` call. Filtering can leave a
+page empty or short even when it includes a `next_from` cursor that you should
+follow.
 
 ### Session details, reports, and guides
 
@@ -538,9 +520,10 @@ follow `next_cursor` for the next call, or raise `limit` (maximum 200).
 `content` separately. If a summary or event is truncated, it includes its own
 `result_cursor`. To read the next chunk of that one summary or event, pass the
 cursor back to `get_tool_calls` with the same session ID. New messages in the
-session do not invalidate a cursor, but if a result changes, the cursor becomes
-invalid and the call fails with `source_changed`. When that happens, restart
-from `get_tool_calls` with `include_results`.
+session do not invalidate a cursor, but if a result, its agent, or its child
+session changes, the cursor becomes invalid and the call fails with
+`source_changed`. When that happens, restart from `get_tool_calls` with
+`include_results`.
 
 `get_recent_edits` matches `path` as a case-insensitive substring of edited file
 paths, or lists every recently edited file if you omit `path`. Files come back
@@ -557,6 +540,15 @@ each project and path, `call_count` counts all matching calls and
 gives the latest call time when available. The `calls` list contains up to 20
 calls, newest first. If `calls_truncated` is true, the counts still include the
 older calls.
+
+`get_session_commits` lists the Git commits linked to `session_id`. A session
+with no links returns `{"commits": []}`. To look up sessions from commits, pass
+`get_commit_sessions` a `shas` array of 1 to 200 SHAs or prefixes (7 to 64 hex
+characters each). The `commits` array lists each `sha` and its `links` in
+request order. An unknown SHA has an empty `links` array. Set `origin` to a Git
+remote URL or `host/owner/repo` to narrow matches to one repository (server API
+version 35 or later). Both tools report an error when the backend lacks
+[commit links](/docs/session-api/#commit-lookups).
 
 `get_child_sessions` returns the sub-agent and fork sessions started from
 `session_id`, along with each child's `relationship`.
@@ -610,14 +602,22 @@ and `to`. `date` picks the day, week, or month and defaults to today in
 `sessions_sort: "cost"`; pass `sessions_next_cursor` back as `sessions_cursor`
 for the next page.
 
-`get_tool_usage` and `get_quality_signals` share the analytics filters: `from`
-and `to` default to the 30 days ending today in UTC, and one-shot and automated
-sessions are excluded unless you set `include_one_shot` or `include_automated`.
+`get_tool_usage`, `get_skill_usage`, and `get_quality_signals` share the same
+filters. Narrow results by `project`, `agent`, or `machine`. `to` defaults to
+today in UTC and `from` to 30 days before `to`. One-shot and automated sessions
+are excluded unless you set `include_one_shot` or `include_automated`.
+
 `get_tool_usage` counts tool calls by category, agent, and tool name with a
-weekly trend. `get_quality_signals` reports health grades, outcomes, tool
-failures and retries, edit churn, context pressure, and prompt quality by agent
-and project. Pass a `signal` such as `tool_failure_signals` or `edit_churn` to
-also include up to `examples` sessions (default 5, maximum 20) that show it.
+weekly trend.
+
+`get_skill_usage` reports total calls, distinct skills, and each skill's call
+and session counts, last use, and breakdowns by agent and project. Set
+`granularity` to `day`, `week` (default), or `month` to group the usage trend.
+
+`get_quality_signals` reports health grades, outcomes, tool failures and
+retries, edit churn, context pressure, and prompt quality by agent and project.
+Pass a `signal` such as `tool_failure_signals` or `edit_churn` to also include
+up to `examples` sessions (default 5, maximum 20) that show it.
 
 `get_term_trends` exposes the data behind the Trends page, which shipped in
 0.26.0 (April 2026) and is no longer in the web UI. It remains available for

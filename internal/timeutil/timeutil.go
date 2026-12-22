@@ -3,6 +3,7 @@ package timeutil
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -34,14 +35,13 @@ func IsValidDate(s string) bool {
 	return err == nil
 }
 
+var timestampPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
+
 // IsValidTimestamp reports whether s is a well-formed RFC3339 or
 // RFC3339Nano timestamp.
 func IsValidTimestamp(s string) bool {
-	if _, err := time.Parse(time.RFC3339, s); err == nil {
-		return true
-	}
 	_, err := time.Parse(time.RFC3339Nano, s)
-	return err == nil
+	return err == nil && timestampPattern.MatchString(s)
 }
 
 // ParseSince resolves a --since value against now: relative forms

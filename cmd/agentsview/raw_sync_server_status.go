@@ -76,11 +76,19 @@ func runRawSyncServerStatus(
 	if err != nil {
 		var apiErr rawclient.APIError
 		if rawclient.AsAPIError(err, &apiErr) {
+			unauthorized := apiErr.Code == rawclient.CodeUnauthorized
 			// Keep server diagnostics without echoing the device credential.
 			apiErr.Code = strings.ReplaceAll(apiErr.Code, credential, "[redacted]")
 			apiErr.Message = strings.ReplaceAll(apiErr.Message, credential, "[redacted]")
 			if apiErr.Status == http.StatusNotFound {
 				return fmt.Errorf("server does not provide raw-sync status (HTTP 404); use 'source raw status' for local state: %w", &apiErr)
+			}
+			if apiErr.Status == http.StatusUnauthorized {
+				if unauthorized {
+					// The server message repeats this advice, so report it once here.
+					return errors.New("server returned a raw-sync unauthorized error (HTTP 401), possibly copied by a proxy; check --device-id or AGENTSVIEW_RAW_SYNC_DEVICE_ID, AGENTSVIEW_RAW_SYNC_CREDENTIAL, and that the server receives raw sync")
+				}
+				return fmt.Errorf("the server was reached but returned HTTP 401 without a raw-sync error, so readiness is unverified; an older AgentsView server may have sent it, or check whether a reverse proxy returned the 401 before forwarding: %w", &apiErr)
 			}
 			return fmt.Errorf("server status request failed (HTTP %d): %w", apiErr.Status, &apiErr)
 		}

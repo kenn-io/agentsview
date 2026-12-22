@@ -758,12 +758,6 @@ export AGENTSVIEW_RAW_SYNC_CREDENTIAL=device-credential
 agentsview source raw watch
 ```
 
-To read hosted status without starting the watcher, run:
-
-```bash
-agentsview source raw server-status
-```
-
 Both the daemon and `agentsview source raw watch` perform an initial bounded
 audit, watch for changes, repeat the audit every 15 minutes by default, and
 retry uploads every minute. Captures and upload state live under `raw-sync/` in
@@ -797,6 +791,35 @@ When local archive ingestion is also enabled (`hosted = false, upload = true`),
 the daemon runs the raw-capture watcher alongside the local archive watcher
 inside the same process. Use `hosted = true` once hosted reads are verified to
 keep only the raw-capture watcher running.
+
+### Preflight without uploading
+
+To read hosted status without starting the watcher, run:
+
+```bash
+agentsview source raw server-status
+```
+
+`server-status` uploads nothing and changes no custody or parse state. When a run
+gets a short-lived `status` token, the server updates the device's `last_seen_at`, so
+that field can't tell a preflight from a sync. A clean preflight doesn't mean a
+particular file uploaded or parsed.
+
+Check custody and parsing separately in the output. Custody is in `devices`, `source_heads`, and `uploads`. Parsing is in `parse_jobs` and each head's `last_parse_completed_at`.
+
+`server-status` doesn't check parse health or show its token. To check health, request your own token with the `status` scope and call the health route, as [HTTP control plane](#http-control-plane) describes. These commands need `jq`:
+
+```bash
+TOKEN=$(curl -fsS -X POST "$AGENTSVIEW_RAW_SYNC_URL/api/v1/raw-sync/tokens" \
+  -H "Authorization: Bearer $AGENTSVIEW_RAW_SYNC_CREDENTIAL" \
+  -H "X-AgentsView-Device-ID: $AGENTSVIEW_RAW_SYNC_DEVICE_ID" \
+  -H "Content-Type: application/json" \
+  -d '{"scopes":["status"]}' | jq -r .token)
+curl -fsS "$AGENTSVIEW_RAW_SYNC_URL/api/v1/raw-sync/health?max_attempts=3&stale_after_seconds=3600" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Both query values must be positive.
 
 ## Upload maintenance
 
@@ -978,7 +1001,11 @@ stays the numeric sum.
 `agentsview source raw status` reads the laptop checkpoint. `server-status`
 reports HTTP 404 as an error and points you to that local command. Request
 failures include their underlying cause, and HTTP errors also include the
-server's error code and message when available.
+server's error code and message when available. On an HTTP 401 with code
+`unauthorized`, it tells you to check the device ID, credential, and that the
+server receives raw sync. A proxy can copy that format, so it doesn't prove
+AgentsView answered. A 401 without that code leaves readiness unverified; a
+reverse proxy or an older AgentsView server may have sent it.
 
 With a status-scoped token, you can call the health route with positive
 `max_attempts` and `stale_after_seconds` query values. The report covers current

@@ -107,6 +107,7 @@ type SessionService interface {
 	// session row in BySession.
 	ActivityReport(ctx context.Context, req ActivityReportRequest) (*activity.Report, error)
 	ToolAnalytics(ctx context.Context, req AnalyticsRequest) (*db.ToolsAnalyticsResponse, error)
+	SkillAnalytics(ctx context.Context, req SkillAnalyticsRequest) (*db.SkillsAnalyticsResponse, error)
 	SignalAnalytics(ctx context.Context, req AnalyticsRequest) (*db.SignalsAnalyticsResponse, error)
 	SignalSessions(ctx context.Context, req SignalSessionsRequest) (*db.SignalSessionsResponse, error)
 	// TermTrends returns legacy term-frequency counts over time.
@@ -485,7 +486,7 @@ const RawSessionLookupAPIVersion = 29
 const ToolSearchFilterAPIVersion = 55
 
 // OperationSearchFilterAPIVersion adds file operation search.
-const OperationSearchFilterAPIVersion = 81
+const OperationSearchFilterAPIVersion = 83
 
 // CommitOriginAPIVersion is the first daemon API that filters commit lookups by
 // repository origin; older daemons ignore the origin field.

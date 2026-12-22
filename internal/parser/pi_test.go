@@ -1035,6 +1035,29 @@ func TestPiProviderOMPPathParentDoesNotLinkToChild(t *testing.T) {
 	}
 }
 
+func TestParsePiSession_UsageIdentity(t *testing.T) {
+	const session = `{"type":"session","version":3,"id":"%s","timestamp":"2026-12-10T%[2]s:00:00Z","cwd":"/project"}
+{"type":"message","id":"12345678","parentId":null,"timestamp":"2026-12-10T%[2]s:00:00Z","message":{"role":"user","content":"prompt %[2]s"}}
+{"type":"message","id":"deadbeef","parentId":"12345678","timestamp":"2026-12-10T%[2]s:00:00.000Z","message":{"role":"assistant","content":"reply %[2]s","model":"claude-sonnet-4-20250514","usage":{"input":100,"output":%[3]d}}}
+`
+	parse := func(id, hour string, output int) []ParsedMessage {
+		_, msgs := runPiParserTest(t, fmt.Sprintf(session, id, hour, output))
+		require.Len(t, msgs, 2)
+		return msgs
+	}
+	first := parse("first", "10", 23)
+	second := parse("second", "11", 7)
+	fork := parse("fork", "10", 23)
+	assert.NotEqual(t, first[1].SourceUUID, second[1].SourceUUID)
+	assert.Equal(t, first[1].SourceUUID, fork[1].SourceUUID)
+	assert.Equal(t, first[1].SourceParentUUID, fork[1].SourceParentUUID)
+
+	_, omp := parsePiLikeTestSession(t, AgentOMP, fmt.Sprintf(session, "other", "10", 23))
+	require.Len(t, omp, 2)
+	assert.Equal(t, "deadbeef", omp[1].SourceUUID)
+	assert.Equal(t, "12345678", omp[1].SourceParentUUID)
+}
+
 func TestParsePiSession_MessageLineageContinuity(t *testing.T) {
 	content := strings.Join([]string{
 		`{"type":"session","version":3,"id":"tree-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/my-project"}`,
@@ -1054,34 +1077,34 @@ func TestParsePiSession_MessageLineageContinuity(t *testing.T) {
 	assert.Equal(t, "Checkpoint", sess.SessionName)
 	require.Len(t, msgs, 6)
 
-	assert.Equal(t, "u1", msgs[0].SourceUUID)
+	assert.Equal(t, "u1@2025-01-01T10:00:01Z", msgs[0].SourceUUID)
 	assert.Empty(t, msgs[0].SourceParentUUID)
 	assert.Equal(t, "user", msgs[0].SourceType)
 
-	assert.Equal(t, "cmp-1", msgs[1].SourceUUID)
-	assert.Equal(t, "u1", msgs[1].SourceParentUUID)
+	assert.Equal(t, "cmp-1@2025-01-01T10:00:04Z", msgs[1].SourceUUID)
+	assert.Equal(t, msgs[0].SourceUUID, msgs[1].SourceParentUUID)
 	assert.Equal(t, "system", msgs[1].SourceType)
 	assert.Equal(t, "compact_boundary", msgs[1].SourceSubtype)
 	assert.True(t, msgs[1].IsSystem)
 	assert.True(t, msgs[1].IsCompactBoundary)
 	assert.Equal(t, "# compacted", msgs[1].Content)
 
-	assert.Equal(t, "u2", msgs[2].SourceUUID)
-	assert.Equal(t, "cmp-1", msgs[2].SourceParentUUID)
+	assert.Equal(t, "u2@2025-01-01T10:00:05Z", msgs[2].SourceUUID)
+	assert.Equal(t, msgs[1].SourceUUID, msgs[2].SourceParentUUID)
 	assert.Equal(t, "user", msgs[2].SourceType)
 
-	assert.Equal(t, "a2", msgs[3].SourceUUID)
-	assert.Equal(t, "u2", msgs[3].SourceParentUUID)
+	assert.Equal(t, "a2@2025-01-01T10:00:06Z", msgs[3].SourceUUID)
+	assert.Equal(t, msgs[2].SourceUUID, msgs[3].SourceParentUUID)
 	assert.Equal(t, "assistant", msgs[3].SourceType)
 
-	assert.Equal(t, "t1", msgs[4].SourceUUID)
-	assert.Equal(t, "a2", msgs[4].SourceParentUUID)
+	assert.Equal(t, "t1@2025-01-01T10:00:07Z", msgs[4].SourceUUID)
+	assert.Equal(t, msgs[3].SourceUUID, msgs[4].SourceParentUUID)
 	assert.Equal(t, "toolResult", msgs[4].SourceType)
 	require.Len(t, msgs[4].ToolResults, 1)
 	assert.Equal(t, "toolu_42", msgs[4].ToolResults[0].ToolUseID)
 
-	assert.Equal(t, "a3", msgs[5].SourceUUID)
-	assert.Equal(t, "a2", msgs[5].SourceParentUUID)
+	assert.Equal(t, "a3@2025-01-01T10:00:08Z", msgs[5].SourceUUID)
+	assert.Equal(t, msgs[3].SourceUUID, msgs[5].SourceParentUUID)
 	assert.Equal(t, "assistant", msgs[5].SourceType)
 }
 
@@ -1105,8 +1128,8 @@ func TestParsePiSession_UsageEntries(t *testing.T) {
 	assert.Equal(t, 22, sess.TotalOutputTokens)
 
 	warm := msgs[2]
-	assert.Equal(t, "w1", warm.SourceUUID)
-	assert.Equal(t, "a1", warm.SourceParentUUID)
+	assert.Equal(t, "w1@2026-12-14T10:05:00Z", warm.SourceUUID)
+	assert.Equal(t, "a1@2026-12-14T10:00:02Z", warm.SourceParentUUID)
 	assert.Equal(t, RoleAssistant, warm.Role)
 	assert.True(t, warm.IsSystem)
 	assert.Empty(t, warm.Content)
@@ -1127,13 +1150,13 @@ func TestParsePiSession_UsageEntries(t *testing.T) {
 	assert.Equal(t, int64(250_000), cost.Microdollars)
 
 	unknownKind := msgs[3]
-	assert.Equal(t, "w2", unknownKind.SourceUUID)
-	assert.Equal(t, "a1", unknownKind.SourceParentUUID)
+	assert.Equal(t, "w2@2026-12-14T10:09:30Z", unknownKind.SourceUUID)
+	assert.Equal(t, "a1@2026-12-14T10:00:02Z", unknownKind.SourceParentUUID)
 	assert.True(t, unknownKind.IsSystem)
 	assert.Equal(t, 7000, unknownKind.ContextTokens)
 
-	assert.Equal(t, "u2", msgs[4].SourceUUID)
-	assert.Equal(t, "a1", msgs[4].SourceParentUUID,
+	assert.Equal(t, "u2@2026-12-14T10:10:00Z", msgs[4].SourceUUID)
+	assert.Equal(t, "a1@2026-12-14T10:00:02Z", msgs[4].SourceParentUUID,
 		"hidden usage rows bridge to the nearest visible ancestor")
 	assert.Equal(t, 4, msgs[4].Ordinal)
 }
@@ -1634,6 +1657,13 @@ type piWantMessage struct {
 }
 
 func TestParsePiSession_SkillExpansion(t *testing.T) {
+	scoped := map[string]string{
+		"u0":       "u0@2025-01-01T10:00:00Z",
+		"u1":       "u1@2025-01-01T10:00:01Z",
+		"u1:skill": "u1:skill@2025-01-01T10:00:01Z",
+		"a1":       "a1@2025-01-01T10:00:02Z",
+		"u2":       "u2@2025-01-01T10:00:03Z",
+	}
 	skillRow := func(uuid, parent, name, content string) piWantMessage {
 		return piWantMessage{
 			Role: RoleUser, Content: "[Skill: " + name + "]\n" + content + "\n[/Skill]",
@@ -1873,8 +1903,8 @@ func TestParsePiSession_SkillExpansion(t *testing.T) {
 				assert.Equal(t, want.IsSystem, got.IsSystem, "is_system %d", i)
 				assert.Equal(t, want.SourceType, got.SourceType, "source_type %d", i)
 				assert.Equal(t, want.SourceSubtype, got.SourceSubtype, "source_subtype %d", i)
-				assert.Equal(t, want.SourceUUID, got.SourceUUID, "source_uuid %d", i)
-				assert.Equal(t, want.SourceParentUUID, got.SourceParentUUID, "source_parent_uuid %d", i)
+				assert.Equal(t, scoped[want.SourceUUID], got.SourceUUID, "source_uuid %d", i)
+				assert.Equal(t, scoped[want.SourceParentUUID], got.SourceParentUUID, "source_parent_uuid %d", i)
 			}
 			assert.Equal(t, tt.wantFirst, sess.FirstMessage)
 			assert.Equal(t, tt.wantUserCount, sess.UserMessageCount)

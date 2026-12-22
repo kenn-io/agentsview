@@ -141,7 +141,7 @@ func (s *Store) Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	}
 	return s.searchReads.DoChecked(ctx, f.Slot(), version, func(ctx context.Context) (db.SearchPage, bool, error) {
 		ctx = context.WithValue(ctx, partsSnapshotKey{}, snapshot)
-		return kept.LoadJSON(&s.usageDisk, "search|"+f.Slot(), version, func() bool {
+		return kept.LoadJSON(&s.usageDisk, "search-v2|"+f.Slot(), version, func() bool {
 			return s.usageCaptureStable(ctx, "sessions", "messages", "image_text")
 		}, func() (db.SearchPage, error) {
 			if s.beforeSearch != nil {
@@ -167,7 +167,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	namePattern := "%" + db.EscapeLikePattern(plainTerm) + "%"
 	project := ""
 	nameProject := ""
-	args := []any{firstTerm, firstTerm}
+	args := []any{firstTerm, plainTerm, firstTerm, plainTerm, firstTerm, plainTerm}
 
 	termClauses := make([]string, len(terms))
 	imageClauses := make([]string, len(terms))
@@ -211,7 +211,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	}
 	args = append(args, dateBuilder.Args()...)
 	args = append(args, namePattern, namePattern)
-	orderBy := "match_priority ASC, match_pos ASC, session_ended_at DESC, session_id ASC"
+	orderBy := "match_priority ASC, (match_pos < 0) ASC, abs(match_pos) ASC, session_ended_at DESC, session_id ASC"
 	if f.Sort == "recency" {
 		orderBy = "session_ended_at DESC, session_id ASC"
 	}
@@ -224,10 +224,10 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		WITH msg_grouped AS (
 			SELECT m.session_id AS session_id,
 				argMin(
-					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 200), positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?),
+					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 200), (toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1)),
 						s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name, s.first_message, ''),
 						COALESCE(s.ended_at, s.started_at, s.created_at)),
-					tuple(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?), m.ordinal, m.id)
+					tuple((toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1)) < 0, abs((toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1))), m.ordinal, m.id)
 				) AS winner
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE `+msgTermPredicate+`
@@ -668,7 +668,7 @@ func (s *Store) collectContentSubstringPass(
 			start, end := db.FTSSnippetRange(f.Pattern, body)
 			return f.BuildSnippet(body, start, end)
 		}
-		start, end, _ := db.CaseInsensitiveSpan(body, f.Pattern)
+		start, end, _ := stringutil.CaseInsensitiveSpan(body, f.Pattern)
 		return f.BuildSnippet(body, start, end)
 	})
 }

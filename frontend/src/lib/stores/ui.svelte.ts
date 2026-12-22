@@ -3,11 +3,13 @@ import {
   Setting,
   getHighContrast,
   getThemeMode,
+  getThemeName,
   initTheme,
   isDark,
   MEDIA,
   setHighContrast,
   setThemeMode,
+  setThemeName,
   type ThemeMode,
 } from "@kenn-io/kit-ui";
 import {
@@ -19,6 +21,11 @@ import {
   clampStoredVitalsWidth,
 } from "../components/layout/sidebar-width.js";
 import { flagCodec, oneOf } from "../utils/settings.js";
+import {
+  desktopPreference,
+  desktopSetting,
+  rememberPreference,
+} from "../api/desktopPreferences.js";
 import { isRecord } from "../utils/is-record.js";
 
 type Theme = "light" | "dark";
@@ -213,8 +220,16 @@ function migrateHighContrastKey(): void {
 
 migrateHighContrastKey();
 initTheme({ storageKey: "theme" });
+const desktopMode = desktopPreference("theme");
+if (desktopMode === "dark" || desktopMode === "light" || desktopMode === "system") {
+  setThemeMode(desktopMode);
+}
+const desktopTheme = desktopPreference("themeName");
+if (desktopTheme !== undefined) setThemeName(desktopTheme || null);
+const contrast = flagCodec.parse(desktopPreference("highContrast") ?? "");
+if (contrast !== undefined) setHighContrast(contrast);
 
-function persist<T>(setting: Setting<T>, value: () => T): void {
+function persist<T>(setting: Pick<Setting<T>, "set">, value: () => T): void {
   $effect(() => {
     setting.set(value());
   });
@@ -251,13 +266,15 @@ class UIStore {
   }
 
   sortNewestFirst: boolean = $state(false);
-  private messageLayoutSetting = new Setting<MessageLayout>(
+  private messageLayoutSetting = desktopSetting<MessageLayout>(
+    "messageLayout",
     LAYOUT_KEY,
     "default",
     oneOf(VALID_LAYOUTS),
   );
   messageLayout: MessageLayout = $state(this.messageLayoutSetting.value);
-  private readingWidthSetting = new Setting<ReadingWidth>(
+  private readingWidthSetting = desktopSetting<ReadingWidth>(
+    "readingWidth",
     READING_WIDTH_KEY,
     "default",
     oneOf(READING_WIDTHS),
@@ -269,9 +286,12 @@ class UIStore {
     oneOf(VALID_TRANSCRIPT_MODES),
   );
   transcriptMode: TranscriptMode = $state(this.transcriptModeSetting.value);
-  private sidebarWidthSetting = new Setting<number>(SIDEBAR_WIDTH_KEY, SIDEBAR_WIDTH_DEFAULT, {
-    parse: clampStoredSidebarWidth,
-  });
+  private sidebarWidthSetting = desktopSetting(
+    "sidebarWidth",
+    SIDEBAR_WIDTH_KEY,
+    SIDEBAR_WIDTH_DEFAULT,
+    { parse: clampStoredSidebarWidth },
+  );
   sidebarWidth: number = $state(this.sidebarWidthSetting.value);
   private vitalsWidthSetting = new Setting<number>(VITALS_WIDTH_KEY, VITALS_WIDTH_DEFAULT, {
     parse: clampStoredVitalsWidth,
@@ -369,8 +389,11 @@ class UIStore {
       persist(this.followLatestSetting, () => this.followLatest);
       persist(this.visibleBlocksSetting, () => this.visibleBlocks);
 
-      // Theme and high-contrast classes/persistence are owned by kit-ui's
-      // theme store (initTheme above); no effects needed here.
+      $effect(() => {
+        rememberPreference("theme", getThemeMode());
+        rememberPreference("themeName", getThemeName() ?? "");
+        rememberPreference("highContrast", String(getHighContrast()));
+      });
 
       // The root attribute selects the --reading-column width in app.css, so
       // the transcript, session header, find bar, and panels follow it.

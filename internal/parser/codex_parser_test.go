@@ -786,6 +786,18 @@ func TestParseCodexSession_FunctionCalls(t *testing.T) {
 			}},
 		},
 		{
+			name:       "refused agent launch",
+			toolName:   "spawn_agent",
+			output:     "agent type is currently not available",
+			wantOutput: "agent type is currently not available",
+		},
+		{
+			name:       "aborted agent wait",
+			toolName:   "wait_agent",
+			output:     "aborted before dispatch",
+			wantOutput: "aborted before dispatch",
+		},
+		{
 			name:     "subagent wait completion adds no result",
 			toolName: "wait_agent",
 			args:     map[string]any{"timeout_ms": 300000},

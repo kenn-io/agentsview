@@ -244,7 +244,9 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 8 skips token-drop compaction heuristics on stateless direct-api
 // sessions and adds 2026 model context windows.
 // Version 9 excludes Codex patch presentation rows from compaction windows.
-const CurrentQualitySignalVersion = 9
+// Version 10 stops session commands and ticket lookups from counting as short
+// task starts.
+const CurrentQualitySignalVersion = 10
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -6994,16 +6996,17 @@ func scanSessionRowsWithSource(rows *sql.Rows, includeSource bool) ([]Session, e
 // PruneFilter defines criteria for finding sessions to prune.
 // Filters combine with AND. At least one must be set.
 type PruneFilter struct {
-	Agent        string // exact match
-	Project      string // substring match (LIKE '%x%')
-	MaxMessages  *int   // user messages <= N (nil = no filter)
-	Before       string // ended_at < date (YYYY-MM-DD)
-	FirstMessage string // first_message LIKE 'prefix%'
+	IDs          []string // exact session IDs
+	Agent        string   // exact match
+	Project      string   // substring match (LIKE '%x%')
+	MaxMessages  *int     // user messages <= N (nil = no filter)
+	Before       string   // ended_at < date (YYYY-MM-DD)
+	FirstMessage string   // first_message LIKE 'prefix%'
 }
 
 // HasFilters reports whether at least one filter is set.
 func (f PruneFilter) HasFilters() bool {
-	return f.Agent != "" ||
+	return len(f.IDs) > 0 || f.Agent != "" ||
 		f.Project != "" ||
 		f.MaxMessages != nil ||
 		f.Before != "" ||
@@ -7016,20 +7019,28 @@ func escapeLike(s string) string {
 	return EscapeLikePattern(s)
 }
 
-// FindPruneCandidates returns sessions matching all filter
-// criteria. Returns full Session rows including file metadata.
-func (db *DB) FindPruneCandidates(ctx context.Context,
-	f PruneFilter,
-) ([]Session, error) {
+// FindPruneCandidates returns matching sessions that have no kept descendants.
+func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session, error) {
 	if !f.HasFilters() {
 		return nil, errors.New("at least one filter is required")
 	}
 
 	where := "deleted_at IS NULL"
 	args := []any{}
+	if f.Agent != "" || len(f.IDs) > 0 {
+		where = "1 = 1"
+	}
 	if f.Agent != "" {
-		where = "agent = ?"
+		where += " AND agent = ?"
 		args = append(args, f.Agent)
+	}
+	if len(f.IDs) > 0 {
+		ids, err := json.Marshal(f.IDs)
+		if err != nil {
+			return nil, fmt.Errorf("encoding session IDs: %w", err)
+		}
+		where += " AND id IN (SELECT value FROM json_each(?))"
+		args = append(args, string(ids))
 	}
 	if f.Project != "" {
 		where += ` AND project LIKE ? ESCAPE '\'`
@@ -7070,10 +7081,8 @@ func (db *DB) FindPruneCandidates(ctx context.Context,
 			  AND a.deleted_at IS NOT NULL
 			  AND a.trash_includes_codex_pages = 1
 		) `
-	where = "id IN (SELECT id FROM matched) AND id NOT IN (SELECT id FROM protected)"
-
 	query := prefix + "SELECT " + sessionPruneCols +
-		" FROM sessions WHERE " + where + `
+		" FROM sessions WHERE id IN (SELECT id FROM matched) AND id NOT IN (SELECT id FROM protected)" + `
 		ORDER BY COALESCE(
 			NULLIF(ended_at, ''),
 			NULLIF(started_at, ''),
@@ -7129,6 +7138,50 @@ func (db *DB) FindPruneCandidates(ctx context.Context,
 		sessions = append(sessions, s)
 	}
 	return sessions, rows.Err()
+}
+
+// PruneSharedPaths returns source paths still referenced outside the candidates.
+func (db *DB) PruneSharedPaths(ctx context.Context, candidates []Session) (map[string]bool, error) {
+	counts := make(map[string]int)
+	for _, s := range candidates {
+		if s.FilePath != nil {
+			counts[*s.FilePath]++
+		}
+	}
+	paths := make(map[string]bool)
+	if len(counts) == 0 {
+		return paths, nil
+	}
+	// Indexed per-path lookups beat a full index scan for small selections.
+	if len(counts) <= 1000 {
+		for path, selected := range counts {
+			var count int
+			if err := db.getReader().QueryRow(ctx, `SELECT COUNT(*) FROM sessions WHERE file_path = ?`, path).Scan(&count); err != nil {
+				return nil, fmt.Errorf("finding shared source paths: %w", err)
+			}
+			if count > selected {
+				paths[path] = true
+			}
+		}
+		return paths, nil
+	}
+	query := `SELECT file_path, COUNT(*) FROM sessions WHERE file_path IS NOT NULL GROUP BY file_path HAVING COUNT(*) > 1`
+	rows, err := db.getReader().Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("finding shared source paths: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path string
+		var count int
+		if err := rows.Scan(&path, &count); err != nil {
+			return nil, err
+		}
+		if counts[path] > 0 && count > counts[path] {
+			paths[path] = true
+		}
+	}
+	return paths, rows.Err()
 }
 
 // SoftDeleteSession moves an active session to user trash. Source availability

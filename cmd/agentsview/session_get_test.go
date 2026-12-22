@@ -239,6 +239,10 @@ func (s *stubGetService) ToolAnalytics(context.Context, service.AnalyticsRequest
 	panic("ToolAnalytics not expected")
 }
 
+func (s *stubGetService) SkillAnalytics(context.Context, service.SkillAnalyticsRequest) (*db.SkillsAnalyticsResponse, error) {
+	panic("SkillAnalytics not expected")
+}
+
 func (s *stubGetService) SignalAnalytics(context.Context, service.AnalyticsRequest) (*db.SignalsAnalyticsResponse, error) {
 	panic("SignalAnalytics not expected")
 }
