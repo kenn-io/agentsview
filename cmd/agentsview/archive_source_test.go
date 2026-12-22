@@ -667,5 +667,5 @@ func TestLocalFolderListingSummary(t *testing.T) {
 	})
 	assert.Contains(t, out, "Sync complete:")
 	require.ErrorContains(t, err, "s3://bucket/sessions")
-	require.IsType(t, sync.ListingError(""), err)
+	require.ErrorAs(t, err, new(sync.ListingError))
 }

@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -865,6 +866,24 @@ func (s *SyncStats) recordS3ListingErrors(messages []string) {
 type ListingError string
 
 func (e ListingError) Error() string { return string(e) }
+
+// AsListingError returns err's ListingError only when nothing else failed.
+func AsListingError(err error) (ListingError, bool) {
+	for {
+		joined, ok := err.(interface{ Unwrap() []error })
+		if !ok {
+			if errors.Unwrap(err) != nil {
+				return "", false
+			}
+			return errors.AsType[ListingError](err)
+		}
+		causes := joined.Unwrap()
+		if len(causes) != 1 {
+			return "", false
+		}
+		err = causes[0]
+	}
+}
 
 // S3ListingError reports skipped roots after a manual sync finishes.
 func (s *SyncStats) S3ListingError() error {

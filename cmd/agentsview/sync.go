@@ -132,7 +132,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 				)
 				progress.Finish()
 				reportRemoteFailures(failures)
-				if _, listing := err.(sync.ListingError); listing {
+				if _, listing := sync.AsListingError(err); listing {
 					fmt.Fprintln(os.Stderr, err)
 				} else if err != nil {
 					fatal("daemon remote sync: %v", err)
@@ -195,7 +195,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 						progress.Finish()
 					}
 				}
-				if _, listing := err.(sync.ListingError); listing {
+				if _, listing := sync.AsListingError(err); listing {
 					fmt.Fprintln(os.Stderr, err)
 				} else if err != nil {
 					fatal("daemon sync: %v", err)
@@ -252,7 +252,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			return false
 		}
 		result, err := runLocalAndArtifactFolderSync(ctx, appCfg, database, cfg)
-		if _, skipped := err.(sync.ListingError); err == nil || skipped {
+		if _, skipped := sync.AsListingError(err); err == nil || skipped {
 			printArtifactSyncSummary(os.Stdout, result)
 		}
 		if err != nil {
@@ -267,7 +267,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 	)
 	progress.Finish()
 	reportRemoteFailures(failures)
-	listing, skipped := blocked.(sync.ListingError)
+	listing, skipped := sync.AsListingError(blocked)
 	if blocked != nil && !skipped {
 		if _, ok := errors.AsType[*remotesync.PendingCleanupError](blocked); ok {
 			log.Printf("remote HTTP sync blocked by pending cleanup: %v", blocked)
@@ -735,6 +735,9 @@ func runLocalAndRemotes(
 	}
 	if failure, ok := configuredHTTPCoordinatorFailure(hosts, coordinatorErr); ok {
 		failures = append(failures, failure)
+		if listing, ok := errors.AsType[sync.ListingError](coordinatorErr); ok {
+			return failures, listing
+		}
 		return failures, nil
 	}
 	return failures, coordinatorErr

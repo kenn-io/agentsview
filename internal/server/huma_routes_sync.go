@@ -92,15 +92,12 @@ const archiveBusyCode = "archive_busy"
 const S3ListingFailedCode = "s3_listing_failed"
 
 func manualSyncError(stats syncpkg.SyncStats, err error) error {
-	if err != nil {
-		return errors.Join(err, stats.S3ListingError())
-	}
-	return stats.S3ListingError()
+	return errors.Join(err, stats.S3ListingError())
 }
 
 func syncErrorPayload(err error) map[string]string {
 	payload := map[string]string{"error": err.Error()}
-	_, listingOnly := err.(syncpkg.ListingError)
+	_, listingOnly := syncpkg.AsListingError(err)
 	switch {
 	case listingOnly:
 		payload["code"] = S3ListingFailedCode
