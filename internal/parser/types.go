@@ -2108,6 +2108,8 @@ func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
 func uncachedInput(total, reads, writes int) int {
 	// Older RooCode and Kilo tasks stored uncached input. We can tell
 	// when the cache alone exceeds the reported prompt.
+	// Older uncached records whose input is at least the cache total
+	// can't be told apart and are undercounted.
 	if total < reads+writes {
 		return total
 	}

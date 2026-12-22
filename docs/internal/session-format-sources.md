@@ -3546,6 +3546,17 @@ schemas keep their existing ordering behavior.
   USD cost, and `usageMissing` flag. `task_metadata.json` does not carry the
   RooCode-style ID/token/cost wiring; token and cost totals are derived from
   the transcript itself.
+- **Input includes cache:**
+  [Task.ts](https://github.com/Kilo-Org/kilocode-legacy/blob/ae046acafd17993bdf12dce0f81d9ac948e17ee8/src/core/task/Task.ts#L2895)
+  stores `totalInputTokens` as `tokensIn`, and
+  [cost.ts](https://github.com/Kilo-Org/kilocode-legacy/blob/ae046acafd17993bdf12dce0f81d9ac948e17ee8/src/shared/cost.ts#L78)
+  includes cache reads and writes in it. Agentsview subtracts both.
+  Before
+  [commit 416fa5727e](https://github.com/Kilo-Org/kilocode-legacy/commit/416fa5727e66178e4bd18548325bf8bdc9d6adab)
+  (2025-10-31), `tokensIn` held the provider's own count, which excludes cache
+  for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged when it
+  is below the cache total. Older uncached records at or above the cache total
+  can't be told apart and are undercounted.
 - **Agentsview:** `internal/parser/kilo_legacy.go` and
   `internal/parser/kilo_legacy_provider.go`; the parser borrows RooCode's
   Cline message handling (tool-call pairing, reasoning, compact boundaries,
@@ -3572,6 +3583,17 @@ schemas keep their existing ordering behavior.
   cache-write, and cache-read tokens plus `totalCost` and optional API profile
   identity. Agentsview consumes the reported cost, including explicit zero,
   instead of replacing it with catalog pricing.
+- **Input includes cache:**
+  [Task.ts](https://github.com/RooCodeInc/Roo-Code/blob/b867ec9145750d0ae1ff7f02d35406e9bf2a0b16/src/core/task/Task.ts#L2662)
+  stores `totalInputTokens` as `tokensIn`, and
+  [cost.ts](https://github.com/RooCodeInc/Roo-Code/blob/b867ec9145750d0ae1ff7f02d35406e9bf2a0b16/src/shared/cost.ts#L78)
+  includes cache reads and writes in it. Agentsview subtracts both.
+  Before
+  [commit 416fa5727e](https://github.com/RooCodeInc/Roo-Code/commit/416fa5727e66178e4bd18548325bf8bdc9d6adab)
+  (2025-10-31), `tokensIn` held the provider's own count, which excludes cache
+  for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged when it
+  is below the cache total. Older uncached records at or above the cache total
+  can't be told apart and are undercounted.
 - **Agentsview:** `internal/parser/roocode.go` and
   `internal/parser/roocode_provider.go`; observed older Roo/Cline message
   variants remain covered by the parser's colocated fixtures.
@@ -3602,6 +3624,10 @@ schemas keep their existing ordering behavior.
   Individual assistant messages also carry per-turn `metrics` (input, output,
   cache read/write tokens). Agentsview consumes the reported cost, including
   explicit zero, and tracks the peak context window across turns.
+- **Input includes cache:**
+  [ai-sdk.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/llms/src/providers/ai-sdk.ts#L1113)
+  subtracts cache reads and writes from `inputTokens` before pricing the
+  uncached part. Agentsview subtracts both too.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [agent-runtime.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/agents/src/agent-runtime.ts#L745-L761)
   keeps an assistant message with empty `content` when the turn was only
@@ -5807,6 +5833,11 @@ schemas keep their existing ordering behavior.
   cached tokens. Although Forge domain data can discuss cost, Agentsview does
   not consume a direct persisted currency total from this store and instead
   catalog-prices normalized tokens.
+- **Input includes cache:**
+  [response.rs](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_app/src/dto/anthropic/response.rs#L177-L187)
+  adds cache reads and writes to `prompt_tokens`, while `cached_tokens` holds
+  reads only. Agentsview subtracts `cached_tokens`, so cache writes stay in
+  input.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [result_stream_ext.rs](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_domain/src/result_stream_ext.rs#L270-L277)
   rejects an empty completion only when it has no finish reason. A `stop` or
@@ -6121,6 +6152,11 @@ schemas keep their existing ordering behavior.
   columns without attaching rows to arbitrary messages, and preserves reported
   or estimated costs. Older schemas without the ledger fall back to the
   session's accumulated counters and cost.
+
+- **Input includes cache:**
+  [token_usage.rs](https://github.com/aaif-goose/goose/blob/5ab0e6df34e69444f6f2016de40717a9f54bf816/crates/goose-provider-types/src/conversation/token_usage.rs#L66-L73)
+  defines `input_tokens` as the total input including cache reads and writes.
+  Agentsview subtracts both.
 
 - **Agentsview:** `internal/parser/goose.go` and
   `internal/parser/goose_provider.go`; the provider uses per-session content
