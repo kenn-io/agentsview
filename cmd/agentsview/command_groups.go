@@ -201,8 +201,9 @@ func markLegacyCommand(cmd *cobra.Command, legacy, replacement string) {
 
 func guardLocalPruneFlags(cmd *cobra.Command) {
 	cmd.Long = "Prune sessions from the local archive using the selected filters.\n" +
-		"Pruning also deletes the agents' original transcript files from disk, except\n" +
-		"shared files and app databases. Use --dry-run to see the file count.\n" +
+		"Pruning also deletes the agents' original transcript files from disk. It keeps\n" +
+		"files still used by sessions you aren't pruning, and databases where an app\n" +
+		"stores many sessions. Use --dry-run to see how many files it would delete.\n" +
 		"Remote and output-format flags inherited from session are not supported\n" +
 		"by this local maintenance action."
 	previous := cmd.PreRunE
