@@ -12,9 +12,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yuin/goldmark/v2/text"
 )
 
 // vscodeCopilotSession is the top-level JSON structure of a
@@ -414,6 +417,7 @@ func parseVSCodeCopilotResponse(
 	raw []jsontext.Value,
 ) (string, []ParsedToolCall) {
 	var response strings.Builder
+	var refs []text.Index
 	var toolCalls []ParsedToolCall
 
 	items := make([]vscodeCopilotResponseItem, 0, len(raw))
@@ -466,7 +470,11 @@ func parseVSCodeCopilotResponse(
 		case "prepareToolInvocation":
 			// Skip, the actual invocation comes later.
 		case "inlineReference":
+			start := response.Len()
 			response.WriteString(extractVSCodeInlineReference(item))
+			if response.Len() > start {
+				refs = append(refs, text.NewIndex(start, response.Len()))
+			}
 		case "undoStop", "codeblockUri", "textEditGroup":
 			// Skip non-text items.
 		default:
@@ -475,7 +483,33 @@ func parseVSCodeCopilotResponse(
 		}
 	}
 
-	return strings.TrimSpace(response.String()), toolCalls
+	return strings.TrimSpace(formatVSCodeReferences(response.String(), refs)), toolCalls
+}
+
+// formatVSCodeReferences puts backticks around linked names, except those
+// already inside Markdown code.
+func formatVSCodeReferences(s string, refs []text.Index) string {
+	if len(refs) == 0 {
+		return s
+	}
+	var code []text.Index
+	for _, idx := range markdownCodeRanges([]byte(s)) {
+		code = append(code, idx)
+	}
+	var out strings.Builder
+	pos := 0
+	for _, ref := range refs {
+		if slices.ContainsFunc(code, func(c text.Index) bool {
+			return c.Start <= ref.Start && ref.Start < c.Stop
+		}) {
+			continue
+		}
+		out.WriteString(s[pos:ref.Start])
+		out.WriteString("`" + s[ref.Start:ref.Stop] + "`")
+		pos = ref.Stop
+	}
+	out.WriteString(s[pos:])
+	return out.String()
 }
 
 func vscodeReferenceName(raw jsontext.Value) string {
@@ -495,11 +529,7 @@ func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
 	if label == "" && ref.URI.Path != "" {
 		label = path.Base(ref.URI.Path)
 	}
-	label = cmp.Or(label, ref.FSPath, ref.Path, strings.TrimPrefix(ref.External, "file://"))
-	if label == "" {
-		return ""
-	}
-	return "`" + label + "`"
+	return cmp.Or(label, ref.FSPath, ref.Path, strings.TrimPrefix(ref.External, "file://"))
 }
 
 // normalizeVSCodeToolName maps VSCode Copilot tool IDs to

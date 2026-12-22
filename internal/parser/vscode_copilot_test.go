@@ -281,6 +281,19 @@ func TestVSCodeCopilotInlineReferences(t *testing.T) {
 	assert.Equal(t, "Call `load_config` before `config.py` is read.", msgs[1].Content)
 }
 
+func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
+	ref := jsontext.Value(`{"kind":"inlineReference","inlineReference":{"name":"load_config"}}`)
+	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+		[]byte("{\"value\":\"```py\\n\"}"),
+		ref,
+		[]byte("{\"value\":\"()\\n```\\nCall `\"}"),
+		ref,
+		[]byte("{\"value\":\"()` or \"}"),
+		ref,
+	})
+	assert.Equal(t, "```py\nload_config()\n```\nCall `load_config()` or `load_config`", text)
+}
+
 func TestVSCodeCopilotInlineReferenceAfterStrayBacktick(t *testing.T) {
 	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte("{\"value\":\"Press the ` key.\\n\\nOpen \"}"),
