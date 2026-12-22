@@ -1998,6 +1998,21 @@ func TestGetSessionStats_BillableResponses(t *testing.T) {
 	}
 }
 
+func TestGetSessionStats_PiFork(t *testing.T) {
+	d := testDB(t)
+	d.SetEffectivePricing(map[string]export.ModelRates{"test-model": {OutputPerMTok: money.MustParseDollars("15"), Source: export.PricingRowSourceFetched}})
+	for _, id := range []string{"original", "fork"} {
+		const ts = "2026-08-10T09:00:00Z"
+		insertSessionFixture(t, d, sessionFixture{id: id, agent: "pi", userMsgs: 3, startedAt: ts})
+		insertMessages(t, d, Message{SessionID: id, Role: "assistant", Timestamp: ts, Model: "test-model", SourceUUID: "reply", OutputTokens: 200, TokenUsage: jsontext.Value(`{"output_tokens":200}`)})
+	}
+	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "2026-08-10", Until: "2026-08-11", Timezone: "UTC"})
+	require.NoError(t, err)
+	require.NotNil(t, stats.CacheEconomics)
+	assert.Equal(t, money.MustParseDollars("0.003"), stats.CacheEconomics.DollarsSpent)
+	assert.Equal(t, int64(200), stats.ModelMix.ByTokens["test-model"])
+}
+
 func TestGetSessionStats_SharedResponseWindow(t *testing.T) {
 	d := testDB(t)
 	d.SetEffectivePricing(map[string]export.ModelRates{"test-model": {OutputPerMTok: money.MustParseDollars("15"), Source: export.PricingRowSourceFetched}})

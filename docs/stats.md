@@ -29,8 +29,9 @@ The command gathers several categories of data:
 - **Tool, model, and agent mix.** Top tool categories, plus token and session
   mix by model and agent.
 - **Cache economics.** Cache hit ratio, spend, and savings against uncached
-  input across every agent that records token usage or cost. A Claude response
-  stored more than once, in one session or several, counts once.
+  input across every agent that records token usage or cost. Stats counts a Claude
+  response once across selected sessions. It also counts copied replies once
+  when they share a source ID and timestamp.
 - **Claude-only adoption.** Plan-mode adoption, subagent activity, and skill
   counts when the window has Claude Code sessions.
 - **Temporal activity.** Active UTC-hour buckets plus the reporter timezone.

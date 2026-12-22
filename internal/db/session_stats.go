@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -1069,9 +1070,13 @@ func collectClaudeSessionIDs(rows []sessionStatsRow) []string {
 
 func accumulateStatsUsage(rows []usageScanRow, ids []string, facts sessionStatsFactsByID, resolver *export.PricingResolver, memo *usageRateMemo) error {
 	bills := map[string]*money.Money{}
+	seen := make(map[activity.UsageDedupToken]struct{})
 	err := forEachUsageCreditInRows(rows, ids, resolver, memo, func(c sessionUsageCredit) error {
+		if len(ids) > 1 && !activity.KeepSessionUsageRow(seen, c.row.UsageIdentity()) {
+			return nil
+		}
 		f := facts.session(c.owner)
-		if c.outputTokens != 0 && c.row.model != "" {
+		if c.outputTokens != 0 {
 			f.models[c.row.model] += int64(c.outputTokens)
 		}
 		if f.cache == nil {

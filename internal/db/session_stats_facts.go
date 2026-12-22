@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 )
@@ -21,7 +22,7 @@ type sessionStatsFacts struct {
 	toolCalls, assistantTurns int
 	tools                     map[string]int
 	models                    map[string]int64
-	snapshots                 []uint64
+	usageKeys                 []uint64
 	velocity                  velocityAccumulator
 	cache                     *sessionCacheTotals
 	planMode                  bool
@@ -44,7 +45,7 @@ func (f *sessionStatsFacts) size() int64 {
 	// Include the retained slice's pointer and three estimated map headers.
 	size := int64(unsafe.Sizeof(*f)+unsafe.Sizeof(f)) + 3*64 + int64(len(f.id))
 	size += int64(cap(f.velocity.turnCycles)+cap(f.velocity.firstResponses)) * 8
-	size += int64(unsafe.Sizeof(sessionCacheTotals{})) + int64(cap(f.snapshots))*8
+	size += int64(unsafe.Sizeof(sessionCacheTotals{})) + int64(cap(f.usageKeys))*8
 	for key := range f.tools {
 		size += int64(len(key) + 64)
 	}
@@ -280,7 +281,7 @@ func loadSessionStatsCountsAndMix(ctx context.Context, tx *sql.Tx, ids []string,
 }
 
 // A hash collision only triggers an extra read. Selection compares the original IDs.
-var statsSnapshotSeed = maphash.MakeSeed()
+var statsUsageSeed = maphash.MakeSeed()
 
 func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []string, roots map[string]bool, facts sessionStatsFactsByID) error {
 	var resolver *export.PricingResolver
@@ -310,7 +311,10 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 				r := &rows[n]
 				if r.claudeMessageID != "" {
 					key := [2]string{r.claudeMessageID, r.claudeRequestID}
-					f.snapshots = append(f.snapshots, maphash.Comparable(statsSnapshotSeed, key))
+					f.usageKeys = append(f.usageKeys, maphash.Comparable(statsUsageSeed, key))
+				}
+				if key, ok := activity.SessionUsageDedupTokenForRow(r.UsageIdentity()); ok {
+					f.usageKeys = append(f.usageKeys, maphash.Comparable(statsUsageSeed, key))
 				}
 				n++
 			}
@@ -328,7 +332,7 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 	first := map[uint64]string{}
 	shared := map[string]bool{}
 	for _, id := range ids {
-		for _, key := range facts.session(id).snapshots {
+		for _, key := range facts.session(id).usageKeys {
 			if other, ok := first[key]; !ok {
 				first[key] = id
 			} else if other != id {
