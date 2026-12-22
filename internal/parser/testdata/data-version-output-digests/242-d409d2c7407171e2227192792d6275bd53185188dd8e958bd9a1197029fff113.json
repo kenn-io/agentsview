@@ -1,6 +1,6 @@
 {
-  "version": 241,
-  "digest": "9719f95530144f28b9be27a85a00807cf92de93e488692e5ff22c0e390b92b48",
+  "version": 242,
+  "digest": "d409d2c7407171e2227192792d6275bd53185188dd8e958bd9a1197029fff113",
   "providers": {
     "claude": {
       "project/typed.jsonl": "73ec8056c1bbda4d4b96724714848d248f6847467d51be919414dc963a813a4d"
@@ -9,7 +9,7 @@
       "2026/09/02/rollout-2026-09-02T10-02-00-12345678-1234-4234-8234-12345678beef.jsonl": "08595790ae91d4db96bb41794e80105de1aa2eec8ec179415cfea987ffa6018c"
     },
     "gemini": {
-      "tmp/project/chats/session-2026-06-19T12-01-typed.json": "74576a44f2c9ad607e6b6a87180ebfbffba4d92df689490f31fd4274fe08b7f8"
+      "tmp/project/chats/session-2026-06-19T12-01-typed.json": "518a036ea50561c804f8ba870085179389414a5a221fadd1c70498df187304bf"
     },
     "opencode": {
       "opencode-typed.db#ses_files": "3ed184fa3c039616da8b22a3bbf2fb025a914b5c49cb996385a48f975f375fa4",

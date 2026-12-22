@@ -1,7 +1,7 @@
 {
-  "version": 242,
+  "version": 243,
   "bump": true,
-  "digest": "9d85e4906be31902421f156966937aa35871ee7377fdfc886cfc5ef43be26658",
+  "digest": "ac0191d7fa239048bc2eac9f71ca2730d490da49052ff7ac935baac3042b3d10",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -73,7 +73,7 @@
       "2025/01/01/rollout-2025-01-01T00-00-00-22222222-2222-4222-8222-222222222222.jsonl": "b833fcfc47d9ddd124bbfc8348a3b287d463b78edda5a1d7121729d6b850abad",
       "2025/01/01/rollout-2025-01-01T00-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl": "fb9f69308c445f70d8ce1edb3bfb4a02c2a51d5c23ae830a8f1354b35fcf9fce",
       "2026/01/01/rollout-2026-01-01T10-00-00-aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl": "d1e14e86ac892c7c87929b14d5365b944ace2ea4a6242817a5455768b6e4b534",
-      "2026/01/07/rollout-2026-01-07T12-00-00-841ab5e1-c64b-4578-ae82-f15620d2a60c.jsonl": "38852113759c84b49f8e504d76bf2736599375c89481d26703f83ba7f99cd9ca",
+      "2026/01/07/rollout-2026-01-07T12-00-00-841ab5e1-c64b-4578-ae82-f15620d2a60c.jsonl": "48024d544411d308ea7f29caa092187dd3a354f5ae0e06699cb7929591e4369b",
       "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "1c0e8b5bd1a02c2583cbcab93a3a785c2663f494334adecc295d06d3db05970b",
       "2026/09/01/rollout-2026-09-01T10-00-00-11111111-1111-4111-8111-111111111111.jsonl": "45bdddb07affd32ba53db27feb566797066b6049b73dd030f6f5619832f0aff9",
       "2026/09/01/rollout-2026-09-01T10-00-00-44444444-4444-4444-8444-444444444444.jsonl": "121e613ed2541b7d6e3043e4de326b00303d9ef7a747636cf511c4c3551c8171",
@@ -149,7 +149,7 @@
     },
     "gemini": {
       "tmp/project/chats/session-2026-06-19T12-00-session.json": "8a532f4e2266eddf637ad20c5e78e5011ec569a50e882236f621770c4bb9823d",
-      "tmp/project/chats/session-2026-06-19T12-01-typed.json": "70be1a439d22a0f971994db6a3f84165cc578fb8e787e453f2248bcb472be00c"
+      "tmp/project/chats/session-2026-06-19T12-01-typed.json": "b52fcffcd7aff6a7be7235d94f7a9a6a89fae87c668f24044ebd787b57891550"
     },
     "goose": {
       "data/sessions/sessions.db#child": "e2a08dfa121a29da89a5aab6941ae9870efc86200a0457a8df06f8de46194fb9"
@@ -184,6 +184,7 @@
       "tasks/session/task_metadata.json": "d3b69fe76080e29dd4185b87d32d74dc7a78fc3678abe3a1a24b95de11d59f02"
     },
     "kimi": {
+      "abc123/steer/wire.jsonl": "8fb0a98532d2b8488d1c4d1e54957d68e03b451c0ed7cd4706a12b8a9d074949",
       "abc123/uuid-1/wire.jsonl": "8f9ffa408cd55b18d49c305cc015668d83740512da5a30e41f46a398c6823a5b"
     },
     "kimi-work": {

@@ -275,7 +275,7 @@ func parseGeminiMessage(
 		_, hook := wrappedText(text, "hook_context")
 		parsed.IsSystem = session || hook
 		display := strings.Join(geminiTextParts(msg.Get("displayContent")), "\n\n")
-		if !parsed.IsSystem && display != "" && display != content {
+		if !parsed.IsSystem && display != "" && display != content && strings.Contains(content, "--- Content from referenced files ---") {
 			parts := geminiTextParts(msg.Get("content"))
 			if len(parts) > 1 {
 				parts = parts[1:]

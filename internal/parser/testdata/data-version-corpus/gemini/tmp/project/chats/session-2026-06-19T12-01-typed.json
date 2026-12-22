@@ -1,1 +1,1 @@
-{"sessionId": "typed", "messages": [{"type": "user", "content": "<session_context>setup</session_context>"}, {"type": "user", "content": [{"text": "review"}, {"text": "file contents"}], "displayContent": "review @notes.txt"}]}
+{"sessionId": "typed", "messages": [{"type": "user", "content": "<session_context>setup</session_context>"}, {"type": "user", "content": [{"text": "review"}, {"text": "--- Content from referenced files ---"}, {"text": "file contents"}], "displayContent": "review @notes.txt"}]}

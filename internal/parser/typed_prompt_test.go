@@ -87,7 +87,11 @@ func TestTypedPrompt(t *testing.T) {
 			assert.Equal(t, SourceSubtypeToolResult, m[len(m)-1].SourceSubtype)
 			if agent != "OpenCode" {
 				assert.True(t, m[0].IsSystem)
-				assert.Equal(t, "file contents", m[len(m)-1].Content)
+				want := "file contents"
+				if agent == "Gemini" {
+					want = "--- Content from referenced files ---\n\n" + want
+				}
+				assert.Equal(t, want, m[len(m)-1].Content)
 			} else {
 				assert.Equal(t, "[Attachment: notes.txt]\nnotes", m[1].Content)
 				assert.Equal(t, m[0].SourceUUID+":attached", m[1].SourceUUID)
@@ -126,4 +130,10 @@ func TestTypedPrompt(t *testing.T) {
 		require.Len(t, m, 2)
 		assert.Equal(t, "<user_action> means what?", s.FirstMessage)
 	})
+}
+
+func TestGeminiCommandExpansion(t *testing.T) {
+	rows := parseGeminiMessage(gjson.Parse(`{"type":"user","displayContent":"/init","content":[{"text":"Initialize the project"}]}`), 0)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "Initialize the project", rows[0].Content)
 }
