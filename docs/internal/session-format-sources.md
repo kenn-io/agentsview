@@ -6789,7 +6789,7 @@ schemas keep their existing ordering behavior.
   [flags](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py#L658-L679),
   and
   [tool results](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/tools/base.py#L1043).
-  Parser data version 241 reparses unchanged gptme sources in place to import
+  Parser data version 242 reparses unchanged gptme sources in place to import
   this output without changing source or session identities.
 - **Agentsview:** `internal/parser/gptme.go` and
   `internal/parser/gptme_provider.go`.
