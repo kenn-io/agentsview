@@ -923,7 +923,8 @@ func compareSyncedPrefix(
 
 // Older ChatGPT imports kept assistant code as fenced text without a call.
 func missingCodeCall(a, b db.Message) bool {
-	return len(a.ToolCalls) == 0 && db.IsChatGPTCodeMessage(b)
+	return len(a.ToolCalls) == 0 && strings.HasPrefix(b.SessionID, "chatgpt:") &&
+		strings.HasPrefix(b.Content, "```") && len(b.ToolCalls) == 1 && b.ToolCalls[0].ToolName == "code_interpreter"
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {

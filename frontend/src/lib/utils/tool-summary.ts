@@ -104,6 +104,10 @@ function todoSummary(p: Params): string | null {
 }
 
 function specialSummary(name: string, p: Params): string | null {
+  if (name === "code_interpreter") {
+    const program = asString(p.command);
+    return program ? firstLine(program) : null;
+  }
   if (name === "TodoWrite") return todoSummary(p);
   if (name === "TaskCreate") {
     const subject = asString(p.subject);

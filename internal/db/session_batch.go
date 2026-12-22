@@ -973,12 +973,6 @@ func fillEmptyToolResultsTx(
 	return filled, nil
 }
 
-// IsChatGPTCodeMessage identifies fenced assistant programs that older imports stored without a call.
-func IsChatGPTCodeMessage(m Message) bool {
-	return strings.HasPrefix(m.SessionID, "chatgpt:") && strings.HasPrefix(m.Content, "```") &&
-		len(m.ToolCalls) == 1 && m.ToolCalls[0].ToolName == "code_interpreter"
-}
-
 // Complete archived ordinals in place so pins and notes keep their message IDs.
 func completeStoredMessagesTx(
 	tx transactionQueries, sessionID string, msgs []Message, maxOrd int,

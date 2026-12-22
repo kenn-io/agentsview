@@ -374,11 +374,6 @@ func fillChatGPTSyncStart(ctx context.Context, store db.Store, result *parser.Pa
 	return nil
 }
 
-func compatibleChatGPTResult(a, b db.ToolCall) bool {
-	return a.ResultContentLength == b.ResultContentLength &&
-		(a.ResultContent == b.ResultContent || a.ToolName == "code_interpreter" && (a.ResultContent == "" || b.ResultContent == ""))
-}
-
 func chatGPTToolsChanged(archived, incoming []db.Message) bool {
 	if archived == nil || incoming == nil {
 		return false
@@ -390,7 +385,7 @@ func chatGPTToolsChanged(archived, incoming []db.Message) bool {
 		if !slices.EqualFunc(archived[i].ToolCalls, incoming[i].ToolCalls, func(a, b db.ToolCall) bool {
 			return a.ToolName == b.ToolName && a.Category == b.Category &&
 				(a.InputJSON == b.InputJSON || a.ToolName == "code_interpreter" && (a.InputJSON == "" || b.InputJSON == "")) && (emptyToolResult(a) ||
-				compatibleChatGPTResult(a, b))
+				a.ResultContent == b.ResultContent && a.ResultContentLength == b.ResultContentLength)
 		}) {
 			return true
 		}
