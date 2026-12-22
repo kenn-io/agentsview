@@ -193,46 +193,10 @@ describe("MessagesStore", () => {
       .mockResolvedValueOnce({ messages: [], unchanged: rows.slice(0, 1000).map((m) => m.ordinal) })
       .mockResolvedValueOnce({ messages: [], unchanged: [1000] });
     await messages.reload();
+    expect(api.changes.mock.calls.map((call) => call[1].known.length)).toEqual([1000, 2]);
     expect(api.changes.mock.calls[1]?.[1]).toEqual({ known: ["1000", "1001"] });
     expect(messages.messages).toHaveLength(1001);
     expect(messages.messages[1000]).toBe(rows[1000]);
-  });
-
-  it.each([false, true])("refreshes the full large window (truncated: %s)", async (truncated) => {
-    const rows = Array.from({ length: 2000 }, (_, i) => makeMessage(3000 + i));
-    const page = (start: number) => {
-      const messages = rows.slice(start, start + 1000).reverse();
-      return { messages, digests: messages.map((m) => String(m.ordinal)) };
-    };
-    api.getSession.mockResolvedValue(makeSession("s1", 5001));
-    api.getMessages.mockResolvedValueOnce(page(1000)).mockResolvedValueOnce(page(0));
-    await messages.loadSession("s1");
-    await messages.loadOlder();
-    api.getSession.mockResolvedValue(makeSession("s1", 4999));
-    if (truncated) {
-      api.changes.mockResolvedValueOnce({ messages: [] });
-      api.getMessages.mockResolvedValueOnce({ messages: [makeMessage(99)] });
-    } else {
-      api.changes
-        .mockResolvedValueOnce({
-          messages: [],
-          unchanged: rows.slice(0, 1000).map((m) => m.ordinal),
-        })
-        .mockResolvedValueOnce({ messages: [], unchanged: rows.slice(1000).map((m) => m.ordinal) });
-      api.getMessages.mockResolvedValueOnce({ messages: [] });
-    }
-    await messages.reload();
-    expect(api.changes.mock.calls[0]?.[2]).toMatchObject({ from: 3000, direction: "asc" });
-    expect(api.changes.mock.calls[0]?.[1]).toEqual({ known: rows.map((m) => String(m.ordinal)) });
-    expect(messages.hasOlder).toBe(true);
-    if (truncated) {
-      expect(messages.messages).toEqual([makeMessage(99)]);
-      expect(api.getMessages.mock.calls.at(-1)?.[1].direction).toBe("desc");
-    } else {
-      expect(messages.messages).toHaveLength(2000);
-      expect(messages.messages[0]).toBe(rows[0]);
-      expect(messages.messages[1999]).toBe(rows[1999]);
-    }
   });
 
   it("reports a failed transcript load and recovers through retryLoad", async () => {

@@ -355,12 +355,12 @@ export class MessagesStore {
   ): Promise<MessagePage> {
     const known: string[] = [];
     const byOrdinal = new Map<number, Message>();
-    for (const row of held) {
-      if (
-        query.from !== undefined &&
-        (query.direction === "asc" ? row.ordinal < query.from : row.ordinal > query.from)
-      )
-        continue;
+    const { from, direction, limit } = query;
+    const eligible = held.filter(
+      (row) => from === undefined || (direction === "asc" ? row.ordinal >= from : row.ordinal <= from),
+    );
+    const page = direction === "asc" ? eligible.slice(0, limit) : eligible.slice(-limit);
+    for (const row of page) {
       const digest = this.digests.get(row);
       if (digest) {
         known.push(digest);
@@ -453,19 +453,18 @@ export class MessagesStore {
     return { messages: loaded, revision: revision ?? "" };
   }
 
-  /** Load from the requested ordinal; false when the session changed or a later load overtook this one. */
+  /** Load from the first message; false when the session changed or a later load overtook this one. */
   private async loadAllMessages(
     id: string,
     signal: AbortSignal,
     messageCountHint?: number,
     firstTicket?: number,
-    start = 0,
   ): Promise<boolean> {
     const held = this.messages;
     for (let attempt = 1; ; attempt++) {
       const ticket = attempt === 1 && firstTicket !== undefined ? firstTicket : ++this.loadTicket;
       try {
-        return await this.loadAllMessagesOnce(id, signal, ticket, held, start, messageCountHint);
+        return await this.loadAllMessagesOnce(id, signal, ticket, held, messageCountHint);
       } catch (err) {
         if (!isRevisionChange(err)) throw err;
         // A later load already replaced the window, so this one retires instead of restarting.
@@ -481,10 +480,9 @@ export class MessagesStore {
     signal: AbortSignal,
     ticket: number,
     held: Message[],
-    start: number,
     messageCountHint?: number,
   ): Promise<boolean> {
-    let from = start;
+    let from = 0;
     let loaded: Message[] = [];
     let complete = false;
     let revision: string | null = null;
@@ -527,7 +525,7 @@ export class MessagesStore {
 
       const newest = loaded[loaded.length - 1];
       this.messageCount = newest ? newest.ordinal + 1 : loaded.length;
-      this.hasOlder = start > 0;
+      this.hasOlder = false;
 
       if (res.messages.length < MESSAGE_PAGE_SIZE) {
         complete = true;
@@ -544,8 +542,8 @@ export class MessagesStore {
     if (this.sessionId !== id) return false;
     const loadedCount = newest ? newest.ordinal + 1 : this.messages.length;
     this.messageCount = complete ? loadedCount : (messageCountHint ?? loadedCount);
-    this.hasOlder = start > 0;
-    this.historyComplete = complete && !this.hasOlder;
+    this.hasOlder = false;
+    this.historyComplete = complete;
     return true;
   }
 
@@ -1031,15 +1029,9 @@ export class MessagesStore {
     const owner = showLoading ? ++this.loadingOwner : 0;
     if (showLoading) this.loading = true;
     try {
-      if (messageCountHint === undefined || messageCountHint <= FULL_SESSION_MESSAGE_THRESHOLD) {
-        return await this.loadAllMessages(id, signal, messageCountHint);
-      }
-      const oldest = this.messages[0]?.ordinal;
-      if (oldest !== undefined) {
-        const landed = await this.loadAllMessages(id, signal, messageCountHint, undefined, oldest);
-        if (!landed || oldest === 0 || this.messages.length) return landed;
-      }
-      return await this.loadProgressively(id, signal);
+      return messageCountHint !== undefined && messageCountHint > FULL_SESSION_MESSAGE_THRESHOLD
+        ? await this.loadProgressively(id, signal)
+        : await this.loadAllMessages(id, signal, messageCountHint);
     } finally {
       if (this.sessionId === id) {
         if (showLoading && this.loadingOwner === owner) {
