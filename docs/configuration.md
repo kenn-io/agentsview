@@ -2452,6 +2452,8 @@ AgentsView looks for each word you type anywhere in the same message, without
 Chinese word segmentation. For example, `검색 기능` finds messages containing both
 `검색` and `기능`. Quoted phrases containing spaces and explicit FTS5 expressions
 use the standard FTS5 index, which can miss words inside unspaced text.
+When every word is under three characters, a search may read every message, which
+can take several seconds or longer on a large archive.
 
 AgentsView fingerprints the native library and all cppjieba dictionaries and
 rebuilds the index atomically whenever that fingerprint changes; writers running
