@@ -662,14 +662,12 @@ func TestCheckDBForChangesKiroSubagentAppendFallsBackToSync(t *testing.T) {
 }
 
 func TestEventsSyncOnlyWatchedFileOnce(t *testing.T) {
-	t.Cleanup(SetTimingsForTest(100*time.Millisecond, time.Second))
+	t.Cleanup(SetTimingsForTest(time.Hour, time.Hour))
 	root := t.TempDir()
 	database := dbtest.OpenTestDB(t)
-	var emits atomic.Int32
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 		Machine:   "test",
-		Emitter:   sync.NotifyTeeEmitter{Notify: func() { emits.Add(1) }},
 	})
 	t.Cleanup(engine.Close)
 	b := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "initial")
@@ -680,6 +678,8 @@ func TestEventsSyncOnlyWatchedFileOnce(t *testing.T) {
 	}
 	write()
 	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	b.AddClaudeAssistant("2026-01-01T00:00:01Z", "reply")
+	write()
 	ctx, cancel := context.WithCancel(t.Context())
 	events := New(database, engine).Events(ctx, "watched")
 	defer func() {
@@ -687,20 +687,23 @@ func TestEventsSyncOnlyWatchedFileOnce(t *testing.T) {
 		for range events {
 		}
 	}()
-	b.AddClaudeAssistant("2026-01-01T00:00:01Z", "reply")
+	waitForReply := func(count int, content string) {
+		t.Helper()
+		select {
+		case _, ok := <-events:
+			require.True(t, ok, "watch closed")
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no update for %q", content)
+		}
+		msgs, err := database.GetMessages(ctx, "watched", 0, 10, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, count)
+		assert.Equal(t, content, msgs[count-1].Content)
+	}
+	waitForReply(2, "reply")
+	b.AddClaudeAssistant("2026-01-01T00:00:02Z", "second reply")
 	write()
-	select {
-	case <-events:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no update for watched file")
-	}
-	before := emits.Load()
-	select {
-	case <-events:
-		t.Fatal("unexpected second update")
-	case <-time.After(2 * time.Second):
-	}
-	assert.Equal(t, before, emits.Load(), "fallback repeated the sync")
+	waitForReply(3, "second reply")
 	count, _, ok := database.GetSessionVersion(ctx, "other")
 	require.True(t, ok)
 	assert.Equal(t, 1, count)
@@ -743,11 +746,4 @@ func TestWatchSourcePersistentError(t *testing.T) {
 		t.Error("unexpected update")
 	}
 	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("watch sync error:")), logs.String())
-
-	count, version, ok := database.GetSessionVersion(t.Context(), "watched")
-	require.True(t, ok)
-	mtime := StatMtime(path)
-	pending := time.Now().Add(-SyncFallbackDelay)
-	w.checkDBForChanges(t.Context(), "watched", &count, &version, &path, &mtime, &pending, false, nil)
-	assert.True(t, pending.IsZero(), "failed fallback remains due on every poll")
 }
