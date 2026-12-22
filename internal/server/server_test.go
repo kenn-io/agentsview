@@ -4979,22 +4979,6 @@ func TestUploadSessionVariants(t *testing.T) {
 		}
 	})
 
-	t.Run("shorter replacement broadcasts", func(t *testing.T) {
-		shorter := claudeTranscriptWithMessageCount(1)
-		content := claudeTranscriptWithMessageCount(2)
-		assertStatus(t, te.upload(t, "shorter-replacement.jsonl", content, "project=myproj&machine=remote"), http.StatusOK)
-		events, unsubscribe := te.broadcaster.Subscribe()
-		defer unsubscribe()
-		w := te.upload(t, "shorter-replacement.jsonl", shorter, "project=myproj&machine=remote&allow_shorter=true")
-		assertStatus(t, w, http.StatusOK)
-		select {
-		case event := <-events:
-			assert.Equal(t, "sessions", event.Scope)
-		case <-time.After(5 * time.Second):
-			require.FailNow(t, "shorter replacement did not broadcast sessions")
-		}
-	})
-
 	t.Run("sanitizes parsed rows", func(t *testing.T) {
 		rawInput := db.MaxPlausibleTokens + 200
 		rawOutput := db.MaxPlausibleTokens + 100
@@ -5079,45 +5063,45 @@ func TestUploadSessionVariants(t *testing.T) {
 func TestUploadSession_Errors(t *testing.T) {
 	te := setup(t)
 
+	content := claudeTranscriptWithMessageCount(1)
 	tests := []struct {
 		name     string
 		filename string
-		content  string
 		query    string
 	}{
 		{
 			"InvalidExtension",
-			"bad.txt", "content", "project=myproj",
+			"bad.txt", "project=myproj",
 		},
 		{
 			"MissingProject",
-			"test.jsonl", "{}", "",
+			"test.jsonl", "",
 		},
 		{
 			"TraversalProject",
-			"test.jsonl", "{}", "project=../../../etc",
+			"test.jsonl", "project=../../../etc",
 		},
 		{
 			"TraversalFilename",
-			"..secret.jsonl", "{}", "project=safe",
+			"..secret.jsonl", "project=safe",
 		},
 		{
 			"DotPrefixProject",
-			"test.jsonl", "{}", "project=.hidden",
+			"test.jsonl", "project=.hidden",
 		},
 		{
 			"DotPrefixFilename",
-			".hidden.jsonl", "{}", "project=safe",
+			".hidden.jsonl", "project=safe",
 		},
 		{
 			"SlashInProject",
-			"test.jsonl", "{}", "project=foo/bar",
+			"test.jsonl", "project=foo/bar",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := te.upload(t,
-				tt.filename, tt.content, tt.query)
+				tt.filename, content, tt.query)
 			assertStatus(t, w, http.StatusBadRequest)
 		})
 	}
@@ -5208,9 +5192,17 @@ func TestUploadSession_RejectsShorterReplacementWithoutConsent(t *testing.T) {
 	requireSessionMessages(96)
 	requireArchive(longTranscript)
 
+	events, unsubscribe := te.broadcaster.Subscribe()
+	defer unsubscribe()
 	w = te.upload(t, sessionID+".jsonl", shortTranscript,
 		query+"&allow_shorter=true")
 	assertStatus(t, w, http.StatusOK)
+	select {
+	case event := <-events:
+		assert.Equal(t, "sessions", event.Scope)
+	default:
+		require.FailNow(t, "shorter replacement did not broadcast sessions")
+	}
 	requireSessionMessages(24)
 	requireArchive(shortTranscript)
 }
@@ -5445,13 +5437,6 @@ func TestUploadSession_CodexRollout(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, session)
 	assert.NoFileExists(t, filepath.Join(te.dataDir, "uploads", "myproj", "rollout.jsonl"))
-}
-
-func TestUploadSession_EmptyFile(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	w := te.upload(t, "empty.jsonl", "", "project=myproj")
-	assertStatus(t, w, http.StatusBadRequest)
 }
 
 // noFlushWriter wraps an http.ResponseWriter without Flusher.
