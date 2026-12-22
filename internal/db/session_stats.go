@@ -117,8 +117,10 @@ func (db *DB) GetSessionStats(
 	accum := &velocityAccumulator{}
 	for _, id := range sessionIDs {
 		v := facts.session(id).velocity
-		accum.turnCycles = append(accum.turnCycles, v.turnCycles...)
-		accum.firstResponses = append(accum.firstResponses, v.firstResponses...)
+		if !geminiTakeoutSession(id) {
+			accum.turnCycles = append(accum.turnCycles, v.turnCycles...)
+			accum.firstResponses = append(accum.firstResponses, v.firstResponses...)
+		}
 		accum.totalMsgs += v.totalMsgs
 		accum.activeMinutes += v.activeMinutes
 	}

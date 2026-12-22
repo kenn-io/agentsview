@@ -2311,6 +2311,28 @@ func TestGetAnalyticsVelocity_ToolUsage(t *testing.T) {
 	})
 }
 
+func TestVelocityTakeoutAndMeasuredZero(t *testing.T) {
+	takeout := "gemini-apps:" + strings.Repeat("a", 64)
+	web := "gemini-apps:c_example"
+	oneMinute, zero := 60.0, 0.0
+	sessions := map[string]VelocitySession{
+		takeout: {Agent: "gemini-apps", MessageCount: 2},
+		web:     {Agent: "gemini-apps", MessageCount: 2},
+		"other": {Agent: "claude", MessageCount: 2},
+	}
+	velocities := map[string]SessionVelocity{
+		takeout: {Messages: 2, FirstResponse: &zero},
+		web:     {Messages: 2, FirstResponse: &zero},
+		"other": {Messages: 2, FirstResponse: &oneMinute},
+	}
+	result := BuildVelocityResponseFromSessions([]string{takeout, "other"}, sessions, velocities, nil)
+	assert.Equal(t, 60.0, result.Overall.FirstResponseSec.P50)
+	sessions["zero"] = VelocitySession{Agent: "claude", MessageCount: 2}
+	velocities["zero"] = SessionVelocity{Messages: 2, FirstResponse: &zero}
+	result = BuildVelocityResponseFromSessions([]string{web, "zero", "other"}, sessions, velocities, nil)
+	assert.Equal(t, 0.0, result.Overall.FirstResponseSec.P50)
+}
+
 func TestGetAnalyticsVelocity_ModelFilterUsesMatchingRowsOnly(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

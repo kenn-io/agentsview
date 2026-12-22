@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -3881,6 +3882,17 @@ func SessionVelocities(msgs map[string][]TimingMessage) map[string]SessionVeloci
 	return out
 }
 
+// Takeout IDs are hashes of activity timestamps; web conversation IDs use c_.
+// Takeout supplies only one timestamp for both messages.
+func geminiTakeoutSession(id string) bool {
+	hash, ok := strings.CutPrefix(id, "gemini-apps:")
+	if !ok || len(hash) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil
+}
+
 // BuildVelocityResponseFromSessions aggregates per-session velocity
 // contributions and tool counts by agent and complexity. A session missing
 // from velocities, or with fewer than two timing rows, contributes nothing.
@@ -3893,6 +3905,10 @@ func BuildVelocityResponseFromSessions(sessionIDs []string, sessionMap map[strin
 	for _, sid := range sessionIDs {
 		info := sessionMap[sid]
 		velocity := velocities[sid]
+		if geminiTakeoutSession(sid) {
+			velocity.FirstResponse = nil
+			velocity.TurnCycles = nil
+		}
 		if velocity.Messages < 2 {
 			continue
 		}
