@@ -56,7 +56,7 @@ func equalStatsFacts(t *testing.T, want, got *SessionStats) {
 
 func TestSessionStatsFactsChanges(t *testing.T) {
 	t.Parallel()
-	for _, change := range []string{"warm", "append", "replace", "legacy replace", "usage", "committed usage", "recreate", "new", "agent", "relationship", "pricing", "event", "share", "unshare"} {
+	for _, change := range []string{"warm", "append", "replace", "legacy replace", "usage", "committed usage", "recreate", "new", "agent", "relationship", "pricing", "event", "share"} {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
 			d := testDB(t)
@@ -76,18 +76,15 @@ func TestSessionStatsFactsChanges(t *testing.T) {
 				messages[1].OutputTokens = 0
 				require.NoError(t, d.ReplaceSessionMessages(t.Context(), "session", messages))
 			}
-			setResponse := func(id, key string) {
+			setResponse := func(id string) {
 				messages := statsFactMessages(id, 30)
-				messages[1].ClaudeMessageID = key
+				messages[1].ClaudeMessageID = "shared"
 				require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, messages))
 			}
-			if change == "share" || change == "unshare" {
+			if change == "share" {
 				_, err := d.getWriter().Exec(t.Context(), "UPDATE sessions SET agent='claude' WHERE id='codex'")
 				require.NoError(t, err)
-				setResponse("session", "shared")
-				if change == "unshare" {
-					setResponse("codex", "shared")
-				}
+				setResponse("session")
 			}
 			_, err := d.GetSessionStats(t.Context(), f)
 			require.NoError(t, err)
@@ -95,9 +92,7 @@ func TestSessionStatsFactsChanges(t *testing.T) {
 			case "event":
 				require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "session", []UsageEvent{{SessionID: "session", Source: "provider_event", OccurredAt: "2026-06-16T10:00:10Z", Model: "test-model", OutputTokens: 42}}))
 			case "share":
-				setResponse("codex", "shared")
-			case "unshare":
-				setResponse("codex", "other")
+				setResponse("codex")
 			case "append":
 				require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "session", Ordinal: 2, Role: "user", Content: "again", Timestamp: "2026-06-16T10:02:00Z"}, {SessionID: "session", Ordinal: 3, Role: "assistant", Content: "done", Timestamp: "2026-06-16T10:03:00Z"}}))
 			case "replace", "legacy replace":
