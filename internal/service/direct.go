@@ -1316,27 +1316,10 @@ func (b *directBackend) UsagePairwiseComparison(
 		if dimension == "project" {
 			values = filter.ProjectFilterLabels()
 		}
-		result, ok := rankingResult.Pairwise.Side(dimension, values)
-		if !ok || result.Totals.TotalCost.Microdollars == 0 {
-			return b.db.GetDailyUsage(ctx, filter)
+		if result, ok := rankingResult.Pairwise.Side(dimension, values); ok && !usagePairwiseSideUnpriced(rankingResult, dimension, values) && result.Totals.TotalCost.Microdollars != 0 {
+			return result, nil
 		}
-		// Ranked sides omit pricing marks. Check only the selected models or project labels.
-		if dimension == "model" {
-			for _, model := range rankingResult.UnpricedModels {
-				if slices.Contains(values, model) {
-					return b.db.GetDailyUsage(ctx, filter)
-				}
-			}
-		} else if len(rankingResult.UnpricedModels) > 0 {
-			for _, day := range rankingResult.Daily {
-				for _, project := range day.ProjectBreakdowns {
-					if project.Unpriced && slices.Contains(values, project.Project) {
-						return b.db.GetDailyUsage(ctx, filter)
-					}
-				}
-			}
-		}
-		return result, nil
+		return b.db.GetDailyUsage(ctx, filter)
 	}
 	group, groupCtx := errgroup.WithContext(ctx)
 	if !leftEmpty {
@@ -1364,6 +1347,21 @@ func (b *directBackend) UsagePairwiseComparison(
 	out.Left.Dimension, out.Left.Value = req.LeftDimension, req.LeftValue
 	out.Right.Dimension, out.Right.Value = req.RightDimension, req.RightValue
 	return &out, nil
+}
+
+// usagePairwiseSideUnpriced reports whether a selected model or project has
+// unpriced usage. Ranked sides omit pricing marks.
+func usagePairwiseSideUnpriced(ranking db.DailyUsageResult, dimension string, values []string) bool {
+	if dimension == "model" {
+		return slices.ContainsFunc(ranking.UnpricedModels, func(model string) bool {
+			return slices.Contains(values, model)
+		})
+	}
+	return slices.ContainsFunc(ranking.Daily, func(day db.DailyUsageEntry) bool {
+		return slices.ContainsFunc(day.ProjectBreakdowns, func(p db.ProjectBreakdown) bool {
+			return p.Unpriced && slices.Contains(values, p.Project)
+		})
+	})
 }
 
 // maxContentSearchContext is the largest --context value SearchContent
