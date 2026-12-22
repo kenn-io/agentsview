@@ -478,8 +478,8 @@ func upsertChatGPTConversation(
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
 	canonical := canonicalChatGPTMessages(store, importedSession(s), msgs, policy)
-	if restoresBlankChatGPTConversation(archived, canonical) {
-		return replaceSyncedConversation(ctx, store, aligned, msgs, false)
+	if restoresChatGPTVoice(store, result, archived, canonical) {
+		return replaceSyncedConversation(ctx, store, result, identityMessages(s.ID, result.Messages), false)
 	}
 	if len(canonical) < len(archived) {
 		return importNew, refuse(RefusalShorterExport, fmt.Errorf(
@@ -540,34 +540,25 @@ func upsertChatGPTConversation(
 	return importUpdated, nil
 }
 
-// Older imports kept blank voice prompts and dropped the intervening
-// replies. Preserve saved turns in order, including any typed exchanges.
-func restoresBlankChatGPTConversation(archived, incoming []db.Message) bool {
-	if len(incoming) <= len(archived) {
+// restoresChatGPTVoice reports whether the archive holds what imports saved
+// before voice transcripts were read, and the transcripts change those rows.
+func restoresChatGPTVoice(store db.Store, result parser.ParseResult, archived, incoming []db.Message) bool {
+	if result.ChatGPTUnvoiced == nil || startsWithArchived(archived, incoming) {
 		return false
 	}
-	filled := false
-	for _, next := range incoming {
-		if len(archived) == 0 {
-			break
-		}
-		row := archived[0]
-		blank := row.Content == "" && row.ContentLength == 0 && !row.HasToolUse && len(row.ToolCalls) == 0
-		sameText := row.Content == next.Content && row.ContentLength == next.ContentLength
-		if row.Role != next.Role || row.IsSystem != next.IsSystem || row.Timestamp != next.Timestamp ||
-			(row.SourceUUID != "" && row.SourceUUID != next.SourceUUID) ||
-			!blank && (!sameText || !sameToolCalls(row.ToolCalls, next.ToolCalls)) {
-			if next.Role == "assistant" {
-				continue
-			}
-			return false
-		}
-		if blank && row.Role == "user" && next.Content != "" {
-			filled = true
-		}
-		archived = archived[1:]
+	old := alignChatGPTLegacyReplies(store, *result.ChatGPTUnvoiced, archived)
+	msgs := identityMessages(old.Session.ID, old.Messages)
+	return startsWithArchived(archived, canonicalChatGPTMessages(
+		store, importedSession(old.Session), msgs, storeArchiveContent(store),
+	))
+}
+
+func startsWithArchived(archived, incoming []db.Message) bool {
+	if len(incoming) < len(archived) {
+		return false
 	}
-	return filled && len(archived) == 0
+	_, ok := compareSyncedPrefix(archived, incoming[:len(archived)], true) //nolint:nilaway // A nil incoming only passes the length check when archived is empty.
+	return ok
 }
 
 // alignChatGPTLegacyReplies restores omitted rows that match the archive.

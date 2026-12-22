@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -230,7 +231,49 @@ func convertChatGPTConversation(
 		UserMessageCount: userCount,
 	}
 
-	return ParseResult{Session: sess, Messages: msgs, ChatGPTOmittedReplies: omitted}, true
+	return withUnvoicedChatGPTRows(ParseResult{Session: sess, Messages: msgs, ChatGPTOmittedReplies: omitted}, nodes, assets), true
+}
+
+// withUnvoicedChatGPTRows adds the rows imports saved before voice
+// transcripts were read, so a re-import can recognize them.
+func withUnvoicedChatGPTRows(result ParseResult, nodes []chatGPTNode, assets AssetResolver) ParseResult {
+	unvoiced := unvoicedChatGPTNodes(nodes)
+	if unvoiced == nil {
+		return result
+	}
+	msgs, _ := buildChatGPTMessages(unvoiced, assets)
+	msgs, omitted := dropEmptyChatGPTReplies(msgs)
+	result.ChatGPTUnvoiced = &ParseResult{Session: result.Session, Messages: msgs, ChatGPTOmittedReplies: omitted}
+	return result
+}
+
+// unvoicedChatGPTNodes returns nodes with their voice transcripts removed,
+// or nil when there are none.
+func unvoicedChatGPTNodes(nodes []chatGPTNode) []chatGPTNode {
+	var out []chatGPTNode
+	for i, node := range nodes {
+		if node.Message == nil {
+			continue
+		}
+		parts := slices.DeleteFunc(slices.Clone(node.Message.Content.Parts), isChatGPTTranscript)
+		if len(parts) == len(node.Message.Content.Parts) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(nodes)
+		}
+		msg := *node.Message
+		msg.Content.Parts = parts
+		out[i].Message = &msg
+	}
+	return out
+}
+
+func isChatGPTTranscript(part jsontext.Value) bool {
+	var obj struct {
+		ContentType string `json:"content_type"`
+	}
+	return json.Unmarshal(part, &obj) == nil && obj.ContentType == "audio_transcription"
 }
 
 // linearizeDAG walks parent pointers from currentNode to root,

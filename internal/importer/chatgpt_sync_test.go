@@ -83,20 +83,87 @@ func TestChatGPTRecoverBlankVoiceChat(t *testing.T) {
 	}
 }
 
-func TestChatGPTRecoverVoiceWithoutSourceIDs(t *testing.T) {
-	saved := []db.Message{{Role: "user"}, {Role: "assistant", Content: "Later", Timestamp: "3"}}
-	export := []db.Message{
-		{Role: "user", SourceUUID: "prompt", Content: "Question"},
-		{Role: "assistant", Content: "Answer", Timestamp: "2"},
-		saved[1],
+// chatGPTVoiceConv renders chat "cg-1", with each multimodal_text node
+// holding its text as a voice transcript.
+func chatGPTVoiceConv(chain ...chatGPTNodeSpec) string {
+	conv := chatGPTChainConvID("cg-1", chain...)
+	for _, n := range chain {
+		if n.contentType == "multimodal_text" {
+			conv = strings.Replace(conv, `"multimodal_text","text":"`+n.text+`"`,
+				`"multimodal_text","parts":[{"content_type":"audio_transcription","text":"`+n.text+`"}]`, 1)
+		}
 	}
-	assert.True(t, restoresBlankChatGPTConversation(saved, export))
-	assert.False(t, restoresBlankChatGPTConversation(saved, export[:2]))
-	saved[0].SourceUUID = "different"
-	assert.False(t, restoresBlankChatGPTConversation(saved, export))
-	saved[0].SourceUUID = "prompt"
-	export[0].Content = ""
-	assert.False(t, restoresBlankChatGPTConversation(saved, export))
+	return conv
+}
+
+// An earlier parser skipped transcripts, so archiving the export with its
+// transcripts hidden reproduces what that parser saved.
+func TestImportChatGPTRecoverVoiceRows(t *testing.T) {
+	const id = "chatgpt:cg-1"
+	const markup = `Use <Entity category=\"software\" value=\"Example Synth\"/> now.`
+	question := chatGPTNodeSpec{"user", "multimodal_text", "Question"}
+	answer := chatGPTNodeSpec{"assistant", "multimodal_text", "Answer"}
+
+	for _, tc := range []struct {
+		name  string
+		chain []chatGPTNodeSpec
+		// older rewrites the archived typed reply in an earlier format.
+		older string
+		want  []string
+	}{
+		{name: "no reply", chain: []chatGPTNodeSpec{question}, want: []string{"Question"}},
+		{
+			name:  "typed reply",
+			chain: []chatGPTNodeSpec{question, {"assistant", "text", "Reply"}},
+			want:  []string{"Question", "Reply"},
+		},
+		{
+			name:  "voice reply using a tool",
+			chain: []chatGPTNodeSpec{question, answer, {"tool", "code", "print(1)"}},
+			want:  []string{"Question", "Answer"},
+		},
+		{
+			name:  "earlier reply saved with markup",
+			chain: []chatGPTNodeSpec{{"user", "text", "Typed"}, {"assistant", "text", markup}, question, answer},
+			older: `Use <Entity category="software" value="Example Synth"/> now.`,
+			want:  []string{"Typed", "Use Example Synth now.", "Question", "Answer"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			voice := chatGPTVoiceConv(tc.chain...)
+			f := newChatGPTReplaceFixture(t, strings.ReplaceAll(voice, "audio_transcription", "unread"))
+			if tc.older != "" {
+				storeOlderParse(t, f.d, tc.older)
+			}
+			f.write(t, voice)
+			stats := f.importWith(t, f.d)
+			assert.Empty(t, stats.Refusals)
+			assert.Equal(t, 1, stats.Updated)
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, messageContents(rows))
+		})
+	}
+}
+
+func TestImportChatGPTRefusesRewriteOfBlankPrompt(t *testing.T) {
+	const id = "chatgpt:cg-1"
+	f := newChatGPTReplaceFixture(t, chatGPTChainConvID("cg-1",
+		chatGPTNodeSpec{"user", "text", ""},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+	))
+	f.write(t, chatGPTChainConvID("cg-1",
+		chatGPTNodeSpec{"user", "text", "Different"},
+		chatGPTNodeSpec{"assistant", "text", "Reply"},
+		chatGPTNodeSpec{"user", "text", "Another"},
+		chatGPTNodeSpec{"assistant", "text", "Exchange"},
+	))
+	stats := f.importWith(t, f.d)
+	assert.Len(t, stats.Refusals, 1)
+	assert.Zero(t, stats.Updated)
+	rows, err := f.d.GetAllMessages(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"", "Reply"}, messageContents(rows))
 }
 
 func TestSyncChatGPTAppendFreshnessAndBranchChanges(t *testing.T) {
