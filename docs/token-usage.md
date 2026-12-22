@@ -881,12 +881,10 @@ for later usage until the next reported charge.
 
 When a session has per-call usage from `session-store.db` or receipts, a later
 reply alone doesn't change the reported charge. The reply's cost is added when
-the next shutdown reports a new total. If later per-call usage makes the charge
-stale, AgentsView estimates the whole session until then. That happens when
-receipts are the selected source, or when the session has linked subagents.
+the next shutdown reports a new total.
 
 When the selected data contains a reported session cost and none of the cases
-above adds estimates to it or drops it, AgentsView suppresses every
+above adds estimates to it, AgentsView suppresses every
 catalog-priced estimate for that session to avoid double counting across models,
 days, and resumed segments. Historical Copilot sessions without `totalNanoAiu`
 and other Copilot-family agents keep catalog pricing.

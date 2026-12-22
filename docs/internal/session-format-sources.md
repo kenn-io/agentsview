@@ -1093,16 +1093,16 @@ fixtures retain this field; missing identities remain source-local.
   including empty timeout statuses. They add no result event when `status` is
   absent, except when the output is plain text. Synthetic coverage in
   `TestParseCodexSession_FunctionCalls` and
-  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and an
-  in-place reparse for Codex at data version 164.
+  `TestCodexCodeModeWaitOutputUpgradeReparsesInPlace` verifies the result and
+  an in-place reparse for Codex at data version 164.
 
 - **Refused agent launches and aborted waits (checked 2026-12-21):** When Codex
   refuses a `spawn_agent` call or aborts a `wait_agent` call,
   `function_call_output.output` can be plain text giving the reason instead of
   a JSON object, as
   [issue #4193](https://github.com/kenn-io/agentsview/issues/4193) reports.
-  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as
-  a normal tool result with no status or agent link. JSON results keep their
+  Agentsview stores plain text from `spawn_agent`, `wait`, and `wait_agent` as a
+  normal tool result with no status or agent link. JSON results keep their
   existing handling. Data version 240 reparses Codex, TraeX, Augure Code, and
   Open Interpreter sources in place. The corpus uses synthetic text.
   `TestParseCodexSession_FunctionCalls` covers the stored results, and
@@ -2293,9 +2293,8 @@ fixtures retain this field; missing identities remain source-local.
   which suppresses catalog estimates for the whole session, later usage
   included. A later subagent reply alone leaves the parent's
   `copilot-reported` cost in place. With store rows or receipts, later replies
-  never settle or drop the charge; the next charged shutdown includes them. Only
-  the later receipts and store requests described above clear it. Verified
-  2026-12-22 against the generated types in the published
+  never settle or drop the charge; the next charged shutdown includes them.
+  Verified 2026-12-22 against the generated types in the published
   [Copilot SDK 1.0.34 package](https://registry.npmjs.org/@github/copilot-sdk/-/copilot-sdk-1.0.34.tgz)
   (SHA1 `9ed6badff2f79aeea7c0a8f6c439c1a281070c73`): `ShutdownData`
   describes its `totalNanoAiu` as "Session-wide accumulated nano-AI units
@@ -4176,7 +4175,7 @@ schemas keep their existing ordering behavior.
   [agent loop](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/agent/src/agent-loop.ts#L774-L787)
   writes `isError` on each `toolResult`. The
   [session manager](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/coding-agent/src/core/session-manager.ts#L1053-L1061)
-  stores it under `message`. Data version 242 reparses the Pi family so
+  stores it under `message`. Data version 241 reparses the Pi family so
   explicit success or failure takes precedence over text in tool output.
   Results without a flag keep content-based detection.
 - **Raw capture (2026-12-09):** Reverified against the pinned upstream sources
