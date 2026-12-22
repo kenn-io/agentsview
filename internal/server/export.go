@@ -770,7 +770,6 @@ const thinkingHTML = `<div class="thinking-block">` +
 
 type exportFence struct {
 	goldparser.BlockParser
-	starts map[ast.Node]int
 	blocks []exportBlock
 }
 
@@ -784,7 +783,7 @@ func (p *exportFence) Open(parent ast.Node, reader goldtext.Reader, ctx goldpars
 	start := segment.Start - segment.Padding + ctx.BlockOffset()
 	node, state := p.BlockParser.Open(parent, reader, ctx)
 	if node != nil {
-		p.starts[node] = start
+		p.blocks = append(p.blocks, exportBlock{start, segment.Stop, node.(*ast.CodeBlock)})
 	}
 	return node, state
 }
@@ -792,23 +791,21 @@ func (p *exportFence) Open(parent ast.Node, reader goldtext.Reader, ctx goldpars
 func (p *exportFence) Continue(node ast.Node, reader goldtext.Reader, ctx goldparser.Context) goldparser.State {
 	line, segment := reader.PeekLine()
 	state := p.BlockParser.Continue(node, reader, ctx)
-	if state == goldparser.Close {
-		end := segment.Stop
-		if len(line) > 0 && line[len(line)-1] == '\n' {
-			end--
-		}
-		if len(line) > 1 && line[len(line)-2] == '\r' && line[len(line)-1] == '\n' {
-			end--
-		}
-		p.blocks = append(p.blocks, exportBlock{p.starts[node], end, node.(*ast.CodeBlock)})
+	end := segment.Stop
+	if len(line) > 0 && line[len(line)-1] == '\n' {
+		end--
 	}
+	if len(line) > 1 && line[len(line)-2] == '\r' && line[len(line)-1] == '\n' {
+		end--
+	}
+	p.blocks[len(p.blocks)-1].end = end
 	return state
 }
 
 func exportCodeBlocks(input string) (string, []string) {
 	input = strings.ReplaceAll(input, "\x00", "")
 	source := []byte(input)
-	fence := &exportFence{BlockParser: goldparser.NewFencedCodeBlockParser(), starts: make(map[ast.Node]int)}
+	fence := &exportFence{BlockParser: goldparser.NewFencedCodeBlockParser()}
 	md := goldparser.New(goldparser.WithDefaultParsers(false), goldparser.WithBlockParsers(
 		util.Prioritized(goldparser.NewSetextHeadingParser(), 100),
 		util.Prioritized(goldparser.NewThematicBreakParser(), 200),

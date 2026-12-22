@@ -187,6 +187,17 @@ func TestFormatContentForExport_FencedCode(t *testing.T) {
 	assert.Equal(t, want, formatContentForExport(input))
 }
 
+func TestFormatContentForExport_UnclosedFence(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ input, want string }{
+		{"```js\nconst greeting = `Welcome ${name}`;\n", "<pre><code>const greeting = `Welcome ${name}`;\n</code></pre>\n"},
+		{"- item\n  ```js\n  `value`\n- next", "- item\n  <pre><code>`value`\n</code></pre>\n- next"},
+		{"> ```js\n> `value`\n\nafter", "&gt; <pre><code>`value`\n</code></pre>\n\nafter"},
+	} {
+		assert.Equal(t, tt.want, formatContentForExport(tt.input))
+	}
+}
+
 func TestFormatContentForExport_ThinkingWithFence(t *testing.T) {
 	t.Parallel()
 	input := "[Thinking]\nplan\n```go\nx := `value`\n```\ndone\n[/Thinking]\nanswer"
@@ -229,7 +240,7 @@ func TestFormatContentForExport_ParsedFences(t *testing.T) {
 		{"~~~~~js\n~~~\n~~~~~", "<pre><code>~~~\n</code></pre>"},
 		{"Type ``` then press Enter\n\n```\nhello\n```", "Type ``` then press Enter\n\n<pre><code>hello\n</code></pre>"},
 		{"<details>\n```\nx\n```\n</details>", "&lt;details&gt;\n<pre><code>x\n</code></pre>\n&lt;/details&gt;"},
-		{"[Thinking]\n```\nx\n[/Thinking]", "<div class=\"thinking-block\"><div class=\"thinking-label\">Thinking</div>```\nx</div>"},
+		{"[Thinking]\n```\nx\n[/Thinking]", "<div class=\"thinking-block\"><div class=\"thinking-label\">Thinking</div><pre><code>x\n[/Thinking]\n</code></pre></div>"},
 		{"- item\n  ```\n  x\n  ```\n- next", "- item\n  <pre><code>x\n</code></pre>\n- next"},
 	} {
 		assert.Equal(t, tt.want, formatContentForExport(tt.input))
