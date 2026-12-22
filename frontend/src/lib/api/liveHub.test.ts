@@ -158,10 +158,11 @@ describe("shared live stream", () => {
     expect(duplicateArchive.postMessage).toHaveBeenCalledOnce();
     expect(archive.map((frame) => frame.type)).toEqual(["events_ready"]);
     hub.leave(duplicateArchive);
-    hub.update(aPort, request("a"));
-    hub.update(bPort, request("b"));
-    expect(sources).toHaveLength(1);
-    vi.advanceTimersByTime(250);
+    hub.batch(() => {
+      hub.update(aPort, request("a"));
+      hub.update(bPort, request("b"));
+    });
+    expect(sources).toHaveLength(2);
     expect(old.closed).toBe(false);
     const next = sources[1]!;
     expect(next.url.searchParams.getAll("session")).toEqual(["a", "b"]);
@@ -402,9 +403,7 @@ describe("shared live stream", () => {
     hub.update(archive, request());
     sources[0]!.emit("events_ready", "{}");
     hub.update(a, request("a"));
-    vi.advanceTimersByTime(250);
     hub.update(b, request("b"));
-    vi.advanceTimersByTime(250);
     expect(sources[0]!.closed).toBe(false);
     expect(sources[1]!.closed).toBe(true);
     sources[0]!.emit("data_changed", '{"scope":"sessions"}');
