@@ -31,7 +31,8 @@ The command gathers several categories of data:
 - **Cache economics.** Cache hit ratio, spend, and savings against uncached
   input across every agent that records token usage or cost. Stats counts a Claude
   response once across selected sessions. It also counts copied replies once
-  when they share an agent and source ID.
+  when they share an agent and source ID. Totals include subagents, but the
+  per-session hit-ratio histogram counts only root sessions.
 - **Claude-only adoption.** Plan-mode adoption, subagent activity, and skill
   counts when the window has Claude Code sessions.
 - **Temporal activity.** Active UTC-hour buckets plus the reporter timezone.
@@ -53,7 +54,8 @@ The command gathers several categories of data:
 By default, `agentsview report stats` excludes one-shot sessions (one user
 message or fewer) and automated sessions. Pass `--include-one-shot` to add
 one-shot sessions back, and pass `--include-automated` to add automated
-sessions back.
+sessions back. Non-automated one-shot subagents count toward totals and mixes
+either way.
 
 Since 0.25.0, stats reporting uses each session's stored `is_automated` value
 as the authority for human versus automation scope. That classification drives

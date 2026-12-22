@@ -26,7 +26,7 @@ type sessionStatsFacts struct {
 	models                    map[string]int64
 	usageKeys                 []uint64
 	velocity                  velocityAccumulator
-	cache                     *sessionCacheTotals
+	cache, rootCache          *sessionCacheTotals
 	planMode                  bool
 	subagents                 int
 	skills                    map[string]struct{}
@@ -358,7 +358,7 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 		}
 		f := *facts.session(id)
 		f.models = map[string]int64{}
-		f.cache = nil
+		f.cache, f.rootCache = nil, nil
 		facts[id] = &f
 	}
 	rows, err := load(peers)
@@ -373,13 +373,13 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 	if len(rootPeers) == 0 || len(rootPeers) == len(peers) {
 		return nil
 	}
-	// A subagent may own the response for model mix, but not root economics.
+	// A subagent may own the response for model mix, but not the root histogram.
 	rows = slices.DeleteFunc(rows, func(r usageScanRow) bool { return !roots[r.sessionID] })
 	if err := accumulateStatsUsage(rows, rootPeers, rootFacts, resolver, memo); err != nil {
 		return err
 	}
 	for _, id := range rootPeers {
-		facts.session(id).cache = rootFacts.session(id).cache
+		facts.session(id).rootCache = rootFacts.session(id).cache
 	}
 	return nil
 }

@@ -135,7 +135,7 @@ func (db *DB) GetSessionStats(
 
 	computeAgentPortfolio(stats, rowsWithSubagents, rows)
 
-	if err := computeCacheEconomics(stats, rows, facts); err != nil {
+	if err := computeCacheEconomics(stats, sessionIDsAll, sessionIDs, facts); err != nil {
 		return nil, fmt.Errorf(
 			"computing cache economics: %w", err,
 		)
@@ -254,15 +254,20 @@ func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents b
 	}
 	if f.ApplyDefaultVisibility {
 		visibilityBuilder := NewQueryBuilder(SQLiteQueryDialect(), len(args))
-		preds, _ = appendSessionVisibilityPredicates(
+		var oneShot string
+		preds, oneShot = appendSessionVisibilityPredicates(
 			preds,
 			SessionFilter{
+				IncludeChildren:  includeSubagents,
 				ExcludeOneShot:   !f.IncludeOneShot,
 				ExcludeAutomated: !f.IncludeAutomated,
 			},
 			visibilityBuilder,
 			func(col string) string { return "s." + col },
 		)
+		if oneShot != "" {
+			preds = append(preds, "("+oneShot+" OR s.relationship_type = 'subagent')")
+		}
 		args = append(args, visibilityBuilder.Args()...)
 	}
 
@@ -986,7 +991,7 @@ type sessionCacheTotals struct {
 }
 
 // computeCacheEconomics populates stats.CacheEconomics from every
-// agent's root sessions. Leave it absent when none records usage or cost.
+// agent, including subagents. Leave it absent when none records usage or cost.
 //
 // Overall hit ratio is the weighted mean of cache_read over
 // (input + cache_read + cache_creation), weighted by each session's
@@ -1003,16 +1008,8 @@ type sessionCacheTotals struct {
 // rate (the counterfactual where the workload never cached). A missing
 // pricing row zeroes out that model's contribution — the same
 // graceful-degrade behaviour as GetDailyUsage.
-func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts sessionStatsFactsByID) error {
-	ids := make([]string, 0, len(rows))
-	for _, r := range rows {
-		if facts.session(r.id).cache != nil {
-			ids = append(ids, r.id)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
+func computeCacheEconomics(stats *SessionStats, ids, rootIDs []string, facts sessionStatsFactsByID) error {
+	hasUsage := false
 	ce := &StatsCacheEconomics{
 		CacheHitRatio: CacheHitRatioDistribution{
 			Buckets: buildCacheHitRatioBuckets(),
@@ -1029,6 +1026,10 @@ func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts se
 	sort.Strings(ids)
 	for _, id := range ids {
 		totals := facts.session(id).cache
+		if totals == nil {
+			continue
+		}
+		hasUsage = true
 		denom := totals.inputTok + totals.cacheReadT +
 			totals.cacheCreateT
 		dollarsSpent, err = money.Add(dollarsSpent, totals.dollarsSpent)
@@ -1044,9 +1045,23 @@ func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts se
 		}
 		cacheReadSum += totals.cacheReadT
 		denominatorSum += denom
+	}
+	// A shared response can belong to a subagent in the overall totals.
+	for _, id := range rootIDs {
+		totals := facts.session(id).rootCache
+		if totals == nil {
+			continue
+		}
+		denom := totals.inputTok + totals.cacheReadT + totals.cacheCreateT
+		if denom <= 0 {
+			continue
+		}
 		ratio := float64(totals.cacheReadT) / float64(denom)
 		addBucket(ce.CacheHitRatio.Buckets,
 			cacheHitRatioEdges, ratio)
+	}
+	if !hasUsage {
+		return nil
 	}
 	if denominatorSum > 0 {
 		ce.CacheHitRatio.Overall =
@@ -1090,6 +1105,7 @@ func accumulateStatsUsage(rows []usageScanRow, ids []string, facts sessionStatsF
 		}
 		if f.cache == nil {
 			f.cache = &sessionCacheTotals{}
+			f.rootCache = f.cache
 		}
 		totals := f.cache
 		totals.inputTok += int64(c.inputTokens)
