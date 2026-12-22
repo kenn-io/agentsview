@@ -2,18 +2,23 @@ package parser
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/ctxio"
 )
 
 // reasonixMessage represents a single line in a Reasonix JSONL
 // transcript.
 type reasonixMessage struct {
+	CreatedAt        int64              `json:"createdAt"`
 	Role             string             `json:"role"`
 	Content          string             `json:"content"`
 	ReasoningContent string             `json:"reasoning_content"`
@@ -62,6 +67,17 @@ func (b *reasonixSessionBuilder) processLine(line string) error {
 		return nil //nolint:nilerr // Malformed provider records are skipped without discarding the transcript.
 	}
 
+	return b.processMessage(msg)
+}
+
+func (msg reasonixMessage) timestamp() time.Time {
+	if msg.CreatedAt == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(msg.CreatedAt).UTC()
+}
+
+func (b *reasonixSessionBuilder) processMessage(msg reasonixMessage) error {
 	if msg.Role == "" {
 		return nil
 	}
@@ -120,11 +136,9 @@ func (b *reasonixSessionBuilder) processLine(line string) error {
 		)
 	}
 
-	// Message ordering is tracked via ordinal; timestamps are
-	// set from metadata or file mtime after parsing completes.
-
 	b.messages = append(b.messages, ParsedMessage{
 		Ordinal:       b.ordinal,
+		Timestamp:     msg.timestamp(),
 		Role:          role,
 		Content:       content,
 		ContentLength: len(content),
@@ -153,6 +167,7 @@ func (b *reasonixSessionBuilder) processToolResult(
 
 	b.messages = append(b.messages, ParsedMessage{
 		Ordinal:       b.ordinal,
+		Timestamp:     msg.timestamp(),
 		Role:          RoleUser,
 		Content:       "",
 		ContentLength: len(content),
@@ -165,6 +180,70 @@ func (b *reasonixSessionBuilder) processToolResult(
 	b.ordinal++
 
 	return nil
+}
+
+func reasonixEventPath(path string) string {
+	return strings.TrimSuffix(path, ".jsonl") + ".events.jsonl"
+}
+
+// Replay from an empty transcript. Indexes count raw messages, including
+// roles that AgentsView doesn't display. A torn tail leaves the valid prefix.
+func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) (bool, error) {
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	dec := jsontext.NewDecoder(ctxio.Reader{Context: ctx, Reader: f})
+	count := 0
+	replayed := false
+	for {
+		var event struct {
+			Schema   int               `json:"schema_version"`
+			Type     string            `json:"type"`
+			Index    int               `json:"message_index"`
+			Messages []reasonixMessage `json:"messages"`
+		}
+		if err := json.UnmarshalDecode(dec, &event); err != nil {
+			var readErr *os.PathError
+			if errors.As(err, &readErr) {
+				return false, err
+			}
+			return replayed, ctx.Err()
+		}
+		if event.Schema != 1 {
+			if !replayed && event.Schema < 1 {
+				return false, nil
+			}
+			return false, fmt.Errorf("%s: unsupported Reasonix event schema %d", path, event.Schema)
+		}
+		switch event.Type {
+		case "replace":
+			b.messages = nil
+			b.ordinal = 0
+			b.firstMessage = ""
+			count = 0
+		case "append":
+			if event.Index != count {
+				return replayed, nil
+			}
+		default:
+			if !replayed {
+				return false, nil
+			}
+			return false, fmt.Errorf("%s: unsupported Reasonix event type %q", path, event.Type)
+		}
+		for _, msg := range event.Messages {
+			if err := b.processMessage(msg); err != nil {
+				return false, err
+			}
+		}
+		count += len(event.Messages)
+		replayed = true
+	}
 }
 
 // parseReasonixSession parses a Reasonix JSONL session file.
@@ -231,8 +310,11 @@ func parseReasonixSession(
 		}
 	}
 
-	// Parse JSONL lines
-	for {
+	replayed, err := b.replayEvents(ctx, reasonixEventPath(path))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for !replayed {
 		line, ok := lr.next()
 		if !ok {
 			break
@@ -382,7 +464,7 @@ func discoverReasonixSessions(reasonixDir string) []DiscoveredFile {
 						continue
 					}
 					if strings.HasSuffix(sessEntry.Name(), ".jsonl") &&
-						!strings.HasSuffix(sessEntry.Name(), ".meta") {
+						!strings.HasSuffix(sessEntry.Name(), ".events.jsonl") {
 						files = append(files, DiscoveredFile{
 							Path:    filepath.Join(sessionsDir, sessEntry.Name()),
 							Project: projectName,
@@ -415,7 +497,7 @@ func discoverReasonixSessions(reasonixDir string) []DiscoveredFile {
 					})
 				}
 			} else if strings.HasSuffix(entry.Name(), ".jsonl") &&
-				!strings.HasSuffix(entry.Name(), ".meta") {
+				!strings.HasSuffix(entry.Name(), ".events.jsonl") {
 				// Bare {id}.jsonl files
 				path := filepath.Join(globalSessDir, entry.Name())
 				files = append(files, DiscoveredFile{
@@ -432,7 +514,7 @@ func discoverReasonixSessions(reasonixDir string) []DiscoveredFile {
 		for _, entry := range entries {
 			if !entry.IsDir() &&
 				strings.HasSuffix(entry.Name(), ".jsonl") &&
-				!strings.HasSuffix(entry.Name(), ".meta") {
+				!strings.HasSuffix(entry.Name(), ".events.jsonl") {
 				path := filepath.Join(subagentsDir, entry.Name())
 				files = append(files, DiscoveredFile{
 					Path:  path,
@@ -448,7 +530,7 @@ func discoverReasonixSessions(reasonixDir string) []DiscoveredFile {
 		for _, entry := range entries {
 			if !entry.IsDir() &&
 				strings.HasSuffix(entry.Name(), ".jsonl") &&
-				!strings.HasSuffix(entry.Name(), ".meta") {
+				!strings.HasSuffix(entry.Name(), ".events.jsonl") {
 				path := filepath.Join(archiveDir, entry.Name())
 				files = append(files, DiscoveredFile{
 					Path:  path,
