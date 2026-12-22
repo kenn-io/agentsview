@@ -414,7 +414,6 @@ func parseVSCodeCopilotResponse(
 	raw []jsontext.Value,
 ) (string, []ParsedToolCall) {
 	var response strings.Builder
-	var code vscodeCodeContext
 	var toolCalls []ParsedToolCall
 
 	items := make([]vscodeCopilotResponseItem, 0, len(raw))
@@ -467,45 +466,16 @@ func parseVSCodeCopilotResponse(
 		case "prepareToolInvocation":
 			// Skip, the actual invocation comes later.
 		case "inlineReference":
-			response.WriteString(extractVSCodeInlineReference(item, code.width != 0))
+			response.WriteString(extractVSCodeInlineReference(item))
 		case "undoStop", "codeblockUri", "textEditGroup":
 			// Skip non-text items.
 		default:
 			// Markdown and unknown items both carry text in value.
-			code.consume(item.Value)
 			response.WriteString(item.Value)
 		}
 	}
 
 	return strings.TrimSpace(response.String()), toolCalls
-}
-
-type vscodeCodeContext struct {
-	marker byte
-	width  int
-}
-
-// Track Markdown delimiters across response items, ignoring inline
-// backticks inside fences and shorter runs inside multi-backtick spans.
-func (c *vscodeCodeContext) consume(text string) {
-	for i := 0; i < len(text); {
-		marker := text[i]
-		if marker != '`' && marker != '~' {
-			i++
-			continue
-		}
-		start := i
-		for i < len(text) && text[i] == marker {
-			i++
-		}
-		width := i - start
-		switch {
-		case c.width == 0 && (marker == '`' || width >= 3):
-			c.marker, c.width = marker, width
-		case c.marker == marker && (width == c.width || c.width >= 3 && width > c.width):
-			c.width = 0
-		}
-	}
 }
 
 func vscodeReferenceName(raw jsontext.Value) string {
@@ -516,7 +486,7 @@ func vscodeReferenceName(raw jsontext.Value) string {
 	return name
 }
 
-func extractVSCodeInlineReference(item vscodeCopilotResponseItem, inCode bool) string {
+func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
 	var ref vscodeCopilotInlineReference
 	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
 		return ""
@@ -526,8 +496,8 @@ func extractVSCodeInlineReference(item vscodeCopilotResponseItem, inCode bool) s
 		label = path.Base(ref.URI.Path)
 	}
 	label = cmp.Or(label, ref.FSPath, ref.Path, strings.TrimPrefix(ref.External, "file://"))
-	if label == "" || inCode {
-		return label
+	if label == "" {
+		return ""
 	}
 	return "`" + label + "`"
 }
