@@ -74,7 +74,8 @@ To widen the search without changing the sidebar, select **All Projects**.
 Full-text search matches words in any order and can index text inside
 tool-result images. Relevance sorting puts exact phrases first among equally
 scored matches. You can also turn on search by meaning from the palette or
-Settings to find related ideas and cite the matching conversation. [Search controls](/docs/usage/#command-palette) ·
+Settings to find related ideas and cite the matching conversation.
+[Search controls](/docs/usage/#command-palette) ·
 [Semantic search](/docs/semantic-search/).
 
 ## 06. Assess session health
