@@ -10,6 +10,7 @@ import (
 )
 
 func TestCursorS3ScannerRejectsNonTranscriptLayouts(t *testing.T) {
+	t.Parallel()
 	scan := cursorS3Scanner()
 	tests := []struct {
 		name string
@@ -332,6 +333,7 @@ func TestCursorS3DiscoverPrefersFlatOverSubagentStem(t *testing.T) {
 }
 
 func TestCursorS3LayoutRank(t *testing.T) {
+	t.Parallel()
 	root := "s3://bucket/laptop/raw/cursor/"
 	tests := []struct {
 		name string
@@ -376,6 +378,7 @@ func TestCursorS3DiscoverPrefersTopLevelTextOverSubagentJSONL(t *testing.T) {
 }
 
 func TestCursorS3ProviderRejectsNonTranscriptLayout(t *testing.T) {
+	t.Parallel()
 	p, ok := S3ProviderFor(AgentCursor)
 	require.True(t, ok)
 	scan := p.S3Scanner()

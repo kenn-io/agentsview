@@ -13,6 +13,7 @@ import (
 )
 
 func TestCodexCursorCache(t *testing.T) {
+	t.Parallel()
 	digest := sha256.Sum256([]byte("first prompt"))
 	state := codexCursorState{
 		model:                    "gpt-5",
@@ -205,6 +206,7 @@ func BenchmarkCodexCursorCacheWarmPut(b *testing.B) {
 }
 
 func TestCodexCursorSafeResumeOffset(t *testing.T) {
+	t.Parallel()
 	t.Run("zero offset in empty file", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "empty.jsonl")
 		require.NoError(t, os.WriteFile(path, nil, 0o644))
@@ -239,6 +241,7 @@ func TestCodexCursorSafeResumeOffset(t *testing.T) {
 }
 
 func TestCodexCursorConsumedSizeStopsBeforeValidEOF(t *testing.T) {
+	t.Parallel()
 	complete := "{}\n"
 	path := filepath.Join(t.TempDir(), "tail.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(complete+"{}"), 0o644))
@@ -253,6 +256,7 @@ func TestCodexCursorConsumedSizeStopsBeforeValidEOF(t *testing.T) {
 }
 
 func TestCodexCursorFullParseSeedBoundaries(t *testing.T) {
+	t.Parallel()
 	t.Run("empty file seeds offset zero", func(t *testing.T) {
 		path := createTestFile(t, "empty.jsonl", "")
 		provider := newCodexTestProvider(t)

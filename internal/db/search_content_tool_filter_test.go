@@ -10,6 +10,7 @@ import (
 // Image text records no result status, so only the tool filter reaches it,
 // through the owning call or result event.
 func TestSearchContentToolFilterImageText(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedUnitSession(t, d, "images", nil, []Message{
 		{Ordinal: 0, Role: "user", Content: "look at the screenshots"},

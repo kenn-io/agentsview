@@ -36,6 +36,7 @@ func kimiWorkFixtureAt(firstMessage string, timestamp int64) string {
 }
 
 func TestKimiWorkProviderDiscoveryFiltersAuxSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	wd := "wd_agentsview_e901f41e2366"
 	mainPath := filepath.Join(
@@ -106,6 +107,7 @@ func TestKimiWorkProviderDiscoveryFiltersAuxSessions(t *testing.T) {
 }
 
 func TestKimiWorkProviderFindSourceRoundTrip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	wd := "wd_workspace_3dc191b7d233"
 	sessionDir := "conv-8d3c0d67139455f66adebb1e"
@@ -176,6 +178,7 @@ func TestKimiWorkProviderFindSourceRoundTrip(t *testing.T) {
 }
 
 func TestKimiWorkProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	wd := "wd_agentsview_e901f41e2366"
 	sessionDir := "conv-3fac68340656963a67a35ba9"
@@ -227,6 +230,7 @@ func TestKimiWorkProviderParse(t *testing.T) {
 }
 
 func TestKimiWorkProviderParseRetainsProviderCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	wd := "wd_agentsview_e901f41e2366"
 	sessionDir := "conv-cwd"
@@ -253,6 +257,7 @@ func TestKimiWorkProviderParseRetainsProviderCwd(t *testing.T) {
 }
 
 func TestKimiWorkProviderMissingModelUsesDateAmbiguousAlias(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		timestamp int64
@@ -303,6 +308,7 @@ func TestKimiWorkProviderMissingModelUsesDateAmbiguousAlias(t *testing.T) {
 }
 
 func TestKimiWorkProviderAgentByPrefix(t *testing.T) {
+	t.Parallel()
 	def, ok := AgentByPrefix("kimi-work:wd_a_b:main:conv-1")
 	require.True(t, ok)
 	assert.Equal(t, AgentKimiWork, def.Type)
@@ -315,6 +321,7 @@ func TestKimiWorkProviderAgentByPrefix(t *testing.T) {
 }
 
 func TestKimiWorkProviderDiscoversSymlinkedWorkspaceDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetRoot := t.TempDir()
 	targetWorkspace := filepath.Join(targetRoot, "wd_agentsview_e901f41e2366")

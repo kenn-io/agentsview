@@ -8,6 +8,7 @@ import (
 )
 
 func TestMachineLabelsPersistUpdatesAndSurviveResync(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
 	require.NoError(t, source.SetSyncState(ctx, "last_push_at", "unrelated metadata"))
@@ -36,6 +37,7 @@ func TestMachineLabelsPersistUpdatesAndSurviveResync(t *testing.T) {
 }
 
 func TestResolveMachineFilter(t *testing.T) {
+	t.Parallel()
 	const id = "0123456789abcdef0123456789abcdef"
 	d := testDB(t)
 	ctx := t.Context()
@@ -149,6 +151,7 @@ func TestResolveMachineFilter(t *testing.T) {
 }
 
 func TestMatchingMachineIDsFindsQuotedAndTrashedIDs(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"id-b", "id'quoted"} {
 		require.NoError(t, d.UpsertSession(t.Context(), Session{ID: id, Machine: id, Project: "project", Agent: "claude", ParentSessionID: new("missing-parent")}))

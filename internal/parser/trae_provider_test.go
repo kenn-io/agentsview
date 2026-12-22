@@ -75,6 +75,7 @@ func traeStoreValue(t *testing.T, list []any) string {
 }
 
 func TestTraeWorkspaceGlobalDiscoveryAndParsing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceDB := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
 	globalDB := filepath.Join(root, "globalStorage", traeStateDBName)
@@ -109,6 +110,7 @@ func TestTraeWorkspaceGlobalDiscoveryAndParsing(t *testing.T) {
 }
 
 func TestTraeStreamingDiscoveryBoundsWorkspaceAndStopsEarly(t *testing.T) {
+	t.Parallel()
 	const workspaces = streamingDirectoryBatchSize*2 + 3
 	root := t.TempDir()
 	workspaceRoot := filepath.Join(root, "workspaceStorage")
@@ -169,6 +171,7 @@ func TestTraeStreamingDiscoveryBoundsWorkspaceAndStopsEarly(t *testing.T) {
 }
 
 func TestTraeWatchChangedPathAndVirtualLookup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "globalStorage", traeStateDBName)
 	writeTraeDB(t, dbPath, traeFixtureValue(t), "memento/unrelated-chat-storage")
@@ -204,6 +207,7 @@ func TestTraeWatchChangedPathAndVirtualLookup(t *testing.T) {
 // hints to the owning state.vscdb container, not the whole watch root, so
 // changed-path hint queries stay bounded by the affected container.
 func TestTraeStoredSourceHintScopesResolveEventToContainer(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceDB := filepath.Join(
 		root, "workspaceStorage", "hash-a", traeStateDBName,
@@ -237,6 +241,7 @@ func TestTraeStoredSourceHintScopesResolveEventToContainer(t *testing.T) {
 }
 
 func TestTraeWorkspaceChangedPathAndRawExport(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
 	writeTraeDB(t, path, traeFixtureValue(t), "memento/unrelated-chat-storage")
@@ -252,6 +257,7 @@ func TestTraeWorkspaceChangedPathAndRawExport(t *testing.T) {
 }
 
 func TestTraeUnsupportedKeyNegativeSpace(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
 	writeTraeDB(t, path, traeFixtureValue(t), "memento/unrelated-chat-storage")
@@ -264,6 +270,7 @@ func TestTraeUnsupportedKeyNegativeSpace(t *testing.T) {
 }
 
 func TestTraeMalformedSessionEntryDoesNotBlockSiblingDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceDB := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
 	globalDB := filepath.Join(root, "globalStorage", traeStateDBName)
@@ -302,6 +309,7 @@ func TestTraeMalformedSessionEntryDoesNotBlockSiblingDiscovery(t *testing.T) {
 }
 
 func TestTraeMalformedStorageDoesNotBlockSiblingDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceDB := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
 	globalDB := filepath.Join(root, "globalStorage", traeStateDBName)
@@ -331,6 +339,7 @@ func TestTraeMalformedStorageDoesNotBlockSiblingDiscovery(t *testing.T) {
 }
 
 func TestTraeValidEmptyStoreReturnsCompleteNoSessionOutcome(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", traeStateDBName)
 	writeTraeDB(t, path, `{"list":[]}`, "memento/unrelated-chat-storage")
@@ -351,6 +360,7 @@ func TestTraeValidEmptyStoreReturnsCompleteNoSessionOutcome(t *testing.T) {
 }
 
 func TestTraeMissingContainerReturnsCompleteNoSessionOutcome(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", traeStateDBName)
 	writeTraeDB(t, path, traeStoreValue(t, []any{
@@ -378,6 +388,7 @@ func TestTraeMissingContainerReturnsCompleteNoSessionOutcome(t *testing.T) {
 }
 
 func TestTraeUnknownStoragePreservesArchiveUntilExplicitList(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{`{}`, `{"list":null}`} {
 		t.Run(value, func(t *testing.T) {
 			root := t.TempDir()
@@ -412,6 +423,7 @@ func TestTraeUnknownStoragePreservesArchiveUntilExplicitList(t *testing.T) {
 }
 
 func TestTraeRequireFreshSourceFallsBackToRawIDAfterStoredVirtualPathRelocates(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	oldDB := filepath.Join(root, "globalStorage", traeStateDBName)
 	newDB := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
@@ -462,6 +474,7 @@ func TestTraeRequireFreshSourceFallsBackToRawIDAfterStoredVirtualPathRelocates(t
 }
 
 func TestTraeMalformedSessionEntryKeepsContainerIncomplete(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", traeStateDBName)
 	writeTraeDB(t, path, traeStoreValue(t, []any{
@@ -501,6 +514,7 @@ func TestTraeMalformedSessionEntryKeepsContainerIncomplete(t *testing.T) {
 }
 
 func TestTraeEncryptedLayoutOutcomeUnsupported(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, path string)
@@ -553,6 +567,7 @@ func TestTraeEncryptedLayoutOutcomeUnsupported(t *testing.T) {
 }
 
 func TestTraeMixedLegacyAndEmptyStubPreservesInlineSession(t *testing.T) {
+	t.Parallel()
 	root := traeProfileRoot(t)
 	path := filepath.Join(root, "globalStorage", traeStateDBName)
 	writeTraeDB(t, path, traeStoreValue(t, []any{
@@ -584,6 +599,7 @@ func TestTraeMixedLegacyAndEmptyStubPreservesInlineSession(t *testing.T) {
 // real sessions. A draft holds no transcript, so it does not make the
 // container incomplete.
 func TestTraeLegacyDraftsKeepContainerComplete(t *testing.T) {
+	t.Parallel()
 	draft := func(id string) map[string]any {
 		return map[string]any{
 			"sessionId": id,
@@ -655,6 +671,7 @@ func TestTraeLegacyDraftsKeepContainerComplete(t *testing.T) {
 // sync mark that chat missing, alone or beside a readable chat, under the
 // default profile root or a custom one.
 func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
+	t.Parallel()
 	stub := map[string]any{"isCurrent": true, "sessionId": "archived", "messages": []any{}}
 	readable := map[string]any{
 		"sessionId": "readable",
@@ -739,6 +756,7 @@ func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
 }
 
 func TestTraeUnparseableSessionStatesKeepContainerIncomplete(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		session map[string]any
@@ -818,6 +836,7 @@ func TestTraeUnparseableSessionStatesKeepContainerIncomplete(t *testing.T) {
 }
 
 func TestTraeUnparseableEncryptedSessionsStayIncomplete(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		session map[string]any
@@ -871,6 +890,7 @@ func TestTraeUnparseableEncryptedSessionsStayIncomplete(t *testing.T) {
 }
 
 func TestTraeChangedPathTombstonesRefreshWarmMemberPresenceCache(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "globalStorage", traeStateDBName)
 	writeTraeDB(t, dbPath, traeStoreValue(t, []any{
@@ -972,6 +992,7 @@ func TestTraeChangedPathTombstonesDecodeSnapshotOncePerContainer(t *testing.T) {
 }
 
 func TestTraeAssistantFallbackVariants(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "plain text", traeAssistantFallback(jsontext.Value(`"plain text"`)))
 	assert.Equal(t, "text field", traeAssistantFallback(jsontext.Value(`{"text":"text field"}`)))
 	assert.Equal(t, "proposal field", traeAssistantFallback(jsontext.Value(`{"proposal":"proposal field"}`)))
@@ -979,6 +1000,7 @@ func TestTraeAssistantFallbackVariants(t *testing.T) {
 }
 
 func TestTraeTimeUnmarshalVariants(t *testing.T) {
+	t.Parallel()
 	var seconds traeTime
 	require.NoError(t, json.Unmarshal([]byte(`1715340600`), &seconds))
 	assert.Equal(t, int64(1715340600000), seconds.UnixMilli())

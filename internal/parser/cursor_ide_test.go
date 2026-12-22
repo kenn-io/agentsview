@@ -149,6 +149,7 @@ func cursorIDEStringResult(t *testing.T, text string) jsontext.Value {
 }
 
 func TestCursorIDEProviderDiscoverAndParse(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{
 		{
 			id:        "0cd7922b-f080-4672-b26f-2d521feee055",
@@ -263,6 +264,7 @@ func TestCursorIDEProviderDiscoverAndParse(t *testing.T) {
 }
 
 func TestCursorIDEProviderObjectToolResult(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/cursor-ide-object-tool-result.json")
 	require.NoError(t, err)
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{
@@ -318,6 +320,7 @@ func TestCursorIDEProviderObjectToolResult(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_ResultValues(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, field, want, wantRaw string
 	}{
@@ -375,6 +378,7 @@ func TestParseCursorIDEComposer_ResultValues(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_MalformedResult(t *testing.T) {
+	t.Parallel()
 	const raw = `{"type":2,"toolFormerData":{"result":{"success":true}`
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{id: "malformed-result", bubbles: []cursorIDETestBubble{
 		{id: "before", bubbleType: 1, text: "before"},
@@ -392,6 +396,7 @@ func TestParseCursorIDEComposer_MalformedResult(t *testing.T) {
 }
 
 func TestCursorIDEFindSourceAndFingerprint(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "142856b4-34d8-4950-ba25-b45fe1c47941",
 		name:      "Thread",
@@ -440,6 +445,7 @@ func TestCursorIDEFindSourceAndFingerprint(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_ToleratesMissingBubbleRow(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "gap-0000-0000-0000-000000000000",
 		name:      "Gappy thread",
@@ -471,6 +477,7 @@ func TestParseCursorIDEComposer_ToleratesMissingBubbleRow(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_EmptyComposerSkipped(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id: "empty-0000-0000-0000-000000000000",
 	}})
@@ -489,6 +496,7 @@ func TestParseCursorIDEComposer_EmptyComposerSkipped(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_MalformedBubbleFailsInsteadOfTruncating(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "corrupt-bubble-0000-0000-000000000000",
 		name:      "Corrupt bubble",
@@ -525,6 +533,7 @@ func TestParseCursorIDEComposer_MalformedBubbleFailsInsteadOfTruncating(t *testi
 }
 
 func TestParseCursorIDEComposer_MalformedComposerFailsInsteadOfRetiring(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "corrupt-doc-0000-0000-000000000000",
 		name:      "Corrupt doc",
@@ -567,6 +576,7 @@ func TestParseCursorIDEComposer_MalformedComposerFailsInsteadOfRetiring(t *testi
 }
 
 func TestParseCursorIDEComposer_EndedAtNotBeforeLastMessage(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "stale-stamp-0000-0000-000000000000",
 		name:      "Stale stamp",
@@ -595,6 +605,7 @@ func TestParseCursorIDEComposer_EndedAtNotBeforeLastMessage(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_SessionBounds(t *testing.T) {
+	t.Parallel()
 	const composerID = "session-bounds-0000-0000-000000000000"
 	tests := []struct {
 		name      string
@@ -715,6 +726,7 @@ func TestParseCursorIDEComposer_SessionBounds(t *testing.T) {
 }
 
 func TestCursorIDEParseContainerKeepsSiblingsPastNullComposer(t *testing.T) {
+	t.Parallel()
 	// NULL and a stored zero-length BLOB both scan into a zero-length []byte,
 	// but they are distinct SQLite storage shapes (sql.ErrNoRows never fires
 	// for either). The guard is len(raw) == 0, not raw == nil, precisely so a
@@ -831,6 +843,7 @@ func TestCursorIDEParseContainerKeepsSiblingsPastNullComposer(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_NullBubbleValueBecomesGap(t *testing.T) {
+	t.Parallel()
 	// NULL and a stored zero-length BLOB are distinct storage shapes but must
 	// take the same absent path; see the guard-boundary note in
 	// TestCursorIDEParseContainerKeepsSiblingsPastNullComposer.
@@ -917,6 +930,7 @@ func TestParseCursorIDEComposer_NullBubbleValueBecomesGap(t *testing.T) {
 }
 
 func TestCursorIDEEmptyJSONObjectValuesTakeExistingPaths(t *testing.T) {
+	t.Parallel()
 	t.Run("composer", func(t *testing.T) {
 		dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 			id: "empty-object-composer-0000-00000000",
@@ -1024,6 +1038,7 @@ func TestCursorIDEEmptyJSONObjectValuesTakeExistingPaths(t *testing.T) {
 }
 
 func TestLoadCursorIDEComposerMetaNullValueReportsNotFound(t *testing.T) {
+	t.Parallel()
 	// NULL and a stored zero-length BLOB are distinct storage shapes but must
 	// take the same absent path; see the guard-boundary note in
 	// TestCursorIDEParseContainerKeepsSiblingsPastNullComposer.
@@ -1077,6 +1092,7 @@ func TestLoadCursorIDEComposerMetaNullValueReportsNotFound(t *testing.T) {
 }
 
 func TestParseCursorIDEComposer_TypelessBubbleFallsBackToHeaderType(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "typeless-0000-0000-0000-000000000000",
 		name:      "Typeless bubble",
@@ -1119,6 +1135,7 @@ func TestParseCursorIDEComposer_TypelessBubbleFallsBackToHeaderType(t *testing.T
 }
 
 func TestCursorIDEParseEachReadsComposersOneAtATime(t *testing.T) {
+	t.Parallel()
 	composer := func(id string) cursorIDETestComposer {
 		return cursorIDETestComposer{
 			id: id, name: id, createdAt: 1782026756842, updatedAt: 1782026791522,
@@ -1206,6 +1223,7 @@ func TestCursorIDEParseEachReadsComposersOneAtATime(t *testing.T) {
 // so counting its mtime or header made every scan look like a change and
 // reparse the whole container in a loop while Cursor was not even running.
 func TestCursorIDEContainerFingerprintIgnoresEmptyWAL(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "142856b4-34d8-4950-ba25-b45fe1c47941",
 		name:      "Thread",
@@ -1244,6 +1262,7 @@ func TestCursorIDEContainerFingerprintIgnoresEmptyWAL(t *testing.T) {
 // a scan's own read connection cannot schedule the next scan. A WAL holding
 // frames, and the database file itself, still resolve.
 func TestCursorIDEClassifyPathIgnoresEmptyWALEvents(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "142856b4-34d8-4950-ba25-b45fe1c47941",
 		name:      "Thread",
@@ -1272,6 +1291,7 @@ func TestCursorIDEClassifyPathIgnoresEmptyWALEvents(t *testing.T) {
 }
 
 func TestCursorIDEHeaderChunks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, root, first, second       string
 		want                            []string

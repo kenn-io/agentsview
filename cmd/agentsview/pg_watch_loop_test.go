@@ -55,6 +55,7 @@ func receivePushLoopValue[T any](t *testing.T, values <-chan T) T {
 }
 
 func TestPushLoopBatchCoalescesUnion(t *testing.T) {
+	t.Parallel()
 	pushed := make(chan *syncpkg.WatchBatch, 1)
 	loop, fire, _ := newBatchTestLoop(func(
 		_ context.Context, _ pushReason, batch *syncpkg.WatchBatch,
@@ -74,6 +75,7 @@ func TestPushLoopBatchCoalescesUnion(t *testing.T) {
 }
 
 func TestPushLoopUnscopedDirtySupersedesPendingBatch(t *testing.T) {
+	t.Parallel()
 	pushed := make(chan *syncpkg.WatchBatch, 1)
 	loop, fire, _ := newBatchTestLoop(func(
 		_ context.Context, _ pushReason, batch *syncpkg.WatchBatch,
@@ -91,6 +93,7 @@ func TestPushLoopUnscopedDirtySupersedesPendingBatch(t *testing.T) {
 }
 
 func TestPushLoopIntervalTaskSupersedesPendingBatchAndLeavesLaterBatchQueued(t *testing.T) {
+	t.Parallel()
 	type attempt struct {
 		reason pushReason
 		batch  *syncpkg.WatchBatch
@@ -135,6 +138,7 @@ func TestPushLoopIntervalTaskSupersedesPendingBatchAndLeavesLaterBatchQueued(t *
 }
 
 func TestPushLoopFailedIntervalTaskRetriesUnscopedBeforeLaterBatch(t *testing.T) {
+	t.Parallel()
 	type attempt struct {
 		reason pushReason
 		batch  *syncpkg.WatchBatch
@@ -179,6 +183,7 @@ func TestPushLoopFailedIntervalTaskRetriesUnscopedBeforeLaterBatch(t *testing.T)
 }
 
 func TestPushLoopFailedBatchRestoresAndMergesConcurrentArrival(t *testing.T) {
+	t.Parallel()
 	attempts := make(chan *syncpkg.WatchBatch, 2)
 	releaseFirst := make(chan struct{})
 	call := 0
@@ -210,6 +215,7 @@ func TestPushLoopFailedBatchRestoresAndMergesConcurrentArrival(t *testing.T) {
 }
 
 func TestPushLoopOverflowBatchSurvivesRetry(t *testing.T) {
+	t.Parallel()
 	attempts := make(chan *syncpkg.WatchBatch, 2)
 	call := 0
 	loop, fire, _ := newBatchTestLoop(func(
@@ -236,6 +242,7 @@ func TestPushLoopOverflowBatchSurvivesRetry(t *testing.T) {
 }
 
 func TestPushLoopShutdownFlushClaimsPendingBatch(t *testing.T) {
+	t.Parallel()
 	type attempt struct {
 		reason pushReason
 		batch  *syncpkg.WatchBatch
@@ -286,6 +293,7 @@ func TestPushLoopBatchPromotionLogContainsOnlyAggregateReason(t *testing.T) {
 }
 
 func TestPushLoop_DirtyTriggersOnePush(t *testing.T) {
+	t.Parallel()
 	pushed := make(chan pushReason, 4)
 	l, fire, _ := newTestLoop(func(_ context.Context, r pushReason) error {
 		pushed <- r
@@ -306,6 +314,7 @@ func TestPushLoop_DirtyTriggersOnePush(t *testing.T) {
 }
 
 func TestPushLoop_BurstCoalesces(t *testing.T) {
+	t.Parallel()
 	pushed := make(chan pushReason, 8)
 	l, fire, _ := newTestLoop(func(_ context.Context, r pushReason) error {
 		pushed <- r
@@ -333,6 +342,7 @@ func TestPushLoop_BurstCoalesces(t *testing.T) {
 }
 
 func TestPushLoop_FloorPushesWithoutDirty(t *testing.T) {
+	t.Parallel()
 	pushed := make(chan pushReason, 4)
 	l, _, floor := newTestLoop(func(_ context.Context, r pushReason) error {
 		pushed <- r
@@ -352,6 +362,7 @@ func TestPushLoop_FloorPushesWithoutDirty(t *testing.T) {
 }
 
 func TestPushLoop_ErrorDoesNotStopLoop(t *testing.T) {
+	t.Parallel()
 	pushed := make(chan pushReason, 4)
 	calls := 0
 	l, fire, _ := newTestLoop(func(_ context.Context, r pushReason) error {
@@ -379,6 +390,7 @@ func TestPushLoop_ErrorDoesNotStopLoop(t *testing.T) {
 }
 
 func TestPushLoop_NotifyDirtyWithAckWaitsForSuccessfulRetry(t *testing.T) {
+	t.Parallel()
 	attempts := make(chan pushReason, 2)
 	pushErr := errors.New("target unavailable")
 	call := 0
@@ -411,6 +423,7 @@ func TestPushLoop_NotifyDirtyWithAckWaitsForSuccessfulRetry(t *testing.T) {
 }
 
 func TestPushLoop_NotifyDirtyWithAckIsNonBlockingAndCoalescesWaiters(t *testing.T) {
+	t.Parallel()
 	l, fire, _ := newTestLoop(func(context.Context, pushReason) error { return nil })
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -426,6 +439,7 @@ func TestPushLoop_NotifyDirtyWithAckIsNonBlockingAndCoalescesWaiters(t *testing.
 }
 
 func TestPushLoop_RunWithWakeQueuesChange(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -455,6 +469,7 @@ func TestPushLoop_RunWithWakeQueuesChange(t *testing.T) {
 }
 
 func TestPushLoop_ConsecutiveFailuresBackOffCappedAndReset(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -504,6 +519,7 @@ func TestPushLoop_ConsecutiveFailuresBackOffCappedAndReset(t *testing.T) {
 }
 
 func TestPushLoop_NewPushLoopWithLabelBackoffAndCap(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -556,6 +572,7 @@ func TestPushLoop_NewPushLoopWithLabelBackoffAndCap(t *testing.T) {
 // overdue tick buffered. The tick must keep its periodic work queued but wait
 // for the retry delay instead of retrying the expensive push at once.
 func TestPushLoop_SlowFailureOverdueFloorTickWaitsForRetryDelay(t *testing.T) {
+	t.Parallel()
 	for _, drainDirty := range []bool{true, false} {
 		name := "dirty signal pending"
 		if drainDirty {
@@ -635,6 +652,7 @@ func TestPushLoop_SlowFailureOverdueFloorTickWaitsForRetryDelay(t *testing.T) {
 // unscoped periodic work behind that delay: nothing runs early, and the work
 // runs once the delay expires.
 func TestPushLoop_FloorTickDuringBackoffQueuesPeriodicWorkUntilRetryDelay(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -702,6 +720,7 @@ func TestPushLoop_FloorTickDuringBackoffQueuesPeriodicWorkUntilRetryDelay(t *tes
 }
 
 func TestPushWatchFallbackCoverageMarksLoopDirty(t *testing.T) {
+	t.Parallel()
 	loop, _, _ := newTestLoop(func(context.Context, pushReason) error { return nil })
 
 	require.NoError(t,
@@ -716,6 +735,7 @@ func TestPushWatchFallbackCoverageMarksLoopDirty(t *testing.T) {
 }
 
 func TestPushLoop_ShutdownFlushes(t *testing.T) {
+	t.Parallel()
 	pushed := make(chan pushReason, 4)
 	l, _, _ := newTestLoop(func(_ context.Context, r pushReason) error {
 		pushed <- r
@@ -734,6 +754,7 @@ func TestPushLoop_ShutdownFlushes(t *testing.T) {
 }
 
 func TestPushLoop_ShutdownFlushHonorsTimeout(t *testing.T) {
+	t.Parallel()
 	gotDeadline := make(chan bool, 1)
 	l, _, _ := newTestLoop(func(ctx context.Context, _ pushReason) error {
 		_, ok := ctx.Deadline()
@@ -756,6 +777,7 @@ func TestPushLoop_ShutdownFlushHonorsTimeout(t *testing.T) {
 }
 
 func TestPushLoop_FailedRetryCappedAtIntervalWhenDebounceExceedsInterval(t *testing.T) {
+	t.Parallel()
 	t.Run("preserves change debounce before and after backoff", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())

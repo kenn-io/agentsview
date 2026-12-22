@@ -14,6 +14,7 @@ import (
 )
 
 func TestClassifyUsageRollupFactsFinalizesSafeGroups(t *testing.T) {
+	t.Parallel()
 	plain := rollupSnapshotFact(1, 0, "session-a", "2026-08-01", "model-a", 5)
 	plain.Fact.ClaudeMessageID = ""
 	plain.Fact.ClaudeRequestID = ""
@@ -45,6 +46,7 @@ func TestClassifyUsageRollupFactsFinalizesSafeGroups(t *testing.T) {
 }
 
 func TestClassifyUsageRollupFactsFinalizesSafeGeneralGroups(t *testing.T) {
+	t.Parallel()
 	early := rollupGeneralFact(1, 0, "session-a", "2026-08-01", "model-a", "shared", 10)
 	early.Fact.RawTimestamp = "2026-08-01T01:00:00Z"
 	early.DedupTimestamp = early.Fact.RawTimestamp
@@ -63,6 +65,7 @@ func TestClassifyUsageRollupFactsFinalizesSafeGeneralGroups(t *testing.T) {
 }
 
 func TestClassifyUsageRollupFactsKeepsIrreducibleGroups(t *testing.T) {
+	t.Parallel()
 	crossSnapshot := newUsageDedupIdentitySet()
 	crossSnapshot.add("message-id", "request-id", "", "")
 	crossSource := newUsageDedupIdentitySet()
@@ -138,6 +141,7 @@ func TestClassifyUsageRollupFactsKeepsIrreducibleGroups(t *testing.T) {
 }
 
 func TestClassifyUsageRollupFactsFinalizesUndatedSameKeyGroup(t *testing.T) {
+	t.Parallel()
 	first := rollupGeneralFact(1, 0, "session-a", "", "model-a", "shared", 10)
 	first.Fact.RawTimestamp = ""
 	first.DedupTimestamp = ""
@@ -155,6 +159,7 @@ func TestClassifyUsageRollupFactsFinalizesUndatedSameKeyGroup(t *testing.T) {
 }
 
 func TestClassifyUsageRollupFactsClosesSnapshotToGeneralEdges(t *testing.T) {
+	t.Parallel()
 	snapshotWithKey := rollupSnapshotFact(1, 0, "session-a", "2026-08-01", "model-a", 10)
 	snapshotWithKey.Fact.UsageDedupKey = "linked"
 	general := rollupGeneralFact(1, 1, "session-a", "2026-08-01", "model-a", "linked", 20)
@@ -169,6 +174,7 @@ func TestClassifyUsageRollupFactsClosesSnapshotToGeneralEdges(t *testing.T) {
 }
 
 func TestClassifyUsageRollupFactsSkipsNonTokenFacts(t *testing.T) {
+	t.Parallel()
 	activity := rollupSnapshotFact(1, 0, "session-a", "2026-08-01", "model-a", 10)
 	activity.Fact.TokenEligible = false
 
@@ -181,6 +187,7 @@ func TestClassifyUsageRollupFactsSkipsNonTokenFacts(t *testing.T) {
 }
 
 func TestCompareUsageFactTiesUsesAscendingIdentity(t *testing.T) {
+	t.Parallel()
 	left := rollupGeneralFact(1, 0, "session-a", "2026-08-01", "model-a", "key", 1)
 	right := rollupGeneralFact(2, 0, "session-b", "2026-08-01", "model-a", "key", 1)
 
@@ -189,6 +196,7 @@ func TestCompareUsageFactTiesUsesAscendingIdentity(t *testing.T) {
 }
 
 func TestPriceUsageFactRoundsEachSurvivor(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model-a",
 		Rates: export.ModelRates{
@@ -209,6 +217,7 @@ func TestPriceUsageFactRoundsEachSurvivor(t *testing.T) {
 }
 
 func TestPriceUsageFactSelectsRequestBand(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model-a",
 		Rates: export.ModelRates{
@@ -236,6 +245,7 @@ func TestPriceUsageFactSelectsRequestBand(t *testing.T) {
 }
 
 func TestPriceUsageFactPreservesReportedAndAuthoritativeCosts(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver(nil)
 	reported := int64(77)
 
@@ -265,6 +275,7 @@ func TestPriceUsageFactPreservesReportedAndAuthoritativeCosts(t *testing.T) {
 }
 
 func TestPriceUsageFactRateHashFollowsChargedRates(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model-a",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1_000_000}},
@@ -293,6 +304,7 @@ func TestPriceUsageFactRateHashFollowsChargedRates(t *testing.T) {
 }
 
 func TestPriceUsageFactUsesBilledRatesForReportedCacheSavings(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model-a",
 		Rates: export.ModelRates{
@@ -317,6 +329,7 @@ func TestPriceUsageFactUsesBilledRatesForReportedCacheSavings(t *testing.T) {
 }
 
 func TestPriceUsageFactPricesReasoningAsOutputWhenOutputIsZero(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model-a",
 		Rates: export.ModelRates{
@@ -335,6 +348,7 @@ func TestPriceUsageFactPricesReasoningAsOutputWhenOutputIsZero(t *testing.T) {
 }
 
 func TestPriceUsageFactComputesCacheSavingsAndWebSearchFee(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model-a",
 		Rates: export.ModelRates{
@@ -357,6 +371,7 @@ func TestPriceUsageFactComputesCacheSavingsAndWebSearchFee(t *testing.T) {
 }
 
 func TestBuildUsageDailyContributionsRecordsDiscardedSnapshots(t *testing.T) {
+	t.Parallel()
 	loser := rollupSnapshotFact(1, 0, "session-a", "2026-08-01", "model-a", 10)
 	winner := rollupSnapshotFact(1, 1, "session-a", "2026-08-01", "model-a", 20)
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
@@ -378,6 +393,7 @@ func TestBuildUsageDailyContributionsRecordsDiscardedSnapshots(t *testing.T) {
 }
 
 func TestBuildUsageDailyContributionsPricesBeforeSumming(t *testing.T) {
+	t.Parallel()
 	first := rollupGeneralFact(1, 0, "session-a", "2026-08-01", "model-a", "", 1)
 	first.Fact.InputTokens = 500_000
 	second := rollupGeneralFact(1, 1, "session-a", "2026-08-01", "model-a", "", 1)
@@ -436,6 +452,7 @@ func rollupGeneralFact(
 }
 
 func TestPriceCopilotRequestsWithoutMessageOrdinal(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "gpt-5.4",
 		Rates: export.ModelRates{

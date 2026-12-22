@@ -173,6 +173,7 @@ func parseShelleyConversationDirectForTest(
 }
 
 func TestParseShelleyConversation(t *testing.T) {
+	t.Parallel()
 	_, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
@@ -253,6 +254,7 @@ func TestParseShelleyConversation(t *testing.T) {
 }
 
 func TestParseShelleySubagentRelationship(t *testing.T) {
+	t.Parallel()
 	_, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 	seedShelleyConversation(
@@ -281,6 +283,7 @@ func TestParseShelleySubagentRelationship(t *testing.T) {
 }
 
 func TestDiscoverAndFindShelley(t *testing.T) {
+	t.Parallel()
 	root, dbPath, db := newShelleyTestDB(t)
 	seedShelleyMainConversation(t, db)
 
@@ -327,6 +330,7 @@ func TestDiscoverAndFindShelley(t *testing.T) {
 }
 
 func TestParseShelleyVirtualPath(t *testing.T) {
+	t.Parallel()
 	dbPath := "/home/user/.config/shelley/shelley.db"
 	got, id, ok := parseShelleyVirtualPath(dbPath + "#cABC123")
 	require.True(t, ok, "valid virtual path")
@@ -342,6 +346,7 @@ func TestParseShelleyVirtualPath(t *testing.T) {
 }
 
 func TestAgentByPrefixShelley(t *testing.T) {
+	t.Parallel()
 	def, ok := AgentByPrefix("shelley:cMAIN1")
 	require.True(t, ok, "shelley prefix matches")
 	assert.Equal(t, AgentShelley, def.Type, "shelley type")
@@ -357,6 +362,7 @@ func TestAgentByPrefixShelley(t *testing.T) {
 }
 
 func TestShelleyTokenCount(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   jsontext.Value
@@ -382,6 +388,7 @@ func TestShelleyTokenCount(t *testing.T) {
 // timestamps. Shelley relies on SQLite's DEFAULT CURRENT_TIMESTAMP, so
 // stored values look like "2026-06-15 10:00:00".
 func TestParseShelleyTimestampFormats(t *testing.T) {
+	t.Parallel()
 	_, dbPath, db := newShelleyTestDB(t)
 	seedShelleyConversation(
 		t, db, "cTIME1", "ts", "/home/user/dev/app",
@@ -406,6 +413,7 @@ func TestParseShelleyTimestampFormats(t *testing.T) {
 // content types, redacted thinking, malformed llm_data, and token
 // capture on errored assistant turns (type="error").
 func TestParseShelleyRobustContent(t *testing.T) {
+	t.Parallel()
 	_, dbPath, db := newShelleyTestDB(t)
 	seedShelleyConversation(
 		t, db, "cROB1", "robust", "/home/user/dev/app",
@@ -457,6 +465,7 @@ func TestParseShelleyRobustContent(t *testing.T) {
 }
 
 func TestParseShelleyUsageOnlyRows(t *testing.T) {
+	t.Parallel()
 	_, dbPath, db := newShelleyTestDB(t)
 	seedShelleyConversation(
 		t, db, "cUSG1", "usage only", "/home/user/dev/app",
@@ -496,6 +505,7 @@ func TestParseShelleyUsageOnlyRows(t *testing.T) {
 // web_search_result blocks (Type 9) carry Title/URL instead of Text is
 // stored with readable content rather than dropped empty.
 func TestParseShelleyWebSearchToolResult(t *testing.T) {
+	t.Parallel()
 	_, dbPath, db := newShelleyTestDB(t)
 	seedShelleyConversation(
 		t, db, "cWEB1", "search the web", "/home/user/dev/app",
@@ -550,6 +560,7 @@ func TestParseShelleyWebSearchToolResult(t *testing.T) {
 // meta skip query must agree, or unchanged conversations would re-parse
 // forever.
 func TestShelleySameSecondChangeSignal(t *testing.T) {
+	t.Parallel()
 	_, dbPath, db := newShelleyTestDB(t)
 	seedShelleyConversation(
 		t, db, "cSEC1", "same second", "/home/user/dev/app",
@@ -619,6 +630,7 @@ func TestShelleySameSecondChangeSignal(t *testing.T) {
 }
 
 func TestShelleyNumericUserInitiatedScans(t *testing.T) {
+	t.Parallel()
 	schema := strings.Replace(
 		shelleySchema,
 		"user_initiated BOOLEAN NOT NULL DEFAULT TRUE",
@@ -657,6 +669,7 @@ func TestShelleyNumericUserInitiatedScans(t *testing.T) {
 }
 
 func TestApplyShelleyUsageTolerant(t *testing.T) {
+	t.Parallel()
 	var msg ParsedMessage
 	require.NoError(t, applyShelleyUsage(&msg,
 		`{"input_tokens":"-5","cache_read_input_tokens":"100",`+
@@ -669,6 +682,7 @@ func TestApplyShelleyUsageTolerant(t *testing.T) {
 }
 
 func TestParseShelleyCountsUndecodableUsageAndUserData(t *testing.T) {
+	t.Parallel()
 	_, dbPath, db := newShelleyTestDB(t)
 	seedShelleyConversation(
 		t, db, "cBAD1", "damaged", "/home/user/dev/app",

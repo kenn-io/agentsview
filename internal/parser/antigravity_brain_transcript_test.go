@@ -64,6 +64,7 @@ func parseAntigravitySources(
 // still has a plaintext transcript under brain/, and that transcript is the
 // session when no conversations/<id>.db exists for the same id.
 func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "04385df3-99c4-4772-81a9-24fb6508046a"
 	path := testjsonl.WriteAntigravityBrainTranscript(
@@ -134,6 +135,7 @@ func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 }
 
 func TestAntigravityBrainTranscriptSharesDBSession(t *testing.T) {
+	t.Parallel()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 	dbOnly := t.TempDir()
@@ -179,6 +181,7 @@ func mustDiscoverAntigravity(t *testing.T, provider Provider) []SourceRef {
 }
 
 func TestAntigravityBrainTranscriptDiscoveryStreams(t *testing.T) {
+	t.Parallel()
 	for _, sessions := range []int{8, 130} {
 		t.Run(fmt.Sprintf("%d sessions", sessions), func(t *testing.T) {
 			root := t.TempDir()
@@ -212,6 +215,7 @@ func TestAntigravityBrainTranscriptDiscoveryStreams(t *testing.T) {
 // session exactly as before; a transcript routes to the database session when
 // one exists and to itself when none does.
 func TestAntigravityBrainChangedPathRouting(t *testing.T) {
+	t.Parallel()
 	t.Run("artifact and transcript route to the database session", func(t *testing.T) {
 		root := t.TempDir()
 		id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -292,6 +296,7 @@ func TestAntigravityBrainChangedPathRouting(t *testing.T) {
 
 // Copies in different roots share the same conversation identity.
 func TestAntigravityTwoRootsShareConversationID(t *testing.T) {
+	t.Parallel()
 	first := t.TempDir()
 	second := t.TempDir()
 	id := "68b6d305-c8a9-45b4-96c8-fbaff15fa2f3"
@@ -389,6 +394,7 @@ func TestAntigravityEncryptedStreamsStayUnstored(t *testing.T) {
 // logs as MODEL steps, pair with their calls: in call order, with IDs derived
 // from the step. An output with no pending call keeps its text.
 func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
+	t.Parallel()
 	planner := antigravityBrainTranscriptEntry{
 		stepIndex: 3, source: "MODEL", stepType: "PLANNER_RESPONSE",
 		toolCalls: []ParsedToolCall{

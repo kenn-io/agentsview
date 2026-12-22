@@ -15,6 +15,7 @@ import (
 )
 
 func TestGradeCell(t *testing.T) {
+	t.Parallel()
 	a := "A"
 	tests := []struct {
 		name string
@@ -33,6 +34,7 @@ func TestGradeCell(t *testing.T) {
 }
 
 func TestFormatPressure(t *testing.T) {
+	t.Parallel()
 	half := 0.5
 	tests := []struct {
 		name string
@@ -50,12 +52,14 @@ func TestFormatPressure(t *testing.T) {
 }
 
 func TestFormatScore(t *testing.T) {
+	t.Parallel()
 	score := 87
 	assert.Empty(t, formatScore(nil), "nil score should be empty")
 	assert.Equal(t, " (score 87)", formatScore(&score))
 }
 
 func TestFormatConfidence(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		conf      string
@@ -88,6 +92,7 @@ func TestFormatConfidence(t *testing.T) {
 }
 
 func TestShortDate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -109,6 +114,7 @@ func TestShortDate(t *testing.T) {
 }
 
 func TestTruncate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -131,6 +137,7 @@ func TestTruncate(t *testing.T) {
 }
 
 func TestShortID(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -149,6 +156,7 @@ func TestShortID(t *testing.T) {
 }
 
 func TestPrintHealthList(t *testing.T) {
+	t.Parallel()
 	a := "A"
 	d := "D"
 	pressure := 0.62
@@ -190,6 +198,7 @@ func TestPrintHealthList(t *testing.T) {
 }
 
 func TestPrintHealthDetail(t *testing.T) {
+	t.Parallel()
 	a := "A"
 	score := 92
 	pressure := 0.45
@@ -241,6 +250,7 @@ func TestPrintHealthDetail(t *testing.T) {
 }
 
 func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{
 			ID:           "host~abc\x1bdef\x0012345",
@@ -264,6 +274,7 @@ func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
 }
 
 func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
+	t.Parallel()
 	t.Run("strips control bytes from displayed fields", func(t *testing.T) {
 		sess := db.Session{
 			ID:        "sess\x1b-1234\x00",
@@ -308,6 +319,7 @@ func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
 }
 
 func TestHealthListFilterIncludesAllSessions(t *testing.T) {
+	t.Parallel()
 	got := healthListFilter(7)
 
 	assert.Equal(t, 7, got.Limit)
@@ -316,6 +328,7 @@ func TestHealthListFilterIncludesAllSessions(t *testing.T) {
 }
 
 func TestResolveHealthSessionIDMatchesDisplayedShortID(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -334,6 +347,7 @@ func TestResolveHealthSessionIDMatchesDisplayedShortID(t *testing.T) {
 }
 
 func TestResolveHealthSessionIDExactMatchCanBeOutsideHealthList(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	parentID := "parent-session"
@@ -358,6 +372,7 @@ func TestResolveHealthSessionIDExactMatchCanBeOutsideHealthList(t *testing.T) {
 }
 
 func TestResolveHealthSessionIDPartialMatchCanBeOutsideHealthList(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	writes := make([]db.SessionBatchWrite, 0, maxHealthLimit+1)

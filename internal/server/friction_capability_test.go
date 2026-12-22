@@ -11,6 +11,7 @@ import (
 )
 
 func TestVersionAdvertisesFriction(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		enable bool

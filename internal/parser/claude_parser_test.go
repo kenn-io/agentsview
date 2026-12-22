@@ -53,6 +53,7 @@ func callParseClaudeSessionFromWithLinks(
 // as CodexBar's ClaudeProbe) are skipped during parsing, while sessions
 // that also contain a real prompt or a different command are kept.
 func TestParseClaudeSession_UsageProbe(t *testing.T) {
+	t.Parallel()
 	const usageCmd = "<command-name>/usage</command-name>\n" +
 		"            <command-message>usage</command-message>\n" +
 		"            <command-args></command-args>"
@@ -157,6 +158,7 @@ func TestParseClaudeSession_UsageProbe(t *testing.T) {
 }
 
 func TestParseClaudeSession_Basic(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "claude/valid_session.jsonl")
 	sess, msgs := runClaudeParserTest(t, "test.jsonl", content)
 
@@ -174,12 +176,14 @@ func TestParseClaudeSession_Basic(t *testing.T) {
 }
 
 func TestParseClaudeSession_HyphenatedFilename(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "claude/valid_session.jsonl")
 	sess, _ := runClaudeParserTest(t, "my-test-session.jsonl", content)
 	assert.Equal(t, "my-test-session", sess.ID)
 }
 
 func TestParseClaudeSession_EdgeCases(t *testing.T) {
+	t.Parallel()
 	t.Run("empty file", func(t *testing.T) {
 		sess, msgs := runClaudeParserTest(t, "test.jsonl", "")
 		assert.Empty(t, msgs)
@@ -243,6 +247,7 @@ func TestParseClaudeSession_EdgeCases(t *testing.T) {
 }
 
 func TestParseClaudeSession_SkippedMessages(t *testing.T) {
+	t.Parallel()
 	t.Run("skips isMeta user messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.ClaudeMetaUserJSON("meta context", tsZero, true, false),
@@ -544,6 +549,7 @@ func TestParseClaudeSession_SkippedMessages(t *testing.T) {
 }
 
 func TestParseClaudeSession_QueuedCommand(t *testing.T) {
+	t.Parallel()
 	t.Run("carries top-level promptSource when present", func(t *testing.T) {
 		queued := `{"type":"attachment","timestamp":"` + tsZeroS2 + `",` +
 			`"promptSource":"queued","attachment":{"type":"queued_command",` +
@@ -729,6 +735,7 @@ func TestParseClaudeSession_QueuedCommand(t *testing.T) {
 }
 
 func TestParseClaudeSession_QueuedSystemMessagesDoNotCount(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "claude/queued_system_messages.jsonl")
 	sess, msgs := runClaudeParserTest(t, "test.jsonl", content)
 	assert.Equal(t, 1, sess.UserMessageCount)
@@ -751,6 +758,7 @@ func TestParseClaudeSession_QueuedSystemMessagesDoNotCount(t *testing.T) {
 // first message or raise the user-message count. Full and incremental
 // parses must agree.
 func TestParseClaudeSession_QueuedPeerMessagesDoNotCount(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "claude/queued_peer_messages.jsonl")
 
 	assertMessages := func(t *testing.T, msgs []ParsedMessage) {
@@ -804,6 +812,7 @@ func TestParseClaudeSession_QueuedPeerMessagesDoNotCount(t *testing.T) {
 }
 
 func TestParseClaudeSession_LeadingSystemReminderKeepsRealPrompt(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON(
 			"<system-reminder>remember this</system-reminder>\n\nreal prompt",
@@ -820,6 +829,7 @@ func TestParseClaudeSession_LeadingSystemReminderKeepsRealPrompt(t *testing.T) {
 }
 
 func TestParseClaudeSession_MalformedSystemReminderStaysUser(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON(
 			"<system-reminder>literal tag at the start", tsZero,
@@ -835,6 +845,7 @@ func TestParseClaudeSession_MalformedSystemReminderStaysUser(t *testing.T) {
 }
 
 func TestParseClaudeSession_SystemReminderPromotionPreservesToolResults(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("real prompt", tsZero),
 		testjsonl.ClaudeAssistantJSON("ok", tsZeroS1),
@@ -851,6 +862,7 @@ func TestParseClaudeSession_SystemReminderPromotionPreservesToolResults(t *testi
 }
 
 func TestParseClaudeSession_QueuedSystemMessageKinds(t *testing.T) {
+	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("real prompt", tsZero),
 		testjsonl.ClaudeQueuedCommandJSON("<task-notification>done</task-notification>", tsZeroS1),
@@ -872,6 +884,7 @@ func TestParseClaudeSession_QueuedSystemMessageKinds(t *testing.T) {
 }
 
 func TestParseClaudeSession_ParentSessionID(t *testing.T) {
+	t.Parallel()
 	t.Run("sessionId != fileId sets ParentSessionID", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.ClaudeUserWithSessionIDJSON("hello", tsZero, "parent-uuid"),
@@ -2443,6 +2456,7 @@ func TestParseClaudeSessionFrom_BenignAppendNoFallback(t *testing.T) {
 }
 
 func TestParseClaudeSession_TerminationStatus(t *testing.T) {
+	t.Parallel()
 	t.Run("clean", func(t *testing.T) {
 		content := loadFixture(t, "claude/valid_session.jsonl")
 		sess, _ := runClaudeParserTest(t, "test.jsonl", content)
@@ -2476,6 +2490,7 @@ func TestParseClaudeSession_TerminationStatus(t *testing.T) {
 }
 
 func TestParseClaudeSession_TokenUsage(t *testing.T) {
+	t.Parallel()
 	t.Run("explicit parser presence beats fallback inference", func(t *testing.T) {
 		msg := ParsedMessage{
 			TokenUsage:         jsontext.Value(`{"input_tokens":100,"output_tokens":50}`),
@@ -2602,6 +2617,7 @@ func loadFixture(t *testing.T, name string) string {
 }
 
 func TestTruncateRespectsRuneBoundaries(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		input  string
@@ -2669,6 +2685,7 @@ func TestTruncateRespectsRuneBoundaries(t *testing.T) {
 }
 
 func TestParseClaudeSession_ExtractsMessageIDAndRequestID(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sess-1.jsonl")
 	// Single assistant line with usage + id + requestId.
@@ -2707,6 +2724,7 @@ func TestParseClaudeSession_ExtractsMessageIDAndRequestID(t *testing.T) {
 }
 
 func TestParseClaudeSession_SameMessageIDStreamingSnapshots(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_stream","content":[{"type":"text","text":"Work"}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
@@ -2731,6 +2749,7 @@ func TestParseClaudeSession_SameMessageIDStreamingSnapshots(t *testing.T) {
 // id-keyed dedup these would each be a distinct raw block and produce
 // duplicate tool calls; the latest snapshot must win.
 func TestParseClaudeSession_SameMessageIDProgressiveToolUseInput(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_grow","content":[{"type":"text","text":"Work"},{"type":"tool_use","id":"toolu_grow","name":"Agent","input":{"description":"insp"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
@@ -2758,6 +2777,7 @@ func TestParseClaudeSession_SameMessageIDProgressiveToolUseInput(t *testing.T) {
 // that each chunk fails the leading-block alignment check and
 // appends them as distinct content.
 func TestParseClaudeSession_SameMessageIDAdditiveDistinctTextBlocks(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_add","content":[{"type":"text","text":"First sentence."}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"end_turn"}}`,
@@ -2784,6 +2804,7 @@ func TestParseClaudeSession_SameMessageIDAdditiveDistinctTextBlocks(t *testing.T
 // streaming snapshots, so the prefix relationship must NOT be
 // classified as cumulative growth.
 func TestParseClaudeSession_SameMessageIDAdditivePrefixCollidingSingleBlocks(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_pref","content":[{"type":"text","text":"First."}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"end_turn"}}`,
@@ -2807,6 +2828,7 @@ func TestParseClaudeSession_SameMessageIDAdditivePrefixCollidingSingleBlocks(t *
 // merge must treat this as cumulative streaming and REPLACE the
 // partial snapshot — not concatenate as additive content.
 func TestParseClaudeSession_SameMessageIDStreamingSingleBlockReplaces(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_partial","content":[{"type":"text","text":"Hello"}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
@@ -2832,6 +2854,7 @@ func TestParseClaudeSession_SameMessageIDStreamingSingleBlockReplaces(t *testing
 // to preserve the raw textual form so large integer fields (e.g.
 // future large token-count metrics) survive the merge.
 func TestParseClaudeSession_SameMessageIDPreservesLargeIntegers(t *testing.T) {
+	t.Parallel()
 	// 9999999999999999 > 2^53 — float64 cannot represent it exactly.
 	const bigInt = "9999999999999999"
 	lines := []string{
@@ -2858,6 +2881,7 @@ func TestParseClaudeSession_SameMessageIDPreservesLargeIntegers(t *testing.T) {
 // prior prefix heuristic would have collapsed the pre-tool intro into
 // the post-tool follow-up.
 func TestParseClaudeSession_SameMessageIDPrefixCollidingTextBlocks(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1","message":{"content":"hello"},"cwd":"/tmp"}`,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_prefix","content":[{"type":"text","text":"Looking at this"},{"type":"tool_use","id":"toolu_one","name":"Read","input":{"file_path":"/tmp/foo.txt"}}],"usage":{"input_tokens":1,"output_tokens":1},"stop_reason":"tool_use"}}`,
@@ -3116,6 +3140,7 @@ func TestParseClaudeSession_PromotesSystemSubtypes(t *testing.T) {
 }
 
 func TestIsSkippablePreviewCommand(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		content string
@@ -3159,6 +3184,7 @@ func TestIsSkippablePreviewCommand(t *testing.T) {
 }
 
 func TestParseClaudeSession_SkipClearEffortFirstMessage(t *testing.T) {
+	t.Parallel()
 	t.Run("single /clear followed by real message", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.ClaudeUserJSON(
@@ -3297,6 +3323,7 @@ func TestParseClaudeSession_GenuineOutputMatchingTagShapeStaysUnflagged(
 // signature. The record renders no text, but its usage belongs to a
 // distinct provider response and must survive as a hidden row.
 func TestParseClaudeSession_BlankThinkingKeepsUsage(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "claude/blank_thinking_usage.jsonl")
 
 	assertBlankUsageRow := func(t *testing.T, msgs []ParsedMessage) {
@@ -3354,6 +3381,7 @@ func TestParseClaudeSession_BlankThinkingKeepsUsage(t *testing.T) {
 }
 
 func TestParseClaudeSession_CountsOversizedAndInvalidLines(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("allocates a line larger than maxLineSize")
 	}

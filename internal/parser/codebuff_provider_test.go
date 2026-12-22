@@ -16,6 +16,7 @@ import (
 // the root, which is exactly where "..:<ts>" would land if the
 // single-component checks were removed.
 func TestCodebuffFindFile_RejectsHostileRawIDs(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "root")
 	ts := "2026-07-15T20-01-32.065Z"
@@ -62,6 +63,7 @@ func TestCodebuffFindFile_RejectsHostileRawIDs(t *testing.T) {
 // shapes: "project:timestamp" resolves directly, and a bare legacy
 // timestamp searches all project subdirectories.
 func TestCodebuffFindFile_ResolvesValidIDs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ts := "2026-07-15T20-01-32.065Z"
 	valid := filepath.Join(root, "proj", "chats", ts, "chat-messages.json")
@@ -88,6 +90,7 @@ func TestCodebuffFindFile_ResolvesValidIDs(t *testing.T) {
 }
 
 func TestCodebuffChangedPathRelevance(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	ts := "2026-07-15T10-00-00.000Z"
@@ -152,6 +155,7 @@ func TestCodebuffChangedPathRelevance(t *testing.T) {
 }
 
 func TestCodebuffClassifyPathMissingTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	chatPath := filepath.Join(
 		root, "proj", "chats", "2026-07-15T10-00-00.000Z", "chat-messages.json",

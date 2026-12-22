@@ -8,6 +8,7 @@ import (
 )
 
 func TestListSessionsIDs(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"codex:shared", "node-a~codex:shared", "node-b~codex:shared", "node-a~codex:shared-extra", "node-a~codex:SHARED", "node-a~codex:percent_%", "node-a~codex:percent_xy", "unrelated"} {
 		insertSession(t, d, id, "app", func(s *Session) { s.Machine = "node-a"; s.MessageCount = 2; s.UserMessageCount = 1 })

@@ -93,6 +93,7 @@ func collectParseEach(
 }
 
 func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		memberID string
@@ -161,6 +162,7 @@ func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
 }
 
 func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
+	t.Parallel()
 	emptyEach := WithContextContainerParseEach(func(
 		context.Context, multiSessionSource, ParseRequest, func(ParseResult) error,
 	) error {
@@ -238,6 +240,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 }
 
 func TestParseEachKeepsOmnigentParseOverride(t *testing.T) {
+	t.Parallel()
 	path := writeOmnigentSingleWorkspaceCardinalityDB(t, 5)
 	provider, ok := NewProvider(AgentOmnigent, ProviderConfig{
 		Roots: []string{filepath.Dir(path)}, Machine: "host",
@@ -272,6 +275,7 @@ func TestParseEachKeepsOmnigentParseOverride(t *testing.T) {
 // a WAL holding frames, the database itself, or a deleted database's WAL
 // still resolves to the container.
 func TestSQLiteContainerPathForEventIgnoresFramelessWAL(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		noDB   bool

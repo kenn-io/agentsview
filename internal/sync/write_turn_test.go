@@ -18,6 +18,7 @@ import (
 )
 
 func TestWriteTurnBoundsDetachedCleanupAfterCancellation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		pass, cancel := context.WithCancel(t.Context())
 		attempts := 0
@@ -36,6 +37,7 @@ func TestWriteTurnBoundsDetachedCleanupAfterCancellation(t *testing.T) {
 }
 
 func TestWriteTurnCanceledAcquisitionAllowsCleanup(t *testing.T) {
+	t.Parallel()
 	pass, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	started := make(chan struct{})
@@ -61,6 +63,7 @@ func TestWriteTurnCanceledAcquisitionAllowsCleanup(t *testing.T) {
 }
 
 func TestWriteTurnHoldDrop(t *testing.T) {
+	t.Parallel()
 	acquired, released := 0, 0
 	ctx := WithWriteTurn(t.Context(), func(context.Context) (func(), error) {
 		acquired++
@@ -79,6 +82,7 @@ func TestWriteTurnHoldDrop(t *testing.T) {
 }
 
 func TestWriteTurnLaterFailureAbortsSync(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"full", "changed"} {
 		for _, failAt := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/turn_%d", route, failAt), func(t *testing.T) {
@@ -114,6 +118,7 @@ func TestWriteTurnLaterFailureAbortsSync(t *testing.T) {
 }
 
 func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	owner := NewEngine(ctx, database, EngineConfig{Machine: "local"})
@@ -166,6 +171,7 @@ func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
 }
 
 func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
+	t.Parallel()
 	for _, abort := range []bool{false, true} {
 		t.Run(fmt.Sprintf("abort_%t", abort), func(t *testing.T) {
 			ctx := t.Context()
@@ -230,6 +236,7 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 }
 
 func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
+	t.Parallel()
 	for _, failSecond := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fail_second_%t", failSecond), func(t *testing.T) {
 			ctx := t.Context()

@@ -28,6 +28,7 @@ import (
 )
 
 func TestServeBackgroundChildArgsRemovesBackgroundFlag(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		args []string
@@ -95,6 +96,7 @@ func TestServeBackgroundChildArgsRemovesBackgroundFlag(t *testing.T) {
 }
 
 func TestServeBackgroundChildArgsRemovesReplaceFlag(t *testing.T) {
+	t.Parallel()
 	got := serveBackgroundChildArgs([]string{
 		"serve", "--background", "--replace", "--port", "0",
 	})
@@ -748,6 +750,7 @@ func TestServeCommandParsesBackgroundFlag(t *testing.T) {
 }
 
 func TestServeBackgroundArgsWithNoSyncKeepsExplicitFalse(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		args []string
@@ -789,6 +792,7 @@ func TestServeBackgroundArgsWithNoSyncKeepsExplicitFalse(t *testing.T) {
 }
 
 func TestEnsureBackgroundServeExistingDaemon(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
 	_, err := WriteDaemonRuntime(dir, host, port, "test", false)
@@ -1145,6 +1149,7 @@ func TestEnsureBackgroundServeReprobesWhenExternalStartupFinishesBeforeWait(
 }
 
 func TestWaitForBackgroundServeReady_UsesStartupStateFallbackWithoutRuntimeRecord(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
 	createTime, ok := processCreateTimeMillis(os.Getpid())
@@ -2542,6 +2547,7 @@ func TestStartServeBackgroundReturnsStartupErrorWithLogPath(t *testing.T) {
 }
 
 func TestRunServeBackgroundLaunchErrorIncludesServeHelpHint(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	logPath := filepath.Join(dir, "serve.log")
@@ -2587,6 +2593,7 @@ func TestRunServeBackgroundLaunchErrorHelper(t *testing.T) {
 }
 
 func TestRunServeBackgroundReadinessErrorIncludesServeHelpHint(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	logPath := filepath.Join(dir, "serve.log")
@@ -2861,6 +2868,7 @@ func TestEnsureTransportArchiveWriteRecoversStaleBackgroundRuntime(t *testing.T)
 }
 
 func TestConfigureServeBackgroundCommandSetsProcessAttributes(t *testing.T) {
+	t.Parallel()
 	requireConfiguredServeBackgroundSysProcAttr(t)
 }
 

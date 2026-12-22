@@ -16,6 +16,7 @@ import (
 )
 
 func TestSyncDevinEmptySession(t *testing.T) {
+	t.Parallel()
 	const (
 		emptyID   = "empty-session"
 		healthyID = "healthy-session"

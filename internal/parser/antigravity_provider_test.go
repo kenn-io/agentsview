@@ -17,6 +17,7 @@ import (
 )
 
 func TestAntigravityProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	dbPath := filepath.Join(root, "conversations", id+".db")
@@ -74,6 +75,7 @@ func TestAntigravityProviderSourceMethods(t *testing.T) {
 }
 
 func TestAntigravityProviderFingerprintAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	dbPath := filepath.Join(root, "conversations", id+".db")
@@ -129,6 +131,7 @@ func TestAntigravityProviderFingerprintAndParse(t *testing.T) {
 }
 
 func TestAntigravityProviderStoredPathFreshness(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	dbPath := filepath.Join(root, "conversations", id+".db")
@@ -167,6 +170,7 @@ func TestAntigravityProviderStoredPathFreshness(t *testing.T) {
 }
 
 func TestAntigravityProviderRejectsInvalidStoredPaths(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	otherID := "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
@@ -200,6 +204,7 @@ func TestAntigravityProviderRejectsInvalidStoredPaths(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	dbPath := filepath.Join(root, "conversations", id+".db")
@@ -325,6 +330,7 @@ func TestAntigravityCLIProviderSourceMethods(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderUsesLastConversationsWorkspace(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "44444444-5555-6666-7777-888888888888"
 	writeAntigravityCLIProviderFixture(t, root, id)
@@ -371,6 +377,7 @@ func TestAntigravityCLIProviderUsesLastConversationsWorkspace(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderPreservesRemoteCwd(t *testing.T) {
+	t.Parallel()
 	tests := map[string]func(string) ProviderConfig{
 		"path rewriter": func(root string) ProviderConfig {
 			return ProviderConfig{
@@ -415,6 +422,7 @@ func TestAntigravityCLIProviderPreservesRemoteCwd(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderForeignMachineSkipsLocalProjectDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "44444444-5555-6666-7777-888888888888"
 	writeAntigravityCLIProviderFixture(t, root, id)
@@ -448,6 +456,7 @@ func TestAntigravityCLIProviderForeignMachineSkipsLocalProjectDiscovery(t *testi
 }
 
 func TestAntigravityCLIProviderParseCanSkipRecordedWorkspaceDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "44444444-5555-6666-7777-888888888888"
 	writeAntigravityCLIProviderFixture(t, root, id)
@@ -477,6 +486,7 @@ func TestAntigravityCLIProviderParseCanSkipRecordedWorkspaceDiscovery(t *testing
 }
 
 func TestAntigravityCLIProviderDiscoverEachReportsHistoryReadError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	mustMkdir(t, filepath.Join(root, "history.jsonl"))
 
@@ -490,6 +500,7 @@ func TestAntigravityCLIProviderDiscoverEachReportsHistoryReadError(t *testing.T)
 }
 
 func TestAntigravityCLIProviderHistoryRemovalInvalidatesAllSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	otherID := "88888888-9999-aaaa-bbbb-cccccccccccc"
@@ -521,6 +532,7 @@ func TestAntigravityCLIProviderHistoryRemovalInvalidatesAllSources(t *testing.T)
 }
 
 func TestAntigravityCLIProviderHistoryTruncationInvalidatesAllSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	otherID := "88888888-9999-aaaa-bbbb-cccccccccccc"
@@ -552,6 +564,7 @@ func TestAntigravityCLIProviderHistoryTruncationInvalidatesAllSources(t *testing
 }
 
 func TestAntigravityCLIProviderHistoryReadErrorInvalidatesAllSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	otherID := "88888888-9999-aaaa-bbbb-cccccccccccc"
@@ -583,6 +596,7 @@ func TestAntigravityCLIProviderHistoryReadErrorInvalidatesAllSources(t *testing.
 }
 
 func TestAntigravityCLIProviderHistoryRetagInvalidatesAllSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	otherID := "88888888-9999-aaaa-bbbb-cccccccccccc"
@@ -631,6 +645,7 @@ func TestAntigravityCLIProviderHistoryRetagInvalidatesAllSources(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderUntaggedHistoryInvalidatesAllSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	otherID := "88888888-9999-aaaa-bbbb-cccccccccccc"
@@ -663,6 +678,7 @@ func TestAntigravityCLIProviderUntaggedHistoryInvalidatesAllSources(t *testing.T
 }
 
 func TestAntigravityCLIProviderFingerprintParseAndRetry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "44444444-5555-6666-7777-888888888888"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -711,6 +727,7 @@ func TestAntigravityCLIProviderFingerprintParseAndRetry(t *testing.T) {
 }
 
 func TestAntigravityProviderFingerprintTracksSideInputs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	writeAntigravityIDEProviderFixture(t, root, id)
@@ -748,6 +765,7 @@ func TestAntigravityProviderFingerprintTracksSideInputs(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderFindSourceCanonicalizesStoredConversationPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "55555555-6666-7777-8888-999999999999"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -786,6 +804,7 @@ func TestAntigravityCLIProviderFindSourceCanonicalizesStoredConversationPath(t *
 }
 
 func TestAntigravityCLIProviderStoredPathFreshness(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	dbPath := filepath.Join(root, "conversations", id+".db")
@@ -825,6 +844,7 @@ func TestAntigravityCLIProviderStoredPathFreshness(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderRejectsInvalidStoredPaths(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	otherID := "88888888-9999-aaaa-bbbb-cccccccccccc"
@@ -859,6 +879,7 @@ func TestAntigravityCLIProviderRejectsInvalidStoredPaths(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderFingerprintTracksSideInputs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "33333333-4444-5555-6666-777777777777"
 	implicitPath := filepath.Join(root, "implicit", id+".pb")
@@ -1013,6 +1034,7 @@ func TestAntigravityCLIDiscoverBuildsProjectMapOncePerRoot(t *testing.T) {
 // sidecar write back to its .db source, and that a sidecar change moves
 // the composite fingerprint so the session re-syncs.
 func TestAntigravityProviderRoutesTrajectorySidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	dbPath := filepath.Join(root, "conversations", id+".db")
@@ -1057,6 +1079,7 @@ func TestAntigravityProviderRoutesTrajectorySidecar(t *testing.T) {
 // composite fingerprint changes when the agy-reader sidecar appears or
 // is updated, so a sidecar-only change triggers a re-sync.
 func TestAntigravityProviderFingerprintTracksTrajectorySidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	writeAntigravityIDEProviderFixture(t, root, id)
@@ -1121,6 +1144,7 @@ func antigravitySQLiteProviderCases() map[string]antigravitySQLiteProviderCase {
 // each parse schedule the next one. Committed writes land in the main file
 // or the -wal and must keep resolving.
 func TestAntigravityProvidersIgnoreBareShmEvents(t *testing.T) {
+	t.Parallel()
 	for name, tc := range antigravitySQLiteProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1175,6 +1199,7 @@ func TestAntigravityProvidersIgnoreBareShmEvents(t *testing.T) {
 // -shm index leaves both the provider fingerprint and the legacy effective
 // file info unchanged, while -wal and main-file writes still move them.
 func TestAntigravityProvidersFingerprintIgnoresShm(t *testing.T) {
+	t.Parallel()
 	for name, tc := range antigravitySQLiteProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1241,6 +1266,7 @@ func TestAntigravityProvidersFingerprintIgnoresShm(t *testing.T) {
 // the -shm index, so the parse must not move the fingerprint it was
 // scheduled from.
 func TestAntigravityProvidersParseLeavesFingerprintStable(t *testing.T) {
+	t.Parallel()
 	for name, tc := range antigravitySQLiteProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1314,6 +1340,7 @@ func leaveAntigravityWALSidecars(t *testing.T, dbPath string) {
 }
 
 func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
+	t.Parallel()
 	for name, tc := range antigravitySQLiteProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1344,6 +1371,7 @@ func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
 }
 
 func TestAntigravityCLIBrainTranscriptPromptEnvelope(t *testing.T) {
+	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	const prompt = "What is the capital of Türkiye? Answer in one word, do not use tools."
 	const envelope = `<USER_REQUEST>
@@ -1415,6 +1443,7 @@ The user changed setting Model Selection from None to Gemini 3.8 Flash (Low). No
 }
 
 func TestAntigravityCLIProducerLiteralEnvelopeHistory(t *testing.T) {
+	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	const literal = "<USER_REQUEST>Prompt</USER_REQUEST><ADDITIONAL_METADATA>literal context</ADDITIONAL_METADATA>"
 	line, err := json.Marshal(map[string]any{
@@ -1446,6 +1475,7 @@ func TestAntigravityCLIProducerLiteralEnvelopeHistory(t *testing.T) {
 }
 
 func TestAntigravityCLISQLiteLiteralEnvelopeWhitespaceHistory(t *testing.T) {
+	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	const literal = "<USER_REQUEST>Prompt</USER_REQUEST><ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>"
 	const raw = " \t" + literal + "\n\t "
@@ -1468,6 +1498,7 @@ func TestAntigravityCLISQLiteLiteralEnvelopeWhitespaceHistory(t *testing.T) {
 }
 
 func TestAntigravityCLIBrainTranscriptAndFailClosed(t *testing.T) {
+	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	tests := []struct {
 		name      string
@@ -1595,6 +1626,7 @@ func (f antigravityCLIBrainFixture) write(t *testing.T, id string) string {
 }
 
 func TestAntigravityCLIBrainTranscriptSourceSelection(t *testing.T) {
+	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	const coveringSidecar = `{"steps":[
 		{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"2026-05-17T06:40:00Z"},"userInput":{"userResponse":"Check deployment"}},
@@ -1746,6 +1778,7 @@ func TestAntigravityCLIBrainTranscriptSourceSelection(t *testing.T) {
 // A generation whose planner step has not been written yet must not attach
 // its tokens or model to the decoded user step it also lists.
 func TestAntigravityGenMetadataDoesNotAttachToNonPlannerStep(t *testing.T) {
+	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	path := antigravityCLIBrainFixture{setupDB: func(t *testing.T, db *sql.DB) {
 		t.Helper()
@@ -1776,6 +1809,7 @@ func TestAntigravityGenMetadataDoesNotAttachToNonPlannerStep(t *testing.T) {
 // missing output step; one whose last step is a known non-planner step stays
 // an event.
 func TestAntigravityBrainTranscriptGenMetadataTargetsModelEntry(t *testing.T) {
+	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	transcript := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-05-17T06:40:00Z","content":"Check deployment"}` + "\n" +
 		`{"step_index":1,"source":"MODEL","type":"RUN_COMMAND","created_at":"2026-05-17T06:40:20Z","content":"ran the deployment check"}` + "\n"
@@ -1854,6 +1888,7 @@ func TestAntigravityBrainTranscriptGenMetadataTargetsModelEntry(t *testing.T) {
 }
 
 func TestAntigravityBrainTranscriptTransfersNormalizedModelAndReasoningEffort(t *testing.T) {
+	t.Parallel()
 	const id = "99999999-aaaa-bbbb-cccc-eeeeeeeeeeee"
 	transcript := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-23T10:00:00Z","content":"First turn"}` + "\n" +
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-23T10:00:05Z","content":"High reply"}` + "\n" +

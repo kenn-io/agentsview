@@ -24,6 +24,7 @@ import (
 )
 
 func TestUsageQueryIntervals(t *testing.T) {
+	t.Parallel()
 	day := usageQueryInterval{
 		FromMillis:    time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC).UnixMilli(),
 		ToMillis:      time.Date(2026, 9, 7, 3, 0, 0, 0, time.UTC).UnixMilli(),
@@ -39,6 +40,7 @@ func TestUsageQueryIntervals(t *testing.T) {
 }
 
 func TestUsageTimezoneIdentityUsesNamedZone(t *testing.T) {
+	t.Parallel()
 	loc, err := time.LoadLocation("America/Chicago")
 	require.NoError(t, err)
 	intervals := usageQueryIntervals(UsageFilter{
@@ -53,6 +55,7 @@ func TestUsageTimezoneIdentityUsesNamedZone(t *testing.T) {
 }
 
 func TestUsageTimezoneRuleFingerprintTracksNamedZoneRules(t *testing.T) {
+	t.Parallel()
 	left := usageTimezoneRuleFingerprint(
 		"Named/Zone", time.FixedZone("Named/Zone", -6*60*60))
 	right := usageTimezoneRuleFingerprint(
@@ -86,6 +89,7 @@ func testTZifSingleTransition(t *testing.T, transition int64) *time.Location {
 }
 
 func TestUsageTimezoneRuleFingerprintTracksTransitionInstants(t *testing.T) {
+	t.Parallel()
 	tuesday := time.Date(1990, 6, 12, 3, 0, 0, 0, time.UTC).Unix()
 	wednesday := time.Date(1990, 6, 13, 3, 0, 0, 0, time.UTC).Unix()
 
@@ -99,6 +103,7 @@ func TestUsageTimezoneRuleFingerprintTracksTransitionInstants(t *testing.T) {
 }
 
 func TestUsageTimezoneRuleFingerprintSeparatesAnonymousLocalRules(t *testing.T) {
+	t.Parallel()
 	left := usageTimezoneRuleFingerprint(
 		"Local", time.FixedZone("Local", -6*60*60))
 	right := usageTimezoneRuleFingerprint(
@@ -108,6 +113,7 @@ func TestUsageTimezoneRuleFingerprintSeparatesAnonymousLocalRules(t *testing.T) 
 }
 
 func TestUsageTimezoneIdentityIsIndependentOfQueryWindow(t *testing.T) {
+	t.Parallel()
 	location, err := time.LoadLocation("America/Denver")
 	require.NoError(t, err)
 	short := usageTimezoneIdentityFor(location, []usageQueryInterval{{
@@ -122,10 +128,12 @@ func TestUsageTimezoneIdentityIsIndependentOfQueryWindow(t *testing.T) {
 }
 
 func TestUsageLocationNameDoesNotRewriteAnonymousFixedZone(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "Local", usageLocationName(time.FixedZone("Local", -6*60*60)))
 }
 
 func TestUsageTimezoneIdentityCachesPerZoneNameNotPerPointer(t *testing.T) {
+	t.Parallel()
 	first, err := time.LoadLocation("Pacific/Chatham")
 	require.NoError(t, err)
 	second, err := time.LoadLocation("Pacific/Chatham")
@@ -146,6 +154,7 @@ func TestUsageTimezoneIdentityCachesPerZoneNameNotPerPointer(t *testing.T) {
 }
 
 func TestUsageTimezoneIdentitySurvivesLocalInitialization(t *testing.T) {
+	t.Parallel()
 	before := usageTimezoneIdentityFor(time.Local, nil) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	_, _ = time.Now().In(time.Local).Zone()             //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	after := usageTimezoneIdentityFor(time.Local, nil)  //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
@@ -183,6 +192,7 @@ func TestUsageLocalRequestsShareNamedZoneIdentity(t *testing.T) {
 }
 
 func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
+	t.Parallel()
 	newYork, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	anonymous := time.FixedZone("Local", -5*60*60)
@@ -276,6 +286,7 @@ func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
 }
 
 func TestUsageRollupSameZoneBuildsRunOneAtATime(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		queued    int
@@ -391,6 +402,7 @@ func TestUsageRollupSameZoneBuildsRunOneAtATime(t *testing.T) {
 }
 
 func TestUsageRollupBuildsBatchesInParallel(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageBatchSessions(t, database, usageFillInstallBatchSize+1,
 		time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC))
@@ -421,6 +433,7 @@ func TestUsageRollupBuildsBatchesInParallel(t *testing.T) {
 }
 
 func TestUsageRollupInstallsInBoundedBatches(t *testing.T) {
+	t.Parallel()
 	for _, cancelFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cancel_first=%t", cancelFirst), func(t *testing.T) {
 			database := testDB(t)
@@ -482,6 +495,7 @@ func TestUsageRollupInstallsInBoundedBatches(t *testing.T) {
 }
 
 func TestUsageRollupCompletionWaitsForCallRemoval(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedUsageSnapshotSession(t, database, "session", "project-a",
 		"2026-08-10T09:00:00Z", 0, 10, "model-a")
@@ -514,6 +528,7 @@ func TestUsageRollupCompletionWaitsForCallRemoval(t *testing.T) {
 }
 
 func TestUsageRollupCallKeyIncludesCursorHighWater(t *testing.T) {
+	t.Parallel()
 	snapshot := usageQuerySnapshot{CursorHighWater: 1, location: time.UTC}
 	first := usageRollupCallKey(snapshot, nil, "pricing")
 	snapshot.CursorHighWater = 2
@@ -522,6 +537,7 @@ func TestUsageRollupCallKeyIncludesCursorHighWater(t *testing.T) {
 }
 
 func TestUsageRollupCallKeyIncludesBakedSessionMetadata(t *testing.T) {
+	t.Parallel()
 	snapshot := usageQuerySnapshot{
 		location: time.UTC,
 		Versions: []usageSourceVersion{{SessionID: "session-a"}},
@@ -544,6 +560,7 @@ func TestUsageRollupCallKeyIncludesBakedSessionMetadata(t *testing.T) {
 }
 
 func TestUsageRollupCallKeyTracksOnlyGroupedSessionNames(t *testing.T) {
+	t.Parallel()
 	for _, groupKey := range []string{"", "daily:job"} {
 		t.Run(groupKey, func(t *testing.T) {
 			snapshot := usageQuerySnapshot{
@@ -569,6 +586,7 @@ func TestUsageRollupCallKeyTracksOnlyGroupedSessionNames(t *testing.T) {
 }
 
 func TestUsagePricingHashTracksPricingSemantics(t *testing.T) {
+	t.Parallel()
 	base := []export.EffectivePricingRow{{
 		ModelPattern: "model-*",
 		Rates: export.ModelRates{
@@ -629,6 +647,7 @@ func TestUsagePricingHashTracksPricingSemantics(t *testing.T) {
 }
 
 func TestUsageQuerySnapshotPinsPricingRows(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.UpsertModelPricing([]ModelPricing{{
 		ModelPattern: "snapshot-model",
@@ -652,6 +671,7 @@ func TestUsageQuerySnapshotPinsPricingRows(t *testing.T) {
 }
 
 func TestUsageRollupAgentChangeInvalidatesInstalledRows(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	for _, id := range []string{"rollup-session", "rollup-peer"} {
@@ -729,6 +749,7 @@ func TestUsageRollupAgentChangeInvalidatesInstalledRows(t *testing.T) {
 }
 
 func TestUsageRollupStartedAtChangeInvalidatesInstalledRows(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	insertSession(t, database, "rollup-start", "project-a", func(session *Session) {
@@ -779,6 +800,7 @@ func TestUsageRollupStartedAtChangeInvalidatesInstalledRows(t *testing.T) {
 }
 
 func TestUsageRollupPricingChangeInvalidatesInstalledRows(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	for _, item := range []struct{ id, model string }{
@@ -839,6 +861,7 @@ func TestUsageRollupPricingChangeInvalidatesInstalledRows(t *testing.T) {
 }
 
 func TestUsageRollupConnectedSnapshotChangeRebuildsOnlyChangedSession(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for index, id := range []string{"session-a", "session-b"} {
 		started := []string{"2026-08-10T08:00:00Z", "2026-08-10T08:01:00Z"}[index]
@@ -1005,6 +1028,7 @@ func TestUsageRollupPublishesOnlyCurrentFactRevisions(t *testing.T) {
 }
 
 func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T, id string) (*DB, *rollupRaceSource, *UsageCacheReader, usageQuerySnapshot, map[string]usageFillResult, *usageCache) {
 		t.Helper()
 		database := testDB(t)
@@ -1181,6 +1205,7 @@ func (s *rollupRaceSource) StreamUsage(ctx context.Context, ids []string, emit f
 }
 
 func TestUsageRollupCursorAppendsOnlyNewEvents(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{{
 		OccurredAt: "2026-08-11T02:00:00Z", Model: "cursor-model",
@@ -1236,6 +1261,7 @@ func TestUsageRollupCursorAppendsOnlyNewEvents(t *testing.T) {
 }
 
 func TestUsageRollupOlderCursorBuildCannotReplaceNewerEvents(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{{
 		OccurredAt: "2026-08-10T09:00:00Z", Model: "cursor-model",
@@ -1311,6 +1337,7 @@ func TestUsageRollupOlderCursorBuildCannotReplaceNewerEvents(t *testing.T) {
 }
 
 func TestUsageRollupInstallReadScopesToSnapshotBatch(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for index, id := range []string{"session-a", "session-b"} {
 		started := []string{"2026-08-10T08:00:00Z", "2026-08-10T08:01:00Z"}[index]

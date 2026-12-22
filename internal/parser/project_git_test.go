@@ -15,6 +15,7 @@ import (
 )
 
 func TestExtractProjectFromCwd_Git(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, root string) string
@@ -191,6 +192,7 @@ func TestExtractProjectFromCwd_MissingAnchoredPathRequiresAssociatedWorktree(
 }
 
 func TestExtractProjectFromCwdWithBranchContext_GitWorktreeMainRoot(t *testing.T) {
+	t.Parallel()
 	skipIfNoGit(t)
 
 	root := t.TempDir()
@@ -217,6 +219,7 @@ func TestExtractProjectFromCwdWithBranchContext_GitWorktreeMainRoot(t *testing.T
 }
 
 func TestExtractProjectFromCwd_BareBackedGitWorktree(t *testing.T) {
+	t.Parallel()
 	skipIfNoGit(t)
 
 	root := t.TempDir()
@@ -369,6 +372,7 @@ func TestExtractProjectFromCwdConservativeGitFileRootWithoutGit(
 }
 
 func TestExtractProjectFromCwd_DeletedNestedWorktree(t *testing.T) {
+	t.Parallel()
 	// Simulates a nested worktree layout where the session's
 	// worktree has been deleted but a sibling worktree still
 	// exists and can reveal the true repo root.
@@ -784,6 +788,7 @@ func TestExtractProjectFromCwdWithBranch_NestedWorktree(
 }
 
 func TestExtractProjectFromCwd_HostingWorktreeLayouts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tests := []struct {
 		name  string
@@ -849,6 +854,7 @@ func TestExtractProjectFromCwd_HostingLayoutInsideGitRepoPrefersRepo(
 }
 
 func TestProjectFromWorktreeLayoutRequiresWorktreeLeaf(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tests := []string{
 		filepath.Join(
@@ -866,6 +872,7 @@ func TestProjectFromWorktreeLayoutRequiresWorktreeLeaf(t *testing.T) {
 }
 
 func TestExtractProjectFromCwdWithBranch(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		cwd    string
@@ -1061,6 +1068,7 @@ func TestExtractProjectFromCwdWithBranch(t *testing.T) {
 }
 
 func TestForeignWindowsPathSkipsGitRoot(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("test is for non-Windows hosts only")
 	}
@@ -1074,6 +1082,7 @@ func TestForeignWindowsPathSkipsGitRoot(t *testing.T) {
 }
 
 func TestNativeWindowsPathUsesGitRoot(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("test is for Windows hosts only")
 	}

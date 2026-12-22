@@ -14,6 +14,7 @@ import (
 )
 
 func TestCaptureUsageQueryBoundedCandidatesAndMetadata(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	filter := UsageFilter{
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
@@ -72,6 +73,7 @@ func TestCaptureUsageQueryBoundedCandidatesAndMetadata(t *testing.T) {
 }
 
 func TestCaptureUsageQueryRelaxedAndAllHistoryCandidates(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	filter := UsageFilter{
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
@@ -98,6 +100,7 @@ func TestCaptureUsageQueryRelaxedAndAllHistoryCandidates(t *testing.T) {
 }
 
 func TestUsageCandidateDiscoveryQueryPlans(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	bounds := usageBoundsForFilter(UsageFilter{
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
@@ -152,6 +155,7 @@ func TestUsageCandidateDiscoveryQueryPlans(t *testing.T) {
 }
 
 func TestUsageWindowsFollowCalendarIntervals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		zone, date, start, end string
 	}{
@@ -184,6 +188,7 @@ func TestUsageWindowsFollowCalendarIntervals(t *testing.T) {
 }
 
 func TestUsageSnapshotAndCandidateMembershipAtMidnightGap(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	f := UsageFilter{Timezone: "America/Santiago", From: "2026-09-06", To: "2026-09-06"}
 	window, args := usageSnapshotWindowWhere(f)
@@ -209,6 +214,7 @@ func TestUsageSnapshotAndCandidateMembershipAtMidnightGap(t *testing.T) {
 }
 
 func TestUsageCandidateDiscoveryCoversOppositeDateLineOffsets(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-08T23:00:00-12:00"
 	insertSession(t, database, "date-line", "project", func(session *Session) {

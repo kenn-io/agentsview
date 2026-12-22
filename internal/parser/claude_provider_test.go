@@ -20,6 +20,7 @@ import (
 )
 
 func TestClaudeProviderScopedDiscoveryBoundsTraversal(t *testing.T) {
+	t.Parallel()
 	base := filepath.Clean(t.TempDir())
 	for i := range 128 {
 		writeSourceFile(t, filepath.Join(base, fmt.Sprintf("sibling-%d", i), "other.jsonl"), claudeProviderFixture("other"))
@@ -127,6 +128,7 @@ func TestClaudeProviderScopedDiscoveryBoundsTraversal(t *testing.T) {
 }
 
 func TestClaudeProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "-Users-dev-code-demo"
 	sessionID := "session-main"
@@ -234,6 +236,7 @@ func TestClaudeProviderSourceMethods(t *testing.T) {
 }
 
 func TestClaudeFullParseHonorsContextBetweenLines(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	writeSourceFile(t, path, claudeProviderFixture("question"))
 	ctx := newCancelOnErrCheckContext(t, 4)
@@ -246,6 +249,7 @@ func TestClaudeFullParseHonorsContextBetweenLines(t *testing.T) {
 }
 
 func TestClaudeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetRoot := t.TempDir()
 	projectDir := "-Users-dev-code-demo"
@@ -306,6 +310,7 @@ func TestClaudeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 // reconciliation treats a clean DiscoverEach as authoritative and would
 // tombstone every session beneath the symlink.
 func TestClaudeProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testing.T) {
+	t.Parallel()
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
 		provider, ok := NewProvider(AgentClaude, ProviderConfig{
@@ -385,6 +390,7 @@ func TestClaudeProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testi
 }
 
 func TestClaudeRawCaptureRootReplacementIsIncomplete(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		file bool
@@ -471,6 +477,7 @@ func TestClaudeRawCaptureRootReplacementIsIncomplete(t *testing.T) {
 }
 
 func TestClaudeProviderStreamingDiscoveryStopsAfterYieldError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, project := range []string{"-Users-dev-code-one", "-Users-dev-code-two"} {
 		writeSourceFile(
@@ -494,6 +501,7 @@ func TestClaudeProviderStreamingDiscoveryStopsAfterYieldError(t *testing.T) {
 }
 
 func TestClaudeProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "-Users-dev-code-demo"
 	sessionID := "session-main"
@@ -530,6 +538,7 @@ func TestClaudeProviderParse(t *testing.T) {
 }
 
 func TestClaudeProviderParseAdoptsAITitle(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		extra []string
@@ -612,6 +621,7 @@ func TestClaudeProviderParseAdoptsAITitle(t *testing.T) {
 }
 
 func TestClaudeProviderUploadAndTitleBoundaries(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upload.jsonl")
 	writeSourceFile(t, path, strings.Join([]string{
 		`{"type":"ai-title","aiTitle":"Uploaded title"}`,
@@ -626,6 +636,7 @@ func TestClaudeProviderUploadAndTitleBoundaries(t *testing.T) {
 }
 
 func TestClaudeProviderIncrementalTitleEscalation(t *testing.T) {
+	t.Parallel()
 	emptyName := ""
 	existingName := "Existing title"
 	tests := []struct {
@@ -787,6 +798,7 @@ func TestClaudeProviderIncrementalTitleEscalation(t *testing.T) {
 }
 
 func TestClaudeProviderParseResolvesPersistedToolResultsThroughStoredPathResolver(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "demo-project"
 	sessionID := "session-persisted"
@@ -846,6 +858,7 @@ func TestClaudeProviderParseResolvesPersistedToolResultsThroughStoredPathResolve
 // uploads it. Sync selects only the owning transcript, because a subagent's
 // transcript-only fingerprint cannot change with its parent's results.
 func TestClaudeToolResultChangeSelectsSourcesByConsumer(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project-a")
 	owner := filepath.Join(projectDir, "session-1.jsonl")
@@ -896,6 +909,7 @@ func TestClaudeToolResultChangeSelectsSourcesByConsumer(t *testing.T) {
 }
 
 func TestClaudePlanRawCaptureCarriesRecordedForkParent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "demo-project")
 	worktreeDir := filepath.Join(root, "demo-project-worktree")
@@ -931,6 +945,7 @@ func TestClaudePlanRawCaptureCarriesRecordedForkParent(t *testing.T) {
 }
 
 func TestClaudePlanRawCaptureCarriesLineageSiblingInputs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "demo-project")
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
@@ -1008,6 +1023,7 @@ func TestClaudePlanRawCaptureCarriesLineageSiblingInputs(t *testing.T) {
 }
 
 func TestClaudeProviderParseIncremental(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-dev-code-demo", "inc.jsonl")
 	initial := testjsonl.JoinJSONL(
@@ -1068,6 +1084,7 @@ func TestClaudeProviderParseIncremental(t *testing.T) {
 }
 
 func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind string
 		want IncrementalStatus
@@ -1108,6 +1125,7 @@ func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
 // An append with no new conversation message (bookkeeping, or a system row such
 // as a compact summary) says nothing and returns no verdict.
 func TestClaudeProviderParseIncrementalTerminationStatus(t *testing.T) {
+	t.Parallel()
 	const (
 		prompt      = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Read both files"}}`
 		toolCalls   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}},{"type":"tool_use","id":"toolu_2","name":"Read","input":{}}]}}`
@@ -1172,6 +1190,7 @@ func TestClaudeProviderParseIncrementalTerminationStatus(t *testing.T) {
 }
 
 func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(
 		root, "-Users-dev-code-demo", "inc-web-search.jsonl")
@@ -1234,6 +1253,7 @@ func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.
 // a response whose earlier records and searches are already stored. Only a
 // full parse sees the response's whole search total.
 func TestClaudeProviderParseIncrementalSplitResponseSearchNeedsFullParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(
 		root, "-Users-dev-code-demo", "inc-split-search.jsonl")
@@ -1302,6 +1322,7 @@ func TestClaudeProviderParseIncrementalSplitResponseSearchNeedsFullParse(t *test
 }
 
 func TestClaudeProviderParseIncrementalPreservesLinkWithoutMessage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-dev-code-demo", "inc-link-only.jsonl")
 	initial := claudeProviderFixture("hello world")
@@ -1349,6 +1370,7 @@ func TestClaudeProviderParseIncrementalPreservesLinkWithoutMessage(t *testing.T)
 }
 
 func TestClaudeProviderParseIncrementalTruncatedNeedsFullParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-dev-code-demo", "truncated.jsonl")
 	initial := claudeProviderFixture("hello world")
@@ -1380,6 +1402,7 @@ func TestClaudeProviderParseIncrementalTruncatedNeedsFullParse(t *testing.T) {
 }
 
 func TestClaudeProviderParseIncrementalEmptyTruncationNeedsFullParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-dev-code-demo", "empty-truncated.jsonl")
 	initial := claudeProviderFixture("hello world")
@@ -1411,6 +1434,7 @@ func TestClaudeProviderParseIncrementalEmptyTruncationNeedsFullParse(t *testing.
 }
 
 func TestClaudeSubagentMetaTitle(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		relPath   string
@@ -1518,6 +1542,7 @@ func TestClaudeSubagentMetaTitle(t *testing.T) {
 }
 
 func TestClaudeSubagentMetaChangedPathCaptureAndStatHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	subPath := filepath.Join(root, "-Users-dev-proj", "parent-1", "subagents", "agent-a1.jsonl")
 	metaPath := strings.TrimSuffix(subPath, ".jsonl") + ".meta.json"
@@ -1570,6 +1595,7 @@ func TestClaudeSubagentMetaChangedPathCaptureAndStatHash(t *testing.T) {
 }
 
 func TestClaudeSubagentContinuationKeepsTranscriptAITitleOverLaterMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	firstPath := filepath.Join(root, "-Users-dev-proj", "parent-1", "subagents", "agent-c1.jsonl")
 	secondPath := filepath.Join(root, "-Users-dev-proj", "parent-2", "subagents", "agent-c1.jsonl")
@@ -1600,6 +1626,7 @@ func TestClaudeSubagentContinuationKeepsTranscriptAITitleOverLaterMeta(t *testin
 }
 
 func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	subPath := filepath.Join(root, "-Users-dev-proj", "parent-1", "subagents", "agent-ai1.jsonl")
 	metaPath := strings.TrimSuffix(subPath, ".jsonl") + ".meta.json"
@@ -1646,6 +1673,7 @@ func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
 }
 
 func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
+	t.Parallel()
 	t.Run("discovery populates pass-scoped index without re-scanning disk", func(t *testing.T) {
 		root := t.TempDir()
 		p1 := filepath.Join(root, "proj", "parent-1", "subagents", "agent-a1.jsonl")
@@ -1757,6 +1785,7 @@ func claudeProviderFixture(firstMessage string) string {
 }
 
 func TestClaudeParseSourceSizeIncludesToolResultsSidecars(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "proj")
 	sessionPath := filepath.Join(project, "parent-1.jsonl")
@@ -1810,6 +1839,7 @@ func TestClaudeParseSourceSizeIncludesToolResultsSidecars(t *testing.T) {
 }
 
 func TestClaudeParseClonesMetadataSubstringsFromLargeLines(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "proj", "session-clone.jsonl")
 	bigPayload := strings.Repeat("tool output line 0123456789\n", 20000)
@@ -1867,6 +1897,7 @@ func TestClaudeParseClonesMetadataSubstringsFromLargeLines(t *testing.T) {
 // A block whose saved output was read keeps its placeholder and names the
 // output by index.
 func TestResolveClaudePersistedToolResultsOutput(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
 	found := filepath.Join(dir, "proj", "s", "tool-results", "found.txt")
@@ -1925,6 +1956,7 @@ func TestResolveClaudePersistedToolResultsOutput(t *testing.T) {
 }
 
 func TestResolveClaudePersistedToolResultsKeepsLineWhenOutputIsNotUTF8(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
 	textPath := filepath.Join(dir, "proj", "s", "tool-results", "text.txt")
@@ -1953,6 +1985,7 @@ func TestResolveClaudePersistedToolResultsKeepsLineWhenOutputIsNotUTF8(t *testin
 // The key that named the earlier parse's output names nothing in a later
 // parse, so the block keeps its own content.
 func TestParseClaudeSessionIgnoresAnEarlierParsesOutputKey(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
 	sidecarPath := filepath.Join(dir, "proj", "s", "tool-results", "saved.txt")

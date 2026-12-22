@@ -18,6 +18,7 @@ import (
 )
 
 func TestFrictionPendingDatesSeeksActivityWindow(t *testing.T) {
+	t.Parallel()
 	for _, history := range []int{1, 1024} {
 		t.Run(strconv.Itoa(history), func(t *testing.T) {
 			d := testDB(t)
@@ -76,6 +77,7 @@ func subjectIDs(subjects []FrictionSubject) []string {
 }
 
 func TestFrictionSubjectsForDate(t *testing.T) {
+	t.Parallel()
 	ny, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	tests := []struct {
@@ -183,6 +185,7 @@ func TestFrictionSubjectsForDate(t *testing.T) {
 }
 
 func TestFrictionSubjectsCarryPathAndRole(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	parent := "root"
 	seedFrictionSession(t, d, "root", "", "2026-09-15T01:00:00Z", nil)
@@ -208,6 +211,7 @@ func TestFrictionSubjectsCarryPathAndRole(t *testing.T) {
 }
 
 func TestFrictionSubjectsIdentifyPriorMembership(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedFrictionSession(t, d, "old", "", "2026-09-15T01:00:00Z", nil)
 	seedFrictionSession(t, d, "new", "", "2026-09-15T02:00:00Z", nil)
@@ -233,6 +237,7 @@ func testDigest(date string, revision int) FrictionDigest {
 }
 
 func TestSaveFrictionDigest(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		run  func(t *testing.T, d *DB)
@@ -326,6 +331,7 @@ func TestSaveFrictionDigest(t *testing.T) {
 }
 
 func TestEarliestSessionDate(t *testing.T) {
+	t.Parallel()
 	tokyo, err := time.LoadLocation("Asia/Tokyo")
 	require.NoError(t, err)
 	d := testDB(t)
@@ -343,6 +349,7 @@ func TestEarliestSessionDate(t *testing.T) {
 }
 
 func TestEarliestSessionDateUsesInstantAcrossOffsets(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedFrictionSession(t, d, "earlier", "", "2026-09-16T08:30:00+09:00", nil)
 	seedFrictionSession(t, d, "later", "", "2026-09-16T00:00:00Z", nil)
@@ -352,6 +359,7 @@ func TestEarliestSessionDateUsesInstantAcrossOffsets(t *testing.T) {
 }
 
 func TestFrictionActivityTimesIgnoreInvalidRows(t *testing.T) {
+	t.Parallel()
 	for _, invalid := range []string{"", "not-a-time", "2000-02-30T12:00:00Z", "2026-09-15invalid"} {
 		t.Run(invalid, func(t *testing.T) {
 			d := testDB(t)
@@ -379,6 +387,7 @@ func TestFrictionActivityTimesIgnoreInvalidRows(t *testing.T) {
 }
 
 func TestFrictionMembershipConflictRollsBack(t *testing.T) {
+	t.Parallel()
 	for _, revision := range []int{1, 2} {
 		t.Run(strconv.Itoa(revision), func(t *testing.T) {
 			d := testDB(t)
@@ -406,6 +415,7 @@ func TestFrictionMembershipConflictRollsBack(t *testing.T) {
 }
 
 func TestFrictionFindingsForSubjects(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedFrictionSession(t, d, "s1", "", "2026-09-15T01:00:00Z", nil)
 	seedFrictionSession(t, d, "s2", "", "2026-09-15T02:00:00Z", nil)
@@ -466,6 +476,7 @@ func countRows(t *testing.T, d *DB, table string) int {
 }
 
 func TestCopyFrictionStateFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
 	src := testDBAtPath(t, srcPath, "src")
@@ -509,6 +520,7 @@ func TestCopyFrictionStateFrom(t *testing.T) {
 }
 
 func TestCopyFrictionStateFromOldArchive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old.db")
 	src := testDBAtPath(t, srcPath, "old")
@@ -525,6 +537,7 @@ func TestCopyFrictionStateFromOldArchive(t *testing.T) {
 }
 
 func TestCopyFrictionStateFromRejectsUsageOnly(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
 	src := testDBAtPath(t, srcPath, "src")
@@ -539,6 +552,7 @@ func TestCopyFrictionStateFromRejectsUsageOnly(t *testing.T) {
 }
 
 func TestFrictionDigestWritesRespectArchiveContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	original := testDigest("2026-09-15", 1)
 	require.NoError(t, d.SaveFrictionDigest(t.Context(), original, nil, nil))
@@ -565,6 +579,7 @@ func TestFrictionDigestWritesRespectArchiveContent(t *testing.T) {
 // releases rewrite future rules: Cuba falls back on November 1, 2026 in
 // tzdata 2026c but stays on daylight time through that winter in 2026f.
 func TestFrictionDayBounds(t *testing.T) {
+	t.Parallel()
 	// zone returns a location at offset from until the instant at, then at offset to.
 	zone := func(t *testing.T, at string, from, to time.Duration) *time.Location {
 		t.Helper()
@@ -613,6 +628,7 @@ func TestFrictionDayBounds(t *testing.T) {
 }
 
 func TestFrictionSubjectsAcrossMissingMidnight(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	loc, err := time.LoadLocation("America/Santiago")
 	require.NoError(t, err)
@@ -630,6 +646,7 @@ func TestFrictionSubjectsAcrossMissingMidnight(t *testing.T) {
 }
 
 func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
+	t.Parallel()
 	for _, history := range []int{1, 1024} {
 		t.Run(strconv.Itoa(history), func(t *testing.T) {
 			d := testDB(t)

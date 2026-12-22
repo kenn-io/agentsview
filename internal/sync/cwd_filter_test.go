@@ -88,6 +88,7 @@ func exclusionGateJob(cwd string) syncJob {
 // replacement write is vetoed, so the delete would erase a session
 // the filter promises to preserve.
 func TestCollectAndBatchGatesParserExclusionsByCwdFilter(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 
 	t.Run("filtered source keeps archived row", func(t *testing.T) {

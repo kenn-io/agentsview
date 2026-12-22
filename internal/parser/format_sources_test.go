@@ -29,6 +29,7 @@ var (
 )
 
 func TestSessionFormatSourcesCoverRegistry(t *testing.T) {
+	t.Parallel()
 	inventoryPath := filepath.Join(
 		"..", "..", "docs", "internal", "session-format-sources.md",
 	)
@@ -60,6 +61,7 @@ func TestSessionFormatSourcesCoverRegistry(t *testing.T) {
 }
 
 func TestSessionFormatSourcesRejectIncompleteSection(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`## Example (` + "`example`" + `)
 
 - **Format:** JSONL.
@@ -73,6 +75,7 @@ func TestSessionFormatSourcesRejectIncompleteSection(t *testing.T) {
 }
 
 func TestSessionFormatSourcesRejectInvalidEvidenceClass(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`## Example (` + "`example`" + `)
 
 - **Format:** JSONL.
@@ -87,6 +90,7 @@ func TestSessionFormatSourcesRejectInvalidEvidenceClass(t *testing.T) {
 }
 
 func TestSessionFormatSourcesRejectMalformedEvidenceDeclaration(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`## Example (` + "`example`" + `)
 
 - **Format:** JSONL.
@@ -101,6 +105,7 @@ func TestSessionFormatSourcesRejectMalformedEvidenceDeclaration(t *testing.T) {
 }
 
 func TestSessionFormatSourcesRequireEvidenceMetadata(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		evidence string
@@ -158,6 +163,7 @@ func TestSessionFormatSourcesRequireEvidenceMetadata(t *testing.T) {
 }
 
 func TestSessionFormatSourcesRequireFieldsOnceInOrder(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		raw  string

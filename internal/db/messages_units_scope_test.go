@@ -62,6 +62,7 @@ func seedEmbeddableScopeCorpus(t *testing.T, d *DB) {
 // older than it, no ended_at at all (NULL or the legacy empty-string
 // sentinel), automated, and trashed.
 func TestScanEmbeddableUnitsSinceScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEmbeddableScopeCorpus(t, d)
 
@@ -121,6 +122,7 @@ func TestScanEmbeddableUnitsSinceScope(t *testing.T) {
 // vector mirror uses to rescan journaled sessions: it ignores ended_at but
 // keeps the automated and trash scope of the full scan.
 func TestScanEmbeddableUnitsForSessionScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEmbeddableScopeCorpus(t, d)
 
@@ -161,6 +163,7 @@ func TestScanEmbeddableUnitsForSessionScope(t *testing.T) {
 // stream contract unitReducer depends on still holds for a since-filtered
 // scan, where the query now drives from sessions instead of messages.
 func TestScanEmbeddableUnitsSinceOrdering(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"sess-c", "sess-a", "sess-b"} {
 		insertSession(t, d, id, "proj", func(s *Session) {
@@ -227,6 +230,7 @@ func explainQueryPlan(t *testing.T, d *DB, query string, args ...any) []string {
 // watermark stopped narrowing the scan. Without a watermark the full scan is
 // the intended shape and must stay.
 func TestEmbeddableUnitsQueryPlanDrivesFromSessionsWhenSinceIsSet(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEmbeddableScopeCorpus(t, d)
 

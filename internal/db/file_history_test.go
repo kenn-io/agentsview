@@ -9,6 +9,7 @@ import (
 )
 
 func TestResolveRecordedPath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ p, c, w string }{
 		{"cfg.toml", "/w", "/w/cfg.toml"},
 		{"./cfg.toml", "/w", "/w/cfg.toml"},
@@ -26,6 +27,7 @@ func TestResolveRecordedPath(t *testing.T) {
 }
 
 func TestFileHistory(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "project", "relative", 1, 0, "cfg.toml", "2024-01-01T10:00:05Z")
 	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET cwd='/w' WHERE id='relative'`)
@@ -74,6 +76,7 @@ func TestFileHistory(t *testing.T) {
 }
 
 func TestFileHistoryNetworkPaths(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "project", "forward", 1, 0, "File.txt", "2024-01-01T10:00:00Z")
 	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET cwd='//Server/Share' WHERE id='forward'`)
@@ -99,6 +102,7 @@ func TestFileHistoryNetworkPaths(t *testing.T) {
 }
 
 func TestFileHistoryCodexPatchFailure(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "project", "patch", 1, 0, "/w/cfg.toml", "2024-01-01T10:00:00Z")
 	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO tool_calls(message_id, session_id, tool_name, category, file_path, call_index, observed_outcome) SELECT message_id, session_id, tool_name, category, '/w/other.toml', 1, observed_outcome FROM tool_calls WHERE session_id='patch'`)
@@ -131,6 +135,7 @@ patch failed', 0)`)
 }
 
 func TestFileHistoryLargePage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "project", "many", 1, 0, "/w/file.txt", "2024-01-01T10:00:00Z")
 	_, err := d.getWriter().Exec(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4) INSERT INTO tool_calls(message_id, session_id, tool_name, category, file_path, call_index, input_json) SELECT message_id, session_id, tool_name, category, file_path, x, 'payload' FROM tool_calls, n WHERE session_id='many'`)

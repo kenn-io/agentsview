@@ -42,6 +42,7 @@ func TestStartupStateRoundTrip(t *testing.T) {
 }
 
 func TestStartupStateDetailThrottle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now, step := fakeClock(time.Date(2026, 7, 2, 22, 0, 0, 0, time.UTC))
 
@@ -80,6 +81,7 @@ func TestStartupStateDetailThrottle(t *testing.T) {
 }
 
 func TestStartupStatePublishesManagedCaddyIdentity(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w := newStartupStateWriter(dir, time.Now)
 	w.SetCaddyProcess(os.Getpid())
@@ -92,6 +94,7 @@ func TestStartupStatePublishesManagedCaddyIdentity(t *testing.T) {
 }
 
 func TestReadStartupStateMissingOrCorrupt(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	assert.Nil(t, readStartupState(dir), "missing file must read as nil")
 
@@ -102,6 +105,7 @@ func TestReadStartupStateMissingOrCorrupt(t *testing.T) {
 }
 
 func TestStartupStateConcurrentReaders(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w := newStartupStateWriter(dir, time.Now)
 	w.SetPhase("opening archive")
@@ -130,6 +134,7 @@ func TestStartupStateConcurrentReaders(t *testing.T) {
 }
 
 func TestRemoveStartupState(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now, _ := fakeClock(time.Now())
 	w := newStartupStateWriter(dir, now)
@@ -142,6 +147,7 @@ func TestRemoveStartupState(t *testing.T) {
 }
 
 func TestStartupStateWriterNilReceiver(t *testing.T) {
+	t.Parallel()
 	var w *startupStateWriter
 	assert.NotPanics(t, func() {
 		w.SetPhase("opening database")
@@ -150,6 +156,7 @@ func TestStartupStateWriterNilReceiver(t *testing.T) {
 }
 
 func TestServeStartingStatusLines(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 7, 2, 22, 0, 0, 0, time.UTC)
 	now := base.Add(72 * time.Second)
 	logPath := filepath.Join("data", "serve.log")

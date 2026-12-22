@@ -50,6 +50,7 @@ func parseCortexSessionForTest(
 }
 
 func TestParseCortexSession_Basic(t *testing.T) {
+	t.Parallel()
 	content := minimalCortexSession(cortexTestUUID)
 	path := createTestFile(t, cortexTestUUID+".json", content)
 
@@ -70,6 +71,7 @@ func TestParseCortexSession_Basic(t *testing.T) {
 }
 
 func TestParseCortexSession_EmptySessionID(t *testing.T) {
+	t.Parallel()
 	content := `{"session_id": "", "history": []}`
 	path := createTestFile(t, "empty.json", content)
 
@@ -80,6 +82,7 @@ func TestParseCortexSession_EmptySessionID(t *testing.T) {
 }
 
 func TestParseCortexSession_SkipsInternalBlocks(t *testing.T) {
+	t.Parallel()
 	content := `{
 	"session_id": "` + cortexTestUUID + `",
 	"working_directory": "/tmp",
@@ -114,6 +117,7 @@ func TestParseCortexSession_SkipsInternalBlocks(t *testing.T) {
 }
 
 func TestParseCortexSession_ToolUse(t *testing.T) {
+	t.Parallel()
 	content := `{
 	"session_id": "` + cortexTestUUID + `",
 	"working_directory": "/tmp",
@@ -171,6 +175,7 @@ func TestParseCortexSession_ToolUse(t *testing.T) {
 }
 
 func TestParseCortexSession_SplitHistoryJSONL(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	uuid := cortexTestUUID
 
@@ -203,6 +208,7 @@ func TestParseCortexSession_SplitHistoryJSONL(t *testing.T) {
 }
 
 func TestParseCortexSession_SplitHistoryReadError(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("chmod 0o000 does not prevent reads on Windows")
 	}
@@ -231,6 +237,7 @@ func TestParseCortexSession_SplitHistoryReadError(t *testing.T) {
 }
 
 func TestParseCortexSession_SplitHistoryMissing(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	uuid := cortexTestUUID
 
@@ -251,6 +258,7 @@ func TestParseCortexSession_SplitHistoryMissing(t *testing.T) {
 }
 
 func TestParseCortexSession_FirstUserTurnSystemOnly(t *testing.T) {
+	t.Parallel()
 	content := `{
 	"session_id": "` + cortexTestUUID + `",
 	"working_directory": "/tmp",
@@ -289,6 +297,7 @@ func TestParseCortexSession_FirstUserTurnSystemOnly(t *testing.T) {
 // --- Discovery and file-finding ---
 
 func TestIsCortexSessionFile(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		want bool
@@ -306,12 +315,14 @@ func TestIsCortexSessionFile(t *testing.T) {
 }
 
 func TestIsCortexBackupFile(t *testing.T) {
+	t.Parallel()
 	assert.True(t, IsCortexBackupFile(
 		cortexTestUUID+".back.1234567890.json"))
 	assert.False(t, IsCortexBackupFile(cortexTestUUID+".json"))
 }
 
 func TestDiscoverCortexSessions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	uuid2 := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
@@ -345,6 +356,7 @@ func TestDiscoverCortexSessions(t *testing.T) {
 }
 
 func TestDiscoverCortexSessions_EmptyDir(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentCortex, ProviderConfig{
 		Roots: []string{"", "/nonexistent"},
 	})
@@ -355,6 +367,7 @@ func TestDiscoverCortexSessions_EmptyDir(t *testing.T) {
 }
 
 func TestFindCortexSourceFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	fpath := filepath.Join(dir, cortexTestUUID+".json")
 	require.NoError(t, os.WriteFile(fpath, []byte("{}"), 0o644))
@@ -395,6 +408,7 @@ func TestFindCortexSourceFile(t *testing.T) {
 // --- Tool detail formatting ---
 
 func TestCortexToolDetail(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		tool  string
@@ -441,6 +455,7 @@ func TestCortexToolDetail(t *testing.T) {
 }
 
 func TestExtractCortexProject(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		meta cortexSessionJSON

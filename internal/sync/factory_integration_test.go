@@ -236,6 +236,7 @@ func TestSyncFactorySameSizeSettingsRewriteResyncs(t *testing.T) {
 }
 
 func TestSyncFactoryMessagelessSessionClearsUsageWithSidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "-home-dev-demo")
 	require.NoError(t, os.MkdirAll(dir, 0o755))

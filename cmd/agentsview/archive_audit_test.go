@@ -23,6 +23,7 @@ import (
 )
 
 func TestArchiveAuditRetriesWithBackoffOnFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		first time.Duration
 		want  []time.Duration
@@ -726,6 +727,7 @@ func TestStartArchiveAuditPendingSyncBacksOffToDaily(t *testing.T) {
 // TestArchiveAuditLoopStopsOnContextCancel guards the shutdown path: a cancelled
 // context ends the loop without running an audit.
 func TestArchiveAuditLoopStopsOnContextCancel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	audited := false
@@ -739,6 +741,7 @@ func TestArchiveAuditLoopStopsOnContextCancel(t *testing.T) {
 // TestSyncWorkerAuditModeRunsSyncPass confirms the audit worker mode performs a
 // full authoritative pass over the archive and emits an ok terminal result.
 func TestSyncWorkerAuditModeRunsSyncPass(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "audit"}, &out))
@@ -798,6 +801,7 @@ func TestSyncWorkerAuditMarksMissedSourceMissing(t *testing.T) {
 }
 
 func TestWorkerResultHasSessionChangesSeesMetadataOnlyStats(t *testing.T) {
+	t.Parallel()
 	assert.False(t, workerResultHasSessionChanges(workerResult{}))
 	assert.True(t, workerResultHasSessionChanges(workerResult{Synced: 1}))
 	assert.True(t, workerResultHasSessionChanges(workerResult{Tombstoned: 1}))

@@ -402,6 +402,7 @@ func TestAnalyticsSummary_OutputTokenCoverage(t *testing.T) {
 }
 
 func TestAnalyticsSummary_DateValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -476,6 +477,7 @@ func TestAnalyticsSignalSessionsRejectsUnsupportedSignal(t *testing.T) {
 }
 
 func TestAnalyticsToolEvidenceOptionalCategory(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for i, call := range []db.ToolCall{{ToolName: "readFile", Category: "Read"}, {ToolName: "readFile", Category: "MCP"}, {ToolName: "Read", Category: "Read"}} {
 		id := fmt.Sprintf("tool-filter-%d", i)
@@ -543,6 +545,7 @@ func TestAnalyticsEndpoints_DefaultParams(t *testing.T) {
 }
 
 func TestSessionsDateValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -581,6 +584,7 @@ func TestSessionsDateValidation(t *testing.T) {
 }
 
 func TestActiveSinceValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -633,6 +637,7 @@ func TestActiveSinceValidation(t *testing.T) {
 // endpoints reject malformed date filters with 400 instead of forwarding them
 // to the DB, where a date/timestamptz cast failure would surface as a 500.
 func TestDateFilterValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -1066,6 +1071,7 @@ func TestAnalyticsTopSessions_OutputTokens(t *testing.T) {
 }
 
 func TestAnalyticsModelGroups(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.ModelAliases = map[string]string{"claude-3-5-sonnet": "group", "gpt-4o": "group"}
 	})

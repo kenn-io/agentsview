@@ -37,6 +37,7 @@ func matrixSQL(d filterMatrixDialect, sql string, offset int) string {
 var matrixSQLToken = regexp.MustCompile(`'(?:[^']|'')*'|"(?:[^"]|"")*"|\bs\.[a-z_][a-z_0-9]*\b`)
 
 func TestFilterMatrixAnalytics(t *testing.T) {
+	t.Parallel()
 	for _, d := range filterMatrixDialects {
 		t.Run(d.name, func(t *testing.T) {
 			base := "s.message_count > 0 AND s.relationship_type NOT IN ('subagent', 'fork') AND s.deleted_at IS NULL"
@@ -101,6 +102,7 @@ func TestFilterMatrixAnalytics(t *testing.T) {
 }
 
 func TestFilterMatrixUsage(t *testing.T) {
+	t.Parallel()
 	for _, d := range filterMatrixDialects {
 		t.Run(d.name, func(t *testing.T) {
 			b := NewQueryBuilder(d.dialect, 3)
@@ -141,6 +143,7 @@ func TestFilterMatrixUsage(t *testing.T) {
 }
 
 func TestFilterMatrixTermination(t *testing.T) {
+	t.Parallel()
 	for _, d := range filterMatrixDialects {
 		t.Run(d.name, func(t *testing.T) {
 			activity, ph := "COALESCE(s.ended_at, s.started_at, s.created_at)", "?"
@@ -204,6 +207,7 @@ func TestFilterMatrixTermination(t *testing.T) {
 }
 
 func TestFilterMatrixRecentFileActivity(t *testing.T) {
+	t.Parallel()
 	normalize := func(sql string) string { return strings.Join(strings.Fields(sql), " ") }
 	for _, d := range filterMatrixDialects {
 		t.Run(d.name, func(t *testing.T) {

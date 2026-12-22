@@ -12,6 +12,7 @@ import (
 )
 
 func TestCoworkProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000101"
 	metaPath, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -176,6 +177,7 @@ func TestCoworkProviderSourceMethods(t *testing.T) {
 }
 
 func TestCoworkProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000102"
 	_, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -222,6 +224,7 @@ func TestCoworkProviderParse(t *testing.T) {
 }
 
 func TestCoworkProviderMetadataRemovalRejectsAmbiguousMainTranscripts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000104"
 	metaPath, transcript := writeCoworkSession(t, root, coworkFixture{
@@ -258,6 +261,7 @@ func TestCoworkProviderMetadataRemovalRejectsAmbiguousMainTranscripts(t *testing
 }
 
 func TestCoworkProviderMetadataRemovalIgnoresSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000106"
 	metaPath, _ := writeCoworkSession(t, root, coworkFixture{
@@ -297,6 +301,7 @@ func TestCoworkProviderMetadataRemovalIgnoresSymlinkEscape(t *testing.T) {
 }
 
 func TestCoworkProviderMetadataRemovalIgnoresBrokenSymlinkAmbiguity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000108"
 	metaPath, _ := writeCoworkSession(t, root, coworkFixture{
@@ -334,6 +339,7 @@ func TestCoworkProviderMetadataRemovalIgnoresBrokenSymlinkAmbiguity(t *testing.T
 }
 
 func TestCoworkProviderFullSessionIDPrefixLookup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000103"
 	_, transcript := writeCoworkSession(t, root, coworkFixture{

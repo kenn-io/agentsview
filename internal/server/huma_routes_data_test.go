@@ -24,6 +24,7 @@ import (
 )
 
 func TestDataProjectsEndpoint(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "alpha-1", "alpha", 1, func(s *db.Session) {
 		s.Machine = "m1"
@@ -45,6 +46,7 @@ func TestDataProjectsEndpoint(t *testing.T) {
 }
 
 func TestDataProjectsDateRangeAppliesToFoldersAndPreviews(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, fixture := range []struct{ id, cwd, started string }{
 		{"august", "/work/august", "2026-08-15T12:00:00Z"},
@@ -81,6 +83,7 @@ func TestDataProjectsDateRangeAppliesToFoldersAndPreviews(t *testing.T) {
 }
 
 func TestDataProjectRulesEndpoint(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	require.NoError(t, te.db.SetSyncState(t.Context(), db.MachineAliasKeyPrefix+"old-workstation", "ws"))
 	_, err := te.db.CreateWorktreeProjectMapping(t.Context(), db.WorktreeProjectMapping{
@@ -106,6 +109,7 @@ func TestDataProjectRulesEndpoint(t *testing.T) {
 }
 
 func TestDataProjectSessionsEndpointUsesExactOpaqueIdentity(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const targetLabel = "https://one.example/project"
 	const otherLabel = "https://two.example/project"
@@ -146,6 +150,7 @@ func TestDataProjectSessionsEndpointUsesExactOpaqueIdentity(t *testing.T) {
 }
 
 func TestDataProjectSessionsPaginationAndAutomation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for i := range 25 {
 		te.seedSession(t, fmt.Sprintf("preview-%02d", i), "project-a", 1)
@@ -184,6 +189,7 @@ func TestDataProjectSessionsPaginationAndAutomation(t *testing.T) {
 }
 
 func TestDataProjectSessionsIncludesEmptySessionsForMapping(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "empty-preview", "empty-project", 0)
 	identities, err := te.db.BuildProjectIdentityMap(t.Context(), []string{"empty-project"})
@@ -198,6 +204,7 @@ func TestDataProjectSessionsIncludesEmptySessionsForMapping(t *testing.T) {
 }
 
 func TestDataProjectRulesDefaultsToLocalMachine(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/data/project-rules")
@@ -213,6 +220,7 @@ func TestDataProjectRulesDefaultsToLocalMachine(t *testing.T) {
 }
 
 func TestDataProjectReclassificationCandidatesEndpoint(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const rawProject = "branch-label"
 	te.seedSession(t, "selected", rawProject, 1, func(s *db.Session) {
@@ -242,6 +250,7 @@ func TestDataProjectReclassificationCandidatesEndpoint(t *testing.T) {
 }
 
 func TestDataProjectReclassificationCandidatesMissingProjectKey(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, key := range []string{"", "   "} {
 		w := te.get(t, buildPathURL(
@@ -253,6 +262,7 @@ func TestDataProjectReclassificationCandidatesMissingProjectKey(t *testing.T) {
 }
 
 func TestDataStripImagesRejectsNonLocalhost(t *testing.T) {
+	t.Parallel()
 	const sid = "img-nonlocal-1"
 	te := setup(t)
 	seedSessionWithImage(t, te, sid, "test-project")
@@ -285,6 +295,7 @@ func TestDataStripImagesRejectsNonLocalhost(t *testing.T) {
 }
 
 func TestDataStripImagesRejectsForwardedLoopback(t *testing.T) {
+	t.Parallel()
 	const sid = "img-fwd-1"
 	te := setup(t)
 	seedSessionWithImage(t, te, sid, "test-project")
@@ -313,6 +324,7 @@ func TestDataStripImagesRejectsForwardedLoopback(t *testing.T) {
 }
 
 func TestDataStripImagesPreviewEmptyBody(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.post(t, "/api/v1/data/strip-images/preview", `{}`)
 	assertStatus(t, w, http.StatusOK)
@@ -322,6 +334,7 @@ func TestDataStripImagesPreviewEmptyBody(t *testing.T) {
 }
 
 func TestDataStripImagesRequiresConfirmation(t *testing.T) {
+	t.Parallel()
 	const sid = "img-noconfirm-1"
 	te := setup(t)
 	seedSessionWithImage(t, te, sid, "test-project")
@@ -336,6 +349,7 @@ func TestDataStripImagesRequiresConfirmation(t *testing.T) {
 }
 
 func TestDataStripImagesRejectsInvalidBefore(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.post(t, "/api/v1/data/strip-images/preview", `{"before":"2026-13-40"}`)
 	assertStatus(t, w, http.StatusBadRequest)
@@ -445,6 +459,7 @@ func readToolCallContent(t *testing.T, te *testEnv, sessionID string) string {
 }
 
 func TestDataStripImagesPreviewReportsPayloads(t *testing.T) {
+	t.Parallel()
 	const sid = "img-preview-1"
 	te := setup(t)
 	seedSessionWithImage(t, te, sid, "test-project")
@@ -462,6 +477,7 @@ func TestDataStripImagesPreviewReportsPayloads(t *testing.T) {
 }
 
 func TestDataStripImagesAppliesAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	const sid = "img-apply-1"
 	var notified int
 	te := setupWithServerOpts(t, []server.Option{
@@ -504,6 +520,7 @@ func TestDataStripImagesAppliesAndIsIdempotent(t *testing.T) {
 }
 
 func TestDataStripImagesNotifiesAfterPartialCommit(t *testing.T) {
+	t.Parallel()
 	var notified int
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithSessionMutationNotifier(func() { notified++ }),
@@ -540,6 +557,7 @@ func TestDataStripImagesNotifiesAfterPartialCommit(t *testing.T) {
 }
 
 func TestDataStripImagesPreviewLeavesArchiveUnchanged(t *testing.T) {
+	t.Parallel()
 	const sid = "img-prev-unchanged-1"
 	te := setup(t)
 	seedSessionWithImage(t, te, sid, "test-project")
@@ -561,6 +579,7 @@ func TestDataStripImagesPreviewLeavesArchiveUnchanged(t *testing.T) {
 }
 
 func TestDataStripImagesIgnoresUndecodableImageBlocks(t *testing.T) {
+	t.Parallel()
 	const sid = "img-url-1"
 	te := setup(t)
 	// Seed a block whose image_url is an https URL, not a data: URI.
@@ -583,6 +602,7 @@ func TestDataStripImagesIgnoresUndecodableImageBlocks(t *testing.T) {
 }
 
 func TestDataStripImagesFiltersByProjectAndBefore(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	// Three sessions: two projects, two end dates. The alpha pair straddles the
 	// bound so a `before` filter has something to include and something to drop.
@@ -638,6 +658,7 @@ func TestDataStripImagesFiltersByProjectAndBefore(t *testing.T) {
 }
 
 func TestDataStripImagesReturnsBusyWhileEngineHeld(t *testing.T) {
+	t.Parallel()
 	var notified int
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithSessionMutationNotifier(func() { notified++ }),
@@ -670,6 +691,7 @@ func TestDataStripImagesReturnsBusyWhileEngineHeld(t *testing.T) {
 }
 
 func TestDataStripImagesReadOnlyArchive(t *testing.T) {
+	t.Parallel()
 	const sid = "img-ro-1"
 
 	// Seed data using a writable setup, then open the same file read-only.
@@ -704,6 +726,7 @@ func TestDataStripImagesReadOnlyArchive(t *testing.T) {
 }
 
 func TestDataCompactEndpointUsesDaemonRunner(t *testing.T) {
+	t.Parallel()
 	for _, accept := range []string{"application/json", "text/event-stream"} {
 		t.Run(accept, func(t *testing.T) {
 			called := false
@@ -736,6 +759,7 @@ func TestDataCompactEndpointUsesDaemonRunner(t *testing.T) {
 }
 
 func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
+	t.Parallel()
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithLocalCompactRunner(func(
 			context.Context, db.CompactOptions,
@@ -749,6 +773,7 @@ func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
 }
 
 func TestDataCompactEndpointMapsErrors(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		failure  error
@@ -800,6 +825,7 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 }
 
 func TestDataCompactEndpointRejectsNonLocalhost(t *testing.T) {
+	t.Parallel()
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithLocalCompactRunner(func(
 			context.Context, db.CompactOptions,
@@ -818,6 +844,7 @@ func TestDataCompactEndpointRejectsNonLocalhost(t *testing.T) {
 }
 
 func TestDataCompactStreamWithoutFlusherDoesNotRun(t *testing.T) {
+	t.Parallel()
 	called := false
 	te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(context.Context, db.CompactOptions) (db.CompactResult, error) {
 		called = true
@@ -833,6 +860,7 @@ func TestDataCompactStreamWithoutFlusherDoesNotRun(t *testing.T) {
 }
 
 func TestDataMigrateImages(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedSessionWithImage(t, te, "img-a", "project")
 	original := readToolCallContent(t, te, "img-a")
@@ -872,6 +900,7 @@ func TestDataMigrateImages(t *testing.T) {
 type remoteDataStore struct{ db.Store }
 
 func TestDataMigrateImagesRemoteBackend(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	cfg := config.Config{Host: "127.0.0.1", Port: 0}
 	handler := wrapTestHandler(cfg, server.New(cfg, remoteDataStore{te.db}, nil).Handler())

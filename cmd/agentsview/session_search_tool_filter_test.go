@@ -48,6 +48,7 @@ func TestSessionSearchFailedToolFilter(t *testing.T) {
 }
 
 func TestSessionSearchToolFilterOldServer(t *testing.T) {
+	t.Parallel()
 	var searches atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/version" {

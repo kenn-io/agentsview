@@ -173,6 +173,7 @@ func TestImageRenderCacheWarmedEntryOpenFailure(t *testing.T) {
 }
 
 func TestImageRenderCacheAgeBoundary(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		body := append([]byte(nil), testPNG...)
 		filename, size, modTime := cacheAsset(t, "image/png", body)
@@ -198,6 +199,7 @@ func TestImageRenderCacheAgeBoundary(t *testing.T) {
 }
 
 func TestImageRenderCacheHitDoesNotExtendAge(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		body := append([]byte(nil), testPNG...)
 		filename, size, modTime := cacheAsset(t, "image/png", body)
@@ -215,6 +217,7 @@ func TestImageRenderCacheHitDoesNotExtendAge(t *testing.T) {
 }
 
 func TestImageRenderCacheCapacity(t *testing.T) {
+	t.Parallel()
 	first := append([]byte(nil), testPNG...)
 	second := variantPNG(0x81)
 	third := variantPNG(0x83)
@@ -261,6 +264,7 @@ func TestImageRenderCacheCapacity(t *testing.T) {
 }
 
 func TestImageRenderCachePreservesDurableAssets(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	body := append([]byte(nil), testPNG...)
 	filename, filePath := writeTestAsset(t, dataDir, "image/png", body)
@@ -348,6 +352,7 @@ func TestImageRenderCacheRouteBoundaries(t *testing.T) {
 }
 
 func TestImageRenderCacheFallbackAndLegacy(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	body := append([]byte(nil), testPNG...)
 	canonical, _ := writeTestAsset(t, dataDir, "image/png", body)
@@ -368,6 +373,7 @@ func TestImageRenderCacheFallbackAndLegacy(t *testing.T) {
 }
 
 func TestImageRenderCacheLifecycle(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	body := append([]byte(nil), testPNG...)
 	filename, filePath := writeTestAsset(t, dataDir, "image/png", body)
@@ -459,6 +465,7 @@ func TestImageRenderCacheExpiryWorkBound(t *testing.T) {
 }
 
 func TestImageRenderCacheConcurrent(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	type assetFile struct {
 		filename string
@@ -503,6 +510,7 @@ func TestImageRenderCacheConcurrent(t *testing.T) {
 }
 
 func TestImageRenderCacheImmutableIdentityAndMediaType(t *testing.T) {
+	t.Parallel()
 	body := append([]byte(nil), testPNG...)
 	filename, size, modTime := cacheAsset(t, "image/png", body)
 	cache := newAssetCache()

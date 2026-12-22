@@ -29,6 +29,7 @@ import (
 )
 
 func TestDaemonArchiveNotificationsReconnectToCurrentOwner(t *testing.T) {
+	t.Parallel()
 	cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir(), RequireDaemon: true}
 	secondConnected := make(chan struct{}, 1)
 	second := serveIngestionArchive(t, cfg, dbtest.OpenTestDB(t), nil, nil,
@@ -73,10 +74,12 @@ type archiveNotificationSnapshot struct {
 }
 
 func TestDaemonArchiveWatchPublishesCommittedChangesDuringPush(t *testing.T) {
+	t.Parallel()
 	testDaemonArchivePublication(t, false)
 }
 
 func TestDaemonLifecyclePushIngestsSourceChanges(t *testing.T) {
+	t.Parallel()
 	testDaemonArchivePublication(t, true)
 }
 
@@ -216,6 +219,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 }
 
 func TestDaemonPushWatchFollowsArchiveWithoutClientSourceRoots(t *testing.T) {
+	t.Parallel()
 	for _, backendName := range []string{"pg", "clickhouse"} {
 		t.Run(backendName, func(t *testing.T) {
 			events := make(chan struct{}, 1)

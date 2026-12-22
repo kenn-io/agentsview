@@ -51,6 +51,7 @@ func bindRuntimePollingRecorder(t *testing.T, backend *fsnotifyBackend) (*[]Poll
 }
 
 func TestFSNotifyBackendVanishedFoldersSkipStartupAndRuntimePolling(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -103,6 +104,7 @@ func TestFSNotifyBackendVanishedFoldersSkipStartupAndRuntimePolling(t *testing.T
 }
 
 func TestFSNotifyBackendDeletePendingUsesDeferredRetry(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows delete-pending errors")
 	}
@@ -133,6 +135,7 @@ func TestFSNotifyBackendDeletePendingUsesDeferredRetry(t *testing.T) {
 }
 
 func TestFSNotifyBackendDeferredReplacementRecovery(t *testing.T) {
+	t.Parallel()
 	for _, replacement := range []string{"file", "ancestor file", "symlink"} {
 		t.Run(replacement, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)
@@ -178,6 +181,7 @@ func TestFSNotifyBackendDeferredReplacementRecovery(t *testing.T) {
 }
 
 func TestFSNotifyBackendRuntimeFailureWithoutPollingCallback(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := t.TempDir()
 	require.NoError(t, backend.AddRecursive(root, 8).Err)
@@ -190,6 +194,7 @@ func TestFSNotifyBackendRuntimeFailureWithoutPollingCallback(t *testing.T) {
 }
 
 func TestFSNotifyBackendRuntimeFolderRecovery(t *testing.T) {
+	t.Parallel()
 	t.Run("root removed during acquisition", func(t *testing.T) {
 		backend := testFSNotifyBackend(t)
 		root := filepath.Clean(t.TempDir())
@@ -329,6 +334,7 @@ func TestFSNotifyBackendRuntimeFolderRecovery(t *testing.T) {
 }
 
 func TestFSNotifyBackendRuntimeFolderRetryBackoffSchedule(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := filepath.Clean(t.TempDir())
 	require.NoError(t, backend.AddRecursive(root, 8).Err)
@@ -351,6 +357,7 @@ func TestFSNotifyBackendRuntimeFolderRetryBackoffSchedule(t *testing.T) {
 }
 
 func TestFSNotifyBackendFolderPollingReconcilesOnlyFailedSubtree(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"startup", "runtime"} {
 		t.Run(phase, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)
@@ -392,6 +399,7 @@ func TestFSNotifyBackendFolderPollingReconcilesOnlyFailedSubtree(t *testing.T) {
 }
 
 func TestFSNotifyBackendNestedClaudeFailurePollsProject(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := t.TempDir()
 	backend.setWatchRootPlan([]WatchRoot{{Path: root, Scopes: []WatchScope{{Agent: "claude", SyncDir: root}}}})
@@ -406,6 +414,7 @@ func TestFSNotifyBackendNestedClaudeFailurePollsProject(t *testing.T) {
 }
 
 func TestFSNotifyBackendRuntimeFailedSubtreeWalkCoversSiblings(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []error{syscall.ENOSPC, os.ErrPermission} {
 		name := cause.Error()
 		t.Run(name, func(t *testing.T) {
@@ -447,6 +456,7 @@ func requireFailedRuntimeFolder(t *testing.T, backend *fsnotifyBackend, root str
 }
 
 func TestFSNotifyBackendRuntimeFolderRecoveryPreservesRootDegradation(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []string{"overflow", "lost root"} {
 		t.Run(cause, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)
@@ -470,6 +480,7 @@ func TestFSNotifyBackendRuntimeFolderRecoveryPreservesRootDegradation(t *testing
 }
 
 func TestFSNotifyBackendRuntimeRetryTimerReleasesPolling(t *testing.T) {
+	t.Parallel()
 	root := filepath.Clean(t.TempDir())
 	folder := filepath.Join(root, "failed")
 	require.NoError(t, os.Mkdir(folder, 0o755))
@@ -538,6 +549,7 @@ func TestFSNotifyBackendRuntimeRetryTimerReleasesPolling(t *testing.T) {
 }
 
 func TestFSNotifyBackendOverflowRequestsLostEventRecovery(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	errorInput := make(chan error, 1)
 	backend.errorInput = errorInput
@@ -554,6 +566,7 @@ func TestFSNotifyBackendOverflowRequestsLostEventRecovery(t *testing.T) {
 }
 
 func TestFSNotifyBackendOrdinaryErrorRemainsAnError(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	errorInput := make(chan error, 1)
 	backend.errorInput = errorInput
@@ -581,6 +594,7 @@ func TestFSNotifyBackendOrdinaryErrorRemainsAnError(t *testing.T) {
 }
 
 func TestFSNotifyBackendRemoveShallowRootClearsOwnership(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	base := t.TempDir()
 	removedRoot := filepath.Join(base, "shallow")
@@ -603,6 +617,7 @@ func TestFSNotifyBackendRemoveShallowRootClearsOwnership(t *testing.T) {
 }
 
 func TestFSNotifyBackendRemoveRecursiveRootRemovesDescendantWatches(t *testing.T) {
+	t.Parallel()
 	for _, coverage := range []string{"native", "deferred", "overflow", "deferred release error", "overflow release error", "missing release"} {
 		t.Run(coverage, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)
@@ -675,6 +690,7 @@ func TestFSNotifyBackendRemoveRecursiveRootRemovesDescendantWatches(t *testing.T
 }
 
 func TestFSNotifyBackendRemovePreservesOverlappingRecursiveRoot(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	parent := t.TempDir()
 	sibling := filepath.Join(parent, "sibling")
@@ -695,6 +711,7 @@ func TestFSNotifyBackendRemovePreservesOverlappingRecursiveRoot(t *testing.T) {
 }
 
 func TestFSNotifyBackendRemoveDoesNotInheritExcludedParentOwnership(t *testing.T) {
+	t.Parallel()
 	backend, err := newFSNotifyBackend([]string{"venv"})
 	require.NoError(t, err)
 	t.Cleanup(backend.Stop)
@@ -716,6 +733,7 @@ func TestFSNotifyBackendRemoveDoesNotInheritExcludedParentOwnership(t *testing.T
 }
 
 func TestFSNotifyBackendRemoveDoesNotInheritBudgetSkippedParentOwnership(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	parent := filepath.Clean(t.TempDir())
 	nestedRoot := filepath.Join(parent, "nested")
@@ -732,6 +750,7 @@ func TestFSNotifyBackendRemoveDoesNotInheritBudgetSkippedParentOwnership(t *test
 }
 
 func TestFSNotifyBackendExcludesExistingLockFileEvents(t *testing.T) {
+	t.Parallel()
 	backend, err := newFSNotifyBackend([]string{"*.lock*"})
 	require.NoError(t, err)
 	t.Cleanup(backend.Stop)
@@ -844,6 +863,7 @@ func TestFSNotifyBackendRuntimeBudgetDegradesExactScopesToPolling(t *testing.T) 
 }
 
 func TestFSNotifyBackendRuntimeDirectoryChurnReclaimsWatchBudget(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := t.TempDir()
 	result := backend.AddRecursive(root, 2)
@@ -874,6 +894,7 @@ func TestFSNotifyBackendRuntimeDirectoryChurnReclaimsWatchBudget(t *testing.T) {
 }
 
 func TestFSNotifyBackendRootLossTransfersExactScopeToPolling(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := filepath.Clean(t.TempDir())
 	child := filepath.Join(root, "ordinary-child")
@@ -942,6 +963,7 @@ func waitForBackendEvent(
 }
 
 func TestFSNotifyBackendRuntimeAddFailureDegradesExactScopesToPolling(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := t.TempDir()
 	syncDir := filepath.Join(root, "logical-sessions")
@@ -976,6 +998,7 @@ func TestFSNotifyBackendRuntimeAddFailureDegradesExactScopesToPolling(t *testing
 }
 
 func TestFSNotifyBackendRuntimeDegradationPreservesOverlappingRootScopes(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	parent := filepath.Clean(t.TempDir())
 	nested := filepath.Join(parent, "nested")
@@ -1027,6 +1050,7 @@ func TestFSNotifyBackendRuntimeDegradationPreservesOverlappingRootScopes(t *test
 }
 
 func TestFSNotifyBackendRuntimeCreateRecursivelyWatchesMovedSubtree(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	parent := t.TempDir()
 	root := filepath.Join(parent, "watched")
@@ -1074,6 +1098,7 @@ func (w *blockingRemoveWatchOps) Remove(path string) error {
 }
 
 func TestFSNotifyBackendConcurrentAddWaitsForRemoveOwnershipDecision(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	root := filepath.Clean(t.TempDir())
 	require.NoError(t, backend.AddShallow(root))
@@ -1129,6 +1154,7 @@ func assertBackendPathNotEmitted(
 }
 
 func TestFSNotifyBackendLifecycleStopBeforeStartReturns(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	stopped := make(chan struct{})
 	go func() {
@@ -1145,6 +1171,7 @@ func TestFSNotifyBackendLifecycleStopBeforeStartReturns(t *testing.T) {
 }
 
 func TestFSNotifyBackendLifecycleRepeatedStartAndStop(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	require.NoError(t, backend.Start())
 	require.NoError(t, backend.Start())
@@ -1153,6 +1180,7 @@ func TestFSNotifyBackendLifecycleRepeatedStartAndStop(t *testing.T) {
 }
 
 func TestFSNotifyBackendLifecycleStartStopRace(t *testing.T) {
+	t.Parallel()
 	for range 100 {
 		backend := testFSNotifyBackend(t)
 		start := make(chan struct{})
@@ -1286,6 +1314,7 @@ func (w *serialNativeWatcher) request() error {
 // watcher, and on Windows that call is serviced by the same goroutine that is
 // blocked delivering the next event to the loop.
 func TestFSNotifyBackendRemoveDuringBatchDoesNotDeadlockEventLoop(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	native := newSerialNativeWatcher()
 	go native.run()
@@ -1331,6 +1360,7 @@ func TestFSNotifyBackendRemoveDuringBatchDoesNotDeadlockEventLoop(t *testing.T) 
 // arriving between registration Adds must not block the next Add until Start:
 // the pump has to consume native events as soon as watches exist.
 func TestFSNotifyBackendEventBeforeStartDoesNotBlockRegistration(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	native := newSerialNativeWatcher()
 	go native.run()
@@ -1369,6 +1399,7 @@ func TestFSNotifyBackendEventBeforeStartDoesNotBlockRegistration(t *testing.T) {
 // watches. A full sync recovers the data but not the watches, so the
 // backend must hand recursive roots to polling.
 func TestFSNotifyBackendOverflowTransfersRecursiveRootsToPolling(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	errorInput := make(chan error, 1)
 	backend.errorInput = errorInput
@@ -1447,6 +1478,7 @@ func (o *scriptedWatchOps) addCount(path string) int {
 // coverage: re-add every shallow watch and hand roots that cannot be
 // re-added to polling, exactly as an observed removal would.
 func TestFSNotifyBackendOverflowReinstallsShallowWatches(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	errorInput := make(chan error, 1)
 	backend.errorInput = errorInput
@@ -1521,6 +1553,7 @@ func TestNativeEventQueueOverflowSurfacesLostEventsOnce(t *testing.T) {
 }
 
 func TestFSNotifyBackendQueueOverflowRequestsFullSync(t *testing.T) {
+	t.Parallel()
 	backend := testFSNotifyBackend(t)
 	const queueLimit = 8
 	backend.queue = newNativeEventQueue(queueLimit)
@@ -1555,6 +1588,7 @@ func TestFSNotifyBackendQueueOverflowRequestsFullSync(t *testing.T) {
 }
 
 func TestFSNotifyBackendEnumerationFailureKeepsPollingUntilSubtreeCovered(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"startup", "runtime"} {
 		t.Run(phase, func(t *testing.T) {
 			backend := testFSNotifyBackend(t)

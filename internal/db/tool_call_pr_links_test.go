@@ -11,6 +11,7 @@ import (
 )
 
 func TestToolCallPRLinks(t *testing.T) {
+	t.Parallel()
 	bash := func(tool, input string) db.ToolCall {
 		return db.ToolCall{ToolName: tool, Category: "Bash", InputJSON: input}
 	}
@@ -62,6 +63,7 @@ func TestToolCallPRLinks(t *testing.T) {
 }
 
 func TestToolCallPRLinksRawShellGroups(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{
 		`{ gh pr view 42 -R example/repo; }`,
 		`[ -n "$VALUE" ] && gh pr view 42 -R example/repo`,

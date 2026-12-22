@@ -40,6 +40,7 @@ func TestPaddedUTCBoundClampsBeforeYearOne(t *testing.T) {
 }
 
 func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		usageSource     string
@@ -125,6 +126,7 @@ func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 }
 
 func TestDailyUsageAmountsPricingBandSavings(t *testing.T) {
+	t.Parallel()
 	resolver := pricingBandTestResolver()
 	_, _, _, _, cost, savings, err := dailyUsageAmounts(dailyUsageScanRow{
 		messageOrdinal:           sql.NullInt64{Int64: 1, Valid: true},
@@ -141,6 +143,7 @@ func TestDailyUsageAmountsPricingBandSavings(t *testing.T) {
 }
 
 func TestDailyUsageAmountsPricingBandApplicationCounts(t *testing.T) {
+	t.Parallel()
 	resolver := pricingBandTestResolver()
 	rows := []dailyUsageScanRow{
 		{
@@ -189,6 +192,7 @@ func TestDailyUsageAmountsPricingBandApplicationCounts(t *testing.T) {
 }
 
 func TestDailyUsageAmountsRecordsChargedLookup(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		reported   sql.NullInt64
@@ -225,6 +229,7 @@ func TestDailyUsageAmountsRecordsChargedLookup(t *testing.T) {
 }
 
 func TestSessionRowCostPricingBandRequestScope(t *testing.T) {
+	t.Parallel()
 	resolver := pricingBandTestResolver()
 	cost, priced, contributes, err := sessionRowCost(usageScanRow{
 		messageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
@@ -240,6 +245,7 @@ func TestSessionRowCostPricingBandRequestScope(t *testing.T) {
 }
 
 func TestSQLiteActivityReportRowStatusPricingBandRequestScope(t *testing.T) {
+	t.Parallel()
 	resolver := pricingBandTestResolver()
 	cost, priced, contributes, err := sqliteActivityReportRowStatus(dailyUsageScanRow{
 		messageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
@@ -280,6 +286,7 @@ var (
 )
 
 func TestDailyUsageResultOmitsUnsetPricingMetadata(t *testing.T) {
+	t.Parallel()
 	b, err := json.Marshal(DailyUsageResult{})
 	require.NoError(t, err)
 
@@ -287,6 +294,7 @@ func TestDailyUsageResultOmitsUnsetPricingMetadata(t *testing.T) {
 }
 
 func TestDailyUsageResultEmitsEmptyProjectsMap(t *testing.T) {
+	t.Parallel()
 	b, err := json.Marshal(DailyUsageResult{
 		SchemaVersion: export.UsageDailySchemaVersion,
 		Projects:      map[string]export.ProjectMapEntry{},
@@ -298,6 +306,7 @@ func TestDailyUsageResultEmitsEmptyProjectsMap(t *testing.T) {
 }
 
 func TestGetDailyUsageReturnsAggregateCostOverflow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "usage-overflow", "project")
 	large := money.Money{Microdollars: 1 << 62}
@@ -320,6 +329,7 @@ func TestGetDailyUsageReturnsAggregateCostOverflow(t *testing.T) {
 }
 
 func TestUsageDailyEmptyProjectsMapExcludesUnrelatedObservations(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedProjectIdentityObservation(t, d, "unrelated-project")
@@ -439,6 +449,7 @@ func seedDailyUsageFixture(t *testing.T, d *DB) {
 }
 
 func TestGetDailyUsageEmpty(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -454,6 +465,7 @@ func TestGetDailyUsageEmpty(t *testing.T) {
 }
 
 func TestUsageRowQueryPushesDateBoundsIntoUnion(t *testing.T) {
+	t.Parallel()
 	query, args := usageRowQuery(UsageFilter{
 		From:             "2024-06-01",
 		To:               "2024-06-30",
@@ -501,6 +513,7 @@ func TestUsageRowQueryPushesDateBoundsIntoUnion(t *testing.T) {
 }
 
 func TestTopSessionsUsageRowQueryUsesNarrowScan(t *testing.T) {
+	t.Parallel()
 	query, args := topSessionsUsageRowQuery(UsageFilter{
 		From:     "2024-06-01",
 		To:       "2024-06-30",
@@ -554,6 +567,7 @@ func TestTopSessionsUsageRowQueryUsesNarrowScan(t *testing.T) {
 }
 
 func TestUsageEventsReplaceAndList(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -618,6 +632,7 @@ func TestUsageEventsReplaceAndList(t *testing.T) {
 }
 
 func TestUsageEventsReplaceRejectsDuplicateDedupKeysAndRollsBack(t *testing.T) {
+	t.Parallel()
 	// A parser emitting two events with the same dedup key (e.g. Grok
 	// retry/replay lines sharing a prompt_id, before the parser-side
 	// last-wins dedupe) violates idx_usage_events_dedup and must fail
@@ -662,6 +677,7 @@ func TestUsageEventsReplaceRejectsDuplicateDedupKeysAndRollsBack(t *testing.T) {
 }
 
 func TestGetDailyUsageWithData(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -727,6 +743,7 @@ func TestGetDailyUsageWithData(t *testing.T) {
 }
 
 func TestUsageRowsHandleBlankMessageTimestampWithoutSessionStart(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -756,6 +773,7 @@ func TestUsageRowsHandleBlankMessageTimestampWithoutSessionStart(t *testing.T) {
 }
 
 func TestUsagePreservesSessionSummaryUsageEventTokens(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	rawInput := MaxPlausibleTokens + 250_000
@@ -813,6 +831,7 @@ func TestUsagePreservesSessionSummaryUsageEventTokens(t *testing.T) {
 }
 
 func TestGetDailyUsageFallsBackForEmptyMessageTimestamp(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -909,6 +928,7 @@ func TestBoundedUsagePreservesMalformedTimestampDateFallbackBeforeSnapshotRankin
 }
 
 func TestUsageQueriesUnionMessageAndUsageEvents(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1002,6 +1022,7 @@ func TestUsageQueriesUnionMessageAndUsageEvents(t *testing.T) {
 }
 
 func TestGetDailyUsageIncludesCursorUsageEvents(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1047,6 +1068,7 @@ func TestGetDailyUsageIncludesCursorUsageEvents(t *testing.T) {
 }
 
 func TestGetDailyUsageIncludesCursorUsageEventsWithSessionDefaults(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1078,6 +1100,7 @@ func TestGetDailyUsageIncludesCursorUsageEventsWithSessionDefaults(t *testing.T)
 }
 
 func TestGetDailyUsageSkipsCursorUsageEventsForExcludeOneShot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1118,6 +1141,7 @@ func TestGetDailyUsageSkipsCursorUsageEventsForExcludeOneShot(t *testing.T) {
 }
 
 func TestGetDailyUsageSkipsCursorUsageEventsForTerminationFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1167,6 +1191,7 @@ func TestGetDailyUsageSkipsCursorUsageEventsForTerminationFilter(t *testing.T) {
 }
 
 func TestInsertCursorUsageEventsDedupesAtPostgresTimestampPrecision(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	event := CursorUsageEvent{
@@ -1200,6 +1225,7 @@ func TestInsertCursorUsageEventsDedupesAtPostgresTimestampPrecision(t *testing.T
 // per-model pricing, not a hard-coded proxy. A hard-coded
 // standard rate would misreport a premium-rate workload.
 func TestGetDailyUsage_CacheSavingsUsesPerModelRates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1277,6 +1303,7 @@ func TestGetDailyUsage_CacheSavingsUsesPerModelRates(t *testing.T) {
 // sample session: Claude Code persists a nested cache_creation TTL split,
 // and 1h writes bill at the 1h rate (2x input), not the 5m rate.
 func TestGetDailyUsage_Claude1hCacheWritesUseThe1hRate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1346,6 +1373,7 @@ func TestGetDailyUsage_Claude1hCacheWritesUseThe1hRate(t *testing.T) {
 // usage_rollup_exceptions tier. The surviving fact still bills its 1h
 // cache-write subset at the 1h rate.
 func TestGetDailyUsage_1hCacheWritesSurviveTheExceptionTier(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1396,6 +1424,7 @@ func TestGetDailyUsage_1hCacheWritesSurviveTheExceptionTier(t *testing.T) {
 // TestGetDailyUsage_MixedTTLCacheWritesSplitTheRates prices each TTL
 // portion of one request at its own rate.
 func TestGetDailyUsage_MixedTTLCacheWritesSplitTheRates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1440,6 +1469,7 @@ func TestGetDailyUsage_MixedTTLCacheWritesSplitTheRates(t *testing.T) {
 }
 
 func TestGetDailyUsageAgentFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1495,6 +1525,7 @@ func TestGetDailyUsageAgentFilter(t *testing.T) {
 }
 
 func TestGetDailyUsageMultipleDaysAndModels(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1586,6 +1617,7 @@ func TestGetDailyUsageMultipleDaysAndModels(t *testing.T) {
 }
 
 func TestGetDailyUsageNoPricing(t *testing.T) {
+	t.Parallel()
 	d := openDailyUsageFixtureDB(t)
 	ctx := t.Context()
 
@@ -1606,6 +1638,7 @@ func TestGetDailyUsageNoPricing(t *testing.T) {
 }
 
 func TestGetDailyUsageCostsMessageReasoningTokens(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1646,6 +1679,7 @@ func TestGetDailyUsageCostsMessageReasoningTokens(t *testing.T) {
 // require fully valid JSON on the hot aggregation path: the realistic
 // corruption modes reachable from our parsers don't produce silent zeros.
 func TestGetDailyUsageTruncatedTokenJSON(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1697,6 +1731,7 @@ func TestGetDailyUsageTruncatedTokenJSON(t *testing.T) {
 }
 
 func TestParseUsageTokenCounters(t *testing.T) {
+	t.Parallel()
 	in, out, cacheCreate, cacheRead := parseUsageTokenCounters(
 		`{"input_tokens":100,"output_tokens":50,` +
 			`"cache_creation_input_tokens":20,` +
@@ -1757,6 +1792,7 @@ func TestParseUsageTokenCounters(t *testing.T) {
 }
 
 func TestUsageAggregationClampsMessageTokenJSON(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const maxTokens = 2_000_000
@@ -1816,6 +1852,7 @@ func TestUsageAggregationClampsMessageTokenJSON(t *testing.T) {
 }
 
 func TestGetDailyUsage_DistinguishesClaudeIDsContainingNUL(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "nul-identities", "project", func(s *Session) {
 		s.Agent = "claude"
@@ -1856,6 +1893,7 @@ func TestGetDailyUsage_DistinguishesClaudeIDsContainingNUL(t *testing.T) {
 }
 
 func TestUsageAggregatesPreferCompleteClaudeSnapshotAcrossSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedOpusPricing(t, d)
@@ -1946,6 +1984,7 @@ func TestUsageAggregatesPreferCompleteClaudeSnapshotAcrossSessions(t *testing.T)
 }
 
 func TestGetDailyUsageRanksTruncatedClaudeSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedOpusPricing(t, d)
@@ -2045,6 +2084,7 @@ func querySnapshotRankedRows(
 }
 
 func TestSnapshotRankedDailyUsageRowsOrdersTimestamps(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		zTimestamp   string
@@ -2104,6 +2144,7 @@ func TestSnapshotRankedDailyUsageRowsOrdersTimestamps(t *testing.T) {
 // survives untouched, attributed to its own session, including rows outside
 // the window that the ranking must not drag back in.
 func TestSnapshotRankedDailyUsageRowsRanksOnlyDuplicatedRequests(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedSnapshotTiePair(t, d,
 		"2026-05-20T10:31:00Z", "2026-05-20T10:30:00Z")
@@ -2155,6 +2196,7 @@ func TestSnapshotRankedDailyUsageRowsRanksOnlyDuplicatedRequests(t *testing.T) {
 }
 
 func TestDailyTopSessionsAndSessionCountsDedupClaudeKeyVariants(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, requestID, sourceUUID string }{
 		{"complete Claude pair", "req_dup", ""},
 		{"message ID and source UUID without request ID", "", "source-1"},
@@ -2237,6 +2279,7 @@ func TestDailyTopSessionsAndSessionCountsDedupClaudeKeyVariants(t *testing.T) {
 }
 
 func TestGetDailyUsageCountsRowsWithoutDedupKeys(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "missing-keys", "proj", func(s *Session) {
 		s.Agent = "claude"
@@ -2269,6 +2312,7 @@ func TestGetDailyUsageCountsRowsWithoutDedupKeys(t *testing.T) {
 }
 
 func TestGetDailyUsageLongLivedSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2328,6 +2372,7 @@ func TestGetDailyUsageLongLivedSession(t *testing.T) {
 }
 
 func TestGetDailyUsageProjectFilter(t *testing.T) {
+	t.Parallel()
 	d := openDailyUsageFixtureDB(t)
 	ctx := t.Context()
 
@@ -2345,6 +2390,7 @@ func TestGetDailyUsageProjectFilter(t *testing.T) {
 }
 
 func TestGetDailyUsageModelFilter(t *testing.T) {
+	t.Parallel()
 	d := openDailyUsageFixtureDB(t)
 	ctx := t.Context()
 
@@ -2362,6 +2408,7 @@ func TestGetDailyUsageModelFilter(t *testing.T) {
 }
 
 func TestGetDailyUsageProjectBreakdowns(t *testing.T) {
+	t.Parallel()
 	d := openDailyUsageFixtureDB(t)
 	ctx := t.Context()
 
@@ -2396,6 +2443,7 @@ func TestGetDailyUsageProjectBreakdowns(t *testing.T) {
 }
 
 func TestDailyUsageEntryBreakdownSlicesMarshalAsEmptyArrays(t *testing.T) {
+	t.Parallel()
 	data, err := json.Marshal(DailyUsageEntry{
 		Date:       "2026-07-03",
 		ModelsUsed: []string{},
@@ -2411,6 +2459,7 @@ func TestDailyUsageEntryBreakdownSlicesMarshalAsEmptyArrays(t *testing.T) {
 }
 
 func TestGetDailyUsageMachineBreakdowns(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
@@ -2478,6 +2527,7 @@ func TestGetDailyUsageMachineBreakdowns(t *testing.T) {
 }
 
 func TestGetDailyUsageAgentBreakdowns(t *testing.T) {
+	t.Parallel()
 	d := openDailyUsageFixtureDB(t)
 	ctx := t.Context()
 
@@ -2512,6 +2562,7 @@ func TestGetDailyUsageAgentBreakdowns(t *testing.T) {
 }
 
 func TestGetDailyUsageBreakdownInvariant(t *testing.T) {
+	t.Parallel()
 	d := openDailyUsageFixtureDB(t)
 	ctx := t.Context()
 
@@ -2558,6 +2609,7 @@ func TestGetDailyUsageBreakdownInvariant(t *testing.T) {
 // See docs/specs/2026-04-12-token-usage-ui-design.md for the full
 // non-destructive benchmark procedure.
 func TestGetTopSessionsByCost(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2632,6 +2684,7 @@ func TestGetTopSessionsByCost(t *testing.T) {
 // against the token order, not a re-sort of a cost-truncated top-N.
 // A high-token/low-cost session must outrank a low-token/high-cost one.
 func TestGetTopSessionsByTokens(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2692,6 +2745,7 @@ func TestGetTopSessionsByTokens(t *testing.T) {
 }
 
 func TestSortAndLimitTopSessions(t *testing.T) {
+	t.Parallel()
 	in := []TopSessionEntry{
 		{SessionID: "a", InputTokens: 10, TotalTokens: 10, Cost: money.MustParseDollars("5")},
 		{SessionID: "b", InputTokens: 100, TotalTokens: 100, Cost: money.MustParseDollars("1")},
@@ -2713,6 +2767,7 @@ func TestSortAndLimitTopSessions(t *testing.T) {
 }
 
 func TestGetTopSessionsByCost_DisplayNameFallback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2806,6 +2861,7 @@ func TestGetTopSessionsByCost_DisplayNameFallback(t *testing.T) {
 }
 
 func TestGetTopSessionsByCostLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2840,6 +2896,7 @@ func TestGetTopSessionsByCostLimit(t *testing.T) {
 }
 
 func TestGetUsageSessionCounts(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2979,6 +3036,7 @@ func TestGetUsageSessionCountsFiltersAfterCrossSessionSnapshotSelection(
 }
 
 func TestGetUsageMatchingSessionCount(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3286,6 +3344,7 @@ func TestGetUsageMatchingSessionCount_UnboundedMatchesBoundedSemantics(
 }
 
 func TestNewUsageSessionCounts(t *testing.T) {
+	t.Parallel()
 	counts := NewUsageSessionCounts(map[string]UsageSessionInfo{
 		"s1": {Project: "proj-a", Agent: "claude"},
 		"s2": {Project: "proj-a", Agent: "codex"},
@@ -3307,6 +3366,7 @@ func TestNewUsageSessionCounts(t *testing.T) {
 // disqualification predicate and asserts all three usage queries
 // ignore them. Guardrail against drift between usage queries.
 func TestUsageQueryEligibilityParity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3397,6 +3457,7 @@ func TestUsageQueryEligibilityParity(t *testing.T) {
 // TestExcludeProjectFilter verifies that ExcludeProject removes
 // matching projects from all three usage queries.
 func TestExcludeProjectFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3471,6 +3532,7 @@ func TestExcludeProjectFilter(t *testing.T) {
 }
 
 func TestUsageSessionFilters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3568,6 +3630,7 @@ func TestUsageSessionFilters(t *testing.T) {
 }
 
 func TestUsageTerminationFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3639,6 +3702,7 @@ func TestUsageTerminationFilter(t *testing.T) {
 // yielded NULL, silently dropping it from active_since and the active/stale/
 // unclean termination filters. NULLIF must let the fallback reach started_at.
 func TestUsageActivityFallbackEmptyEndedAt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3690,6 +3754,7 @@ func TestUsageActivityFallbackEmptyEndedAt(t *testing.T) {
 }
 
 func TestUsageExcludeOneShotUsesUserMessageCount(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3754,6 +3819,7 @@ func TestUsageExcludeOneShotUsesUserMessageCount(t *testing.T) {
 
 // TestExcludeAgentFilter verifies ExcludeAgent on GetDailyUsage.
 func TestExcludeAgentFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3798,6 +3864,7 @@ func TestExcludeAgentFilter(t *testing.T) {
 
 // TestExcludeModelFilter verifies ExcludeModel on GetDailyUsage.
 func TestExcludeModelFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4560,6 +4627,7 @@ price_as = "model-c"
 }
 
 func TestGetDailyUsage_PricingPrecedence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4674,6 +4742,7 @@ func seedOpusPricing(t *testing.T, d *DB) {
 }
 
 func TestGetSessionUsage_PricedModel(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedOpusPricing(t, d)
@@ -4724,6 +4793,7 @@ func TestGetSessionUsage_PricedModel(t *testing.T) {
 }
 
 func TestGetSessionUsage_UnpricedModel(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "claude:s2", "proj", func(s *Session) {
@@ -4748,6 +4818,7 @@ func TestGetSessionUsage_UnpricedModel(t *testing.T) {
 }
 
 func TestGetSessionUsage_MixedPricedUnpriced(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedOpusPricing(t, d)
@@ -4779,6 +4850,7 @@ func TestGetSessionUsage_MixedPricedUnpriced(t *testing.T) {
 }
 
 func TestGetSessionUsage_ExplicitCostOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "hermes:s4", "proj", func(s *Session) {
@@ -4810,6 +4882,7 @@ func TestGetSessionUsage_ExplicitCostOnly(t *testing.T) {
 }
 
 func TestGetSessionUsage_BreakdownOrderingAndBuckets(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedOpusPricing(t, d)
@@ -4891,6 +4964,7 @@ func TestGetSessionUsage_BreakdownOrderingAndBuckets(t *testing.T) {
 }
 
 func TestGetSessionUsage_PricesClaudeKeyVariants(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, requestID, cost   string
 		firstOutput, lastOutput int
@@ -4943,6 +5017,7 @@ func TestGetSessionUsage_PricesClaudeKeyVariants(t *testing.T) {
 }
 
 func TestGetSessionUsage_NoTokenRowsKeepsMetadata(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "claude:s5", "proj", func(s *Session) {
@@ -4970,6 +5045,7 @@ func TestGetSessionUsage_NoTokenRowsKeepsMetadata(t *testing.T) {
 }
 
 func TestGetSessionUsage_NotFound(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	u, err := d.GetSessionUsage(t.Context(), "nope:x", true)
 	requireNoError(t, err, "GetSessionUsage")
@@ -5012,6 +5088,7 @@ func TestGetSessionUsage_AICreditsCapability(t *testing.T) {
 }
 
 func TestCopilotReportedCostSuppressesSessionEstimates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedOpusPricing(t, d)
@@ -5109,6 +5186,7 @@ func TestCopilotReportedCostSuppressesSessionEstimates(t *testing.T) {
 }
 
 func TestCopilotReportedZeroCostSuppressesEstimate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedOpusPricing(t, d)
 	insertSession(t, d, "copilot:reported-zero", "proj", func(s *Session) {
@@ -5258,6 +5336,7 @@ func TestGetDailyUsage_CopilotAICredits(t *testing.T) {
 }
 
 func TestAICreditsFromCost(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		agent string
@@ -5284,6 +5363,7 @@ func TestAICreditsFromCost(t *testing.T) {
 // this single function, so this is the one place the arithmetic is
 // pinned.
 func TestCostUSDFromCost(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		hasCost bool
@@ -5339,6 +5419,7 @@ func TestCostUSDFromCost(t *testing.T) {
 // per-model and per-agent breakdown shapes are aggregator internals
 // covered by other tests; this pins only the cost-flow contract.
 func TestGetDailyUsage_CodebuffCostOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -5577,6 +5658,7 @@ func TestGetDailyUsage_KimiAliasPricing(t *testing.T) {
 // gpt-reserve catalog key, so a missed mapping yields zero against a
 // priced Luna sibling.
 func TestGetDailyUsage_GPTReserveLunaPricing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -5637,6 +5719,7 @@ func TestGetDailyUsage_GPTReserveLunaPricing(t *testing.T) {
 // codex-auto-review catalog key, so a missed mapping yields zero against a
 // priced Luna sibling.
 func TestGetDailyUsage_CodexAutoReviewLunaPricing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -5698,6 +5781,7 @@ func TestGetDailyUsage_CodexAutoReviewLunaPricing(t *testing.T) {
 }
 
 func TestGetDailyUsage_CodexNamespacedPricing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetEmptyCatalogPricing(FallbackRateMap())
 	// This region-qualified row is newer than the embedded snapshot.
@@ -5752,6 +5836,7 @@ func TestGetDailyUsage_CodexNamespacedPricing(t *testing.T) {
 // model straddling the cutoff sums both eras: a pre-cutoff row prices
 // at K2.6 and a post-cutoff row at K3 within the same model breakdown.
 func TestGetDailyUsage_KimiDateAliasMixedDaySameModel(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -5819,6 +5904,7 @@ func TestGetDailyUsage_KimiDateAliasMixedDaySameModel(t *testing.T) {
 }
 
 func TestDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{
 		{
 			ModelPattern: "kimi-for-coding",
@@ -5854,6 +5940,7 @@ func TestDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
 }
 
 func TestGroupTopSessions(t *testing.T) {
+	t.Parallel()
 	entries := []TopSessionEntry{
 		{GroupKey: "job-a", InputTokens: 5, OutputTokens: 1, CacheCreationTokens: 2, CacheReadTokens: 3, TotalTokens: 11, Cost: money.Money{Microdollars: 4_000_000}},
 		{GroupKey: "job-a", InputTokens: 5, OutputTokens: 1, CacheCreationTokens: 2, CacheReadTokens: 3, TotalTokens: 11, Cost: money.Money{Microdollars: 4_000_000}},
@@ -5971,6 +6058,7 @@ func TestGroupTopSessions(t *testing.T) {
 }
 
 func TestSortedUsageEventFingerprints(t *testing.T) {
+	t.Parallel()
 	record := func(inputTokens int, occurredAt string) string {
 		return fmt.Sprintf(
 			"false|0|7:session|5:model|0:|%d|0|0|0|0|false|0|0:|0:|%d:%s|0:;",
@@ -6057,6 +6145,7 @@ func TestSortedUsageEventFingerprints(t *testing.T) {
 }
 
 func TestCursorUsageConversationsUsesIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+cursorUsageConversationsQuery, "key", "key:", "key;")
 	require.NoError(t, err)

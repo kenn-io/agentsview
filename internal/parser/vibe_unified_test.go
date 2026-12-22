@@ -116,6 +116,7 @@ func writeVibeUnifiedSession(t *testing.T, root, sessionID string) string {
 }
 
 func TestVibeUnifiedParseSourceSize(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
 	parentDir := writeVibeUnifiedSession(t, root, "parent")
@@ -154,6 +155,7 @@ func TestVibeUnifiedParseSourceSize(t *testing.T) {
 }
 
 func TestVibeUnifiedProviderParseInlineHistory(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		projectionManifest string
@@ -198,6 +200,7 @@ func TestVibeUnifiedProviderParseInlineHistory(t *testing.T) {
 }
 
 func TestVibeUnifiedProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
 	anchor := filepath.Join(sessionDir, "CURRENT")
@@ -288,6 +291,7 @@ func TestVibeUnifiedProviderSourceMethods(t *testing.T) {
 }
 
 func TestVibeUnifiedProviderParse(t *testing.T) {
+	t.Parallel()
 	fixture := func(t *testing.T) (string, Provider, SourceRef, SourceFingerprint) {
 		t.Helper()
 
@@ -752,6 +756,7 @@ func TestVibeUnifiedProviderParse(t *testing.T) {
 
 // Subagent sessions recover identity from runtime-state when meta.json is absent.
 func TestVibeUnifiedProviderParseSubagentSession(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, parentRuntime, wantModel string
 	}{
@@ -812,6 +817,7 @@ func TestVibeUnifiedProviderParseSubagentSession(t *testing.T) {
 
 // A running turn exists only in the journal until the session settles.
 func TestVibeUnifiedProviderParseJournal(t *testing.T) {
+	t.Parallel()
 	envelope := `{"op":"set_envelope","state":{"history":{"entries":[]},"session":{"createdAt":1790601803600,"title":"Journaled title","updatedAt":1790602400000,` +
 		`"tokenUsage":{"cachedInputTokens":600,"inputTokens":3000,"outputTokens":400},"contextUsage":{"inputTokens":2000,"outputTokens":100}}}}`
 	running := `{"type":"effect","id":"effect-2","turnId":"turn-2","createdAt":1790602390000,"detail":{"kind":"tool","toolName":"file_system.bash","input":{"command":"make"}},"state":{"status":"running","outputText":""}}`
@@ -930,6 +936,7 @@ func TestVibeUnifiedProviderParseJournal(t *testing.T) {
 }
 
 func TestVibeUnifiedProviderParseLineage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, kind, provenance string
 		wantRelationship       RelationshipType
@@ -972,6 +979,7 @@ func TestVibeUnifiedProviderParseLineage(t *testing.T) {
 }
 
 func TestVibeUnifiedVersions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, file, prefix string
 		valid              bool

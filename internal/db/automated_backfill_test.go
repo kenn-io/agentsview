@@ -14,6 +14,7 @@ import (
 )
 
 func TestHeadlessClassificationRepairOnOpen(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct {
 		id, agent, entrypoint, prompt, kind, relationship string
@@ -201,6 +202,7 @@ func TestBackfillReconcilesClaudePanelBidirectionally(t *testing.T) {
 }
 
 func TestBackfillReconcilesUsageOnlyParentlessWorkers(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "legacy-panel", "project-a", func(s *Session) {
@@ -266,6 +268,7 @@ func TestBackfillReconcilesUsageOnlyParentlessWorkers(t *testing.T) {
 }
 
 func TestLegacyRelationshipInferredProtectsImportedClaudeSubagent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
@@ -310,6 +313,7 @@ func TestLegacyRelationshipInferredProtectsImportedClaudeSubagent(t *testing.T) 
 }
 
 func TestIncrementalAppendPreservesRoborevTag(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "review", "project-a", func(s *Session) {
 		s.Agent = "codex"
@@ -487,6 +491,7 @@ func BenchmarkBackfillIsAutomatedMatchingHash(b *testing.B) {
 }
 
 func TestBackfillIsAutomatedFreshArchiveQueryPlans(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedAutomationAuditRows(t, d, 2000, 64)
 	require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.getWriter()))
@@ -509,6 +514,7 @@ func TestBackfillIsAutomatedFreshArchiveQueryPlans(t *testing.T) {
 }
 
 func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
+	t.Parallel()
 	const reviewPrompt = "You are a code reviewer. Review the code."
 	for _, tc := range []struct {
 		name   string
@@ -581,6 +587,7 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 }
 
 func TestMigration_AutomationAudit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "legacy", "project-a", func(s *Session) {
 		s.FirstMessage = Ptr("You are a code reviewer. Review the code.")
@@ -619,6 +626,7 @@ func TestMigration_AutomationAudit(t *testing.T) {
 }
 
 func TestBackfillIsAutomatedBidirectional(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Seed a false negative: single-turn roborev session with
@@ -675,6 +683,7 @@ func TestBackfillIsAutomatedBidirectional(t *testing.T) {
 }
 
 func TestBackfillIsAutomatedMarkerDoesNotHideCorruption(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Seed a roborev session.
@@ -720,6 +729,7 @@ func TestBackfillIsAutomatedMarkerDoesNotHideCorruption(t *testing.T) {
 }
 
 func TestBackfillIsAutomatedRepairsFalseNegativeWithMatchingHash(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -787,6 +797,7 @@ func TestBackfillIsAutomatedUsesFirstUserMessageWhenFirstMessageIsTitle(
 }
 
 func TestOpenRepairsAutomatedFalseNegativeWithMatchingHash(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
 	d, err := Open(t.Context(), path)
 	require.NoError(t, err, "open")
@@ -825,6 +836,7 @@ func TestOpenRepairsAutomatedFalseNegativeWithMatchingHash(t *testing.T) {
 // subsequent parses, so UpsertSession never ran again to set
 // is_automated. UpdateSessionIncremental must re-evaluate.
 func TestIncrementalUpdateReclassifiesOnPatternChange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -871,6 +883,7 @@ func TestIncrementalUpdateReclassifiesOnPatternChange(t *testing.T) {
 // guard: when user_message_count grows past 1, is_automated must
 // be cleared even if first_message still matches a pattern.
 func TestIncrementalUpdateClearsWhenCountGrows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -915,6 +928,7 @@ func TestIncrementalUpdateClearsWhenCountGrows(t *testing.T) {
 // single-turn session: re-evaluation must NOT set is_automated
 // when first_message doesn't match any pattern.
 func TestIncrementalUpdateLeavesNonMatching(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -950,6 +964,7 @@ func TestIncrementalUpdateLeavesNonMatching(t *testing.T) {
 }
 
 func TestBackfillIsAutomatedBumpsLocalModifiedAt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1074,6 +1089,7 @@ func TestBackfillIsAutomatedRerunsOnHashChange(t *testing.T) {
 // This guards against treating the classifier hash as a complete
 // integrity marker.
 func TestBackfillFixesOrphanCopyClassificationGap(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// 1. Old DB with a misclassified single-turn roborev session.
@@ -1129,6 +1145,7 @@ func TestBackfillFixesOrphanCopyClassificationGap(t *testing.T) {
 // imports rows whose is_automated values were computed against
 // the old DB but are now stamped under the temp DB's hash.
 func TestForceBackfillIsAutomatedRunsDespiteMatchingHash(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1181,6 +1198,7 @@ func TestForceBackfillIsAutomatedRunsDespiteMatchingHash(t *testing.T) {
 }
 
 func TestAutomationIgnoresToolResultAsFirstPrompt(t *testing.T) {
+	t.Parallel()
 	for _, automated := range []bool{false, true} {
 		name := "interactive"
 		prompt, result := "Explain this code.", "You are a code reviewer. Review the diff."
@@ -1213,6 +1231,7 @@ func TestAutomationIgnoresToolResultAsFirstPrompt(t *testing.T) {
 }
 
 func TestSpawnedHeadlessWorkerStaysSubagentAfterParentDeletion(t *testing.T) {
+	t.Parallel()
 	for _, link := range []string{"spawn edge", "launcher"} {
 		t.Run(link, func(t *testing.T) {
 			d := testDB(t)
@@ -1279,6 +1298,7 @@ func TestSpawnedHeadlessWorkerStaysSubagentAfterParentDeletion(t *testing.T) {
 }
 
 func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1390,6 +1410,7 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 }
 
 func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1454,6 +1475,7 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 }
 
 func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	short := "Implement the following plan:\n\n# Run nightly maintenance"
@@ -1507,6 +1529,7 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 }
 
 func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
+	t.Parallel()
 	const wrapper = "Implement the following plan:"
 	plain := snapshotAutomationPatterns()
 	userSub := "invoked by roborev to perform this review"

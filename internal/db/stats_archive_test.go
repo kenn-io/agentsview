@@ -8,6 +8,7 @@ import (
 )
 
 func TestFileBackedSessionCountForArchiveSource(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	write := archiveProvenanceWrite(t, database)
 	write.Session.MessageCount = 1

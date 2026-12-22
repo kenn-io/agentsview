@@ -8,6 +8,7 @@ import (
 )
 
 func TestExtractClaudeHookSuccessAccepts(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		line        string
@@ -116,6 +117,7 @@ func TestExtractClaudeHookSuccessAccepts(t *testing.T) {
 }
 
 func TestExtractClaudeHookSuccessRejects(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		line        string
@@ -159,6 +161,7 @@ func TestExtractClaudeHookSuccessRejects(t *testing.T) {
 }
 
 func TestExtractClaudeHookSuccessRejectsInvalidMembers(t *testing.T) {
+	t.Parallel()
 	members := []string{"hookName", "hookEvent", "command", "toolUseID", "content", "stdout", "stderr"}
 	for _, member := range members {
 		t.Run(member+"=true", func(t *testing.T) {

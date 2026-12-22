@@ -12,6 +12,7 @@ import (
 )
 
 func TestDecodeCodebuffMessagesSkipsNonObjectElements(t *testing.T) {
+	t.Parallel()
 	sessionDate := time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC)
 	transcript := `[1, "x", {"id":"u1","variant":"user","content":"hello","timestamp":"10:00 AM"}]`
 	out, err := decodeCodebuffMessages(
@@ -23,6 +24,7 @@ func TestDecodeCodebuffMessagesSkipsNonObjectElements(t *testing.T) {
 }
 
 func TestDecodeCodebuffMessagesInvalidJSON(t *testing.T) {
+	t.Parallel()
 	sessionDate := time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC)
 	const user = `{"id":"u1","variant":"user","content":"hello","timestamp":"10:00 AM"}`
 	tests := []struct {
@@ -47,6 +49,7 @@ func TestDecodeCodebuffMessagesInvalidJSON(t *testing.T) {
 }
 
 func TestDecodeCodebuffMessagesReaderError(t *testing.T) {
+	t.Parallel()
 	sessionDate := time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC)
 	boom := errors.New("disk exploded")
 	r := io.MultiReader(

@@ -7,6 +7,7 @@ import (
 )
 
 func TestMirroredSessionMachine(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		sessionMachine string

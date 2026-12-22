@@ -38,6 +38,7 @@ func assertUsageDayTotals(t *testing.T, cache *usageCache) {
 }
 
 func TestUsageDayTotalsNotificationDuringReadStaysJournaled(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
@@ -143,6 +144,7 @@ func CheckUsageDayTotalsFiltersMatchLegacy(t *testing.T, database *DB) {
 }
 
 func TestUsageDayTotalsInstallDelete(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{Timezone: "UTC", Breakdowns: true}
@@ -160,6 +162,7 @@ func TestUsageDayTotalsInstallDelete(t *testing.T) {
 }
 
 func TestUsageDayTotalsDeleteFirstPricingTimestamp(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	// Equal rates across adjacent periods share a hash. Both UTC dates fall
 	// on one New York day, so deleting the first leaves its pricing timestamp.
@@ -202,6 +205,7 @@ func TestUsageDayTotalsDeleteFirstPricingTimestamp(t *testing.T) {
 }
 
 func TestUsageDayTotalsHistoricalRateCollisionMatchesLegacy(t *testing.T) {
+	t.Parallel()
 	for _, sameSession := range []bool{false, true} {
 		name := "separate sessions"
 		if sameSession {

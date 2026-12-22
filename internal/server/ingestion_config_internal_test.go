@@ -22,6 +22,7 @@ import (
 )
 
 func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
+	t.Parallel()
 	// Each reload returns one of two configurations whose disabled providers
 	// and roots belong together. A reader must never mix them.
 	snapshots := []config.Config{
@@ -66,6 +67,7 @@ func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
 }
 
 func TestSettingsReportsSessionSources(t *testing.T) {
+	t.Parallel()
 	source := config.SessionSource{Agent: parser.AgentGemini, Dir: "/sessions/other", Machine: "host-a"}
 	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{SessionSources: []config.SessionSource{source}}}
 	response, err := s.humaGetSettings(t.Context(), &emptyInput{})
@@ -84,6 +86,7 @@ func TestSettingsReportsSessionSources(t *testing.T) {
 }
 
 func TestScanFolderValidationDoesNotBlockSettingsRead(t *testing.T) {
+	t.Parallel()
 	entered, unblock := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })
 	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: t.TempDir()}, scanFolderCheck: func(context.Context, string) error {
@@ -114,6 +117,7 @@ func TestScanFolderValidationDoesNotBlockSettingsRead(t *testing.T) {
 }
 
 func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
+	t.Parallel()
 	t.Run("overlapping saves apply latest folders", func(t *testing.T) {
 		first, latest := t.TempDir(), t.TempDir()
 		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
@@ -190,6 +194,7 @@ func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 }
 
 func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
+	t.Parallel()
 	dataDir, root := t.TempDir(), t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -208,6 +213,7 @@ func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 }
 
 func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
+	t.Parallel()
 	dataDir, root, startupFolder, savedFolder, excluded := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	startup := config.Config{
 		DataDir:                        dataDir,

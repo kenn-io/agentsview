@@ -10,6 +10,7 @@ import (
 )
 
 func TestArchiveOnlyPreservesPendingRebuild(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		version     int
@@ -52,6 +53,7 @@ func TestArchiveOnlyPreservesPendingRebuild(t *testing.T) {
 }
 
 func TestArchiveOnlySurvivesRebuildMetadataCopy(t *testing.T) {
+	t.Parallel()
 	source := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, source.EnableArchiveOnly(ctx))

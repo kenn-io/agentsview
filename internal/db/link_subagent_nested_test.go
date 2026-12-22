@@ -25,6 +25,7 @@ import (
 //
 // Tree under test:  main -> orchestrator -> grandchild
 func TestLinkSubagentSessionsReParentsNestedGrandchild(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	mainID := "main"
@@ -110,6 +111,7 @@ func TestLinkSubagentSessionsReParentsNestedGrandchild(t *testing.T) {
 }
 
 func TestSubagentFinalizationHonorsCanceledContext(t *testing.T) {
+	t.Parallel()
 	t.Run("link", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "spawner", "p", func(s *Session) {
@@ -158,6 +160,7 @@ func TestSubagentFinalizationHonorsCanceledContext(t *testing.T) {
 }
 
 func TestQueuedSubagentRepairProgressAndRollback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "spawner", "p")
 	insertSession(t, d, "a-kid", "p", func(s *Session) {
@@ -208,6 +211,7 @@ func TestQueuedSubagentRepairProgressAndRollback(t *testing.T) {
 // / empty. The type upgrade must run even when the parent does not change, or
 // the session is grouped wrong.
 func TestLinkSubagentSessionsUpgradesTypeWhenParentAlreadyMatches(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Parent session with a tool call referencing the child.
@@ -254,6 +258,7 @@ func TestLinkSubagentSessionsUpgradesTypeWhenParentAlreadyMatches(t *testing.T) 
 // `!=` would leave the parent NULL (`NULL != 'x'` is NULL, not true), so this
 // test fails under that mutation.
 func TestLinkSubagentSessionsLinksNullParentSubagent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "spawner", "p", func(s *Session) {
@@ -338,6 +343,7 @@ func forceBackfilledSelfParent(t *testing.T, d *DB, id string) {
 }
 
 func TestLinkSubagentSessionsRejectsSelfEdges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		link       func(*DB) error
@@ -467,6 +473,7 @@ func TestLinkSubagentSessionsRejectsSelfEdges(t *testing.T) {
 // (SanitizeSession) and by the linker's self-edge guard, so the pass must not
 // re-run its full scan on later syncs.
 func TestLinkSubagentSessionsRepairsLegacySelfParentOnce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "with-edge", "p")
 	insertMessages(t, d, spawnEdgeTo("with-edge", "with-edge", "legacy self spawn"))
@@ -523,6 +530,7 @@ func TestLinkSubagentSessionsRepairsLegacySelfParentOnce(t *testing.T) {
 }
 
 func TestLinkSubagentSessionsRollsBackLegacyRepairOnFailure(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "legacy", "project")
 	forceSelfParent(t, d, "legacy")
@@ -567,6 +575,7 @@ func TestLinkSubagentSessionsRollsBackLegacyRepairOnFailure(t *testing.T) {
 // earliest-started spawner is the real one, which makes the resolution
 // deterministic in both ingestion orders below.
 func TestLinkSubagentSessionsConvergesAcrossIngestionOrder(t *testing.T) {
+	t.Parallel()
 	const (
 		realSpawner = "real-spawner"
 		copySpawner = "copied-spawner"
@@ -642,6 +651,7 @@ func TestLinkSubagentSessionsConvergesAcrossIngestionOrder(t *testing.T) {
 // spawner whose start time is unknown. Sessions with a usable started_at must
 // win instead.
 func TestLinkSubagentSessionsPrefersSpawnerWithKnownStartTime(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// No usable start time: NULL and '' respectively.
@@ -780,6 +790,7 @@ func TestLinkSubagentSessionsEqualStartTieKeepsEstablishedParent(
 // provisional parent as evidence. Both the global and watcher-scoped linkers
 // must converge to the real spawner.
 func TestLinkSubagentSessionsCopyFirstTieUsesParserParent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		start *string
@@ -916,6 +927,7 @@ func TestLinkSubagentSessionsSubMillisecondTieKeepsEstablishedParent(
 // Both archive sizes are exercised so the assertion cannot pass merely
 // because the planner had no statistics to work with.
 func TestLinkSubagentSessionsPlanScalesWithSpawnEdges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		sessions int
@@ -959,6 +971,7 @@ func TestLinkSubagentSessionsPlanScalesWithSpawnEdges(t *testing.T) {
 // must be left alone; that skip is what bounds a single-session watcher sync
 // by the changed batch instead of the archive.
 func TestLinkSubagentSessionsForSessionsScopesToBatch(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) *DB {
 		t.Helper()
 		d := testDB(t)
@@ -1069,6 +1082,7 @@ func TestLinkSubagentSessionsForSessionsConvergesAcrossIngestionOrder(
 // the per-statement chunk size (each id binds twice, so chunks are halved) to
 // prove linking still reaches ids beyond the first chunk.
 func TestLinkSubagentSessionsForSessionsChunksLargeBatches(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "spawner", "p", func(s *Session) {
 		s.MessageCount = 1
@@ -1095,6 +1109,7 @@ func TestLinkSubagentSessionsForSessionsChunksLargeBatches(t *testing.T) {
 }
 
 func TestParentRepairCountsExcludeRolledBackChunks(t *testing.T) {
+	t.Parallel()
 	for _, queued := range []bool{false, true} {
 		name := "scoped"
 		if queued {
@@ -1158,6 +1173,7 @@ func TestParentRepairCountsExcludeRolledBackChunks(t *testing.T) {
 // instead of keeping the dangling reference indefinitely. The
 // relationship_type stays 'subagent' so a reappearing edge re-links it.
 func TestLinkSubagentSessionsForSessionsClearsDanglingParent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "spawner", "p", func(s *Session) {
@@ -1198,6 +1214,7 @@ func TestLinkSubagentSessionsForSessionsClearsDanglingParent(t *testing.T) {
 // the later parent row completes the hierarchy instead of leaving the child
 // permanently un-parented.
 func TestLinkSubagentSessionsForSessionsKeepsUnresolvedPathParent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "kid", "p", func(s *Session) {
@@ -1268,6 +1285,7 @@ func TestLinkSubagentSessionsForSessionsKeepsParentWhenSpawnerRemains(
 // return the distinct children the given sessions' spawn edges reference,
 // ignore sessions with no edges, and treat an empty input as a no-op.
 func TestSubagentChildSessionIDs(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"s1", "s2", "quiet"} {
 		insertSession(t, d, id, "p", func(s *Session) { s.MessageCount = 1 })
@@ -1312,6 +1330,7 @@ func BenchmarkQueueSubagentParentRepairsAdd(b *testing.B) {
 }
 
 func TestRepairQueuedSubagentParentsMigratesLegacyJSONQueue(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "spawner", "p", func(s *Session) {
 		s.MessageCount = 1
@@ -1340,6 +1359,7 @@ func TestRepairQueuedSubagentParentsMigratesLegacyJSONQueue(t *testing.T) {
 }
 
 func TestRepairQueuedSubagentParentsMigratesLegacyCleanupIntent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "spawner", "p", func(s *Session) {
 		s.MessageCount = 1
@@ -1371,6 +1391,7 @@ func TestRepairQueuedSubagentParentsMigratesLegacyCleanupIntent(t *testing.T) {
 // sessions nor tool_calls may be scanned — both UNION branches have to seek
 // their index and the archive's size must never enter the plan.
 func TestLinkSubagentSessionsForSessionsPlanIsBatchBounded(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		sessions int
@@ -1449,6 +1470,7 @@ func queryPlanDetails(t *testing.T, d *DB, topLevelOnly bool, sql string, args .
 // which would resolve the child to the copy. The ordering must normalize
 // started_at so it compares chronologically.
 func TestLinkSubagentSessionsOrdersStartTimesChronologically(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	realStart := timeutil.Format(base)
 	copyStart := timeutil.Format(base.Add(100 * time.Millisecond))
@@ -1488,6 +1510,7 @@ func TestLinkSubagentSessionsOrdersStartTimesChronologically(t *testing.T) {
 }
 
 func TestBatchedQueuedRepairKeepsFinalPageUntilExternalParentsApply(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	insertSession(t, d, "parent", "project")

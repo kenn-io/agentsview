@@ -22,6 +22,7 @@ import (
 // computed for the same configuration, so upgrading keeps every stored
 // generation current instead of scheduling a re-embed.
 func TestVectorGenerationFingerprintsMatchPreKitRelease(t *testing.T) {
+	t.Parallel()
 	plain := config.VectorEmbeddingsConfig{
 		Model: "nomic-embed-text", Dimension: 768, MaxInputChars: 8192,
 	}

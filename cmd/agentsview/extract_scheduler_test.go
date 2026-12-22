@@ -68,6 +68,7 @@ func (f *fakePassManager) callsSnapshot() []extract.PassOptions {
 }
 
 func TestExtractSchedulerBurstOfNotifyProducesExactlyOnePass(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &fakePassManager{}
 		s := newExtractScheduler(mgr, 20*time.Millisecond, 0, 0, nil)
@@ -93,6 +94,7 @@ func TestExtractSchedulerBurstOfNotifyProducesExactlyOnePass(t *testing.T) {
 }
 
 func TestExtractSchedulerNotifiesDownstreamAfterEveryStartedPass(t *testing.T) {
+	t.Parallel()
 	mgr := &fakePassManager{results: []fakeTryPassResult{
 		{started: false},
 		{
@@ -127,6 +129,7 @@ func TestExtractSchedulerNotifiesDownstreamAfterEveryStartedPass(t *testing.T) {
 }
 
 func TestExtractSchedulerBackstopTickRunsFullPass(t *testing.T) {
+	t.Parallel()
 	mgr := &fakePassManager{}
 	s := newExtractScheduler(mgr, time.Hour, 20*time.Millisecond, 0, nil)
 	ctx := t.Context()
@@ -141,6 +144,7 @@ func TestExtractSchedulerBackstopTickRunsFullPass(t *testing.T) {
 }
 
 func TestExtractSchedulerDroppedBackstopRetriesOnDebouncedPass(t *testing.T) {
+	t.Parallel()
 	mgr := &fakePassManager{results: []fakeTryPassResult{
 		{started: true},  // startup pass clears the initial full carry
 		{started: false}, // backstop tick collides with a running pass
@@ -163,6 +167,7 @@ func TestExtractSchedulerDroppedBackstopRetriesOnDebouncedPass(t *testing.T) {
 }
 
 func TestExtractSchedulerStopTerminatesRun(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &fakePassManager{}
 		s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
@@ -182,6 +187,7 @@ func TestExtractSchedulerStopTerminatesRun(t *testing.T) {
 }
 
 func TestExtractSchedulerNotifyNeverBlocksWithoutAReader(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newExtractScheduler(&fakePassManager{}, time.Hour, 0, 0, nil)
 		done := make(chan struct{})
@@ -201,6 +207,7 @@ func TestExtractSchedulerNotifyNeverBlocksWithoutAReader(t *testing.T) {
 }
 
 func TestExtractTeeEmitterNotifiesScheduler(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &fakePassManager{}
 		s := newExtractScheduler(mgr, 10*time.Millisecond, 0, 0, nil)
@@ -219,6 +226,7 @@ func TestExtractTeeEmitterNotifiesScheduler(t *testing.T) {
 }
 
 func TestExtractSchedulerCatchupTicksWhenBackstopDisabled(t *testing.T) {
+	t.Parallel()
 	// With the backstop disabled, sync-driven passes alone would strand a
 	// session that ends and then sees no further sync activity: it only
 	// becomes eligible after the quiet period, long after the last debounce
@@ -241,6 +249,7 @@ func TestExtractSchedulerCatchupTicksWhenBackstopDisabled(t *testing.T) {
 }
 
 func TestExtractSchedulerBackstopSupersedesCatchup(t *testing.T) {
+	t.Parallel()
 	mgr := &fakePassManager{}
 	s := newExtractScheduler(mgr, time.Hour, 20*time.Millisecond, time.Millisecond, nil)
 	ctx := t.Context()
@@ -286,6 +295,7 @@ func (b *blockingPassManager) releaseOnce() {
 // cancels the shared context under a long model-backed extraction, so large
 // backlogs could never complete.
 func TestExtractSchedulerPassHoldsIdleWorkLease(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &blockingPassManager{
 			started: make(chan struct{}),
@@ -327,6 +337,7 @@ func TestExtractSchedulerPassHoldsIdleWorkLease(t *testing.T) {
 // lease contract: once the idle reaper has begun draining, a queued Notify
 // must not start a fresh pass under a daemon that is shutting down.
 func TestExtractSchedulerStartsNoPassAfterDraining(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &fakePassManager{}
 		idled := make(chan struct{})
@@ -354,6 +365,7 @@ func TestExtractSchedulerStartsNoPassAfterDraining(t *testing.T) {
 // shorter than the debounce would otherwise reap itself before the
 // lifetime's first pass, every lifetime, and extraction would never run.
 func TestExtractSchedulerStartupPassSurvivesShortIdleTimeout(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		mgr := &fakePassManager{}
 		idled := make(chan struct{})
@@ -381,6 +393,7 @@ func TestExtractSchedulerStartupPassSurvivesShortIdleTimeout(t *testing.T) {
 // notification the debounce never re-fires, so completed sessions whose
 // transcripts changed between daemon lifetimes would never be revisited.
 func TestExtractSchedulerCatchupCarriesFailedStartupFullPass(t *testing.T) {
+	t.Parallel()
 	mgr := &fakePassManager{results: []fakeTryPassResult{
 		{started: true, err: errors.New("model endpoint down")},
 		{started: true},
@@ -406,6 +419,7 @@ func TestExtractSchedulerCatchupCarriesFailedStartupFullPass(t *testing.T) {
 // sync activity or a backstop tick happens to arrive before the idle
 // timeout ends this lifetime too.
 func TestExtractSchedulerRunsStartupPass(t *testing.T) {
+	t.Parallel()
 	mgr := &fakePassManager{}
 	s := newExtractScheduler(mgr, 20*time.Millisecond, 0, 0, nil)
 	go s.Run(t.Context())
@@ -422,6 +436,7 @@ func TestExtractSchedulerRunsStartupPass(t *testing.T) {
 }
 
 func TestExtractSchedulerReconcilesOnBatteryAndCarriesFullPass(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                       string
 		battery, resume, notify    bool
@@ -475,6 +490,7 @@ func TestExtractSchedulerReconcilesOnBatteryAndCarriesFullPass(t *testing.T) {
 }
 
 func TestExtractSchedulerBatteryShortBackstopReleasesStartupLease(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -498,6 +514,7 @@ func TestExtractSchedulerBatteryShortBackstopReleasesStartupLease(t *testing.T) 
 }
 
 func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
+	t.Parallel()
 	mgr, reconciler := &fakePassManager{}, &fakePassManager{}
 	s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
 	var callsAtPrepare []int
@@ -541,6 +558,7 @@ func scanEligibleIDs(t *testing.T, database *db.DB) []string {
 // Each call scans one page, so extraction can start after the first, and the
 // next call scans the sessions behind it.
 func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
+	t.Parallel()
 	const page = 2
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
@@ -593,6 +611,7 @@ func seedScanVersionSession(
 }
 
 func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
@@ -652,6 +671,7 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 }
 
 func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	mgr := &fakePassManager{}

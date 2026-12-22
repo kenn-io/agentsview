@@ -11,6 +11,7 @@ import (
 )
 
 func TestArchiveFTSAndSessionSearchWaitForCapacity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, mode, sessionID string
 		sessionSearch         bool
@@ -105,6 +106,7 @@ func TestArchiveFTSAndSessionSearchWaitForCapacity(t *testing.T) {
 }
 
 func TestContentScanLaneIsolation(t *testing.T) {
+	t.Parallel()
 	t.Run("archive scans queue while session scans run", func(t *testing.T) {
 		for _, mode := range []string{"substring", "terms", "regex"} {
 			t.Run(mode, func(t *testing.T) {
@@ -140,6 +142,7 @@ func TestContentScanLaneIsolation(t *testing.T) {
 }
 
 func TestSearchEmptyFTSQueryDoesNotWaitForCapacity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	synctest.Test(t, func(t *testing.T) {

@@ -149,6 +149,7 @@ var codexCompressedRuns = []struct {
 // ever existed compressed is archived exactly as the plain file would be,
 // through an ordinary sync and through a rebuild.
 func TestCodexCompressedRolloutStoresSameMessagesAsPlain(t *testing.T) {
+	t.Parallel()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
 	three := codexUserEntryJSON("2026-09-01T10:00:03Z", "three")

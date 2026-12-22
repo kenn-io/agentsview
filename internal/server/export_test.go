@@ -80,6 +80,7 @@ func assertContextCancelled(t *testing.T, err error) {
 }
 
 func TestSessionExportsReplacePromptImageAssets(t *testing.T) {
+	t.Parallel()
 	session := &db.Session{Project: "project-a", Agent: "claude"}
 	ref := "asset://" + strings.Repeat("a", 64) + ".png"
 	embedded := "data:image/png;base64,AAEC"
@@ -1580,6 +1581,7 @@ func TestValidateGithubToken(t *testing.T) {
 }
 
 func TestGithubHTTPClientUsesIsolatedTransport(t *testing.T) {
+	t.Parallel()
 	client := githubHTTPClient(10 * time.Second)
 	require.NotNil(t, client.Transport)
 	assert.NotSame(t, http.DefaultTransport, client.Transport,
@@ -1587,6 +1589,7 @@ func TestGithubHTTPClientUsesIsolatedTransport(t *testing.T) {
 }
 
 func TestMarkdownToolFallbackEditLines(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ old, new, want string }{
 		{"red\n", "", "@@ -1,1 +0,0 @@\n-red"},
 		{"", "red\n\n", "@@ -0,0 +1,2 @@\n+red\n+"},

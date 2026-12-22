@@ -165,6 +165,7 @@ func TestBuildServiceSpec_RejectsUnsafeDataDir(t *testing.T) {
 }
 
 func TestSetEnvVarsAffectingService(t *testing.T) {
+	t.Parallel()
 	// AGENTSVIEW_PG_URL is a hard error elsewhere, not a warning, so it
 	// must never appear here even when set.
 	env := map[string]string{
@@ -198,6 +199,7 @@ func TestSetEnvVarsAffectingService(t *testing.T) {
 }
 
 func TestWarnUninheritedServiceEnv(t *testing.T) {
+	t.Parallel()
 	var buf strings.Builder
 	warnUninheritedServiceEnv(&buf, nil)
 	assert.Empty(t, buf.String(), "no warning when nothing is set")
@@ -229,6 +231,7 @@ func TestReadServiceLastPush_ClickHouseRejectsInsecureRemote(t *testing.T) {
 }
 
 func TestReadServiceLastPush_UsesDefaultTargetScope(t *testing.T) {
+	t.Parallel()
 	local := dbtest.OpenTestDB(t)
 
 	require.NoError(t, local.SetSyncState(t.Context(),
@@ -247,6 +250,7 @@ func TestReadServiceLastPush_UsesDefaultTargetScope(t *testing.T) {
 }
 
 func TestReadServiceLastPush_ReadsLegacyDefaultStateWithoutMigration(t *testing.T) {
+	t.Parallel()
 	local := dbtest.OpenTestDB(t)
 
 	require.NoError(t, local.SetSyncState(t.Context(),
@@ -273,6 +277,7 @@ func TestReadServiceLastPush_ReadsLegacyDefaultStateWithoutMigration(t *testing.
 }
 
 func TestWriteServiceStatus_AppendsScopedLastPush(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	writeServiceStatus(
 		&out, "Service is active",
@@ -285,12 +290,14 @@ func TestWriteServiceStatus_AppendsScopedLastPush(t *testing.T) {
 }
 
 func TestWriteServiceStatus_PrintsNeverWhenNoPushCompleted(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	writeServiceStatus(&out, "Service is active\n", "", true)
 	assert.Equal(t, "Service is active\nLast push: never\n", out.String())
 }
 
 func TestWriteServiceStatus_SkipsLastPushWhenUnavailable(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	writeServiceStatus(&out, "Service is active\n", "", false)
 	assert.Equal(t, "Service is active\n", out.String())
@@ -325,6 +332,7 @@ func (r *recordingRunner) sawContains(sub string) bool {
 }
 
 func TestLaunchdRender_ClickHouseKind(t *testing.T) {
+	t.Parallel()
 	m := &launchdManager{kind: clickHouseServiceKind, uid: 501, home: "/Users/me"}
 	spec := serviceSpec{
 		Kind:    clickHouseServiceKind,
@@ -342,6 +350,7 @@ func TestLaunchdRender_ClickHouseKind(t *testing.T) {
 }
 
 func TestSystemdRender_ClickHouseKind(t *testing.T) {
+	t.Parallel()
 	m := &systemdManager{kind: clickHouseServiceKind, user: "me", home: "/home/me"}
 	spec := serviceSpec{
 		Kind:    clickHouseServiceKind,
@@ -362,6 +371,7 @@ func TestSystemdRender_ClickHouseKind(t *testing.T) {
 }
 
 func TestLaunchdRender(t *testing.T) {
+	t.Parallel()
 	m := &launchdManager{kind: pgServiceKind, uid: 501, home: "/Users/me", run: nil}
 	spec := serviceSpec{
 		Kind:    pgServiceKind,
@@ -392,6 +402,7 @@ func TestLaunchdRender(t *testing.T) {
 }
 
 func TestLaunchdUnitPath(t *testing.T) {
+	t.Parallel()
 	m := &launchdManager{kind: pgServiceKind, uid: 501, home: "/Users/me"}
 	want := filepath.Join(
 		"/Users/me", "Library", "LaunchAgents", "agentsview.pg-watch.plist",
@@ -400,6 +411,7 @@ func TestLaunchdUnitPath(t *testing.T) {
 }
 
 func TestLaunchdInstall_WritesAndBootstraps(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	rr := &recordingRunner{}
 	m := &launchdManager{kind: pgServiceKind, uid: 501, home: home, run: rr.run}
@@ -415,6 +427,7 @@ func TestLaunchdInstall_WritesAndBootstraps(t *testing.T) {
 }
 
 func TestLaunchdStart_BootstrapsAfterBootout(t *testing.T) {
+	t.Parallel()
 	rr := &recordingRunner{}
 	m := &launchdManager{kind: pgServiceKind, uid: 501, home: t.TempDir(), run: rr.run}
 	require.NoError(t, m.start(t.Context()), "start")
@@ -422,6 +435,7 @@ func TestLaunchdStart_BootstrapsAfterBootout(t *testing.T) {
 }
 
 func TestLaunchdStop_BootsOut(t *testing.T) {
+	t.Parallel()
 	rr := &recordingRunner{}
 	m := &launchdManager{kind: pgServiceKind, uid: 501, home: t.TempDir(), run: rr.run}
 	require.NoError(t, m.stop(t.Context()), "stop")
@@ -429,6 +443,7 @@ func TestLaunchdStop_BootsOut(t *testing.T) {
 }
 
 func TestLaunchdUninstall_RemovesPlist(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	rr := &recordingRunner{}
 	m := &launchdManager{kind: pgServiceKind, uid: 501, home: home, run: rr.run}
@@ -445,6 +460,7 @@ func TestLaunchdUninstall_RemovesPlist(t *testing.T) {
 }
 
 func TestSystemdRender_Golden(t *testing.T) {
+	t.Parallel()
 	m := &systemdManager{kind: pgServiceKind, user: "me", home: "/home/me"}
 	spec := serviceSpec{
 		BinPath: "/usr/local/bin/agentsview",
@@ -473,6 +489,7 @@ WantedBy=default.target
 }
 
 func TestSystemdUnitPath(t *testing.T) {
+	t.Parallel()
 	m := &systemdManager{kind: pgServiceKind, user: "me", home: "/home/me"}
 	want := filepath.Join(
 		"/home/me", ".config", "systemd", "user", "agentsview-pg-watch.service",
@@ -481,6 +498,7 @@ func TestSystemdUnitPath(t *testing.T) {
 }
 
 func TestSystemdLingerDetection(t *testing.T) {
+	t.Parallel()
 	yes := &recordingRunner{outputs: map[string]string{
 		"loginctl show-user me --property=Linger": "Linger=yes\n",
 	}}
@@ -494,6 +512,7 @@ func TestSystemdLingerDetection(t *testing.T) {
 }
 
 func TestSystemdInstall_ReloadsEnablesAndRestarts(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	rr := &recordingRunner{}
 	m := &systemdManager{kind: pgServiceKind, user: "me", home: home, run: rr.run}
@@ -513,6 +532,7 @@ func TestSystemdInstall_ReloadsEnablesAndRestarts(t *testing.T) {
 }
 
 func TestSystemdStart_CallsStart(t *testing.T) {
+	t.Parallel()
 	rr := &recordingRunner{}
 	m := &systemdManager{kind: pgServiceKind, user: "me", home: t.TempDir(), run: rr.run}
 	require.NoError(t, m.start(t.Context()), "start")
@@ -520,6 +540,7 @@ func TestSystemdStart_CallsStart(t *testing.T) {
 }
 
 func TestSystemdStop_CallsStop(t *testing.T) {
+	t.Parallel()
 	rr := &recordingRunner{}
 	m := &systemdManager{kind: pgServiceKind, user: "me", home: t.TempDir(), run: rr.run}
 	require.NoError(t, m.stop(t.Context()), "stop")
@@ -527,6 +548,7 @@ func TestSystemdStop_CallsStop(t *testing.T) {
 }
 
 func TestSystemdUninstall_DisablesAndRemoves(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	rr := &recordingRunner{}
 	m := &systemdManager{kind: pgServiceKind, user: "me", home: home, run: rr.run}
@@ -557,6 +579,7 @@ func TestPGServiceCommandTree(t *testing.T) {
 }
 
 func TestTailFile_ReadsContent(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "pg-watch.log")
 	require.NoError(t, os.WriteFile(path, []byte("hello\nworld\n"), 0o644))
 	var buf strings.Builder
@@ -565,6 +588,7 @@ func TestTailFile_ReadsContent(t *testing.T) {
 }
 
 func TestPromptYesNo(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want bool
@@ -608,6 +632,7 @@ func canonicalTempDir(t *testing.T) string {
 }
 
 func TestResolveServiceBinPath(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, root string) (exe string, want string)

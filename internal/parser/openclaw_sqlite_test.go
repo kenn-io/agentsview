@@ -18,6 +18,7 @@ import (
 )
 
 func TestOpenClawSQLiteStoreDiscoverAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"sqlite-session": openClawSQLiteFixtureEvents("sqlite-session"),
@@ -66,6 +67,7 @@ func TestOpenClawSQLiteStoreDiscoverAndParse(t *testing.T) {
 }
 
 func TestOpenClawSQLiteDiscoveryCarriesPerSessionRecency(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"a-older": openClawSQLiteFixtureEvents("a-older"),
@@ -104,6 +106,7 @@ func TestOpenClawSQLiteDiscoveryCarriesPerSessionRecency(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreLayouts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	mainDB := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"same-session": openClawSQLiteFixtureEvents("same-session"),
@@ -165,6 +168,7 @@ func TestOpenClawSQLiteStoreLayouts(t *testing.T) {
 }
 
 func TestOpenClawSQLiteConfiguredRootWinner(t *testing.T) {
+	t.Parallel()
 	firstRoot := t.TempDir()
 	firstDB := createOpenClawSQLiteFixture(t, firstRoot, "main", map[string][]string{
 		"duplicate": openClawSQLiteFixtureEvents("first"),
@@ -290,6 +294,7 @@ func TestOpenClawSQLiteConfiguredRootWinner(t *testing.T) {
 }
 
 func TestOpenClawSQLitePublicLookupContinuesPastRootError(t *testing.T) {
+	t.Parallel()
 	brokenRoot := t.TempDir()
 	writeSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not sqlite")
 	healthyRoot := t.TempDir()
@@ -343,6 +348,7 @@ func TestOpenClawSQLitePublicLookupContinuesPastRootError(t *testing.T) {
 }
 
 func TestOpenClawSQLiteChangedPathExpandsAndRemapsRoots(t *testing.T) {
+	t.Parallel()
 	firstRoot := t.TempDir()
 	firstDB := createOpenClawSQLiteFixture(t, firstRoot, "main", map[string][]string{
 		"duplicate": openClawSQLiteFixtureEvents("first"),
@@ -423,6 +429,7 @@ func TestOpenClawSQLiteChangedPathExpandsAndRemapsRoots(t *testing.T) {
 }
 
 func TestOpenClawSQLitePartialDiscoveryReturnsIncomplete(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := openClawSQLiteDBPath(root, "main")
 	writeSourceFile(t, dbPath, "placeholder")
@@ -450,6 +457,7 @@ func TestOpenClawSQLitePartialDiscoveryReturnsIncomplete(t *testing.T) {
 }
 
 func TestOpenClawSQLiteChangedContainerEnumerationBoundaries(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"member": openClawSQLiteFixtureEvents("member"),
@@ -489,6 +497,7 @@ func TestOpenClawSQLiteChangedContainerEnumerationBoundaries(t *testing.T) {
 }
 
 func TestOpenClawSQLiteChangedPathRootErrors(t *testing.T) {
+	t.Parallel()
 	brokenRoot := t.TempDir()
 	writeSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not sqlite")
 	healthyRoot := t.TempDir()
@@ -524,6 +533,7 @@ func TestOpenClawSQLiteChangedPathRootErrors(t *testing.T) {
 }
 
 func TestOpenClawSQLiteChangedContainerStopsOnDeadlineAfterMember(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"member": openClawSQLiteFixtureEvents("member"),
@@ -549,6 +559,7 @@ func TestOpenClawSQLiteChangedContainerStopsOnDeadlineAfterMember(t *testing.T) 
 }
 
 func TestOpenClawSQLitePartialDatabaseKeepsHealthySibling(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	partialDB := openClawSQLiteDBPath(root, "aaa")
 	healthyDB := openClawSQLiteDBPath(root, "main")
@@ -582,6 +593,7 @@ func TestOpenClawSQLitePartialDatabaseKeepsHealthySibling(t *testing.T) {
 }
 
 func TestOpenClawSQLiteDiscoveryAggregatesRootIncomplete(t *testing.T) {
+	t.Parallel()
 	firstRoot := t.TempDir()
 	secondRoot := t.TempDir()
 	legacyPath := filepath.Join(secondRoot, "legacy", "sessions", "legacy.jsonl")
@@ -623,6 +635,7 @@ func TestOpenClawSQLiteDiscoveryAggregatesRootIncomplete(t *testing.T) {
 }
 
 func TestOpenClawSQLiteDiscoveryReturnsConsumerIncomplete(t *testing.T) {
+	t.Parallel()
 	firstRoot := t.TempDir()
 	secondRoot := t.TempDir()
 	legacyPath := filepath.Join(firstRoot, "other", "sessions", "legacy.jsonl")
@@ -654,6 +667,7 @@ func TestOpenClawSQLiteDiscoveryReturnsConsumerIncomplete(t *testing.T) {
 }
 
 func TestOpenClawSQLiteDiscoveryStopsOnCancellationAfterMember(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"one": openClawSQLiteFixtureEvents("one"),
@@ -678,6 +692,7 @@ func TestOpenClawSQLiteDiscoveryStopsOnCancellationAfterMember(t *testing.T) {
 }
 
 func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
+	t.Parallel()
 	hintFields := []struct {
 		name string
 		set  func(*FindSourceRequest, string)
@@ -814,6 +829,7 @@ func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreSupersedesLegacyJSONL(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"duplicate":   openClawSQLiteFixtureEvents("duplicate"),
@@ -891,6 +907,7 @@ func TestOpenClawSQLiteStoreSupersedesLegacyJSONL(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreDeletionSafety(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"keep": openClawSQLiteFixtureEvents("keep"),
@@ -952,6 +969,7 @@ func TestOpenClawSQLiteStoreDeletionSafety(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreDeletionKeepsSQLiteArchiveSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"fallback": openClawSQLiteFixtureEvents("fallback"),
@@ -981,6 +999,7 @@ func TestOpenClawSQLiteStoreDeletionKeepsSQLiteArchiveSource(t *testing.T) {
 }
 
 func TestOpenClawSQLiteSourceForReconciliationMissingDatabase(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"archived": openClawSQLiteFixtureEvents("archived"),
@@ -1011,6 +1030,7 @@ func TestOpenClawSQLiteSourceForReconciliationMissingDatabase(t *testing.T) {
 }
 
 func TestOpenClawSQLiteFindMemberContinuesPastRootError(t *testing.T) {
+	t.Parallel()
 	brokenRoot := t.TempDir()
 	writeSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not a sqlite database")
 	healthyRoot := t.TempDir()
@@ -1033,6 +1053,7 @@ func TestOpenClawSQLiteFindMemberContinuesPastRootError(t *testing.T) {
 }
 
 func TestOpenClawSQLiteFindMemberReturnsRememberedRootError(t *testing.T) {
+	t.Parallel()
 	brokenRoot := t.TempDir()
 	writeSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not a sqlite database")
 	emptyRoot := t.TempDir()
@@ -1067,6 +1088,7 @@ func TestOpenClawSQLiteFindMemberReturnsRememberedRootError(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreDiscoveryAndLookupErrors(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		make func(t *testing.T, path string)
@@ -1127,6 +1149,7 @@ func TestOpenClawSQLiteStoreDiscoveryAndLookupErrors(t *testing.T) {
 }
 
 func TestOpenClawSQLiteDiscoveryContinuesPastUnreadableDatabase(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	badDB := openClawSQLiteDBPath(root, "aaa")
 	writeSourceFile(t, badDB, "not a sqlite database")
@@ -1152,6 +1175,7 @@ func TestOpenClawSQLiteDiscoveryContinuesPastUnreadableDatabase(t *testing.T) {
 }
 
 func TestOpenClawSQLiteDiscoveryContinuesPastDatabaseStatError(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("directory permissions do not yield EACCES in this environment")
 	}
@@ -1182,6 +1206,7 @@ func TestOpenClawSQLiteDiscoveryContinuesPastDatabaseStatError(t *testing.T) {
 }
 
 func TestOpenClawSQLiteDiscoveryStopsOnYieldError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"sqlite": openClawSQLiteFixtureEvents("sqlite"),
@@ -1204,6 +1229,7 @@ func TestOpenClawSQLiteDiscoveryStopsOnYieldError(t *testing.T) {
 }
 
 func TestOpenClawSQLiteSessionIDStreamingStopsOnYieldError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"one": openClawSQLiteFixtureEvents("one"),
@@ -1222,6 +1248,7 @@ func TestOpenClawSQLiteSessionIDStreamingStopsOnYieldError(t *testing.T) {
 }
 
 func TestOpenClawSQLiteDecoderParity(t *testing.T) {
+	t.Parallel()
 	events := []string{
 		`{"type":"session","version":3,"id":"parity","timestamp":"2026-09-22T10:00:00Z","cwd":"/workspace/project-a"}`,
 		`{"type":"message","id":"m1","timestamp":"2026-09-22T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":"2026-09-22T10:00:01Z"}}`,
@@ -1280,6 +1307,7 @@ func TestOpenClawSQLiteDecoderParity(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreChangedPathRouting(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"routing": openClawSQLiteFixtureEvents("routing"),
@@ -1320,6 +1348,7 @@ func TestOpenClawSQLiteStoreChangedPathRouting(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreFingerprints(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"one": openClawSQLiteFixtureEvents("one"),
@@ -1417,6 +1446,7 @@ func TestOpenClawSQLiteStoreFingerprints(t *testing.T) {
 }
 
 func TestOpenClawSQLiteStoreMalformedMemberIsolation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"good": openClawSQLiteFixtureEvents("good"),
@@ -1446,6 +1476,7 @@ func TestOpenClawSQLiteStoreMalformedMemberIsolation(t *testing.T) {
 }
 
 func TestOpenClawSQLiteInvalidSessionIDDoesNotBlockValidMember(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"valid":      openClawSQLiteFixtureEvents("valid"),
@@ -1461,6 +1492,7 @@ func TestOpenClawSQLiteInvalidSessionIDDoesNotBlockValidMember(t *testing.T) {
 }
 
 func TestQClawIgnoresOpenClawSQLiteStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"qclaw-negative": openClawSQLiteFixtureEvents("qclaw-negative"),
@@ -1567,6 +1599,7 @@ func openClawSQLiteFixtureEvents(sessionID string) []string {
 }
 
 func TestOpenClawSQLiteSessionTitle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"named":     openClawSQLiteFixtureEvents("named"),
@@ -1646,6 +1679,7 @@ func TestOpenClawSQLiteSessionTitle(t *testing.T) {
 // OpenClaw stores a transcript event either as plain event_json text or, with
 // event_json NULL, as a zstd-compressed event_zstd blob.
 func TestOpenClawSQLiteZstdCompressedEvents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	events := openClawSQLiteFixtureEvents("zs")
 	dbPath := openClawSQLiteDBPath(root, "main")
@@ -1710,6 +1744,7 @@ func TestOpenClawSQLiteZstdCompressedEvents(t *testing.T) {
 // A corrupt compressed event must only affect its own session: discovery and
 // the container parse still yield the valid sessions before and after it.
 func TestOpenClawSQLiteCorruptZstdEventIsolatedToItsSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := openClawSQLiteDBPath(root, "main")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
@@ -1821,6 +1856,7 @@ func createOpenClawSQLiteSchema43DB(t *testing.T, root, agentID string) (*sql.DB
 }
 
 func TestOpenClawSQLiteNavigationJSONEvents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	db, dbPath := createOpenClawSQLiteSchema43DB(t, root, "main")
 
@@ -1995,6 +2031,7 @@ func TestOpenClawSQLiteNavigationJSONEvents(t *testing.T) {
 }
 
 func TestOpenClawSQLiteNavigationJSONVariants(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		navJSON   string
@@ -2159,6 +2196,7 @@ func TestOpenClawSQLiteNavigationJSONVariants(t *testing.T) {
 }
 
 func TestOpenClawSQLiteNavigationJSONFingerprintDetectsEdits(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	db, dbPath := createOpenClawSQLiteSchema43DB(t, root, "main")
 	navInitial := `{"version":1,"report":{"kind":"canonical","hasParentId":true,"entry":{"id":"m1","parentId":null,"timestamp":"2026-09-01T11:32:38.177Z","type":"message"}},"navigation":{"type":"message","id":"m1","message":{"role":"user"}},"reset":{"type":"message","id":"m1","message":{"role":"user"}},"model":{"type":"message","id":"m1","timestamp":"2026-09-01T11:32:38.177Z","message":{"role":"user","content":[{"type":"text","text":"hello world"}]}}}`
@@ -2214,6 +2252,7 @@ func TestOpenClawSQLiteNavigationJSONFingerprintDetectsEdits(t *testing.T) {
 }
 
 func TestOpenClawSQLiteCorruptNavigationJSONIsolatedToItsSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := openClawSQLiteDBPath(root, "main")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
@@ -2318,6 +2357,7 @@ func TestOpenClawSQLiteCorruptNavigationJSONIsolatedToItsSession(t *testing.T) {
 }
 
 func TestOpenClawSQLiteLegacySchemaAllNullIsolated(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := openClawSQLiteDBPath(root, "main")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))

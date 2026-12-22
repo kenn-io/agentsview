@@ -102,6 +102,7 @@ func (f *failFirstWriteRecorder) Flush() {
 }
 
 func TestListInsights(t *testing.T) {
+	t.Parallel()
 	assertList := func(
 		t *testing.T,
 		te *testEnv,
@@ -178,6 +179,7 @@ func TestListInsights(t *testing.T) {
 }
 
 func TestGetInsight_Found(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	id := te.seedInsight(t, "daily_activity", "2025-01-15",
@@ -192,6 +194,7 @@ func TestGetInsight_Found(t *testing.T) {
 }
 
 func TestInsightExportHTML(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	id := te.seedInsight(t, "daily_activity", "2025-01-15", new("my-app"),
 		func(insight *db.Insight) {
@@ -215,6 +218,7 @@ func TestInsightExportHTML(t *testing.T) {
 }
 
 func TestInsightMarkdownExport(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	content := "# Insight\n\n- stored markdown"
 	id := te.seedInsight(t, "daily_activity", "2025-01-15", new("my-app"),
@@ -330,6 +334,7 @@ func TestInsightPublish(t *testing.T) {
 }
 
 func TestGenerateInsight_Validation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	tests := []struct {
@@ -359,6 +364,7 @@ func TestGenerateInsight_Validation(t *testing.T) {
 }
 
 func TestGenerateInsight_DefaultAgent(t *testing.T) {
+	t.Parallel()
 	stubGen := func(
 		_ context.Context, agent, _ string,
 	) (insight.Result, error) {
@@ -377,6 +383,7 @@ func TestGenerateInsight_DefaultAgent(t *testing.T) {
 }
 
 func TestGenerateInsight_ConfiguredDefaultAgent(t *testing.T) {
+	t.Parallel()
 	stubGen := func(
 		_ context.Context, agent, _ string,
 	) (insight.Result, error) {
@@ -395,6 +402,7 @@ func TestGenerateInsight_ConfiguredDefaultAgent(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_ConfiguredDefaultAgent(t *testing.T) {
+	t.Parallel()
 	stubGen := func(
 		_ context.Context, agent, _ string, _ insight.LogFunc,
 	) (insight.Result, error) {
@@ -414,6 +422,7 @@ func TestGenerateCannedInsight_ConfiguredDefaultAgent(t *testing.T) {
 }
 
 func TestGenerateInsight_InvalidConfiguredDefaultAgent(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`,
 		`{"type":"llm_canned","kind":"prompt_maturity_review","date_from":"2025-01-15","date_to":"2025-01-15","llm_opt_in":true}`,
@@ -433,6 +442,7 @@ func TestGenerateInsight_InvalidConfiguredDefaultAgent(t *testing.T) {
 }
 
 func TestGenerateInsight_SessionValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	for _, body := range []string{
@@ -446,6 +456,7 @@ func TestGenerateInsight_SessionValidation(t *testing.T) {
 }
 
 func TestGenerateInsight_SingleSessionUsesSessionPrompt(t *testing.T) {
+	t.Parallel()
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithGenerateFunc(func(
 			_ context.Context, agent, prompt string,
@@ -476,6 +487,7 @@ func TestGenerateInsight_SingleSessionUsesSessionPrompt(t *testing.T) {
 }
 
 func TestGenerateInsight_SingleSessionMissingSession(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/insights/generate",
@@ -485,6 +497,7 @@ func TestGenerateInsight_SingleSessionMissingSession(t *testing.T) {
 }
 
 func TestGenerateInsight_PersistsWithReadOnlyStore(t *testing.T) {
+	t.Parallel()
 	dir := tempDirWithRetryCleanup(t)
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
@@ -539,6 +552,7 @@ func TestGenerateInsight_PersistsWithReadOnlyStore(t *testing.T) {
 }
 
 func TestGenerateInsight_StaysBlockedForReadOnlyStoreWithoutInsightWrites(t *testing.T) {
+	t.Parallel()
 	dir := tempDirWithRetryCleanup(t)
 	dbPath := filepath.Join(dir, "test.db")
 	database := dbtest.OpenTestDBAt(t, dbPath)
@@ -574,6 +588,7 @@ func TestGenerateInsight_StaysBlockedForReadOnlyStoreWithoutInsightWrites(t *tes
 }
 
 func TestGenerateCannedInsight_RequiresExplicitOptIn(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/insights/generate",
@@ -584,6 +599,7 @@ func TestGenerateCannedInsight_RequiresExplicitOptIn(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_AcceptsPartialSessionFilterPayload(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	var generatedPrompt string
 	stubGen := func(
@@ -630,6 +646,7 @@ func TestGenerateCannedInsight_AcceptsPartialSessionFilterPayload(t *testing.T) 
 }
 
 func TestGenerateCannedInsight_RejectsInvalidFilterTimezone(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/insights/generate",
@@ -640,6 +657,7 @@ func TestGenerateCannedInsight_RejectsInvalidFilterTimezone(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_RejectsInvalidPartialSessionFilterValues(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		body string
@@ -675,6 +693,7 @@ func TestGenerateCannedInsight_RejectsInvalidPartialSessionFilterValues(t *testi
 }
 
 func TestGenerateCannedInsight_ReturnsValidationDetail(t *testing.T) {
+	t.Parallel()
 	stubGen := func(
 		_ context.Context, _, _ string, _ insight.LogFunc,
 	) (insight.Result, error) {
@@ -712,6 +731,7 @@ func TestGenerateCannedInsight_ReturnsValidationDetail(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_SaveCacheAndPreserveSignals(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	stubGen := func(
 		_ context.Context, agent, prompt string, _ insight.LogFunc,
@@ -849,6 +869,7 @@ func TestGenerateCannedInsight_SaveCacheAndPreserveSignals(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_ModelCostPromptIncludesModelBreakdown(t *testing.T) {
+	t.Parallel()
 	var capturedPrompt string
 	stubGen := func(
 		_ context.Context, _, prompt string, _ insight.LogFunc,
@@ -931,6 +952,7 @@ func TestGenerateCannedInsight_ModelCostPromptIncludesModelBreakdown(t *testing.
 }
 
 func TestGenerateCannedInsight_CoachSummaryUsesAllPages(t *testing.T) {
+	t.Parallel()
 	var generatedPrompt string
 	stubGen := func(
 		_ context.Context, _ string, prompt string, _ insight.LogFunc,
@@ -980,6 +1002,7 @@ func TestGenerateCannedInsight_CoachSummaryUsesAllPages(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_AutomatedScopeOnlyAutomated(t *testing.T) {
+	t.Parallel()
 	var generatedPrompt string
 	stubGen := func(
 		_ context.Context, _ string, prompt string, _ insight.LogFunc,
@@ -1037,6 +1060,7 @@ func TestGenerateCannedInsight_AutomatedScopeOnlyAutomated(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_UsesSessionFilterPayload(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	var generatedPrompts []string
 	stubGen := func(
@@ -1152,6 +1176,7 @@ func TestGenerateCannedInsight_UsesSessionFilterPayload(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_CoachSummaryUsesTimezone(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		payload string
@@ -1227,6 +1252,7 @@ func TestGenerateCannedInsight_CoachSummaryUsesTimezone(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_RejectsOversizedFocus(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	longFocus := strings.Repeat("x", insight.MaxCannedFocusRunes+1)
 	body, err := json.Marshal(map[string]any{
@@ -1249,6 +1275,7 @@ func TestGenerateCannedInsight_RejectsOversizedFocus(t *testing.T) {
 }
 
 func TestGenerateCannedInsight_NormalizesFocusBeforeCaching(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	var generatedPrompt string
 	stubGen := func(
@@ -1327,6 +1354,7 @@ func TestGenerateCannedInsight_NormalizesFocusBeforeCaching(t *testing.T) {
 }
 
 func TestGenerateInsight_ErrorMessageStripsStderr(t *testing.T) {
+	t.Parallel()
 	stubGen := func(
 		_ context.Context, _, _ string,
 	) (insight.Result, error) {
@@ -1346,6 +1374,7 @@ func TestGenerateInsight_ErrorMessageStripsStderr(t *testing.T) {
 }
 
 func TestGenerateInsight_ErrorMessageStripsRaw(t *testing.T) {
+	t.Parallel()
 	stubGen := func(
 		_ context.Context, _, _ string,
 	) (insight.Result, error) {
@@ -1365,6 +1394,7 @@ func TestGenerateInsight_ErrorMessageStripsRaw(t *testing.T) {
 }
 
 func TestGenerateInsight_InitialStatusWriteFailureSkipsGeneration(t *testing.T) {
+	t.Parallel()
 	var called atomic.Bool
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithGenerateStreamFunc(func(
@@ -1391,6 +1421,7 @@ func TestGenerateInsight_InitialStatusWriteFailureSkipsGeneration(t *testing.T) 
 }
 
 func TestGenerateInsight_StreamsLogs(t *testing.T) {
+	t.Parallel()
 	stubGen := func(
 		_ context.Context, _ string, _ string, onLog insight.LogFunc,
 	) (insight.Result, error) {
@@ -1633,6 +1664,7 @@ func (f *deadlineAwareBlockingLogRecorder) BodyString() string {
 }
 
 func TestGenerateInsight_LogDropSummaryAndCompletion(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		testGenerateInsightLogDropSummaryAndCompletion(t, func() {
 			time.Sleep(time.Millisecond)
@@ -1719,6 +1751,7 @@ func testGenerateInsightLogDropSummaryAndCompletion(t *testing.T, wait func()) {
 }
 
 func TestGenerateInsight_LogDrainTimeoutReturnsWithoutHang(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		testGenerateInsightLogDrainTimeoutReturnsWithoutHang(t, func() {
 			time.Sleep(35 * time.Millisecond)
@@ -1783,6 +1816,7 @@ func testGenerateInsightLogDrainTimeoutReturnsWithoutHang(t *testing.T, wait fun
 }
 
 func TestGenerateInsight_LogDrainTimeoutReportsBufferedDrops(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		testGenerateInsightLogDrainTimeoutReportsBufferedDrops(t, func() {
 			time.Sleep(35 * time.Millisecond)
@@ -1871,6 +1905,7 @@ func testGenerateInsightLogDrainTimeoutReportsBufferedDrops(t *testing.T, wait f
 }
 
 func TestGenerateInsight_LogDrainTimeoutBoundedWhenWriterStuck(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		stubGen := func(
 			_ context.Context, _ string, _ string, onLog insight.LogFunc,
@@ -1923,6 +1958,7 @@ func TestGenerateInsight_LogDrainTimeoutBoundedWhenWriterStuck(t *testing.T) {
 }
 
 func TestGenerateInsight_LogDrainTimeoutForceUnblocksAndNoPostReturnWrites(t *testing.T) {
+	t.Parallel()
 	stubGen := func(
 		_ context.Context, _ string, _ string, onLog insight.LogFunc,
 	) (insight.Result, error) {
@@ -1979,6 +2015,7 @@ func TestGenerateInsight_LogDrainTimeoutForceUnblocksAndNoPostReturnWrites(t *te
 }
 
 func TestDeleteInsight_Found(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	id := te.seedInsight(t, "daily_activity", "2025-01-15",
@@ -1993,6 +2030,7 @@ func TestDeleteInsight_Found(t *testing.T) {
 }
 
 func TestInsight_ResourceErrors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		method string
@@ -2045,6 +2083,7 @@ func (te *testEnv) seedInsight(
 }
 
 func TestGenerateInsight_ArchiveContentCapability(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			called := false
@@ -2084,6 +2123,7 @@ func toolEffectivenessStream(content string, prompts *[]string) server.Option {
 }
 
 func TestGenerateInsight_ToolEffectivenessSavesReport(t *testing.T) {
+	t.Parallel()
 	var prompts []string
 	te := setupWithServerOpts(t, []server.Option{toolEffectivenessStream(
 		"```json\n"+`{"conclusions":[{"assessment":"did_not_help","text":"The second Grep repeated an empty search.","ordinals":[1,2],"calls":[{"ordinal":2,"call_index":0}]},{"assessment":"helped","text":"Read found the config.","ordinals":[3]}]}`+"\n```",
@@ -2135,6 +2175,7 @@ func TestGenerateInsight_ToolEffectivenessSavesReport(t *testing.T) {
 }
 
 func TestGenerateInsight_ToolEffectivenessInvalidNotSaved(t *testing.T) {
+	t.Parallel()
 	te := setupWithServerOpts(t, []server.Option{toolEffectivenessStream(
 		`{"conclusions":[{"assessment":"helped","text":"x","ordinals":[999]}]}`, nil,
 	)})
@@ -2161,6 +2202,7 @@ func toolEffectivenessReplies(replies []string, prompts *[]string) server.Option
 }
 
 func TestGenerateInsight_ToolEffectivenessRetriesOnceAfterValidation(t *testing.T) {
+	t.Parallel()
 	var prompts []string
 	te := setupWithServerOpts(t, []server.Option{toolEffectivenessReplies([]string{
 		`{"conclusions":[{"assessment":"helped","text":"x","ordinals":[999]}]}`,
@@ -2189,6 +2231,7 @@ func TestGenerateInsight_ToolEffectivenessRetriesOnceAfterValidation(t *testing.
 }
 
 func TestGenerateInsight_ToolEffectivenessSilentCommandCanHelp(t *testing.T) {
+	t.Parallel()
 	var prompts []string
 	te := setupWithServerOpts(t, []server.Option{toolEffectivenessReplies([]string{
 		`{"conclusions":[{"assessment":"helped","text":"The migration ran without errors.","ordinals":[1]}]}`,
@@ -2224,6 +2267,7 @@ func TestGenerateInsight_ToolEffectivenessSilentCommandCanHelp(t *testing.T) {
 }
 
 func TestGenerateInsight_ToolEffectivenessRequiresSession(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.post(t, "/api/v1/insights/generate",
 		`{"type":"tool_effectiveness","date_from":"2025-01-15","date_to":"2025-01-15"}`)

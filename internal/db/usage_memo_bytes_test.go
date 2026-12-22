@@ -12,6 +12,7 @@ import (
 )
 
 func TestTopSessionMemoCountsGroupMetadata(t *testing.T) {
+	t.Parallel()
 	base := db.TopSessionBytes(db.TopSessionEntry{})
 	for _, tc := range []struct {
 		name  string
@@ -30,6 +31,7 @@ func TestTopSessionMemoCountsGroupMetadata(t *testing.T) {
 }
 
 func TestDailyUsageMemoCountsPairwiseSides(t *testing.T) {
+	t.Parallel()
 	sessions := make([]string, 8192)
 	for i := range sessions {
 		sessions[i] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)

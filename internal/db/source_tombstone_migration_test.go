@@ -11,6 +11,7 @@ import (
 )
 
 func TestSourceMissingSchemaStartsAndMigratesWithoutDataLoss(t *testing.T) {
+	t.Parallel()
 	t.Run("new database", func(t *testing.T) {
 		d := testDB(t)
 		assertSourceTombstoneSchema(t, d)
@@ -121,6 +122,7 @@ func assertSourceTombstoneSchema(t *testing.T, d *DB) {
 }
 
 func TestSourceMissingStateSurvivesRebuildOrphanCopy(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	source := testDBAtPath(t, sourcePath, "source archive")
@@ -146,6 +148,7 @@ func TestSourceMissingStateSurvivesRebuildOrphanCopy(t *testing.T) {
 }
 
 func TestSessionPushEnumerationKeepsSourceStateLocal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	insertSessionWithSourcePath(t, d, "session", "claude", path)
@@ -172,6 +175,7 @@ func TestSessionPushEnumerationKeepsSourceStateLocal(t *testing.T) {
 }
 
 func TestRebuildMetadataDoesNotRehideReappearedSource(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
 	physicalPath := filepath.Join(dir, "session.jsonl")

@@ -20,6 +20,7 @@ func requireRecordedCost(t *testing.T, msg ParsedMessage, want int64) {
 }
 
 func TestPiKeepsRecordedCost(t *testing.T) {
+	t.Parallel()
 	header := `{"type":"session","id":"rc-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
 	priced := `{"type":"message","id":"a1","timestamp":"2025-01-01T10:00:01Z","message":{"role":"assistant","content":"one","model":"claude-opus-4-5","usage":{"input":100,"output":50,"cacheRead":10,"cacheWrite":0,"cost":{"input":0.0005,"output":0.00125,"cacheRead":0.000005,"cacheWrite":0,"total":0.001755}}}}` + "\n"
 	custom := `{"type":"message","id":"a2","timestamp":"2025-01-01T10:00:02Z","message":{"role":"assistant","content":"two","model":"my-local-model","usage":{"input":10,"output":5,"cost":{"input":0,"output":0,"total":0}}}}` + "\n"
@@ -39,6 +40,7 @@ func TestPiKeepsRecordedCost(t *testing.T) {
 }
 
 func TestOpenClawKeepsRecordedCost(t *testing.T) {
+	t.Parallel()
 	path, _ := writeOpenClawTestFile(t, "main",
 		`{"type":"session","version":3,"id":"rc-1","timestamp":"2026-04-30T12:00:00Z","cwd":"/home/user/proj"}`,
 		`{"type":"message","id":"u1","timestamp":"2026-04-30T12:00:01Z","message":{"role":"user","content":[{"type":"text","text":"do a thing"}],"timestamp":"2026-04-30T12:00:01Z"}}`,
@@ -53,6 +55,7 @@ func TestOpenClawKeepsRecordedCost(t *testing.T) {
 }
 
 func TestShelleyKeepsGatewayCost(t *testing.T) {
+	t.Parallel()
 	var msg ParsedMessage
 	applyShelleyUsage(&msg,
 		`{"input_tokens":12,"cache_creation_input_tokens":0,"cache_read_input_tokens":3,`+
@@ -65,6 +68,7 @@ func TestShelleyKeepsGatewayCost(t *testing.T) {
 }
 
 func TestFxKeepsGatewayCostOnlyWhenBillingIsComplete(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		billing  string
 		wantCost *int64
@@ -99,6 +103,7 @@ func TestFxKeepsGatewayCostOnlyWhenBillingIsComplete(t *testing.T) {
 }
 
 func TestOpenCodeKeepsStepFinishCosts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(root, "storage", "session", "global", "ses_rc.json")
 	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
@@ -136,6 +141,7 @@ func TestOpenCodeKeepsStepFinishCosts(t *testing.T) {
 }
 
 func TestQClawKeepsRecordedCost(t *testing.T) {
+	t.Parallel()
 	path, _ := writeQClawTestFile(t, "main",
 		`{"type":"session","version":3,"id":"rc-q","timestamp":"2026-04-30T12:00:00Z","cwd":"/home/user/proj"}`,
 		`{"type":"message","id":"u1","timestamp":"2026-04-30T12:00:01Z","message":{"role":"user","content":[{"type":"text","text":"do a thing"}],"timestamp":"2026-04-30T12:00:01Z"}}`,
@@ -148,6 +154,7 @@ func TestQClawKeepsRecordedCost(t *testing.T) {
 }
 
 func TestShelleyKeepsChargedRowWithoutTokens(t *testing.T) {
+	t.Parallel()
 	_, dbPath, db := newShelleyTestDB(t)
 	seedShelleyConversation(
 		t, db, "cRC1", "charged", "/home/user/dev/app",

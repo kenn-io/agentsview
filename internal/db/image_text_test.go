@@ -16,6 +16,7 @@ import (
 )
 
 func TestImageTextBackfillAndCopy(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	insertSession(t, d, "image", "demo")
@@ -49,6 +50,7 @@ func TestImageTextBackfillAndCopy(t *testing.T) {
 }
 
 func TestImageTextDisableClearsSearchAndCache(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
@@ -77,6 +79,7 @@ func TestImageTextDisableClearsSearchAndCache(t *testing.T) {
 }
 
 func TestImageTextIndexRebuild(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := Open(ctx, path)
@@ -140,6 +143,7 @@ func TestImageTextIndexRebuild(t *testing.T) {
 }
 
 func TestImageTextPendingPrefersUnattempted(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
@@ -167,6 +171,7 @@ func TestImageTextPendingPrefersUnattempted(t *testing.T) {
 }
 
 func TestImageTextMirrorRows(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
@@ -209,6 +214,7 @@ func TestImageTextMirrorRows(t *testing.T) {
 }
 
 func TestImageTextMembershipAndPruning(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"replace", "delete"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
@@ -352,6 +358,7 @@ func imageTextSharedAcrossSessionWrites(t *testing.T) {
 }
 
 func TestImageTextMigrationStrippingAndDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
@@ -378,6 +385,7 @@ func TestImageTextMigrationStrippingAndDeletion(t *testing.T) {
 }
 
 func TestImageTextProcessorReplacement(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
@@ -403,6 +411,7 @@ func TestImageTextProcessorReplacement(t *testing.T) {
 }
 
 func TestImageTextSearchQuotedAndColumnFiltered(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
@@ -434,6 +443,7 @@ func TestImageTextSearchQuotedAndColumnFiltered(t *testing.T) {
 }
 
 func TestImageTextSearchContent(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
@@ -486,6 +496,7 @@ func TestImageTextSearchContent(t *testing.T) {
 }
 
 func TestImageTextSearchUsesCurrentResultEvents(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
@@ -509,6 +520,7 @@ func TestImageTextSearchUsesCurrentResultEvents(t *testing.T) {
 }
 
 func TestImageTextSearchRespectsMessageVisibility(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
@@ -548,6 +560,7 @@ func TestImageTextSearchRespectsMessageVisibility(t *testing.T) {
 }
 
 func TestMirrorImageTextDataVersion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		version int
 		hasText bool
@@ -558,6 +571,7 @@ func TestMirrorImageTextDataVersion(t *testing.T) {
 }
 
 func TestImageTextAppendKeepsUntouchedOccurrences(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"insert", "replace messages", "replace content", "batch append", "batch replace", "incremental", "metadata messages", "metadata content", "metadata batch"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
@@ -657,6 +671,7 @@ func TestImageTextAppendKeepsUntouchedOccurrences(t *testing.T) {
 }
 
 func TestImageTextBatchFillsStoredResult(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"tool result", "prompt"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
@@ -687,6 +702,7 @@ func TestImageTextBatchFillsStoredResult(t *testing.T) {
 }
 
 func TestOpenRepairsPreMergeImageText(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		layout testutil.LegacyImageTextLayout
@@ -748,6 +764,7 @@ func TestOpenRepairsPreMergeImageText(t *testing.T) {
 }
 
 func TestPromptImageTextBackfillAndLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := Open(ctx, path)
@@ -810,6 +827,7 @@ func TestPromptImageTextBackfillAndLifecycle(t *testing.T) {
 }
 
 func TestPromptImageTextOnlyIndexesAttachments(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
@@ -828,6 +846,7 @@ func TestPromptImageTextOnlyIndexesAttachments(t *testing.T) {
 }
 
 func TestPromptImagesAfterText(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	first := []byte("\x89PNG\r\n\x1a\nfirst")
 	second := []byte("\x89PNG\r\n\x1a\nsecond")

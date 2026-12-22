@@ -89,6 +89,7 @@ func (w *vanishOnSyncProgress) Write(p []byte) (int, error) {
 }
 
 func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out))
@@ -193,6 +194,7 @@ func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
 }
 
 func TestSyncWorkerAuditModeForwardsReconciliationProgress(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "audit"}, &out))
@@ -269,6 +271,7 @@ func TestSyncWorkerResyncBuildReportsMissingArchive(t *testing.T) {
 }
 
 func TestWorkerResultPreservesTombstonesAcrossProtocol(t *testing.T) {
+	t.Parallel()
 	result := workerResultFromStats(t.Context(), sync.SyncStats{
 		Tombstoned: 2,
 		Aborted:    true,
@@ -285,6 +288,7 @@ func TestWorkerResultPreservesTombstonesAcrossProtocol(t *testing.T) {
 }
 
 func TestWorkerResultPreservesPlaceholdersDeletedAcrossProtocol(t *testing.T) {
+	t.Parallel()
 	stats := sync.SyncStats{Aborted: true}
 	stats.SetPlaceholdersDeleted(3)
 	result := workerResultFromStats(t.Context(), stats)
@@ -643,6 +647,7 @@ func TestSyncWorkerStartupAbortedResyncFallsBackIncremental(t *testing.T) {
 // minority of permanent parse failures is a valid replacement the daemon must
 // not discard.
 func TestResyncBuildResultFromStatsToleratesMinorityParseFailures(t *testing.T) {
+	t.Parallel()
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	tests := []struct {
@@ -756,6 +761,7 @@ func TestWorkerRebuildHandsDeferredForkToWatcher(t *testing.T) {
 }
 
 func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"startup", "sync"} {
 		t.Run(mode, func(t *testing.T) {
 			const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -793,6 +799,7 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 }
 
 func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
@@ -805,6 +812,7 @@ func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
 // A live sync that holds a fork for retry fails, and the result the daemon
 // logs names the fork and its missing parent.
 func TestSyncWorkerFailureNamesDeferredFork(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const timestamp = "2026-09-01T10:00:00Z"
@@ -1072,6 +1080,7 @@ func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t
 }
 
 func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
@@ -1118,6 +1127,7 @@ func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 // stored under reporting_machine_id, or per-machine reports credit this host's
 // work to the computer the archive came from.
 func TestLocalSyncStoresSessionsUnderReportingMachine(t *testing.T) {
+	t.Parallel()
 	const host = "00112233445566778899aabbccddeeff"
 	cfg := testConfigWithClaudeFixture(t)
 	cfg.ReportingMachineID = host

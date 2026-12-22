@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseRooCodeSessionMCPResponsePairing(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-mcp-pair")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -85,6 +86,7 @@ func TestParseRooCodeSessionMCPResponsePairing(t *testing.T) {
 }
 
 func TestParseRooCodeSessionMCPResponseNoPending(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-mcp-nopending")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -141,6 +143,7 @@ func TestParseRooCodeSessionMCPResponseNoPending(t *testing.T) {
 }
 
 func TestParseRooCodeSessionEmptyMCPResponsePairsCompleted(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	taskDir := filepath.Join(tmpDir, "tasks", "test-task-mcp-empty")
 	require.NoError(t, os.MkdirAll(taskDir, 0o755))
@@ -209,11 +212,13 @@ func TestParseRooCodeSessionEmptyMCPResponsePairsCompleted(t *testing.T) {
 }
 
 func TestRooCodeIsMetadataSayIncludesMCP(t *testing.T) {
+	t.Parallel()
 	assert.True(t, rooCodeIsMetadataSay("mcp_server_request_started"),
 		"mcp_server_request_started should be treated as metadata")
 }
 
 func TestParseRooCodeSessionCanonicalMCPPayloads(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		payload      string

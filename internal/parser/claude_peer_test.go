@@ -12,6 +12,7 @@ import (
 )
 
 func TestClaudeProviderPeerUserMessages(t *testing.T) {
+	t.Parallel()
 	// Synthetic records based on the Claude Code 2.1.310 artifact in #2718.
 	const peerText = "Another Claude session sent a message:\n<cross-session-message from=\"uds:/tmp/peer.sock\" from-name=\"peer-a\" from-mode=\"prompting\">\nPING\n</cross-session-message>\n\nThis came from another Claude session."
 	const humanText = "Explain <cross-session-message> in the documentation."
@@ -81,6 +82,7 @@ func TestClaudeProviderPeerUserMessages(t *testing.T) {
 }
 
 func TestClaudePeerRewindKeepsRetryIdentity(t *testing.T) {
+	t.Parallel()
 	var transcript strings.Builder
 	transcript.WriteString("{\"type\":\"user\",\"uuid\":\"root\",\"message\":{\"content\":\"start\"}}\n")
 	parent := "root"
@@ -101,6 +103,7 @@ func TestClaudePeerRewindKeepsRetryIdentity(t *testing.T) {
 }
 
 func TestClaudePeerRewindPreservesLegacyBranches(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "claude/peer_nonmeta_rewind.jsonl")
 	path := createTestFile(t, "rewind.jsonl", content)
 	results, err := parseClaudeSession(path, "project", "local")

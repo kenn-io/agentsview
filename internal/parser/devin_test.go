@@ -14,6 +14,7 @@ import (
 )
 
 func TestDevinDBPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cliDir := filepath.Join(root, "cli")
 	require.NoError(t, os.MkdirAll(cliDir, 0o755))
@@ -30,6 +31,7 @@ func TestDevinDBPath(t *testing.T) {
 }
 
 func TestListDevinSessionMeta(t *testing.T) {
+	t.Parallel()
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{ID: "session-hidden", Title: "Hidden", WorkingDirectory: "/cwd/hidden", Model: "model-hidden", CreatedAt: new(int64(1_700_000_010)), LastActivityAt: new(int64(1_700_000_090)), Hidden: true},
 		devinSessionRow{ID: "session-fallback", Title: "Fallback title", WorkingDirectory: "/cwd/fallback", Model: "model-fallback", CreatedAt: new(int64(1_700_000_020))},
@@ -59,6 +61,7 @@ func TestListDevinSessionMeta(t *testing.T) {
 }
 
 func TestListDevinSessionMetaAllowsMissingTimestamps(t *testing.T) {
+	t.Parallel()
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{ID: "session-missing-times", Title: "Partial row", WorkingDirectory: "/cwd/partial", Model: "model-partial"},
 	)
@@ -79,6 +82,7 @@ func TestListDevinSessionMetaAllowsMissingTimestamps(t *testing.T) {
 // devinApplyFileInfoTimes only ever raises Mtime, so a wrapped value can never
 // be superseded by a real file mtime and the session stops resyncing.
 func TestListDevinSessionMetaRejectsImplausibleTimestamps(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		lastActivityAt int64
@@ -137,12 +141,14 @@ func TestListDevinSessionMetaRejectsImplausibleTimestamps(t *testing.T) {
 }
 
 func TestListDevinSessionMetaMissingDB(t *testing.T) {
+	t.Parallel()
 	metas, err := ListDevinSessionMeta(t.Context(), filepath.Join(t.TempDir(), "cli", devinDBFilename))
 	require.NoError(t, err)
 	assert.Nil(t, metas)
 }
 
 func TestListDevinSessionMetaMalformedSchema(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), devinDBFilename)
 	initDevinTestDB(t, dbPath)
 	execDevinTestSQL(t, dbPath, `
@@ -162,6 +168,7 @@ func TestListDevinSessionMetaMalformedSchema(t *testing.T) {
 }
 
 func TestOpenDevinDBUsesReadOnlyMode(t *testing.T) {
+	t.Parallel()
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{ID: "session-readonly", Title: "Read only", WorkingDirectory: "/tmp/readonly", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))},
 	)
@@ -189,6 +196,7 @@ func TestOpenDevinDBUsesReadOnlyMode(t *testing.T) {
 }
 
 func TestOpenDevinDBWithSpecialCharPath(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "pro#ject %41")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	dbPath := filepath.Join(dir, devinDBFilename)
@@ -212,6 +220,7 @@ func TestOpenDevinDBWithSpecialCharPath(t *testing.T) {
 }
 
 func TestParseDevinSession(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-123"
 	dbPath, transcriptPath := newDevinSessionFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -309,6 +318,7 @@ func TestParseDevinSession(t *testing.T) {
 }
 
 func TestParseDevinSessionStepMetricsPopulateTokenUsage(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-step-metrics"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -362,6 +372,7 @@ func TestParseDevinSessionStepMetricsPopulateTokenUsage(t *testing.T) {
 }
 
 func TestParseDevinSessionFinalMetricsTotalKeys(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-final-total-metrics"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -394,6 +405,7 @@ func TestParseDevinSessionFinalMetricsTotalKeys(t *testing.T) {
 }
 
 func TestParseDevinSessionTranscriptFallbacks(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-fallbacks"
 	worktree := filepath.Join(t.TempDir(), "fallback-app")
 	require.NoError(t, os.MkdirAll(filepath.Join(worktree, ".git"), 0o755))
@@ -439,6 +451,7 @@ func TestParseDevinSessionTranscriptFallbacks(t *testing.T) {
 }
 
 func TestParseDevinSessionAllowsMissingMetadataTimestamps(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-missing-times"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -462,6 +475,7 @@ func TestParseDevinSessionAllowsMissingMetadataTimestamps(t *testing.T) {
 }
 
 func TestParseDevinSessionEmptyTranscriptUsesDBMetadata(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-empty"
 	worktree := filepath.Join(t.TempDir(), "db-only-project")
 	require.NoError(t, os.MkdirAll(filepath.Join(worktree, ".git"), 0o755))
@@ -491,6 +505,7 @@ func TestParseDevinSessionEmptyTranscriptUsesDBMetadata(t *testing.T) {
 }
 
 func TestParseDevinSessionMissingTranscriptFallsBackToMessageNodes(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-db-only"
 	fixture := newDevinTestFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -531,6 +546,7 @@ func TestParseDevinSessionMissingTranscriptFallsBackToMessageNodes(t *testing.T)
 }
 
 func TestParseDevinSessionSupportsSessionsTableWithoutMainChainID(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		transcript string
@@ -617,6 +633,7 @@ func TestParseDevinSessionSupportsSessionsTableWithoutMainChainID(t *testing.T) 
 }
 
 func TestParseDevinSessionMessageNodesSumTokenMetricsAlongMainChain(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-node-metrics"
 	fixture := newDevinTestFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -680,6 +697,7 @@ func TestParseDevinSessionMessageNodesSumTokenMetricsAlongMainChain(t *testing.T
 }
 
 func TestParseDevinSessionMessageNodesPreferGenerationModel(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-node-genmodel"
 	fixture := newDevinTestFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -710,6 +728,7 @@ func TestParseDevinSessionMessageNodesPreferGenerationModel(t *testing.T) {
 // session prefix or cross-session usage deduplication would treat the second
 // session's messages as repeats of the first.
 func TestDevinMessageNodeSourceUUIDIsSessionScoped(t *testing.T) {
+	t.Parallel()
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{
 			ID:               "sess-a",
@@ -755,6 +774,7 @@ func TestDevinMessageNodeSourceUUIDIsSessionScoped(t *testing.T) {
 }
 
 func TestDevinTranscriptStepSourceUUIDIsSessionScoped(t *testing.T) {
+	t.Parallel()
 	const sessionID = "sess-step-uuid"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -778,6 +798,7 @@ func TestDevinTranscriptStepSourceUUIDIsSessionScoped(t *testing.T) {
 }
 
 func TestParseDevinSessionMessageNodesDanglingMainChainFallsBackToAllNodes(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-node-dangling"
 	fixture := newDevinTestFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -805,6 +826,7 @@ func TestParseDevinSessionMessageNodesDanglingMainChainFallsBackToAllNodes(t *te
 }
 
 func TestParseDevinSessionMessageNodesMissingParentFallsBackToAllNodes(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-node-missing-parent"
 	fixture := newDevinTestFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -832,6 +854,7 @@ func TestParseDevinSessionMessageNodesMissingParentFallsBackToAllNodes(t *testin
 }
 
 func TestParseDevinSessionTranscriptStillWinsOverMessageNodes(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-transcript-wins"
 	fixture := newDevinTestFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -863,6 +886,7 @@ func TestParseDevinSessionTranscriptStillWinsOverMessageNodes(t *testing.T) {
 }
 
 func TestParseDevinSessionSourceErrors(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID      = "secret-session"
 		secretSentinel = "oauth-token-SYNTHETIC-SECRET-SENTINEL"
@@ -936,6 +960,7 @@ func TestParseDevinSessionSourceErrors(t *testing.T) {
 }
 
 func TestDevinTranscriptPathErrorStaysRedacted(t *testing.T) {
+	t.Parallel()
 	const sessionID = "secret-session-id"
 	secretPath := filepath.Join(t.TempDir(), "cli", "transcripts", sessionID+".json")
 
@@ -955,6 +980,7 @@ func TestDevinTranscriptPathErrorStaysRedacted(t *testing.T) {
 }
 
 func TestParseDevinSessionRedactsCredentialPathsAndTokenLikeValues(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID      = "session-privacy"
 		secretSentinel = "oauth-token-SYNTHETIC-SECRET-SENTINEL"

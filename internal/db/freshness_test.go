@@ -14,6 +14,7 @@ import (
 // step, so the per-component stat-digest shortcut cannot skip
 // re-processing a session whose mtime was just zeroed.
 func TestResetAllMtimes_ZeroesMtimesAndClearsFreshness(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -51,6 +52,7 @@ func TestResetAllMtimes_ZeroesMtimesAndClearsFreshness(t *testing.T) {
 }
 
 func TestRestoreSessionStalesSourceAndClearsFreshness(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	path := "/sessions/project/transcript.jsonl"
@@ -78,6 +80,7 @@ func TestRestoreSessionStalesSourceAndClearsFreshness(t *testing.T) {
 }
 
 func TestGetSessionFilePathNotSourceMissing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	path := "/sessions/project/transcript.jsonl"

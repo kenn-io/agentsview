@@ -29,6 +29,7 @@ func parseCursorTestFile(t *testing.T, path string) (*ParsedSession, []ParsedMes
 }
 
 func TestCursorLegacyTimestampReproduction(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/cursor/legacy-timestamps.txt")
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "legacy-timestamps.txt")
@@ -48,6 +49,7 @@ func TestCursorLegacyTimestampReproduction(t *testing.T) {
 }
 
 func TestCursorJSONLTimestampFromTextBlock(t *testing.T) {
+	t.Parallel()
 	data := strings.Join([]string{
 		`{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Tuesday, Jun 16, 2026, 8:41 PM (UTC-4)</timestamp>\n<user_query>Inspect the logs.</user_query>"}]}}`,
 		`{"role":"assistant","message":{"content":[{"type":"text","text":"The logs are clean."}]}}`,
@@ -60,6 +62,7 @@ func TestCursorJSONLTimestampFromTextBlock(t *testing.T) {
 }
 
 func TestCursorTimestampDayBoundary(t *testing.T) {
+	t.Parallel()
 	late, ok := parseCursorTimestamp(
 		"<timestamp>Thursday, Jul 2, 2026, 11:59 PM (UTC-4)</timestamp>",
 	)
@@ -76,6 +79,7 @@ func TestCursorTimestampDayBoundary(t *testing.T) {
 }
 
 func TestCursorTimestampNoonMidnight(t *testing.T) {
+	t.Parallel()
 	midnight, ok := parseCursorTimestamp(
 		"<timestamp>Thursday, Jul 2, 2026, 12:00 AM (UTC-4)</timestamp>",
 	)
@@ -89,6 +93,7 @@ func TestCursorTimestampNoonMidnight(t *testing.T) {
 }
 
 func TestCursorTimestampExplicitOffsets(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		tag  string
@@ -124,6 +129,7 @@ func TestCursorTimestampExplicitOffsets(t *testing.T) {
 }
 
 func TestCursorMalformedTimestampTag(t *testing.T) {
+	t.Parallel()
 	fallback := cursorTestTime(t, "2026-01-01T00:00:00Z")
 	tests := []struct {
 		name        string
@@ -167,6 +173,7 @@ func TestCursorMalformedTimestampTag(t *testing.T) {
 }
 
 func TestCursorTimestampRequiresLeadingCompleteUserQuery(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		"<timestamp>Thursday, Jul 2, 2026, 11:11 AM (UTC-4)</timestamp>",
 		"ordinary text before the query",
@@ -179,6 +186,7 @@ func TestCursorTimestampRequiresLeadingCompleteUserQuery(t *testing.T) {
 }
 
 func TestCursorLiteralTimestampXML(t *testing.T) {
+	t.Parallel()
 	text := strings.Join([]string{
 		"user:",
 		"<user_query>Show the literal <timestamp>Thursday, Jul 2, 2026, 11:11 AM (UTC-4)</timestamp> text.</user_query>",
@@ -194,6 +202,7 @@ func TestCursorLiteralTimestampXML(t *testing.T) {
 }
 
 func TestCursorSessionBoundsFromTurns(t *testing.T) {
+	t.Parallel()
 	text := strings.Join([]string{
 		"user:", "<timestamp>Thursday, Jul 2, 2026, 11:59 PM (UTC-4)</timestamp>", "<user_query>late</user_query>",
 		"assistant:", "answer",
@@ -211,6 +220,7 @@ func TestCursorSessionBoundsFromTurns(t *testing.T) {
 }
 
 func TestCursorMixedTaggedUntagged(t *testing.T) {
+	t.Parallel()
 	text := "user:\n<timestamp>Thursday, Jul 2, 2026, 11:11 AM (UTC-4)</timestamp>\n<user_query>tagged</user_query>\n" +
 		"assistant:\nanswer\nuser:\n<user_query>untagged</user_query>\n"
 	path := filepath.Join(t.TempDir(), "mixed.txt")
@@ -223,6 +233,7 @@ func TestCursorMixedTaggedUntagged(t *testing.T) {
 }
 
 func TestCursorIdenticalContentDifferentMtimeSameTimes(t *testing.T) {
+	t.Parallel()
 	text := "user:\n<timestamp>Thursday, Jul 2, 2026, 11:11 AM (UTC-4)</timestamp>\n<user_query>same</user_query>\n"
 	firstPath := filepath.Join(t.TempDir(), "first.txt")
 	secondPath := filepath.Join(t.TempDir(), "second.txt")
@@ -241,6 +252,7 @@ func TestCursorIdenticalContentDifferentMtimeSameTimes(t *testing.T) {
 }
 
 func TestCursorParentAndChildTimestamps(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	parentPath := filepath.Join(root, "parent.txt")
 	childPath := filepath.Join(root, "child.txt")
@@ -256,6 +268,7 @@ func TestCursorParentAndChildTimestamps(t *testing.T) {
 }
 
 func TestExtractAssistantContent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name             string
 		lines            []string
@@ -428,6 +441,7 @@ func TestExtractAssistantContent(t *testing.T) {
 }
 
 func TestCursorLegacyToolResultMultiline(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, CapabilitySupported,
 		cursorProviderCapabilities().Content.ToolResultEvents)
 
@@ -479,6 +493,7 @@ func TestCursorLegacyToolResultMultiline(t *testing.T) {
 }
 
 func TestCursorLegacyToolResultStaysWithinAssistantBlock(t *testing.T) {
+	t.Parallel()
 	messages := parseCursorMessages(t.Context(), []string{
 		"assistant:",
 		"[Tool call] Shell",
@@ -497,6 +512,7 @@ func TestCursorLegacyToolResultStaysWithinAssistantBlock(t *testing.T) {
 }
 
 func TestExtractAssistantContentCursorApplyPatch(t *testing.T) {
+	t.Parallel()
 	patch := "@@ -1,1 +1,1 @@\n-old\n+new"
 	lines := []string{
 		"[Tool call] ApplyPatch",
@@ -515,6 +531,7 @@ func TestExtractAssistantContentCursorApplyPatch(t *testing.T) {
 }
 
 func TestExtractAssistantContentCursorApplyPatchDedentsRawPatch(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		"[Tool call] ApplyPatch",
 		"  @@ -1,1 +1,1 @@",
@@ -531,6 +548,7 @@ func TestExtractAssistantContentCursorApplyPatchDedentsRawPatch(t *testing.T) {
 }
 
 func TestIsContainedIn_EdgeCases(t *testing.T) {
+	t.Parallel()
 	// isContainedIn is in sync/discovery.go; we test
 	// isBlockBodyEnd here since it's in cursor.go.
 	tests := []struct {
@@ -553,6 +571,7 @@ func TestIsContainedIn_EdgeCases(t *testing.T) {
 }
 
 func TestCursorSessionID(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		path string
 		want string
@@ -570,6 +589,7 @@ func TestCursorSessionID(t *testing.T) {
 }
 
 func TestIsCursorJSONL(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		data string
@@ -628,6 +648,7 @@ func TestIsCursorJSONL(t *testing.T) {
 }
 
 func TestParseCursorJSONL(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name             string
 		lines            []string
@@ -785,6 +806,7 @@ func TestParseCursorJSONL(t *testing.T) {
 }
 
 func TestDecodeCursorProjectDir(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		input string
 		want  string
@@ -868,6 +890,7 @@ func TestDecodeCursorProjectDir(t *testing.T) {
 }
 
 func TestParseCursorTranscriptRel(t *testing.T) {
+	t.Parallel()
 	join := func(parts ...string) string { return filepath.Join(parts...) }
 	tests := []struct {
 		name string
@@ -925,6 +948,7 @@ func TestParseCursorTranscriptRel(t *testing.T) {
 }
 
 func TestCursorTranscriptLocationFromPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tests := []struct {
 		name string

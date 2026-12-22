@@ -22,6 +22,7 @@ import (
 )
 
 func TestProjectObservationDatabaseIDIsCreatedAndStable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -40,6 +41,7 @@ func TestProjectObservationDatabaseIDIsCreatedAndStable(t *testing.T) {
 }
 
 func TestProjectObservationArchiveIDIsCreatedAndStable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -53,6 +55,7 @@ func TestProjectObservationArchiveIDIsCreatedAndStable(t *testing.T) {
 }
 
 func TestProjectIdentityPublicationRevisionTracksSnapshotChanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	before, err := d.ProjectIdentityPublicationRevision(ctx)
@@ -134,6 +137,7 @@ func TestCopySessionMetadataPreservesRecordedMachineAttribution(
 }
 
 func TestProjectIdentityObservationPreservesFolderNames(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, tc := range []struct{ project, path, want string }{
@@ -334,6 +338,7 @@ func TestCopyArchiveIdentityFromPreservesLogicalArchiveAndNewGeneration(
 }
 
 func TestProjectObservationArchiveSaltIsCreatedAndStable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -347,6 +352,7 @@ func TestProjectObservationArchiveSaltIsCreatedAndStable(t *testing.T) {
 }
 
 func TestProjectObservationArchiveSaltRejectsCorruptPersistedValue(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.SetArchiveIdentityForTest(ctx, "archive", "not-a-salt"))
@@ -359,6 +365,7 @@ func TestProjectObservationArchiveSaltRejectsCorruptPersistedValue(t *testing.T)
 }
 
 func TestCopyArchiveIdentityFromRejectsCorruptSalt(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	sourcePath := filepath.Join(t.TempDir(), "source.db")
 	source, err := Open(ctx, sourcePath)
@@ -374,6 +381,7 @@ func TestCopyArchiveIdentityFromRejectsCorruptSalt(t *testing.T) {
 }
 
 func TestProjectIdentityObservationRoundTripsRepositoryContext(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	want := export.ProjectIdentityObservation{
@@ -406,6 +414,7 @@ func TestProjectIdentityObservationRoundTripsRepositoryContext(t *testing.T) {
 }
 
 func TestProjectObservationDatabaseIDInitializedForReadOnlyOpen(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
 	writable := testDBAtPath(t, path, "read-only database id seed")
 	seeded, err := writable.GetDatabaseID(t.Context())
@@ -423,6 +432,7 @@ func TestProjectObservationDatabaseIDInitializedForReadOnlyOpen(t *testing.T) {
 }
 
 func TestProjectObservationDatabaseIDReadOnlyExisting(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
 	writable := testDBAtPath(t, path, "read-only database id seed")
 	require.NoError(t, writable.SetDatabaseIDForTest(
@@ -439,6 +449,7 @@ func TestProjectObservationDatabaseIDReadOnlyExisting(t *testing.T) {
 }
 
 func TestProjectObservationDatabaseIDMissingDoesNotCreate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.rawWriter().ExecContext(t.Context(), `
 		DELETE FROM archive_metadata WHERE key = ?`,
@@ -457,6 +468,7 @@ func TestProjectObservationDatabaseIDMissingDoesNotCreate(t *testing.T) {
 }
 
 func TestProjectObservationRawValuesAreAuthoritativeForExportKeys(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	obs := export.ProjectIdentityObservation{
@@ -487,6 +499,7 @@ func TestProjectObservationRawValuesAreAuthoritativeForExportKeys(t *testing.T) 
 }
 
 func TestProjectObservationStripsGitRemoteCredentialsBeforeStorage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx,
@@ -508,6 +521,7 @@ func TestProjectObservationStripsGitRemoteCredentialsBeforeStorage(t *testing.T)
 }
 
 func TestProjectObservationMigrationStripsStoredGitRemoteCredentials(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
 	d := testDBAtPath(t, path, "credential migration seed")
 	_, err := d.rawWriter().ExecContext(t.Context(), `
@@ -547,6 +561,7 @@ func TestProjectObservationMigrationStripsStoredGitRemoteCredentials(t *testing.
 }
 
 func TestProjectObservationListFiltersLabelsAndKeepsPersistedRemoteMachineRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx,
@@ -575,6 +590,7 @@ func TestProjectObservationListFiltersLabelsAndKeepsPersistedRemoteMachineRows(t
 }
 
 func TestProjectIdentityNilLabelsListAllButEmptyLabelsMapEmpty(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedProjectIdentityObservation(t, d, "observed-project")
@@ -590,6 +606,7 @@ func TestProjectIdentityNilLabelsListAllButEmptyLabelsMapEmpty(t *testing.T) {
 }
 
 func TestListProjectIdentityObservationsChunksLargeLabelLists(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -630,6 +647,7 @@ func TestListProjectIdentityObservationsChunksLargeLabelLists(t *testing.T) {
 }
 
 func TestProjectIdentityGoldenFixtureObservationsAreDeterministic(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	observedAt := time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
@@ -682,6 +700,7 @@ func TestProjectIdentityGoldenFixtureObservationsAreDeterministic(t *testing.T) 
 }
 
 func TestProjectObservationSessionBatchWritePersistsObservation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	result, err := d.WriteSessionBatch([]SessionBatchWrite{{
@@ -760,6 +779,7 @@ func TestProjectObservationSessionBatchExplicitEmptyProjectOmitsSnapshot(
 }
 
 func TestSessionBatchWritesRejectMismatchedIdentityOwnership(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, tc := range []struct {
 		name       string
@@ -986,6 +1006,7 @@ func TestUpsertSessionWithProjectIdentityRejectsInvalidIdentityBeforeWrite(
 }
 
 func TestExplicitSnapshotProjectCorrectsOnlyLegacyProjectLabel(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	recordedAt := time.Date(2026, 7, 17, 9, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -1094,6 +1115,7 @@ func seedProjectIdentityObservation(t *testing.T, d *DB, project string) {
 }
 
 func TestResyncKeepsMappedProjectForTrashedSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	sourcePath := filepath.Join(dir, "source.db")
@@ -1151,6 +1173,7 @@ func TestResyncKeepsMappedProjectForTrashedSession(t *testing.T) {
 }
 
 func TestSessionIdentityWritesReconcileChangedProject(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID     = "reclassified-session"
 		sourceProject = "source-project"
@@ -1241,6 +1264,7 @@ func TestSessionIdentityWritesReconcileChangedProject(t *testing.T) {
 }
 
 func TestProjectObservationRemoteReplacesSameRootFallback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "repo")
@@ -1273,6 +1297,7 @@ func TestProjectObservationRemoteReplacesSameRootFallback(t *testing.T) {
 }
 
 func TestProjectObservationFallbackDoesNotRecreateSameRootWhenRemoteExists(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "repo")
@@ -1300,6 +1325,7 @@ func TestProjectObservationFallbackDoesNotRecreateSameRootWhenRemoteExists(t *te
 }
 
 func TestProjectObservationAmbiguousSupersedesResolvedAggregate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "repo")
@@ -1324,6 +1350,7 @@ func TestProjectObservationAmbiguousSupersedesResolvedAggregate(t *testing.T) {
 }
 
 func TestProjectObservationResolvedDoesNotDiscardAmbiguousEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "repo")
@@ -1348,6 +1375,7 @@ func TestProjectObservationResolvedDoesNotDiscardAmbiguousEvidence(t *testing.T)
 }
 
 func TestProjectObservationUnknownDoesNotReplaceAmbiguousEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "repo")
@@ -1372,6 +1400,7 @@ func TestProjectObservationUnknownDoesNotReplaceAmbiguousEvidence(t *testing.T) 
 }
 
 func TestProjectObservationScrubDowngradesUnusableRemoteToFallback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "repo")
@@ -1400,6 +1429,7 @@ func TestProjectObservationScrubDowngradesUnusableRemoteToFallback(t *testing.T)
 }
 
 func TestProjectObservationExportReadsDoNotMutateArchive(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx,
@@ -1420,6 +1450,7 @@ func TestProjectObservationExportReadsDoNotMutateArchive(t *testing.T) {
 }
 
 func TestProjectObservationDatabaseIDConcurrentCreateReturnsSingleID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const workers = 64
@@ -1453,6 +1484,7 @@ func TestProjectObservationDatabaseIDConcurrentCreateReturnsSingleID(t *testing.
 }
 
 func TestProjectIdentityMapUsesPersistedFactsWithoutFilesystemInference(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("test uses POSIX-style temp git paths")
 	}
@@ -1562,6 +1594,7 @@ func TestProjectIdentityMapUsesPersistedFactsWithoutFilesystemInference(t *testi
 }
 
 func TestProjectIdentityMapLegacyFallbackAcceptsWindowsDriveRoots(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1603,6 +1636,7 @@ func TestProjectIdentityMapLegacyFallbackAcceptsWindowsDriveRoots(t *testing.T) 
 }
 
 func TestProjectIdentityMapUnknownPersistedObservationUsesLegacyFallback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "fallback")
@@ -1631,6 +1665,7 @@ func TestProjectIdentityMapUnknownPersistedObservationUsesLegacyFallback(t *test
 }
 
 func TestProjectIdentityMapLegacyFallbackUsesNoRemoteGitRoot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	repo := t.TempDir()
@@ -1654,6 +1689,7 @@ func TestProjectIdentityMapLegacyFallbackUsesNoRemoteGitRoot(t *testing.T) {
 }
 
 func TestProjectIdentityMapLegacyFallbackUsesRepoDotWorktreesMapping(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	parent := t.TempDir()
@@ -1688,6 +1724,7 @@ func TestProjectIdentityMapLegacyFallbackUsesRepoDotWorktreesMapping(t *testing.
 }
 
 func TestProjectIdentityMapLegacyFallbackClosesRowsBeforeMappingLookup(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
@@ -1735,6 +1772,7 @@ func projectIdentitySHA(s string) string {
 }
 
 func TestCopySessionMetadataKeepsFreshIdentityOverEmptyPlaceholder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	oldPath := filepath.Join(dir, "old.db")
@@ -1778,6 +1816,7 @@ func seedLiveCheckoutSession(t *testing.T, d *DB, id, project, cwd, root, remote
 }
 
 func TestLiveCheckoutRemoteChangeUpdatesSnapshotAndAggregate(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
@@ -1862,6 +1901,7 @@ func TestLiveCheckoutRemoteChangeUpdatesSnapshotAndAggregate(t *testing.T) {
 }
 
 func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
@@ -1935,6 +1975,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 }
 
 func TestNestedCheckoutBoundariesOnLiveRemoteUpdates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 
@@ -1968,6 +2009,7 @@ func TestNestedCheckoutBoundariesOnLiveRemoteUpdates(t *testing.T) {
 }
 
 func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))

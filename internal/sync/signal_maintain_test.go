@@ -116,6 +116,7 @@ func currentStateBlob(t *testing.T) []byte {
 // the stored state and session versions agree with each other but are both
 // stale.
 func TestIncrementalMaintainerDeclinesStaleVersions(t *testing.T) {
+	t.Parallel()
 	blob := currentStateBlob(t)
 	cases := []struct {
 		name            string
@@ -201,6 +202,7 @@ func TestIncrementalMaintainerProceedsCurrentVersions(t *testing.T) {
 }
 
 func TestIncrementalMaintainerScansOnlyInsertedResultEvents(t *testing.T) {
+	t.Parallel()
 	const newContent = "new AKIA7QHWN2DKR4FYPLJM"
 	const oldContent = "old output that must not be rescanned"
 
@@ -357,6 +359,7 @@ func TestIncrementalMaintainerTargetsDuplicateCallIDOccurrence(t *testing.T) {
 // an explicit compact boundary suppresses token-drop compactions, so a
 // session with both must count only the boundary.
 func TestIncrementalMaintainerCompactionExplicitBoundaryParity(t *testing.T) {
+	t.Parallel()
 	boundary := db.Message{
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
 		IsCompactBoundary: true,
@@ -639,6 +642,7 @@ const signalMaintainUUID = "019eb791-cf7d-75c1-8439-9ed74c122a01"
 // path: zero GetAllMessages calls and secret-scan bytes bounded by the
 // delta content.
 func TestIncrementalSignalMaintainerParityWithFullResync(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
 	require.NoError(t, os.MkdirAll(day, 0o755))

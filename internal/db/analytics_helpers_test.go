@@ -9,6 +9,7 @@ import (
 )
 
 func TestUniqueAnalyticsIDs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		ids  []string
@@ -25,6 +26,7 @@ func TestUniqueAnalyticsIDs(t *testing.T) {
 }
 
 func TestQueryChunkedSizeSplitsAtSize(t *testing.T) {
+	t.Parallel()
 	const size = 900
 	ids := make([]string, size+1)
 	for i := range ids {

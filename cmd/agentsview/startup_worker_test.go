@@ -55,6 +55,7 @@ func engineWithDispatchHandler(
 // gap reconciliation and acknowledges startup, which must fire
 // OnStartupReconciled and open watcher dispatch.
 func TestStartupWorkerPathOpensWatcherDispatch(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	opened := make(chan struct{}, 1)
 	engine := engineWithDispatchHandler(t, cfg, opened)
@@ -148,6 +149,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 // maintenance must not acquire the sync mutex before that reconciliation.
 // The gate opens only through RecordStartupReconciled.
 func TestStartupWorkerPathDefersMaintenanceUntilReconciled(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
@@ -366,6 +368,7 @@ func TestStartupWorkerReportsDatabaseUpgradeBeforeSync(t *testing.T) {
 // worker that ran and reported failure is carried forward as an aborted result
 // so the caller surfaces it without re-syncing.
 func TestStartupWorkerOutcomeDiscriminatesSpawnFromRanFailed(t *testing.T) {
+	t.Parallel()
 	ok := workerResult{Status: "ok", Synced: 3, DiscoveryComplete: true}
 
 	tests := []struct {
@@ -430,6 +433,7 @@ func TestStartupWorkerOutcomeDiscriminatesSpawnFromRanFailed(t *testing.T) {
 }
 
 func TestFormatStartupWorkerIncompleteMessage(t *testing.T) {
+	t.Parallel()
 	syncErr := errors.New("startup worker: sync worker emitted 0 terminal results, want exactly 1")
 
 	inPlace := formatStartupWorkerIncompleteMessage(syncErr, false)
@@ -551,6 +555,7 @@ func TestStartupWorkerLostResultRetriesParentLinks(t *testing.T) {
 }
 
 func TestStatsFromWorkerResultMapsDiscoveryOntoAborted(t *testing.T) {
+	t.Parallel()
 	complete := statsFromWorkerResult(workerResult{
 		Status: "ok", Synced: 5, Skipped: 1, Failed: 0, DiscoveryComplete: true,
 	})
@@ -566,6 +571,7 @@ func TestStatsFromWorkerResultMapsDiscoveryOntoAborted(t *testing.T) {
 }
 
 func TestSyncWorkerChildArgsForwardsStartupAndServeConfigFlags(t *testing.T) {
+	t.Parallel()
 	parent := []string{
 		"serve", "--host", "0.0.0.0", "--port", "9999",
 		"--background", "--pprof",
@@ -713,6 +719,7 @@ func TestSyncWorkerMainHelperProcess(t *testing.T) {
 }
 
 func TestStartDeferredArchiveTaskAfterWaitsForStartupWorker(t *testing.T) {
+	t.Parallel()
 	t.Run("waits until ready closes", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ready := make(chan struct{})

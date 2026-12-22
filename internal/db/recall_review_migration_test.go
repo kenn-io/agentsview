@@ -13,6 +13,7 @@ import (
 )
 
 func TestOpenLegacyRecallFTS4WithoutReviewConstraint(t *testing.T) {
+	t.Parallel()
 	for _, readOnly := range []bool{true, false} {
 		name := "writable"
 		if readOnly {
@@ -118,6 +119,7 @@ func TestOpenLegacyRecallFTS4WithoutReviewConstraint(t *testing.T) {
 }
 
 func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		ftsModule, cancelTable string
 		cancelOp               int

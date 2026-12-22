@@ -21,6 +21,7 @@ import (
 // checkpoint is adopted on the next real source change, when an authoritative
 // parse is already required.
 func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
 	root := writeCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid

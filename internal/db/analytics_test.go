@@ -155,6 +155,7 @@ func mustProjects(
 }
 
 func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		want string
@@ -192,6 +193,7 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 }
 
 func TestGetAnalyticsSummary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -259,6 +261,7 @@ func TestGetAnalyticsSummary(t *testing.T) {
 // the analytics builders and the stats pipeline both use, including the
 // column qualifier the replica builders rely on.
 func TestRelationshipExclusionSQL(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		includeSubagents bool
 		includeForks     bool
@@ -299,6 +302,7 @@ func TestRelationshipExclusionSQL(t *testing.T) {
 // Fork rows stay excluded on both surfaces because their tokens overlap
 // their root session and would double-count.
 func TestAnalyticsSubagentScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -350,6 +354,7 @@ func TestAnalyticsSubagentScope(t *testing.T) {
 }
 
 func TestAnalyticsModelFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -428,6 +433,7 @@ func TestAnalyticsModelFilter(t *testing.T) {
 }
 
 func TestAnalyticsModelFilterGoTimePath(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -487,6 +493,7 @@ func TestAnalyticsModelFilterGoTimePath(t *testing.T) {
 }
 
 func TestAnalyticsSummaryModelFilterCountsOnlyMatchingMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -526,6 +533,7 @@ func TestAnalyticsSummaryModelFilterCountsOnlyMatchingMessages(t *testing.T) {
 }
 
 func TestAnalyticsSummaryModelsRespectHourFilterSQLiteSQL(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -573,6 +581,7 @@ func TestAnalyticsSummaryModelsRespectHourFilterSQLiteSQL(t *testing.T) {
 }
 
 func TestAnalyticsSummaryModelsRespectHourFilterGoPath(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -621,6 +630,7 @@ func TestAnalyticsSummaryModelsRespectHourFilterGoPath(t *testing.T) {
 }
 
 func TestAnalyticsSummaryModelsUseMatchingHourRowsOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -655,6 +665,7 @@ func TestAnalyticsSummaryModelsUseMatchingHourRowsOnly(t *testing.T) {
 }
 
 func TestAnalyticsFilterMachineMultiSelect(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -686,6 +697,7 @@ func TestAnalyticsFilterMachineMultiSelect(t *testing.T) {
 // analytics paths trim CSV values. Before the fix the SQLite path split
 // on "," without trimming, so "claude, codex" matched only claude.
 func TestAnalyticsFilterAgentMultiSelectTrimsWhitespace(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -712,6 +724,7 @@ func TestAnalyticsFilterAgentMultiSelectTrimsWhitespace(t *testing.T) {
 }
 
 func TestGetAnalyticsActivity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	stats := seedAnalyticsData(t, d)
@@ -752,6 +765,7 @@ func TestGetAnalyticsActivity(t *testing.T) {
 }
 
 func TestGetAnalyticsActivityModelFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1087,6 +1101,7 @@ func TestGetAnalyticsActivityModelAndHourFilterCountsOnlyMatchingHourRows(
 }
 
 func TestGetAnalyticsHeatmap(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	stats := seedAnalyticsData(t, d)
@@ -1272,6 +1287,7 @@ func TestGetAnalyticsHeatmapModelFilterUsesFilteredOutputTokens(
 }
 
 func TestGetAnalyticsProjects(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	stats := seedAnalyticsData(t, d)
@@ -1388,6 +1404,7 @@ func TestGetAnalyticsHeatmapModelFilterCountsOnlyMatchingMessages(
 }
 
 func TestMedianInt(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		sorted []int
@@ -1410,6 +1427,7 @@ func TestMedianInt(t *testing.T) {
 }
 
 func TestLocalDate(t *testing.T) {
+	t.Parallel()
 	utc := time.UTC
 
 	tests := []struct {
@@ -1434,6 +1452,7 @@ func TestLocalDate(t *testing.T) {
 }
 
 func TestMostActiveTieBreak(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1462,6 +1481,7 @@ func TestMostActiveTieBreak(t *testing.T) {
 }
 
 func TestEvenCountMedianInSummary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1488,6 +1508,7 @@ func TestEvenCountMedianInSummary(t *testing.T) {
 }
 
 func TestAnalyticsTimezone(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1525,6 +1546,7 @@ func TestAnalyticsTimezone(t *testing.T) {
 }
 
 func TestAnalyticsCanceledContext(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := canceledCtx()
 
@@ -1586,6 +1608,7 @@ func TestAnalyticsCanceledContext(t *testing.T) {
 }
 
 func TestConcentrationTopThree(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 
 	t.Run("OneProject", func(t *testing.T) {
@@ -1656,6 +1679,7 @@ func TestConcentrationTopThree(t *testing.T) {
 }
 
 func TestGetAnalyticsHourOfWeek(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1734,6 +1758,7 @@ func TestGetAnalyticsHourOfWeek(t *testing.T) {
 }
 
 func TestGetAnalyticsHourOfWeekModelFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1862,6 +1887,7 @@ func findHOWCell(cells []HourOfWeekCell, dow, hour int) int {
 }
 
 func TestGetAnalyticsSessionShape(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1959,6 +1985,7 @@ func TestGetAnalyticsSessionShape(t *testing.T) {
 }
 
 func TestGetAnalyticsSessionShapeModelFilterUsesMatchingRowsOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2097,6 +2124,7 @@ func insertConversation(t *testing.T, d *DB, id, proj, agent, start string, dela
 }
 
 func TestGetAnalyticsVelocity_Metrics(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2149,6 +2177,7 @@ func TestGetAnalyticsVelocity_Metrics(t *testing.T) {
 }
 
 func TestGetAnalyticsVelocity_EdgeCases(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 
 	t.Run("LargeCycleExcluded", func(t *testing.T) {
@@ -2229,6 +2258,7 @@ func TestGetAnalyticsVelocity_EdgeCases(t *testing.T) {
 }
 
 func TestGetAnalyticsVelocity_ToolUsage(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 
 	t.Run("ToolCallsPerActiveMin", func(t *testing.T) {
@@ -2312,6 +2342,7 @@ func TestGetAnalyticsVelocity_ToolUsage(t *testing.T) {
 }
 
 func TestVelocityTakeoutAndMeasuredZero(t *testing.T) {
+	t.Parallel()
 	takeout := "gemini-apps:" + strings.Repeat("a", 64)
 	web := "gemini-apps:c_example"
 	synced := "origin~" + takeout
@@ -2348,6 +2379,7 @@ func TestVelocityTakeoutAndMeasuredZero(t *testing.T) {
 }
 
 func TestSessionStatsGeminiAppsResponseLatency(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertConversation(t, d, "normal", "proj", "claude", "2024-06-01T09:00:00Z", []time.Duration{0, time.Minute})
 	insertConversation(t, d, "origin~gemini-apps:hash", "proj", "gemini-apps", "2024-06-01T09:00:00Z", []time.Duration{0, 0})
@@ -2360,6 +2392,7 @@ func TestSessionStatsGeminiAppsResponseLatency(t *testing.T) {
 }
 
 func TestGetAnalyticsVelocity_ModelFilterUsesMatchingRowsOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2422,6 +2455,7 @@ func TestGetAnalyticsVelocity_ModelFilterUsesMatchingRowsOnly(t *testing.T) {
 }
 
 func TestGetAnalyticsVelocityModelFilterUsesMatchingComplexityBucket(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2473,6 +2507,7 @@ func TestGetAnalyticsVelocityModelFilterUsesMatchingComplexityBucket(t *testing.
 }
 
 func TestVelocityChunkedQuery(t *testing.T) {
+	t.Parallel()
 	d := openChunkedAnalyticsFixtureDB(t)
 	ctx := t.Context()
 
@@ -2500,6 +2535,7 @@ func TestVelocityChunkedQuery(t *testing.T) {
 // is treated as an invalid timestamp and excluded while the rest of the
 // session's messages still drive velocity metrics.
 func TestGetAnalyticsVelocity_NullTimestamp(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2530,6 +2566,7 @@ func TestGetAnalyticsVelocity_NullTimestamp(t *testing.T) {
 }
 
 func TestPercentileFloat(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		sorted []float64
@@ -2553,6 +2590,7 @@ func TestPercentileFloat(t *testing.T) {
 }
 
 func TestGetAnalyticsTools(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2795,6 +2833,7 @@ func TestGetAnalyticsToolsModelAndHourFilterCountsOnlyMatchingHourToolCalls(
 }
 
 func TestGetAnalyticsSkills(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2937,6 +2976,7 @@ func TestGetAnalyticsSkills(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsUsesMessageTimestamp(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	filter := AnalyticsFilter{
@@ -3002,6 +3042,7 @@ func TestGetAnalyticsSkillsUsesMessageTimestamp(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsSpreadsTrendAcrossWeeks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	filter := AnalyticsFilter{
@@ -3050,6 +3091,7 @@ func TestGetAnalyticsSkillsSpreadsTrendAcrossWeeks(t *testing.T) {
 }
 
 func TestBuildSkillsAnalyticsTrendGranularity(t *testing.T) {
+	t.Parallel()
 	rows := []SkillAnalyticsRow{
 		{SessionID: "a", SkillName: "deploy", Date: "2024-06-04", Count: 1},
 		{SessionID: "a", SkillName: "deploy", Date: "2024-06-05", Count: 2},
@@ -3105,6 +3147,7 @@ func TestBuildSkillsAnalyticsTrendGranularity(t *testing.T) {
 }
 
 func TestBuildSkillsAnalyticsIncludesEmptyTrendBuckets(t *testing.T) {
+	t.Parallel()
 	rows := []SkillAnalyticsRow{
 		{SessionID: "a", SkillName: "deploy", Date: "2024-06-03", Count: 2},
 		{SessionID: "b", SkillName: "deploy", Date: "2024-06-17", Count: 1},
@@ -3122,6 +3165,7 @@ func TestBuildSkillsAnalyticsIncludesEmptyTrendBuckets(t *testing.T) {
 }
 
 func TestBuildSkillsAnalyticsLastUsedChronological(t *testing.T) {
+	t.Parallel()
 	// The fractional-second timestamp is chronologically later but
 	// lexically smaller ('.' sorts before 'Z'), so a string compare
 	// would pick the wrong value.
@@ -3144,6 +3188,7 @@ func TestBuildSkillsAnalyticsLastUsedChronological(t *testing.T) {
 }
 
 func TestResolveSkillRowTime(t *testing.T) {
+	t.Parallel()
 	hour := 10
 	monday := 0 // ISO Mon=0
 	base := func() AnalyticsFilter {
@@ -3200,6 +3245,7 @@ func TestResolveSkillRowTime(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsDateBoundaries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	filter := AnalyticsFilter{From: "2024-06-01", To: "2024-06-30", Timezone: "UTC"}
@@ -3297,6 +3343,7 @@ func TestGetAnalyticsSkillsModelFilterCountsOnlyMatchingSkillCalls(
 }
 
 func TestGetAnalyticsSkillsCanceled(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := canceledCtx()
 	_, err := d.GetAnalyticsSkills(ctx, baseFilter(), "week")
@@ -3304,6 +3351,7 @@ func TestGetAnalyticsSkillsCanceled(t *testing.T) {
 }
 
 func TestActivityToolAndThinkingCounts(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3334,6 +3382,7 @@ func TestActivityToolAndThinkingCounts(t *testing.T) {
 }
 
 func TestActivityToolCallsRespectModelFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3370,6 +3419,7 @@ func TestActivityToolCallsRespectModelFilter(t *testing.T) {
 }
 
 func TestGetAnalyticsTopSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -3932,6 +3982,7 @@ func TestGetAnalyticsTopSessionsOutputTokensUseFilteredModelTotals(
 }
 
 func TestGetAnalyticsTopSessionsDisplayName(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4049,6 +4100,7 @@ func TestGetAnalyticsTopSessionsMessagesUseFilteredModelCounts(
 }
 
 func TestGetAnalyticsTopSessionsModelFilterCapsAtTen(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4098,6 +4150,7 @@ func TestGetAnalyticsTopSessionsModelFilterCapsAtTen(t *testing.T) {
 }
 
 func TestBuildWhereProjectFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedAnalyticsData(t, d)
@@ -4118,6 +4171,7 @@ func TestBuildWhereProjectFilter(t *testing.T) {
 }
 
 func TestAnalyticsTerminationFilter(t *testing.T) {
+	t.Parallel()
 	t.Run("RoundTripQueries", func(t *testing.T) {
 		d := testDB(t)
 		ctx := t.Context()
@@ -4225,6 +4279,7 @@ func TestAnalyticsTerminationFilter(t *testing.T) {
 // active, stale, and unclean scopes that analytics and session selection share
 // (usage already used the NULLIF form, so the two diverged).
 func TestTerminationFilterEmptyEndedAt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4275,6 +4330,7 @@ func TestTerminationFilterEmptyEndedAt(t *testing.T) {
 }
 
 func TestTimeFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4432,6 +4488,7 @@ func TestAnalyticsFilterAgentAndMinUserMessages(
 }
 
 func TestAutonomyExcludesSystemMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "proj", func(s *Session) {
@@ -4486,6 +4543,7 @@ func TestAutonomyExcludesSystemMessages(t *testing.T) {
 }
 
 func TestActivityExcludesSystemUserMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "proj", func(s *Session) {
@@ -4532,6 +4590,7 @@ func TestActivityExcludesSystemUserMessages(t *testing.T) {
 }
 
 func TestActivityRoleSplitOnSingleRoleDays(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sessions := []struct {
 		id   string
@@ -4594,6 +4653,7 @@ func TestActivityRoleSplitOnSingleRoleDays(t *testing.T) {
 }
 
 func TestGetAnalyticsSignals(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -4826,6 +4886,7 @@ func TestGetAnalyticsSignals(t *testing.T) {
 }
 
 func TestBuildSignalExamplesUsesObservedOrdinal(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		signal string
@@ -4957,6 +5018,7 @@ func TestBuildSignalExamplesUsesObservedOrdinal(t *testing.T) {
 // back as invalid UTF-8 and encoding/json rewrote the split character
 // into U+FFFD.
 func TestBuildSignalExamplesExcerptStaysRuneAligned(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		// content is the message body the panel draws its
@@ -5037,6 +5099,7 @@ func TestBuildSignalExamplesExcerptStaysRuneAligned(t *testing.T) {
 }
 
 func TestTruncateExcerptNeverSplitsRunes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		s    string
@@ -5070,6 +5133,7 @@ func TestTruncateExcerptNeverSplitsRunes(t *testing.T) {
 }
 
 func TestGetAnalyticsSignalSessionsRejectsUnsupportedSignal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -5189,6 +5253,7 @@ func TestGetAnalyticsSignalSessionsModelFilterKeepsParserUserEvidence(
 }
 
 func TestNormalizeEvidenceTextStripsPromptImages(t *testing.T) {
+	t.Parallel()
 	attachments := "![image](data:image/gif;base64,R0lGODlh)\n[image unavailable]"
 	assert.Equal(t, "fix bug", normalizeEvidenceText(attachments+"\n\nFix  bug"))
 	assert.Empty(t, normalizeEvidenceText(attachments))
@@ -5196,6 +5261,7 @@ func TestNormalizeEvidenceTextStripsPromptImages(t *testing.T) {
 }
 
 func TestParseEvidenceTimeAcceptsPostgresUTCFormat(t *testing.T) {
+	t.Parallel()
 	got, ok := parseEvidenceTime("2024-06-01T12:34:56.123456Z")
 	if !ok {
 		require.Fail(t, "parseEvidenceTime did not accept PG UTC format")
@@ -5207,6 +5273,7 @@ func TestParseEvidenceTimeAcceptsPostgresUTCFormat(t *testing.T) {
 }
 
 func TestLocalTime(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		ts    string
@@ -5228,6 +5295,7 @@ func TestLocalTime(t *testing.T) {
 }
 
 func TestSQLiteTimeModifier(t *testing.T) {
+	t.Parallel()
 	t.Run("UTC", func(t *testing.T) {
 		modifier, ok := AnalyticsFilter{
 			From:     "2026-06-01",
@@ -5299,6 +5367,7 @@ func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
 }
 
 func TestGetAnalyticsToolsLocalDayBoundaries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "boundary", "window", func(s *Session) { s.StartedAt = new("2025-03-09T12:00:00Z") })
 	for n, ts := range []string{
@@ -5335,6 +5404,7 @@ func TestGetAnalyticsToolsLocalDayBoundaries(t *testing.T) {
 }
 
 func TestGetAnalyticsToolsBlankAndMalformedTimestamps(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "blank-time", "window", func(s *Session) {
 		s.StartedAt = new("2025-03-09T12:00:00Z")
@@ -5360,6 +5430,7 @@ func TestGetAnalyticsToolsBlankAndMalformedTimestamps(t *testing.T) {
 }
 
 func TestSQLiteToolsDateKeyMatchesResolver(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "keys", "window", func(s *Session) { s.StartedAt = new("2025-03-09T12:00:00Z") })
 	stamps := []string{
@@ -5401,6 +5472,7 @@ func TestSQLiteToolsDateKeyMatchesResolver(t *testing.T) {
 }
 
 func TestGetAnalyticsToolsLocalWeeks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, zone, before, after, firstWeek, secondWeek string
 	}{
@@ -5429,6 +5501,7 @@ func TestGetAnalyticsToolsLocalWeeks(t *testing.T) {
 }
 
 func TestAnalyticsMessageWindowBoundsDoNotOverflowMaxDate(t *testing.T) {
+	t.Parallel()
 	from, to := (AnalyticsFilter{
 		From: "9999-12-31", To: "9999-12-31", Timezone: "UTC",
 	}).messageWindowBoundsUTC()
@@ -5439,6 +5512,7 @@ func TestAnalyticsMessageWindowBoundsDoNotOverflowMaxDate(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "direct", "window", func(s *Session) { s.StartedAt = new("2026-03-01T23:59:00Z") })
 	insertMessages(t, d, Message{
@@ -5454,6 +5528,7 @@ func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsKeepsUTCPlus14BoundaryCall(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "boundary", "window", func(s *Session) { s.StartedAt = new("2023-01-01T00:00:00Z") })
 	m := asstMsgAt("boundary", 0, "skill", "2025-05-31T10:00:00Z")
@@ -5468,6 +5543,7 @@ func TestGetAnalyticsSkillsKeepsUTCPlus14BoundaryCall(t *testing.T) {
 }
 
 func TestGetAnalyticsSkillsPreservesSubMinuteLastUsedAt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "minute", "window", func(s *Session) { s.StartedAt = new("2025-06-01T12:00:00Z") })
 	for n, ts := range []string{"2025-06-01T12:00:10Z", "2025-06-01T12:00:10.900Z"} {
@@ -5484,6 +5560,7 @@ func TestGetAnalyticsSkillsPreservesSubMinuteLastUsedAt(t *testing.T) {
 }
 
 func TestGetAnalyticsToolsChunksSessionsAtMaxSQLVars(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ids := make([]string, maxSQLVars+1)
 	for n := range ids {
@@ -5524,6 +5601,7 @@ func TestGetAnalyticsToolsChunksSessionsAtMaxSQLVars(t *testing.T) {
 }
 
 func TestGetAnalyticsVelocityIgnoresHookRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{
@@ -5543,6 +5621,7 @@ func TestGetAnalyticsVelocityIgnoresHookRows(t *testing.T) {
 }
 
 func TestAnalyticsDateWindowPlan(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedAnalyticsData(t, d)
 	for _, tc := range []struct {
@@ -5577,6 +5656,7 @@ func TestAnalyticsDateWindowPlan(t *testing.T) {
 }
 
 func TestGetAnalyticsTopSessionsEmptyDateWindowWork(t *testing.T) {
+	t.Parallel()
 	for _, history := range []int{200} {
 		t.Run(fmt.Sprintf("history_%d", history), func(t *testing.T) {
 			d := testDB(t)
@@ -5626,6 +5706,7 @@ func TestGetAnalyticsTopSessionsEmptyDateWindowWork(t *testing.T) {
 }
 
 func TestAnalyticsDateWindowCreatedAtFallback(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		startedAt *string

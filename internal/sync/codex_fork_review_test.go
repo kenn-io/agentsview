@@ -38,6 +38,7 @@ func forkReviewEngine(t *testing.T, stage int64, agent parser.AgentType) (*Engin
 }
 
 func TestCodexForkTouchRecovery(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, tc := range []struct {
 			name                      string
@@ -356,6 +357,7 @@ func TestCodexForkReviewTurnWithoutIDAndPreview(t *testing.T) {
 }
 
 func TestCodexForkReviewPreviewSkipsSlashCommand(t *testing.T) {
+	t.Parallel()
 	const envelope = "<command-name>/model</command-name>"
 	const output = "<local-command-stdout>Set model to gpt-5.5</local-command-stdout>"
 	for _, tc := range []struct {

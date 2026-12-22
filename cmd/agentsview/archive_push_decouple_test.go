@@ -170,6 +170,7 @@ func TestLocalPushWatchIngestsWhileRemotePushBlocks(t *testing.T) {
 // Local owners open watcher dispatch as soon as startup sync finishes, so the
 // startup push and its retries never hold back watcher batches.
 func TestLocalPushWatchOpensDispatchBeforeStartupPush(t *testing.T) {
+	t.Parallel()
 	for _, owner := range localPushWatchOwnerCases(t) {
 		t.Run(owner.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -218,6 +219,7 @@ func TestLocalPushWatchOpensDispatchBeforeStartupPush(t *testing.T) {
 // The --full request survives the failure: the first push after that resends
 // every session, and later pushes do not.
 func TestLocalPushWatchHoldsPushesUntilLocalSyncCompletes(t *testing.T) {
+	t.Parallel()
 	for _, owner := range localPushWatchOwnerCases(t) {
 		t.Run(owner.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -281,6 +283,7 @@ func TestLocalPushWatchHoldsPushesUntilLocalSyncCompletes(t *testing.T) {
 // remote rows that the rebuild dropped. A --full retry must not rebuild the
 // archive a second time.
 func TestLocalPushWatchPushesFullAfterStartupRebuildWithFailures(t *testing.T) {
+	t.Parallel()
 	for _, full := range []bool{false, true} {
 		for _, owner := range localPushWatchOwnerCases(t) {
 			t.Run(fmt.Sprintf("%s full=%t", owner.name, full), func(t *testing.T) {
@@ -329,6 +332,7 @@ func TestLocalPushWatchPushesFullAfterStartupRebuildWithFailures(t *testing.T) {
 // failures space the retries out: the wait doubles each time, up to the floor
 // interval.
 func TestLocalPushWatchBacksOffFailedStartupSyncs(t *testing.T) {
+	t.Parallel()
 	for _, owner := range localPushWatchOwnerCases(t) {
 		t.Run(owner.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -359,6 +363,7 @@ func TestLocalPushWatchBacksOffFailedStartupSyncs(t *testing.T) {
 
 // A periodic local sync queues a push only when it writes the archive.
 func TestArchiveSyncLaneQueuesPushOnlyAfterArchiveChanges(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	codexRoot := t.TempDir()
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
@@ -407,6 +412,7 @@ func TestArchiveSyncLaneQueuesPushOnlyAfterArchiveChanges(t *testing.T) {
 // Stopping a local watch archives changes the watcher had not dispatched yet,
 // so the final push includes them.
 func TestArchiveSyncLaneSyncsBeforeFinalPush(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	codexRoot := t.TempDir()
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
@@ -443,6 +449,7 @@ func TestArchiveSyncLaneSyncsBeforeFinalPush(t *testing.T) {
 // Stopping a local watch during its first push skips the final push but
 // still archives changes the watcher had not handed over.
 func TestLocalPushWatchSyncsWhenStoppedDuringStartupPush(t *testing.T) {
+	t.Parallel()
 	backend := testLocalArchiveWriteBackend(t)
 	codexRoot := t.TempDir()
 	backend.appCfg.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {codexRoot}}
@@ -545,6 +552,7 @@ func TestArchiveSyncLaneSettlesBeforePush(t *testing.T) {
 // full push to resume, so the next push stays full. A push that fails after
 // it started resumes on its own, so asking for full again would restart it.
 func TestArchiveSyncLaneKeepsFullUntilAPushReachesTheDestination(t *testing.T) {
+	t.Parallel()
 	lane := &archiveSyncLane{label: "test watch", openDispatch: func() {}}
 	lane.fullPending.Store(true)
 	var fullArgs []bool
@@ -569,6 +577,7 @@ func TestArchiveSyncLaneKeepsFullUntilAPushReachesTheDestination(t *testing.T) {
 // the sync lock until the watcher cancels it, and the final push waits for
 // that lock, so stopping the watcher afterwards would stall shutdown.
 func TestLocalPushWatchStopsWatcherBeforeFinalPush(t *testing.T) {
+	t.Parallel()
 	backend := testLocalArchiveWriteBackend(t)
 	var mu sync.Mutex
 	var events []string

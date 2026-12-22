@@ -14,6 +14,7 @@ import (
 )
 
 func TestMachineLabelsAndAliasesAcrossHTTP(t *testing.T) {
+	t.Parallel()
 	const id = "0123456789abcdef0123456789abcdef"
 	te := setup(t, func(c *config.Config) { c.InstallationID = id })
 	_, err := te.db.EnsureInstallationIdentity(t.Context(), id)
@@ -61,6 +62,7 @@ func TestMachineLabelsAndAliasesAcrossHTTP(t *testing.T) {
 }
 
 func TestMachinesResolveWholeSelectors(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, machine := range []string{"id-a", "id-b"} {
 		te.seedSession(t, machine, "project", 5, func(s *db.Session) {
@@ -90,6 +92,7 @@ func TestMachinesResolveWholeSelectors(t *testing.T) {
 }
 
 func TestMachineFilterErrorsBeforeHTTPResponse(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, path := range []string{
 		"/api/v1/machines",

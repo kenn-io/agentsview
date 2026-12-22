@@ -10,6 +10,7 @@ import (
 )
 
 func TestSQLiteMemoryStatisticsAreOff(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// An open archive holds page cache and compiled statements, so SQLite

@@ -854,6 +854,7 @@ func TestRunWorkerSyncPassWorkerFailureStillRecords(t *testing.T) {
 // handoff — may trigger the in-process fallback; a worker that ran and failed
 // must be surfaced without re-running.
 func TestWorkerNeverRanClassifiesFallbackErrors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		err  error
@@ -1122,6 +1123,7 @@ func TestWorkerHandoffRetainsLinksWhenWorkerCannotStartSync(t *testing.T) {
 // parent's workerLineMaxBytes cap followed by far more output than any OS
 // pipe buffer holds, then exits 0.
 func TestOversizedWorkerOutputHelperProcess(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("AGENTSVIEW_OVERSIZED_WORKER_HELPER") != "1" {
 		return
 	}
@@ -1146,6 +1148,7 @@ func TestOversizedWorkerOutputHelperProcess(t *testing.T) {
 // blocks writing to the full stdout pipe, Wait blocks waiting for an exit
 // that cannot happen, and the sync pass hangs until daemon shutdown.
 func TestCollectWorkerResultOversizedLineDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
 	cmd := exec.CommandContext(t.Context(),
 		os.Args[0], "-test.run=^TestOversizedWorkerOutputHelperProcess$",
 	)

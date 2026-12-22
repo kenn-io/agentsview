@@ -61,6 +61,7 @@ type sessionToolSequenceCall struct {
 }
 
 func TestHandleToolSequences_Example(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "tool-sequences-example"
 	dbtest.SeedToolSequencesExample(t, te.db, sessionID)
@@ -108,6 +109,7 @@ func TestHandleToolSequences_Example(t *testing.T) {
 }
 
 func TestHandleToolSequences_IgnoresPatchPresentation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const id = "patch-presentation"
 	seedSequenceSession(t, te.db, id, new("clean"), nil)
@@ -126,6 +128,7 @@ func TestHandleToolSequences_IgnoresPatchPresentation(t *testing.T) {
 }
 
 func TestHandleToolSequences_RepeatedCallStartsRecovery(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "repeated-sequence-start"
 	seedSequenceSession(t, te.db, sessionID, new("clean"), []db.ToolCall{
@@ -147,6 +150,7 @@ func TestHandleToolSequences_RepeatedCallStartsRecovery(t *testing.T) {
 }
 
 func TestHandleToolSequences_NoSequences(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedSession(t, te.db, "tool-sequences-none", "test")
 	got := fetchSessionToolSequences(t, te, "tool-sequences-none")
@@ -195,6 +199,7 @@ func TestHandleToolSequences_NoSequences(t *testing.T) {
 }
 
 func TestHandleToolSequences_Termination(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	tests := []struct {
 		name       string
@@ -269,6 +274,7 @@ func TestHandleToolSequences_GeneratedClientValidation(t *testing.T) {
 }
 
 func TestHandleToolSequences_ScopeAndPresence(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedToolSequencesExample(t, te.db, "sequence-root")
 	const childID = "sequence-child"
@@ -314,6 +320,7 @@ func TestHandleToolSequences_ScopeAndPresence(t *testing.T) {
 }
 
 func TestHandleToolSequences_RetainedEvidence(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	t.Run("labelled image and staged summary stays unknown", func(t *testing.T) {
 		id := "tool-sequences-labelled-summary"
@@ -382,6 +389,7 @@ func TestHandleToolSequences_RetainedEvidence(t *testing.T) {
 }
 
 func TestHandleToolSequences_ReadOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedToolSequencesExample(t, te.db, "tool-sequences-read-only")
 	before, err := te.db.GetSession(t.Context(), "tool-sequences-read-only")
@@ -398,6 +406,7 @@ func TestHandleToolSequences_ReadOnly(t *testing.T) {
 }
 
 func TestHandleToolSequences_ReadErrors(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"session", "messages"} {
 		t.Run(failure, func(t *testing.T) {
 			te := setup(t)
@@ -545,6 +554,7 @@ func (s *toolSequenceChangingStore) GetAllMessages(ctx context.Context, id strin
 }
 
 func TestHandleToolSequences_SyncDuringRead(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		changes int
@@ -587,6 +597,7 @@ func TestHandleToolSequences_SyncDuringRead(t *testing.T) {
 }
 
 func TestHandleToolSequences_ReadBinding(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		change string
 		status int
@@ -658,6 +669,7 @@ func (s *toolSequenceBinderStore) SessionSourceChanged(err error) bool {
 }
 
 func TestHandleToolSequences_SourceBinding(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		moves   map[int]bool

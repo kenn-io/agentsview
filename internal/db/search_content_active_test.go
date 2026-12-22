@@ -18,6 +18,7 @@ var activityCutoff = time.Date(2024, 6, 15, 11, 50, 0, 0, time.UTC)
 var epochCutoff = time.Unix(0, 0).UTC()
 
 func TestSearchContentExcludeActiveSince(t *testing.T) {
+	t.Parallel()
 	t.Run("fills page before pagination", func(t *testing.T) {
 		d := testDB(t)
 		for i := range 7 {
@@ -108,6 +109,7 @@ func TestSearchContentExcludeActiveSince(t *testing.T) {
 }
 
 func TestSearchContentExcludeActiveChildBeforeLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedSearchSession(t, d, "parent", "project-a", [][2]string{{"user", "parent text"}})
 	seedSearchSession(t, d, "child", "child-project", [][2]string{{"user", "needle"}})
@@ -171,6 +173,7 @@ func (s *activityVectorSearcher) PrepareSemanticSearch(context.Context, string) 
 }
 
 func TestSearchContentActivityCandidateExpansion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, fixture := range []struct {
 		id, content string
@@ -238,6 +241,7 @@ func TestSearchContentActivityCandidateExpansion(t *testing.T) {
 }
 
 func TestSelectSurvivingVectorHitsErrors(t *testing.T) {
+	t.Parallel()
 	failure := errors.New("search failed")
 	for _, tc := range []struct {
 		name                 string

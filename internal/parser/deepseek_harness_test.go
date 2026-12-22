@@ -21,6 +21,7 @@ import (
 const deepSeekHarnessFixtureCwd = "/workspace/example"
 
 func TestDeepSeekHarnessPathEncodingMatchesPinnedFormat(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		raw  string
 		want string
@@ -46,6 +47,7 @@ func TestDeepSeekHarnessPathEncodingMatchesPinnedFormat(t *testing.T) {
 }
 
 func TestDeepSeekHarnessSafeIntegerJSONSemantics(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		raw     string
@@ -75,6 +77,7 @@ func TestDeepSeekHarnessSafeIntegerJSONSemantics(t *testing.T) {
 }
 
 func TestBuildDeepSeekHarnessPartialMessageSkipsMissingBlockState(t *testing.T) {
+	t.Parallel()
 	response := &deepSeekHarnessResponse{
 		FirstChunkTime: 1234,
 		Blocks: map[int64]*deepSeekHarnessBlockState{
@@ -90,6 +93,7 @@ func TestBuildDeepSeekHarnessPartialMessageSkipsMissingBlockState(t *testing.T) 
 }
 
 func TestDeepSeekHarnessLineReaderReturnsBlankLine(t *testing.T) {
+	t.Parallel()
 	reader := newDeepSeekHarnessLineReader(strings.NewReader("\nnext"))
 
 	line, terminated, err := reader.next()
@@ -104,6 +108,7 @@ func TestDeepSeekHarnessLineReaderReturnsBlankLine(t *testing.T) {
 }
 
 func TestDeepSeekHarnessPlainAndMultiframeZstdNormalizeTheSameSession(t *testing.T) {
+	t.Parallel()
 	records := deepSeekHarnessCompleteFixture("session:one", nil)
 
 	for _, compression := range []string{"plain", "zstd", "zstd-unchecked"} {
@@ -182,6 +187,7 @@ func TestDeepSeekHarnessPlainAndMultiframeZstdNormalizeTheSameSession(t *testing
 }
 
 func TestDeepSeekHarnessCanonicalIDEscapesRemoteSeparator(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const rawID = "child~branch%7E1%25/part?#"
 	records := deepSeekHarnessCompleteFixture(rawID, map[string]any{
@@ -242,6 +248,7 @@ func TestDeepSeekHarnessCanonicalIDEscapesRemoteSeparator(t *testing.T) {
 }
 
 func TestDeepSeekHarnessAbsentRootDoesNotWalkFilesystem(t *testing.T) {
+	t.Parallel()
 	missingRoot := filepath.Join(t.TempDir(), "missing")
 	provider, ok := NewProvider(
 		AgentDeepSeekHarness,
@@ -283,6 +290,7 @@ func BenchmarkDeepSeekHarnessAbsentRootDiscovery(b *testing.B) {
 }
 
 func TestDeepSeekHarnessRebuildsInterruptedReplyFromPackedChunks(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessFixtureHeader("partial", deepSeekHarnessFixtureCwd, nil),
 		deepSeekHarnessFixtureEvent(0, "turn/start", map[string]any{"turn": 1}, nil),
@@ -327,6 +335,7 @@ func TestDeepSeekHarnessRebuildsInterruptedReplyFromPackedChunks(t *testing.T) {
 }
 
 func TestDeepSeekHarnessSurfaceReplacementDoesNotReplaceHumanTranscript(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessFixtureHeader("replace", deepSeekHarnessFixtureCwd, nil),
 		deepSeekHarnessFixtureEvent(0, "turn/start", map[string]any{"turn": 1}, nil),
@@ -366,6 +375,7 @@ func TestDeepSeekHarnessSurfaceReplacementDoesNotReplaceHumanTranscript(t *testi
 }
 
 func TestDeepSeekHarnessSurfaceReplacementDoesNotSuppressChunkOnlyReply(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessFixtureHeader("replace-partial", deepSeekHarnessFixtureCwd, nil),
 		deepSeekHarnessFixtureEvent(0, "turn/start", map[string]any{"turn": 1}, nil),
@@ -404,6 +414,7 @@ func TestDeepSeekHarnessSurfaceReplacementDoesNotSuppressChunkOnlyReply(t *testi
 }
 
 func TestDeepSeekHarnessPreservesExtensibleCloseReasons(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessFixtureHeader("close-reasons", deepSeekHarnessFixtureCwd, nil),
 		deepSeekHarnessFixtureEvent(0, "turn/start", map[string]any{"turn": 1}, nil),
@@ -429,6 +440,7 @@ func TestDeepSeekHarnessPreservesExtensibleCloseReasons(t *testing.T) {
 }
 
 func TestDeepSeekHarnessSeedBoundaryOwnsMessagesAndUsage(t *testing.T) {
+	t.Parallel()
 	for _, origin := range []struct {
 		name  string
 		value any
@@ -501,6 +513,7 @@ func TestDeepSeekHarnessSeedBoundaryOwnsMessagesAndUsage(t *testing.T) {
 }
 
 func TestDeepSeekHarnessEndSeedPreservesOpenLifecycle(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessFixtureHeader("open-seed", deepSeekHarnessFixtureCwd, map[string]any{
 			"parentSession": "parent", "seedLength": 2,
@@ -529,6 +542,7 @@ func TestDeepSeekHarnessEndSeedPreservesOpenLifecycle(t *testing.T) {
 }
 
 func TestDeepSeekHarnessOpenSeedPartialToolCallIsPending(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessFixtureHeader("open-seed-tool", deepSeekHarnessFixtureCwd, map[string]any{
 			"parentSession": "parent", "seedLength": 2,
@@ -554,6 +568,7 @@ func TestDeepSeekHarnessOpenSeedPartialToolCallIsPending(t *testing.T) {
 }
 
 func TestDeepSeekHarnessFoldsPresetAndCompactionUsage(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessFixtureHeader("metadata-usage", deepSeekHarnessFixtureCwd, map[string]any{
 			"agentPreset": "coding",
@@ -613,6 +628,7 @@ func TestDeepSeekHarnessFoldsPresetAndCompactionUsage(t *testing.T) {
 }
 
 func TestDeepSeekHarnessCompactionRangeUsesSurfaceOrder(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessFixtureHeader("compaction-range", deepSeekHarnessFixtureCwd, nil),
 		deepSeekHarnessFixtureEvent(0, "compaction/start", map[string]any{
@@ -640,6 +656,7 @@ func TestDeepSeekHarnessCompactionRangeUsesSurfaceOrder(t *testing.T) {
 }
 
 func TestDeepSeekHarnessTornZstdFrameRetainsRecoveredEvents(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessFixtureHeader("zstd-recovery", deepSeekHarnessFixtureCwd, nil),
 		deepSeekHarnessFixtureEvent(0, "turn/start", map[string]any{"turn": 1}, nil),
@@ -697,6 +714,7 @@ func TestDeepSeekHarnessTornZstdFrameRetainsRecoveredEvents(t *testing.T) {
 }
 
 func TestDeepSeekHarnessKnownV0Events(t *testing.T) {
+	t.Parallel()
 	for _, eventType := range []string{
 		"model/selection", "session-log-deepseek/delivery-accepted",
 		"subagent/model-selection-policy", "team/member",
@@ -720,6 +738,7 @@ func TestDeepSeekHarnessKnownV0Events(t *testing.T) {
 }
 
 func TestDeepSeekHarnessSourceEventSeqs(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		raw     string
@@ -774,6 +793,7 @@ func TestDeepSeekHarnessSourceEventSeqs(t *testing.T) {
 }
 
 func TestDeepSeekHarnessFormatErrorsAndCrashTails(t *testing.T) {
+	t.Parallel()
 	t.Run("foreign version", func(t *testing.T) {
 		records := deepSeekHarnessCompleteFixture("foreign", nil)
 		records[0].(map[string]any)["version"] = deepSeekHarnessNewestFormatVersion + 1
@@ -1089,6 +1109,7 @@ func TestDeepSeekHarnessFormatErrorsAndCrashTails(t *testing.T) {
 }
 
 func TestDeepSeekHarnessProviderDiscoversAndMapsOneChangedPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	records := deepSeekHarnessV4Fixture("watch-id")
 	path := writeDeepSeekHarnessVersionedFixture(t, root, "watch-id", deepSeekHarnessFixtureCwd, "plain", 4, records)
@@ -1134,6 +1155,7 @@ func TestDeepSeekHarnessProviderDiscoversAndMapsOneChangedPath(t *testing.T) {
 }
 
 func TestDeepSeekHarnessProviderRejectsMixedEncodingAndSwitchesAfterDeletion(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	records := deepSeekHarnessCompleteFixture("mixed-encoding", nil)
 	plainPath := writeDeepSeekHarnessFixture(
@@ -1467,6 +1489,7 @@ func writeDeepSeekHarnessFixture(
 }
 
 func TestDeepSeekHarnessV3SessionParses(t *testing.T) {
+	t.Parallel()
 	records := deepSeekHarnessV3Fixture("v3-session")
 	path := writeDeepSeekHarnessVersionedFixture(
 		t, t.TempDir(), "v3-session", deepSeekHarnessFixtureCwd, "zstd", 3, records,
@@ -1521,6 +1544,7 @@ func TestDeepSeekHarnessV3SessionParses(t *testing.T) {
 }
 
 func TestDeepSeekHarnessProviderPrefersNewestGeneration(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	v0Path := writeDeepSeekHarnessFixture(
 		t, root, "generation-pick", deepSeekHarnessFixtureCwd, "zstd",
@@ -1560,6 +1584,7 @@ func TestDeepSeekHarnessProviderPrefersNewestGeneration(t *testing.T) {
 }
 
 func TestDeepSeekHarnessProviderIgnoresUnsupportedGeneration(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	v3Path := writeDeepSeekHarnessVersionedFixture(
 		t, root, "future-gen", deepSeekHarnessFixtureCwd, "zstd", 3,
@@ -1591,6 +1616,7 @@ func TestDeepSeekHarnessProviderIgnoresUnsupportedGeneration(t *testing.T) {
 }
 
 func TestDeepSeekHarnessV3AllowsLegacyTurnRestart(t *testing.T) {
+	t.Parallel()
 	records := []any{
 		deepSeekHarnessV3Header("v3-restart", deepSeekHarnessFixtureCwd),
 		deepSeekHarnessFixtureEvent(0, "turn/start", map[string]any{"turn": 1}, nil),
@@ -1627,6 +1653,7 @@ func TestDeepSeekHarnessV3AllowsLegacyTurnRestart(t *testing.T) {
 }
 
 func TestDeepSeekHarnessV3SeedCutExcludesInheritedTranscript(t *testing.T) {
+	t.Parallel()
 	header := deepSeekHarnessV3Header("v3-seed", deepSeekHarnessFixtureCwd)
 	header["isSeeded"] = true
 	header["parentSession"] = "parent"
@@ -1669,6 +1696,7 @@ func TestDeepSeekHarnessV3SeedCutExcludesInheritedTranscript(t *testing.T) {
 }
 
 func TestDeepSeekHarnessV4SessionParses(t *testing.T) {
+	t.Parallel()
 	path := writeDeepSeekHarnessVersionedFixture(
 		t, t.TempDir(), "v4-session", deepSeekHarnessFixtureCwd, "zstd", 4,
 		deepSeekHarnessV4Fixture("v4-session"),
@@ -1694,6 +1722,7 @@ func TestDeepSeekHarnessV4SessionParses(t *testing.T) {
 }
 
 func TestDeepSeekHarnessV4SessionWithJobEventsParses(t *testing.T) {
+	t.Parallel()
 	records := deepSeekHarnessV4Fixture("v4-jobs")
 	job := map[string]any{
 		"jobId": "pwsh-c76209594049476e", "owner": "session-v4-jobs",
@@ -1724,6 +1753,7 @@ func TestDeepSeekHarnessV4SessionWithJobEventsParses(t *testing.T) {
 }
 
 func TestDeepSeekHarnessV4ToolResultValidation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		change    func(map[string]any)
@@ -1760,6 +1790,7 @@ func TestDeepSeekHarnessV4ToolResultValidation(t *testing.T) {
 }
 
 func TestDeepSeekHarnessV4DeveloperValidation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		change    func(map[string]any)
@@ -1789,6 +1820,7 @@ func TestDeepSeekHarnessV4DeveloperValidation(t *testing.T) {
 }
 
 func TestDeepSeekHarnessV3ToolResultAllowsNullErrorFlag(t *testing.T) {
+	t.Parallel()
 	records := deepSeekHarnessV3Fixture("v3-null-error")
 	message := records[13].(map[string]any)["data"].(map[string]any)["message"].(map[string]any)
 	message["content"].([]any)[0].(map[string]any)["isError"] = nil
@@ -1970,6 +2002,7 @@ func deepSeekHarnessV3Fixture(id string) []any {
 }
 
 func TestDeepSeekHarnessJobEventsAreLogOnly(t *testing.T) {
+	t.Parallel()
 	baseline := deepSeekHarnessV4Fixture("jobs")
 	baselinePath := writeDeepSeekHarnessVersionedFixture(
 		t, t.TempDir(), "jobs", deepSeekHarnessFixtureCwd, "plain", 4, baseline,

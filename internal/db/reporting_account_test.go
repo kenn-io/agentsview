@@ -12,6 +12,7 @@ import (
 )
 
 func TestCursorAccountQueriesUseIndexes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct{ name, query, index, rangeCondition string }{
 		{"poll hours", cursorAccountHoursQuery, "idx_cursor_account_polls_hour", "hour_start>? AND hour_start<?"},
@@ -26,6 +27,7 @@ func TestCursorAccountQueriesUseIndexes(t *testing.T) {
 }
 
 func TestCursorAccountPollStatementsUseDedupIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct {
 		name, query string
@@ -45,6 +47,7 @@ func TestCursorAccountPollStatementsUseDedupIndex(t *testing.T) {
 }
 
 func TestCursorAccountReassignmentAndClearing(t *testing.T) {
+	t.Parallel()
 	for _, owner := range []string{"", "34"} {
 		t.Run("new owner "+owner, func(t *testing.T) {
 			d := testDB(t)
@@ -89,6 +92,7 @@ func TestCursorAccountReassignmentAndClearing(t *testing.T) {
 }
 
 func TestCursorAccountReporting(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "cursor-account:12"))
@@ -199,6 +203,7 @@ func TestCursorAccountReporting(t *testing.T) {
 }
 
 func TestCursorAccountOverlappingArchivesEvidence(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
 	poll := start.Add(24 * time.Hour)
 	events := []CursorUsageEvent{
@@ -262,6 +267,7 @@ func TestCursorAccountOverlappingArchivesEvidence(t *testing.T) {
 }
 
 func TestCursorAccountLedgerRebuildsBuckets(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "host-a"))
@@ -312,6 +318,7 @@ func TestCursorAccountLedgerRebuildsBuckets(t *testing.T) {
 }
 
 func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.rawWriter().ExecContext(ctx, `INSERT INTO cursor_usage_events(agent, occurred_at, model, output_tokens, dedup_key) VALUES
@@ -331,6 +338,7 @@ func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
 }
 
 func TestCursorAccountConversationIdentity(t *testing.T) {
+	t.Parallel()
 	xaiKey := "xai:" + strings.Repeat("a", 60) + ":item"
 	assert.Equal(t, xaiKey, CursorUsageFingerprint(xaiKey))
 	d := testDB(t)

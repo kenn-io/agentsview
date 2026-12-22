@@ -8,6 +8,7 @@ import (
 )
 
 func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	stats, err := d.GetStats(ctx, false, false)

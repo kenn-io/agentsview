@@ -15,6 +15,7 @@ import (
 // path and must be classified with its decoded project just like the legacy
 // 3-segment layout.
 func TestEngineClassifyKimiPaths(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Legacy: <kimiDir>/<project>/<session>/wire.jsonl

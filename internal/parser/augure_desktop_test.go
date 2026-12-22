@@ -111,6 +111,7 @@ func createAugureDesktopStateDB(t *testing.T, root string) string {
 // spec seam: augure-desktop: IDs, Hermes-schema parsing, and usage events
 // carrying the state DB's authoritative model and cost.
 func TestAugureDesktopProviderParsesStateDB(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), ".augure-desktop")
 	require.NoError(t, os.MkdirAll(root, 0o755))
 	stateDB := createAugureDesktopStateDB(t, root)
@@ -178,6 +179,7 @@ func TestAugureDesktopProviderParsesStateDB(t *testing.T) {
 // .augure-desktop marker (a restored backup or custom install dir), because
 // auto-discovery only ever proposes marker-named defaults.
 func TestAugureDesktopAcceptsConfiguredCustomRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	createAugureDesktopStateDB(t, root)
 
@@ -199,6 +201,7 @@ func TestAugureDesktopAcceptsConfiguredCustomRoot(t *testing.T) {
 // to the fork's producer name; explicit project hints pass through
 // untouched.
 func TestAugureDesktopProjectRelabel(t *testing.T) {
+	t.Parallel()
 	relabel := func(project string, synthesized bool) string {
 		result := &ParseResult{Session: ParsedSession{
 			ID:                         "hermes:abc",
@@ -225,6 +228,7 @@ func TestAugureDesktopProjectRelabel(t *testing.T) {
 // "hermes", and the relabel must rebrand those exactly like the state-DB
 // path; an explicit hint survives untouched.
 func TestAugureDesktopTranscriptProjectRelabel(t *testing.T) {
+	t.Parallel()
 	const jsonBody = `{
 		"session_start":"2026-05-14T10:00:00Z",
 		"last_updated":"2026-05-14T10:20:00Z",
@@ -265,6 +269,7 @@ func TestAugureDesktopTranscriptProjectRelabel(t *testing.T) {
 // TestAugureDesktopSessionIDRelabel guards the prefix swap semantics shared
 // with the TraeX and Augure CLI relabels.
 func TestAugureDesktopSessionIDRelabel(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		id   string

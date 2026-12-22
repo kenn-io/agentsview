@@ -17,6 +17,7 @@ import (
 )
 
 func TestSetupTelemetryWakeSourcesAndRetry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, scope             string
 		initial, retry, claimed bool
@@ -95,6 +96,7 @@ func TestSetupTelemetryWakeSourcesAndRetry(t *testing.T) {
 }
 
 func TestSetupTelemetryResumesBroadcastWakesAfterCleanRetry(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		database := dbtest.OpenTestDB(t)
 		dbtest.SeedSession(t, database, "session-one", "project-a")

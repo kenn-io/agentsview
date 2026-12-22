@@ -17,6 +17,7 @@ import (
 )
 
 func TestCodexProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "sessions")
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
@@ -100,6 +101,7 @@ func TestCodexProviderSourceMethods(t *testing.T) {
 }
 
 func TestCodexProviderUnresolvedParentNeedsRetry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const childID = "22222222-2222-4222-8222-222222222222"
 	const parentID = "11111111-1111-4111-8111-111111111111"
@@ -129,6 +131,7 @@ func TestCodexProviderUnresolvedParentNeedsRetry(t *testing.T) {
 }
 
 func TestCodexProviderTurnlessParentResolvesWithoutRetry(t *testing.T) {
+	t.Parallel()
 	// Codex Desktop writes a rollout when a thread opens; forking before the
 	// first prompt produces a parent holding only session_meta and settings
 	// events. Such a parent is present and fully readable, so the fork must
@@ -175,6 +178,7 @@ func TestCodexProviderTurnlessParentResolvesWithoutRetry(t *testing.T) {
 }
 
 func TestCodexProviderUnresolvedParentWithoutFinalNewlineNeedsRetry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const childID = "22222222-2222-4222-8222-222222222222"
 	const parentID = "11111111-1111-4111-8111-111111111111"
@@ -196,6 +200,7 @@ func TestCodexProviderUnresolvedParentWithoutFinalNewlineNeedsRetry(t *testing.T
 }
 
 func TestCodexProviderChildOnlySubagentWithoutParentStaysCurrent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const childID = "22222222-2222-4222-8222-222222222222"
 	const parentID = "11111111-1111-4111-8111-111111111111"
@@ -219,6 +224,7 @@ func TestCodexProviderChildOnlySubagentWithoutParentStaysCurrent(t *testing.T) {
 }
 
 func TestCodexActivityHintsUseConfiguredRootParent(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{
 		"",
@@ -237,6 +243,7 @@ func TestCodexActivityHintsUseConfiguredRootParent(t *testing.T) {
 }
 
 func TestCodexActivityHintDecodesIdentityWithoutPrompt(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentCodex, ProviderConfig{
 		Roots: []string{t.TempDir()},
 	})
@@ -255,6 +262,7 @@ func TestCodexActivityHintDecodesIdentityWithoutPrompt(t *testing.T) {
 }
 
 func TestCodexActivityHintRejectsInvalidRecords(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentCodex, ProviderConfig{
 		Roots: []string{t.TempDir()},
 	})
@@ -273,6 +281,7 @@ func TestCodexActivityHintRejectsInvalidRecords(t *testing.T) {
 }
 
 func TestCodexProviderForceParseReloadsSameStatSessionIndex(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "sessions")
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f3"
@@ -318,6 +327,7 @@ func TestCodexProviderForceParseReloadsSameStatSessionIndex(t *testing.T) {
 }
 
 func TestCodexProviderFactoryScopesCursorCache(t *testing.T) {
+	t.Parallel()
 	def, ok := AgentByType(AgentCodex)
 	require.True(t, ok)
 	root := t.TempDir()
@@ -357,6 +367,7 @@ func TestCodexProviderFactoryScopesCursorCache(t *testing.T) {
 }
 
 func TestCodexProviderFullParseSnapshotExcludesLaterGrowth(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229ec"
 	initial := testjsonl.JoinJSONL(
@@ -428,6 +439,7 @@ func TestCodexProviderFullParseSnapshotExcludesLaterGrowth(t *testing.T) {
 }
 
 func TestCodexFullParseHonorsContextBetweenLines(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229ed"
 	path := writeCodexProviderSession(t, root, uuid, "question")
@@ -514,6 +526,7 @@ func TestCodexProviderFullParseSnapshotKeepsDescriptorIdentityAfterReplacement(
 }
 
 func TestCodexProviderIncrementalSnapshotExcludesLaterGrowth(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f1"
 	prefix := testjsonl.JoinJSONL(
@@ -601,6 +614,7 @@ func TestCodexProviderIncrementalSnapshotExcludesLaterGrowth(t *testing.T) {
 }
 
 func TestCodexProviderIncrementalSnapshotKeepsCapturedEOFConservative(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f2"
 	prefix := testjsonl.JoinJSONL(
@@ -659,6 +673,7 @@ func TestCodexProviderIncrementalSnapshotKeepsCapturedEOFConservative(t *testing
 }
 
 func TestCodexProviderIncrementalAppendedSessionMetaNeedsFullParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	childID := "019eb791-cf7d-75c1-8439-9ed74c1229f3"
 	parentID := "019eb791-cb95-7a14-830f-9968e582f290"
@@ -703,6 +718,7 @@ func TestCodexProviderIncrementalAppendedSessionMetaNeedsFullParse(t *testing.T)
 }
 
 func TestCodexProviderIncrementalRejectsFingerprintIdentityMismatch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f3"
 	prefix := testjsonl.JoinJSONL(
@@ -743,6 +759,7 @@ func TestCodexProviderIncrementalRejectsFingerprintIdentityMismatch(t *testing.T
 }
 
 func TestCodexProviderIncrementalFirstGenuinePrompt(t *testing.T) {
+	t.Parallel()
 	const childID = "019c9c96-6ee7-77c0-ba4c-380f844289d5"
 	orphanNotification := "<subagent_notification>\n" +
 		`{"agent_id":"` + childID +
@@ -851,6 +868,7 @@ func testCodexIncrementalFirstGenuinePrompt(
 }
 
 func TestCodexProviderIncrementalCustomToolOutputUpdatesStoredCall(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid   = "019eb791-cf7d-75c1-8439-9ed74c1229f7"
 		call   = `{"timestamp":"2026-08-02T09:00:02Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"call_patch","input":"*** Begin Patch\n*** End Patch"}}`
@@ -922,6 +940,7 @@ func TestCodexProviderIncrementalCustomToolOutputUpdatesStoredCall(t *testing.T)
 }
 
 func TestCodexProviderIncrementalLateOutputAttachesCommittedUsage(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f8"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
@@ -987,6 +1006,7 @@ func TestCodexProviderIncrementalLateOutputAttachesCommittedUsage(t *testing.T) 
 }
 
 func TestCodexProviderColdIncrementalStagesRetryCursorVersions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229ed"
 	prefix := testjsonl.JoinJSONL(
@@ -1061,6 +1081,7 @@ func TestCodexProviderColdIncrementalStagesRetryCursorVersions(t *testing.T) {
 }
 
 func TestCodexProviderParseIncrementalSuccess(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e4"
 	initial := testjsonl.JoinJSONL(
@@ -1153,6 +1174,7 @@ func TestCodexProviderParseIncrementalSuccess(t *testing.T) {
 }
 
 func TestCodexProviderTokenCountCursorParity(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name            string
 		uuid            string
@@ -1278,6 +1300,7 @@ func TestCodexProviderTokenCountCursorParity(t *testing.T) {
 }
 
 func TestCodexProviderParseIncrementalInboundAgentMessage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const uuid = "01900000-0000-7000-8000-000000000002"
 	initial := testjsonl.JoinJSONL(
@@ -1335,6 +1358,7 @@ func TestCodexProviderParseIncrementalInboundAgentMessage(t *testing.T) {
 }
 
 func TestCodexProviderParseIncrementalNoLifecycleMarker(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
 	path := writeCodexProviderSession(t, root, uuid, "initial request")
@@ -1373,6 +1397,7 @@ func TestCodexProviderParseIncrementalNoLifecycleMarker(t *testing.T) {
 }
 
 func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229eb"
 	path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
@@ -1448,6 +1473,7 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 }
 
 func TestCodexProviderParseIncrementalNoDataAndTruncation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e6"
 	writeCodexProviderSession(t, root, uuid, "initial request")
@@ -1490,6 +1516,7 @@ func TestCodexProviderParseIncrementalNoDataAndTruncation(t *testing.T) {
 }
 
 func TestCodexProviderParseIncrementalUnsafePartialOffset(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e7"
 	messageLine := testjsonl.CodexMsgJSON(
@@ -1544,6 +1571,7 @@ func TestCodexProviderParseIncrementalUnsafePartialOffset(t *testing.T) {
 }
 
 func TestCodexProviderParseIncrementalStagesCompleteRecordsOnly(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e8"
 	path := writeCodexProviderSession(t, root, uuid, "initial request")
@@ -1628,6 +1656,7 @@ func TestCodexProviderParseIncrementalStagesCompleteRecordsOnly(t *testing.T) {
 }
 
 func TestCodexProviderParseIncrementalValidEOFNeedsFullParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229ea"
 	path := writeCodexProviderSession(t, root, uuid, "initial request")
@@ -1683,6 +1712,7 @@ func TestCodexProviderParseIncrementalValidEOFNeedsFullParse(t *testing.T) {
 }
 
 func TestCodexProviderParseIncrementalFallbackDoesNotStage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e9"
 	initial := testjsonl.JoinJSONL(
@@ -1738,6 +1768,7 @@ func TestCodexProviderParseIncrementalFallbackDoesNotStage(t *testing.T) {
 }
 
 func TestCodexProviderColdSeedErrorDoesNotStage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f0"
 	prefix := testjsonl.JoinJSONL(
@@ -1794,6 +1825,7 @@ func TestCodexProviderColdSeedErrorDoesNotStage(t *testing.T) {
 }
 
 func TestCodexProviderParseIncrementalHonorsContext(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentCodex, ProviderConfig{})
 	require.True(t, ok)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -1806,6 +1838,7 @@ func TestCodexProviderParseIncrementalHonorsContext(t *testing.T) {
 }
 
 func TestCodexProviderRawDiscoveryKeepsLiveAndArchivedPhysicalSources(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	liveRoot := filepath.Join(base, "sessions")
 	archivedRoot := filepath.Join(base, "archived_sessions")
@@ -1844,6 +1877,7 @@ func TestCodexProviderRawDiscoveryKeepsLiveAndArchivedPhysicalSources(t *testing
 }
 
 func TestCodexProviderDiscoverEachYieldsDuplicateCandidates(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	liveRoot := filepath.Join(base, "sessions")
 	archivedRoot := filepath.Join(base, "archived_sessions")
@@ -1867,6 +1901,7 @@ func TestCodexProviderDiscoverEachYieldsDuplicateCandidates(t *testing.T) {
 }
 
 func TestCodexRawCaptureDiscoveryContinuesAfterIncompleteRoot(t *testing.T) {
+	t.Parallel()
 	unreadableRoot := t.TempDir()
 	healthyRoot := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e5"
@@ -1896,6 +1931,7 @@ func TestCodexRawCaptureDiscoveryContinuesAfterIncompleteRoot(t *testing.T) {
 }
 
 func TestCodexProviderDiscoverEachIncludesNoncanonicalRollout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(
 		root, "2026", "06", "11", "rollout-manually-restored.jsonl",
@@ -1966,6 +2002,7 @@ func TestCodexProviderDiscoverEachExcludesNoncanonicalRolloutOutsideSupportedLay
 }
 
 func TestCodexProviderFindSourcePinsExactArchivedDuplicate(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	liveRoot := filepath.Join(base, "sessions")
 	archivedRoot := filepath.Join(base, "archived_sessions")
@@ -1997,6 +2034,7 @@ func TestCodexProviderFindSourcePinsExactArchivedDuplicate(t *testing.T) {
 }
 
 func TestCodexProviderFindSourcePreferStoredSourceKeepsArchivedDuplicate(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	liveRoot := filepath.Join(base, "sessions")
 	archivedRoot := filepath.Join(base, "archived_sessions")
@@ -2038,6 +2076,7 @@ func TestCodexProviderFindSourcePreferStoredSourceKeepsArchivedDuplicate(t *test
 }
 
 func TestCodexProviderFindSourceAcceptsLegacyShapedStoredPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "test-uuid"
 	sourcePath := filepath.Join(
@@ -2110,6 +2149,7 @@ func TestCodexProviderFindSourceAcceptsLegacyShapedStoredPath(t *testing.T) {
 }
 
 func TestCodexProviderChangedPathPinsArchivedDuplicate(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	liveRoot := filepath.Join(base, "sessions")
 	archivedRoot := filepath.Join(base, "archived_sessions")
@@ -2141,6 +2181,7 @@ func TestCodexProviderChangedPathPinsArchivedDuplicate(t *testing.T) {
 }
 
 func TestCodexProviderChangedPathClassifiesRemovedTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e8"
 	sourcePath := writeCodexProviderSession(t, root, uuid, "remove")
@@ -2158,6 +2199,7 @@ func TestCodexProviderChangedPathClassifiesRemovedTranscript(t *testing.T) {
 }
 
 func TestCodexProviderIndexPathClassifiesAllSiblingSources(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "sessions")
 	firstUUID := "019eb791-cf7d-75c1-8439-9ed74c1229e9"
@@ -2180,6 +2222,7 @@ func TestCodexProviderIndexPathClassifiesAllSiblingSources(t *testing.T) {
 }
 
 func TestCodexProviderRawIndexPathDefersToBoundedAudit(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "sessions")
 	writeCodexProviderSession(
@@ -2273,6 +2316,7 @@ func appendCodexProviderContent(t *testing.T, path, content string) {
 }
 
 func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f9"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
@@ -2365,6 +2409,7 @@ func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *te
 // logs, and lock files. Only the index, and the transcript roots inside the
 // home directory, may keep a watch event alive.
 func TestCodexChangedPathRelevance(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	sessions := filepath.Join(home, "sessions")
 	archived := filepath.Join(home, "archived_sessions")
@@ -2409,6 +2454,7 @@ func TestCodexChangedPathRelevance(t *testing.T) {
 }
 
 func TestCodexLabeledRunDiscoveryAndParse(t *testing.T) {
+	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	for _, tc := range []struct {
 		name, homeDir, metadata, project, kind string
@@ -2463,6 +2509,7 @@ func TestCodexLabeledRunDiscoveryAndParse(t *testing.T) {
 }
 
 func TestCodexDirectRunRootPreferredOverOrdinaryCopy(t *testing.T) {
+	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	root := t.TempDir()
 	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly), testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1))
@@ -2490,6 +2537,7 @@ func TestCodexDirectRunRootPreferredOverOrdinaryCopy(t *testing.T) {
 }
 
 func TestCodexLookupAndDiscoverySelectCopies(t *testing.T) {
+	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	root := t.TempDir()
 	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly))
@@ -2523,6 +2571,7 @@ func TestCodexLookupAndDiscoverySelectCopies(t *testing.T) {
 }
 
 func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("file read permissions are not enforced on Windows")
 	}
@@ -2555,6 +2604,7 @@ func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
 }
 
 func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f9"
 	reasoningRow := `{"timestamp":"2024-01-01T10:01:00Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}}`
 	count := testjsonl.CodexTokenCountJSON(tsLateS5, 100_000, 250, 64_000)

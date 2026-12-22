@@ -14,6 +14,7 @@ import (
 )
 
 func TestVnodeObserverWakesOnEntryCreation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	woke := make(chan struct{}, 1)
 	o, err := newVnodeObserver(func() {
@@ -34,6 +35,7 @@ func TestVnodeObserverWakesOnEntryCreation(t *testing.T) {
 }
 
 func TestVnodeObserverUsesOneDescriptorRegardlessOfEntries(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for i := range 200 {
 		require.NoError(t, os.WriteFile(
@@ -51,6 +53,7 @@ func TestVnodeObserverUsesOneDescriptorRegardlessOfEntries(t *testing.T) {
 // run loop: it writes the self-pipe wake so the blocked Kevent returns, Close
 // waits for run() to exit, and no goroutine is left blocked on the kqueue.
 func TestVnodeObserverCloseInterruptsBlockedRun(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	o, err := newVnodeObserver(func() {})
 	require.NoError(t, err)
@@ -75,6 +78,7 @@ func TestVnodeObserverCloseInterruptsBlockedRun(t *testing.T) {
 // Close does not return before the first finishes: every Close returns only
 // after run() exited and the descriptors are torn down.
 func TestVnodeObserverConcurrentCloseWaitsForTeardown(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	o, err := newVnodeObserver(func() {})
 	require.NoError(t, err)
@@ -107,6 +111,7 @@ func TestVnodeObserverConcurrentCloseWaitsForTeardown(t *testing.T) {
 }
 
 func TestVnodeObserverRemoveAndCloseAreIdempotent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	o, err := newVnodeObserver(func() {})
 	require.NoError(t, err)

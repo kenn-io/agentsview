@@ -11,6 +11,7 @@ import (
 )
 
 func TestReportingRangeCoversDatedReportingSources(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		seed string
@@ -127,6 +128,7 @@ func TestReportingRangeCoversDatedReportingSources(t *testing.T) {
 }
 
 func TestReportingRangeUntimedEvidence(t *testing.T) {
+	t.Parallel()
 	for _, source := range []struct {
 		name         string
 		messageCount int
@@ -178,6 +180,7 @@ func TestReportingRangeUntimedEvidence(t *testing.T) {
 }
 
 func TestReportingRangeWithoutCursorUsageTable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().ExecContext(t.Context(), `
 		DROP TABLE cursor_usage_events;
@@ -197,6 +200,7 @@ func TestReportingRangeWithoutCursorUsageTable(t *testing.T) {
 }
 
 func TestReportingRangeSeeksEventHours(t *testing.T) {
+	t.Parallel()
 	assertReportingRangeSeeks(t, testDB(t))
 }
 
@@ -211,6 +215,7 @@ func assertReportingRangeSeeks(t *testing.T, d *DB) {
 }
 
 func TestReportingRangeBeforeAndAfterIndexBuild(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().ExecContext(ctx, `

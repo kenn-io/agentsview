@@ -10,6 +10,7 @@ import (
 )
 
 func TestLateResultBatchWithinSQLiteVariableLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
 	insertMessages(t, d, Message{
@@ -55,6 +56,7 @@ func TestLateResultBatchWithinSQLiteVariableLimit(t *testing.T) {
 }
 
 func TestLateResultAgentBackfillWithinSQLiteVariableLimit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
 	events := make([]ToolResultEvent, 350)
@@ -107,6 +109,7 @@ func TestLateResultAgentBackfillWithinSQLiteVariableLimit(t *testing.T) {
 }
 
 func TestWriteSessionIncrementalPreservesRawResultContract(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name        string
 		contents    []string
@@ -166,6 +169,7 @@ func TestWriteSessionIncrementalPreservesRawResultContract(t *testing.T) {
 }
 
 func TestLateResultKeepsRawAnonymousParticipation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -194,6 +198,7 @@ func TestLateResultKeepsRawAnonymousParticipation(t *testing.T) {
 }
 
 func TestLateResultRequiresMetadataForArchivedEvents(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -232,6 +237,7 @@ func TestLateResultRequiresMetadataForArchivedEvents(t *testing.T) {
 }
 
 func TestLateResultIdentitySurvivesTranscriptReplacement(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	event := ToolResultEvent{ToolUseID: "call", Content: "x\x01", ContentLength: 2}
@@ -277,6 +283,7 @@ func TestLateResultIdentitySurvivesTranscriptReplacement(t *testing.T) {
 }
 
 func TestRepeatedResultFillsMissingSubagentIdentity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "parent", "project-a")
 	events := []ToolResultEvent{

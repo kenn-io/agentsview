@@ -88,6 +88,7 @@ func TestActivityKeptSpawnEdgeChangesLauncher(t *testing.T) {
 }
 
 func TestActivityKeptHiddenRunEligibility(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	keptActivitySession(t, d, "visible", "project-a", "2026-06-13")
@@ -131,6 +132,7 @@ func TestActivityKeptHiddenRunEligibility(t *testing.T) {
 }
 
 func TestActivityReportKeptReuse(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySessionWithClaudePair(t, d, "past", "project-a", "2026-06-14", "past-message", "past-request")
 	keptActivitySession(t, d, "current", "project-a", "2026-06-17")
@@ -151,6 +153,7 @@ func TestActivityReportKeptReuse(t *testing.T) {
 }
 
 func TestActivityReportKeptSkipsTimeDependentTermination(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySession(t, d, "past", "project-a", "2026-06-14")
 	q := dayQuery(t, "2026-06-14", "UTC")
@@ -161,6 +164,7 @@ func TestActivityReportKeptSkipsTimeDependentTermination(t *testing.T) {
 }
 
 func TestActivityReportKeptManyFacts(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySession(t, d, "past", "project-a", "2026-06-14")
 	messages := make([]Message, 256)
@@ -197,6 +201,7 @@ func TestActivityReportKeptManyFacts(t *testing.T) {
 }
 
 func TestActivityReportKeptReinsertsOnlyWhenWatermarkAdvances(t *testing.T) {
+	t.Parallel()
 	for _, partial := range []bool{false, true} {
 		name := "ended"
 		if partial {
@@ -249,6 +254,7 @@ func TestActivityReportKeptReinsertsOnlyWhenWatermarkAdvances(t *testing.T) {
 }
 
 func TestActivityReportKeptResumedSessionPeerChanges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		messageID string
@@ -288,6 +294,7 @@ func TestActivityReportKeptResumedSessionPeerChanges(t *testing.T) {
 }
 
 func TestActivityReportKeptUnrelatedPeerReplayDoesNotRebuild(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySessionWithClaudePair(t, d, "candidate", "project-a", "2026-06-14", "shared-message", "shared-request")
 	insertSession(t, d, "excluded-peer", "project-b", func(s *Session) {
@@ -332,6 +339,7 @@ func TestActivityReportKeptUnrelatedPeerReplayDoesNotRebuild(t *testing.T) {
 }
 
 func TestActivityReportKeptJournalReadsChangesPastSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySession(t, d, "past", "project-a", "2026-06-14")
 	q, f := dayQuery(t, "2026-06-14", "UTC"), AnalyticsFilter{Timezone: "UTC"}
@@ -358,6 +366,7 @@ func TestActivityReportKeptJournalReadsChangesPastSnapshot(t *testing.T) {
 }
 
 func TestActivityReportKeptInvalidatesForTerminalEventAfterRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySession(t, d, "old", "project-a", "2026-06-12")
 	q, f := dayQuery(t, "2026-06-14", "UTC"), AnalyticsFilter{Timezone: "UTC"}
@@ -381,6 +390,7 @@ func TestActivityReportKeptInvalidatesForTerminalEventAfterRange(t *testing.T) {
 }
 
 func TestActivityReportKeptIgnoresSameIdentityObservationFromToday(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySession(t, d, "past", "project-a", "2026-06-14")
 	identity := export.ProjectIdentityObservation{
@@ -418,6 +428,7 @@ func TestActivityReportKeptIgnoresSameIdentityObservationFromToday(t *testing.T)
 }
 
 func TestActivityReportKeptValidationWaitsForBulkReadPermit(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySession(t, d, "past", "project-a", "2026-06-14")
 	q, f := dayQuery(t, "2026-06-14", "UTC"), AnalyticsFilter{Timezone: "UTC"}
@@ -442,6 +453,7 @@ func TestActivityReportKeptValidationWaitsForBulkReadPermit(t *testing.T) {
 }
 
 func TestActivityReportKeptChanges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		prepare func(*testing.T, *DB)
@@ -549,6 +561,7 @@ func TestActivityReportKeptChanges(t *testing.T) {
 }
 
 func TestActivityReportKeptReadOnlyAndSwappedArchives(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySession(t, d, "past", "project-a", "2026-06-14")
 	f := AnalyticsFilter{Timezone: "UTC"}
@@ -590,6 +603,7 @@ func TestActivityReportKeptReadOnlyAndSwappedArchives(t *testing.T) {
 }
 
 func TestActivityOngoingUsageClock(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySession(t, d, "past", "project-a", "2026-06-14")
 	insertSession(t, d, "empty", "project-empty", func(s *Session) {
@@ -656,6 +670,7 @@ func TestActivityOngoingUsageClock(t *testing.T) {
 }
 
 func TestActivityOngoingUsageChanges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		write  func(*testing.T, *DB)
@@ -694,6 +709,7 @@ func TestActivityOngoingUsageChanges(t *testing.T) {
 }
 
 func TestActivityOngoingUsageLateTerminal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	keptActivitySession(t, d, "active", "project-a", "2026-06-16")
 	insertSession(t, d, "old", "project-a", func(s *Session) {
@@ -727,6 +743,7 @@ func TestActivityOngoingUsageLateTerminal(t *testing.T) {
 }
 
 func TestActivityKeptInvalidatesOnExternalParentRenameAndRestore(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	insertSession(t, d, "parent", "project-a", func(s *Session) {
@@ -774,6 +791,7 @@ func TestActivityKeptInvalidatesOnExternalParentRenameAndRestore(t *testing.T) {
 }
 
 func TestActivityKeptInvalidatesThroughSoftDeletedIntermediateSubagent(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	insertSession(t, d, "root", "project-a", func(s *Session) {

@@ -152,6 +152,7 @@ func TestSessionStatsFactsLimitsAndOwnership(t *testing.T) {
 }
 
 func TestSessionStatsFactsSnapshotAndReaderSwap(t *testing.T) {
+	t.Parallel()
 	for _, swap := range []bool{false, true} {
 		t.Run(map[bool]string{false: "writer", true: "reader swap"}[swap], func(t *testing.T) {
 			d := testDB(t)
@@ -269,6 +270,7 @@ func TestSessionStatsFactsPricingChanges(t *testing.T) {
 }
 
 func TestSessionStatsFactsWarmSkipsTranscriptReads(t *testing.T) {
+	t.Parallel()
 	for _, filter := range []string{"agent", "window"} {
 		t.Run(filter, func(t *testing.T) {
 			d := testDB(t)
@@ -309,6 +311,7 @@ func TestSessionStatsFactsWarmSkipsTranscriptReads(t *testing.T) {
 }
 
 func TestSessionStatsFactsWriteReadsOnlyChangedSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedStatsFacts(t, d)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "codex", statsFactMessages("codex", 50)))

@@ -30,6 +30,7 @@ func museFixtureChildLog() string {
 }
 
 func TestParseMuseSessionFoldsRunEvents(t *testing.T) {
+	t.Parallel()
 	result, err := parseMuseSession(t.Context(), museFixtureParentLog(), "host")
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -113,6 +114,7 @@ func TestParseMuseSessionFoldsRunEvents(t *testing.T) {
 }
 
 func TestParseMuseSubagentLinksParentAndInheritsWorkspace(t *testing.T) {
+	t.Parallel()
 	result, err := parseMuseSession(t.Context(), museFixtureChildLog(), "host")
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -131,6 +133,7 @@ func TestParseMuseSubagentLinksParentAndInheritsWorkspace(t *testing.T) {
 }
 
 func TestParseMuseSessionIgnoresLogWithoutOwnStream(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "2026", "09", "10", "own-id")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, museLogName)
@@ -144,6 +147,7 @@ func TestParseMuseSessionIgnoresLogWithoutOwnStream(t *testing.T) {
 }
 
 func TestMuseToolCall(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		call         string

@@ -40,6 +40,7 @@ func upgradedCodexTrash(t *testing.T) *DB {
 }
 
 func TestFindPruneCandidatesLegacyCodexTrash(t *testing.T) {
+	t.Parallel()
 	d := upgradedCodexTrash(t)
 	ctx := t.Context()
 	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET ended_at =
@@ -53,6 +54,7 @@ func TestFindPruneCandidatesLegacyCodexTrash(t *testing.T) {
 }
 
 func TestLegacyCodexTrashBlocksAbsentPageWrites(t *testing.T) {
+	t.Parallel()
 	d := upgradedCodexTrash(t)
 	ctx := t.Context()
 	page := Session{ID: legacyTrashMissingPage, Agent: "codex", Project: "sample", Machine: "local"}
@@ -70,6 +72,7 @@ func TestLegacyCodexTrashBlocksAbsentPageWrites(t *testing.T) {
 }
 
 func TestRestoreLegacyCodexTrashEndsThreadScope(t *testing.T) {
+	t.Parallel()
 	for _, restoreID := range []string{legacyTrashThread, legacyTrashPage} {
 		t.Run(restoreID, func(t *testing.T) {
 			d := upgradedCodexTrash(t)
@@ -104,6 +107,7 @@ func TestRestoreLegacyCodexTrashEndsThreadScope(t *testing.T) {
 }
 
 func TestPurgeLegacyCodexTrashRetainsThreadExclusion(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"delete", "delete_trashed", "delete_many", "empty_trash"} {
 		t.Run(method, func(t *testing.T) {
 			d := upgradedCodexTrash(t)
@@ -180,6 +184,7 @@ func TestPurgeLegacyCodexTrashRetainsThreadExclusion(t *testing.T) {
 }
 
 func TestPurgeLegacyCodexTrashPageKeepsSiblingScope(t *testing.T) {
+	t.Parallel()
 	d := upgradedCodexTrash(t)
 	ctx := t.Context()
 	n, err := d.DeleteSessionIfTrashed(ctx, legacyTrashPage)

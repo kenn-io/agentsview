@@ -7,6 +7,7 @@ import (
 )
 
 func TestResolveWorktreePattern(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, prefix, pattern, cwd, project string
 	}{
@@ -48,6 +49,7 @@ func TestResolveWorktreePattern(t *testing.T) {
 }
 
 func TestRepoDotWorktreesLayoutMatchesItsPattern(t *testing.T) {
+	t.Parallel()
 	for _, cwd := range []string{
 		"/code/sample-app.worktrees/feature/src",
 		"/code/sample-app.worktrees",

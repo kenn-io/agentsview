@@ -39,6 +39,7 @@ func seedConversationTombstones(t *testing.T, d *DB) {
 }
 
 func TestPruneConversationTombstonesRestartsOlderReaders(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
@@ -106,6 +107,7 @@ func TestPruneConversationTombstonesRestartsOlderReaders(t *testing.T) {
 }
 
 func TestCompactPrunesConversationTombstones(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedConversationTombstones(t, d)
 	_, removed := conversationTombstoneCounts(t, d)
@@ -120,6 +122,7 @@ func TestCompactPrunesConversationTombstones(t *testing.T) {
 }
 
 func TestPruneConversationTombstonesFreshWalkPagesBelowFloor(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "long", Project: "sample", Machine: "local", Agent: "codex"}))
@@ -170,6 +173,7 @@ func TestPruneConversationTombstonesFreshWalkPagesBelowFloor(t *testing.T) {
 }
 
 func TestPruneConversationTombstonesBodyReadReportsSuperseded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
@@ -191,6 +195,7 @@ func TestPruneConversationTombstonesBodyReadReportsSuperseded(t *testing.T) {
 }
 
 func TestPruneConversationTombstonesKeepsNativeIdentity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
@@ -224,6 +229,7 @@ func TestPruneConversationTombstonesKeepsNativeIdentity(t *testing.T) {
 }
 
 func TestPruneExpiredConversationTombstonesKeepsRetentionWindow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	const retention = 7 * 24 * time.Hour
@@ -273,6 +279,7 @@ func TestPruneExpiredConversationTombstonesKeepsRetentionWindow(t *testing.T) {
 }
 
 func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedConversationTombstones(t, d)
 	_, removed := conversationTombstoneCounts(t, d)
@@ -310,6 +317,7 @@ func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 }
 
 func TestPruneChurnedConversationTombstonesHoldback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
@@ -372,6 +380,7 @@ func TestConversationChurnPageCountsLiveRevisions(t *testing.T) {
 }
 
 func TestPruneChurnedConversationTombstonesState(t *testing.T) {
+	t.Parallel()
 	inactive := testDB(t)
 	n, err := inactive.PruneChurnedConversationTombstones(t.Context())
 	require.NoError(t, err)
@@ -399,6 +408,7 @@ func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 }
 
 func TestConversationChurnScanExcludedFromRebuild(t *testing.T) {
+	t.Parallel()
 	source := testDB(t)
 	seedConversationTombstones(t, source)
 	_, err := source.PruneChurnedConversationTombstones(t.Context())
@@ -411,6 +421,7 @@ func TestConversationChurnScanExcludedFromRebuild(t *testing.T) {
 }
 
 func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedConversationTombstones(t, d)
 	ctx := t.Context()
@@ -465,6 +476,7 @@ func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testi
 }
 
 func TestConversationChurnCutoffThresholds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                  string
 		live, removed, native int
@@ -500,6 +512,7 @@ func TestConversationChurnCutoffThresholds(t *testing.T) {
 }
 
 func TestPruneChurnedConversationTombstonesNativeDeletionRechecksSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"mixed", "other", "native"} {

@@ -10,6 +10,7 @@ import (
 )
 
 func TestPrimeAgentProviderParsesFlatSessionAndAttributedUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// Prime Agent v0.7.0 can allocate the transcript filename before the
 	// session header, so their UUIDs are not guaranteed to match.
@@ -73,6 +74,7 @@ func TestPrimeAgentProviderParsesFlatSessionAndAttributedUsage(t *testing.T) {
 }
 
 func TestPrimeAgentParentSessionPathSeparators(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		header string
@@ -101,6 +103,7 @@ func TestPrimeAgentParentSessionPathSeparators(t *testing.T) {
 }
 
 func TestPrimeAgentAttributedUsageUsesLastKnownTargetAggregate(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"type":"session","version":3,"id":"usage-session","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`,
 		`{"type":"message","id":"user-1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"hello"}}`,
@@ -120,6 +123,7 @@ func TestPrimeAgentAttributedUsageUsesLastKnownTargetAggregate(t *testing.T) {
 }
 
 func TestPrimeAgentFindSourceVerifiesDirectFilenameHeader(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		directID   string
@@ -165,6 +169,7 @@ func TestPrimeAgentFindSourceVerifiesDirectFilenameHeader(t *testing.T) {
 }
 
 func TestPrimeAgentFindSourceRejectsMismatchedStoredHints(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		useFingerprint bool
@@ -205,6 +210,7 @@ func TestPrimeAgentFindSourceRejectsMismatchedStoredHints(t *testing.T) {
 }
 
 func TestPrimeAgentParentSessionUsesSiblingHeaderID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	parentPath := filepath.Join(root, "parent-file-id.jsonl")
 	childPath := filepath.Join(root, "child-file-id.jsonl")

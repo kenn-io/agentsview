@@ -172,6 +172,7 @@ func TestResolveActivityReport_BadBucket(t *testing.T) {
 }
 
 func TestResolveActivityReportRejectsSessionRangePastBucketCount(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	_, err := resolveActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "day", Date: "2026-06-16", Timezone: "UTC",
@@ -181,6 +182,7 @@ func TestResolveActivityReportRejectsSessionRangePastBucketCount(t *testing.T) {
 }
 
 func TestResolveActivityReport_JSONShape(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	r, err := resolveActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "day", Date: "2026-06-16", Timezone: "UTC",
@@ -237,6 +239,7 @@ func TestActivityReport_UsesDiscoveredDaemon(t *testing.T) {
 }
 
 func TestFetchHTTPActivityReportContinuesRequestedGeneration(t *testing.T) {
+	t.Parallel()
 	reportRequests := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/activity/report", func(w http.ResponseWriter, _ *http.Request) {
@@ -373,6 +376,7 @@ func mustLocation(t *testing.T, name string) *time.Location {
 }
 
 func TestFmtRangeBound_RendersInTimezone(t *testing.T) {
+	t.Parallel()
 	chicago := mustLocation(t, "America/Chicago")
 	// 05:00Z is local midnight in Chicago (CDT, UTC-5) in June.
 	assert.Equal(t, "2026-06-16", fmtRangeBound("2026-06-16T05:00:00Z", chicago))
@@ -383,6 +387,7 @@ func TestFmtRangeBound_RendersInTimezone(t *testing.T) {
 }
 
 func TestFmtInstant_NilAndTimezone(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "—", fmtInstant(nil, time.UTC))
 	chicago := mustLocation(t, "America/Chicago")
 	ts := "2026-06-16T05:30:00Z" // 00:30 CDT
@@ -440,6 +445,7 @@ func fallbackPricedModel(t *testing.T) string {
 // seeds the fallback rates before resolving, exactly as runActivityReport does,
 // so the report's cost is non-zero.
 func TestResolveActivityReport_PricesFreshDBUsage(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	model := fallbackPricedModel(t)
 

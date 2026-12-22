@@ -11,6 +11,7 @@ import (
 )
 
 func TestClassifyOnePath_OpenHands(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(
 		root, "086c7ecf6cb746b69fbcb900358d1247",

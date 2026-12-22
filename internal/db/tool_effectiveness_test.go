@@ -45,6 +45,7 @@ func seedToolRateFixture(t *testing.T, d *DB) {
 }
 
 func TestToolEffectivenessFilteredRatesAndEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedToolRateFixture(t, d)
 	for _, tc := range []struct {
@@ -108,6 +109,7 @@ func TestToolEffectivenessFilteredRatesAndEvidence(t *testing.T) {
 }
 
 func TestToolEffectivenessEvidenceDayAndHour(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "evidence-day", "project-a", func(s *Session) { s.StartedAt = new("2025-06-01T23:59:00Z") })
 	for i, ts := range []string{"2025-06-01T23:59:00Z", "2025-06-02T00:01:00Z", "2025-06-02T00:30:00Z", "2025-06-02T01:30:00Z"} {
@@ -143,6 +145,7 @@ func TestToolEffectivenessEvidenceDayAndHour(t *testing.T) {
 }
 
 func TestToolEffectivenessMissingAndUnknownDenominators(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "unknown", "project-a")
 	m := asstMsgAt("unknown", 0, "tool", "2025-06-02T00:00:00Z")
@@ -185,6 +188,7 @@ func TestToolEffectivenessMissingAndUnknownDenominators(t *testing.T) {
 }
 
 func TestToolObservationsReplacementFingerprintAndOrphanCopy(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedToolRateFixture(t, d)
 	before, err := d.ToolCallFingerprint(t.Context(), "recovered")
@@ -245,6 +249,7 @@ func TestToolObservationsReplacementFingerprintAndOrphanCopy(t *testing.T) {
 }
 
 func TestToolObservationsFullReplaceWritesWithCalls(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"single", "batch", "batch-transcripts", "observations-transcripts"} {
 		t.Run(route, func(t *testing.T) {
 			d := testDB(t)
@@ -289,6 +294,7 @@ func TestToolObservationsFullReplaceWritesWithCalls(t *testing.T) {
 }
 
 func TestToolObservationDeltaPointUpdatesAndRollback(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedToolRateFixture(t, d)
 	before, err := d.GetAllMessages(t.Context(), "recovered")
@@ -311,6 +317,7 @@ func TestToolObservationDeltaPointUpdatesAndRollback(t *testing.T) {
 }
 
 func TestBuildToolMetricEvidenceLinksOnlyStoredMessages(t *testing.T) {
+	t.Parallel()
 	counts := ToolEffectivenessCounts{EmptyCalls: 1}
 	for _, tc := range []struct {
 		name    string

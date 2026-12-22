@@ -87,6 +87,7 @@ func TestCodexCloudServeStatusLines(t *testing.T) {
 // sync run is active queue one more run, and a trigger already queued is
 // not an error.
 func TestCodexCloudTriggerCoalesces(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	release := make(chan struct{})
@@ -125,6 +126,7 @@ func TestCodexCloudTriggerCoalesces(t *testing.T) {
 // A background daemon reaps itself when idle. Each Codex cloud job holds
 // a work lease while it runs, so a long import is not cut off.
 func TestCodexCloudJobsKeepTheDaemonAwakeWhileRunning(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		job  func(gates func() codexcloud.Gates, idle *server.IdleTracker) poller.Job

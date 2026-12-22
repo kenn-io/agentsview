@@ -161,6 +161,7 @@ func TestDaemonCommandRejectsArgumentsAndServeFlags(t *testing.T) {
 }
 
 func TestDaemonStartUsesConfigOnlyPolicyAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	var gotArgs []string
 	var gotPolicy backgroundLaunchPolicy
@@ -188,6 +189,7 @@ func TestDaemonStartUsesConfigOnlyPolicyAndIsIdempotent(t *testing.T) {
 }
 
 func TestDaemonStartStreamsProgressUntilReady(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.startBackground = func(ctx context.Context,
 		_ config.Config, _ []string, _ serveReplacementOptions,
@@ -251,6 +253,7 @@ func TestDaemonStartCancellationLeavesChildRunning(t *testing.T) {
 }
 
 func TestDaemonStopUsesStartupStateFallbackWhileStarting(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.isStarting = func(context.Context, string) bool { return true }
 	deps.readStartupState = func(string) *startupState {
@@ -285,6 +288,7 @@ func TestDaemonStopUsesStartupStateFallbackWhileStarting(t *testing.T) {
 }
 
 func TestDaemonStopUsesStartupStateFallbackWhenRuntimeStoreInspectionFails(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.writableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return nil, errors.New("store unavailable")
@@ -316,6 +320,7 @@ func TestDaemonStopRegisteredRuntimePreservesStartupGuard(t *testing.T) {
 }
 
 func TestDaemonStartUsesStartupStateFallbackWhileStarting(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.isStarting = func(context.Context, string) bool { return true }
 	deps.writableRuntime = func(context.Context, string, string) *DaemonRuntime {
@@ -381,6 +386,7 @@ func TestDaemonStartLateStartupLockDoesNotReportSuccess(t *testing.T) {
 }
 
 func TestDaemonStartLaunchContentionTerminalStates(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		observation daemonLaunchObservation
@@ -440,6 +446,7 @@ func TestDaemonStartLaunchContentionTerminalStates(t *testing.T) {
 }
 
 func TestDaemonStatusRendersStoppedStartingReadOnlyAndIncompatible(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		setup    func(*daemonCommandDeps)
@@ -572,6 +579,7 @@ func TestDaemonStatusListsEveryWriterAndSurfacesInspectionErrors(t *testing.T) {
 }
 
 func TestDaemonStatusUsesStartupStateFallbackWhenRuntimeStoreInspectionFails(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.statusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return nil, errors.New("store unavailable")
@@ -591,6 +599,7 @@ func TestDaemonStatusUsesStartupStateFallbackWhenRuntimeStoreInspectionFails(t *
 }
 
 func TestDaemonStatusNotRespondingIsUseful(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.statusRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{testWritableRecord(55, "/runtime/55.json")}, nil
@@ -605,6 +614,7 @@ func TestDaemonStatusNotRespondingIsUseful(t *testing.T) {
 }
 
 func TestDaemonStatusUsesPingVersionAsAuthoritative(t *testing.T) {
+	t.Parallel()
 	endpoint := newPingDaemon(t)
 	for _, tt := range []struct {
 		name          string
@@ -742,6 +752,7 @@ func TestDaemonStopStartingConfigFailureAndContentionSignalNobody(t *testing.T) 
 }
 
 func TestDaemonStopMultipleWritersAndRepeatIsIdempotent(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	records := []daemon.RuntimeRecord{
 		testWritableRecord(81, "/runtime/81.json"),
@@ -767,6 +778,7 @@ func TestDaemonStopMultipleWritersAndRepeatIsIdempotent(t *testing.T) {
 }
 
 func TestDaemonRestartValidatesBeforeStoppingAndUsesFreshConfig(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	dataDir := t.TempDir()
 	deps.resolveDataDir = func() (string, error) { return dataDir, nil }
@@ -805,6 +817,7 @@ func TestDaemonRestartValidatesBeforeStoppingAndUsesFreshConfig(t *testing.T) {
 }
 
 func TestDaemonRestartStreamsProgressUntilReady(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.writableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return []daemon.RuntimeRecord{testWritableRecord(91, "/runtime/91.json")}, nil
@@ -853,6 +866,7 @@ func TestDaemonRestartStreamsProgressUntilReady(t *testing.T) {
 }
 
 func TestDaemonRestartProgressHeartbeatUsesUnroundedElapsed(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	progress := daemonLaunchProgressWriter{w: &out}
 	startedAt := time.Unix(100, 0)
@@ -1059,6 +1073,7 @@ func TestDaemonRestartFailurePathsSignalNobody(t *testing.T) {
 }
 
 func TestDaemonRestartUsesStartupStateFallbackWhileStarting(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.isStarting = func(context.Context, string) bool { return true }
 	deps.readStartupState = func(string) *startupState {
@@ -1098,6 +1113,7 @@ func TestDaemonRestartUsesStartupStateFallbackWhileStarting(t *testing.T) {
 }
 
 func TestDaemonRestartUsesStartupStateFallbackWhenRuntimeStoreInspectionFails(t *testing.T) {
+	t.Parallel()
 	deps, out := daemonCommandTestDeps(t)
 	deps.writableRecords = func(context.Context, string, string) ([]daemon.RuntimeRecord, error) {
 		return nil, errors.New("store unavailable")
@@ -1297,6 +1313,7 @@ func TestDaemonStartPromotesAutomaticDaemon(t *testing.T) {
 }
 
 func TestRestartCommandSelectsLifetime(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		command                    string
 		persistent, wantPersistent bool

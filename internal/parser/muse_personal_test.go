@@ -13,6 +13,7 @@ import (
 )
 
 func TestMusePersonalFixture(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentType("muse-personal"), ProviderConfig{Roots: []string{filepath.Join("testdata", "muse_personal")}, Machine: "fixture"})
 	require.True(t, ok, "Muse Personal must have a distinct registered provider")
 	sources, err := provider.Discover(t.Context())
@@ -65,6 +66,7 @@ func TestMusePersonalFixture(t *testing.T) {
 // testdata/muse_personal/sources. Each models one value of the top-level
 // source that Muse Personal stamps on its first user-role item.
 func TestMusePersonalSourceSessionKind(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		fixture   string
 		wantKind  string
@@ -106,6 +108,7 @@ func TestMusePersonalSourceSessionKind(t *testing.T) {
 }
 
 func TestMusePersonalSessionKindUsesFirstUserItem(t *testing.T) {
+	t.Parallel()
 	// item omits the source key when source is empty.
 	item := func(seq int, source, role, text string) string {
 		sourceField := ""
@@ -167,6 +170,7 @@ func TestMusePersonalSessionKindUsesFirstUserItem(t *testing.T) {
 }
 
 func TestMusePersonalSubagentParentLink(t *testing.T) {
+	t.Parallel()
 	const (
 		parent   = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
 		other    = "99999999-aaaa-4bbb-8ccc-dddddddddddd"
@@ -229,6 +233,7 @@ func TestMusePersonalSubagentParentLink(t *testing.T) {
 }
 
 func TestMusePersonalSessionKindWaitsForCompleteTail(t *testing.T) {
+	t.Parallel()
 	run := `{"type":"item","seq":0,"source":"scheduler.cron","created_at":"2026-10-05T15:04:06Z","item":{"type":"message","role":"user","text":"run"}}`
 	p, path := musePersonalTestProvider(t, run)
 	out := musePersonalTestParse(t, p)
@@ -240,6 +245,7 @@ func TestMusePersonalSessionKindWaitsForCompleteTail(t *testing.T) {
 }
 
 func TestMusePersonalHeaderFieldsMatchExactJSONNames(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, "")
 	header := strings.Replace(musePersonalTestHeader, `"type"`, `"Type"`, 1)
 	require.NoError(t, os.WriteFile(path, []byte(header+musePersonalTestItem(0, `{"type":"message","role":"user","text":"hello"}`)), 0o600))
@@ -279,6 +285,7 @@ func musePersonalTestParse(t *testing.T, p Provider) ParseOutcome {
 }
 
 func TestMusePersonalOccurrencePairing(t *testing.T) {
+	t.Parallel()
 	call := `{"type":"function_call","call_id":"same","name":"exec","arguments":"{\"x\":1}"}`
 	output := func(text string) string {
 		return fmt.Sprintf(`{"type":"function_call_output","call_id":"same","output":%q,"success":false}`, text)
@@ -308,6 +315,7 @@ func TestMusePersonalOccurrencePairing(t *testing.T) {
 }
 
 func TestMusePersonalReplayAndSequenceOrder(t *testing.T) {
+	t.Parallel()
 	one := musePersonalTestItem(9, `{"type":"message","role":"user","text":"first"}`)
 	different := musePersonalTestItem(9, `{"type":"message","role":"assistant","text":"different"}`)
 	checkpoint := `{"type":"compaction_checkpoint","checkpoint_seq":0,"created_at":1791212760,"summary":"summary","details_json":"hidden replacement"}` + "\n"
@@ -330,6 +338,7 @@ func TestMusePersonalReplayAndSequenceOrder(t *testing.T) {
 }
 
 func TestMusePersonalDefersUnterminatedTail(t *testing.T) {
+	t.Parallel()
 	for _, tail := range []string{`{"type":"item"`, strings.TrimSuffix(musePersonalTestItem(1, `{"type":"message","role":"assistant","text":"complete JSON but no newline"}`), "\n")} {
 		p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"prefix"}`)+tail)
 		out := musePersonalTestParse(t, p)
@@ -345,6 +354,7 @@ func TestMusePersonalDefersUnterminatedTail(t *testing.T) {
 }
 
 func TestMusePersonalAdvisoryIndex(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, index, want string }{
 		{"missing", "", "2026-10-05T15:04:06Z"},
 		{"trailing JSON", `{"version":1,"sessions":[{"session_id":"11111111-2222-4333-8444-555555555555","agent_id":"66666666-7777-4888-8999-000000000000","created_at":"2026-10-05T15:04:05Z","updated_at":"2026-10-05T16:00:00Z"}]} {}`, "2026-10-05T15:04:06Z"},
@@ -374,6 +384,7 @@ func TestMusePersonalAdvisoryIndex(t *testing.T) {
 }
 
 func TestMusePersonalLateSignedThinkingFixture(t *testing.T) {
+	t.Parallel()
 	body, err := os.ReadFile(filepath.Join("testdata", "muse_personal", "seq-inversion.jsonl"))
 	require.NoError(t, err)
 	p, path := musePersonalTestProvider(t, "")
@@ -397,6 +408,7 @@ func TestMusePersonalLateSignedThinkingFixture(t *testing.T) {
 }
 
 func TestMusePersonalUnknownDiscriminators(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, record, want string }{
 		{"record", `{"type":"future_record","source":"runtime.future","created_at":"2026-10-05T15:04:06Z","text":"opaque-sentinel-body"}` + "\n", "unsupported:record:future_record"},
 		{"role", musePersonalTestItem(0, `{"type":"message","role":"future_role","text":"opaque-sentinel-body"}`), "unsupported:role:future_role"},
@@ -417,6 +429,7 @@ func TestMusePersonalUnknownDiscriminators(t *testing.T) {
 }
 
 func TestMusePersonalFutureRecordTimestampShapes(t *testing.T) {
+	t.Parallel()
 	for _, timestamp := range []string{`"2026-10-05T15:04:06Z"`, `1791212646`} {
 		t.Run(timestamp, func(t *testing.T) {
 			p, _ := musePersonalTestProvider(t, `{"type":"future_record","created_at":`+timestamp+`,"opaque":"private-body"}`+"\n")

@@ -17,6 +17,7 @@ import (
 )
 
 func TestPrunerKeepsSharedSourceFiles(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"delete", "dry run", "abort"} {
 		t.Run(mode, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
@@ -64,6 +65,7 @@ func TestPrunerKeepsSharedSourceFiles(t *testing.T) {
 }
 
 func TestPrunerAgentKeepsTrashedHermesStore(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	hermes := filepath.Join(t.TempDir(), "state.db")
 	claude := filepath.Join(t.TempDir(), "session.jsonl")
@@ -105,6 +107,7 @@ func TestPrunerAgentKeepsTrashedHermesStore(t *testing.T) {
 }
 
 func TestPrunerRemovesClaudeAndKeepsHermes(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	claude := filepath.Join(t.TempDir(), "session.jsonl")
 	hermes := filepath.Join(t.TempDir(), "state.db")
@@ -132,6 +135,7 @@ func TestPrunerRemovesClaudeAndKeepsHermes(t *testing.T) {
 }
 
 func TestPrunerRemovesStandaloneTranscripts(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []string{"hermes", "augure-desktop", "pi"} {
 		t.Run(agent, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
@@ -168,6 +172,7 @@ func TestPrunerRemovesStandaloneTranscripts(t *testing.T) {
 }
 
 func TestDeleteFilesCountsExistingContainers(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "profile#one", "state.db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("app state"), 0o600))
@@ -186,6 +191,7 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 }
 
 func TestDeleteFilesDoesNotSplitHashDirectory(t *testing.T) {
+	t.Parallel()
 	prefix := filepath.Join(t.TempDir(), "profile")
 	require.NoError(t, os.WriteFile(prefix, []byte("unrelated file"), 0o600))
 	sessions := []db.Session{
@@ -214,6 +220,7 @@ func TestPrunerEmptyFilterReturnsError(t *testing.T) {
 }
 
 func TestPrunerPrunesChainsInOnePass(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	rows := []struct{ id, parent string }{
@@ -241,6 +248,7 @@ func TestPrunerPrunesChainsInOnePass(t *testing.T) {
 }
 
 func TestConfirm(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -268,6 +276,7 @@ func TestConfirm(t *testing.T) {
 }
 
 func TestWriteSummary(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{ID: "s1", Project: "projA", FileSize: new(int64(1024))},
 		{ID: "s2", Project: "projA", FileSize: new(int64(2048))},
@@ -288,6 +297,7 @@ By project:
 }
 
 func TestFormatBytes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		input int64
 		want  string
@@ -310,6 +320,7 @@ func TestFormatBytes(t *testing.T) {
 }
 
 func TestPrunerMaxMessagesCountsUserOnly(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 
 	// Session with 1 user message + 49 assistant messages.
@@ -357,6 +368,7 @@ func TestPrunerMaxMessagesCountsUserOnly(t *testing.T) {
 }
 
 func TestPruner_PruneScenarios(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		input      string
@@ -430,6 +442,7 @@ func TestPruner_PruneScenarios(t *testing.T) {
 }
 
 func TestPrunerIDs(t *testing.T) {
+	t.Parallel()
 	for _, dryRun := range []bool{true, false} {
 		t.Run(fmt.Sprintf("dryRun=%t", dryRun), func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
@@ -449,6 +462,7 @@ func TestPrunerIDs(t *testing.T) {
 }
 
 func TestPrunerIDsRejectIncompleteSelection(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "parent", "test")
 	dbtest.SeedSession(t, d, "child", "test", func(s *db.Session) { s.ParentSessionID = new("parent") })
@@ -467,6 +481,7 @@ func TestPrunerIDsRejectIncompleteSelection(t *testing.T) {
 }
 
 func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
@@ -480,6 +495,7 @@ func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
 }
 
 func TestPrunerKeepsNonUTF8SharedPath(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared-\xff.jsonl")
 	err := os.WriteFile(path, []byte("transcript"), 0o600)
@@ -496,6 +512,7 @@ func TestPrunerKeepsNonUTF8SharedPath(t *testing.T) {
 }
 
 func TestPrunerFilterSharedPaths(t *testing.T) {
+	t.Parallel()
 	for _, pathCount := range []int{2, 1001} {
 		t.Run(fmt.Sprintf("paths=%d", pathCount), func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
@@ -528,6 +545,7 @@ func TestPrunerFilterSharedPaths(t *testing.T) {
 }
 
 func TestDeleteFilesRemovesFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	subdir := filepath.Join(dir, "session1")
 	require.NoError(t, os.MkdirAll(subdir, 0o755))
@@ -553,6 +571,7 @@ func TestDeleteFilesRemovesFiles(t *testing.T) {
 }
 
 func TestDeleteFilesMissingFile(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{ID: "s1", FilePath: new("/nonexistent/path/file.jsonl")},
 	}
@@ -563,6 +582,7 @@ func TestDeleteFilesMissingFile(t *testing.T) {
 }
 
 func TestDeleteFilesNilPath(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{ID: "s1", FilePath: nil},
 	}

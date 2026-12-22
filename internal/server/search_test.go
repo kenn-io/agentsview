@@ -92,6 +92,7 @@ func TestHandleSearchSortParam(t *testing.T) {
 }
 
 func TestSearchDateRangeHTTPTransport(t *testing.T) {
+	t.Parallel()
 	spy := &searchSpy{}
 	srv := &Server{
 		cfg: config.Config{Host: "127.0.0.1"}, db: spy,
@@ -112,6 +113,7 @@ func TestSearchDateRangeHTTPTransport(t *testing.T) {
 }
 
 func TestSearchRejectsInvalidDateRange(t *testing.T) {
+	t.Parallel()
 	spy := &searchSpy{}
 	srv := &Server{
 		cfg: config.Config{Host: "127.0.0.1"}, db: spy,

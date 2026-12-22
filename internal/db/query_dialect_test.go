@@ -9,6 +9,7 @@ import (
 )
 
 func TestSessionDateRangePredicatesSkippedMidnight(t *testing.T) {
+	t.Parallel()
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	b.SessionDateRangePredicates("2018-11-04", "2018-11-04", "America/Sao_Paulo", func(col string) string { return col })
 	assert.Equal(t, []any{"2018-11-04T03:00:00Z", "2018-11-05T02:00:00Z"}, b.Args())
@@ -28,6 +29,7 @@ func encodeBranchFilterTokensForTest(branches ...BranchInfo) string {
 }
 
 func TestBuildSessionFilterSQLRendersEquivalentDialectFilters(t *testing.T) {
+	t.Parallel()
 	minToolFailures := 2
 	filter := SessionFilter{
 		Project:              "proj-a",
@@ -144,6 +146,7 @@ func TestBuildSessionFilterSQLRendersEquivalentDialectFilters(t *testing.T) {
 }
 
 func TestBuildSessionFilterSQLResolvesDSTDateBounds(t *testing.T) {
+	t.Parallel()
 	filter := SessionFilter{
 		DateFrom: "2024-03-10",
 		DateTo:   "2024-03-10",
@@ -169,6 +172,7 @@ func TestBuildSessionFilterSQLResolvesDSTDateBounds(t *testing.T) {
 }
 
 func TestBuildSessionFilterSQLRendersIncludeChildrenCTE(t *testing.T) {
+	t.Parallel()
 	filter := SessionFilter{
 		IncludeChildren:  true,
 		Machine:          "laptop,server",
@@ -206,6 +210,7 @@ func TestBuildSessionFilterSQLRendersIncludeChildrenCTE(t *testing.T) {
 }
 
 func TestBuildSessionFilterSQLHandlesEmptyCSVFilters(t *testing.T) {
+	t.Parallel()
 	got, args := BuildSessionFilterSQL(SessionFilter{
 		Machine: ",,",
 		Agent:   "  ",
@@ -216,6 +221,7 @@ func TestBuildSessionFilterSQLHandlesEmptyCSVFilters(t *testing.T) {
 }
 
 func TestBuildSessionFilterSQLRendersBranchPairs(t *testing.T) {
+	t.Parallel()
 	filter := SessionFilter{
 		Machine: "laptop",
 		GitBranch: encodeBranchFilterTokensForTest(
@@ -278,6 +284,7 @@ func branchPairClauseArgsForTest(
 }
 
 func TestBranchPairClauseArgsAcceptsBranchNamesAndLegacyPairs(t *testing.T) {
+	t.Parallel()
 	tokens := "main" + branchListSep +
 		EncodeBranchFilterToken("alpha", "legacy") + branchListSep +
 		NoBranchFilterToken
@@ -291,6 +298,7 @@ func TestBranchPairClauseArgsAcceptsBranchNamesAndLegacyPairs(t *testing.T) {
 }
 
 func TestBranchPairClauseArgsTreatsLegacyPrintableSentinelsAsBranchNames(t *testing.T) {
+	t.Parallel()
 	got, args := branchPairClauseArgsForTest(
 		"project", "git_branch",
 		"__agentsview_no_branch__"+branchListSep+
@@ -305,6 +313,7 @@ func TestBranchPairClauseArgsTreatsLegacyPrintableSentinelsAsBranchNames(t *test
 }
 
 func TestBranchPairClauseArgsMalformedTokenFailsClosed(t *testing.T) {
+	t.Parallel()
 	got, args := branchPairClauseArgsForTest(
 		"project", "git_branch", NoBranchMatchToken, nil,
 	)
@@ -314,6 +323,7 @@ func TestBranchPairClauseArgsMalformedTokenFailsClosed(t *testing.T) {
 }
 
 func TestBranchPairClauseArgsNoMatchDiscardsEarlierBindings(t *testing.T) {
+	t.Parallel()
 	got, args := branchPairClauseArgsForTest(
 		"project", "git_branch", "main"+branchListSep+NoBranchMatchToken,
 		[]any{"existing"},
@@ -324,6 +334,7 @@ func TestBranchPairClauseArgsNoMatchDiscardsEarlierBindings(t *testing.T) {
 }
 
 func TestSessionCursorFragmentsAreParameterized(t *testing.T) {
+	t.Parallel()
 	cursor := SessionCursor{
 		EndedAt: "2026-06-08T12:00:00Z",
 		ID:      "sess-123",
@@ -367,6 +378,7 @@ func TestSessionCursorFragmentsAreParameterized(t *testing.T) {
 }
 
 func TestQueryDialectPredicatesKeepUserValuesParameterized(t *testing.T) {
+	t.Parallel()
 	userPattern := "secret%' OR 1=1 --"
 	userRegex := "(?i)secret.*token"
 
@@ -409,6 +421,7 @@ func TestQueryDialectPredicatesKeepUserValuesParameterized(t *testing.T) {
 }
 
 func TestQueryDialectQualifyIdentifier(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, `"catalog"."schema"."sessions"`,
 		PostgresQueryDialect().Qualify("catalog", "schema", "sessions"))
 	assert.Equal(t, `"safe_name"`,
@@ -424,6 +437,7 @@ func normalizeSQL(s string) string {
 }
 
 func TestBuildSessionFilterSQLPRHost(t *testing.T) {
+	t.Parallel()
 	for _, dialect := range []QueryDialect{SQLiteQueryDialect(), PostgresQueryDialect(), ClickHouseQueryDialect()} {
 		t.Run(dialect.name, func(t *testing.T) {
 			where, args := BuildSessionFilterSQL(SessionFilter{PR: PRFilter{Number: 12}}, dialect)
@@ -447,6 +461,7 @@ func TestBuildSessionFilterSQLPRHost(t *testing.T) {
 }
 
 func TestQueryDialectPosition(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "position('needle' in content)", PostgresQueryDialect().Position("content", "'needle'"))
 	assert.Equal(t, "position(content, 'needle')", ClickHouseQueryDialect().Position("content", "'needle'"))
 	assert.PanicsWithValue(t, "SQL position is unsupported for dialect missing", func() {

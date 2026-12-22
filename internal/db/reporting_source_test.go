@@ -16,6 +16,7 @@ import (
 )
 
 func TestReportingDigestMatchesPerDateExport(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedReportingSourceFixture(t, d)
 	now := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
@@ -69,6 +70,7 @@ func TestReportingDigestMatchesPerDateExport(t *testing.T) {
 }
 
 func TestReportingDigestUsesOneReadSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	from := time.Date(2026, 7, 27, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
@@ -110,6 +112,7 @@ func TestReportingDigestUsesOneReadSnapshot(t *testing.T) {
 }
 
 func TestReportingDigestSourceLoadObserver(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedReportingLongRangeFixture(t, d)
 	now := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
@@ -155,6 +158,7 @@ func TestReportingDigestSourceLoadObserver(t *testing.T) {
 }
 
 func TestReportingDigestPreservesTerminalEventEligibility(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "terminal-only", "terminal-project", func(s *Session) {
 		s.Agent = "agent-a"
@@ -186,6 +190,7 @@ func TestReportingDigestPreservesTerminalEventEligibility(t *testing.T) {
 }
 
 func TestReportingDigestValidatesBeforeSourceLoad(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
 	snapshotCalls := 0
@@ -226,6 +231,7 @@ func TestReportingDigestValidatesBeforeSourceLoad(t *testing.T) {
 }
 
 func TestReportingDigestMatchesCapturedBaseline(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedReportingSourceFixture(t, d)
 	now := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
@@ -342,6 +348,7 @@ func seedReportingLongRangeFixture(t *testing.T, d *DB) {
 // Each date's copies must be sized to that date's rows: buffers sized to the
 // range allocate about the whole source for every date of a 30-day digest.
 func TestReportingSourceForDateCopiesOnlyTheDatesRows(t *testing.T) {
+	t.Parallel()
 	var source reportingExportSource
 	for day := 1; day <= 30; day++ {
 		id := fmt.Sprintf("session-%02d", day)

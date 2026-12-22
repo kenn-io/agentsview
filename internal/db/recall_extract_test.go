@@ -23,6 +23,7 @@ func seedExtractSession(t *testing.T, d *DB, id string) {
 }
 
 func TestExtractGenerationEnsureIsIdempotent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -50,6 +51,7 @@ func TestExtractGenerationEnsureIsIdempotent(t *testing.T) {
 }
 
 func TestExtractGenerationActivateKeepsSingleActive(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -86,6 +88,7 @@ func TestExtractGenerationActivateKeepsSingleActive(t *testing.T) {
 }
 
 func TestExtractGenerationRetireActiveRequiresForce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -111,6 +114,7 @@ func TestExtractGenerationRetireActiveRequiresForce(t *testing.T) {
 }
 
 func TestExtractProgressLifecycle(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -142,6 +146,7 @@ func TestExtractProgressLifecycle(t *testing.T) {
 }
 
 func TestExtractProgressUpsertResetsOnDigestChange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -177,6 +182,7 @@ func TestExtractProgressUpsertResetsOnDigestChange(t *testing.T) {
 }
 
 func TestExtractProgressFailureKeepsCursor(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -207,6 +213,7 @@ func TestExtractProgressFailureKeepsCursor(t *testing.T) {
 }
 
 func TestExtractProgressUnknownSessionRefused(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -222,6 +229,7 @@ func TestExtractProgressUnknownSessionRefused(t *testing.T) {
 }
 
 func TestAdvanceExtractCursorRejectsStaleDigest(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -246,6 +254,7 @@ func TestAdvanceExtractCursorRejectsStaleDigest(t *testing.T) {
 }
 
 func TestAdvanceExtractCursorIsMonotonicAndBounded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -272,6 +281,7 @@ func TestAdvanceExtractCursorIsMonotonicAndBounded(t *testing.T) {
 }
 
 func TestMarkExtractProgressFailedRejectsStaleDigest(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -300,6 +310,7 @@ func TestMarkExtractProgressFailedRejectsStaleDigest(t *testing.T) {
 }
 
 func TestCopyRecallEntriesFromCarriesExtractState(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
 	src, err := Open(t.Context(), srcPath)
@@ -351,6 +362,7 @@ func TestCopyRecallEntriesFromCarriesExtractState(t *testing.T) {
 }
 
 func TestCopyRecallEntriesFromToleratesSourceWithoutExtractTables(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
 	src, err := Open(t.Context(), srcPath)
@@ -370,6 +382,7 @@ func TestCopyRecallEntriesFromToleratesSourceWithoutExtractTables(t *testing.T) 
 }
 
 func TestMarkExtractProgressFailedRejectsDoneRow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -402,6 +415,7 @@ func TestMarkExtractProgressFailedRejectsDoneRow(t *testing.T) {
 }
 
 func TestMarkExtractProgressFailedReopensDoneOnRequest(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -448,6 +462,7 @@ func TestMarkExtractProgressFailedReopensDoneOnRequest(t *testing.T) {
 }
 
 func TestMarkExtractProgressFailedReopenRestartsPartialRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -481,6 +496,7 @@ func TestMarkExtractProgressFailedReopenRestartsPartialRows(t *testing.T) {
 }
 
 func TestUpsertExtractProgressPreservesFailedBackoff(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -528,6 +544,7 @@ func TestUpsertExtractProgressPreservesFailedBackoff(t *testing.T) {
 }
 
 func TestUpsertExtractProgressCompletesZeroUnitRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -561,6 +578,7 @@ func TestUpsertExtractProgressCompletesZeroUnitRows(t *testing.T) {
 }
 
 func TestExtractCandidatesLegacyNullRowsSettleAfterStamp(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractCandidate(t, d, "sess-legacy", 2*time.Hour, nil)
@@ -638,6 +656,7 @@ func commitUnitEntry(id, sessionID string, start, end int) RecallEntry {
 }
 
 func TestCommitExtractedUnitBindsEvidenceAndAdvances(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	session := seedCommitUnitSession(t, d, "sess-1")
@@ -691,6 +710,7 @@ func TestCommitExtractedUnitBindsEvidenceAndAdvances(t *testing.T) {
 }
 
 func TestSessionAnnotationsAdvanceSyncMarkerPreservingExtractedCoverage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedCommitUnitSession(t, d, "sess-1")
@@ -750,6 +770,7 @@ func TestSessionAnnotationsAdvanceSyncMarkerPreservingExtractedCoverage(t *testi
 }
 
 func TestCommitExtractedUnitRefusesDriftAndIneligibility(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	session := seedCommitUnitSession(t, d, "sess-1")
@@ -846,6 +867,7 @@ func TestCommitExtractedUnitRefusesDriftAndIneligibility(t *testing.T) {
 }
 
 func TestReconcileIneligibleExtractSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	var err error
@@ -966,6 +988,7 @@ func TestReconcileIneligibleExtractSessions(t *testing.T) {
 }
 
 func TestReconcileExtractProjectFilterPreservesReviewedEntries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, fp := range []string{"fp-a", "fp-b"} {
@@ -1031,6 +1054,7 @@ func TestReconcileExtractProjectFilterPreservesReviewedEntries(t *testing.T) {
 }
 
 func TestActivateExtractGenerationSkipsIneligibleSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -1082,6 +1106,7 @@ func TestActivateExtractGenerationSkipsIneligibleSessions(t *testing.T) {
 }
 
 func TestDiscardExtractedSessionOutputIsAtomic(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -1136,6 +1161,7 @@ func TestDiscardExtractedSessionOutputIsAtomic(t *testing.T) {
 }
 
 func TestExtractStatsEntryCountPlanIsIndexBounded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	rows, err := d.getReader().Query(t.Context(),
 		"EXPLAIN QUERY PLAN SELECT COUNT(*) FROM recall_entries "+
@@ -1202,6 +1228,7 @@ func refreshRequest(session *Session) ExtractCoverageRefresh {
 }
 
 func TestRefreshExtractedSessionCoverageSyncsContext(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	session := refreshCoverageFixture(t, d)
@@ -1251,6 +1278,7 @@ func TestRefreshExtractedSessionCoverageSyncsContext(t *testing.T) {
 // the new transcript, marked provenance-verified, and the coverage stamp
 // would claim the unseen write.
 func TestRefreshExtractedSessionCoverageRefusesDrift(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	session := refreshCoverageFixture(t, d)
@@ -1292,6 +1320,7 @@ func TestRefreshExtractedSessionCoverageRefusesDrift(t *testing.T) {
 }
 
 func TestExtractMutationsWaitForDBMutex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -1373,6 +1402,7 @@ func TestExtractMutationsWaitForDBMutex(t *testing.T) {
 }
 
 func TestUpsertExtractProgressZeroUnitsCompletesImmediately(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -1406,6 +1436,7 @@ func TestUpsertExtractProgressZeroUnitsCompletesImmediately(t *testing.T) {
 }
 
 func TestAdvanceExtractCursorStaleAfterShrinkingReset(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -1438,6 +1469,7 @@ func TestAdvanceExtractCursorStaleAfterShrinkingReset(t *testing.T) {
 }
 
 func TestMarkExtractProgressFailedRejectsAdvancedCursor(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -1471,6 +1503,7 @@ func TestMarkExtractProgressFailedRejectsAdvancedCursor(t *testing.T) {
 }
 
 func TestAdvanceExtractCursorReplayKeepsFailureState(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -1537,6 +1570,7 @@ func seedExtractCandidate(
 // misjudged here is skipped while the discovery watermark advances past
 // its last write, stranding it until a daemon restart resets watermarks.
 func TestExtractCandidatesMixedPrecisionEndedAt(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		endedAt string
 		cutoff  time.Time
@@ -1583,6 +1617,7 @@ func TestExtractCandidatesMixedPrecisionEndedAt(t *testing.T) {
 // work. The plan assertion stands in for a cardinality benchmark: it is
 // deterministic where timing comparisons flake.
 func TestExtractCandidateRetryArmUsesUpdatedAtIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	query, args, err := extractCandidateSQL(ExtractCandidateQuery{
 		Fingerprint:       "fp-a",
@@ -1609,6 +1644,7 @@ func TestExtractCandidateRetryArmUsesUpdatedAtIndex(t *testing.T) {
 }
 
 func TestExtractCandidatesFiltersIneligibleSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1657,6 +1693,7 @@ func TestExtractCandidatesFiltersIneligibleSessions(t *testing.T) {
 }
 
 func TestExtractCandidatesProjectFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractCandidate(t, d, "lower", time.Hour, func(s *Session) { s.Project = "alpha" })
@@ -1704,6 +1741,7 @@ func TestExtractCandidatesProjectFilter(t *testing.T) {
 }
 
 func TestExtractCandidatesExcludeSessionsWithAnyFinding(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1735,6 +1773,7 @@ func TestExtractCandidatesExcludeSessionsWithAnyFinding(t *testing.T) {
 }
 
 func TestExtractCandidatesDoneRevisitUsesContentStamp(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1778,6 +1817,7 @@ func TestExtractCandidatesDoneRevisitUsesContentStamp(t *testing.T) {
 }
 
 func TestUpsertExtractProgressStampsCallerCutoff(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1832,6 +1872,7 @@ func TestUpsertExtractProgressStampsCallerCutoff(t *testing.T) {
 }
 
 func TestActivateExtractGenerationSwitchesServedEntries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	// Staged output only exists for sessions that were eligible and
@@ -1887,6 +1928,7 @@ func TestActivateExtractGenerationSwitchesServedEntries(t *testing.T) {
 }
 
 func TestRetireExtractGenerationArchivesServedEntries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -1913,6 +1955,7 @@ func TestRetireExtractGenerationArchivesServedEntries(t *testing.T) {
 }
 
 func TestActivateExtractGenerationWithOnlyHumanApprovedEntries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -1938,6 +1981,7 @@ func TestActivateExtractGenerationWithOnlyHumanApprovedEntries(t *testing.T) {
 }
 
 func TestActivateExtractGenerationIgnoresRejectedEntriesInFailedCoverage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -1982,6 +2026,7 @@ func TestActivateExtractGenerationIgnoresRejectedEntriesInFailedCoverage(t *test
 }
 
 func TestExtractCandidatesRequireScanVersions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.ExtractCandidates(t.Context(), ExtractCandidateQuery{
 		Fingerprint: "fp-a",
@@ -1992,6 +2037,7 @@ func TestExtractCandidatesRequireScanVersions(t *testing.T) {
 }
 
 func TestExtractCandidatesRespectsProgressState(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2092,6 +2138,7 @@ func TestExtractCandidatesRespectsProgressState(t *testing.T) {
 }
 
 func TestExtractCandidatesZeroFailedCutoffSkipsFailedRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2120,6 +2167,7 @@ func TestExtractCandidatesZeroFailedCutoffSkipsFailedRows(t *testing.T) {
 }
 
 func TestUpsertExtractProgressDigestChangeScopesDeletion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -2177,6 +2225,7 @@ func TestUpsertExtractProgressDigestChangeScopesDeletion(t *testing.T) {
 }
 
 func TestInsertExtractedRecallEntriesIsIdempotent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -2224,6 +2273,7 @@ func TestInsertExtractedRecallEntriesIsIdempotent(t *testing.T) {
 }
 
 func TestInsertExtractedRecallEntriesRollsBackOnInvalidEntry(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -2246,6 +2296,7 @@ func TestInsertExtractedRecallEntriesRollsBackOnInvalidEntry(t *testing.T) {
 }
 
 func TestExtractProgressStatsAggregatesByState(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2327,6 +2378,7 @@ func backdateLocalModified(t *testing.T, d *DB, id string, ago time.Duration) {
 }
 
 func TestExtractCandidatesChangedSinceLimitsDiscovery(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2367,6 +2419,7 @@ func TestExtractCandidatesChangedSinceLimitsDiscovery(t *testing.T) {
 }
 
 func TestExtractCandidatesChangedSinceKeepsProgressBacklog(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2408,6 +2461,7 @@ func TestExtractCandidatesChangedSinceKeepsProgressBacklog(t *testing.T) {
 }
 
 func TestExtractCandidatesChangedSinceAvoidsSessionScan(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	query, args, err := extractCandidateSQL(ExtractCandidateQuery{
@@ -2440,6 +2494,7 @@ func TestExtractCandidatesChangedSinceAvoidsSessionScan(t *testing.T) {
 }
 
 func TestTranscriptMutationInvalidatesSecretScanFreshness(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2471,6 +2526,7 @@ func TestTranscriptMutationInvalidatesSecretScanFreshness(t *testing.T) {
 }
 
 func TestReplaceSessionContentEndsScanStamped(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2495,6 +2551,7 @@ func TestReplaceSessionContentEndsScanStamped(t *testing.T) {
 }
 
 func TestCopyRecallExtractStatePreservesContentStamp(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -2533,6 +2590,7 @@ func TestCopyRecallExtractStatePreservesContentStamp(t *testing.T) {
 }
 
 func TestCopyRecallExtractStateToleratesPreStampArchives(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -2569,6 +2627,7 @@ func TestCopyRecallExtractStateToleratesPreStampArchives(t *testing.T) {
 }
 
 func TestExtractCandidatesDoneRevisitBoundedByWatermark(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2613,6 +2672,7 @@ func TestExtractCandidatesDoneRevisitBoundedByWatermark(t *testing.T) {
 }
 
 func TestExtractCandidatesFullScanPlanIsIndexBounded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	for _, tc := range []struct {
@@ -2706,6 +2766,7 @@ func generationStates(t *testing.T, d *DB) map[string]string {
 // write, and promoting around it would retire the served corpus while the
 // replacement is still being built.
 func TestActivateExtractGenerationRefusesUnfinishedCoverage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, fp := range []string{"fp-old", "fp-a"} {
@@ -2972,6 +3033,7 @@ func TestActivateExtractGenerationClearsHardIneligibleStagedOutput(
 // state that was never re-approved — such coverage must not be promoted
 // even though it never re-enters the caller's backlog probe.
 func TestActivateExtractGenerationRefusesDriftedDoneCoverage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -3017,6 +3079,7 @@ func TestActivateExtractGenerationRefusesDriftedDoneCoverage(t *testing.T) {
 // Partial and failed sessions can retain staged entries after a session write.
 // Activation must wait for extraction to refresh that output.
 func TestActivateExtractGenerationRefusesStaleStagedCoverage(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{ExtractProgressPartial, ExtractProgressFailed} {
 		t.Run(state, func(t *testing.T) {
 			d := testDB(t)
@@ -3065,6 +3128,7 @@ func TestActivateExtractGenerationRefusesStaleStagedCoverage(t *testing.T) {
 // failed partial row whose stamp still covers the last write promotes its
 // staged output as designed — the retry tops the corpus up later.
 func TestActivateExtractGenerationAllowsFreshFailedCoverage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -3116,6 +3180,7 @@ func TestActivateExtractGenerationAllowsFreshFailedCoverage(t *testing.T) {
 // archived unreviewed_auto entry back to accepted would serve both the
 // obsolete entry and its replacement.
 func TestActivateExtractGenerationSkipsSupersededEntries(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -3178,6 +3243,7 @@ func TestActivateExtractGenerationSkipsSupersededEntries(t *testing.T) {
 // caller's checks, activation must abort instead of retiring the served
 // corpus with nothing servable to replace it.
 func TestActivateExtractGenerationRefusesEmptyPromotion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, fp := range []string{"fp-old", "fp-a"} {
@@ -3219,6 +3285,7 @@ func TestActivateExtractGenerationRefusesEmptyPromotion(t *testing.T) {
 // no longer approved for extraction), and a bare session-row update can
 // re-date or clear it without moving any other guarded field.
 func TestCommitExtractedUnitRefusesEndedAtDrift(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	session := seedCommitUnitSession(t, d, "sess-1")
@@ -3267,6 +3334,7 @@ func TestCommitExtractedUnitRefusesEndedAtDrift(t *testing.T) {
 // for a later unit must not fast-forward the cursor past units that no
 // longer have output.
 func TestCommitExtractedUnitRefusesCursorMismatch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	session := seedCommitUnitSession(t, d, "sess-1")
@@ -3308,6 +3376,7 @@ func TestCommitExtractedUnitRefusesCursorMismatch(t *testing.T) {
 // has one serving; the first corpus's own rule is pinned by
 // TestActivateExtractGenerationServesFirstPartialCorpus.
 func TestActivateExtractGenerationRefusesUncoveredEligibleSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, fp := range []string{"fp-old", "fp-a"} {
@@ -3349,6 +3418,7 @@ func TestActivateExtractGenerationRefusesUncoveredEligibleSessions(t *testing.T)
 }
 
 func TestActivateExtractGenerationUsesFilteredCoverage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, fp := range []string{"fp-old", "fp-next"} {
@@ -3390,6 +3460,7 @@ func TestActivateExtractGenerationUsesFilteredCoverage(t *testing.T) {
 // machine entries in the same write that resets the row, so no failure
 // window can leave a done row claiming coverage for entries that are gone.
 func TestUpsertExtractProgressDigestChangeRemovesEntriesAtomically(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedExtractSession(t, d, "sess-1")
@@ -3471,6 +3542,7 @@ func TestUpsertExtractProgressDigestChangeRemovesEntriesAtomically(t *testing.T)
 // against the current transcript must re-stamp the evidence and restore
 // the entry.
 func TestRefreshExtractedSessionCoverageRestoresProvenance(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	session := seedCommitUnitSession(t, d, "sess-1")
@@ -3528,6 +3600,7 @@ func TestRefreshExtractedSessionCoverageRestoresProvenance(t *testing.T) {
 }
 
 func TestExtractCandidatesAllowCandidateFindingsPolicy(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	d.SetExtractCandidateFindingsAllowed(true)
@@ -3577,6 +3650,7 @@ func TestExtractCandidatesAllowCandidateFindingsPolicy(t *testing.T) {
 }
 
 func TestReconcileIneligibleKeepsCandidateOnlySessionsWhenAllowed(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	d.SetExtractCandidateFindingsAllowed(true)
@@ -3641,6 +3715,7 @@ func TestReconcileIneligibleKeepsCandidateOnlySessionsWhenAllowed(t *testing.T) 
 // Both shapes of incomplete coverage are present — a session still being
 // extracted, and an eligible session never started.
 func TestActivateExtractGenerationServesFirstPartialCorpus(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -3698,6 +3773,7 @@ func TestActivateExtractGenerationServesFirstPartialCorpus(t *testing.T) {
 // generation must still cover everything eligible before it takes over, so
 // a complete corpus is never retired around a fragment.
 func TestActivateExtractGenerationRefusesPartialReplacementCorpus(t *testing.T) {
+	t.Parallel()
 	for name, incomplete := range map[string]func(*testing.T, *DB){
 		"a session never extracted": func(t *testing.T, d *DB) {
 			t.Helper()
@@ -3764,6 +3840,7 @@ func TestActivateExtractGenerationRefusesPartialReplacementCorpus(t *testing.T) 
 // this guard is the only thing left standing between an empty generation
 // and the Recall page.
 func TestActivateExtractGenerationFirstCorpusRefusesEmptyPromotion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -3833,6 +3910,7 @@ func TestActivateExtractGenerationFirstCorpusClearsIneligibleStagedOutput(
 // of last. The tie pair pins the secondary key, which reverses with the
 // primary one so the whole order is deterministic.
 func TestExtractCandidatesReturnNewestEndedFirst(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.EnsureExtractGeneration(ctx, ExtractGeneration{
@@ -3872,6 +3950,7 @@ func TestExtractCandidatesReturnNewestEndedFirst(t *testing.T) {
 }
 
 func TestRefreshExtractedSessionCoveragePreservesRevisionWhenUnchanged(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	session := refreshCoverageFixture(t, d)
 	_, err := d.RefreshExtractedSessionCoverage(t.Context(), refreshRequest(session))

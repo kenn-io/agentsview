@@ -18,6 +18,7 @@ import (
 )
 
 func TestRemoteMachineWorktreeMappingsAPI(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	require.NoError(t, te.db.SetSyncState(t.Context(), db.MachineAliasKeyPrefix+"old-owner", "host-a.example"))
 	prefix := filepath.Join(t.TempDir(), "app.worktrees")
@@ -102,6 +103,7 @@ func TestRemoteMachineWorktreeMappingsAPI(t *testing.T) {
 }
 
 func TestWorktreeMappingsAPIHandlesLayouts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ layout, pattern string }{
 		{db.WorktreeMappingLayoutRepoDotWorktrees, ""},
 		{db.WorktreeMappingLayoutPattern, "{repo}/*"},
@@ -175,6 +177,7 @@ func TestWorktreeMappingsAPIHandlesLayouts(t *testing.T) {
 }
 
 func TestWorktreeMappingsAPIApply(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	prefix := filepath.Join(t.TempDir(), "app.worktrees")
 	_ = postWorktreeMapping(t, te, map[string]any{
@@ -222,6 +225,7 @@ func TestWorktreeMappingsAPIApply(t *testing.T) {
 }
 
 func TestWorktreeMappingsAPIApplyWithoutStoredRules(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, project string
 		rules         []worktree.Rule
@@ -268,6 +272,7 @@ func TestWorktreeMappingsAPIApplyWithoutStoredRules(t *testing.T) {
 }
 
 func TestWorktreeMappingsAPIRejectsRemoteMode(t *testing.T) {
+	t.Parallel()
 	te := setupPGMode(t)
 	w := te.get(t, "/api/v1/settings/worktree-mappings")
 	assertStatus(t, w, http.StatusNotImplemented)
@@ -283,6 +288,7 @@ func TestWorktreeMappingsAPIRejectsRemoteMode(t *testing.T) {
 }
 
 func TestWorktreeMappingsAPIMalformedIDIsNotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	req := httptest.NewRequestWithContext(t.Context(),
 		http.MethodPut,
@@ -297,6 +303,7 @@ func TestWorktreeMappingsAPIMalformedIDIsNotFound(t *testing.T) {
 }
 
 func TestWorktreePreviewAPIUsesFullArchiveAndBoundsSamples(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for i := range 12 {
 		id := "preview-" + strconv.Itoa(i)
@@ -331,6 +338,7 @@ func TestWorktreePreviewAPIUsesFullArchiveAndBoundsSamples(t *testing.T) {
 }
 
 func TestWorktreeReclassificationAPILocalNoSyncMode(t *testing.T) {
+	t.Parallel()
 	te := setupNoSyncMode(t)
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 		ID: "no-sync-session", Machine: "test", Agent: "codex",
@@ -361,6 +369,7 @@ func TestWorktreeReclassificationAPILocalNoSyncMode(t *testing.T) {
 }
 
 func TestSessionProjectAssignmentAPILocalNoSyncMode(t *testing.T) {
+	t.Parallel()
 	te := setupNoSyncMode(t)
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 		ID: "temporary-session", Machine: "test", Agent: "codex",
@@ -382,6 +391,7 @@ func TestSessionProjectAssignmentAPILocalNoSyncMode(t *testing.T) {
 }
 
 func TestClearSessionProjectAssignmentAPILocalNoSyncMode(t *testing.T) {
+	t.Parallel()
 	te := setupNoSyncMode(t)
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 		ID: "temporary-session", Machine: "test", Agent: "codex",
@@ -421,6 +431,7 @@ func TestClearSessionProjectAssignmentAPILocalNoSyncMode(t *testing.T) {
 }
 
 func TestActivityProjectReclassificationAPIRejectsStaleToken(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 		ID: "stale-session", Machine: "host-a.example", Agent: "codex",
@@ -486,6 +497,7 @@ func TestActivityProjectReclassificationAPIRejectsStaleToken(t *testing.T) {
 }
 
 func TestWorktreePreviewAndReclassificationAPIsRejectRemoteMode(t *testing.T) {
+	t.Parallel()
 	te := setupPGMode(t)
 	w := te.post(t, "/api/v1/settings/worktree-mappings/preview", `{
 		"machine": "host-a.example", "path_prefix": "/srv/example",

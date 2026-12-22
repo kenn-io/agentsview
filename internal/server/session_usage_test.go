@@ -23,6 +23,7 @@ import (
 const controlledSessionUsageModel = "controlled-session-usage-model"
 
 func TestHandleSessionUsage_PricedSession(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedSessionUsagePricing(t, te.db)
 	te.seedSession(t, "codex:usage-priced", "my-project", 2,
@@ -99,6 +100,7 @@ func TestHandleSessionUsage_PricedSession(t *testing.T) {
 }
 
 func TestHandleSessionUsage_SubagentResponseModes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		query   string
@@ -170,6 +172,7 @@ func TestHandleSessionUsage_SubagentResponseModes(t *testing.T) {
 }
 
 func TestHandleSessionUsage_RollupUsesCopilotReportedSessionCost(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedSessionUsagePricing(t, te.db)
 	te.seedSession(t, "copilot-rollup-root", "project", 1, func(s *db.Session) {
@@ -215,6 +218,7 @@ func TestHandleSessionUsage_RollupUsesCopilotReportedSessionCost(t *testing.T) {
 }
 
 func TestHandleSessionUsage_RollupSelectsRootFirstForSharedSourceUUID(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedSessionUsagePricing(t, te.db)
 	te.seedSession(t, "z-root-rollup-attribution", "project", 1, func(s *db.Session) {
@@ -246,6 +250,7 @@ func TestHandleSessionUsage_RollupSelectsRootFirstForSharedSourceUUID(t *testing
 }
 
 func TestHandleSessionUsage_NoTokenOrCostData(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "codex:usage-empty", "quiet-project", 1,
 		func(s *db.Session) {
@@ -275,6 +280,7 @@ func TestHandleSessionUsage_NoTokenOrCostData(t *testing.T) {
 }
 
 func TestHandleSessionUsage_NotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions/missing/usage")
@@ -283,6 +289,7 @@ func TestHandleSessionUsage_NotFound(t *testing.T) {
 }
 
 func TestHandleSessionUsage_RollupNotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions/missing/usage?rollup=true")
@@ -291,6 +298,7 @@ func TestHandleSessionUsage_RollupNotFound(t *testing.T) {
 }
 
 func TestHandleSessionUsage_DBError(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	require.NoError(t, te.db.Close())
 
@@ -300,6 +308,7 @@ func TestHandleSessionUsage_DBError(t *testing.T) {
 }
 
 func TestHandleSessionUsage_RollupDBError(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	require.NoError(t, te.db.Close())
 
@@ -338,6 +347,7 @@ func assertSessionUsageError(
 }
 
 func TestHandleSessionUsage_SubagentsRefreshesNewLocalTranscript(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	projectDir := filepath.Join(te.claudeDir, "-home-proj")
 	subagentsDir := filepath.Join(
@@ -406,6 +416,7 @@ func TestHandleSessionUsage_SubagentsRefreshesNewLocalTranscript(t *testing.T) {
 }
 
 func TestHandleSessionUsage_SubagentRefreshFailureUsesArchivedUsage(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	missingPath := filepath.Join(
 		te.claudeDir, "-home-proj", "missing-parent.jsonl")
@@ -435,6 +446,7 @@ func TestHandleSessionUsage_SubagentRefreshFailureUsesArchivedUsage(t *testing.T
 // Before this fix, sessionUsageBreakdownResponse had no field to copy it
 // into, so the REST endpoint silently dropped the count on every row.
 func TestHandleSessionUsage_BreakdownRoundTripsWebSearchRequests(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedSessionUsagePricing(t, te.db)
 	te.seedSession(t, "codex:usage-websearch", "my-project", 2,
@@ -479,6 +491,7 @@ func TestHandleSessionUsage_BreakdownRoundTripsWebSearchRequests(t *testing.T) {
 
 // Raw lookup must preserve aggregation flags and return archive identities.
 func TestHandleSessionUsage_RawIDModes(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedSessionUsagePricing(t, te.db)
 	te.seedSession(t, "codex:native:thread", "project", 1, func(s *db.Session) { s.Agent = "codex" })
@@ -524,6 +537,7 @@ func TestHandleSessionUsage_RawIDModes(t *testing.T) {
 }
 
 func TestHandleSessionUsage_RawIDIdentity(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, id := range []string{"archive~codex:hosted", "archive-a~codex:shared", "archive-b~codex:shared", "claude-id", "codex:claude-id", "codex:portable", "codex:codex:missing", "codex:freebuff:missing"} {
 		te.seedSession(t, id, "project", 0)
@@ -580,6 +594,7 @@ func TestHandleSessionUsage_RawIDIdentity(t *testing.T) {
 }
 
 func TestHandleSessionUsage_ReportsAgentRecordedCost(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedSessionUsagePricing(t, te.db)
 	te.seedSession(t, "pi:usage-recorded", "my-project", 2,
@@ -643,6 +658,7 @@ func TestHandleSessionUsage_ReportsAgentRecordedCost(t *testing.T) {
 }
 
 func TestHandleSessionUsage_ReportsAgentSessionTotal(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedSessionUsageTotal(t, te.db)
 	w := te.get(t, "/api/v1/sessions/"+dbtest.SessionTotalSessionID+"/usage")
@@ -663,6 +679,7 @@ func TestHandleSessionUsage_ReportsAgentSessionTotal(t *testing.T) {
 }
 
 func TestUploadReplacesAgentSessionTotal(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	costState := func(usd string) string {
 		return `{"type":"cost-state","sessionId":"upload-total","totalCostUSD":` + usd +

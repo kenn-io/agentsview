@@ -21,6 +21,7 @@ func verifiedSourceSignatureForTest(seed int64) verifiedSourceSignature {
 }
 
 func TestVerifiedSourceGatePromotionAndInvalidation(t *testing.T) {
+	t.Parallel()
 	const path = "archive/session-a.jsonl"
 	signature := verifiedSourceSignatureForTest(1)
 

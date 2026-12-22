@@ -23,6 +23,7 @@ func identityObs(
 }
 
 func TestPlanProjectIdentityObservationSync(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		observations  []export.ProjectIdentityObservation
@@ -125,6 +126,7 @@ func TestPlanProjectIdentityObservationSync(t *testing.T) {
 }
 
 func TestCanonicalPushScope(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []struct {
 		name                                                     string
 		projects, excluded, reorderedProjects, reorderedExcluded []string

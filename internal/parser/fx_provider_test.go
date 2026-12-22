@@ -13,6 +13,7 @@ import (
 )
 
 func TestFxProviderSessionIDs(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		id    string
 		valid bool
@@ -72,6 +73,7 @@ func TestFxProviderSessionIDs(t *testing.T) {
 }
 
 func TestFxProviderDiscoveryAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session.a", "events.jsonl")
 	writeSourceFile(t, path, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
@@ -103,6 +105,7 @@ func TestFxProviderDiscoveryAndParse(t *testing.T) {
 }
 
 func TestFxCompanionEqualLengthRewrites(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	file := filepath.Join(root, "session.a", "events.jsonl")
 	writeSourceFile(t, file, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
@@ -141,6 +144,7 @@ func TestFxCompanionEqualLengthRewrites(t *testing.T) {
 }
 
 func TestFxParseSourceSize(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		refs string
@@ -188,6 +192,7 @@ func TestFxParseSourceSize(t *testing.T) {
 }
 
 func TestFxV2MessageBlobSize(t *testing.T) {
+	t.Parallel()
 	hash := strings.Repeat("a", 64)
 	path := fxV2Log(t, fxV2Item(1, "user", fmt.Sprintf(`{"$blob":%q}`, hash)))
 	blob := filepath.Join(filepath.Dir(path), "blobs", hash)
@@ -204,6 +209,7 @@ func TestFxV2MessageBlobSize(t *testing.T) {
 }
 
 func TestFxV2ToolResultSourceSize(t *testing.T) {
+	t.Parallel()
 	hash := strings.Repeat("a", 64)
 	ref := "output-" + hash
 	path := fxV2Log(t, fxV2Item(1, "tool_result", fmt.Sprintf(`{"artifact_ref":%q}`, ref)))

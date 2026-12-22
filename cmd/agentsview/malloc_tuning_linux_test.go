@@ -55,6 +55,7 @@ func init() {
 }
 
 func TestMallocConstructorArenaCap(t *testing.T) {
+	t.Parallel()
 	binary, err := os.Executable()
 	require.NoError(t, err)
 	for _, tt := range []struct {

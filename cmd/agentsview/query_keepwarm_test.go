@@ -21,6 +21,7 @@ import (
 )
 
 func TestWarmOllamaRetention(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                                              string
 		expiry                                            time.Duration
@@ -91,6 +92,7 @@ func warmTestQuery(warmer *queryWarmer, endpoint string) func(context.Context, [
 }
 
 func TestQueryKeepWarmRespectsShortRetention(t *testing.T) {
+	t.Parallel()
 	for _, duration := range []time.Duration{0, time.Minute, 4*time.Minute + 30*time.Second, 5 * time.Minute} {
 		t.Run(duration.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -134,6 +136,7 @@ func TestQueryKeepWarmRespectsShortRetention(t *testing.T) {
 }
 
 func TestQueryKeepWarmAfterWait(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -148,6 +151,7 @@ func TestQueryKeepWarmAfterWait(t *testing.T) {
 }
 
 func TestQueryReturnsWhileKeepWarmIsBlocked(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		started := make(chan struct{})
@@ -189,6 +193,7 @@ func TestQueryReturnsWhileKeepWarmIsBlocked(t *testing.T) {
 }
 
 func TestQueryKeepWarmDoesNotProbeEveryQuery(t *testing.T) {
+	t.Parallel()
 	for _, duration := range []time.Duration{5 * time.Minute, time.Hour} {
 		t.Run(duration.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -214,6 +219,7 @@ func TestQueryKeepWarmDoesNotProbeEveryQuery(t *testing.T) {
 }
 
 func TestQueryKeepWarmRetriesFailures(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -259,6 +265,7 @@ func TestQueryKeepWarmRetriesFailures(t *testing.T) {
 }
 
 func TestQueryKeepWarmStopsForOtherServers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -317,6 +324,7 @@ func TestQueryKeepWarmStopsForOtherServers(t *testing.T) {
 }
 
 func TestQueryKeepWarmStopsForOtherServerAfterTouchDuringProbe(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		started, release := make(chan struct{}), make(chan struct{})
@@ -347,6 +355,7 @@ func TestQueryKeepWarmStopsForOtherServerAfterTouchDuringProbe(t *testing.T) {
 }
 
 func TestQueryKeepWarmLifecycle(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -422,6 +431,7 @@ func TestWarmOllamaSkipsNonLoopback(t *testing.T) {
 }
 
 func TestQueryKeepWarmSkipsKitAndLocal(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		server config.VectorEmbeddingsServerConfig
@@ -478,6 +488,7 @@ func TestQueryKeepWarmDiscoversAutomaticServer(t *testing.T) {
 }
 
 func TestQueryKeepWarmRetriesFailedInitialProbe(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		retention   time.Duration
@@ -521,6 +532,7 @@ func TestQueryKeepWarmRetriesFailedInitialProbe(t *testing.T) {
 }
 
 func TestQueryKeepWarmPreservesLongRetention(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		expiry := time.Now().Add(time.Hour)
@@ -556,6 +568,7 @@ func TestQueryKeepWarmPreservesLongRetention(t *testing.T) {
 }
 
 func TestQueryKeepWarmDelayedProbeUsesRetention(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		retention   time.Duration
@@ -600,6 +613,7 @@ func TestQueryKeepWarmDelayedProbeUsesRetention(t *testing.T) {
 }
 
 func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		started, release := make(chan struct{}), make(chan struct{})
@@ -651,6 +665,7 @@ func TestQueryKeepWarmUsesTouchDuringProbe(t *testing.T) {
 }
 
 func TestQueryKeepWarmRecordsDocumentEmbedding(t *testing.T) {
+	t.Parallel()
 	server := newEmbeddingsStubServer(t, 3)
 	cfg := config.VectorEmbeddingsConfig{Model: "model-a", Dimension: 3, Servers: map[string]config.VectorEmbeddingsServerConfig{"local": {Endpoint: server.URL + "/v1", Timeout: "10s"}}}
 	ctx, cancel := context.WithCancel(t.Context())

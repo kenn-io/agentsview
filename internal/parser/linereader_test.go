@@ -13,6 +13,7 @@ import (
 )
 
 func TestLineReader(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		input       string
@@ -117,6 +118,7 @@ func TestLineReader(t *testing.T) {
 }
 
 func TestLineReaderBytesRead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -161,6 +163,7 @@ func TestLineReaderBytesRead(t *testing.T) {
 }
 
 func TestLineReaderIOError(t *testing.T) {
+	t.Parallel()
 	ioErr := errors.New("disk read failed")
 	r := io.MultiReader(
 		strings.NewReader("aaa\nbbb\n"),
@@ -197,6 +200,7 @@ func BenchmarkReadCodexJSONLReader(b *testing.B) {
 }
 
 func TestReadJSONLFromCountingCapturedLimit(t *testing.T) {
+	t.Parallel()
 	first := `{"type":"user","message":"first"}` + "\n"
 	second := `{"type":"user","message":"second"}`
 	path := createTestFile(t, "limited.jsonl", first+second)

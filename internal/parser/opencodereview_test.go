@@ -13,6 +13,7 @@ import (
 )
 
 func TestOpenCodeReviewIssue1612Sample(t *testing.T) {
+	t.Parallel()
 	raw := openCodeReviewFixtureBytes(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "Users-reviewer-src-wagtail-wagtail", "efb23cb0-2f65-4f32-9f9d-310b0614b737.jsonl")
@@ -77,6 +78,7 @@ func TestOpenCodeReviewIssue1612Sample(t *testing.T) {
 }
 
 func TestOpenCodeReviewTaskDoneWithoutSessionEnd(t *testing.T) {
+	t.Parallel()
 	raw := openCodeReviewFixtureBytes(t)
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	path := filepath.Join(t.TempDir(), "session.jsonl")
@@ -105,6 +107,7 @@ func TestOpenCodeReviewTaskDoneWithoutSessionEnd(t *testing.T) {
 }
 
 func TestOpenCodeReviewCacheWrites(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	// The native Anthropic adapter includes cache reads and writes in prompt_tokens.
 	content := `{"type":"session_start","sessionId":"review"}` + "\n" +
@@ -117,6 +120,7 @@ func TestOpenCodeReviewCacheWrites(t *testing.T) {
 }
 
 func TestOpenCodeReviewCompressionAndAuxiliaryPrompts(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	lines := []string{
 		`{"type":"session_start","sessionId":"review"}`,
@@ -139,6 +143,7 @@ func TestOpenCodeReviewCompressionAndAuxiliaryPrompts(t *testing.T) {
 }
 
 func TestOpenCodeReviewUserTurnsAfterHistoryReset(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		response string
@@ -186,6 +191,7 @@ func TestOpenCodeReviewUserTurnsAfterHistoryReset(t *testing.T) {
 }
 
 func TestOpenCodeReviewProviderAdmissionAndLookup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	valid := filepath.Join(root, "project", "11111111-1111-4111-8111-111111111111.jsonl")
 	paths := map[string]string{
@@ -229,6 +235,7 @@ func TestOpenCodeReviewProviderAdmissionAndLookup(t *testing.T) {
 }
 
 func TestOpenCodeReviewReplayAndPartialLines(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -262,6 +269,7 @@ func TestOpenCodeReviewReplayAndPartialLines(t *testing.T) {
 }
 
 func TestOpenCodeReviewRequestSuffixAndStreamPairing(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	lines := []string{
 		`{"type":"session_start","sessionId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}`,
@@ -298,6 +306,7 @@ func TestOpenCodeReviewRequestSuffixAndStreamPairing(t *testing.T) {
 }
 
 func TestOpenCodeReviewForceReplacesAppendedToolResult(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "dddddddd-dddd-4ddd-8ddd-dddddddddddd.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -334,6 +343,7 @@ func TestOpenCodeReviewForceReplacesAppendedToolResult(t *testing.T) {
 }
 
 func TestOpenCodeReviewMetadataAndContinuation(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	lines := []string{
 		`{"type":"session_start","sessionId":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","cwd":"/repo/project","gitBranch":"main","model":"review-model","reviewMode":"range","diffFrom":"base","diffTo":"head","resumedFrom":"parent-run"}`,

@@ -10,6 +10,7 @@ import (
 )
 
 func TestExportLocality(t *testing.T) {
+	t.Parallel()
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const foreign = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const reporting = "cccccccccccccccccccccccccccccccc"
@@ -79,6 +80,7 @@ func TestExportLocality(t *testing.T) {
 }
 
 func TestLocalityRecordedDevices(t *testing.T) {
+	t.Parallel()
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	for _, source := range []string{"archive", "filesystem"} {
@@ -105,6 +107,7 @@ func TestLocalityRecordedDevices(t *testing.T) {
 }
 
 func TestMachineLocality(t *testing.T) {
+	t.Parallel()
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	ids := machineIdentities{local: host, aliases: map[string]string{"remote": other, "adopted": host}}
@@ -127,6 +130,7 @@ func TestMachineLocality(t *testing.T) {
 }
 
 func TestLocalityMissingSourceTables(t *testing.T) {
+	t.Parallel()
 	const host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	for _, tc := range []struct {

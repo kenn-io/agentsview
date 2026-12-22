@@ -13,6 +13,7 @@ import (
 )
 
 func TestCleanClinePrompt(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -94,6 +95,7 @@ func TestCleanClinePrompt(t *testing.T) {
 }
 
 func TestParseClineSession_Full(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000000_abcde"
 	taskDir := filepath.Join(dir, sessionID)
@@ -324,6 +326,7 @@ func TestParseClineSession_Full(t *testing.T) {
 }
 
 func TestParseClineSession_FallbackUsageEvent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000099_fallback"
 	taskDir := filepath.Join(dir, sessionID)
@@ -368,6 +371,7 @@ func TestParseClineSession_FallbackUsageEvent(t *testing.T) {
 }
 
 func TestParseClineSession_CommandError(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000001_err"
 	taskDir := filepath.Join(dir, sessionID)
@@ -441,6 +445,7 @@ func TestParseClineSession_CommandError(t *testing.T) {
 }
 
 func TestParseClineSession_OrphanedToolCall(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000002_orphan"
 	taskDir := filepath.Join(dir, sessionID)
@@ -488,6 +493,7 @@ func TestParseClineSession_OrphanedToolCall(t *testing.T) {
 }
 
 func TestParseClineSession_AttemptCompletionEnding(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000007_complete"
 	taskDir := filepath.Join(dir, sessionID)
@@ -537,6 +543,7 @@ func TestParseClineSession_AttemptCompletionEnding(t *testing.T) {
 }
 
 func TestParseClineSession_AttemptCompletionWithUnresolvedPrecedingToolCall(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000008_unresolved"
 	taskDir := filepath.Join(dir, sessionID)
@@ -589,6 +596,7 @@ func TestParseClineSession_AttemptCompletionWithUnresolvedPrecedingToolCall(t *t
 }
 
 func TestParseClineSession_AttemptCompletionWithResolvedPrecedingToolCall(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000009_resolved"
 	taskDir := filepath.Join(dir, sessionID)
@@ -660,6 +668,7 @@ func TestParseClineSession_AttemptCompletionWithResolvedPrecedingToolCall(t *tes
 }
 
 func TestParseClineSession_ThinkingContentInlining(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000010_thinking_inline"
 	taskDir := filepath.Join(dir, sessionID)
@@ -711,6 +720,7 @@ func TestParseClineSession_ThinkingContentInlining(t *testing.T) {
 }
 
 func TestParseClineSession_ThinkingOnlyEnding(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000003_thinking"
 	taskDir := filepath.Join(dir, sessionID)
@@ -758,6 +768,7 @@ func TestParseClineSession_ThinkingOnlyEnding(t *testing.T) {
 }
 
 func TestParseClineSession_ThinkingAndToolSeparated(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000005_thinking_tool"
 	taskDir := filepath.Join(dir, sessionID)
@@ -827,6 +838,7 @@ func TestParseClineSession_ThinkingAndToolSeparated(t *testing.T) {
 }
 
 func TestParseClineRawMessagesToolResultSurvivesMessageSliceGrowth(t *testing.T) {
+	t.Parallel()
 	raw := []clineRawMessage{
 		{
 			ID:   "assistant-1",
@@ -875,6 +887,7 @@ func TestParseClineRawMessagesToolResultSurvivesMessageSliceGrowth(t *testing.T)
 }
 
 func TestParseClineSession_EmptyTranscript(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000004_empty"
 	taskDir := filepath.Join(dir, sessionID)
@@ -897,6 +910,7 @@ func TestParseClineSession_EmptyTranscript(t *testing.T) {
 }
 
 func TestParseClineSession_ZeroCostAuthoritative(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000005_zerocost"
 	taskDir := filepath.Join(dir, sessionID)
@@ -929,6 +943,7 @@ func TestParseClineSession_ZeroCostAuthoritative(t *testing.T) {
 }
 
 func TestParseClineSession_MessageMetricsZeroCostAuthoritative(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000006_zerocost_msgs"
 	taskDir := filepath.Join(dir, sessionID)
@@ -992,6 +1007,7 @@ func TestParseClineSession_MessageMetricsZeroCostAuthoritative(t *testing.T) {
 }
 
 func TestParseClineSession_ContentBlockToolResults(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000088_content_blocks"
 	taskDir := filepath.Join(dir, sessionID)
@@ -1070,6 +1086,7 @@ func TestParseClineSession_ContentBlockToolResults(t *testing.T) {
 }
 
 func TestParseClineSession_ProviderPropagation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000001_provider"
 	taskDir := filepath.Join(dir, sessionID)
@@ -1146,6 +1163,7 @@ func TestParseClineSession_ProviderPropagation(t *testing.T) {
 }
 
 func TestParseClineSession_CanonicalSessionIDValidation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Case 1: Matching metadata session_id succeeds
@@ -1195,6 +1213,7 @@ func TestParseClineSession_CanonicalSessionIDValidation(t *testing.T) {
 }
 
 func TestIsClineTeammateMessagesFile(t *testing.T) {
+	t.Parallel()
 	sessionID := "1789000000000_mocksess"
 	tests := []struct {
 		filename string
@@ -1225,6 +1244,7 @@ func TestIsClineTeammateMessagesFile(t *testing.T) {
 }
 
 func TestParseClineSession_TeammateSubagents(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessDir := filepath.Join(dir, "sess-parent")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -1443,6 +1463,7 @@ func TestParseClineSession_TeammateSubagents(t *testing.T) {
 }
 
 func TestParseClineSession_AmbiguousTeammateRunsRemainUnlinked(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "sess-ambiguous"
 	sessDir := filepath.Join(dir, sessionID)
@@ -1490,6 +1511,7 @@ func TestParseClineSession_AmbiguousTeammateRunsRemainUnlinked(t *testing.T) {
 }
 
 func TestParseClineTeammates_SafetyValidationAndSymlinks(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessDir := filepath.Join(dir, "sess-safe")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -1534,6 +1556,7 @@ func TestParseClineTeammates_SafetyValidationAndSymlinks(t *testing.T) {
 }
 
 func TestParseClineSession_MultiTurnUserInputCleaning(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessionID := "1789000000001_multi"
 	taskDir := filepath.Join(dir, sessionID)
@@ -1649,6 +1672,7 @@ func TestParseClineSession_MultiTurnUserInputCleaning(t *testing.T) {
 // IDs Cline wrote into them. A payload ID that belongs to a different parent is
 // ignored and the filename-derived ID is used instead.
 func TestParseClineTeammates_OneSessionPerFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessDir := filepath.Join(dir, "sess-runs")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))

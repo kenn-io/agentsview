@@ -11,6 +11,7 @@ import (
 )
 
 func TestStatOpenCodeStorageSessionState(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := writeOpenCodeProviderStorageSession(
 		t, root, "session", "ses_state", "state-app", "State Session",
@@ -107,6 +108,7 @@ func TestStatOpenCodeStorageSessionState(t *testing.T) {
 }
 
 func TestStatOpenCodeStorageSessionStateWithoutMessages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_lonely.json",

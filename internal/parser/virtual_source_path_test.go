@@ -9,6 +9,7 @@ import (
 )
 
 func TestVirtualSourcePathRoundTripAllowsHashInContainerPath(t *testing.T) {
+	t.Parallel()
 	container := filepath.Join("/tmp", "work#1", "sessions.db")
 	virtual := VirtualSourcePath(container, "session-1")
 
@@ -20,6 +21,7 @@ func TestVirtualSourcePathRoundTripAllowsHashInContainerPath(t *testing.T) {
 }
 
 func TestParseVirtualSourcePathRejectsMalformedPaths(t *testing.T) {
+	t.Parallel()
 	tests := []string{
 		"",
 		"/tmp/sessions.db",
@@ -39,6 +41,7 @@ func TestParseVirtualSourcePathRejectsMalformedPaths(t *testing.T) {
 }
 
 func TestParseVirtualSourcePathForBase(t *testing.T) {
+	t.Parallel()
 	path := VirtualSourcePath(filepath.Join("/tmp", "sessions.db"), "session-1")
 
 	container, sourceID, ok := ParseVirtualSourcePathForBase(path, "sessions.db")

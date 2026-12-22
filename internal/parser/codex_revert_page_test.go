@@ -67,6 +67,7 @@ func sessionIDField(sessionID string) map[string]any {
 }
 
 func TestCodexRevertPageParentFollowsHistoryBase(t *testing.T) {
+	t.Parallel()
 	pageKey := revertThread + "_" + revertRollout
 	tests := []struct {
 		name       string
@@ -113,6 +114,7 @@ func TestCodexRevertPageParentFollowsHistoryBase(t *testing.T) {
 // history the thread inherited, so the page continues the thread it was forked
 // from; a base ending past it is one of the thread's own rollouts.
 func TestCodexRevertPageOfForkedThreadFollowsInheritedBase(t *testing.T) {
+	t.Parallel()
 	pageKey := revertThread + "_" + revertRollout
 	tests := []struct {
 		name       string
@@ -160,6 +162,7 @@ func TestCodexRevertPageOfForkedThreadFollowsInheritedBase(t *testing.T) {
 }
 
 func TestCodexRevertPageHelperRejectsNonPages(t *testing.T) {
+	t.Parallel()
 	plain := "rollout-2026-09-01T10-00-00-" + revertThread + ".jsonl"
 	page := "rollout-2026-09-01T10-00-00-" + revertThread + "_" + revertRollout + ".jsonl"
 	for _, tc := range []struct {
@@ -177,6 +180,7 @@ func TestCodexRevertPageHelperRejectsNonPages(t *testing.T) {
 }
 
 func TestCodexSubagentRevertPageLinksToItsBase(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	pageKey := revertThread + "_" + revertRollout
 	subagentFields := map[string]any{
@@ -216,6 +220,7 @@ func TestCodexSubagentRevertPageLinksToItsBase(t *testing.T) {
 }
 
 func TestCodexFindSourceResolvesRevertPageID(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dated := filepath.Join(base, "sessions")
 	archived := filepath.Join(base, "archived_sessions")
@@ -245,6 +250,7 @@ func TestCodexFindSourceResolvesRevertPageID(t *testing.T) {
 // An older-header page takes its thread's index title, and a subagent page's
 // session_id (its spawner) is ignored because it does not match the file name.
 func TestCodexOlderHeaderRevertPageTitleAndSubagent(t *testing.T) {
+	t.Parallel()
 	pageKey := revertThread + "_" + revertRollout
 	home := t.TempDir()
 	root := filepath.Join(home, "sessions")
@@ -276,6 +282,7 @@ func TestCodexOlderHeaderRevertPageTitleAndSubagent(t *testing.T) {
 }
 
 func TestCodexReadThreadNameMapsRevertPageKeyToThread(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	pageKey := revertThread + "_" + revertRollout
 	session := filepath.Join(home, "sessions", "2026", "09", "01",
@@ -291,6 +298,7 @@ func TestCodexReadThreadNameMapsRevertPageKeyToThread(t *testing.T) {
 // A fork copies the thread's live history, which spans the head rollout and
 // its revert pages, so turns replayed from a page must be recognized too.
 func TestCodexForkOfRevertedThreadDropsReplayedPageTurns(t *testing.T) {
+	t.Parallel()
 	const (
 		forkID      = "66666666-6666-4666-8666-666666666666"
 		headTurn    = "head-turn"
@@ -393,6 +401,7 @@ func TestCodexForkOfRevertedThreadDropsReplayedPageTurns(t *testing.T) {
 }
 
 func TestCodexForkWithOnlyParentPageNeedsRetry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeRevertRollout(t, root, revertThread+"_"+revertRollout,
 		revertPageMeta(revertThread, revertThread, nil),

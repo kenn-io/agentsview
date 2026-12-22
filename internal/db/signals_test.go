@@ -10,6 +10,7 @@ import (
 )
 
 func TestUpdateSessionSignals(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -116,6 +117,7 @@ func TestUpdateSessionSignals(t *testing.T) {
 // migration adds new signal columns) would never propagate to
 // PG-backed deployments.
 func TestUpdateSessionSignalsBumpsLocalModifiedAt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -151,6 +153,7 @@ func TestUpdateSessionSignalsBumpsLocalModifiedAt(t *testing.T) {
 }
 
 func TestPendingSignalSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -192,6 +195,7 @@ func TestPendingSignalSessions(t *testing.T) {
 // mid-backfill) must leave the marker unset so the next
 // startup retries.
 func TestBackfillSignalsMarkerOnlyOnSuccess(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -258,6 +262,7 @@ func TestBackfillSignalsMarkerOnlyOnSuccess(t *testing.T) {
 // instead of freezing pre-append derived data as current. Only the
 // signal update itself restores the version.
 func TestMessageWritesInvalidateQualitySignalVersion(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tests := []struct {
 		name  string
@@ -337,6 +342,7 @@ func TestMessageWritesInvalidateQualitySignalVersion(t *testing.T) {
 // Backfill must recompute only sessions below the current signal
 // version instead of walking the whole archive.
 func TestBackfillSignalsSkipsCurrentVersionsWithoutMarker(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -374,6 +380,7 @@ func TestBackfillSignalsSkipsCurrentVersionsWithoutMarker(t *testing.T) {
 }
 
 func TestBackfillSignalsRecomputesStaleQualityVersions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 

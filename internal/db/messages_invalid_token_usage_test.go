@@ -42,6 +42,7 @@ func seedMessageWithUsage(t *testing.T, d *DB) {
 // (ERR_EMPTY_RESPONSE in the browser) while the HTML export of the same
 // session still renders.
 func TestReadPathDropsInvalidTokenUsage(t *testing.T) {
+	t.Parallel()
 	truncated := `{"input_tokens":4,"cache_read_input_tokens":123`
 
 	for _, tc := range []struct {
@@ -103,6 +104,7 @@ func TestReadPathDropsInvalidTokenUsage(t *testing.T) {
 
 // Valid usage must still round-trip untouched.
 func TestReadPathPreservesValidTokenUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedMessageWithUsage(t, d)
 

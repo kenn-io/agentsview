@@ -14,6 +14,7 @@ import (
 )
 
 func TestProjectIdentityBackfillFailureRecording(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"pending", "not_needed", "completed"} {
 		t.Run(state, func(t *testing.T) {
 			d := testDB(t)
@@ -48,6 +49,7 @@ func TestProjectIdentityBackfillFailureRecording(t *testing.T) {
 }
 
 func TestWritableOpenPreservesFailedProjectIdentityBackfill(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "complete", Project: "app", Machine: "local", Agent: "codex"}))
@@ -67,6 +69,7 @@ func TestWritableOpenPreservesFailedProjectIdentityBackfill(t *testing.T) {
 }
 
 func TestPendingProjectIdentityStatusAndProgress(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "missing", Project: "app", Machine: "local", Agent: "codex"}))
@@ -152,6 +155,7 @@ func TestEnsureProjectIdentityBackfillVerifiesCompleteSnapshotSetOnce(
 }
 
 func TestSessionInsertCreatesUnknownProjectIdentitySnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{
@@ -239,6 +243,7 @@ func TestResyncOrphanCopyLeavesLegacySnapshotGapEligibleForBackfill(
 }
 
 func TestVersion76ResyncRejectsLegacyProjectIdentitySnapshots(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	sourcePath := filepath.Join(dir, "source.db")
@@ -416,6 +421,7 @@ func TestProjectIdentityBackfillPersistsUnknownSnapshotForEmptyProject(
 }
 
 func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, archivedRemote, rebuiltRemote, machine, root, repo, worktree string
 		resolution                                                         export.ProjectResolution

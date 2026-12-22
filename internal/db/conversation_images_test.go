@@ -16,6 +16,7 @@ import (
 )
 
 func TestConversationImagesExport(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	dir := t.TempDir()
@@ -66,6 +67,7 @@ func TestConversationImagesExport(t *testing.T) {
 }
 
 func TestReadConversationImageRejectsInvalidAssets(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	jpeg := []byte("\xff\xd8\xff\xe0image")
@@ -99,6 +101,7 @@ func TestReadConversationImageRejectsInvalidAssets(t *testing.T) {
 }
 
 func TestConversationImagesVisiblePromptAttachments(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	dir := t.TempDir()

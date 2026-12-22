@@ -11,6 +11,7 @@ import (
 )
 
 func TestGptmeProviderParsesFixture(t *testing.T) {
+	t.Parallel()
 	logsDir := filepath.Join("testdata", "gptme")
 
 	provider, ok := NewProvider(AgentGptme, ProviderConfig{
@@ -74,6 +75,7 @@ func TestGptmeProviderParsesFixture(t *testing.T) {
 }
 
 func TestGptmeProviderDiscoversFixture(t *testing.T) {
+	t.Parallel()
 	logsDir := filepath.Join("testdata", "gptme")
 	provider, ok := NewProvider(AgentGptme, ProviderConfig{Roots: []string{logsDir}})
 	require.True(t, ok)
@@ -86,6 +88,7 @@ func TestGptmeProviderDiscoversFixture(t *testing.T) {
 }
 
 func TestGptmeProviderFindsFixtureSource(t *testing.T) {
+	t.Parallel()
 	logsDir := filepath.Join("testdata", "gptme")
 	provider, ok := NewProvider(AgentGptme, ProviderConfig{Roots: []string{logsDir}})
 	require.True(t, ok)
@@ -105,6 +108,7 @@ func TestGptmeProviderFindsFixtureSource(t *testing.T) {
 }
 
 func TestGptmeProjectFromSessionName(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		want string
@@ -124,6 +128,7 @@ func TestGptmeProjectFromSessionName(t *testing.T) {
 }
 
 func TestGptmeModelID(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		model string
 		want  string
@@ -142,6 +147,7 @@ func TestGptmeModelID(t *testing.T) {
 }
 
 func TestGptmeProviderStripsProviderRouting(t *testing.T) {
+	t.Parallel()
 	logsDir := t.TempDir()
 	sessionDir := filepath.Join(logsDir, "2026-10-19-routed-model")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -176,6 +182,7 @@ func TestGptmeProviderStripsProviderRouting(t *testing.T) {
 }
 
 func TestGptmeExactCostEvent(t *testing.T) {
+	t.Parallel()
 	logsDir := t.TempDir()
 	sessionDir := filepath.Join(logsDir, "2026-10-20-provider-cost")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))

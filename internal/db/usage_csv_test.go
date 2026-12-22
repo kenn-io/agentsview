@@ -11,6 +11,7 @@ import (
 )
 
 func TestUsageCSVFilters(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"messages", "snapshots", "cursor"} {
 		t.Run(source, func(t *testing.T) {
 			d := testDB(t)

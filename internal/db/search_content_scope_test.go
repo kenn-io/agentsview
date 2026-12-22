@@ -75,6 +75,7 @@ func requireHybridReady(t *testing.T, d *DB, mode string) {
 // IncludeChildren is false — include_children must not hide subordinate
 // units from either leg in these modes.
 func TestSearchContentScopeDefaultAllIncludesSubordinate(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"semantic", "hybrid"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -96,6 +97,7 @@ func TestSearchContentScopeDefaultAllIncludesSubordinate(t *testing.T) {
 // TestSearchContentScopeTopExcludesSubordinate pins scope=top: subordinate
 // units are excluded entirely from both modes.
 func TestSearchContentScopeTopExcludesSubordinate(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"semantic", "hybrid"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -114,6 +116,7 @@ func TestSearchContentScopeTopExcludesSubordinate(t *testing.T) {
 // TestSearchContentScopeSubordinateOnly pins scope=subordinate: only
 // subordinate units are returned.
 func TestSearchContentScopeSubordinateOnly(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"semantic", "hybrid"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -134,6 +137,7 @@ func TestSearchContentScopeSubordinateOnly(t *testing.T) {
 // universe: scope governs visibility, so false and true return the same
 // session set.
 func TestSearchContentScopeSupersedesIncludeChildren(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	searcher := seedScopeFixture(t, d)
 	d.SetVectorSearcher(searcher)
@@ -156,6 +160,7 @@ func TestSearchContentScopeSupersedesIncludeChildren(t *testing.T) {
 // child exclusion in semantic mode does not lift the other session
 // predicates: project, automated, and one-shot filtering still drop hits.
 func TestSearchContentScopeStillAppliesSessionFilters(t *testing.T) {
+	t.Parallel()
 	seedExtra := func(t *testing.T, d *DB) *fakeVectorSearcher {
 		t.Helper()
 
@@ -231,6 +236,7 @@ func TestSearchContentScopeStillAppliesSessionFilters(t *testing.T) {
 // semantics — a subagent child is hidden by default and reachable only via
 // IncludeChildren=true.
 func TestSearchContentFTSModeIncludeChildrenUnchanged(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -304,6 +310,7 @@ func seedOneShotSubagentFixture(t *testing.T, d *DB) *fakeVectorSearcher {
 // user message IS returned by semantic and hybrid under default filters
 // (scope=all), while a TOP-LEVEL one-shot stays excluded.
 func TestSearchContentOneShotSubagentVisibleInSemanticModes(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"semantic", "hybrid"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -328,6 +335,7 @@ func TestSearchContentOneShotSubagentVisibleInSemanticModes(t *testing.T) {
 // path: mode "fts" with default filters keeps excluding the one-shot
 // subagent session (both as a child and as a one-shot).
 func TestSearchContentFTSModeOneShotSubagentStillExcluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	if !d.HasFTS(t.Context()) {
 		t.Skip("fts5 not available")
@@ -345,6 +353,7 @@ func TestSearchContentFTSModeOneShotSubagentStillExcluded(t *testing.T) {
 // TestSearchContentScopeInvalidRejected pins the db-side backstop: an
 // unknown scope value is a SearchInputError for both modes.
 func TestSearchContentScopeInvalidRejected(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"semantic", "hybrid"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)

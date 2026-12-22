@@ -15,6 +15,7 @@ import (
 // refactor that drops a sibling from the walk surfaces immediately.
 // All mtimes share one base time so the relative ordering is obvious.
 func TestCodebuffCompanionMtime(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	t.Run("MaxIsMeta", func(t *testing.T) {

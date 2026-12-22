@@ -39,6 +39,7 @@ func writeReasonixMetadata(
 }
 
 func TestParseReasonixSession_Basic(t *testing.T) {
+	t.Parallel()
 	path := writeReasonixJSONL(t,
 		`{"role":"user","content":"Write a simple function"}`,
 		`{"role":"assistant","content":"Here's a function","reasoning_content":"I need to write a function"}`,
@@ -64,6 +65,7 @@ func TestParseReasonixSession_Basic(t *testing.T) {
 }
 
 func TestParseReasonixSession_ToolCalls(t *testing.T) {
+	t.Parallel()
 	path := writeReasonixJSONL(t,
 		`{"role":"user","content":"Read the file"}`,
 		`{"role":"assistant","content":"I'll read it","tool_calls":[{"id":"call_1","name":"read_file","arguments":"{\"path\":\"config.json\"}"}]}`,
@@ -83,6 +85,7 @@ func TestParseReasonixSession_ToolCalls(t *testing.T) {
 }
 
 func TestParseReasonixSession_ToolResults(t *testing.T) {
+	t.Parallel()
 	path := writeReasonixJSONL(t,
 		`{"role":"user","content":"Read the file"}`,
 		`{"role":"assistant","content":"I'll read it","tool_calls":[{"id":"call_1","name":"read_file","arguments":"{\"path\":\"config.json\"}"}]}`,
@@ -103,6 +106,7 @@ func TestParseReasonixSession_ToolResults(t *testing.T) {
 }
 
 func TestParseReasonixSession_TimestampSessionID(t *testing.T) {
+	t.Parallel()
 	path := writeReasonixJSONL(t,
 		`{"role":"user","content":"Hello"}`,
 	)
@@ -119,6 +123,7 @@ func TestParseReasonixSession_TimestampSessionID(t *testing.T) {
 }
 
 func TestParseReasonixSession_SubagentID(t *testing.T) {
+	t.Parallel()
 	path := writeReasonixJSONL(t,
 		`{"role":"user","content":"Subagent task"}`,
 	)
@@ -135,6 +140,7 @@ func TestParseReasonixSession_SubagentID(t *testing.T) {
 }
 
 func TestParseReasonixSession_SpaceInSessionDir(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 	// Create directory with space in name
 	sessionDir := filepath.Join(baseDir, "session dir with spaces")
@@ -152,6 +158,7 @@ func TestParseReasonixSession_SpaceInSessionDir(t *testing.T) {
 }
 
 func TestParseReasonixSession_MetadataFallback(t *testing.T) {
+	t.Parallel()
 	path := writeReasonixJSONL(t,
 		`{"role":"user","content":"Test"}`,
 		`{"role":"assistant","content":"Response"}`,
@@ -184,6 +191,7 @@ func TestParseReasonixSession_MetadataFallback(t *testing.T) {
 }
 
 func TestParseReasonixSession_MetadataFields(t *testing.T) {
+	t.Parallel()
 	path := writeReasonixJSONL(t,
 		`{"role":"user","content":"Test"}`,
 		`{"role":"assistant","content":"Response"}`,
@@ -208,6 +216,7 @@ func TestParseReasonixSession_MetadataFields(t *testing.T) {
 }
 
 func TestParseReasonixSession_PartialMetadataFallsBackToFileMtime(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		meta reasonixMetadata
@@ -249,6 +258,7 @@ func TestParseReasonixSession_PartialMetadataFallsBackToFileMtime(t *testing.T) 
 }
 
 func TestParseReasonixSession_ArchiveWithoutMeta(t *testing.T) {
+	t.Parallel()
 	path := writeReasonixJSONL(t,
 		`{"role":"user","content":"Archived message"}`,
 		`{"role":"assistant","content":"Archived response"}`,
@@ -267,6 +277,7 @@ func TestParseReasonixSession_ArchiveWithoutMeta(t *testing.T) {
 }
 
 func TestDiscoverReasonixSessions_ProjectSessions(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 
 	// Create project session structure
@@ -285,6 +296,7 @@ func TestDiscoverReasonixSessions_ProjectSessions(t *testing.T) {
 }
 
 func TestDiscoverReasonixSessions_ProjectBareSession(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 
 	sessionsDir := filepath.Join(baseDir, "projects", "my-project", "sessions")
@@ -301,6 +313,7 @@ func TestDiscoverReasonixSessions_ProjectBareSession(t *testing.T) {
 }
 
 func TestDiscoverReasonixSessions_GlobalSessions(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 
 	// Create global session (bare .jsonl)
@@ -317,6 +330,7 @@ func TestDiscoverReasonixSessions_GlobalSessions(t *testing.T) {
 }
 
 func TestDiscoverReasonixSessions_Subagents(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 
 	// Create subagent session
@@ -332,6 +346,7 @@ func TestDiscoverReasonixSessions_Subagents(t *testing.T) {
 }
 
 func TestDiscoverReasonixSessions_Archive(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 
 	// Create archive session
@@ -347,6 +362,7 @@ func TestDiscoverReasonixSessions_Archive(t *testing.T) {
 }
 
 func TestFindReasonixSourceFile_ProjectSession(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 
 	// Create project session
@@ -362,6 +378,7 @@ func TestFindReasonixSourceFile_ProjectSession(t *testing.T) {
 }
 
 func TestFindReasonixSourceFile_ProjectBareSession(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 
 	sessionsDir := filepath.Join(baseDir, "projects", "my-project", "sessions")
@@ -375,6 +392,7 @@ func TestFindReasonixSourceFile_ProjectBareSession(t *testing.T) {
 }
 
 func TestFindReasonixSourceFile_GlobalSession(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 
 	// Create global session (bare)
@@ -389,6 +407,7 @@ func TestFindReasonixSourceFile_GlobalSession(t *testing.T) {
 }
 
 func TestFindReasonixSourceFile_Archive(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 
 	// Create archive session

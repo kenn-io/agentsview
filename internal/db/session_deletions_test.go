@@ -22,6 +22,7 @@ func testFreshDB(tb testing.TB) *DB {
 }
 
 func TestSessionDeletionJournalRecordsHardDeletes(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"del-1", "del-2", "keep-1"} {
@@ -62,6 +63,7 @@ func TestSessionDeletionJournalRecordsHardDeletes(t *testing.T) {
 }
 
 func TestSessionDeletionJournalIgnoresSoftDeleteAndClearsOnReinsert(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, database.UpsertSession(ctx, Session{
@@ -104,6 +106,7 @@ func TestSessionDeletionJournalIgnoresSoftDeleteAndClearsOnReinsert(t *testing.T
 }
 
 func TestClassificationJournalCommitsChangesAndIgnoresNoOps(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		open func(testing.TB) *DB

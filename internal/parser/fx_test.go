@@ -18,6 +18,7 @@ import (
 )
 
 func TestFxFixture(t *testing.T) {
+	t.Parallel()
 	session, messages, err := parseFxSession(t.Context(), filepath.Join("testdata", "fx", "parent-session", "events.jsonl"), "local")
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -98,6 +99,7 @@ func TestFxFixture(t *testing.T) {
 }
 
 func TestFxEventVariants(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "variants")
 	filePath := filepath.Join(dir, "events.jsonl")
 	writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"created_at_ms":1000,"updated_at_ms":9000}`)
@@ -157,6 +159,7 @@ func TestFxMetadataAndCancellation(t *testing.T) {
 }
 
 func TestFxUsageDate(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		mtime int64
@@ -185,6 +188,7 @@ func TestFxUsageDate(t *testing.T) {
 }
 
 func TestFxPersistedToolResult(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, ref, content, want string
 		storedBytes              int64
@@ -235,6 +239,7 @@ func TestFxPersistedToolResult(t *testing.T) {
 }
 
 func TestFxToolCallsKeepAssistantModel(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "model-change")
 	writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"model":"current-model","provider":"current-provider"}`)
 	filePath := filepath.Join(dir, "events.jsonl")
@@ -270,6 +275,7 @@ func TestFxToolCallsKeepAssistantModel(t *testing.T) {
 }
 
 func TestFxToolResultWithoutPreview(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, result, raw string }{
 		{"absent", `{"call_id":"read-1","status":"success"}`, ""},
 		{"null", `{"call_id":"read-1","status":"success","preview":null}`, ""},
@@ -335,6 +341,7 @@ func TestFxRejectedArtifacts(t *testing.T) {
 }
 
 func TestFxSkillNames(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, arguments, want string }{
 		{"explicit", `{"name":"review","location":"/tmp/skills/other"}`, "review"},
 		{"location", `{"location":"/tmp/skills/review"}`, "review"},
@@ -355,6 +362,7 @@ func TestFxSkillNames(t *testing.T) {
 }
 
 func TestFxTornTail(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, tail string
 		wantCount  int
@@ -383,6 +391,7 @@ func TestFxTornTail(t *testing.T) {
 }
 
 func TestFxUsageStructureAndSessionIdentity(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, usage string
 		wantEvents  int
@@ -427,6 +436,7 @@ func TestFxUsageStructureAndSessionIdentity(t *testing.T) {
 }
 
 func TestFxUnknownAssistantModelAndStart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"model":"preference","provider":"codex"}`)
 	file := filepath.Join(dir, "events.jsonl")

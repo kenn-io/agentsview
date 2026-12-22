@@ -30,6 +30,7 @@ func seedWordSearch(t *testing.T, d *DB, project string, entries ...[3]string) {
 }
 
 func TestSearchContentWordsFallsBackWhenImportDropsFTS(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj", [3]string{"exact", "invoice rounding decision", ""})
@@ -59,6 +60,7 @@ func wordHits(page ContentSearchPage) []wordHit {
 }
 
 func TestSearchContentKeepsSubstringSearch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj",
@@ -90,6 +92,7 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 }
 
 func TestSearchContentExplicitFTSKeepsFTS5(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj",
@@ -108,6 +111,7 @@ func TestSearchContentExplicitFTSKeepsFTS5(t *testing.T) {
 }
 
 func TestSearchContentNaturalPhrasesMatchText(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj",
@@ -134,6 +138,7 @@ func TestSearchContentNaturalPhrasesMatchText(t *testing.T) {
 }
 
 func TestSearchContentPhraseWordPages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj",
@@ -165,6 +170,7 @@ func TestSearchContentPhraseWordPages(t *testing.T) {
 }
 
 func TestSearchContentWordPagesFollowExactTotal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj",
@@ -207,6 +213,7 @@ func TestSearchContentWordPagesFollowExactTotal(t *testing.T) {
 }
 
 func TestSearchContentWordTierOrder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		filter  ContentSearchFilter
@@ -248,6 +255,7 @@ func TestSearchContentWordTierOrder(t *testing.T) {
 }
 
 func TestSearchContentWordPagesWithFilteredTiers(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "other", [3]string{"excluded-1", "alpha beta", ""}, [3]string{"excluded-2", "alpha beta", ""})
@@ -266,6 +274,7 @@ func TestSearchContentWordPagesWithFilteredTiers(t *testing.T) {
 }
 
 func TestSearchContentWordPagesSkipFilteredMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	for i, m := range []Message{
@@ -513,6 +522,7 @@ func TestSearchContentWordsRareCommonAndBatchBoundaries(t *testing.T) {
 }
 
 func TestSearchContentWordsSnippetFallbackForStemmedAndDiacriticMatch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	ctx := t.Context()

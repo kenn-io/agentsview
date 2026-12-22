@@ -37,6 +37,7 @@ func writeAntigravitySummaryRow(t *testing.T, root, id, workspacePath string) {
 }
 
 func TestAntigravityCLIProviderExpandsMetaHarnessContainers(t *testing.T) {
+	t.Parallel()
 	const (
 		idA = "11111111-2222-3333-4444-555555555551"
 		idB = "11111111-2222-3333-4444-555555555552"
@@ -188,6 +189,7 @@ func TestAntigravityCLIProviderExpandsMetaHarnessContainers(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderContainerWatchPlanAndRelevance(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	// Known T3 container path must emit the container watch plan even before it exists.
 	container := filepath.Join(base, ".t3", "userdata", "providers", "antigravity")
@@ -233,6 +235,7 @@ func TestAntigravityCLIProviderContainerWatchPlanAndRelevance(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderContainerChangedPathDoesNotScanSiblings(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod 000 permission test requires non-root unix")
 	}
@@ -262,6 +265,7 @@ func TestAntigravityCLIProviderContainerChangedPathDoesNotScanSiblings(t *testin
 }
 
 func TestAntigravityCLIProviderContainerSkipsSymlinksAndReportsUnreadable(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("symlink and chmod 000 container test requires non-root unix")
 	}
@@ -334,6 +338,7 @@ func TestAntigravityCLIProviderContainerSkipsSymlinksAndReportsUnreadable(t *tes
 }
 
 func TestAntigravityCLIProviderContainerForeignMachinePreservesRemoteCwd(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	container := filepath.Join(base, ".t3", "userdata", "providers", "antigravity")
 	const id = "55555555-6666-7777-8888-999999999991"
@@ -368,6 +373,7 @@ func TestAntigravityCLIProviderContainerForeignMachinePreservesRemoteCwd(t *test
 }
 
 func TestAntigravityCLIProviderContainerInstanceNamedCacheOrBrain(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		instanceName   string
@@ -459,6 +465,7 @@ func TestAntigravityCLIProviderContainerInstanceNamedCacheOrBrain(t *testing.T) 
 }
 
 func TestAntigravityCLIProviderContainerDiscoverEachContinuesPastUnreadableInstance(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod 000 permission test requires non-root unix")
 	}

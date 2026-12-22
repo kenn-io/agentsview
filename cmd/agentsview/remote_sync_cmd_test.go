@@ -18,6 +18,7 @@ import (
 )
 
 func TestRemoteSyncProbePrintsVersionLine(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 
 	err := executeCLIWithLegacyFlagCompat([]string{"remote-sync", "probe"}, &stdout, &stderr)
@@ -33,6 +34,7 @@ func TestRemoteSyncProbePrintsVersionLine(t *testing.T) {
 }
 
 func TestRemoteSyncServeRejectsUnknownOp(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 
 	err := executeCLIWithLegacyFlagCompat(
@@ -43,6 +45,7 @@ func TestRemoteSyncServeRejectsUnknownOp(t *testing.T) {
 }
 
 func TestRemoteSyncIsHiddenFromRootHelp(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 
 	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"--help"}, &stdout, &stderr))
@@ -56,6 +59,7 @@ func TestRemoteSyncIsHiddenFromRootHelp(t *testing.T) {
 const remoteSyncServeHelperEnv = "AGENTSVIEW_REMOTE_SYNC_SERVE_HELPER"
 
 func TestRemoteSyncServeHelperProcess(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(remoteSyncServeHelperEnv) != "1" {
 		return
 	}
@@ -74,6 +78,7 @@ func TestRemoteSyncServeHelperProcess(t *testing.T) {
 }
 
 func TestRemoteSyncServeReportsFailureAsOneJSONLine(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		stdin    string

@@ -12,6 +12,7 @@ import (
 )
 
 func TestInferPiSkillNameReadSKILLMD(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		toolName   string
@@ -72,6 +73,7 @@ func TestInferPiSkillNameReadSKILLMD(t *testing.T) {
 }
 
 func TestInferPiSkillNameReadFrontmatter(t *testing.T) {
+	t.Parallel()
 	skillDir := filepath.Join(t.TempDir(), "deploy-docs")
 	require.NoError(t, os.MkdirAll(skillDir, 0o755))
 	skillFile := filepath.Join(skillDir, "SKILL.md")
@@ -86,6 +88,7 @@ func TestInferPiSkillNameReadFrontmatter(t *testing.T) {
 }
 
 func TestInferPiSkillNameSkillURI(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		toolName  string
@@ -138,6 +141,7 @@ func TestInferPiSkillNameSkillURI(t *testing.T) {
 }
 
 func TestInferPiSkillNameShellCommand(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		toolName   string
@@ -190,6 +194,7 @@ func TestInferPiSkillNameShellCommand(t *testing.T) {
 }
 
 func TestPiProviderAttributesSkillNames(t *testing.T) {
+	t.Parallel()
 	_, msgs := parsePiLikeTestSession(t, AgentPi, strings.Join([]string{
 		`{"type":"session","version":3,"id":"skill-test","timestamp":"2026-09-03T10:00:00Z","cwd":"/worktrees/demo"}`,
 		`{"type":"message","id":"entry-1","parentId":null,"timestamp":"2026-09-03T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"Review this change"}]}}`,

@@ -14,6 +14,7 @@ import (
 )
 
 func TestPromptPRLinksStoredMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	s := Session{ID: "session", Project: "project", Machine: "local", Agent: "claude"}
 	link, ok := parser.NewPRLink("https://github.com/o/r/pull/1", "o/r", 1)
@@ -40,6 +41,7 @@ func TestPromptPRLinksStoredMessages(t *testing.T) {
 }
 
 func TestPromptPRLinksGitHubDiffAndPatchFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, tt := range []struct{ id, suffix string }{
 		{"plain", ""}, {"files", "/files"}, {"diff", ".diff"}, {"patch", ".patch"}, {"invalid", "a"},
@@ -55,6 +57,7 @@ func TestPromptPRLinksGitHubDiffAndPatchFilter(t *testing.T) {
 }
 
 func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
+	t.Parallel()
 	t.Run("missing column", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "archive.db")
 		d, err := OpenIsolated(t.Context(), path)
@@ -266,6 +269,7 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 }
 
 func TestPromptPRLinksUsagePolicyWithRetainedHistory(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	s := Session{ID: "history", Project: "project", Machine: "local", Agent: "claude"}
 	require.NoError(t, d.UpsertSession(t.Context(), s))
@@ -278,6 +282,7 @@ func TestPromptPRLinksUsagePolicyWithRetainedHistory(t *testing.T) {
 }
 
 func TestPromptPRLinksBatchAndStagedDialogueReplacement(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"single", "batch", "staged", "content"} {
 		t.Run(method, func(t *testing.T) {
 			d := testDB(t)
@@ -311,6 +316,7 @@ func TestPromptPRLinksBatchAndStagedDialogueReplacement(t *testing.T) {
 }
 
 func TestPromptPRLinksMetadataUpsertPreservesLinks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	link, ok := parser.NewPRLink("https://github.com/o/r/pull/2", "o/r", 2)
 	require.True(t, ok)
@@ -339,6 +345,7 @@ func TestPromptPRLinksMetadataUpsertPreservesLinks(t *testing.T) {
 }
 
 func TestPromptPRLinksUsageOrphanCopy(t *testing.T) {
+	t.Parallel()
 	for _, legacy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "current", true: "legacy"}[legacy], func(t *testing.T) {
 			source := testDB(t)
@@ -376,6 +383,7 @@ func TestPromptPRLinksUsageOrphanCopy(t *testing.T) {
 }
 
 func TestPromptPRLinksStructuredChanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	first, ok := parser.NewPRLink("https://github.com/o/r/pull/1", "o/r", 1)
 	require.True(t, ok)
@@ -401,6 +409,7 @@ func TestPromptPRLinksStructuredChanges(t *testing.T) {
 }
 
 func TestPromptPRLinksTrashedCopyRestore(t *testing.T) {
+	t.Parallel()
 	source := testDB(t)
 	link, ok := parser.NewPRLink("https://github.com/o/r/pull/1", "o/r", 1)
 	require.True(t, ok)
@@ -433,6 +442,7 @@ func TestPromptPRLinksTrashedCopyRestore(t *testing.T) {
 }
 
 func TestPromptPRLinksBackfillUsesDialogue(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
@@ -483,6 +493,7 @@ func TestPromptPRLinksBackfillUsesDialogue(t *testing.T) {
 }
 
 func TestToolPRLinksArchiveUpgrade(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, category, field string
 		prompt, command       string
@@ -532,6 +543,7 @@ func TestToolPRLinksArchiveUpgrade(t *testing.T) {
 }
 
 func TestToolPRLinksStoredMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	s := Session{ID: "tool-links", Project: "project", Machine: "local", Agent: "claude"}
 	require.NoError(t, d.UpsertSession(t.Context(), s))
@@ -553,6 +565,7 @@ func TestToolPRLinksStoredMessages(t *testing.T) {
 }
 
 func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
+	t.Parallel()
 	structuredLink, ok := parser.NewPRLink("https://github.com/example/repo/pull/1", "example/repo", 1)
 	require.True(t, ok)
 
@@ -671,6 +684,7 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 }
 
 func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
@@ -763,6 +777,7 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 }
 
 func TestPRLinksBackfillUnknownState(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
@@ -780,6 +795,7 @@ func TestPRLinksBackfillUnknownState(t *testing.T) {
 }
 
 func TestPRLinksBackfillFreshArchive(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "fresh.db")
 	d, err := OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
@@ -788,6 +804,7 @@ func TestPRLinksBackfillFreshArchive(t *testing.T) {
 }
 
 func TestPRLinksBackfillUsageOnly(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "usage.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
@@ -820,6 +837,7 @@ func TestPRLinksBackfillUsageOnly(t *testing.T) {
 }
 
 func TestPRLinksBackfillRecomputesCombinedShortFlagCommands(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "v1.db")
 	missing := filepath.Join(t.TempDir(), "missing.jsonl")

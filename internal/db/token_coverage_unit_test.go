@@ -8,6 +8,7 @@ import (
 )
 
 func TestComputeSessionCoverageUpdates(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		candidates  []SessionCoverageCandidate

@@ -116,6 +116,7 @@ func (s *groupedCountingPollSyncer) snapshot() [][]agentsync.ProviderRootsGroup 
 }
 
 func TestUnwatchedPollFolderRelease(t *testing.T) {
+	t.Parallel()
 	for _, removed := range []string{"transcript", "project"} {
 		t.Run(fmt.Sprintf("missing %s reconciled before release", removed), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -370,6 +371,7 @@ func TestUnwatchedPollFolderRelease(t *testing.T) {
 // per-pass work (skip-cache persistence, global subagent linking) stays
 // constant as the number of providers holding obligations grows.
 func TestUnwatchedPollIssuesOneGroupedReconcilePerPass(t *testing.T) {
+	t.Parallel()
 	for _, providerCount := range []int{2, 8} {
 		t.Run(fmt.Sprintf("providers=%d", providerCount), func(t *testing.T) {
 			parent := t.TempDir()
@@ -527,6 +529,7 @@ func (lw *lockedWriter) Write(p []byte) (n int, err error) {
 // an hour must not restart two minutes later, so polling occupies at most half
 // of wall-clock time.
 func TestUnwatchedPollWaitsAfterAPassLongerThanTheInterval(t *testing.T) {
+	t.Parallel()
 	ticks := make(chan time.Time, 2)
 	passRelease := make(chan struct{})
 	passStarted := make(chan struct{}, 1)
@@ -643,6 +646,7 @@ func (s *manualProviderPollSyncer) PollProviderRootsGrouped(
 // TestUnwatchedPollAttemptsEveryProviderAfterOneFails asserts that when the
 // first provider group errors, subsequent groups are still attempted once.
 func TestUnwatchedPollAttemptsEveryProviderAfterOneFails(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	rootA := requireExistingPollRoot(t, parent, "root-a")
 	rootB := requireExistingPollRoot(t, parent, "root-b")
@@ -698,6 +702,7 @@ func TestUnwatchedPollAttemptsEveryProviderAfterOneFails(t *testing.T) {
 // TestUnwatchedPollDefersOnlyTheProviderWhoseProbeIsMissing asserts that a
 // missing probe defers only its own provider; the healthy provider still polls.
 func TestUnwatchedPollDefersOnlyTheProviderWhoseProbeIsMissing(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		parent := t.TempDir()
 		sharedRoot := requireExistingPollRoot(t, parent, "shared")
@@ -742,6 +747,7 @@ func TestUnwatchedPollDefersOnlyTheProviderWhoseProbeIsMissing(t *testing.T) {
 // TestUnwatchedPollStopDuringCooldown asserts that Stop() returns immediately
 // during the cooldown wait rather than waiting out the cooldown.
 func TestUnwatchedPollStopDuringCooldown(t *testing.T) {
+	t.Parallel()
 	ticks := make(chan time.Time, 1)
 	passRelease := make(chan struct{})
 	passStarted := make(chan struct{}, 1)
@@ -820,6 +826,7 @@ func TestUnwatchedPollStopDuringCooldown(t *testing.T) {
 }
 
 func TestUnwatchedPollReleasesEngineSnapshotsWhenIdle(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		root := requireExistingPollRoot(t, t.TempDir(), "claude")
 		syncer := &groupedCountingPollSyncer{wake: make(chan struct{}, 4)}

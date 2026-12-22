@@ -13,6 +13,7 @@ import (
 )
 
 func TestReportingJointCellsPreserveTimeAndDimensions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedJointReporting(t, d)
 	opts := ReportingExportOptions{
@@ -75,6 +76,7 @@ func TestReportingJointCellsPreserveTimeAndDimensions(t *testing.T) {
 }
 
 func TestReportingJointSubagentsTakePrecedenceOverAutomation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
 		ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1"),
@@ -147,6 +149,7 @@ func TestReportingJointSubagentsTakePrecedenceOverAutomation(t *testing.T) {
 }
 
 func TestReportingJointUsageOnlySubagentRetainsClassification(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		automated bool
@@ -189,6 +192,7 @@ func TestReportingJointUsageOnlySubagentRetainsClassification(t *testing.T) {
 }
 
 func TestReportingJointCorrectionsReplaceCellsWithinSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedJointReporting(t, d)
 	opts := ReportingExportOptions{
@@ -247,6 +251,7 @@ func seedJointReporting(t *testing.T, d *DB) {
 }
 
 func TestReportingJointProjectScopeRequiresNewVersion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{
 		Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
@@ -257,6 +262,7 @@ func TestReportingJointProjectScopeRequiresNewVersion(t *testing.T) {
 }
 
 func TestReportingJointScopeDoesNotRechargeDuplicateUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "shared", "project-a", func(s *Session) {
 		s.StartedAt, s.EndedAt = Ptr("2026-07-28T09:00:00Z"), Ptr("2026-07-28T09:01:00Z")
@@ -305,6 +311,7 @@ func TestReportingJointScopeDoesNotRechargeDuplicateUsage(t *testing.T) {
 }
 
 func TestReportingJointUnpricedTokensRetainKnownSearchFees(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "partial-price", "project-a", func(s *Session) {
 		s.Agent = "claude"
@@ -328,6 +335,7 @@ func TestReportingJointUnpricedTokensRetainKnownSearchFees(t *testing.T) {
 }
 
 func TestReportingJointStandaloneUsageDoesNotInheritEmptyLabelProject(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "empty-label", "", func(s *Session) {
 		s.StartedAt, s.EndedAt = Ptr("2026-07-28T09:00:00Z"), Ptr("2026-07-28T09:01:00Z")
@@ -370,6 +378,7 @@ func TestReportingJointStandaloneUsageDoesNotInheritEmptyLabelProject(t *testing
 }
 
 func TestReportingSessionCells(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1")}}))
@@ -417,6 +426,7 @@ func TestReportingSessionCells(t *testing.T) {
 }
 
 func TestReportingSessionCellsClaudeSnapshots(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	for _, id := range []string{"parent", "child"} {

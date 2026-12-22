@@ -82,6 +82,7 @@ func rawCaptureTestCapabilities() Capabilities {
 }
 
 func TestStreamRawCaptureSourcesUsesProviderStreamWithoutCollecting(t *testing.T) {
+	t.Parallel()
 	provider := &streamingRawCaptureTestProvider{
 		sources: []SourceRef{
 			{Provider: AgentClaude, Key: "a"},
@@ -107,6 +108,7 @@ func TestStreamRawCaptureSourcesUsesProviderStreamWithoutCollecting(t *testing.T
 }
 
 func TestDiscoverRawCaptureSourcesCollectsProviderStream(t *testing.T) {
+	t.Parallel()
 	provider := &streamingRawCaptureTestProvider{
 		sources: []SourceRef{
 			{Provider: AgentClaude, Key: "a"},
@@ -136,6 +138,7 @@ func canonicalRawCaptureTestPath(t *testing.T, path string) string {
 }
 
 func TestResolveRawCapturePlanLeavesUnsupportedProviderUntouched(t *testing.T) {
+	t.Parallel()
 	provider := &rawCaptureTestProvider{
 		Def: AgentDef{Type: AgentClaude},
 	}
@@ -152,6 +155,7 @@ func TestResolveRawCapturePlanLeavesUnsupportedProviderUntouched(t *testing.T) {
 }
 
 func TestResolveRawCapturePlanRequiresDeclaredInterface(t *testing.T) {
+	t.Parallel()
 	provider := &rawCaptureUndeclaredProvider{
 		Def:  AgentDef{Type: AgentClaude},
 		Caps: rawCaptureTestCapabilities(),
@@ -168,6 +172,7 @@ func TestResolveRawCapturePlanRequiresDeclaredInterface(t *testing.T) {
 }
 
 func TestResolveRawCapturePlanValidatesProviderOwnedPlan(t *testing.T) {
+	t.Parallel()
 	captureRoot := t.TempDir()
 	localPath := filepath.Join(captureRoot, "project", "session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(localPath), 0o755))
@@ -289,6 +294,7 @@ func TestResolveRawCapturePlanValidatesProviderOwnedPlan(t *testing.T) {
 }
 
 func TestResolveRawCapturePlanReturnsIndependentValidatedCopy(t *testing.T) {
+	t.Parallel()
 	captureRoot := t.TempDir()
 	localPath := filepath.Join(captureRoot, "session.jsonl")
 	require.NoError(t, os.WriteFile(localPath, []byte("one\n"), 0o600))
@@ -321,6 +327,7 @@ func TestResolveRawCapturePlanReturnsIndependentValidatedCopy(t *testing.T) {
 }
 
 func TestResolveRawCapturePlanRejectsUnknownAppendPolicy(t *testing.T) {
+	t.Parallel()
 	captureRoot := t.TempDir()
 	localPath := filepath.Join(captureRoot, "session.jsonl")
 	require.NoError(t, os.WriteFile(localPath, []byte("one\n"), 0o600))
@@ -352,6 +359,7 @@ func TestResolveRawCapturePlanRejectsUnknownAppendPolicy(t *testing.T) {
 }
 
 func TestClaudeProviderPlansAndParsesNestedToolResults(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "project", "session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(sourcePath), 0o755))
@@ -403,6 +411,7 @@ func TestClaudeProviderPlansAndParsesNestedToolResults(t *testing.T) {
 }
 
 func TestCodexProviderPlansTranscriptWithOptionalIndex(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "sessions")
 	sourcePath := filepath.Join(
@@ -445,6 +454,7 @@ func TestCodexProviderPlansTranscriptWithOptionalIndex(t *testing.T) {
 }
 
 func TestCodexReplayParentIDUsesOwningMetadata(t *testing.T) {
+	t.Parallel()
 	const own = `{"type":"session_meta","payload":{"id":"child"}}`
 	const foreignFork = `{"type":"session_meta","payload":{"id":"foreign","forked_from_id":"parent"}}`
 	const foreignSubagent = `{"type":"session_meta","payload":{"id":"foreign","source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent"}}}}}`
@@ -561,6 +571,7 @@ func TestCodexProviderPlansForkWithAliasedReplayParent(t *testing.T) {
 }
 
 func TestClaudeProviderPlansThroughSymlinkedRoot(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	realRoot := filepath.Join(base, "real-projects")
 	linkedRoot := filepath.Join(base, "linked-projects")
@@ -591,6 +602,7 @@ func TestClaudeProviderPlansThroughSymlinkedRoot(t *testing.T) {
 }
 
 func TestCodexProviderPlansThroughSymlinkedRoot(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	realRoot := filepath.Join(base, "rollouts")
 	linkedRoot := filepath.Join(base, "sessions")
@@ -633,6 +645,7 @@ func TestCodexProviderPlansThroughSymlinkedRoot(t *testing.T) {
 }
 
 func TestTraeXProviderDoesNotOptIntoRawCapture(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(
 		root,
@@ -655,6 +668,7 @@ func TestTraeXProviderDoesNotOptIntoRawCapture(t *testing.T) {
 }
 
 func TestResolveRawCapturePlanPropagatesProviderError(t *testing.T) {
+	t.Parallel()
 	want := errors.New("capture plan failed")
 	provider := &rawCaptureTestProvider{
 		Def:  AgentDef{Type: AgentClaude},
@@ -672,6 +686,7 @@ func TestResolveRawCapturePlanPropagatesProviderError(t *testing.T) {
 }
 
 func TestResolveRawCapturePlanDoesNotExposeLocalPathInFilesystemError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	missing := filepath.Join(root, "private", "missing.jsonl")
 	provider := &rawCaptureTestProvider{
@@ -698,6 +713,7 @@ func TestResolveRawCapturePlanDoesNotExposeLocalPathInFilesystemError(t *testing
 }
 
 func TestSQLiteArchiveCapturePlanMembership(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"state.db", "session.jsonl"} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0o600))

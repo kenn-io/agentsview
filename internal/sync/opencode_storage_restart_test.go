@@ -37,6 +37,7 @@ func (f storageCountingFactory) NewProvider(cfg parser.ProviderConfig) parser.Pr
 }
 
 func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	session := filepath.Join(root, "storage", "session", "global", "ses.json")
 	message := filepath.Join(root, "storage", "message", "ses", "msg.json")
@@ -109,6 +110,7 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 }
 
 func TestOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T) {
+	t.Parallel()
 	three := checkOpenCodeStorageRestartSkipsUnchangedPeers(t, 3)
 	six := checkOpenCodeStorageRestartSkipsUnchangedPeers(t, 6)
 	require.Equal(t, three, six, "snapshot reads must not grow with the number of sessions")
@@ -197,6 +199,7 @@ func checkOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T, count int) int
 }
 
 func TestOpenCodeStorageRestartDetectsChangesWithMismatchedIDs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, sessionFile, messageFile string
 	}{
@@ -241,6 +244,7 @@ func TestOpenCodeStorageRestartDetectsChangesWithMismatchedIDs(t *testing.T) {
 }
 
 func TestOpenCodeStorageTrashedStaleRow(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for path, contents := range map[string]string{
 		filepath.Join(root, "storage", "session", "global", "ses.json"): `{"id":"ses","directory":"/workspace/app","time":{"created":1704067200000}}`,

@@ -42,6 +42,7 @@ func fxV2Item(turn int, kind, data string) string {
 }
 
 func TestFxV2Discovery(t *testing.T) {
+	t.Parallel()
 	path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`))
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	writeSourceFile(t, filepath.Join(root, "session-a", "events.jsonl"), `{}`)
@@ -69,6 +70,7 @@ func TestFxV2Discovery(t *testing.T) {
 }
 
 func TestFxV2SupersededTurn(t *testing.T) {
+	t.Parallel()
 	call := fxV2Item(1, "tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
 	result := fxV2Item(1, "tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
 	for _, repeated := range []bool{false, true} {
@@ -92,6 +94,7 @@ func TestFxV2SupersededTurn(t *testing.T) {
 }
 
 func TestFxV2MalformedFrames(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, tail, errContains string
 		wantError               bool
@@ -124,6 +127,7 @@ func TestFxV2MalformedFrames(t *testing.T) {
 }
 
 func TestFxV2Usage(t *testing.T) {
+	t.Parallel()
 	path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`), `{"v":1,"kind":"set","key":"usage","value":{"input_tokens":1,"output_tokens":2}}`, `{"v":2,"kind":"set","key":"usage","value":{"input_tokens":100,"output_tokens":20,"cache_read_tokens":10,"cache_write_tokens":5,"reasoning_tokens":3}}`)
 	session, _, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
@@ -153,6 +157,7 @@ func TestFxV2Usage(t *testing.T) {
 }
 
 func TestFxV2LargeMessageBlob(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{"user", "assistant"} {
 		t.Run(role, func(t *testing.T) {
 			hash := strings.Repeat("a", 64)
@@ -168,6 +173,7 @@ func TestFxV2LargeMessageBlob(t *testing.T) {
 }
 
 func TestFxV2UsageModel(t *testing.T) {
+	t.Parallel()
 	path := fxV2Log(t, fxV2Item(1, "assistant", `{"text":"First","provider_replay":{"source":{"model":"first"}}}`), fxV2Item(1, "assistant", `{"text":"Last","provider_replay":{"source":{"model":"last"}}}`), `{"v":1,"kind":"set","key":"usage","value":{"input_tokens":10,"output_tokens":3}}`)
 	session, _, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
@@ -178,6 +184,7 @@ func TestFxV2UsageModel(t *testing.T) {
 }
 
 func TestFxV2BlobsAndMovedFiles(t *testing.T) {
+	t.Parallel()
 	hash, mapHash := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	for _, mode := range []string{"native", "converted", "missing-map", "invalid-map", "missing-blob"} {
 		t.Run(mode, func(t *testing.T) {
@@ -215,6 +222,7 @@ func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 }
 
 func TestFxV2MetadataAndInterruption(t *testing.T) {
+	t.Parallel()
 	path := fxV2Log(t, `{"v":1,"kind":"set","key":"title","value":"New title"}`, `{"v":1,"kind":"set","key":"workspace","value":"/example/new"}`, fxV2Item(1, "interruption", `{"partial_text":"Partial"}`))
 	session, messages, err := parseFxV2Session(t.Context(), path, "")
 	require.NoError(t, err)
@@ -225,6 +233,7 @@ func TestFxV2MetadataAndInterruption(t *testing.T) {
 }
 
 func TestFxV2CompactionSummary(t *testing.T) {
+	t.Parallel()
 	for name, summary := range map[string]string{
 		"string": `"Summary with \"quotes\"\nNext line"`,
 		"object": `{"text":"Summary with \"quotes\"\nNext line"}`,
@@ -248,6 +257,7 @@ func TestFxV2CompactionSummary(t *testing.T) {
 }
 
 func TestFxV2CompactionSurvivesSupersededTurn(t *testing.T) {
+	t.Parallel()
 	path := fxV2Log(t,
 		`{"v":1,"kind":"turn_started","turn":1}`,
 		fxV2Item(1, "user", `{"text":"Discarded"}`),
@@ -265,6 +275,7 @@ func TestFxV2CompactionSurvivesSupersededTurn(t *testing.T) {
 }
 
 func TestFxV2Fixture(t *testing.T) {
+	t.Parallel()
 	session, messages, err := parseFxV2Session(t.Context(), filepath.Join("testdata", "fx", "v2", "child-v2", "log.jsonl"), "local")
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -281,6 +292,7 @@ func TestFxV2Fixture(t *testing.T) {
 }
 
 func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
+	t.Parallel()
 	hash := strings.Repeat("a", 64)
 	path := fxV2Log(t, fxV2Item(1, "assistant", fmt.Sprintf(`{"$blob":%q}`, hash)))
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
@@ -319,6 +331,7 @@ func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
 }
 
 func TestFxV2LegacyUsageRefresh(t *testing.T) {
+	t.Parallel()
 	path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`))
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	usage := filepath.Join(root, "session-a", "usage-v2.json")
@@ -348,6 +361,7 @@ func TestFxV2LegacyUsageRefresh(t *testing.T) {
 }
 
 func TestFxV2ContinuedTurns(t *testing.T) {
+	t.Parallel()
 	call := fxV2Item(1, "tool_call", `{"call_id":"read","tool_name":"read_file","arguments_json":"{}","argument_integrity":"valid","final_identity":"valid"}`)
 	result := fxV2Item(1, "tool_result", `{"call_id":"read","tool_name":"read_file","status":"success","preview":"abc","stored_bytes":3,"output_bytes":3,"provider_native":false,"completeness":"complete"}`)
 	user := fxV2Item(1, "user", `{"text":"Hello"}`)
@@ -401,6 +415,7 @@ func TestFxV2ContinuedTurns(t *testing.T) {
 }
 
 func TestFxV2ContinuedCopyReplacesToolResult(t *testing.T) {
+	t.Parallel()
 	path := fxV2Log(t,
 		`{"v":1,"kind":"turn_started","turn":1}`,
 		fxV2Item(1, "user", `{"text":"Hello"}`),

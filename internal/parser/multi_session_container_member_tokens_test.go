@@ -127,6 +127,7 @@ func (f memberTokenFixture) sourceSet(
 }
 
 func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
+	t.Parallel()
 	storedRows := func(f memberTokenFixture) []StoredMemberFreshness {
 		return []StoredMemberFreshness{
 			{Path: f.path("a"), FingerprintHash: "ok:t-a"},
@@ -319,6 +320,7 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 }
 
 func TestStoredMemberFreshnessCursorLookup(t *testing.T) {
+	t.Parallel()
 	rows := []StoredMemberFreshness{
 		{Path: "c#1", CoveredThroughNS: 100},
 		{Path: "c#2", CoveredThroughNS: 100},

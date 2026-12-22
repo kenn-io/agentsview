@@ -29,6 +29,7 @@ func seedAnnotatedSession(t *testing.T, te *testEnv, id string, prs []db.PRLink)
 }
 
 func TestSessionAnnotationValidationAndEmptyArrays(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedAnnotatedSession(t, te, "worker", nil)
 	w := te.patch(t, "/api/v1/sessions/worker/labels", `{"add":["=missing-key"]}`)
@@ -50,6 +51,7 @@ func TestSessionAnnotationValidationAndEmptyArrays(t *testing.T) {
 }
 
 func TestSessionParentAPI(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedAnnotatedSession(t, te, "manager", nil)
 
@@ -63,6 +65,7 @@ func TestSessionParentAPI(t *testing.T) {
 }
 
 func TestLauncherParentHTTPKeepsLaterEdit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	started := time.Now().Add(-time.Minute)
 	w := te.put(t, "/api/v1/sessions/worker/parent", `{"parent_session_id":"manager"}`)
@@ -82,6 +85,7 @@ func TestLauncherParentHTTPKeepsLaterEdit(t *testing.T) {
 }
 
 func TestAnnotationFiltersHonorExplicitOneShotExclusion(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	_, err := te.db.SetSessionLabels(t.Context(), "worker", []string{"nightly"})
 	require.NoError(t, err)
@@ -104,6 +108,7 @@ func TestAnnotationFiltersHonorExplicitOneShotExclusion(t *testing.T) {
 }
 
 func TestSessionAnnotationWritesUnavailableOnReadOnlyStore(t *testing.T) {
+	t.Parallel()
 	te := setupPGMode(t)
 	w := te.patch(t, "/api/v1/sessions/any/labels", `{"add":["x"]}`)
 	assertStatus(t, w, http.StatusNotImplemented)

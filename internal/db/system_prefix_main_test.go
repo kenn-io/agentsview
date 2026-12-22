@@ -9,6 +9,7 @@ import (
 // The PostgreSQL and ClickHouse filter changes must preserve these dialects.
 // Expected SQL was generated from origin/main at 74ac5b1af.
 func TestSystemPrefixSQLMatchesMain(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		got  string

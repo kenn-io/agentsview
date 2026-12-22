@@ -605,6 +605,7 @@ func pdMsg(ordinal int, model string, ctx, out int) db.Message {
 }
 
 func TestCompareMessageMetadata(t *testing.T) {
+	t.Parallel()
 	t.Run("identical slices produce no diffs", func(t *testing.T) {
 		stored := []db.Message{
 			pdMsg(0, "", 0, 0), pdMsg(1, "model-a", 100, 5),
@@ -1913,6 +1914,7 @@ func TestParseDiffCodexTranscriptChangedRecomputesConsumedSize(t *testing.T) {
 // or DB-backed source must be treated as unreliable so the raced guard is
 // skipped and genuine parser drift is never masked.
 func TestParseDiffSourceReliableForRaced(t *testing.T) {
+	t.Parallel()
 	// Each virtual-path constructor is paired with a basename its parser
 	// accepts; stripVirtualSourceSuffix only recognizes the real shapes.
 	kiroPath := parser.KiroSQLiteVirtualPath(

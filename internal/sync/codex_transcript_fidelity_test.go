@@ -72,6 +72,7 @@ func syncFidelityRollout(t *testing.T, uuid, body string) *db.DB {
 // Two calls with equal per-call counts are billed twice, and a response that
 // produced only reasoning keeps its usage, all the way to stored cost.
 func TestCodexFidelityUsageReachesCost(t *testing.T) {
+	t.Parallel()
 	const model = "gpt-5.4"
 	head := func(uuid string) []string {
 		return []string{
@@ -126,6 +127,7 @@ func TestCodexFidelityUsageReachesCost(t *testing.T) {
 // Appended reasoning and compaction rows, and the usage that follows them,
 // match a single full parse whether the tail is read incrementally or not.
 func TestCodexFidelityAppendMatchesFullParse(t *testing.T) {
+	t.Parallel()
 	const uuid = "019f0000-0000-7000-8000-000000000003"
 	const summary = "Another language model started to solve this problem.\n## Progress\nRead the parser."
 	lines := []string{

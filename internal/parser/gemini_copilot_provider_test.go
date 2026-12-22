@@ -16,6 +16,7 @@ import (
 )
 
 func TestGeminiProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "gemini-provider"
 	sourcePath := filepath.Join(
@@ -229,6 +230,7 @@ func TestGeminiProviderReconciliationProjectMapWorkIsArchiveBounded(t *testing.T
 }
 
 func TestGeminiProviderProjectMetadataChangesClassifyAndFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "gemini-project-metadata"
 	projectsPath := filepath.Join(root, "projects.json")
@@ -379,6 +381,7 @@ func fingerprintSource(t *testing.T, provider Provider, source SourceRef) Source
 // must resolve the same on-disk project so a metadata-scoped fingerprint
 // cannot drift between the two callers.
 func TestGeminiProviderFingerprintMatchesReconstructedSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "gemini-reconstructed"
 	writeSourceFile(t, filepath.Join(root, "projects.json"),
@@ -430,6 +433,7 @@ func TestGeminiProviderFingerprintMatchesReconstructedSource(t *testing.T) {
 }
 
 func TestGeminiProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "gemini-provider"
 	sourcePath := filepath.Join(
@@ -491,6 +495,7 @@ func TestGeminiProviderParse(t *testing.T) {
 // reconciliation treats a clean DiscoverEach as authoritative and would
 // tombstone every session beneath the symlink.
 func TestGeminiProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testing.T) {
+	t.Parallel()
 	writeGeminiSession := func(t *testing.T, root, dir, id string) {
 		t.Helper()
 		path := filepath.Join(
@@ -577,6 +582,7 @@ func TestGeminiProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testi
 }
 
 func TestCopilotProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	barePath := filepath.Join(root, copilotStateDir, "copilot-provider.jsonl")
 	dirEvents := filepath.Join(root, copilotStateDir, "copilot-provider", "events.jsonl")

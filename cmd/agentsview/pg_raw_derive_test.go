@@ -28,6 +28,7 @@ import (
 )
 
 func TestPGRawReparseRequiresNonemptyRunID(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"--run-id", ""}, {"--run-id", " "}, {"--repair=false"}} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			cmd := newPGRawReparseCommand()
@@ -40,6 +41,7 @@ func TestPGRawReparseRequiresNonemptyRunID(t *testing.T) {
 }
 
 func TestPGRawRuntimeChild(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("RAW_RUNTIME_CHILD") != "1" {
 		return
 	}
@@ -47,6 +49,7 @@ func TestPGRawRuntimeChild(t *testing.T) {
 }
 
 func TestPGRawRuntimeReadinessCancellationJoinsChild(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	entered := make(chan *exec.Cmd, 1)
 	joined := make(chan struct{})
@@ -85,6 +88,7 @@ func TestPGRawRuntimeReadinessCancellationJoinsChild(t *testing.T) {
 }
 
 func TestPGRawRuntimeClosedBeforeReadinessNeverStarts(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	r := newPGRawRuntime(t.Context(), time.Second, func(context.Context) { calls.Add(1) })
 	r.Stop()
@@ -242,6 +246,7 @@ func TestPGRawRuntimeReadinessFailureCleansBeforeReturn(t *testing.T) {
 }
 
 func TestHostedProjectionConfiguredContentPolicies(t *testing.T) {
+	t.Parallel()
 	parsed := parser.ParseResult{Session: parser.ParsedSession{ID: "policy-session", Agent: parser.AgentClaude}, Messages: []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleAssistant, Content: "checking", ToolCalls: []parser.ParsedToolCall{{ToolUseID: "read", ToolName: "Read", Category: "Read", InputJSON: `{"path":"file"}`}, {ToolUseID: "bash", ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"true"}`}, {ToolUseID: "mcp", ToolName: "mcp__example__lookup", Category: "MCP"}}},
 		{Ordinal: 1, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{ToolUseID: "read", ContentRaw: `"private result"`, ContentLength: 14}, {ToolUseID: "bash", ContentRaw: `[{"type":"text","text":"before"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`}, {ToolUseID: "mcp", ContentRaw: `"mcp result"`}}},
@@ -298,6 +303,7 @@ func TestHostedProjectionConfiguredContentPolicies(t *testing.T) {
 }
 
 func TestHostedRawDerivationRejectsImageOffloadBeforeOpeningDatabase(t *testing.T) {
+	t.Parallel()
 	_, err := prepareHostedPGServe(
 		t.Context(),
 		config.Config{RequireAuth: true, ToolResultImages: config.ToolResultImagesOffload},
@@ -312,6 +318,7 @@ func hostedRuntimeClaudeFixture() []byte {
 }
 
 func TestHostedRuntimeClaudeFixtureHasTwoPreparedMessages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "runtime-session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))

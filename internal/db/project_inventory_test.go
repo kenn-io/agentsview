@@ -14,6 +14,7 @@ import (
 )
 
 func TestGetProjectInventoryAggregates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -96,6 +97,7 @@ func TestGetProjectInventoryAggregates(t *testing.T) {
 }
 
 func TestProjectDateFilterScopesInventoryAndFolders(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, fixture := range []struct{ id, project, cwd, start, end string }{
@@ -131,6 +133,7 @@ func TestProjectDateFilterScopesInventoryAndFolders(t *testing.T) {
 }
 
 func TestGetProjectInventoryKeepsSanitizedLabelCollisionsDistinct(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -158,6 +161,7 @@ func TestGetProjectInventoryKeepsSanitizedLabelCollisionsDistinct(t *testing.T) 
 }
 
 func TestGetProjectInventoryIgnoresEmptyTimestampStrings(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -187,6 +191,7 @@ func TestGetProjectInventoryIgnoresEmptyTimestampStrings(t *testing.T) {
 }
 
 func TestGetProjectInventoryCwdNormalization(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -209,6 +214,7 @@ func TestGetProjectInventoryCwdNormalization(t *testing.T) {
 }
 
 func TestGetProjectInventoryAnnotations(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -294,6 +300,7 @@ func TestGetProjectInventoryAnnotations(t *testing.T) {
 // sessions per output row), and the governed-evaluation candidate query
 // must use the sessions machine index rather than a full table scan.
 func TestGetProjectInventoryManyDistinctProjects(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	// Exceed the forced bind-variable limit (999) with distinct visible
@@ -313,6 +320,7 @@ func TestGetProjectInventoryManyDistinctProjects(t *testing.T) {
 }
 
 func TestProjectInventorySingleAggregationPass(t *testing.T) {
+	t.Parallel()
 	t.Run("aggregation query is a single sessions scan", func(t *testing.T) {
 		d := testDB(t)
 		rows, err := d.getReader().Query(t.Context(),

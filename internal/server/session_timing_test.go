@@ -19,6 +19,7 @@ import (
 )
 
 func TestHandleSessionTiming_OK(t *testing.T) {
+	t.Parallel()
 	for _, measured := range []bool{false, true} {
 		name := "unknown"
 		if measured {
@@ -35,6 +36,7 @@ func TestHandleSessionTiming_OK(t *testing.T) {
 }
 
 func TestHandleSessionTiming_NotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions/missing/timing")
@@ -193,6 +195,7 @@ func seedTimingFixture(t *testing.T, d *db.DB, sessionID string, measured bool) 
 }
 
 func TestHandleSessionTimingWithoutCallsMatchesContract(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	dbtest.SeedSession(t, te.db, "timing-no-calls", "timing-test")
 	w := te.get(t, "/api/v1/sessions/timing-no-calls/timing")

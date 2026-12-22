@@ -10,6 +10,7 @@ import (
 )
 
 func TestOpenCodeStorageFingerprintMatchesNames(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, sessionName, sessionID, firstID, secondID, hash string
 		want                                                  bool
@@ -42,6 +43,7 @@ func TestOpenCodeStorageFingerprintMatchesNames(t *testing.T) {
 }
 
 func TestOpenCodeStorageFingerprintMatchesNamesWithoutReadingMessages(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("file permissions are not enforced")
 	}

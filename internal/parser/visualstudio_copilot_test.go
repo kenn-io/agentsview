@@ -15,6 +15,7 @@ import (
 )
 
 func TestDiscoverVisualStudioCopilotSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tracesDir := filepath.Join(
 		root, "VSGitHubCopilotLogs", "traces",
@@ -46,6 +47,7 @@ func TestDiscoverVisualStudioCopilotSessions(t *testing.T) {
 }
 
 func TestDiscoverVisualStudioCopilot2026Sessions_SupportedRootLayouts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	conversationID := "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20"
 	sessionPath := filepath.Join(
@@ -89,6 +91,7 @@ func TestDiscoverVisualStudioCopilot2026Sessions_SupportedRootLayouts(t *testing
 }
 
 func TestDiscoverVisualStudioCopilotSessions_IgnoresParentDirs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tracesDir := filepath.Join(
 		root, "VSGitHubCopilotLogs", "traces",
@@ -105,6 +108,7 @@ func TestDiscoverVisualStudioCopilotSessions_IgnoresParentDirs(t *testing.T) {
 }
 
 func TestDiscoverVisualStudioCopilotSessions_DeduplicatesConversationTraceFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	conversationID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
 	oldTrace := filepath.Join(
@@ -131,6 +135,7 @@ func TestDiscoverVisualStudioCopilotSessions_DeduplicatesConversationTraceFiles(
 }
 
 func TestVisualStudioCopilotLookupMatchesDiscoveryWhenMtimeAndPathDisagree(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	conversationID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
 	// The lexicographically greater filename ("zzzz") is the OLDER file, so a
@@ -167,6 +172,7 @@ func TestVisualStudioCopilotLookupMatchesDiscoveryWhenMtimeAndPathDisagree(t *te
 }
 
 func TestFindVisualStudioCopilotSourceFile_2026SupportedRootLayouts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	conversationID := "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20"
 	sessionPath := filepath.Join(
@@ -206,6 +212,7 @@ func TestFindVisualStudioCopilotSourceFile_2026SupportedRootLayouts(t *testing.T
 }
 
 func TestParseVisualStudioCopilotSession_MalformedTraceLineReturnsError(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl",
@@ -230,6 +237,7 @@ func TestParseVisualStudioCopilotSession_MalformedTraceLineReturnsError(t *testi
 }
 
 func TestDiscoverVisualStudioCopilotSessions_EmitsWorkItemPerConversation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dominant := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
 	secondary := "c0aca2e3-d1f2-4d28-bd5e-5dab29e2be28"
@@ -294,6 +302,7 @@ func TestDiscoverVisualStudioCopilotSessions_EmitsWorkItemPerConversation(t *tes
 }
 
 func TestDiscoverVisualStudioCopilotSessions_SampleFixturesEnumerateBothConversations(t *testing.T) {
+	t.Parallel()
 	sampleDir := filepath.Join(
 		"..", "..", "testdata", "visualstudio-copilot", "redacted",
 	)
@@ -319,6 +328,7 @@ func TestDiscoverVisualStudioCopilotSessions_SampleFixturesEnumerateBothConversa
 // written as a complete session even though sibling discovery failed, defeating
 // the partial-transcript guard.
 func TestParseVisualStudioCopilotConversation_PropagatesSiblingDirReadError(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permission semantics differ on Windows")
 	}
@@ -357,6 +367,7 @@ func TestParseVisualStudioCopilotConversation_PropagatesSiblingDirReadError(t *t
 // skip checks rely on the strict variant so a ReadDir failure is retried rather
 // than mistaken for an unchanged fingerprint in a single-trace directory.
 func TestVisualStudioCopilotTraceFingerprintStrictPropagatesDirError(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permission semantics differ on Windows")
 	}
@@ -432,6 +443,7 @@ func TestVisualStudioCopilotTraceFingerprintStrictPropagatesSiblingStatError(
 }
 
 func TestParseVisualStudioCopilotConversation_PropagatesReadError(t *testing.T) {
+	t.Parallel()
 	// A directory named like a trace file exists but cannot be scanned as
 	// JSONL, so the read fails. The error must propagate rather than be
 	// swallowed into an empty (cacheable) "no sessions" result.
@@ -451,6 +463,7 @@ func TestParseVisualStudioCopilotConversation_PropagatesReadError(t *testing.T) 
 }
 
 func TestDiscoverVisualStudioCopilotSessions_EnqueuesUnreadableTraceFile(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink semantics differ on Windows")
 	}
@@ -474,6 +487,7 @@ func TestDiscoverVisualStudioCopilotSessions_EnqueuesUnreadableTraceFile(t *test
 }
 
 func TestResolveSourceFilePath(t *testing.T) {
+	t.Parallel()
 	trace := "/logs/20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl"
 	conversationID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
 	sessionPath := filepath.Join(
@@ -514,6 +528,7 @@ func vsConversationIDFromPath(t *testing.T, path string) string {
 }
 
 func TestParseVisualStudioCopilotSession_IgnoresNonTraceFiles(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sess.json")
 	data := `{
 		"version": 3,
@@ -537,6 +552,7 @@ func TestParseVisualStudioCopilotSession_IgnoresNonTraceFiles(t *testing.T) {
 }
 
 func TestParseVisualStudioCopilotTraceSession(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl",
@@ -595,6 +611,7 @@ func TestParseVisualStudioCopilotTraceSession(t *testing.T) {
 }
 
 func TestParseVisualStudioCopilotTraceSession_GetFileResult(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -636,6 +653,7 @@ func TestParseVisualStudioCopilotTraceSession_GetFileResult(t *testing.T) {
 }
 
 func TestParseVisualStudioCopilotTraceSession_InvokeOnlyFirstMessage(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl",
@@ -671,6 +689,7 @@ func TestParseVisualStudioCopilotTraceSession_InvokeOnlyFirstMessage(t *testing.
 }
 
 func TestParseVisualStudioCopilotTraceSession_ChatPromptFirstMessage(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -705,6 +724,7 @@ func TestParseVisualStudioCopilotTraceSession_ChatPromptFirstMessage(t *testing.
 }
 
 func TestParseVisualStudioCopilotTraceSession_PreservesPromptMarkdown(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -743,6 +763,7 @@ func TestParseVisualStudioCopilotTraceSession_PreservesPromptMarkdown(t *testing
 }
 
 func TestParseVisualStudioCopilotTraceSession_CombinesConversationTraceFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(
 		dir,
@@ -791,6 +812,7 @@ func TestParseVisualStudioCopilotTraceSession_CombinesConversationTraceFiles(t *
 // previously indexed messages with a partial transcript. A transient sibling
 // read error must surface so the sync is retried instead.
 func TestParseVisualStudioCopilotTraceSession_PropagatesSiblingReadError(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink semantics differ on Windows")
 	}
@@ -829,6 +851,7 @@ func TestParseVisualStudioCopilotTraceSession_PropagatesSiblingReadError(t *test
 }
 
 func TestParseVisualStudioCopilotTraceSession_MalformedTraceLineErrors(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(
 		dir,
@@ -853,6 +876,7 @@ func TestParseVisualStudioCopilotTraceSession_MalformedTraceLineErrors(t *testin
 }
 
 func TestParseVisualStudioCopilotTraceSession_DeduplicatesChatOutputAcrossFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(
 		dir,
@@ -903,6 +927,7 @@ func TestParseVisualStudioCopilotTraceSession_DeduplicatesChatOutputAcrossFiles(
 // rather than identity-plus-content collapses these to the richest copy instead
 // of emitting both and double-counting usage.
 func TestParseVisualStudioCopilotTraceSession_PrefersCompleteChatOutputAcrossFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(
 		dir,
@@ -961,6 +986,7 @@ func TestParseVisualStudioCopilotTraceSession_PrefersCompleteChatOutputAcrossFil
 // less complete copy. Choosing the latest flush alone would apply the leaner
 // usage and undercount the turn's tokens.
 func TestParseVisualStudioCopilotTraceSession_PrefersCompleteChatUsageForVisibleOutput(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(
 		dir,
@@ -1013,6 +1039,7 @@ func TestParseVisualStudioCopilotTraceSession_PrefersCompleteChatUsageForVisible
 }
 
 func TestParseVisualStudioCopilotTraceSession_DeduplicatesToolSpanAcrossFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(
 		dir,
@@ -1063,6 +1090,7 @@ func TestParseVisualStudioCopilotTraceSession_DeduplicatesToolSpanAcrossFiles(t 
 }
 
 func TestParseVisualStudioCopilotTraceSession_PreservesOrderWhenDedupingToolSpans(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl",
@@ -1125,6 +1153,7 @@ func TestParseVisualStudioCopilotTraceSession_PreservesOrderWhenDedupingToolSpan
 }
 
 func TestParseVisualStudioCopilotTraceSession_ChatOutputMessages(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -1174,6 +1203,7 @@ func TestParseVisualStudioCopilotTraceSession_ChatOutputMessages(t *testing.T) {
 // shows it with a result, so without dedicated handling the turn - and its
 // tokens - would be dropped from the transcript and usage totals.
 func TestParseVisualStudioCopilotTraceSession_CountsUsageForToolOnlyChatTurn(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -1233,6 +1263,7 @@ func TestParseVisualStudioCopilotTraceSession_CountsUsageForToolOnlyChatTurn(t *
 // call counts its token usage exactly once. The text message carries the usage;
 // the separate execute_tool span (no usage of its own) must not add it again.
 func TestParseVisualStudioCopilotTraceSession_DoesNotDoubleCountTextPlusToolUsage(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -1278,6 +1309,7 @@ func TestParseVisualStudioCopilotTraceSession_DoesNotDoubleCountTextPlusToolUsag
 // verifies that a tool-only chat turn flushed to sibling files with growing
 // token counts records the most complete usage, not the first-seen partial copy.
 func TestParseVisualStudioCopilotTraceSession_PrefersCompleteToolOnlyChatUsage(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(
 		dir, "20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl",
@@ -1326,6 +1358,7 @@ func TestParseVisualStudioCopilotTraceSession_PrefersCompleteToolOnlyChatUsage(t
 }
 
 func TestParseVisualStudioCopilotTraceSession_ChatUsage(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -1369,6 +1402,7 @@ func TestParseVisualStudioCopilotTraceSession_ChatUsage(t *testing.T) {
 }
 
 func TestParseVisualStudioCopilotTraceSession_StandardToolInputs(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -1414,6 +1448,7 @@ func TestParseVisualStudioCopilotTraceSession_StandardToolInputs(t *testing.T) {
 }
 
 func TestParseVisualStudioCopilotTraceSession_UsesSiblingPromptSpan(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(
 		dir,
@@ -1462,6 +1497,7 @@ func TestParseVisualStudioCopilotTraceSession_UsesSiblingPromptSpan(t *testing.T
 }
 
 func TestParseVisualStudioCopilotTraceSession_DeduplicatesPromptAndToolSpans(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -1543,6 +1579,7 @@ func TestParseVisualStudioCopilotTraceSession_DeduplicatesPromptAndToolSpans(t *
 }
 
 func TestParseVisualStudioCopilotTraceSession_ChatSummaryFallback(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145207_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -1573,6 +1610,7 @@ func TestParseVisualStudioCopilotTraceSession_ChatSummaryFallback(t *testing.T) 
 }
 
 func TestParseVisualStudioCopilotConversation_ParsesEachConversationIndependently(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		t.TempDir(),
 		"20260611T145207_d9b231f1_VSGitHubCopilot_traces.jsonl",
@@ -1625,6 +1663,7 @@ func TestParseVisualStudioCopilotConversation_ParsesEachConversationIndependentl
 }
 
 func TestFindVisualStudioCopilotSourceFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	uuid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	tracesDir := filepath.Join(dir, "VSGitHubCopilotLogs", "traces")
@@ -1656,6 +1695,7 @@ func TestFindVisualStudioCopilotSourceFile(t *testing.T) {
 // conversation from a shared trace file emits only that conversation's lines and
 // never discloses spans belonging to another conversation in the same file.
 func TestWriteVisualStudioCopilotConversationJSONL(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(
 		dir, "20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl",

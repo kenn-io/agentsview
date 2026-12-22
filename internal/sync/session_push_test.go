@@ -14,6 +14,7 @@ import (
 )
 
 func TestSessionPushSharedSourceImportsUnreservedMember(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 	receipt := db.SessionPushReceipt{SessionID: "reserved", SourceOrigin: "source", PayloadHash: strings.Repeat("a", 64)}
 	write := db.SessionBatchWrite{Session: db.Session{ID: "reserved", Agent: string(parser.AgentVibe), Machine: "source", MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: "reserved", Ordinal: 0, Role: "user", Content: "accepted snapshot"}}, ReplaceMessages: true}
@@ -37,6 +38,7 @@ func TestSessionPushSharedSourceImportsUnreservedMember(t *testing.T) {
 }
 
 func TestSessionPushContributorMergePreservesRebuildDecision(t *testing.T) {
+	t.Parallel()
 	for name, merge := range map[string]func(*SyncStats, SyncStats){"contributors": mergeSyncStats, "reconciliation": mergeReconciliationSyncStats} {
 		t.Run(name, func(t *testing.T) {
 			var aggregate SyncStats
@@ -50,6 +52,7 @@ func TestSessionPushContributorMergePreservesRebuildDecision(t *testing.T) {
 }
 
 func TestSessionPushRebuildWithoutSources(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 	receipt := db.SessionPushReceipt{SessionID: "pushed", SourceOrigin: "source", PayloadHash: strings.Repeat("a", 64)}
 	write := db.SessionBatchWrite{Session: db.Session{ID: "pushed", Agent: "claude", Machine: "source", MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: "pushed", Ordinal: 0, Role: "user", Content: "accepted snapshot"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}
@@ -67,6 +70,7 @@ func TestSessionPushRebuildWithoutSources(t *testing.T) {
 }
 
 func TestSessionPushRebuildMixedReservedAndFilteredFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o700))
@@ -111,6 +115,7 @@ func TestSessionPushRebuildMixedReservedAndFilteredFiles(t *testing.T) {
 }
 
 func TestSessionPushRebuildClaudeDAGPreservesSnapshot(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	project := filepath.Join(root, "project-a")

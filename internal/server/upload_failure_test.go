@@ -58,6 +58,7 @@ func TestUploadSession_ArchiveOnly(t *testing.T) {
 }
 
 func TestUploadSession_SaveFailure(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// Create a file where the project directory should be
@@ -73,6 +74,7 @@ func TestUploadSession_SaveFailure(t *testing.T) {
 }
 
 func TestUploadSession_DBFailure(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// A closed database prevents checking archive mode, before staging files.
@@ -86,6 +88,7 @@ func TestUploadSession_DBFailure(t *testing.T) {
 }
 
 func TestUploadSession_CommitFailureDoesNotWriteDB(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	project := "myproj"
@@ -205,6 +208,7 @@ func TestUploadSession_DBCommitFailureAfterReplacingFileRestoresPrevious(
 }
 
 func TestUploadSession_RetargetedCommitFailureRestoresPrevious(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	const (
 		project  = "myproj"
@@ -242,6 +246,7 @@ func TestUploadSession_RetargetedCommitFailureRestoresPrevious(t *testing.T) {
 }
 
 func TestUploadSession_ExplicitIdentityRetargetsCollision(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	transcript := func(id, text string) string {
 		return fmt.Sprintf(
@@ -283,6 +288,7 @@ func TestUploadSession_ExplicitIdentityRetargetsCollision(t *testing.T) {
 }
 
 func TestUploadedLauncherLinksChild(t *testing.T) {
+	t.Parallel()
 	const child = "codex:019eb791-cf7d-75c1-8439-9ed74c122c80"
 	te := setup(t)
 	te.seedSession(t, child, "project", 2)
@@ -298,6 +304,7 @@ func TestUploadedLauncherLinksChild(t *testing.T) {
 }
 
 func TestUploadSessionPrivacyPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		content config.ArchiveContent

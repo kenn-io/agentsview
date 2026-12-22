@@ -61,6 +61,7 @@ func BenchmarkDeleteSessionLargeFTS(b *testing.B) {
 }
 
 func TestFindSessionIDsByPartial(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "abcdef-1111-2222", "proj")
 	insertSession(t, d, "abcdef-3333-4444", "proj")
@@ -86,6 +87,7 @@ func TestFindSessionIDsByPartial(t *testing.T) {
 }
 
 func TestFindSessionIDsByPartialLiteralCaseSensitive(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "abc_def", "proj")
 	insertSession(t, d, "abcXdef", "proj")
@@ -112,6 +114,7 @@ func TestFindSessionIDsByPartialLiteralCaseSensitive(t *testing.T) {
 // idx_sessions_id_tail indexes. If they disagree, raw ID lookups seek the
 // wrong index entry and miss sessions.
 func TestSessionIDTail(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct{ id, want string }{
 		{"uuid", "uuid"},
@@ -138,6 +141,7 @@ func TestSessionIDTail(t *testing.T) {
 }
 
 func TestFindSessionIDsByRawSuffixSeeksTailIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	rows, err := d.getReader().QueryContext(t.Context(),
 		`EXPLAIN QUERY PLAN `+rawSuffixLookupSQL, "uuid", 5, "uuid")
@@ -155,6 +159,7 @@ func TestFindSessionIDsByRawSuffixSeeksTailIndex(t *testing.T) {
 }
 
 func TestListSessions_OutcomeFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Insert sessions then set signals with different outcomes.
@@ -191,6 +196,7 @@ func TestListSessions_OutcomeFilter(t *testing.T) {
 }
 
 func TestListSessions_HealthGradeFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	for _, tc := range []struct {
@@ -226,6 +232,7 @@ func TestListSessions_HealthGradeFilter(t *testing.T) {
 }
 
 func TestListSessions_MinToolFailuresFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	for _, tc := range []struct {
@@ -263,6 +270,7 @@ func TestListSessions_MinToolFailuresFilter(t *testing.T) {
 }
 
 func TestUpsertSession_DisplayNameUpdateBehavior(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -316,6 +324,7 @@ func TestUpsertSession_DisplayNameUpdateBehavior(t *testing.T) {
 // stamped at the current parser version with stale
 // messages.
 func TestUpsertSessionDoesNotAdvanceDataVersion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// New session: data_version stays 0 even when the
@@ -356,6 +365,7 @@ func TestUpsertSessionDoesNotAdvanceDataVersion(t *testing.T) {
 }
 
 func TestSetSessionDataVersionsIsAtomic(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"source-main", "source-fork"} {
 		require.NoError(t, d.UpsertSession(t.Context(), Session{
@@ -397,6 +407,7 @@ func TestSetSessionDataVersionsIsAtomic(t *testing.T) {
 }
 
 func TestSessionTranscriptFidelityRoundTrips(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	s := Session{
@@ -413,6 +424,7 @@ func TestSessionTranscriptFidelityRoundTrips(t *testing.T) {
 }
 
 func TestUpsertSessionTerminationStatus(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -457,6 +469,7 @@ func TestUpsertSessionTerminationStatus(t *testing.T) {
 }
 
 func TestListSessionsTerminationFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -582,6 +595,7 @@ func getSessionRow(t *testing.T, d *DB, id string) Session {
 }
 
 func TestUpsertSessionNameOwnership(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Agent name lands on a fresh row via session_name.
@@ -624,6 +638,7 @@ func TestUpsertSessionNameOwnership(t *testing.T) {
 // Session.SessionName). Push paths that need display_name unmerged read
 // via ListSessionsModifiedBetween, not GetSessionFull.
 func TestGetSessionFullPopulatesSessionName(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -659,6 +674,7 @@ func TestGetSessionFullPopulatesSessionName(t *testing.T) {
 }
 
 func TestSessionIdentity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -688,6 +704,7 @@ func TestSessionIdentity(t *testing.T) {
 }
 
 func TestSessionIdentityAbsent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -714,6 +731,7 @@ func TestSessionIdentityAbsent(t *testing.T) {
 }
 
 func TestSessionKindAndPromptSourcePersist(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -748,6 +766,7 @@ func TestSessionKindAndPromptSourcePersist(t *testing.T) {
 }
 
 func TestSessionKindAndPromptSourceDefaultEmpty(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -771,6 +790,7 @@ func TestSessionKindAndPromptSourceDefaultEmpty(t *testing.T) {
 }
 
 func TestGetSessionName(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -804,6 +824,7 @@ func TestGetSessionName(t *testing.T) {
 }
 
 func TestRenameSessionSetsAndClears(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireNoError(t, d.UpsertSession(t.Context(), Session{
 		ID: "s1", Project: "p", Machine: "local", Agent: "claude",
@@ -827,6 +848,7 @@ func TestRenameSessionSetsAndClears(t *testing.T) {
 }
 
 func TestSessionNameCOALESCEInGetSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -856,6 +878,7 @@ func TestSessionNameCOALESCEInGetSession(t *testing.T) {
 }
 
 func TestRecentSessionSourcesFiltersToLiveLocalAgentSources(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	since := time.Date(2026, 7, 28, 15, 30, 0, 0, time.UTC)
@@ -929,6 +952,7 @@ func TestRecentSessionSourcesFiltersToLiveLocalAgentSources(t *testing.T) {
 }
 
 func TestRecentSessionSourcesUsesBoundedRangeAfterReopen(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{10, 200} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			ctx := t.Context()

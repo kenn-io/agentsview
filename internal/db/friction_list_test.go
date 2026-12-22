@@ -68,6 +68,7 @@ func findingKeys(rows []FrictionFinding) []findingKey {
 }
 
 func TestListFrictionFindings(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedFrictionListFixture(t, d)
 	tests := []struct {
@@ -128,6 +129,7 @@ func TestListFrictionFindings(t *testing.T) {
 }
 
 func TestListFrictionDigests(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedFrictionListFixture(t, d)
 	tests := []struct {
@@ -159,6 +161,7 @@ func TestListFrictionDigests(t *testing.T) {
 }
 
 func TestListFrictionPatterns(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedFrictionListFixture(t, d)
 	tests := []struct {
@@ -201,6 +204,7 @@ func TestListFrictionPatterns(t *testing.T) {
 }
 
 func TestFrictionListHelpers(t *testing.T) {
+	t.Parallel()
 	limits := []struct{ in, want int }{{0, 100}, {-3, 100}, {50, 50}, {1000, 1000}, {1001, 100}}
 	for _, tt := range limits {
 		assert.Equal(t, tt.want, NormalizeFrictionLimit(tt.in), "limit %d", tt.in)

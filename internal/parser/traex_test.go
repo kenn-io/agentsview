@@ -14,6 +14,7 @@ import (
 )
 
 func TestTraeXSessionIDRelabel(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		id   string
@@ -53,6 +54,7 @@ func TestTraeXSessionIDRelabel(t *testing.T) {
 }
 
 func TestRelabelCodexResultAsTraeX(t *testing.T) {
+	t.Parallel()
 	sess := &ParsedSession{
 		ID:              "codex:child",
 		ParentSessionID: "codex:parent",
@@ -92,6 +94,7 @@ func TestRelabelCodexResultAsTraeX(t *testing.T) {
 // TestRelabelCodexResultAsTraeXIncremental covers the provider's incremental
 // path, which has appended rows but no session to relabel.
 func TestRelabelCodexResultAsTraeXIncremental(t *testing.T) {
+	t.Parallel()
 	msgs := []ParsedMessage{{
 		ToolCalls: []ParsedToolCall{{
 			SubagentSessionID: "codex:spawned",
@@ -106,6 +109,7 @@ func TestRelabelCodexResultAsTraeXIncremental(t *testing.T) {
 }
 
 func TestTraeXProviderParseRelabelsCodexSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const (
 		uuid     = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
@@ -175,6 +179,7 @@ func TestTraeXProviderParseRelabelsCodexSession(t *testing.T) {
 }
 
 func TestTraeXProviderIgnoresCopiedCodexSessionIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsRoot := filepath.Join(root, "sessions")
 	const uuid = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
@@ -243,6 +248,7 @@ func TestTraeXProviderIgnoresCopiedCodexSessionIndex(t *testing.T) {
 // prompts, and identifiers replaced), guarding the claim that TraeX rollouts
 // are byte-compatible with the Codex format.
 func TestTraeXProviderParsesDeidentifiedRollout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const uuid = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
 	dst := filepath.Join(
@@ -296,6 +302,7 @@ func TestTraeXProviderParsesDeidentifiedRollout(t *testing.T) {
 }
 
 func TestTraeXProviderParsesHistoryMutationRollout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const uuid = "019fcf70-1111-7000-8000-000000000001"
 	dst := filepath.Join(
@@ -358,6 +365,7 @@ func TestTraeXProviderParsesHistoryMutationRollout(t *testing.T) {
 // namespace: the two agents share a UUID shape, so a shared source key would
 // let one agent's session resolve to the other's file.
 func TestTraeXAndCodexProvidersKeepSeparateSourceKeys(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
 	assert.NotEqual(
 		t,
@@ -441,6 +449,7 @@ func TestTraeXProviderIgnoresCodexSidecars(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationUsage(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fcf70-1111-7000-8000-000000000002"
 	const reply = `{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Reply"}]}]}}`
 	const usage = `"usage":{"input_tokens":100,"cached_input_tokens":40,"cache_creation_input_tokens":0,"output_tokens":12}`
@@ -499,6 +508,7 @@ func TestTraeXProviderHistoryMutationUsage(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationValidation(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fcf70-1111-7000-8000-000000000005"
 	tests := []struct {
 		name    string
@@ -557,6 +567,7 @@ func TestTraeXProviderHistoryMutationValidation(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationReplay(t *testing.T) {
+	t.Parallel()
 	const parent = "019fcf70-1111-7000-8000-000000000006"
 	const child = "019fcf70-1111-7000-8000-000000000007"
 	for _, tt := range []struct{ name, lineage string }{
@@ -593,6 +604,7 @@ func TestTraeXProviderHistoryMutationReplay(t *testing.T) {
 }
 
 func TestCodexProviderIgnoresHistoryMutation(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fcf70-1111-7000-8000-000000000008"
 	root := t.TempDir()
 	path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
@@ -614,6 +626,7 @@ func TestCodexProviderIgnoresHistoryMutation(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationIncremental(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fcf70-1111-7000-8000-000000000003"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),
@@ -672,6 +685,7 @@ func TestTraeXProviderHistoryMutationIncremental(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		tool         string

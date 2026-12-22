@@ -19,6 +19,7 @@ import (
 )
 
 func TestCodexGeneratedImageStoredAsImageResult(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b07"
 	png := testjsonl.SolidPNGBase64(4, 3, color.RGBA{R: 30, G: 120, B: 200, A: 255})
 	head := testjsonl.JoinJSONL(

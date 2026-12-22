@@ -7,6 +7,7 @@ import (
 )
 
 func TestCodeModeCommands(t *testing.T) {
+	t.Parallel()
 	const patch = `const patch = "*** Begin Patch\n*** Add File: a.go\n+x\n*** End Patch";` + "\n"
 	for _, tc := range []struct {
 		name   string

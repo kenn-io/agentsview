@@ -16,6 +16,7 @@ import (
 )
 
 func TestTranscriptContains(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "transcript.jsonl")
 	const needle = "it's here"
@@ -124,6 +125,7 @@ func TestTranscriptContains(t *testing.T) {
 }
 
 func TestTranscriptContainsEscapedDependencies(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	d := testDB(t)
 	for _, tc := range []struct {
@@ -191,6 +193,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 }
 
 func TestCommitLinkUpgradeScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, agent := range []string{"codex", "claude"} {
 		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
@@ -207,6 +210,7 @@ func TestCommitLinkUpgradeScope(t *testing.T) {
 }
 
 func TestImageTextCompatibilityVersion(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, 173, ImageTextDataVersion)
 	require.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, ScopedDataVersionProviders(170, 171))
 	require.ElementsMatch(t, []parser.AgentType{parser.AgentCursorIDE}, ScopedDataVersionProviders(171, 172))
@@ -278,6 +282,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 }
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
+	t.Parallel()
 	// The version before preserving classification, even after later upgrades.
 	const completedVersion = 145
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -301,6 +306,7 @@ func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 }
 
 func TestValidateDataVersionScopes(t *testing.T) {
+	t.Parallel()
 	require.NoError(t, validateDataVersionScopes(dataVersionScopes),
 		"declared parser upgrades must stay within the scoped-upgrade rules")
 	require.NoError(t, validateDataVersionScopes(dataVersionUsageOnlyProviders),
@@ -477,6 +483,7 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 }
 
 func TestScopedUpgradePending(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -507,6 +514,7 @@ func TestScopedUpgradePending(t *testing.T) {
 }
 
 func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
@@ -521,6 +529,7 @@ func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
 }
 
 func TestCodexUsageVersionScope(t *testing.T) {
+	t.Parallel()
 	for _, usageOnly := range []bool{false, true} {
 		t.Run(strconv.FormatBool(usageOnly), func(t *testing.T) {
 			d := testDB(t)
@@ -583,6 +592,7 @@ func TestReplacedCurrentDataVersionScope(t *testing.T) {
 }
 
 func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentAntigravity} {
@@ -608,6 +618,7 @@ func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
 }
 
 func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -643,6 +654,7 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
 }
 
 func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
+	t.Parallel()
 	for _, usageOnly := range []bool{false, true} {
 		t.Run("usageOnly="+strconv.FormatBool(usageOnly), func(t *testing.T) {
 			d := testDB(t)

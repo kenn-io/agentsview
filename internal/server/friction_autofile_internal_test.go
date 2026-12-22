@@ -24,6 +24,7 @@ import (
 // leave a new issue without its link, so the pass holds a work lease and
 // skips once the daemon is shutting down.
 func TestAutomaticFilingHoldsAWorkLease(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name     string
 		draining bool

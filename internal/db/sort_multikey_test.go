@@ -9,6 +9,7 @@ import (
 )
 
 func TestParseSortSpec(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 	cases := []struct {
 		name    string
@@ -65,6 +66,7 @@ func TestParseSortSpec(t *testing.T) {
 }
 
 func TestFormatSortSpec(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 	got := FormatSortSpec([]SortKey{
 		{Key: "recent"},
@@ -81,6 +83,7 @@ func TestFormatSortSpec(t *testing.T) {
 }
 
 func TestApplyFallbackDirection(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 
 	// nil fallback leaves terms untouched.
@@ -103,6 +106,7 @@ func TestApplyFallbackDirection(t *testing.T) {
 }
 
 func TestResolveSort(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 	keys := func(rs []ResolvedSort) []string {
 		out := make([]string, len(rs))
@@ -182,6 +186,7 @@ func TestResolveSort(t *testing.T) {
 // id tie-breaker following the last term's direction. Both the structured Sort
 // field and the OrderBy string spell out the same ordering and must agree.
 func TestListSessions_MultiKeySort(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 	d := testDB(t)
 	insertSession(t, d, "mk-a", "p", func(s *Session) {
@@ -232,6 +237,7 @@ func TestListSessions_MultiKeySort(t *testing.T) {
 // paginating one row at a time through a mixed-direction multi-key sort with
 // ties must return the full ordered set exactly once.
 func TestListSessions_MultiKeyPaginationWalk(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 	d := testDB(t)
 	// 12 sessions across 3 message buckets with repeated started timestamps so
@@ -300,6 +306,7 @@ func TestListSessions_MultiKeyPaginationWalk(t *testing.T) {
 // any different sort list (fewer keys, different order, or a flipped direction)
 // and accepts it under the identical list.
 func TestListSessions_MultiKeyCursorMismatch(t *testing.T) {
+	t.Parallel()
 	asc, desc := false, true
 	d := testDB(t)
 	for i := 1; i <= 4; i++ {
@@ -351,6 +358,7 @@ func TestListSessions_MultiKeyCursorMismatch(t *testing.T) {
 // populates the legacy Sort/Desc/Value (and EndedAt for recent) fields for
 // pre-multi-key readers, while a multi-key cursor populates only Keys.
 func TestNextSessionCursor_LegacyFields(t *testing.T) {
+	t.Parallel()
 	last := &Session{ID: "z", EndedAt: Ptr("2024-05-01T00:00:00Z"), MessageCount: 7}
 
 	t.Run("single key recent populates legacy + EndedAt", func(t *testing.T) {

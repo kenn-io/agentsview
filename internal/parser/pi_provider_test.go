@@ -12,6 +12,7 @@ import (
 )
 
 func TestOMOProviderKeepsPiLineageAndOMOIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-omo.jsonl")
 	writeSourceFile(t, sourcePath, strings.Join([]string{
@@ -55,6 +56,7 @@ func TestOMOProviderKeepsPiLineageAndOMOIdentity(t *testing.T) {
 }
 
 func TestDirectAPIProviderParsesUsageOnlySessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "tools", "run-1.jsonl")
 	writeSourceFile(t, sourcePath, strings.Join([]string{
@@ -96,6 +98,7 @@ func TestDirectAPIProviderParsesUsageOnlySessions(t *testing.T) {
 }
 
 func TestOMPProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
@@ -148,6 +151,7 @@ func TestOMPProviderSourceMethods(t *testing.T) {
 }
 
 func TestOMPProviderFindsV1SessionByFilenameID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "v1-session.jsonl")
 	writeSourceFile(t, sourcePath, strings.Join([]string{
@@ -179,6 +183,7 @@ func TestOMPProviderFindsV1SessionByFilenameID(t *testing.T) {
 // v16.3+ writes a fixed-width title slot line before the session header,
 // so discovery must look past it instead of only sniffing the first line.
 func TestOMPProviderDiscoversTitleSlotSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-repos-x", "2026-07-02T09-48-32-328Z_omp-slot.jsonl")
 	writeSourceFile(t, sourcePath, strings.Join([]string{
@@ -215,6 +220,7 @@ func TestOMPProviderDiscoversTitleSlotSession(t *testing.T) {
 // a spawned subagent child written beside its parent. All must be discovered
 // and land under the stepcode: prefix instead of merging into Pi's sessions.
 func TestStepCodeProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := "--Users-alice-code-my-project--"
 	parentID := "0199e4c2-1111-2222-3333-444455556666"
@@ -309,6 +315,7 @@ func TestStepCodeProviderSourceMethods(t *testing.T) {
 }
 
 func TestPiProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
 	lookupOnlyPath := filepath.Join(root, "encoded-cwd", "lookup-only.jsonl")
@@ -378,6 +385,7 @@ func TestPiProviderSourceMethods(t *testing.T) {
 }
 
 func TestPiProviderDiscoveryAcceptsSessionHeaderInNonSessionIDFilename(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "2025.01.01.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("header-session-id"))
@@ -408,6 +416,7 @@ func TestPiProviderDiscoveryAcceptsSessionHeaderInNonSessionIDFilename(t *testin
 }
 
 func TestPiProviderDiscoversSymlinkedCWDDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetDir := t.TempDir()
 	sourcePath := filepath.Join(root, "linked-cwd", "session-123.jsonl")
@@ -437,6 +446,7 @@ func TestPiProviderDiscoversSymlinkedCWDDirectory(t *testing.T) {
 }
 
 func TestPiProviderSkipsSubagentArtifacts(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []AgentType{AgentPi, AgentOMO, AgentStepCode} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
@@ -515,6 +525,7 @@ func TestPiProviderSkipsSubagentArtifacts(t *testing.T) {
 }
 
 func TestPiProviderKeepsExplicitArtifactNamedSessionRoot(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "subagent-artifacts")
 	path := filepath.Join(root, "session.jsonl")
 	writeSourceFile(t, path, piProviderFixture("explicit-session"))
@@ -531,6 +542,7 @@ func TestPiProviderKeepsExplicitArtifactNamedSessionRoot(t *testing.T) {
 }
 
 func TestPiProviderKeepsIncompleteSessionDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSourceFile(t, filepath.Join(root, "session.jsonl"), piProviderFixture("session"))
 	if err := os.Symlink(filepath.Join(t.TempDir(), "missing-sessions"), filepath.Join(root, "linked-sessions")); err != nil {
@@ -549,6 +561,7 @@ func TestPiProviderKeepsIncompleteSessionDiscovery(t *testing.T) {
 }
 
 func TestPiProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
@@ -591,6 +604,7 @@ func piProviderFixture(sessionID string) string {
 // and a resync clears the stored file_hash to NULL. Toggle-provable: removing
 // WithContentHashing from newPiSourceSet makes fp.Hash empty and fails here.
 func TestPiProviderFingerprintIncludesContentHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
 	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
@@ -633,6 +647,7 @@ func ompSubagentFixture(id string) string {
 // parentSession resolves to the parent's header identity during discovery and
 // parsing, even when the normal timestamp_UUID filename does not contain it.
 func TestPiProviderDiscoversAndParsesNativeParentSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "encoded-cwd")
 	parentPath := filepath.Join(proj, "2026-07-14T06-45-53-798Z_parent-uuid.jsonl")
@@ -713,6 +728,7 @@ func TestPiProviderDiscoversAndParsesNativeParentSession(t *testing.T) {
 // and parsed as subagent sessions whose parent is recovered from the sibling
 // parent transcript. Non-.jsonl companions (.md, .bash.log) are ignored.
 func TestOMPProviderDiscoversNestedSubagents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "-repos-x")
 	stem := "2026-07-14T06-45-53-798Z_parent-uuid"
@@ -770,6 +786,7 @@ func TestOMPProviderDiscoversNestedSubagents(t *testing.T) {
 }
 
 func TestOMPProviderDiscoversPathParentSubagentTree(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name                string
 		parentReference     string
@@ -881,6 +898,7 @@ func TestOMPProviderDiscoversPathParentSubagentTree(t *testing.T) {
 }
 
 func TestOMPProviderFindSourceByNestedSubagentRawID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "-repos-x")
 	stem := "2026-07-14T06-45-53-798Z_parent-uuid"
@@ -915,6 +933,7 @@ func TestOMPProviderFindSourceByNestedSubagentRawID(t *testing.T) {
 // nested subagent transcript resolves back to that subagent source so live
 // updates re-parse it.
 func TestOMPProviderMapsSubagentChangedPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "-repos-x")
 	stem := "2026-07-14T06-45-53-798Z_parent-uuid"
@@ -944,6 +963,7 @@ func TestOMPProviderMapsSubagentChangedPath(t *testing.T) {
 // deeper than one project directory. Toggle-provable: restoring the
 // root-or-one-level IncludePath drops the child and fails here.
 func TestPiProviderDiscoversSubagentSessionsInSubdirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "encoded-cwd")
 	parentStem := "2026-09-21T10-00-00-000Z_parent-uuid"
@@ -987,6 +1007,7 @@ func TestPiProviderDiscoversSubagentSessionsInSubdirectory(t *testing.T) {
 // the parent link its header records when discovery reaches it under the
 // parent transcript's directory instead of beside it.
 func TestPiProviderLinksForkedSubagentToParent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "encoded-cwd")
 	parentStem := "2026-09-21T10-00-00-000Z_parent-uuid"
@@ -1043,6 +1064,7 @@ func piChildFixture(t *testing.T, sessionID, parentPath string) string {
 // Toggle-provable: guarding the run-directory lineage on an empty
 // parentSessionID types these children as forks.
 func TestPiProviderMarksHeaderParentedSubagentRunsAsSubagents(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []AgentType{AgentPi, AgentOMO} {
 		t.Run(string(agent), func(t *testing.T) {
 			prefix := string(agent) + ":"
@@ -1077,6 +1099,7 @@ func TestPiProviderMarksHeaderParentedSubagentRunsAsSubagents(t *testing.T) {
 // a run under an explicit sessionDir has no parent transcript above it, and a
 // session outside a run-N directory is a /fork or /clone.
 func TestPiProviderKeepsHeaderParentOutsideSubagentRunsAsFork(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "encoded-cwd")
 	parentPath := filepath.Join(proj, "2026-10-09T10-00-00-000Z_parent-uuid.jsonl")
@@ -1101,6 +1124,7 @@ func TestPiProviderKeepsHeaderParentOutsideSubagentRunsAsFork(t *testing.T) {
 // nested path reuses the child's session.jsonl stem because that is what
 // pi-subagents derives the next session root from.
 func TestPiProviderDiscoversNestedSubagentsWithoutDuplicates(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "encoded-cwd")
 	parentStem := "2026-09-21T10-00-00-000Z_parent-uuid"
@@ -1143,6 +1167,7 @@ func TestPiProviderDiscoversNestedSubagentsWithoutDuplicates(t *testing.T) {
 // transcript at <parent>.jsonl. An explicit pi-subagents sessionDir has no
 // parent transcript above the run, so it must stay a standalone session.
 func TestPiProviderLeavesUnmatchedSubagentShapesUnlinked(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		child string
@@ -1199,6 +1224,7 @@ func TestPiProviderLeavesUnmatchedSubagentShapesUnlinked(t *testing.T) {
 // run directory holding only companion files does not fail discovery or add a
 // source.
 func TestPiProviderIgnoresTranscriptlessSubagentDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "encoded-cwd")
 	parentStem := "2026-09-21T10-00-00-000Z_parent-uuid"
@@ -1220,6 +1246,7 @@ func TestPiProviderIgnoresTranscriptlessSubagentDirectory(t *testing.T) {
 // project directory as a second Pi root does not index the same nested
 // transcript twice.
 func TestPiProviderDiscoversSubagentsUnderOverlappingRoots(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	proj := filepath.Join(root, "encoded-cwd")
 	parentStem := "2026-09-21T10-00-00-000Z_parent-uuid"

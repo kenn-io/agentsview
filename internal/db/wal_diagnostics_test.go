@@ -158,6 +158,7 @@ func TestReaderLaneWaitDiagnostics(t *testing.T) {
 }
 
 func TestWALStallReportedWhileReaderHoldsSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -226,6 +227,7 @@ func TestWALStallNotReportedWhileOverlappingReadsFinish(t *testing.T) {
 // Between ticks the WAL can drain and start over. A new generation can stop
 // at the same counts as the last one, but no read was open across both.
 func TestWALStallNotReportedWhenWALStartsOverBetweenChecks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	w := d.getWriter()
@@ -271,6 +273,7 @@ func TestWALStallNotReportedWhenWALStartsOverBetweenChecks(t *testing.T) {
 }
 
 func TestWALStallTrackerRestartsCountWhenCheckpointMoves(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		next walCheckpointProgress
@@ -294,6 +297,7 @@ func TestWALStallTrackerRestartsCountWhenCheckpointMoves(t *testing.T) {
 }
 
 func TestWALStallTrackerRestartsCountAfterDrain(t *testing.T) {
+	t.Parallel()
 	pinned := walCheckpointProgress{logPages: 40, checkpointedPages: 10}
 	drained := walCheckpointProgress{logPages: 40, checkpointedPages: 40}
 
@@ -314,12 +318,14 @@ func TestWALStallTrackerRestartsCountAfterDrain(t *testing.T) {
 }
 
 func TestWALCheckpointProgressOutsideWALModeHasNoUnmovedPages(t *testing.T) {
+	t.Parallel()
 	// SQLite reports -1 for both counts when the database is not in WAL mode.
 	progress := walCheckpointProgress{logPages: -1, checkpointedPages: -1}
 	assert.Zero(t, progress.unmovedPages())
 }
 
 func TestReaderPoolWaitDelta(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		previous   sql.DBStats

@@ -11,12 +11,14 @@ import (
 )
 
 func TestSessionExclusionCounts(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSessionExclusions(t, d)
 	dbtest.AssertSessionExclusionCounts(t, d)
 }
 
 func TestSessionExclusionChildrenBounds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		roots    int

@@ -7,6 +7,7 @@ import (
 )
 
 func TestResolveFilePathFromJSON(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -38,6 +39,7 @@ func TestResolveFilePathFromJSON(t *testing.T) {
 }
 
 func TestRedactedToolUseRenderingKeepsPathsAndDropsArguments(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, tool, input, wantFull, wantRedacted string
 	}{
@@ -85,6 +87,7 @@ func TestRedactedToolUseRenderingKeepsPathsAndDropsArguments(t *testing.T) {
 }
 
 func TestToolUseRenderingCandidatesRebuildGrokSummaries(t *testing.T) {
+	t.Parallel()
 	pairs := ToolUseRenderingCandidates(
 		"", "WebSearch", "web_search", `{"type":"search","query":"payroll export"}`,
 	)
@@ -99,6 +102,7 @@ func TestToolUseRenderingCandidatesRebuildGrokSummaries(t *testing.T) {
 }
 
 func TestRedactToolUseRenderingHandlesProviderRenderers(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, full, category, tool, input, want string
 	}{
@@ -170,6 +174,7 @@ func TestRedactToolUseRenderingHandlesProviderRenderers(t *testing.T) {
 }
 
 func TestReduceToolInputToPathsStable(t *testing.T) {
+	t.Parallel()
 	const input = `{"path":"src/main.go","file_path":"src/other.go","dir_path":"src","notebook_path":"notes.ipynb","content":"discard"}`
 	for range 20 {
 		assert.Equal(t, `{"dir_path":"src","file_path":"src/other.go","notebook_path":"notes.ipynb","path":"src/main.go"}`, reduceToolInputToPaths(input))

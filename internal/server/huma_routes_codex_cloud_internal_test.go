@@ -12,6 +12,7 @@ import (
 )
 
 func TestCodexCloudStatusRoute(t *testing.T) {
+	t.Parallel()
 	t.Run("unconfigured answers an empty list", func(t *testing.T) {
 		s := testServer(t, 5*time.Second)
 		w := serveJSON(t, s.Handler(), http.MethodGet, "/api/v1/codex-cloud/status", nil)

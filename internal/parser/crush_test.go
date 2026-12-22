@@ -108,6 +108,7 @@ func nullableCrushTestString(value string) any {
 }
 
 func TestCrushProviderParsesTranscriptToolsAndUsage(t *testing.T) {
+	t.Parallel()
 	fixture := newCrushTestFixture(t)
 	// Unix seconds, 2026 era: 1789093626 is 2026-09-10 UTC.
 	const created = int64(1_789_093_626)
@@ -229,6 +230,7 @@ func TestCrushProviderParsesTranscriptToolsAndUsage(t *testing.T) {
 }
 
 func TestCrushProviderDiscoveryAndRoots(t *testing.T) {
+	t.Parallel()
 	fixture := newCrushTestFixture(t)
 	const created = int64(1_789_093_626)
 	fixture.insertSession(t, "sess-1", "Discovery", "",
@@ -288,6 +290,7 @@ func TestCrushProviderDiscoveryAndRoots(t *testing.T) {
 }
 
 func TestCrushRawDiscoveryRefreshesRegistryAfterProviderConstruction(t *testing.T) {
+	t.Parallel()
 	first := newCrushTestFixture(t)
 	second := newCrushTestFixture(t)
 	registryDir := t.TempDir()
@@ -316,6 +319,7 @@ func TestCrushRawDiscoveryRefreshesRegistryAfterProviderConstruction(t *testing.
 // holds virtual session members, so reconciliation can prove the whole
 // membership rather than the bare crush.db path.
 func TestCrushResolveReconciliationScopesMapsDatabaseFileRoot(t *testing.T) {
+	t.Parallel()
 	fixture := newCrushTestFixture(t)
 	factory := newCrushProviderFactory(AgentDef{
 		Type: AgentCrush, IDPrefix: "crush:",
@@ -365,6 +369,7 @@ func TestCrushResolveReconciliationScopesMapsDatabaseFileRoot(t *testing.T) {
 }
 
 func TestCrushSchemaValidationRejectsGooseStores(t *testing.T) {
+	t.Parallel()
 	fixture := newCrushTestFixture(t)
 	// Drop the parts column marker: a messages table without it is not
 	// a Crush store (e.g. goose's vendored migrations).
@@ -385,6 +390,7 @@ func TestCrushSchemaValidationRejectsGooseStores(t *testing.T) {
 }
 
 func TestCrushSummaryMessageIsCompactBoundary(t *testing.T) {
+	t.Parallel()
 	fixture := newCrushTestFixture(t)
 	const created = int64(1_789_093_626)
 	fixture.insertSession(t, "sess-summary", "Compacted", "",
@@ -412,6 +418,7 @@ func TestCrushSummaryMessageIsCompactBoundary(t *testing.T) {
 }
 
 func TestCrushFingerprintReflectsMessageContent(t *testing.T) {
+	t.Parallel()
 	fixture := newCrushTestFixture(t)
 	const created = int64(1_789_093_626)
 	fixture.insertSession(t, "sess-fp", "Fingerprint", "",

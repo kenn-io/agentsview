@@ -213,6 +213,7 @@ func TestDaemonPushWatchTransportOmitsScopeForKnownOlderDaemon(t *testing.T) {
 }
 
 func TestDaemonArchivePushCompatibility(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name          string
 		api           int

@@ -16,6 +16,7 @@ import (
 const sidebarParentIndexRebuildLog = "rebuilding stale SQLite index idx_sessions_parent"
 
 func TestSidebarRecentRootsSelection(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		filter SessionFilter
@@ -79,6 +80,7 @@ func sidebarChildLookupPlan(t *testing.T, d *DB) string {
 }
 
 func TestSidebarTreeSeeksChildrenAfterOptimize(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for i := range 20 {
 		insertSession(t, d, fmt.Sprintf("root-%02d", i), "project")
@@ -189,6 +191,7 @@ func TestSidebarMessageCountIndexUpgrade(t *testing.T) {
 }
 
 func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for i := range 100 {
 		insertSession(t, d, fmt.Sprintf("root-%03d", i), "project", func(s *Session) {
@@ -217,6 +220,7 @@ func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
 }
 
 func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, item := range []struct {
 		id, parent, relation, project, date string
@@ -344,6 +348,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 }
 
 func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	f := SessionFilter{Limit: 1, IncludeOrphans: true}
 	plan := queryPlanOf(t, d, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4))
@@ -358,6 +363,7 @@ func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 }
 
 func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().ExecContext(t.Context(), `
 		WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 20)
@@ -383,6 +389,7 @@ func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 }
 
 func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		otherCount int
@@ -437,6 +444,7 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 }
 
 func TestSidebarRecentRootsBoundary(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, item := range []struct{ id, date string }{
 		{"new", "03"}, {"tie-a", "02"}, {"tie-b", "02"}, {"old", "01"},
@@ -475,6 +483,7 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 }
 
 func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for i := range 4 {
 		insertSession(t, d, fmt.Sprintf("session-%03d", i), fmt.Sprintf("project-%d", i%4))

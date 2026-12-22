@@ -102,6 +102,7 @@ func TestUsageCLILeftOutNote(t *testing.T) {
 }
 
 func TestPlanUsageNotesPlural(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, []string{
 		"note: 3 sessions billed as plan usage, not priced, are left out of these totals.",
 		"note: 2 sessions partly captured; their token counts are low.",
@@ -110,6 +111,7 @@ func TestPlanUsageNotesPlural(t *testing.T) {
 }
 
 func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
+	t.Parallel()
 	loc := time.FixedZone("EST", -5*60*60)
 	for _, tc := range []struct {
 		name string

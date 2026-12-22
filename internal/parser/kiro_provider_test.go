@@ -18,6 +18,7 @@ import (
 )
 
 func TestKiroProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, db := newKiroProviderSQLiteDBAt(t, root)
 	seedKiroSQLiteSession(
@@ -85,6 +86,7 @@ func TestKiroProviderSourceMethods(t *testing.T) {
 }
 
 func TestKiroProviderParsePhysicalVirtualAndLegacySources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, db := newKiroProviderSQLiteDBAt(t, root)
 	seedKiroSQLiteSession(
@@ -217,6 +219,7 @@ func TestKiroProviderSQLiteProjectDiscoveryPolicy(t *testing.T) {
 }
 
 func TestKiroProviderSkipsShadowedLegacySource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, db := newKiroProviderSQLiteDBAt(t, root)
 	seedKiroSQLiteSession(
@@ -252,6 +255,7 @@ func TestKiroProviderSkipsShadowedLegacySource(t *testing.T) {
 }
 
 func TestKiroProviderShadowsLegacyAcrossAllRoots(t *testing.T) {
+	t.Parallel()
 	sqliteRoot := t.TempDir()
 	legacyRoot := t.TempDir()
 	dbPath, db := newKiroProviderSQLiteDBAt(t, sqliteRoot)
@@ -291,6 +295,7 @@ func TestKiroProviderShadowsLegacyAcrossAllRoots(t *testing.T) {
 }
 
 func TestKiroProviderZeroWinnerSQLitePreservesArchive(t *testing.T) {
+	t.Parallel()
 	currentRoot := t.TempDir()
 	sqliteRoot := t.TempDir()
 	rawID := "sess_0123456789abcdef"
@@ -336,6 +341,7 @@ func TestKiroProviderZeroWinnerSQLitePreservesArchive(t *testing.T) {
 }
 
 func TestKiroProviderFingerprintsSQLiteAndLegacySources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	payload := readKiroFixture(t, "standard_payload.json")
 	dbPath, db := newKiroProviderSQLiteDBAt(t, root)
@@ -388,6 +394,7 @@ func TestKiroProviderFingerprintsSQLiteAndLegacySources(t *testing.T) {
 }
 
 func TestKiroProviderMissingSQLiteSourcesCanReachParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, db := newKiroProviderSQLiteDBAt(t, root)
 	seedKiroSQLiteSession(
@@ -465,6 +472,7 @@ func TestKiroProviderMissingSQLiteSourcesCanReachParse(t *testing.T) {
 // whole-DB fan-out, and a vanished database emits no tombstone (the stored
 // sessions are preserved per the persistent-archive rule).
 func TestKiroProviderChangedPathTombstonesDeletedRow(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, db := newKiroProviderSQLiteDBAt(t, root)
 	seedKiroSQLiteSession(
@@ -550,6 +558,7 @@ func TestKiroProviderChangedPathTombstonesDeletedRow(t *testing.T) {
 }
 
 func TestKiroProviderRejectsInvalidStoredSQLitePaths(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, db := newKiroProviderSQLiteDBAt(t, root)
 	seedKiroSQLiteSession(
@@ -576,6 +585,7 @@ func TestKiroProviderRejectsInvalidStoredSQLitePaths(t *testing.T) {
 
 // Synthetic reproduction: the reporter supplied no loadable transcript.
 func TestKiroProviderCurrentLayoutParsesMessages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "workspace", "sess_0123456789abcdef", "messages.jsonl")
 	writeSourceFile(t, path, strings.Join([]string{
@@ -598,6 +608,7 @@ func TestKiroProviderCurrentLayoutParsesMessages(t *testing.T) {
 }
 
 func TestKiroProviderCurrentLayoutRejectsLookalikesAndEscapes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	valid := filepath.Join(root, "project-a", "sess_0123456789abcdef", "messages.jsonl")
 	writeSourceFile(t, valid, `{"payload":{"type":"user","content":"ok"}}`+"\n")
@@ -644,6 +655,7 @@ func TestKiroProviderCurrentLayoutRejectsLookalikesAndEscapes(t *testing.T) {
 }
 
 func TestKiroProviderCurrentLayoutLifecycleAndExactLookup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "sess_0123456789abcdef", "messages.jsonl")
 	writeSourceFile(t, path, `{"payload":{"type":"user","content":"hello"}}`+"\n")
@@ -665,6 +677,7 @@ func TestKiroProviderCurrentLayoutLifecycleAndExactLookup(t *testing.T) {
 }
 
 func TestKiroProviderCurrentFingerprintIncludesSidecarContent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "sess_0123456789abcdef"
 	path := filepath.Join(root, "workspace", rawID, "messages.jsonl")
@@ -690,6 +703,7 @@ func TestKiroProviderCurrentFingerprintIncludesSidecarContent(t *testing.T) {
 }
 
 func TestKiroProviderCurrentMetadataDecodeFailureIsRetryable(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "sess_0123456789abcdef"
 	path := filepath.Join(root, "workspace", rawID, "messages.jsonl")
@@ -708,6 +722,7 @@ func TestKiroProviderCurrentMetadataDecodeFailureIsRetryable(t *testing.T) {
 }
 
 func TestKiroProviderCurrentBoundsUseAcceptedMessageTimestamps(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "sess_0123456789abcdef"
 	path := filepath.Join(root, "workspace", rawID, "messages.jsonl")
@@ -731,6 +746,7 @@ func TestKiroProviderCurrentBoundsUseAcceptedMessageTimestamps(t *testing.T) {
 }
 
 func TestKiroProviderStablePathTieBreak(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "sess_0123456789abcdef"
 	direct := filepath.Join(root, rawID, "messages.jsonl")
@@ -751,6 +767,7 @@ func TestKiroProviderStablePathTieBreak(t *testing.T) {
 }
 
 func TestKiroProviderDiscoveryFailsOnSQLiteMetadataError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, kiroSQLiteDBName)
 	writeSourceFile(t, dbPath, "not a sqlite database")
@@ -761,6 +778,7 @@ func TestKiroProviderDiscoveryFailsOnSQLiteMetadataError(t *testing.T) {
 }
 
 func TestKiroProviderLogicalIdentityAndRankUnifyLegacyAndCurrent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "sess_0123456789abcdef"
 	legacy := filepath.Join(root, rawID+".jsonl")
@@ -809,6 +827,7 @@ func TestKiroProviderLogicalIdentityAndRankUnifyLegacyAndCurrent(t *testing.T) {
 }
 
 func TestKiroProviderRejectsCurrentSymlinkEscapeOnLookupAndChange(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	rawID := "sess_0123456789abcdef"
@@ -832,6 +851,7 @@ func TestKiroProviderRejectsCurrentSymlinkEscapeOnLookupAndChange(t *testing.T) 
 }
 
 func TestKiroProviderFindSourceRanksAllRepresentationsAndRoots(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "sess_0123456789abcdef"
 	legacy := filepath.Join(root, rawID+".jsonl")
@@ -856,6 +876,7 @@ func TestKiroProviderFindSourceRanksAllRepresentationsAndRoots(t *testing.T) {
 }
 
 func TestKiroProviderChangedCurrentEventIncludesSQLiteDuplicate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "sess_0123456789abcdef"
 	current := filepath.Join(root, "workspace", rawID, "messages.jsonl")
@@ -879,6 +900,7 @@ func TestKiroProviderChangedCurrentEventIncludesSQLiteDuplicate(t *testing.T) {
 }
 
 func TestKiroProviderChangedCurrentEventScansOnlyAffectedSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetID := "sess_0123456789abcdef"
 	target := filepath.Join(root, "workspace", targetID, "messages.jsonl")
@@ -908,6 +930,7 @@ func TestKiroProviderChangedCurrentEventScansOnlyAffectedSession(t *testing.T) {
 }
 
 func TestKiroProviderChangedCurrentEventIgnoresUnrelatedLegacyDamage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "sess_0123456789abcdef"
 	current := filepath.Join(root, "workspace", rawID, "messages.jsonl")
@@ -927,6 +950,7 @@ func TestKiroProviderChangedCurrentEventIgnoresUnrelatedLegacyDamage(t *testing.
 }
 
 func TestKiroProviderChangedLegacyEventPreservesMetadataIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "storage-name.jsonl")
 	writeSourceFile(t, path, kiroProviderJSONLFixture("legacy"))
@@ -944,6 +968,7 @@ func TestKiroProviderChangedLegacyEventPreservesMetadataIdentity(t *testing.T) {
 }
 
 func TestKiroProviderLegacySidecarEventAndFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "storage-name.jsonl")
 	sidecar := filepath.Join(root, "storage-name.json")
@@ -976,6 +1001,7 @@ func TestKiroProviderLegacySidecarEventAndFingerprint(t *testing.T) {
 }
 
 func TestKiroProviderLegacyMetadataDecodeFailureIsRetryable(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "storage-name.jsonl")
 	writeSourceFile(t, path, kiroProviderJSONLFixture("legacy"))
@@ -988,6 +1014,7 @@ func TestKiroProviderLegacyMetadataDecodeFailureIsRetryable(t *testing.T) {
 }
 
 func TestKiroProviderChangedCurrentEventRanksMetadataMappedLegacy(t *testing.T) {
+	t.Parallel()
 	currentRoot := t.TempDir()
 	legacyRoot := t.TempDir()
 	rawID := "sess_0123456789abcdef"
@@ -1011,6 +1038,7 @@ func TestKiroProviderChangedCurrentEventRanksMetadataMappedLegacy(t *testing.T) 
 }
 
 func TestKiroProviderDiscoveryFailsOnCurrentRootReadError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -1022,6 +1050,7 @@ func TestKiroProviderDiscoveryFailsOnCurrentRootReadError(t *testing.T) {
 }
 
 func TestKiroProviderDiscoveryFailsOnCurrentWorkspaceReadError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
 	require.NoError(t, os.Mkdir(workspace, 0o755))
@@ -1038,6 +1067,7 @@ func TestKiroProviderDiscoveryFailsOnCurrentWorkspaceReadError(t *testing.T) {
 }
 
 func TestKiroProviderCurrentSidecarRequiresRegularContainedFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "sess_0123456789abcdef"
 	current := filepath.Join(root, "workspace", rawID, "messages.jsonl")
@@ -1061,6 +1091,7 @@ func TestKiroProviderCurrentSidecarRequiresRegularContainedFile(t *testing.T) {
 }
 
 func TestKiroProviderRejectsSQLiteSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	outsideDB := filepath.Join(outside, kiroSQLiteDBName)
@@ -1089,6 +1120,7 @@ func TestKiroProviderRejectsSQLiteSymlinkEscape(t *testing.T) {
 }
 
 func TestKiroIDEProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	oldWSHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	oldFileHash := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -1135,6 +1167,7 @@ func TestKiroIDEProviderSourceMethods(t *testing.T) {
 }
 
 func TestKiroIDEProviderParsesOldAndNewSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	oldWSHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	oldFileHash := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -1171,6 +1204,7 @@ func TestKiroIDEProviderParsesOldAndNewSources(t *testing.T) {
 }
 
 func TestKiroIDEProviderFingerprintsSessionContent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "workspace-sessions", "encoded-workspace", "new-session.json")
 	writeSourceFile(t, path, kiroIDEProviderNewFixture("New IDE question"))
@@ -1220,6 +1254,7 @@ func kiroIDEProviderNewFixture(question string) string {
 }
 
 func TestKiroProviderIgnoresBareShmSibling(t *testing.T) {
+	t.Parallel()
 	// The provider's own read connection rewrites the -shm index, so neither
 	// a bare -shm event nor the -shm mtime may move the physical database
 	// source, or every scan would schedule the next one.
@@ -1263,6 +1298,7 @@ func TestKiroProviderIgnoresBareShmSibling(t *testing.T) {
 // permission-only errors to warnings, so the malformed database must survive
 // in the returned error in either root order instead of being dropped.
 func TestKiroProviderDiscoveryKeepsLaterFailureAfterPermissionDenial(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
 	}

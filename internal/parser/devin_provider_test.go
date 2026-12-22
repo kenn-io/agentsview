@@ -20,6 +20,7 @@ func assertDevinErrorRedacted(t *testing.T, err error, secretFragments ...string
 }
 
 func TestDevinProviderDiscoverFindParse(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-123"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{
 		ID:               sessionID,
@@ -103,6 +104,7 @@ func TestDevinProviderDiscoverFindParse(t *testing.T) {
 }
 
 func TestDevinProviderDBEventsFanOutAndPreserveTombstones(t *testing.T) {
+	t.Parallel()
 	const liveSessionID = "session-live"
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{ID: liveSessionID, Title: "Live", WorkingDirectory: "/tmp/live", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))},
@@ -135,6 +137,7 @@ func TestDevinProviderDBEventsFanOutAndPreserveTombstones(t *testing.T) {
 }
 
 func TestDevinProviderTranscriptEventsTargetLiveOrStoredSession(t *testing.T) {
+	t.Parallel()
 	const liveSessionID = "session-live"
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{ID: liveSessionID, Title: "Live", WorkingDirectory: "/tmp/live", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))},
@@ -171,6 +174,7 @@ func TestDevinProviderTranscriptEventsTargetLiveOrStoredSession(t *testing.T) {
 }
 
 func TestDevinProviderRejectsUnrelatedChangedPaths(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-123"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Title", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -213,6 +217,7 @@ func TestDevinProviderRejectsUnrelatedChangedPaths(t *testing.T) {
 }
 
 func TestDevinProviderMissingTranscriptUsesMessageNodeFallback(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-db-only"
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{ID: sessionID, Title: "DB only session", WorkingDirectory: "/tmp/db-only-project", Model: "db-only-model", CreatedAt: new(int64(1704103200)), LastActivityAt: new(int64(1704103209))},
@@ -241,6 +246,7 @@ func TestDevinProviderMissingTranscriptUsesMessageNodeFallback(t *testing.T) {
 }
 
 func TestDevinProviderSkipsEmptyMessageNodeFallback(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-db-only-empty"
 	tests := []struct {
 		name        string
@@ -275,6 +281,7 @@ func TestDevinProviderSkipsEmptyMessageNodeFallback(t *testing.T) {
 }
 
 func TestDevinProviderMessageNodeScanErrors(t *testing.T) {
+	t.Parallel()
 	const sessionID = "private-session-id"
 	const sentinel = "/private/SYNTHETIC-SECRET-SENTINEL"
 	fixture := newDevinTestFixture(t, devinSessionRow{ID: sessionID})
@@ -309,6 +316,7 @@ func TestDevinProviderMessageNodeScanErrors(t *testing.T) {
 }
 
 func TestDevinMessageNodeQueryCancellation(t *testing.T) {
+	t.Parallel()
 	fixture := newDevinTestFixture(t, devinSessionRow{ID: "session"})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -317,6 +325,7 @@ func TestDevinMessageNodeQueryCancellation(t *testing.T) {
 }
 
 func TestDevinProviderCompositeFingerprintStableAndRedacted(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-fingerprint"
 	dbPath, transcriptPath := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Stable title", WorkingDirectory: "/Users/alice/.config/devin/project", Model: "db-model", CreatedAt: new(int64(1704103200)), LastActivityAt: new(int64(1704103209)), MetadataJSON: `{"token_hint":"redacted"}`}, `{"token":"secret-token-123","steps":[{"step_id":"step-1","source":"user","message":"hello"}]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -344,6 +353,7 @@ func TestDevinProviderCompositeFingerprintStableAndRedacted(t *testing.T) {
 }
 
 func TestDevinProviderFingerprintChangesWhenTranscriptChangesWithoutDBMetadataChange(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-transcript-change"
 	dbPath, transcriptPath := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Transcript change", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103200)), LastActivityAt: new(int64(1704103209))}, `{"steps":[{"step_id":"step-1","source":"user","message":"alpha"}]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -372,6 +382,7 @@ func TestDevinProviderFingerprintChangesWhenTranscriptChangesWithoutDBMetadataCh
 }
 
 func TestDevinProviderFingerprintChangesWhenLastActivityChanges(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-last-activity"
 	dbPath, transcriptPath := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "DB change", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103200)), LastActivityAt: new(int64(1704103209))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -404,6 +415,7 @@ func TestDevinProviderFingerprintChangesWhenLastActivityChanges(t *testing.T) {
 }
 
 func TestDevinProviderFingerprintChangesWhenWorkingDirectoryChanges(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-cwd-change"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "CWD change", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103200)), LastActivityAt: new(int64(1704103209))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -428,6 +440,7 @@ func TestDevinProviderFingerprintChangesWhenWorkingDirectoryChanges(t *testing.T
 }
 
 func TestDevinProviderFingerprintWithoutTranscriptUsesDBFreshnessOnly(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-missing-transcript"
 	dbPath, transcriptPath := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "DB only session", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103200)), LastActivityAt: new(int64(1704103209))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -452,6 +465,7 @@ func TestDevinProviderFingerprintWithoutTranscriptUsesDBFreshnessOnly(t *testing
 }
 
 func TestDevinProviderFingerprintWithoutTranscriptChangesWhenMessageNodesChange(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-message-node-change"
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{ID: sessionID, Title: "DB messages", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103200)), LastActivityAt: new(int64(1704103209))},
@@ -480,6 +494,7 @@ func TestDevinProviderFingerprintWithoutTranscriptChangesWhenMessageNodesChange(
 }
 
 func TestDevinProviderFingerprintWithoutTranscriptChangesWhenMainChainChanges(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-main-chain-change"
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{
@@ -516,6 +531,7 @@ func TestDevinProviderFingerprintWithoutTranscriptChangesWhenMainChainChanges(t 
 }
 
 func TestDevinProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-123"
 	fixture := newDevinTestFixture(t,
 		devinSessionRow{ID: sessionID, Title: "Title", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))},
@@ -555,6 +571,7 @@ func TestDevinProviderRejectsInvalidStoredVirtualPaths(t *testing.T) {
 }
 
 func TestDevinProviderDedupesDuplicateRoots(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-123"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Title", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -568,6 +585,7 @@ func TestDevinProviderDedupesDuplicateRoots(t *testing.T) {
 }
 
 func TestDevinProviderDeletedRowFingerprintsTombstoneAndSkips(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-123"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Title", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -604,6 +622,7 @@ func TestDevinProviderDeletedRowFingerprintsTombstoneAndSkips(t *testing.T) {
 }
 
 func TestDevinProviderHiddenRowFingerprintsTombstoneAndSkips(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-hidden"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Title", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265)), Hidden: false}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -640,6 +659,7 @@ func TestDevinProviderHiddenRowFingerprintsTombstoneAndSkips(t *testing.T) {
 }
 
 func TestDevinProviderCorruptTranscriptReturnsProviderError(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-corrupt"
 	dbPath, transcriptPath := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Corrupt transcript", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))
@@ -663,6 +683,7 @@ func TestDevinProviderCorruptTranscriptReturnsProviderError(t *testing.T) {
 }
 
 func TestDevinProviderIgnoresCredentialPathsAndRedactsSecretBearingErrors(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID      = "session-privacy"
 		secretSentinel = "oauth-token-SYNTHETIC-SECRET-SENTINEL"
@@ -722,6 +743,7 @@ func TestDevinProviderIgnoresCredentialPathsAndRedactsSecretBearingErrors(t *tes
 }
 
 func TestDevinProviderMissingDBSkipsAndPreservesSessions(t *testing.T) {
+	t.Parallel()
 	const sessionID = "session-123"
 	dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: sessionID, Title: "Title", WorkingDirectory: "/tmp/app", Model: "db-model", CreatedAt: new(int64(1704103199)), LastActivityAt: new(int64(1704103265))}, `{"steps":[]}`)
 	root := filepath.Dir(filepath.Dir(dbPath))

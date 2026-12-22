@@ -20,6 +20,7 @@ import (
 )
 
 func TestT3PromptImages(t *testing.T) {
+	t.Parallel()
 	const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
 	home := t.TempDir()
 	state := t3test.Write(t, home,
@@ -141,6 +142,7 @@ func TestT3PromptImages(t *testing.T) {
 }
 
 func TestT3PromptImagesResyncAmbiguousMatch(t *testing.T) {
+	t.Parallel()
 	msg := parser.ParsedMessage{Role: parser.RoleUser, SourceUUID: "same", Content: "Look\n[Attached image \"image.png\" is saved at: /attachments/image.png]"}
 	saved := db.Message{Role: string(parser.RoleUser), SourceUUID: "same", Timestamp: timeutil.Format(msg.Timestamp), Content: "![image](data:image/png;base64,AAEC)\n\nLook"}
 	match, _ := matchingT3Message([]db.Message{saved}, msg)
@@ -150,6 +152,7 @@ func TestT3PromptImagesResyncAmbiguousMatch(t *testing.T) {
 }
 
 func TestT3PromptImagesSurviveResync(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"attachment removed", "state removed", "folder moved"} {
 		t.Run(scenario, func(t *testing.T) {
 			const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
@@ -191,6 +194,7 @@ func TestT3PromptImagesSurviveResync(t *testing.T) {
 }
 
 func TestT3PromptImagesResyncRecovery(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                                  string
 		inline, shift, failedPublish, control bool
@@ -259,6 +263,7 @@ func TestT3PromptImagesResyncRecovery(t *testing.T) {
 }
 
 func TestT3PromptImagesResyncPartialAndIdentity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, uuid, timestamp string
 		reuse                 bool
@@ -319,6 +324,7 @@ func TestT3PromptImagesResyncPartialAndIdentity(t *testing.T) {
 }
 
 func TestT3PromptImagesResyncPreservesSavedImageWhenOthersAppear(t *testing.T) {
+	t.Parallel()
 	const id = "c3fb39cf-e132-4de9-a89b-bf0401ca2da1"
 	home := t.TempDir()
 	state := t3test.Write(t, home, t3test.Row{ThreadID: "thread", Driver: "claudeAgent", NativeID: id, Attachments: []string{"a", "b", "c"}})

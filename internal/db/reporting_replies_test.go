@@ -36,6 +36,7 @@ func ambiguousTouchReportingFixture(t *testing.T) (*DB, ReportingExportOptions) 
 }
 
 func TestReportingAmbiguousTouchesShareOneGroup(t *testing.T) {
+	t.Parallel()
 	d, opts := ambiguousTouchReportingFixture(t)
 	ctx := t.Context()
 	day, err := d.ExportReportingDay(ctx, opts)
@@ -64,6 +65,7 @@ func TestReportingAmbiguousTouchesShareOneGroup(t *testing.T) {
 }
 
 func TestReportingScopeLoadsOnlyCandidateReplies(t *testing.T) {
+	t.Parallel()
 	d, opts := ambiguousTouchReportingFixture(t)
 	insertSession(t, d, "other", "other", func(s *Session) {
 		s.Agent, s.Machine = "codex", "local"
@@ -92,6 +94,7 @@ func TestReportingScopeLoadsOnlyCandidateReplies(t *testing.T) {
 }
 
 func TestReportingLocalProjectKeysRequireUniqueLocalEvidence(t *testing.T) {
+	t.Parallel()
 	scope := export.IdentityScope{ArchiveID: "archive-a", ArchiveSalt: "salt-a"}
 	first := export.ProjectIdentityObservation{Project: "project-a", Machine: "local", RootPath: "/workspace/a", RepositoryPath: "/workspace/a"}
 	second := export.ProjectIdentityObservation{Project: "project-a", Machine: "local", RootPath: "/workspace/b", RepositoryPath: "/workspace/b"}
@@ -122,6 +125,7 @@ func TestReportingLocalProjectKeysRequireUniqueLocalEvidence(t *testing.T) {
 }
 
 func TestUsageReplyTimeIsAttributedToEachTouchedRepository(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	ctx := t.Context()
@@ -150,6 +154,7 @@ func TestUsageReplyTimeIsAttributedToEachTouchedRepository(t *testing.T) {
 }
 
 func TestReportingEarlierSchemasIgnoreTouchEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	ctx := t.Context()
@@ -189,6 +194,7 @@ func TestReportingEarlierSchemasIgnoreTouchEvidence(t *testing.T) {
 }
 
 func TestReportingLeadingReplyKeepsRepositoryTouch(t *testing.T) {
+	t.Parallel()
 	for _, laterUser := range []bool{false, true} {
 		t.Run(fmt.Sprintf("later_user=%t", laterUser), func(t *testing.T) {
 			d := testDB(t)
@@ -215,6 +221,7 @@ func TestReportingLeadingReplyKeepsRepositoryTouch(t *testing.T) {
 }
 
 func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing.T) {
+	t.Parallel()
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
 			d := testDB(t)
@@ -264,6 +271,7 @@ func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing
 }
 
 func TestReportingReplyRepositoryAttribution(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1")}}))
@@ -335,6 +343,7 @@ func TestReportingReplyRepositoryAttribution(t *testing.T) {
 }
 
 func TestReplyAttributionTrimsOverlapBeforeProjectScope(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	query := activity.Query{RangeStart: start, RangeEnd: start.Add(time.Hour), EffectiveEnd: start.Add(time.Hour), GapCapSeconds: 300}
 	sessions := map[string]activity.SessionMeta{"s": {SessionID: "s", Project: "notes", Agent: "codex"}}
@@ -365,6 +374,7 @@ func TestReplyAttributionTrimsOverlapBeforeProjectScope(t *testing.T) {
 }
 
 func TestScopedReplyFirstSeenCountsRealSessionsOnce(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	sessions := map[string]activity.SessionMeta{"a": {SessionID: "a"}, "b": {SessionID: "b", IsAutomated: true}}
 	virtual := map[string]activity.SessionMeta{"a\x00app": {Project: "app"}, "a\x00lib": {Project: "lib"}, "b\x00lib": {Project: "lib"}}
@@ -396,6 +406,7 @@ func repositoryTouchRefs(t *testing.T, d *DB, observations ...export.ProjectIden
 }
 
 func TestReportingTouchPartitionRoots(t *testing.T) {
+	t.Parallel()
 	scope := export.IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt"}
 	main, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}, scope)
 	require.True(t, ok)
@@ -412,6 +423,7 @@ func TestReportingTouchPartitionRoots(t *testing.T) {
 }
 
 func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {
+	t.Parallel()
 	for _, resolved := range []bool{false, true} {
 		t.Run(fmt.Sprintf("resolved=%t", resolved), func(t *testing.T) {
 			d := testDB(t)
@@ -450,6 +462,7 @@ func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {
 }
 
 func TestReportingReplyCatalogIncludesTouchesAcrossHours(t *testing.T) {
+	t.Parallel()
 	for _, usageOnlyHour := range []bool{false, true} {
 		t.Run(fmt.Sprintf("usage_only_hour=%t", usageOnlyHour), func(t *testing.T) {
 			d := testDB(t)
@@ -511,6 +524,7 @@ func TestReportingReplyCatalogIncludesTouchesAcrossHours(t *testing.T) {
 }
 
 func TestReportingCrossMachineDedupKeepsSourceRepository(t *testing.T) {
+	t.Parallel()
 	for _, scoped := range []bool{false, true} {
 		t.Run(fmt.Sprintf("scoped=%t", scoped), func(t *testing.T) {
 			d := testDB(t)
@@ -584,6 +598,7 @@ func TestReportingCrossMachineDedupKeepsSourceRepository(t *testing.T) {
 }
 
 func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -654,6 +669,7 @@ func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
 }
 
 func TestReportingReadOnlyTouchesDoNotOverrideResolvedSession(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		for _, localRepo := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/local_repo=%t", policy, localRepo), func(t *testing.T) {
@@ -750,6 +766,7 @@ func TestReportingReadOnlyTouchesDoNotOverrideResolvedSession(t *testing.T) {
 }
 
 func TestReportingReadOnlyTouchesDoNotOverrideUnverifiedSessionFolder(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -787,6 +804,7 @@ func TestReportingReadOnlyTouchesDoNotOverrideUnverifiedSessionFolder(t *testing
 }
 
 func TestReportingScratchSessionUsesReadOnlyTouchesAndPrefersEdits(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -824,6 +842,7 @@ func TestReportingScratchSessionUsesReadOnlyTouchesAndPrefersEdits(t *testing.T)
 }
 
 func TestReportingReadOnlyTouchPreservedAcrossUsageCompaction(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
 	require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -906,6 +925,7 @@ func seedTouchSession(t *testing.T, d *DB, id, agent, project, cwd string, snap 
 // A saved touch's root key cannot say its checkout is the session's, so a
 // renamed remote does not pull touches onto the session's remote or back.
 func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
+	t.Parallel()
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	baseOpts := ReportingExportOptions{
 		Date: date, Now: date.Add(24 * time.Hour),
@@ -1009,6 +1029,7 @@ func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
 }
 
 func TestReportingResolvedAndAmbiguousTouchesOfOneRootStaySeparate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -1039,6 +1060,7 @@ func TestReportingResolvedAndAmbiguousTouchesOfOneRootStaySeparate(t *testing.T)
 }
 
 func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -1093,6 +1115,7 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 }
 
 func TestReportingReadOnlyUnchangedRemotePreservesExplicitProjectLabel(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -1167,6 +1190,7 @@ func reportingRowsByIdentity(hour export.ReportingHour) (map[string]int64, map[s
 }
 
 func TestReportingLocalRepositoryEditedFromElsewhere(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -1219,6 +1243,7 @@ func TestReportingLocalRepositoryEditedFromElsewhere(t *testing.T) {
 // An archive upgraded from a build that folded `/work/a\b` into `/work/a/b`
 // holds touches whose saved key cannot say which folder produced it.
 func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))

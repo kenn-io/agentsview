@@ -11,6 +11,7 @@ import (
 )
 
 func TestAntigravityNestedHomes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const id = "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee"
 	home := filepath.Join(root, "three")
@@ -60,6 +61,7 @@ func TestAntigravityNestedHomes(t *testing.T) {
 }
 
 func TestAntigravityDirectBrainHome(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := antigravityBrainTranscriptPath(root, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
 	mustMkdir(t, filepath.Dir(path))
@@ -72,6 +74,7 @@ func TestAntigravityDirectBrainHome(t *testing.T) {
 }
 
 func TestAntigravityNestedHomesPartialDiscovery(t *testing.T) {
+	t.Parallel()
 	t.Run("stops on yield error", func(t *testing.T) {
 		root := t.TempDir()
 		writeAntigravityIDEProviderFixture(t, filepath.Join(root, "one"), "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")

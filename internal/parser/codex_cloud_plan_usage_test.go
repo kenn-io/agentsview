@@ -48,6 +48,7 @@ func ccNewerUsage() ParsedPlanUsage {
 }
 
 func TestPlanUsageNewestRowWins(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccRecord(mirror.KindPlanUsageRow, ccRowOlder),
@@ -60,6 +61,7 @@ func TestPlanUsageNewestRowWins(t *testing.T) {
 }
 
 func TestPlanUsageRowWithoutFiveHourLimit(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccRecord(mirror.KindPlanUsageRow, ccRowOlder),
@@ -75,6 +77,7 @@ func TestPlanUsageRowWithoutFiveHourLimit(t *testing.T) {
 }
 
 func TestStaleOutcomeAfterRow(t *testing.T) {
+	t.Parallel()
 	outcomeAt := time.Date(2026, 10, 3, 8, 0, 0, 0, time.UTC)
 	for _, kind := range []string{
 		mirror.OutcomeLeftOut,
@@ -112,6 +115,7 @@ func TestStaleOutcomeAfterRow(t *testing.T) {
 // outcome below carries an earlier time than the row's data_as_of but was
 // written after it.
 func TestOutcomeOrderedByPositionNotTime(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccRecord(mirror.KindPlanUsageRow, ccRowNewer),
@@ -124,6 +128,7 @@ func TestOutcomeOrderedByPositionNotTime(t *testing.T) {
 }
 
 func TestCountedUnderClearsValues(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccRecord(mirror.KindPlanUsageRow, ccRowNewer),
@@ -138,6 +143,7 @@ func TestCountedUnderClearsValues(t *testing.T) {
 }
 
 func TestCountedUnderOlderThanRowIsDropped(t *testing.T) {
+	t.Parallel()
 	path := writeCodexCloudMirror(t, "thread-a",
 		ccRecord(mirror.KindThread, ccListing),
 		ccOutcome(mirror.OutcomeCountedUnder, "2026-10-01T08:00:00Z", "thread-root"),
@@ -151,6 +157,7 @@ func TestCountedUnderOlderThanRowIsDropped(t *testing.T) {
 // must rebuild them from it alone: each parse of a file with outcome
 // records and no row reports the newest outcome.
 func TestOutcomesSurviveReparse(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{
 		mirror.OutcomeLeftOut,
 		mirror.OutcomeSettledNoRow,
@@ -175,6 +182,7 @@ func TestOutcomesSurviveReparse(t *testing.T) {
 // plan usage entry, so it has a row that usage reports count as billed as
 // plan usage. Any record that gives the chat a row of its own replaces it.
 func TestNotCheckedYetPlaceholder(t *testing.T) {
+	t.Parallel()
 	tokens := ccTokens("join-a", "turn-1", ccCounts(1000, 0, 100), ccCounts(1000, 0, 100), 0)
 	tests := []struct {
 		name    string

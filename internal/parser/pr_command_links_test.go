@@ -10,6 +10,7 @@ import (
 )
 
 func TestCommandPRLinks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		command, want string
 	}{
@@ -150,6 +151,7 @@ func (c *cancelDuringWrappers) Err() error {
 }
 
 func TestCommandPRLinksCancellationDuringWrappers(t *testing.T) {
+	t.Parallel()
 	base, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ctx := &cancelDuringWrappers{Context: base, cancel: cancel}

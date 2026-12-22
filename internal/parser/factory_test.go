@@ -22,6 +22,7 @@ func factoryFixtureRoot(t *testing.T) string {
 }
 
 func TestDiscoverFactorySessions(t *testing.T) {
+	t.Parallel()
 	root := factoryFixtureRoot(t)
 	provider, ok := NewProvider(AgentFactory, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -42,6 +43,7 @@ func TestDiscoverFactorySessions(t *testing.T) {
 }
 
 func TestParseFactorySession(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		factoryFixtureRoot(t), "-home-dev-workspace-demo-app", factoryFixtureID+".jsonl",
 	)
@@ -130,6 +132,7 @@ func TestParseFactorySession(t *testing.T) {
 }
 
 func TestFactorySubagentUsageCountedOnceOnParent(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "-home-dev-demo")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	const (
@@ -195,6 +198,7 @@ func TestFactorySubagentUsageCountedOnceOnParent(t *testing.T) {
 }
 
 func TestParseFactoryLegacyProviderKey(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "-home-dev-demo")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	const id = "11111111-2222-4333-8444-555555555555"
@@ -216,6 +220,7 @@ func TestParseFactoryLegacyProviderKey(t *testing.T) {
 }
 
 func TestFactoryCompanionMapping(t *testing.T) {
+	t.Parallel()
 	transcript, ok := factoryTranscriptForCompanion("/x/-p/abc-123.settings.json")
 	require.True(t, ok)
 	assert.Equal(t, filepath.Clean("/x/-p/abc-123.jsonl"), transcript)
@@ -226,6 +231,7 @@ func TestFactoryCompanionMapping(t *testing.T) {
 }
 
 func TestFactoryProviderParseHonorsFilesystemProjectDiscoveryPolicy(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repository")
 	cwd := filepath.Join(repo, "nested")
@@ -268,6 +274,7 @@ func TestFactoryProviderParseHonorsFilesystemProjectDiscoveryPolicy(t *testing.T
 }
 
 func TestParseFactorySessionStopsWhenCanceled(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(
 		factoryFixtureRoot(t), "-home-dev-workspace-demo-app", factoryFixtureID+".jsonl",
 	)
@@ -279,6 +286,7 @@ func TestParseFactorySessionStopsWhenCanceled(t *testing.T) {
 }
 
 func TestParseFactorySessionIdentityAndSidecarBounds(t *testing.T) {
+	t.Parallel()
 	const (
 		id    = "eeeeeeee-5555-4555-8555-555555555555"
 		other = "ffffffff-6666-4666-8666-666666666666"
@@ -374,6 +382,7 @@ func TestParseFactorySessionIdentityAndSidecarBounds(t *testing.T) {
 }
 
 func TestParseFactorySessionEmptyLaunchesAndUnterminatedReminders(t *testing.T) {
+	t.Parallel()
 	const id = "abababab-7777-4777-8777-777777777777"
 	write := func(t *testing.T, body string) string {
 		t.Helper()

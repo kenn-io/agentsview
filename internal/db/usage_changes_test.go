@@ -13,6 +13,7 @@ import (
 )
 
 func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "project")
@@ -84,6 +85,7 @@ func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {
 }
 
 func TestUsageChangeJournal(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []struct {
 		name string
 		open func(testing.TB) *DB
@@ -359,6 +361,7 @@ func TestUsageChangeJournal(t *testing.T) {
 }
 
 func TestUsageChangeJournalSpawnEdgeUpdates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"owner", "child-a", "child-b"} {
@@ -394,6 +397,7 @@ func TestUsageChangeJournalSpawnEdgeUpdates(t *testing.T) {
 }
 
 func TestUsageChangeJournalUsageEventUpdates(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		mutation string
@@ -432,6 +436,7 @@ func TestUsageChangeJournalUsageEventUpdates(t *testing.T) {
 }
 
 func TestUsageChangeJournalPersistsForOtherWriters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "external", "project-a")
@@ -467,6 +472,7 @@ func TestUsageChangeJournalPersistsForOtherWriters(t *testing.T) {
 // An archive written before the journal existed journals its sessions when it
 // opens, so a change stream replay can find sessions without messages.
 func TestUsageChangeJournalUpgradeJournalsExistingSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "existing", "project-a")
@@ -507,6 +513,7 @@ func TestUsageChangeJournalUpgradeJournalsExistingSessions(t *testing.T) {
 }
 
 func TestUsageChangeJournalSurvivesCanceledMigration(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "external", "project-a")
@@ -538,6 +545,7 @@ func TestUsageChangeJournalSurvivesCanceledMigration(t *testing.T) {
 }
 
 func TestUsageChangeJournalPricingIgnoresMetadataAndUnchangedRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	before, err := d.UsageChangeRevision(ctx)

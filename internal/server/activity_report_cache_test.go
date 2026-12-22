@@ -17,6 +17,7 @@ import (
 )
 
 func TestActivityReportCacheExpiresWithoutAnotherCacheOperation(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	srv := New(config.Config{Host: "127.0.0.1"}, database, nil)
 	srv.activityReports.idle = 50 * time.Millisecond
@@ -47,6 +48,7 @@ func TestActivityReportCacheExpiresWithoutAnotherCacheOperation(t *testing.T) {
 }
 
 func TestActivityReportCacheSlidesIdleExpiry(t *testing.T) {
+	t.Parallel()
 	cache := newActivityReportCache()
 	now := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
 	cache.now = func() time.Time { return now }
@@ -63,6 +65,7 @@ func TestActivityReportCacheSlidesIdleExpiry(t *testing.T) {
 }
 
 func TestActivityReportCacheEvictsLRUWithoutStub(t *testing.T) {
+	t.Parallel()
 	cache := newActivityReportCache()
 	now := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
 	cache.now = func() time.Time { return now }
@@ -78,6 +81,7 @@ func TestActivityReportCacheEvictsLRUWithoutStub(t *testing.T) {
 }
 
 func TestActivityReportCacheRejectsSingleOversizeArtifact(t *testing.T) {
+	t.Parallel()
 	cache := newActivityReportCache()
 	rows := make([]activity.SessionRow, activityReportCacheRows+1)
 	assert.False(t, cache.put("oversize", "digest", activity.CandidateArtifacts{
@@ -88,6 +92,7 @@ func TestActivityReportCacheRejectsSingleOversizeArtifact(t *testing.T) {
 }
 
 func TestActivityReportCacheEnforcesCumulativeRowAndByteBounds(t *testing.T) {
+	t.Parallel()
 	cache := newActivityReportCache()
 	cache.maxRows = 3
 	cache.maxBytes = 1 << 20
@@ -121,6 +126,7 @@ func TestActivityReportCacheEnforcesCumulativeRowAndByteBounds(t *testing.T) {
 }
 
 func TestActivityReportCacheAccountsAndReusesLazySortOrder(t *testing.T) {
+	t.Parallel()
 	cache := newActivityReportCache()
 	artifacts := activity.CandidateArtifacts{Sessions: []activity.SessionRow{
 		{SessionID: "b", Project: "two"},

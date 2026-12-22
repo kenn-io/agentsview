@@ -38,6 +38,7 @@ var jsonStringSeeds = []string{
 }
 
 func TestDecodeJSONStringLiterals(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		raw  string
@@ -64,6 +65,7 @@ func TestDecodeJSONStringLiterals(t *testing.T) {
 }
 
 func TestDecodeJSONStringDeclinesWhatGJSONHandlesSpecially(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		`"\x"`, `"\u12"`, `"\u00zz"`, `"\uD83D\u00"`, `"trailing\"`,
 		`"a" "b"`, `  "padded"`, "\"raw\ttab\\n\"", `"`, ``, `[1]`,
@@ -87,6 +89,7 @@ func assertDecodesLikeGJSON(t *testing.T, raw string) {
 }
 
 func TestDecodeJSONStringMatchesGJSON(t *testing.T) {
+	t.Parallel()
 	for _, raw := range jsonStringSeeds {
 		assertDecodesLikeGJSON(t, raw)
 	}
@@ -160,6 +163,7 @@ func assertScansLikeGJSON(t *testing.T, obj string) {
 }
 
 func TestForEachObjectMemberMatchesGJSON(t *testing.T) {
+	t.Parallel()
 	for _, obj := range jsonObjectSeeds {
 		assertScansLikeGJSON(t, obj)
 	}
@@ -175,6 +179,7 @@ func FuzzForEachObjectMember(f *testing.F) {
 }
 
 func TestObjectMemberRaw(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		obj    string

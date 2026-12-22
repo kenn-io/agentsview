@@ -87,6 +87,7 @@ func TestPGPushProgressLoggerThrottlesAndReportsPhases(t *testing.T) {
 }
 
 func TestPGPushVectorSourceGating(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		wired     bool
@@ -204,6 +205,7 @@ func TestPGPushConfigRequestOverrideSkipsDaemonEnvResolution(t *testing.T) {
 }
 
 func TestClickHousePushTargetRequestOverride(t *testing.T) {
+	t.Parallel()
 	s := testServerWithConfig(config.Config{
 		ClickHouse: config.ClickHouseConfig{URL: "clickhouse://from-config"},
 	})
@@ -221,6 +223,7 @@ func TestClickHousePushTargetRequestOverride(t *testing.T) {
 }
 
 func TestClickHousePushTargetDefaultsToDaemonConfig(t *testing.T) {
+	t.Parallel()
 	s := testServerWithConfig(config.Config{
 		ClickHouse: config.ClickHouseConfig{URL: "clickhouse://from-config", Database: "agentsview"},
 	})
@@ -264,6 +267,7 @@ func TestPGPushRejectsIncludeAndExcludeProjects(t *testing.T) {
 }
 
 func TestPGPushEnsuresPricingAfterLocalSync(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
@@ -305,6 +309,7 @@ func TestPGPushEnsuresPricingAfterLocalSync(t *testing.T) {
 }
 
 func TestReplicaPushUnreachableTargetFailsBeforeDiscoveryAndSync(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []struct {
 		name    string
 		path    string
@@ -426,6 +431,7 @@ func TestPushRoutesAreStreaming(t *testing.T) {
 // CLI always negotiates SSE, so the 503 + Retry-After must be decided up
 // front rather than emitted as a generic SSE error event.
 func TestPushRoutesReturn503WhileWriterClosedForSSE(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	database := s.db.(*db.DB)
 	require.NoError(t, database.CloseWriter())
@@ -557,6 +563,7 @@ func TestSyncThenRunForPushRunnerErrorSkipsPush(t *testing.T) {
 }
 
 func TestSyncThenRunForPushCopiesHealthyArchiveBesideCorruptSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{
 		parser.AgentDeepSeekHarness: {root},
@@ -618,6 +625,7 @@ func TestSyncThenRunForPushCopiesHealthyArchiveBesideCorruptSource(t *testing.T)
 // A daemon push must not block local ingestion: a sync can take the engine
 // lock while the push copies the archive.
 func TestSyncThenRunForPushLeavesSyncLockFreeDuringPush(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
@@ -633,6 +641,7 @@ func TestSyncThenRunForPushLeavesSyncLockFreeDuringPush(t *testing.T) {
 // push to the same destination wrote. A push takes its turn before its own
 // sync, so its archive rebuild never replaces the archive another push reads.
 func TestSyncThenRunForPushRunsOnePushAtATime(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var events []string
 	record := func(event string) {
@@ -687,6 +696,7 @@ func TestSyncThenRunForPushRunsOnePushAtATime(t *testing.T) {
 
 // A push waiting for its turn stops when its request ends.
 func TestSyncThenRunForPushStopsWaitingForTurnWhenContextEnds(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
@@ -734,6 +744,7 @@ func TestSyncThenRunForPushDeferredWorkerSkipsPush(t *testing.T) {
 }
 
 func TestSyncThenRunForPushAppliesCurrentWatchBatchBeforeWork(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	changed := f.writeClaudeSession(t, "proj/changed.jsonl", "scoped daemon push")
 	untouched := f.writeClaudeSession(t, "proj/untouched.jsonl", "must stay cold")
@@ -757,6 +768,7 @@ func TestSyncThenRunForPushAppliesCurrentWatchBatchBeforeWork(t *testing.T) {
 }
 
 func TestSyncThenRunForPushStaleArchiveIgnoresBatchAndUsesWorker(t *testing.T) {
+	t.Parallel()
 	runnerCalls := 0
 	f := newSyncRouteFixture(t,
 		withStaleDB(),
@@ -786,6 +798,7 @@ func TestSyncThenRunForPushStaleArchiveIgnoresBatchAndUsesWorker(t *testing.T) {
 }
 
 func TestPGPushRejectsMalformedWatchScopeBeforeSSE(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	tests := []struct {
 		name  string
@@ -840,6 +853,7 @@ func TestPGPushRejectsMalformedWatchScopeBeforeSSE(t *testing.T) {
 }
 
 func TestPGPushRejectsWatchPathsOutsideStartupProviderRoots(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	outside := filepath.Join(t.TempDir(), "session.jsonl")
 	for _, tt := range []struct {
@@ -925,6 +939,7 @@ func TestPGPushRejectsWatchPathsOutsideStartupProviderRoots(t *testing.T) {
 }
 
 func TestValidatePushWatchScopeAcceptsConfiguredAndProviderWatchRoots(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	index := filepath.Join(filepath.Dir(root), parser.CodexSessionIndexFilename)
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{
@@ -943,6 +958,7 @@ func TestValidatePushWatchScopeAcceptsConfiguredAndProviderWatchRoots(t *testing
 // worker resync runner and never runs the archive-scale pass in process (the
 // on-disk session must not land in the archive).
 func TestPGPushFullRoutesResyncThroughWorkerRunner(t *testing.T) {
+	t.Parallel()
 	runnerCalls := 0
 	f := newSyncRouteFixture(t)
 	srv := New(f.srv.cfg, f.db, nil,
@@ -1004,6 +1020,7 @@ func TestNewPushProgressStreamSenderThrottles(t *testing.T) {
 }
 
 func TestValidatePushWatchScopeAcceptsAliasIndexWithoutEngine(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	root := filepath.Join(base, "primary", "sessions")
 	alias := filepath.Join(base, "profile", "sessions")
@@ -1025,6 +1042,7 @@ func TestValidatePushWatchScopeAcceptsAliasIndexWithoutEngine(t *testing.T) {
 // a delegated push that leaves push_vectors out keeps the vector phase on,
 // matching the [pg] config default, while an explicit false still opts out.
 func TestReplicaPushTargetOmittedPushVectorsDefaultsOn(t *testing.T) {
+	t.Parallel()
 	s := testServerWithConfig(config.Config{})
 	for _, tt := range []struct {
 		name string
@@ -1049,6 +1067,7 @@ func TestReplicaPushTargetOmittedPushVectorsDefaultsOn(t *testing.T) {
 // the target's push_batch_size to the pusher, and that omitting it selects
 // the push default.
 func TestReplicaPushTargetCarriesPushBatchSize(t *testing.T) {
+	t.Parallel()
 	s := testServerWithConfig(config.Config{})
 	for _, tt := range []struct {
 		name string
@@ -1281,6 +1300,7 @@ func TestSyncThenRunForPushRejectsDeferredRebuildWithAttachmentFailure(t *testin
 // holds nothing new; a push without a batch keeps its upkeep.
 // Serial: requests push through one shared server.
 func TestReplicaPushSkipsIfUnchangedOnlyForChangePushes(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	f.srv.ensurePricing = func(context.Context, *db.DB) error { return nil }
 	changed := f.writeClaudeSession(t, "proj/session.jsonl", "watch batch push")

@@ -33,6 +33,7 @@ func commitMessages(id, input, result string) []Message {
 }
 
 func TestCommitLinksTranscriptStdoutIgnored(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
 	sha1Full := strings.Repeat("a", 40)
@@ -51,6 +52,7 @@ func TestCommitLinksTranscriptStdoutIgnored(t *testing.T) {
 }
 
 func TestCommitLinksAmbiguityAndValidation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
 	insertSession(t, d, "s2", "project-a")
@@ -112,6 +114,7 @@ func TestCommitLinksAmbiguityAndValidation(t *testing.T) {
 }
 
 func TestCommitLinksLookupAndLifecycle(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"s1", "s2"} {
 		insertSession(t, d, id, "project-a")
@@ -160,6 +163,7 @@ func TestCommitLinksLookupAndLifecycle(t *testing.T) {
 }
 
 func TestCommitLinksBackfill(t *testing.T) {
+	t.Parallel()
 	t.Run("reopen clears legacy commit_links and invalid trailers", func(t *testing.T) {
 		archive := filepath.Join(t.TempDir(), "archive.db")
 		d, err := Open(t.Context(), archive)
@@ -227,6 +231,7 @@ func TestCommitLinksBackfill(t *testing.T) {
 }
 
 func TestCommitLinksResyncAndPolicy(t *testing.T) {
+	t.Parallel()
 	source := testDB(t)
 	insertSession(t, source, "s1", "project-a")
 	_, err := source.StoreTrailerCommitLinks(t.Context(), "/work/repo", "https://github.com/org/repo.git", []gitlog.TrailerCommit{
@@ -269,6 +274,7 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 }
 
 func TestCommitLinkMirrorRows(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
 	insertMessages(t, d, Message{SessionID: "s1", Ordinal: 0, Role: "user", Content: "![image](data:image/png;base64,AAEC)\n\nRecord the parser fix", Timestamp: "2026-01-01T00:00:00Z"})
@@ -325,6 +331,7 @@ func TestCommitLinkMirrorRows(t *testing.T) {
 }
 
 func TestTrailerCommitTurnRecency(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, authorTime, activityTime string
 		wantOrdinal                    int
@@ -365,6 +372,7 @@ func TestTrailerCommitTurnRecency(t *testing.T) {
 }
 
 func TestTrailerCommitUpsert(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name                       string
 		branches, repositories     []string
@@ -417,6 +425,7 @@ func TestTrailerCommitUpsert(t *testing.T) {
 }
 
 func TestTrailerCommitProjectSurvivesPurge(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name       string
 		storeAfter bool
@@ -478,6 +487,7 @@ func TestTrailerCommitProjectSurvivesPurge(t *testing.T) {
 }
 
 func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		raw     string
 		want    string
@@ -603,6 +613,7 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 }
 
 func TestCopyCommitTrailersFromUpgradedColumnOrder(t *testing.T) {
+	t.Parallel()
 	// Simulate an archive upgraded from main via ALTER TABLE ADD COLUMN origin,
 	// where origin is appended after project rather than before committed_at.
 	srcPath := filepath.Join(t.TempDir(), "upgraded.db")

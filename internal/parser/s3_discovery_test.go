@@ -148,6 +148,7 @@ func TestCodexSourceSetDiscoversS3Sessions(t *testing.T) {
 }
 
 func TestS3CapableWatchPlansExcludeS3Roots(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	for _, tc := range []struct {
 		name  string
@@ -254,6 +255,7 @@ func TestCursorSourceSetDiscoverEachYieldsS3Sessions(t *testing.T) {
 }
 
 func TestCursorWatchPlanSkipsS3Roots(t *testing.T) {
+	t.Parallel()
 	local := t.TempDir()
 	plan, err := newCursorSourceSet([]string{
 		local,

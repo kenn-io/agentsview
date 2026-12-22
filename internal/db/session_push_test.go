@@ -24,6 +24,7 @@ func sessionPushFixture(id string) (SessionPushReceipt, SessionBatchWrite) {
 }
 
 func TestSessionPushRejectsArchiveOnly(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.EnableArchiveOnly(ctx))
@@ -40,6 +41,7 @@ func TestSessionPushRejectsArchiveOnly(t *testing.T) {
 }
 
 func TestSessionPushRejectsArchiveAwaitingRebuild(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().ExecContext(t.Context(), "PRAGMA user_version = 175")
 	require.NoError(t, err)
@@ -57,6 +59,7 @@ func TestSessionPushRejectsArchiveAwaitingRebuild(t *testing.T) {
 }
 
 func TestSessionPushTranscriptsArchiveInvalidatesDiscardedToolSignals(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
 		t.Run(string(policy), func(t *testing.T) {
 			d := testDB(t)
@@ -108,6 +111,7 @@ func requireSessionPushReceipt(t *testing.T, d *DB, id string) {
 }
 
 func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	receipt, write := sessionPushFixture("snapshot")
@@ -167,6 +171,7 @@ func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
 }
 
 func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"hash", "origin", "unowned", "trash", "excluded", "inherited-trash", "machine-adopted"} {
 		t.Run(kind, func(t *testing.T) {
 			d := testDB(t)
@@ -237,6 +242,7 @@ func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
 }
 
 func TestSessionPushWriteFailuresRollBack(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, table, message string
 	}{
@@ -271,6 +277,7 @@ func TestSessionPushWriteFailuresRollBack(t *testing.T) {
 }
 
 func TestSessionPushParentWithExistingLinks(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"sender", "receiver", "receiver wins"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -307,6 +314,7 @@ func TestSessionPushParentWithExistingLinks(t *testing.T) {
 }
 
 func TestSessionPushRejectsParentCycleWithoutSaving(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -333,6 +341,7 @@ func TestSessionPushRejectsParentCycleWithoutSaving(t *testing.T) {
 }
 
 func TestSessionPushRebuildPreservesReceiptsAndCuration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	source := testDB(t)
 	for _, id := range []string{"live", "trashed", "purged"} {
@@ -387,6 +396,7 @@ func TestSessionPushRebuildPreservesReceiptsAndCuration(t *testing.T) {
 }
 
 func TestLoadSessionPushDataExactLiveSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"parent", "trashed"} {
@@ -421,6 +431,7 @@ func TestLoadSessionPushDataExactLiveSession(t *testing.T) {
 }
 
 func TestSessionPushQueuedCleanupPreservesSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, rebuild := range []bool{false, true} {
 		name := "immediate"
 		if rebuild {
@@ -466,6 +477,7 @@ func TestSessionPushQueuedCleanupPreservesSnapshot(t *testing.T) {
 }
 
 func TestSessionPushRejectsDirectTranscriptMutation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"batch", "append", "replace", "replace content", "incremental", "usage", "plan", "total", "staged"} {
 		t.Run(mode, func(t *testing.T) {
 			d := testDB(t)
@@ -526,6 +538,7 @@ func TestSessionPushRejectsDirectTranscriptMutation(t *testing.T) {
 }
 
 func TestSessionPushLauncherParentEditableAfterNativeSpawnReference(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"clear", "move"} {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)
@@ -562,6 +575,7 @@ func TestSessionPushLauncherParentEditableAfterNativeSpawnReference(t *testing.T
 // A push carries the links the parser recorded, as an export does. The
 // receiver derives prompt links from the pushed messages itself.
 func TestLoadSessionPushDataCarriesStructuredPRLinks(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	recorded, ok := parser.NewPRLink("https://github.com/o/r/pull/1", "o/r", 1)
 	require.True(t, ok)
@@ -581,6 +595,7 @@ func TestLoadSessionPushDataCarriesStructuredPRLinks(t *testing.T) {
 }
 
 func TestSessionPushKeepsAcceptedPlanVisible(t *testing.T) {
+	t.Parallel()
 	const prompt = "Implement the following plan:\n\n# Plan\n- step"
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		for _, tc := range []struct {

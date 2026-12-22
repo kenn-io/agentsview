@@ -172,6 +172,7 @@ func freebuffDesktopTestRunState(agentType, inferenceSource, inferenceModel, tem
 }
 
 func TestFreebuffDesktopMetadataAndEndedAt(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	store := newFreebuffDesktopTestStore(t, root, "demo-proj")
 	const restamped = freebuffDesktopTestTS + 30*24*60*60*1000
@@ -244,6 +245,7 @@ func TestFreebuffDesktopMetadataAndEndedAt(t *testing.T) {
 }
 
 func TestFreebuffDesktopPartsToolsAndTermination(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	store := newFreebuffDesktopTestStore(t, root, "demo")
 	store.write(t,
@@ -323,6 +325,7 @@ func TestFreebuffDesktopPartsToolsAndTermination(t *testing.T) {
 }
 
 func TestFreebuffDesktopTokenUsageAndRecordedCost(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	store := newFreebuffDesktopTestStore(t, root, "demo")
 	store.write(t,
@@ -431,6 +434,7 @@ func TestFreebuffDesktopTokenUsageAndRecordedCost(t *testing.T) {
 }
 
 func TestFreebuffDesktopModelResolution(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		threadModel string
@@ -496,6 +500,7 @@ func TestFreebuffDesktopModelResolution(t *testing.T) {
 }
 
 func TestFreebuffDesktopProviderRootsFingerprintAndRawCapture(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	storeA := newFreebuffDesktopTestStore(t, root, "proj-a")
 	storeB := newFreebuffDesktopTestStore(t, root, "proj-b")
@@ -604,6 +609,7 @@ func resolveFreebuffDesktopRawPlans(t *testing.T, provider Provider) map[string]
 // Raw capture roots must be directories, so a desktop-v2.db root captures
 // from the folder that holds it.
 func TestFreebuffDesktopRawCaptureAcceptsDatabaseFileRoot(t *testing.T) {
+	t.Parallel()
 	store := writeFreebuffDesktopRawCaptureStore(t, t.TempDir(), "proj-a", "thread-a")
 	provider := newFreebuffDesktopProviderFactory(AgentDef{
 		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
@@ -619,6 +625,7 @@ func TestFreebuffDesktopRawCaptureAcceptsDatabaseFileRoot(t *testing.T) {
 // Raw sync builds its providers once and reuses them for every audit, so a
 // project created after startup must be found on the next discovery.
 func TestFreebuffDesktopRawCaptureFindsProjectsAddedAfterStartup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFreebuffDesktopRawCaptureStore(t, root, "proj-a", "thread-a")
 	provider := newFreebuffDesktopProviderFactory(AgentDef{
@@ -643,6 +650,7 @@ func TestFreebuffDesktopRawCaptureFindsProjectsAddedAfterStartup(t *testing.T) {
 // projects folder. With the folder unreadable but still traversable, a plan
 // that lists it cannot map the store back to its configured root.
 func TestFreebuffDesktopRawCapturePlanDoesNotListProjects(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory read permission is POSIX-specific")
 	}

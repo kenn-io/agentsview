@@ -12,6 +12,7 @@ import (
 )
 
 func TestRecallEvidenceWindowBuildsCanonicalHostAuthorization(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "window-session", 10, "source-a", "")
 
@@ -46,6 +47,7 @@ func TestRecallEvidenceWindowBuildsCanonicalHostAuthorization(t *testing.T) {
 }
 
 func TestRecallEvidenceWindowRejectsIncompleteAndReversedRanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "gapped", "agentsview")
 	insertMessages(t, d,
@@ -67,6 +69,7 @@ func TestRecallEvidenceWindowRejectsIncompleteAndReversedRanges(t *testing.T) {
 }
 
 func TestRecallEvidenceWindowBindsContainedSelection(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "window-session", 10, "source-a", "")
 	window, err := d.BuildRecallEvidenceWindow(
@@ -88,6 +91,7 @@ func TestRecallEvidenceWindowBindsContainedSelection(t *testing.T) {
 }
 
 func TestRecallEvidenceWindowRejectsSelectionOutsideAuthorization(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "window-session", 10, "source-a", "")
 	window, err := d.BuildRecallEvidenceWindow(
@@ -193,6 +197,7 @@ func TestRecallEvidenceWindowContentDigestIgnoresCoordinatesAndStorageMetadata(
 }
 
 func TestRecallEvidenceReplaceRemapsStableEndpoints(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		replace func(*DB, string, []Message) error
@@ -237,6 +242,7 @@ func TestRecallEvidenceReplaceRemapsStableEndpoints(t *testing.T) {
 }
 
 func TestRecallEvidenceSourceUUIDLookupUsesPartialIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "query-plan", 10, "stable", "")
 
@@ -376,6 +382,7 @@ func TestRecallEvidenceReplaceResolvesMixedEndpointsIndependently(t *testing.T) 
 }
 
 func TestRecallEvidenceDiffRevokesChangedContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "diff", 10, "stable", "")
 	insertVerifiedRecallSelection(
@@ -470,6 +477,7 @@ func TestRecallEvidenceRangedIncrementalReplaceRevokesChangedContent(t *testing.
 // after its rows are rewritten, so the evidence check must see the final
 // rows.
 func TestRecallEvidenceRangedIncrementalReplaceSeesLinkedToolCall(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "ranged-link", "agentsview")
 	delegating := recallEvidenceMessage(
@@ -512,6 +520,7 @@ func TestRecallEvidenceRangedIncrementalReplaceSeesLinkedToolCall(t *testing.T) 
 }
 
 func TestRecallEvidenceReplaceKeepsOrdinalFallbackWhenDigestMatches(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "legacy", 10, "", "")
 	original := insertVerifiedRecallSelection(
@@ -537,6 +546,7 @@ func TestRecallEvidenceReplaceKeepsOrdinalFallbackWhenDigestMatches(t *testing.T
 }
 
 func TestRecallEvidenceDiffRevokesOrdinalFallbackWhenDigestChanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "legacy-change", 10, "", "")
 	insertVerifiedRecallSelection(
@@ -733,6 +743,7 @@ func TestRecallEvidenceReconciliationLogsOnlyFirstRevocation(t *testing.T) {
 }
 
 func TestRecallEvidenceReplaceRevokesMissingOrAmbiguousEndpoints(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		mutate func([]Message) []Message
@@ -777,6 +788,7 @@ func TestRecallEvidenceReplaceRevokesMissingOrAmbiguousEndpoints(t *testing.T) {
 }
 
 func TestRecallEvidenceDiffRevokesMissingToolCall(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "missing-tool", 10, "stable", "")
 	insertVerifiedRecallSelection(
@@ -838,6 +850,7 @@ func TestRecallEvidenceDiffRevokesEitherMissingToolFromMultiToolSelection(
 }
 
 func TestRecallEvidenceAppendPreservesMetadata(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "append", 10, "stable", "")
 	original := insertVerifiedRecallSelection(
@@ -1061,6 +1074,7 @@ func TestRecallEvidenceWriteSessionBatchAtomicLogsOnlyAfterCommit(t *testing.T) 
 }
 
 func TestRecallEvidenceWriteSessionBatchRemapsStableEndpoints(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "batch", 10, "stable", "")
 	insertVerifiedRecallSelection(
@@ -1300,6 +1314,7 @@ func captureRecallEvidenceLog(t *testing.T) *recallEvidenceLogBuffer {
 }
 
 func TestRecallEvidenceReconciliationUpdatesDeltaOnlyWhenPointerChanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedRecallEvidenceWindow(t, d, "rewrite-delta", 10, "stable", "")
 	insertVerifiedRecallSelection(t, d, "delta-entry", "rewrite-delta", 10, 11, []string{"tool-a"})

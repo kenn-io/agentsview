@@ -63,6 +63,7 @@ func listCursorIDETokensForTest(t *testing.T, dbPath string) []listedCursorIDETo
 }
 
 func TestListCursorIDEComposerTokens(t *testing.T) {
+	t.Parallel()
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        "a-blob",
 		updatedAt: 1782026791522,
@@ -97,6 +98,7 @@ func TestListCursorIDEComposerTokens(t *testing.T) {
 }
 
 func TestCursorIDEComposerHashFormat(t *testing.T) {
+	t.Parallel()
 	composerID := "hash-0000-0000-0000-000000000000"
 	dbPath := createCursorIDEDB(t, []cursorIDETestComposer{{
 		id:        composerID,
@@ -142,6 +144,7 @@ func TestCursorIDEComposerHashFormat(t *testing.T) {
 }
 
 func TestCursorIDEChangedPathListsOnlyChangedComposers(t *testing.T) {
+	t.Parallel()
 	composers := []cursorIDETestComposer{
 		{id: "one-0000", updatedAt: 1782026791522, bubbles: []cursorIDETestBubble{
 			{id: "u1", bubbleType: cursorIDEBubbleTypeUser, text: "first"},

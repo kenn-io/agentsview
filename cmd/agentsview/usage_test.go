@@ -49,6 +49,7 @@ const (
 var goldenCursorSecret = []byte("agentsview-export-golden-secret-v1")
 
 func TestFmtCost(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -512,6 +513,7 @@ func assertCatalogGolden(t *testing.T, name string, got []byte) {
 }
 
 func TestDefaultUsageDateRange(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
 
 	tests := []struct {
@@ -557,6 +559,7 @@ func TestDefaultUsageDateRange(t *testing.T) {
 }
 
 func TestBufferedUsageSummaryQueryPreservesStreamFields(t *testing.T) {
+	t.Parallel()
 	stream := apiclient.GetAPIV1UsageSummaryStreamQuery{
 		GroupModels:       new(true),
 		From:              &humaRuntime.Date{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
@@ -709,6 +712,7 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 }
 
 func TestUsageDateForTimezoneFallsBackToUTC(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 7, 3, 22, 30, 0, 0, time.FixedZone("local", -5*60*60))
 	assert.Equal(t, "2026-07-03", usageDateForTimezone(now, "America/New_York"))
 	assert.Equal(t, "2026-07-04", usageDateForTimezone(now, "UTC"))
@@ -977,6 +981,7 @@ func TestResolveUsageWindow(t *testing.T) {
 }
 
 func TestResolveUsageWindowUsesReportTimezone(t *testing.T) {
+	t.Parallel()
 	loc, err := time.LoadLocation("America/Los_Angeles")
 	require.NoError(t, err)
 	now := time.Date(2026, 4, 17, 19, 0, 0, 0, loc)
@@ -1211,6 +1216,7 @@ func TestArchiveQueryBackendOfflineSkipsDaemonForDailyUsage(t *testing.T) {
 }
 
 func TestLocalArchiveQueryDailyUsageAppliesDefaultRange(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  "test-model",
@@ -1409,6 +1415,7 @@ func seedUsageDailyExportMetadataFixture(
 }
 
 func TestFormatDailyUsageJSON(t *testing.T) {
+	t.Parallel()
 	result := db.DailyUsageResult{
 		Daily: []db.DailyUsageEntry{
 			{
@@ -1987,6 +1994,7 @@ func TestCursorSyncDoesNotCoverIncompleteHours(t *testing.T) {
 }
 
 func TestResolveCursorUsageWindowUntilOnlyUsesDefaultLookback(t *testing.T) {
+	t.Parallel()
 	loc := time.UTC
 
 	start, end, err := resolveCursorUsageWindow(UsageCursorConfig{

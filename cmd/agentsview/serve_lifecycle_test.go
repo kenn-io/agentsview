@@ -43,6 +43,7 @@ func TestLiveDaemonRecordsFiltersDeadProcesses(t *testing.T) {
 }
 
 func TestServeStatusLinesWritable(t *testing.T) {
+	t.Parallel()
 	rt := &DaemonRuntime{
 		Record: daemon.RuntimeRecord{
 			PID:       4242,
@@ -62,6 +63,7 @@ func TestServeStatusLinesWritable(t *testing.T) {
 }
 
 func TestServeStatusLinesReadOnly(t *testing.T) {
+	t.Parallel()
 	rt := &DaemonRuntime{
 		Record:   daemon.RuntimeRecord{PID: 7},
 		Host:     "127.0.0.1",
@@ -227,6 +229,7 @@ func TestRunServeStatus_StartupStateFallbackStaleStateDoesNotClaimRunning(t *tes
 }
 
 func TestRunServeStop_StartupStateFallbackWithoutRuntimeRecord(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
 	createTime, ok := processCreateTimeMillis(os.Getpid())
@@ -239,6 +242,7 @@ func TestRunServeStop_StartupStateFallbackWithoutRuntimeRecord(t *testing.T) {
 }
 
 func TestRunServeStop_StartupStateFallbackRequiresIdentity(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
 	writeStartupFallbackFixture(t, dir, host, port, os.Getpid(), "1")
@@ -247,6 +251,7 @@ func TestRunServeStop_StartupStateFallbackRequiresIdentity(t *testing.T) {
 }
 
 func TestUnmarkDaemonStartingRemovesStartupState(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	MarkDaemonStarting(t.Context(), dir)
 	newStartupStateWriter(dir, time.Now).SetPhase("opening database")
@@ -269,6 +274,7 @@ func newPingDaemonWithPID(t *testing.T, pid int) testDaemonEndpoint {
 }
 
 func TestAcquireBackgroundLaunchLockSerializes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	first, ok := acquireBackgroundLaunchLock(dir)
@@ -603,6 +609,7 @@ func TestStopDaemonProcessSparesReusedPIDBeforeForceKill(t *testing.T) {
 }
 
 func TestWriteDaemonRuntimePersistsCaddyMetadata(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	// Use this process as a stand-in caddy child: it is alive with a readable
 	// create time. We never signal it here.
@@ -617,6 +624,7 @@ func TestWriteDaemonRuntimePersistsCaddyMetadata(t *testing.T) {
 }
 
 func TestWriteDaemonRuntimeOmitsCaddyMetadataWhenAbsent(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	_, err := WriteDaemonRuntime(dir, "127.0.0.1", 65535, "test", false)
 	require.NoError(t, err)
@@ -632,6 +640,7 @@ func TestWriteDaemonRuntimeOmitsCaddyMetadataWhenAbsent(t *testing.T) {
 }
 
 func TestStopOrphanedCaddyChildTerminatesConfirmed(t *testing.T) {
+	t.Parallel()
 	requirePOSIXSignals(t, "graceful SIGTERM termination is POSIX-specific")
 	pid, reaped := startReapedSleepProcess(t)
 
@@ -652,6 +661,7 @@ func TestStopOrphanedCaddyChildTerminatesConfirmed(t *testing.T) {
 }
 
 func TestStopOrphanedCaddyChildSkipsMismatchedCreateTime(t *testing.T) {
+	t.Parallel()
 	requirePOSIXSignals(t, "graceful SIGTERM termination is POSIX-specific")
 	pid := startSleepProcess(t)
 
@@ -669,6 +679,7 @@ func TestStopOrphanedCaddyChildSkipsMismatchedCreateTime(t *testing.T) {
 }
 
 func TestCaddyStopRecordCarriesCreateTime(t *testing.T) {
+	t.Parallel()
 	rec := caddyStopRecord(4321, "1700000000000")
 	assert.Equal(t, 4321, rec.PID)
 	assert.Equal(t, "1700000000000", rec.Metadata[runtimeCreateTime],
@@ -679,6 +690,7 @@ func TestCaddyStopRecordCarriesCreateTime(t *testing.T) {
 }
 
 func TestDaemonRecordPingConfirmedRespondingDaemon(t *testing.T) {
+	t.Parallel()
 	host, port := testPingServer(t)
 	rec := daemon.RuntimeRecord{
 		PID:     os.Getpid(),
@@ -690,6 +702,7 @@ func TestDaemonRecordPingConfirmedRespondingDaemon(t *testing.T) {
 }
 
 func TestDaemonRecordPingConfirmedUnresponsivePID(t *testing.T) {
+	t.Parallel()
 	// A live PID (this process) but a record pointing at a port with no
 	// agentsview daemon. The probe must fail.
 	rec := daemon.RuntimeRecord{
@@ -715,6 +728,7 @@ func TestDaemonRecordPingConfirmedRequiresAuthToken(t *testing.T) {
 }
 
 func TestWriteDaemonRuntimePersistsCreateTimeForStop(t *testing.T) {
+	t.Parallel()
 	dir := runtimeTestDir(t)
 	_, err := WriteDaemonRuntime(dir, "127.0.0.1", 65535, "test", false)
 	require.NoError(t, err)
@@ -731,6 +745,7 @@ func TestWriteDaemonRuntimePersistsCreateTimeForStop(t *testing.T) {
 }
 
 func TestProcessIdentityConfirmed(t *testing.T) {
+	t.Parallel()
 	live, ok := processCreateTimeMillis(os.Getpid())
 	require.True(t, ok, "must be able to read this process's create time")
 
@@ -762,6 +777,7 @@ func TestProcessIdentityConfirmed(t *testing.T) {
 }
 
 func TestStopTargetConfirmedHungDaemonByCreateTime(t *testing.T) {
+	t.Parallel()
 	// A daemon that is alive but no longer answers the ping probe (dead
 	// address) must still be confirmed by its persisted create time, so a
 	// wedged server remains stoppable.
@@ -783,6 +799,7 @@ func TestStopTargetConfirmedHungDaemonByCreateTime(t *testing.T) {
 }
 
 func TestStopTargetConfirmedRejectsReusedPID(t *testing.T) {
+	t.Parallel()
 	// No ping and a create time that does not match this process: neither
 	// check confirms, so stop must not signal the process holding the PID.
 	live, ok := processCreateTimeMillis(os.Getpid())
@@ -808,6 +825,7 @@ func TestStopTargetConfirmedRejectsReusedPID(t *testing.T) {
 }
 
 func TestServeStatusLinesLifetime(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		timeout time.Duration
 		want    string
@@ -828,6 +846,7 @@ func TestServeStatusLinesLifetime(t *testing.T) {
 }
 
 func TestServeStatusCollectionOff(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		noSync, readOnly bool
 		api              int

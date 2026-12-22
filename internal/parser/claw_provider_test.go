@@ -14,11 +14,13 @@ import (
 )
 
 func TestOpenClawProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	spec := openClawProviderTestSpec()
 	assertClawProviderSourceMethods(t, spec)
 }
 
 func TestOpenClawLegacyDiscoveryStopsBeforeNextEntry(t *testing.T) {
+	t.Parallel()
 	for _, members := range []int{2, 200} {
 		for _, cancelDiscovery := range []bool{false, true} {
 			t.Run(strconv.Itoa(members)+"/cancel="+strconv.FormatBool(cancelDiscovery), func(t *testing.T) {
@@ -75,6 +77,7 @@ func TestOpenClawLegacyDiscoveryStopsBeforeNextEntry(t *testing.T) {
 }
 
 func TestOpenClawLegacyLookupUsesDiscoveryRanking(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, firstName, secondName string
 		symlink                     bool
@@ -122,6 +125,7 @@ func TestOpenClawLegacyLookupUsesDiscoveryRanking(t *testing.T) {
 }
 
 func TestOpenClawLegacyLookupValidatesStoredHintIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	wanted := filepath.Join(root, "main", "sessions", "wanted.jsonl")
 	other := filepath.Join(root, "main", "sessions", "other.jsonl")
@@ -160,26 +164,31 @@ func TestOpenClawLegacyLookupValidatesStoredHintIdentity(t *testing.T) {
 }
 
 func TestQClawProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	spec := qClawProviderTestSpec()
 	assertClawProviderSourceMethods(t, spec)
 }
 
 func TestOpenClawProviderDiscoversSymlinkedAgentDirectory(t *testing.T) {
+	t.Parallel()
 	spec := openClawProviderTestSpec()
 	assertClawProviderDiscoversSymlinkedAgentDirectory(t, spec)
 }
 
 func TestQClawProviderDiscoversSymlinkedAgentDirectory(t *testing.T) {
+	t.Parallel()
 	spec := qClawProviderTestSpec()
 	assertClawProviderDiscoversSymlinkedAgentDirectory(t, spec)
 }
 
 func TestOpenClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(t *testing.T) {
+	t.Parallel()
 	spec := openClawProviderTestSpec()
 	assertClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(t, spec)
 }
 
 func TestQClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(t *testing.T) {
+	t.Parallel()
 	spec := qClawProviderTestSpec()
 	assertClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(t, spec)
 }
@@ -271,11 +280,13 @@ func assertClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(
 }
 
 func TestOpenClawProviderParse(t *testing.T) {
+	t.Parallel()
 	spec := openClawProviderTestSpec()
 	assertClawProviderParse(t, spec)
 }
 
 func TestQClawProviderParse(t *testing.T) {
+	t.Parallel()
 	spec := qClawProviderTestSpec()
 	assertClawProviderParse(t, spec)
 }

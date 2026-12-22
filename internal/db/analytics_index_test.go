@@ -10,6 +10,7 @@ import (
 )
 
 func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
@@ -43,6 +44,7 @@ func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
 }
 
 func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, lifecycle := range []string{"reopen", "upgrade", "bulk import"} {
 		t.Run(lifecycle, func(t *testing.T) {
 			d := testDB(t)

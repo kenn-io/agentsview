@@ -12,6 +12,7 @@ import (
 )
 
 func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
+	t.Parallel()
 	for _, index := range []string{"entries", "evidence"} {
 		t.Run(index, func(t *testing.T) {
 			ctx := t.Context()
@@ -46,6 +47,7 @@ func TestRecallFTSRepairsCreatedButUnfilledIndex(t *testing.T) {
 }
 
 func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Project: "p", Machine: "m", Agent: "claude"}))
@@ -82,6 +84,7 @@ func TestRecallFTSRepairRollsBackIndexAndTriggersTogether(t *testing.T) {
 }
 
 func TestRecallFallbackExcludesLookalikesFromBoundedCandidates(t *testing.T) {
+	t.Parallel()
 	for _, index := range []string{"entries", "evidence"} {
 		t.Run(index, func(t *testing.T) {
 			searcher := openRecallFallbackSearcher(t, index, func(d *DB) {

@@ -13,6 +13,7 @@ import (
 )
 
 func TestCodexPageUpgradeKeepsPageWithBareRolloutFilename(t *testing.T) {
+	t.Parallel()
 	const rollout = "22222222-2222-4222-8222-222222222222"
 	const page = "codex:11111111-1111-4111-8111-111111111111_" + rollout
 	ctx := t.Context()
@@ -56,6 +57,7 @@ func TestCodexPageUpgradeKeepsPageWithBareRolloutFilename(t *testing.T) {
 }
 
 func TestCodexPageUpgradeSkipsFilenameOnlyMetadataMappings(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{134, 135, 136} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			ctx := t.Context()
@@ -88,6 +90,7 @@ func TestCodexPageUpgradeSkipsFilenameOnlyMetadataMappings(t *testing.T) {
 }
 
 func TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata(t *testing.T) {
+	t.Parallel()
 	const oldID = "codex:33333333-3333-4333-8333-333333333333"
 	const page = "codex:11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222"
 	for _, version := range []int{134, 135, 136} {
@@ -141,6 +144,7 @@ func TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata(t *testing.T) {
 }
 
 func TestCodexPageUpgradeRetainsRecallEvidence(t *testing.T) {
+	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	for _, headPresent := range []bool{false, true} {
@@ -192,6 +196,7 @@ func TestCodexPageUpgradeRetainsRecallEvidence(t *testing.T) {
 }
 
 func TestCodexPageUpgradeRetainsColdConversationState(t *testing.T) {
+	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	ctx := t.Context()
@@ -230,6 +235,7 @@ func TestCodexPageUpgradeRetainsColdConversationState(t *testing.T) {
 }
 
 func TestCodexPageUpgradeRetainsReparsedConversationIDs(t *testing.T) {
+	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	for _, headPresent := range []bool{false, true} {

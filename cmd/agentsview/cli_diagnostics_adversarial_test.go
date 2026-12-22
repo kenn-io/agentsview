@@ -67,6 +67,7 @@ func TestCLIRecoveryMetadataComposition(t *testing.T) {
 }
 
 func TestCLIRecoverySelectorsFollowFlagGrammar(t *testing.T) {
+	t.Parallel()
 	trueValues := []string{"1", "t", "T", "TRUE", "true", "True"}
 	falseValues := []string{"0", "f", "F", "FALSE", "false", "False"}
 	cmd, _, err := newRootCommand().Find([]string{"session", "list"})
@@ -96,6 +97,7 @@ func TestCLIRecoverySelectorsFollowFlagGrammar(t *testing.T) {
 }
 
 func TestCLIRecoverySelectorsIgnoreStringFlagValues(t *testing.T) {
+	t.Parallel()
 	cmd, _, err := newRootCommand().Find([]string{"session", "list"})
 	require.NoError(t, err)
 	flags := []string{"--server", "--project", "--cursor"}
@@ -112,6 +114,7 @@ func TestCLIRecoverySelectorsIgnoreStringFlagValues(t *testing.T) {
 }
 
 func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
+	t.Parallel()
 	root := newRootCommand()
 	sessionSearch, _, err := root.Find([]string{"session", "search"})
 	require.NoError(t, err)
@@ -187,6 +190,7 @@ func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
 }
 
 func TestWriteCLIDiagnosticDeduplicatesSemanticAdvice(t *testing.T) {
+	t.Parallel()
 	cmd, _, err := newRootCommand().Find([]string{"session", "search"})
 	require.NoError(t, err)
 	cause := fmt.Errorf("%w: index missing", db.ErrSemanticUnavailable)
@@ -235,6 +239,7 @@ func TestCLIRecoveryRemoteSentinelsHideURLSecrets(t *testing.T) {
 }
 
 func TestCLIRecoveryHiddenLineagesKeepProtocol(t *testing.T) {
+	t.Parallel()
 	hegel.Test(t, func(ht *hegel.T) {
 		message := hegel.Draw(ht, hegel.Text())
 		root := &cobra.Command{Use: "agentsview"}
@@ -254,6 +259,7 @@ func TestCLIRecoveryHiddenLineagesKeepProtocol(t *testing.T) {
 }
 
 func TestCLIRecoveryWALCheckpointBusyNamesTheReader(t *testing.T) {
+	t.Parallel()
 	cmd, _, err := newRootCommand().Find([]string{"source", "sync"})
 	require.NoError(t, err)
 	_, daemonErr := consumeDaemonSyncEvents(daemonEventStream(strings.NewReader(

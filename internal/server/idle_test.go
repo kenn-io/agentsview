@@ -101,6 +101,7 @@ func assertBeginWorkRejected(t *testing.T, tracker *IdleTracker) {
 }
 
 func TestIdleTrackerExternalRequestResetsIdle(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		timeout := 40 * time.Millisecond
 		f := newIdleTrackerFixture(t, timeout)
@@ -162,6 +163,7 @@ func TestIdleTrackerExternalRequestResetsIdle(t *testing.T) {
 }
 
 func TestIdleTrackerInternalWorkBlocksWithoutResettingIdle(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newIdleTrackerFixture(t, 20*time.Millisecond)
 
@@ -178,6 +180,7 @@ func TestIdleTrackerInternalWorkBlocksWithoutResettingIdle(t *testing.T) {
 }
 
 func TestIdleTrackerTouchResetsIdleBeforeRun(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newIdleTrackerFixture(t, 30*time.Millisecond)
 		f.tracker.lastExternal = time.Now().Add(-45 * time.Millisecond)
@@ -193,6 +196,7 @@ func TestIdleTrackerTouchResetsIdleBeforeRun(t *testing.T) {
 }
 
 func TestIdleTrackerRejectsRequestsAfterDrainStarts(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newIdleTrackerFixture(t, 1*time.Millisecond)
 		f.run(t)
@@ -207,6 +211,7 @@ func TestIdleTrackerRejectsRequestsAfterDrainStarts(t *testing.T) {
 }
 
 func TestIdleTrackerNilReceiverIsNoop(t *testing.T) {
+	t.Parallel()
 	var tracker *IdleTracker
 
 	done := requireBeginWork(t, tracker)
@@ -220,6 +225,7 @@ func TestIdleTrackerNilReceiverIsNoop(t *testing.T) {
 }
 
 func TestIdleTrackerSyncSuspensionTracksExternalRequestsAndOutsideWork(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"external request", "outside work", "base-path ping"} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

@@ -294,6 +294,7 @@ func TestIncrementalStartupReadsLiveWrite(t *testing.T) {
 }
 
 func TestStartupSessionRefreshCatchupGate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		pending bool
@@ -628,6 +629,7 @@ func TestDeferredLiveVectorServingCloseBeforeStartAndStartFailure(t *testing.T) 
 }
 
 func TestDeferredWatcherInstallCatchesFilesWrittenAfterStartupSync(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		openDispatchBefore bool

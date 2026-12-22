@@ -9,6 +9,7 @@ import (
 )
 
 func TestArchiveAttachmentSchemaPreservesExistingHistory(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "kept-session", "example")
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -29,6 +30,7 @@ func TestArchiveAttachmentSchemaPreservesExistingHistory(t *testing.T) {
 }
 
 func TestArchiveAttachmentOwnershipAndCompletion(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	_, err := database.EnsureInstallationIdentity(ctx, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -89,6 +91,7 @@ func TestArchiveAttachmentOwnershipAndCompletion(t *testing.T) {
 }
 
 func TestRestoreAttachedSessionsInvalidatesMatchingAttachments(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	owner := ArchiveSourceProvenance{ManifestID: "manifest", Source: ArchiveSourceIdentity{
@@ -157,6 +160,7 @@ func TestRestoreAttachedSessionsInvalidatesMatchingAttachments(t *testing.T) {
 }
 
 func TestArchiveAttachmentRefusesLocalAuthority(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"installation", "machine alias", "retained publication authority", "archive-only"} {
 		t.Run(kind, func(t *testing.T) {
 			database := testDB(t)

@@ -9428,6 +9428,7 @@ func (p *lookupSourceProvider) Parse(
 }
 
 func TestOpenCodeLegacyArchiveLooksIncomplete(t *testing.T) {
+	t.Parallel()
 	stored := []db.Message{
 		{
 			Ordinal:          1,
@@ -12361,6 +12362,7 @@ func TestCodexIndexSessionNameChangedIgnoresAbsentIndexEntry(t *testing.T) {
 }
 
 func TestCodexStoredNameDiffersPreservesMissingSemantics(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "codex:null-name", Project: "p", Machine: "host", Agent: "codex",
@@ -12465,6 +12467,7 @@ func TestEngine_ClassifyPathsProviderSidecarKeepsExistingGeminiSources(
 }
 
 func TestProviderChangedPathForceParseGeminiMetadata(t *testing.T) {
+	t.Parallel()
 	sessionPath := filepath.Join("root", "tmp", "alias", "chats", "session-1.json")
 	tests := []struct {
 		name      string
@@ -12726,6 +12729,7 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 }
 
 func TestChunkHasRealUserPrompt(t *testing.T) {
+	t.Parallel()
 	t.Run("Codex", func(t *testing.T) {
 		row := parser.ParsedMessage{Role: parser.RoleUser, Content: "orphan result", SourceSubtype: parser.SourceSubtypeToolResult}
 		assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
@@ -12917,6 +12921,7 @@ func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
 }
 
 func TestInlineStartupQueueRejectionKeepsPending(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		watcher bool
@@ -12953,6 +12958,7 @@ func TestInlineStartupQueueRejectionKeepsPending(t *testing.T) {
 }
 
 func TestInlineStartupDeferredScopedUpgrade(t *testing.T) {
+	t.Parallel()
 	for _, accept := range []bool{true, false} {
 		t.Run(fmt.Sprintf("accept=%t", accept), func(t *testing.T) {
 			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)

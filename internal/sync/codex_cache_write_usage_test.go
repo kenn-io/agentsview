@@ -42,6 +42,7 @@ func codexCacheWriteRollout(uuid string, input, output, cached, cacheWrite int) 
 }
 
 func TestCodexCacheWriteTokensPriceAtCacheWriteRate(t *testing.T) {
+	t.Parallel()
 	sessions := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.MkdirAll(sessions, 0o755))
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentCodex, []string{sessions})

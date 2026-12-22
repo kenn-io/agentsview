@@ -64,6 +64,7 @@ func kimiConfigUpdateCwdLine(t *testing.T) string {
 }
 
 func TestParseKimiSession_SteerInput(t *testing.T) {
+	t.Parallel()
 	sess, msgs, err := parseKimiSessionForTest(t, "testdata/data-version-corpus/kimi/abc123/steer/wire.jsonl", "myproject", "local")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
@@ -78,6 +79,7 @@ func TestParseKimiSession_SteerInput(t *testing.T) {
 }
 
 func TestParseKimiSession_Basic(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"abc123", "sess-uuid-1234",
 		[]string{
@@ -115,6 +117,7 @@ func TestParseKimiSession_Basic(t *testing.T) {
 }
 
 func TestParseKimiSession_ThinkingAndToolUse(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj1", "sess1",
 		[]string{
@@ -166,6 +169,7 @@ func TestParseKimiSession_ThinkingAndToolUse(t *testing.T) {
 }
 
 func TestParseKimiSession_Empty(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj2", "sess2",
 		[]string{
@@ -182,6 +186,7 @@ func TestParseKimiSession_Empty(t *testing.T) {
 }
 
 func TestParseKimiSession_ErrorToolResult(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj3", "sess3",
 		[]string{
@@ -206,6 +211,7 @@ func TestParseKimiSession_ErrorToolResult(t *testing.T) {
 }
 
 func TestParseKimiSession_ArrayToolResult(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj-arr", "sess-arr",
 		[]string{
@@ -234,6 +240,7 @@ func TestParseKimiSession_ArrayToolResult(t *testing.T) {
 }
 
 func TestParseKimiSession_MultipleStatusUpdates(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj-multi", "sess-multi",
 		[]string{
@@ -262,6 +269,7 @@ func TestParseKimiSession_MultipleStatusUpdates(t *testing.T) {
 }
 
 func TestParseKimiSession_StatusUpdate(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj4", "sess4",
 		[]string{
@@ -285,6 +293,7 @@ func TestParseKimiSession_StatusUpdate(t *testing.T) {
 }
 
 func TestParseKimiSession_SessionLevelTokensEmitUsageEvent(t *testing.T) {
+	t.Parallel()
 	// StatusUpdate carries only session-level token aggregates; the
 	// individual assistant message gets no per-message token_usage.
 	// Without a usage event the cost engine would price 0 tokens and
@@ -315,6 +324,7 @@ func TestParseKimiSession_SessionLevelTokensEmitUsageEvent(t *testing.T) {
 }
 
 func TestParseKimiSession_PerMessageTokensSkipUsageEvent(t *testing.T) {
+	t.Parallel()
 	// The native wire protocol (step.begin/step.end) attaches token
 	// usage to each assistant message, so the per-message path already
 	// prices the session. No session-level usage event is needed and
@@ -336,6 +346,7 @@ func TestParseKimiSession_PerMessageTokensSkipUsageEvent(t *testing.T) {
 }
 
 func TestParseKimiSession_StepEndModelOverridesDefault(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj-native-model", "sess-native-model",
 		[]string{
@@ -353,6 +364,7 @@ func TestParseKimiSession_StepEndModelOverridesDefault(t *testing.T) {
 }
 
 func TestParseKimiSession_ZeroValuedStatusUpdatePreservesCoverage(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj-zero", "sess-zero",
 		[]string{
@@ -376,6 +388,7 @@ func TestParseKimiSession_ZeroValuedStatusUpdatePreservesCoverage(t *testing.T) 
 }
 
 func TestParseKimiSession_NoProject(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj5", "sess5",
 		[]string{
@@ -393,6 +406,7 @@ func TestParseKimiSession_NoProject(t *testing.T) {
 }
 
 func TestParseKimiSession_MessageTimestamps(t *testing.T) {
+	t.Parallel()
 	path := writeKimiWireJSONL(t,
 		"proj-ts", "sess-ts",
 		[]string{
@@ -431,6 +445,7 @@ func TestParseKimiSession_MessageTimestamps(t *testing.T) {
 }
 
 func TestParseKimiSession_EmptyFragmentTimestamp(t *testing.T) {
+	t.Parallel()
 	t.Run("cross-turn", func(t *testing.T) {
 		// Empty ContentPart followed by TurnEnd, then a real
 		// turn. The second turn must use its own timestamp.
@@ -482,6 +497,7 @@ func TestParseKimiSession_EmptyFragmentTimestamp(t *testing.T) {
 }
 
 func TestParseKimiSession_MissingFile(t *testing.T) {
+	t.Parallel()
 	_, _, err := parseKimiSessionForTest(t,
 		"/nonexistent/wire.jsonl", "proj", "local",
 	)
@@ -489,6 +505,7 @@ func TestParseKimiSession_MissingFile(t *testing.T) {
 }
 
 func TestParseKimiSession_FirstMessageTruncation(t *testing.T) {
+	t.Parallel()
 	longText := strings.Repeat("a", 400)
 	path := writeKimiWireJSONL(t,
 		"proj6", "sess6",
@@ -509,6 +526,7 @@ func TestParseKimiSession_FirstMessageTruncation(t *testing.T) {
 }
 
 func TestDiscoverKimiSessions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	projDir := filepath.Join(dir, "abc123")
@@ -539,6 +557,7 @@ func TestDiscoverKimiSessions(t *testing.T) {
 }
 
 func TestDiscoverKimiSessions_Empty(t *testing.T) {
+	t.Parallel()
 	provider, ok := NewProvider(AgentKimi, ProviderConfig{
 		Roots: []string{"", "/nonexistent"},
 	})
@@ -549,6 +568,7 @@ func TestDiscoverKimiSessions_Empty(t *testing.T) {
 }
 
 func TestFindKimiSourceFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	projDir := filepath.Join(dir, "abc123")
@@ -585,6 +605,7 @@ func TestFindKimiSourceFile(t *testing.T) {
 }
 
 func TestDiscoverKimiSessions_NewLayout(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	workdirDir := "wd_claude-code_5534d269834e"
@@ -607,6 +628,7 @@ func TestDiscoverKimiSessions_NewLayout(t *testing.T) {
 }
 
 func TestDiscoverKimiSessions_NewLayout_NonMainAgent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	workdirDir := "wd_kimi-code_6dc514e1caf6"
@@ -627,6 +649,7 @@ func TestDiscoverKimiSessions_NewLayout_NonMainAgent(t *testing.T) {
 }
 
 func TestFindKimiSourceFile_NewLayout(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	workdirDir := "wd_pycharmprojects_a51d6966b209"
@@ -661,6 +684,7 @@ func TestFindKimiSourceFile_NewLayout(t *testing.T) {
 }
 
 func TestParseKimiSession_NewLayoutSessionID(t *testing.T) {
+	t.Parallel()
 	path := writeKimiCodeWireJSONL(t,
 		"wd_myproject_a1b2c3d4", "session_uuid-1234", "main",
 		[]string{
@@ -687,6 +711,7 @@ func TestParseKimiSession_NewLayoutSessionID(t *testing.T) {
 }
 
 func TestParseKimiSession_NativeKimiCodeEvents(t *testing.T) {
+	t.Parallel()
 	path := writeKimiCodeWireJSONL(t,
 		"wd_myproject_a1b2c3d4", "session_uuid-1234", "main",
 		[]string{
@@ -744,6 +769,7 @@ func TestParseKimiSession_NativeKimiCodeEvents(t *testing.T) {
 }
 
 func TestParseKimiSession_ConfigUpdateCwd(t *testing.T) {
+	t.Parallel()
 	cwdLine := kimiConfigUpdateCwdLine(t)
 	tests := []struct {
 		name  string
@@ -793,6 +819,7 @@ func TestParseKimiSession_ConfigUpdateCwd(t *testing.T) {
 }
 
 func TestParseKimiSession_NativeKimiCodeToolCall(t *testing.T) {
+	t.Parallel()
 	path := writeKimiCodeWireJSONL(t,
 		"wd_myproject_a1b2c3d4", "session_uuid-tool", "main",
 		[]string{
@@ -914,6 +941,7 @@ func TestParseKimiSession_NativeKimiCodeUsageRecordAfterToolResult(
 }
 
 func TestParseKimiSession_NewLayout_AgentZero(t *testing.T) {
+	t.Parallel()
 	path := writeKimiCodeWireJSONL(t,
 		"wd_myproject_a1b2c3d4", "session_uuid-5678", "agent-0",
 		[]string{
@@ -935,6 +963,7 @@ func TestParseKimiSession_NewLayout_AgentZero(t *testing.T) {
 }
 
 func TestDiscoverKimiSessions_MixedLayouts(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Legacy layout.
@@ -966,6 +995,7 @@ func TestDiscoverKimiSessions_MixedLayouts(t *testing.T) {
 }
 
 func TestKimiSessionIDFromPath(t *testing.T) {
+	t.Parallel()
 	t.Run("legacy", func(t *testing.T) {
 		path := filepath.Join("/home", "user", ".kimi", "sessions", "abc123", "uuid-1", "wire.jsonl")
 		assert.Equal(t, "abc123:uuid-1", kimiSessionIDFromPath(path))
@@ -983,6 +1013,7 @@ func TestKimiSessionIDFromPath(t *testing.T) {
 }
 
 func TestDecodeKimiProjectDir(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		input string
 		want  string
@@ -1010,6 +1041,7 @@ func TestDecodeKimiProjectDir(t *testing.T) {
 }
 
 func TestDiscoverKimiSessions_NewLayout_RejectsInvalidComponent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// An agent name with a character outside [A-Za-z0-9_-] cannot

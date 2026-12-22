@@ -42,6 +42,7 @@ func parseGrokSubagentFixture(t *testing.T) map[string]ParseResult {
 }
 
 func TestGrokSubagentFixtureParentsSiblingChild(t *testing.T) {
+	t.Parallel()
 	results := parseGrokSubagentFixture(t)
 	child, ok := results[grokSubagentChildID]
 	require.True(t, ok)
@@ -52,6 +53,7 @@ func TestGrokSubagentFixtureParentsSiblingChild(t *testing.T) {
 }
 
 func TestGrokSubagentResumeFromKeepsSpawningParent(t *testing.T) {
+	t.Parallel()
 	results := parseGrokSubagentFixture(t)
 	resume, ok := results[grokSubagentResumeID]
 	require.True(t, ok)
@@ -61,6 +63,7 @@ func TestGrokSubagentResumeFromKeepsSpawningParent(t *testing.T) {
 }
 
 func TestGrokSubagentForkWithoutMetaStaysFork(t *testing.T) {
+	t.Parallel()
 	results := parseGrokSubagentFixture(t)
 	fork, ok := results[grokSubagentForkID]
 	require.True(t, ok)
@@ -69,6 +72,7 @@ func TestGrokSubagentForkWithoutMetaStaysFork(t *testing.T) {
 }
 
 func TestGrokSubagentMissingMetadataStaysTopLevel(t *testing.T) {
+	t.Parallel()
 	results := parseGrokSubagentFixture(t)
 	orphan, ok := results[grokSubagentOrphanID]
 	require.True(t, ok)
@@ -77,6 +81,7 @@ func TestGrokSubagentMissingMetadataStaysTopLevel(t *testing.T) {
 }
 
 func TestGrokSubagentKindsWithoutMetadata(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind       string
 		want       RelationshipType
@@ -100,6 +105,7 @@ func TestGrokSubagentKindsWithoutMetadata(t *testing.T) {
 }
 
 func TestGrokSubagentWorktreeChildFindsParentInOtherCWD(t *testing.T) {
+	t.Parallel()
 	results := parseGrokSubagentFixture(t)
 	child, ok := results[grokSubagentWorktreeID]
 	require.True(t, ok)
@@ -109,6 +115,7 @@ func TestGrokSubagentWorktreeChildFindsParentInOtherCWD(t *testing.T) {
 }
 
 func TestGrokSpawnSubagentAttachesChildSessionID(t *testing.T) {
+	t.Parallel()
 	results := parseGrokSubagentFixture(t)
 	parent, ok := results[grokSubagentParentID]
 	require.True(t, ok)
@@ -126,6 +133,7 @@ func TestGrokSpawnSubagentAttachesChildSessionID(t *testing.T) {
 }
 
 func TestGrokSubagentParentsWhenParentSessionIsNotParsed(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	fixtureRoot := filepath.Join("testdata", "grok-build", "subagents")
 	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureRoot)))
@@ -140,6 +148,7 @@ func TestGrokSubagentParentsWhenParentSessionIsNotParsed(t *testing.T) {
 }
 
 func TestGrokMalformedSubagentMetaDoesNotParent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, meta string
 	}{
@@ -176,6 +185,7 @@ func TestGrokMalformedSubagentMetaDoesNotParent(t *testing.T) {
 }
 
 func TestGrokChangedPathReparentsFromSubagentMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	parentID := "parent-session"
 	childID := "child-session"
@@ -220,6 +230,7 @@ func TestGrokChangedPathReparentsFromSubagentMeta(t *testing.T) {
 }
 
 func TestGrokFingerprintIncludesParentSubagentMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	parentID := "parent-session"
 	childID := "child-session"
@@ -253,6 +264,7 @@ func TestGrokFingerprintIncludesParentSubagentMeta(t *testing.T) {
 }
 
 func TestGrokChangedPathFindsWorktreeChildFromParentMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	parentID := "parent-session"
 	childID := "child-session"

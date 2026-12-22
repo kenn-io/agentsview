@@ -111,6 +111,7 @@ func newEmbeddingsTestServer(t *testing.T, m EmbeddingsManager) *Server {
 // vectors.write.lock was held) reaches the 501 body, so CLI users see why
 // the daemon cannot build and how to recover instead of the generic message.
 func TestEmbeddingsUnavailableReasonReplacesGeneric501(t *testing.T) {
+	t.Parallel()
 	reason := "vector serving is disabled for this daemon run: restart the daemon"
 	srv := testServer(t, 0, WithEmbeddingsUnavailableReason(reason))
 
@@ -124,6 +125,7 @@ func TestEmbeddingsUnavailableReasonReplacesGeneric501(t *testing.T) {
 }
 
 func TestOpenAPIDocumentsEmbeddingsRoutesWithoutManager(t *testing.T) {
+	t.Parallel()
 	spec := readOpenAPISpec(t, testServer(t, 0).Handler())
 
 	for _, tt := range []struct {
@@ -142,6 +144,7 @@ func TestOpenAPIDocumentsEmbeddingsRoutesWithoutManager(t *testing.T) {
 }
 
 func TestEmbeddingsBuildReturnsAcceptedAndStartsBuild(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{}
 	s := newEmbeddingsTestServer(t, fake)
 
@@ -161,6 +164,7 @@ func TestEmbeddingsBuildReturnsAcceptedAndStartsBuild(t *testing.T) {
 }
 
 func TestEmbeddingsBuildHoldsIdleLeaseUntilManagerCompletes(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		buildDone := make(chan struct{})
 		var completeOnce sync.Once
@@ -194,6 +198,7 @@ func TestEmbeddingsBuildHoldsIdleLeaseUntilManagerCompletes(t *testing.T) {
 }
 
 func TestEmbeddingsRoutesSelectRecallStoreManager(t *testing.T) {
+	t.Parallel()
 	messages := &fakeEmbeddingsManager{status: vector.BuildStatus{Done: 1}}
 	recall := &fakeEmbeddingsManager{status: vector.BuildStatus{Done: 2}}
 	s := testServer(t, 0,
@@ -224,6 +229,7 @@ func TestEmbeddingsRoutesSelectRecallStoreManager(t *testing.T) {
 // [vector].include_automated scope (matching scheduler and CLI builds), and
 // an explicit value overrides that scope in either direction.
 func TestEmbeddingsBuildIncludeAutomatedDefaulting(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name             string
 		configured       bool
@@ -262,6 +268,7 @@ func TestEmbeddingsBuildIncludeAutomatedDefaulting(t *testing.T) {
 }
 
 func TestEmbeddingsBuildInvalidRequestReturnsBadRequest(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		req  vector.BuildRequest
@@ -291,6 +298,7 @@ func TestEmbeddingsBuildInvalidRequestReturnsBadRequest(t *testing.T) {
 }
 
 func TestEmbeddingsBuildReturnsConflictWhenAlreadyRunning(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{startBuildErr: vector.ErrBuildRunning}
 	s := newEmbeddingsTestServer(t, fake)
 
@@ -300,6 +308,7 @@ func TestEmbeddingsBuildReturnsConflictWhenAlreadyRunning(t *testing.T) {
 }
 
 func TestEmbeddingsBuildUnknownServerReturnsBadRequest(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{startBuildErr: fmt.Errorf(
 		"resolve encoder: %w", vector.ErrUnknownServer)}
 	s := newEmbeddingsTestServer(t, fake)
@@ -312,6 +321,7 @@ func TestEmbeddingsBuildUnknownServerReturnsBadRequest(t *testing.T) {
 }
 
 func TestEmbeddingsStatusReturnsCurrentStatus(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{status: vector.BuildStatus{
 		Running: true, Phase: "embedding", Done: 10, Total: 10,
 		EstimateReady: true, RatePerSecond: 50, ETAMilliseconds: 0,
@@ -331,6 +341,7 @@ func TestEmbeddingsStatusReturnsCurrentStatus(t *testing.T) {
 }
 
 func TestEmbeddingsGenerationsReturnsWrappedList(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{generations: []vector.GenerationInfo{
 		{ID: 1, State: "active", Model: "m", Dimension: 3, Fingerprint: "fp1", Embedded: 5},
 	}}
@@ -348,6 +359,7 @@ func TestEmbeddingsGenerationsReturnsWrappedList(t *testing.T) {
 }
 
 func TestEmbeddingsGenerationsPropagatesError(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{generationsErr: errors.New("boom")}
 	s := newEmbeddingsTestServer(t, fake)
 
@@ -356,6 +368,7 @@ func TestEmbeddingsGenerationsPropagatesError(t *testing.T) {
 }
 
 func TestEmbeddingsActivateReturnsNoContentAndPassesForce(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{}
 	s := newEmbeddingsTestServer(t, fake)
 
@@ -368,6 +381,7 @@ func TestEmbeddingsActivateReturnsNoContentAndPassesForce(t *testing.T) {
 }
 
 func TestEmbeddingsActivateRefusalReturnsConflict(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{
 		activateErr: fmt.Errorf("%w: generation 5 still has 2 messages needing embedding; use --force",
 			vector.ErrGenerationRefused),
@@ -381,6 +395,7 @@ func TestEmbeddingsActivateRefusalReturnsConflict(t *testing.T) {
 }
 
 func TestEmbeddingsActivateBuildRunningReturnsConflict(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{activateErr: vector.ErrBuildRunning}
 	s := newEmbeddingsTestServer(t, fake)
 
@@ -390,6 +405,7 @@ func TestEmbeddingsActivateBuildRunningReturnsConflict(t *testing.T) {
 }
 
 func TestEmbeddingsActivateUnknownGenerationReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{
 		activateErr: fmt.Errorf("generation %d: %w", 999, vector.ErrGenerationNotFound),
 	}
@@ -402,6 +418,7 @@ func TestEmbeddingsActivateUnknownGenerationReturnsNotFound(t *testing.T) {
 }
 
 func TestEmbeddingsActivateOtherErrorReturnsInternalError(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{activateErr: errors.New("boom")}
 	s := newEmbeddingsTestServer(t, fake)
 
@@ -411,6 +428,7 @@ func TestEmbeddingsActivateOtherErrorReturnsInternalError(t *testing.T) {
 }
 
 func TestEmbeddingsRetireReturnsNoContentAndPassesForce(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{}
 	s := newEmbeddingsTestServer(t, fake)
 
@@ -423,6 +441,7 @@ func TestEmbeddingsRetireReturnsNoContentAndPassesForce(t *testing.T) {
 }
 
 func TestEmbeddingsRetireRefusalReturnsConflict(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{
 		retireErr: fmt.Errorf("%w: generation 7 is active; use --force to retire it",
 			vector.ErrGenerationRefused),
@@ -436,6 +455,7 @@ func TestEmbeddingsRetireRefusalReturnsConflict(t *testing.T) {
 }
 
 func TestEmbeddingsRetireUnknownGenerationReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	fake := &fakeEmbeddingsManager{
 		retireErr: fmt.Errorf("generation %d: %w", 999, vector.ErrGenerationNotFound),
 	}
@@ -491,6 +511,7 @@ func TestEmbeddingsStatusReportsRecallAutoSetting(t *testing.T) {
 }
 
 func TestEmbeddingsStatusPreservesBuildDuringSetup(t *testing.T) {
+	t.Parallel()
 	manager := &fakeEmbeddingsManager{status: vector.BuildStatus{
 		Running:    true,
 		LastResult: &vector.BuildResult{Activated: true},

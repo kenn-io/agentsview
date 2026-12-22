@@ -61,6 +61,7 @@ func TestKataHubEligibilityLoggedAtStartup(t *testing.T) {
 }
 
 func TestKataStatusRoute(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		conn          func(t *testing.T) *kata.Conn
@@ -116,6 +117,7 @@ func TestKataStatusRoute(t *testing.T) {
 }
 
 func TestKataStatusRouteWaitsForSlowUnavailableProbe(t *testing.T) {
+	t.Parallel()
 	s := katatest.New(t)
 	const probeTimeout = 250 * time.Millisecond
 	c := kata.NewConn(kata.Config{
@@ -140,6 +142,7 @@ func TestKataStatusRouteWaitsForSlowUnavailableProbe(t *testing.T) {
 }
 
 func TestKataStatusRouteDefaultUsesConfig(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		pgURL     string
@@ -167,6 +170,7 @@ func TestKataStatusRouteDefaultUsesConfig(t *testing.T) {
 }
 
 func TestKataStatusRouteReprobes(t *testing.T) {
+	t.Parallel()
 	s := katatest.New(t)
 	te := setupWithServerOpts(t, []server.Option{server.WithKataConn(kata.NewConn(kata.Config{
 		Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: "agentsview",
@@ -188,6 +192,7 @@ func TestKataStatusRouteReprobes(t *testing.T) {
 // The version route is requested constantly, so it reports the last check
 // instead of probing. A probe can start a Kata daemon through discovery.
 func TestKataVersionRouteReportsLastCheckWithoutProbing(t *testing.T) {
+	t.Parallel()
 	s := katatest.New(t)
 	te := setupWithServerOpts(t, []server.Option{server.WithKataConn(kata.NewConn(kata.Config{
 		Enabled: true, Hub: true, Endpoint: s.Endpoint(), Project: "agentsview",

@@ -15,6 +15,7 @@ import (
 )
 
 func TestCodexRevertPageSessionIDs(t *testing.T) {
+	t.Parallel()
 	const (
 		thread  = "codex:11111111-1111-4111-8111-111111111111"
 		other   = "codex:66666666-6666-4666-8666-666666666666"
@@ -47,6 +48,7 @@ func TestCodexRevertPageSessionIDs(t *testing.T) {
 }
 
 func TestCodexRevertPageSessionIDsReportsQueryError(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.Close())
 	_, err := d.CodexRevertPageSessionIDs(t.Context(), "codex:11111111-1111-4111-8111-111111111111")
@@ -57,6 +59,7 @@ func TestCodexRevertPageSessionIDsReportsQueryError(t *testing.T) {
 // resync that stale row must go wherever the page's file now lives and for
 // every Codex-format agent, while a row whose file names no live session stays.
 func TestCopyOrphanedDataFromDropsStaleCodexFormatThreadRows(t *testing.T) {
+	t.Parallel()
 	const (
 		thread = "11111111-1111-4111-8111-111111111111"
 		page   = "22222222-2222-4222-8222-222222222222"
@@ -91,6 +94,7 @@ func TestCopyOrphanedDataFromDropsStaleCodexFormatThreadRows(t *testing.T) {
 }
 
 func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
+	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	for _, tc := range []struct {
@@ -206,6 +210,7 @@ func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
 }
 
 func TestCopyOrphanedCodexPageHonorsExclusionsAndUpgradeVersion(t *testing.T) {
+	t.Parallel()
 	const thread = "host_a~traex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	for _, tc := range []struct {
@@ -274,6 +279,7 @@ func TestCopyOrphanedCodexPageHonorsExclusionsAndUpgradeVersion(t *testing.T) {
 }
 
 func TestCopySessionMetadataFromCodexPageProjectSnapshot(t *testing.T) {
+	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	for _, tc := range []struct {
@@ -343,6 +349,7 @@ func TestCopySessionMetadataFromCodexPageProjectSnapshot(t *testing.T) {
 // Old deletion records retain only their thread ID. Pages need not be present
 // when that scope is migrated or when a later rebuild copies it again.
 func TestCopyExcludedSessionsFromRetainsCodexThreadScope(t *testing.T) {
+	t.Parallel()
 	for _, migrateFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("migrate_first_%t", migrateFirst), func(t *testing.T) {
 			ctx := t.Context()
@@ -401,6 +408,7 @@ func TestCopyExcludedSessionsFromRetainsCodexThreadScope(t *testing.T) {
 }
 
 func TestCopyExcludedCodexThreadFromArchiveOnly(t *testing.T) {
+	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	const page = thread + "_22222222-2222-4222-8222-222222222222"
 	for _, version := range []int{130, 131} {

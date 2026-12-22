@@ -8,6 +8,7 @@ import (
 )
 
 func TestCompactClaudeEntry(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		line string
@@ -122,6 +123,7 @@ var compactClaudeEntrySeeds = []string{
 }
 
 func TestCompactClaudeEntryScansAgree(t *testing.T) {
+	t.Parallel()
 	for _, line := range compactClaudeEntrySeeds {
 		assertCompactScansAgree(t, line)
 	}

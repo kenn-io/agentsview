@@ -10,6 +10,7 @@ import (
 )
 
 func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, folder, machine, sourceProject, repository string
 		marked                                           bool
@@ -61,6 +62,7 @@ func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
 }
 
 func TestReportingStartFolderLocalOrigins(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	d.SetReportingMachine("this-host")
@@ -94,6 +96,7 @@ func TestReportingStartFolderLocalOrigins(t *testing.T) {
 }
 
 func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	obs := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved}
@@ -115,6 +118,7 @@ func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
 }
 
 func TestReportingStartFolderChild(t *testing.T) {
+	t.Parallel()
 	for _, folder := range []struct {
 		name, path string
 		marked     bool
@@ -153,6 +157,7 @@ func TestReportingStartFolderChild(t *testing.T) {
 }
 
 func TestReportingStartFolderSnapshot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	add := func(id, folder string, tokens int) {

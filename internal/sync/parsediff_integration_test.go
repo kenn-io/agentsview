@@ -307,6 +307,7 @@ func TestParseDiffOffloadDoesNotWriteAssets(t *testing.T) {
 // with the expected field names while an untouched control session
 // stays identical.
 func TestParseDiffDetectsStoredDrift(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	ids := []string{
@@ -494,6 +495,7 @@ func TestParseDiffToleratesNullStoredTimestamp(t *testing.T) {
 // per-message flag, a full-replace-agent session-metadata field, and the
 // informational-for-incremental rule on a Claude session.
 func TestParseDiffDetectsExtendedFieldDrift(t *testing.T) {
+	t.Parallel()
 	env := setupFocusedTestEnv(t, parser.AgentClaude, parser.AgentGemini)
 
 	// Two rich Claude sessions (thinking + tool_use/result + system),

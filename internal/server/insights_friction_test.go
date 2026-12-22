@@ -207,6 +207,7 @@ func doneInsight(t *testing.T, body string) (db.Insight, []SSEEvent) {
 }
 
 func TestGenerateFrictionReviewInsight_SavesAndCaches(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	var prompt string
 	te := newFrictionReviewEnv(t, &calls, &prompt)
@@ -299,6 +300,7 @@ func snapshotFrictionState(t *testing.T, te *testEnv) frictionStateSnapshot {
 }
 
 func TestGenerateFrictionReviewInsight_WritesNoFrictionState(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	te := newFrictionReviewEnv(t, &calls, nil)
 	before := snapshotFrictionState(t, te)
@@ -317,6 +319,7 @@ func TestGenerateFrictionReviewInsight_WritesNoFrictionState(t *testing.T) {
 }
 
 func TestGenerateFrictionReviewInsight_RerenderedDigestMissesCache(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	te := newFrictionReviewEnv(t, &calls, nil)
 
@@ -336,6 +339,7 @@ func TestGenerateFrictionReviewInsight_RerenderedDigestMissesCache(t *testing.T)
 }
 
 func TestGenerateFrictionReviewInsight_Validation(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	te := newFrictionReviewEnv(t, &calls, nil)
 	tests := []struct {

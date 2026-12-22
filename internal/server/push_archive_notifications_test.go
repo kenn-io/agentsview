@@ -15,6 +15,7 @@ import (
 )
 
 func TestDaemonPushCopiesCommittedArchiveWithoutScanningSources(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	path := f.writeClaudeSession(t, "proj/changed.jsonl", "committed message")
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
@@ -57,6 +58,7 @@ func TestDaemonPushCopiesCommittedArchiveWithoutScanningSources(t *testing.T) {
 }
 
 func TestDaemonArchivePushDoesNotBypassRequiredRebuild(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		full bool

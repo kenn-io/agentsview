@@ -12,6 +12,7 @@ import (
 )
 
 func TestInferTokenPresence(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		tokenUsage  []byte
@@ -130,6 +131,7 @@ func TestInferTokenPresence(t *testing.T) {
 }
 
 func TestAgentUsageCapabilities(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		agent       AgentType
@@ -170,6 +172,7 @@ func TestAgentUsageCapabilities(t *testing.T) {
 }
 
 func TestAgentCopilotIdentity(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		agent AgentType
@@ -191,6 +194,7 @@ func TestAgentCopilotIdentity(t *testing.T) {
 }
 
 func TestAgentFilterIsCopilot(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		filter string
@@ -212,6 +216,7 @@ func TestAgentFilterIsCopilot(t *testing.T) {
 }
 
 func TestAgentByType(t *testing.T) {
+	t.Parallel()
 	def, ok := AgentByType(AgentClaude)
 	require.True(t, ok)
 	assert.Equal(t, AgentClaude, def.Type)
@@ -221,6 +226,7 @@ func TestAgentByType(t *testing.T) {
 }
 
 func TestAgentByPrefix(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		sessionID string
@@ -460,6 +466,7 @@ func TestAgentByPrefix(t *testing.T) {
 }
 
 func TestInferRelationshipTypes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		inputs []ParseResult
@@ -550,6 +557,7 @@ func TestInferRelationshipTypes(t *testing.T) {
 }
 
 func TestRemoteSyncExcludedAgent(t *testing.T) {
+	t.Parallel()
 	assert.True(t, RemoteSyncExcludedAgent(AgentTrae))
 	assert.True(t, RemoteSyncExcludedAgent(AgentOmnigent))
 	assert.True(t, RemoteSyncExcludedAgent(AgentAugureDesktop))
@@ -558,6 +566,7 @@ func TestRemoteSyncExcludedAgent(t *testing.T) {
 }
 
 func TestResolveOpenCodeSourcePrefersStorage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "storage", "session", "global")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755), "mkdir session dir")
@@ -570,6 +579,7 @@ func TestResolveOpenCodeSourcePrefersStorage(t *testing.T) {
 }
 
 func TestResolveMiMoCodeSourcePrefersStorage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "storage", "session_diff", "global")
 	require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir")
@@ -629,6 +639,7 @@ func TestResolveOpenCodeSourceKeepsStorageAuthoritativeWhenUnreadable(
 }
 
 func TestDiscoverOpenCodeSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "storage", "session", "global")
 	require.NoError(t, os.MkdirAll(dir, 0o755), "mkdir")
@@ -644,6 +655,7 @@ func TestDiscoverOpenCodeSessions(t *testing.T) {
 }
 
 func TestDiscoverOpenCodeSessionsIgnoresNestedJSON(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "storage", "session", "global")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "nested"), 0o755), "mkdir")
@@ -657,6 +669,7 @@ func TestDiscoverOpenCodeSessionsIgnoresNestedJSON(t *testing.T) {
 }
 
 func TestFindOpenCodeSourceFilePrefersStorage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "storage", "session", "global", "ses_123.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755), "mkdir")
@@ -668,6 +681,7 @@ func TestFindOpenCodeSourceFilePrefersStorage(t *testing.T) {
 }
 
 func TestFindOpenCodeSourceFileFallsBackToSQLiteInHybridRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(
 		filepath.Join(root, "storage", "session", "global"),
@@ -687,6 +701,7 @@ func TestFindOpenCodeSourceFileFallsBackToSQLiteInHybridRoot(t *testing.T) {
 // "" so the engine's FindSourceFile loop continues to later roots
 // where the session actually lives.
 func TestFindOpenCodeSourceFileReturnsEmptyWhenSessionMissing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(
 		filepath.Join(root, "storage", "session", "global"),
@@ -700,6 +715,7 @@ func TestFindOpenCodeSourceFileReturnsEmptyWhenSessionMissing(t *testing.T) {
 }
 
 func TestFindOpenCodeSourceFilePureSQLiteOnlyForExistingSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "opencode.db")
 	seedHybridSQLiteDB(t, dbPath, "ses_present")
@@ -713,6 +729,7 @@ func TestFindOpenCodeSourceFilePureSQLiteOnlyForExistingSession(t *testing.T) {
 }
 
 func TestResolveCodexShallowWatchRoots(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		root string
@@ -745,6 +762,7 @@ func TestResolveCodexShallowWatchRoots(t *testing.T) {
 }
 
 func TestCodexDefShallowWatchesIndexParent(t *testing.T) {
+	t.Parallel()
 	var def AgentDef
 	found := false
 	for _, d := range Registry {
@@ -766,6 +784,7 @@ func TestCodexDefShallowWatchesIndexParent(t *testing.T) {
 }
 
 func TestResolveOpenCodeWatchRootsStorage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(
 		filepath.Join(root, "storage", "session", "global"),
@@ -779,6 +798,7 @@ func TestResolveOpenCodeWatchRootsStorage(t *testing.T) {
 }
 
 func TestResolveOpenCodeWatchRootsHybrid(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(
 		filepath.Join(root, "storage", "session", "global"),
@@ -799,6 +819,7 @@ func TestResolveOpenCodeWatchRootsHybrid(t *testing.T) {
 // written. Returning storage/ as the watch root ensures the watcher's
 // Create handler picks up those lazy subdirs without a restart.
 func TestResolveOpenCodeWatchRootsStorageMissingSubdirs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(
 		filepath.Join(root, "storage", "session"),
@@ -812,6 +833,7 @@ func TestResolveOpenCodeWatchRootsStorageMissingSubdirs(t *testing.T) {
 }
 
 func TestResolveOpenCodeWatchRootsSQLite(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("x"), 0o644,
@@ -824,6 +846,7 @@ func TestResolveOpenCodeWatchRootsSQLite(t *testing.T) {
 }
 
 func TestResolveOpenCodeWatchRootsMissingRoot(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "missing")
 	for _, tc := range []struct {
 		name    string
@@ -842,6 +865,7 @@ func TestResolveOpenCodeWatchRootsMissingRoot(t *testing.T) {
 }
 
 func TestParseOpenCodeSQLiteVirtualPath(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join("/tmp", "opencode.db")
 	virtual := OpenCodeSQLiteVirtualPath(dbPath, "ses_123")
 	gotDB, gotSessionID, ok := parseOpenCodeFormatVirtualPath(openCodeFmt.dbName, virtual)
@@ -862,6 +886,7 @@ func TestParseOpenCodeSQLiteVirtualPath(t *testing.T) {
 }
 
 func TestStripHostPrefix(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		id       string
@@ -921,6 +946,7 @@ func TestStripHostPrefix(t *testing.T) {
 }
 
 func TestAgentByPrefixRemote(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		sessionID string
@@ -995,6 +1021,7 @@ func TestAgentByPrefixRemote(t *testing.T) {
 }
 
 func TestApplyUsageEventTokenTotals(t *testing.T) {
+	t.Parallel()
 	// Verify that applyUsageEventTokenTotals computes PeakContextTokens
 	// correctly including cache-creation and cache-read tokens.
 	sess := &ParsedSession{}

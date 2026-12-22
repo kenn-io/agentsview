@@ -51,6 +51,7 @@ func (s *longRouteSpyService) Search(ctx context.Context, _ service.SearchReques
 }
 
 func TestLongRoutesOutliveWriteTimeout(t *testing.T) {
+	t.Parallel()
 	for _, route := range []struct{ name, path string }{
 		{"stats", "/api/v1/session-stats?include_github_outcomes=true"},
 		{"search", "/api/v1/search?q=needle"},
@@ -99,6 +100,7 @@ func TestLongRoutesOutliveWriteTimeout(t *testing.T) {
 }
 
 func TestHumaGetSessionStatsUsesServerGitHubToken(t *testing.T) {
+	t.Parallel()
 	spy := &longRouteSpyService{}
 	srv := &Server{
 		cfg:      config.Config{GithubToken: "server-token"},
@@ -114,6 +116,7 @@ func TestHumaGetSessionStatsUsesServerGitHubToken(t *testing.T) {
 }
 
 func TestHumaGetSessionStatsOutcomesOnly(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 30*time.Second)
 	spy := &longRouteSpyService{}
 	srv.sessions = spy

@@ -86,6 +86,7 @@ func TestRestartDuringRuntimePublication(t *testing.T) {
 }
 
 func TestRestartLaunchLockRespectsCancellation(t *testing.T) {
+	t.Parallel()
 	t.Run("already canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -111,6 +112,7 @@ func TestRestartLaunchLockRespectsCancellation(t *testing.T) {
 }
 
 func TestRestartLaunchLockReportsDirectoryFailure(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)

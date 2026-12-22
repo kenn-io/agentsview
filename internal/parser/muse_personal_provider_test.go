@@ -19,6 +19,7 @@ import (
 )
 
 func TestMusePersonalRawSourceIdentityAndCompanions(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"hello"}`))
 	index := filepath.Join(filepath.Dir(path), "sessions.json")
 	writeSourceFile(t, index, `{"version":99}`)
@@ -53,6 +54,7 @@ func TestMusePersonalRawSourceIdentityAndCompanions(t *testing.T) {
 }
 
 func TestMusePersonalIndexEventBoundedToOwningDirectory(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, "")
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	for i := range 300 {
@@ -75,6 +77,7 @@ func TestMusePersonalIndexEventBoundedToOwningDirectory(t *testing.T) {
 }
 
 func TestMusePersonalCompositeFingerprintAndDigest(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, "")
 	sources, err := p.Discover(t.Context())
 	require.NoError(t, err)
@@ -122,6 +125,7 @@ func TestMusePersonalCompositeFingerprintAndDigest(t *testing.T) {
 }
 
 func TestMusePersonalPartialDiscoveryPreservesHealthySourcesAndRawNonAuthority(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "agent-66666666-7777-4888-8999-000000000000", "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o700))
@@ -158,6 +162,7 @@ func TestMusePersonalPartialDiscoveryPreservesHealthySourcesAndRawNonAuthority(t
 }
 
 func TestMusePersonalStrictClaimingAndCancellation(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, "")
 	dir := filepath.Dir(path)
 	for i, header := range []string{"{}\n", strings.Replace(musePersonalTestHeader, `"version":1`, `"version":2`, 1), strings.Repeat(" ", 32<<10) + musePersonalTestHeader} {
@@ -180,6 +185,7 @@ func TestMusePersonalStrictClaimingAndCancellation(t *testing.T) {
 }
 
 func TestMusePersonalRejectsSymlinkInputs(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"transcript", "index", "sessions directory", "agent directory"} {
 		t.Run(target, func(t *testing.T) {
 			p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"safe"}`))
@@ -229,6 +235,7 @@ func TestMusePersonalRejectsSymlinkInputs(t *testing.T) {
 }
 
 func TestMusePersonalRawDiscoveryReportsRejectedEntries(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, "")
 	for i := range 300 {
 		writeSourceFile(t, filepath.Join(filepath.Dir(path), fmt.Sprintf("ignored-%d", i)), "not a transcript")
@@ -250,6 +257,7 @@ func TestMusePersonalRawDiscoveryReportsRejectedEntries(t *testing.T) {
 }
 
 func TestMusePersonalOversizedLineDoesNotHideFollowingRecords(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, "")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	require.NoError(t, err)
@@ -289,6 +297,7 @@ func (c *musePersonalCancelAfterChecks) Err() error {
 }
 
 func TestMusePersonalCancellationDoesNotPublish(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"fixture"}`))
 	index := `{"version":1,"sessions":[{"session_id":"11111111-2222-4333-8444-555555555555","agent_id":"66666666-7777-4888-8999-000000000000","created_at":"2026-10-05T15:04:05Z","updated_at":"2026-10-05T16:00:00Z"}]}`
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "sessions.json"), []byte(index), 0o600))
@@ -320,6 +329,7 @@ func TestMusePersonalCancellationDoesNotPublish(t *testing.T) {
 }
 
 func TestMusePersonalTranscriptEventUsesConfiguredWatchRoot(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, "")
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	for _, watchRoot := range []string{"", root, filepath.Dir(path)} {
@@ -334,6 +344,7 @@ func TestMusePersonalTranscriptEventUsesConfiguredWatchRoot(t *testing.T) {
 }
 
 func TestMusePersonalUnfinishedHeaderCannotReplaceDiscoveredSource(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"preserved"}`))
 	sources, err := p.Discover(t.Context())
 	require.NoError(t, err)
@@ -356,6 +367,7 @@ func TestMusePersonalUnfinishedHeaderCannotReplaceDiscoveredSource(t *testing.T)
 }
 
 func TestMusePersonalIndexCacheAcrossProviders(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{2, 100} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			_, path := musePersonalTestProvider(t, "")
@@ -432,6 +444,7 @@ func TestMusePersonalIndexCacheAcrossProviders(t *testing.T) {
 }
 
 func TestMusePersonalUnverifiedIndexLoadCannotEstablishFreshness(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"cancel", "replace", "remove", "cache"} {
 		t.Run(failure, func(t *testing.T) {
 			p, path := musePersonalTestProvider(t, "")
@@ -467,6 +480,7 @@ func TestMusePersonalUnverifiedIndexLoadCannotEstablishFreshness(t *testing.T) {
 }
 
 func TestMusePersonalDuplicateIdentityIsIncomplete(t *testing.T) {
+	t.Parallel()
 	p, path := musePersonalTestProvider(t, "")
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	duplicate := filepath.Join(root, "agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "sessions", musePersonalTestID+".jsonl")

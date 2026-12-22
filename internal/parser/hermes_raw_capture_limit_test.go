@@ -27,6 +27,7 @@ func hermesRawPlanForHome(t *testing.T, home string) (RawCapturePlan, error) {
 }
 
 func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
+	t.Parallel()
 	home := canonicalRawCaptureTestPath(t, t.TempDir())
 	createHermesStateDB(t, home)
 	writeHermesRawTranscripts(t, home, 0, RawCaptureMaxEntries-1)
@@ -48,6 +49,7 @@ func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
 }
 
 func TestHermesRawProfilesIsolateOverLimitAndSymlinkedProfiles(t *testing.T) {
+	t.Parallel()
 	container := filepath.Join(canonicalRawCaptureTestPath(t, t.TempDir()), ".hermes", "profiles")
 	alpha := filepath.Join(container, "alpha")
 	beta := filepath.Join(container, "beta")

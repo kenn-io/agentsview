@@ -21,6 +21,7 @@ import (
 // run in the macOS watcher job as well as on Linux and Windows.
 
 func TestBackgroundIntervalHoldsChangesUntilNeeded(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		need func(t *testing.T, ingestion *daemonIngestion)

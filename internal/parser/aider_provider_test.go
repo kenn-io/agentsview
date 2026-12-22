@@ -13,6 +13,7 @@ import (
 )
 
 func TestAiderStreamingDiscoveryReportsTraversalLimits(t *testing.T) {
+	t.Parallel()
 	writeHistory := func(t *testing.T, root, project string) {
 		t.Helper()
 		dir := filepath.Join(root, project)
@@ -54,6 +55,7 @@ func TestAiderStreamingDiscoveryReportsTraversalLimits(t *testing.T) {
 }
 
 func TestAiderProviderFindSourceUsesCanonicalIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))

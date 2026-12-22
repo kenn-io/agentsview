@@ -121,6 +121,7 @@ func TestClaudePRLinksDeduplicateWithoutCappingDistinctLinks(t *testing.T) {
 }
 
 func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
+	t.Parallel()
 	stored := map[string]struct{}{
 		"https://github.com/owner/repo/pull/123": {},
 	}
@@ -187,6 +188,7 @@ func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
 }
 
 func TestPromptPRLinks(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		text string
 		want []string
@@ -248,6 +250,7 @@ func TestPromptPRLinks(t *testing.T) {
 }
 
 func TestCombinePRLinksDeduplicatesIdentity(t *testing.T) {
+	t.Parallel()
 	first, ok := NewPRLink("https://github.com/Owner/Repo/pull/007", "Owner/Repo", 7)
 	require.True(t, ok)
 	duplicate, ok := NewPRLink("http://GITHUB.COM/owner/repo/pull/7", "owner/repo", 7)
@@ -259,6 +262,7 @@ func TestCombinePRLinksDeduplicatesIdentity(t *testing.T) {
 }
 
 func TestPromptPRLinksLongTokenAndCancellation(t *testing.T) {
+	t.Parallel()
 	padded := strings.Repeat("word ", 5000) + "https://github.com/owner/repo/pull/99" + strings.Repeat(" tail", 5000)
 	paddedLinks, err := PromptPRLinksContext(t.Context(), padded)
 	require.NoError(t, err)

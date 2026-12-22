@@ -217,6 +217,7 @@ func TestRebuildPreservesForksWhenParentInventoryChanges(t *testing.T) {
 }
 
 func TestCodexInventoryCleanupAfterCanceledRemoteWrite(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"full", "changed"} {
 		t.Run(route, func(t *testing.T) {
 			const parent = "11111111-1111-4111-8111-111111111111"

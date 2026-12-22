@@ -45,6 +45,7 @@ func codebuffTestSession(
 }
 
 func TestParseCodebuffSession_BasicUserAndAIMessages(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "user-1",
@@ -104,6 +105,7 @@ func TestParseCodebuffSession_BasicUserAndAIMessages(t *testing.T) {
 }
 
 func TestParseCodebuffSession_FreebuffClassification(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "user-1",
@@ -133,6 +135,7 @@ func TestParseCodebuffSession_FreebuffClassification(t *testing.T) {
 }
 
 func TestParseCodebuffSession_Timestamps(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "user-1",
@@ -166,6 +169,7 @@ func TestParseCodebuffSession_Timestamps(t *testing.T) {
 }
 
 func TestParseCodebuffSession_ToolCalls(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "ai-1",
@@ -215,6 +219,7 @@ func TestParseCodebuffSession_ToolCalls(t *testing.T) {
 }
 
 func TestParseCodebuffSession_SubagentToolCall(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "ai-1",
@@ -285,6 +290,7 @@ func TestParseCodebuffSession_SubagentToolCall(t *testing.T) {
 // status, it must default to "spawned" so the field stays present for
 // consumers that key off it.
 func TestParseCodebuffSession_SubagentToolCallDefaultStatus(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "ai-1",
@@ -336,6 +342,7 @@ func TestParseCodebuffSession_SubagentToolCallDefaultStatus(t *testing.T) {
 }
 
 func TestParseCodebuffSession_ThinkingBlocks(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "ai-1",
@@ -383,6 +390,7 @@ func TestParseCodebuffSession_ThinkingBlocks(t *testing.T) {
 }
 
 func TestParseCodebuffSession_ModeDivider(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "ai-1",
@@ -427,6 +435,7 @@ func TestParseCodebuffSession_ModeDivider(t *testing.T) {
 }
 
 func TestParseCodebuffSession_EmptyMessages(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[]`
 	runState := `{
 		"sessionState": {
@@ -446,6 +455,7 @@ func TestParseCodebuffSession_EmptyMessages(t *testing.T) {
 }
 
 func TestParseCodebuffSession_MissingRunState(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "user-1",
@@ -466,6 +476,7 @@ func TestParseCodebuffSession_MissingRunState(t *testing.T) {
 }
 
 func TestParseCodebuffSessionFromChatMeta(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[]`
 	runState := `{
 		"sessionState": {
@@ -561,6 +572,7 @@ func TestParseCodebuffSessionEmptyChatMetaLeavesCountsNonAuthoritative(
 // TestParseCodebuffSessionGitBranch covers branch capture from run-state.json;
 // gitChanges is absent when git is unavailable.
 func TestParseCodebuffSessionGitBranch(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{"id":"user-1","variant":"user","content":"hi","timestamp":"03:04 PM"}
 	]`
@@ -598,6 +610,7 @@ func TestParseCodebuffSessionGitBranch(t *testing.T) {
 // TestParseCodebuffSessionTerminationStatus covers the ending
 // classification from the last assistant turn.
 func TestParseCodebuffSessionTerminationStatus(t *testing.T) {
+	t.Parallel()
 	runState := `{
 		"sessionState": {
 			"mainAgentState": {"agentType": "base2-deepseek"}
@@ -651,6 +664,7 @@ func TestParseCodebuffSessionTerminationStatus(t *testing.T) {
 }
 
 func TestParseCodebuffSession_ProjectFromCwd(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "user-1",
@@ -680,6 +694,7 @@ func TestParseCodebuffSession_ProjectFromCwd(t *testing.T) {
 }
 
 func TestParseCodebuffSession_FileInfo(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "user-1",
@@ -707,6 +722,7 @@ func TestParseCodebuffSession_FileInfo(t *testing.T) {
 }
 
 func TestParseCodebuffSession_JoinedTextContent(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "ai-1",
@@ -745,6 +761,7 @@ func TestParseCodebuffSession_JoinedTextContent(t *testing.T) {
 }
 
 func TestParseCodebuffSession_TimestampVariants(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		ts       string
@@ -797,6 +814,7 @@ func TestIsCodebuffTimestamp(t *testing.T) {
 }
 
 func TestParseCodebuffSessionDate_Formats(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		session string
@@ -821,6 +839,7 @@ func TestParseCodebuffSessionDate_Formats(t *testing.T) {
 }
 
 func TestParseCodebuffToolCall_UnknownName(t *testing.T) {
+	t.Parallel()
 	// A tool block with empty toolName should return nil.
 	raw := `{"type":"tool","toolName":"","toolCallId":"x","input":{}}`
 	var block struct {
@@ -866,6 +885,7 @@ func TestParseCodebuffToolCall_UnknownName(t *testing.T) {
 }
 
 func TestDiscoverCodebuffSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// Create two projects with sessions.
@@ -888,6 +908,7 @@ func TestDiscoverCodebuffSessions(t *testing.T) {
 }
 
 func TestDiscoverCodebuffSessions_SkipsNonDirs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// Create a file directly in root (not a directory).
 	codebuffWriteFile(t, filepath.Join(root, "not-a-dir.txt"), "skip me")
@@ -897,11 +918,13 @@ func TestDiscoverCodebuffSessions_SkipsNonDirs(t *testing.T) {
 }
 
 func TestCodebuffProjectFromPath(t *testing.T) {
+	t.Parallel()
 	path := "/root/myproject/chats/2026-07-15T20-01-32.065Z/chat-messages.json"
 	assert.Equal(t, "myproject", codebuffProjectFromPath(path))
 }
 
 func TestCodebuffSessionName_Truncation(t *testing.T) {
+	t.Parallel()
 	var longPrompt strings.Builder
 	for range 200 {
 		longPrompt.WriteString("x")
@@ -935,6 +958,7 @@ func TestCodebuffSessionName_Truncation(t *testing.T) {
 }
 
 func TestCodebuffSessionName_FallbackToProjectHint(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[]`
 	runState := `{
 		"sessionState": {
@@ -954,6 +978,7 @@ func TestCodebuffSessionName_FallbackToProjectHint(t *testing.T) {
 }
 
 func TestParseCodebuffSkills_Catalog(t *testing.T) {
+	t.Parallel()
 	runState := `{
 		"sessionState": {
 			"mainAgentState": {"agentType": "base2-free-minimax-m3"},
@@ -992,11 +1017,13 @@ func TestParseCodebuffSkills_Catalog(t *testing.T) {
 }
 
 func TestParseCodebuffSkills_Empty(t *testing.T) {
+	t.Parallel()
 	require.Empty(t, parseCodebuffSkills([]byte(`{"sessionState":{}}`)))
 	require.Empty(t, parseCodebuffSkills([]byte(`not json`)))
 }
 
 func TestCodebuffAttachSkillNames_FromInput(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "ai-1",
@@ -1051,6 +1078,7 @@ func TestCodebuffAttachSkillNames_FromInput(t *testing.T) {
 }
 
 func TestCodebuffAttachSkillNames_ExplicitSkillTool(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "ai-1",
@@ -1093,6 +1121,7 @@ func TestCodebuffAttachSkillNames_ExplicitSkillTool(t *testing.T) {
 }
 
 func TestCodebuffAttachSkillNames_NoFalsePositiveSubstring(t *testing.T) {
+	t.Parallel()
 	// A skill named "go" should NOT match inputs containing "going" or
 	// "cargo" — the matching must use word boundaries, not substring.
 	chatMessages := `[
@@ -1149,6 +1178,7 @@ func TestCodebuffAttachSkillNames_NoFalsePositiveSubstring(t *testing.T) {
 }
 
 func TestCodebuffAttachSkillNames_WordBoundaryMatch(t *testing.T) {
+	t.Parallel()
 	// A skill named "go" SHOULD match when it appears as a standalone
 	// word token in the input.
 	chatMessages := `[
@@ -1197,6 +1227,7 @@ func TestCodebuffAttachSkillNames_WordBoundaryMatch(t *testing.T) {
 }
 
 func TestCodebuffToolCategories(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		tool     string
 		category string
@@ -1228,6 +1259,7 @@ func TestCodebuffToolCategories(t *testing.T) {
 }
 
 func TestParseCodebuffSession_ErrorVariant(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "user-1",
@@ -1265,6 +1297,7 @@ func TestParseCodebuffSession_ErrorVariant(t *testing.T) {
 }
 
 func TestParseCodebuffSessionTurnCostTable(t *testing.T) {
+	t.Parallel()
 	ai := func(id, creditsRaw string) string {
 		credits := ""
 		if creditsRaw != "" {
@@ -1377,6 +1410,7 @@ func TestParseCodebuffSessionTurnCostTable(t *testing.T) {
 }
 
 func TestParseCodebuffSessionTurnModelResolution(t *testing.T) {
+	t.Parallel()
 	const billedTurn = `{"id":"ai-1","variant":"ai","timestamp":"03:04 PM","credits":10%s}`
 	const legacyTranscript = `[{"id":"user-1","variant":"user","content":"hi","timestamp":"03:04 PM"}]`
 	const hostOnly = `{"sessionState":{"mainAgentState":{"agentType":"base2-deepseek"}}}`
@@ -1459,6 +1493,7 @@ func TestParseCodebuffSessionTurnModelResolution(t *testing.T) {
 }
 
 func TestParseCodebuffSession_PlanBlock(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "ai-1",
@@ -1503,6 +1538,7 @@ func TestParseCodebuffSession_PlanBlock(t *testing.T) {
 }
 
 func TestParseCodebuffSession_ImageBlock(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "user-1",
@@ -1537,6 +1573,7 @@ func TestParseCodebuffSession_ImageBlock(t *testing.T) {
 }
 
 func TestParseCodebuffSession_ImageBlockNoFilename(t *testing.T) {
+	t.Parallel()
 	chatMessages := `[
 		{
 			"id": "user-1",
@@ -1569,6 +1606,7 @@ func TestParseCodebuffSession_ImageBlockNoFilename(t *testing.T) {
 }
 
 func TestAgentByPrefix_FreebuffAlias(t *testing.T) {
+	t.Parallel()
 	// Freebuff sessions use the "freebuff:" prefix but share the Codebuff
 	// provider. AgentByPrefix must resolve them to the Codebuff definition
 	// with the freebuff: prefix so callers can strip it correctly.
@@ -1590,6 +1628,7 @@ func TestAgentByPrefix_FreebuffAlias(t *testing.T) {
 // parser to drift back to the session directory's original date
 // for any time-only message that followed a real boundary.
 func TestParseCodebuffMixedFormatMidnightRollover(t *testing.T) {
+	t.Parallel()
 	if !InPinnedZone(t, 0) {
 		return
 	}
@@ -1652,6 +1691,7 @@ func TestParseCodebuffMixedFormatMidnightRollover(t *testing.T) {
 // so the first message could never roll over midnight and was stamped
 // July 16 00:01, skewing StartedAt.
 func TestParseCodebuffMessages_FirstMessageMidnightRollover(t *testing.T) {
+	t.Parallel()
 	if !InPinnedZone(t, -7) {
 		return
 	}
@@ -1686,6 +1726,7 @@ func TestParseCodebuffMessages_FirstMessageMidnightRollover(t *testing.T) {
 // direct-key path and the fallback token scan return the catalog's
 // canonical casing rather than the input's or the lowercased key.
 func TestCodebuffAttachSkillNames_DeterministicFallbackWinner(t *testing.T) {
+	t.Parallel()
 	msgs := []ParsedMessage{{
 		Role:       RoleAssistant,
 		HasToolUse: true,
@@ -1720,6 +1761,7 @@ func TestCodebuffAttachSkillNames_DeterministicFallbackWinner(t *testing.T) {
 // of the first 77 runes plus "...", not a raw 77-byte slice ending in
 // half a rune.
 func TestParseCodebuffSession_SessionNameRuneSafeTruncation(t *testing.T) {
+	t.Parallel()
 	longPrompt := strings.Repeat("é", 100)
 	chatMessages := `[
 		{
@@ -1748,6 +1790,7 @@ func TestParseCodebuffSession_SessionNameRuneSafeTruncation(t *testing.T) {
 // TestParseCodebuffSessionAgentVariant covers variant routing: agent and
 // unknown future variants render as assistant content.
 func TestParseCodebuffSessionAgentVariant(t *testing.T) {
+	t.Parallel()
 	runState := `{"sessionState":{"mainAgentState":{"agentType":"base2-free-mimo"}}}`
 
 	t.Run("agent content renders as assistant", func(t *testing.T) {
@@ -1788,6 +1831,7 @@ func TestParseCodebuffSessionAgentVariant(t *testing.T) {
 // envelope: userError is a notice the app displayed, so it emits its own
 // system message and never merges into the user message's Content.
 func TestParseCodebuffSessionUserErrorEnvelope(t *testing.T) {
+	t.Parallel()
 	runState := `{"sessionState":{"mainAgentState":{"agentType":"base2-free-mimo"}}}`
 	transcript := `[
 		{"id":"u1","variant":"user","content":"go ahead","timestamp":"03:04 PM",
@@ -1809,6 +1853,7 @@ func TestParseCodebuffSessionUserErrorEnvelope(t *testing.T) {
 // TestParseCodebuffSessionValidationErrors covers one system message per
 // validation entry.
 func TestParseCodebuffSessionValidationErrors(t *testing.T) {
+	t.Parallel()
 	runState := `{"sessionState":{"mainAgentState":{"agentType":"base2-free-mimo"}}}`
 	transcript := `[
 		{"id":"u1","variant":"user","content":"hi","timestamp":"03:04 PM",
@@ -1830,6 +1875,7 @@ func TestParseCodebuffSessionValidationErrors(t *testing.T) {
 // file attachment markers, the privacy exclusions (no paths, no full pasted
 // content), and the envelope-only message counting as a user message.
 func TestParseCodebuffSessionAttachmentEnvelope(t *testing.T) {
+	t.Parallel()
 	runState := `{"sessionState":{"mainAgentState":{"agentType":"base2-free-mimo"}}}`
 
 	t.Run("image attachments with and without filename", func(t *testing.T) {
@@ -1904,6 +1950,7 @@ func TestParseCodebuffSessionAttachmentEnvelope(t *testing.T) {
 }
 
 func TestParseCodebuffSessionAskUser(t *testing.T) {
+	t.Parallel()
 	const questions = `"questions":[
 		{"question":"Which database?","header":"Database","options":[{"label":"Postgres"}]},
 		{"question":"long question long question long question"}]`
@@ -1956,6 +2003,7 @@ func TestParseCodebuffSessionAskUser(t *testing.T) {
 // TestParseCodebuffSessionSponsoredAndAgentList covers the two new block
 // types and their privacy exclusions.
 func TestParseCodebuffSessionSponsoredAndAgentList(t *testing.T) {
+	t.Parallel()
 	runState := `{"sessionState":{"mainAgentState":{"agentType":"base2-free-mimo"}}}`
 
 	t.Run("sponsored proposal with consent", func(t *testing.T) {
@@ -2099,6 +2147,7 @@ func codebuffAllToolResults(msgs []ParsedMessage) []ParsedToolResult {
 }
 
 func TestCodebuffSubagentsBecomeLinkedSessions(t *testing.T) {
+	t.Parallel()
 	outcome, parentID := codebuffParseProviderDir(t, codebuffSubagentTranscript)
 	childID := parentID + "__subagent__agent-1"
 	grandchildID := parentID + "__subagent__agent-2"
@@ -2162,6 +2211,7 @@ func TestCodebuffSubagentsBecomeLinkedSessions(t *testing.T) {
 }
 
 func TestCodebuffSubagentIDAllocation(t *testing.T) {
+	t.Parallel()
 	agent := func(id string) string {
 		return `{"type":"agent","agentId":` + strconv.Quote(id) +
 			`,"agentType":"basher","initialPrompt":"go"}`
@@ -2187,6 +2237,7 @@ func TestCodebuffSubagentIDAllocation(t *testing.T) {
 }
 
 func TestCodebuffSubagentWithoutWorkHasNoSession(t *testing.T) {
+	t.Parallel()
 	transcript := `[{"id":"ai-1","variant":"ai","timestamp":"03:04 PM","blocks":[
 		{"type":"agent","agentId":"a1","agentType":"basher","content":"done"}]}]`
 	outcome, parentID := codebuffParseProviderDir(t, transcript)
@@ -2198,6 +2249,7 @@ func TestCodebuffSubagentWithoutWorkHasNoSession(t *testing.T) {
 }
 
 func TestCodebuffFindFileResolvesSubagentIDs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ts := "2026-07-15T20-01-32.065Z"
 	chat := filepath.Join(root, "proj", "chats", ts, "chat-messages.json")

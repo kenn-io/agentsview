@@ -54,6 +54,7 @@ func newShapeOnlyTestSingleFileSourceSet(root, livePath string) singleFileSource
 // falls through to raw-ID re-resolution to the live file. Without
 // RequireFreshSource the stored path is honored, preserving prior behavior.
 func TestSingleFileFindSourceRejectsStaleStoredPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	livePath := filepath.Join(root, "archive", "sess.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(livePath), 0o755))
@@ -85,6 +86,7 @@ func TestSingleFileFindSourceRejectsStaleStoredPath(t *testing.T) {
 }
 
 func TestSingleFileWatchRootsDropsParserOnlyGlobs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	want := WatchRoot{
 		Path:        filepath.Join(root, "sessions"),

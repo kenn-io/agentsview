@@ -26,6 +26,7 @@ func writeCodeBuddyFixture(t *testing.T, root, workspace, id string) string {
 }
 
 func TestCodeBuddySourceContent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, envelope, extra, content, cwd string }{
 		{"multiple blocks", "Workspace Folder: /workspace/demo\n", `{"sourceContentBlocks":[{"text":"first"},{"text":"second"}]}`, "first\nsecond", "/workspace/demo"},
 		{"blank source fallback", "<user_query>hello</user_query>", `{"sourceContentBlocks":[{"text":"  "}]}`, "hello", ""},
@@ -42,6 +43,7 @@ func TestCodeBuddySourceContent(t *testing.T) {
 }
 
 func TestCodeBuddyDiscoveryParseFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	index := writeCodeBuddyFixture(t, root, "ws_hash", "conv_1")
 	message := filepath.Join(filepath.Dir(index), "messages", "u1.json")
@@ -74,6 +76,7 @@ func TestCodeBuddyDiscoveryParseFingerprint(t *testing.T) {
 }
 
 func TestCodeBuddyChangedPaths(t *testing.T) {
+	t.Parallel()
 	for _, unrelated := range []int{1, 100} {
 		t.Run(strconv.Itoa(unrelated), func(t *testing.T) {
 			root := t.TempDir()
@@ -133,6 +136,7 @@ func TestCodeBuddyChangedPaths(t *testing.T) {
 }
 
 func TestCodeBuddyThinkingAndUsageOnly(t *testing.T) {
+	t.Parallel()
 	for _, content := range []string{
 		`[{"type":"reasoning","text":"inspect carefully"}]`,
 		`[{"type":"thinking","thinking":"inspect carefully"}]`,
@@ -157,6 +161,7 @@ func TestCodeBuddyThinkingAndUsageOnly(t *testing.T) {
 }
 
 func TestCodeBuddyUsagePresence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		extra         string
 		input, output bool
@@ -174,6 +179,7 @@ func TestCodeBuddyUsagePresence(t *testing.T) {
 }
 
 func TestCodeBuddyMalformedMessages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	index := writeCodeBuddyFixture(t, root, "ws_test", "conv_1")
 	require.NoError(t, os.WriteFile(index, []byte(`{"messages":[{"id":"u1"},{"id":"missing"},{"id":"bad"},{"id":"../outside"}]}`), 0o600))
@@ -189,6 +195,7 @@ func TestCodeBuddyMalformedMessages(t *testing.T) {
 }
 
 func TestCodeBuddyUsageCacheEdges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ input, cache, uncached int }{
 		{100, 80, 20}, {100, 0, 100}, {0, 0, 0}, {20, 80, 0},
 	} {
@@ -203,6 +210,7 @@ func TestCodeBuddyUsageCacheEdges(t *testing.T) {
 }
 
 func TestCodeBuddyToolResultFallback(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ inner, extra, expected string }{
 		{`{"content":[{"type":"tool-result","toolCallId":"call_1","result":{"result":{"stdout":"done"}}}]}`, `{}`, `"done"`},
 		{`{"content":[]}`, `{"toolStatus":{"call_1":{"result":{"result":{"stdout":"done"}}}}}`, `"done"`},
@@ -217,6 +225,7 @@ func TestCodeBuddyToolResultFallback(t *testing.T) {
 }
 
 func TestDiscoverCodeBuddySessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	historyDir := filepath.Join(root, "history", "ws_123")
 
@@ -251,6 +260,7 @@ func TestDiscoverCodeBuddySessions(t *testing.T) {
 }
 
 func TestParseCodeBuddySession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	historyDir := filepath.Join(root, "history", "ws_test")
 	require.NoError(t, os.MkdirAll(historyDir, 0o755))
@@ -366,6 +376,7 @@ func TestParseCodeBuddySession(t *testing.T) {
 }
 
 func TestCodeBuddyPathHelpers(t *testing.T) {
+	t.Parallel()
 	validPath := filepath.Join("C:", "data", "history", "ws_123", "conv_abc", "index.json")
 	assert.True(t, isCodeBuddySourcePath("C:\\data", validPath))
 
@@ -386,6 +397,7 @@ func TestCodeBuddyPathHelpers(t *testing.T) {
 }
 
 func TestCodeBuddyCompanionFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	historyDir := filepath.Join(root, "history", "ws_test")
 	sessionDir := filepath.Join(historyDir, "conv_001")

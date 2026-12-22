@@ -15,6 +15,7 @@ import (
 )
 
 func TestDialogueFTSUpgradePreservesMessages(t *testing.T) {
+	t.Parallel()
 	const total, needle = 21, 12
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
@@ -62,6 +63,7 @@ func TestDialogueFTSUpgradePreservesMessages(t *testing.T) {
 }
 
 func TestDialogueFTSCorpusVersion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, marker string
 		rebuild      bool
@@ -118,6 +120,7 @@ END`,
 }
 
 func TestDialogueFTSRefreshImageText(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedSearchSession(t, d, "version", "proj", nil)
 	insertMessages(t, d, Message{SessionID: "version", Role: "user", Content: "existingneedle"})
@@ -146,6 +149,7 @@ func TestDialogueFTSRefreshImageText(t *testing.T) {
 }
 
 func TestDropFTSInterruptedKeepsIndexConsistent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.getWriter().Exec(t.Context(), `CREATE TRIGGER stats_fail BEFORE DELETE ON stats
  BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
@@ -164,6 +168,7 @@ func TestDropFTSInterruptedKeepsIndexConsistent(t *testing.T) {
 }
 
 func TestDialogueProjectionSeparatesMessagesAndThinking(t *testing.T) {
+	t.Parallel()
 	for _, classified := range []bool{true, false} {
 		t.Run(strconv.FormatBool(classified), func(t *testing.T) {
 			d := testDB(t)
@@ -210,6 +215,7 @@ func TestDialogueProjectionSeparatesMessagesAndThinking(t *testing.T) {
 }
 
 func TestDialogueFTSTriggerSync(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, dialogue, hidden, replacement string }{
 		{"porter", "answerneedle", "reasoningneedle", "replacementneedle"},
 		{"cjk", "中文搜索", "工具输出", "秘密推理"},
@@ -288,6 +294,7 @@ WHERE session_id = 'search' AND ordinal = 1`)
 }
 
 func TestProjectionOnlyReparsePreservesTranscriptFreshness(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "projection", "project")
 	messages := []Message{{SessionID: "projection", Role: "assistant", Content: "Answer [Thinking] reasoning"}}
@@ -322,6 +329,7 @@ func TestProjectionOnlyReparsePreservesTranscriptFreshness(t *testing.T) {
 }
 
 func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"missing", "stale", "current"} {
 		t.Run(state, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "archive.db")
@@ -372,6 +380,7 @@ func TestDaemonOpenDefersMessageFTSRepair(t *testing.T) {
 }
 
 func TestRepairMessageFTSInvalidatesSavedSearchPage(t *testing.T) {
+	t.Parallel()
 	t.Run("deferred rebuild", func(t *testing.T) {
 		d := testDB(t)
 		seedSearchSession(t, d, "session", "project", nil)
@@ -417,6 +426,7 @@ func TestRepairMessageFTSInvalidatesSavedSearchPage(t *testing.T) {
 }
 
 func TestRepairMessageFTSWaitsForWriter(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		d := testDB(t)
 		require.NoError(t, d.DropFTS(t.Context()))
@@ -437,6 +447,7 @@ func TestRepairMessageFTSWaitsForWriter(t *testing.T) {
 }
 
 func TestPromptImageFTSUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
 	insertSession(t, d, "legacy", "project")
@@ -466,6 +477,7 @@ func TestPromptImageFTSUpgrade(t *testing.T) {
 }
 
 func TestDialogueDedupePreservesOlderFTSTrigger(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "legacy", "project")
 	insertMessages(t, d, Message{SessionID: "legacy", Role: "user", Content: "![image](asset://oldimage.png)\n\nlegacy prompt", DialogueText: new("legacy prompt")})

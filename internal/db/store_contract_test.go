@@ -118,6 +118,7 @@ func storeContractSQLiteTemplate(t *testing.T) (string, storeContractFixture) {
 }
 
 func TestStoreContract(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		run  func(t *testing.T, store Store, fixture storeContractFixture, backend storeContractBackend)

@@ -21,6 +21,7 @@ import (
 )
 
 func TestVersionReportsArchiveOnly(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	before := serveJSON(t, f.handler, http.MethodGet, "/api/v1/version", nil)
 	require.Equal(t, http.StatusOK, before.Code)
@@ -36,6 +37,7 @@ func TestVersionReportsArchiveOnly(t *testing.T) {
 }
 
 func TestArchiveOnlyRejectsManualSync(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	require.NoError(t, f.db.EnableArchiveOnly(t.Context()))
 	for _, path := range []string{"/api/v1/sync", "/api/v1/sync/remotes", "/api/v1/sessions/sync", "/api/v1/push/pg", "/api/v1/push/clickhouse"} {
@@ -90,6 +92,7 @@ func chatGPTImageExportZip(t *testing.T) []byte {
 }
 
 func TestArchiveOnlyRejectsOrdinaryImports(t *testing.T) {
+	t.Parallel()
 	claudeAI := []byte(`[{"uuid":"archive-import","name":"Import","summary":"",` +
 		`"created_at":"2026-03-01T10:00:00.000000Z","updated_at":"2026-03-01T10:05:00.000000Z",` +
 		`"account":{"uuid":"acct-1"},"chat_messages":[{"uuid":"m1","text":"Imported",` +
@@ -171,6 +174,7 @@ func TestArchiveOnlyRejectsOrdinaryImports(t *testing.T) {
 }
 
 func TestArchiveOnlySync(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, path string
 		chrome     bool

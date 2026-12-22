@@ -11,6 +11,7 @@ import (
 )
 
 func TestConfiguredAndArchiveWorktreeMappingPrecedence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.ToSlash(t.TempDir())
@@ -86,6 +87,7 @@ func TestConfiguredAndArchiveWorktreeMappingPrecedence(t *testing.T) {
 }
 
 func TestProjectRulesListConfiguredMachineWithoutSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	d.SetConfiguredWorktreeMappings("config-only", []worktree.Rule{

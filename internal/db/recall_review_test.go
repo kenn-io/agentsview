@@ -11,6 +11,7 @@ import (
 )
 
 func TestReviewRecallEntryRejectsUsageOnlyStorage(t *testing.T) {
+	t.Parallel()
 	for _, action := range []RecallReviewAction{RecallReviewApprove, RecallReviewArchive} {
 		t.Run(string(action), func(t *testing.T) {
 			d := testDB(t)
@@ -38,6 +39,7 @@ func TestReviewRecallEntryRejectsUsageOnlyStorage(t *testing.T) {
 }
 
 func TestReviewRecallEntryTransitions(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		action     RecallReviewAction
@@ -144,6 +146,7 @@ func TestReviewRecallEntryTransitions(t *testing.T) {
 }
 
 func TestReviewRecallEntryRejectsInvalidTransitions(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		id     string
@@ -204,6 +207,7 @@ func TestReviewRecallEntryRejectsInvalidTransitions(t *testing.T) {
 }
 
 func TestReviewRecallEntryAdvancesRelevantRevisions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "review-session", "agentsview")
@@ -249,6 +253,7 @@ func TestReviewRecallEntryAdvancesRelevantRevisions(t *testing.T) {
 }
 
 func TestRecallReviewActionValidate(t *testing.T) {
+	t.Parallel()
 	assert.NoError(t, RecallReviewApprove.Validate())
 	assert.NoError(t, RecallReviewArchive.Validate())
 	require.ErrorIs(t, RecallReviewAction("publish").Validate(),

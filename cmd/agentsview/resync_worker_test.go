@@ -91,6 +91,7 @@ func TestForegroundResyncRunnerReleasesStartupMaintenance(t *testing.T) {
 // resync catches up with an incremental pass instead of surfacing the bare
 // abort, and startup still reconciles and releases maintenance.
 func TestForegroundResyncRunnerAbortedResyncFallsBackIncremental(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	missingPath := filepath.Join(t.TempDir(), "missing.jsonl")
 	dbtest.SeedSession(t, database, "existing", "proj", func(s *db.Session) {
@@ -120,6 +121,7 @@ func TestForegroundResyncRunnerAbortedResyncFallsBackIncremental(t *testing.T) {
 // release the startup-maintenance gate, while a cancelled pass leaves the gate
 // closed so the deferred startup fallback still owns recovery.
 func TestSyncAllReleasingStartupMaintenance(t *testing.T) {
+	t.Parallel()
 	t.Run("releases after completed pass", func(t *testing.T) {
 		database := dbtest.OpenTestDB(t)
 		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{

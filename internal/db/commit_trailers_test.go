@@ -10,6 +10,7 @@ import (
 )
 
 func TestTrailerCommitLinksSessionResolution(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, agent, owner string
 		trailers           []string
@@ -44,6 +45,7 @@ func TestTrailerCommitLinksSessionResolution(t *testing.T) {
 }
 
 func TestTrailerCommitLinksMissingOwner(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	owner := "codex:session"
 	insertSession(t, d, owner, "project-a", func(s *Session) { s.Agent = "codex" })
@@ -77,6 +79,7 @@ func TestTrailerCommitLinksMissingOwner(t *testing.T) {
 }
 
 func TestTrailerCommitLinksPrompt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "session-a", "project-a")
 	insertMessages(t, d,
@@ -99,6 +102,7 @@ func TestTrailerCommitLinksPrompt(t *testing.T) {
 }
 
 func TestTrailerCommitLinksOrdering(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "session-a", "project-a")
 	prompt := userMsg("session-a", 0, "Save the edit")

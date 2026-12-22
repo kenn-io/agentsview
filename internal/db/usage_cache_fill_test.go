@@ -31,6 +31,7 @@ import (
 )
 
 func TestBulkReadEntryPointsWaitInLane(t *testing.T) {
+	t.Parallel()
 	t.Run("saturated lane", func(t *testing.T) { testBulkReadEntryPoints(t, true) })
 	t.Run("one reader connection", func(t *testing.T) { testBulkReadEntryPoints(t, false) })
 }
@@ -291,6 +292,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 }
 
 func TestUsageCacheFillInstallsCompleteSessionFacts(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	insertSession(t, database, "fill-session", "project", func(s *Session) {
@@ -359,6 +361,7 @@ func TestUsageCacheFillInstallsCompleteSessionFacts(t *testing.T) {
 }
 
 func TestUsageCacheFillPreservesMessageTimestampOrder(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	insertSession(t, database, "session-a", "project")
 	insertSession(t, database, "session-b", "project")
@@ -393,6 +396,7 @@ func TestUsageCacheFillPreservesMessageTimestampOrder(t *testing.T) {
 }
 
 func TestUsageCacheFillExtractionUsesNarrowIndexes(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	conn, err := database.getReader().Conn(t.Context())
 	require.NoError(t, err)
@@ -444,6 +448,7 @@ func (r *countingUsageCacheStatementRunner) QueryContext(
 }
 
 func TestReadUsageCachedSessionsCrossesChunkBoundary(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
@@ -555,6 +560,7 @@ func installUsageFactFixture(tb testing.TB, conn *sql.Conn, sessionIDs ...string
 }
 
 func TestUsageFactInstallPreservesUnchangedRows(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{8, 2048} {
 		t.Run(fmt.Sprintf("facts=%d", count), func(t *testing.T) {
 			conn, spool := usageFactInstallFixture(t, count)
@@ -626,6 +632,7 @@ func TestUsageFactInstallPreservesUnchangedRows(t *testing.T) {
 }
 
 func TestUsageFactInstallScopesChangesToBatch(t *testing.T) {
+	t.Parallel()
 	conn, spool := usageFactInstallFixture(t, 3, "session", "batch-peer", "outside")
 	var outsideRevision int64
 	require.NoError(t, conn.QueryRowContext(t.Context(), `
@@ -726,6 +733,7 @@ func usageSpoolFactValues(t *testing.T, database *sql.DB, query string, args ...
 }
 
 func TestUsageSpoolRetainsOnlyChangedFacts(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{8, 2048} {
 		t.Run(fmt.Sprintf("messages=%d", count), func(t *testing.T) {
 			database, cache := usageSpoolExtractionFixture(t, count)
@@ -811,6 +819,7 @@ func TestUsageSpoolRetainsOnlyChangedFacts(t *testing.T) {
 }
 
 func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
+	t.Parallel()
 	t.Run("routing", func(t *testing.T) {
 		_, cache := usageSpoolExtractionFixture(t, 1)
 		spool, err := newUsageFactSpool(t.Context())
@@ -884,6 +893,7 @@ func TestUsageSpoolRoutesCachedAndUncachedBatches(t *testing.T) {
 }
 
 func TestUsageSpoolFallsBackAfterCacheRevisionChanges(t *testing.T) {
+	t.Parallel()
 	t.Run("new cache entry", func(t *testing.T) {
 		database := usageCandidateFixture(t)
 		snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -929,6 +939,7 @@ func TestUsageSpoolFallsBackAfterCacheRevisionChanges(t *testing.T) {
 }
 
 func TestUsageSpoolInvalidatesOnlyChangedIdentityPeers(t *testing.T) {
+	t.Parallel()
 	database, cache := usageSpoolExtractionFixture(t, 2)
 	for id, source := range map[string]string{
 		"retained": "message-0", "removed": "message-1", "added": "new-identity",
@@ -1013,6 +1024,7 @@ func BenchmarkUsageFillWarmSingleChange(b *testing.B) {
 }
 
 func TestUsageFillEnsureRefillsOnlyChangedSessions(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	database.SetUsageCacheNotificationWork(func() (func(), bool) {
 		return nil, false
@@ -1043,6 +1055,7 @@ func TestUsageFillEnsureRefillsOnlyChangedSessions(t *testing.T) {
 }
 
 func TestUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, testUsageFillCoordinatorSharesDetachedSessionWork)
 }
 
@@ -1091,6 +1104,7 @@ func testUsageFillCoordinatorSharesDetachedSessionWork(t *testing.T) {
 }
 
 func TestUsagePageFillShardsLargeWindow(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
 	const batchSize = 3
@@ -1193,6 +1207,7 @@ func TestUsagePageFillShardsLargeWindow(t *testing.T) {
 }
 
 func TestUsageFillCoordinatorDoesNotJoinOlderSourceVersion(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -1255,6 +1270,7 @@ func TestUsageFillCoordinatorDoesNotJoinOlderSourceVersion(t *testing.T) {
 }
 
 func TestUsageFillOlderExtractionCannotReplaceNewerCachedFacts(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -1335,6 +1351,7 @@ func TestUsageFillOlderExtractionCannotReplaceNewerCachedFacts(t *testing.T) {
 }
 
 func TestUsageFillRecheckRestoresReaderBusyTimeout(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	database.reader.Load().SetMaxOpenConns(1)
 	conn, err := database.getReader().Conn(t.Context())
@@ -1356,6 +1373,7 @@ func TestUsageFillRecheckRestoresReaderBusyTimeout(t *testing.T) {
 }
 
 func TestUsageCacheFillReportsDeletedSession(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken,
@@ -1386,6 +1404,7 @@ func TestUsageCacheFillReportsDeletedSession(t *testing.T) {
 // read transaction, so the fill installs that snapshot and reports the version
 // it read; the later write is picked up by its own notification fill.
 func TestUsageCacheFillInstallsExtractedSnapshotDespiteLaterWrite(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{From: "2026-08-10", To: "2026-08-10"}, usageQueryKindToken,
@@ -1433,6 +1452,7 @@ func TestUsageCacheFillInstallsExtractedSnapshotDespiteLaterWrite(t *testing.T) 
 // which is the intended bounded staleness: the session's own notification fill
 // makes the new state visible to the next request.
 func TestDailyUsageAnswersFromRequestSnapshot(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	insertSession(t, database, "moving", "keep", func(session *Session) {
@@ -1478,6 +1498,7 @@ func TestDailyUsageAnswersFromRequestSnapshot(t *testing.T) {
 // budget and fail. One archive read transaction is now always enough, so the
 // fill extracts once and succeeds no matter how often the session is written.
 func TestUsageCacheFillCompletesUnderContinuousWrites(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken,
@@ -1503,6 +1524,7 @@ func TestUsageCacheFillCompletesUnderContinuousWrites(t *testing.T) {
 }
 
 func TestUsageCacheFillTwoHandlesRaceIdempotently(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken,
@@ -1530,6 +1552,7 @@ func TestUsageCacheFillTwoHandlesRaceIdempotently(t *testing.T) {
 }
 
 func TestUsageCacheFillTokenCoverageRepairIsByteEquivalent(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	insertSession(t, database, "repair", "project", func(s *Session) {
@@ -1569,6 +1592,7 @@ func TestUsageCacheFillTokenCoverageRepairIsByteEquivalent(t *testing.T) {
 }
 
 func TestUsageCursorFactsResumeAndReplaceClaimedConversation(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	event := CursorUsageEvent{
 		OccurredAt: "2026-08-11T00:00:00Z", Model: "cursor-2",
@@ -1626,6 +1650,7 @@ func usageCursorBatchFailureFixture(t *testing.T, database *DB) (usageQuerySnaps
 }
 
 func TestUsageCursorFactsRetainBoundedBatchProgress(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	snapshot, cache := usageCursorBatchFailureFixture(t, database)
 	const batchSize = usageCursorCopyBatchSize
@@ -1644,6 +1669,7 @@ func TestUsageCursorFactsRetainBoundedBatchProgress(t *testing.T) {
 }
 
 func TestUsageCursorFactsRejectChangedArchiveGeneration(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
@@ -1660,6 +1686,7 @@ func TestUsageCursorFactsRejectChangedArchiveGeneration(t *testing.T) {
 }
 
 func TestUsageCursorFactsPreserveBillingCounters(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{{
 		OccurredAt: "2026-08-11T00:00:00Z", Model: "cursor-model",
@@ -1673,6 +1700,7 @@ func TestUsageCursorFactsPreserveBillingCounters(t *testing.T) {
 }
 
 func TestUsageCacheNotificationIsNonblocking(t *testing.T) {
+	t.Parallel()
 	database := usageCandidateFixture(t)
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken,
@@ -1699,6 +1727,7 @@ func TestUsageCacheNotificationIsNonblocking(t *testing.T) {
 }
 
 func TestUsageCacheNotificationsCoalesceChangedSessions(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	for _, id := range []string{"notify-a", "notify-b"} {
 		insertSession(t, database, id, "project")
@@ -1742,6 +1771,7 @@ func TestUsageCacheNotificationsCoalesceChangedSessions(t *testing.T) {
 }
 
 func TestUsageCacheNotificationObservesOnlyCommittedWrites(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := "2026-08-10T08:00:00Z"
 	insertSession(t, database, "notify", "project", func(s *Session) {
@@ -1835,6 +1865,7 @@ func dumpCachedFacts(t *testing.T, cache *usageCache, sessionID string) [][]any 
 }
 
 func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{8, 2048} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			database, cache := usageSpoolExtractionFixture(t, count)
@@ -1913,6 +1944,7 @@ func TestUsageSpoolTokenAppendReadsOnlyNewMessages(t *testing.T) {
 }
 
 func TestUsageSpoolAppendFallbacks(t *testing.T) {
+	t.Parallel()
 	mutate := func(query string) func(*testing.T, *DB, *usageCache) {
 		return func(t *testing.T, database *DB, _ *usageCache) {
 			t.Helper()
@@ -2003,6 +2035,7 @@ func TestUsageSpoolAppendFallbacks(t *testing.T) {
 // diff. A rollup build that read its facts before that fill committed must
 // still see the new sharer when it installs, and rebuild.
 func TestUsageColdFillSharerReachesInFlightRollup(t *testing.T) {
+	t.Parallel()
 	database, cache := usageSpoolExtractionFixture(t, 2)
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
 	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
@@ -2040,6 +2073,7 @@ func TestUsageColdFillSharerReachesInFlightRollup(t *testing.T) {
 }
 
 func TestUsageCacheInstallSpoolSessionsQueryPlan(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	cache, err := initializeUsageCache(ctx, filepath.Join(t.TempDir(), "usage.db"), "plan-test", true)
 	require.NoError(t, err)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestFrictionErrorGroupsLatestPosition(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 7, 8, 3, 20, 43, 0, time.UTC)
 	for _, tc := range []struct {
 		name          string
@@ -51,6 +52,7 @@ func TestFrictionErrorGroupsLatestPosition(t *testing.T) {
 }
 
 func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	archive, err := Open(ctx, path)
@@ -97,6 +99,7 @@ func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
 }
 
 func TestFrictionErrorGroupsCountOnlyLiveCallCoordinates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	archive := testDB(t)
 	insertSession(t, archive, "s1", "project")

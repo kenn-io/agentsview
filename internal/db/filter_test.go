@@ -11,6 +11,7 @@ import (
 )
 
 func TestPruneFilterZeroValue(t *testing.T) {
+	t.Parallel()
 	f := PruneFilter{}
 
 	assert.False(t, f.HasFilters(),
@@ -30,6 +31,7 @@ func TestPruneFilterZeroValue(t *testing.T) {
 }
 
 func TestSessionFilterIncludesEmptyForProjectMapping(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "empty", "mapping", func(s *Session) { s.MessageCount = 0 })
 	insertSession(t, d, "populated", "mapping", func(s *Session) { s.MessageCount = 2 })
@@ -52,6 +54,7 @@ func TestSessionFilterIncludesEmptyForProjectMapping(t *testing.T) {
 }
 
 func TestSessionFilterDateFields(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sessionSet(t, d)
 
@@ -121,6 +124,7 @@ func TestSessionFilterDateFields(t *testing.T) {
 }
 
 func TestSessionFilterActiveSince(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Session that started and ended long ago.
@@ -191,6 +195,7 @@ func TestSessionFilterActiveSince(t *testing.T) {
 }
 
 func TestSessionFilterFlatActiveChildren(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, row := range []struct{ id, parent, ended string }{
 		{"active-parent", "", "2024-06-15T00:00:00Z"},
@@ -211,6 +216,7 @@ func TestSessionFilterFlatActiveChildren(t *testing.T) {
 }
 
 func TestSessionFilterMinUserMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "one-shot", "proj", func(s *Session) {
@@ -250,6 +256,7 @@ func TestSessionFilterMinUserMessages(t *testing.T) {
 }
 
 func TestSessionFilterExcludeProject(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "known", "my_project", func(s *Session) {
@@ -284,6 +291,7 @@ func TestSessionFilterExcludeProject(t *testing.T) {
 }
 
 func TestSessionFilterMachineMultiSelect(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "laptop", "proj", func(s *Session) {
@@ -329,6 +337,7 @@ func TestSessionFilterMachineMultiSelect(t *testing.T) {
 }
 
 func TestSessionFilterStartFolders(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, row := range []struct{ id, folder, machine string }{
 		{"match", "/home/a", "local"},
@@ -345,6 +354,7 @@ func TestSessionFilterStartFolders(t *testing.T) {
 }
 
 func TestListSessionsExcludesRelationshipTypes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Regular session (no relationship_type).
@@ -376,6 +386,7 @@ func TestListSessionsExcludesRelationshipTypes(t *testing.T) {
 }
 
 func TestIncludeChildrenBypassesFilters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Parent session: claude agent, dated 2024-06-01, 10 messages.
@@ -456,6 +467,7 @@ func TestIncludeChildrenBypassesFilters(t *testing.T) {
 }
 
 func TestIncludeChildrenScopesToMatchingParent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Parent A: claude agent — matches agent filter.
@@ -568,6 +580,7 @@ func TestIncludeChildrenScopesToMatchingParent(t *testing.T) {
 // its parent is loaded and also passes the filter — never on
 // its own.
 func TestIncludeChildrenExcludesOrphanSubagents(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Legitimate case: non-automated root with a subagent child.
@@ -628,6 +641,7 @@ func TestIncludeChildrenExcludesOrphanSubagents(t *testing.T) {
 // surface as synthetic roots when IncludeOrphans is enabled, and remain
 // hidden when IncludeOrphans is false.
 func TestIncludeOrphansPromotesToRoot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Control: legitimate root with a subagent child.
@@ -706,6 +720,7 @@ func TestIncludeOrphansPromotesToRoot(t *testing.T) {
 // IncludeOrphans and ExcludeAutomated are set, automated orphans
 // are still excluded while non-automated orphans are promoted to roots.
 func TestIncludeOrphansWithExcludeAutomated(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Non-automated root.
@@ -749,6 +764,7 @@ func TestIncludeOrphansWithExcludeAutomated(t *testing.T) {
 // parent-side subquery must therefore drop the relationship
 // guard so depth-2+ descendants stay visible.
 func TestIncludeChildrenKeepsNestedDescendants(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Root: non-automated, multi-turn, claude.
@@ -794,6 +810,7 @@ func TestIncludeChildrenKeepsNestedDescendants(t *testing.T) {
 // and renders as a fake root group. The recursive CTE refuses
 // the whole subtree because nothing qualifies as a tree root.
 func TestIncludeChildrenExcludesFilteredNestedRoots(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "root", "proj", func(s *Session) {
@@ -832,6 +849,7 @@ func TestIncludeChildrenExcludesFilteredNestedRoots(t *testing.T) {
 // "include automated" with nothing else selected could
 // resurrect them as fake roots.
 func TestIncludeChildrenNoFiltersExcludesOrphanChildren(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "root", "proj", func(s *Session) {
@@ -858,6 +876,7 @@ func TestIncludeChildrenNoFiltersExcludesOrphanChildren(t *testing.T) {
 }
 
 func TestIncludeChildrenExcludeOneShotAgent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Multi-message claude root.
@@ -930,6 +949,7 @@ func TestIncludeChildrenExcludeOneShotAgent(t *testing.T) {
 }
 
 func TestSessionDateFilterIncludesOverlappingSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "before", "proj", func(s *Session) {
@@ -1012,6 +1032,7 @@ func TestSessionDateFilterIncludesOverlappingSessions(t *testing.T) {
 }
 
 func TestSessionFilterExcludeOneShot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "zero", "proj", func(s *Session) {
@@ -1059,6 +1080,7 @@ func TestSessionFilterExcludeOneShot(t *testing.T) {
 }
 
 func TestGetMachinesExcludeOneShot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "proj", func(s *Session) {
@@ -1081,6 +1103,7 @@ func TestGetMachinesExcludeOneShot(t *testing.T) {
 }
 
 func TestGetStatsExcludeOneShot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "proj1", func(s *Session) {
@@ -1108,6 +1131,7 @@ func TestGetStatsExcludeOneShot(t *testing.T) {
 }
 
 func TestSessionFilterExcludeAutomated(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "normal", "proj", func(s *Session) {
@@ -1159,6 +1183,7 @@ func TestSessionFilterExcludeAutomated(t *testing.T) {
 }
 
 func TestExcludeOneShotWithIncludeAutomated(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Normal multi-turn session.
@@ -1220,6 +1245,7 @@ func TestExcludeOneShotWithIncludeAutomated(t *testing.T) {
 }
 
 func TestSidebarSessionIndexExcludeAutomated(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "normal", "proj", func(s *Session) {
@@ -1242,6 +1268,7 @@ func TestSidebarSessionIndexExcludeAutomated(t *testing.T) {
 }
 
 func TestSidebarSessionIndexIncludeAutomated(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "normal", "proj", func(s *Session) {
@@ -1264,6 +1291,7 @@ func TestSidebarSessionIndexIncludeAutomated(t *testing.T) {
 }
 
 func TestSessionReadProgressRevisionUsesTranscriptContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "revision", "proj")
 
@@ -1307,6 +1335,7 @@ func assertJSONTranscriptRevision(t *testing.T, value any, want string) {
 }
 
 func TestSidebarSessionIndexExcludeOneShotWithAutomatedIncluded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "multi", "proj", func(s *Session) {
@@ -1333,6 +1362,7 @@ func TestSidebarSessionIndexExcludeOneShotWithAutomatedIncluded(t *testing.T) {
 }
 
 func TestSidebarSessionIndexIncludesChildrenForMatchingRoot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "root", "proj", func(s *Session) {
@@ -1368,6 +1398,7 @@ func TestSidebarSessionIndexIncludesChildrenForMatchingRoot(t *testing.T) {
 }
 
 func TestSidebarSessionIndexTotalCountsCanonicalRoots(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "root", "alpha", func(s *Session) {
@@ -1409,6 +1440,7 @@ func TestSidebarSessionIndexTotalCountsCanonicalRoots(t *testing.T) {
 }
 
 func TestSidebarSessionIndexPagedExcludesAutomatedDescendants(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	rootID := "root"
@@ -1450,6 +1482,7 @@ func TestSidebarSessionIndexPagedExcludesAutomatedDescendants(t *testing.T) {
 }
 
 func TestSidebarSessionIndexStarredIncludesStarredDescendantRoot(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "unstarred-newer", "proj", func(s *Session) {
@@ -1485,6 +1518,7 @@ func TestSidebarSessionIndexStarredIncludesStarredDescendantRoot(t *testing.T) {
 }
 
 func TestSidebarSessionIndexPagedPromotesNestedOrphans(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1523,6 +1557,7 @@ func TestSidebarSessionIndexPagedPromotesNestedOrphans(t *testing.T) {
 }
 
 func TestSidebarSessionIndexPagedExcludesContinuationWithSoftDeletedParent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1552,6 +1587,7 @@ func TestSidebarSessionIndexPagedExcludesContinuationWithSoftDeletedParent(t *te
 }
 
 func TestSidebarSessionIndexPagedKeepsContinuationUnderLiveParent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1576,6 +1612,7 @@ func TestSidebarSessionIndexPagedKeepsContinuationUnderLiveParent(t *testing.T) 
 }
 
 func TestSidebarIndexDisplayNameResolvesViaCoalesce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1602,6 +1639,7 @@ func TestSidebarIndexDisplayNameResolvesViaCoalesce(t *testing.T) {
 }
 
 func TestSidebarSessionIndexComputesIsTeammate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	teammateFirstMessage := "<teammate-message from=\"reviewer\">hi"
@@ -1626,6 +1664,7 @@ func TestSidebarSessionIndexComputesIsTeammate(t *testing.T) {
 }
 
 func TestSidebarSessionIndexCarriesProjectAssignment(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	displayName := "Named sidebar session"
@@ -1673,6 +1712,7 @@ func sidebarIndexByID(
 }
 
 func TestIsAutomatedSetOnUpsert(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Normal session.
@@ -1730,6 +1770,7 @@ func TestIsAutomatedSetOnUpsert(t *testing.T) {
 }
 
 func TestListSessionsHasSecret(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "leaky", "proj", func(s *Session) {
 		s.MessageCount = 2
@@ -1765,6 +1806,7 @@ func TestListSessionsHasSecret(t *testing.T) {
 }
 
 func TestIncrementalUpdateClearsAutomated(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Start as single-turn automated session.
@@ -1806,6 +1848,7 @@ func TestIncrementalUpdateClearsAutomated(t *testing.T) {
 }
 
 func TestListSessionsParentlessChildrenRespectFilters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"worker", "dangling", "deleted", "other"} {
 		insertSession(t, d, id, "proj", func(s *Session) {
@@ -1834,6 +1877,7 @@ func TestListSessionsParentlessChildrenRespectFilters(t *testing.T) {
 }
 
 func TestSidebarShowsLaunchedAutomatedRun(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "launcher", "proj", func(s *Session) { s.MessageCount = 4; s.UserMessageCount = 2 })
 	insertSession(t, d, "run", "proj", func(s *Session) {

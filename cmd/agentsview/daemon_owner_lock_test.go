@@ -94,6 +94,7 @@ func writeUnjudgedOwnerLockedRecord(
 }
 
 func TestWriteDaemonRuntimeStampsOwnerLockOnlyForOwnedWritableDaemon(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		holdLock  bool

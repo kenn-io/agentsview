@@ -9,6 +9,7 @@ import (
 )
 
 func TestGetFrictionMessagesBoundsCompleteHistory(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"content", "thinking", "input", "result", "event", "rows"} {
 		t.Run(field, func(t *testing.T) {
 			d := testDB(t)
@@ -51,6 +52,7 @@ func TestGetFrictionMessagesBoundsCompleteHistory(t *testing.T) {
 }
 
 func TestFrictionBudgetCountsDeduplicatedResultOnce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "dedup", Agent: "codex", Project: "test", Machine: "local"}))
 	output := strings.Repeat("x", 3<<20)
@@ -64,6 +66,7 @@ func TestFrictionBudgetCountsDeduplicatedResultOnce(t *testing.T) {
 }
 
 func TestGetFrictionMessagesOmitsDialogueProjection(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "bounded", "test")
 	dialogue := strings.Repeat("x", 3<<20)

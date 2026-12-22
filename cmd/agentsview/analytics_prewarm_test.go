@@ -16,6 +16,7 @@ import (
 // costs the prewarm two passes (leading and trailing edge), rather than one per
 // emit.
 func TestAnalyticsPrewarmHonorsBroadcasterCoalescing(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 100 * time.Millisecond
 		b := server.NewBroadcaster(interval)

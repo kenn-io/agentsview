@@ -15,6 +15,7 @@ import (
 )
 
 func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
+	t.Parallel()
 	const sessions = 130
 
 	tests := []struct {
@@ -140,6 +141,7 @@ func TestDatabaseAndContainerProvidersStreamLargeArchives(t *testing.T) {
 }
 
 func TestSharedContainerReconciliationCacheAvoidsPerMemberRescans(t *testing.T) {
+	t.Parallel()
 	const sessions = 300
 	for _, tc := range []struct {
 		name  string

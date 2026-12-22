@@ -140,6 +140,7 @@ func seedWarpConversation(t *testing.T, seeder *WarpSeeder) {
 }
 
 func TestParseWarpDB_StandardConversation(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newWarpTestDB(t)
 	defer db.Close()
 	seedWarpConversation(t, seeder)
@@ -180,6 +181,7 @@ func TestParseWarpDB_StandardConversation(t *testing.T) {
 }
 
 func TestParseWarpSession_SingleConversation(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newWarpTestDB(t)
 	defer db.Close()
 	seedWarpConversation(t, seeder)
@@ -202,6 +204,7 @@ func TestParseWarpSession_SingleConversation(t *testing.T) {
 }
 
 func TestListWarpSessionMeta(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newWarpTestDB(t)
 	defer db.Close()
 	seedWarpConversation(t, seeder)
@@ -216,6 +219,7 @@ func TestListWarpSessionMeta(t *testing.T) {
 }
 
 func TestParseWarpDB_EmptyConversation(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newWarpTestDB(t)
 	defer db.Close()
 
@@ -229,6 +233,7 @@ func TestParseWarpDB_EmptyConversation(t *testing.T) {
 }
 
 func TestParseWarpDB_NoQueryText(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newWarpTestDB(t)
 	defer db.Close()
 
@@ -248,6 +253,7 @@ func TestParseWarpDB_NoQueryText(t *testing.T) {
 }
 
 func TestParseWarpDB_NonExistent(t *testing.T) {
+	t.Parallel()
 	sessions, err := parseWarpAll(
 		"/nonexistent/warp.sqlite", "m",
 	)
@@ -256,6 +262,7 @@ func TestParseWarpDB_NonExistent(t *testing.T) {
 }
 
 func TestExtractWarpQueryText(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -277,6 +284,7 @@ func TestExtractWarpQueryText(t *testing.T) {
 }
 
 func TestParseWarpTimestamp(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		input string
 		year  int
@@ -297,6 +305,7 @@ func TestParseWarpTimestamp(t *testing.T) {
 }
 
 func TestWarpDBPath(t *testing.T) {
+	t.Parallel()
 	// Create a temp dir with warp.sqlite
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "warp.sqlite")
@@ -314,6 +323,7 @@ func TestWarpDBPath(t *testing.T) {
 }
 
 func TestParseWarpConversationMeta(t *testing.T) {
+	t.Parallel()
 	data := `{
 		"conversation_usage_metadata":{
 			"token_usage":[
@@ -347,12 +357,14 @@ func TestParseWarpConversationMeta(t *testing.T) {
 }
 
 func TestParseWarpConversationMeta_Empty(t *testing.T) {
+	t.Parallel()
 	meta := parseWarpConversationMeta("{}")
 	assert.Equal(t, 0, meta.totalTokens, "totalTokens")
 	assert.Equal(t, 0, meta.toolStats.RunCommand, "RunCommand")
 }
 
 func TestSynthesizeWarpToolMessages(t *testing.T) {
+	t.Parallel()
 	meta := warpConversationMeta{
 		toolStats: warpToolStats{
 			RunCommand: 2,

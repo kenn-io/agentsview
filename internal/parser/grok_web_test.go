@@ -29,6 +29,7 @@ func grokTestConversation(t *testing.T, title, modified string, inflight []any, 
 }
 
 func TestParseGrokWebConversation(t *testing.T) {
+	t.Parallel()
 	// r2 was regenerated as r3; the failed retry r4 is newer but empty, and
 	// the web app shows the newest branch with text.
 	data := grokTestConversation(t, " Trip plan ", "2026-10-21T09:00:00.5Z", []any{},
@@ -75,6 +76,7 @@ func TestParseGrokWebConversation(t *testing.T) {
 }
 
 func TestParseGrokWebConversationEdges(t *testing.T) {
+	t.Parallel()
 	const at = "2026-10-21T08:00:00Z"
 	tests := []struct {
 		name     string
@@ -175,6 +177,7 @@ func TestParseGrokWebConversationEdges(t *testing.T) {
 // reply on a branch the web app no longer shows does not keep the chat stale,
 // while an empty partial reply under the end of the shown branch does.
 func TestGrokWebPending(t *testing.T) {
+	t.Parallel()
 	const at = "2026-10-21T08:00:00Z"
 	partial := func(id, parent, message string) map[string]any {
 		r := grokTestResponse(id, parent, "assistant", message, "2026-10-21T08:02:00Z")
@@ -274,6 +277,7 @@ func BenchmarkGrokWebPathLongChat(b *testing.B) {
 // TestGrokWebPathCycleOffStart covers a parent loop that does not return to
 // the response the walk started from.
 func TestGrokWebPathCycleOffStart(t *testing.T) {
+	t.Parallel()
 	const at = "2026-10-21T08:00:00Z"
 	path := grokWebPath([]grokWebResponse{
 		{ResponseID: "a", ParentResponseID: "b", Sender: "human", Message: "A", CreateTime: at},
@@ -288,6 +292,7 @@ func TestGrokWebPathCycleOffStart(t *testing.T) {
 }
 
 func TestValidGrokWebID(t *testing.T) {
+	t.Parallel()
 	assert.True(t, ValidGrokWebID(grokTestChat))
 	assert.False(t, ValidGrokWebID("c_123"))
 	assert.False(t, ValidGrokWebID("../"+grokTestChat))

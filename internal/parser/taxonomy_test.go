@@ -7,6 +7,7 @@ import (
 )
 
 func TestNormalizeToolCategory(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		toolName string
 		want     string

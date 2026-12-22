@@ -29,6 +29,7 @@ func writeHermesRawTranscript(t *testing.T, home, name string) string {
 }
 
 func TestHermesRawCaptureCompleteHomeAndStableAnchor(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeHermesRawTranscript(t, root, "one.jsonl")
 	writeHermesRawTranscript(t, root, "session_one.json")
@@ -70,6 +71,7 @@ func TestHermesRawCaptureCompleteHomeAndStableAnchor(t *testing.T) {
 }
 
 func TestHermesRawCaptureRootAliasesAndFirstOwner(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		roots []string
@@ -106,6 +108,7 @@ func TestHermesRawCaptureRootAliasesAndFirstOwner(t *testing.T) {
 }
 
 func TestHermesRawCaptureProfilesAndEvents(t *testing.T) {
+	t.Parallel()
 	container := filepath.Join(t.TempDir(), ".hermes", "profiles")
 	first := filepath.Join(container, "first")
 	second := filepath.Join(container, "second")
@@ -139,6 +142,7 @@ func TestHermesRawCaptureProfilesAndEvents(t *testing.T) {
 }
 
 func TestHermesRawCaptureFlatTranscriptRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	file := filepath.Join(root, "flat.jsonl")
 	require.NoError(t, os.WriteFile(file, []byte("{}\n"), 0o600))
@@ -158,6 +162,7 @@ func TestHermesRawCaptureFlatTranscriptRoot(t *testing.T) {
 // holds its own database the spelling is ambiguous, so it is refused instead
 // of guessing an identity from contents that can change.
 func TestHermesRawCaptureBareSessionsRootWithOwnDatabaseIsRefused(t *testing.T) {
+	t.Parallel()
 	parent := canonicalRawCaptureTestPath(t, t.TempDir())
 	home := filepath.Join(parent, "sessions")
 	writeHermesRawTranscript(t, home, "one.jsonl")
@@ -182,6 +187,7 @@ func TestHermesRawCaptureBareSessionsRootWithOwnDatabaseIsRefused(t *testing.T) 
 // An explicit .../state.db names its directory as the home whether the
 // database is present, missing or back, and never adopts a parent database.
 func TestHermesRawCaptureExplicitStateDBKeepsHomeIdentity(t *testing.T) {
+	t.Parallel()
 	parent := canonicalRawCaptureTestPath(t, t.TempDir())
 	home := filepath.Join(parent, "sessions")
 	require.NoError(t, os.MkdirAll(home, 0o700))
@@ -234,6 +240,7 @@ func TestHermesRawCaptureExplicitStateDBKeepsHomeIdentity(t *testing.T) {
 }
 
 func TestHermesRawCaptureIncompleteAndInterrupted(t *testing.T) {
+	t.Parallel()
 	t.Run("missing configured root", func(t *testing.T) {
 		missingRoot := filepath.Join(t.TempDir(), "missing")
 		healthyRoot := t.TempDir()
@@ -316,6 +323,7 @@ func TestHermesRawCaptureIncompleteAndInterrupted(t *testing.T) {
 }
 
 func TestHermesRawSnapshotFanoutMatchesLocalDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	createHermesStateDB(t, root)
 	writeHermesRawTranscript(t, root, "orphan.jsonl")
@@ -340,6 +348,7 @@ func TestHermesRawSnapshotFanoutMatchesLocalDiscovery(t *testing.T) {
 }
 
 func TestHermesRawChangedPathWorkDoesNotGrowWithOtherProfiles(t *testing.T) {
+	t.Parallel()
 	var steps []int
 	for _, count := range []int{1, 256} {
 		container := filepath.Join(t.TempDir(), ".hermes", "profiles")
@@ -360,6 +369,7 @@ func TestHermesRawChangedPathWorkDoesNotGrowWithOtherProfiles(t *testing.T) {
 // Local changed-path routing matches watch roots by prefix, so a home reached
 // through a symlinked ancestor (such as macOS /var) keeps its spelling.
 func TestHermesWatchPlanKeepsSpellingUnderSymlinkedAncestor(t *testing.T) {
+	t.Parallel()
 	alias := filepath.Join(t.TempDir(), "alias")
 	if err := os.Symlink(t.TempDir(), alias); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
@@ -390,6 +400,7 @@ func TestHermesWatchPlanKeepsSpellingUnderSymlinkedAncestor(t *testing.T) {
 }
 
 func TestHermesRawClientHomePreservesWindowsVolumeRoots(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		sourcePath string
 		want       string

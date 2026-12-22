@@ -39,6 +39,7 @@ func upsertSession(
 }
 
 func TestResolveSessionID_PrefixedInput_NoEvidence_UnchangedNotKnown(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -54,6 +55,7 @@ func TestResolveSessionID_PrefixedInput_NoEvidence_UnchangedNotKnown(t *testing.
 }
 
 func TestResolveSessionID_HostPrefixedInput_ReturnedUnchanged(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -66,6 +68,7 @@ func TestResolveSessionID_HostPrefixedInput_ReturnedUnchanged(t *testing.T) {
 }
 
 func TestResolveSessionID_BareClaudeUUID_ExactMatch(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -80,6 +83,7 @@ func TestResolveSessionID_BareClaudeUUID_ExactMatch(t *testing.T) {
 }
 
 func TestResolveSessionID_BareCodexUUID_ResolvesToPrefixed(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -93,6 +97,7 @@ func TestResolveSessionID_BareCodexUUID_ResolvesToPrefixed(t *testing.T) {
 }
 
 func TestResolveSessionID_Ambiguous_MostRecentWins(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -108,6 +113,7 @@ func TestResolveSessionID_Ambiguous_MostRecentWins(t *testing.T) {
 }
 
 func TestResolveSessionID_NotInDB_FoundOnDisk(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -130,6 +136,7 @@ func TestResolveSessionID_NotInDB_FoundOnDisk(t *testing.T) {
 }
 
 func TestResolveSessionID_ArchiveOnlyUsesDatabase(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	root := t.TempDir()
 	const bare = "33333333-3333-3333-3333-333333333333"
@@ -158,6 +165,7 @@ func TestResolveSessionID_ArchiveOnlyUsesDatabase(t *testing.T) {
 }
 
 func TestResolveSessionID_NotFoundAnywhere_PassThrough(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -168,6 +176,7 @@ func TestResolveSessionID_NotFoundAnywhere_PassThrough(t *testing.T) {
 }
 
 func TestResolveSessionID_BareClaudeAndPrefixedSameUUID_ClaudeExactWins(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -184,6 +193,7 @@ func TestResolveSessionID_BareClaudeAndPrefixedSameUUID_ClaudeExactWins(t *testi
 }
 
 func TestResolveSessionID_ExactMatchWinsOverNewerCollisions(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -205,6 +215,7 @@ func TestResolveSessionID_ExactMatchWinsOverNewerCollisions(t *testing.T) {
 }
 
 func TestResolveSessionID_KimiRawID_ResolvesToPrefixed(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -220,6 +231,7 @@ func TestResolveSessionID_KimiRawID_ResolvesToPrefixed(t *testing.T) {
 }
 
 func TestResolveSessionID_OpenClawRawID_ResolvesToPrefixed(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -234,6 +246,7 @@ func TestResolveSessionID_OpenClawRawID_ResolvesToPrefixed(t *testing.T) {
 }
 
 func TestResolveSessionID_CanonicalKimiID_ResolvesWhenInDB(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -250,6 +263,7 @@ func TestResolveSessionID_CanonicalKimiID_ResolvesWhenInDB(t *testing.T) {
 }
 
 func TestResolveSessionID_CanonicalCodexID_OnDiskNotInDB(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -275,6 +289,7 @@ func TestResolveSessionID_CanonicalCodexID_OnDiskNotInDB(t *testing.T) {
 }
 
 func TestResolveSessionID_ProviderAuthoritativeCursorOnDiskNotInDB(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -400,6 +415,7 @@ func TestResolveSessionID_GooseOnDiskNotInDB(t *testing.T) {
 }
 
 func TestResolveSessionID_RawOpenClawCollidesWithCodexPrefix(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -421,6 +437,7 @@ func TestResolveSessionID_RawOpenClawCollidesWithCodexPrefix(t *testing.T) {
 }
 
 func TestResolveSessionID_UnderscoreID_NoFalseMatch(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	ctx := t.Context()
 
@@ -442,6 +459,7 @@ func TestResolveSessionID_UnderscoreID_NoFalseMatch(t *testing.T) {
 }
 
 func TestAgentHasDiskSourceLookupIncludesProviderAuthoritativeAgents(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{
 		parser.AgentGptme,
 		parser.AgentPi,
@@ -468,6 +486,7 @@ func TestAgentHasDiskSourceLookupIncludesProviderAuthoritativeAgents(t *testing.
 }
 
 func TestUsageExitCode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		out  *sessionUsageOutput

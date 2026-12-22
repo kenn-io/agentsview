@@ -20,6 +20,7 @@ const (
 // identity. The collector must name the same origin, or a consumer that keeps
 // one copy per originating machine counts the host's activity twice.
 func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		reported string
@@ -64,6 +65,7 @@ func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
 // host's origin publishes that host's sessions again. An unchanged record
 // publishes nothing.
 func TestRemoteMachineOriginRepublishesHostSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -95,6 +97,7 @@ func TestRemoteMachineOriginRepublishesHostSessions(t *testing.T) {
 // Readers page the change stream by revision. Republishing more sessions
 // than one page holds must still deliver each of them exactly once.
 func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -143,6 +146,7 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 // origins must survive it, or the host's activity reverts to its host name
 // until the host can be synced again.
 func TestRemoteMachineOriginSurvivesDatabaseReplacement(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		copy func(context.Context, *DB, string) error
@@ -187,6 +191,7 @@ func TestRemoteMachineOriginSurvivesDatabaseReplacement(t *testing.T) {
 // consumer that keeps one copy per origin counts each chat once, while each
 // computer's own sessions stay under its installation.
 func TestCodexCloudSessionsReportUnderAccount(t *testing.T) {
+	t.Parallel()
 	const origin = "codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 	const keyed = "/data/sources/codex-cloud/0f1e2d3c4b5a69788796a5b4c3d2e1f0/thread-1.jsonl.zstd"
 	tests := []struct {
@@ -256,6 +261,7 @@ func TestCodexCloudSessionsReportUnderAccount(t *testing.T) {
 // it under codex-cloud-account:<key> in unscoped exports, while --project-key
 // filters the account part by the requested project keys just like machine parts.
 func TestCodexCloudRootPathSessionAccountReportingAndProjectScope(t *testing.T) {
+	t.Parallel()
 	const (
 		accountKey = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
 		origin     = "codex-cloud-account:" + accountKey
@@ -375,6 +381,7 @@ func TestCodexCloudRootPathSessionAccountReportingAndProjectScope(t *testing.T) 
 // Schema 7 reserves the account prefix, so a machine whose own ID starts
 // with it cannot report under a Codex cloud account's key.
 func TestCodexCloudAccountPrefixReservedForAccounts(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -400,6 +407,7 @@ func TestCodexCloudAccountPrefixReservedForAccounts(t *testing.T) {
 }
 
 func TestCodexCloudSessionCellsUseAccountSurvivor(t *testing.T) {
+	t.Parallel()
 	const local = "codex-cloud:thread-1"
 	const imported = testRemoteInstallation + "~" + local
 	const account = "codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"
@@ -467,6 +475,7 @@ func TestCodexCloudSessionCellsUseAccountSurvivor(t *testing.T) {
 }
 
 func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
+	t.Parallel()
 	const imported = testRemoteInstallation + "~codex-cloud:thread-1"
 	d := testDB(t)
 	ctx := t.Context()
@@ -529,6 +538,7 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 // local and report the restored history under the installation it came from,
 // or the history would be claimed by two computers.
 func TestReportingMachineNamesHostOfRestoredArchive(t *testing.T) {
+	t.Parallel()
 	const hostMachine = "00112233445566778899aabbccddeeff"
 	tests := []struct {
 		name      string

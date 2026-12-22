@@ -168,6 +168,7 @@ func TestPollProviderRootsGroupedSyncsCodexTitleIndexChange(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedKeepsSnapshotsOnlyAfterArchiveWork(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	archiveDown := errors.New("archive unavailable")
 	t.Run("failed path sync", func(t *testing.T) {
@@ -666,6 +667,7 @@ func TestPollProviderRootsGroupedRejectsUncomparablePiLinks(t *testing.T) {
 // A provider that declares PollMetadataScan must give the scan a plan it can
 // compare. Otherwise every pass silently falls back to reconciliation.
 func TestPollMetadataScanProvidersHaveComparablePlans(t *testing.T) {
+	t.Parallel()
 	for _, factory := range parser.ProviderFactories() {
 		if factory.Capabilities().Source.PollMetadataScan != parser.CapabilitySupported {
 			continue

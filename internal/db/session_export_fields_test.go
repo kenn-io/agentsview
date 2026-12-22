@@ -14,6 +14,7 @@ import (
 )
 
 func TestParseSessionExportFields(t *testing.T) {
+	t.Parallel()
 	got, err := ParseSessionExportFields(" last_activity_at,id ,start_folder,id")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"id", "start_folder", "last_activity_at"}, got,
@@ -26,6 +27,7 @@ func TestParseSessionExportFields(t *testing.T) {
 }
 
 func TestSessionExportFieldsSkipUnrequestedData(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	seedSessionExportPricing(t, d)
@@ -95,6 +97,7 @@ func TestSessionExportFieldsSkipUnrequestedData(t *testing.T) {
 
 // Every field written alone must encode exactly as it does in the full row.
 func TestEncodeSessionSummaryFieldsMatchesFullRow(t *testing.T) {
+	t.Parallel()
 	d := testSessionExportDB(t)
 	seedSessionExportPricing(t, d)
 	insertExportSession(t, d, Session{
@@ -131,6 +134,7 @@ func mustMarshal(t *testing.T, v any) []byte {
 // Each field exported on its own must carry the value the full export
 // reports, so a field list never drops a column its value depends on.
 func TestSessionExportSingleFieldMatchesFullExport(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d, _ := seedRichUsageCacheExportArchive(t)
 	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)

@@ -35,6 +35,7 @@ func parseClaudeWebSearchRequests(
 }
 
 func TestClaudeWebSearchRequestsPerMessage(t *testing.T) {
+	t.Parallel()
 	const userLine = `{"type":"user","timestamp":"2026-07-30T10:00:00Z",` +
 		`"uuid":"u1","message":{"content":"find something"},"cwd":"/tmp"}`
 
@@ -278,6 +279,7 @@ func TestClaudeWebSearchRequestsPerMessage(t *testing.T) {
 }
 
 func TestClaudeWebSearchAnnotationPreservesOtherUsageFields(t *testing.T) {
+	t.Parallel()
 	lines := []string{
 		`{"type":"user","timestamp":"2026-07-30T10:00:00Z","uuid":"u1",` +
 			`"message":{"content":"find something"},"cwd":"/tmp"}`,
@@ -321,6 +323,7 @@ func TestClaudeWebSearchAnnotationPreservesOtherUsageFields(t *testing.T) {
 }
 
 func TestSetUsageWebSearchRequests(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		usage string

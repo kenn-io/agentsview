@@ -33,6 +33,7 @@ import (
 // output: an immediate delegation announcement, elapsed-time heartbeats
 // while the blocking POST is in flight, and silence after stop.
 func TestDaemonPushHeartbeat(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		orig := daemonPushHeartbeatInterval
 		daemonPushHeartbeatInterval = 5 * time.Millisecond
@@ -288,6 +289,7 @@ func TestLocalReplicaPushUnreachableTargetStopsBeforeLocalSync(t *testing.T) {
 }
 
 func TestLocalPGWatchPusherUsesBackendPricingEnsure(t *testing.T) {
+	t.Parallel()
 	backend := testLocalArchiveWriteBackend(t)
 	ensureCalls := 0
 	backend.ensurePricing = func(_ context.Context, database *db.DB) error {
@@ -375,6 +377,7 @@ func TestLocalArchiveWriteBackendPGPushRejectsDeferredRebuildWithOfflineAttachme
 }
 
 func TestRunPGWatchStartupSyncFallsBackAfterAbortedResync(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	missingPath := filepath.Join(t.TempDir(), "missing.jsonl")
 	dbtest.SeedSession(t, database, "existing", "proj",
@@ -450,6 +453,7 @@ func TestRunPGWatchStartupSyncReportsIncompleteDiscovery(t *testing.T) {
 }
 
 func TestLocalArchiveWriteBackendPGPushWatchCanceledStartupIsClean(t *testing.T) {
+	t.Parallel()
 	backend := testLocalArchiveWriteBackend(t)
 
 	err := backend.ReplicaPushWatch(
@@ -510,6 +514,7 @@ func localPostgreSQLCase(backend *localArchiveWriteBackend) pushWatchOwnerCase {
 }
 
 func TestDaemonPGPushWatchCopiesChangesAfterSuccessfulCatchup(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newPushWatchOwnerHarness()
 		backend := daemonArchiveWriteBackend{watchHooks: h.hooks()}
@@ -535,6 +540,7 @@ func TestDaemonPGPushWatchCopiesChangesAfterSuccessfulCatchup(t *testing.T) {
 }
 
 func TestDaemonPGPushWatchLifecycleAlwaysSyncs(t *testing.T) {
+	t.Parallel()
 	for _, order := range []string{"lifecycle only", "archive before lifecycle", "lifecycle before archive"} {
 		t.Run(order, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -569,6 +575,7 @@ func TestDaemonPGPushWatchLifecycleAlwaysSyncs(t *testing.T) {
 }
 
 func TestDaemonPGPushWatchRetainsCatchupAfterStartupFailure(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newPushWatchOwnerHarness(1)
 		backend := daemonArchiveWriteBackend{watchHooks: h.hooks()}
@@ -884,6 +891,7 @@ func TestPushWatchProductionOwnersRetainPartialStartupUntilPeriodicSuccess(
 }
 
 func TestDaemonPushWatchRetriesPartialArchiveChanges(t *testing.T) {
+	t.Parallel()
 	for _, owner := range daemonPushWatchOwnerCases(t) {
 		t.Run(owner.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -923,6 +931,7 @@ func TestDaemonPushWatchRetriesPartialArchiveChanges(t *testing.T) {
 }
 
 func TestLocalPushWatchOwnersFallbackUsesActiveIntervalFloor(t *testing.T) {
+	t.Parallel()
 	for _, owner := range localPushWatchOwnerCases(t) {
 		t.Run(owner.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -974,6 +983,7 @@ func receiveArchiveTest[T any](t *testing.T, ch <-chan T) T {
 }
 
 func TestPushWatchCollectingCallbackAcknowledgesOnlyReconciliationBatches(t *testing.T) {
+	t.Parallel()
 	loop, _, _ := newTestLoop(func(context.Context, pushReason) error {
 		return nil
 	})
@@ -990,6 +1000,7 @@ func TestPushWatchCollectingCallbackAcknowledgesOnlyReconciliationBatches(t *tes
 }
 
 func TestDaemonPGPushWatchSuppressesRepeatedOpenCodeSHMOnlyBatches(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1025,6 +1036,7 @@ func TestDaemonPGPushWatchSuppressesRepeatedOpenCodeSHMOnlyBatches(t *testing.T)
 }
 
 func TestDaemonPGPushWatchRelevancePreservesExplicitCurrentDirectoryRoot(t *testing.T) {
+	t.Parallel()
 	workingDir, err := os.Getwd()
 	require.NoError(t, err)
 	cfg := config.Config{
@@ -1047,6 +1059,7 @@ func TestDaemonPGPushWatchRelevancePreservesExplicitCurrentDirectoryRoot(t *test
 }
 
 func TestDaemonPGPushWatchRetainsOpenCodeSHMWhenOverlappingUnsupportedProvider(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1069,6 +1082,7 @@ func TestDaemonPGPushWatchRetainsOpenCodeSHMWhenOverlappingUnsupportedProvider(t
 }
 
 func TestDaemonPGPushWatchSuppressesNonDataOpenCodeWALBatches(t *testing.T) {
+	t.Parallel()
 	size := func(value int) *int { return &value }
 	tests := []struct {
 		name   string
@@ -1112,6 +1126,7 @@ func TestDaemonPGPushWatchSuppressesNonDataOpenCodeWALBatches(t *testing.T) {
 }
 
 func TestDaemonPGPushWatchRetainsDataBearingMixedBatches(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1165,6 +1180,7 @@ func TestDaemonPGPushWatchRetainsDataBearingMixedBatches(t *testing.T) {
 }
 
 func TestDaemonPGPushWatchRetainsAmbiguousOverlappingRootBatch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1243,6 +1259,7 @@ func BenchmarkDaemonPGPushWatchRelevanceSHM(b *testing.B) {
 }
 
 func TestPushWatchRelevancePreservesAuthoritativeBatches(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1308,6 +1325,7 @@ func TestPushWatchRelevancePreservesAuthoritativeBatches(t *testing.T) {
 }
 
 func TestResolveArchiveWriteBackendCopiesNoSyncRuntime(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	host, port := testPingServer(t)
 	_, err := WriteDaemonRuntimeWithAuthAndNoSync(nil,
@@ -1545,6 +1563,7 @@ func TestResolveArchiveWriteBackendRequiresDaemon(t *testing.T) {
 // in its home directory, which the watch observes. Only the index may start a
 // push.
 func TestDaemonPushWatchIgnoresCodexHomeFiles(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	cfg := config.Config{
 		AgentDirs: map[parser.AgentType][]string{

@@ -13,6 +13,7 @@ import (
 // OpenCode-format provider, which parses the storage session and relabels
 // it onto the icodemate: ID prefix.
 func TestIcodemateProviderParseRelabelsOpenCodeSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session_diff", "global", "ses_icode.json",
@@ -78,6 +79,7 @@ func TestIcodemateProviderParseRelabelsOpenCodeSession(t *testing.T) {
 }
 
 func TestParseIcodemateSQLiteVirtualPath(t *testing.T) {
+	t.Parallel()
 	wantDBPath := filepath.Join(t.TempDir(), "icodemate.db")
 	virtual := wantDBPath + "#ses_icode"
 	dbPath, sessionID, ok := ParseIcodemateSQLiteVirtualPath(virtual)

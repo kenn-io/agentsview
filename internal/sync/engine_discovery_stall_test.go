@@ -218,6 +218,7 @@ func TestSlowDiscoveryResultIsKeptForNextPass(t *testing.T) {
 }
 
 func TestNativeTitleInvalidationSkipsRootListingWhileDiscoveryPending(t *testing.T) {
+	t.Parallel()
 	var listed atomic.Int32
 	for i := range nativeTitleSources {
 		if nativeTitleSources[i].agent != parser.AgentAntigravityCLI {
@@ -355,6 +356,7 @@ func TestDiscoveryGuardDoesNotShareAcrossRootSets(t *testing.T) {
 }
 
 func TestDiscoveryGuardCancelsListingOnCallerDeadline(t *testing.T) {
+	t.Parallel()
 	var g discoveryGuard
 	t.Cleanup(g.close)
 	started, stopped := make(chan struct{}), make(chan struct{})
@@ -380,6 +382,7 @@ func TestDiscoveryGuardCancelsListingOnCallerDeadline(t *testing.T) {
 }
 
 func TestDiscoveryGuardCancelsListingWithSync(t *testing.T) {
+	t.Parallel()
 	var g discoveryGuard
 	t.Cleanup(g.close)
 	started := make(chan struct{})
@@ -456,6 +459,7 @@ func TestDiscoveryGuardDropsLateResultFromOlderContainerSnapshot(t *testing.T) {
 }
 
 func TestDiscoveryStartsProvidersTogether(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var g discoveryGuard
 		var wg sync.WaitGroup

@@ -134,6 +134,7 @@ func TestSessionDiagnoseNoSync(t *testing.T) {
 }
 
 func TestSessionDiagnosisHumanBoundsContext(t *testing.T) {
+	t.Parallel()
 	messages := make([]db.Message, 100)
 	for i := range messages {
 		messages[i] = db.Message{Ordinal: i, HasContextTokens: true, ContextTokens: i * 100}
@@ -147,6 +148,7 @@ func TestSessionDiagnosisHumanBoundsContext(t *testing.T) {
 }
 
 func TestSessionDiagnosisEvidenceAndPrivacy(t *testing.T) {
+	t.Parallel()
 	ordinal := 3
 	usage := &service.SessionUsageReport{
 		SessionID: "root", Project: "private-project", HasTokenData: true, SubagentCount: 1,
@@ -206,6 +208,7 @@ func TestSessionDiagnosisEvidenceAndPrivacy(t *testing.T) {
 }
 
 func TestSessionDiagnosisMissingEvidence(t *testing.T) {
+	t.Parallel()
 	messages := []db.Message{
 		{Ordinal: 0, ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"a.go"}`}}},
 		{Ordinal: 1, ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"a.go"}`}}},
@@ -218,6 +221,7 @@ func TestSessionDiagnosisMissingEvidence(t *testing.T) {
 }
 
 func TestSessionDiagnosisInferredCompactions(t *testing.T) {
+	t.Parallel()
 	messages := make([]db.Message, db.MaxMessageLimit+1)
 	for i := range messages {
 		messages[i].Ordinal = i

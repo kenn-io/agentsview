@@ -9,6 +9,7 @@ import (
 )
 
 func TestSourceSetProviderPreservesSQLiteEventRelevance(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -32,6 +33,7 @@ func TestSourceSetProviderPreservesSQLiteEventRelevance(t *testing.T) {
 }
 
 func TestSourceSetProviderPreservesSQLiteDiscoveryState(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, seeder, database := newTestDBAt(t, filepath.Join(root, "opencode.db"))
 	t.Cleanup(func() { require.NoError(t, database.Close()) })

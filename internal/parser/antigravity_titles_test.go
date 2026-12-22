@@ -56,6 +56,7 @@ func TestAntigravityTitleCacheExpiresMatchingMarkers(t *testing.T) {
 }
 
 func TestAntigravityCLISessionRoot(t *testing.T) {
+	t.Parallel()
 	const id = "11111111-2222-3333-4444-555555555555"
 	root := filepath.Join(t.TempDir(), "profile", "antigravity-acp")
 	tests := []struct {
@@ -103,6 +104,7 @@ func TestAntigravityCLISessionRoot(t *testing.T) {
 }
 
 func TestAntigravityTitleStoreOwner(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	direct := filepath.Join(base, "direct")
 	require.NoError(t, os.MkdirAll(filepath.Join(direct, "conversations"), 0o755))
@@ -172,6 +174,7 @@ func TestAntigravityTitleStoreOwner(t *testing.T) {
 }
 
 func TestAntigravityCLIDirectRootWatchPlanIncludesTitleStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "conversations"), 0o755))
 	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
@@ -192,6 +195,7 @@ func TestAntigravityCLIDirectRootWatchPlanIncludesTitleStore(t *testing.T) {
 }
 
 func TestPreservesStoredSessionNameAntigravityCLI(t *testing.T) {
+	t.Parallel()
 	assert.True(t, PreservesStoredSessionName(ParsedSession{
 		Agent:              AgentAntigravityCLI,
 		SessionNamePresent: false,
@@ -204,6 +208,7 @@ func TestPreservesStoredSessionNameAntigravityCLI(t *testing.T) {
 }
 
 func TestParseAntigravityAnnotationTitle(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		input   string
@@ -284,6 +289,7 @@ func TestParseAntigravityAnnotationTitle(t *testing.T) {
 }
 
 func TestAntigravityAnnotationTitleStore(t *testing.T) {
+	t.Parallel()
 	const id = "11111111-2222-3333-4444-555555555555"
 	base := t.TempDir()
 	direct := filepath.Join(base, "direct")
@@ -352,6 +358,7 @@ func TestAntigravityAnnotationTitleStore(t *testing.T) {
 }
 
 func TestAntigravityResolvedTitlesPrecedence(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	annDir := filepath.Join(root, "annotations")
 	require.NoError(t, os.MkdirAll(annDir, 0o755))
@@ -393,6 +400,7 @@ func TestAntigravityResolvedTitlesPrecedence(t *testing.T) {
 }
 
 func TestAntigravityResolvedTitlesKeepsReadableAnnotationsWhenOneFails(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod 000 permission test requires non-root unix")
 	}
@@ -421,6 +429,7 @@ func TestAntigravityResolvedTitlesKeepsReadableAnnotationsWhenOneFails(t *testin
 }
 
 func TestAntigravityResolvedTitlesFor(t *testing.T) {
+	t.Parallel()
 	const (
 		idSummary = "11111111-1111-1111-1111-111111111111"
 		idAnn     = "22222222-2222-2222-2222-222222222222"
@@ -497,6 +506,7 @@ func TestAntigravityResolvedTitlesFor(t *testing.T) {
 }
 
 func TestAntigravityResolvedTitlesForUnlistableAnnotations(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod permission test requires non-root unix")
 	}

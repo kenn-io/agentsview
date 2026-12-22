@@ -15,6 +15,7 @@ import (
 )
 
 func TestJSONLSourceSetDiscoverRecursiveStableSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSourceFile(t, filepath.Join(root, "b.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "a.jsonl"), "{}\n")
@@ -57,6 +58,7 @@ func TestJSONLSourceSetDiscoverRecursiveStableSources(t *testing.T) {
 }
 
 func TestJSONLSourceSetStreamingDiscoveryPropagatesTraversalErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("configured root is not a directory", func(t *testing.T) {
 		root := filepath.Join(t.TempDir(), "root.jsonl")
 		writeSourceFile(t, root, "{}\n")
@@ -250,6 +252,7 @@ func TestJSONLScopedDiscoveryRetainsConfiguredSourceIdentity(t *testing.T) {
 }
 
 func TestJSONLScopedDiscoveryPreservesSymlinkPolicy(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := t.TempDir()
 	writeSourceFile(t, filepath.Join(target, "session.jsonl"), "{}\n")
@@ -289,6 +292,7 @@ func TestJSONLScopedDiscoveryPreservesSymlinkPolicy(t *testing.T) {
 }
 
 func TestJSONLSourceSetShallowDiscoveryAndFilters(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSourceFile(t, filepath.Join(root, "keep.jsonl"), "{}\n")
 	writeSourceFile(t, filepath.Join(root, "keep.ndjson"), "{}\n")
@@ -312,6 +316,7 @@ func TestJSONLSourceSetShallowDiscoveryAndFilters(t *testing.T) {
 }
 
 func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "nested", "session-1.jsonl")
 	content := "{\"role\":\"user\"}\n"
@@ -391,6 +396,7 @@ func TestJSONLSourceSetWatchChangedPathFindAndFingerprint(t *testing.T) {
 }
 
 func TestJSONLSourceSetWatchRootsReturnsBoundedMetadata(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	otherRoot := filepath.Join(t.TempDir(), "sessions")
 	companionCalls := 0
@@ -422,6 +428,7 @@ func TestJSONLSourceSetWatchRootsReturnsBoundedMetadata(t *testing.T) {
 }
 
 func TestJSONLSourceSetChangedPathClassifiesDeletedFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "nested", "deleted.jsonl")
 	sources := NewJSONLSourceSet(AgentCodex, []string{root},
@@ -450,6 +457,7 @@ func TestJSONLSourceSetChangedPathClassifiesDeletedFiles(t *testing.T) {
 }
 
 func TestJSONLSourceSetChangedPathRejectsExistingNonRegularPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "nested", "not-a-source.jsonl")
 	require.NoError(t, os.MkdirAll(path, 0o755))
@@ -467,6 +475,7 @@ func TestJSONLSourceSetChangedPathRejectsExistingNonRegularPath(t *testing.T) {
 }
 
 func TestJSONLSourceSetChangedPathUsesPathOnlyFilterForDeletedFiles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sources := NewJSONLSourceSet(AgentCodex, []string{root},
 		WithRecursive(),
@@ -500,6 +509,7 @@ func TestJSONLSourceSetChangedPathUsesPathOnlyFilterForDeletedFiles(t *testing.T
 }
 
 func TestJSONLSourceSetDescendPathPrunesSources(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	keepPath := filepath.Join(root, "keep", "session.jsonl")
 	skipPath := filepath.Join(root, "skip", "session.jsonl")
@@ -538,6 +548,7 @@ func TestJSONLSourceSetDescendPathPrunesSources(t *testing.T) {
 }
 
 func TestJSONLSourceSetDuplicateKeysKeepFirstConfiguredRoot(t *testing.T) {
+	t.Parallel()
 	firstRoot := t.TempDir()
 	secondRoot := t.TempDir()
 	firstPath := filepath.Join(firstRoot, "session.jsonl")
@@ -577,6 +588,7 @@ func TestJSONLSourceSetDuplicateKeysKeepFirstConfiguredRoot(t *testing.T) {
 }
 
 func TestJSONLSourceSetFindSourceNormalizesRawSessionID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-1.jsonl")
 	writeSourceFile(t, path, "{}\n")
@@ -621,6 +633,7 @@ func TestJSONLSourceSetFindSourceNormalizesRawSessionID(t *testing.T) {
 }
 
 func TestJSONLSourceSetMissingRootAndInvalidLookupAreNoops(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sources := NewJSONLSourceSet(AgentCodex, []string{
 		filepath.Join(root, "missing"),
@@ -678,6 +691,7 @@ func sourceDisplayPaths(sources []SourceRef) []string {
 }
 
 func TestCleanJSONLRootsPreservesS3Scheme(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		roots []string

@@ -10,6 +10,7 @@ import (
 )
 
 func TestKimiProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	legacyPath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
 	newPath := filepath.Join(
@@ -87,6 +88,7 @@ func TestKimiProviderSourceMethods(t *testing.T) {
 }
 
 func TestKimiProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetRoot := t.TempDir()
 	targetProject := filepath.Join(targetRoot, "abc123")
@@ -121,6 +123,7 @@ func TestKimiProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 }
 
 func TestKimiProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
 	writeSourceFile(t, sourcePath, kimiProviderFixture("provider question"))
@@ -150,6 +153,7 @@ func TestKimiProviderParse(t *testing.T) {
 }
 
 func TestKimiProviderCwdCapabilityAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(
 		root, "wd_kimi-code_057f5c09ee3f", "session_uuid-cwd",
@@ -172,6 +176,7 @@ func TestKimiProviderCwdCapabilityAndParse(t *testing.T) {
 }
 
 func TestKimiProviderParseNewLayoutRoundTrip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rawID := "wd_kimi-code_057f5c09ee3f:main:session_uuid-2"
 	sourcePath := filepath.Join(
@@ -227,6 +232,7 @@ func kimiProviderFixture(firstMessage string) string {
 // and a resync clears the stored file_hash to NULL. Toggle-provable: removing
 // WithContentHashing from newKimiSourceSet makes fp.Hash empty and fails here.
 func TestKimiProviderFingerprintIncludesContentHash(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
 	writeSourceFile(t, sourcePath, kimiProviderFixture("inspect logs"))
@@ -251,6 +257,7 @@ func TestKimiProviderFingerprintIncludesContentHash(t *testing.T) {
 }
 
 func TestKimiProviderSessionTitle(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		state    string

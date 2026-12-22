@@ -29,6 +29,7 @@ func setCursorTestResolver(t *testing.T, provider Provider, root string) {
 }
 
 func TestCursorProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	resolverRoot := filepath.Join(root, "resolver")
@@ -156,6 +157,7 @@ func TestCursorProviderSourceMethods(t *testing.T) {
 }
 
 func TestCursorStreamingDiscoveryUsesCanonicalMixedLayoutPrecedence(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	if filepath.Separator == '\\' {
@@ -196,6 +198,7 @@ func TestCursorStreamingDiscoveryUsesCanonicalMixedLayoutPrecedence(t *testing.T
 }
 
 func TestCursorProviderParseCarriesPathDerivedCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-helix-Code-app"
 	if filepath.Separator == '\\' {
@@ -228,6 +231,7 @@ func TestCursorProviderParseCarriesPathDerivedCwd(t *testing.T) {
 }
 
 func TestCursorStreamingDiscoveryPropagatesAuthoritativeResolutionErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("configured root", func(t *testing.T) {
 		parent := t.TempDir()
 		root := filepath.Join(parent, "broken-root")
@@ -264,6 +268,7 @@ func TestCursorStreamingDiscoveryPropagatesAuthoritativeResolutionErrors(t *test
 }
 
 func TestCursorStreamingDiscoverySkipsTranscriptVanishedBeforeStat(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcriptsDir := filepath.Join(root, "Users-demo", "agent-transcripts")
 	healthy := cursorProviderWriteJSONLTranscript(
@@ -305,6 +310,7 @@ func TestCursorStreamingDiscoverySkipsTranscriptVanishedBeforeStat(t *testing.T)
 }
 
 func TestCursorProviderResolvesDuplicateStemsWithinProject(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	firstProject := "Users-fiona-Documents-first"
 	secondProject := "Users-fiona-Documents-second"
@@ -343,6 +349,7 @@ func TestCursorProviderResolvesDuplicateStemsWithinProject(t *testing.T) {
 }
 
 func TestCursorProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	resolverRoot := filepath.Join(root, "resolver")
@@ -393,6 +400,7 @@ func TestCursorProviderParse(t *testing.T) {
 }
 
 func TestCursorProviderSkipsOversizedTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	transcriptsDir := filepath.Join(root, projectDir, "agent-transcripts")
@@ -431,6 +439,7 @@ func TestCursorProviderSkipsOversizedTranscript(t *testing.T) {
 }
 
 func TestCursorPathFromSourceMaterializedFile(t *testing.T) {
+	t.Parallel()
 	s := newCursorSourceSet([]string{t.TempDir()})
 	path := filepath.Join(t.TempDir(), "abc.jsonl")
 	got, ok := s.pathFromSource(SourceRef{
@@ -477,6 +486,7 @@ func cursorProviderWriteJSONLTranscript(
 }
 
 func TestCursorProviderResolutionIsOperationLocalAndFresh(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-helix-Code-app"
 	transcriptsDir := filepath.Join(root, projectDir, "agent-transcripts")
@@ -600,6 +610,7 @@ func TestCursorProviderPathRewriterMakesResolutionRemote(t *testing.T) {
 }
 
 func TestCursorProviderSourceMachineMakesResolutionRemote(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := cursorProviderWriteJSONLTranscript(
 		t, filepath.Join(root, "Users-helix-Code-app", "agent-transcripts"),
@@ -692,6 +703,7 @@ func (f cursorSubagentFixture) newProvider(t *testing.T) Provider {
 }
 
 func TestCursorProviderDiscoversSubagentTranscriptsInBothWalks(t *testing.T) {
+	t.Parallel()
 	f := newCursorSubagentFixture(t)
 	provider := f.newProvider(t)
 
@@ -727,6 +739,7 @@ func TestCursorProviderDiscoversSubagentTranscriptsInBothWalks(t *testing.T) {
 }
 
 func TestCursorProviderParseLinksSubagentToParentSession(t *testing.T) {
+	t.Parallel()
 	f := newCursorSubagentFixture(t)
 	provider := f.newProvider(t)
 
@@ -773,6 +786,7 @@ func TestCursorProviderParseLinksSubagentToParentSession(t *testing.T) {
 }
 
 func TestCursorDiscoveryPrefersTopLevelOverSubagentStem(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	if filepath.Separator == '\\' {
@@ -815,6 +829,7 @@ func TestCursorDiscoveryPrefersTopLevelOverSubagentStem(t *testing.T) {
 }
 
 func TestCursorTopLevelTranscriptOutranksSubagentCopyRegardlessOfExtension(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := "Users-fiona-Documents-demo"
 	if filepath.Separator == '\\' {
@@ -874,6 +889,7 @@ func TestCursorTopLevelTranscriptOutranksSubagentCopyRegardlessOfExtension(t *te
 }
 
 func TestCursorDiscoverySkipsSymlinkedTranscriptsInBothWalks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcriptsDir := filepath.Join(root, "Users-demo", "agent-transcripts")
 	parent := cursorProviderWriteJSONLTranscript(
@@ -919,6 +935,7 @@ func TestCursorDiscoverySkipsSymlinkedTranscriptsInBothWalks(t *testing.T) {
 }
 
 func TestCursorProviderDeduplicatesChildStemAcrossParents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcriptsDir := filepath.Join(root, "Users-demo", "agent-transcripts")
 	parentA := cursorProviderWriteJSONLTranscript(t, transcriptsDir, filepath.Join("aaa", "aaa.jsonl"), "a")

@@ -26,6 +26,7 @@ func zstdCorruptHeader(windowLog byte, contentSize uint64) []byte {
 }
 
 func TestZstdDecodersRejectCorruptHeaders(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		frame   []byte

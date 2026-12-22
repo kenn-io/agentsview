@@ -10,6 +10,7 @@ import (
 )
 
 func TestProjectSessionCandidatesKeepNestedSubagentsAndProviderLabels(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []AgentType{AgentClaude, AgentIcodemate} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()

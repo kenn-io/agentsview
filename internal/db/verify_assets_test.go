@@ -13,6 +13,7 @@ import (
 )
 
 func TestVerifyAssets(t *testing.T) {
+	t.Parallel()
 	for _, location := range []string{"message", "tool", "event", "quoted-code", "example-reference", "unsupported extension", "directory"} {
 		t.Run(location, func(t *testing.T) {
 			database := testDB(t)
@@ -71,6 +72,7 @@ func TestVerifyAssets(t *testing.T) {
 }
 
 func TestAssetReferenceTimes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	start, end := "2020-01-01T00:00:00Z", "2022-01-01T00:00:00Z"
@@ -113,6 +115,7 @@ func TestAssetReferenceTimes(t *testing.T) {
 }
 
 func TestProjectMarkdownAssetImagesDeleted(t *testing.T) {
+	t.Parallel()
 	content := "before ![caption](asset://image.png) after"
 	got, err := projectMarkdownAssetImages(content, func(string) (string, error) { return "", nil })
 	require.NoError(t, err)

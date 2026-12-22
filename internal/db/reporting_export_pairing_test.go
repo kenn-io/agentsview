@@ -21,6 +21,7 @@ import (
 // shared daily pairs with the original implementation that paired events
 // separately for each hour.
 func TestReportingHoursMatchPerHourPairing(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedReportingPairingArchive(t, d)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)

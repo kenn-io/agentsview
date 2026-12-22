@@ -62,6 +62,7 @@ func TestReplicaServeSemanticRefreshStopsOnceEnabled(t *testing.T) {
 }
 
 func TestReplicaServeWatchFlags(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -127,6 +128,7 @@ func TestReplicaServeWatchOwnership(t *testing.T) {
 }
 
 func TestReplicaServeWatchWorkerLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, early := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fatal=%t", early), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

@@ -124,6 +124,7 @@ INSERT INTO tool_calls (
 );`
 
 func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		schema          string
@@ -266,6 +267,7 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 }
 
 func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	conn, err := sql.Open("sqlite3", makeDSN(path, false))
 	require.NoError(t, err)
@@ -300,6 +302,7 @@ func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
 }
 
 func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	conn, err := sql.Open("sqlite3", makeDSN(path, false))
 	require.NoError(t, err)
@@ -356,6 +359,7 @@ func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) 
 }
 
 func TestLegacySchemaAddsArtifactImportAuthorityNonDestructively(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	conn, err := sql.Open("sqlite3", makeDSN(path, false))
 	require.NoError(t, err)
@@ -429,6 +433,7 @@ func requireLegacyRepairIndexes(t *testing.T, d *DB) {
 }
 
 func TestToolResultMetadataMigrationPreservesArchivedEvents(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	conn, err := sql.Open("sqlite3", makeDSN(path, false))
 	require.NoError(t, err)

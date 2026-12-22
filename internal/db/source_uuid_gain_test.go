@@ -11,6 +11,7 @@ import (
 // that only gain source IDs must stay in place there too, so pins and notes
 // survive, including on system rows that the legacy pin match skips.
 func TestWriteSessionBatchKeepsRowsThatGainSourceUUIDs(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		refresh func(*Message)
@@ -85,6 +86,7 @@ func TestWriteSessionBatchKeepsRowsThatGainSourceUUIDs(t *testing.T) {
 // identity, not a new one. Reconciliation must give the row its original
 // export ID back.
 func TestConversationExportGainedSourceIDRestoresTombstone(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	const sessionID = "gain-export"
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: sessionID, Project: "project", Machine: "local", Agent: "deepseek-harness"}))
@@ -124,6 +126,7 @@ func liveConversationMessageID(t *testing.T, d *DB, sessionID string, ordinal in
 }
 
 func TestTranscriptMessagesGainSourceIDs(t *testing.T) {
+	t.Parallel()
 	withID := func(id string) func(*Message) {
 		return func(m *Message) { m.SourceUUID = id }
 	}

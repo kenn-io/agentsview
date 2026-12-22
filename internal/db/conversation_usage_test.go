@@ -11,6 +11,7 @@ import (
 )
 
 func TestConversationUsageKeysPrepareOnlyReplacedRange(t *testing.T) {
+	t.Parallel()
 	for _, legacy := range []bool{false, true} {
 		name := "pending backfill"
 		if legacy {
@@ -62,6 +63,7 @@ func TestConversationUsageKeysPrepareOnlyReplacedRange(t *testing.T) {
 // message's usage fingerprint when it opens, so its first later usage change
 // is published.
 func TestConversationUsageRevisionsSurviveUpgrade(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
@@ -109,6 +111,7 @@ func TestConversationUsageRevisionsSurviveUpgrade(t *testing.T) {
 // already stamped message usage revisions. The copy must keep that database's
 // counter, or a stream reading from the head re-sends unchanged messages.
 func TestCopySessionMetadataKeepsConversationUsageRevision(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "old.db")
 	old := testDBAtPath(t, oldPath, "old")
@@ -145,6 +148,7 @@ func TestCopySessionMetadataKeepsConversationUsageRevision(t *testing.T) {
 // A usage backlog longer than one page must not let the conversation pages
 // send a message that a later usage page sends again.
 func TestChangeStreamSendsEditedMessageOnceBehindUsageBacklog(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	_, err := d.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
@@ -204,6 +208,7 @@ func TestChangeStreamSendsEditedMessageOnceBehindUsageBacklog(t *testing.T) {
 // row. A replay from the beginning must still send the ones without projected
 // messages, more than a page of them.
 func TestChangeStreamReplaysSessionsThatPredateUsageJournal(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)

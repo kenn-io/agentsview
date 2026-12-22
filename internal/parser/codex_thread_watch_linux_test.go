@@ -13,6 +13,7 @@ import (
 )
 
 func TestCodexForkInventoryWithEqualDirectoryTimes(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"standalone", "batch completion", "stable snapshots"} {
 		t.Run(mode, func(t *testing.T) {
 			factory, cfg, source := codexForkInventoryFixture(t, 0)
@@ -62,6 +63,7 @@ func TestCodexForkInventoryWithEqualDirectoryTimes(t *testing.T) {
 }
 
 func TestCodexThreadWatchSharesAndReleasesDescriptor(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	alias := filepath.Join(t.TempDir(), "alias")
 	require.NoError(t, os.Symlink(root, alias))
@@ -86,6 +88,7 @@ func TestCodexThreadWatchSharesAndReleasesDescriptor(t *testing.T) {
 }
 
 func TestCodexThreadWatchRecoversAfterNotificationFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	var cache codexThreadFileCache
 	t.Cleanup(func() { cache.invalidate([]string{root}) })
@@ -119,6 +122,7 @@ func TestCodexThreadWatchRecoversAfterNotificationFailure(t *testing.T) {
 }
 
 func TestCodexForkInventoryWithoutNotificationCapacity(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"initialize", "register"} {
 		t.Run(operation, func(t *testing.T) {
 			factory, cfg, source := codexForkInventoryFixture(t, 0)
@@ -175,6 +179,7 @@ func TestCodexForkInventoryWithoutNotificationCapacity(t *testing.T) {
 }
 
 func TestCodexStableSnapshotsDoNotInitializeNotifications(t *testing.T) {
+	t.Parallel()
 	factory, cfg, source := codexForkInventoryFixture(t, 0)
 	cfg.StableSourceSnapshots = true
 	cache := &factory.(*codexProviderFactory).threadFiles

@@ -11,6 +11,7 @@ import (
 )
 
 func TestSetRecordedCostKeepsTokenCounters(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		usage string
@@ -57,6 +58,7 @@ func TestSetRecordedCostKeepsTokenCounters(t *testing.T) {
 }
 
 func TestSetRecordedCostIgnoresNegativeCost(t *testing.T) {
+	t.Parallel()
 	msg := ParsedMessage{TokenUsage: jsontext.Value(`{"output_tokens":1}`)}
 	msg.SetRecordedCost(money.Money{Microdollars: -1})
 	assert.JSONEq(t, `{"output_tokens":1}`, string(msg.TokenUsage))

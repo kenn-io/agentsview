@@ -14,6 +14,7 @@ import (
 // TestDecodeAntigravityStepBodies pins how each gemini_coder.Step body
 // becomes a message.
 func TestDecodeAntigravityStepBodies(t *testing.T) {
+	t.Parallel()
 	read := agTestToolCall{id: "call_read", name: "read_file", args: `{"Path":"/w/a.go"}`}
 	tests := []struct {
 		name    string
@@ -164,6 +165,7 @@ func agTestSlashItem(name string) []byte {
 // lost its tool_calls when Antigravity cleared it gets each call back from
 // the tool step that ran it, so the output still pairs with a call.
 func TestAntigravityDBRestoresClearedToolCalls(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "eeee5555-ffff-0000-1111-222222222222"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -243,6 +245,7 @@ func agTestInsertSteps(rows ...[]byte) func(*testing.T, *sql.DB) {
 // transcript line with the same step_index, while content the database holds
 // stays as decoded.
 func TestAntigravityDBFillsClearedStepsFromBrainTranscript(t *testing.T) {
+	t.Parallel()
 	const id = "eeee6666-ffff-0000-1111-222222222222"
 	run := agTestToolCall{id: "call_run", name: "run_command", args: `{"CommandLine":"make"}`}
 	// A cleared generic step keeps its call but not its output.
@@ -281,6 +284,7 @@ func TestAntigravityDBFillsClearedStepsFromBrainTranscript(t *testing.T) {
 }
 
 func TestAntigravityDBFillsTypedToolOutput(t *testing.T) {
+	t.Parallel()
 	const id = "eeee8888-ffff-0000-1111-222222222222"
 	view := agTestToolCall{id: "call_view", name: "view_file", args: `{"AbsolutePath":"/w/a.go"}`}
 	steps := agTestInsertSteps(
@@ -305,6 +309,7 @@ func TestAntigravityDBFillsTypedToolOutput(t *testing.T) {
 // user-role rows as history prompts, which is when history used to be copied
 // onto them by position.
 func TestMergeAntigravityDBHistoryKeepsSystemRowsAndToolResults(t *testing.T) {
+	t.Parallel()
 	prompt := ParsedMessage{Role: RoleUser, Content: "first prompt", antigravityTypedPrompt: true}
 	history := []ParsedMessage{
 		{Role: RoleUser, Content: "first prompt"},
@@ -341,6 +346,7 @@ func TestMergeAntigravityDBHistoryKeepsSystemRowsAndToolResults(t *testing.T) {
 // TestAntigravityDBRestoresClearedToolCallsWithinTurn pins that a restored
 // call never joins a planner step from an earlier turn.
 func TestAntigravityDBRestoresClearedToolCallsWithinTurn(t *testing.T) {
+	t.Parallel()
 	const id = "eeee9999-ffff-0000-1111-222222222222"
 	first := agTestToolCall{id: "call_first", name: "run_command", args: `{"CommandLine":"a"}`}
 	later := agTestToolCall{id: "call_later", name: "run_command", args: `{"CommandLine":"b"}`}
@@ -393,6 +399,7 @@ func agTestToolResultText(msgs []ParsedMessage, id string) string {
 }
 
 func TestAntigravityProvidersSelectSources(t *testing.T) {
+	t.Parallel()
 	const id = "eeeecccc-ffff-0000-1111-222222222222"
 	view := agTestToolCall{id: "call_view", name: "view_file", args: `{"AbsolutePath":"/w/a.go"}`}
 	brainOutput := agTestBrainLine(t, map[string]any{"step_index": 2, "source": "MODEL", "type": "VIEW_FILE", "content": "brain: package a"})
@@ -443,6 +450,7 @@ func TestAntigravityProvidersSelectSources(t *testing.T) {
 // the parse in both providers, so the archived transcript is kept, rather than
 // storing nothing.
 func TestAntigravityFailsWhenNeededBrainTranscriptIsUnreadable(t *testing.T) {
+	t.Parallel()
 	const id = "eeeedddd-ffff-0000-1111-222222222222"
 	for _, p := range agTestParsers {
 		t.Run(p.name, func(t *testing.T) {
@@ -459,6 +467,7 @@ func TestAntigravityFailsWhenNeededBrainTranscriptIsUnreadable(t *testing.T) {
 }
 
 func TestAntigravityDialogueTextAcrossPaths(t *testing.T) {
+	t.Parallel()
 	t.Run("cli db normalizes user request envelope and keeps brain artifact dialogue", func(t *testing.T) {
 		const id = "eeeeaaaa-ffff-0000-1111-222222222222"
 		wrapped := "<USER_REQUEST>\nFix the visible export\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>"

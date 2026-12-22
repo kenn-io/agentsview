@@ -16,6 +16,7 @@ import (
 // 3-segment legacy layout. Auxiliary daimon sessions (ctitle-*, sklsum-*,
 // dvlt-*) must never be classified.
 func TestEngineClassifyKimiWorkPaths(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	wd := "wd_agentsview_e901f41e2366"
 

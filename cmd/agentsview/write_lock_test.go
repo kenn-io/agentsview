@@ -104,6 +104,7 @@ func assertErrorContainsAll(
 }
 
 func TestWriteOwnerLockPathUsesDataDir(t *testing.T) {
+	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "agentsview-data")
 
 	assert.Equal(
@@ -167,6 +168,7 @@ func TestOpenWriteDBRefusesLiveWritableRuntime(t *testing.T) {
 }
 
 func TestOpenWriteDBAllowsStartupLockHeldByCurrentServe(t *testing.T) {
+	t.Parallel()
 	dataDir, cfg := writeDBConfigForTest(t)
 	MarkDaemonStarting(t.Context(), dataDir)
 	t.Cleanup(func() { UnmarkDaemonStarting(dataDir) })

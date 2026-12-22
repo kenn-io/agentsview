@@ -103,6 +103,7 @@ func kiroTestToolResults(result ParseResult) map[string]string {
 }
 
 func TestKiroProviderParsesSubagentTranscriptsAsSubagentSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeKiroTestSession(t, root,
 		testjsonl.KiroUserJSON("2026-06-01T10:00:00Z", "parent prompt"),
@@ -193,6 +194,7 @@ func TestKiroProviderParsesSubagentTranscriptsAsSubagentSessions(t *testing.T) {
 // falls back to errorMessage when response is empty, and its status maps
 // kiro-cli's success and error so tool health can count a failed spawn.
 func TestKiroProviderSubagentCompletionResult(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		subID  string
@@ -273,6 +275,7 @@ func TestKiroProviderSubagentCompletionResult(t *testing.T) {
 }
 
 func TestKiroProviderSubagentPathsAcrossSeams(t *testing.T) {
+	t.Parallel()
 	const (
 		rootSessionRawID = kiroTestSessionShapedID
 		nestedID         = "00000000-0000-4000-8000-000000000001"
@@ -396,6 +399,7 @@ func TestKiroProviderSubagentPathsAcrossSeams(t *testing.T) {
 // takes from session.json, and nothing else in session.json. A session
 // source is unaffected by its subagents.
 func TestKiroProviderSubagentFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeKiroTestSession(t, root, testjsonl.KiroUserJSON("", "parent prompt"))
 	sidecar := filepath.Join(filepath.Dir(transcript), "session.json")
@@ -442,6 +446,7 @@ func TestKiroProviderSubagentFingerprint(t *testing.T) {
 // arbitrated like a session: an event on any copy refreshes the preferred
 // one, which here is in the first root.
 func TestKiroProviderSubagentChangedPathPrefersConfiguredRootOrder(t *testing.T) {
+	t.Parallel()
 	preferred, other := t.TempDir(), t.TempDir()
 	var copies []string
 	for _, root := range []string{preferred, other} {
@@ -464,6 +469,7 @@ func TestKiroProviderSubagentChangedPathPrefersConfiguredRootOrder(t *testing.T)
 // A subagent takes its working directory from its session's session.json,
 // so an event on that file refreshes the session and its subagents.
 func TestKiroProviderSessionMetadataEventRefreshesSubagents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := writeKiroTestSession(t, root, testjsonl.KiroUserJSON("", "parent prompt"))
 	child := writeKiroTestSubExecution(t, transcript, kiroTestChildA, testjsonl.KiroAssistantJSON("", "child"))
@@ -490,6 +496,7 @@ func TestKiroProviderSessionMetadataEventRefreshesSubagents(t *testing.T) {
 }
 
 func TestKiroProviderFindSourceResolvesSubagentID(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		breakDir func(t *testing.T, dir string)

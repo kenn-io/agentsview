@@ -25,6 +25,7 @@ func fixtureAider() string {
 // its own StartedAt and FirstMessage. The header-only trailing run
 // contributes no session.
 func TestParseAiderRunsPerRun(t *testing.T) {
+	t.Parallel()
 	results, err := parseAiderRuns(fixtureAider(), "testmachine")
 	require.NoError(t, err)
 	// Three runs in the file, but the trailing header-only run has no
@@ -92,6 +93,7 @@ func TestParseAiderRunsPerRun(t *testing.T) {
 
 // TestParseAiderRunSingle parses one run out of a file by index.
 func TestParseAiderRunSingle(t *testing.T) {
+	t.Parallel()
 	sess, msgs, err := parseAiderRun(fixtureAider(), 1, "m")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
@@ -117,6 +119,7 @@ func TestParseAiderRunSingle(t *testing.T) {
 // later runs when an early run is removed; hashing the header plus an
 // equal-header ordinal keeps each ID pinned to its own run.
 func TestAiderSessionIDStableOnAppend(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -155,6 +158,7 @@ func TestAiderSessionIDStableOnAppend(t *testing.T) {
 // run does not re-key the runs that follow it (the bare-positional-index
 // failure mode).
 func TestAiderSessionIDStableOnEarlyRemoval(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -185,6 +189,7 @@ func TestAiderSessionIDStableOnEarlyRemoval(t *testing.T) {
 // runs with identical header timestamps: they must get distinct, stable
 // IDs disambiguated by their ordinal among equal-header runs.
 func TestAiderEqualHeaderRunsGetStableDistinctIDs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -218,6 +223,7 @@ func TestAiderEqualHeaderRunsGetStableDistinctIDs(t *testing.T) {
 // file physically lives, while the plain on-disk parse (local behavior)
 // produces DIFFERENT IDs for the two locations.
 func TestAiderSessionIDStableAcrossExtractionDirs(t *testing.T) {
+	t.Parallel()
 	content := "# aider chat started at 2026-06-09 14:01:00\n" +
 		"#### first prompt\nanswer one\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
@@ -283,6 +289,7 @@ func TestAiderSessionIDStableAcrossExtractionDirs(t *testing.T) {
 // IDs. A same-second collision in one repo is rare; this test exists so the
 // behavior is explicit and any future change to the scheme is a conscious one.
 func TestAiderSameHeaderEarlyRemovalRekeysSiblings(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -318,6 +325,7 @@ func TestAiderSameHeaderEarlyRemovalRekeysSiblings(t *testing.T) {
 // the root must be discovered, while one a level deeper must not. A `>=`
 // test skipped the max-depth directory before its files were seen.
 func TestDiscoverAiderFindsFilesAtMaxDepth(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	atCap := filepath.Join(root, "a", "b", "c", "d")        // parent depth 4
 	tooDeep := filepath.Join(root, "a", "b", "c", "d", "e") // parent depth 5
@@ -345,6 +353,7 @@ func TestDiscoverAiderFindsFilesAtMaxDepth(t *testing.T) {
 // re-resolves to the run's new index by raw ID (the engine fast-path
 // correctness fix).
 func TestAiderRawIDAtDetectsShiftedIndex(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -373,6 +382,7 @@ func TestAiderRawIDAtDetectsShiftedIndex(t *testing.T) {
 }
 
 func TestParseAiderTimestamp(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		in   string
@@ -402,6 +412,7 @@ func TestParseAiderTimestamp(t *testing.T) {
 }
 
 func TestSplitAiderRuns(t *testing.T) {
+	t.Parallel()
 	content := "junk before any header\n" +
 		"# aider chat started at 2026-06-09 14:01:00\n" +
 		"#### hi\n" +
@@ -427,6 +438,7 @@ func TestSplitAiderRuns(t *testing.T) {
 }
 
 func TestParseAiderTurnsToolAndEditedFiles(t *testing.T) {
+	t.Parallel()
 	body := "#### fix the bug\n" +
 		"Here is the fix.\n" +
 		"Some prose.\n" +
@@ -460,6 +472,7 @@ func TestParseAiderTurnsToolAndEditedFiles(t *testing.T) {
 }
 
 func TestParseAiderTurnsBlankLinesDoNotSplit(t *testing.T) {
+	t.Parallel()
 	body := "#### q\n" +
 		"para one\n" +
 		"\n" +
@@ -473,6 +486,7 @@ func TestParseAiderTurnsBlankLinesDoNotSplit(t *testing.T) {
 }
 
 func TestParseAiderRunsEmptyAndGarbage(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	cases := []struct {
@@ -510,6 +524,7 @@ func TestParseAiderRunsEmptyAndGarbage(t *testing.T) {
 }
 
 func TestAiderVirtualPathRoundTrip(t *testing.T) {
+	t.Parallel()
 	hist := filepath.Join("repo", ".aider.chat.history.md")
 	vp := AiderVirtualPath(hist, 3)
 	assert.Equal(t, hist+"#3", vp)
@@ -535,6 +550,7 @@ func TestAiderVirtualPathRoundTrip(t *testing.T) {
 }
 
 func TestDiscoverAiderSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 
 	// A repo with a history file at its root.
@@ -564,6 +580,7 @@ func TestDiscoverAiderSessions(t *testing.T) {
 }
 
 func TestAiderShouldSkipProtectedHomeDirsOnlyOnDarwinHomeRoot(t *testing.T) {
+	t.Parallel()
 	home := filepath.Join(string(os.PathSeparator), "home", "user")
 
 	assert.True(t, aiderShouldSkipProtectedHomeDirs(home, home, "darwin"))
@@ -574,6 +591,7 @@ func TestAiderShouldSkipProtectedHomeDirsOnlyOnDarwinHomeRoot(t *testing.T) {
 }
 
 func TestAiderBroadHomeWalkRootsExcludeMacOSProtectedDirs(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	for _, name := range []string{"Code", "Documents", "Downloads"} {
 		require.NoError(t, os.Mkdir(filepath.Join(home, name), 0o755))
@@ -634,6 +652,7 @@ func TestDiscoverAiderSessionsAllowsExplicitProtectedRoot(t *testing.T) {
 // discovery walk completes well within it. The budget is checked inside
 // the WalkDir callback and returns filepath.SkipAll once exceeded.
 func TestAiderWalkBudget(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, 2*time.Second, aiderWalkBudget,
 		"budget mirrors the Rust adapter's WALK_BUDGET_SECS")
 
@@ -651,6 +670,7 @@ func TestAiderWalkBudget(t *testing.T) {
 }
 
 func TestFindAiderSourceFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "myrepo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))

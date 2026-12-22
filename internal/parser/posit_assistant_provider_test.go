@@ -34,6 +34,7 @@ func positAssistantTestConvPath(root string, elem ...string) string {
 }
 
 func TestPositAssistantProviderDiscoverAndWatch(t *testing.T) {
+	t.Parallel()
 	root := positAssistantTestRoot(t)
 	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
@@ -75,6 +76,7 @@ func TestPositAssistantProviderDiscoverAndWatch(t *testing.T) {
 }
 
 func TestPositAssistantProviderFindSource(t *testing.T) {
+	t.Parallel()
 	root := positAssistantTestRoot(t)
 	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
@@ -126,6 +128,7 @@ func TestPositAssistantProviderFindSource(t *testing.T) {
 }
 
 func TestPositAssistantProviderClassifiesChangedPaths(t *testing.T) {
+	t.Parallel()
 	root := positAssistantTestRoot(t)
 	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
@@ -192,6 +195,7 @@ func TestPositAssistantProviderClassifiesChangedPaths(t *testing.T) {
 }
 
 func TestPositAssistantProviderParseMainConversation(t *testing.T) {
+	t.Parallel()
 	root := positAssistantTestRoot(t)
 	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
 		Roots:   []string{root},
@@ -306,6 +310,7 @@ func TestPositAssistantProviderParseMainConversation(t *testing.T) {
 }
 
 func TestPositAssistantProviderParseSubagentConversation(t *testing.T) {
+	t.Parallel()
 	root := positAssistantTestRoot(t)
 	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
@@ -340,6 +345,7 @@ func TestPositAssistantProviderParseSubagentConversation(t *testing.T) {
 }
 
 func TestPositAssistantProviderParseDefaultWorkspace(t *testing.T) {
+	t.Parallel()
 	root := positAssistantTestRoot(t)
 	provider, ok := NewProvider(AgentPositAssistant, ProviderConfig{
 		Roots: []string{root},
@@ -371,6 +377,7 @@ func TestPositAssistantProviderParseDefaultWorkspace(t *testing.T) {
 }
 
 func TestPositAssistantProviderParseEdgeCases(t *testing.T) {
+	t.Parallel()
 	convJSON := `{
 		"schemaVersion": "3",
 		"root": {"id": "44444444-4444-4444-8444-444444444444",
@@ -453,6 +460,7 @@ func TestPositAssistantProviderParseEdgeCases(t *testing.T) {
 }
 
 func TestPositAssistantProviderParseSparseTokenUsage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	convDir := filepath.Join(root, "ws1", "88888888-8888-4888-8888-888888888888")
 	writeSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
@@ -501,6 +509,7 @@ func TestPositAssistantProviderParseSparseTokenUsage(t *testing.T) {
 }
 
 func TestPositAssistantProviderNormalizesInferredCacheWrites(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		positai     string
@@ -605,6 +614,7 @@ func TestPositAssistantProviderNormalizesInferredCacheWrites(t *testing.T) {
 }
 
 func TestPositAssistantProviderClassifiesDeletedPaths(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	convDir := filepath.Join(root, "ws1", "55555555-5555-4555-8555-555555555555")
 	convPath := filepath.Join(convDir, "conversation.json")
@@ -642,6 +652,7 @@ func TestPositAssistantProviderClassifiesDeletedPaths(t *testing.T) {
 }
 
 func TestPositAssistantProviderFingerprintTracksTranscriptAppends(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	convDir := filepath.Join(root, "ws1", "66666666-6666-4666-8666-666666666666")
 	convPath := filepath.Join(convDir, "conversation.json")
@@ -677,6 +688,7 @@ func TestPositAssistantProviderFingerprintTracksTranscriptAppends(t *testing.T) 
 }
 
 func TestPositAssistantProviderFingerprintTracksWorkspaceManifest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	wsPath := filepath.Join(root, "ws1", "workspace.json")
 	convDir := filepath.Join(root, "ws1", "77777777-7777-4777-8777-777777777777")
@@ -711,6 +723,7 @@ func TestPositAssistantProviderFingerprintTracksWorkspaceManifest(t *testing.T) 
 }
 
 func TestPositAssistantProviderParseUsageEventsSidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	convDir := filepath.Join(root, "ws1", "99999999-9999-4999-8999-999999999999")
 	writeSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
@@ -804,6 +817,7 @@ func TestPositAssistantProviderParseUsageEventsSidecar(t *testing.T) {
 }
 
 func TestPositAssistantProviderPreservesUsageOnlySession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	conversationID := "88888888-8888-4888-8888-888888888888"
 	convDir := filepath.Join(root, "ws1", conversationID)
@@ -848,6 +862,7 @@ func TestPositAssistantProviderPreservesUsageOnlySession(t *testing.T) {
 }
 
 func TestPositAssistantProviderFingerprintTracksUsageEventsSidecar(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	convDir := filepath.Join(root, "ws1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	uePath := filepath.Join(convDir, "usage-events.jsonl")
@@ -902,6 +917,7 @@ func TestPositAssistantProviderFingerprintTracksUsageEventsSidecar(t *testing.T)
 }
 
 func TestPositAssistantProviderReasoningEffort(t *testing.T) {
+	t.Parallel()
 	const convID = "99999999-9999-4999-8999-999999999999"
 	assistant := func(id int, extra string) string {
 		return fmt.Sprintf(

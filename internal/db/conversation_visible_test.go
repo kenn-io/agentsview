@@ -16,6 +16,7 @@ import (
 )
 
 func TestConversationVisibleProjectionAndRevisions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	msgs := []Message{
@@ -99,6 +100,7 @@ func TestConversationVisibleProjectionAndRevisions(t *testing.T) {
 }
 
 func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
@@ -236,6 +238,7 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 }
 
 func TestConversationVisibleCopyAndPolicy(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			source := testDB(t)
@@ -276,6 +279,7 @@ func TestConversationVisibleCopyAndPolicy(t *testing.T) {
 }
 
 func TestConversationVisibleCarriesSessionClassification(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct {
 		id, relationship, want string
@@ -341,6 +345,7 @@ func TestConversationVisibleCarriesSessionClassification(t *testing.T) {
 }
 
 func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"startup", "export", "maintenance"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
@@ -402,6 +407,7 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 }
 
 func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "installation-a"))
@@ -486,6 +492,7 @@ func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
 }
 
 func TestConversationVisibleMachinesRequireInstallationIdentity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "own", Agent: "codex", Project: "sample", Machine: "local"}))
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "own", Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))

@@ -63,6 +63,7 @@ func (f *t3Fixture) delegate(id, origin, child string) {
 }
 
 func TestReadT3Delegations(t *testing.T) {
+	t.Parallel()
 	path, f := newT3Fixture(t)
 	_, err := f.db.ExecContext(f.t.Context(), `INSERT INTO orchestration_v2_projection_runs VALUES ('run1', 'pt-parent')`)
 	require.NoError(t, err)
@@ -94,6 +95,7 @@ func TestReadT3Delegations(t *testing.T) {
 // to the earlier one, whatever order the rows were inserted in, and stays
 // unlinked when that earlier run's parent cannot be read.
 func TestReadT3DelegationsEarliestParent(t *testing.T) {
+	t.Parallel()
 	const (
 		a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 		b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -148,6 +150,7 @@ func TestReadT3DelegationsEarliestParent(t *testing.T) {
 }
 
 func TestReadT3DelegationsAbsent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	got, err := ReadT3Delegations(t.Context(), filepath.Join(dir, "none.sqlite"))
 	require.NoError(t, err)
@@ -170,6 +173,7 @@ func TestReadT3DelegationsAbsent(t *testing.T) {
 }
 
 func TestT3SessionID(t *testing.T) {
+	t.Parallel()
 	const upper = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
 	const lower = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	dir := t.TempDir()

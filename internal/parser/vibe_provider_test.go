@@ -11,6 +11,7 @@ import (
 )
 
 func TestVibeProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := "session_20260613_123456_abc123def"
 	messagesPath := filepath.Join(root, sessionDir, "messages.jsonl")
@@ -150,6 +151,7 @@ func TestVibeProviderSourceMethods(t *testing.T) {
 }
 
 func TestVibeProviderDiscoversSymlinkedSessionDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetRoot := t.TempDir()
 	sessionDir := "session_20260613_123456_symlinked"
@@ -189,6 +191,7 @@ func TestVibeProviderDiscoversSymlinkedSessionDirectory(t *testing.T) {
 // reconciliation treats a clean DiscoverEach as authoritative and would
 // tombstone every session beneath the symlink.
 func TestVibeProviderStreamingDiscoveryPropagatesSessionSymlinkErrors(t *testing.T) {
+	t.Parallel()
 	discoverEach := func(t *testing.T, root string) ([]string, error) {
 		t.Helper()
 		provider, ok := NewProvider(AgentVibe, ProviderConfig{
@@ -271,6 +274,7 @@ func TestVibeProviderStreamingDiscoveryPropagatesSessionSymlinkErrors(t *testing
 }
 
 func TestVibeProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := "session_20260613_123456_abc123def"
 	messagesPath := filepath.Join(root, sessionDir, "messages.jsonl")
@@ -318,6 +322,7 @@ func TestVibeProviderParse(t *testing.T) {
 // meta.json carries a model and token stats, Parse must surface a single
 // session-level usage event and exclude the directory-name fallback ID.
 func TestVibeProviderParseEmitsUsageEvents(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := "session_20260616_083518_abc123"
 	sessionID := "uuid-1234"

@@ -21,6 +21,7 @@ const (
 )
 
 func TestAntigravityProviderAppliesSummaryStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "conversations", summaryTestID+".db")
 	writeAntigravityIDEProviderFixture(t, root, summaryTestID)
@@ -65,6 +66,7 @@ func TestAntigravityProviderAppliesSummaryStore(t *testing.T) {
 }
 
 func TestAntigravityProviderSummaryResolutionStates(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		store func(t *testing.T, root string)
 		want  SourceCwdState
@@ -168,6 +170,7 @@ func TestAntigravityProviderSummaryResolutionStates(t *testing.T) {
 }
 
 func TestAntigravityProviderPreservesRemoteWorkspace(t *testing.T) {
+	t.Parallel()
 	tests := map[string]func(string) ProviderConfig{
 		"path rewriter": func(root string) ProviderConfig {
 			return ProviderConfig{
@@ -214,6 +217,7 @@ func TestAntigravityProviderPreservesRemoteWorkspace(t *testing.T) {
 }
 
 func TestAntigravityWorkspacePath(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		uri  string
 		want string
@@ -240,6 +244,7 @@ func TestAntigravityWorkspacePath(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderFallsBackToRecordedWorkspace(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		history bool
 		cache   string
@@ -297,6 +302,7 @@ func TestAntigravityCLIProviderFallsBackToRecordedWorkspace(t *testing.T) {
 }
 
 func TestAntigravityCLIProviderUnreadableStoreKeepsStoredWorkspace(t *testing.T) {
+	t.Parallel()
 	tests := map[string]struct {
 		history bool
 		want    SourceCwdResolution
@@ -336,6 +342,7 @@ func TestAntigravityCLIProviderUnreadableStoreKeepsStoredWorkspace(t *testing.T)
 // A conversation's workspace and parent decide its stored session, so they
 // are part of its fingerprint; its title reconciles on its own and is not.
 func TestAntigravitySummaryFingerprint(t *testing.T) {
+	t.Parallel()
 	for name, tc := range antigravitySummaryProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -370,6 +377,7 @@ func TestAntigravitySummaryFingerprint(t *testing.T) {
 // An unreadable store marks the fingerprint, so the conversation reparses
 // once the store reads again.
 func TestAntigravitySummaryFingerprintChangesWhenStoreRecovers(t *testing.T) {
+	t.Parallel()
 	for name, tc := range antigravitySummaryProviderCases() {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -493,6 +501,7 @@ func TestAntigravitySummariesRetryAfterTransientLock(t *testing.T) {
 // back. A store unreadable at both points keeps the hash, so it does not
 // reparse every sync.
 func TestAntigravityStoreOutageAfterFingerprint(t *testing.T) {
+	t.Parallel()
 	providers := map[string]struct {
 		agent AgentType
 		id    string

@@ -26,6 +26,7 @@ func repoDotWorktreesMapping(machine, prefix string) WorktreeProjectMapping {
 }
 
 func TestEvaluateGovernedSessions(t *testing.T) {
+	t.Parallel()
 	t.Run("boundary foo vs foobar", func(t *testing.T) {
 		got := EvaluateGovernedSessions(
 			[]ArchiveMappings{{Mappings: []WorktreeProjectMapping{
@@ -226,6 +227,7 @@ func TestEvaluateGovernedSessions(t *testing.T) {
 // (production) and governed (this evaluator) share the same definition:
 // resolution succeeds, whether or not it changes the stored project.
 func TestEvaluateGovernedSessionsMatchesApplyEvaluator(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	machine := "differential.example"
@@ -300,6 +302,7 @@ func TestEvaluateGovernedSessionsMatchesApplyEvaluator(t *testing.T) {
 // ListAllWorktreeProjectMappings) into the candidate-row loader and asserts
 // it returns exactly the 3 "ws" rows.
 func TestGovernedEvaluationTouchesOnlyRuleMachines(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -360,6 +363,7 @@ func TestGovernedEvaluationTouchesOnlyRuleMachines(t *testing.T) {
 // mapping is disabled must not appear in the candidate machine set, even
 // though it has a mapping row.
 func TestGovernedCandidateMachinesExcludesDisabledMappings(t *testing.T) {
+	t.Parallel()
 	mappings := []WorktreeProjectMapping{
 		{Machine: "ws", PathPrefix: "/work/repo", Project: "alpha", Enabled: true},
 		{

@@ -14,6 +14,7 @@ import (
 // Every branch must start with plan usage so an empty plan table avoids
 // scanning the archive's sessions, messages, and usage events.
 func TestPlanUsageCountQueryStartsFromPlanUsage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, tc := range []struct {
 		name     string
@@ -129,6 +130,7 @@ func seedPlanUsageCountSessions(t *testing.T, d *DB) {
 }
 
 func TestPlanOnlyCountFilters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedPlanUsageCountSessions(t, d)
 
@@ -216,6 +218,7 @@ func TestPlanOnlyCountFilters(t *testing.T) {
 }
 
 func TestPartlyCapturedCount(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedPlanUsageCountSessions(t, d)
 
@@ -242,6 +245,7 @@ func TestPartlyCapturedCount(t *testing.T) {
 }
 
 func TestExportPlanOnlyEmptyCost(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedPlanUsageCountSessions(t, d)
 	started := "2026-09-10T10:00:00Z"
@@ -296,6 +300,7 @@ func TestExportPlanOnlyEmptyCost(t *testing.T) {
 // The plan usage count scans message and usage rows for every report, so it
 // waits for a bulk-read slot and leaves a reader for quick reads.
 func TestPlanUsageCountsWaitForBulkReadSlot(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		d := testDB(t)
 		var releases []func()
@@ -327,6 +332,7 @@ func TestPlanUsageCountsWaitForBulkReadSlot(t *testing.T) {
 }
 
 func TestPlanUsageCountTallyCountsFor(t *testing.T) {
+	t.Parallel()
 	aliases := map[string]string{"model-a": "group", "model-b": "group"}
 	tally := NewPlanUsageCountTally(UsageFilter{ModelAliases: aliases})
 	for _, row := range [][3]string{
@@ -347,6 +353,7 @@ func TestPlanUsageCountTallyCountsFor(t *testing.T) {
 }
 
 func TestPlanUsageCountSummaryModelSets(t *testing.T) {
+	t.Parallel()
 	tally := NewPlanUsageCountTally(UsageFilter{From: "2026-01-01", To: "2026-01-01"})
 	for _, row := range [][4]string{
 		{PlanUsageCountKindPlanOnly, "a", "model-a", "2026-01-01"},

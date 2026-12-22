@@ -10,6 +10,7 @@ import (
 )
 
 func TestCodexForkStateBeforeProvenanceSchema(t *testing.T) {
+	t.Parallel()
 	// A rebuild opens the old archive read-only, before migrations. Model the
 	// shipped schema without the new, optional fork provenance table.
 	old, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "old.db"))
@@ -25,6 +26,7 @@ func TestCodexForkStateBeforeProvenanceSchema(t *testing.T) {
 }
 
 func TestCodexForkProvenanceFailureRollsBackContent(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"batch", "staged"} {
 		t.Run(route, func(t *testing.T) {
 			database := testDB(t)
@@ -68,6 +70,7 @@ func TestCodexForkProvenanceFailureRollsBackContent(t *testing.T) {
 }
 
 func TestListUnresolvedCodexForkSources(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	unresolvedPath := filepath.Join(t.TempDir(), "unresolved.jsonl")
 	resolvedPath := filepath.Join(t.TempDir(), "resolved.jsonl")

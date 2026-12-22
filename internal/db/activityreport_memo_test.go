@@ -16,6 +16,7 @@ import (
 )
 
 func TestActivityMemoReuseAndReset(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"recreate", "stale store", "truncate"} {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)
@@ -79,6 +80,7 @@ func TestActivityMemoReuseAndReset(t *testing.T) {
 }
 
 func TestActivityMemoWindow(t *testing.T) {
+	t.Parallel()
 	t.Run("extend", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "s", "p")
@@ -193,6 +195,7 @@ func reportModels(artifacts activity.CandidateArtifacts) []string {
 }
 
 func TestActivityMemoProductionWrites(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s", "p")
 	seedMessage(t, d, "s", 0, "assistant", "2026-06-16T10:00:00Z", "m")
@@ -208,6 +211,7 @@ func TestActivityMemoProductionWrites(t *testing.T) {
 }
 
 func TestActivityMemoReportReuse(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for i, id := range []string{"idle", "changed"} {
 		insertSession(t, d, id, "p", func(s *Session) {
@@ -245,6 +249,7 @@ func TestActivityMemoReportReuse(t *testing.T) {
 // holds a report over far more sessions than the test seeds: the memo has no
 // entry cap, so its byte budget alone decides how many sessions a report keeps.
 func TestActivityMemoReportKeepsManySessions(t *testing.T) {
+	t.Parallel()
 	const sessions = 64
 	d := testDB(t)
 	start := time.Date(2026, 6, 16, 10, 0, 0, 0, time.UTC)
@@ -280,6 +285,7 @@ func TestActivityMemoReportKeepsManySessions(t *testing.T) {
 }
 
 func TestActivityMemoEmptyIDsWithCanceledContext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	d := testDB(t)
@@ -290,6 +296,7 @@ func TestActivityMemoEmptyIDsWithCanceledContext(t *testing.T) {
 }
 
 func TestActivityMemoRefreshPreservesTies(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		t.Run(strconv.FormatBool(terminal), func(t *testing.T) {
 			d := testDB(t)
@@ -329,6 +336,7 @@ func TestActivityMemoRefreshPreservesTies(t *testing.T) {
 }
 
 func TestActivityMemoPartialInvalidationPreservesSubmicrosecondReport(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"a", "b"} {
 		insertSession(t, d, id, "p", func(s *Session) {

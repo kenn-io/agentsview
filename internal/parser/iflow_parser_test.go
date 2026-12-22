@@ -19,6 +19,7 @@ func parseIflowSessionForTest(
 }
 
 func TestParseIflowSession(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name               string
 		filename           string
@@ -67,6 +68,7 @@ func TestParseIflowSession(t *testing.T) {
 }
 
 func TestExtractIflowProjectHints(t *testing.T) {
+	t.Parallel()
 	cwd, gitBranch := ExtractIflowProjectHints("testdata/iflow/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl")
 
 	// Expected values from the test file
@@ -77,6 +79,7 @@ func TestExtractIflowProjectHints(t *testing.T) {
 }
 
 func TestIflowSystemMessageFiltering(t *testing.T) {
+	t.Parallel()
 	results, err := parseIflowSessionForTest(
 		t,
 		"testdata/iflow/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl",
@@ -100,6 +103,7 @@ func TestIflowSystemMessageFiltering(t *testing.T) {
 }
 
 func TestIflowToolCallParsing(t *testing.T) {
+	t.Parallel()
 	results, err := parseIflowSessionForTest(
 		t,
 		"testdata/iflow/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl",
@@ -132,6 +136,7 @@ func TestIflowToolCallParsing(t *testing.T) {
 }
 
 func TestIflowBurstMerge(t *testing.T) {
+	t.Parallel()
 	results, err := parseIflowSessionForTest(
 		t,
 		"testdata/iflow/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl",
@@ -173,6 +178,7 @@ func TestIflowBurstMerge(t *testing.T) {
 }
 
 func TestIflowBurstBoundary(t *testing.T) {
+	t.Parallel()
 	// Two assistant snapshots with the same parentUuid and
 	// sub-second timestamps, but separated by a user entry.
 	// They must NOT be merged into one burst.
@@ -295,6 +301,7 @@ func TestIflowBurstBoundary(t *testing.T) {
 }
 
 func TestIflowTimestampParsing(t *testing.T) {
+	t.Parallel()
 	results, err := parseIflowSessionForTest(
 		t,
 		"testdata/iflow/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl",

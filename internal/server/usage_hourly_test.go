@@ -13,6 +13,7 @@ import (
 )
 
 func TestHandleUsageHourlyJSONShapeAndParity(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedUsageEnv(t, te)
 
@@ -47,6 +48,7 @@ func TestHandleUsageHourlyJSONShapeAndParity(t *testing.T) {
 }
 
 func TestHandleUsageHourlyEmptyDayReturnsEmptyArrays(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedUsageEnv(t, te)
 
@@ -61,6 +63,7 @@ func TestHandleUsageHourlyEmptyDayReturnsEmptyArrays(t *testing.T) {
 }
 
 func TestHandleUsageHourlyValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	cases := []struct {

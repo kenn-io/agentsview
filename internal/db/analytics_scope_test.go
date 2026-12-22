@@ -8,6 +8,7 @@ import (
 )
 
 func TestResolveAnalyticsMessageScope(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionA = "scope-sess-a"
 		sessionB = "scope-sess-b"

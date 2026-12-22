@@ -27,6 +27,7 @@ import (
 const activityDate = "2025-06-02"
 
 func TestActivityReportEndpointAllSessions(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	started, ended := activityDate+"T10:00:00Z", activityDate+"T10:02:00Z"
 	for i := range activity.DefaultSessionPageLimit + 1 {
@@ -48,6 +49,7 @@ func TestActivityReportEndpointAllSessions(t *testing.T) {
 }
 
 func TestActivityReportValidatesSizeBeforeResolvingMachine(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for _, tt := range []struct {
 		name, message string
@@ -68,6 +70,7 @@ func TestActivityReportValidatesSizeBeforeResolvingMachine(t *testing.T) {
 }
 
 func TestActivityReportRejectsFilterWhoseSignedIDExceedsLimit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	values := url.Values{
 		"preset":     {"day"},
@@ -161,6 +164,7 @@ func seedActivityReportFixture(t *testing.T, te *testEnv) {
 }
 
 func TestActivityReportEndpoint_ModelAliases(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.ModelAliases = map[string]string{
 			"m-00000000a1": "vendor/group",
@@ -213,6 +217,7 @@ func TestActivityReportEndpoint_ModelAliases(t *testing.T) {
 }
 
 func TestActivityReportEndpoint_Presets(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedActivityReportFixture(t, te)
 
@@ -284,6 +289,7 @@ func TestActivityReportEndpoint_Presets(t *testing.T) {
 }
 
 func TestActivityReportJSONIncludesExportMetadata(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedActivityReportMetadataFixture(t, te)
 
@@ -400,6 +406,7 @@ func seedFallbackModelPricing(t *testing.T, database *db.DB, model string) {
 // MUST appear in the report. A refactor flipping those flags to match
 // the analytics defaults would drop these sessions and fail here.
 func TestActivityReportEndpoint_IncludesOneShotAndAutomated(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// One-shot: a single user message (user_message_count = 1).
@@ -451,6 +458,7 @@ func TestActivityReportEndpoint_IncludesOneShotAndAutomated(t *testing.T) {
 }
 
 func TestActivityReportEndpoint_Validation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	ts := activityDate + "T00:00:00Z"
@@ -530,6 +538,7 @@ func TestActivityReportEndpoint_Validation(t *testing.T) {
 // "automated" drops interactive ones. It also confirms the response Totals
 // carry the automated/interactive session-count split.
 func TestActivityReportEndpoint_AutomationFilter(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// Automated: a single-turn session whose first message matches a known
@@ -605,6 +614,7 @@ func TestActivityReportEndpoint_AutomationFilter(t *testing.T) {
 // TestActivityReportEndpoint_GitBranchFilter guards that /activity/report honors
 // the git_branch filter (it previously ignored the param).
 func TestActivityReportEndpoint_GitBranchFilter(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seed := []struct {
 		id, branch, started, ended string
@@ -654,6 +664,7 @@ func TestActivityReportEndpoint_GitBranchFilter(t *testing.T) {
 }
 
 func TestActivityReportEndpointNegotiatesProgressAndPagesSessions(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedActivityReportFixture(t, te)
 	path := "/api/v1/activity/report?preset=day&date=" + activityDate + "&timezone=UTC"
@@ -766,6 +777,7 @@ func TestActivityReportEndpointNegotiatesProgressAndPagesSessions(t *testing.T) 
 }
 
 func TestActivityReportSessionPageRefreshKeepsRequestedSort(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedActivityReportFixture(t, te)
 	initialResponse := te.get(t, "/api/v1/activity/report?preset=day&date="+
@@ -817,6 +829,7 @@ func sessionProjects(rows []activity.SessionRow) []string {
 }
 
 func TestActivityReportSessionPageRefreshesAfterIdentityOnlyChange(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seedActivityReportFixture(t, te)
 	path := "/api/v1/activity/report?preset=day&date=" + activityDate +

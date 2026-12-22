@@ -83,6 +83,7 @@ func openSchemaDB(
 const agyBaselineFullFingerprint = "1ca98426f561fe73223c8620a238405030fdb3014444d970e1300a6009f72f43"
 
 func TestAntigravitySchemaLabel(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		fingerprint string
@@ -120,6 +121,7 @@ func TestAntigravitySchemaLabel(t *testing.T) {
 // derived from an agent name and its source_version label. It covers the
 // agent gate against SourceVersion being a generic field set by other parsers.
 func TestDecodeConfidence(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		agent         string
@@ -193,6 +195,7 @@ func TestDecodeConfidence(t *testing.T) {
 // real baseline schema matches agy-reader's recorded sha256, so the
 // known-label mapping actually fires on real databases.
 func TestAntigravitySchemaFingerprintBaseline(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	stmts := append([]string{}, agyBaselineCreateStatements...)
 	db := openSchemaDB(t, filepath.Join(dir, "baseline.db"), 1, stmts...)
@@ -206,6 +209,7 @@ func TestAntigravitySchemaFingerprintBaseline(t *testing.T) {
 }
 
 func TestAntigravitySchemaFingerprintCases(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	tests := []struct {
@@ -261,6 +265,7 @@ func TestAntigravitySchemaFingerprintCases(t *testing.T) {
 // TestAntigravityIDESourceVersionBaseline verifies the IDE parser stamps the
 // schema-fingerprint label when the .db matches the baseline schema.
 func TestAntigravityIDESourceVersionBaseline(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "aaaaaaaa-1111-2222-3333-444444444444"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -277,6 +282,7 @@ func TestAntigravityIDESourceVersionBaseline(t *testing.T) {
 // TestAntigravityCLISourceVersionBaseline verifies the CLI .db parse path
 // stamps the same label as the IDE path for the baseline schema.
 func TestAntigravityCLISourceVersionBaseline(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "bbbbbbbb-1111-2222-3333-444444444444"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -294,6 +300,7 @@ func TestAntigravityCLISourceVersionBaseline(t *testing.T) {
 // non-baseline schema (the minimal 2-table test schema, no user_version)
 // gets an agy-schema:<hex> marker rather than a fabricated release.
 func TestAntigravityIDESourceVersionUnknownSchema(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "cccccccc-1111-2222-3333-444444444444"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -316,6 +323,7 @@ func TestAntigravityIDESourceVersionUnknownSchema(t *testing.T) {
 // trajectory sidecar and persists a session with an empty SourceVersion,
 // silently losing the agy-schema marker for an unrecognized (newer) schema.
 func TestAntigravityCLIDBStepsCarriesSourceVersionOnStepError(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nosteps.db")
 	// A readable schema with NO steps table: the fingerprint query over
@@ -338,6 +346,7 @@ func TestAntigravityCLIDBStepsCarriesSourceVersionOnStepError(t *testing.T) {
 // TestAntigravityCLIPBSourceVersionEmpty verifies that a legacy .pb session
 // (no .db schema available) leaves SourceVersion empty rather than fabricating.
 func TestAntigravityCLIPBSourceVersionEmpty(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "dddddddd-1111-2222-3333-444444444444"
 	mustMkdir(t, filepath.Join(root, "conversations"))

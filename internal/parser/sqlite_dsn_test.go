@@ -11,6 +11,7 @@ import (
 )
 
 func TestSQLiteURIPath(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   string
@@ -35,6 +36,7 @@ func TestSQLiteURIPath(t *testing.T) {
 }
 
 func TestOpenSQLiteWithSpecialCharPath(t *testing.T) {
+	t.Parallel()
 	// '#' would end the URI path (dropping mode=ro into the fragment) and
 	// '%41' would percent-decode to 'A' if the path were not escaped.
 	dir := filepath.Join(t.TempDir(), "pro#ject %41")
@@ -60,6 +62,7 @@ func TestOpenSQLiteWithSpecialCharPath(t *testing.T) {
 }
 
 func TestOpenSQLiteReadOnlyStableSnapshot(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "snapshot.db")
 	writer, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)

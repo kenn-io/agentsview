@@ -25,6 +25,7 @@ var walWithFramesFixture = strings.Repeat("w", 4096)
 // Content changes are detected by SQLite's own write markers regardless of
 // any timestamp.
 func TestSQLiteContainerStateIgnoresSubSecondMtimeChanges(t *testing.T) {
+	t.Parallel()
 	dbPath, _, db := newTestDB(t)
 	require.NoError(t, db.Close())
 
@@ -52,6 +53,7 @@ func TestSQLiteContainerStateIgnoresSubSecondMtimeChanges(t *testing.T) {
 // SQLite header can never be captured, and therefore never trusted as an
 // unchanged container.
 func TestSQLiteContainerStateRejectsNonSQLiteFiles(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir() + "/opencode.db"
 	require.NoError(t, os.WriteFile(
 		path, []byte("not a sqlite database, padded to header size........................................................."), 0o644,
@@ -67,6 +69,7 @@ func TestSQLiteContainerStateRejectsNonSQLiteFiles(t *testing.T) {
 // restored or replaced database landing in the same second with the same
 // size and change counter would be indistinguishable from the original.
 func TestSQLiteContainerStateDetectsFileReplacement(t *testing.T) {
+	t.Parallel()
 	dbPath, _, db := newTestDB(t)
 	require.NoError(t, db.Close())
 
@@ -103,6 +106,7 @@ func TestSQLiteContainerStateDetectsFileReplacement(t *testing.T) {
 // the equality check sound; under any other format those bytes are opaque,
 // so the container must fail closed to "never trusted" instead.
 func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
+	t.Parallel()
 	writeWAL := func(t *testing.T, dbPath string, magic, version uint32) {
 		t.Helper()
 		header := make([]byte, 40)
@@ -150,6 +154,7 @@ func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
 // write invalidates it. Without the cache every parsed session re-queried
 // the full project table, which dominated re-parse CPU on large archives.
 func TestOpenCodeProjectsCacheReusesUntilContainerChanges(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, db := newTestDB(t)
 	defer db.Close()
 	seeder.AddProject("prj_1", "/home/user/code/app-one")

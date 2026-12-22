@@ -100,6 +100,7 @@ func TestReconfigureSourcesAppliesWithoutNewEngine(t *testing.T) {
 }
 
 func TestStartupSessionRefreshPreservesArchiveAndFreshness(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentCursorIDE, parser.AgentGemini} {
 		t.Run(string(agent), func(t *testing.T) {
 			dir := t.TempDir()

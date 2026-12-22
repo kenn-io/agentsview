@@ -133,6 +133,7 @@ func TestTelemetryOptionsPassInstallationAge(t *testing.T) {
 }
 
 func TestTelemetryCaptureHandlerScreenClaimsMigration(t *testing.T) {
+	t.Parallel()
 	const legacy = "install-one 2026-10-08 sessions"
 	setup := func(t *testing.T) (config.Config, chan []byte, http.Handler) {
 		t.Helper()

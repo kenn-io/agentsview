@@ -38,6 +38,7 @@ func writeCodexRolloutFile(t *testing.T, path, content string, compressed bool) 
 }
 
 func TestUnresolvedCodexForkSettlesInWatcherAndWakesOnParentArrival(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	const parent = "3f7746a2-1111-4111-8111-111111111111"
 	const child = "019f41aa-2222-4222-8222-222222222222"

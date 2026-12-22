@@ -178,6 +178,7 @@ func powerShellSingleQuoteForTest(s string) string {
 }
 
 func TestResumeRemoteCommandOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "devbox1~claude:abc-123", "remote-project", 1, func(s *db.Session) {
 		s.Agent = "claude"
@@ -199,6 +200,7 @@ func TestResumeRemoteCommandOnly(t *testing.T) {
 }
 
 func TestResumeRemotePiWindowsCommandOnly(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "devbox1~pi:session-1", "remote-project", 1, func(s *db.Session) {
 		s.Agent = "pi"
@@ -226,6 +228,7 @@ func TestResumeRemotePiWindowsCommandOnly(t *testing.T) {
 }
 
 func TestAntigravityResume(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"agentsview-test-terminal-missing"}`)
 	assertStatus(t, w, http.StatusOK)
@@ -313,6 +316,7 @@ func TestAntigravityResume(t *testing.T) {
 }
 
 func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.post(t, "/api/v1/config/terminal", `{"mode":"custom","custom_bin":"agentsview-test-terminal-missing"}`)
 	assertStatus(t, w, http.StatusOK)
@@ -368,6 +372,7 @@ func TestAntigravityResumeSourceAndWorkspace(t *testing.T) {
 }
 
 func TestResumeSession(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	t.Run("remote launch guard", func(t *testing.T) {
@@ -1193,6 +1198,7 @@ type resumeTestResponse struct {
 }
 
 func TestPrimaryResumeModel(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	t.Run("alphabetical tie", func(t *testing.T) {
 		te.seedSession(t, "model-selection", t.TempDir(), 5, func(s *db.Session) {
@@ -1297,6 +1303,7 @@ func TestPrimaryResumeModel(t *testing.T) {
 }
 
 func TestResumeRemoteCwd(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ agent, command string }{
 		{"claude", "claude --resume abc-123"},
 		{"kiro", "kiro-cli chat --resume-id abc-123"},
@@ -1344,6 +1351,7 @@ func TestResumeRemoteCwd(t *testing.T) {
 }
 
 func TestGetSessionDirectory(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	t.Run("removed_absolute_paths", func(t *testing.T) {
@@ -1733,6 +1741,7 @@ func TestGetSessionDirectory(t *testing.T) {
 }
 
 func TestOpenSessionDirectoryValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	t.Run("unusable_candidates", func(t *testing.T) {
@@ -1873,6 +1882,7 @@ func TestOpenSessionDirectoryValidation(t *testing.T) {
 }
 
 func TestResumeSessionDirectoryValidation(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	t.Run("unusable_candidates", func(t *testing.T) {
@@ -1943,6 +1953,7 @@ func TestResumeSessionDirectoryValidation(t *testing.T) {
 }
 
 func TestListOpeners(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/openers")
@@ -1963,6 +1974,7 @@ func TestListOpeners(t *testing.T) {
 }
 
 func TestGetTerminalConfig(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	t.Run("default config", func(t *testing.T) {

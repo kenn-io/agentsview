@@ -12,6 +12,7 @@ import (
 // A stored path that matches what the source records is verified by that
 // source; one the source contradicts stays unknown.
 func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
+	t.Parallel()
 	const stored, renamed = "https://example.com/org/app.git", "https://example.com/org/renamed.git"
 	d := testDB(t)
 	ctx := t.Context()
@@ -74,6 +75,7 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 }
 
 func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, repo, worktree                           string
 		exact, remote, linked, legacyResolved, renamed bool
@@ -183,6 +185,7 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 }
 
 func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	s := Session{ID: "devbox~source", Project: "project", Machine: "devbox", Agent: "codex", Cwd: "/old"}
@@ -202,6 +205,7 @@ func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
 }
 
 func TestRecordedCwdDoesNotVerifyCheckoutPaths(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
@@ -240,6 +244,7 @@ func TestRecordedCwdDoesNotVerifyCheckoutPaths(t *testing.T) {
 }
 
 func TestSourceRecordedRemotePreservesCheckoutEvidence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                    string
 		verified, earlierSource bool

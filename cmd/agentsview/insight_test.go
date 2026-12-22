@@ -212,6 +212,7 @@ func TestInsightGetCommand_FoundAndMissing(t *testing.T) {
 }
 
 func TestInsightGenerateCommand_StreamsAndSaves(t *testing.T) {
+	t.Parallel()
 	want := testInsight(99)
 	var ts *httptest.Server
 	ts = httptest.NewServer(http.HandlerFunc(func(
@@ -623,6 +624,7 @@ func TestInsightContextCancellation(t *testing.T) {
 }
 
 func TestInsightHumanOutputSanitizesStoredFields(t *testing.T) {
+	t.Parallel()
 	value := testInsight(17)
 	value.Project = new("project\x1b[31m")
 	value.Content = "safe\r\x1b[2Jcontent"
@@ -635,6 +637,7 @@ func TestInsightHumanOutputSanitizesStoredFields(t *testing.T) {
 }
 
 func TestInsightHumanOutputOmitsNilAndEmptyModelPrompt(t *testing.T) {
+	t.Parallel()
 	empty := ""
 	for _, tc := range []struct {
 		name   string

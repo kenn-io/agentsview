@@ -13,6 +13,7 @@ import (
 )
 
 func TestImportAcceptedRecallEntriesJSONLImportsReviewedKeepers(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
 		s.Agent = "codex"
@@ -50,6 +51,7 @@ func TestImportAcceptedRecallEntriesJSONLImportsReviewedKeepers(t *testing.T) {
 }
 
 func TestImportAcceptedRecallEntriesJSONLDeduplicatesEvidenceToolUses(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	input := strings.NewReader(`
@@ -71,6 +73,7 @@ func TestImportAcceptedRecallEntriesJSONLDeduplicatesEvidenceToolUses(t *testing
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsMissingEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	input := strings.NewReader(`
@@ -84,6 +87,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsMissingEvidence(t *testing.T) {
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsNegativeEvidenceOrdinal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	input := strings.NewReader(`
@@ -100,6 +104,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsNegativeEvidenceOrdinal(t *testi
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsInvalidType(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	input := strings.NewReader(`
@@ -116,6 +121,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsInvalidType(t *testing.T) {
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsInvalidScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	input := strings.NewReader(`
@@ -132,6 +138,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsInvalidScope(t *testing.T) {
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsInvalidConfidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	input := strings.NewReader(`
@@ -205,6 +212,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsControlCharactersInIdentityField
 }
 
 func TestImportAcceptedRecallEntriesJSONLCreatesPlaceholderSourceSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","cwd":"/repo/agentsview","git_branch":"main","agent":"codex","session_id":"s-missing","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7}}
@@ -307,6 +315,7 @@ func TestImportAcceptedRecallEntriesJSONLPlaceholderSessionStateParity(
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsReviewStateInput(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"fact","scope":"project","title":"Spoofed review","body":"The payload must not choose its trust state.","session_id":"s-missing","review_state":"human_reviewed","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":0,"ordinal_end":0}}
@@ -353,6 +362,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsHostEvidenceMetadataInput(
 }
 
 func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsMissingSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	input := strings.NewReader(`
 {"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","cwd":"/repo/agentsview","git_branch":"main","agent":"codex","session_id":"s-missing","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":3,"ordinal_end":7}}
@@ -402,6 +412,7 @@ func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsTrashedSe
 }
 
 func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsMissingEvidenceRange(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	input := strings.NewReader(`
@@ -422,6 +433,7 @@ func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsMissingEv
 }
 
 func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsValidatesEvidenceAndToolUse(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	messages := []Message{
@@ -561,6 +573,7 @@ func TestImportAcceptedRecallEntriesJSONLNeverCommitsStaleEvidenceSnapshot(
 }
 
 func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsMissingToolUse(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	insertMessages(t, d,
@@ -588,6 +601,7 @@ func TestImportAcceptedRecallEntriesJSONLRequireExistingSessionsRejectsMissingTo
 }
 
 func TestImportAcceptedRecallEntriesJSONLSkipsDuplicateIDs(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	line := `{"candidate_id":"m1","type":"debugging_method","scope":"repository","title":"Check cwd before file reads","body":"Verify cwd before retrying failed reads.","project":"agentsview","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":0,"ordinal_end":0}}`
@@ -694,6 +708,7 @@ func TestImportAcceptedRecallEntriesJSONLDuplicateRemainsIdempotentAfterEvidence
 }
 
 func TestImportAcceptedRecallEntriesJSONLSupersedesExistingRecallEntry(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
 		s.Agent = "codex"
@@ -744,6 +759,7 @@ func TestImportAcceptedRecallEntriesJSONLSupersedesExistingRecallEntry(t *testin
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsPlaceholderSupersession(t *testing.T) {
+	t.Parallel()
 	for _, dryRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dry_run=%t", dryRun), func(t *testing.T) {
 			d := testDB(t)
@@ -789,6 +805,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsPlaceholderSupersession(t *testi
 }
 
 func TestImportAcceptedRecallEntriesJSONLRejectsAlreadySupersededTarget(t *testing.T) {
+	t.Parallel()
 	for _, dryRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dry_run=%t", dryRun), func(t *testing.T) {
 			d := testDB(t)
@@ -834,6 +851,7 @@ func TestImportAcceptedRecallEntriesJSONLRejectsAlreadySupersededTarget(t *testi
 }
 
 func TestImportAcceptedRecallEntriesJSONLDryRunTracksSupersessionWithinStream(t *testing.T) {
+	t.Parallel()
 	for _, dryRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dry_run=%t", dryRun), func(t *testing.T) {
 			d := testDB(t)
@@ -876,6 +894,7 @@ func TestImportAcceptedRecallEntriesJSONLDryRunTracksSupersessionWithinStream(t 
 }
 
 func TestImportAcceptedRecallEntriesJSONLDryRunProjectsSupersessionChain(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"s1", "s2"} {
 		insertSession(t, d, id, "agentsview")
@@ -895,6 +914,7 @@ func TestImportAcceptedRecallEntriesJSONLDryRunProjectsSupersessionChain(t *test
 }
 
 func TestImportAcceptedRecallEntriesJSONLTrimsIdentityAndScopeFields(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
 		s.Agent = "codex"
@@ -953,6 +973,7 @@ func TestImportAcceptedRecallEntriesJSONLTrimsIdentityAndScopeFields(t *testing.
 }
 
 func TestImportAcceptedRecallEntriesJSONLDryRunReportsWouldImportAndSkips(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "agentsview")
 	input := strings.NewReader(`
@@ -985,6 +1006,7 @@ func TestImportAcceptedRecallEntriesJSONLDryRunReportsWouldImportAndSkips(t *tes
 }
 
 func TestImportAcceptedRecallEntriesJSONLDryRunDedupsCandidateIDsLikeRealImport(t *testing.T) {
+	t.Parallel()
 	const input = `
 {"candidate_id":"dup1","type":"fact","scope":"project","title":"First","body":"First body.","project":"agentsview","agent":"codex","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":1,"ordinal_end":1}}
 {"candidate_id":"dup1","type":"fact","scope":"project","title":"Second","body":"Second body.","project":"agentsview","agent":"codex","session_id":"s1","label":"correct","transferable":true,"provenance_ok":true,"evidence":{"ordinal_start":1,"ordinal_end":1}}

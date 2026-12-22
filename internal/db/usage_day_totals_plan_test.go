@@ -61,6 +61,7 @@ func (c *usagePlanConn) QueryContext(ctx context.Context, query string, args []d
 }
 
 func TestUsageDayTotalsOwnerLookupSeeksDates(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	// Keep background rebuilds from using the cache while the test replaces its reader to record queries.
 	database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
