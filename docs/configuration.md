@@ -2444,13 +2444,22 @@ segmentation also stays off when a query mixes Han with kana or Hangul.
 
 ASCII-only searches keep using the existing Porter index, so searches such as
 `run` still use English stemming. Because `messages_cjk_fts` is derived data,
-removing the sidecar makes AgentsView drop that optional index and fall back to
-the standard FTS5 path, and reinstalling it backfills the index on the next
-writable open. AgentsView fingerprints the native library and all cppjieba
-dictionaries and rebuilds the index atomically whenever that fingerprint
-changes; writers running with a different fingerprint leave a freshness marker
-instead of mixing incompatible token streams. Pinyin expansion stays off in the
-derived index because ASCII-only queries continue to use the Porter index.
+removing the sidecar makes AgentsView drop that optional index, and reinstalling
+it backfills the index on the next writable open.
+
+Without the index, CJK searches still find words inside unspaced sentences.
+AgentsView looks for each word you type anywhere in the same message, without
+Chinese word segmentation. For example, `검색 기능` finds messages containing both
+`검색` and `기능`. Quoted phrases containing spaces and explicit FTS5 expressions
+use the standard FTS5 index, which can miss words inside unspaced text.
+When every word is under three characters, a search may read every message, which
+can take several seconds or longer on a large archive.
+
+AgentsView fingerprints the native library and all cppjieba dictionaries and
+rebuilds the index atomically whenever that fingerprint changes; writers running
+with a different fingerprint leave a freshness marker instead of mixing
+incompatible token streams. Pinyin expansion stays off in the derived index
+because ASCII-only queries continue to use the Porter index.
 
 CJK full-text search applies only to SQLite message search, including the HTTP,
 CLI, and MCP search paths. PostgreSQL/CockroachDB and ClickHouse do not load
@@ -2475,9 +2484,9 @@ successful CJK index rebuild clears it.
 
 Index maintenance relies on TEMP triggers on the writer connection. Writes made
 without those triggers or with another sidecar fingerprint leave the index
-stale, causing CJK search to fall back to standard FTS5 and log a warning once
-per database handle. Reopening the archive with the sidecar restores the index
-and its triggers.
+stale, causing CJK search to work as it does without the index and log a warning
+once per database handle. Reopening the archive with the sidecar restores the
+index and its triggers.
 
 ### Schema tables
 
@@ -3175,7 +3184,15 @@ setting `CI` to any value. Restart the server after changing them.
 
 ### Disabling Update Checks
 
-You can turn off the CLI and web UI update check in any of three ways:
+To turn off automatic update checks in both the web UI and AgentsView Desktop,
+clear **Check for updates automatically** in **Settings > Privacy & storage**.
+This saves `disable_update_check = true` in `config.toml`. The web UI follows it
+right away. AgentsView Desktop reads it shortly after launch, and its **Check
+for Updates** menu item still works. While you are connected to a remote server,
+the checkbox changes that server only. Disconnect to change AgentsView on this
+computer.
+
+You can also turn the checks off outside Settings:
 
 | Method               | Value                                                        |
 | -------------------- | ------------------------------------------------------------ |
@@ -3183,8 +3200,10 @@ You can turn off the CLI and web UI update check in any of three ways:
 | Environment variable | `AGENTSVIEW_DISABLE_UPDATE_CHECK=1`                          |
 | CLI flag             | `--no-update-check`                                          |
 
-To turn off the desktop app's auto-updater separately, set
-`AGENTSVIEW_DESKTOP_AUTOUPDATE=0`.
+The environment variable and the flag affect only the web UI check. For
+AgentsView Desktop, `AGENTSVIEW_DESKTOP_AUTOUPDATE` overrides `config.toml`: `0`
+turns automatic checks off, and any other value turns them on. An empty value
+counts as unset.
 
 ## Find transcript images in Docbank
 

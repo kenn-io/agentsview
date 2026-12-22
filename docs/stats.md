@@ -29,8 +29,10 @@ The command gathers several categories of data:
 - **Tool, model, and agent mix.** Top tool categories, plus token and session
   mix by model and agent.
 - **Cache economics.** Cache hit ratio, spend, and savings against uncached
-  input across every agent whose messages record token usage. Totals include
-  subagent sessions; the per-session hit-ratio histogram omits subagents.
+  input across every agent that records token usage or cost. Stats counts a Claude
+  response once across selected sessions. It also counts copied replies once
+  when they share an agent and source ID. Totals include subagents, but the
+  per-session hit-ratio histogram counts only root sessions.
 - **Claude-only adoption.** Plan-mode adoption, subagent activity, and skill
   counts when the window has Claude Code sessions.
 - **Temporal activity.** Active UTC-hour buckets plus the reporter timezone.
@@ -60,15 +62,14 @@ as the authority for human versus automation scope. That classification drives
 session totals, archetypes, the `scope_human` distributions, and the
 human-scoped `agent_portfolio` fields (`by_sessions_human`,
 `by_messages_human`, `by_tokens_human`, and `primary_human`). `scope_all`
-includes every session the command includes in the selected window except
-subagents.
+includes every session the command includes in the selected window.
 
 For the `user_messages.scope_human` distribution only, AgentsView omits
 sessions with fewer than two user messages from that distribution's mean and
 buckets because the human bucket set starts at two user messages. When those
-sessions, other than subagents, are included, which by default requires
-`--include-one-shot`, they still contribute to `scope_all` and to the session
-totals according to their `is_automated` value.
+sessions are included, which by default requires `--include-one-shot`, they
+still contribute to `scope_all` and to the session totals according to their
+`is_automated` value.
 
 ## Usage
 
@@ -90,11 +91,11 @@ agentsview report stats --agent claude --include-project my-app
 | `--format`                  | `human` | Output format: `human` or `json`                                                                                 |
 | `--json`                    | `false` | Alias for `--format json`                                                                                        |
 | `--since`                   | `28d`   | Start of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` UTC day, or RFC3339 timestamp  |
-| `--until`                   | now     | End of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` UTC day, or an RFC3339 timestamp |
+| `--until`                   | now     | End of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), an inclusive `YYYY-MM-DD` UTC day, or an RFC3339 timestamp |
 | `--agent`                   | `all`   | Restrict to one agent, or leave as `all`                                                                         |
 | `--include-project`         |         | Repeatable project allowlist                                                                                     |
 | `--exclude-project`         |         | Repeatable project blocklist                                                                                     |
-| `--include-one-shot`        | `false` | Include one-shot sessions, which are excluded by default except for subagents                                    |
+| `--include-one-shot`        | `false` | Include one-shot sessions, which are excluded by default                                                         |
 | `--include-automated`       | `false` | Include automated sessions, which are excluded by default                                                        |
 | `--include-git-outcomes`    | `false` | Include git-derived outcome stats (commits, lines, files)                                                        |
 | `--include-github-outcomes` | `false` | Include GitHub pull-request counts; implies `--include-git-outcomes`                                             |
@@ -143,9 +144,9 @@ and the data in the selected window, you may see:
 Some sections are optional. `Outcome stats` appears only when you pass
 `--include-git-outcomes` or `--include-github-outcomes`, and AgentsView also
 omits it when it cannot derive any repositories from the sessions in the
-selected window. `Cache economics` disappears when no session in the window
-records per-message token usage, and `Adoption` disappears when the window has
-no Claude Code sessions.
+selected window. `Cache economics` disappears when no top-level session in the
+window records token usage or cost, whether per message or for the whole
+session, and `Adoption` disappears when the window has no Claude Code sessions.
 
 When a repository lookup fails, the outcome section lists its path, operation,
 and reason under `Incomplete:`. Multiline reasons keep their continuation lines
@@ -224,6 +225,12 @@ repositories and aggregates activity for the configured author in each one:
 - commit counts
 - lines added and removed
 - files changed
+
+The report counts each commit reachable from any local branch once across
+all checkouts. It excludes commits reachable only from tags, remote-tracking
+branches, or a detached HEAD. If you keep a local branch after a squash merge,
+both its original commits and the squash commit count when they match the
+author and date range.
 
 To include pull-request counts, pass `--include-github-outcomes`, which also
 turns on `--include-git-outcomes`. That flag triggers a GitHub token lookup

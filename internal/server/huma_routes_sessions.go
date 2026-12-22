@@ -64,7 +64,8 @@ func (s *Server) registerSessionRoutes() {
 	s.get(group, "/sessions/{id}/directory", "Get session directory", s.humaGetSessionDir)
 	s.get(group, "/sessions/{id}/search", "Search within a session", s.humaSearchSession)
 	s.post(group, "/sessions/{id}/open", "Open session directory", s.humaOpenSession)
-	s.post(group, "/sessions/upload", "Upload a session export", s.humaUploadSession)
+	registerRoute(group, http.MethodPost, "/sessions/upload", "Upload a session export",
+		s.humaUploadSession, s.humaTimeout(), removeMultipartFiles)
 	s.patch(group, "/sessions/{id}/rename", "Rename session", s.humaRenameSession)
 	s.post(group, "/sessions/batch-delete", "Batch delete sessions", s.humaBatchDeleteSessions)
 	s.deleteRoute(group, "/sessions/{id}", "Delete session", s.humaDeleteSession)

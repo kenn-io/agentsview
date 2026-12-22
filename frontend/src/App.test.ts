@@ -26,7 +26,7 @@ import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
 import { stubPendingDesktopSave } from "./lib/test-support/desktop-save.js";
 import type { DbMessage as Message } from "./lib/api/generated/index.js";
 import { hasVisibleSegments } from "./lib/utils/content-parser.js";
-import { SessionsService } from "./lib/api/generated/index.js";
+import { PinsService, SessionsService } from "./lib/api/generated/index.js";
 import { dismissFlash } from "@kenn-io/kit-ui";
 vi.mock("./lib/feature-flags.js", () => ({
   PROJECT_MAPPING_WORKSPACE_ENABLED: true,
@@ -295,6 +295,36 @@ afterEach(() => {
   dismissFlash();
 });
 
+it("keeps labeled sessions before the dashboard's first day for a date_to link", async () => {
+  stubAppDependencies();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  window.history.replaceState(null, "", "/sessions?label=bug&date_to=2026-12-10");
+  router.params = { label: "bug", date_to: "2026-12-10" };
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  sync.stats = {
+    session_count: 1,
+    message_count: 5,
+    project_count: 1,
+    machine_count: 1,
+    earliest_session: "2026-12-05T12:00:00Z",
+  };
+  await flushEffects();
+  sync.stats = null;
+  expect(sessions.filters.dateFrom).toBe("");
+  expect(sessions.filters.dateTo).toBe("2026-12-10");
+});
+
+it("loads startup stats with one-shot and automated sessions when both are included", async () => {
+  stubAppDependencies();
+  router.route = "settings";
+  sessions.filters.includeOneShot = true;
+  sessions.filters.includeAutomated = true;
+  component = mount(App, { target: document.body });
+  await flushEffects();
+  expect(sync.loadStats).toHaveBeenCalledWith({ include_one_shot: true, include_automated: true });
+});
+
 it("shows settings save errors through the app shell", async () => {
   stubAppDependencies();
   router.route = "settings";
@@ -542,6 +572,39 @@ describe("saved remote API version", () => {
 });
 
 describe("App session URL date state", () => {
+  it("drops a reused reply ID when the open transcript changes revision", async () => {
+    stubAppDependencies();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    vi.mocked(pins.loadForSession).mockRestore();
+    onTestFinished(() => {
+      messages.clear();
+      pins.clearSession();
+    });
+    const question = { id: 1, session_id: "s1", message_id: 25, ordinal: 0, created_at: "" };
+    const reply = { ...question, id: 2, message_id: 26, ordinal: 1 };
+    vi.spyOn(PinsService, "getApiV1SessionsByIdPins")
+      .mockResolvedValueOnce({ pins: [question, reply] })
+      .mockResolvedValue({ pins: [question] });
+    router.navigateToSession("s1");
+    sessions.activeSessionId = "s1";
+    messages.sessionId = "s1";
+    messages.loadedRevision = "branch-a";
+    messages.messages = [
+      msg({ id: 26, ordinal: 1, role: "assistant", content: "Approved with backup." }),
+    ];
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    expect(pins.isPinned(26)).toBe(true);
+
+    messages.loadedRevision = "branch-b";
+    messages.messages = [
+      msg({ id: 26, ordinal: 1, role: "assistant", content: "Hold for a review." }),
+    ];
+    await flushEffects();
+    expect(pins.isPinned(26)).toBe(false);
+    expect(pins.isPinned(25)).toBe(true);
+  });
+
   it("does not acknowledge a failed activity refresh", async () => {
     stubAppDependencies();
     vi.spyOn(sessions, "load").mockResolvedValue();
