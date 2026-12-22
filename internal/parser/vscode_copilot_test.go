@@ -278,7 +278,7 @@ func TestVSCodeCopilotInlineReferences(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	require.Len(t, msgs, 2)
-	assert.Equal(t, "Call `load_config` before `config.py` is read.", msgs[1].Content)
+	assert.Equal(t, "Call load_config before config.py is read.", msgs[1].Content)
 }
 
 func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
@@ -286,8 +286,10 @@ func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
 		[]byte(`{"kind":"inlineReference","name":"alias","inlineReference":{"name":"original","location":{"uri":{"path":"/src/config.py"}}}}`),
 		[]byte(`{"value":" in "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"external":"file:///src/config.py"}}`),
+		[]byte(`{"value":" and "}`),
+		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/test/config.py"}}`),
 	})
-	assert.Equal(t, "`alias` in `config.py`", text)
+	assert.Equal(t, "alias in /src/config.py and /test/config.py", text)
 }
 
 func TestParseVSCodeCopilotSession_VSCode132ResponseItems(t *testing.T) {
@@ -321,10 +323,10 @@ func TestParseVSCodeCopilotSession_VSCode132ResponseItems(t *testing.T) {
 		assistant.ToolCalls[2].InputJSON,
 	)
 	assert.Contains(t, assistant.Content,
-		"I'll read `test.txt` first.",
+		"I'll read /workspace/test.txt first.",
 	)
 	assert.Contains(t, assistant.Content,
-		"`test.txt` contains the command.",
+		"/workspace/test.txt contains the command.",
 	)
 }
 

@@ -469,7 +469,7 @@ func parseVSCodeCopilotResponse(
 			// Skip, the actual invocation comes later.
 		case "inlineReference":
 			if ref := extractVSCodeInlineReference(item); ref != "" {
-				textParts = append(textParts, "`"+ref+"`")
+				textParts = append(textParts, ref)
 			}
 		case "undoStop", "codeblockUri", "textEditGroup":
 			// Skip non-text items.
@@ -498,16 +498,22 @@ func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
 	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
 		return ""
 	}
-	return cmp.Or(ref.Name, ref.URI.displayPath(), ref.displayPath())
+	if ref.Name != "" {
+		return ref.Name
+	}
+	if ref.URI != (vscodeCopilotURI{}) {
+		return ref.URI.displayPath(true)
+	}
+	return ref.vscodeCopilotURI.displayPath(false)
 }
 
-func (uri vscodeCopilotURI) displayPath() string {
+func (uri vscodeCopilotURI) displayPath(location bool) string {
 	if strings.HasPrefix(uri.External, "https://") || strings.HasPrefix(uri.External, "http://") {
 		return uri.External
 	}
-	name := cmp.Or(uri.Path, uri.FSPath, uri.External)
-	if name == "" {
-		return ""
+	name := cmp.Or(uri.FSPath, uri.Path, strings.TrimPrefix(uri.External, "file://"))
+	if !location || name == "" {
+		return name
 	}
 	return path.Base(name)
 }
