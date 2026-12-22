@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -98,10 +99,13 @@ func TestSyncGeminiRevisions(t *testing.T) {
 		name      string
 		revisions []string
 		wantTool  bool
+		upgrade   bool
 	}{
-		{"tool only", []string{tool, tool + answer}, false},
-		{"added call and tokens", []string{draft, draft + withUsage}, true},
-		{"skipped revision", []string{draft, draft + tool + answer}, false},
+		{"tool only", []string{tool, tool + answer}, false, false},
+		{"added call and tokens", []string{draft, draft + withUsage}, true, false},
+		{"skipped revision", []string{draft, draft + tool + answer}, false, false},
+		{"shortened transcript", []string{answer, ""}, false, false},
+		{"shortened transcript on upgrade", []string{answer, ""}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -113,6 +117,9 @@ func TestSyncGeminiRevisions(t *testing.T) {
 			t.Cleanup(engine.Close)
 			for i, records := range tc.revisions {
 				require.NoError(t, os.WriteFile(path, []byte(header+records), 0o600))
+				if tc.upgrade && i > 0 {
+					require.NoError(t, database.SetSessionDataVersion(t.Context(), "gemini:late", db.CurrentDataVersion()-1))
+				}
 				engine.SyncAll(t.Context(), nil)
 				msgs, err := database.GetAllMessages(t.Context(), "gemini:late")
 				require.NoError(t, err)

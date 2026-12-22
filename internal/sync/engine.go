@@ -12703,7 +12703,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			// Keep contributing paths and content in the same transaction.
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
-			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || stale)
+			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || (stale && !revisesEarlierMessages(pw.sess.Agent)))
 			outcome.writtenSessions += written.writtenSessions
 			outcome.writtenMessages += written.writtenMessages
 			outcome.failedSessions += written.failedSessions
@@ -12781,7 +12781,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			continue
 		}
-		replaceMessages := shouldReplaceFullParseMessages(
+		replaceMessages := e.shouldReplaceFullParseMessages(ctx, s.ID, msgs,
 			pw, forceReplace, stale, revivingSourceMissing,
 		)
 
@@ -13548,6 +13548,16 @@ func revisesEarlierMessages(agent parser.AgentType) bool {
 	}, agent)
 }
 
+// reachesArchiveEnd reports whether msgs extend to the last archived message.
+// A shortened transcript does not, and replacing with it would delete history.
+func (e *Engine) reachesArchiveEnd(ctx context.Context, id string, msgs []db.Message) bool {
+	last := -1
+	if len(msgs) > 0 {
+		last = msgs[len(msgs)-1].Ordinal
+	}
+	return last >= e.db.MaxOrdinal(ctx, id)
+}
+
 type visualStudioCopilotArchiveReconcile struct {
 	preserve bool
 	merged   []db.Message
@@ -13819,7 +13829,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				prepNanos:  prepNanos,
 			}
 		}
-		replaceMessages := shouldReplaceFullParseMessages(
+		replaceMessages := e.shouldReplaceFullParseMessages(ctx, s.ID, msgs,
 			pw, forceReplace, false, false,
 		)
 		update := prepared.Signals
@@ -13892,7 +13902,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				SkipSignalUpdates:            e.disableSignalRecompute,
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
-				ReplaceIfStale:               true,
+				ReplaceIfStale:               !revisesEarlierMessages(pw.sess.Agent),
 				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
@@ -14126,12 +14136,12 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	)
 }
 
-func shouldReplaceFullParseMessages(
+func (e *Engine) shouldReplaceFullParseMessages(ctx context.Context, id string, msgs []db.Message,
 	pw pendingWrite, forceReplace, stale, revivingSourceMissing bool,
 ) bool {
-	return forceReplace || pw.forceReplace || pw.needsRetry || pw.sess.CodexFork != nil || stale ||
-		revivingSourceMissing ||
-		revisesEarlierMessages(pw.sess.Agent) ||
+	return forceReplace || pw.forceReplace || pw.needsRetry || pw.sess.CodexFork != nil || revivingSourceMissing ||
+		(stale && !revisesEarlierMessages(pw.sess.Agent)) ||
+		(revisesEarlierMessages(pw.sess.Agent) && e.reachesArchiveEnd(ctx, id, msgs)) ||
 		isCodexFormatAgent(pw.sess.Agent) ||
 		// Kiro full parses rebuild the complete accepted message projection;
 		// append semantics would retain rows removed or rewritten by the source.
