@@ -569,15 +569,13 @@ func (t *toolset) sessionOverview(
 				break
 			}
 		}
-		if len(out.LastMessages) == overviewLastMessages || len(msgs.Messages) < overviewTailFetch {
+		if len(out.LastMessages) == overviewLastMessages || len(msgs.Messages) < filter.Limit {
 			break
 		}
 		last := msgs.Messages[len(msgs.Messages)-1].Ordinal
-		if last <= 0 {
-			break
-		}
 		next := last - 1
 		filter.From = &next
+		filter.Limit = db.MaxMessageLimit
 	}
 	for i, j := 0, len(out.LastMessages)-1; i < j; i, j = i+1, j-1 {
 		out.LastMessages[i], out.LastMessages[j] =
