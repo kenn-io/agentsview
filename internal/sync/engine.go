@@ -14138,6 +14138,15 @@ func shouldReplaceFullParseMessages(
 		pw.sess.Agent == parser.AgentAntigravityCLI ||
 		pw.sess.Agent == parser.AgentQwenPaw ||
 		pw.sess.Agent == parser.AgentCortex ||
+		// Gemini completes a reply by repeating its ID. The other six
+		// agents attach later tool results to earlier calls.
+		pw.sess.Agent == parser.AgentGemini ||
+		pw.sess.Agent == parser.AgentPi ||
+		pw.sess.Agent == parser.AgentQwen ||
+		pw.sess.Agent == parser.AgentZencoder ||
+		pw.sess.Agent == parser.AgentKimi ||
+		pw.sess.Agent == parser.AgentIflow ||
+		pw.sess.Agent == parser.AgentAmp ||
 		// Vibe pairs later tool-result carrier records back to an
 		// earlier assistant tool call. An incremental append would
 		// only add the new ordinals and leave the existing tool call's
