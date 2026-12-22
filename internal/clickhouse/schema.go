@@ -17,12 +17,13 @@ import (
 // added later ship as ADD COLUMN IF NOT EXISTS entries in the table specs,
 // so an older mirror upgrades in place; the version tells operators and
 // status output which shape a mirror has. Version 11 converts string columns
-// with few distinct values to LowCardinality (see convertToLowCardinality).
+// with few distinct values to LowCardinality (see upgradeColumns).
 // Version 12 moves pricing metadata out of model_pricing (see
 // movePricingMeta) and stores pricing times as timestamps (see
 // typePricingTimes). Version 13 records launcher-link provenance. Version 14
 // adds the fork source of a session. Version 15 records direct skill uses.
-const SchemaVersion = 15
+// Version 16 defaults large transcript columns to ZSTD(3).
+const SchemaVersion = 16
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -80,14 +81,19 @@ type columnSpec struct {
 	name string
 	typ  string
 	// def is an optional DEFAULT expression. Empty uses the type default.
-	def string
+	def   string
+	codec string
 }
 
 func (c columnSpec) ddl() string {
-	if c.def == "" {
-		return c.name + " " + c.typ
+	ddl := c.name + " " + c.typ
+	if c.def != "" {
+		ddl += " DEFAULT " + c.def
 	}
-	return c.name + " " + c.typ + " DEFAULT " + c.def
+	if c.codec != "" {
+		ddl += " " + c.codec
+	}
+	return ddl
 }
 
 // indexSpec is a data skipping index.
@@ -157,6 +163,10 @@ var sessionParentIDIndex = indexSpec{
 }
 
 func col(name, typ string) columnSpec { return columnSpec{name: name, typ: typ} }
+
+func zstdString(name string) columnSpec {
+	return columnSpec{name: name, typ: tString, codec: "CODEC(ZSTD(3))"}
+}
 
 func colDefault(name, typ, def string) columnSpec {
 	return columnSpec{name: name, typ: typ, def: def}
@@ -352,7 +362,7 @@ var mirrorTables = []tableSpec{
 			col("session_id", tString),
 			col("ordinal", tInt),
 			col("role", tLowString),
-			col("content", tString),
+			zstdString("content"),
 			col("thinking_text", tString),
 			col("dialogue_text", tNullString),
 			col("timestamp", tNullTime),
@@ -611,7 +621,7 @@ var mirrorTables = []tableSpec{
 			col("category", tLowString),
 			col("call_index", tInt),
 			col("tool_use_id", tString),
-			col("input_json", tString),
+			zstdString("input_json"),
 			col("skill_name", tLowString),
 			col("result_content_length", tInt),
 			col("result_content", tString),
@@ -638,7 +648,7 @@ var mirrorTables = []tableSpec{
 			col("subagent_session_id", tString),
 			col("source", tLowString),
 			col("status", tLowString),
-			col("content", tString),
+			zstdString("content"),
 			col("content_length", tInt),
 			col("timestamp", tNullTime),
 			col("event_index", tInt),
@@ -852,7 +862,7 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 				return fmt.Errorf("adding clickhouse column %s.%s: %w", t.name, c.name, err)
 			}
 		}
-		if err := convertToLowCardinality(ctx, conn, t.name, cols, t.columns); err != nil {
+		if err := upgradeColumns(ctx, conn, t.name, cols, t.columns); err != nil {
 			return err
 		}
 		for _, i := range t.indexes {
@@ -945,7 +955,7 @@ func typePricingTimes(ctx context.Context, conn *sql.DB) error {
 	for _, table := range []string{"model_pricing", "model_pricing_bands", "genai_pricing"} {
 		columns := existing[table]
 		var statements []string
-		if columns["updated_at"] == tString {
+		if columns["updated_at"].typ == tString {
 			statements = append(statements,
 				"ALTER TABLE "+table+" RENAME COLUMN updated_at TO updated_at_text")
 		} else if _, ok := columns["updated_at_text"]; !ok {
@@ -1079,51 +1089,54 @@ func readSkipIndexes(ctx context.Context, conn *sql.DB) (map[string]map[string]s
 	return out, rows.Err()
 }
 
-// readColumns maps table name to column name to column type in the current
-// database.
-func readColumns(ctx context.Context, conn *sql.DB) (map[string]map[string]string, error) {
+// readColumns returns each column's type and explicit codec by table and name.
+func readColumns(ctx context.Context, conn *sql.DB) (map[string]map[string]columnSpec, error) {
 	rows, err := conn.QueryContext(ctx,
-		`SELECT table, name, type FROM system.columns WHERE database = currentDatabase()`)
+		`SELECT table, name, type, compression_codec FROM system.columns WHERE database = currentDatabase()`)
 	if err != nil {
 		return nil, fmt.Errorf("reading clickhouse columns: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]map[string]string{}
+	out := map[string]map[string]columnSpec{}
 	for rows.Next() {
-		var table, name, typ string
-		if err := rows.Scan(&table, &name, &typ); err != nil {
+		var table string
+		var c columnSpec
+		if err := rows.Scan(&table, &c.name, &c.typ, &c.codec); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse columns: %w", err)
 		}
 		if out[table] == nil {
-			out[table] = map[string]string{}
+			out[table] = map[string]columnSpec{}
 		}
-		out[table][name] = typ
+		out[table][c.name] = c
 	}
 	return out, rows.Err()
 }
 
-// convertToLowCardinality changes columns that a mirror created as plain
-// strings to the LowCardinality type their spec now declares. Repeated
-// values such as roles, models, and agents then take less space and filter
-// and group faster. Only that change is made: wrapping a type in
-// LowCardinality keeps every value, while other type differences could lose
-// data and stay for an operator to resolve. The ALTER returns once the table
-// metadata changes; ClickHouse rewrites existing parts in a background
-// mutation. Older binaries keep pushing, because a LowCardinality column
-// accepts plain strings.
-func convertToLowCardinality(
+// upgradeColumns only wraps existing types in LowCardinality or sets a
+// missing codec. Other type changes could lose data. LowCardinality starts
+// a background mutation. A codec change only affects new writes and merges,
+// so old parts stay readable without a forced rewrite.
+func upgradeColumns(
 	ctx context.Context, conn *sql.DB, table string,
-	current map[string]string, columns []columnSpec,
+	current map[string]columnSpec, columns []columnSpec,
 ) error {
 	for _, c := range columns {
 		have, ok := current[c.name]
-		if !ok || c.typ != "LowCardinality("+have+")" {
+		if !ok {
+			continue
+		}
+		var change string
+		switch {
+		case c.typ == "LowCardinality("+have.typ+")":
+			change = c.ddl()
+		case c.codec != "" && have.codec == "" && have.typ == c.typ:
+			change = c.name + " " + c.codec
+		default:
 			continue
 		}
 		if _, err := conn.ExecContext(ctx,
-			"ALTER TABLE "+table+" MODIFY COLUMN "+c.ddl()); err != nil {
-			return fmt.Errorf("converting clickhouse column %s.%s to %s: %w",
-				table, c.name, c.typ, err)
+			"ALTER TABLE "+table+" MODIFY COLUMN "+change); err != nil {
+			return fmt.Errorf("upgrading clickhouse column %s.%s: %w", table, c.name, err)
 		}
 	}
 	return nil
@@ -1175,7 +1188,7 @@ func checkSchemaCompatOptions(ctx context.Context, conn *sql.DB, allowDeferredBa
 		}
 	}
 	for _, table := range []string{"model_pricing", "model_pricing_bands", "genai_pricing"} {
-		if existing[table]["updated_at"] == tString {
+		if existing[table]["updated_at"].typ == tString {
 			return fmt.Errorf(
 				"clickhouse %s comes from an older agentsview version; "+
 					"run `agentsview replica clickhouse push` to upgrade it",

@@ -4000,13 +4000,13 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
-	const version = 243
+	const version = 244
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
-	const twin = "c0000000-0000-4000-8000-000000000243"
-	const forkA = "c0000000-0000-4000-8000-00000000a243"
-	const forkB = "c0000000-0000-4000-8000-00000000b243"
+	const twin = "c0000000-0000-4000-8000-000000000244"
+	const forkA = "c0000000-0000-4000-8000-00000000a244"
+	const forkB = "c0000000-0000-4000-8000-00000000b244"
 	entry := func(kind, uuid, parent, session, text string) string {
 		parentJSON := "null"
 		if parent != "" {
