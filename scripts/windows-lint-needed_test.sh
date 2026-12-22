@@ -22,7 +22,7 @@ commit() {
 check() {
     local want="$1" what="$2" got
     commit "$what"
-    got="$(bash "$ROOT/scripts/windows-lint-needed.sh" HEAD^)"
+    got="$(python3 "$ROOT/scripts/windows-lint-needed.py" HEAD^)"
     if [[ "$got" != "$want" ]]; then
         printf '%s: got %s, want %s\n' "$what" "$got" "$want" >&2
         exit 1
@@ -53,6 +53,26 @@ printf '\nvar L = 1\n' >> internal/a/linux.go
 check false 'Linux-only file'
 printf '//go:build !windows\n\npackage a\n' > internal/a/posix.go
 check false 'file excluded from Windows'
+
+constraint() {
+    printf '//go:build %s\n\npackage a\n' "$2" > internal/a/constraint.go
+    check "$1" "constraint $2"
+    rm internal/a/constraint.go
+    commit "remove constraint $2"
+}
+constraint true '(windows && amd64) || (!windows && arm64)'
+constraint true '(windows && cgo) || (!windows && !cgo)'
+constraint true '!unix'
+constraint true 'fts5 && windows'
+constraint true 'windows &&'
+constraint false '!darwin'
+constraint false '!windows && !linux'
+constraint false 'windows && !cgo'
+constraint false 'go1.20 && !race'
+printf 'package a\n' > internal/a/a_windows_arm64.go
+check false 'Windows file for another architecture'
+printf 'package a\n' > internal/a/a_windows_test.go
+check true 'Windows test file'
 printf 'module example.com/a\n' > go.mod
 check true 'module file'
 

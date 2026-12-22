@@ -13,9 +13,9 @@ cancelled push.
 
 Windows lint checks only what the Linux lint job cannot: files that build on
 Windows but not on Linux, and the lint setup. A pull request runs it when
-`scripts/windows-lint-needed.sh` finds such a change. Pushes to `main` always run
-it, which also catches a Windows-only file that a change elsewhere made
-unused.
+`scripts/windows-lint-needed.py` finds such a change. Pushes to `main` that run
+the Go jobs always run it, which also catches a Windows-only file that a change
+elsewhere made unused.
 
 ## Merge queue checks
 
@@ -126,10 +126,10 @@ ancestor permissions satisfy their checks.
   shards do, or jobs that restore its cache rebuild SQLite.
 - Jobs that restore the Linux test cache must compile with the exact flags its
   owner used: the `fts5` tag, `-trimpath`, and `CGO_CFLAGS` from the
-  `Prepare SQLite header` step, with or without `-DSQLITE_NO_SYNC`. Go keys its
-  cache on these strings, so a missing tag or a repeated flag recompiles SQLite
-  and most of the module. The Makefile leaves `CGO_CFLAGS` alone when it already
-  holds these flags.
+  `Prepare SQLite header` step, with or without `-DSQLITE_NO_SYNC`. Go keys
+  its cache on these strings, so a missing tag or a repeated flag recompiles
+  SQLite and most of the module. The Makefile leaves `CGO_CFLAGS` alone when
+  it already holds these flags.
 - `DISTRIBUTION` identifies who ships the binary. Official direct downloads use
   `kenn` and keep self-updating, like builds with no value. Any other value
   names a package manager: those builds refuse `agentsview update` installs

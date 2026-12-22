@@ -102,7 +102,7 @@ jobs:
         id: windows_lint
         working-directory: windows-lint-scope
         run: |
-          needed="$(bash scripts/windows-lint-needed.sh HEAD^1)"
+          needed="$(python3 scripts/windows-lint-needed.py HEAD^1)"
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
 
   release-commands:
@@ -736,7 +736,7 @@ jobs:
     steps: *go-test-steps
 
   # The Linux lint job covers files that build on both systems, so a pull
-  # request runs this job only when scripts/windows-lint-needed.sh finds a
+  # request runs this job only when scripts/windows-lint-needed.py finds a
   # change it alone can check. Other events always run it.
   lint-windows:
     needs: changes
