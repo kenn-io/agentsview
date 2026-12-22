@@ -441,6 +441,10 @@ func windowBounds(
 		// The query excludes its upper bound, so include the full UTC day.
 		if f.Until == to.Format(time.DateOnly) {
 			to = to.AddDate(0, 0, 1)
+			if to.Year() > 9999 {
+				return time.Time{}, time.Time{}, 0,
+					fmt.Errorf("until date must be before 9999-12-31")
+			}
 		}
 	}
 

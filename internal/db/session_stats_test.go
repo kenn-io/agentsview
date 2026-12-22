@@ -644,6 +644,11 @@ func TestWindowBounds(t *testing.T) {
 	// Fixed reference time so the tests are deterministic.
 	now := time.Date(2026, 4, 18, 12, 0, 0, 0, time.UTC)
 
+	t.Run("until exceeds last full UTC day", func(t *testing.T) {
+		_, _, _, err := windowBounds(StatsFilter{Until: "9999-12-31"}, now)
+		require.ErrorContains(t, err, "until date must be before 9999-12-31")
+	})
+
 	t.Run("same UTC day", func(t *testing.T) {
 		from, to, days, err := windowBounds(StatsFilter{Since: "2026-12-31", Until: "2026-12-31"}, now)
 		require.NoError(t, err)
