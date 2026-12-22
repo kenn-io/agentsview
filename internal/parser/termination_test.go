@@ -169,10 +169,15 @@ func TestClassify(t *testing.T) {
 			want:       TerminationAwaitingUser,
 		},
 		{
+			name:       "same-message result resolves final call",
+			messages:   []ParsedMessage{{Role: RoleAssistant, ToolCalls: []ParsedToolCall{{ToolUseID: "srv"}}, ToolResults: []ParsedToolResult{{ToolUseID: "srv"}}}},
+			stopReason: "end_turn", want: TerminationAwaitingUser,
+		},
+		{
 			// Regression: an earlier message reusing a ToolUseID
 			// must NOT mark a later unresolved call as resolved.
 			// hasOrphanedToolCall only counts results that appear
-			// strictly AFTER the last assistant message.
+			// in or after the last assistant message.
 			name: "earlier matching result does not resolve final orphan",
 			messages: []ParsedMessage{
 				{Role: RoleAssistant, ToolCalls: []ParsedToolCall{

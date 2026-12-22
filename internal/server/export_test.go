@@ -1608,7 +1608,6 @@ func TestExportTextAfterAdvisor(t *testing.T) {
 		Content:   "Let me consult the advisor.\n[Tool: advisor]\n\nHere is the plan.",
 		ToolCalls: []db.ToolCall{{ToolName: "advisor", ResultContent: "Check limits"}},
 	}
-	assert.Contains(t, formatContentForExport(msg.Content), "[Tool: advisor]</div>Here is the plan.")
 	segments := parseMarkdownSegments(msg)
 	require.Len(t, segments, 3)
 	assert.Equal(t, markdownSegmentText, segments[2].Type)

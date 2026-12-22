@@ -879,7 +879,7 @@ func TestClaudeAdvisorResults(t *testing.T) {
 		{"advisor_tool_result_error", `"error_code":"overloaded"`, "overloaded", "errored"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			line := `{"type":"assistant","uuid":"reply","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","id":"msg","content":[{"type":"server_tool_use","name":"advisor","id":"srv","input":{}},{"type":"advisor_tool_result","tool_use_id":"srv","content":{"type":"` + tc.kind + `",` + tc.fields + `}}],"usage":{"iterations":[{"type":"message","output_tokens":4}]}}}`
+			line := `{"type":"assistant","uuid":"reply","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","id":"msg","content":[{"type":"text","text":"Let me consult the advisor."},{"type":"server_tool_use","name":"advisor","id":"srv","input":{}},{"type":"advisor_tool_result","tool_use_id":"srv","content":{"type":"` + tc.kind + `",` + tc.fields + `}},{"type":"text","text":"Here is the plan."}],"usage":{"iterations":[{"type":"message","output_tokens":4}]}}}`
 			results, err := parseClaudeSession(createTestFile(t, "advisor.jsonl", line+"\n"), "project", "local")
 			require.NoError(t, err)
 			require.Len(t, results, 1)
@@ -890,19 +890,10 @@ func TestClaudeAdvisorResults(t *testing.T) {
 			result := msgs[0].ToolResults[0]
 			assert.Equal(t, tc.want, result.DecodedContent())
 			assert.Equal(t, tc.status, result.Status)
-			assert.False(t, hasOrphanedToolCall(msgs))
+			msg := msgs[0]
+			assert.Equal(t, "Let me consult the advisor.\n[Tool: advisor]\n\nHere is the plan.", msg.Content)
+			require.NotNil(t, msg.DialogueText)
+			assert.Equal(t, "Let me consult the advisor.\nHere is the plan.", *msg.DialogueText)
 		})
 	}
-}
-
-func TestClaudeAdvisorFollowedByText(t *testing.T) {
-	line := `{"type":"assistant","uuid":"reply","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","id":"msg","content":[{"type":"text","text":"Let me consult the advisor."},{"type":"server_tool_use","name":"advisor","id":"srv","input":{}},{"type":"advisor_tool_result","tool_use_id":"srv","content":{"type":"advisor_result","text":"Check limits"}},{"type":"text","text":"Here is the plan."}]}}`
-	results, err := parseClaudeSession(createTestFile(t, "advisor.jsonl", line+"\n"), "project", "local")
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	require.Len(t, results[0].Messages, 1)
-	msg := results[0].Messages[0]
-	assert.Equal(t, "Let me consult the advisor.\n[Tool: advisor]\n\nHere is the plan.", msg.Content)
-	require.NotNil(t, msg.DialogueText)
-	assert.Equal(t, "Let me consult the advisor.\nHere is the plan.", *msg.DialogueText)
 }

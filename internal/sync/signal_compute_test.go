@@ -271,6 +271,16 @@ func TestExtractMostCommonModel(t *testing.T) {
 	assert.Equal(t, "claude-sonnet-4-5", extractMostCommonModel(tied), "tied")
 
 	assert.Empty(t, extractMostCommonModel(nil), "empty")
+
+	advisorMsgs := []db.Message{
+		{Role: "assistant", Model: "sonnet", IsSystem: true},
+		{Role: "assistant", Model: "opus", ClaudeRequestID: "/advisor/1", IsSystem: true},
+		{Role: "assistant", Model: "opus", ClaudeRequestID: "/advisor/2", IsSystem: true},
+	}
+	assert.Equal(t, "sonnet", extractMostCommonModel(advisorMsgs))
+	counts, _, _ := extractModelCounts(advisorMsgs)
+	assert.Equal(t, map[string]int{"sonnet": 1}, counts)
+
 }
 
 func TestExtractLastMessageRole(t *testing.T) {
