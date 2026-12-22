@@ -524,7 +524,7 @@ type claudeLayoutSpec struct {
 	dirLabel      string
 	debounceScope string
 	watchGlobs    []string
-	listFiles     func(string) []DiscoveredFile
+	s3Scanner     func() S3SessionScanner
 	// sidecarSources includes persisted tool-result companions in source
 	// fingerprints and, for sync, maps a root session's companion to its
 	// subagent transcripts too. The Claude provider keeps this off: its
@@ -543,7 +543,7 @@ func claudeLayoutSpecClaude() claudeLayoutSpec {
 		dirLabel:      "Claude project directory",
 		debounceScope: "projects",
 		watchGlobs:    []string{"*.jsonl", "agent-*.meta.json"},
-		listFiles:     ClaudeProjectSessionFiles,
+		s3Scanner:     claudeS3Scanner,
 	}
 }
 
@@ -562,6 +562,16 @@ func newClaudeLayoutSourceSet(
 	return claudeSourceSet{spec: spec, roots: cleanJSONLRoots(roots)}
 }
 
+func (s claudeSourceSet) sessionFiles(root string, idx *ClaudeSubagentIndex) ([]DiscoveredFile, error) {
+	if isS3URI(root) && s.spec.s3Scanner != nil {
+		return s3PrefixScan(root, s.spec.s3Scanner())
+	}
+	if s.spec.agent != AgentClaude {
+		idx = nil
+	}
+	return projectJSONLSessionFiles(root, s.spec.agent, nil, nil, idx), nil
+}
+
 func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 	var sources []SourceRef
 	seen := make(map[string]struct{})
@@ -570,11 +580,9 @@ func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var files []DiscoveredFile
-		if s.spec.agent == AgentClaude && subagentIdx != nil {
-			files = projectJSONLSessionFiles(root, AgentClaude, claudeS3Scanner, nil, subagentIdx)
-		} else {
-			files = s.spec.listFiles(root)
+		files, err := s.sessionFiles(root, subagentIdx)
+		if err != nil {
+			return nil, err
 		}
 		for _, file := range files {
 			source, ok := s.discoveredSourceRef(root, file)
@@ -673,7 +681,11 @@ func (s claudeSourceSet) discoverEachRoot(
 	yield func(SourceRef) error,
 ) error {
 	if strings.HasPrefix(root, "s3://") {
-		for _, file := range s.spec.listFiles(root) {
+		files, err := s.sessionFiles(root, nil)
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
 			source, ok := s.discoveredSourceRef(root, file)
 			if ok {
 				if err := yield(source); err != nil {

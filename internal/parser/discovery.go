@@ -556,7 +556,8 @@ func projectJSONLSessionFiles(
 		if scanner == nil {
 			return nil
 		}
-		return s3PrefixScan(projectsDir, scanner())
+		files, _ := s3PrefixScan(projectsDir, scanner())
+		return files
 	}
 	entries, err := os.ReadDir(projectsDir)
 	if err != nil {

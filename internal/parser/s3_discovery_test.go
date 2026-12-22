@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -263,4 +265,38 @@ func TestCursorWatchPlanSkipsS3Roots(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, plan.Roots, 1)
 	assert.Equal(t, local, plan.Roots[0].Path)
+}
+
+func TestS3ListingFailure(t *testing.T) {
+	oldList := listS3Objects
+	t.Cleanup(func() { listS3Objects = oldList })
+	failure := errors.New("access denied")
+	listS3Objects = func(string) ([]S3Object, error) { return nil, failure }
+
+	for _, agent := range []AgentType{AgentClaude, AgentCodex, AgentCursor, AgentIcodemate} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := "s3://bucket/laptop/raw/" + string(agent)
+			roots := []string{root}
+			var set interface {
+				Discover(context.Context) ([]SourceRef, error)
+				StreamingDiscoverer
+			}
+			switch agent {
+			case AgentClaude:
+				set = newClaudeSourceSet(roots)
+			case AgentCodex:
+				set = newCodexSourceSet(agent, roots)
+			case AgentCursor:
+				set = newCursorSourceSet(roots)
+			case AgentIcodemate:
+				set = newIcodemateCLISourceSet(roots)
+			}
+			_, err := set.Discover(t.Context())
+			assert.ErrorIs(t, err, failure)
+			assert.ErrorContains(t, err, root)
+			err = set.DiscoverEach(t.Context(), func(SourceRef) error { return nil })
+			assert.ErrorIs(t, err, failure)
+			assert.ErrorContains(t, err, root)
+		})
+	}
 }
