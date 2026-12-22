@@ -164,3 +164,15 @@ describe("summaryForDateRange", () => {
     expect(derived.projectTotals).toEqual([]);
   });
 });
+
+it("lists only unpriced models in the selection", () => {
+  const source = window();
+  source.unpricedModels = ["a", "b"];
+  source.daily = ["a", "b", "b"].map((modelName, i) =>
+    day({
+      date: `2024-01-0${i + 1}`,
+      modelBreakdowns: [{ modelName, ...tokens(1, 0), cost: { microdollars: 0 }, unpriced: true }],
+    }),
+  );
+  expect(summaryForDateRange(source, "2024-01-02", "2024-01-03").unpricedModels).toEqual(["b"]);
+});

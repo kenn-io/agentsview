@@ -472,6 +472,7 @@ type UsageSummaryResult struct {
 	CacheStats       CacheStats                        `json:"cacheStats"`
 	UnsupportedUsage *UnsupportedUsage                 `json:"unsupportedUsage,omitempty"`
 	ModelAliases     map[string]string                 `json:"model_aliases,omitempty"`
+	UnpricedModels   []string                          `json:"unpricedModels,omitempty"`
 	// PlanOnlySessions counts matching sessions billed as plan usage, which
 	// the token and cost figures leave out.
 	PlanOnlySessions int `json:"planOnlySessions,omitempty"`
@@ -592,6 +593,7 @@ func buildUsageSummary(
 ) (*UsageSummaryResult, error) {
 	out := &UsageSummaryResult{
 		CatchingUp:             result.CatchingUp,
+		UnpricedModels:         result.UnpricedModels,
 		PlanOnlySessions:       planUsage.PlanOnly,
 		PartlyCapturedSessions: planUsage.PartlyCaptured,
 		SchemaVersion:          result.SchemaVersion,

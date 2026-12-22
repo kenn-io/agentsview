@@ -33151,6 +33151,7 @@ type DBModelBreakdown struct {
 	InputTokens         int64      `json:"inputTokens"`
 	ModelName           string     `json:"modelName" validate:"required"`
 	OutputTokens        int64      `json:"outputTokens"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBModelBreakdown) Validate() error {
@@ -36797,6 +36798,7 @@ type UsageSummaryResponse struct {
 	SessionCounts          DBUsageSessionCounts             `json:"sessionCounts"`
 	To                     string                           `json:"to" validate:"required"`
 	Totals                 DBUsageTotals                    `json:"totals"`
+	UnpricedModels         []string                         `json:"unpricedModels,omitempty"`
 	UnsupportedUsage       *UnsupportedUsage                `json:"unsupportedUsage,omitempty"`
 }
 

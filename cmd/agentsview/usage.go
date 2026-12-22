@@ -312,9 +312,10 @@ type UsageStatuslineConfig struct {
 // money.Money so callers read exact microdollars instead of scraping the
 // formatted string.
 type usageStatuslineReport struct {
-	Date  string      `json:"date"`
-	Cost  money.Money `json:"cost"`
-	Agent string      `json:"agent,omitempty"`
+	UnpricedModels []string    `json:"unpricedModels,omitempty"`
+	Date           string      `json:"date"`
+	Cost           money.Money `json:"cost"`
+	Agent          string      `json:"agent,omitempty"`
 }
 
 func usageDateForTimezone(now time.Time, timezone string) string {
@@ -385,9 +386,10 @@ func writeUsageStatuslineJSON(
 ) error {
 	enc := jsontext.NewEncoder(w, jsontext.WithIndent("  "))
 	report := usageStatuslineReport{
-		Date:  date,
-		Cost:  result.Totals.TotalCost,
-		Agent: agent,
+		UnpricedModels: result.UnpricedModels,
+		Date:           date,
+		Cost:           result.Totals.TotalCost,
+		Agent:          agent,
 	}
 	if err := json.MarshalEncode(enc, report); err != nil {
 		return err
@@ -396,13 +398,26 @@ func writeUsageStatuslineJSON(
 }
 
 func printUsageStatusline(w io.Writer, result db.DailyUsageResult, agent string) error {
+	var notes []string
 	if agent != "" {
-		_, err := fmt.Fprintf(w, "%s today (%s)\n",
-			fmtCost(result.Totals.TotalCost), agent)
-		return err
+		notes = append(notes, sanitizeTerminal(agent))
 	}
-	_, err := fmt.Fprintf(w, "%s today\n", fmtCost(result.Totals.TotalCost))
+	if note := unpricedNote(result.UnpricedModels); note != "" {
+		notes = append(notes, note)
+	}
+	suffix := ""
+	if len(notes) > 0 {
+		suffix = " (" + strings.Join(notes, "; ") + ")"
+	}
+	_, err := fmt.Fprintf(w, "%s today%s\n", fmtCost(result.Totals.TotalCost), suffix)
 	return err
+}
+
+func unpricedNote(models []string) string {
+	if len(models) == 0 {
+		return ""
+	}
+	return "unpriced: " + sanitizeTerminal(strings.Join(models, ", "))
 }
 
 func applyCustomPricing(database *db.DB, cfg config.Config) {
@@ -768,6 +783,7 @@ func fetchHTTPDailyUsage(
 		Totals:        out.Totals,
 		SessionCounts: out.SessionCounts,
 	}
+	report.UnpricedModels = out.UnpricedModels
 	if out.PlanOnlySessions != nil {
 		report.PlanOnlySessions = int(*out.PlanOnlySessions)
 	}
@@ -830,6 +846,10 @@ func printDailyTable(
 
 		if breakdown {
 			for _, mb := range day.ModelBreakdowns {
+				cost := fmtCost(mb.Cost)
+				if mb.Unpriced && mb.Cost.Microdollars == 0 {
+					cost = "n/a"
+				}
 				fmt.Fprintf(w,
 					"  %s\t%d\t%d\t%d\t%d\t%s\t\n",
 					mb.ModelName,
@@ -837,7 +857,7 @@ func printDailyTable(
 					mb.OutputTokens,
 					mb.CacheCreationTokens,
 					mb.CacheReadTokens,
-					fmtCost(mb.Cost),
+					cost,
 				)
 			}
 		}
@@ -845,12 +865,12 @@ func printDailyTable(
 
 	fmt.Fprintln(w,
 		"----\t-----\t------\t--------\t--------\t----\t------")
-	fmt.Fprintf(w, "TOTAL\t%d\t%d\t%d\t%d\t%s\t\n",
+	fmt.Fprintf(w, "TOTAL\t%d\t%d\t%d\t%d\t%s\t%s\n",
 		result.Totals.InputTokens,
 		result.Totals.OutputTokens,
 		result.Totals.CacheCreationTokens,
 		result.Totals.CacheReadTokens,
-		fmtCost(result.Totals.TotalCost),
+		fmtCost(result.Totals.TotalCost), unpricedNote(result.UnpricedModels),
 	)
 
 	return w.Flush()

@@ -1007,7 +1007,7 @@ func pgDailyUsageAmounts(
 ) (
 	inputTok, outputTok, cacheCrTok, cacheRdTok int,
 	cost, savings money.Money,
-	err error,
+	unpriced bool, err error,
 ) {
 	fact := pgDailyUsageRowFact(r)
 	inputTok, outputTok, cacheCrTok, cacheRdTok = int(fact.InputTokens), int(fact.OutputTokens), int(fact.CacheCreationTokens), int(fact.CacheReadTokens)
@@ -1033,7 +1033,7 @@ func pgDailyUsageAmounts(
 			r.providerID, r.model, pgUsageLookupModel(r.model, r.pricingTS),
 			pgUsagePricingTimestamp(r.pricingTS))
 		if err != nil {
-			return 0, 0, 0, 0, money.Money{}, money.Money{}, err
+			return 0, 0, 0, 0, money.Money{}, money.Money{}, false, err
 		}
 		rates = lookup.Rates
 		cost, err = rates.CostForTokensScoped(
@@ -1041,7 +1041,7 @@ func pgDailyUsageAmounts(
 			inputTok, outputTok, reasoningTok, cacheCrTok, cacheCr1hTok,
 			cacheRdTok)
 		if err != nil {
-			return 0, 0, 0, 0, money.Money{}, money.Money{},
+			return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 				fmt.Errorf("pricing pg usage row for model %q: %w", r.model, err)
 		}
 		// Anthropic bills server-side web search per request on top of
@@ -1049,7 +1049,7 @@ func pgDailyUsageAmounts(
 		cost, err = export.AddWebSearchFee(
 			cost, int(fact.WebSearchRequests))
 		if err != nil {
-			return 0, 0, 0, 0, money.Money{}, money.Money{},
+			return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 				fmt.Errorf("pricing pg usage row for model %q: %w", r.model, err)
 		}
 		if r.cost.Valid && r.costSource != db.CopilotReportedCostSource &&
@@ -1075,7 +1075,7 @@ func pgDailyUsageAmounts(
 			r.providerID, r.model, pgUsageLookupModel(r.model, r.pricingTS),
 			pgUsagePricingTimestamp(r.pricingTS))
 		if err != nil {
-			return 0, 0, 0, 0, money.Money{}, money.Money{},
+			return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 				fmt.Errorf("pricing pg reported usage cache savings for model %q: %w", r.model, err)
 		}
 		savingsRates = savingsLookup.Rates
@@ -1086,19 +1086,19 @@ func pgDailyUsageAmounts(
 	readRate, err := money.Sub(
 		savingsRates.InputPerMTok, savingsRates.CacheReadPerMTok)
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{},
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("deriving pg cache read rate for model %q: %w", r.model, err)
 	}
 	creationRate, err := money.Sub(
 		savingsRates.InputPerMTok, savingsRates.CacheWritePerMTok)
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{},
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("deriving pg cache creation rate for model %q: %w", r.model, err)
 	}
 	creation1hRate, err := money.Sub(
 		savingsRates.InputPerMTok, savingsRates.EffectiveCacheWrite1hPerMTok())
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{},
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("deriving pg 1h cache creation rate for model %q: %w", r.model, err)
 	}
 	savings, err = money.SignedCostPerMillion([]money.RatedTokens{
@@ -1107,10 +1107,10 @@ func pgDailyUsageAmounts(
 		{Tokens: int64(cacheCr1hTok), Rate: creation1hRate},
 	})
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{},
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false,
 			fmt.Errorf("pricing pg cache savings for model %q: %w", r.model, err)
 	}
-	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, nil
+	return inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, !reported.Valid && !lookup.OK, nil
 }
 
 func pgDailyUsageRowFact(r pgDailyUsageScanRow) usagefacts.Fact {
@@ -1703,6 +1703,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 	defer rows.Close()
 
 	accum := make(map[pgDailyUsageKey]*pgDailyUsageBucket)
+	unpriced := db.UnpricedUsage{}
 	sessionCosts := make(map[string]pgDailyUsageSessionCost)
 	useAuthoritativeCost := !f.HasModelFilter()
 	seen := make(map[activity.UsageDedupToken]int)
@@ -1772,7 +1773,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 			projectLabels[r.project] = struct{}{}
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, priceErr := pgDailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, missing, priceErr := pgDailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return db.DailyUsageResult{}, priceErr
 		}
@@ -1801,6 +1802,9 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		b.cacheCr += cacheCrTok
 		b.cacheRd += cacheRdTok
 
+		if missing && (r.reasoningTokens != 0 || inputTok != 0 || outputTok != 0 || cacheCrTok != 0 || cacheRdTok != 0) {
+			unpriced.Add(r.sessionID, key.date, key.model)
+		}
 		sc := sessionCosts[r.sessionID]
 		if sc.estimated == nil {
 			sc.estimated = make(map[pgDailyUsageKey]money.Money)
@@ -1830,6 +1834,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 	for _, sessionID := range sessionIDs {
 		sc := sessionCosts[sessionID]
 		if sc.authoritative != nil {
+			delete(unpriced, sessionID)
 			keys := make([]pgDailyUsageKey, 0, len(sc.estimated))
 			for key := range sc.estimated {
 				keys = append(keys, key)
@@ -2038,12 +2043,13 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 				"building pricing block: %w", err)
 		}
 		return db.DailyUsageResult{
-			SchemaVersion: export.UsageDailySchemaVersion,
-			Pricing:       &pricingBlock,
-			Projects:      export.ProjectMapForWire(projects),
-			Daily:         daily,
-			Totals:        totals,
-			SessionCounts: sessionCounts,
+			SchemaVersion:  export.UsageDailySchemaVersion,
+			Pricing:        &pricingBlock,
+			Projects:       export.ProjectMapForWire(projects),
+			Daily:          daily,
+			UnpricedModels: unpriced.Mark(daily),
+			Totals:         totals,
+			SessionCounts:  sessionCounts,
 		}, nil
 	}
 
@@ -2273,12 +2279,13 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 			"building pricing block: %w", err)
 	}
 	result := db.DailyUsageResult{
-		SchemaVersion: export.UsageDailySchemaVersion,
-		Pricing:       &pricingBlock,
-		Projects:      export.ProjectMapForWire(projects),
-		Daily:         daily,
-		Totals:        totals,
-		SessionCounts: sessionCounts,
+		SchemaVersion:  export.UsageDailySchemaVersion,
+		Pricing:        &pricingBlock,
+		Projects:       export.ProjectMapForWire(projects),
+		Daily:          daily,
+		UnpricedModels: unpriced.Mark(daily),
+		Totals:         totals,
+		SessionCounts:  sessionCounts,
 	}
 	result.Pairwise = pgDailyPairwiseSides(accum, sessionCosts, sessionIDs, sides)
 	if result.Bytes() > kept.DefaultMaxBytes {
@@ -2487,7 +2494,7 @@ func (s *Store) readTopSessions(ctx context.Context, f db.UsageFilter) ([]db.Top
 			continue
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, priceErr := pgDailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, _, priceErr := pgDailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return nil, priceErr
 		}

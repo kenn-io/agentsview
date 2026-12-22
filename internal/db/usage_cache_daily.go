@@ -79,6 +79,7 @@ func (db *DB) assembleDailyUsageFacts(
 	resolver *export.PricingResolver,
 ) (DailyUsageResult, error) {
 	accum := make(map[usageCostAllocationKey]*usageDailyFactsBucket)
+	unpriced := UnpricedUsage{}
 	sessionCosts := make(map[string]usageDailyFactsSessionCost)
 	projectLabels := make(map[string]struct{})
 	useAuthoritative := !filter.HasModelFilter()
@@ -131,8 +132,12 @@ func (db *DB) assembleDailyUsageFacts(
 		if group.Project != "" {
 			projectLabels[group.Project] = struct{}{}
 		}
-		if err := recordUsageFactsPricing(resolver, group); err != nil {
+		missing, err := recordUsageFactsPricing(resolver, group)
+		if err != nil {
 			return DailyUsageResult{}, fmt.Errorf("recording daily usage pricing: %w", err)
+		}
+		if missing && (group.ReasoningTokens != 0 || group.InputTokens != 0 || group.OutputTokens != 0 || group.CacheCreationTokens != 0 || group.CacheReadTokens != 0) {
+			unpriced.Add(group.SessionID, key.date, key.model)
 		}
 	}
 
@@ -145,6 +150,7 @@ func (db *DB) assembleDailyUsageFacts(
 		session := sessionCosts[sessionID]
 		costs := session.estimated
 		if session.authoritative != nil {
+			delete(unpriced, sessionID)
 			costs = allocateUsageCostByKey(*session.authoritative, session.estimated)
 			resolver.RecordUnattributedReported()
 		}
@@ -187,12 +193,13 @@ func (db *DB) assembleDailyUsageFacts(
 		return DailyUsageResult{}, fmt.Errorf("building pricing block: %w", err)
 	}
 	result := DailyUsageResult{
-		SchemaVersion: export.UsageDailySchemaVersion,
-		Pricing:       &pricingBlock,
-		Projects:      export.ProjectMapForWire(projects),
-		Daily:         projectRows.Daily,
-		Totals:        totals,
-		SessionCounts: projectRows.SessionCounts,
+		SchemaVersion:  export.UsageDailySchemaVersion,
+		Pricing:        &pricingBlock,
+		Projects:       export.ProjectMapForWire(projects),
+		Daily:          projectRows.Daily,
+		UnpricedModels: unpriced.Mark(projectRows.Daily),
+		Totals:         totals,
+		SessionCounts:  projectRows.SessionCounts,
 	}
 	if filter.PairwiseSides {
 		sides := facts.PairwiseEvidence
@@ -226,7 +233,7 @@ func (db *DB) assembleDailyUsageFacts(
 
 func recordUsageFactsPricing(
 	resolver *export.PricingResolver, group usageFactsGroup,
-) error {
+) (bool, error) {
 	timestamp := usagePricingTimestamp(group.PricingTimestamp)
 	_, baseLookup := resolver.ResolveAt(
 		group.Model, group.PricedModel,
@@ -238,15 +245,15 @@ func recordUsageFactsPricing(
 		requestCount = group.BaseRequestCount
 	}
 	if group.ComputedAggregateCount == 0 && requestCount == 0 {
-		return nil
+		return false, nil
 	}
 	_, computedLookup, err := resolver.ResolveBilledAt(
 		group.ProviderID, group.Model, group.PricedModel, timestamp)
 	if err != nil {
-		return fmt.Errorf("resolving billed pricing for model %q: %w", group.Model, err)
+		return false, fmt.Errorf("resolving billed pricing for model %q: %w", group.Model, err)
 	}
 	resolver.RecordResolvedCounts(group.Model, group.PricedModel, computedLookup, 0, requestCount, group.ComputedAggregateCount, group.BandThreshold)
-	return nil
+	return !computedLookup.OK, nil
 }
 
 func buildDailyUsageFactsEntries(

@@ -124,6 +124,7 @@ type UsageSummaryResponse struct {
 	UnsupportedUsage *UnsupportedUsage                 `json:"unsupportedUsage,omitempty"`
 	Comparison       *Comparison                       `json:"comparison,omitempty"`
 	ModelAliases     map[string]string                 `json:"model_aliases,omitempty"`
+	UnpricedModels   []string                          `json:"unpricedModels,omitempty"`
 	// PlanOnlySessions counts matching sessions billed as plan usage, which
 	// the token and cost figures leave out.
 	PlanOnlySessions int `json:"planOnlySessions,omitempty"`
@@ -152,6 +153,7 @@ func usageSummaryResponseFromService(
 		SessionCounts:          res.SessionCounts,
 		CacheStats:             cacheStatsFromService(res.CacheStats),
 		UnsupportedUsage:       unsupportedUsageFromService(res.UnsupportedUsage),
+		UnpricedModels:         res.UnpricedModels,
 		PlanOnlySessions:       res.PlanOnlySessions,
 		PartlyCapturedSessions: res.PartlyCapturedSessions,
 	}

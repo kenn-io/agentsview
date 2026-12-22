@@ -1156,6 +1156,13 @@ func (b *directBackend) UsageSummary(
 		if err := b.modelGroups.GroupDaily(result.Daily); err != nil {
 			return nil, err
 		}
+		if len(result.UnpricedModels) > 0 {
+			names := map[string]bool{}
+			for _, name := range result.UnpricedModels {
+				names[b.modelGroups.Name(name)] = true
+			}
+			result.UnpricedModels = db.SortedKeys(names)
+		}
 		result.SchemaVersion = 0
 		result.Pricing = nil
 	}

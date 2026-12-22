@@ -2300,6 +2300,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - modelName
         - inputTokens
@@ -9880,6 +9882,10 @@ components:
           type: string
         totals:
           $ref: "#/components/schemas/DbUsageTotals"
+        unpricedModels:
+          items:
+            type: string
+          type: array
         unsupportedUsage:
           $ref: "#/components/schemas/UnsupportedUsage"
       required:

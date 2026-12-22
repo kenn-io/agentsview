@@ -11,6 +11,7 @@ export function summaryForDateRange(
 ): UsageSummaryResponse {
   const daily = summary.daily.filter((day) => day.date >= from && day.date <= to);
   const projectTotals = new Map<string, UsageSummaryResponse["projectTotals"][number]>();
+  const unpriced = new Set<string>();
   const modelTotals = new Map<string, UsageSummaryResponse["modelTotals"][number]>();
   const agentTotals = new Map<string, UsageSummaryResponse["agentTotals"][number]>();
   const branchTotals = new Map<string, UsageSummaryResponse["branchTotals"][number]>();
@@ -46,6 +47,7 @@ export function summaryForDateRange(
     }
 
     for (const item of day.modelBreakdowns ?? []) {
+      if (item.unpriced) unpriced.add(item.modelName);
       const total = modelTotals.get(item.modelName) ?? {
         model: item.modelName,
         inputTokens: 0,
@@ -126,6 +128,7 @@ export function summaryForDateRange(
 
   return {
     ...summary,
+    unpricedModels: unpriced.size ? [...unpriced].sort() : undefined,
     from,
     to,
     daily,

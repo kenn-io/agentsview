@@ -199,6 +199,7 @@ func AssertRecordedCostUsage(t *testing.T, store db.Store) {
 	filter := db.UsageFilter{From: RecordedCostDay, To: RecordedCostDay, Timezone: "UTC"}
 	daily, err := store.GetDailyUsage(ctx, filter)
 	require.NoError(t, err, "daily usage")
+	assert.Equal(t, []string{"rc-custom"}, daily.UnpricedModels)
 	assert.Equal(t, int64(RecordedCostDailyTotal), daily.Totals.TotalCost.Microdollars,
 		"daily total cost")
 	require.Len(t, daily.Daily, 1, "daily rows")

@@ -1328,6 +1328,18 @@ func TestUsageModelGroups(t *testing.T) {
 	msg := dbtest.AsstMsg("other", 1, "done")
 	msg.Timestamp, msg.Model, msg.TokenUsage = started, "other", []byte(`{"input_tokens":5}`)
 	dbtest.SeedSessionWithMessages(t, d, "other", "gamma", []db.Message{dbtest.UserMsg("other", 0, "hello"), msg}, dbtest.WithMessageCounts(2, 1), func(s *db.Session) { s.StartedAt, s.EndedAt = &started, &started })
+	t.Run("unpriced names", func(t *testing.T) {
+		be := service.NewDirectBackend(d, nil, service.WithModelGroups(service.NewModelGroups(map[string]string{"other": "custom"})))
+		req := service.UsageRequest{From: "2024-06-01", To: "2024-06-01", IncludeOneShot: true, GroupModels: true}
+		grouped, err := be.UsageSummary(t.Context(), req)
+		require.NoError(t, err)
+		assert.Contains(t, grouped.UnpricedModels, "custom")
+		req.GroupModels = false
+		raw, err := be.UsageSummary(t.Context(), req)
+		require.NoError(t, err)
+		assert.Contains(t, raw.UnpricedModels, "other")
+		assert.NotContains(t, raw.UnpricedModels, "custom")
+	})
 	t.Run("aliases", func(t *testing.T) {
 		groups := service.NewModelGroups(map[string]string{
 			"claude-sonnet-4-20250514": "group", "gpt-4o": "group", "absent": "group",

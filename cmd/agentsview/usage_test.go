@@ -645,6 +645,7 @@ func TestFetchHTTPDailyUsage(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, got.Daily, 1)
+	assert.Equal(t, []string{"custom"}, got.UnpricedModels)
 	assert.Equal(t, "Bearer secret-token", gotAuth)
 	assert.Equal(t, export.UsageDailySchemaVersion, got.SchemaVersion)
 	require.NotNil(t, got.Pricing)
@@ -2095,6 +2096,7 @@ func TestNewUsageCursorCommandExplicitMemberFilterDoesNotReuseConfigSibling(t *t
 // sampleDailyUsageJSON is a full usage summary body with a single day and
 // non-zero totals, shared by the HTTP and daemon usage tests.
 const sampleDailyUsageJSON = `{
+ "unpricedModels":["custom"],
 	"schema_version": 6,
 	"from": "2026-06-01",
 	"to": "2026-06-02",
@@ -2488,4 +2490,26 @@ func TestCursorSyncUnresolvedMemberPreservesExport(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUnpricedUsageOutput(t *testing.T) {
+	result := db.DailyUsageResult{UnpricedModels: []string{"custom"}, Daily: []db.DailyUsageEntry{{Date: "2026-05-20", ModelBreakdowns: []db.ModelBreakdown{{ModelName: "custom", Unpriced: true}, {ModelName: "free"}}}}}
+	var out bytes.Buffer
+	require.NoError(t, printDailyTable(&out, result, true))
+	assert.Regexp(t, `TOTAL.*unpriced: custom`, out.String())
+	assert.Regexp(t, `custom.*n/a`, out.String())
+	assert.Regexp(t, `free.*\$0.00`, out.String())
+	for agent, want := range map[string]string{"": "$0.00 today (unpriced: custom)", "claude": "$0.00 today (claude; unpriced: custom)"} {
+		out.Reset()
+		require.NoError(t, printUsageStatusline(&out, result, agent))
+		assert.Equal(t, want+"\n", out.String())
+	}
+	out.Reset()
+	require.NoError(t, writeUsageStatuslineJSON(&out, result, "", "2026-05-20"))
+	var report usageStatuslineReport
+	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
+	assert.Equal(t, result.UnpricedModels, report.UnpricedModels)
+	out.Reset()
+	require.NoError(t, printUsageStatusline(&out, db.DailyUsageResult{}, ""))
+	assert.Equal(t, "$0.00 today\n", out.String())
 }

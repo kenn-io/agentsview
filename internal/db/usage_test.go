@@ -105,7 +105,7 @@ func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resolver := pricingBandTestResolver()
-			_, _, _, _, cost, _, err := dailyUsageAmounts(dailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := dailyUsageAmounts(dailyUsageScanRow{
 				messageOrdinal: tt.messageOrdinal,
 				usageSource:    tt.usageSource,
 				model:          "banded-model",
@@ -126,7 +126,7 @@ func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 
 func TestDailyUsageAmountsPricingBandSavings(t *testing.T) {
 	resolver := pricingBandTestResolver()
-	_, _, _, _, cost, savings, err := dailyUsageAmounts(dailyUsageScanRow{
+	_, _, _, _, cost, savings, _, err := dailyUsageAmounts(dailyUsageScanRow{
 		messageOrdinal:           sql.NullInt64{Int64: 1, Valid: true},
 		usageSource:              "usage-event",
 		model:                    "banded-model",
@@ -168,7 +168,7 @@ func TestDailyUsageAmountsPricingBandApplicationCounts(t *testing.T) {
 	}
 	var total money.Money
 	for _, row := range rows {
-		_, _, _, _, cost, _, err := dailyUsageAmounts(row, resolver)
+		_, _, _, _, cost, _, _, err := dailyUsageAmounts(row, resolver)
 		require.NoError(t, err)
 		total = money.MustAdd(total, cost)
 	}
@@ -208,7 +208,7 @@ func TestDailyUsageAmountsRecordsChargedLookup(t *testing.T) {
 				ModelPattern: "model-a",
 				Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1_000_000}},
 			}})
-			_, _, _, _, cost, _, err := dailyUsageAmounts(dailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := dailyUsageAmounts(dailyUsageScanRow{
 				usageSource: "session", model: "model-a", providerID: "positai",
 				outputTokens: 1_000_000, cost: tt.reported, costSource: "provider-reported",
 			}, resolver)
@@ -5836,7 +5836,7 @@ func TestDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
 		},
 	})
 
-	_, _, _, _, cost, _, err := dailyUsageAmounts(dailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := dailyUsageAmounts(dailyUsageScanRow{
 		usageSource: "provider",
 		model:       "kimi-for-coding",
 		ts:          "2026-07-19T00:00:00Z",
@@ -6064,4 +6064,34 @@ func TestCursorUsageConversationsUsesIndex(t *testing.T) {
 	plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
 	assert.Equal(t, 2, strings.Count(plan, "SEARCH cursor_usage_events USING INDEX idx_cursor_usage_events_dedup"), plan)
 	assert.NotContains(t, plan, "SCAN cursor_usage_events", plan)
+}
+
+func TestDailyUnpricedSessionCosts(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	cost := money.MustParseDollars("1")
+	for _, id := range []string{"copilot:total", "copilot:reported", "copilot:empty"} {
+		insertSession(t, d, id, "proj", func(s *Session) { s.Agent = "copilot"; s.StartedAt = new("2026-05-20T10:00:00Z") })
+		event := UsageEvent{Source: "shutdown", Model: "custom-unknown", InputTokens: 100, OccurredAt: "2026-05-20T10:10:00Z", DedupKey: id, Cost: &cost, CostStatus: "exact"}
+		switch id {
+		case "copilot:total":
+			event.CostSource = CopilotReportedCostSource
+		case "copilot:empty":
+			event.Cost = nil
+			event.CostStatus = ""
+			event.InputTokens = 0
+		}
+		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, []UsageEvent{event}))
+	}
+	f := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC"}
+	result, err := d.GetDailyUsage(ctx, f)
+	require.NoError(t, err)
+	assert.Empty(t, result.UnpricedModels)
+	f.Model = "custom-unknown"
+	result, err = d.GetDailyUsage(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"custom-unknown"}, result.UnpricedModels)
+	require.Len(t, result.Daily, 1)
+	require.Len(t, result.Daily[0].ModelBreakdowns, 1)
+	assert.True(t, result.Daily[0].ModelBreakdowns[0].Unpriced)
 }
