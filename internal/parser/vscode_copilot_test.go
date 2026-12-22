@@ -281,6 +281,15 @@ func TestVSCodeCopilotInlineReferences(t *testing.T) {
 	assert.Equal(t, "Call load_config before config.py is read.", msgs[1].Content)
 }
 
+func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
+	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+		[]byte(`{"kind":"inlineReference","inlineReference":{"uri":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"},"range":{"startLineNumber":2}}}`),
+		[]byte(`{"value":" in "}`),
+		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"}}`),
+	})
+	assert.Equal(t, `config.py in c:\src\config.py`, text)
+}
+
 func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
 	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","name":"alias","inlineReference":{"name":"original","location":{"uri":{"path":"/src/config.py"}}}}`),

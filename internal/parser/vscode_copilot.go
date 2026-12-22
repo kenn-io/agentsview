@@ -515,7 +515,7 @@ func (uri vscodeCopilotURI) displayPath(location bool) string {
 	if !location || name == "" {
 		return name
 	}
-	return path.Base(name)
+	return path.Base(cmp.Or(uri.Path, name))
 }
 
 // normalizeVSCodeToolName maps VSCode Copilot tool IDs to
