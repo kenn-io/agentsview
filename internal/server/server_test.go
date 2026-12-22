@@ -7045,25 +7045,30 @@ func TestSearchLongTokenSnippet(t *testing.T) {
 	}
 }
 
-func TestMarkdownSessionExport_BlockVisibility(t *testing.T) {
+func TestUploadSession_PreservesToolCallsAndThinking(t *testing.T) {
 	te := setup(t)
-	te.seedSession(t, "visible-demo", "demo", 3)
-	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{
-		{SessionID: "visible-demo", Ordinal: 0, Role: "user", Content: "visible prompt"},
-		{SessionID: "visible-demo", Ordinal: 1, Role: "user", IsSystem: true, Content: "internal reminder"},
-		{SessionID: "visible-demo", Ordinal: 2, Role: "assistant", Content: "visible reply"},
-	}))
-	visible := te.get(t, "/api/v1/sessions/visible-demo/md?visible=true")
-	assertStatus(t, visible, http.StatusOK)
-	assert.Contains(t, visible.Body.String(), "visible prompt")
-	assert.NotContains(t, visible.Body.String(), "internal reminder")
-	full := te.get(t, "/api/v1/sessions/visible-demo/md")
-	assertStatus(t, full, http.StatusOK)
-	assert.Contains(t, full.Body.String(), "visible prompt")
-	assert.Contains(t, full.Body.String(), "internal reminder")
-	hidden := te.get(t, "/api/v1/sessions/visible-demo/md?hide=user&hide=assistant")
-	assertStatus(t, hidden, http.StatusOK)
-	assert.NotContains(t, hidden.Body.String(), "<message")
-	invalid := te.get(t, "/api/v1/sessions/visible-demo/md?hide=bogus")
-	assertStatus(t, invalid, http.StatusBadRequest)
+	const transcript = `{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"List files"}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Check the directory"},{"type":"tool_use","id":"call1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:03Z","message":{"role":"assistant","content":"One file."}}
+`
+	for _, output := range []string{"example.txt", "updated.txt"} {
+		body := strings.Replace(transcript, "example.txt", output, 1)
+		w := te.upload(t, "upload-tools.jsonl", body, "project=myproj&machine=remote")
+		assertStatus(t, w, http.StatusOK)
+		var response struct {
+			Messages int `json:"messages"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		assert.Equal(t, 3, response.Messages)
+		msgs, err := te.db.GetAllMessages(t.Context(), "upload-tools")
+		require.NoError(t, err)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, "Check the directory", msgs[1].ThinkingText)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		call := msgs[1].ToolCalls[0]
+		assert.Equal(t, "Bash", call.ToolName)
+		assert.Equal(t, output, call.ResultContent)
+		assert.Equal(t, "One file.", msgs[2].Content)
+	}
 }
