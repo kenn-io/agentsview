@@ -6068,7 +6068,10 @@ schemas keep their existing ordering behavior.
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/zcode.ts).
   No producer migration or source was found.
 - **Usage and cost:** `model_usage` rows persist input, output, reasoning,
-  cache-creation, cache-read, computed total, and model data. Agentsview emits
+  cache-creation, cache-read, computed total, and model data. `input_tokens`
+  includes cache reads and writes, according to the third-party
+  [ZCode format notes](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/docs/providers/zcode.md)
+  pinned above, so Agentsview subtracts both to get uncached input. It emits
   usage events and derives monetary price from its catalog rather than a
   provider-reported USD value.
 - **Agentsview:** `internal/parser/zcode.go`; table and column semantics remain
