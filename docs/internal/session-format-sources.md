@@ -2302,6 +2302,17 @@ fixtures retain this field; missing identities remain source-local.
   `assistant.message` can carry `data.model` and `data.outputTokens` when no
   usable `session.shutdown` metrics are present.
 
+- **Tool calls (2026-12-22):** The Copilot SDK's generated
+  [`ToolExecutionCompleteData`](https://github.com/github/copilot-sdk/blob/8db76d4eb77d3e26f4df8ae3d86d2d51cac086d2/nodejs/src/generated/session-events.ts)
+  at `8db76d4eb77d3e26f4df8ae3d86d2d51cac086d2` defines `result.content` as
+  potentially truncated text for the model, optional `result.detailedContent`
+  as the fuller display text, and `error.message` for failures. A tool list
+  logged by CLI 0.0.365 in
+  [copilot-cli#693](https://github.com/github/copilot-cli/issues/693) defines
+  `create` as creating a new file from `path` and `file_text`.
+  [copilot-cli#4327](https://github.com/github/copilot-cli/issues/4327) shows
+  CLI 1.0.78-2 streaming `apply_patch` input as a raw patch string.
+
 - **Session names (2026-09-30):** A directory session's `workspace.yaml` carries
   `name: <text>` and `user_named: <bool>`. The Copilot CLI
   [changelog](https://github.com/github/copilot-cli/blob/8dfa6009c4a04b3a22a5ca4a7c36a056edd718dd/changelog.md)
