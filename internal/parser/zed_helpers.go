@@ -47,10 +47,7 @@ func extractZedDocMeta(doc map[string]any) zedDocMeta {
 // Zed splits the prompt at each mention. Only the URI describes what
 // the user typed; content holds the context sent to the model.
 func zedUserText(v any) string {
-	blocks, ok := v.([]any)
-	if !ok {
-		blocks = []any{v}
-	}
+	blocks, _ := v.([]any)
 	if !slices.ContainsFunc(blocks, func(block any) bool {
 		obj, _ := block.(map[string]any)
 		_, found := obj["Mention"]
@@ -75,9 +72,6 @@ func zedUserText(v any) string {
 }
 
 func zedMentionName(uri map[string]any) string {
-	if len(uri) != 1 {
-		return ""
-	}
 	for kind, raw := range uri {
 		fields, ok := raw.(map[string]any)
 		if !ok {
@@ -85,10 +79,10 @@ func zedMentionName(uri map[string]any) string {
 		}
 		filename := func(key string) string {
 			value, _ := fields[key].(string)
-			if value == "" {
-				return ""
+			if strings.HasPrefix(value, "/") {
+				return path.Base(value)
 			}
-			return path.Base(strings.ReplaceAll(value, "\\", "/"))
+			return piPersistedPathBase(value)
 		}
 		switch kind {
 		case "File", "Directory":
@@ -102,13 +96,10 @@ func zedMentionName(uri map[string]any) string {
 			url, _ := fields["url"].(string)
 			return url
 		case "GitDiff":
-			if base, _ := fields["base_ref"].(string); base != "" {
-				return "Branch Diff (" + base + ")"
-			}
+			base, _ := fields["base_ref"].(string)
+			return "Branch Diff (" + base + ")"
 		case "MergeConflict":
-			if name := filename("file_path"); name != "" {
-				return "Merge Conflict (" + name + ")"
-			}
+			return "Merge Conflict (" + filename("file_path") + ")"
 		case "TerminalSelection":
 			if count, ok := fields["line_count"].(float64); ok {
 				if count == 1 {
@@ -118,14 +109,11 @@ func zedMentionName(uri map[string]any) string {
 			}
 		case "Selection":
 			lines, _ := fields["line_range"].(map[string]any)
-			start, hasStart := lines["start"].(float64)
-			end, hasEnd := lines["end"].(float64)
-			name := filename("abs_path")
-			if !hasStart || !hasEnd {
-				return name
-			}
-			if name == "" {
-				name = "Untitled"
+			start, _ := lines["start"].(float64)
+			end, _ := lines["end"].(float64)
+			name := "Untitled"
+			if fields["abs_path"] != nil {
+				name = filename("abs_path")
 			}
 			return fmt.Sprintf("%s (%d:%d)", name, int(start)+1, int(end)+1)
 		}

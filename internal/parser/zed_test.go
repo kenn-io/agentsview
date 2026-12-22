@@ -388,6 +388,7 @@ func nullString(s string) any {
 func TestZedUserMentions(t *testing.T) {
 	for _, tc := range []struct{ uri, want string }{
 		{`{"File":{"abs_path":"C:\\src\\auth.go"}}`, "@auth.go"},
+		{`{"File":{"abs_path":"/src/old\\auth.go"}}`, `@old\auth.go`},
 		{`{"Directory":{"abs_path":"/src/api/"}}`, "@api"},
 		{`{"Symbol":{"name":"Login","abs_path":"/src/auth.go","line_range":{"start":2,"end":5}}}`, "@Login"},
 		{`{"Selection":{"abs_path":"/src/auth.go","line_range":{"start":2,"end":5}}}`, "@auth.go (3:6)"},
