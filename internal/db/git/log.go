@@ -21,7 +21,7 @@ type LogResult struct {
 }
 
 // AggregateLog runs `git log --numstat` filtered by author and window and
-// counts each commit reachable from local branches or this checkout's HEAD once.
+// counts each commit reachable from local branches once.
 //
 // The since/until timestamps should be RFC3339 strings; git accepts them
 // directly via `--since`/`--until`. LOC counts from binary files (which
@@ -38,6 +38,19 @@ func AggregateLog(
 	return aggregateCommits(commits, make(map[string]struct{})), err
 }
 
+// branchStore identifies the local branches shared by linked worktrees.
+func branchStore(ctx context.Context, repo string) string {
+	ctx, cancel := context.WithTimeout(ctx, gitDiscoveryTimeout)
+	defer cancel()
+	runner := gitcmd.New()
+	runner.NullGlobalConfig = false
+	out, err := runner.Output(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || len(out) == 0 {
+		return repo
+	}
+	return strings.TrimSuffix(string(out), "\n")
+}
+
 func logCommits(ctx context.Context, repo, authorEmail, since, until string) (map[string]LogResult, error) {
 	runner := gitcmd.New()
 	runner.NullGlobalConfig = false
@@ -45,9 +58,6 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 		ctx, repo, nil,
 		"log",
 		"--branches",
-		// Add only this worktree's HEAD. Excluding refs/* from --all
-		// leaves HEAD if it exists and skips it on an unborn branch.
-		"--single-worktree", "--exclude=refs/*", "--all",
 		"--numstat",
 		"--format=%H",
 		"--since="+since,

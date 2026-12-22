@@ -321,7 +321,7 @@ func TestParseNumstat_SkipsBinaryLOCButCountsFile(t *testing.T) {
 	assert.Equal(t, want, got, "parseNumstat")
 }
 
-func TestAggregateLog_LocalBranchesAndHEAD(t *testing.T) {
+func TestAggregateLog_LocalBranches(t *testing.T) {
 	skipIfNoGit(t)
 	repo := initRepo(t)
 	const email = "test@example.com"
@@ -345,7 +345,7 @@ func TestAggregateLog_LocalBranchesAndHEAD(t *testing.T) {
 
 	gitRun(t, repo, nil, "checkout", "--detach")
 	commit("detached")
-	check(3)
+	check(2)
 
 	gitRun(t, repo, nil, "tag", "tag-only")
 	gitRun(t, repo, nil, "update-ref", "refs/remotes/origin/topic", "HEAD")
