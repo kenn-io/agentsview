@@ -1341,7 +1341,7 @@ func TestAntigravityCLIRecentEdits(t *testing.T) {
 	require.NoError(t, os.MkdirAll(convDir, 0o755))
 	copyAntigravityCLITestSchemaTemplate(t, filepath.Join(convDir, id+".db"))
 	testjsonl.WriteAntigravityBrainTranscript(t, root, id, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-03T12:00:00Z","content":"Update settings"}
-{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T12:01:00Z","tool_calls":[{"name":"edit_file","args":{"Path":"/demo/review/first.ini"}},{"name":"write_file","args":{"Path":"/demo/review/second.ini"}},{"name":"replace_file_content","args":{"TargetFile":"/demo/review/third.ini"}},{"name":"write_to_file","args":{"TargetFile":"/demo/review/fourth.ini"}}]}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T12:01:00Z","tool_calls":[{"name":"edit_file","args":{"Path":"\"/demo/review/first.ini\""}},{"name":"write_file","args":{"Path":"/demo/review/second.ini"}},{"name":"replace_file_content","args":{"TargetFile":"/demo/review/third.ini"}},{"name":"write_to_file","args":{"TargetFile":"/demo/review/fourth.ini"}}]}
 `)
 	ctx := t.Context()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
