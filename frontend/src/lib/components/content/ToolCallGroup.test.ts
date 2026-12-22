@@ -70,6 +70,41 @@ afterEach(() => {
 });
 
 describe("ToolCallGroup", () => {
+  it("copies full Write and Edit inputs in a group", async () => {
+    copyMock.mockClear();
+    const content = [
+      ...Array.from({ length: 249 }, (_, i) => `option_${i} = true`),
+      "default_locale = fr",
+    ].join("\n");
+    const messages = [makeToolMessage(1), makeToolMessage(2)];
+    messages[0]!.tool_calls = [
+      {
+        call_index: 0,
+        tool_name: "Write",
+        category: "Write",
+        input_json: JSON.stringify({ content }),
+      },
+    ];
+    messages[1]!.tool_calls = [
+      {
+        call_index: 0,
+        tool_name: "Edit",
+        category: "Edit",
+        input_json: JSON.stringify({ old_string: "default_locale = en", new_string: content }),
+      },
+    ];
+    const component = mount(ToolCallGroup, {
+      target: document.body,
+      props: { messages, timestamp: messages[0]!.timestamp },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>('[aria-label="Copy tool calls"]')!.click();
+    await tick();
+    const copied = copyMock.mock.calls[0]![0] as string;
+    expect(copied.match(/default_locale = fr/g)).toHaveLength(2);
+    expect(copied).not.toContain("lines total");
+    unmount(component);
+  });
   it("copies links for each member and still copies the group", async () => {
     copyMock.mockClear();
     const messages = [makeToolMessage(7), makeToolMessage(9)];
