@@ -135,6 +135,7 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 			text := strings.Join(strings.Fields(guide), " ")
 			for _, want := range []string{
 				"include_automated: false", "hit ordinal as `around`", "`mode: substring`", "`pattern`", "body_cursor",
+				"For each tool_result hit, first read its ordinal with get_messages",
 				"include the hit role in the get_messages roles array when it is eligible (for example, tool)",
 				"Verify that the returned ordinal contains the match before citing it",
 				"If the matching message cannot be read, disclose the gap",
@@ -149,7 +150,7 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 					assert.Contains(t, text, want)
 				}
 			} else {
-				assert.Contains(t, text, "tool results as unread evidence")
+				assert.Contains(t, text, "other tool results as unread evidence")
 				assert.NotContains(t, text, "get_tool_calls")
 				assert.NotContains(t, text, "linkage as unverified")
 			}

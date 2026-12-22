@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.5 hash:ad5b6c4f19b736ecd7f7867dc828565840a6b98b001631f6cdf672684d0bda0d — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.6 hash:ad5b6c4f19b736ecd7f7867dc828565840a6b98b001631f6cdf672684d0bda0d — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---

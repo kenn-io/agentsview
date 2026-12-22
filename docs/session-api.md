@@ -1148,7 +1148,7 @@ Substring (the default) and regex modes also scan `tool_calls.input_json`,
 Some agents record tool output as a separate message with no tool name or
 status. Substring and regex searches return that output as `tool_result`, so
 `--in tool_result` finds it and `--in messages` does not. `--failed`,
-`--tool`, and `--fts` skip it.
+`--tool`, `--fts`, `--semantic`, and `--hybrid` skip it.
 
 `--failed` (`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
 ClickHouse in substring and regex modes only; passing them with other modes or
