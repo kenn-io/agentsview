@@ -101,7 +101,10 @@ func syncErrorPayload(err error) map[string]string {
 }
 
 func requireProcessingComplete(stats syncpkg.SyncStats) error {
-	return stats.ProcessingError(false)
+	if stats.ProcessingComplete() {
+		return nil
+	}
+	return fmt.Errorf("local sync processing incomplete: %s", stats.IncompleteCause())
 }
 
 // requireArchiveRebuilt fails a sync that left the archive stale. When a
@@ -665,23 +668,21 @@ func (s *Server) finishLocalSync(
 	ctx context.Context, engine *syncpkg.Engine, stats syncpkg.SyncStats,
 	progress func(syncpkg.Progress), scheduled bool,
 ) (syncpkg.SyncStats, error) {
-	incomplete := stats.ProcessingError(!scheduled)
-	if stats.Aborted {
-		return stats, incomplete
+	if !stats.ProcessingCompleteOrRetrying() {
+		return stats, requireProcessingComplete(stats)
 	}
 	if !scheduled {
 		s.replayT3Delegations(ctx)
 	}
-	var err error
 	manager := s.archiveSources
 	if manager == nil {
 		cfg := s.ingestionConfig()
 		if len(cfg.ArchiveSources) == 0 {
-			return stats, incomplete
+			return stats, nil
 		}
 		local, ok := s.db.(*db.DB)
 		if !ok {
-			return stats, errors.Join(incomplete, errors.New("archive sources require a local archive"))
+			return stats, errors.New("archive sources require a local archive")
 		}
 		s.mu.Lock()
 		if s.onDemandArchiveSources == nil {
@@ -690,23 +691,25 @@ func (s *Server) finishLocalSync(
 			if ownerCtx == nil {
 				ownerCtx = context.WithoutCancel(ctx)
 			}
+			var err error
 			s.onDemandArchiveSources, err = archivesource.NewManager(ownerCtx, cfg, local, engine, nil)
 			if err != nil {
 				s.mu.Unlock()
-				return stats, errors.Join(incomplete, err)
+				return stats, err
 			}
 		}
 		manager = s.onDemandArchiveSources
 		s.mu.Unlock()
 	}
 	var archiveStats syncpkg.SyncStats
+	var err error
 	if scheduled {
 		archiveStats, err = manager.DrainScheduled(ctx)
 	} else {
 		archiveStats, err = manager.Drain(ctx, progress)
 	}
 	stats.Merge(archiveStats)
-	return stats, errors.Join(incomplete, err)
+	return stats, err
 }
 
 // runResyncRoute runs a /resync request. Both resync runners fall back to an

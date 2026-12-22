@@ -740,14 +740,6 @@ func (s *SyncStats) AbortCause() string {
 	return s.abortCause
 }
 
-// ProcessingError reports unfinished local work before attached archive stats are merged.
-func (s *SyncStats) ProcessingError(allowRetry bool) error {
-	if s.ProcessingComplete() || (allowRetry && s.ProcessingCompleteOrRetrying()) {
-		return nil
-	}
-	return fmt.Errorf("local sync processing incomplete: %s", s.IncompleteCause())
-}
-
 // IncompleteCause describes the unfinished work of a pass that completed
 // without an error but did not process every source.
 func (s *SyncStats) IncompleteCause() string {

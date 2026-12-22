@@ -971,10 +971,10 @@ func runPGWatchStartupSync(
 		return false, err
 	}
 	if !stats.AuthoritativeDiscoveryComplete() {
-		return didResync, errors.New("startup sync discovery incomplete")
+		return didResync, fmt.Errorf("startup sync discovery incomplete: %s", stats.IncompleteCause())
 	}
 	if !stats.ProcessingComplete() {
-		return didResync, errors.New("startup sync processing incomplete")
+		return didResync, fmt.Errorf("startup sync processing incomplete: %s", stats.IncompleteCause())
 	}
 	return didResync, nil
 }
