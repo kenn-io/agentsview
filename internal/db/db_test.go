@@ -10443,8 +10443,8 @@ func TestLegacyFilePromptPinUpgrade(t *testing.T) {
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			ctx := t.Context()
-			path := filepath.Join(t.TempDir(), "old.db")
-			d := testDBAtPath(t, path, "old")
+			d := testDB(t)
+			path := d.Path()
 			setAgent := func(s *Session) { s.Agent = tc.agent }
 			insertSession(t, d, "s", "project", setAgent)
 			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old})
