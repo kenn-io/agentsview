@@ -107,7 +107,7 @@ identity.
 requests record `usage.speed: "fast"`. For entries whose `litellm_provider` is
 `anthropic`, Agentsview multiplies every rate, including cache and band rates,
 by `provider_specific_entry.fast` and imports the result as a `<model>@priority`
-row. Data version 241 sets the billing identity from archived usage, without
+row. Data version 242 sets the billing identity from archived usage, without
 reparsing source files.
 
 Claude and Codex session artifacts provide normalized input, output,
