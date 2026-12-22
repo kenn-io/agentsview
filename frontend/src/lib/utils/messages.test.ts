@@ -339,6 +339,10 @@ describe("skill invocation rows", () => {
 });
 
 describe("isPromptMessage", () => {
+  it.each(["stdout", "stderr"])("keeps questions starting with <bash-%s>", (stream) => {
+    expect(isPromptMessage(msg({ content: `<bash-${stream}> means what?` }))).toBe(true);
+  });
+
   it("keeps typed prompts, including empty ones and shell commands", () => {
     expect(isPromptMessage(msg({ content: "fix the bug" }))).toBe(true);
     expect(isPromptMessage(msg({ content: "" }))).toBe(true);

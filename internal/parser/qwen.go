@@ -47,7 +47,7 @@ func parseQwenSession(
 		sessionID    string
 		cwd          string
 		firstMessage string
-		atCommand    string
+		atCommand    bool
 		userTitle    string
 		autoTitle    string
 		startedAt    time.Time
@@ -95,10 +95,7 @@ func parseQwenSession(
 		switch root.Get("type").Str {
 		case "system":
 			if root.Get("subtype").Str == "at_command" {
-				atCommand = ""
-				if root.Get("systemPayload.status").Str == "success" {
-					atCommand = root.Get("systemPayload.userText").Str
-				}
+				atCommand = root.Get("systemPayload.status").Str == "success"
 				continue
 			}
 			// /rename and the title generator append custom_title
@@ -139,14 +136,14 @@ func parseQwenSession(
 			subtype := root.Get("subtype").Str
 			hidden := subtype == "notification" || subtype == "cron"
 			var attached string
-			if atCommand != "" && !hidden {
+			if atCommand && !hidden {
 				texts := qwenTextParts(parts, false)
 				if len(texts) > 1 {
-					content = atCommand
+					content = texts[0]
 					attached = strings.Join(texts[1:], "\n")
 				}
 			}
-			atCommand = ""
+			atCommand = false
 			if !hidden && firstMessage == "" {
 				firstMessage = truncate(
 					strings.ReplaceAll(content, "\n", " "),

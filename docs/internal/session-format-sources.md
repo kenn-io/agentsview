@@ -4718,11 +4718,11 @@ schemas keep their existing ordering behavior.
   has `status` (`success` or `error`) and the typed query in `userText`,
   which older records can omit. The user record's first text part is the
   query, and later parts hold the file text. Agentsview stores `notification`
-  and `cron` records as hidden system rows. It uses a successful `userText` as
-  the prompt of the next user text record when that record has more than one
-  text part, and stores the later parts in a searchable row with role `tool`
-  and `source_subtype` `tool_result`. Any user text record clears the held
-  `userText`, and a failed mention never sets it. Prompt counts and first
+  and `cron` records as hidden system rows. After a successful `at_command`,
+  it splits the next user text record if it’s visible and has multiple text
+  parts. It keeps the first as the prompt and stores the rest in a searchable row with role `tool`
+  and `source_subtype` `tool_result`. Any user text record clears the flag,
+  and a failed mention never sets it. Prompt counts and first
   messages skip the hidden and attached rows. Reported in
   [#4335](https://github.com/kenn-io/agentsview/issues/4335) and
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
