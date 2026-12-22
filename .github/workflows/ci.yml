@@ -40,6 +40,7 @@ jobs:
     outputs:
       groups: ${{ steps.changes.outputs.groups }}
       all: ${{ steps.changes.outputs.all }}
+      windows-lint: ${{ steps.windows_lint.outputs.needed }}
     steps:
       - uses: actions/checkout@v7.0.1
         if: github.event_name == 'push' && !github.event.forced
@@ -87,6 +88,22 @@ jobs:
               - '.github/workflows/release-commands.yml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/actions.lock'
+
+      # The merge commit's first parent is the base branch.
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          path: windows-lint-scope
+          persist-credentials: false
+
+      - name: Decide whether Windows lint can find anything new
+        if: github.event_name == 'pull_request'
+        id: windows_lint
+        working-directory: windows-lint-scope
+        run: |
+          needed="$(python3 scripts/windows-lint-needed.py HEAD^1)"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
 
   release-commands:
     needs: changes
@@ -302,6 +319,7 @@ jobs:
           bash scripts/e2e-server_test.sh
           bash scripts/macos-watcher-tests_test.sh
           bash scripts/test-lease_test.sh
+          bash scripts/windows-lint-needed_test.sh
           bash desktop/scripts/test-repair-appimage-diricon.sh
 
   # Merge groups run these Linux suites. test-extended shares their steps and
@@ -706,10 +724,6 @@ jobs:
             name: windows-latest
             suite: windows
             timeout: 34
-          - os: windows-latest
-            name: windows-latest
-            testSet: lint
-            timeout: 21
           - os: macos-latest
             name: macos-latest
             suite: macos
@@ -719,6 +733,25 @@ jobs:
             testSet: cli
             suite: macos-cli
             timeout: 30
+    steps: *go-test-steps
+
+  # The Linux lint job covers files that build on both systems, so a pull
+  # request runs this job only when scripts/windows-lint-needed.py finds a
+  # change it alone can check. Other events always run it.
+  lint-windows:
+    needs: changes
+    if: ${{ github.event_name != 'merge_group' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows-lint != 'false' && (needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go'))) }}
+    name: *go-test-name
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    env: *go-test-env
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-latest
+            testSet: lint
+            timeout: 21
     steps: *go-test-steps
 
   # Isolated Windows suites share setup; each matrix entry gets its own runner.
