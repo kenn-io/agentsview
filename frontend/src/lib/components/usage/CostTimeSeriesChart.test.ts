@@ -194,6 +194,17 @@ describe("CostTimeSeriesChart", () => {
     document.body.innerHTML = "";
   });
 
+  it("scales an unused token type to one token", async () => {
+    usage.mode = "token";
+    usage.setSelectedTokenTypes(["cache_read"]);
+    const component = mountChart();
+    await tick();
+
+    const labels = Array.from(document.querySelectorAll("text.y-label"), (label) => label.textContent?.trim());
+    expect(labels.at(-1)).toBe("1");
+    unmount(component);
+  });
+
   it.each([8_000, 20_000, 40_000, 1])("shows distinct cost ticks for a %i microdollar peak", async (peak) => {
     const entry = dailyEntry(0);
     entry.totalCost = { microdollars: peak };

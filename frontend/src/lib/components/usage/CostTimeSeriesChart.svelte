@@ -321,7 +321,7 @@
     maxY: number,
   ): { step: number; max: number } {
     if (!Number.isFinite(maxY) || maxY <= 0) {
-      return { step: 10_000, max: 10_000 };
+      return isTokenMode ? { step: 1, max: 1 } : { step: 10_000, max: 10_000 };
     }
     const rough = maxY / TICK_TARGET;
     const exp = Math.floor(Math.log10(rough));
