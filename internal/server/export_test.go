@@ -542,9 +542,19 @@ func TestGenerateExportHTML_ShowsLongToolInputsWhole(t *testing.T) {
 	out := generateExportHTML(testSession(), msgs)
 
 	assertContainsAll(t, out, []string{
-		"+last-written-line", "+replacement-line", "last-diff-line", "+last-patch-line",
+		"+last-written-line", "+replacement-line",
 		long + "end-of-body",
 	})
+	for summary, ending := range map[string]string{
+		"c.txt":           "\nlast-diff-line",
+		"*** Begin Patch": "\n+last-patch-line",
+	} {
+		_, body, found := strings.Cut(out, "<summary>[apply_patch] "+summary+"</summary><pre><code>")
+		require.True(t, found, "missing patch for %s", summary)
+		patch, _, found := strings.Cut(body, "</code>")
+		require.True(t, found)
+		assert.Contains(t, patch, ending)
+	}
 }
 
 func TestGenerateExportHTML_ShowsEachCallsPatchSectionAndArguments(t *testing.T) {
