@@ -49,6 +49,7 @@ func syncReplacing(ctx context.Context, store db.Store, result parser.ParseResul
 		}
 		return status, err
 	}
+	markAttachmentFills(archived, msgs, result.Messages)
 	status, err := replaceSyncedConversation(ctx, store, result, msgs, false)
 	if errors.Is(err, db.ErrReplaceUnchanged) {
 		// The replace guard ignores result lengths, which are all the

@@ -2221,6 +2221,7 @@ func (db *DB) LastClaudeAssistantOrdinal(
 // follows a message across ordinal shifts that leave the group
 // intact, where a saved ordinal would name a different occurrence.
 type savedPin struct {
+	matchedOrdinal      *int
 	sourceUUID          string
 	role                string
 	content             string
@@ -2964,11 +2965,15 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	if len(legacy) > 0 {
 		for i := range incoming {
 			m := &incoming[i]
-			if m.legacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
+			if m.legacyPinOrdinal == nil || m.IsSystem {
 				continue
 			}
 			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && pin.content == cmp.Or(m.PriorContent, m.Content) {
-				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
+				if m.SourceUUID == "" {
+					pin.matchedOrdinal = &m.Ordinal
+				} else {
+					pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
+				}
 			}
 		}
 	}
@@ -3249,7 +3254,13 @@ func restorePinsTx(
 			continue
 		}
 		var err error
-		if sp.sourceUUID != "" {
+		if sp.matchedOrdinal != nil {
+			_, err = tx.Exec(`
+ INSERT OR IGNORE INTO pinned_messages (session_id, message_id, ordinal, note, created_at)
+ SELECT session_id, id, ordinal, ?, ? FROM messages
+ WHERE session_id = ? AND ordinal = ? AND role = ? AND is_system = 0`,
+				sp.note, sp.createdAt, sessionID, *sp.matchedOrdinal, sp.role)
+		} else if sp.sourceUUID != "" {
 			err = restorePinBySourceUUIDTx(tx, sessionID, sp)
 		} else {
 			err = restoreLegacyPinByRankTx(tx, sessionID, sp)

@@ -287,28 +287,27 @@ func upsertConversation(
 	// has not changed since the last import. Compare both
 	// message count and ended_at (source updated_at) to detect
 	// content/metadata changes even when count is unchanged.
-	if !isNew && existing != nil && existing.MessageCount == s.MessageCount {
-		newEnd := timeStr(s.EndedAt)
-		if ptrEqual(existing.EndedAt, newEnd) {
-			existingMsgs, err := store.GetAllMessages(ctx, s.ID)
-			if err != nil {
-				return importNew,
-					fmt.Errorf("loading existing messages: %w", err)
-			}
-			// Compare in stored form: the write path sanitizes and
-			// projects rows, so raw parser output can differ from an
-			// unchanged archived copy.
-			if same(existingMsgs, storedFormMessages(store, msgs)) {
-				if err := store.UpsertSession(ctx, sess); err != nil {
-					if errors.Is(err, db.ErrSessionExcluded) {
-						return importSkipped, nil
-					}
-					return importNew, fmt.Errorf("upserting session: %w", err)
-				}
-				bumpImportedSession(ctx, store, s.ID)
-				return importSkipped, nil
-			}
+	unchanged := existing != nil && existing.MessageCount == s.MessageCount && ptrEqual(existing.EndedAt, timeStr(s.EndedAt))
+	if unchanged || !isNew && slices.ContainsFunc(result.Messages, func(m parser.ParsedMessage) bool { return len(m.AttachmentText) > 0 }) {
+		existingMsgs, err := store.GetAllMessages(ctx, s.ID)
+		if err != nil {
+			return importNew,
+				fmt.Errorf("loading existing messages: %w", err)
 		}
+		// Compare in stored form: the write path sanitizes and
+		// projects rows, so raw parser output can differ from an
+		// unchanged archived copy.
+		if unchanged && same(existingMsgs, storedFormMessages(store, msgs)) {
+			if err := store.UpsertSession(ctx, sess); err != nil {
+				if errors.Is(err, db.ErrSessionExcluded) {
+					return importSkipped, nil
+				}
+				return importNew, fmt.Errorf("upserting session: %w", err)
+			}
+			bumpImportedSession(ctx, store, s.ID)
+			return importSkipped, nil
+		}
+		markAttachmentFills(existingMsgs, msgs, result.Messages)
 	}
 
 	if err := store.UpsertSessionWithMessages(ctx, sess, msgs); err != nil {

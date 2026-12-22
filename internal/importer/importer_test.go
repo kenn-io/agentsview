@@ -2913,3 +2913,68 @@ func TestChatGPTLegacyFencedImages(t *testing.T) {
 		assert.Equal(t, in.ContentLength, msgs[0].ContentLength)
 	})
 }
+
+const attachmentChatID = "claude-ai:22222222-2222-4222-8222-222222222222"
+
+func attachmentChat(first string) string {
+	return strings.Replace(syncDetail, `"attachments":[]`, `"attachments":[{"file_name":"a","extracted_content":"`+first+`"},{"file_name":"b","extracted_content":"second"}]`, 1)
+}
+
+func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
+	for _, tc := range []struct {
+		name, prompt, updated string
+		appendTurn            bool
+	}{
+		{"first attachment", "Hello", "Hello", false},
+		{"later export", "Hello", "Hello", true},
+		{"attachments only", "", "", false},
+		{"different prompt without timestamps", "Hello", "Changed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, d := t.Context(), testDB(t)
+			before := strings.Replace(attachmentChat(""), "Hello", tc.prompt, 1)
+			after := strings.Replace(attachmentChat("first"), "Hello", tc.updated, 1)
+			if tc.appendTurn {
+				after = strings.Replace(after, "10:05:00.123456Z", "10:06:00Z", 1)
+				after = strings.TrimSuffix(after, "]}") + `,{"uuid":"next","sender":"human","text":"More"}]}`
+			}
+			if tc.prompt != tc.updated {
+				before = strings.Replace(before, `"created_at":"2026-03-01T10:00:00Z","attachments"`, `"attachments"`, 1)
+				after = strings.Replace(after, `"created_at":"2026-03-01T10:00:00Z","attachments"`, `"attachments"`, 1)
+			}
+			load := func(chat string) []db.Message {
+				t.Helper()
+				stats, err := ImportClaudeAI(ctx, d, strings.NewReader("["+chat+"]"), nil)
+				require.NoError(t, err)
+				require.Zero(t, stats.Errors)
+				rows, err := d.GetAllMessages(ctx, attachmentChatID)
+				require.NoError(t, err)
+				require.GreaterOrEqual(t, len(rows), 2)
+				return rows
+			}
+			rows := load(before)
+			for i, note := range []string{"prompt", "answer"} {
+				_, err := d.PinMessage(ctx, attachmentChatID, rows[i].ID, &note)
+				require.NoError(t, err)
+			}
+			rows = load(after)
+			want := "[Attachment: a]\nfirst\n\n[Attachment: b]\nsecond"
+			if tc.updated != "" {
+				want = tc.updated + "\n\n" + want
+			}
+			assert.Equal(t, want, rows[0].Content)
+			pins, err := d.ListPinnedMessages(ctx, attachmentChatID, "")
+			require.NoError(t, err)
+			notes := map[int64]string{}
+			for _, pin := range pins {
+				require.NotNil(t, pin.Note)
+				notes[pin.MessageID] = *pin.Note
+			}
+			expected := map[int64]string{rows[1].ID: "answer"}
+			if tc.prompt == tc.updated {
+				expected[rows[0].ID] = "prompt"
+			}
+			assert.Equal(t, expected, notes)
+		})
+	}
+}

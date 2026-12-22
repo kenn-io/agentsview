@@ -1227,3 +1227,27 @@ func TestSyncClaudeAITranscriptsResultGainsOutput(t *testing.T) {
 	assert.Zero(t, stats.Errors)
 	assert.Zero(t, stats.Updated)
 }
+
+func TestSyncClaudeAIKeepsPinWhenAttachmentGainsText(t *testing.T) {
+	ctx, d := t.Context(), testDB(t)
+	before := strings.Replace(attachmentChat(""), "10:05:00.123456Z", "10:04:00Z", 1)
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader("["+before+"]"), nil)
+	require.NoError(t, err)
+	rows, err := d.GetAllMessages(ctx, attachmentChatID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	_, err = d.PinMessage(ctx, attachmentChatID, rows[0].ID, new("prompt"))
+	require.NoError(t, err)
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		return BrowserResponse{Status: 200, Body: []byte(attachmentChat("first"))}, nil
+	})
+	stats, err := syncClaudeAI(ctx, d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Updated)
+	assert.Empty(t, replacedCopies(t, d, attachmentChatID))
+	pins, err := d.ListPinnedMessages(ctx, attachmentChatID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, new("prompt"), pins[0].Note)
+	assert.Equal(t, 0, pins[0].Ordinal)
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -156,4 +157,40 @@ func claudeAIToolCalls(
 		}
 	}
 	return calls
+}
+
+// markAttachmentFills links pins only when omitting newly extracted blocks
+// reproduces the archived turn, including its typed text.
+func markAttachmentFills(archived, msgs []db.Message, parsed []parser.ParsedMessage) {
+	for i := range min(len(archived), len(msgs), len(parsed)) {
+		blocks := parsed[i].AttachmentText
+		old, row := archived[i], msgs[i]
+		if len(blocks) == 0 || old.Content == "" {
+			continue
+		}
+		db.SanitizeMessage(&row)
+		if !sameTurn(old, row) || old.Content == row.Content {
+			continue
+		}
+		body, ok := strings.CutSuffix(row.Content, db.SanitizeUTF8(strings.Join(blocks, "\n\n")))
+		if !ok {
+			continue
+		}
+		body = strings.TrimSuffix(body, "\n\n")
+		rest, ok := strings.CutPrefix(old.Content, body)
+		if !ok {
+			continue
+		}
+		for _, block := range blocks {
+			part := db.SanitizeUTF8(block)
+			if rest != old.Content {
+				part = "\n\n" + part
+			}
+			rest = strings.TrimPrefix(rest, part)
+		}
+		if rest == "" {
+			msgs[i].PriorContent = old.Content
+			db.SetLegacyPinOrdinal(&msgs[i], old.Ordinal)
+		}
+	}
 }
