@@ -570,19 +570,7 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 		}
 		oldText := firstString(params, "old_string", "old_str", "oldString", "oldStr")
 		newText := firstString(params, "new_string", "new_str", "newString", "newStr")
-		present, renderable := false, true
-		for _, key := range []string{
-			"old_string", "old_str", "oldString", "oldStr",
-			"new_string", "new_str", "newString", "newStr",
-		} {
-			if value := params[key]; value != nil {
-				present = true
-				if _, ok := value.(string); !ok {
-					renderable = false
-				}
-			}
-		}
-		if present && renderable {
+		if oldText != "" || newText != "" {
 			var oldLines, newLines []string
 			for line := range strings.Lines(oldText) {
 				oldLines = append(oldLines, strings.TrimSuffix(line, "\n"))

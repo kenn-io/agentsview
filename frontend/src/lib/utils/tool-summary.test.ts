@@ -145,7 +145,7 @@ describe("summarizeToolCall", () => {
       ).toBeNull();
     });
 
-    it("omits the suffix when the file reads as zero lines", () => {
+    it("counts a file that reads as a single blank line", () => {
       expect(
         summarizeToolCall(
           call({
@@ -155,7 +155,7 @@ describe("summarizeToolCall", () => {
             result_content: "\n",
           }),
         ),
-      ).toBe("a.txt");
+      ).toBe("a.txt (1 lines)");
     });
   });
 
@@ -284,6 +284,18 @@ describe("summarizeToolCall", () => {
           }),
         ),
       ).toBe("out.txt (+2)");
+    });
+
+    it("counts content that is a single blank line", () => {
+      expect(
+        summarizeToolCall(
+          call({
+            tool_name: "Write",
+            category: "Write",
+            input_json: JSON.stringify({ file_path: "out.txt", content: "\n" }),
+          }),
+        ),
+      ).toBe("out.txt (+1)");
     });
 
     it("omits the suffix when content is absent", () => {

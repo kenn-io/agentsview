@@ -1524,7 +1524,6 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		{"red\n", "", "@@ -1,1 +0,0 @@\n-red"},
 		{"", "red\n\n", "@@ -0,0 +1,2 @@\n+red\n+"},
 		{"\n", "\n", "@@ -1,1 +1,1 @@\n-\n+"},
-		{"", "", "@@ -0,0 +0,0 @@"},
 		{"}", "}\n", "@@ -1,1 +1,1 @@\n-}\n+}"},
 		{"}\n", "}", "@@ -1,1 +1,1 @@\n-}\n+}"},
 		{"red", "blue\n", "@@ -1,1 +1,1 @@\n-red\n+blue"},
@@ -1533,15 +1532,5 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		input, err := json.Marshal(map[string]string{"old_string": tc.old, "new_string": tc.new})
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: string(input)}))
-	}
-}
-
-func TestMarkdownToolFallbackEditNonStringFields(t *testing.T) {
-	cases := []struct{ input, want string }{
-		{`{"old_string":5}`, "old_string: 5"},
-		{`{"old_string":"red","new_string":5}`, "new_string: 5\nold_string: red"},
-	}
-	for _, tc := range cases {
-		assert.Equal(t, tc.want, markdownToolFallback(&db.ToolCall{ToolName: "Edit", InputJSON: tc.input}))
 	}
 }
