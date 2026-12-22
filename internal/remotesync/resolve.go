@@ -211,79 +211,13 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 			}
 		}
 	}
-	targets := filterForbiddenTargets(TargetSet{
+	return filterForbiddenTargets(TargetSet{
 		Dirs: dirs, Files: files, ProviderExtraFiles: providerExtraFiles,
 		CodexIndexFiles:         codexIndexFiles,
 		ForbiddenRoots:          forbiddenRoots,
 		InstallationID:          cfg.InstallationID,
 		OriginMetadataSupported: true,
-	})
-	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI, parser.AgentOpenCode} {
-		for _, root := range targets.Dirs[agent] {
-			paths, err := sessionTransferRoots(agent, root)
-			if err != nil {
-				return TargetSet{}, err
-			}
-			if targets.transferRoots == nil {
-				targets.transferRoots = make(map[parser.AgentType]map[string][]string)
-			}
-			if targets.transferRoots[agent] == nil {
-				targets.transferRoots[agent] = make(map[string][]string)
-			}
-			targets.transferRoots[agent][root] = paths
-		}
-	}
-	return targets, nil
-}
-
-func (t TargetSet) walkRoots(agent parser.AgentType, dirs []string) []string {
-	scoped := t.transferRoots[agent]
-	if scoped == nil {
-		return dirs
-	}
-	var paths []string
-	for _, dir := range dirs {
-		paths = append(paths, scoped[dir]...)
-	}
-	return paths
-}
-
-// These providers keep credentials beside the session data. Preserve the
-// home for import and SQLite snapshots, but only walk parser inputs.
-func sessionTransferRoots(agent parser.AgentType, root string) ([]string, error) {
-	homes := []string{root}
-	if agent == parser.AgentAntigravity {
-		var err error
-		homes, err = parser.ExpandAntigravityRoot(root)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var paths []string
-	for _, home := range homes {
-		entries, err := os.ReadDir(home)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if agent == parser.AgentOpenCode {
-				if !(entry.IsDir() && name == "storage" || !entry.IsDir() && parser.OpenCodeDatabaseEntry(name)) {
-					continue
-				}
-			} else if !parser.AntigravitySessionEntry(agent, name, entry.IsDir()) {
-				continue
-			}
-			path := filepath.Join(home, name)
-			if entry.Type()&os.ModeSymlink == 0 && !symlinkEscapesRoot(root, path) {
-				paths = append(paths, path)
-			}
-		}
-	}
-	return paths, nil
+	}), nil
 }
 
 // resolveFileScopedTarget asks the provider for the exact session files it
@@ -1048,7 +982,6 @@ func SelectAllowedTargets(allowed TargetSet, requested TargetSet) (TargetSet, bo
 	selected := TargetSet{
 		Dirs:           make(map[parser.AgentType][]string),
 		ForbiddenRoots: append([]string(nil), allowed.ForbiddenRoots...),
-		transferRoots:  allowed.transferRoots,
 	}
 	forbidden := newForbiddenRootMatcher(selected.ForbiddenRoots)
 	for agent, dirs := range requested.Dirs {
@@ -1581,7 +1514,7 @@ func selectAllowedFile(
 			// client never requests these as deltas.
 			continue
 		}
-		for _, dir := range allowed.walkRoots(agent, dirs) {
+		for _, dir := range dirs {
 			if remotePathDialect(file) != remotePathDialect(dir) {
 				// Archive-name remapping flattens dialects into one
 				// namespace (`C:\x` and `/__drive_C/x` both remap to
@@ -1590,7 +1523,7 @@ func selectAllowedFile(
 				// literal path outside the allowed root.
 				continue
 			}
-			if _, ok := remoteArchiveRel(dir, file); ok {
+			if _, ok := remoteArchiveRel(dir, file); ok && sessionEntry(agent, dir, file, false) {
 				if symlinkEscapesRoot(dir, file) {
 					return "", false
 				}
@@ -1684,4 +1617,42 @@ func isAbsRemotePath(p string) bool {
 		return true
 	}
 	return len(p) >= 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
+}
+
+// Match paths without stat: a listed WAL can disappear before the delta request.
+func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
+	switch agent {
+	case parser.AgentGemini, parser.AgentOpenCode, parser.AgentAntigravity, parser.AgentAntigravityCLI:
+	default:
+		return true
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return dir
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	switch agent {
+	case parser.AgentGemini:
+		return parser.GeminiSessionEntry(parts, dir)
+	case parser.AgentOpenCode:
+		if parts[0] == "storage" {
+			return dir || len(parts) > 1
+		}
+		return len(parts) == 1 && !dir && parser.OpenCodeDatabaseEntry(parts[0])
+	default:
+		if parser.AntigravitySessionEntry(agent, parts[0], dir || len(parts) > 1) {
+			return true
+		}
+		// An IDE container can hold homes one level below the configured root.
+		if agent != parser.AgentAntigravity {
+			return false
+		}
+		if len(parts) == 1 {
+			return dir
+		}
+		return parser.AntigravitySessionEntry(agent, parts[1], dir || len(parts) > 2)
+	}
 }

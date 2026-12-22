@@ -93,11 +93,11 @@ func BuildManifest(ctx context.Context, targets TargetSet) (Manifest, error) {
 		if targets.isFileScoped(agent) {
 			continue
 		}
-		for _, root := range targets.walkRoots(agent, dirs) {
+		for _, root := range dirs {
 			if _, ok := snapshotPaths[filepath.Clean(root)]; ok {
 				continue
 			}
-			if err := manifestWalk(root, forbidden, add); err != nil {
+			if err := manifestWalk(agent, root, forbidden, add); err != nil {
 				return Manifest{}, err
 			}
 		}
@@ -158,7 +158,7 @@ func sortManifestByMirrorPath(entries []ManifestEntry) {
 }
 
 func manifestWalk(
-	root string, forbidden forbiddenRootMatcher, add func(string, os.FileInfo),
+	agent parser.AgentType, root string, forbidden forbiddenRootMatcher, add func(string, os.FileInfo),
 ) error {
 	if forbidden.within(root) {
 		return nil
@@ -193,7 +193,7 @@ func manifestWalk(
 			}
 			return err
 		}
-		if forbidden.within(path) {
+		if forbidden.within(path) || !sessionEntry(agent, root, path, entry.IsDir()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}

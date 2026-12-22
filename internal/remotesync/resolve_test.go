@@ -1731,3 +1731,75 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteSyncOverlappingHomes(t *testing.T) {
+	root := filepath.Join(t.TempDir(), ".gemini")
+	ide := filepath.Join(root, "antigravity")
+	cli := filepath.Join(root, "antigravity-cli")
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}, parser.AgentAntigravity: {ide}, parser.AgentAntigravityCLI: {cli}}}
+	inputs := []string{"projects.json", "trustedFolders.json", "tmp/project/chats/session-a.jsonl", "antigravity/conversations/a.pb", "antigravity-cli/history.jsonl"}
+	logins := []string{"oauth_creds.json", "antigravity/mcp_oauth_tokens.json", "antigravity-cli/antigravity-oauth-token"}
+	for _, names := range [][]string{inputs, logins} {
+		for i, name := range names {
+			path := filepath.Join(root, name)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+			require.NoError(t, os.WriteFile(path, []byte(name), 0600))
+			names[i] = path
+		}
+	}
+	targets := resolveTargetsForTest(t, cfg)
+	manifest, err := remotesync.BuildManifest(t.Context(), targets)
+	require.NoError(t, err)
+	var got []string
+	for _, f := range manifest.Files {
+		got = append(got, f.Path)
+	}
+	assert.ElementsMatch(t, inputs, got)
+	var buf bytes.Buffer
+	require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, targets))
+	for _, login := range logins {
+		assert.NotContains(t, buf.String(), filepath.Base(login))
+		_, ok := remotesync.SelectAllowedFiles(targets, []string{login})
+		assert.False(t, ok)
+	}
+}
+
+func TestRemoteSyncVanishedWAL(t *testing.T) {
+	root := t.TempDir()
+	wal := filepath.Join(root, "opencode.db-wal")
+	require.NoError(t, os.WriteFile(wal, []byte("wal"), 0600))
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}}
+	targets := resolveTargetsForTest(t, cfg)
+	manifest, err := remotesync.BuildManifest(t.Context(), targets)
+	require.NoError(t, err)
+	require.Len(t, manifest.Files, 1)
+	require.NoError(t, os.Remove(wal))
+	t.Run("archive", func(t *testing.T) { require.NoError(t, remotesync.WriteArchive(t.Context(), io.Discard, targets)) })
+	t.Run("delta", func(t *testing.T) {
+		fresh := resolveTargetsForTest(t, cfg)
+		files, ok := remotesync.SelectAllowedFiles(fresh, []string{manifest.Files[0].Path})
+		require.True(t, ok)
+		require.NoError(t, remotesync.WriteArchiveFiles(t.Context(), io.Discard, fresh, files))
+	})
+}
+
+func TestRemoteSyncUnreadableSiblingHome(t *testing.T) {
+	root := t.TempDir()
+	for _, home := range []string{"good", "bad"} {
+		dir := filepath.Join(root, home, "conversations")
+		require.NoError(t, os.MkdirAll(dir, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.pb"), []byte(home), 0600))
+	}
+	bad := filepath.Join(root, "bad")
+	require.NoError(t, os.Chmod(bad, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(bad, 0700)) })
+	if _, err := os.ReadDir(bad); err == nil {
+		t.Skip("can read mode 000")
+	}
+	targets := resolveTargetsForTest(t, config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}})
+	manifest, err := remotesync.BuildManifest(t.Context(), targets)
+	require.NoError(t, err)
+	require.Len(t, manifest.Files, 1)
+	assert.Equal(t, filepath.Join(root, "good", "conversations", "a.pb"), manifest.Files[0].Path)
+	require.NoError(t, remotesync.WriteArchive(t.Context(), io.Discard, targets))
+}

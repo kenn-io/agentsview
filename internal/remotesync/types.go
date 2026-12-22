@@ -73,9 +73,6 @@ func (s *SyncStats) UnmarshalJSONFrom(in *jsontext.Decoder) error {
 }
 
 type TargetSet struct {
-	// Keep parser roots on the wire. Only the source decides which children to transfer.
-	transferRoots map[parser.AgentType]map[string][]string
-
 	Dirs               map[parser.AgentType][]string `json:"dirs"`
 	Files              map[parser.AgentType][]string `json:"files,omitempty"`
 	ExtraFiles         []string                      `json:"extra_files,omitempty"`
@@ -189,7 +186,6 @@ func (t TargetSet) IsEmpty() bool {
 // syncs incrementally via the mirror delta; the sanitized half is
 // fetched as a separate small full archive every sync.
 func (t TargetSet) SplitFileScoped() (dirScoped, fileScoped TargetSet) {
-	dirScoped.transferRoots = t.transferRoots
 	dirScoped.ForbiddenRoots = append([]string(nil), t.ForbiddenRoots...)
 	fileScoped.ForbiddenRoots = append([]string(nil), t.ForbiddenRoots...)
 	for agent, dirs := range t.Dirs {
@@ -250,7 +246,7 @@ func (t TargetSet) DeltaAllowedRoots() []string {
 		if t.isFileScoped(agent) {
 			continue
 		}
-		for _, dir := range t.walkRoots(agent, dirs) {
+		for _, dir := range dirs {
 			if !forbidden.within(dir) {
 				roots = append(roots, dir)
 			}

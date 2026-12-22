@@ -727,3 +727,17 @@ func geminiProviderCapabilities() Capabilities {
 		},
 	}
 }
+
+// GeminiSessionEntry includes project metadata and paths to chat recordings.
+func GeminiSessionEntry(parts []string, dir bool) bool {
+	if len(parts) == 1 && !dir {
+		return geminiProjectMetadataPath(".", parts[0])
+	}
+	if parts[0] != "tmp" || len(parts) > 4 || len(parts) >= 3 && parts[2] != geminiChatsDir {
+		return false
+	}
+	if len(parts) < 4 {
+		return dir
+	}
+	return !dir && isGeminiSessionFilename(parts[3])
+}

@@ -37,7 +37,7 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 		}
 		return writeArchiveFile(tw, path, info)
 	}
-	writePath := func(path string, optional bool) error {
+	writePath := func(agent parser.AgentType, path string, optional bool) error {
 		if forbidden.within(path) {
 			return nil
 		}
@@ -47,7 +47,7 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 		if optional {
 			return writeOptionalArchiveFile(tw, path)
 		}
-		return writeArchivePath(tw, path, forbidden, writeFile)
+		return writeArchivePath(tw, agent, path, forbidden, writeFile)
 	}
 	for agent, dirs := range targets.Dirs {
 		if parser.RemoteSyncExcludedAgent(agent) {
@@ -56,8 +56,8 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 		if targets.isFileScoped(agent) {
 			continue
 		}
-		for _, root := range targets.walkRoots(agent, dirs) {
-			if err := writePath(root, false); err != nil {
+		for _, root := range dirs {
+			if err := writePath(agent, root, false); err != nil {
 				return err
 			}
 		}
@@ -77,13 +77,13 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 			// missing: the archive races live agents deleting tasks,
 			// and validation deliberately authorizes session-shaped
 			// files that vanished after target resolution.
-			if err := writePath(path, true); err != nil {
+			if err := writePath("", path, true); err != nil {
 				return err
 			}
 		}
 	}
 	for _, path := range targets.AllExtraFiles() {
-		if err := writePath(path, true); err != nil {
+		if err := writePath("", path, true); err != nil {
 			return err
 		}
 	}
@@ -274,7 +274,7 @@ func writeOptionalArchiveFile(tw *tar.Writer, path string) error {
 }
 
 func writeArchivePath(
-	tw *tar.Writer, root string, forbidden forbiddenRootMatcher, writeFile func(string, os.FileInfo) error,
+	tw *tar.Writer, agent parser.AgentType, root string, forbidden forbiddenRootMatcher, writeFile func(string, os.FileInfo) error,
 ) error {
 	if forbidden.within(root) {
 		return nil
@@ -297,7 +297,7 @@ func writeArchivePath(
 			}
 			return err
 		}
-		if forbidden.within(path) {
+		if forbidden.within(path) || !sessionEntry(agent, root, path, entry.IsDir()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
