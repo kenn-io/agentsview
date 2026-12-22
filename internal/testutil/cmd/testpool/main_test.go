@@ -140,3 +140,17 @@ func TestPoolReportsFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestInterleaveAlternatesPackages(t *testing.T) {
+	t.Parallel()
+	slow, fast := &testPackage{ImportPath: "slow"}, &testPackage{ImportPath: "fast"}
+	order := interleave([][]batch{
+		{{pkg: slow, tests: []string{"1"}}, {pkg: slow, tests: []string{"2"}}, {pkg: slow, tests: []string{"3"}}},
+		{{pkg: fast, tests: []string{"1"}}},
+	})
+	var got []string
+	for _, b := range order {
+		got = append(got, b.pkg.ImportPath+b.tests[0])
+	}
+	assert.Equal(t, []string{"slow1", "fast1", "slow2", "slow3"}, got)
+}
