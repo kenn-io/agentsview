@@ -519,15 +519,8 @@ func markdownToolFallback(tc *db.ToolCall) string {
 			for _, line := range oldLines {
 				lines = append(lines, "-"+line)
 			}
-			newlineDiffers := oldText != "" && newText != "" && strings.HasSuffix(oldText, "\n") != strings.HasSuffix(newText, "\n")
-			if newlineDiffers && !strings.HasSuffix(oldText, "\n") {
-				lines = append(lines, `\ No newline at end of file`)
-			}
 			for _, line := range newLines {
 				lines = append(lines, "+"+line)
-			}
-			if newlineDiffers && !strings.HasSuffix(newText, "\n") {
-				lines = append(lines, `\ No newline at end of file`)
 			}
 			return capLines(strings.Join(lines, "\n"), 200)
 		}

@@ -1525,8 +1525,9 @@ func TestMarkdownToolFallbackEditLines(t *testing.T) {
 		{"", "red\n\n", "@@ -0,0 +1,2 @@\n+red\n+"},
 		{"\n", "\n", "@@ -1,1 +1,1 @@\n-\n+"},
 		{"", "", "@@ -0,0 +0,0 @@"},
-		{"}", "}\n", "@@ -1,1 +1,1 @@\n-}\n\\ No newline at end of file\n+}"},
-		{"}\n", "}", "@@ -1,1 +1,1 @@\n-}\n+}\n\\ No newline at end of file"},
+		{"}", "}\n", "@@ -1,1 +1,1 @@\n-}\n+}"},
+		{"}\n", "}", "@@ -1,1 +1,1 @@\n-}\n+}"},
+		{"red", "blue\n", "@@ -1,1 +1,1 @@\n-red\n+blue"},
 	}
 	for _, tc := range cases {
 		input, err := json.Marshal(map[string]string{"old_string": tc.old, "new_string": tc.new})

@@ -260,10 +260,7 @@ export function generateFallbackContent(toolName: string, params: Params): strin
       const newLines = editLines(newText);
       lines.push(`@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`);
       for (const l of oldLines) lines.push(`-${l}`);
-      const newlineDiffers = oldText !== "" && newText !== "" && oldText.endsWith("\n") !== newText.endsWith("\n");
-      if (newlineDiffers && !oldText.endsWith("\n")) lines.push("\\ No newline at end of file");
       for (const l of newLines) lines.push(`+${l}`);
-      if (newlineDiffers && !newText.endsWith("\n")) lines.push("\\ No newline at end of file");
       if (lines.length > MAX_DIFF_LINES) {
         lines.length = MAX_DIFF_LINES;
         lines.push(`... (${oldLines.length + newLines.length} lines total)`);
@@ -358,13 +355,10 @@ function copyTextFor(name: string, params: Params): string | null {
       const newText = paramText(newStr ?? "");
       const oldLines = editLines(oldText);
       const newLines = editLines(newText);
-      const newlineDiffers = oldText !== "" && newText !== "" && oldText.endsWith("\n") !== newText.endsWith("\n");
       return [
         `@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`,
         ...oldLines.map((line) => `-${line}`),
-        ...(newlineDiffers && !oldText.endsWith("\n") ? ["\\ No newline at end of file"] : []),
         ...newLines.map((line) => `+${line}`),
-        ...(newlineDiffers && !newText.endsWith("\n") ? ["\\ No newline at end of file"] : []),
       ].join("\n");
     }
     // Only a bare path copies as the path; any other input, such as Pi

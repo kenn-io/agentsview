@@ -300,8 +300,9 @@ describe("generateFallbackContent", () => {
     ["red\n\n", "", "@@ -1,2 +0,0 @@\n-red\n-"],
     ["", "", "@@ -0,0 +0,0 @@"],
     ["\n", "\n", "@@ -1,1 +1,1 @@\n-\n+"],
-    ["}", "}\n", "@@ -1,1 +1,1 @@\n-}\n\\ No newline at end of file\n+}"],
-    ["}\n", "}", "@@ -1,1 +1,1 @@\n-}\n+}\n\\ No newline at end of file"],
+    ["}", "}\n", "@@ -1,1 +1,1 @@\n-}\n+}"],
+    ["}\n", "}", "@@ -1,1 +1,1 @@\n-}\n+}"],
+    ["red", "blue\n", "@@ -1,1 +1,1 @@\n-red\n+blue"],
   ])("renders and copies edits with empty and blank lines", (old_string, new_string, expected) => {
     const params = { old_string, new_string };
     expect(generateFallbackContent("Edit", params)).toBe(expected);
