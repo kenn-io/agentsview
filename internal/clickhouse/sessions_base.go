@@ -125,7 +125,7 @@ func (s sessionsSQL) ToolCallsSQL(ordinals int) string {
 			tool_use_id, input_json, skill_name, result_content_length,
 			result_content, subagent_session_id, file_path, observed_outcome, observed_repeat, sequence_ending
 		FROM tool_calls
-		WHERE category <> 'PatchFile' AND session_id = ?` + filter + `
+		WHERE session_id = ?` + filter + `
 		ORDER BY message_ordinal, call_index`
 }
 

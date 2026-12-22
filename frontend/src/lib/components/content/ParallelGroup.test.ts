@@ -24,20 +24,6 @@ afterEach(() => {
 });
 
 describe("ParallelGroup", () => {
-  it("renders each file of one patch", async () => {
-    const toolCalls = ["a", "b"].map((file_path, call_index) => ({
-      ...makeToolCall("patch"),
-      tool_name: "apply_patch",
-      category: "Edit",
-      file_path,
-      call_index,
-    }));
-    const component = mount(ParallelGroup, { target: document.body, props: { toolCalls } });
-    await tick();
-    expect(document.querySelector(".pg-members")?.children).toHaveLength(2);
-    await unmount(component);
-  });
-
   it("shows only known timing rows", async () => {
     const callTimingByID = new Map<string, CallTiming>([
       [

@@ -894,11 +894,7 @@ func (b *codexSessionBuilder) handleCompletedPatch(ctx context.Context, payload 
 		}
 		callID := fmt.Sprintf("%s#%d", id, i+1)
 		rendering := formatToolHeader("Edit", path)
-		category := "Edit"
-		if len(calls) > 0 {
-			category = "PatchFile"
-		}
-		calls = append(calls, ParsedToolCall{ToolUseID: callID, ToolName: "apply_patch", Category: category, InputJSON: string(input), FilePath: path, Rendering: rendering})
+		calls = append(calls, ParsedToolCall{ToolUseID: callID, ToolName: "apply_patch", Category: "Edit", InputJSON: string(input), FilePath: path, Rendering: rendering})
 		renderings = append(renderings, rendering)
 	}
 	if len(calls) == 0 {
