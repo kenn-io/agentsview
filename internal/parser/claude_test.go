@@ -884,6 +884,7 @@ func TestClaudeLocalCommandSubtype(t *testing.T) {
 		{"<ide_opened_file>main.go</ide_opened_file>" + exit, SourceSubtypeLocalCommand},
 		{"<bash-stdout>clean</bash-stdout> explain this", ""},
 		{"<bash-input>git status", ""},
+		{"<bash-input>pwd</bash-input> Why does this differ from <bash-input>ls</bash-input>", ""},
 		{"Explain " + exit, ""},
 		{exit + " explain this", ""},
 	} {

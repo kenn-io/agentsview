@@ -37,6 +37,7 @@ var (
 	xmlCmdMsgRe               = regexp.MustCompile(`<command-message>([^<]+)</command-message>`)
 	xmlCmdArgsRe              = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
 	xmlCmdStripRe             = regexp.MustCompile(`<command-(?:name|message)>[^<]*</command-(?:name|message)>|(?s:<command-args>.*?</command-args>)`)
+	xmlBashStripRe            = regexp.MustCompile(`(?s)<bash-input>.*?</bash-input>|<bash-stdout>.*?</bash-stdout>|<bash-stderr>.*?</bash-stderr>`)
 	persistedToolResultPathRe = regexp.MustCompile(`(?m)Full output saved to:\s*(.+)$`)
 )
 
@@ -3694,9 +3695,7 @@ func isClaudeLocalCommand(content string) bool {
 	text = strings.TrimSpace(text)
 	// Skill prompts put command-message first and expect a reply.
 	return strings.HasPrefix(text, "<command-name>") && isCommandEnvelope(text) ||
-		strings.HasPrefix(text, "<bash-input>") && strings.HasSuffix(text, "</bash-input>") ||
-		strings.HasPrefix(text, "<bash-stdout>") && (strings.HasSuffix(text, "</bash-stdout>") || strings.HasSuffix(text, "</bash-stderr>")) ||
-		strings.HasPrefix(text, "<bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>")
+		strings.HasPrefix(text, "<bash-") && strings.TrimSpace(xmlBashStripRe.ReplaceAllString(text, "")) == ""
 }
 
 // isCommandEnvelope returns true if the content is a pure
