@@ -499,15 +499,35 @@ func markdownToolFallback(tc *db.ToolCall) string {
 		}
 		oldText := firstString(params, "old_string", "old_str", "oldString", "oldStr")
 		newText := firstString(params, "new_string", "new_str", "newString", "newStr")
-		if oldText != "" || newText != "" {
-			oldLines := strings.Split(oldText, "\n")
-			newLines := strings.Split(newText, "\n")
-			lines := []string{fmt.Sprintf("@@ -1,%d +1,%d @@", len(oldLines), len(newLines))}
+		if params["old_string"] != nil || params["old_str"] != nil || params["oldString"] != nil || params["oldStr"] != nil ||
+			params["new_string"] != nil || params["new_str"] != nil || params["newString"] != nil || params["newStr"] != nil {
+			var oldLines, newLines []string
+			for line := range strings.Lines(oldText) {
+				oldLines = append(oldLines, strings.TrimSuffix(line, "\n"))
+			}
+			for line := range strings.Lines(newText) {
+				newLines = append(newLines, strings.TrimSuffix(line, "\n"))
+			}
+			oldStart, newStart := 0, 0
+			if len(oldLines) > 0 {
+				oldStart = 1
+			}
+			if len(newLines) > 0 {
+				newStart = 1
+			}
+			lines := []string{fmt.Sprintf("@@ -%d,%d +%d,%d @@", oldStart, len(oldLines), newStart, len(newLines))}
 			for _, line := range oldLines {
 				lines = append(lines, "-"+line)
 			}
+			newlineDiffers := oldText != "" && newText != "" && strings.HasSuffix(oldText, "\n") != strings.HasSuffix(newText, "\n")
+			if newlineDiffers && !strings.HasSuffix(oldText, "\n") {
+				lines = append(lines, `\ No newline at end of file`)
+			}
 			for _, line := range newLines {
 				lines = append(lines, "+"+line)
+			}
+			if newlineDiffers && !strings.HasSuffix(newText, "\n") {
+				lines = append(lines, `\ No newline at end of file`)
 			}
 			return capLines(strings.Join(lines, "\n"), 200)
 		}

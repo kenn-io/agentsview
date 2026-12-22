@@ -296,9 +296,12 @@ describe("generateFallbackContent", () => {
   });
 
   it.each([
-    ["", "blue\n", "@@ -1,0 +1,1 @@\n+blue"],
-    ["red\n\n", "", "@@ -1,2 +1,0 @@\n-red\n-"],
-    ["", "", "@@ -1,0 +1,0 @@"],
+    ["", "blue\n", "@@ -0,0 +1,1 @@\n+blue"],
+    ["red\n\n", "", "@@ -1,2 +0,0 @@\n-red\n-"],
+    ["", "", "@@ -0,0 +0,0 @@"],
+    ["\n", "\n", "@@ -1,1 +1,1 @@\n-\n+"],
+    ["}", "}\n", "@@ -1,1 +1,1 @@\n-}\n\\ No newline at end of file\n+}"],
+    ["}\n", "}", "@@ -1,1 +1,1 @@\n-}\n+}\n\\ No newline at end of file"],
   ])("renders and copies edits with empty and blank lines", (old_string, new_string, expected) => {
     const params = { old_string, new_string };
     expect(generateFallbackContent("Edit", params)).toBe(expected);
@@ -344,7 +347,7 @@ describe("generateFallbackContent", () => {
       old_string: "",
       new_string: "const x = 1;",
     });
-    expect(result).toBe("@@ -1,0 +1,1 @@\n+const x = 1;");
+    expect(result).toBe("@@ -0,0 +1,1 @@\n+const x = 1;");
   });
 
   it("shows diff for Edit tool using opencode camelCase field names", () => {

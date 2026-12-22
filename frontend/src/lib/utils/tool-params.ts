@@ -210,9 +210,10 @@ function visibleParamLines(params: Params, excluded = new Set<string>()): string
   return lines;
 }
 
-function editLines(text: string): string[] {
+export function editLines(text: string): string[] {
+  if (text === "") return [];
   const body = text.endsWith("\n") ? text.slice(0, -1) : text;
-  return body === "" ? [] : body.split("\n");
+  return body.split("\n");
 }
 
 /** Generate displayable content from input params when
@@ -257,9 +258,12 @@ export function generateFallbackContent(toolName: string, params: Params): strin
       const newText = paramText(newStr ?? "");
       const oldLines = editLines(oldText);
       const newLines = editLines(newText);
-      lines.push(`@@ -1,${oldLines.length} +1,${newLines.length} @@`);
+      lines.push(`@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`);
       for (const l of oldLines) lines.push(`-${l}`);
+      const newlineDiffers = oldText !== "" && newText !== "" && oldText.endsWith("\n") !== newText.endsWith("\n");
+      if (newlineDiffers && !oldText.endsWith("\n")) lines.push("\\ No newline at end of file");
       for (const l of newLines) lines.push(`+${l}`);
+      if (newlineDiffers && !newText.endsWith("\n")) lines.push("\\ No newline at end of file");
       if (lines.length > MAX_DIFF_LINES) {
         lines.length = MAX_DIFF_LINES;
         lines.push(`... (${oldLines.length + newLines.length} lines total)`);
@@ -350,12 +354,17 @@ function copyTextFor(name: string, params: Params): string | null {
     const oldStr = params.old_string ?? params.old_str ?? params.oldString ?? params.oldStr;
     const newStr = params.new_string ?? params.new_str ?? params.newString ?? params.newStr;
     if (oldStr != null || newStr != null) {
-      const oldLines = editLines(paramText(oldStr ?? ""));
-      const newLines = editLines(paramText(newStr ?? ""));
+      const oldText = paramText(oldStr ?? "");
+      const newText = paramText(newStr ?? "");
+      const oldLines = editLines(oldText);
+      const newLines = editLines(newText);
+      const newlineDiffers = oldText !== "" && newText !== "" && oldText.endsWith("\n") !== newText.endsWith("\n");
       return [
-        `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
+        `@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`,
         ...oldLines.map((line) => `-${line}`),
+        ...(newlineDiffers && !oldText.endsWith("\n") ? ["\\ No newline at end of file"] : []),
         ...newLines.map((line) => `+${line}`),
+        ...(newlineDiffers && !newText.endsWith("\n") ? ["\\ No newline at end of file"] : []),
       ].join("\n");
     }
     // Only a bare path copies as the path; any other input, such as Pi
