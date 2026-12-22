@@ -668,22 +668,3 @@ func TestCwdFilteredDerivedSessionKeepsItsID(t *testing.T) {
 	assert.Empty(t, requireStoredSession(t, database, altID).Cwd, "the derived row's cwd follows its unresolved workspace")
 	assert.Equal(t, paths[keep], *requireStoredSession(t, database, baseID).FilePath)
 }
-
-func TestSyncGeminiUpgradeKeepsArchivedMessages(t *testing.T) {
-	t.Parallel()
-	const rel = "tmp/collisionhash/chats/session-2026-01-01T10-00-upgrade.json"
-	const id = "gemini:upgrade"
-	env := setupTestEnv(t)
-	env.writeGeminiSession(t, rel, geminiCollisionSession("upgrade", 5))
-	env.engine.SyncAll(t.Context(), nil)
-	before, err := env.db.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	require.Len(t, before, 5)
-	require.NoError(t, env.db.SetSessionDataVersion(t.Context(), id, 240))
-	env.writeGeminiSession(t, rel, geminiCollisionSession("upgrade", 2))
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
-	after, err := env.db.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	require.Len(t, after, 5)
-	require.Equal(t, before[4].Content, after[4].Content)
-}

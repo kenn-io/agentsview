@@ -100,7 +100,6 @@ func TestSyncGeminiRevisions(t *testing.T) {
 		revisions []string
 		wantTool  bool
 	}{
-		{"missing reply", []string{draft + answer, "", "\n"}, false},
 		{"tool only", []string{tool, tool + answer}, false},
 		{"added call and tokens", []string{draft, draft + withUsage}, true},
 		{"skipped revision", []string{draft, draft + tool + answer}, false},

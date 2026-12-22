@@ -12703,7 +12703,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			// Keep contributing paths and content in the same transaction.
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
-			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || (stale && !revisesEarlierMessages(pw.sess.Agent)))
+			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || stale)
 			outcome.writtenSessions += written.writtenSessions
 			outcome.writtenMessages += written.writtenMessages
 			outcome.failedSessions += written.failedSessions
@@ -12781,7 +12781,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			continue
 		}
-		replaceMessages := e.shouldReplaceFullParseMessages(ctx, s.ID, len(msgs),
+		replaceMessages := shouldReplaceFullParseMessages(
 			pw, forceReplace, stale, revivingSourceMissing,
 		)
 
@@ -13339,7 +13339,8 @@ func (e *Engine) reconcileProviderHistoryContext(
 	}
 	var prior *ingest.PriorSession
 	if candidate.Parsed.Session.KeepStoredGroupKey {
-		stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+		store := e.historyStore()
+		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
 			return ingest.HistoryResult{}, err
 		}
@@ -13818,7 +13819,9 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				prepNanos:  prepNanos,
 			}
 		}
-		replaceMessages := e.shouldReplaceFullParseMessages(ctx, s.ID, len(msgs), pw, forceReplace, false, false)
+		replaceMessages := shouldReplaceFullParseMessages(
+			pw, forceReplace, false, false,
+		)
 		update := prepared.Signals
 		findings := prepared.Findings
 		var scanNanos int64
@@ -13889,7 +13892,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				SkipSignalUpdates:            e.disableSignalRecompute,
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
-				ReplaceIfStale:               !revisesEarlierMessages(pw.sess.Agent),
+				ReplaceIfStale:               true,
 				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
@@ -14123,18 +14126,20 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	)
 }
 
-func (e *Engine) shouldReplaceFullParseMessages(ctx context.Context, id string, count int,
+func shouldReplaceFullParseMessages(
 	pw pendingWrite, forceReplace, stale, revivingSourceMissing bool,
 ) bool {
-	return forceReplace || pw.forceReplace || pw.needsRetry || pw.sess.CodexFork != nil || revivingSourceMissing ||
-		(revisesEarlierMessages(pw.sess.Agent) && count > e.db.MaxOrdinal(ctx, id)) ||
-		(stale && !revisesEarlierMessages(pw.sess.Agent)) ||
+	return forceReplace || pw.forceReplace || pw.needsRetry || pw.sess.CodexFork != nil || stale ||
+		revivingSourceMissing ||
+		revisesEarlierMessages(pw.sess.Agent) ||
 		isCodexFormatAgent(pw.sess.Agent) ||
 		// Kiro full parses rebuild the complete accepted message projection;
 		// append semantics would retain rows removed or rewritten by the source.
 		pw.sess.Agent == parser.AgentKiro ||
 		pw.sess.Agent == parser.AgentCowork ||
-		// Copilot attaches later execution events to earlier tool calls.
+		// Copilot execution start/completion records arrive after the
+		// assistant tool-call message and attach result events to it. An
+		// append would leave the persisted tool call without those events.
 		pw.sess.Agent == parser.AgentCopilot ||
 		// VS Code-format replies grow at an existing message position.
 		pw.sess.Agent == parser.AgentVSCodeCopilot ||

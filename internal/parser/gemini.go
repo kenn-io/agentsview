@@ -240,7 +240,8 @@ func parseGeminiJSONL(
 		messages = append(messages, parsed)
 	}
 	return buildGeminiSession(
-		path, project, machine, info, sessionID, startTime, lastUpdated,
+		path, project, machine, info,
+		sessionID, startTime, lastUpdated,
 		firstMessage, summary, messages,
 	), messages, nil
 }
