@@ -12,17 +12,18 @@ import (
 
 	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // injectedHome writes a config file and a private secret into a new home
 // directory and returns that home and an environment that uses it.
 func injectedHome(t *testing.T, name string, extra map[string]string) (string, environ.Env) {
 	t.Helper()
-	home := canonicalTempDir(t)
-	require.NoError(t, os.Chmod(home, 0o700), "secret files need a private folder")
+	home, err := filepath.EvalSymlinks(testutil.PrivateTempDir(t))
+	require.NoError(t, err)
 	data := filepath.Join(home, ".agentsview")
 	require.NoError(t, os.Mkdir(data, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "key"), []byte(name+"-file-key\n"), 0o600))
+	testutil.WritePrivateFile(t, filepath.Join(home, "key"), name+"-file-key\n")
 	require.NoError(t, os.WriteFile(filepath.Join(data, "config.toml"), []byte(`
 host = "127.0.0.2"
 cursor_admin_api_key_file = "~/key"
