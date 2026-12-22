@@ -4004,17 +4004,17 @@ func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	source := filepath.Join(root, "encoded-cwd", "session-provider-error.jsonl")
-	const failed = `{"type":"session","version":3,"id":"failed","timestamp":"2026-01-01T10:00:00Z","cwd":"/work/project"}
-{"type":"message","id":"a","timestamp":"2026-01-01T10:01:00Z","message":{"role":"user","content":"Review this change"}}
-{"type":"message","id":"b","parentId":"a","timestamp":"2026-01-01T10:02:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Looks safe, but"}],"stopReason":"error","errorMessage":"Provider unavailable"}}
-`
-	dbtest.WriteTestFile(t, source, []byte(failed))
+	corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", "session-provider-error.jsonl"))
+	require.NoError(t, err)
+	lines := bytes.SplitAfterN(corpus, []byte("\n"), 5)
+	require.Len(t, lines, 5)
+	dbtest.WriteTestFile(t, source, bytes.Join(lines[:3], nil))
 	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}}
 	engine := sync.NewEngine(ctx, database, cfg)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
-	const id = "pi:failed"
+	const id = "pi:provider-error"
 	msgs, err := database.GetAllMessages(ctx, id)
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
@@ -4045,8 +4045,6 @@ func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
 		assert.Equal(t, "API Error: Provider unavailable\nLooks safe, but", msgs[1].Content)
 	}
 	check("errored", 2)
-	const retry = `{"type":"message","id":"c","parentId":"b","timestamp":"2026-01-01T10:03:00Z","message":{"role":"assistant","content":"Looks safe.","stopReason":"stop"}}
-`
-	dbtest.WriteTestFile(t, source, []byte(failed+retry))
+	dbtest.WriteTestFile(t, source, bytes.Join(lines[:4], nil))
 	check("completed", 3)
 }
