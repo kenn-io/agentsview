@@ -5876,63 +5876,79 @@ func LoadSignalMessages(
 	default:
 		return load(ctx, rows, f)
 	}
-	var scope map[string][]SignalMessage
-	if strings.TrimSpace(f.Model) != "" {
-		var err error
-		scope, err = load(ctx, rows, f)
-		if err != nil {
-			return nil, err
-		}
-	}
+	var legacy []SignalRow
 	out := make(map[string][]SignalMessage, len(rows))
 	for _, row := range rows {
 		msgs, err := all(ctx, row.ID)
 		if err != nil {
 			return nil, err
 		}
-		if scope != nil {
-			allowed := make(map[int]bool, len(scope[row.ID]))
-			for _, m := range scope[row.ID] {
-				allowed[m.Ordinal] = true
-			}
-			msgs = slices.DeleteFunc(msgs, func(m Message) bool { return !allowed[m.Ordinal] })
-		}
 		calls := ExtractToolCallRows(msgs)
-		ord, ok := toolSignalOrdinal(signal, calls)
+		if len(calls) == 0 {
+			legacy = append(legacy, row)
+			continue
+		}
+		call, ok := toolSignalCall(signal, calls)
+		if !ok {
+			continue
+		}
 		for _, m := range msgs {
-			// Older archives can retain tool turns without individual calls.
-			if len(calls) == 0 || (ok && m.Ordinal == ord) {
-				out[row.ID] = append(out[row.ID], SignalMessage{
-					SessionID: row.ID, Ordinal: m.Ordinal, Content: m.Content,
-					IsSystem: m.IsSystem, SourceSubtype: m.SourceSubtype, HasToolUse: m.HasToolUse,
-				})
+			if m.Ordinal != call.MessageOrdinal {
+				continue
 			}
+			content := m.Content
+			pairs := parser.ToolUseRenderingCandidates(parser.AgentType(row.Agent), call.Category, call.ToolName, call.InputJSON)
+			if len(pairs) > 0 && pairs[0].Full != "" {
+				content = pairs[0].Full
+			}
+			out[row.ID] = []SignalMessage{{
+				SessionID: row.ID, Ordinal: m.Ordinal, Content: content,
+				IsSystem: m.IsSystem, SourceSubtype: m.SourceSubtype, HasToolUse: m.HasToolUse,
+			}}
+			break
+		}
+	}
+	if len(legacy) > 0 {
+		messages, err := load(ctx, legacy, f)
+		if err != nil {
+			return nil, err
+		}
+		for id, msgs := range messages {
+			out[id] = msgs
 		}
 	}
 	return out, nil
 }
 
-func toolSignalOrdinal(signal string, calls []signals.ToolCallRow) (int, bool) {
+func toolSignalCall(signal string, calls []signals.ToolCallRow) (signals.ToolCallRow, bool) {
+	at := func(pos signals.CallPos) (signals.ToolCallRow, bool) {
+		for _, c := range calls {
+			if c.MessageOrdinal == pos.MessageOrdinal && c.CallIndex == pos.CallIndex {
+				return c, true
+			}
+		}
+		return signals.ToolCallRow{}, false
+	}
 	switch signal {
 	case "tool_failure_signals":
 		for _, c := range signals.ProviderCalls(calls) {
 			if signals.IsFailure(c) {
-				return c.MessageOrdinal, true
+				return c, true
 			}
 		}
 	case "tool_retries":
 		if runs := signals.RetryRuns(calls); len(runs) > 0 {
-			return runs[0].Last.MessageOrdinal, true
+			return at(runs[0].Last)
 		}
 	case "edit_churn":
 		if files := signals.EditChurnFiles(calls); len(files) > 0 {
-			return files[0].Last.MessageOrdinal, true
+			return at(files[0].Last)
 		}
 	case "runaway_tool_loop_count":
 		calls = signals.ProviderCalls(calls)
 		_, last, _, ok := signals.RunawayToolLoopSpan(calls)
 		if !ok {
-			return 0, false
+			return signals.ToolCallRow{}, false
 		}
 		// A qualifying run can end with a successful recovery.
 		for _, c := range slices.Backward(calls) {
@@ -5940,9 +5956,9 @@ func toolSignalOrdinal(signal string, calls []signals.ToolCallRow) (int, bool) {
 				continue
 			}
 			if signals.IsFailure(c) {
-				return c.MessageOrdinal, true
+				return c, true
 			}
 		}
 	}
-	return 0, false
+	return signals.ToolCallRow{}, false
 }
