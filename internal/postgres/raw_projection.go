@@ -202,7 +202,10 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 			if err := loadOld(ctx); err != nil {
 				return err
 			}
-			codexCloud = &ingest.CodexCloudPrior{Session: old.Session, UsageEvents: old.UsageEvents, PlanUsage: old.PlanUsage, Current: previous.Version == lease.ProcessingVersion}
+			codexCloud = &ingest.CodexCloudPrior{
+				Session: old.Session, UsageEvents: old.UsageEvents, PlanUsage: old.PlanUsage,
+				Current: previous.Version == lease.ProcessingVersion,
+			}
 			if ingest.CodexCloudKeepReason(len(c.Messages), *codexCloud) != "" {
 				decision.Action = ingest.HistoryPreserve
 				decision.PriorContributed = true

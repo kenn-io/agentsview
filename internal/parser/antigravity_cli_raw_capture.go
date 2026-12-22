@@ -2,16 +2,12 @@ package parser
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
-
-	"github.com/mattn/go-sqlite3"
 )
 
 func (p *antigravityCLIProvider) antigravityRawSource(source SourceRef) SourceRef {
@@ -83,13 +79,14 @@ func (p *antigravityCLIProvider) planRawCapture(ctx context.Context, source Sour
 	plan := RawCapturePlan{ConfiguredRoot: source.ConfiguredRoot, CaptureRoot: root, SourceKey: source.Key}
 	id := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(src.Path), ".db"), ".pb")
 	paths := append([]string{src.Path}, antigravityCLICompanionPaths(src.Path)...)
-	paths = append(paths, filepath.Join(src.Root, "annotations", id+".pbtxt"), filepath.Join(src.Root, "cache", "last_conversations.json"), filepath.Join(src.Root, AntigravitySummariesDBName))
+	summaries := filepath.Join(src.Root, AntigravitySummariesDBName)
+	paths = append(paths, filepath.Join(src.Root, "annotations", id+".pbtxt"), filepath.Join(src.Root, "cache", "last_conversations.json"), summaries, summaries+"-wal")
 	seen := map[string]bool{}
 	for _, local := range paths {
 		if err := ctx.Err(); err != nil {
 			return RawCapturePlan{}, err
 		}
-		if strings.HasSuffix(local, "-wal") || strings.HasSuffix(local, "-shm") || seen[local] {
+		if local == src.Path+"-wal" || strings.HasSuffix(local, "-shm") || seen[local] {
 			continue
 		}
 		seen[local] = true
@@ -184,161 +181,4 @@ var (
 func antigravityCLIRawCapturePath(path string) bool {
 	return filepath.Base(filepath.Dir(path)) == "conversations" && (strings.HasSuffix(path, ".db") || strings.HasSuffix(path, ".pb")) ||
 		filepath.Base(filepath.Dir(path)) == "implicit" && strings.HasSuffix(path, ".pb")
-}
-
-// DeriveRawCaptureEntries scopes shared inputs to one conversation.
-func (p *antigravityCLIProvider) DeriveRawCaptureEntries(ctx context.Context, plan RawCapturePlan, dir string) ([]RawCaptureEntry, error) {
-	entries, err := p.deriveAntigravitySummaries(ctx, plan, dir)
-	if err != nil {
-		return nil, err
-	}
-	id := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(plan.SourceKey), ".db"), ".pb")
-	for _, relative := range []string{"history.jsonl", "cache/last_conversations.json"} {
-		path := filepath.Join(plan.CaptureRoot, filepath.FromSlash(relative))
-		info, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		var content []byte
-		if relative == "history.jsonl" {
-			content, err = p.scopeAntigravityHistory(ctx, plan, id)
-		} else {
-			content, err = scopeAntigravityLastConversations(path, id)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if len(content) == 0 {
-			continue
-		}
-		target := filepath.Join(dir, filepath.FromSlash(relative))
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(target, content, 0o600); err != nil {
-			return nil, err
-		}
-		stamp := time.Unix(0, 0)
-		if err := os.Chtimes(target, stamp, stamp); err != nil {
-			return nil, err
-		}
-		entries = append(entries, RawCaptureEntry{Path: relative, LocalPath: target})
-	}
-	for _, entry := range plan.Entries {
-		if entry.Path != "history.jsonl" && entry.Path != "cache/last_conversations.json" && entry.Path != AntigravitySummariesDBName {
-			entries = append(entries, entry)
-		}
-	}
-	return entries, nil
-}
-
-// Corrupt optional metadata must not block conversation uploads.
-func antigravitySummaryReadError(err error) error {
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if sqliteErr, ok := errors.AsType[sqlite3.Error](err); ok && (sqliteErr.Code == sqlite3.ErrCorrupt || sqliteErr.Code == sqlite3.ErrNotADB) {
-		return nil
-	}
-	return err
-}
-
-func (p *antigravityCLIProvider) deriveAntigravitySummaries(ctx context.Context, plan RawCapturePlan, dir string) ([]RawCaptureEntry, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	path := filepath.Join(plan.CaptureRoot, AntigravitySummariesDBName)
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() == 0 {
-		return nil, nil
-	}
-	source, err := openSQLiteReadOnly(path, sqliteReadOptions{busyTimeoutMS: 3000})
-	if err != nil {
-		return nil, antigravitySummaryReadError(err)
-	}
-	defer source.Close()
-	var hasID, hasWorkspaces, hasParent, hasTitle bool
-	err = source.QueryRowContext(ctx, `SELECT
- EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name = 'conversation_id'),
- EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name = 'workspace_uris'),
- EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name = 'parent_conversation_id'),
- EXISTS(SELECT 1 FROM pragma_table_info('conversation_summaries') WHERE name = 'title')`).Scan(&hasID, &hasWorkspaces, &hasParent, &hasTitle)
-	if err != nil {
-		return nil, antigravitySummaryReadError(err)
-	}
-	if !hasID || !hasWorkspaces && !hasParent && !hasTitle {
-		return nil, nil
-	}
-	workspaceColumn, parentColumn, titleColumn := "''", "''", "''"
-	if hasWorkspaces {
-		workspaceColumn = "workspace_uris"
-	}
-	if hasParent {
-		parentColumn = "parent_conversation_id"
-	}
-	if hasTitle {
-		titleColumn = "title"
-	}
-	id := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(plan.SourceKey), ".db"), ".pb")
-	var workspace, parent, title string
-	err = source.QueryRowContext(ctx, "SELECT COALESCE("+workspaceColumn+", ''), COALESCE("+parentColumn+", ''), COALESCE("+titleColumn+", '') FROM conversation_summaries WHERE conversation_id = ?", id).Scan(&workspace, &parent, &title)
-	if err != nil {
-		return nil, antigravitySummaryReadError(err)
-	}
-	target := filepath.Join(dir, AntigravitySummariesDBName)
-	dest, err := sql.Open("sqlite3", target)
-	if err != nil {
-		return nil, err
-	}
-	defer dest.Close()
-	// Omit absent columns so older stores keep their parser semantics.
-	schema, columns := "conversation_id TEXT", "conversation_id"
-	args, placeholders := []any{id}, "?"
-	if hasWorkspaces {
-		schema += ", workspace_uris TEXT"
-		columns += ", workspace_uris"
-		args = append(args, workspace)
-		placeholders += ", ?"
-	}
-	if hasParent {
-		schema += ", parent_conversation_id TEXT"
-		columns += ", parent_conversation_id"
-		args = append(args, parent)
-		placeholders += ", ?"
-	}
-	if hasTitle {
-		schema += ", title TEXT"
-		columns += ", title"
-		args = append(args, title)
-		placeholders += ", ?"
-	}
-	if _, err = dest.ExecContext(ctx, "CREATE TABLE conversation_summaries ("+schema+")"); err != nil {
-		return nil, err
-	}
-	if _, err = dest.ExecContext(ctx, "INSERT INTO conversation_summaries ("+columns+") VALUES ("+placeholders+")", args...); err != nil {
-		return nil, err
-	}
-	if err = dest.Close(); err != nil {
-		return nil, err
-	}
-	if err = os.Chmod(target, 0o600); err != nil {
-		return nil, err
-	}
-	stamp := time.Unix(0, 0)
-	if err = os.Chtimes(target, stamp, stamp); err != nil {
-		return nil, err
-	}
-	return []RawCaptureEntry{{Path: AntigravitySummariesDBName, LocalPath: target}}, nil
 }

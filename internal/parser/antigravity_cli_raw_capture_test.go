@@ -146,72 +146,6 @@ func TestAntigravityCLIRawCaptureIncludesLegacy(t *testing.T) {
 	}
 }
 
-func TestAntigravityCLIRawCaptureScopesSharedFiles(t *testing.T) {
-	root := t.TempDir()
-	const id = "11111111-2222-3333-4444-555555555551"
-	selected := `{"conversationId":"` + id + `","display":"Selected prompt","timestamp":1}` + "\n"
-	nudge := fmt.Sprintf("{\"display\":%q,\"timestamp\":2,\"workspace\":\"/work/demo\"}\n", antigravityCLINoToolCallNudge)
-	history := selected + nudge + "{\"conversationId\":\"other\",\"display\":\"Other prompt\",\"timestamp\":3}\n{\"display\":\"Untagged prompt\",\"timestamp\":4}\n"
-	history += fmt.Sprintf("{\"display\":%q,\"timestamp\":2,\"workspace\":\"/work/other\"}\n", antigravityCLINoToolCallNudge)
-	history += "{\"display\":\"Unrelated workspace prompt\",\"timestamp\":5,\"workspace\":\"/work/other\"}\n"
-	history += "{\"display\":\"Unrelated prompt in the same workspace\",\"timestamp\":6,\"workspace\":\"/work/demo\"}\n"
-	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(history), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "cache"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "cache", "last_conversations.json"), []byte(`{"/work/demo":"`+id+`","/work/other":"other"}`), 0o600))
-	provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	entries, err := provider.(*antigravityCLIProvider).DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: filepath.Join(root, "conversations", id+".db")}, t.TempDir())
-	require.NoError(t, err)
-	require.Len(t, entries, 2)
-	for _, entry := range entries {
-		content, err := os.ReadFile(entry.LocalPath)
-		require.NoError(t, err)
-		assert.False(t, entry.Appendable)
-		switch entry.Path {
-		case "history.jsonl":
-			assert.Equal(t, selected+nudge, string(content))
-		case "cache/last_conversations.json":
-			assert.JSONEq(t, `{"/work/demo":"`+id+`"}`, string(content))
-		default:
-			require.Fail(t, "unexpected entry", entry.Path)
-		}
-	}
-}
-
-func TestAntigravityCLIRawCapturePreservesUntaggedWorkspaceInference(t *testing.T) {
-	root := t.TempDir()
-	const id = "11111111-2222-3333-4444-555555555551"
-	primary := filepath.Join(root, "conversations", id+".db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
-	createAntigravityTestDB(t, primary)
-	history := `{"display":"user prompt text goes here","timestamp":1779000010000,"workspace":"/work/demo"}` + "\n"
-	history += `{"display":"unrelated prompt","timestamp":1779000010000,"workspace":"/work/other"}` + "\n"
-	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(history), 0o600))
-	parse := func(root string) string {
-		provider := newAntigravityCLITestProvider(t, root)
-		sources, err := provider.Discover(t.Context())
-		require.NoError(t, err)
-		require.Len(t, sources, 1)
-		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Machine: "m"})
-		require.NoError(t, err)
-		require.Len(t, outcome.Results, 1)
-		return outcome.Results[0].Result.Session.Cwd
-	}
-	require.Equal(t, "/work/demo", parse(root))
-	captured := t.TempDir()
-	provider := &antigravityCLIProvider{}
-	entries, err := provider.DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: primary}, captured)
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Join(captured, "conversations"), 0o700))
-	createAntigravityTestDB(t, filepath.Join(captured, "conversations", id+".db"))
-	for _, entry := range entries {
-		content, err := os.ReadFile(entry.LocalPath)
-		require.NoError(t, err)
-		assert.NotContains(t, string(content), "unrelated prompt")
-	}
-	assert.Equal(t, "/work/demo", parse(captured))
-}
-
 func TestAntigravityCLIRawCapturePrefersMigratedConversation(t *testing.T) {
 	root := t.TempDir()
 	const id = "11111111-2222-3333-4444-555555555551"
@@ -227,21 +161,6 @@ func TestAntigravityCLIRawCapturePrefersMigratedConversation(t *testing.T) {
 	assert.ElementsMatch(t, []string{filepath.Join(root, "conversations", id+".db"), filepath.Join(root, "implicit", id+".pb")}, paths)
 }
 
-func TestAntigravityCLIRawCaptureOversizedHistory(t *testing.T) {
-	root := t.TempDir()
-	const id = "11111111-2222-3333-4444-555555555551"
-	selected := `{"conversationId":"` + id + `","display":"Selected prompt","timestamp":1}` + "\n"
-	history := selected + `{"conversationId":"other","display":"` + strings.Repeat("x", 5*1024*1024) + `","timestamp":2}` + "\n" + selected
-	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(history), 0o600))
-	provider := &antigravityCLIProvider{}
-	entries, err := provider.DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: filepath.Join(root, "conversations", id+".db")}, t.TempDir())
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	content, err := os.ReadFile(entries[0].LocalPath)
-	require.NoError(t, err)
-	assert.Equal(t, selected, string(content))
-}
-
 func TestAntigravityCLIRawDiscoveryNeedsNoTemporaryDirectory(t *testing.T) {
 	root := t.TempDir()
 	writeAntigravityCLIProviderFixture(t, root, "11111111-2222-3333-4444-555555555551")
@@ -251,42 +170,4 @@ func TestAntigravityCLIRawDiscoveryNeedsNoTemporaryDirectory(t *testing.T) {
 	sources, err := DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
 	require.Len(t, sources.Sources, 2)
-}
-
-func TestAntigravityCLIRawCapturePreservesWorkspaceOrder(t *testing.T) {
-	root := t.TempDir()
-	const id = "11111111-2222-3333-4444-555555555551"
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "cache"), 0o700))
-	path := filepath.Join(root, "cache", "last_conversations.json")
-	require.NoError(t, os.WriteFile(path, []byte(`{"/work/zebra":"`+id+`","/work/other":"other","/work/alpha":"`+id+`"}`), 0o600))
-	provider := &antigravityCLIProvider{}
-	entries, err := provider.DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: filepath.Join(root, "conversations", id+".db")}, t.TempDir())
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Equal(t, antigravityProjectMapFromLastConversations(path)[id], antigravityProjectMapFromLastConversations(entries[0].LocalPath)[id])
-}
-
-func TestAntigravityCLIRawCaptureScopesSymlinkedMetadata(t *testing.T) {
-	for _, relative := range []string{"history.jsonl", "cache/last_conversations.json"} {
-		t.Run(relative, func(t *testing.T) {
-			root := t.TempDir()
-			const id = "11111111-2222-3333-4444-555555555551"
-			content := `{"conversationId":"` + id + `","display":"Selected prompt","timestamp":1}` + "\n"
-			if relative != "history.jsonl" {
-				content = `{"/work/demo":"` + id + `"}`
-			}
-			target := filepath.Join(root, "metadata")
-			require.NoError(t, os.WriteFile(target, []byte(content), 0o600))
-			path := filepath.Join(root, filepath.FromSlash(relative))
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-			require.NoError(t, os.Symlink(target, path))
-			provider := &antigravityCLIProvider{}
-			entries, err := provider.DeriveRawCaptureEntries(t.Context(), RawCapturePlan{CaptureRoot: root, SourceKey: filepath.Join(root, "conversations", id+".db")}, t.TempDir())
-			require.NoError(t, err)
-			require.Len(t, entries, 1)
-			got, err := os.ReadFile(entries[0].LocalPath)
-			require.NoError(t, err)
-			assert.Equal(t, content, string(got))
-		})
-	}
 }

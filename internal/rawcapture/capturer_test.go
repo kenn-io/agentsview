@@ -1761,3 +1761,30 @@ func TestCapturerRejectsEscapeBetweenRootedStatAndOpen(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 }
+
+func TestCapturerSkipsDamagedAntigravityDatabase(t *testing.T) {
+	root := t.TempDir()
+	const id = "11111111-2222-3333-4444-555555555552"
+	primary := filepath.Join(root, "conversations", id+".db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(primary), 0o700))
+	conversation, err := sql.Open("sqlite3", primary)
+	require.NoError(t, err)
+	_, err = conversation.ExecContext(t.Context(), `CREATE TABLE steps(idx INTEGER PRIMARY KEY)`)
+	require.NoError(t, err)
+	require.NoError(t, conversation.Close())
+	bad := filepath.Join(root, "conversations", "11111111-2222-3333-4444-555555555551.db")
+	require.NoError(t, os.WriteFile(bad, []byte("not a database"), 0600))
+	provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	store, _ := openCapturerTestStore(t, 1<<20)
+	capturer := New(store)
+	var statuses []Status
+	complete, err := provider.(parser.StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(source parser.SourceRef) error {
+		result, err := capturer.Capture(t.Context(), provider, source)
+		statuses = append(statuses, result.Status)
+		return err
+	})
+	require.NoError(t, err)
+	assert.True(t, complete)
+	assert.Equal(t, []Status{StatusRejected, StatusCaptured}, statuses)
+}

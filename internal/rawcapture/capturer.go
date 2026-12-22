@@ -34,8 +34,7 @@ const (
 	StatusCaptured  Status = "captured"
 	StatusUnchanged Status = "unchanged"
 	StatusDegraded  Status = "degraded"
-	// StatusRejected means the shared validator refused the source for
-	// exceeding the canonical manifest byte limit. Nothing was uploaded.
+	// StatusRejected means the manifest was too large or the SQLite source was damaged.
 	StatusRejected Status = "rejected"
 )
 
@@ -135,24 +134,6 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, ErrUnsupportedProvider
 	}
 	originalPlan := plan
-	var derivedEntries []parser.RawCaptureEntry
-	if _, ok := provider.(parser.RawCaptureDeriver); ok {
-		dir, err := os.MkdirTemp(c.store.CaptureTempDir(), "derived-")
-		if err != nil {
-			return Result{}, err
-		}
-		defer func() {
-			resultErr = errors.Join(resultErr, c.files.removeAll(dir))
-			if resultErr != nil {
-				result = Result{}
-			}
-		}()
-		plan, derivedEntries, err = parser.ResolveDerivedRawCaptureEntries(ctx, provider, source, plan, dir)
-		if err != nil {
-			return Result{}, err
-		}
-	}
-	derivedRootCount := len(plan.SidecarRoots) - len(originalPlan.SidecarRoots)
 	root, err := c.store.ResolveConfiguredRoot(ctx, source.Provider, originalPlan.ConfiguredRoot)
 	if err != nil {
 		return Result{}, err
@@ -249,7 +230,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			ctx, sourcePath, databaseEntry.info,
 		)
 		if openErr != nil {
-			return Result{}, openErr
+			return sqliteCaptureError(identity, openErr)
 		}
 		defer func() {
 			resultErr = errors.Join(resultErr, sqliteSource.Close())
@@ -259,7 +240,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		}()
 		snapshotBytes, sizeErr := sqliteOnlineBackupSize(ctx, sqliteSource.connection)
 		if sizeErr != nil {
-			return Result{}, sizeErr
+			return sqliteCaptureError(identity, sizeErr)
 		}
 		if err := c.store.RecordSourceObservation(ctx, identity); err != nil {
 			return Result{}, err
@@ -281,7 +262,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{Status: StatusDegraded, Source: identity}, nil
 		}
 		if err != nil {
-			return Result{}, err
+			return sqliteCaptureError(identity, err)
 		}
 		defer func() {
 			cleanupErr := removeSnapshot()
@@ -297,7 +278,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{}, err
 		}
 		verifyOriginal = func() error {
-			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, sourceScope, derivedRootCount); err != nil {
+			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, sourceScope); err != nil {
 				return err
 			}
 			if err := sqliteSource.verifyCurrent(); err != nil {
@@ -341,11 +322,6 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, err
 	}
 	for i := range observed {
-		for _, entry := range derivedEntries {
-			if observed[i].planned.Path == entry.Path {
-				observed[i].checkpointIdentity = "derived:" + entry.Path
-			}
-		}
 		if observed[i].planned.Path == snapshotPath {
 			observed[i].checkpointIdentity = "sqlite-online-backup:" + snapshotPath
 		}
@@ -372,7 +348,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		// A file-only SQLite archive checks its membership once, after its
 		// files are verified below.
 		if snapshotPath == "" && capabilities.Shape != parser.RawCaptureShapeSQLiteArchive {
-			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope, derivedRootCount); err != nil {
+			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
 				return Result{}, err
 			}
 		}
@@ -387,7 +363,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			}
 		}
 		if capabilities.Shape == parser.RawCaptureShapeSQLiteArchive && snapshotPath == "" {
-			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope, derivedRootCount); err != nil {
+			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
 				return Result{}, err
 			}
 		}
@@ -489,7 +465,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		}
 	}
 	if snapshotPath == "" {
-		if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope, derivedRootCount); err != nil {
+		if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
 			return Result{}, err
 		}
 	}
@@ -598,13 +574,12 @@ func validateCapturePlanStillCurrent(
 	source parser.SourceRef,
 	initial parser.RawCapturePlan,
 	scope *capturePlanScope,
-	derivedRootCount int,
 ) error {
 	current, supported, err := parser.ResolveRawCapturePlan(ctx, provider, source)
 	if err != nil {
 		return err
 	}
-	if !supported || !sameCapturePlan(initial, current) || !scope.MatchesRoots(current, derivedRootCount) {
+	if !supported || !sameCapturePlan(initial, current) || !scope.MatchesRoots(current) {
 		return ErrSourceChanged
 	}
 	return nil
@@ -853,6 +828,14 @@ func (c *Capturer) validateForUpload(
 // byte-limit failure into a rejected result so one source cannot stop its
 // siblings. The deferred cleanup in capture still runs, and a cleanup failure
 // replaces the result with its error. Every other error stays fatal.
+func sqliteCaptureError(identity rawcheckpoint.SourceIdentity, err error) (Result, error) {
+	if !sqliteSourceDamaged(err) {
+		return Result{}, err
+	}
+	log.Printf("raw capture rejected damaged SQLite source %q: %v", identity.SourceKey, err)
+	return Result{Status: StatusRejected, Source: identity}, nil
+}
+
 func rejectOversizedManifest(
 	identity rawcheckpoint.SourceIdentity,
 	err error,
