@@ -1967,7 +1967,7 @@ func (s *Store) queryVelocityMsgs(
 		timestamp,
 		content_length
 		FROM messages
-		WHERE is_system = false AND ` + db.ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+		WHERE ` + db.ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
 		ORDER BY session_id, ordinal`
 
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)

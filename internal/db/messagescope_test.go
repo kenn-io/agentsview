@@ -54,7 +54,6 @@ func TestScopeTiming(t *testing.T) {
 	now := time.Date(2024, 1, 1, 14, 0, 0, 0, time.UTC)
 	rows := []ScopedMessage{
 		{Role: "user", LocalTime: now, HasLocalTime: true, ContentLength: 12},
-		{Role: "user", IsSystem: true, LocalTime: now, HasLocalTime: true},
 		{Role: "assistant", HasLocalTime: false, ContentLength: 0},
 	}
 	got := ScopeTiming(rows)

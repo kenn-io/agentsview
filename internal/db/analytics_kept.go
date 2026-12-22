@@ -52,7 +52,7 @@ func keptAnalyticsWithIdentity[T analyticsReport](ctx context.Context, db *DB, p
 		}
 		if f.ActiveSince == "" {
 			db.trendsPartsDisk()
-			savedVersion = version + "|v2|" + TrendsTimezoneKey(f)
+			savedVersion = version + "|" + TrendsTimezoneKey(f)
 		}
 	} else {
 		revision, err := db.UsageChangeRevision(ctx)

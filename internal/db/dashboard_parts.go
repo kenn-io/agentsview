@@ -14,7 +14,7 @@ import (
 )
 
 // Increment when dashboard counts, ComputeSessionVelocity, or parser.IsClaudeHookSubtype changes.
-const dashboardPartsVersion = 5
+const dashboardPartsVersion = 4
 
 var dashboardPartsReadObserver func([]string)
 
@@ -302,7 +302,7 @@ func (db *DB) fillDashboardMessageParts(ctx context.Context, f AnalyticsFilter, 
 			}
 			v.Hours[((int(t.Weekday())+6)%7)*24+t.Hour()]++
 		}
-		if !system && !parser.IsClaudeHookSubtype(subtype) {
+		if !parser.IsClaudeHookSubtype(subtype) {
 			timings = append(timings, TimingMessage{Role: role, Time: t, Valid: valid, ContentLength: length})
 		}
 		parts[id] = p
