@@ -3384,3 +3384,18 @@ func TestGetSessionStats_ArchiveOnlySkipsHostOutcomes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, archived.OutcomeStats)
 }
+
+func TestStatsUsageCrossSessionKeys(t *testing.T) {
+	d := testDB(t)
+	const ts = "2026-08-10T09:00:00Z"
+	insertSessionFixture(t, d, sessionFixture{id: "s", agent: "claude", userMsgs: 3, startedAt: ts})
+	for i := range 2 {
+		insertMessages(t, d, Message{SessionID: "s", Ordinal: i, Role: "assistant", Timestamp: ts, Model: "test", ClaudeMessageID: "reply", ClaudeRequestID: "request", TokenUsage: jsontext.Value(`{"output_tokens":200}`), OutputTokens: 200})
+	}
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "s", []UsageEvent{{SessionID: "s", Source: "provider_event", OccurredAt: ts, Model: "test", DedupKey: "local", OutputTokens: 100}}))
+	from, err := time.Parse(time.RFC3339, ts)
+	require.NoError(t, err)
+	_, _, facts, err := d.readSessionStatsFacts(t.Context(), StatsFilter{Timezone: "UTC"}, from.Add(-time.Hour), from.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, facts.session("s").usageKeys, 1)
+}

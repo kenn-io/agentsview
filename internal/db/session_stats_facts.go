@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"hash/maphash"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -306,18 +307,17 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 		for len(rows) > 0 {
 			id := rows[0].sessionID
 			f := facts.session(id)
+			keys := map[uint64]struct{}{}
 			n := 0
 			for n < len(rows) && rows[n].sessionID == id {
 				r := &rows[n]
-				if r.claudeMessageID != "" {
-					key := [2]string{r.claudeMessageID, r.claudeRequestID}
-					f.usageKeys = append(f.usageKeys, maphash.Comparable(statsUsageSeed, key))
-				}
-				if key, ok := activity.SessionUsageDedupTokenForRow(r.UsageIdentity()); ok {
-					f.usageKeys = append(f.usageKeys, maphash.Comparable(statsUsageSeed, key))
+				// Usage event keys include the session ID.
+				if key, ok := activity.SessionUsageDedupTokenForRow(r.UsageIdentity()); ok && key.Kind != "usage" {
+					keys[maphash.Comparable(statsUsageSeed, key)] = struct{}{}
 				}
 				n++
 			}
+			f.usageKeys = slices.Collect(maps.Keys(keys))
 			if err := accumulateStatsUsage(rows[:n], []string{id}, facts, resolver, memo); err != nil {
 				return err
 			}
