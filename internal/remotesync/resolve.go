@@ -92,13 +92,13 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 				}
 				continue
 			}
-			if def.Type == parser.AgentAntigravityCLI {
-				cliDirs, err := resolveAntigravityCLITargets(dir)
+			if def.Type == parser.AgentAntigravity || def.Type == parser.AgentAntigravityCLI {
+				homes, err := resolveAntigravityTargets(def.Type, dir)
 				if err != nil {
 					return TargetSet{}, err
 				}
-				if len(cliDirs) > 0 {
-					dirs[def.Type] = append(dirs[def.Type], cliDirs...)
+				if len(homes) > 0 {
+					dirs[def.Type] = append(dirs[def.Type], homes...)
 				}
 				continue
 			}
@@ -449,20 +449,20 @@ func appendUniqueForbiddenRoot(roots []string, root string) []string {
 	return append(roots, root)
 }
 
-func resolveAntigravityCLITargets(root string) ([]string, error) {
-	expanded, err := parser.ExpandAntigravityCLIRoot(root)
-	if err != nil {
+func resolveAntigravityTargets(agent parser.AgentType, root string) ([]string, error) {
+	expand := parser.ExpandAntigravityRoot
+	if agent == parser.AgentAntigravityCLI {
+		expand = parser.ExpandAntigravityCLIRoot
+	}
+	homes, err := expand(root)
+	// IDE sync keeps readable homes when a sibling cannot be inspected.
+	if err != nil && agent == parser.AgentAntigravityCLI {
 		return nil, err
 	}
-	var dirs []string
-	for _, candidate := range expanded {
-		info, statErr := os.Stat(candidate)
-		if statErr != nil || !info.IsDir() {
-			continue
-		}
-		dirs = append(dirs, candidate)
-	}
-	return dirs, nil
+	return slices.DeleteFunc(homes, func(path string) bool {
+		info, err := os.Stat(path)
+		return err != nil || !info.IsDir()
+	}), nil
 }
 
 func resolveHermesTargets(root string) ([]string, []string) {
@@ -1643,16 +1643,6 @@ func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 		}
 		return len(parts) == 1 && !dir && parser.OpenCodeDatabaseEntry(parts[0])
 	default:
-		if parser.AntigravitySessionEntry(agent, parts[0], dir || len(parts) > 1) {
-			return true
-		}
-		// An IDE container can hold homes one level below the configured root.
-		if agent != parser.AgentAntigravity {
-			return false
-		}
-		if len(parts) == 1 {
-			return dir
-		}
-		return parser.AntigravitySessionEntry(agent, parts[1], dir || len(parts) > 2)
+		return parser.AntigravitySessionEntry(agent, parts[0], dir || len(parts) > 1)
 	}
 }

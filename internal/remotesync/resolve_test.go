@@ -415,7 +415,8 @@ func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
 	standard := filepath.Join(home, ".gemini", "antigravity")
 	chats := filepath.Join(home, "orca", "agy-sessions")
 	shared := filepath.Join(home, "orca", "antigravity-chat", "antigravity-acp")
-	for _, dir := range []string{standard, chats, shared} {
+	one, two := filepath.Join(chats, "one"), filepath.Join(chats, "two")
+	for _, dir := range []string{standard, shared, filepath.Join(one, "conversations"), filepath.Join(two, "conversations")} {
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 	}
 	cfg, err := config.LoadMinimal()
@@ -427,15 +428,17 @@ func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
 	t.Run("explicit sources", func(t *testing.T) {
 		dataDir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-		chat := filepath.Join(chats, "one")
-		require.NoError(t, os.MkdirAll(chat, 0o700))
-		for _, root := range []string{chats, chat} {
+		for _, root := range []string{chats, one} {
 			data := fmt.Appendf(nil, "[[session_sources]]\nagent = \"antigravity\"\ndir = %q\n", root)
 			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), data, 0o600))
 			selected, err := config.LoadMinimal()
 			require.NoError(t, err)
 			got := resolveTargetsForTest(t, selected)
-			assert.ElementsMatch(t, []string{standard, root}, got.Dirs[parser.AgentAntigravity])
+			want := []string{standard, one}
+			if root == chats {
+				want = append(want, two)
+			}
+			assert.ElementsMatch(t, want, got.Dirs[parser.AgentAntigravity])
 		}
 	})
 
@@ -452,9 +455,6 @@ func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
 	t.Run("overlapping roots", func(t *testing.T) {
 		dataDir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-		one, two := filepath.Join(chats, "one"), filepath.Join(chats, "two")
-		require.NoError(t, os.MkdirAll(one, 0o700))
-		require.NoError(t, os.MkdirAll(two, 0o700))
 		t.Setenv("HOME", dataDir)
 		t.Setenv("USERPROFILE", dataDir)
 		require.NoError(t, os.MkdirAll(filepath.Join(dataDir, ".gemini"), 0o700))
@@ -486,7 +486,7 @@ func TestResolveTargetsLeavesAutomaticOrcaHomesLocal(t *testing.T) {
 	cfg, err = config.LoadMinimal()
 	require.NoError(t, err)
 	targets = resolveTargetsForTest(t, cfg)
-	assert.Equal(t, []string{chats}, targets.Dirs[parser.AgentAntigravity])
+	assert.ElementsMatch(t, []string{one, two}, targets.Dirs[parser.AgentAntigravity])
 }
 
 func TestResolveTargetsExpandsAntigravityCLIMetaHarnessContainer(t *testing.T) {
@@ -1738,8 +1738,8 @@ func TestRemoteSyncOverlappingHomes(t *testing.T) {
 	cli := filepath.Join(root, "antigravity-cli")
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}, parser.AgentAntigravity: {ide}, parser.AgentAntigravityCLI: {cli}}}
 	inputs := []string{"projects.json", "trustedFolders.json", "tmp/project/chats/session-a.jsonl", "antigravity/conversations/a.pb", "antigravity-cli/history.jsonl"}
-	logins := []string{"oauth_creds.json", "antigravity/mcp_oauth_tokens.json", "antigravity-cli/antigravity-oauth-token"}
-	for _, names := range [][]string{inputs, logins} {
+	excluded := []string{"oauth_creds.json", "antigravity/mcp_oauth_tokens.json", "antigravity-cli/antigravity-oauth-token", "antigravity/old/brain/unrelated.txt"}
+	for _, names := range [][]string{inputs, excluded} {
 		for i, name := range names {
 			path := filepath.Join(root, name)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
@@ -1757,9 +1757,9 @@ func TestRemoteSyncOverlappingHomes(t *testing.T) {
 	assert.ElementsMatch(t, inputs, got)
 	var buf bytes.Buffer
 	require.NoError(t, remotesync.WriteArchive(t.Context(), &buf, targets))
-	for _, login := range logins {
-		assert.NotContains(t, buf.String(), filepath.Base(login))
-		_, ok := remotesync.SelectAllowedFiles(targets, []string{login})
+	for _, path := range excluded {
+		assert.NotContains(t, buf.String(), filepath.Base(path))
+		_, ok := remotesync.SelectAllowedFiles(targets, []string{path})
 		assert.False(t, ok)
 	}
 }
