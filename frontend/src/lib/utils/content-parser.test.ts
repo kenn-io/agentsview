@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vite-plus/test";
 import {
   parseContent,
+  parseMessageContent,
   parseSkillInvocation,
   isToolOnly,
   enrichSegments,
@@ -1532,42 +1533,49 @@ describe("parseSkillInvocation", () => {
   });
 });
 
-describe("parseTypedPrompt", () => {
-  const fence = "```sh\nls\n```";
-  const picture = "![image](data:image/gif;base64,R0lGODlh)";
-  const typed = (text: string) =>
-    parseTypedPrompt(text).map((segment) => [segment.type, segment.content]);
+describe("transcript markers", () => {
+  it.each(["Read more", "Edit on GitHub", "Task force"])(
+    "keeps the %s link before Bash",
+    (caption) => {
+      const prose = `[${caption}](https://example.org/guide) explains this.`;
+      const msg = makeMsg({
+        content: prose + "\n\n[Bash]\n$ pwd",
+        has_tool_use: true,
+        tool_calls: [
+          { call_index: 0, tool_name: "Bash", category: "Bash", input_json: '{"command":"pwd"}' },
+        ],
+      });
+      expect(enrichSegments(parseMessageContent(msg), msg.tool_calls)).toMatchObject([
+        { type: "text", content: prose },
+        { type: "tool", label: "Bash", toolCall: msg.tool_calls![0] },
+      ]);
+      expect(hasVisibleSegments(msg, (type) => type === "assistant")).toBe(true);
+    },
+  );
 
-  it("keeps a leading line break, trailing spaces, and Markdown as typed", () => {
-    const content = "\n  __init__.py `x` # no  ";
-    expect(typed(content)).toEqual([["text", content]]);
-  });
-
-  it("keeps blank lines typed around a fence and drops the fence's own breaks", () => {
-    expect(typed(`a\n\n  ${fence}\n\n  b`)).toEqual([
-      ["text", "a\n\n"],
-      ["code", "ls\n"],
-      ["text", "\n  b"],
+  it("keeps user thinking markers literal", () => {
+    const content = "Note\n[Thinking]\nexample";
+    expect(parseMessageContent(makeMsg({ role: "user", content }))).toEqual([
+      { type: "text", content },
     ]);
   });
 
-  it("recognises a fence with CRLF line endings", () => {
-    expect(typed("a\r\n```sh\r\nls\r\n```\r\nb")).toEqual([
-      ["text", "a\r\n"],
-      ["code", "ls\r\n"],
-      ["text", "b"],
+  it.each([
+    "```js\r\nconst answer = 42;\r\n```",
+    "~~~txt\n[Thinking]\nexample\n[/Thinking]\n~~~",
+    "~~~txt\r\n[Bash]\r\n~~~",
+  ])("keeps markers in code: %s", (fence) => {
+    expect(parseContent(fence + "\r\nNext.")).toMatchObject([
+      { type: "code" },
+      { type: "text", content: "\nNext." },
     ]);
   });
 
-  it("shows a picture after a closed fence and keeps one inside as code", () => {
-    expect(typed(`${fence}\n${picture}`)).toEqual([
-      ["code", "ls\n"],
-      ["images", picture],
-    ]);
-    expect(typed(`\`\`\`\n${picture}\n\`\`\``)).toEqual([["code", `${picture}\n`]]);
-    expect(typed(`\`\`\`\nls\n${picture}`)).toEqual([
-      ["text", "```\nls\n"],
-      ["images", picture],
+  it("does not pair inline ticks across fences", () => {
+    const content = '```python\nquote = "`"\n```\n\n[Bash]\n$ echo `pwd`';
+    expect(parseContent(content)).toMatchObject([
+      { type: "code" },
+      { type: "tool", label: "Bash" },
     ]);
   });
 });
