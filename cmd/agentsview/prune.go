@@ -108,9 +108,9 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 	filesRemoved, bytesReclaimed := deleteFiles(removable)
 
 	fmt.Fprintf(p.Out,
-		"\nDeleted %d session%s, removed %d files"+
+		"\nDeleted %d session%s, removed %d file%s"+
 			" (%s reclaimed)",
-		deleted, pluralSuffix(deleted), filesRemoved, formatBytes(bytesReclaimed),
+		deleted, pluralSuffix(deleted), filesRemoved, pluralSuffix(filesRemoved), formatBytes(bytesReclaimed),
 	)
 	if filesKept > 0 {
 		writeKeptFiles(p.Out, "left", filesKept)
@@ -211,7 +211,14 @@ func pruneFilePaths(sessions []db.Session, shared map[string]bool) []string {
 			continue
 		}
 		seen[path] = true
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		info, err := os.Stat(path)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				log.Printf("warning: inspecting %s: %v", path, err)
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
 			continue
 		}
 		paths = append(paths, path)

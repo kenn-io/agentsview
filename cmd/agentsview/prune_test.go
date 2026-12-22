@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,7 +129,7 @@ func TestPrunerRemovesClaudeAndKeepsHermes(t *testing.T) {
 		assert.Nil(t, session)
 	}
 	assert.Contains(t, out.String(), "Found 2 sessions (11 B on disk), will leave 1 source file in place")
-	assert.Contains(t, out.String(), "Deleted 2 sessions, removed 1 files (11 B reclaimed), left 1 source file in place")
+	assert.Contains(t, out.String(), "Deleted 2 sessions, removed 1 file (11 B reclaimed), left 1 source file in place")
 }
 
 func TestPrunerRemovesStandaloneTranscripts(t *testing.T) {
@@ -540,7 +541,7 @@ func TestPrunerFilterSharedPaths(t *testing.T) {
 			assert.FileExists(t, kept)
 			assert.Contains(t, out.String(), fmt.Sprintf("Found %d sessions (20 B on disk)", pathCount+1))
 			assert.Contains(t, out.String(), "will leave 1 source file in place")
-			assert.Contains(t, out.String(), "removed 1 files")
+			assert.Contains(t, out.String(), "removed 1 file (")
 			assert.Contains(t, out.String(), "left 1 source file in place")
 		})
 	}
@@ -620,4 +621,21 @@ func TestPruneSkipsInaccessibleDatabaseEntries(t *testing.T) {
 		t.Skip("directory permissions don't prevent stat")
 	}
 	assert.Empty(t, pruneFilePaths([]db.Session{{Agent: "opencode", FilePath: new(path + "#one")}, {Agent: "opencode", FilePath: new(path + "#two")}}, nil))
+}
+
+func TestPruneWarnsOnInaccessibleTranscript(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	if _, err := os.Stat(path); !os.IsPermission(err) {
+		t.Skip("directory permissions don't prevent stat")
+	}
+
+	var warnings bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&warnings)
+	assert.Empty(t, pruneFilePaths([]db.Session{{Agent: "claude", FilePath: &path}}, nil))
+	assert.Contains(t, warnings.String(), "warning: inspecting "+path)
 }
