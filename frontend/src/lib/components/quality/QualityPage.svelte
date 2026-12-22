@@ -528,7 +528,10 @@
           <h2 id="facts-title">{m.insights_page_quality_patterns()}</h2>
         </div>
         <p>
-          {m.insights_page_deterministic_counts({ range: formatDayRange(analytics.from, analytics.to) })}
+          <!-- Non-breaking spaces keep the range from wrapping mid-date. -->
+          {m.insights_page_deterministic_counts({
+            range: formatDayRange(analytics.from, analytics.to).replace(/ /g, "\u00a0"),
+          })}
         </p>
       </div>
 
@@ -752,7 +755,6 @@
   }
 
   .section-heading p {
-    max-width: 56ch;
     color: var(--text-muted);
     font-size: 12px;
     line-height: 1.4;

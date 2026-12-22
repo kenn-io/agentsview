@@ -56,7 +56,7 @@ describe("QualityPage", () => {
 
     expect(
       document.querySelector('[aria-labelledby="facts-title"] .section-heading')?.textContent,
-    ).toContain("Dec 23, 2025 – Dec 22, 2026");
+    ).toContain("Dec 23, 2025 – Dec 22, 2026".replace(/ /g, "\u00a0"));
   });
 
   it("adds newly imported agents to the filter without remounting", async () => {
