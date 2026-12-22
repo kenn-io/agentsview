@@ -675,6 +675,52 @@ func TestGetSessionOverview(t *testing.T) {
 	assert.Equal(t, closed.Timestamp, out.LastMessageAt)
 }
 
+func TestGetSessionOverview_HTTPFullPageAtStart(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "s", "proj")
+	messages := []db.Message{dbtest.UserMsg("s", 0, "hello"), dbtest.AsstMsg("s", 1, "hi")}
+	for i := 2; i < overviewTailFetch; i++ {
+		messages = append(messages, db.Message{SessionID: "s", Ordinal: i, Role: "user", IsSystem: true})
+	}
+	require.NoError(t, d.InsertMessages(t.Context(), messages))
+	daemon := httptest.NewUnstartedServer(nil)
+	srv := server.New(config.Config{
+		Host: "127.0.0.1", Port: daemon.Listener.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(),
+	}, d, nil)
+	daemon.Config.Handler = srv.Handler()
+	daemon.Start()
+	t.Cleanup(daemon.Close)
+	remote := &toolset{svc: servicehttp.NewHTTPBackend(daemon.URL, "", false, ""), now: ts.now}
+	_, out, err := remote.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+	require.NoError(t, err)
+	require.Len(t, out.LastMessages, 2)
+	assert.Equal(t, "hello", out.LastMessages[0].Content)
+	assert.Equal(t, "hi", out.LastMessages[1].Content)
+}
+
+func TestGetSessionOverview_TrailingSystemMessages(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			dbtest.SeedSession(t, d, "s", "proj", func(s *db.Session) { s.Agent = agent; s.EndedAt = new(fixedNow.Format(time.RFC3339)) })
+			messages := []db.Message{dbtest.UserMsg("s", 0, "hello"), dbtest.AsstMsg("s", 1, "hi"), dbtest.UserMsg("s", 2, "/exit")}
+			for i := 3; i < 28; i++ {
+				messages = append(messages, db.Message{SessionID: "s", Ordinal: i, Role: "user", Content: "system noise", IsSystem: true})
+			}
+			require.NoError(t, d.InsertMessages(t.Context(), messages))
+			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+			require.NoError(t, err)
+			require.Len(t, out.LastMessages, 3)
+			assert.Equal(t, "/exit", out.LastMessages[2].Content)
+			if agent == "claude" {
+				assert.Equal(t, "ended", out.Status)
+			} else {
+				assert.Equal(t, "possibly_working", out.Status)
+			}
+		})
+	}
+}
+
 func TestGetSessionOverview_NotFound(t *testing.T) {
 	ts, _ := newTestToolset(t)
 	_, _, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{
