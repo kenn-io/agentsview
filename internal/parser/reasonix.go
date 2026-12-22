@@ -216,15 +216,15 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			}
 			return replayed && errors.Is(err, io.EOF), ctx.Err()
 		}
-		switch event.Type {
-		case "replace":
+		switch {
+		case event.Schema >= 1 && event.Type == "replace":
 			// A replacement snapshots earlier turns, not their creation times.
 			event.CreatedAt = time.Time{}
 			b.messages = nil
 			b.ordinal = 0
 			b.firstMessage = ""
 			count = 0
-		case "append":
+		case event.Schema >= 1 && event.Type == "append":
 			if event.Index != count {
 				return false, nil
 			}
@@ -232,7 +232,7 @@ func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) 
 			if !replayed {
 				return false, nil
 			}
-			return false, fmt.Errorf("%s: unsupported Reasonix event type %q", path, event.Type)
+			return false, fmt.Errorf("%s: unsupported Reasonix event type %q (schema %d)", path, event.Type, event.Schema)
 		}
 		for _, msg := range event.Messages {
 			if err := b.processMessage(msg, event.CreatedAt); err != nil {

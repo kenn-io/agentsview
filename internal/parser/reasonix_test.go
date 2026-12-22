@@ -431,6 +431,8 @@ func TestReasonixReplayBoundaries(t *testing.T) {
 		{"rewind", replace + "\n" + appendEvent + "\n" + replace, "new", 1},
 		{"torn tail", replace + "\n" + appendEvent + "\n{", "new", 2},
 		{"wrong index", replace + "\n" + strings.Replace(appendEvent, "index\":2", "index\":1", 1) + "\n" + appendEvent, "new", 1},
+		{"missing schema", `{"type":"replace","messages":[{"role":"user","content":"foreign"}]}`, "old", 1},
+		{"missing schema after replay", replace + "\n" + `{"type":"append","message_index":2}`, "", 0},
 		{"schema 1", replace, "new", 1},
 		{"schema 2 DAG", `{"schema_version":2,"type":"message","id":"m1"}`, "old", 1},
 		{"schema 3", strings.Replace(replace, "1", "3", 1), "new", 1},
