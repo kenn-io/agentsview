@@ -159,7 +159,8 @@
     const excluded = unpricedModels.length
       ? m.usage_summary_excludes_unpriced({ models: unpricedModels.join(", ") })
       : "";
-    return [vsPrior, excluded].filter(Boolean).join(" · ");
+    // One fact per line.
+    return [vsPrior, excluded].filter(Boolean).join("\n");
   }
 
   // Saved totals stay readable beside the error when the exact refresh fails.
@@ -371,6 +372,9 @@
     flex-wrap: wrap;
   }
 
-
+  /* Wide enough to keep "Excludes unpriced: <model>" on one line. */
+  .summary-cards :global(.stat-card.featured.sub-two-lines) {
+    min-width: 164px;
+  }
 
 </style>

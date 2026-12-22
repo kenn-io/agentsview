@@ -405,7 +405,7 @@ describe("UsageSummaryCards", () => {
 
   it.each([
     { comparison: false, expected: "Excludes unpriced: my-model, other-model" },
-    { comparison: true, expected: "+200% vs prior · Excludes unpriced: my-model, other-model" },
+    { comparison: true, expected: "+200% vs prior\nExcludes unpriced: my-model, other-model" },
   ])(
     "names unpriced models under Total Cost (comparison: $comparison)",
     async ({ comparison, expected }) => {
