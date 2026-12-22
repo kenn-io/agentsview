@@ -343,12 +343,3 @@ func TestSessionStatsFactsWriteReadsOnlyChangedSession(t *testing.T) {
 	assert.Positive(t, reads["2026-06-16T10:00:40Z"])
 	assert.Zero(t, reads["2026-06-16T10:00:50Z"])
 }
-
-func TestSessionStatsFactsRetainsLargeArchive(t *testing.T) {
-	memo := newSessionStatsFactsMemo()
-	// Simulate the retained weight of a large archive without allocating it.
-	memo.rows.Size = func(*sessionStatsFacts) int64 { return 256 << 20 }
-	rows := []*sessionStatsFacts{{id: "session"}}
-	memo.Store(0, "v1", rows, nil)
-	require.Equal(t, rows, memo.Lookup(0, "v1"))
-}

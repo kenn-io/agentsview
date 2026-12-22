@@ -1606,21 +1606,21 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
 		{
-			ModelPattern:         "claude-test-opus",
+			ModelPattern:         "claude-opus-4-7",
 			InputPerMTok:         money.MustParseDollars("15.0"),
 			OutputPerMTok:        money.MustParseDollars("75.0"),
 			CacheCreationPerMTok: money.MustParseDollars("18.75"),
 			CacheReadPerMTok:     money.MustParseDollars("1.5"),
 		},
 		{
-			ModelPattern:         "claude-test-sonnet",
+			ModelPattern:         "claude-sonnet-4-6",
 			InputPerMTok:         money.MustParseDollars("3.0"),
 			OutputPerMTok:        money.MustParseDollars("15.0"),
 			CacheCreationPerMTok: money.MustParseDollars("3.75"),
 			CacheReadPerMTok:     money.MustParseDollars("0.3"),
 		},
 		{
-			ModelPattern:     "test-gpt-5",
+			ModelPattern:     "gpt-5",
 			InputPerMTok:     money.MustParseDollars("1.25"),
 			OutputPerMTok:    money.MustParseDollars("10.0"),
 			CacheReadPerMTok: money.MustParseDollars("0.125"),
@@ -1633,7 +1633,7 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 		id: "ce1", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(5),
 	})
-	seedCacheEconomicsMessage(t, d, "ce1", 1, "claude-test-opus",
+	seedCacheEconomicsMessage(t, d, "ce1", 1, "claude-opus-4-7",
 		cacheTokenBreakdown{
 			input: 1000, output: 500,
 			cacheCreation: 100, cacheRead: 9000,
@@ -1645,7 +1645,7 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 		id: "ce2", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(4),
 	})
-	seedCacheEconomicsMessage(t, d, "ce2", 1, "claude-test-sonnet",
+	seedCacheEconomicsMessage(t, d, "ce2", 1, "claude-sonnet-4-6",
 		cacheTokenBreakdown{
 			input: 500, output: 200,
 			cacheCreation: 50, cacheRead: 3000,
@@ -1657,19 +1657,19 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 		id: "ce3", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(3),
 	})
-	seedCacheEconomicsMessage(t, d, "ce3", 1, "claude-test-opus",
+	seedCacheEconomicsMessage(t, d, "ce3", 1, "claude-opus-4-7",
 		cacheTokenBreakdown{
 			input: 100, output: 50,
 			cacheCreation: 0, cacheRead: 100,
 		})
 
-	// cx1 (codex, test-gpt-5): every agent counts, so its tokens join the
+	// cx1 (codex, gpt-5): every agent counts, so its tokens join the
 	// ratio and dollars. ratio = 3000/(1000+3000) = 0.75 → bucket 3.
 	insertSessionFixture(t, d, sessionFixture{
 		id: "cx1", agent: "codex", userMsgs: 3,
 		startedAt: hoursAgo(2),
 	})
-	seedCacheEconomicsMessage(t, d, "cx1", 1, "test-gpt-5",
+	seedCacheEconomicsMessage(t, d, "cx1", 1, "gpt-5",
 		cacheTokenBreakdown{
 			input: 1000, output: 100,
 			cacheCreation: 0, cacheRead: 3000,
@@ -1796,7 +1796,7 @@ func TestGetSessionStats_CacheEconomicsClampsRawTokenUsage(t *testing.T) {
 	const maxTokens = MaxPlausibleTokens
 
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
-		ModelPattern:         "claude-test-clamp",
+		ModelPattern:         "claude-sonnet-4-6",
 		InputPerMTok:         money.MustParseDollars("1.0"),
 		OutputPerMTok:        money.MustParseDollars("2.0"),
 		CacheCreationPerMTok: money.MustParseDollars("3.0"),
@@ -1807,7 +1807,7 @@ func TestGetSessionStats_CacheEconomicsClampsRawTokenUsage(t *testing.T) {
 		id: "ce-clamp", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(2),
 	})
-	seedCacheEconomicsMessage(t, d, "ce-clamp", 1, "claude-test-clamp",
+	seedCacheEconomicsMessage(t, d, "ce-clamp", 1, "claude-sonnet-4-6",
 		cacheTokenBreakdown{
 			input:         9_999_999_999,
 			output:        9_999_999_999,
@@ -3288,82 +3288,4 @@ func TestGetSessionStats_CacheEconomics_Subagent(t *testing.T) {
 	assert.InDelta(t, 0.9, ce.CacheHitRatio.Overall, 1e-9)
 	assert.Equal(t, 1, ce.CacheHitRatio.Buckets[0].Count)
 	assert.Zero(t, ce.CacheHitRatio.Buckets[3].Count)
-}
-
-func TestGetSessionStats_CacheEconomicsSharedResponse(t *testing.T) {
-	d := testDB(t)
-	const model = "claude-test-shared-response"
-	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
-		ModelPattern: model, InputPerMTok: money.MustParseDollars("10"), CacheReadPerMTok: money.MustParseDollars("1"),
-	}}))
-	for _, f := range []sessionFixture{
-		{id: "child", agent: "claude", userMsgs: 1, startedAt: hoursAgo(2), relationshipType: "subagent"},
-		{id: "parent", agent: "claude", userMsgs: 3, startedAt: hoursAgo(3)},
-	} {
-		insertSessionFixture(t, d, f)
-		m := asstMsg(f.id, 1, "reply")
-		m.Timestamp = ""
-		m.Model, m.ClaudeMessageID, m.ClaudeRequestID = model, "msg_shared", "req_shared"
-		m.TokenUsage = jsontext.Value(`{"input_tokens":100,"output_tokens":1}`)
-		if f.id == "parent" {
-			m.TokenUsage = jsontext.Value(`{"input_tokens":100,"cache_read_input_tokens":900,"output_tokens":2}`)
-		}
-		require.NoError(t, d.InsertMessages(t.Context(), []Message{m}))
-	}
-	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d", ApplyDefaultVisibility: true})
-	require.NoError(t, err)
-	ce := stats.CacheEconomics
-	require.NotNil(t, ce)
-	assert.Equal(t, int64(1900), ce.DollarsSpent.Microdollars)
-	assert.Equal(t, int64(8100), ce.DollarsSavedVsUncached.Microdollars)
-	assert.InDelta(t, 0.9, ce.CacheHitRatio.Overall, 1e-9)
-	assert.Equal(t, 1, ce.CacheHitRatio.Buckets[3].Count)
-}
-
-func TestGetSessionStats_CacheEconomicsUndatedSnapshots(t *testing.T) {
-	d := testDB(t)
-	const model = "claude-test-shared-response"
-	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
-		ModelPattern: model, InputPerMTok: money.MustParseDollars("10"), CacheReadPerMTok: money.MustParseDollars("1"),
-	}}))
-	for _, f := range []sessionFixture{
-		{id: "child", agent: "claude", userMsgs: 1, startedAt: hoursAgo(2), relationshipType: "subagent"},
-		{id: "parent", agent: "claude", userMsgs: 3, startedAt: hoursAgo(3)},
-	} {
-		insertSessionFixture(t, d, f)
-		m := asstMsg(f.id, 1, "reply")
-		m.Timestamp = ""
-		m.Model, m.ClaudeMessageID, m.ClaudeRequestID = model, "msg_shared", "req_shared"
-		m.TokenUsage = jsontext.Value(`{"input_tokens":100,"output_tokens":1}`)
-		if f.id == "child" {
-			m.TokenUsage = jsontext.Value(`{"input_tokens":100,"cache_read_input_tokens":900,"output_tokens":1}`)
-		}
-		require.NoError(t, d.InsertMessages(t.Context(), []Message{m}))
-	}
-	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d", ApplyDefaultVisibility: true})
-	require.NoError(t, err)
-	require.NotNil(t, stats.CacheEconomics)
-	assert.Equal(t, int64(1900), stats.CacheEconomics.DollarsSpent.Microdollars)
-}
-
-func TestGetSessionStats_CacheEconomicsSnapshotHistogram(t *testing.T) {
-	d := testDB(t)
-	insertSessionFixture(t, d, sessionFixture{id: "root", agent: "claude", userMsgs: 3, startedAt: hoursAgo(2)})
-	first := asstMsg("root", 1, "partial")
-	first.ClaudeMessageID, first.ClaudeRequestID = "msg_one", "req_one"
-	first.TokenUsage = jsontext.Value(`{"input_tokens":100,"cache_read_input_tokens":900,"output_tokens":1}`)
-	last := asstMsg("root", 2, "complete")
-	last.ClaudeMessageID, last.ClaudeRequestID = first.ClaudeMessageID, first.ClaudeRequestID
-	last.TokenUsage = jsontext.Value(`{"input_tokens":100,"cache_read_input_tokens":900,"output_tokens":2}`)
-	other := asstMsg("root", 3, "other")
-	first.Model, last.Model, other.Model = "claude-test", "claude-test", "claude-test"
-	other.TokenUsage = jsontext.Value(`{"input_tokens":1000,"output_tokens":1}`)
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{first, last, other}))
-
-	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
-	require.NoError(t, err)
-	require.NotNil(t, stats.CacheEconomics)
-	ratio := stats.CacheEconomics.CacheHitRatio
-	assert.InDelta(t, 0.45, ratio.Overall, 1e-9)
-	assert.Equal(t, 1, ratio.Buckets[1].Count)
 }
