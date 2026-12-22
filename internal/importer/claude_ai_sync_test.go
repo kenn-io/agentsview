@@ -890,18 +890,12 @@ func TestSyncClaudeAIZipFreshness(t *testing.T) {
 			after, err := d.GetAllMessages(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
 			require.NoError(t, err)
 			if !tt.updated {
-				for _, row := range after {
-					assert.Empty(t, row.SourceUUID)
-				}
 				assert.Equal(t, before, after)
 				afterFindings, err := d.SessionSecretFindings(t.Context(), "claude-ai:22222222-2222-4222-8222-222222222222")
 				require.NoError(t, err)
 				require.Len(t, afterFindings, 1)
 				assert.Equal(t, findings, afterFindings)
 			} else {
-				for _, row := range after {
-					assert.Empty(t, row.SourceUUID)
-				}
 				assert.Equal(t, tt.want, messageContents(after))
 			}
 			assert.Empty(t, replacedCopies(t, d, "claude-ai:22222222-2222-4222-8222-222222222222"))
@@ -972,9 +966,6 @@ func TestSyncClaudeAIBranchSwitch(t *testing.T) {
 					want = append(want, "Edited question", "Edited answer")
 				}
 				assert.Equal(t, want, messageContents(messages))
-				for _, row := range messages {
-					assert.Empty(t, row.SourceUUID)
-				}
 			}
 			copies := replacedCopies(t, d, "claude-ai:22222222-2222-4222-8222-222222222222")
 			require.Len(t, copies, 1)
@@ -1226,4 +1217,29 @@ func TestSyncClaudeAITranscriptsResultGainsOutput(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, stats.Errors)
 	assert.Zero(t, stats.Updated)
+}
+
+func TestSyncClaudeAIKeepsPinWhenAttachmentGainsText(t *testing.T) {
+	ctx, d := t.Context(), testDB(t)
+	before := strings.Replace(attachmentChat(""), "10:05:00.123456Z", "10:04:00Z", 1)
+	before = strings.NewReplacer(`"uuid":"root",`, "", `"uuid":"reply",`, "").Replace(before)
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader("["+before+"]"), nil)
+	require.NoError(t, err)
+	rows, err := d.GetAllMessages(ctx, attachmentChatID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	_, err = d.PinMessage(ctx, attachmentChatID, rows[0].ID, new("prompt"))
+	require.NoError(t, err)
+	fetch := syncOneFetch(t, syncSummary, func() (BrowserResponse, error) {
+		return BrowserResponse{Status: 200, Body: []byte(attachmentChat("first"))}, nil
+	})
+	stats, err := syncClaudeAI(ctx, d, fetch, BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Updated)
+	assert.Empty(t, replacedCopies(t, d, attachmentChatID))
+	pins, err := d.ListPinnedMessages(ctx, attachmentChatID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, new("prompt"), pins[0].Note)
+	assert.Equal(t, 0, pins[0].Ordinal)
 }

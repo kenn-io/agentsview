@@ -37,6 +37,7 @@ func TestNormalizeToolCategory(t *testing.T) {
 
 		// Gemini tools
 		{"read_file", "Read"},
+		{"read_many_files", "Read"},
 		{"write_file", "Write"},
 		{"edit_file", "Edit"},
 		{"replace", "Edit"},

@@ -37,7 +37,7 @@ func NormalizeToolCategory(rawName string) string {
 		return "Task"
 
 	// Gemini tools
-	case "read_file", "read_files", "list_directory":
+	case "read_file", "read_files", "read_many_files", "list_directory":
 		return "Read"
 	case "write_file":
 		return "Write"

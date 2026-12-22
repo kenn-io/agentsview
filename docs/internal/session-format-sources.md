@@ -5182,8 +5182,8 @@ schemas keep their existing ordering behavior.
   updates and send session refresh notifications. Reverified 2026-10-11 with
   reconstructed fixtures in `TestSyncClaudeAIZipTitleFreshness` and
   `TestClaudeAISyncMutationNotifications`. Sync stores messages in the same
-  shape as zip import, without source UUIDs. Pins match by role, text, and
-  occurrence rank. Reverified 2026-10-08 against the reconstructed list and
+  shape as zip import, with source UUIDs. Pins match by UUID, or on older rows
+  by turn or text. Reverified 2026-10-08 against the reconstructed list and
   detail fixtures and `TestSyncClaudeAIResyncRestoresTranscript`,
   `TestSyncClaudeAIZipFreshness`, `TestSyncClaudeAIZipSameCountFreshness`, and
   `TestSyncClaudeAIBranchSwitch`. Usage-only message and user-turn counts

@@ -1315,6 +1315,7 @@ func TestUsageJournaledDefaultZoneRewarmOutsideRetained(t *testing.T) {
 }
 
 func TestUsageJournaledUnretainedZoneBoundsPasses(t *testing.T) {
+	setUsageLocalLocation(t, time.UTC)
 	database := testDB(t)
 	seedJournaledUsage(t, database, "session")
 	zones := []string{"Pacific/Honolulu", "America/Anchorage", "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "Europe/London", "Europe/Paris", "Asia/Tokyo", "Australia/Sydney"}
