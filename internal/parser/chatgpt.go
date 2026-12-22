@@ -487,8 +487,12 @@ func assembleTextParts(
 		if len(run) == 0 {
 			return
 		}
-		if text := cleanChatGPTMarkup(strings.Join(run, "\n"), refs); text != "" {
-			out = append(out, normalizeUnicode(text))
+		text := strings.Join(run, "\n")
+		if markup {
+			text = cleanChatGPTMarkup(text, refs)
+		}
+		if text != "" {
+			out = append(out, normalizeChatGPTProse(text))
 		}
 		run = run[:0]
 	}
@@ -500,9 +504,7 @@ func assembleTextParts(
 				continue
 			}
 			before = append(before, normalizeUnicode(s))
-			if markup {
-				run = append(run, s)
-			}
+			run = append(run, s)
 			continue
 		}
 
@@ -519,15 +521,10 @@ func assembleTextParts(
 			flush()
 			image := resolveImageAsset(obj.AssetPointer, assets, userMessage)
 			before = append(before, image)
-			if markup {
-				out = append(out, image)
-			}
+			out = append(out, image)
 		}
 	}
 	prior = strings.Join(before, "\n")
-	if !markup {
-		return prior, ""
-	}
 	flush()
 	content = strings.Join(out, "\n")
 	if prior == content {
