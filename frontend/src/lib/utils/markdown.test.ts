@@ -143,45 +143,41 @@ describe("renderMarkdown", () => {
       expect(dom.textContent?.trim()).toBe(source);
     });
 
-    it("preserves literal break tags and line breaks in a script inside details", () => {
-      const source =
-        '<details><summary>x</summary>\n<script>\nconst x = "<br>";\n</script>\n</details>';
-      const dom = parseHTML(renderMarkdown(source));
-      expect(dom.querySelector("pre code")?.textContent).toBe(source);
-    });
-
-    it("keeps disclosures interactive around literal HTML", () => {
-      const source = "<b>Example</b><script>alert(1)</script>";
+    it("shows a script inside details as source and keeps the disclosure", () => {
+      const script = '<script>\nconst x = "<br>";\n</script>';
       const dom = parseHTML(
         renderMarkdown(
-          '<details title="Use <span>"><summary>More</summary>' + source + "</details>",
+          `<details title="Use <span>"><summary>More</summary>\n${script}\n</details>`,
         ),
       );
       expect(dom.querySelector("details summary")?.textContent).toBe("More");
-      expect(dom.querySelector("details")?.textContent).toBe("More" + source);
-      expect(dom.querySelector("b, script")).toBeNull();
+      expect(dom.querySelector("details pre code")?.textContent).toBe(script);
+      expect(dom.querySelector("script")).toBeNull();
     });
 
-    it("keeps a disclosure that follows a literal element interactive", () => {
+    it.each([
+      ["<details><summary>More</summary>Text</details>\n<script>\nrun()\n</script>", "summary"],
+      ["<div>Hello</div>\n<details><summary>More</summary>Text</details>", "summary"],
+      ['<div>Hello</div>\n<img src="y.png">', "img"],
+    ])("keeps disclosures and images beside literal HTML: %s", (source, selector) => {
+      const dom = parseHTML(renderMarkdown(source));
+      expect(dom.querySelector(selector)).not.toBeNull();
+      expect(dom.textContent).toMatch(/<div>Hello<\/div>|<script>\nrun\(\)\n<\/script>/);
+    });
+
+    it("keeps formatting HTML rendering and comments hidden", () => {
       const dom = parseHTML(
-        renderMarkdown("<div>Hello</div>\n<details><summary>More</summary>\nText\n</details>"),
+        renderMarkdown(
+          'H<sub>2</sub>O <kbd>Ctrl</kbd> <a href="https://example.com">docs</a> <!-- note -->\n\n<table><tr><td>Cell</td></tr></table>\n\n<!-- note -->',
+        ),
       );
-      expect(dom.querySelector("details summary")?.textContent).toBe("More");
-      expect(dom.querySelector("div")).toBeNull();
-      expect(dom.querySelector("pre code")?.textContent).toBe("<div>Hello</div>");
+      expect(dom.querySelectorAll("sub, kbd, a[href], td")).toHaveLength(4);
+      expect(dom.textContent).not.toMatch(/<|note/);
     });
 
     it("keeps line breaks in Markdown table cells", () => {
       const dom = parseHTML(renderMarkdown("| Items |\n| --- |\n| one<br>two |"));
       expect(dom.querySelector("td")?.innerHTML).toBe("one<br>two");
-    });
-
-    it("keeps an image in a centered paragraph and shows its link as text", () => {
-      const dom = parseHTML(
-        renderMarkdown('<p align="center"><a href="x" title="A &amp; B"><img src="y.png"></a></p>'),
-      );
-      expect(dom.querySelector("p img")?.getAttribute("src")).toBe("y.png");
-      expect(dom.querySelector("p")?.textContent).toBe('<a href="x" title="A &amp; B"></a>');
     });
 
     it("strips event handlers (XSS)", () => {

@@ -919,33 +919,33 @@ function shouldEscapeCustomXmlLiteral(raw: string | undefined): boolean {
   return !isPreservedHtmlTag(name);
 }
 
-const LITERAL_TAG =
-  /(<\/?(?:img|details|summary|p|br)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^<>"'])*>)|<[^<>]*/gi;
+const RENDERED_TAGS =
+  "a|abbr|b|blockquote|br|caption|cite|code|col|colgroup|dd|del|details|dfn|dl|dt|em|" +
+  "figcaption|figure|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|picture|pre|q|s|samp|small|source|" +
+  "strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|u|ul|var|wbr";
+
+// Comments and formatting tags, then whole script and style elements, then any other tag.
+const HTML_TAG = new RegExp(
+  `(<!--[\\s\\S]*?-->|</?(?:${RENDERED_TAGS})(?=[\\s/>])(?:"[^"]*"|'[^']*'|[^<>"'])*>)` +
+    `|(<(script|style)\\b[\\s\\S]*?(?:</\\3\\s*>|$))|<[^<>]*`,
+  "gi",
+);
+
+// Browsers drop table tags in a sentence, so there they show as text.
+const TABLE_TAG = /^<\/?(?:caption|col|colgroup|table|tbody|td|tfoot|th|thead|tr)[\s/>]/i;
 
 function showLiteralTags(raw: string): string {
-  return raw.replace(LITERAL_TAG, (match: string, kept?: string) => kept ?? escapeHTML(match));
+  return raw.replace(HTML_TAG, (match: string, rendered?: string, source?: string) => {
+    if (rendered) return rendered;
+    return source ? renderSourceBlock(source) : escapeHTML(match);
+  });
 }
 
-// Offset of the first disclosure that follows the preceding elements rather than
-// sitting inside one of them.
-function disclosureAfterElements(raw: string): number | undefined {
-  const template = document.createElement("template");
-  for (const match of raw.matchAll(/^ {0,3}<details(?=[\s>])/gim)) {
-    // kit-ui-check-ignore: a parser probe that never renders.
-    template.innerHTML = raw.slice(0, match.index) + "<details>";
-    if (match.index && template.content.lastElementChild?.tagName === "DETAILS") {
-      return match.index;
-    }
-  }
-  return undefined;
-}
-
-// A literal block shows as source, but a disclosure following it stays interactive.
-function renderHtmlBlock(raw: string, shown = showLiteralTags(raw)): string {
-  if (!shown.trimStart().startsWith("&lt;") && !/^\s*<(script|style)\b/im.test(raw)) return shown;
-  const split = disclosureAfterElements(raw);
-  if (split === undefined) return renderSourceBlock(raw.trimEnd());
-  return renderSourceBlock(raw.slice(0, split).trimEnd()) + renderHtmlBlock(raw.slice(split));
+// Pasted markup shows as one source block unless it holds an image or a disclosure.
+function renderHtmlBlock(raw: string, shown: string): string {
+  const startsLiteral = /^\s*(?:&lt;|<pre class="unknown-xml-block">)/.test(shown);
+  if (!startsLiteral || /<(?:img|details)\b/i.test(shown)) return shown;
+  return renderSourceBlock(raw.trimEnd());
 }
 
 function toEscapedTextToken(raw: string): MarkdownToken {
@@ -985,7 +985,7 @@ function escapeTokenValue(value: unknown): unknown {
 function escapeCustomXmlToken(token: MarkdownToken): MarkdownToken {
   if (token.type === "html") {
     const shown = showLiteralTags(token.raw);
-    if (shown === token.raw) return token;
+    if (shown === token.raw && (token.block || !TABLE_TAG.test(token.raw))) return token;
     if (!token.block || shouldEscapeCustomXmlLiteral(token.raw)) {
       return toEscapedTextToken(token.raw);
     }
