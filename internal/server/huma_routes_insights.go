@@ -190,6 +190,32 @@ func (s *Server) humaDeleteInsight(
 	return &noContentOutput{Status: http.StatusNoContent}, nil
 }
 
+// validateGenerateInsightRequest checks the type and session_id pairing and
+// replaces a non-empty timezone with its normalized name.
+func validateGenerateInsightRequest(req *generateInsightRequest) error {
+	if !insight.ValidTypes[req.Type] {
+		return apiError(http.StatusBadRequest,
+			"invalid type: must be daily_activity, agent_analysis, llm_canned, or tool_effectiveness")
+	}
+	if req.SessionID != "" && req.Type != "agent_analysis" && req.Type != insight.ToolEffectivenessType {
+		return apiError(http.StatusBadRequest,
+			"session_id is only supported for agent_analysis and tool_effectiveness")
+	}
+	if req.Type == insight.ToolEffectivenessType && req.SessionID == "" {
+		return apiError(http.StatusBadRequest,
+			"session_id is required for tool_effectiveness")
+	}
+	if req.Timezone == "" {
+		return nil
+	}
+	zone, err := db.NormalizeSessionTimezone(req.Timezone)
+	if err != nil {
+		return apiError(http.StatusBadRequest, err.Error())
+	}
+	req.Timezone = zone
+	return nil
+}
+
 func (s *Server) humaGenerateInsight(
 	ctx context.Context,
 	in *generateInsightInput,
@@ -202,17 +228,8 @@ func (s *Server) humaGenerateInsight(
 		return nil, err
 	}
 	req := in.Body
-	if !insight.ValidTypes[req.Type] {
-		return nil, apiError(http.StatusBadRequest,
-			"invalid type: must be daily_activity, agent_analysis, llm_canned, or tool_effectiveness")
-	}
-	if req.SessionID != "" && req.Type != "agent_analysis" && req.Type != insight.ToolEffectivenessType {
-		return nil, apiError(http.StatusBadRequest,
-			"session_id is only supported for agent_analysis and tool_effectiveness")
-	}
-	if req.Type == insight.ToolEffectivenessType && req.SessionID == "" {
-		return nil, apiError(http.StatusBadRequest,
-			"session_id is required for tool_effectiveness")
+	if err := validateGenerateInsightRequest(&req); err != nil {
+		return nil, err
 	}
 	if req.Type == insight.CannedType {
 		return s.humaGenerateCannedInsight(ctx, req)
