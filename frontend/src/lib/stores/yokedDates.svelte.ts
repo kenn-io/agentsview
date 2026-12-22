@@ -258,8 +258,8 @@ export function sessionParamsToPanelDate(
     });
   }
   if (params["date_from"] || params["date_to"]) {
-    const from =
-      dateOnly(params["date_from"]) ?? dateOnly(bounds.earliest) ?? dateOnly(params["date_to"])!;
+    const from = dateOnly(params["date_from"]) ?? dateOnly(bounds.earliest);
+    if (!from) return null;
     const to = dateOnly(params["date_to"]) ?? dateOnly(bounds.latest) ?? today();
     return panelDateState(from, to, {
       mode: "fixed",

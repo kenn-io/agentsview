@@ -410,12 +410,8 @@ describe("yoked date adapters", () => {
     });
   });
 
-  it("maps a sessions upper date bound to a same-day range without an earliest date", () => {
-    expect(sessionParamsToPanelDate({ date_to: "2026-06-07" })).toEqual({
-      from: "2026-06-07",
-      to: "2026-06-07",
-      mode: "fixed",
-    });
+  it("waits for the earliest session before mapping an upper date bound", () => {
+    expect(sessionParamsToPanelDate({ date_to: "2026-12-10" })).toBeNull();
   });
 
   it("rejects incomplete and inverted panel ranges", () => {
