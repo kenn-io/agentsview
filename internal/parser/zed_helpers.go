@@ -73,12 +73,12 @@ func zedUserText(v any) string {
 
 func zedMentionName(uri map[string]any) string {
 	for kind, raw := range uri {
-		fields, ok := raw.(map[string]any)
-		if !ok {
-			return ""
-		}
+		fields, _ := raw.(map[string]any)
 		filename := func(key string) string {
 			value, _ := fields[key].(string)
+			if strings.TrimSpace(value) == "" {
+				return ""
+			}
 			if strings.HasPrefix(value, "/") {
 				return path.Base(value)
 			}
@@ -109,13 +109,18 @@ func zedMentionName(uri map[string]any) string {
 			}
 		case "Selection":
 			lines, _ := fields["line_range"].(map[string]any)
-			start, _ := lines["start"].(float64)
-			end, _ := lines["end"].(float64)
-			name := "Untitled"
-			if fields["abs_path"] != nil {
-				name = filename("abs_path")
+			start, hasStart := lines["start"].(float64)
+			end, hasEnd := lines["end"].(float64)
+			name := filename("abs_path")
+			if name == "" {
+				name = "Untitled"
+			}
+			if !hasStart || !hasEnd || start < 0 || end < start || start != float64(int(start)) || end != float64(int(end)) {
+				return name
 			}
 			return fmt.Sprintf("%s (%d:%d)", name, int(start)+1, int(end)+1)
+		default:
+			return kind
 		}
 	}
 	return ""

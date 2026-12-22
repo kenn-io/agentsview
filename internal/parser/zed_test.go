@@ -403,10 +403,14 @@ func TestZedUserMentions(t *testing.T) {
 		{`{"TerminalSelection":{"line_count":2}}`, "@Terminal (2 lines)"},
 		{`{"GitDiff":{"base_ref":"main"}}`, "@Branch Diff (main)"},
 		{`{"MergeConflict":{"file_path":"/src/auth.go"}}`, "@Merge Conflict (auth.go)"},
-		{`{"Unknown":{}}`, ""},
+		{`{"File":{}}`, ""},
+		{`{"Directory":{"abs_path":""}}`, ""},
+		{`{"Selection":{"abs_path":"/src/auth.go"}}`, "@auth.go"},
+		{`{"Selection":{"line_range":{"end":1}}}`, "@Untitled"},
+		{`{"Unknown":{}}`, "@Unknown"},
 	} {
 		var blocks []any
-		require.NoError(t, json.Unmarshal([]byte(`[{"Text":"explain "},{"Mention":{"uri":`+tc.uri+`,"content":{"Text":"private body"}}},{"Text":"!"}]`), &blocks))
+		require.NoError(t, json.Unmarshal([]byte(`[{"Text":"explain "},{"Mention":{"uri":`+tc.uri+`,"content":"private body"}},{"Text":"!"}]`), &blocks))
 		assert.Equal(t, "explain "+tc.want+"!", zedUserText(blocks), tc.uri)
 	}
 }
