@@ -362,6 +362,12 @@ function closingFence(
   return undefined;
 }
 
+/** Drops blocks whose opening tag is only quoted in inline code. */
+function unquotedBlocks(text: string, blocks: RegExpExecArray[]): RegExpExecArray[] {
+  const spans = scanInlineCodeSpans(text);
+  return blocks.filter((m) => !insideInlineCode(m.index, spans));
+}
+
 function codeBlockMatches(text: string, blocks: RegExpExecArray[]): Match[] {
   const matches: Match[] = [];
   const opener = /```|~~~/g;
@@ -430,7 +436,7 @@ function extractMatches(text: string, parseTools: boolean, isUser: boolean): Mat
 
   const thinking = isUser ? [] : [...text.matchAll(THINKING_MARKED_RE)];
   const skills = [...text.matchAll(SKILL_RE)];
-  const fences = codeBlockMatches(text, [...thinking, ...skills]);
+  const fences = codeBlockMatches(text, unquotedBlocks(text, [...thinking, ...skills]));
   const codeSpans: Array<[number, number]> = [];
   let offset = 0;
   function scanGap(end: number) {

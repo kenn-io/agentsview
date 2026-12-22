@@ -1613,3 +1613,11 @@ describe("transcript markers", () => {
     ]);
   });
 });
+
+it.each([
+  ["Thinking", "Thinking"],
+  ["Skill: x", "Skill"],
+])("keeps the fence after inline %s intact", (open, close) => {
+  const text = "`[" + open + "]`\n```txt\n[/" + close + "]\n[Bash]\n```";
+  expect(parseContent(text).map((s) => s.type)).toEqual(["text", "code"]);
+});
