@@ -5355,11 +5355,11 @@ schemas keep their existing ordering behavior.
   and parent ID as source identities, for ZIP imports and Sync alike.
   Assistant rows merge several nodes and carry no source identity, so a
   regenerated reply with identical text keeps pins matched by role, text, and
-  occurrence rank. Sync fills missing identities and models in place; ZIP
-  re-imports do not (`TestImportChatGPTReimportLegacyRows`). A turn whose
-  stored and incoming IDs differ is an edit. Appends, completed tool results,
-  and extended text keep message IDs and pins. Edits, regenerations, and
-  shorter chats replace the chat and keep the previous version in Trash under
+  occurrence rank. Sync and ZIP re-imports fill missing models in place; only
+  Sync fills missing identities (`TestImportChatGPTReimportLegacyRows`). A turn
+  whose stored and incoming IDs differ is an edit. Appends, completed tool
+  results, and extended text keep message IDs and pins. Edits, regenerations,
+  and shorter chats replace the chat and keep the previous version in Trash under
   full, transcripts, and usage storage
   (`TestSyncChatGPTAppendFreshnessAndBranchChanges`,
   `TestSyncChatGPTReplacesShorterBranchAndPreservesLostPins`,
