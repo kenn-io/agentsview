@@ -173,7 +173,6 @@ class PinsStore {
           { id: sessionId, messageId },
           {},
         );
-        // Only update sessionPinIds if still viewing the same session.
         if (this.#currentSessionId === sessionId) {
           const next = new Set(this.sessionPinIds);
           next.add(messageId);
