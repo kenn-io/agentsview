@@ -52,7 +52,7 @@ func TestEnsureSchemaConvertsStringColumnsToLowCardinality(t *testing.T) {
 	for table, columns := range want {
 		got[table] = map[string]string{}
 		for column := range columns {
-			got[table][column] = cols[table][column]
+			got[table][column] = cols[table][column].typ
 		}
 	}
 	assert.Equal(t, want, got)

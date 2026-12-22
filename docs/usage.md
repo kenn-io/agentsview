@@ -1533,7 +1533,7 @@ into three groups:
 | Preferences | General            | Interface language (Azerbaijani, English, French, Japanese, Korean, Spanish, Simplified Chinese, or Traditional Chinese), browser-local **Link date ranges across pages** toggle, and default terminal emulator for [session resume](#session-resume-menu) |
 | Data        | Session providers  | Enable session providers, edit primary scan folders (or reset with **Use defaults**), inspect read-only environment or `session_sources` folders, and add alternate agent homes |
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
-| Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage archived images and compact the archive |
+| Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage archived images, compact the archive, and turn automatic update checks on or off |
 | Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
 | Data        | Recall             | Turn on automatic Recall extraction, configure a model server, test available models, and choose a model (applies after restart)                          |
 | Connections | GitHub             | Personal access token for Gist publishing and Outcomes pull-request totals                                                                                |

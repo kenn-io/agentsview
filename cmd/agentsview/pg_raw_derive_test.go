@@ -108,6 +108,12 @@ func TestMain(m *testing.M) {
 			// cannot hold that lock past the fixture's HTTP deadline.
 			catalog.Transport = pricingCatalogTransport{}
 		}
+		if grace := os.Getenv(testStartupSyncGraceVar); grace != "" {
+			var err error
+			if deferredStartupSyncGracePeriod, err = time.ParseDuration(grace); err != nil {
+				panic(err)
+			}
+		}
 		main()
 		return
 	}
@@ -179,6 +185,10 @@ func testRuntimeRootEnv() []string {
 		"XDG_RUNTIME_DIR=" + os.Getenv("XDG_RUNTIME_DIR"),
 	}
 }
+
+// testStartupSyncGraceVar shortens the startup sync grace period in real CLI
+// child processes, for tests that wait for a deferred sync to run.
+const testStartupSyncGraceVar = "AGENTSVIEW_TEST_STARTUP_SYNC_GRACE"
 
 // Some helpers strip AGENTSVIEW_* from child environments.
 const testRuntimeRootVar = "AVTEST_RUNTIME_ROOT"

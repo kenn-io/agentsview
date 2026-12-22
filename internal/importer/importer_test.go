@@ -2258,6 +2258,28 @@ func messageContents(msgs []db.Message) []string {
 	return out
 }
 
+func TestImportChatGPTReplaceFencedAnswerPin(t *testing.T) {
+	const id = "chatgpt:cg-1"
+	const code = "```\n“text”\n```"
+	ctx := t.Context()
+	f := newChatGPTReplaceFixture(t, chatGPTMarkupConv(strconv.Quote("```\n\"text\"\n```")))
+	before, err := f.d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+	_, err = f.d.PinMessage(ctx, id, before[1].ID, nil)
+	require.NoError(t, err)
+
+	f.write(t, strings.Replace(chatGPTMarkupConv(strconv.Quote(code)), "Hello", "Edited", 1))
+	require.Equal(t, 1, f.importWith(t, f.d, id).Updated)
+	after, err := f.d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, []string{"Edited", code}, messageContents(after))
+	pins, err := f.d.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, after[1].ID, pins[0].MessageID)
+}
+
 func TestImportChatGPTReplaceListedSession(t *testing.T) {
 	const id = "chatgpt:cg-1"
 	f := newChatGPTReplaceFixture(t, truncatedChatGPTConv("cg-1"))
@@ -2864,4 +2886,75 @@ func TestImportChatGPTUnknownModels(t *testing.T) {
 			assert.Equal(t, models, got)
 		})
 	}
+}
+
+func TestImportChatGPTReimportFencedQuotes(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	dir := t.TempDir()
+	assetsDir := t.TempDir()
+	importChat := func(code string, appendMessage bool) {
+		t.Helper()
+		answer := "Use <Entity category=\"software\" value=\"Example Synth\"/>.\n" + code
+		chat := strings.Replace(chatGPTMarkupConv(strconv.Quote(answer)), `"Hello"`, strconv.Quote(code), 1)
+		if appendMessage {
+			chat = strings.NewReplacer(
+				`"current_node":"n2"`, `"current_node":"n3"`,
+				`"children":[]`, `"children":["n3"]`,
+				`"mapping":{`, `"mapping":{"n3":{"id":"n3","parent":"n2","children":[],"message":{
+					"id":"m3","author":{"role":"user"},"create_time":1706745670.0,
+					"content":{"content_type":"text","parts":["Thanks"]},"status":"finished_successfully"}},`,
+			).Replace(chat)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(chat), 0o644))
+		stats, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
+		require.NoError(t, err)
+		require.Empty(t, stats.Refusals)
+	}
+	importChat("```\n\"text\"\n```", false)
+	const code = "```\n“text”\n```"
+	importChat(code, true)
+	rows, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, code, rows[0].Content)
+	assert.Equal(t, "Use Example Synth.\n"+code, rows[1].Content)
+	assert.Equal(t, "Thanks", rows[2].Content)
+}
+
+func TestChatGPTLegacyFencedImages(t *testing.T) {
+	at := time.Unix(1706745600, 0).UTC()
+	stored := db.Message{Role: "user", Timestamp: at.Format(time.RFC3339Nano), Content: "![image](asset://photo)\n```\n\"text\"\n```"}
+	stored.ContentLength = len(stored.Content)
+	in := stored
+	in.Content = "[image unavailable]\n```\n“text”\n```"
+	in.ContentLength = len(in.Content)
+	t.Run("file", func(t *testing.T) {
+		completed, ok := compareSyncedPrefix([]db.Message{stored}, []db.Message{in}, false)
+		require.True(t, ok)
+		assert.Empty(t, completed)
+	})
+	t.Run("sync", func(t *testing.T) {
+		content := in.Content
+		msgs := []parser.ParsedMessage{{Role: parser.RoleUser, Timestamp: at, Content: content, ContentLength: len(content)}}
+		keepChatGPTImages(msgs, []db.Message{stored})
+		assert.Equal(t, stored.Content, msgs[0].Content)
+		assert.Equal(t, len(msgs[0].Content), msgs[0].ContentLength)
+	})
+	t.Run("sync extended text", func(t *testing.T) {
+		content := in.Content + " more"
+		msgs := []parser.ParsedMessage{{Role: parser.RoleUser, Timestamp: at, Content: content, ContentLength: len(content)}}
+		keepChatGPTImages(msgs, []db.Message{stored})
+		assert.Equal(t, stored.Content+" more", msgs[0].Content)
+		assert.Equal(t, len(msgs[0].Content), msgs[0].ContentLength)
+	})
+	t.Run("sync without saved image", func(t *testing.T) {
+		archived := in
+		archived.Content = "[image unavailable]\n```\n\"text\"\n```"
+		archived.ContentLength = len(archived.Content)
+		msgs := []parser.ParsedMessage{{Role: parser.RoleUser, Timestamp: at, Content: in.Content, ContentLength: in.ContentLength}}
+		keepChatGPTImages(msgs, []db.Message{archived})
+		assert.Equal(t, in.Content, msgs[0].Content)
+		assert.Equal(t, in.ContentLength, msgs[0].ContentLength)
+	})
 }

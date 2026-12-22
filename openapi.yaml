@@ -7180,6 +7180,8 @@ components:
         active_device_count:
           format: int64
           type: integer
+        derivation_enabled:
+          type: boolean
         devices:
           items:
             $ref: "#/components/schemas/RawsyncDeviceStatus"
@@ -9223,6 +9225,9 @@ components:
           type: string
         chart_palette:
           type: string
+        disable_update_check:
+          description: Whether automatic update checks are turned off
+          type: boolean
         disabled_agents:
           items:
             type: string
@@ -9303,6 +9308,7 @@ components:
         - sync_include_cwd_prefixes
         - result_content_blocked_categories
         - tool_result_images
+        - disable_update_check
         - insight_default_agent
         - recall_extract
         - require_auth
@@ -9331,6 +9337,9 @@ components:
           type: string
         chart_palette:
           type: string
+        disable_update_check:
+          description: Turns automatic update checks off or on
+          type: boolean
         disabled_agents:
           items:
             type: string
@@ -22618,12 +22627,12 @@ paths:
           schema:
             description: Start of window
             type: string
-        - description: End of window
+        - description: "End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now."
           explode: false
           in: query
           name: until
           schema:
-            description: End of window
+            description: "End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now."
             type: string
         - description: Filter by agent
           explode: false
