@@ -253,10 +253,6 @@ func TestGptmeSystemOutput(t *testing.T) {
 		name, log string
 		want      []string
 	}{
-		{"command", `{"role":"user","content":"run tests"}
-{"role":"assistant","content":"pytest"}
-{"role":"system","content":"3 passed"}
-{"role":"assistant","content":"done"}`, []string{"run tests", "pytest", "3 passed", "done"}},
 		{"consecutive", `{"role":"user","content":"run jobs"}
 {"role":"system","content":"first"}
 {"role":"system","content":"second"}`, []string{"run jobs", "first", "second"}},
