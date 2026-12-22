@@ -752,7 +752,7 @@ func TestUsageTimezoneRecencyFollowsRequests(t *testing.T) {
 		"a warm request did not record its timezone")
 }
 
-func TestUsageTimezoneRecencyBreaksStampTies(t *testing.T) {
+func TestUsageTimezoneRecencyOrder(t *testing.T) {
 	for _, testCase := range []struct {
 		name   string
 		stamps map[string]string
@@ -764,6 +764,10 @@ func TestUsageTimezoneRecencyBreaksStampTies(t *testing.T) {
 		{"two newest tied", map[string]string{
 			"Asia/Tokyo": "2026-01-01T01:00:00Z", "Europe/Paris": "2026-01-01T02:00:00Z",
 			"Pacific/Auckland": "2026-01-01T02:00:00Z",
+		}},
+		{"different fractional precision", map[string]string{
+			"Asia/Tokyo": "2026-01-01T01:00:00Z", "Europe/Paris": "2026-01-01T01:00:00.1Z",
+			"Pacific/Auckland": "2026-01-01T01:00:00.11Z",
 		}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -789,8 +793,7 @@ func TestUsageTimezoneRecencyBreaksStampTies(t *testing.T) {
 			for _, location := range locations[1:] {
 				names = append(names, location.String())
 			}
-			assert.Equal(t, []string{"Pacific/Auckland", "Europe/Paris", "Asia/Tokyo"}, names,
-				"equal stamps did not favor the zone requested last")
+			assert.Equal(t, []string{"Pacific/Auckland", "Europe/Paris", "Asia/Tokyo"}, names)
 		})
 	}
 }
