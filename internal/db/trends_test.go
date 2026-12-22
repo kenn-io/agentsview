@@ -120,6 +120,24 @@ func TestCountTrendOccurrencesUnicodeBoundaries(t *testing.T) {
 	}
 }
 
+func TestCountTrendOccurrencesStemAndScriptBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		term, text string
+		want       int
+	}{
+		{"épic", "épice épices", 0},
+		{"slic", "slice", 1},
+		{"ꦲ", "ꦲꦏ", 1},
+		{"ᦀ", "ᦀᦁ", 1},
+		{"ꆈ", "ꆈꌠ", 1},
+		{"ᨠ", "ᨠᨡ", 1},
+	} {
+		terms, err := ParseTrendTerms([]string{tc.term})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, CountTrendOccurrences(tc.text, terms[0]), tc.term)
+	}
+}
+
 func TestCountTrendOccurrencesSilentEStem(t *testing.T) {
 	terms, err := ParseTrendTerms([]string{"slic"})
 	require.NoError(t, err, "ParseTrendTerms")

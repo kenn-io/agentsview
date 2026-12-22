@@ -345,14 +345,13 @@ func simpleTrendPlural(value string) (string, bool) {
 }
 
 func simpleSilentEStemMatchers(value string) []string {
-	if len(value) < 3 || !isSingleWordMatcher(value) {
+	if len(value) < 3 || !strings.HasSuffix(strings.ToLower(value), "c") {
 		return nil
 	}
-	lower := strings.ToLower(value)
-	if !strings.HasSuffix(lower, "c") ||
-		strings.HasSuffix(lower, "e") ||
-		strings.HasSuffix(lower, "s") {
-		return nil
+	for _, r := range value {
+		if !syntax.IsWordChar(r) {
+			return nil
+		}
 	}
 	withE := value + "e"
 	return []string{
@@ -474,13 +473,12 @@ func isTrendWordRune(r rune) bool {
 	if r < utf8.RuneSelf {
 		return syntax.IsWordChar(r)
 	}
-	if unicode.IsDigit(r) {
-		return true
-	}
-	return (unicode.IsLetter(r) || unicode.IsMark(r)) &&
+	return unicode.IsDigit(r) || (unicode.IsLetter(r) || unicode.IsMark(r)) &&
 		!strings.ContainsRune("ーｰﾞﾟ", r) && !unicode.In(r,
-		unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
-		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
+		unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Bopomofo,
+		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Tibetan,
+		unicode.Javanese, unicode.Balinese, unicode.Buginese, unicode.Yi,
+		unicode.New_Tai_Lue, unicode.Tai_Tham, unicode.Tai_Le, unicode.Tai_Viet)
 }
 
 func mergeCountSpans(spans []matchSpan) int {
