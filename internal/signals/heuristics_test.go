@@ -90,6 +90,46 @@ func TestAnalyzeHeuristics_PromptQuality(t *testing.T) {
 	}
 }
 
+func TestAnalyzeHeuristics_ShortStartExemptions(t *testing.T) {
+	tests := []struct {
+		name    string
+		prompts []string
+		want    int
+	}{
+		{"clear", []string{"/clear"}, 0},
+		{"clear with whitespace and case", []string{" /Clear\n"}, 0},
+		{"model with argument", []string{"/model opus"}, 0},
+		{"structured task after clear", []string{"/clear", "Fix the parser bug in internal/parser/claude.go"}, 0},
+		{"short task after clear", []string{"/clear", "fix bug"}, 1},
+		{"task on the clear line", []string{"/clear fix bug"}, 1},
+		{"command prefix", []string{"/clearcache"}, 1},
+		{"clear in prose", []string{"clear the cache"}, 1},
+		{"skill command", []string{"/triage-pr"}, 1},
+		{"command that takes a task", []string{"/plan fix bug"}, 1},
+
+		{"bare ticket", []string{"ENG-123"}, 0},
+		{"check ticket", []string{"check ENG-123"}, 0},
+		{"check on Linear ticket", []string{"Check on Linear ticket ENG-123"}, 0},
+		{"lowercase named ticket", []string{"look at ticket eng-123"}, 0},
+		{"ticket from Linear", []string{"check on ENG-123 from linear?"}, 0},
+		{"ticket work instead of lookup", []string{"fix ENG-123"}, 1},
+		{"lookup with more work", []string{"check ENG-123 and fix it"}, 1},
+		{"no ticket ID", []string{"check the linear ticket"}, 1},
+		{"no ticket target", []string{"check the logs"}, 1},
+		{"lowercase hyphenated name", []string{"check gpt-5"}, 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var in HeuristicInput
+			for _, prompt := range tt.prompts {
+				in.Messages = append(in.Messages, HeuristicMessage{Role: "user", Content: prompt})
+			}
+			assert.Equal(t, tt.want, AnalyzeHeuristics(in).ShortPromptCount)
+		})
+	}
+}
+
 func TestAnalyzeHeuristics_ShortStartsIgnoreRecentSteering(t *testing.T) {
 	in := HeuristicInput{Messages: []HeuristicMessage{
 		{
@@ -234,7 +274,7 @@ func countDuplicatePromptsPairwise(prompts []promptInfo) int {
 	seen := make([]promptInfo, 0, len(prompts))
 	repeats := 0
 	for _, p := range prompts {
-		if isControlPrompt(p.Normalized) ||
+		if IsControlPrompt(p.Normalized) ||
 			len(p.Normalized) < 20 || len(p.Tokens) < 4 {
 			continue
 		}

@@ -4746,7 +4746,7 @@ func firstFrustrationPrompt(
 func firstShortPrompt(
 	messages []SignalMessage,
 ) (string, *int, bool) {
-	firstUserOrdinal, ok := firstSubstantiveUserOrdinal(messages)
+	_, firstUserOrdinal, ok := firstSubstantiveUserMessage(messages)
 	if !ok {
 		return "", nil, false
 	}
@@ -4768,14 +4768,15 @@ func firstShortPrompt(
 		}
 		firstAfterAssistant := !userSinceLastAssistant
 		normalized := normalizeEvidenceText(m.Content)
-		if isControlEvidencePrompt(normalized) {
+		if signals.IsControlPrompt(normalized) {
 			continue
 		}
 		userSinceLastAssistant = true
-		if len(normalized) >= 30 {
+		text, _ := parser.SplitUserImageLines(m.Content)
+		if len(normalized) >= 30 || signals.IsTicketLookup(text) {
 			continue
 		}
-		if m.Ordinal == firstUserOrdinal ||
+		if m.Ordinal == *firstUserOrdinal ||
 			(firstAfterAssistant &&
 				hasStaleEvidenceAssistantBefore(
 					m.Timestamp,
@@ -4787,21 +4788,6 @@ func firstShortPrompt(
 		}
 	}
 	return "", nil, false
-}
-
-func firstSubstantiveUserOrdinal(
-	messages []SignalMessage,
-) (int, bool) {
-	for _, m := range messages {
-		if !isUserEvidenceMessage(m) {
-			continue
-		}
-		if isControlEvidencePrompt(normalizeEvidenceText(m.Content)) {
-			continue
-		}
-		return m.Ordinal, true
-	}
-	return 0, false
 }
 
 func hasStaleEvidenceAssistantBefore(
@@ -4910,7 +4896,8 @@ func firstSubstantiveUserMessage(
 	messages []SignalMessage,
 ) (string, *int, bool) {
 	for _, m := range messages {
-		if !isUserEvidenceMessage(m) {
+		if !isUserEvidenceMessage(m) ||
+			signals.IsControlPrompt(normalizeEvidenceText(m.Content)) {
 			continue
 		}
 		content, ordinal := messageEvidence(m)
@@ -4932,7 +4919,7 @@ func isSubstantiveEvidence(content string) bool {
 
 func evidencePromptKey(content string) string {
 	key := normalizeEvidenceText(content)
-	if len(key) < 20 || isControlEvidencePrompt(key) {
+	if len(key) < 20 || signals.IsControlPrompt(key) {
 		return ""
 	}
 	return key
@@ -4965,18 +4952,6 @@ func evidenceJaccard(a, b []string) float64 {
 		return 0
 	}
 	return float64(intersections) / float64(union)
-}
-
-func isControlEvidencePrompt(normalized string) bool {
-	switch normalized {
-	case "yes", "y", "no", "n", "ok", "okay",
-		"continue", "go ahead", "proceed",
-		"do it", "done", "thanks", "thank you",
-		"please continue", "keep going":
-		return true
-	default:
-		return false
-	}
 }
 
 func messageEvidence(m SignalMessage) (string, *int) {

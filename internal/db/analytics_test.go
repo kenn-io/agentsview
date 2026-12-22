@@ -4848,6 +4848,37 @@ func TestBuildSignalExamplesUsesObservedOrdinal(t *testing.T) {
 			want: 3,
 		},
 		{
+			name:   "short prompts skip session commands",
+			signal: "short_prompt_count",
+			row:    SignalRow{ID: "clear", ShortPromptCount: 1},
+			msgs: []SignalMessage{
+				{SessionID: "clear", Ordinal: 0, Role: "user", Content: "/clear"},
+				{SessionID: "clear", Ordinal: 1, Role: "user", Content: "fix bug"},
+			},
+			want: 1,
+		},
+		{
+			name:   "short prompts skip ticket lookups",
+			signal: "short_prompt_count",
+			row:    SignalRow{ID: "ticket", ShortPromptCount: 1},
+			msgs: []SignalMessage{
+				{SessionID: "ticket", Ordinal: 0, Role: "user", Content: "check ENG-123", Timestamp: "2026-05-27T10:00:00Z"},
+				{SessionID: "ticket", Ordinal: 1, Role: "assistant", Content: "Read it.", Timestamp: "2026-05-27T10:01:00Z"},
+				{SessionID: "ticket", Ordinal: 2, Role: "user", Content: "fix docs", Timestamp: "2026-05-27T11:00:00Z"},
+			},
+			want: 2,
+		},
+		{
+			name:   "unstructured start skips session commands",
+			signal: "unstructured_start",
+			row:    SignalRow{ID: "start", UnstructuredStart: true},
+			msgs: []SignalMessage{
+				{SessionID: "start", Ordinal: 0, Role: "user", Content: "/clear"},
+				{SessionID: "start", Ordinal: 1, Role: "user", Content: "Fix the backend bug in the parser."},
+			},
+			want: 1,
+		},
+		{
 			name:   "repeated prompts point at repeat",
 			signal: "duplicate_prompt_count",
 			row: SignalRow{
