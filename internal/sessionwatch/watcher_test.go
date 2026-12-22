@@ -1,9 +1,11 @@
 package sessionwatch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -702,4 +704,50 @@ func TestEventsSyncOnlyWatchedFileOnce(t *testing.T) {
 	count, _, ok := database.GetSessionVersion(ctx, "other")
 	require.True(t, ok)
 	assert.Equal(t, 1, count)
+}
+
+func TestWatchSourceMoved(t *testing.T) {
+	w := testWatcher(t)
+	path := filepath.Join(t.TempDir(), "moved.jsonl")
+	dbtest.WriteTestFile(t, path, []byte("{}\n"))
+	dbtest.SeedSession(t, w.db.(*db.DB), "moved", "proj", func(s *db.Session) {
+		s.FilePath = &path
+	})
+	count, version, ok := w.db.GetSessionVersion(t.Context(), "moved")
+	require.True(t, ok)
+	old := filepath.Join(t.TempDir(), "moved.jsonl")
+	mtime := int64(1)
+	var pending time.Time
+	w.checkDBForChanges(t.Context(), "moved", &count, &version, &old, &mtime, &pending, false, nil)
+	assert.Equal(t, path, old)
+}
+
+func TestWatchSourcePersistentError(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	path := filepath.Join(t.TempDir(), "watched.jsonl")
+	dbtest.WriteTestFile(t, path, []byte("{}\n"))
+	dbtest.SeedSession(t, database, "watched", "proj", func(s *db.Session) {
+		s.FilePath = &path
+	})
+	require.NoError(t, database.EnableArchiveOnly(t.Context()))
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Machine: "test"})
+	t.Cleanup(engine.Close)
+	w := New(database, engine)
+	require.Equal(t, path, engine.FindSourceFile(t.Context(), "watched"))
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	for range w.Events(ctx, "watched") {
+		t.Error("unexpected update")
+	}
+	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("watch sync error:")), logs.String())
+
+	count, version, ok := database.GetSessionVersion(t.Context(), "watched")
+	require.True(t, ok)
+	mtime := StatMtime(path)
+	pending := time.Now().Add(-SyncFallbackDelay)
+	w.checkDBForChanges(t.Context(), "watched", &count, &version, &path, &mtime, &pending, false, nil)
+	assert.True(t, pending.IsZero(), "failed fallback remains due on every poll")
 }

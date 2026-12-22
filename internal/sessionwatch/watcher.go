@@ -239,12 +239,12 @@ func (w *Watcher) events(ctx context.Context, sessionID string, tree bool) <-cha
 				if mtime == 0 || mtime == checkedMtime {
 					continue
 				}
+				checkedMtime = mtime
 				syncMtime = w.engine.SourceMtime(ctx, sessionID)
 				if err := w.engine.SyncPathsContext(sync.WithoutChangedPathSummary(ctx), []string{sourcePath}); err != nil {
 					log.Printf("watch sync error: %v", err)
 					continue
 				}
-				checkedMtime = mtime
 			case <-ticker.C:
 			}
 
@@ -369,10 +369,10 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	}
 
 	if mtime != *lastFileMtime {
+		*sourcePath = w.engine.FindSourceFile(ctx, sessionID)
 		*lastFileMtime = mtime
 		if fileMtimeChangedAt.IsZero() {
-			now := time.Now()
-			*fileMtimeChangedAt = now
+			*fileMtimeChangedAt = time.Now()
 		}
 	}
 
@@ -381,13 +381,13 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	// sync.
 	if !fileMtimeChangedAt.IsZero() &&
 		time.Since(*fileMtimeChangedAt) >= syncFallbackDelay() {
+		*fileMtimeChangedAt = time.Time{}
 		if err := w.engine.SyncSingleSessionContext(
 			ctx, sessionID,
 		); err != nil {
 			log.Printf("watch sync error: %v", err)
 			return changed
 		}
-		*fileMtimeChangedAt = time.Time{}
 		// Re-check the DB after syncing.
 		if tree {
 			after, _ := checkTree()
