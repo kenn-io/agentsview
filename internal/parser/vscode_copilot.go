@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -88,6 +90,7 @@ type vscodeCopilotTimings struct {
 // vscodeCopilotResponseItem is a single element of the
 // response array, with flexible typing.
 type vscodeCopilotResponseItem struct {
+	Name              jsontext.Value `json:"name,omitempty"`
 	Kind              string         `json:"kind,omitempty"`
 	Value             string         `json:"value,omitempty"`
 	ToolID            string         `json:"toolId,omitempty"`
@@ -116,9 +119,13 @@ type vscodeCopilotInvocationMsg struct {
 }
 
 type vscodeCopilotInlineReference struct {
-	FSPath   string `json:"fsPath"`
-	Path     string `json:"path"`
-	External string `json:"external"`
+	FSPath   string         `json:"fsPath"`
+	Path     string         `json:"path"`
+	External string         `json:"external"`
+	Name     jsontext.Value `json:"name"`
+	URI      struct {
+		Path string `json:"path"`
+	} `json:"uri"`
 }
 
 // vscodeCopilotWorkspace holds the workspace.json manifest.
@@ -406,7 +413,7 @@ func vscodeCopilotModel(
 func parseVSCodeCopilotResponse(
 	raw []jsontext.Value,
 ) (string, []ParsedToolCall) {
-	var textParts []string
+	var response strings.Builder
 	var toolCalls []ParsedToolCall
 
 	items := make([]vscodeCopilotResponseItem, 0, len(raw))
@@ -459,47 +466,40 @@ func parseVSCodeCopilotResponse(
 		case "prepareToolInvocation":
 			// Skip, the actual invocation comes later.
 		case "inlineReference":
-			if ref := extractVSCodeInlineReference(
-				item.InlineReference,
-			); ref != "" {
-				textParts = append(textParts, ref)
-			}
+			response.WriteString(extractVSCodeInlineReference(item))
 		case "undoStop", "codeblockUri", "textEditGroup":
 			// Skip non-text items.
-		case "":
-			// Items without a kind are markdown text
-			if item.Value != "" {
-				textParts = append(textParts, item.Value)
-			}
 		default:
-			// Unknown kind, try to extract value
-			if item.Value != "" {
-				textParts = append(textParts, item.Value)
-			}
+			// Markdown and unknown items both carry text in value.
+			response.WriteString(item.Value)
 		}
 	}
 
-	text := strings.TrimSpace(strings.Join(textParts, ""))
-	return text, toolCalls
+	return strings.TrimSpace(response.String()), toolCalls
 }
 
-func extractVSCodeInlineReference(raw jsontext.Value) string {
-	var ref vscodeCopilotInlineReference
-	if err := json.Unmarshal(raw, &ref); err != nil {
-		return ""
+func vscodeReferenceName(raw jsontext.Value) string {
+	var name string
+	if raw.Kind() == '"' {
+		_ = json.Unmarshal(raw, &name)
 	}
+	return name
+}
 
-	path := ref.FSPath
-	if path == "" {
-		path = ref.Path
-	}
-	if path == "" {
-		path = strings.TrimPrefix(ref.External, "file://")
-	}
-	if path == "" {
+func extractVSCodeInlineReference(item vscodeCopilotResponseItem) string {
+	var ref vscodeCopilotInlineReference
+	if err := json.Unmarshal(item.InlineReference, &ref); err != nil {
 		return ""
 	}
-	return "`" + path + "`"
+	label := cmp.Or(vscodeReferenceName(item.Name), vscodeReferenceName(ref.Name))
+	if label == "" && ref.URI.Path != "" {
+		label = path.Base(ref.URI.Path)
+	}
+	label = cmp.Or(label, ref.FSPath, ref.Path, strings.TrimPrefix(ref.External, "file://"))
+	if label == "" {
+		return ""
+	}
+	return "`" + label + "`"
 }
 
 // normalizeVSCodeToolName maps VSCode Copilot tool IDs to
