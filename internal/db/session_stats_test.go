@@ -1606,21 +1606,21 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
 		{
-			ModelPattern:         "claude-opus-4-7",
+			ModelPattern:         "claude-test-opus",
 			InputPerMTok:         money.MustParseDollars("15.0"),
 			OutputPerMTok:        money.MustParseDollars("75.0"),
 			CacheCreationPerMTok: money.MustParseDollars("18.75"),
 			CacheReadPerMTok:     money.MustParseDollars("1.5"),
 		},
 		{
-			ModelPattern:         "claude-sonnet-4-6",
+			ModelPattern:         "claude-test-sonnet",
 			InputPerMTok:         money.MustParseDollars("3.0"),
 			OutputPerMTok:        money.MustParseDollars("15.0"),
 			CacheCreationPerMTok: money.MustParseDollars("3.75"),
 			CacheReadPerMTok:     money.MustParseDollars("0.3"),
 		},
 		{
-			ModelPattern:     "gpt-5",
+			ModelPattern:     "test-gpt-5",
 			InputPerMTok:     money.MustParseDollars("1.25"),
 			OutputPerMTok:    money.MustParseDollars("10.0"),
 			CacheReadPerMTok: money.MustParseDollars("0.125"),
@@ -1633,7 +1633,7 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 		id: "ce1", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(5),
 	})
-	seedCacheEconomicsMessage(t, d, "ce1", 1, "claude-opus-4-7",
+	seedCacheEconomicsMessage(t, d, "ce1", 1, "claude-test-opus",
 		cacheTokenBreakdown{
 			input: 1000, output: 500,
 			cacheCreation: 100, cacheRead: 9000,
@@ -1645,7 +1645,7 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 		id: "ce2", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(4),
 	})
-	seedCacheEconomicsMessage(t, d, "ce2", 1, "claude-sonnet-4-6",
+	seedCacheEconomicsMessage(t, d, "ce2", 1, "claude-test-sonnet",
 		cacheTokenBreakdown{
 			input: 500, output: 200,
 			cacheCreation: 50, cacheRead: 3000,
@@ -1657,19 +1657,19 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 		id: "ce3", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(3),
 	})
-	seedCacheEconomicsMessage(t, d, "ce3", 1, "claude-opus-4-7",
+	seedCacheEconomicsMessage(t, d, "ce3", 1, "claude-test-opus",
 		cacheTokenBreakdown{
 			input: 100, output: 50,
 			cacheCreation: 0, cacheRead: 100,
 		})
 
-	// cx1 (codex, gpt-5): every agent counts, so its tokens join the
+	// cx1 (codex, test-gpt-5): every agent counts, so its tokens join the
 	// ratio and dollars. ratio = 3000/(1000+3000) = 0.75 → bucket 3.
 	insertSessionFixture(t, d, sessionFixture{
 		id: "cx1", agent: "codex", userMsgs: 3,
 		startedAt: hoursAgo(2),
 	})
-	seedCacheEconomicsMessage(t, d, "cx1", 1, "gpt-5",
+	seedCacheEconomicsMessage(t, d, "cx1", 1, "test-gpt-5",
 		cacheTokenBreakdown{
 			input: 1000, output: 100,
 			cacheCreation: 0, cacheRead: 3000,
@@ -1796,7 +1796,7 @@ func TestGetSessionStats_CacheEconomicsClampsRawTokenUsage(t *testing.T) {
 	const maxTokens = MaxPlausibleTokens
 
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
-		ModelPattern:         "claude-sonnet-4-6",
+		ModelPattern:         "claude-test-clamp",
 		InputPerMTok:         money.MustParseDollars("1.0"),
 		OutputPerMTok:        money.MustParseDollars("2.0"),
 		CacheCreationPerMTok: money.MustParseDollars("3.0"),
@@ -1807,7 +1807,7 @@ func TestGetSessionStats_CacheEconomicsClampsRawTokenUsage(t *testing.T) {
 		id: "ce-clamp", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(2),
 	})
-	seedCacheEconomicsMessage(t, d, "ce-clamp", 1, "claude-sonnet-4-6",
+	seedCacheEconomicsMessage(t, d, "ce-clamp", 1, "claude-test-clamp",
 		cacheTokenBreakdown{
 			input:         9_999_999_999,
 			output:        9_999_999_999,
@@ -3269,7 +3269,7 @@ func TestGetSessionStats_ArchiveOnlySkipsHostOutcomes(t *testing.T) {
 
 func TestGetSessionStats_CacheEconomics_Subagent(t *testing.T) {
 	d := testDB(t)
-	const model = "claude-opus-4-7"
+	const model = "claude-test-subagent"
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
 		ModelPattern: model, InputPerMTok: money.MustParseDollars("10"),
 		CacheReadPerMTok: money.MustParseDollars("1"),
