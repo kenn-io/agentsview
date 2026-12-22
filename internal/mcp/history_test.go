@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json/v2"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1036,29 +1037,33 @@ func TestGetToolCalls_EventCursorRejectsReplacement(t *testing.T) {
 }
 
 func TestGetToolCalls_EventCursorReindexedIdenticalResults(t *testing.T) {
-	ts, d := newTestToolset(t)
-	dbtest.SeedSession(t, d, "reindexed", "proj")
-	call := toolCallMsg("reindexed", 0, db.ToolCall{ToolUseID: "one", ToolName: "wait_agent", ResultContent: "summary", ResultEvents: []db.ToolResultEvent{
-		{AgentID: "agent-a", Source: "tool_result", Content: "identical result"},
-		{AgentID: "agent-b", Source: "tool_result", Content: "identical result"},
-	}})
-	dbtest.SeedMessages(t, d, call)
-	_, first, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", IncludeResults: true, MaxResultChars: 4})
-	require.NoError(t, err)
-	require.Len(t, first.ToolCalls[0].ResultEvents, 2)
-	cursor := first.ToolCalls[0].ResultEvents[0].ResultCursor
-	require.NotEmpty(t, cursor)
-	dbtest.SeedMessages(t, d, dbtest.AsstMsg("reindexed", 1, "later"))
-	_, next, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", ResultCursor: cursor})
-	require.NoError(t, err)
-	assert.Equal(t, "agent-a", next.ToolCalls[0].ResultEvents[0].AgentID)
-	call.ToolCalls[0].ResultEvents[0], call.ToolCalls[0].ResultEvents[1] = call.ToolCalls[0].ResultEvents[1], call.ToolCalls[0].ResultEvents[0]
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "reindexed", []db.Message{call, dbtest.AsstMsg("reindexed", 1, "later")}))
-	_, next, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", ResultCursor: cursor})
-	if err == nil {
-		require.Equal(t, "agent-a", next.ToolCalls[0].ResultEvents[0].AgentID)
-	} else {
-		require.ErrorIs(t, err, service.ErrSourceChanged)
+	for _, ids := range [][2]string{{"agent-a", "agent-b"}, {"agent-\xff", "agent-\xfe"}} {
+		t.Run(fmt.Sprintf("%q", ids), func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			dbtest.SeedSession(t, d, "reindexed", "proj")
+			call := toolCallMsg("reindexed", 0, db.ToolCall{ToolUseID: "one", ToolName: "wait_agent", ResultContent: "summary", ResultEvents: []db.ToolResultEvent{
+				{AgentID: ids[0], Source: "tool_result", Content: "identical result"},
+				{AgentID: ids[1], Source: "tool_result", Content: "identical result"},
+			}})
+			dbtest.SeedMessages(t, d, call)
+			_, first, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", IncludeResults: true, MaxResultChars: 4})
+			require.NoError(t, err)
+			require.Len(t, first.ToolCalls[0].ResultEvents, 2)
+			cursor := first.ToolCalls[0].ResultEvents[0].ResultCursor
+			require.NotEmpty(t, cursor)
+			dbtest.SeedMessages(t, d, dbtest.AsstMsg("reindexed", 1, "later"))
+			_, next, err := ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", ResultCursor: cursor})
+			require.NoError(t, err)
+			assert.Equal(t, ids[0], next.ToolCalls[0].ResultEvents[0].AgentID)
+			call.ToolCalls[0].ResultEvents[0], call.ToolCalls[0].ResultEvents[1] = call.ToolCalls[0].ResultEvents[1], call.ToolCalls[0].ResultEvents[0]
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "reindexed", []db.Message{call, dbtest.AsstMsg("reindexed", 1, "later")}))
+			_, next, err = ts.toolCalls(t.Context(), nil, toolCallsIn{SessionID: "reindexed", ResultCursor: cursor})
+			if err == nil {
+				require.Equal(t, ids[0], next.ToolCalls[0].ResultEvents[0].AgentID)
+			} else {
+				require.ErrorIs(t, err, service.ErrSourceChanged)
+			}
+		})
 	}
 }
 

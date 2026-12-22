@@ -383,8 +383,7 @@ type toolResultCursor struct {
 func resultDigest(text string, ev *db.ToolResultEvent) []byte {
 	h := sha256.New()
 	if ev != nil {
-		identity, _ := json.Marshal([]string{ev.ToolUseID, ev.AgentID, ev.SubagentSessionID, ev.Source, ev.Status, ev.Timestamp})
-		h.Write(identity)
+		fmt.Fprintf(h, "%q", []string{ev.AgentID, ev.SubagentSessionID})
 	}
 	h.Write([]byte(text))
 	return h.Sum(nil)
