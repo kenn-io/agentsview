@@ -1546,9 +1546,27 @@ describe("transcript markers", () => {
     },
   );
 
-  it("keeps a reference link as prose", () => {
-    const content = "[Read more][g]";
+  it.each([
+    "[Read [one] and [two]](url)",
+    "[Read the guide]: http://example.org",
+    "[Findings] keep this.",
+    "[Read more][g]",
+    "[Read the [beta] guide](url)",
+  ])("keeps %s as prose", (content) => {
     expect(parseContent(content)).toEqual([{ type: "text", content }]);
+  });
+
+  it("recognizes an escaped bracket in a search pattern", () => {
+    expect(parseContent("[Grep: \\](abc)]")).toMatchObject([{ type: "tool" }]);
+  });
+
+  it("bounds reasoning after a literal backtick in code", () => {
+    const text = "~~~\n`\n~~~\n[Thinking]\n`\n```\n[/Thinking]\n```js\n42\n```";
+    expect(parseContent(text).map((s) => s.type)).toEqual(["code", "thinking", "code"]);
+  });
+
+  it("recognizes OpenHands TaskTracker", () => {
+    expect(parseContent("[TaskTracker]")).toMatchObject([{ type: "tool", label: "TaskTracker" }]);
   });
 
   it.each([

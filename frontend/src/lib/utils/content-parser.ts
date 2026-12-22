@@ -187,7 +187,7 @@ export function parseSkillInvocation(content: string): ContentSegment | null {
 const SKILL_RE = /\[Skill: (.+?)\]\n?([\s\S]*?)\n?\[\/Skill\]/g;
 
 const TOOL_NAMES =
-  "Tool|Read|Write|Edit|Patch|Bash|Glob|Find|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|Task|Agent|Skill|" +
+  "Tool|Read|Write|Edit|Patch|Bash|Glob|Find|Grep|Other|TaskCreate|TaskUpdate|TaskGet|TaskList|TaskTracker|Task|Agent|Skill|" +
   "SendMessage|Question|Todo List|Entering Plan Mode|" +
   "Exiting Plan Mode|exec_command|shell_command|" +
   "write_stdin|apply_patch|ApplyPatch|shell|parallel|view_image|" +
@@ -218,7 +218,7 @@ const TOOL_ALIASES: Record<string, string> = {
 };
 
 const TOOL_RE = new RegExp(
-  String.raw`\[(${TOOL_NAMES})(?![^\[\]\n]*\][(\[])([^\]]*)\]([\s\S]*?)(?=\r?\n(?:\[|\r?\n)|$)`,
+  String.raw`\[(${TOOL_NAMES})\b(?!(?:[^\[\]\n]|\[[^\]\n]*\])*(?<!\\)\][(:\[])([^\]]*)\]([\s\S]*?)(?=\r?\n(?:\[|\r?\n)|$)`,
   "g",
 );
 
@@ -362,10 +362,15 @@ function closingFence(
   return undefined;
 }
 
-/** Drops blocks whose opening tag is only quoted in inline code. */
+function quotedOnLine(text: string, index: number): boolean {
+  const start = text.lastIndexOf("\n", index - 1) + 1;
+  const end = text.indexOf("\n", index);
+  const line = text.slice(start, end < 0 ? undefined : end);
+  return insideInlineCode(index - start, scanInlineCodeSpans(line));
+}
+
 function unquotedBlocks(text: string, blocks: RegExpExecArray[]): RegExpExecArray[] {
-  const spans = scanInlineCodeSpans(text);
-  return blocks.filter((m) => !insideInlineCode(m.index, spans));
+  return blocks.filter((m) => !quotedOnLine(text, m.index));
 }
 
 function codeBlockMatches(text: string, blocks: RegExpExecArray[]): Match[] {
