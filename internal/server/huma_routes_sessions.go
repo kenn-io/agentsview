@@ -169,14 +169,18 @@ func parseSessionIDs(raw string) ([]string, error) {
 }
 
 type messageChangesInput struct {
-	MessageListInput
+	MessageListParams
 	Body struct {
 		Known []string `json:"known"`
 	}
 }
 
 type MessageListInput struct {
-	IncludeDigests   bool             `query:"include_digests" doc:"Include a digest for each message"`
+	IncludeDigests bool `query:"include_digests" doc:"Include a digest for each message"`
+	MessageListParams
+}
+
+type MessageListParams struct {
 	IncludeDialogue  bool             `query:"include_dialogue" doc:"Include classified dialogue text keyed by message ordinal"`
 	CompactBoundary  bool             `query:"compact_boundary" doc:"Only compact boundary messages"`
 	ID               string           `path:"id" required:"true" doc:"Session ID"`
@@ -427,8 +431,7 @@ func (s *Server) humaGetChildSessions(
 }
 
 func (s *Server) humaMessageChanges(ctx context.Context, in *messageChangesInput) (*jsonOutput[*service.MessageList], error) {
-	in.IncludeDigests = true
-	out, err := s.humaGetMessages(ctx, &in.MessageListInput)
+	out, err := s.humaGetMessages(ctx, &MessageListInput{MessageListParams: in.MessageListParams, IncludeDigests: true})
 	if err != nil {
 		return nil, err
 	}

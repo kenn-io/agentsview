@@ -24905,13 +24905,6 @@ paths:
     post:
       operationId: post-api-v1-sessions-id-messages-changes
       parameters:
-        - description: Include a digest for each message
-          explode: false
-          in: query
-          name: include_digests
-          schema:
-            description: Include a digest for each message
-            type: boolean
         - description: Include classified dialogue text keyed by message ordinal
           explode: false
           in: query

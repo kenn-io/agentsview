@@ -5,10 +5,6 @@ import type { PostApiV1SessionsByIdMessagesChangesDirection } from "./postApiV1S
 
 export type PostApiV1SessionsByIdMessagesChangesParams = {
   /**
-   * Include a digest for each message
-   */
-  include_digests?: boolean;
-  /**
    * Include classified dialogue text keyed by message ordinal
    */
   include_dialogue?: boolean;
